@@ -39,6 +39,9 @@
 
 #if defined(__aarch64__) && !REX_ARCH_AMD64
 #include <arm_neon.h>
+#if defined(__ARM_FEATURE_CRC32)
+#include <arm_acle.h>
+#endif
 #endif
 
 extern "C" {
@@ -345,7 +348,313 @@ REXCVAR_DEFINE_BOOL(xma_trace_buffers, false, "Audio",
 REXCVAR_DEFINE_BOOL(xma_starved_reset, true, "Audio",
                     "Reset output write_offset to read_offset when a context runs out of input");
 
+REXCVAR_DEFINE_BOOL(xma_frame_cache, true, "Audio",
+                    "XMA: a frame met before right after the same previous frame, in the same format, takes the "
+                    "samples decoded then instead of FFmpeg's decode");
+REXCVAR_DEFINE_BOOL(xma_frame_cache_verify, false, "Audio",
+                    "XMA frame cache: decode every frame anyway and compare the cached samples with FFmpeg's");
+REXCVAR_DEFINE_INT32(xma_frame_cache_mb, 24, "Audio", "XMA frame cache: memory for the decoded frames");
+
 namespace rex::audio {
+
+namespace {
+
+struct FrameNode {
+  uint64_t key = 0;
+  uint64_t format = 0;
+  uint32_t prev_size = 0;
+  uint32_t packet_size = 0;
+  uint32_t pcm_bytes = 0;
+  uint32_t cost = 0;
+  uint8_t referenced = 0;
+  std::unique_ptr<uint8_t[]> data;
+  const uint8_t* prev() const { return data.get(); }
+  const uint8_t* packet() const { return data.get() + prev_size; }
+  const uint8_t* pcm() const { return data.get() + prev_size + packet_size; }
+};
+
+struct FrameCache {
+  std::mutex mutex;
+  std::deque<FrameNode> nodes;
+  std::vector<uint32_t> free_nodes;
+  size_t hand = 0;
+  struct KeySlot {
+    uint64_t key = 0;
+    uint32_t index_plus1 = 0;
+  };
+  std::vector<KeySlot> table = std::vector<KeySlot>(size_t(1) << 16);
+  size_t table_used = 0;
+  size_t bytes = 0;
+  size_t live = 0;
+  uint64_t answered = 0, decoded = 0, caught_up = 0, unkeyed = 0, verified = 0, differ = 0, evicted = 0;
+  uint64_t fresh = 0;
+};
+FrameCache& Cache() {
+  static FrameCache c;
+  return c;
+}
+
+uint64_t FormatKey(int sample_rate, bool stereo) { return uint64_t(uint32_t(sample_rate)) << 1 | uint64_t(stereo); }
+
+uint64_t PacketKey(uint64_t seed, const uint8_t* data, size_t size) {
+#if defined(__ARM_FEATURE_CRC32)
+  uint32_t a = uint32_t(seed) ^ uint32_t(size), b = uint32_t(seed >> 32);
+  size_t i = 0;
+  for (; i + 16 <= size; i += 16) {
+    uint64_t v0, v1;
+    std::memcpy(&v0, data + i, 8);
+    std::memcpy(&v1, data + i + 8, 8);
+    a = __crc32cd(a, v0);
+    b = __crc32cd(b, v1);
+  }
+  for (; i < size; ++i) a = __crc32cb(a, data[i]);
+  return (uint64_t(b) << 32 | a) ^ seed * 0x9E3779B97F4A7C15ull;
+#else
+  uint64_t h = seed * 0x9E3779B97F4A7C15ull ^ size;
+  size_t i = 0;
+  for (; i + 8 <= size; i += 8) {
+    uint64_t v;
+    std::memcpy(&v, data + i, 8);
+    h = (h ^ v) * 0xFF51AFD7ED558CCDull;
+    h ^= h >> 29;
+  }
+  for (; i < size; ++i) h = (h ^ data[i]) * 0x100000001B3ull;
+  return h ^ (h >> 32);
+#endif
+}
+
+uint64_t PairKey(uint64_t prev_hash, uint64_t hash) {
+  return hash ^ (prev_hash * 0xC2B2AE3D27D4EB4Full + 0x165667B19E3779F9ull);
+}
+
+size_t SlotOf(const FrameCache& c, uint64_t key) { return size_t(key ^ (key >> 32)) & (c.table.size() - 1); }
+
+void InsertKey(FrameCache& c, uint64_t key, uint32_t index) {
+  if ((c.table_used + 1) * 2 > c.table.size()) {
+    std::vector<FrameCache::KeySlot> old(c.table.size() * 2);
+    old.swap(c.table);
+    for (const FrameCache::KeySlot& s : old) {
+      if (!s.index_plus1) continue;
+      size_t i = SlotOf(c, s.key);
+      while (c.table[i].index_plus1) i = (i + 1) & (c.table.size() - 1);
+      c.table[i] = s;
+    }
+  }
+  size_t i = SlotOf(c, key);
+  while (c.table[i].index_plus1) i = (i + 1) & (c.table.size() - 1);
+  c.table[i].key = key;
+  c.table[i].index_plus1 = index + 1;
+  ++c.table_used;
+}
+
+void EraseKey(FrameCache& c, uint64_t key, uint32_t index) {
+  const size_t mask = c.table.size() - 1;
+  size_t i = SlotOf(c, key);
+  for (;; i = (i + 1) & mask) {
+    if (!c.table[i].index_plus1) return;
+    if (c.table[i].index_plus1 == index + 1) break;
+  }
+  for (size_t j = i;;) {
+    j = (j + 1) & mask;
+    if (!c.table[j].index_plus1) break;
+    const size_t home = SlotOf(c, c.table[j].key);
+    const bool stays = i <= j ? (i < home && home <= j) : (i < home || home <= j);
+    if (stays) continue;
+    c.table[i] = c.table[j];
+    i = j;
+  }
+  c.table[i] = FrameCache::KeySlot{};
+  --c.table_used;
+}
+
+FrameNode* FindNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, uint32_t prev_size,
+                    const uint8_t* data, uint32_t size, uint32_t pcm_bytes) {
+  for (size_t i = SlotOf(c, key); c.table[i].index_plus1; i = (i + 1) & (c.table.size() - 1)) {
+    if (c.table[i].key != key) continue;
+    FrameNode& n = c.nodes[c.table[i].index_plus1 - 1];
+    if (n.format != format || n.prev_size != prev_size || n.packet_size != size || n.pcm_bytes != pcm_bytes) continue;
+    if (std::memcmp(n.packet(), data, size) == 0 && std::memcmp(n.prev(), prev, prev_size) == 0) return &n;
+  }
+  return nullptr;
+}
+
+bool EvictOne(FrameCache& c) {
+  if (!c.live) return false;
+  for (;;) {
+    if (c.hand >= c.nodes.size()) c.hand = 0;
+    const uint32_t index = uint32_t(c.hand++);
+    FrameNode& n = c.nodes[index];
+    if (!n.cost) continue;
+    if (n.referenced) {
+      n.referenced = 0;
+      continue;
+    }
+    EraseKey(c, n.key, index);
+    c.bytes -= n.cost;
+    n.cost = 0;
+    n.data.reset();
+    c.free_nodes.push_back(index);
+    --c.live;
+    ++c.evicted;
+    return true;
+  }
+}
+
+void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, uint32_t prev_size, const uint8_t* data,
+             uint32_t size, const uint8_t* pcm, uint32_t pcm_bytes) {
+  const size_t need = size_t(prev_size) + size + pcm_bytes;
+  const size_t cost = sizeof(FrameNode) + need;
+  const size_t limit = size_t(REXCVAR_GET(xma_frame_cache_mb)) << 20;
+  if (cost > limit) return;
+  while (c.bytes + cost > limit && EvictOne(c)) {
+  }
+  uint32_t index;
+  if (!c.free_nodes.empty()) {
+    index = c.free_nodes.back();
+    c.free_nodes.pop_back();
+  } else {
+    index = uint32_t(c.nodes.size());
+    c.nodes.emplace_back();
+  }
+  FrameNode& n = c.nodes[index];
+  n.key = key;
+  n.format = format;
+  n.prev_size = prev_size;
+  n.packet_size = size;
+  n.pcm_bytes = pcm_bytes;
+  n.cost = uint32_t(cost);
+  n.referenced = 0;
+  n.data.reset(new uint8_t[need]);
+  std::memcpy(n.data.get(), prev, prev_size);
+  std::memcpy(n.data.get() + prev_size, data, size);
+  std::memcpy(n.data.get() + prev_size + size, pcm, pcm_bytes);
+  InsertKey(c, key, index);
+  c.bytes += cost;
+  ++c.live;
+}
+
+std::string FrameCacheReport() {
+  FrameCache& c = Cache();
+  std::lock_guard<std::mutex> lock(c.mutex);
+  if (!c.answered && !c.decoded) return {};
+  std::string out = fmt::format(
+      "XMA frame cache: {} frames answered, {} decoded ({:.1f} % answered), {} decoded again to catch the codec "
+      "up, {} decoded unkeyed; verify {} checked, {} differ; {} nodes, {:.1f} MB, {} evicted; {} new sounds",
+      c.answered, c.decoded, 100.0 * double(c.answered) / double(c.answered + c.decoded), c.caught_up, c.unkeyed,
+      c.verified, c.differ, c.live, double(c.bytes) / 1048576.0, c.evicted, c.fresh);
+  c.answered = c.decoded = c.caught_up = c.unkeyed = c.verified = c.differ = 0;
+  c.evicted = c.fresh = 0;
+  return out;
+}
+
+}  // namespace
+
+void XmaContext::CacheKeepPrev(const uint8_t* data, uint32_t size, uint64_t hash) {
+  static_assert(sizeof(cache_prev_packet_) >= sizeof(xma_frame_) + AV_INPUT_BUFFER_PADDING_SIZE);
+  std::memcpy(cache_prev_packet_.data(), data, size);
+  std::memset(cache_prev_packet_.data() + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+  cache_prev_size_ = size;
+  cache_prev_hash_ = hash;
+  cache_prev_ = CachePrev::kKnown;
+}
+
+bool XmaContext::DecodeFrame(bool fresh, int sample_rate, bool stereo) {
+  static const bool on = REXCVAR_GET(xma_frame_cache);
+  static const bool verify = REXCVAR_GET(xma_frame_cache_verify);
+  frame_from_codec_ = false;
+  if (fresh) {
+    cache_prev_ = CachePrev::kFresh;
+    cache_behind_ = false;
+  }
+  auto decode = [&]() {
+    if (!DecodePacket(av_context_, av_packet_, av_frame_)) return false;
+    frame_from_codec_ = true;
+    ConvertFrame(reinterpret_cast<const uint8_t**>(&av_frame_->data), stereo, decoded_frame_.data());
+    return true;
+  };
+  if (!on) return decode();
+  if (static std::atomic<uint32_t> frames{0}; (frames.fetch_add(1, std::memory_order_relaxed) & 63) == 0) {
+    static std::atomic<int64_t> last_ns{0};
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+    int64_t prev_ns = last_ns.load(std::memory_order_relaxed);
+    if (prev_ns == 0) {
+      last_ns.compare_exchange_strong(prev_ns, now_ns, std::memory_order_relaxed);
+    } else if (now_ns - prev_ns >= 10'000'000'000LL &&
+               last_ns.compare_exchange_strong(prev_ns, now_ns, std::memory_order_relaxed)) {
+      if (const std::string r = FrameCacheReport(); !r.empty()) REXAPU_INFO("{}", r);
+    }
+  }
+  const uint32_t pcm_bytes = kBytesPerFrameChannel << uint32_t(stereo);
+  const bool prev_first = cache_prev_ == CachePrev::kKnown && cache_prev_first_;
+  const uint64_t format = FormatKey(sample_rate, stereo) | uint64_t(prev_first) << 40;
+  uint8_t* const data = av_packet_->data;
+  const int size = av_packet_->size;
+  const bool keyed = cache_prev_ != CachePrev::kUnknown;
+  const uint32_t prev_size = cache_prev_ == CachePrev::kKnown ? cache_prev_size_ : 0;
+  const uint64_t hash = keyed ? PacketKey(format, data, size_t(size)) : 0;
+  const uint64_t key = PairKey(prev_size ? cache_prev_hash_ : 0, hash);
+  FrameCache& c = Cache();
+  bool verify_hit = false;
+  std::array<uint8_t, kBytesPerFrameChannel * 2> verify_pcm;
+  if (keyed) {
+    std::lock_guard<std::mutex> lock(c.mutex);
+    if (FrameNode* hit = FindNode(c, key, format, cache_prev_packet_.data(), prev_size, data, uint32_t(size),
+                                  pcm_bytes)) {
+      if (verify) {
+        std::memcpy(verify_pcm.data(), hit->pcm(), pcm_bytes);
+        verify_hit = true;
+      } else {
+        std::memcpy(decoded_frame_.data(), hit->pcm(), pcm_bytes);
+        hit->referenced = 1;
+        ++c.answered;
+        if (fresh) ++c.fresh;
+        CacheKeepPrev(data, uint32_t(size), hash);
+        cache_prev_first_ = fresh;
+        cache_behind_ = true;
+        return true;
+      }
+    }
+  }
+  bool caught_up = false;
+  if (cache_behind_) {
+    av_packet_->data = cache_prev_packet_.data();
+    av_packet_->size = int(cache_prev_size_);
+    if (prev_first) avcodec_flush_buffers(av_context_);
+    const bool ok = DecodePacket(av_context_, av_packet_, av_frame_);
+    av_packet_->data = data;
+    av_packet_->size = size;
+    cache_behind_ = false;
+    caught_up = true;
+    if (!ok) cache_prev_ = CachePrev::kUnknown;
+  }
+  const bool ok = decode();
+  if (!ok) cache_prev_ = CachePrev::kUnknown;
+  const bool add = ok && keyed && cache_prev_ != CachePrev::kUnknown && !verify_hit;
+  {
+    std::lock_guard<std::mutex> lock(c.mutex);
+    if (caught_up) ++c.caught_up;
+    if (fresh) ++c.fresh;
+    if (!ok) return false;
+    ++c.decoded;
+    if (!keyed) ++c.unkeyed;
+    if (verify_hit) {
+      ++c.verified;
+      if (std::memcmp(decoded_frame_.data(), verify_pcm.data(), pcm_bytes) != 0) {
+        ++c.differ;
+        static std::atomic<uint32_t> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 16)
+          REXAPU_ERROR("xma_frame_cache_verify: context {}: a cached frame differs from FFmpeg's decode", id_);
+      }
+    }
+    if (add) AddNode(c, key, format, cache_prev_packet_.data(), prev_size, data, uint32_t(size), decoded_frame_.data(),
+                     pcm_bytes);
+  }
+  if (cache_prev_ != CachePrev::kUnknown) CacheKeepPrev(data, uint32_t(size), hash);
+  cache_prev_first_ = fresh;
+  return true;
+}
 
 using stream::BitStream;
 
@@ -950,6 +1259,7 @@ void XmaContext::ResetDecoderState() {
   if (av_context_ && av_context_->sample_rate) {
     if (REXCVAR_GET(xma_flush_streams)) {
       avcodec_flush_buffers(av_context_);
+      codec_flushed_ = true;
       VerifyNextFrames();
     } else {  // makes PrepareDecoder reopen the codec on the next decode
       av_context_->sample_rate = 0;
@@ -1663,6 +1973,8 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
       return;
     }
     if (prepared == 1) reopens_.fetch_add(1, std::memory_order_relaxed);
+    const bool fresh = prepared == 1 || decoder_stale_ || codec_flushed_;
+    codec_flushed_ = false;
     if (decoder_stale_) {
       if (prepared == 0) {
         avcodec_flush_buffers(av_context_);
@@ -1675,9 +1987,9 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
     }
     decoder_stale_ = false;
     PreparePacket(packet_info.current_frame_size_, padding_start);
-    decoded = DecodePacket(av_context_, av_packet_, av_frame_);
+    decoded = DecodeFrame(fresh, GetSampleRate(data->sample_rate), bool(data->is_stereo));
     frames_decoded_.fetch_add(1, std::memory_order_relaxed);
-    if (verify_frames_ && decoded) VerifyFlush();
+    if (verify_frames_ && decoded && frame_from_codec_) VerifyFlush();
     if (REXCVAR_GET(xma_trace_buffers) && dumped_ptr_ && traced_frames_ < 2000 &&
         data->GetCurrentInputBufferAddress() == dumped_ptr_) {
       ++traced_frames_;
@@ -1690,8 +2002,6 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
     }
   }
   if (decoded && !quiet) {
-    ConvertFrame(reinterpret_cast<const uint8_t**>(&av_frame_->data), bool(data->is_stereo),
-                 decoded_frame_.data());
     // Diagnostic (audio_dump_xma_s): the whole frame as it comes out of FFmpeg.
     DumpXma(id(), 0, GetSampleRate(data->sample_rate), data->is_stereo ? 2 : 1, decoded_frame_.data(),
               size_t(kBytesPerFrameChannel) << data->is_stereo);
