@@ -946,13 +946,32 @@ struct InlineMerge {
 static InlineMerge g_inline_merge;
 static uint64_t g_inline_merged = 0;
 
+static bool SameDrawRegisters(const uint8_t* a, const uint8_t* b) {
+  constexpr uint32_t kCopyBegin = d3d::kDevRegs2300 - kRegShadowBegin + 4 * 0x18, kCopyEnd = kCopyBegin + 4 * 4;
+  return std::memcmp(a, b, kCopyBegin) == 0 && std::memcmp(a + kCopyEnd, b + kCopyEnd, kRegShadowSize - kCopyEnd) == 0;
+}
+
+static bool ListPrimitive(uint32_t primitive) {
+  return primitive == 4 || primitive == 5 || primitive == 6 || primitive == 13;
+}
+
 static uint32_t ListVertices(uint32_t primitive, uint32_t count) {
+  if (primitive == 13) return count / 4 * 6;
   return primitive == 4 ? count / 3 * 3 : count >= 3 ? (count - 2) * 3 : 0;
 }
 
 static void AppendList(uint8_t* dst, const uint8_t* src, uint32_t primitive, uint32_t count, uint32_t stride) {
   if (primitive == 4) {
     std::memcpy(dst, src, size_t(count / 3 * 3) * stride);
+    return;
+  }
+  if (primitive == 13) {
+    static constexpr uint32_t kCorners[6] = {0, 1, 2, 0, 2, 3};
+    for (uint32_t q = 0; q + 3 < count; q += 4)
+      for (uint32_t corner : kCorners) {
+        std::memcpy(dst, src + size_t(q + corner) * stride, stride);
+        dst += stride;
+      }
     return;
   }
   for (uint32_t k = 0; k + 2 < count; k++) {
@@ -978,13 +997,13 @@ static bool MergeInline(uint32_t index, const uint8_t* data) {
   DrawCommand& p = g_packet.draws[target];
   const uint32_t stride = d.streams[0].stride;
   if (!p.is_inline || p.indexed || d.indexed || !p.inline_size || !stride || p.streams[0].stride != stride) return false;
-  if (d.primitive < 4 || d.primitive > 6 || p.primitive < 4 || p.primitive > 6) return false;
+  if (!ListPrimitive(d.primitive) || !ListPrimitive(p.primitive)) return false;
   if (p.vs_hash != d.vs_hash || p.ps_hash != d.ps_hash || p.fetch != d.fetch || p.vs_consts != d.vs_consts ||
       p.ps_consts != d.ps_consts || p.element_count != d.element_count || p.light_fill != d.light_fill ||
       p.depth_stencil != d.depth_stencil || std::memcmp(p.render_targets, d.render_targets, sizeof(d.render_targets)) ||
       std::memcmp(p.elements, d.elements, d.element_count * sizeof(VertexElement)) ||
       std::memcmp(&p.streams[1], &d.streams[1], (kMaxStreams - 1) * sizeof(StreamBinding)) ||
-      std::memcmp(g_packet.arena.data() + p.regs, g_packet.arena.data() + d.regs, kRegShadowSize))
+      !SameDrawRegisters(g_packet.arena.data() + p.regs, g_packet.arena.data() + d.regs))
     return false;
   const uint64_t frame = GuestFrame();
   const bool merged = g_inline_merge.frame == frame && g_inline_merge.draw == target;

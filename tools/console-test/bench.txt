@@ -13,9 +13,9 @@ cam 0 0
 drawn 300
 wait 5
 pos
-set gtav_native_ab_sweep gtav_native_rect_gs=true|false;gtav_native_record_workers=0|1;gtav_native_record_workers=0|2
+set gtav_native_ab_sweep gtav_native_merge_inline=true|false;guest_sleep_zero_us=0|100;guest_sleep_zero_us=0|300
 mark city
-wait 60
+wait 20
 mark city_sweep
-sweep 1
+sweep 2
 quit
