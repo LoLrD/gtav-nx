@@ -68,6 +68,9 @@ static uint64_t MetalAllocatedBytes() {
 #include <string>
 
 REXCVAR_DECLARE(std::string, gtav_native);
+REXCVAR_DEFINE_BOOL(gtav_native_merge_inline, true, "GTAV",
+                    "Consecutive BeginVertices draws with the same shaders, constants, textures and registers "
+                    "become one triangle list draw (live)");
 REXCVAR_DEFINE_BOOL(gtav_native_snapshot_draws, false, "GTAV",
                     "Copy every draw's vertex and index data at the D3D call instead of reading guest "
                     "memory when the frame is recorded");
@@ -936,8 +939,90 @@ void OnBeginVertices(uint32_t device, uint32_t primitive, uint32_t count, uint32
   g_inline_bytes = count * stride;
 }
 
+struct InlineMerge {
+  uint64_t frame = ~0ull;
+  uint32_t draw = ~0u, capacity = 0;
+};
+static InlineMerge g_inline_merge;
+static uint64_t g_inline_merged = 0;
+
+static uint32_t ListVertices(uint32_t primitive, uint32_t count) {
+  return primitive == 4 ? count / 3 * 3 : count >= 3 ? (count - 2) * 3 : 0;
+}
+
+static void AppendList(uint8_t* dst, const uint8_t* src, uint32_t primitive, uint32_t count, uint32_t stride) {
+  if (primitive == 4) {
+    std::memcpy(dst, src, size_t(count / 3 * 3) * stride);
+    return;
+  }
+  for (uint32_t k = 0; k + 2 < count; k++) {
+    const uint32_t a = primitive == 5 ? 0 : k & 1 ? k + 1 : k;
+    const uint32_t b = primitive == 5 ? k + 1 : k & 1 ? k : k + 1;
+    std::memcpy(dst, src + size_t(a) * stride, stride);
+    std::memcpy(dst + stride, src + size_t(b) * stride, stride);
+    std::memcpy(dst + 2 * size_t(stride), src + size_t(k + 2) * stride, stride);
+    dst += 3 * size_t(stride);
+  }
+}
+
+static bool MergeInline(uint32_t index, const uint8_t* data) {
+  if (!REXCVAR_GET(gtav_native_merge_inline)) return false;
+  auto& commands = g_packet.commands;
+  const size_t n = commands.size();
+  if (n < 2 || commands[n - 1].kind != CommandKind::kDraw || commands[n - 1].index != index ||
+      commands[n - 2].kind != CommandKind::kDraw || commands[n - 2].draw_list != commands[n - 1].draw_list)
+    return false;
+  const uint32_t target = commands[n - 2].index;
+  if (target >= index) return false;
+  DrawCommand& d = g_packet.draws[index];
+  DrawCommand& p = g_packet.draws[target];
+  const uint32_t stride = d.streams[0].stride;
+  if (!p.is_inline || p.indexed || d.indexed || !p.inline_size || !stride || p.streams[0].stride != stride) return false;
+  if (d.primitive < 4 || d.primitive > 6 || p.primitive < 4 || p.primitive > 6) return false;
+  if (p.vs_hash != d.vs_hash || p.ps_hash != d.ps_hash || p.fetch != d.fetch || p.vs_consts != d.vs_consts ||
+      p.ps_consts != d.ps_consts || p.element_count != d.element_count || p.light_fill != d.light_fill ||
+      p.depth_stencil != d.depth_stencil || std::memcmp(p.render_targets, d.render_targets, sizeof(d.render_targets)) ||
+      std::memcmp(p.elements, d.elements, d.element_count * sizeof(VertexElement)) ||
+      std::memcmp(&p.streams[1], &d.streams[1], (kMaxStreams - 1) * sizeof(StreamBinding)) ||
+      std::memcmp(g_packet.arena.data() + p.regs, g_packet.arena.data() + d.regs, kRegShadowSize))
+    return false;
+  const uint64_t frame = GuestFrame();
+  const bool merged = g_inline_merge.frame == frame && g_inline_merge.draw == target;
+  const uint32_t added = ListVertices(d.primitive, d.count);
+  const uint32_t held = merged ? p.count : ListVertices(p.primitive, p.count);
+  if (!added || !held || held + added > 30000) return false;
+  const uint32_t bytes = (held + added) * stride;
+  if (!merged || bytes > g_inline_merge.capacity) {
+    const uint32_t capacity = std::max(bytes * 2, 2048u);
+    const uint32_t at = uint32_t(g_packet.arena.size());
+    uint8_t* dst = g_packet.arena.Grow(capacity);
+    const uint8_t* src = g_packet.arena.data() + p.inline_vertices;
+    if (merged)
+      std::memcpy(dst, src, size_t(held) * stride);
+    else
+      AppendList(dst, src, p.primitive, p.count, stride);
+    p.inline_vertices = at;
+    g_inline_merge = {frame, target, capacity};
+  }
+  AppendList(g_packet.arena.data() + p.inline_vertices + size_t(held) * stride, data, d.primitive, d.count, stride);
+  p.primitive = 4;
+  p.count = held + added;
+  p.inline_size = bytes;
+  p.streams[0].size = bytes;
+  p.fence = d.fence;
+  commands.pop_back();
+  d.count = 0;
+  d.inline_size = 0;
+  g_inline_merged++;
+  return true;
+}
+
 void OnEndVertices() {
   if (g_inline_draw < 0 || size_t(g_inline_draw) >= g_packet.draws.size()) return;
+  if (MergeInline(uint32_t(g_inline_draw), Guest(g_inline_ptr))) {
+    g_inline_draw = -1;
+    return;
+  }
   uint32_t at = g_packet.Push(Guest(g_inline_ptr), g_inline_bytes);
   auto& d = g_packet.draws[size_t(g_inline_draw)];
   d.inline_vertices = at;
@@ -1324,6 +1409,8 @@ void OnCaptureSwap(uint32_t device, uint32_t front_buffer) {
                 kb(g_copy_bytes[0][0]), kb(g_copy_bytes[0][1]), kb(g_copy_bytes[1][0]), kb(g_copy_bytes[1][1]),
                 kb(g_copy_bytes[2][0]), kb(g_copy_bytes[2][1]));
     std::memset(g_copy_bytes, 0, sizeof(g_copy_bytes));
+    REXLOG_INFO("[native] inline draws merged into the previous one per frame: {}", g_inline_merged / 300);
+    g_inline_merged = 0;
   }
   if (++g_buffer_stats.frames % 300 == 0 && g_buffer_stats.runs) {
     REXLOG_INFO("[native] command buffers: {} known, per 300 frames {} runs ({} with nothing recorded), "
