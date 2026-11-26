@@ -3310,6 +3310,7 @@ struct Backend::Impl {
     if (!REXCVAR_GET(gtav_native_rect_gs)) rect_gs = false;
     if (!rect_gs) REXLOG_INFO("[native] no geometry shaders: rect lists expanded on the CPU");
     rect_gs_start = rect_gs;
+    const bool tile_gpu = !rect_gs_capable;
     depth_ps = device->createShader(g_native_depth_ps, sizeof(g_native_depth_ps), "PSDepth", RenderShaderFormat::SPIRV);
     diag_flat_ps = device->createShader(g_native_diag_flat_ps, sizeof(g_native_diag_flat_ps), "PSDiagFlat",
                                         RenderShaderFormat::SPIRV);
@@ -3352,7 +3353,7 @@ struct Backend::Impl {
       memory_pipeline = device->createComputePipeline(cp);
     }
     // Compute colour resolves (tile GPUs): see native_resolve_compute.comp and ComputeResolve.
-    if (!rect_gs && REXCVAR_GET(gtav_native_compute_resolves)) {
+    if (tile_gpu && REXCVAR_GET(gtav_native_compute_resolves)) {
       RenderDescriptorSetBuilder textures, dest;
       textures.begin();
       textures.addTexture(0, kTextureDescriptors);
@@ -3382,7 +3383,7 @@ struct Backend::Impl {
       REXLOG_INFO("[native] compute colour resolves: {}", compute_resolves ? "on" : "unavailable");
     }
     // In-pass colour resolves (tile GPUs): see native_resolve_fetch.frag and FetchResolve.
-    if (!rect_gs && plume::g_colorInputAttachments) {
+    if (tile_gpu && plume::g_colorInputAttachments) {
       RenderDescriptorSetBuilder input, dest;
       input.begin();
       input.addInputAttachment(0);
