@@ -14,6 +14,9 @@
 #include "stats.h"
 
 #include <plume_render_interface.h>
+#ifdef PLUME_DEKO3D
+#include <plume_deko3d.h>
+#endif
 
 #if defined(__SWITCH__)
 #include <switch.h>
@@ -44,6 +47,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <set>
 #include <unordered_map>
 #include <memory>
@@ -121,6 +125,8 @@ REXCVAR_DEFINE_BOOL(gtav_native_hidden, false, "GTAV",
                     "Native renderer: keep every game window hidden (unattended test runs)");
 REXCVAR_DEFINE_STRING(gtav_native_device, "NVIDIA", "GTAV",
                       "Substring of the Vulkan device name the native renderer prefers");
+REXCVAR_DEFINE_BOOL(gtav_native_deko3d, false, "GTAV",
+                    "Switch: draw through deko3d instead of Vulkan (shaders from the dk folder next to spirv)");
 REXCVAR_DEFINE_STRING(gtav_native_spirv_dir, "", "GTAV",
                       "Directory of precompiled shaders (<vs|ps>_<hash>.spv); default derive/native/census1/spirv");
 
@@ -231,7 +237,8 @@ constexpr uint32_t kSwapchainBuffers = 3;
 #ifdef __ANDROID__
 constexpr plume::RenderFormat kSwapchainFormat = plume::RenderFormat::R8G8B8A8_UNORM;
 #else
-constexpr plume::RenderFormat kSwapchainFormat = plume::RenderFormat::B8G8R8A8_UNORM;
+constexpr plume::RenderFormat kSwapchainFormatDefault = plume::RenderFormat::B8G8R8A8_UNORM;
+#define kSwapchainFormat (g_deko3d ? plume::RenderFormat::R8G8B8A8_UNORM : kSwapchainFormatDefault)
 #endif
 
 class Renderer {
@@ -873,10 +880,24 @@ class Renderer {
       return false;
     }
 #endif
-    ApplyMesaEnv();
-    interface_ = plume::CreateVulkanInterface();
+#ifdef PLUME_DEKO3D
+    g_deko3d = REXCVAR_GET(gtav_native_deko3d);
+    if (g_deko3d) {
+      plume::SetDeko3DLogCallback([](const char* message) { REXLOG_INFO("[deko3d] {}", message); });
+      plume::Deko3DSetGpuRegion(false);
+      plume::Deko3DOptions options;
+      options.swapInterval = 0;
+      plume::Deko3DSetOptions(options);
+      plume::Deko3DSetSwapChainSize(1280, 720);
+      interface_ = plume::CreateDeko3DInterface();
+    }
+#endif
+    if (!g_deko3d) {
+      ApplyMesaEnv();
+      interface_ = plume::CreateVulkanInterface();
+    }
     if (!interface_) {
-      REXLOG_ERROR("[native] Plume Vulkan interface creation failed");
+      REXLOG_ERROR("[native] Plume interface creation failed");
       return false;
     }
     std::string preferred;
@@ -1021,6 +1042,7 @@ class Renderer {
   }
 
   void MaybeSavePipelineCache(uint32_t new_pipelines) {
+    if (g_deko3d) return;
     pipelines_since_save_ += new_pipelines;
     auto now = std::chrono::steady_clock::now();
     if (!pipelines_since_save_ ||
@@ -1577,7 +1599,14 @@ class Renderer {
     list_ = present_lists_[slot][pair_[slot]].get();
     list_->begin();
     bool acquired;
-    {
+    if (g_deko3d) {
+      std::promise<bool> done;
+      submitter_.Push([&] {
+        std::lock_guard lock(present_mutex_);
+        done.set_value(swapchain_->acquireTexture(acquires_[slot].get(), &image));
+      });
+      acquired = done.get_future().get();
+    } else {
       std::lock_guard lock(present_mutex_);
       acquired = swapchain_->acquireTexture(acquires_[slot].get(), &image);
     }

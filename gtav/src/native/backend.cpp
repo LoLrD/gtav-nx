@@ -12,6 +12,9 @@
 #include "vertex_layout.h"
 #include "xenos_regs.h"
 #include "paths.h"
+#ifdef PLUME_DEKO3D
+#include <plume_deko3d.h>
+#endif
 #include "shader_compiler.h"
 
 #include "menu.h"
@@ -75,6 +78,34 @@
 #include <vector>
 
 REXCVAR_DECLARE(std::string, gtav_native_spirv_dir);
+
+namespace gtav::native {
+
+inline plume::RenderShaderFormat ShaderFormat() {
+  return g_deko3d ? plume::RenderShaderFormat::DEKO3D : plume::RenderShaderFormat::SPIRV;
+}
+
+inline std::unique_ptr<plume::RenderShader> BuiltinShader(plume::RenderDevice* device, const void* spirv, size_t size,
+                                                          const char* entry, const char* name) {
+  if (!g_deko3d) return device->createShader(spirv, size, entry, plume::RenderShaderFormat::SPIRV);
+  std::string dir = REXCVAR_GET(gtav_native_spirv_dir);
+  if (dir.empty()) dir = DefaultSpirvDir();
+  std::vector<uint8_t> data;
+  if (FILE* f = std::fopen(fmt::format("{}/{}.spv", dir, name).c_str(), "rb")) {
+    std::fseek(f, 0, SEEK_END);
+    data.resize(size_t(std::max(0L, std::ftell(f))));
+    std::fseek(f, 0, SEEK_SET);
+    if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
+    std::fclose(f);
+  }
+  if (data.empty()) {
+    REXLOG_ERROR("[native] deko3d shader {} is missing in {}", name, dir);
+    return nullptr;
+  }
+  return device->createShader(data.data(), data.size(), "main", plume::RenderShaderFormat::DEKO3D);
+}
+
+}  // namespace gtav::native
 REXCVAR_DECLARE(bool, gtav_native_compile);
 REXCVAR_DECLARE(bool, gtav_native_flicker_catch);
 REXCVAR_DEFINE_INT32(gtav_native_dump_rt, 0x2D0, "GTAV",
@@ -493,7 +524,7 @@ REXCVAR_DEFINE_BOOL(gtav_native_vertex_inputs_used, false, "GTAV",
                     "SPIR-V) instead of the declaration plus zero inputs at all 32 locations");
 
 uint32_t SpirvInputsRead(const uint8_t* bytes, size_t size) {
-  if (size < 20 || size % 4) return ~0u;
+  if (g_deko3d || size < 20 || size % 4) return ~0u;
   const uint32_t* w = reinterpret_cast<const uint32_t*>(bytes);
   const size_t n = size / 4;
   if (w[0] != 0x07230203u) return ~0u;
@@ -950,7 +981,7 @@ class SpirvPreload {
               }
               if (name.empty()) break;
               const uint32_t inputs = SpirvInputsRead(data.data(), data.size());
-              auto shader = device->createShader(data.data(), data.size(), "main", RenderShaderFormat::SPIRV);
+              auto shader = device->createShader(data.data(), data.size(), "main", ShaderFormat());
               {
                 std::lock_guard lock(mutex_);
                 creating_.erase(name);
@@ -1066,7 +1097,7 @@ class SpirvPreload {
       uint32_t inputs = ~0u;
       if (!item.data.empty()) {
         inputs = SpirvInputsRead(item.data.data(), item.data.size());
-        shader = device->createShader(item.data.data(), item.data.size(), "main", RenderShaderFormat::SPIRV);
+        shader = device->createShader(item.data.data(), item.data.size(), "main", ShaderFormat());
       }
       std::lock_guard lock(mutex_);
       demanded_.erase(item.name);
@@ -1260,6 +1291,7 @@ uint32_t ShaderOpts() {
 }
 float g_pixel_scale_inv = 1.0f;
 uint32_t SpecConstants(uint32_t spec, RenderSpecConstant out[2]) {
+  if (g_deko3d) return 0;
   out[0] = RenderSpecConstant(0, spec & ~kSpecEarlyTests);
   if (!(spec & kSpecScaled)) return 1;
   out[1] = RenderSpecConstant(1, std::bit_cast<uint32_t>(g_pixel_scale_inv));
@@ -1357,7 +1389,7 @@ class TrimmedVertexShaders {
       if (!data.empty() && std::fread(data.data(), 1, data.size(), f) == data.size()) {
         const std::vector<uint8_t> trimmed = TrimVertexOutputsSpirv(data, keep);
         if (!trimmed.empty())
-          shader = device->createShader(trimmed.data(), trimmed.size(), "main", RenderShaderFormat::SPIRV);
+          shader = device->createShader(trimmed.data(), trimmed.size(), "main", ShaderFormat());
       }
       std::fclose(f);
     }
@@ -1700,7 +1732,7 @@ class PipelineWarmer {
       std::fseek(f, 0, SEEK_SET);
       if (!data.empty() && std::fread(data.data(), 1, data.size(), f) == data.size()) {
         if (early) data = EarlyFragmentTestsSpirv(data);
-        if (!data.empty()) shader = device_->createShader(data.data(), data.size(), "main", RenderShaderFormat::SPIRV);
+        if (!data.empty()) shader = device_->createShader(data.data(), data.size(), "main", ShaderFormat());
         if (pixel && shader) inputs = SpirvInputsRead(data.data(), data.size());
       }
       std::fclose(f);
@@ -2563,8 +2595,7 @@ struct Backend::Impl {
                    RenderFormat format) {
     InvalidateDrawState();
     if (!digits_ps)
-      digits_ps = device->createShader(g_native_digits_ps, sizeof(g_native_digits_ps), "PSDigits",
-                                       RenderShaderFormat::SPIRV);
+      digits_ps = BuiltinShader(device, g_native_digits_ps, sizeof(g_native_digits_ps), "PSDigits", "native_digits_ps");
     if (!digits_pipeline || digits_format != format) {
       RenderGraphicsPipelineDesc desc;
       desc.pipelineLayout = layout.get();
@@ -2625,8 +2656,8 @@ struct Backend::Impl {
     }
     if (!menu_font_descriptor) return;
     if (!menu_vs) {
-      menu_vs = device->createShader(g_native_menu_vs, sizeof(g_native_menu_vs), "VSMenu", RenderShaderFormat::SPIRV);
-      menu_ps = device->createShader(g_native_menu_ps, sizeof(g_native_menu_ps), "PSMenu", RenderShaderFormat::SPIRV);
+      menu_vs = BuiltinShader(device, g_native_menu_vs, sizeof(g_native_menu_vs), "VSMenu", "native_menu_vs");
+      menu_ps = BuiltinShader(device, g_native_menu_ps, sizeof(g_native_menu_ps), "PSMenu", "native_menu_ps");
     }
     if (!menu_pipeline || menu_format != format) {
       RenderGraphicsPipelineDesc desc;
@@ -2988,10 +3019,10 @@ struct Backend::Impl {
   struct MemorySum {
     uint64_t count = 0, bytes = 0;
     void Add(const RenderTexture* t) {
-      if (t) count++, bytes += VulkanMemorySize(t);
+      if (t) count++, bytes += g_deko3d ? 0 : VulkanMemorySize(t);
     }
     void Add(const RenderBuffer* b) {
-      if (b) count++, bytes += VulkanMemorySize(b);
+      if (b) count++, bytes += g_deko3d ? 0 : VulkanMemorySize(b);
     }
     std::string Text() const { return fmt::format("{} ({:.1f} MB)", count, bytes / 1048576.0); }
   };
@@ -3033,7 +3064,7 @@ struct Backend::Impl {
                 guest.Text(), decoded / 1048576.0, arena_blocks, arena_bytes / 1048576.0, arena_used / 1048576.0,
                 targets_sum.Text(), resolves.Text(), present.Text(), resolve_memory.Text(), guest_buffers.Text(),
                 upload_chunks.Text(), vertex_caches.Text(), pending.Text(), pipelines.size(), shaders.size());
-    REXLOG_INFO("[native] device memory: {}", VulkanMemoryReport(device));
+    if (!g_deko3d) REXLOG_INFO("[native] device memory: {}", VulkanMemoryReport(device));
     MemorySum target_idle[3], resolve_idle[3];
     auto idle_slot = [&](uint64_t used) { return frame - used >= 1800 ? 2 : frame - used >= 300 ? 1 : 0; };
     for (const auto& [key, t] : targets) target_idle[idle_slot(t.used_frame)].Add(t.texture.get());
@@ -3376,11 +3407,10 @@ struct Backend::Impl {
     RenderSamplerDesc linear;
     linear.addressU = linear.addressV = linear.addressW = RenderTextureAddressMode::CLAMP;
     blit_sampler = Sampler(linear);
-    blit_vs = device->createShader(g_native_blit_vs, sizeof(g_native_blit_vs), "VSMain", RenderShaderFormat::SPIRV);
-    blit_ps = device->createShader(g_native_blit_ps, sizeof(g_native_blit_ps), "PSMain", RenderShaderFormat::SPIRV);
-    upscale_ready = upscale.Init(device);
-    rectlist_gs = device->createShader(g_native_rectlist_gs, sizeof(g_native_rectlist_gs), "main",
-                                       RenderShaderFormat::SPIRV);
+    blit_vs = BuiltinShader(device, g_native_blit_vs, sizeof(g_native_blit_vs), "VSMain", "native_blit_vs");
+    blit_ps = BuiltinShader(device, g_native_blit_ps, sizeof(g_native_blit_ps), "PSMain", "native_blit_ps");
+    upscale_ready = !g_deko3d && upscale.Init(device);
+    rectlist_gs = BuiltinShader(device, g_native_rectlist_gs, sizeof(g_native_rectlist_gs), "main", "native_rectlist_gs");
     // Metal (MoltenVK) has no geometry shaders: rect lists are expanded on the CPU instead.
     rect_gs_capable = device->getCapabilities().geometryShader;
     rect_gs = rect_gs_capable;
@@ -3390,16 +3420,12 @@ struct Backend::Impl {
     if (!rect_gs) REXLOG_INFO("[native] no geometry shaders: rect lists expanded on the CPU");
     rect_gs_start = rect_gs;
     const bool tile_gpu = !rect_gs_capable;
-    depth_ps = device->createShader(g_native_depth_ps, sizeof(g_native_depth_ps), "PSDepth", RenderShaderFormat::SPIRV);
-    diag_flat_ps = device->createShader(g_native_diag_flat_ps, sizeof(g_native_diag_flat_ps), "PSDiagFlat",
-                                        RenderShaderFormat::SPIRV);
-    alpha_ps = device->createShader(g_native_alpha_ps, sizeof(g_native_alpha_ps), "PSAlpha", RenderShaderFormat::SPIRV);
-    diag_const_ps = device->createShader(g_native_diag_const_ps, sizeof(g_native_diag_const_ps), "PSDiagConst",
-                                         RenderShaderFormat::SPIRV);
-    resolve_ps = device->createShader(g_native_resolve_ps, sizeof(g_native_resolve_ps), "PSResolve",
-                                      RenderShaderFormat::SPIRV);
-    depth_pack_ps = device->createShader(g_native_depth_pack_ps, sizeof(g_native_depth_pack_ps), "PSDepthPack",
-                                         RenderShaderFormat::SPIRV);
+    depth_ps = BuiltinShader(device, g_native_depth_ps, sizeof(g_native_depth_ps), "PSDepth", "native_depth_ps");
+    diag_flat_ps = BuiltinShader(device, g_native_diag_flat_ps, sizeof(g_native_diag_flat_ps), "PSDiagFlat", "native_diag_flat_ps");
+    alpha_ps = BuiltinShader(device, g_native_alpha_ps, sizeof(g_native_alpha_ps), "PSAlpha", "native_alpha_ps");
+    diag_const_ps = BuiltinShader(device, g_native_diag_const_ps, sizeof(g_native_diag_const_ps), "PSDiagConst", "native_diag_const_ps");
+    resolve_ps = BuiltinShader(device, g_native_resolve_ps, sizeof(g_native_resolve_ps), "PSResolve", "native_resolve_ps");
+    depth_pack_ps = BuiltinShader(device, g_native_depth_pack_ps, sizeof(g_native_depth_pack_ps), "PSDepthPack", "native_depth_pack_ps");
     {
       RenderGraphicsPipelineDesc dp;
       dp.pipelineLayout = layout.get();
@@ -3421,15 +3447,17 @@ struct Backend::Impl {
       cb.addPushConstant(0, 0, 36, RenderShaderStageFlag::COMPUTE);
       cb.end();
       memory_layout = cb.create(device);
-      memory_cs = device->createShader(g_native_resolve_memory_cs, sizeof(g_native_resolve_memory_cs),
-                                       "CSResolveToMemory", RenderShaderFormat::SPIRV);
-      RenderComputePipelineDesc cp;
-      cp.pipelineLayout = memory_layout.get();
-      cp.computeShader = memory_cs.get();
-      cp.threadGroupSizeX = 8;
-      cp.threadGroupSizeY = 8;
-      cp.threadGroupSizeZ = 1;
-      memory_pipeline = device->createComputePipeline(cp);
+      if (!g_deko3d) {
+        memory_cs = BuiltinShader(device, g_native_resolve_memory_cs, sizeof(g_native_resolve_memory_cs),
+                                  "CSResolveToMemory", "native_resolve_memory_cs");
+        RenderComputePipelineDesc cp;
+        cp.pipelineLayout = memory_layout.get();
+        cp.computeShader = memory_cs.get();
+        cp.threadGroupSizeX = 8;
+        cp.threadGroupSizeY = 8;
+        cp.threadGroupSizeZ = 1;
+        memory_pipeline = device->createComputePipeline(cp);
+      }
     }
     // Compute colour resolves (tile GPUs): see native_resolve_compute.comp and ComputeResolve.
     if (tile_gpu && REXCVAR_GET(gtav_native_compute_resolves)) {
@@ -3448,8 +3476,7 @@ struct Backend::Impl {
       cb.addPushConstant(0, 0, 40, RenderShaderStageFlag::COMPUTE);
       cb.end();
       compute_resolve_layout = cb.create(device);
-      compute_resolve_cs = device->createShader(g_native_resolve_compute_cs, sizeof(g_native_resolve_compute_cs), "main",
-                                                RenderShaderFormat::SPIRV);
+      compute_resolve_cs = BuiltinShader(device, g_native_resolve_compute_cs, sizeof(g_native_resolve_compute_cs), "main", "native_resolve_compute_cs");
       RenderComputePipelineDesc cp;
       cp.pipelineLayout = compute_resolve_layout.get();
       cp.computeShader = compute_resolve_cs.get();
@@ -3478,8 +3505,7 @@ struct Backend::Impl {
       fb.addPushConstant(0, 2, 20, RenderShaderStageFlag::PIXEL);
       fb.end();
       fetch_layout = fb.create(device);
-      fetch_vs = device->createShader(g_native_resolve_fetch_vs, sizeof(g_native_resolve_fetch_vs), "main",
-                                      RenderShaderFormat::SPIRV);
+      fetch_vs = BuiltinShader(device, g_native_resolve_fetch_vs, sizeof(g_native_resolve_fetch_vs), "main", "native_resolve_fetch_vs");
       const uint32_t* ps[4] = {g_native_resolve_fetch_ps0, g_native_resolve_fetch_ps1, g_native_resolve_fetch_ps2,
                                g_native_resolve_fetch_ps3};
       const size_t ps_size[4] = {sizeof(g_native_resolve_fetch_ps0), sizeof(g_native_resolve_fetch_ps1),
@@ -3490,9 +3516,8 @@ struct Backend::Impl {
       REXLOG_INFO("[native] in-pass colour resolves: {}", fetch_resolves ? "on" : "unavailable");
     }
     {  // ClearAttachment: colour clears as draws (see native_clear.frag), in the draws' layout
-      clear_vs = device->createShader(g_native_resolve_fetch_vs, sizeof(g_native_resolve_fetch_vs), "main",
-                                      RenderShaderFormat::SPIRV);
-      clear_ps = device->createShader(g_native_clear_ps, sizeof(g_native_clear_ps), "main", RenderShaderFormat::SPIRV);
+      clear_vs = BuiltinShader(device, g_native_resolve_fetch_vs, sizeof(g_native_resolve_fetch_vs), "main", "native_resolve_fetch_vs");
+      clear_ps = BuiltinShader(device, g_native_clear_ps, sizeof(g_native_clear_ps), "main", "native_clear_ps");
     }
     RenderGraphicsPipelineDesc dc;
     dc.pipelineLayout = layout.get();
@@ -3504,7 +3529,7 @@ struct Backend::Impl {
     depth_copy_pipeline = device->createGraphicsPipeline(dc);
     {
       std::string dir = REXCVAR_GET(gtav_native_spirv_dir);
-      pipeline_warmer.Start(device, layout.get(), rect_gs ? rectlist_gs.get() : nullptr,
+      if (!g_deko3d) pipeline_warmer.Start(device, layout.get(), rect_gs ? rectlist_gs.get() : nullptr,
                             ExeDir() / "shader_cache" / "pipelines.bin", dir.empty() ? DefaultSpirvDir() : dir);
     }
     return blit_vs && blit_ps && rectlist_gs && depth_copy_pipeline;
@@ -3595,14 +3620,14 @@ struct Backend::Impl {
     if (int got = g_spirv_preload.TakeShader(name, &ready, &data, &inputs); got == 1) {
       shader = std::move(ready);
     } else if (got == 2) {
-      shader = device->createShader(data.data(), data.size(), "main", RenderShaderFormat::SPIRV);
+      shader = device->createShader(data.data(), data.size(), "main", ShaderFormat());
     } else if (g_spirv_preload.KnownMissing(name)) {
     } else if (FILE* f = std::fopen(path.c_str(), "rb")) {
       std::fseek(f, 0, SEEK_END);
       data.resize(size_t(std::ftell(f)));
       std::fseek(f, 0, SEEK_SET);
       if (std::fread(data.data(), 1, data.size(), f) == data.size())
-        shader = device->createShader(data.data(), data.size(), "main", RenderShaderFormat::SPIRV);
+        shader = device->createShader(data.data(), data.size(), "main", ShaderFormat());
       std::fclose(f);
     }
     // Still being compiled (first launch): wait for it rather than skip the draw. The game draws some
@@ -3613,7 +3638,7 @@ struct Backend::Impl {
         data.resize(size_t(std::ftell(f)));
         std::fseek(f, 0, SEEK_SET);
         if (std::fread(data.data(), 1, data.size(), f) == data.size())
-          shader = device->createShader(data.data(), data.size(), "main", RenderShaderFormat::SPIRV);
+          shader = device->createShader(data.data(), data.size(), "main", ShaderFormat());
         std::fclose(f);
       }
     }
@@ -3640,15 +3665,15 @@ struct Backend::Impl {
     if (!inserted) return it->second.get();
     std::string dir = REXCVAR_GET(gtav_native_spirv_dir);
     if (dir.empty()) dir = DefaultSpirvDir();
-    if (FILE* f = std::fopen(fmt::format("{}/ps_{:016X}.spv", dir, hash).c_str(), "rb")) {
+    if (FILE* f = std::fopen(fmt::format("{}/ps_{:016X}{}.spv", dir, hash, g_deko3d ? "_early" : "").c_str(), "rb")) {
       std::fseek(f, 0, SEEK_END);
       std::vector<uint8_t> data(size_t(std::max(0L, std::ftell(f))));
       std::fseek(f, 0, SEEK_SET);
       const bool read = !data.empty() && std::fread(data.data(), 1, data.size(), f) == data.size();
       std::fclose(f);
-      if (read) data = EarlyFragmentTestsSpirv(data);
+      if (read && !g_deko3d) data = EarlyFragmentTestsSpirv(data);
       if (read && !data.empty())
-        it->second = device->createShader(data.data(), data.size(), "main", RenderShaderFormat::SPIRV);
+        it->second = device->createShader(data.data(), data.size(), "main", ShaderFormat());
     }
     return it->second.get();
   }
@@ -4010,7 +4035,7 @@ struct Backend::Impl {
           dec.volume ? RenderTextureDesc::Texture3D(dec.width, dec.height, dec.depth, 1, dec.format)
                      : RenderTextureDesc::Texture2D(dec.width, dec.height, dec.mip_count, dec.format),
           dec.data.size());
-      t.memory = VulkanMemorySize(t.texture.get());
+      t.memory = g_deko3d ? dec.data.size() : VulkanMemorySize(t.texture.get());
       texture_memory_total += t.memory;
       RenderTextureViewDesc view =
           dec.volume ? RenderTextureViewDesc::Texture3D(dec.format) : RenderTextureViewDesc::Texture2D(dec.format);
@@ -4619,7 +4644,7 @@ struct Backend::Impl {
     desc.inputSlots = slots.data();
     desc.inputSlotsCount = uint32_t(slots.size());
     uint32_t live_outputs = ~0u;
-    if (REXCVAR_GET(gtav_native_shader_opt_vs_outputs) && !desc.geometryShader) {
+    if (REXCVAR_GET(gtav_native_shader_opt_vs_outputs) && !desc.geometryShader && !g_deko3d) {
       if (!ps) {
         live_outputs = 0;
       } else if (auto pi = ps_inputs.find(ps); pi != ps_inputs.end()) {
@@ -6157,6 +6182,10 @@ struct Backend::Impl {
     rec.decl = &decl;
     rec.slots = slots;
     rec.rect_cpu = rect_cpu;
+    if (g_deko3d) {
+      rec.words[28] = spec & ~kSpecEarlyTests;
+      rec.words[29] = std::bit_cast<uint32_t>((spec & kSpecScaled) ? g_pixel_scale_inv : 1.0f);
+    }
     prof.Mark(prof.submit);
     return true;
   }
@@ -6655,6 +6684,25 @@ struct Backend::Impl {
         std::memcpy(record, &address, 8);
         std::memcpy(record + 8, fields, sizeof(fields));
       }
+#ifdef PLUME_DEKO3D
+      if (g_deko3d) {
+        uint64_t low = ~0ull, high = 0;
+        for (uint32_t st = 0; st < kMaxStreams; st++)
+          if (raw[st]) low = std::min(low, raw[st]), high = std::max(high, raw[st]);
+        if (high) {
+          low &= ~0xFFull;
+          for (uint32_t location = 0; location < 32; location++) {
+            uint8_t* record = shared_cpu + kIndirectFetchRecords + location * 32;
+            uint64_t address;
+            std::memcpy(&address, record, 8);
+            if (!address) continue;
+            const uint64_t window = (address - low) | 1ull << 32;
+            std::memcpy(record, &window, 8);
+          }
+          plume::Deko3DBindFetchData(list, low, uint32_t(std::min<uint64_t>(high - low + (4u << 20), 0xFFFFFF00ull)));
+        }
+      }
+#endif
     }
     if (rect_cpu && !rect_shared) RectDraw(rc, rec, rect_slot, views);
     views[slot_count] = RenderVertexBufferView(RenderBufferReference(zero_buffer.get()), 256);
@@ -6696,7 +6744,7 @@ struct Backend::Impl {
       std::memcpy(rc.shared_words, rec.words, sizeof(rec.words));
     }
     uint64_t push[3] = {vsc.gpu, psc.gpu, shared.gpu};
-    if (!const_reuse || !ds.push_set || std::memcmp(ds.push, push, sizeof(push)) != 0) {
+    if (!g_deko3d && (!const_reuse || !ds.push_set || std::memcmp(ds.push, push, sizeof(push)) != 0)) {
       list->setGraphicsPushConstants(0, push, 0, sizeof(push));
       std::memcpy(ds.push, push, sizeof(push));
       ds.push_set = true;

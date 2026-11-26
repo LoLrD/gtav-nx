@@ -2213,12 +2213,12 @@ void ShaderRecompiler::addKillSkip()
 
     specConstantsMask |= SPEC_CONSTANT_KILL_SKIP;
 
-    std::string live = "\n\tuint killLive = 1;\n";
+    std::string live = "\n\tuint killLive = 1;\n#ifndef GTAV_DEKO3D\n";
     live += "\t[branch] if (g_SpecConstants() & SPEC_CONSTANT_KILL_SKIP)\n\t{\n";
     live += fmt::format("\t\tkillLive = ({}({})) ? 0u : 1u;\n", predicate, out.substr(condition, conditionEnd - condition));
     live += "\t\tkillLive |= QuadReadAcrossX(killLive);\n";
     live += "\t\tkillLive |= QuadReadAcrossY(killLive);\n";
-    live += "\t}";
+    live += "\t}\n#endif\n";
 
     out.insert(end, "\t[branch] if (killLive != 0)\n\t{\n");
     out.insert(start, live);

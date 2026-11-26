@@ -19,6 +19,8 @@ struct ImDrawData;
 
 namespace gtav::native {
 
+inline bool g_deko3d = false;
+
 struct FramePacket;
 class DeferredCommandList;
 

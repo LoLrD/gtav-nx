@@ -158,6 +158,7 @@ namespace plume {
         virtual void setScissors(const RenderRect *scissorRects, uint32_t count) = 0;
         virtual void setFramebuffer(const RenderFramebuffer *framebuffer) = 0;
         virtual void setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) = 0;
+        virtual void setStencilReference(uint32_t reference) { }
         virtual void clearColor(uint32_t attachmentIndex = 0, RenderColor colorValue = RenderColor(), const RenderRect *clearRects = nullptr, uint32_t clearRectsCount = 0) = 0;
         virtual void clearDepthStencil(bool clearDepth = true, bool clearStencil = true, float depthValue = 1.0f, uint32_t stencilValue = 0, const RenderRect *clearRects = nullptr, uint32_t clearRectsCount = 0) = 0;
         virtual void copyBufferRegion(RenderBufferReference dstBuffer, RenderBufferReference srcBuffer, uint64_t size) = 0;
@@ -247,6 +248,8 @@ namespace plume {
     struct RenderQueryPool {
         virtual ~RenderQueryPool() { }
         virtual void queryResults() = 0;
+        virtual bool queryResults(uint32_t count) { (void)count; queryResults(); return false; }
+        virtual bool partialResults() const { return false; }
         virtual const uint64_t *getResults() const = 0;
         virtual uint32_t getCount() const = 0;
     };

@@ -171,6 +171,13 @@ namespace plume {
         BC7_UNORM,
         BC7_UNORM_SRGB,
         B5G6R5_UNORM,  // 16-bit colour (iOS: opaque DXT1 decoded on the CPU)
+        S8_UINT,
+        D24_UNORM_S8_UINT,
+        R10G10B10A2_UNORM,
+        R11G11B10_FLOAT,
+        R5G6B5_UNORM,
+        R5G5B5A1_UNORM,
+        R4G4B4A4_UNORM,
         MAX
     };
 
@@ -210,7 +217,8 @@ namespace plume {
         UNKNOWN,
         NONE,
         FRONT,
-        BACK
+        BACK,
+        FRONT_AND_BACK
     };
 
     enum class RenderFrontFace {
@@ -385,7 +393,8 @@ namespace plume {
         UNKNOWN,
         DXIL,
         SPIRV,
-        METAL
+        METAL,
+        DEKO3D
     };
 
     enum class RenderRaytracingPipelineLibrarySymbolType {
@@ -435,7 +444,8 @@ namespace plume {
             ACCELERATION_STRUCTURE_SCRATCH = 1U << 7,
             SHADER_BINDING_TABLE = 1U << 8,
             UNORDERED_ACCESS = 1U << 9,
-            DEVICE_ADDRESSABLE = 1U << 10
+            DEVICE_ADDRESSABLE = 1U << 10,
+            HOST_CACHED = 1U << 11
         };
     };
 
@@ -577,6 +587,9 @@ namespace plume {
         case RenderFormat::R16_TYPELESS:
         case RenderFormat::R16_FLOAT:
         case RenderFormat::B5G6R5_UNORM:
+        case RenderFormat::R5G6B5_UNORM:
+        case RenderFormat::R5G5B5A1_UNORM:
+        case RenderFormat::R4G4B4A4_UNORM:
         case RenderFormat::D16_UNORM:
         case RenderFormat::R16_UNORM:
         case RenderFormat::R16_UINT:
@@ -588,6 +601,7 @@ namespace plume {
         case RenderFormat::R8_UINT:
         case RenderFormat::R8_SNORM:
         case RenderFormat::R8_SINT:
+        case RenderFormat::S8_UINT:
             return 1;
         case RenderFormat::BC1_UNORM:
         case RenderFormat::BC1_UNORM_SRGB:
@@ -650,6 +664,9 @@ namespace plume {
         case RenderFormat::R32_TYPELESS:
         case RenderFormat::D32_FLOAT:
         case RenderFormat::D32_FLOAT_S8_UINT:
+        case RenderFormat::D24_UNORM_S8_UINT:
+        case RenderFormat::R10G10B10A2_UNORM:
+        case RenderFormat::R11G11B10_FLOAT:
         case RenderFormat::R32_FLOAT:
         case RenderFormat::R32_UINT:
         case RenderFormat::R32_SINT:
@@ -661,6 +678,9 @@ namespace plume {
         case RenderFormat::R16_TYPELESS:
         case RenderFormat::R16_FLOAT:
         case RenderFormat::B5G6R5_UNORM:
+        case RenderFormat::R5G6B5_UNORM:
+        case RenderFormat::R5G5B5A1_UNORM:
+        case RenderFormat::R4G4B4A4_UNORM:
         case RenderFormat::D16_UNORM:
         case RenderFormat::R16_UNORM:
         case RenderFormat::R16_UINT:
@@ -671,6 +691,7 @@ namespace plume {
         case RenderFormat::R8_UINT:
         case RenderFormat::R8_SNORM:
         case RenderFormat::R8_SINT:
+        case RenderFormat::S8_UINT:
             return 1;
         case RenderFormat::BC1_TYPELESS:
         case RenderFormat::BC1_UNORM:
@@ -705,6 +726,7 @@ namespace plume {
         case RenderFormat::D16_UNORM:
         case RenderFormat::D32_FLOAT:
         case RenderFormat::D32_FLOAT_S8_UINT:
+        case RenderFormat::D24_UNORM_S8_UINT:
             return true;
         default:
             return false;
@@ -712,7 +734,8 @@ namespace plume {
     }
 
     constexpr bool RenderFormatIsStencil(RenderFormat format) {
-        return format == RenderFormat::D32_FLOAT_S8_UINT;
+        return format == RenderFormat::D32_FLOAT_S8_UINT || format == RenderFormat::D24_UNORM_S8_UINT ||
+               format == RenderFormat::S8_UINT;
     }
 
     constexpr RenderTextureViewDimension RenderTextureDimensionToView(const RenderTextureDimension dimension) {
@@ -1300,6 +1323,7 @@ namespace plume {
         float depthBiasClamp = 0.0f;
         float slopeScaledDepthBias = 0.0f;
         bool dynamicDepthBiasEnabled = false;
+        bool dynamicStencilReferenceEnabled = false;
         bool depthEnabled = false;
         bool depthWriteEnabled = false;
         bool stencilEnabled = false;

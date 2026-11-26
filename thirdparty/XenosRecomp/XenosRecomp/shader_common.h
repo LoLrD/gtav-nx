@@ -34,9 +34,13 @@ struct PushConstants
     uint64_t SharedConstants;
 };
 
+#ifdef GTAV_DEKO3D
+static const PushConstants g_PushConstants = {0, 0, 0};
+#else
 [[vk::push_constant]] ConstantBuffer<PushConstants> g_PushConstants;
 
 [[vk::constant_id(0)]] const uint g_SpecConstants = 0;
+#endif
 
 struct XenosConstantsVertex { float4 v[256]; };
 struct XenosConstantsPixel { float4 v[256]; };
@@ -45,7 +49,11 @@ struct XenosConstantsShared { uint4 v[128]; };
 [[vk::binding(1, 4)]] ConstantBuffer<XenosConstantsPixel> g_UboPixel;
 [[vk::binding(2, 4)]] ConstantBuffer<XenosConstantsShared> g_UboShared;
 
+#ifdef GTAV_DEKO3D
+#define XENOS_UBO true
+#else
 #define XENOS_UBO ((g_SpecConstants & SPEC_CONSTANT_CONSTANTS_UBO) != 0)
+#endif
 #define XENOS_SHARED_UINT(B) g_UboShared.v[(B) / 16][((B) % 16) / 4]
 #define XENOS_SHARED_FLOAT(B) asfloat(g_UboShared.v[(B) / 16][((B) % 16) / 4])
 #define XENOS_SHARED_FLOAT2(B) float2(XENOS_SHARED_FLOAT(B), XENOS_SHARED_FLOAT((B) + 4))
@@ -60,9 +68,14 @@ struct XenosConstantsShared { uint4 v[128]; };
 #define g_AlphaFunc                (XENOS_UBO ? XENOS_SHARED_UINT(552) : vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 552))
 #define g_ColorScale(INDEX)        (XENOS_UBO ? asfloat(g_UboShared.v[35 + (INDEX)]) : vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 560 + (INDEX) * 16))
 // Host pixels per guest pixel, inverted (render scale below 1): vPos stays in guest pixels.
+#ifdef GTAV_DEKO3D
+#define g_PixelScaleInv XENOS_SHARED_FLOAT(628)
+#define g_SpecConstants() XENOS_SHARED_UINT(624)
+#else
 [[vk::constant_id(1)]] const float g_PixelScaleInv = 1.0;
 
 #define g_SpecConstants() g_SpecConstants
+#endif
 
 #else
 
@@ -342,10 +355,14 @@ float4 tfetchR11G11B10(uint4 value)
 float4 tfetchTexcoord(uint swappedTexcoords, float4 value, uint semanticIndex)
 {
     bool swapped;
+#ifdef GTAV_DEKO3D
+    swapped = (swappedTexcoords & (1u << semanticIndex)) != 0;
+#else
     [branch] if (g_SpecConstants() & SPEC_CONSTANT_TEXCOORD_MASK32)
         swapped = (swappedTexcoords & (1u << semanticIndex)) != 0;
     else
         swapped = (swappedTexcoords & (1ull << semanticIndex)) != 0;
+#endif
     return swapped ? value.yxwz : value;
 }
 
@@ -377,8 +394,25 @@ float vfetchFraction(uint value, uint width, bool isSigned, bool isInteger, bool
     return max(float(s) / float((1u << (width - 1)) - 1), -1.0);
 }
 
+#ifdef GTAV_DEKO3D
+[[vk::binding(15, 15)]] ByteAddressBuffer g_DkAddressWindow;
+#define XENOS_VFETCH_WORD(A) g_DkAddressWindow.Load(A)
+#else
+#define XENOS_VFETCH_WORD(A) vk::RawBufferLoad<uint>(A)
+#endif
+
 float4 vfetchIndirect(uint location, float index, bool rounded)
 {
+#ifdef GTAV_DEKO3D
+    uint4 record = g_UboShared.v[48 + location * 2];
+    if ((record.x | record.y) == 0)
+        return float4(0.0, 0.0, 0.0, 1.0);
+    uint stride = record.z;
+    int offset = int(record.w);
+    uint type = g_UboShared.v[49 + location * 2].x;
+    uint endian = record.x & 3;
+    uint base = record.x & ~3u;
+#else
     uint64_t record = g_PushConstants.SharedConstants + 768 + location * 32;
     uint64_t base = vk::RawBufferLoad<uint64_t>(record, 8);
     if (base == 0)
@@ -386,13 +420,18 @@ float4 vfetchIndirect(uint location, float index, bool rounded)
     uint stride = vk::RawBufferLoad<uint>(record + 8);
     int offset = vk::RawBufferLoad<int>(record + 12);
     uint type = vk::RawBufferLoad<uint>(record + 16);
-    uint format = type & 0x3F;
-    bool isSigned = (type & 0x100) != 0, isInteger = (type & 0x200) != 0, noZero = false;
     uint endian = uint(base & 3);
     base &= ~3ull;
+#endif
+    uint format = type & 0x3F;
+    bool isSigned = (type & 0x100) != 0, isInteger = (type & 0x200) != 0, noZero = false;
     int element = int(floor(rounded ? index + 0.5 : index));
+#ifdef GTAV_DEKO3D
+    uint address = base + uint((element * int(stride) + offset) * 4);
+#else
     uint64_t address = base + uint64_t(int64_t(element * int(stride) + offset) * 4);
-    uint w0 = vfetchSwap(vk::RawBufferLoad<uint>(address), endian);
+#endif
+    uint w0 = vfetchSwap(XENOS_VFETCH_WORD(address), endian);
     float4 r = float4(0.0, 0.0, 0.0, 1.0);
     switch (format)
     {
@@ -414,7 +453,7 @@ float4 vfetchIndirect(uint location, float index, bool rounded)
         break;
     case 26: // k_16_16_16_16
     {
-        uint w1 = vfetchSwap(vk::RawBufferLoad<uint>(address + 4), endian);
+        uint w1 = vfetchSwap(XENOS_VFETCH_WORD(address + 4), endian);
         r = float4(vfetchFraction(w0 & 0xFFFF, 16, isSigned, isInteger, noZero),
                    vfetchFraction(w0 >> 16, 16, isSigned, isInteger, noZero),
                    vfetchFraction(w1 & 0xFFFF, 16, isSigned, isInteger, noZero),
@@ -426,7 +465,7 @@ float4 vfetchIndirect(uint location, float index, bool rounded)
         break;
     case 32: // k_16_16_16_16_FLOAT
     {
-        uint w1 = vfetchSwap(vk::RawBufferLoad<uint>(address + 4), endian);
+        uint w1 = vfetchSwap(XENOS_VFETCH_WORD(address + 4), endian);
         r = f16tof32(uint4(w0 & 0xFFFF, w0 >> 16, w1 & 0xFFFF, w1 >> 16));
         break;
     }
@@ -436,9 +475,9 @@ float4 vfetchIndirect(uint location, float index, bool rounded)
     {
         uint count = format - 32;
         r.x = isSigned ? float(int(w0)) : float(w0);
-        if (count > 1) { uint w = vfetchSwap(vk::RawBufferLoad<uint>(address + 4), endian); r.y = isSigned ? float(int(w)) : float(w); }
-        if (count > 2) { uint w = vfetchSwap(vk::RawBufferLoad<uint>(address + 8), endian); r.z = isSigned ? float(int(w)) : float(w); }
-        if (count > 3) { uint w = vfetchSwap(vk::RawBufferLoad<uint>(address + 12), endian); r.w = isSigned ? float(int(w)) : float(w); }
+        if (count > 1) { uint w = vfetchSwap(XENOS_VFETCH_WORD(address + 4), endian); r.y = isSigned ? float(int(w)) : float(w); }
+        if (count > 2) { uint w = vfetchSwap(XENOS_VFETCH_WORD(address + 8), endian); r.z = isSigned ? float(int(w)) : float(w); }
+        if (count > 3) { uint w = vfetchSwap(XENOS_VFETCH_WORD(address + 12), endian); r.w = isSigned ? float(int(w)) : float(w); }
         break;
     }
     case 36: // k_32_FLOAT
@@ -448,9 +487,9 @@ float4 vfetchIndirect(uint location, float index, bool rounded)
     {
         uint count = format == 57 ? 3 : format - 35;
         r.x = asfloat(w0);
-        if (count > 1) r.y = asfloat(vfetchSwap(vk::RawBufferLoad<uint>(address + 4), endian));
-        if (count > 2) r.z = asfloat(vfetchSwap(vk::RawBufferLoad<uint>(address + 8), endian));
-        if (count > 3) r.w = asfloat(vfetchSwap(vk::RawBufferLoad<uint>(address + 12), endian));
+        if (count > 1) r.y = asfloat(vfetchSwap(XENOS_VFETCH_WORD(address + 4), endian));
+        if (count > 2) r.z = asfloat(vfetchSwap(XENOS_VFETCH_WORD(address + 8), endian));
+        if (count > 3) r.w = asfloat(vfetchSwap(XENOS_VFETCH_WORD(address + 12), endian));
         return r;  // exp_adjust does not apply to float formats
     }
     }

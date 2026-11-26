@@ -83,7 +83,8 @@ elseif(WIN32)
 endif()
 
 if(CMAKE_C_FLAGS MATCHES "__SWITCH__" OR CMAKE_CXX_FLAGS MATCHES "__SWITCH__")
-    list(APPEND PLUME_SOURCES plume_switch_loader.c)
+    list(APPEND PLUME_SOURCES plume_switch_loader.c plume_deko3d.cpp plume_deko3d_commands.cpp plume_deko3d_stubs.cpp)
+    set(PLUME_DEKO3D ON)
 endif()
 
 # Create target
@@ -101,6 +102,12 @@ if(WIN32)
     target_include_directories(plume PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/contrib/D3D12MemoryAllocator/include
     )
+endif()
+
+if(PLUME_DEKO3D)
+    target_compile_definitions(plume PUBLIC PLUME_DEKO3D=1)
+    target_link_libraries(plume PUBLIC deko3d nx)
+    target_link_options(plume PUBLIC "LINKER:--wrap=nvioctlChannel_KickoffPb")
 endif()
 
 if(PLUME_SDL2_VULKAN_ENABLED)

@@ -6,6 +6,9 @@
 | [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) v0.10.0 by Tom Clay, with portions from [Xenia](https://xenia.jp) | `sdk/` | BSD-3-Clause (`sdk/LICENSE`) |
 | [masseffect-nx](https://github.com/nebadasSwifty/masseffect-nx) by NebadasSwifty | the Switch fork of the SDK in `sdk/` (see `sdk/UPSTREAM.md`), `tools/console-test/` | GPL-3.0; SDK changes under the SDK's BSD-3-Clause |
 | [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) by ChanseyIsTheBest | the decoded XMA frame cache in `sdk/src/audio/xma_context.cpp`, from its `sdk/` | BSD-3-Clause |
+| plume's deko3d back end from [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (banjo-nx) by ChanseyIsTheBest | `thirdparty/plume/plume_deko3d*`, `thirdparty/plume/uam_api.h` | MIT, as plume |
+| The deko3d GLSL converter from [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) by ChanseyIsTheBest | `tools/switch/deko3d_glsl.py` | GPL-3.0 |
+| [deko3d](https://github.com/devkitPro/deko3d) by fincs (devkitPro) | linked into the NRO | zlib |
 | Horizon (Switch) layer of the SDK by [StevensND](https://github.com/StevensND) | `sdk/src/**/*_switch.*`, `sdk/src/ui/switch_*.cpp`, `sdk/cmake/rexglue_switch.cmake` | BSD-3-Clause |
 | Scripts by [StevensND](https://github.com/StevensND) | `tools/fetch_thirdparty.py` | GPL-3.0 |
 | [mesa-switch](https://github.com/danfromtico/mesa-switch) (Mesa NVK and NAK for Horizon) by danfromtico, NaGaa95 and StevensND, with the masseffect-nx patch | `mesa/`; the driver is built from it and linked into the NRO | MIT |
