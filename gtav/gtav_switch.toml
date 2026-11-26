@@ -85,6 +85,7 @@ gtav_native_texture_memory_mb = 384
 gtav_native_pipeline_cache_save_s = 180
 gtav_native_preload_all_shaders = false
 gtav_native_lazy_shaders = true
+gtav_native_new_texture_ms = 4.0
 gtav_native_pipeline_wait_ms = 0
 gtav_native_hold_lost_frames = false
 gtav_native_upload_chunk_mb = 32

@@ -393,6 +393,9 @@ REXCVAR_DEFINE_BOOL(gtav_native_preload_all_shaders, true, "GTAV",
                     "Read every SPIR-V file at start and create its shader module ahead of use (the modules stay "
                     "in memory); off: only the shaders of the pipelines from earlier runs (shader_cache/pipelines.bin), "
                     "the others are read when first drawn");
+REXCVAR_DEFINE_DOUBLE(gtav_native_new_texture_ms, 0.0, "GTAV",
+                      "A frame creates new guest textures for this long; the draws of the ones left over are "
+                      "skipped until a later frame creates them (0: no limit)");
 REXCVAR_DEFINE_BOOL(gtav_native_lazy_shaders, false, "GTAV",
                     "Read and create a shader that is not in memory yet on a worker thread (its draws are "
                     "skipped until it is ready) instead of stalling the frame");
@@ -2160,6 +2163,8 @@ struct Backend::Impl {
   std::array<std::pair<uint64_t, RenderTarget*>, 16> target_memo{};
   std::array<std::pair<uint64_t, RenderShader*>, 64> shader_memo{};
   bool shader_pending = false;
+  bool texture_pending = false;
+  double new_texture_ms = 0;
   std::unordered_set<uint64_t> depth_formats_seen;  // diagnostic log of depth target variants
   uint64_t last_depth_seen = ~0ull;
   RenderCommandList* grow_list = nullptr;  // the frame's command list (Target copies grown targets on it)
@@ -3868,6 +3873,20 @@ struct Backend::Impl {
     t.used_frame = frame;
     tprof.lookups++;
     if (t.failed) return dim == 2 ? kNull3D : kNull2D;
+    if (const double budget = REXCVAR_GET(gtav_native_new_texture_ms);
+        !t.texture && budget > 0 && new_texture_ms >= budget && !dumping) {
+      texture_pending = true;
+      if (resolved) *resolved = kUnmemoizable;
+      return dim == 2 ? kNull3D : kNull2D;
+    }
+    struct NewTimer {
+      double* acc;
+      std::chrono::steady_clock::time_point t0;
+      ~NewTimer() {
+        if (acc) *acc += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      }
+    } new_timer{t.texture ? nullptr : &new_texture_ms,
+                t.texture ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now()};
     // Guest memory changes under a cached texture, and the emulator's write watches see every
     // change: the CPU rewrites some textures in place (vehicle damage maps, 128x128 32_FLOAT), and
     // streaming recycles same-size slots, so another texture arrives at the same address with the
@@ -5768,6 +5787,7 @@ struct Backend::Impl {
     std::array<RenderTexture*, 32> slot_tex;
     uint32_t* sc = nullptr;
     if (!fetch_cached) slots = sc = NewSlotBlock();
+    texture_pending = false;
     for (uint32_t slot = 0; slot < 32 && !fetch_cached; slot++) {
       sc[0 * 32 + slot] = kNull2D;
       sc[1 * 32 + slot] = kNull3D;
@@ -5834,6 +5854,10 @@ struct Backend::Impl {
     if (bm && !block_memoizable) {
       bm->generation = 0;
       bm = nullptr;
+    }
+    if (texture_pending) {
+      stat_skipped++;
+      return false;
     }
     if (bm) {  // a block memo miss: remember this block
       bm->tex = slot_tex;
@@ -8164,6 +8188,7 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
   s.notes.clear();
   s.take_notes = REXCVAR_GET(gtav_native_flicker_catch);
   s.t_shader = s.t_pipeline = s.t_texture = s.t_resolve = 0;
+  s.new_texture_ms = 0;
   s.tile_split = 0;
   s.fetch_candidates = 0;
   s.tile_resolves.clear();
