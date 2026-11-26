@@ -1,23 +1,21 @@
 40 settle 60
-cam 0 0
-drawn 120
-wait 2
-set gtav_native_ab_sweep gtav_native_shader_opt_ubo=true|false;gtav_native_shader_opt_moves=true|false;gtav_native_shader_opt_texcoord32=true|false;gtav_native_shader_opt_texsize=true|false;gtav_native_shader_opt_kill_skip=true|false;gtav_native_shader_opt_color_mask=true|false;gtav_native_shader_opt_blend_skip=true|false;gtav_native_shader_opt_vs_outputs=true|false;gtav_native_rect_gs=true|false;gtav_native_fsr_bilinear=true|false;gtav_native_fsr_sharpness=-1|0.25
-mark bank
-sweep 1
 killscript flow_controller
 killscript replay_controller
 killscript restrictedareas
 killscript prologue1
 freeroam
+weather EXTRASUNNY
 wait 3
-tp 5240 -5110 84
-wait 5
+tp 195 -933 31
+wait 20
 settle 60
 cam 0 0
-drawn 120
-wait 2
+drawn 300
+wait 5
 pos
-mark street
+set gtav_native_ab_sweep gtav_native_rect_gs=true|false;gtav_native_record_workers=0|1;gtav_native_record_workers=0|2
+mark city
+wait 60
+mark city_sweep
 sweep 1
 quit

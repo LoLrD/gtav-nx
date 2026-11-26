@@ -393,6 +393,9 @@ REXCVAR_DEFINE_BOOL(gtav_native_preload_all_shaders, true, "GTAV",
                     "Read every SPIR-V file at start and create its shader module ahead of use (the modules stay "
                     "in memory); off: only the shaders of the pipelines from earlier runs (shader_cache/pipelines.bin), "
                     "the others are read when first drawn");
+REXCVAR_DEFINE_BOOL(gtav_native_lazy_shaders, false, "GTAV",
+                    "Read and create a shader that is not in memory yet on a worker thread (its draws are "
+                    "skipped until it is ready) instead of stalling the frame");
 REXCVAR_DEFINE_BOOL(gtav_native_async_pipelines, true, "GTAV",
                     "Create new pipelines on worker threads (the draw is skipped until ready) instead of "
                     "stalling the frame");
@@ -963,6 +966,27 @@ class SpirvPreload {
     });
   }
 
+  int Demand(const std::string& name, const std::string& path, RenderDevice* device) {
+    std::lock_guard lock(mutex_);
+    if (modules_.count(name)) return 1;
+    if (failed_.count(name)) return 0;
+    if (creating_.count(name) || demanded_.count(name)) return 3;
+    if (done_ && CompileGeneration() == 0 && !names_.count(name)) return 0;
+    DemandItem item{name, path, {}};
+    if (auto it = files_.find(name); it != files_.end()) {
+      item.data = std::move(it->second);
+      files_.erase(it);
+    }
+    demanded_.insert(name);
+    demand_queue_.push_back(std::move(item));
+    if (!demand_started_) {
+      demand_started_ = true;
+      std::thread([this, device] { DemandLoop(device); }).detach();
+    }
+    demand_cv_.notify_one();
+    return 3;
+  }
+
   // A module created ahead of use (1), or the file's bytes to create it now (2), else 0.
   int TakeShader(const std::string& name, std::unique_ptr<RenderShader>* shader, std::vector<uint8_t>* data,
                  uint32_t* inputs) {
@@ -1013,6 +1037,48 @@ class SpirvPreload {
   }
 
  private:
+  struct DemandItem {
+    std::string name, path;
+    std::vector<uint8_t> data;
+  };
+  void DemandLoop(RenderDevice* device) {
+    for (;;) {
+      DemandItem item;
+      {
+        std::unique_lock lock(mutex_);
+        demand_cv_.wait(lock, [this] { return !demand_queue_.empty(); });
+        item = std::move(demand_queue_.front());
+        demand_queue_.pop_front();
+      }
+      if (item.data.empty()) {
+        if (FILE* f = std::fopen(item.path.c_str(), "rb")) {
+          std::fseek(f, 0, SEEK_END);
+          item.data.resize(size_t(std::max(0L, std::ftell(f))));
+          std::fseek(f, 0, SEEK_SET);
+          if (std::fread(item.data.data(), 1, item.data.size(), f) != item.data.size()) item.data.clear();
+          std::fclose(f);
+        }
+      }
+      std::unique_ptr<RenderShader> shader;
+      uint32_t inputs = ~0u;
+      if (!item.data.empty()) {
+        inputs = SpirvInputsRead(item.data.data(), item.data.size());
+        shader = device->createShader(item.data.data(), item.data.size(), "main", RenderShaderFormat::SPIRV);
+      }
+      std::lock_guard lock(mutex_);
+      demanded_.erase(item.name);
+      if (shader) {
+        modules_[item.name] = std::move(shader);
+        module_inputs_[item.name] = inputs;
+      } else {
+        failed_.insert(item.name);
+      }
+    }
+  }
+  std::deque<DemandItem> demand_queue_;
+  std::unordered_set<std::string> demanded_, failed_;
+  std::condition_variable demand_cv_;
+  bool demand_started_ = false;
   std::once_flag started_;
   std::mutex mutex_;
   std::unordered_map<std::string, std::vector<uint8_t>> files_;
@@ -1346,6 +1412,10 @@ struct PipelineJob {
   RenderSpecConstant specs[2];
   std::unique_ptr<RenderPipeline> result;
   std::atomic<bool> done{false};
+  std::string trim_dir;
+  uint64_t trim_vs = 0;
+  uint32_t trim_keep = 0;
+  bool trim = false;
 };
 
 class PipelineCompiler {
@@ -1386,6 +1456,9 @@ class PipelineCompiler {
         queue_.pop_front();
       }
       auto t0 = std::chrono::steady_clock::now();
+      if (job->trim)
+        if (const RenderShader* trimmed = g_trimmed_vs.Get(device, job->trim_dir, job->trim_vs, job->trim_keep))
+          job->desc.vertexShader = trimmed;
       job->result = device->createGraphicsPipeline(job->desc);
       job->done.store(true, std::memory_order_release);
       double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -2086,6 +2159,7 @@ struct Backend::Impl {
   // erases, and `shaders` keeps its non-null entries.
   std::array<std::pair<uint64_t, RenderTarget*>, 16> target_memo{};
   std::array<std::pair<uint64_t, RenderShader*>, 64> shader_memo{};
+  bool shader_pending = false;
   std::unordered_set<uint64_t> depth_formats_seen;  // diagnostic log of depth target variants
   uint64_t last_depth_seen = ~0ull;
   RenderCommandList* grow_list = nullptr;  // the frame's command list (Target copies grown targets on it)
@@ -3505,6 +3579,10 @@ struct Backend::Impl {
     // shader (shader_compiler.cpp kVariants).
     std::string name = fmt::format("{}_{:016X}{}.spv", pixel ? "ps" : "vs", hash, tile_override ? "_tiles2" : "");
     std::string path = fmt::format("{}/{}", dir, name);
+    if (REXCVAR_GET(gtav_native_lazy_shaders) && !dumping && g_spirv_preload.Demand(name, path, device) == 3) {
+      shader_pending = true;
+      return nullptr;
+    }
     std::unique_ptr<RenderShader> shader;
     std::vector<uint8_t> data;
     std::unique_ptr<RenderShader> ready;
@@ -4529,11 +4607,14 @@ struct Backend::Impl {
         live_outputs = pi->second;
       }
     }
+    const bool async = REXCVAR_GET(gtav_native_async_pipelines) && !dumping;
+    std::string trim_dir;
     if (live_outputs != ~0u) {
-      std::string dir = REXCVAR_GET(gtav_native_spirv_dir);
-      if (dir.empty()) dir = DefaultSpirvDir();
-      if (const RenderShader* trimmed = g_trimmed_vs.Get(device, dir, vs_hash, live_outputs))
-        desc.vertexShader = trimmed;
+      trim_dir = REXCVAR_GET(gtav_native_spirv_dir);
+      if (trim_dir.empty()) trim_dir = DefaultSpirvDir();
+      if (!async)
+        if (const RenderShader* trimmed = g_trimmed_vs.Get(device, trim_dir, vs_hash, live_outputs))
+          desc.vertexShader = trimmed;
     }
     RenderSpecConstant sc(0, spec);
     RenderSpecConstant scs[2];
@@ -4556,8 +4637,12 @@ struct Backend::Impl {
       pipeline_warmer.Note(key, vs_hash, ps ? ps_hash : 0, w.out);
     }
     stat_pipelines_created++;
-    if (REXCVAR_GET(gtav_native_async_pipelines) && !dumping) {
+    if (async) {
       auto job = std::make_shared<PipelineJob>();
+      job->trim = live_outputs != ~0u;
+      job->trim_dir = std::move(trim_dir);
+      job->trim_vs = vs_hash;
+      job->trim_keep = live_outputs;
       job->elements = std::move(elements);
       job->slots = std::move(slots);
       job->spec = sc;
@@ -5561,8 +5646,13 @@ struct Backend::Impl {
         ((d.ps_hash == 0xF1490AFF1455E54Full && REXCVAR_GET(gtav_native_skip_depth_restore)) ||
          REXCVAR_GET(gtav_native_skip_depth_restore_strips)))
       return false;
+    shader_pending = false;
     RenderShader* vs = Shader(d.vs_hash, false);
     RenderShader* ps = Shader(d.ps_hash, true);
+    if (shader_pending) {
+      stat_skipped++;
+      return false;
+    }
     if (!vs || d.count == 0 || d.element_count == 0) {
       stat_skipped++;
       if (!vs && d.count && d.element_count && can_compile_shaders) NoteLost(lost_vs, "vs", d, r);
