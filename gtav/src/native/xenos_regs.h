@@ -32,7 +32,7 @@ inline void Write(uint8_t* shadow, uint32_t reg, uint32_t value) {
   }
 }
 
-inline uint32_t Read(const uint8_t* shadow, uint32_t reg, uint32_t fallback = 0) {
+[[gnu::always_inline]] inline uint32_t Read(const uint8_t* shadow, uint32_t reg, uint32_t fallback = 0) {
   for (const auto& b : kBlocks) {
     if (reg >= b.first_reg && reg < b.first_reg + b.count) {
       const uint8_t* p = shadow + (b.device_offset - kRegShadowBegin) + 4 * (reg - b.first_reg);

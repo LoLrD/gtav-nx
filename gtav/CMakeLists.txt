@@ -521,6 +521,8 @@ endif()
 
 if(REXGLUE_PLATFORM_SWITCH)
     target_compile_definitions(gtav PRIVATE GTAV_SWITCH=1)
+    target_compile_options(gtav PRIVATE -g1)
+    target_link_options(gtav PRIVATE -g1)
     target_sources(gtav PRIVATE src/switch_compat.cpp)
     target_link_options(gtav PRIVATE -Wl,--wrap=pthread_detach)
     if(GTAV_PGO STREQUAL "GENERATE")
