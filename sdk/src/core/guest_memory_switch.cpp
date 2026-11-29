@@ -387,6 +387,8 @@ bool MapWindowRange(State& s, size_t win_off, uint8_t* src, size_t len) {
                                               stop - cur);
         if (R_FAILED(rc)) {
             s.last_result = rc;
+            std::fprintf(stderr, "[gm] svcMapProcessMemory(%p, proc %x, %p, %zx) = %x\n", (void*)(s.base + cur), Proc(),
+                         (void*)(src + (cur - win_off)), stop - cur, rc);
             /*
              * The unmap walks the same way as this loop, so it removes exactly what was
              * mapped, no more and no less.
@@ -653,6 +655,7 @@ bool RexGmCommit(size_t offset, size_t length, RexGmAccess access) {
             return false;
         }
         if (R_FAILED(rc)) {
+            std::fprintf(stderr, "[gm] svcMapProcessCodeMemory(%p, %p, %zx) = %x\n", shadow, (void*)backing, sz, rc);
             free(backing);
             s.last_result = rc;
             return false;
@@ -661,6 +664,7 @@ bool RexGmCommit(size_t offset, size_t length, RexGmAccess access) {
         /* The code alias starts without write access; it has to be opened. */
         rc = svcSetProcessMemoryPermission(Proc(), reinterpret_cast<u64>(shadow), sz, Perm_Rw);
         if (R_FAILED(rc)) {
+            std::fprintf(stderr, "[gm] svcSetProcessMemoryPermission(%p, %zx) = %x\n", shadow, sz, rc);
             svcUnmapProcessCodeMemory(Proc(), reinterpret_cast<u64>(shadow),
                                       reinterpret_cast<u64>(backing), sz);
             free(backing);

@@ -74,6 +74,7 @@ namespace filesystem {
 // headers, but they are libnx.a symbols. C linkage: the namespace does not matter.
 extern "C" int __system_argc;
 extern "C" char** __system_argv;
+extern "C" const char* RexSwitchNroPath(void);
 #endif
 
 std::filesystem::path GetExecutablePath() {
@@ -111,8 +112,8 @@ std::filesystem::path GetExecutablePath() {
   // A first boot died, in Runtime::SetupVfs, with nothing in the log.
   // "/switch/..." does have a root, and newlib resolves it on the default device,
   // which is the SD. It is only stripped if that form can be queried.
-  if (__system_argc > 0 && __system_argv && __system_argv[0] && __system_argv[0][0]) {
-    std::string path = __system_argv[0];
+  {
+    std::string path = RexSwitchNroPath();
     constexpr std::string_view kSdmc = "sdmc:/";
     if (std::string_view(path).starts_with(kSdmc)) {
       std::string rooted = path.substr(kSdmc.size() - 1);

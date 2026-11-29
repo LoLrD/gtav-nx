@@ -39,11 +39,15 @@ const char* RexSwitchLogDir(void) {
     return g_rex_log_dir;
 }
 
-static void RexSwitchInitLogDir(void) {
-    if (__system_argc < 1 || !__system_argv || !__system_argv[0]) {
-        return;
+const char* RexSwitchNroPath(void) {
+    if (__system_argc < 1 || !__system_argv || !__system_argv[0] || !__system_argv[0][0]) {
+        return "sdmc:/switch/gtav-nx/gtav-nx.nro";
     }
-    const char* nro = __system_argv[0];
+    return __system_argv[0];
+}
+
+static void RexSwitchInitLogDir(void) {
+    const char* nro = RexSwitchNroPath();
     const char* bar = strrchr(nro, '/');
     if (!bar) {
         return;

@@ -20,6 +20,7 @@ extern char rex_code_blocks_swap_end[];
 extern char rex_code_blocks_pad_end[];
 extern char rex_code_blocks_hot_end[];
 extern char** __system_argv;
+extern "C" const char* RexSwitchNroPath(void);
 extern int __system_argc;
 u64 RexCodeBlocksSwap(void* ops, u64 count, u64 process);
 const char* RexSwitchCodeBlocksReport(void);
@@ -184,9 +185,8 @@ bool FindKey(const char* path, Mode* mode) {
 
 Mode ReadMode() {
   Mode mode = Mode::kHot;
-  if (__system_argc < 1 || !__system_argv || !__system_argv[0]) return mode;
   char dir[512];
-  std::snprintf(dir, sizeof(dir), "%s", __system_argv[0]);
+  std::snprintf(dir, sizeof(dir), "%s", RexSwitchNroPath());
   char* slash = std::strrchr(dir, '/');
   if (!slash) return mode;
   *slash = '\0';
