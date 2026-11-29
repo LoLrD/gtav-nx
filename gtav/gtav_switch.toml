@@ -107,6 +107,5 @@ gtav_native_ab_sweep = ""
 gtav_native_ab_sweep_seconds = 8
 gtav_debug_commands = true
 gtav_bench_script = ""
-gtav_native_deko3d = true
 gtav_deko3d_merge_barriers = true
 gtav_deko3d_lean_barriers = true

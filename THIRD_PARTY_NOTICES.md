@@ -11,7 +11,6 @@
 | [deko3d](https://github.com/devkitPro/deko3d) by fincs (devkitPro) | linked into the NRO | zlib |
 | Horizon (Switch) layer of the SDK by [StevensND](https://github.com/StevensND) | `sdk/src/**/*_switch.*`, `sdk/src/ui/switch_*.cpp`, `sdk/cmake/rexglue_switch.cmake` | BSD-3-Clause |
 | Scripts by [StevensND](https://github.com/StevensND) | `tools/fetch_thirdparty.py` | GPL-3.0 |
-| [mesa-switch](https://github.com/danfromtico/mesa-switch) (Mesa NVK and NAK for Horizon) by danfromtico, NaGaa95 and StevensND, with the masseffect-nx patch | `mesa/`; the driver is built from it and linked into the NRO | MIT |
 | [plume](https://github.com/renderbag/plume) | `thirdparty/plume/` | MIT |
 | [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) by hedge-dev | `thirdparty/XenosRecomp/` | MIT |
 | [UnleashedRecomp-NX](https://github.com/ChanseyIsTheBest/UnleashedRecomp-NX) | shader translator optimizations in `thirdparty/XenosRecomp/` (constants from uniform buffers, plain moves, texture sizes from constants, colour channel masks, blend skip) | GPL-3.0 |

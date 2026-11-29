@@ -60,11 +60,18 @@ message(STATUS "Plume - SDL3 Vulkan integration: ${PLUME_SDL3_VULKAN_ENABLED}")
 message(STATUS "Plume - D3D12 Agility SDK: ${PLUME_D3D12_AGILITY_SDK_ENABLED}")
 message(STATUS "Plume - Building examples: ${PLUME_BUILD_EXAMPLES}")
 
-# Basic source files that are always included
-set(PLUME_SOURCES
-    plume_vulkan.cpp
-    plume_vulkan.h
-)
+if(CMAKE_C_FLAGS MATCHES "__SWITCH__" OR CMAKE_CXX_FLAGS MATCHES "__SWITCH__")
+    set(PLUME_DEKO3D ON)
+endif()
+
+if(PLUME_DEKO3D)
+    set(PLUME_SOURCES plume_deko3d.cpp plume_deko3d_commands.cpp plume_deko3d_stubs.cpp)
+else()
+    set(PLUME_SOURCES
+        plume_vulkan.cpp
+        plume_vulkan.h
+    )
+endif()
 
 # Platform-specific files
 if(APPLE)
@@ -80,11 +87,6 @@ elseif(WIN32)
         plume_d3d12.h
         ${CMAKE_CURRENT_SOURCE_DIR}/contrib/D3D12MemoryAllocator/src/D3D12MemAlloc.cpp
     )
-endif()
-
-if(CMAKE_C_FLAGS MATCHES "__SWITCH__" OR CMAKE_CXX_FLAGS MATCHES "__SWITCH__")
-    list(APPEND PLUME_SOURCES plume_switch_loader.c plume_deko3d.cpp plume_deko3d_commands.cpp plume_deko3d_stubs.cpp)
-    set(PLUME_DEKO3D ON)
 endif()
 
 # Create target

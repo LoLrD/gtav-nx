@@ -19,7 +19,11 @@ struct ImDrawData;
 
 namespace gtav::native {
 
-inline bool g_deko3d = false;
+#ifdef PLUME_DEKO3D
+inline constexpr bool g_deko3d = true;
+#else
+inline constexpr bool g_deko3d = false;
+#endif
 
 struct FramePacket;
 class DeferredCommandList;
@@ -65,6 +69,7 @@ class Backend {
     double shader_ms, pipeline_ms, texture_ms, resolve_ms;  // time in cache misses / resolves
   };
   FrameStats LastStats() const;
+  std::string TakeSignature();
 
   // GPU ms of the frame FrameComplete just read, by pass group (--gtav_native_pass_gpu_times):
   // dl 12, dl 01, dl 07, dl 0C, resolve copies, the rest. False when that frame had no pass times.

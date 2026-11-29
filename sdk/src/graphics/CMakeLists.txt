@@ -6,6 +6,7 @@
 
 set(REXGPU_XENOS_SOURCES
     plugin_main.cpp
+    null_graphics_system.cpp
 
     # Core GPU types
     flags.cpp

@@ -60,15 +60,13 @@ On macOS or Linux with CMake, Ninja, clang, Python 3 and Docker:
 4. Build the desktop version, which also builds the renderer's own shaders:
    `cmake -S gtav -B build/mac -G Ninja -DCMAKE_BUILD_TYPE=Release -DREXSDK_DIR=$PWD/sdk`, then
    `cmake --build build/mac`.
-5. Build the Switch Vulkan driver once: `mesa/build_mesa_docker.sh` (about an hour, 15 GB; see
-   [mesa/README.md](mesa/README.md)).
-6. Build the NRO: `LTO=ON tools/build_nro.sh`. Without `LTO` a renderer change relinks in under a
+5. Build the NRO: `LTO=ON tools/build_nro.sh`. Without `LTO` a renderer change relinks in under a
    minute.
-7. Build the deko3d shaders (the uam compiler runs in the build image) and pack them into one file:
+6. Build the deko3d shaders (the uam compiler runs in the build image) and pack them into one file:
    `python3 tools/mac/shader_census.py`, then
    `UAM_RUN="docker run --rm -v $PWD:$PWD -w $PWD gtav-nx-build" python3 tools/switch/deko3d_shaders.py`
    and `python3 tools/switch/deko3d_pack.py`.
-8. Copy `tools/console-test/credentials.env.example` to `credentials.env`, set the console's
+7. Copy `tools/console-test/credentials.env.example` to `credentials.env`, set the console's
    address, then run `tools/console-test/upload_data.sh` (your game files) and
    `tools/console-test/deploy.sh --dk` (the NRO, `gtav/gtav_switch.toml` and `dk.pack`).
 
@@ -83,8 +81,6 @@ fetches the logs and prints the sweep as a table.
 - [ReXGlue](https://github.com/rexglue/rexglue-sdk) for the recompiler and SDK;
   [masseffect-nx](https://github.com/nebadasSwifty/masseffect-nx) for the Switch fork of the SDK,
   with the Horizon layer by StevensND (`sdk/UPSTREAM.md`).
-- Mesa NVK for Horizon: [mesa-switch](https://github.com/danfromtico/mesa-switch) by danfromtico,
-  NaGaa95 and StevensND.
 - [plume](https://github.com/renderbag/plume) and
   [XenosRecomp](https://github.com/hedge-dev/XenosRecomp).
 

@@ -31,7 +31,9 @@
 #include <imgui.h>
 #include <xxhash.h>
 #include "byteswap_simd.h"
+#ifndef PLUME_DEKO3D
 #include <plume_vulkan.h>
+#endif
 
 #include <algorithm>
 #include <bitset>
@@ -459,10 +461,15 @@ namespace plume {
 extern bool g_colorInputAttachments;  // plume-gtav.patch
 extern std::atomic<uint32_t> g_statRenderPasses, g_statBarriers;   // plume-gtav.patch
 extern std::atomic<uint64_t> g_statDeviceMemoryAllocs, g_statDeviceMemoryFrees, g_statDeviceMemoryBytes;
+#ifdef PLUME_DEKO3D
+inline uint64_t VulkanMemorySize(const RenderBuffer*) { return 0; }
+inline uint64_t VulkanMemorySize(const RenderTexture*) { return 0; }
+#else
 uint64_t VulkanMemorySize(const RenderBuffer* buffer);
 uint64_t VulkanMemorySize(const RenderTexture* texture);
 void VulkanPoolStats(RenderPool* pool, uint64_t* blocks, uint64_t* block_bytes, uint64_t* allocation_bytes);
 std::string VulkanMemoryReport(RenderDevice* device);
+#endif
 }
 
 namespace gtav::native {
@@ -2743,6 +2750,8 @@ struct Backend::Impl {
 
   // Per-frame stats for the bring-up log.
   uint32_t stat_draws = 0, stat_skipped = 0, stat_pipelines_created = 0, stat_textures = 0, stat_rewritten = 0;
+  uint32_t signature_draws[64] = {};
+  uint64_t signature_sum[64] = {};
   uint32_t stat_early = 0, stat_silent = 0, stat_fills_reused = 0;
   bool fill_resolve_next = false, fill_drawn = false, fill_sig_valid = false;
   uint64_t fill_sig = 0;
@@ -3040,10 +3049,10 @@ struct Backend::Impl {
   struct MemorySum {
     uint64_t count = 0, bytes = 0;
     void Add(const RenderTexture* t) {
-      if (t) count++, bytes += g_deko3d ? 0 : VulkanMemorySize(t);
+      if (t) count++, bytes += VulkanMemorySize(t);
     }
     void Add(const RenderBuffer* b) {
-      if (b) count++, bytes += g_deko3d ? 0 : VulkanMemorySize(b);
+      if (b) count++, bytes += VulkanMemorySize(b);
     }
     std::string Text() const { return fmt::format("{} ({:.1f} MB)", count, bytes / 1048576.0); }
   };
@@ -3077,7 +3086,9 @@ struct Backend::Impl {
       for (const auto& b : p.dead_buffers) pending.Add(b.get());
     }
     uint64_t arena_blocks = 0, arena_bytes = 0, arena_used = 0;
+#ifndef PLUME_DEKO3D
     if (texture_arena) VulkanPoolStats(texture_arena.get(), &arena_blocks, &arena_bytes, &arena_used);
+#endif
     REXLOG_INFO("[native] memory (real allocation sizes): guest textures {} for {:.1f} MB decoded, arena {} blocks "
                 "{:.1f} MB with {:.1f} MB used; render targets {}; resolves {}; upscale and present {}; resolve "
                 "memory {}; guest buffers {}; upload chunks {}; rect and snapshot buffers {}; awaiting free {}; "
@@ -3085,7 +3096,9 @@ struct Backend::Impl {
                 guest.Text(), decoded / 1048576.0, arena_blocks, arena_bytes / 1048576.0, arena_used / 1048576.0,
                 targets_sum.Text(), resolves.Text(), present.Text(), resolve_memory.Text(), guest_buffers.Text(),
                 upload_chunks.Text(), vertex_caches.Text(), pending.Text(), pipelines.size(), shaders.size());
-    if (!g_deko3d) REXLOG_INFO("[native] device memory: {}", VulkanMemoryReport(device));
+#ifndef PLUME_DEKO3D
+    REXLOG_INFO("[native] device memory: {}", VulkanMemoryReport(device));
+#endif
     MemorySum target_idle[3], resolve_idle[3];
     auto idle_slot = [&](uint64_t used) { return frame - used >= 1800 ? 2 : frame - used >= 300 ? 1 : 0; };
     for (const auto& [key, t] : targets) target_idle[idle_slot(t.used_frame)].Add(t.texture.get());
@@ -3206,22 +3219,13 @@ struct Backend::Impl {
 
   std::vector<std::array<float, 2>> descriptor_size = std::vector<std::array<float, 2>>(kTextureDescriptors, {1.0f, 1.0f});
   static std::array<float, 2> ViewSize(const RenderTextureView* view) {
-    uint32_t width, height, mip;
 #ifdef PLUME_DEKO3D
-    if (g_deko3d) {
-      const auto* v = static_cast<const plume::Deko3DTextureView*>(view);
-      width = v->texture->desc.width;
-      height = v->texture->desc.height;
-      mip = v->desc.mipSlice;
-    } else
+    const auto* v = static_cast<const plume::Deko3DTextureView*>(view);
+#else
+    const auto* v = static_cast<const plume::VulkanTextureView*>(view);
 #endif
-    {
-      const auto* v = static_cast<const plume::VulkanTextureView*>(view);
-      width = v->texture->desc.width;
-      height = v->texture->desc.height;
-      mip = v->desc.mipSlice;
-    }
-    return {float(std::max(1u, width >> mip)), float(std::max(1u, height >> mip))};
+    const uint32_t mip = v->desc.mipSlice;
+    return {float(std::max(1u, v->texture->desc.width >> mip)), float(std::max(1u, v->texture->desc.height >> mip))};
   }
   void SetTexture(uint32_t descriptor, RenderTexture* texture, RenderTextureLayout layout, RenderTextureView* view) {
     texture_set->setTexture(descriptor, texture, layout, view);
@@ -4072,7 +4076,11 @@ struct Backend::Impl {
           dec.volume ? RenderTextureDesc::Texture3D(dec.width, dec.height, dec.depth, 1, dec.format)
                      : RenderTextureDesc::Texture2D(dec.width, dec.height, dec.mip_count, dec.format),
           dec.data.size());
-      t.memory = g_deko3d ? dec.data.size() : VulkanMemorySize(t.texture.get());
+#ifdef PLUME_DEKO3D
+      t.memory = dec.data.size();
+#else
+      t.memory = VulkanMemorySize(t.texture.get());
+#endif
       texture_memory_total += t.memory;
       RenderTextureViewDesc view =
           dec.volume ? RenderTextureViewDesc::Texture3D(dec.format) : RenderTextureViewDesc::Texture2D(dec.format);
@@ -6214,6 +6222,13 @@ struct Backend::Impl {
     rec.viewports = std::max(bind_count, 1u);
     rec.vp = vp;
     rec.scissor = diag_no_pixels.Has(cur_draw_list) ? RenderRect(0, 0, 1, 1) : scissor;
+    {
+      const uint32_t key[10] = {uint32_t(d.vs_hash), uint32_t(d.ps_hash), d.count, uint32_t(d.primitive),
+                                uint32_t(vp.x), uint32_t(vp.y), uint32_t(vp.width), uint32_t(std::fabs(vp.height)),
+                                uint32_t(vp.minDepth * 16777216.0f), uint32_t(vp.maxDepth * 16777216.0f)};
+      signature_draws[cur_draw_list & 63]++;
+      signature_sum[cur_draw_list & 63] += Hash(key, sizeof(key), 0);
+    }
     rec.not_issued = diag_no_draws.Has(cur_draw_list) || (diag_half_draws.Has(cur_draw_list) && !(diag_half_count++ & 1));
     front_serial++;
     front_pipeline = pipeline;
@@ -8754,6 +8769,17 @@ bool Backend::LastPassGroups(double ms[kPassGroups]) {
   std::copy(std::begin(impl_->pass_groups), std::end(impl_->pass_groups), ms);
   impl_->pass_groups_valid = false;
   return true;
+}
+
+std::string Backend::TakeSignature() {
+  std::string text;
+  for (uint32_t i = 0; i < 64; i++) {
+    if (impl_->signature_draws[i])
+      text += fmt::format(" {:02X}:{}:{:04X}", i, impl_->signature_draws[i], impl_->signature_sum[i] & 0xFFFF);
+    impl_->signature_draws[i] = 0;
+    impl_->signature_sum[i] = 0;
+  }
+  return text;
 }
 
 Backend::FrameStats Backend::LastStats() const {

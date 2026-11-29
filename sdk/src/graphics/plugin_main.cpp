@@ -12,7 +12,10 @@
 #include <string_view>
 
 #include <rex/logging.h>
+#include <rex/cvar.h>
 #include <rex/system/gpu_plugin.h>
+
+#include "null_graphics_system.h"
 
 #if REX_HAS_D3D12
 #include <rex/graphics/d3d12/graphics_system.h>
@@ -38,6 +41,9 @@ extern "C" REX_GPU_PLUGIN_EXPORT rex::system::IGraphicsSystem* rex_gpu_create(
   }
 
   std::string_view backend = info->backend ? info->backend : "any";
+  if (backend == "null") {
+    return new rex::graphics::NullGraphicsSystem();
+  }
 #if REX_HAS_D3D12
   if (backend == "any" || backend == "d3d12") {
     return new rex::graphics::d3d12::D3D12GraphicsSystem();
@@ -48,6 +54,10 @@ extern "C" REX_GPU_PLUGIN_EXPORT rex::system::IGraphicsSystem* rex_gpu_create(
     return new rex::graphics::vulkan::VulkanGraphicsSystem();
   }
 #endif
+#if !REX_HAS_D3D12 && !REX_HAS_VULKAN
+  return new rex::graphics::NullGraphicsSystem();
+#else
   REXLOG_ERROR("rexgpu-xenos: requested backend '{}' is not compiled into this plugin", backend);
   return nullptr;
+#endif
 }

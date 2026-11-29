@@ -126,8 +126,6 @@ REXCVAR_DEFINE_BOOL(gtav_native_hidden, false, "GTAV",
                     "Native renderer: keep every game window hidden (unattended test runs)");
 REXCVAR_DEFINE_STRING(gtav_native_device, "NVIDIA", "GTAV",
                       "Substring of the Vulkan device name the native renderer prefers");
-REXCVAR_DEFINE_BOOL(gtav_native_deko3d, false, "GTAV",
-                    "Switch: draw through deko3d instead of Vulkan (shaders from the dk folder next to spirv)");
 REXCVAR_DEFINE_BOOL(gtav_native_probe_front, false, "GTAV",
                     "Native renderer: gtav_native_probe_frame captures the front buffer of every frame instead of one "
                     "resolve every fourth frame");
@@ -899,8 +897,7 @@ class Renderer {
     }
 #endif
 #ifdef PLUME_DEKO3D
-    g_deko3d = REXCVAR_GET(gtav_native_deko3d);
-    if (g_deko3d) {
+    {
       plume::SetDeko3DLogCallback([](const char* message) { REXLOG_INFO("[deko3d] {}", message); });
       plume::Deko3DSetGpuRegion(false);
       deko_options_.swapInterval = 0;
@@ -912,11 +909,10 @@ class Renderer {
       plume::Deko3DSetSwapChainSize(1280, 720);
       interface_ = plume::CreateDeko3DInterface();
     }
+#else
+    ApplyMesaEnv();
+    interface_ = plume::CreateVulkanInterface();
 #endif
-    if (!g_deko3d) {
-      ApplyMesaEnv();
-      interface_ = plume::CreateVulkanInterface();
-    }
     if (!interface_) {
       REXLOG_ERROR("[native] Plume interface creation failed");
       return false;
@@ -927,7 +923,9 @@ class Renderer {
       if (preferred.empty() && name.find(REXCVAR_GET(gtav_native_device)) != std::string::npos)
         preferred = name;
     }
+#ifndef PLUME_DEKO3D
     LoadPipelineCache();
+#endif
     plume::g_preferredBlockSize = uint64_t(std::max(0, REXCVAR_GET(gtav_native_vma_block_mb))) << 20;
     plume::g_heapSizeOverride = uint64_t(std::max(0, REXCVAR_GET(gtav_native_vma_heap_mb))) << 20;
     device_ = interface_->createDevice(preferred);
@@ -1049,6 +1047,7 @@ class Renderer {
   // millisecond on later runs. Saved periodically (the game exits without unwinding).
   std::filesystem::path PipelineCachePath() { return ExeDir() / "shader_cache" / "vk_pipelines.bin"; }
 
+#ifndef PLUME_DEKO3D
   void LoadPipelineCache() {
     std::vector<uint8_t> data;
     if (FILE* f = std::fopen(PipelineCachePath().string().c_str(), "rb")) {
@@ -1062,8 +1061,10 @@ class Renderer {
     plume::SetVulkanPipelineCacheData(std::move(data));
   }
 
+#endif
+
   void MaybeSavePipelineCache(uint32_t new_pipelines) {
-    if (g_deko3d) return;
+#ifndef PLUME_DEKO3D
     pipelines_since_save_ += new_pipelines;
     auto now = std::chrono::steady_clock::now();
     if (!pipelines_since_save_ ||
@@ -1099,6 +1100,7 @@ class Renderer {
                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
       cache_writing_ = false;
     });
+#endif
   }
   std::atomic<bool> cache_writing_{false};
   std::thread cache_saver_;
@@ -1682,7 +1684,7 @@ class Renderer {
       list_->setScissors(plume::RenderRect(0, 0, int32_t(kShotW), int32_t(kShotH)));
       uint32_t shot_descriptor = front_descriptor;
       if (probe_shot_) {
-        if (REXCVAR_GET(gtav_native_probe_front)) REXLOG_INFO("[native] probe {} at frame {}: the front buffer", probe_count_, frame.index);
+        if (REXCVAR_GET(gtav_native_probe_front)) REXLOG_INFO("[native] probe {} at frame {}: the front buffer, draws{}", probe_count_, frame.index, backend_.TakeSignature());
         else if (probe_count_) shot_descriptor = backend_.ProbeDescriptor(probe_count_ - 1, frame.index);
         else REXLOG_INFO("[native] probe 0 at frame {}: the front buffer", frame.index);
         probe_count_++;
