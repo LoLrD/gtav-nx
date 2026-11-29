@@ -27,7 +27,7 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 | --- | --- |
 | Boot, menus | Work |
 | Gameplay | Prologue and the first mission play through |
-| Rendering | deko3d renderer from the game's translated shaders (`gtav_native_deko3d`; the Vulkan one is still there), scene at 640x360 upscaled to 720p with FSR. The sky flickers outdoors. A flat strip of road sometimes covers the ground outdoors |
+| Rendering | deko3d renderer from the game's translated shaders, scene at 640x360 upscaled to 720p with FSR. The sky flickers outdoors. A flat strip of road sometimes covers the ground outdoors |
 | Audio | Works, with quiet sources cut |
 | Saving | Fixed in code, not confirmed on the console |
 | Memory | Stable around 1.9 GB of the 3.2 GB a homebrew gets |
@@ -37,21 +37,17 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 Handheld, stock clocks (CPU 1020 MHz, GPU 460.8 MHz), three cores. The goal is a stable 30 fps
 without overclocking.
 
-| Place | Draws | Vulkan: GPU / render thread | deko3d: GPU / render thread |
-| --- | --- | --- | --- |
-| Prologue, bank | 500-750 | 25-28.5 ms / 14-23 ms | 25.5-29 ms / 11-17 ms |
-| Prologue, street | 450-1070 | 33-38 ms / 22-26 ms | 39-43 ms / 16-18 ms |
-| Prologue, shoot-out | 940-1150 | 28-32 ms / 27-30 ms | not measured |
-| Los Santos, downtown | 1150-1380 | 24-26 ms / 29-38 ms | not measured |
+| Place | Draws | fps | GPU per frame | Render thread |
+| --- | --- | --- | --- | --- |
+| Prologue, bank | 500-750 | 30 | 25.5-29 ms | 11-17 ms |
+| Prologue, street | 450-1070 | 17-21 | 39-43 ms | 16-18 ms |
+| Los Santos | | not measured | | |
 
-Both with the scene at 640x360 and FSR; the deko3d runs had per-pass GPU timing on, which costs some
-time itself. The GPU is no faster on deko3d (slower outdoors, with its Zcull and depth compression
-still off: `gtav_deko3d_zcull`, `gtav_deko3d_depth_compression`); the render thread is, by a quarter to
-a half, and a prologue run had 17 stalls of 150 ms or more against 54 on Vulkan. The bank holds 30 fps
-on both; the street is 24-28 fps on Vulkan and 17-21 on deko3d.
-
-On deko3d the street frame is 7.5 ms of G-buffer, 5 ms (up to 17) of a multisampled 560-wide pass,
-5.7 ms of FSR, 4-5 ms of deferred lighting and 3-4 ms of post effects.
+Scene at 640x360 with FSR; per-pass GPU timing was on in these runs, which costs some time itself.
+The GPU is the limit outdoors. The street frame is 7.5 ms of G-buffer, 5 ms (up to 17) of a
+multisampled 560-wide pass, 5.7 ms of FSR, 4-5 ms of deferred lighting and 3-4 ms of post effects.
+deko3d's Zcull and depth compression are settings (`gtav_deko3d_zcull`,
+`gtav_deko3d_depth_compression`), off until they are measured.
 
 ## Building
 
