@@ -129,6 +129,10 @@ namespace plume {
         DkGpuAddr gpu = 0;
         uint8_t *cpu = nullptr;
         bool cpuCached = false;
+        // gtav: a piece of the device's buffer heap (chunk >= 0), or a block of its own.
+        int32_t heapChunk = -1;
+        uint32_t heapOffset = 0;
+        uint32_t bytes = 0;
 
         Deko3DBuffer(Deko3DDevice *device, const RenderBufferDesc &desc);
         ~Deko3DBuffer() override;
@@ -465,7 +469,8 @@ namespace plume {
         Deko3DDevice *device = nullptr;
         DkMemBlock block = nullptr;
         std::vector<uint64_t> results;
-        Deko3DQueryPool(Deko3DDevice *device, uint32_t count);
+        bool occlusion = false;  // gtav: the reports are DkCounter_SamplesPassed values, not timestamps
+        Deko3DQueryPool(Deko3DDevice *device, uint32_t count, bool occlusion = false);
         ~Deko3DQueryPool() override;
         void queryResults() override;
         bool queryResults(uint32_t count) override;
@@ -623,6 +628,8 @@ namespace plume {
         void discardTexture(const RenderTexture *texture) override;
         void resetQueryPool(const RenderQueryPool *queryPool, uint32_t queryFirstIndex, uint32_t queryCount) override;
         void writeTimestamp(const RenderQueryPool *queryPool, uint32_t queryIndex) override;
+        void beginOcclusionQuery(const RenderQueryPool *queryPool, uint32_t queryIndex) override;
+        void endOcclusionQuery(const RenderQueryPool *queryPool, uint32_t queryIndex) override;
 
         // banjo-nx: the blend constant (BLEND_FACTOR), which plume has no call for.
         void setBlendConstant(const float rgba[4]);
@@ -881,6 +888,7 @@ namespace plume {
             uint64_t serial;
             Deko3DImageAlloc image;
             DkMemBlock block;
+            Deko3DImageAlloc buffer{};
         };
         std::vector<Retired> retired;
         std::atomic<uint64_t> submitSerial{1};
@@ -912,6 +920,17 @@ namespace plume {
         std::mutex bufferMutex;
         std::map<DkGpuAddr, std::pair<uint32_t, const uint8_t *>> bufferRanges; // GPU address -> size, CPU address
         bool findBuffer(DkGpuAddr address, DkGpuAddr &base, uint32_t &size, const uint8_t *&cpu);
+        // gtav: small buffers are pieces of shared blocks (a block of its own took 4 to 300 ms to make on the console).
+        struct BufferChunk {
+            DkMemBlock block = nullptr;
+            uint32_t size = 0;
+            bool cpuCached = false;
+            std::vector<std::pair<uint32_t, uint32_t>> freeList; // offset, size, sorted by offset
+        };
+        std::mutex bufferHeapMutex;
+        std::vector<BufferChunk> bufferChunks;
+        bool bufferAlloc(uint32_t size, bool cpuCached, Deko3DImageAlloc &out);
+        void retireBuffer(const Deko3DImageAlloc &piece);
 
         Deko3DDevice();
         ~Deko3DDevice() override;
@@ -933,6 +952,7 @@ namespace plume {
         std::unique_ptr<RenderCommandSemaphore> createCommandSemaphore() override;
         std::unique_ptr<RenderFramebuffer> createFramebuffer(const RenderFramebufferDesc &desc) override;
         std::unique_ptr<RenderQueryPool> createQueryPool(uint32_t queryCount) override;
+        std::unique_ptr<RenderQueryPool> createOcclusionQueryPool(uint32_t queryCount) override;
         void setBottomLevelASBuildInfo(RenderBottomLevelASBuildInfo &buildInfo, const RenderBottomLevelASMesh *meshes, uint32_t meshCount, bool preferFastBuild, bool preferFastTrace) override;
         void setTopLevelASBuildInfo(RenderTopLevelASBuildInfo &buildInfo, const RenderTopLevelASInstance *instances, uint32_t instanceCount, bool preferFastBuild, bool preferFastTrace) override;
         void setShaderBindingTableInfo(RenderShaderBindingTableInfo &tableInfo, const RenderShaderBindingGroups &groups, const RenderPipeline *pipeline, RenderDescriptorSet **descriptorSets, uint32_t descriptorSetCount) override;

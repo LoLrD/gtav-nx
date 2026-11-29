@@ -2128,6 +2128,25 @@ namespace plume {
     void Deko3DCommandList::discardTexture(const RenderTexture *) {}
     void Deko3DCommandList::resetQueryPool(const RenderQueryPool *, uint32_t, uint32_t) {}
 
+    void Deko3DCommandList::beginOcclusionQuery(const RenderQueryPool *queryPool, uint32_t queryIndex) {
+        const Deko3DQueryPool *pool = static_cast<const Deko3DQueryPool *>(queryPool);
+        if (!pool || !pool->block || queryIndex >= pool->results.size())
+            return;
+        flushBarriers();
+        // gtav: Maxwell's SAMPLECNT_ENABLE (method 0x545, register 0x1514): the counter only runs with it set.
+        const uint32_t words[2] = {(1u << 29) | (1u << 16) | 0x545u, 1u};
+        dkCmdBufReplayCmds(cmd, words, 2);
+        dkCmdBufResetCounter(cmd, DkCounter_SamplesPassed);
+    }
+
+    void Deko3DCommandList::endOcclusionQuery(const RenderQueryPool *queryPool, uint32_t queryIndex) {
+        const Deko3DQueryPool *pool = static_cast<const Deko3DQueryPool *>(queryPool);
+        if (!pool || !pool->block || queryIndex >= pool->results.size())
+            return;
+        flushBarriers();
+        dkCmdBufReportCounter(cmd, DkCounter_SamplesPassed, dkMemBlockGetGpuAddr(pool->block) + uint64_t(queryIndex) * 16);
+    }
+
     void Deko3DCommandList::writeTimestamp(const RenderQueryPool *queryPool, uint32_t queryIndex) {
         const Deko3DQueryPool *pool = static_cast<const Deko3DQueryPool *>(queryPool);
         if (!pool || !pool->block || queryIndex >= pool->results.size())

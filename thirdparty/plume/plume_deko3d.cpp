@@ -638,6 +638,65 @@ namespace plume {
 
     // ---- Deko3DBuffer
 
+    static constexpr uint32_t BufferChunkSize = 16u << 20;
+    static constexpr uint32_t BufferHeapMax = 2u << 20;
+
+    static void rangeFree(std::vector<std::pair<uint32_t, uint32_t>> &list, uint32_t offset, uint32_t size) {
+        auto it = std::lower_bound(list.begin(), list.end(), std::make_pair(offset, 0u));
+        it = list.insert(it, {offset, size});
+        if (it + 1 != list.end() && it->first + it->second == (it + 1)->first) {
+            it->second += (it + 1)->second;
+            list.erase(it + 1);
+        }
+        if (it != list.begin() && (it - 1)->first + (it - 1)->second == it->first) {
+            (it - 1)->second += it->second;
+            list.erase(it);
+        }
+    }
+
+    bool Deko3DDevice::bufferAlloc(uint32_t size, bool cpuCached, Deko3DImageAlloc &out) {
+        std::lock_guard<std::mutex> lock(bufferHeapMutex);
+        for (int pass = 0; pass < 2; pass++) {
+            for (size_t ci = 0; ci < bufferChunks.size(); ci++) {
+                BufferChunk &c = bufferChunks[ci];
+                if (c.cpuCached != cpuCached)
+                    continue;
+                for (size_t i = 0; i < c.freeList.size(); i++) {
+                    const auto [off, len] = c.freeList[i];
+                    if (size > len)
+                        continue;
+                    if (size == len)
+                        c.freeList.erase(c.freeList.begin() + long(i));
+                    else
+                        c.freeList[i] = {off + size, len - size};
+                    out.block = c.block;
+                    out.offset = off;
+                    out.size = size;
+                    out.chunk = int32_t(ci);
+                    return true;
+                }
+            }
+            if (pass == 0) {
+                BufferChunk c;
+                c.block = makeBlock(BufferChunkSize,
+                                    DkMemBlockFlags_GpuCached | (cpuCached ? DkMemBlockFlags_CpuCached : DkMemBlockFlags_CpuUncached),
+                                    "buffer heap chunk");
+                if (!c.block)
+                    return false;
+                c.size = BufferChunkSize;
+                c.cpuCached = cpuCached;
+                c.freeList.push_back({0, BufferChunkSize});
+                bufferChunks.push_back(std::move(c));
+            }
+        }
+        return false;
+    }
+
+    void Deko3DDevice::retireBuffer(const Deko3DImageAlloc &piece) {
+        std::lock_guard<std::mutex> lock(retireMutex);
+        retired.push_back({submitSerial.load(std::memory_order_acquire), {}, nullptr, piece});
+    }
+
     Deko3DBuffer::Deko3DBuffer(Deko3DDevice *device, const RenderBufferDesc &desc) : device(device), desc(desc) {
         const uint64_t size = std::max<uint64_t>(alignUp64(desc.size, DK_MEMBLOCK_ALIGNMENT), DK_MEMBLOCK_ALIGNMENT);
         if (size > 0xFFFFFFFFull) {
@@ -653,11 +712,19 @@ namespace plume {
         cpuCached = (desc.heapType == RenderHeapType::UPLOAD || desc.heapType == RenderHeapType::READBACK) &&
                     (desc.flags & RenderBufferFlag::HOST_CACHED);
         flags |= cpuCached ? DkMemBlockFlags_CpuCached : DkMemBlockFlags_CpuUncached;
-        block = device->makeBlock(uint32_t(size), flags, "buffer");
+        Deko3DImageAlloc piece;
+        if (size <= BufferHeapMax && device->bufferAlloc(uint32_t(size), cpuCached, piece)) {
+            block = piece.block;
+            heapChunk = piece.chunk;
+            heapOffset = piece.offset;
+        } else {
+            block = device->makeBlock(uint32_t(size), flags, "buffer");
+        }
         if (!block)
             return;
-        gpu = dkMemBlockGetGpuAddr(block);
-        cpu = static_cast<uint8_t *>(dkMemBlockGetCpuAddr(block));
+        bytes = uint32_t(size);
+        gpu = dkMemBlockGetGpuAddr(block) + heapOffset;
+        cpu = static_cast<uint8_t *>(dkMemBlockGetCpuAddr(block)) + heapOffset;
         // No line of the memory (from whatever used it before) may be dirty in the CPU's caches: one written back over the
         // GPU's results later would lose them. The CPU never writes a readback buffer after this.
         // sasrt-nx (2026-11-09, sasrt_rt_cached_export_seeds; port 54): a cached upload buffer the GPU writes too (the
@@ -678,8 +745,11 @@ namespace plume {
                 std::lock_guard<std::mutex> lock(device->bufferMutex);
                 device->bufferRanges.erase(gpu);
             }
-            g_deko3dStats.bufferBytes -= dkMemBlockGetSize(block);
-            device->retire({}, block);
+            g_deko3dStats.bufferBytes -= bytes;
+            if (heapChunk >= 0)
+                device->retireBuffer({block, heapOffset, bytes, heapChunk});
+            else
+                device->retire({}, block);
         }
     }
 
@@ -839,7 +909,8 @@ namespace plume {
         }
         // banjo-nx (2026-10-18): an S8_UINT view of a combined depth/stencil image samples its stencil (an unsigned
         // integer in the red channel), for Renut's depth resolve words.
-        if (viewDesc.format == RenderFormat::S8_UINT && (format == DkImageFormat_ZF32_X24S8 || format == DkImageFormat_Z24S8))
+        if ((viewDesc.format == RenderFormat::S8_UINT || viewDesc.format == RenderFormat::R8_UINT) &&
+            (format == DkImageFormat_ZF32_X24S8 || format == DkImageFormat_Z24S8))
             view->view.dsSource = DkDsSource_Stencil;
         switch (viewDesc.dimension) {
         case RenderTextureViewDimension::TEXTURE_1D:
@@ -1086,7 +1157,7 @@ namespace plume {
 
     // ---- Deko3DQueryPool
 
-    Deko3DQueryPool::Deko3DQueryPool(Deko3DDevice *device, uint32_t count) : device(device) {
+    Deko3DQueryPool::Deko3DQueryPool(Deko3DDevice *device, uint32_t count, bool occlusion) : device(device), occlusion(occlusion) {
         results.resize(count);
         // A counter report is 16 bytes: the counter, then the GPU timestamp.
         block = device->makeBlock(alignUp(std::max<uint32_t>(count, 1) * 16, DK_MEMBLOCK_ALIGNMENT), DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached, "query pool");
@@ -1108,7 +1179,7 @@ namespace plume {
             return true;
         const volatile uint64_t *reports = static_cast<const volatile uint64_t *>(dkMemBlockGetCpuAddr(block));
         for (uint32_t i = 0; i < count; i++)
-            results[i] = dkTimestampToNs(reports[i * 2 + 1]);
+            results[i] = occlusion ? uint64_t(reports[i * 2]) : dkTimestampToNs(reports[i * 2 + 1]);
         return true;
     }
 
@@ -1345,6 +1416,8 @@ namespace plume {
         }
         retired.clear();
         for (auto &c : chunks)
+            destroyBlock(c.block);
+        for (auto &c : bufferChunks)
             destroyBlock(c.block);
         for (auto &c : codeBlocks)
             destroyBlock(c.first);
@@ -1913,6 +1986,10 @@ namespace plume {
             if (r.serial <= done) {
                 if (r.block)
                     destroyBlock(r.block);
+                if (r.buffer.chunk >= 0) {
+                    std::lock_guard<std::mutex> heap(bufferHeapMutex);
+                    rangeFree(bufferChunks[size_t(r.buffer.chunk)].freeList, r.buffer.offset, r.buffer.size);
+                }
                 if (r.image.chunk >= 0) {
                     std::lock_guard<std::mutex> heap(heapMutex);
                     Chunk &c = chunks[size_t(r.image.chunk)];
@@ -3478,6 +3555,10 @@ namespace plume {
 
     std::unique_ptr<RenderQueryPool> Deko3DDevice::createQueryPool(uint32_t queryCount) {
         return std::make_unique<Deko3DQueryPool>(this, queryCount);
+    }
+
+    std::unique_ptr<RenderQueryPool> Deko3DDevice::createOcclusionQueryPool(uint32_t queryCount) {
+        return std::make_unique<Deko3DQueryPool>(this, queryCount, true);
     }
 
     void Deko3DDevice::setBottomLevelASBuildInfo(RenderBottomLevelASBuildInfo &, const RenderBottomLevelASMesh *, uint32_t, bool, bool) {}
