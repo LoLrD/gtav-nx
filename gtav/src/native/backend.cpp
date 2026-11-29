@@ -7,6 +7,7 @@
 #include "frame.h"
 #include "textures.h"
 #include "shaders.h"
+#include "shader_pack.h"
 #include "upscale.h"
 #include "write_watch.h"
 #include "vertex_layout.h"
@@ -91,13 +92,7 @@ inline std::unique_ptr<plume::RenderShader> BuiltinShader(plume::RenderDevice* d
   std::string dir = REXCVAR_GET(gtav_native_spirv_dir);
   if (dir.empty()) dir = DefaultSpirvDir();
   std::vector<uint8_t> data;
-  if (FILE* f = std::fopen(fmt::format("{}/{}.spv", dir, name).c_str(), "rb")) {
-    std::fseek(f, 0, SEEK_END);
-    data.resize(size_t(std::max(0L, std::ftell(f))));
-    std::fseek(f, 0, SEEK_SET);
-    if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
-    std::fclose(f);
-  }
+  ReadShaderFile(dir, fmt::format("{}.spv", name), &data);
   if (data.empty()) {
     REXLOG_ERROR("[native] deko3d shader {} is missing in {}", name, dir);
     return nullptr;
@@ -106,6 +101,7 @@ inline std::unique_ptr<plume::RenderShader> BuiltinShader(plume::RenderDevice* d
 }
 
 }  // namespace gtav::native
+REXCVAR_DECLARE(int32_t, gtav_native_probe_frame);
 REXCVAR_DECLARE(bool, gtav_native_compile);
 REXCVAR_DECLARE(bool, gtav_native_flicker_catch);
 REXCVAR_DEFINE_INT32(gtav_native_dump_rt, 0x2D0, "GTAV",
@@ -915,6 +911,13 @@ class SpirvPreload {
  public:
   void Start(const std::string& dir, RenderDevice* device, std::unordered_set<std::string> only) {
     std::call_once(started_, [&] {
+      if (g_shader_pack.Open(dir)) {
+        std::lock_guard lock(mutex_);
+        names_ = g_shader_pack.Names();
+        done_ = true;
+        REXLOG_INFO("[native] shader pack {}.pack: {} entries", dir, names_.size());
+        return;
+      }
       std::thread([this, dir, device, only = std::move(only)] {
         auto start = std::chrono::steady_clock::now();
         size_t count = 0, bytes = 0;
@@ -1085,13 +1088,8 @@ class SpirvPreload {
         demand_queue_.pop_front();
       }
       if (item.data.empty()) {
-        if (FILE* f = std::fopen(item.path.c_str(), "rb")) {
-          std::fseek(f, 0, SEEK_END);
-          item.data.resize(size_t(std::max(0L, std::ftell(f))));
-          std::fseek(f, 0, SEEK_SET);
-          if (std::fread(item.data.data(), 1, item.data.size(), f) != item.data.size()) item.data.clear();
-          std::fclose(f);
-        }
+        const size_t slash = item.path.rfind('/');
+        ReadShaderFile(item.path.substr(0, slash), item.path.substr(slash + 1), &item.data);
       }
       std::unique_ptr<RenderShader> shader;
       uint32_t inputs = ~0u;
@@ -1850,6 +1848,16 @@ struct UploadAllocation {
   uint64_t gpu;
 };
 
+inline RenderBufferFlags UploadFlags(RenderBufferFlags flags) {
+  return g_deko3d ? flags | RenderBufferFlag::HOST_CACHED : flags;
+}
+
+inline void PublishBuffer(RenderBuffer* buffer, uint64_t begin, uint64_t end) {
+  if (!g_deko3d || end <= begin) return;
+  const RenderRange range(begin, end);
+  buffer->unmap(0, &range);
+}
+
 // Per-frame linear allocator over host-visible chunks; reset once the frame's fence passed.
 struct UploadRing {
   struct Chunk {
@@ -1881,8 +1889,8 @@ struct UploadRing {
     while (chunks.size() <= chunk) {
       Chunk c;
       c.buffer = device->createBuffer(RenderBufferDesc::UploadBuffer(
-          g_upload_chunk, RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX |
-                            RenderBufferFlag::DEVICE_ADDRESSABLE));
+          g_upload_chunk, UploadFlags(RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX |
+                                      RenderBufferFlag::DEVICE_ADDRESSABLE)));
       c.cpu = static_cast<uint8_t*>(c.buffer->map());
       c.gpu = c.buffer->getDeviceAddress();
       chunks.push_back(std::move(c));
@@ -1893,10 +1901,22 @@ struct UploadRing {
     return a;
   }
 
+  size_t published_chunk = 0;
+  uint64_t published_offset = 0;
+  void Publish() {
+    for (size_t c = published_chunk; c <= chunk && c < chunks.size(); c++)
+      PublishBuffer(chunks[c].buffer.get(), c == published_chunk ? published_offset : 0,
+                    c == chunk ? offset : g_upload_chunk);
+    published_chunk = chunk;
+    published_offset = offset;
+  }
+
   void Reset() {
     peak = std::max(peak, chunk * g_upload_chunk + offset);
     chunk = 0;
     offset = 0;
+    published_chunk = 0;
+    published_offset = 0;
   }
 };
 
@@ -1931,6 +1951,7 @@ struct ResolvedTexture {
   uint32_t fill_rect[6] = {};
   float scale = 1.0f;       // of the source target: the texture is width * scale by height * scale
   uint64_t serial = 0;  // last write order
+  uint32_t draw_list = 0;
   uint64_t used_frame = 0;
   // Cube faces and mip levels (resolves with a destination level/face): 6 layers for cubes,
   // the fetch constant's mip count, one render view + framebuffer per written (face, level).
@@ -2151,7 +2172,7 @@ struct Backend::Impl {
     constexpr uint64_t kArenaBlock = 32ull << 20, kArenaMaxTexture = 8ull << 20;
     texture_allocs.created++;
     texture_allocs.large += bytes > (1u << 20);
-    if (!REXCVAR_GET(gtav_native_texture_arena) || bytes > kArenaMaxTexture) return device->createTexture(desc);
+    if (g_deko3d || !REXCVAR_GET(gtav_native_texture_arena) || bytes > kArenaMaxTexture) return device->createTexture(desc);
     if (!texture_arena) {
       RenderPoolDesc pool;
       pool.heapType = RenderHeapType::DEFAULT;
@@ -3184,11 +3205,27 @@ struct Backend::Impl {
   }
 
   std::vector<std::array<float, 2>> descriptor_size = std::vector<std::array<float, 2>>(kTextureDescriptors, {1.0f, 1.0f});
+  static std::array<float, 2> ViewSize(const RenderTextureView* view) {
+    uint32_t width, height, mip;
+#ifdef PLUME_DEKO3D
+    if (g_deko3d) {
+      const auto* v = static_cast<const plume::Deko3DTextureView*>(view);
+      width = v->texture->desc.width;
+      height = v->texture->desc.height;
+      mip = v->desc.mipSlice;
+    } else
+#endif
+    {
+      const auto* v = static_cast<const plume::VulkanTextureView*>(view);
+      width = v->texture->desc.width;
+      height = v->texture->desc.height;
+      mip = v->desc.mipSlice;
+    }
+    return {float(std::max(1u, width >> mip)), float(std::max(1u, height >> mip))};
+  }
   void SetTexture(uint32_t descriptor, RenderTexture* texture, RenderTextureLayout layout, RenderTextureView* view) {
     texture_set->setTexture(descriptor, texture, layout, view);
-    const auto* v = static_cast<const plume::VulkanTextureView*>(view);
-    descriptor_size[descriptor] = {float(std::max(1u, v->texture->desc.width >> v->desc.mipSlice)),
-                                   float(std::max(1u, v->texture->desc.height >> v->desc.mipSlice))};
+    descriptor_size[descriptor] = ViewSize(view);
   }
   uint32_t AllocDescriptor() {
     if (!free_descriptors.empty()) {
@@ -3409,7 +3446,15 @@ struct Backend::Impl {
     blit_sampler = Sampler(linear);
     blit_vs = BuiltinShader(device, g_native_blit_vs, sizeof(g_native_blit_vs), "VSMain", "native_blit_vs");
     blit_ps = BuiltinShader(device, g_native_blit_ps, sizeof(g_native_blit_ps), "PSMain", "native_blit_ps");
-    upscale_ready = !g_deko3d && upscale.Init(device);
+    if (g_deko3d) {
+      fsr_vs = BuiltinShader(device, nullptr, 0, "main", "native_fsr_vs");
+      fsr_easu_ps = BuiltinShader(device, nullptr, 0, "main", "native_fsr_easu_ps");
+      fsr_rcas_ps = BuiltinShader(device, nullptr, 0, "main", "native_fsr_rcas_ps");
+      fsr_bilinear_ps = BuiltinShader(device, nullptr, 0, "main", "native_fsr_bilinear_ps");
+      upscale_ready = fsr_vs && fsr_easu_ps && fsr_rcas_ps && fsr_bilinear_ps;
+    } else {
+      upscale_ready = upscale.Init(device);
+    }
     rectlist_gs = BuiltinShader(device, g_native_rectlist_gs, sizeof(g_native_rectlist_gs), "main", "native_rectlist_gs");
     // Metal (MoltenVK) has no geometry shaders: rect lists are expanded on the CPU instead.
     rect_gs_capable = device->getCapabilities().geometryShader;
@@ -3441,15 +3486,21 @@ struct Backend::Impl {
       textures.begin();
       textures.addTexture(0, kTextureDescriptors);
       textures.end(true, kTextureDescriptors);
+      RenderDescriptorSetBuilder memory;
+      memory.begin();
+      memory.addReadWriteStructuredBuffer(0);
+      memory.end();
       RenderPipelineLayoutBuilder cb;
       cb.begin(false, false);
       cb.addDescriptorSet(textures);
+      if (g_deko3d) cb.addDescriptorSet(memory);
       cb.addPushConstant(0, 0, 36, RenderShaderStageFlag::COMPUTE);
       cb.end();
       memory_layout = cb.create(device);
-      if (!g_deko3d) {
-        memory_cs = BuiltinShader(device, g_native_resolve_memory_cs, sizeof(g_native_resolve_memory_cs),
-                                  "CSResolveToMemory", "native_resolve_memory_cs");
+      if (g_deko3d) memory_set = memory.create(device);
+      memory_cs = BuiltinShader(device, g_native_resolve_memory_cs, sizeof(g_native_resolve_memory_cs),
+                                "CSResolveToMemory", "native_resolve_memory_cs");
+      if (memory_cs) {
         RenderComputePipelineDesc cp;
         cp.pipelineLayout = memory_layout.get();
         cp.computeShader = memory_cs.get();
@@ -3571,8 +3622,7 @@ struct Backend::Impl {
       checked = CompileGeneration();
       std::string dir = REXCVAR_GET(gtav_native_spirv_dir);
       if (dir.empty()) dir = DefaultSpirvDir();
-      std::error_code ec;
-      present = std::filesystem::exists(dir + "/ps_D258EBE32001470C_tiles2.spv", ec);
+      present = ShaderFileExists(dir, "ps_D258EBE32001470C_tiles2.spv");
     }
     return present;
   }
@@ -3622,25 +3672,14 @@ struct Backend::Impl {
     } else if (got == 2) {
       shader = device->createShader(data.data(), data.size(), "main", ShaderFormat());
     } else if (g_spirv_preload.KnownMissing(name)) {
-    } else if (FILE* f = std::fopen(path.c_str(), "rb")) {
-      std::fseek(f, 0, SEEK_END);
-      data.resize(size_t(std::ftell(f)));
-      std::fseek(f, 0, SEEK_SET);
-      if (std::fread(data.data(), 1, data.size(), f) == data.size())
-        shader = device->createShader(data.data(), data.size(), "main", ShaderFormat());
-      std::fclose(f);
+    } else if (ReadShaderFile(dir, name, &data)) {
+      shader = device->createShader(data.data(), data.size(), "main", ShaderFormat());
     }
     // Still being compiled (first launch): wait for it rather than skip the draw. The game draws some
     // things only once (lighting went black for the whole session, issues #4/#10).
     if (!shader && WaitForShader(fmt::format("{}_{:016X}", pixel ? "ps" : "vs", hash), kShaderWaitMs)) {
-      if (FILE* f = std::fopen(path.c_str(), "rb")) {
-        std::fseek(f, 0, SEEK_END);
-        data.resize(size_t(std::ftell(f)));
-        std::fseek(f, 0, SEEK_SET);
-        if (std::fread(data.data(), 1, data.size(), f) == data.size())
-          shader = device->createShader(data.data(), data.size(), "main", ShaderFormat());
-        std::fclose(f);
-      }
+      if (ReadShaderFile(dir, name, &data))
+        shader = device->createShader(data.data(), data.size(), "main", ShaderFormat());
     }
     if (shader)
       (pixel ? ps_inputs : vs_inputs)[shader.get()] = data.empty() ? inputs : SpirvInputsRead(data.data(), data.size());
@@ -3651,9 +3690,8 @@ struct Backend::Impl {
       if (g_spirv_preload.Contains(marker)) {
         indirect_fetch_shaders.insert(hash);
       } else if (g_spirv_preload.KnownMissing(marker)) {
-      } else if (FILE* m = std::fopen(fmt::format("{}/{}", dir, marker).c_str(), "rb")) {
+      } else if (ShaderFileExists(dir, marker)) {
         indirect_fetch_shaders.insert(hash);
-        std::fclose(m);
       }
     }
     return (shaders[key] = std::move(shader)).get();
@@ -3665,15 +3703,10 @@ struct Backend::Impl {
     if (!inserted) return it->second.get();
     std::string dir = REXCVAR_GET(gtav_native_spirv_dir);
     if (dir.empty()) dir = DefaultSpirvDir();
-    if (FILE* f = std::fopen(fmt::format("{}/ps_{:016X}{}.spv", dir, hash, g_deko3d ? "_early" : "").c_str(), "rb")) {
-      std::fseek(f, 0, SEEK_END);
-      std::vector<uint8_t> data(size_t(std::max(0L, std::ftell(f))));
-      std::fseek(f, 0, SEEK_SET);
-      const bool read = !data.empty() && std::fread(data.data(), 1, data.size(), f) == data.size();
-      std::fclose(f);
-      if (read && !g_deko3d) data = EarlyFragmentTestsSpirv(data);
-      if (read && !data.empty())
-        it->second = device->createShader(data.data(), data.size(), "main", ShaderFormat());
+    std::vector<uint8_t> data;
+    if (ReadShaderFile(dir, fmt::format("ps_{:016X}{}.spv", hash, g_deko3d ? "_early" : ""), &data)) {
+      if (!g_deko3d) data = EarlyFragmentTestsSpirv(data);
+      if (!data.empty()) it->second = device->createShader(data.data(), data.size(), "main", ShaderFormat());
     }
     return it->second.get();
   }
@@ -3752,6 +3785,10 @@ struct Backend::Impl {
     return f == regs::ColorFormat::k2_10_10_10 || f == regs::ColorFormat::k2_10_10_10As10_10_10_10;
   }
 
+  bool probe_log = false;
+  uint32_t probe_viewports = 0;
+  uint32_t probe_draws = 0;
+  uint64_t probe_vs = 0, probe_ps = 0;
   RenderTarget* Target(uint32_t base, uint32_t format, bool depth, uint32_t pitch, uint32_t msaa, uint32_t height) {
     if (!depth) format = StorageFormat(format);
     // Depth: D24S8 and D24FS8 at one EDRAM base are the same memory (and one host format here), so
@@ -4192,6 +4229,10 @@ struct Backend::Impl {
   void ClearAttachment(RenderCommandList* list, uint32_t index, const RenderColor& color, const RenderRect* rects,
                        uint32_t count) {
     RenderTarget* t = index < 4 ? bound_color[index] : nullptr;
+    if (probe_log)
+      REXLOG_INFO("[native] probe clear: draw list {:02X} attachment {} to {} {} {} {}, {} rects, first {},{}-{},{}",
+                  cur_draw_list, index, color.r, color.g, color.b, color.a, count, count ? rects[0].left : 0,
+                  count ? rects[0].top : 0, count ? rects[0].right : 0, count ? rects[0].bottom : 0);
     if (!REXCVAR_GET(gtav_native_draw_clears) || !clear_vs || !clear_ps || !bound_fb || !t ||
         dumping) {
       list->clearColor(index, color, rects, count);
@@ -6182,6 +6223,16 @@ struct Backend::Impl {
     rec.decl = &decl;
     rec.slots = slots;
     rec.rect_cpu = rect_cpu;
+    if (probe_log && probe_draws < 600 && (d.vs_hash != probe_vs || d.ps_hash != probe_ps)) {
+      probe_draws++;
+      probe_vs = d.vs_hash;
+      probe_ps = d.ps_hash;
+      REXLOG_INFO("[native] probe draw: draw list {:02X} vs {:016X} ps {:016X} primitive {} count {} indexed {} rect {} "
+                  "target {:03X} {}x{} scale {} targets {} depth {} viewport {} {} {} {}",
+                  cur_draw_list, d.vs_hash, d.ps_hash, uint32_t(d.primitive), d.count, d.indexed, rect_cpu,
+                  count ? regs::Color(r, 0).base : regs::Depth(r).base, w, h, count ? color[0]->scale : depth->scale,
+                  count, depth != nullptr, vp.x, vp.y, vp.width, vp.height);
+    }
     if (g_deko3d) {
       rec.words[28] = spec & ~kSpecEarlyTests;
       rec.words[29] = std::bit_cast<uint32_t>((spec & kSpecScaled) ? g_pixel_scale_inv : 1.0f);
@@ -6293,8 +6344,9 @@ struct Backend::Impl {
     if (!b.buffer || b.content != content || b.size != host_size) {
       if (b.buffer) rc.dead_buffers.push_back(std::move(b.buffer));  // an in-flight frame may read it
       b.buffer = device->createBuffer(RenderBufferDesc::UploadBuffer(
-          std::max<uint64_t>(host_size, 16), RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
+          std::max<uint64_t>(host_size, 16), UploadFlags(RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX)));
       ConvertInto(rc, static_cast<uint8_t*>(b.buffer->map()), host_size, convert);
+      PublishBuffer(b.buffer.get(), 0, host_size);
       rc.conv_bytes[3] += host_size;
       rc.conv_draws[3]++;
       b.content = content;
@@ -6434,8 +6486,8 @@ struct Backend::Impl {
       RenderBufferReference ref;
       if (cache) {  // kept across frames; the previous copy may still be read by a frame in flight
         if (cache->buffers[s]) rc.dead_buffers.push_back(std::move(cache->buffers[s]));
-        cache->buffers[s] =
-            device->createBuffer(RenderBufferDesc::UploadBuffer(std::max<uint64_t>(size, 16), RenderBufferFlag::VERTEX));
+        cache->buffers[s] = device->createBuffer(
+            RenderBufferDesc::UploadBuffer(std::max<uint64_t>(size, 16), UploadFlags(RenderBufferFlag::VERTEX)));
         cache->sizes[s] = uint32_t(size);
         dst = static_cast<uint8_t*>(cache->buffers[s]->map());
         ref = RenderBufferReference(cache->buffers[s].get());
@@ -6508,6 +6560,7 @@ struct Backend::Impl {
           }
         }
       });
+      if (cache) PublishBuffer(cache->buffers[s].get(), 0, size);
       views[rect_slot[s]] = RenderVertexBufferView(ref, uint32_t(size));
     }
   }
@@ -6627,8 +6680,9 @@ struct Backend::Impl {
         if (!e.buffer || e.size != host) {
           if (e.buffer) rc.dead_buffers.push_back(std::move(e.buffer));
           e.buffer = device->createBuffer(
-              RenderBufferDesc::UploadBuffer(std::max<uint64_t>(host, 16), RenderBufferFlag::VERTEX));
+              RenderBufferDesc::UploadBuffer(std::max<uint64_t>(host, 16), UploadFlags(RenderBufferFlag::VERTEX)));
           ConvertInto(rc, static_cast<uint8_t*>(e.buffer->map()), host, convert);
+          PublishBuffer(e.buffer.get(), 0, host);
           e.size = host;
           rc.snap_bytes += host;
           rc.conv_bytes[2] += host;
@@ -6757,6 +6811,12 @@ struct Backend::Impl {
         std::memcmp(&ds.scissor, &rec.scissor, sizeof(rec.scissor)) != 0) {
       RenderViewport vps[4] = {rec.vp, rec.vp, rec.vp, rec.vp};
       RenderRect scissors[4] = {rec.scissor, rec.scissor, rec.scissor, rec.scissor};
+      if (probe_log && probe_viewports < 200) {
+        probe_viewports++;
+        REXLOG_INFO("[native] probe viewport: draw list {:02X} viewport {} {} {} {} depth {} {} scissor {},{}-{},{}",
+                    cur_draw_list, rec.vp.x, rec.vp.y, rec.vp.width, rec.vp.height, rec.vp.minDepth, rec.vp.maxDepth,
+                    rec.scissor.left, rec.scissor.top, rec.scissor.right, rec.scissor.bottom);
+      }
       list->setViewports(vps, rec.viewports);
       list->setScissors(scissors, rec.viewports);
       ds.viewports = rec.viewports;
@@ -7036,6 +7096,7 @@ struct Backend::Impl {
     auto& variants = resolved_by_address[base];
     if (std::find(variants.begin(), variants.end(), variant) == variants.end()) variants.push_back(variant);
     dst.serial = ++resolve_serial;
+    dst.draw_list = cur_draw_list;
     dst.used_frame = frame;
     if (!dst.texture) {
       dst.texture = device->createTexture(RenderTextureDesc::ColorTarget(Sz(dw, s), Sz(dh, s), RenderFormat::R8G8B8A8_UNORM));
@@ -7064,6 +7125,10 @@ struct Backend::Impl {
     list->setViewports(RenderViewport(float(spx), float(spy), float(sx2 - sx1), float(sy2 - sy1)));
     list->setScissors(RenderRect(spx, spy, spx + sx2 - sx1, spy + sy2 - sy1));
     list->setGraphicsPipelineLayout(layout.get());
+    if (probe_log)
+      REXLOG_INFO("[native] probe depth pack: pipeline {} source {} stencil {} scissor {},{}-{},{}",
+                  fmt::ptr(depth_pack_pipeline.get()), src->descriptor, src->stencil_descriptor, spx, spy,
+                  spx + sx2 - sx1, spy + sy2 - sy1);
     list->setPipeline(depth_pack_pipeline.get());
     list->setGraphicsDescriptorSet(texture_set.get(), 0);
     list->setGraphicsDescriptorSet(texture_set.get(), 1);
@@ -7160,6 +7225,7 @@ struct Backend::Impl {
     return u.descriptor;
   }
   std::unique_ptr<RenderPipelineLayout> memory_layout;
+  std::unique_ptr<RenderDescriptorSet> memory_set;
   std::unique_ptr<RenderShader> memory_cs;
   std::unique_ptr<RenderPipeline> memory_pipeline;
 
@@ -7203,6 +7269,11 @@ struct Backend::Impl {
     list->setComputePipelineLayout(memory_layout.get());
     list->setPipeline(memory_pipeline.get());
     list->setComputeDescriptorSet(texture_set.get(), 0);
+    if (g_deko3d) {
+      memory_set->setBuffer(0, buffer);
+      list->setComputeDescriptorSet(memory_set.get(), 1);
+      gpu -= buffer->getDeviceAddress();
+    }
     uint32_t push[9] = {r.descriptor, r.width, r.height, g.pitch, uint32_t(gpu), uint32_t(gpu >> 32), g.bpp_log2,
                         g.mode | g.endian << 8 | uint32_t(g.linear) << 16, std::bit_cast<uint32_t>(r.scale)};
     list->setComputePushConstants(0, push, 0, sizeof(push));
@@ -7450,6 +7521,9 @@ struct Backend::Impl {
   void FlushWritebacks(RenderCommandList* list) {
     for (auto& p : pending_writebacks) WriteGuestLayout(list, *p.r, p.g, writeback_buffer.get(), writeback_gpu + p.offset);
     pending_writebacks.clear();
+#ifdef PLUME_DEKO3D
+    if (g_deko3d && !writebacks.empty()) plume::Deko3DFlushL2(list);
+#endif
   }
 
   // Single-sampled copy of a multisampled target, for resolves the copy shader must perform
@@ -7704,7 +7778,58 @@ struct Backend::Impl {
     std::unique_ptr<RenderTexture> texture;
     std::unique_ptr<RenderTextureView> view;
     std::unique_ptr<RenderFramebuffer> framebuffer;
+    uint32_t descriptor = 0;
   };
+  std::unique_ptr<RenderShader> fsr_vs, fsr_easu_ps, fsr_rcas_ps, fsr_bilinear_ps;
+  std::unordered_map<uint64_t, std::unique_ptr<RenderPipeline>> fsr_pipelines;
+
+  void FsrPass(RenderCommandList* list, const RenderShader* ps, RenderFormat format, uint32_t descriptor,
+               const void* constants) {
+    auto& pipeline = fsr_pipelines[Hash(&ps, sizeof(ps), uint64_t(format))];
+    if (!pipeline) {
+      RenderGraphicsPipelineDesc desc;
+      desc.pipelineLayout = layout.get();
+      desc.vertexShader = fsr_vs.get();
+      desc.pixelShader = ps;
+      desc.primitiveTopology = RenderPrimitiveTopology::TRIANGLE_STRIP;
+      desc.renderTargetCount = 1;
+      desc.renderTargetFormat[0] = format;
+      desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+      pipeline = device->createGraphicsPipeline(desc);
+    }
+    struct {
+      float rect[4];
+      uint8_t effect[16];
+      uint32_t texture, sampler;
+    } push{{-1.0f, -1.0f, 2.0f, 2.0f}, {}, descriptor, blit_sampler};
+    std::memcpy(push.effect, constants, sizeof(push.effect));
+    list->setGraphicsPipelineLayout(layout.get());
+    list->setPipeline(pipeline.get());
+    list->setGraphicsDescriptorSet(texture_set.get(), 0);
+    list->setGraphicsDescriptorSet(texture_set.get(), 1);
+    list->setGraphicsDescriptorSet(texture_set.get(), 2);
+    list->setGraphicsDescriptorSet(sampler_set.get(), 3);
+    list->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    list->drawInstanced(4, 1, 0, 0);
+  }
+  void Easu(RenderCommandList* list, uint32_t use, const RenderTexture* source, const RenderTextureView* view,
+            uint32_t descriptor, RenderFormat format, float ratio, uint32_t source_width, uint32_t source_height) {
+    if (!g_deko3d) return upscale.Easu(list, slot, use, source, view, format, ratio, source_width, source_height);
+    const float constants[4] = {ratio, ratio, 1.0f / float(source_width), 1.0f / float(source_height)};
+    FsrPass(list, fsr_easu_ps.get(), format, descriptor, constants);
+  }
+  void Rcas(RenderCommandList* list, uint32_t use, const RenderTexture* source, const RenderTextureView* view,
+            uint32_t descriptor, RenderFormat format, float sharpness) {
+    if (!g_deko3d) return upscale.Rcas(list, slot, use, source, view, format, sharpness);
+    const float constants[4] = {0.0f, 0.0f, std::exp2(-sharpness), 0.0f};
+    FsrPass(list, fsr_rcas_ps.get(), format, descriptor, constants);
+  }
+  void Bilinear(RenderCommandList* list, uint32_t use, const RenderTexture* source, const RenderTextureView* view,
+                uint32_t descriptor, RenderFormat format, uint32_t width, uint32_t height) {
+    if (!g_deko3d) return upscale.Bilinear(list, slot, use, source, view, format, width, height);
+    const float constants[4] = {0.0f, 0.0f, 1.0f / float(width), 1.0f / float(height)};
+    FsrPass(list, fsr_bilinear_ps.get(), format, descriptor, constants);
+  }
   std::unordered_map<uint64_t, UpscaleImage> upscale_images;
   ResolvedTexture upscale_front;
 
@@ -7715,6 +7840,10 @@ struct Backend::Impl {
       image.view = image.texture->createTextureView(RenderTextureViewDesc::Texture2D(format));
       const RenderTexture* color = image.texture.get();
       image.framebuffer = device->createFramebuffer(RenderFramebufferDesc(&color, 1));
+      if (g_deko3d) {
+        image.descriptor = AllocDescriptor();
+        SetTexture(image.descriptor, image.texture.get(), RenderTextureLayout::SHADER_READ, image.view.get());
+      }
     }
     return image;
   }
@@ -7729,8 +7858,8 @@ struct Backend::Impl {
 
   template <class Bind>
   void Upscale(RenderCommandList* list, uint32_t use, RenderTexture* source, const RenderTextureView* view,
-               uint32_t source_width, uint32_t source_height, RenderFormat format, uint32_t width, uint32_t height,
-               Bind&& bind) {
+               uint32_t descriptor, uint32_t source_width, uint32_t source_height, RenderFormat format, uint32_t width,
+               uint32_t height, Bind&& bind) {
     const float sharpness = float(REXCVAR_GET(gtav_native_fsr_sharpness));
     const float ratio = float(source_width) / float(width);
     Transition(list, source, RenderTextureLayout::SHADER_READ);
@@ -7740,30 +7869,30 @@ struct Backend::Impl {
       list->setFramebuffer(stretched.framebuffer.get());
       bound_fb = nullptr;
       UpscaleStamp(list, "bilinear upscale", width, height);
-      upscale.Bilinear(list, slot, use, source, view, format, width, height);
+      Bilinear(list, use, source, view, descriptor, format, width, height);
       Transition(list, stretched.texture.get(), RenderTextureLayout::SHADER_READ);
       bind();
       UpscaleStamp(list, "fsr rcas", width, height);
-      upscale.Rcas(list, slot, use, stretched.texture.get(), stretched.view.get(), format, sharpness);
+      Rcas(list, use, stretched.texture.get(), stretched.view.get(), stretched.descriptor, format, sharpness);
     } else if (REXCVAR_GET(gtav_native_fsr_bilinear)) {
       bind();
       UpscaleStamp(list, "bilinear upscale", width, height);
-      upscale.Bilinear(list, slot, use, source, view, format, width, height);
+      Bilinear(list, use, source, view, descriptor, format, width, height);
     } else if (sharpness >= 0.0f) {
       UpscaleImage& easu = UpscaleTarget(format, width, height);
       Transition(list, easu.texture.get(), RenderTextureLayout::COLOR_WRITE);
       list->setFramebuffer(easu.framebuffer.get());
       bound_fb = nullptr;
       UpscaleStamp(list, "fsr easu", width, height);
-      upscale.Easu(list, slot, use, source, view, format, ratio, source_width, source_height);
+      Easu(list, use, source, view, descriptor, format, ratio, source_width, source_height);
       Transition(list, easu.texture.get(), RenderTextureLayout::SHADER_READ);
       bind();
       UpscaleStamp(list, "fsr rcas", width, height);
-      upscale.Rcas(list, slot, use, easu.texture.get(), easu.view.get(), format, sharpness);
+      Rcas(list, use, easu.texture.get(), easu.view.get(), easu.descriptor, format, sharpness);
     } else {
       bind();
       UpscaleStamp(list, "fsr easu", width, height);
-      upscale.Easu(list, slot, use, source, view, format, ratio, source_width, source_height);
+      Easu(list, use, source, view, descriptor, format, ratio, source_width, source_height);
     }
     InvalidateDrawState();
   }
@@ -7787,7 +7916,7 @@ struct Backend::Impl {
     RenderTarget* targets[4] = {Target(front_base, front_format, false, front_pitch, 0, scene->height)};
     RenderTarget* full = targets[0];
     full->float_data = scene->float_data;
-    Upscale(list, 0, scene->texture.get(), scene->view.get(), Sz(scene->width, scene->scale),
+    Upscale(list, 0, scene->texture.get(), scene->view.get(), scene->descriptor, Sz(scene->width, scene->scale),
             Sz(scene->height, scene->scale), full->format, full->width, full->height,
             [&] { BindTargets(list, targets, 1, nullptr); });
     full->written = ++target_serial;
@@ -7812,7 +7941,7 @@ struct Backend::Impl {
       out.width = front.width;
       out.height = front.height;
     }
-    Upscale(list, 1, front.texture.get(), front.view.get(), Sz(front.width, front.scale),
+    Upscale(list, 1, front.texture.get(), front.view.get(), front.descriptor, Sz(front.width, front.scale),
             Sz(front.height, front.scale), front.format, front.width, front.height, [&] {
               Transition(list, out.texture.get(), RenderTextureLayout::COLOR_WRITE);
               list->setFramebuffer(out.framebuffer.get());
@@ -7951,6 +8080,7 @@ struct Backend::Impl {
     auto& variants = resolved_by_address[base];
     if (std::find(variants.begin(), variants.end(), variant) == variants.end()) variants.push_back(variant);
     dst.serial = ++resolve_serial;
+    dst.draw_list = cur_draw_list;
     dst.used_frame = frame;
     std::memcpy(dst.fetch_words, words, sizeof(dst.fetch_words));
     if (depth_resolve) resolved_depth[base] = variant;
@@ -8017,6 +8147,13 @@ struct Backend::Impl {
         tile_split = y1;
       }
     }
+    if (probe_log)
+      REXLOG_INFO("[native] probe resolve: draw list {:02X} {} {:03X} pitch {} target {}x{} scale {} rect {},{}-{},{} to "
+                  "{:08X} {}x{} at {},{} flags {:X} rect {} point {} shader copy {} format {} fill {}",
+                  cur_draw_list, depth_resolve ? "depth" : "color",
+                  depth_resolve ? regs::Depth(r).base : regs::Color(r, int(source)).base, surface.pitch, src->width,
+                  src->height, s, x1, y1, x2, y2, base, dw, dh, px, py, rc.flags, rc.has_rect, rc.has_point, shader_copy,
+                  uint32_t(dst_format), rc.light_fill);
     const uint32_t fill_rect[6] = {x1, y1, x2, y2, px, py};
     const bool fill = rc.light_fill && !depth_resolve && !(rc.flags & 0x300) && !src->msaa;
     const DrawCommand* skipped = std::exchange(skipped_fill, nullptr);
@@ -8093,7 +8230,12 @@ struct Backend::Impl {
       list->setViewports(RenderViewport(float(spx), float(spy), float(sx2 - sx1), float(sy2 - sy1)));
       list->setScissors(RenderRect(spx, spy, spx + sx2 - sx1, spy + sy2 - sy1));
       list->setGraphicsPipelineLayout(layout.get());
-      list->setPipeline(depth_resolve ? depth_copy_pipeline.get() : ResolvePipeline(dst_format));
+      RenderPipeline* copy_pipeline = depth_resolve ? depth_copy_pipeline.get() : ResolvePipeline(dst_format);
+      if (probe_log)
+        REXLOG_INFO("[native] probe resolve draw: pipeline {} viewport {}x{} scissor {},{}-{},{} source minus dest {},{}",
+                    fmt::ptr(copy_pipeline), Sz(dw, s) >> rc.dest_level, Sz(dh, s) >> rc.dest_level, spx, spy,
+                    spx + sx2 - sx1, spy + sy2 - sy1, sx1 - spx, sy1 - spy);
+      list->setPipeline(copy_pipeline);
       list->setGraphicsDescriptorSet(texture_set.get(), 0);
       list->setGraphicsDescriptorSet(texture_set.get(), 1);
       list->setGraphicsDescriptorSet(texture_set.get(), 2);
@@ -8279,6 +8421,9 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
   }
   s.main_ctx.BeginFrame(s.prof.on);
   s.slot_blocks_used = 0;
+  s.probe_log = REXCVAR_GET(gtav_native_probe_frame) > 0 && f.index == uint64_t(REXCVAR_GET(gtav_native_probe_frame));
+  s.probe_viewports = 0;
+  s.probe_draws = 0;
   // Dump frames and the flicker inspector log per draw, in order, and the vertex conversion
   // threads take their work from one thread: those frames are recorded on this thread alone.
   // (`stream` is `list`: its replay thread then only makes the plume calls.)
@@ -8591,7 +8736,12 @@ void Backend::BeginFrame(uint32_t slot) {
   impl_->SwapFrameState(impl_->parked[slot]);
 }
 
-void Backend::EndFrame(uint32_t slot) { impl_->SwapFrameState(impl_->parked[slot]); }
+void Backend::PublishUploads() { impl_->upload.Publish(); }
+
+void Backend::EndFrame(uint32_t slot) {
+  impl_->upload.Publish();
+  impl_->SwapFrameState(impl_->parked[slot]);
+}
 
 bool Backend::Dumping() const { return impl_->dumping; }
 
@@ -8698,6 +8848,22 @@ void Backend::DrawMenu(RenderCommandList* list, const ImDrawData* data, RenderFo
 void Backend::DrawCounter(RenderCommandList* list, uint32_t value, int32_t x, int32_t y, uint32_t scale,
                           RenderFormat target_format) {
   impl_->DrawCounter(list, value, x, y, scale, target_format);
+}
+
+uint32_t Backend::ProbeDescriptor(uint32_t index, uint64_t frame) {
+  auto& s = *impl_;
+  std::vector<std::pair<uint64_t, uint64_t>> order;
+  for (const auto& [key, r] : s.resolved)
+    if (r.texture && !r.cube_faces && r.used_frame + 2 >= s.frame) order.emplace_back(r.serial, key);
+  if (order.empty()) return 0;
+  std::sort(order.begin(), order.end());
+  const auto& [serial, key] = order[index % order.size()];
+  const ResolvedTexture& r = s.resolved[key];
+  REXLOG_INFO("[native] probe {} at frame {}: resolve {} of {} key {:016X} format {} {}x{} scale {} depth copy {} serial {} "
+              "fetch {:08X} {:08X} draw list {:02X}",
+              index + 1, frame, index % order.size(), order.size(), key, uint32_t(r.format), r.width, r.height, r.scale,
+              r.depth_copy, serial, r.fetch_words[0], r.fetch_words[1], r.draw_list);
+  return r.descriptor;
 }
 
 void Backend::Blit(RenderCommandList* list, uint32_t descriptor, RenderFormat target_format) {

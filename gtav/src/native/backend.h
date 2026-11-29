@@ -49,6 +49,7 @@ class Backend {
   // FrameComplete(slot) after that slot's fence passed (and before its next BeginFrame).
   static constexpr uint32_t kFramesInFlight = 2;
   void BeginFrame(uint32_t slot);
+  void PublishUploads();
   void EndFrame(uint32_t slot);
   void FrameComplete(uint32_t slot);
 
@@ -87,6 +88,7 @@ class Backend {
 
   // Draws `descriptor` (a 2D texture in the heap) over the bound framebuffer.
   void Blit(plume::RenderCommandList* list, uint32_t descriptor, plume::RenderFormat target_format);
+  uint32_t ProbeDescriptor(uint32_t index, uint64_t frame);
 
   // Draws `value` as an on-screen counter with its top-left corner at (x, y).
   void DrawCounter(plume::RenderCommandList* list, uint32_t value, int32_t x, int32_t y, uint32_t scale,

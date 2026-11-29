@@ -11,6 +11,7 @@
 #include "../linux_threads.h"
 
 #include "paths.h"
+#include "shader_pack.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -248,9 +249,8 @@ constexpr Variant kVariants[] = {
 };
 
 bool VariantsOnDisk(const std::string& name) {
-  std::error_code ec;
   for (const Variant& v : kVariants) {
-    if (name == v.shader && !fs::exists(SpirvDirPath() / (name + v.suffix + ".spv"), ec)) return false;
+    if (name == v.shader && !ShaderFileExists(SpirvDirPath().string(), name + v.suffix + ".spv")) return false;
   }
   return true;
 }
@@ -423,8 +423,8 @@ static void IntakeWorker() {
     }
     std::error_code ec;
     // A fresh install starts with an empty (or no) SPIR-V dir: every shader is compiled here.
-    fs::create_directories(SpirvDirPath(), ec);
-    if (fs::exists(SpirvDirPath() / (item.name + ".spv"), ec) && VariantsOnDisk(item.name)) {
+    if (!g_shader_pack.Open(SpirvDirPath().string())) fs::create_directories(SpirvDirPath(), ec);
+    if (ShaderFileExists(SpirvDirPath().string(), item.name + ".spv") && VariantsOnDisk(item.name)) {
       {
         std::lock_guard lock(g_mutex);
         g_present.insert(item.name);

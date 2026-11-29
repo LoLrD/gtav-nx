@@ -118,6 +118,7 @@ REXCVAR_DEFINE_INT32(gtav_native_flicker_min_blocks, 6, "GTAV",
                      "least this many 32-px blocks; smaller ones (often thin poles while driving) are only logged");
 REXCVAR_DEFINE_BOOL(gtav_native_replay, false, "GTAV",
                     "Native renderer: keep the last 90 presented frames; F8 writes them to logs/replay");
+REXCVAR_DEFINE_INT32(gtav_native_probe_frame, 0, "GTAV", "Native renderer diagnostic: from this guest frame on, every fourth frame writes one of the frame's resolve textures in turn (the first one is the front buffer) as a quarter-size screenshot");
 REXCVAR_DEFINE_BOOL(gtav_native_fps, false, "GTAV", "Native renderer: on-screen frames-per-second counter");
 REXCVAR_DEFINE_BOOL(gtav_fullscreen, false, "GTAV",
                     "Native renderer: borderless fullscreen window (F11 or Alt+Enter toggles; saved by the Esc menu)");
@@ -127,6 +128,23 @@ REXCVAR_DEFINE_STRING(gtav_native_device, "NVIDIA", "GTAV",
                       "Substring of the Vulkan device name the native renderer prefers");
 REXCVAR_DEFINE_BOOL(gtav_native_deko3d, false, "GTAV",
                     "Switch: draw through deko3d instead of Vulkan (shaders from the dk folder next to spirv)");
+REXCVAR_DEFINE_BOOL(gtav_native_probe_front, false, "GTAV",
+                    "Native renderer: gtav_native_probe_frame captures the front buffer of every frame instead of one "
+                    "resolve every fourth frame");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_merge_barriers, true, "GTAV",
+                    "deko3d (live): barriers with no GPU work between them become one");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_lean_barriers, true, "GTAV",
+                    "deko3d (live): a transition into a written layout keeps the texture cache");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_lean_barrier_skip, false, "GTAV",
+                    "deko3d (live): a barrier into a written layout is not recorded when nothing ran since the last wait");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_data_only_invalidate, false, "GTAV",
+                    "deko3d (live): a buffer barrier drops the shaders' data caches, not their instruction cache");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_same_targets_kept, false, "GTAV",
+                    "deko3d (live): binding the framebuffer that is bound already does nothing");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_depth_compression, false, "GTAV",
+                    "deko3d: compressed depth targets, decompressed before they are sampled (read when the device is made)");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_zcull, false, "GTAV",
+                    "deko3d: hierarchical depth culling in the queue (read when the device is made)");
 REXCVAR_DEFINE_STRING(gtav_native_spirv_dir, "", "GTAV",
                       "Directory of precompiled shaders (<vs|ps>_<hash>.spv); default derive/native/census1/spirv");
 
@@ -885,9 +903,12 @@ class Renderer {
     if (g_deko3d) {
       plume::SetDeko3DLogCallback([](const char* message) { REXLOG_INFO("[deko3d] {}", message); });
       plume::Deko3DSetGpuRegion(false);
-      plume::Deko3DOptions options;
-      options.swapInterval = 0;
-      plume::Deko3DSetOptions(options);
+      deko_options_.swapInterval = 0;
+      deko_options_.depthCompression = REXCVAR_GET(gtav_deko3d_depth_compression);
+      deko_options_.depthResolve = deko_options_.depthCompression;
+      deko_options_.depthResolveLazy = deko_options_.depthCompression;
+      deko_options_.zcull = REXCVAR_GET(gtav_deko3d_zcull);
+      ApplyDeko3DOptions(true);
       plume::Deko3DSetSwapChainSize(1280, 720);
       interface_ = plume::CreateDeko3DInterface();
     }
@@ -1446,6 +1467,9 @@ class Renderer {
       list_->resetQueryPool(gpu_times_[slot].get(), 0, 2);
       list_->writeTimestamp(gpu_times_[slot].get(), 0);
     }
+#ifdef PLUME_DEKO3D
+    if (g_deko3d) ApplyDeko3DOptions(false);
+#endif
     if (backend_ok_) backend_.BeginFrame(slot);
     // logs/dump_request (any content): same as F9, for scripted captures without keyboard focus.
     // The control files are polled on a background thread: a metadata lookup on the game's disk
@@ -1560,6 +1584,7 @@ class Renderer {
                                                          workers ? deferred_.get() : nullptr)
                                       : nullptr;
     if (deferred) timing_.replay_wait_sum += deferred_->Finish();
+    if (backend_ok_) backend_.PublishUploads();
     if (const int32_t pad = REXCVAR_GET(gtav_native_record_pad_ms); pad > 0)
       std::this_thread::sleep_for(std::chrono::milliseconds(pad));
     // --gtav_native_early_fence: nothing below reads the frame's guest memory, except a dump
@@ -1655,7 +1680,14 @@ class Renderer {
       list_->setFramebuffer(shot_fb_.get());
       list_->setViewports(plume::RenderViewport(0, 0, float(kShotW), float(kShotH)));
       list_->setScissors(plume::RenderRect(0, 0, int32_t(kShotW), int32_t(kShotH)));
-      backend_.Blit(list_, front_descriptor, plume::RenderFormat::R8G8B8A8_UNORM);
+      uint32_t shot_descriptor = front_descriptor;
+      if (probe_shot_) {
+        if (REXCVAR_GET(gtav_native_probe_front)) REXLOG_INFO("[native] probe {} at frame {}: the front buffer", probe_count_, frame.index);
+        else if (probe_count_) shot_descriptor = backend_.ProbeDescriptor(probe_count_ - 1, frame.index);
+        else REXLOG_INFO("[native] probe 0 at frame {}: the front buffer", frame.index);
+        probe_count_++;
+      }
+      backend_.Blit(list_, shot_descriptor, plume::RenderFormat::R8G8B8A8_UNORM);
       list_->barriers(plume::RenderBarrierStage::COPY,
                       plume::RenderTextureBarrier(shot_tex_.get(), plume::RenderTextureLayout::COPY_SOURCE));
       list_->copyTextureRegion(plume::RenderTextureCopyLocation::PlacedFootprint(
@@ -1762,6 +1794,8 @@ class Renderer {
     timing_.present_sum += ms(present_end - submit_end);
     if (shot || (backend_ok_ && backend_.Dumping())) {
       // Plume's waitForCommandFence also resets the fence: wait exactly once per submit.
+      // deko3d: a fence the submit thread has not signalled yet is not waited for.
+      if (g_deko3d) submitter_.Drain();
       queue_cmd_->waitForCommandFence(fences_[slot].get());
       in_flight_[slot] = false;
       if (backend_ok_) {
@@ -1779,7 +1813,28 @@ class Renderer {
     return dir && *dir ? dir : LogPath("shots");
   }
 
+  bool ProbeTouched() {
+#ifdef __SWITCH__
+    if (!probe_touch_ready_) {
+      hidInitializeTouchScreen();
+      probe_touch_ready_ = true;
+    }
+    HidTouchScreenState state = {};
+    if (hidGetTouchScreenStates(&state, 1) && state.count > 0) probe_touched_ = true;
+#endif
+    return probe_touched_;
+  }
+
   bool WantShot(uint64_t index) {
+    probe_shot_ = false;
+    const bool front = REXCVAR_GET(gtav_native_probe_front);
+    if (const int32_t probe = REXCVAR_GET(gtav_native_probe_frame);
+        probe > 0 && index >= uint64_t(probe) && (front ? ProbeTouched() : index % 4 == 0) && probe_count_ < 160) {
+      std::error_code ec;
+      std::filesystem::create_directories(ShotDir(), ec);
+      probe_shot_ = true;
+      return true;
+    }
     if (const int32_t burst = REXCVAR_GET(gtav_native_shot_burst); burst > 0) {
       rex::cvar::SetFlagByName("gtav_native_shot_burst", std::to_string(burst - 1));
       std::error_code ec;
@@ -1805,13 +1860,38 @@ class Renderer {
   // ab_phase: the --gtav_native_ab side this frame was drawn with (-1: none), kept in the name so
   // captures can be compared per side (tools/android/walk_squares.sh).
   void WriteShot(uint64_t index, int ab_phase = -1) {
-    std::string path = ab_phase >= 0 ? fmt::format("{}/native_{:06}_ab{}.ppm", ShotDir(), index, ab_phase)
-                                     : fmt::format("{}/native_{:06}.ppm", ShotDir(), index);
+    const uint32_t step = probe_shot_ ? 4 : 1;
+    std::string path = probe_shot_ ? fmt::format("{}/probes.bin", ShotDir())
+                       : ab_phase >= 0 ? fmt::format("{}/native_{:06}_ab{}.ppm", ShotDir(), index, ab_phase)
+                                       : fmt::format("{}/native_{:06}.ppm", ShotDir(), index);
     const uint8_t* px = static_cast<const uint8_t*>(readback_->map());
-    if (FILE* f = std::fopen(path.c_str(), "wb")) {
-      std::fprintf(f, "P6\n%u %u\n255\n", kShotW, kShotH);
-      for (uint32_t i = 0; i < kShotW * kShotH; i++) std::fwrite(px + 4 * i, 1, 3, f);
+    std::vector<uint8_t> rgb;
+    rgb.reserve(size_t(kShotW / step) * (kShotH / step) * 3);
+    for (uint32_t y = 0; y < kShotH; y += step)
+      for (uint32_t x = 0; x < kShotW; x += step) {
+        uint32_t texel;
+        std::memcpy(&texel, px + 4 * (y * kShotW + x), 4);
+        rgb.push_back(uint8_t(texel));
+        rgb.push_back(uint8_t(texel >> 8));
+        rgb.push_back(uint8_t(texel >> 16));
+      }
+    if (FILE* f = std::fopen(path.c_str(), probe_shot_ && probe_count_ > 1 ? "ab" : "wb")) {
+      if (!probe_shot_) std::fprintf(f, "P6\n%u %u\n255\n", kShotW / step, kShotH / step);
+      std::fwrite(rgb.data(), 1, rgb.size(), f);
       std::fclose(f);
+    }
+    if (probe_shot_) {
+      const uint32_t w = kShotW / step, h = kShotH / step;
+      uint64_t sum[3] = {};
+      uint8_t low[3] = {255, 255, 255}, high[3] = {};
+      for (size_t i = 0; i < rgb.size(); i++) {
+        sum[i % 3] += rgb[i];
+        low[i % 3] = std::min(low[i % 3], rgb[i]);
+        high[i % 3] = std::max(high[i % 3], rgb[i]);
+      }
+      const uint64_t n = uint64_t(w) * h;
+      REXLOG_INFO("[native] probe {} mean {} {} {} low {} {} {} high {} {} {}", probe_count_ - 1, sum[0] / n, sum[1] / n,
+                  sum[2] / n, low[0], low[1], low[2], high[0], high[1], high[2]);
     }
     readback_->unmap();
   }
@@ -2151,6 +2231,9 @@ class Renderer {
   std::atomic<uint64_t> dropped_{0};
   std::chrono::steady_clock::time_point fps_since_ = std::chrono::steady_clock::now();
   uint32_t fps_frames_ = 0, fps_value_ = 0;
+  uint32_t probe_count_ = 0;
+  bool probe_touch_ready_ = false, probe_touched_ = false;
+  bool probe_shot_ = false;
   bool vsync_ = true;  // the swap chain's current setting (the menu changes the cvar)
   struct Timing {  // render thread, per 300 presented frames
     double record_sum = 0, record_max = 0, gpu_sum = 0, gpu_max = 0;
@@ -2237,6 +2320,27 @@ class Renderer {
   std::vector<std::unique_ptr<plume::RenderFramebuffer>> framebuffers_;
 
   Backend backend_;
+#ifdef PLUME_DEKO3D
+  plume::Deko3DOptions deko_options_;
+  void ApplyDeko3DOptions(bool first) {
+    const bool merge = REXCVAR_GET(gtav_deko3d_merge_barriers), lean = REXCVAR_GET(gtav_deko3d_lean_barriers),
+               skip = REXCVAR_GET(gtav_deko3d_lean_barrier_skip), data = REXCVAR_GET(gtav_deko3d_data_only_invalidate),
+               kept = REXCVAR_GET(gtav_deko3d_same_targets_kept);
+    plume::Deko3DOptions& o = deko_options_;
+    if (!first && o.mergeBarriers == merge && o.leanBarriers == lean && o.leanBarrierSkip == skip &&
+        o.dataOnlyInvalidate == data && o.sameTargetsKept == kept)
+      return;
+    o.mergeBarriers = merge;
+    o.leanBarriers = lean;
+    o.leanBarrierSkip = skip;
+    o.dataOnlyInvalidate = data;
+    o.sameTargetsKept = kept;
+    plume::Deko3DSetOptions(o);
+    REXLOG_INFO("[native] deko3d options: merge barriers {}, lean barriers {}, lean barrier skip {}, data only "
+                "invalidate {}, same targets kept {}, depth compression {}, zcull {}",
+                merge, lean, skip, data, kept, o.depthCompression, o.zcull);
+  }
+#endif
   static constexpr uint32_t kShotW = 1280, kShotH = 720;
   // Flicker catcher (--gtav_native_flicker_catch).
   std::unique_ptr<plume::RenderTexture> flick_tex_;

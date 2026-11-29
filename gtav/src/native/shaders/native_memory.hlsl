@@ -8,7 +8,12 @@ struct MemoryPush {
     uint Width;
     uint Height;
     uint PitchBlocks;    // row pitch in texels, aligned to 32 below
+#ifdef GTAV_DEKO3D
+    uint Offset;         // byte offset in g_Memory
+    uint Unused;
+#else
     uint64_t Address;    // destination buffer device address (written as two 32-bit words, low first)
+#endif
     uint BppLog2;        // 2 or 3
     uint Mode;           // packing (bits 0-7) | endian << 8 | linear (not tiled) << 16
     float Scale;         // texels of the texture per guest texel (render scale below 1)
@@ -16,6 +21,12 @@ struct MemoryPush {
 
 [[vk::push_constant]] ConstantBuffer<MemoryPush> g_Push;
 Texture2D<float4> g_Textures[] : register(t0, space0);
+#ifdef GTAV_DEKO3D
+RWStructuredBuffer<uint> g_Memory : register(u0, space1);
+#define MEMORY_STORE(address, value) g_Memory[(address) >> 2] = (value)
+#else
+#define MEMORY_STORE(address, value) vk::RawBufferStore<uint>(address, value)
+#endif
 
 // Xenos 2D tiled offset in bytes (texture util GetTiledOffset2D).
 uint TiledOffset2D(int x, int y, uint pitch, uint bppLog2) {
@@ -41,21 +52,25 @@ void CSResolveToMemory(uint3 id : SV_DispatchThreadID) {
         return;
     int2 texel = g_Push.Scale == 1.0 ? int2(id.xy) : int2((float2(id.xy) + 0.5) * g_Push.Scale);
     float4 v = g_Textures[g_Push.TextureIndex].Load(int3(texel, 0));
+#ifdef GTAV_DEKO3D
+    uint address = g_Push.Offset;
+#else
     uint64_t address = g_Push.Address;  // no 64-bit shift: Adreno's compiler asserts on those
+#endif
     bool untiled = ((g_Push.Mode >> 16) & 1) != 0;
     address += untiled ? ((id.y * ((g_Push.PitchBlocks + 31) & ~31u) + id.x) << g_Push.BppLog2)
                       : TiledOffset2D(int(id.x), int(id.y), g_Push.PitchBlocks, g_Push.BppLog2);
     uint mode = g_Push.Mode & 0xFF, endian = (g_Push.Mode >> 8) & 3;
     if (mode == 0) {  // 16_16_16_16_FLOAT
         uint lo = f32tof16(v.x) | (f32tof16(v.y) << 16), hi = f32tof16(v.z) | (f32tof16(v.w) << 16);
-        vk::RawBufferStore<uint>(address, Swap(lo, endian));
-        vk::RawBufferStore<uint>(address + 4, Swap(hi, endian));
+        MEMORY_STORE(address, Swap(lo, endian));
+        MEMORY_STORE(address + 4, Swap(hi, endian));
     } else if (mode == 1) {  // 8_8_8_8
         uint4 b = uint4(round(saturate(v) * 255.0));
-        vk::RawBufferStore<uint>(address, Swap(b.x | (b.y << 8) | (b.z << 16) | (b.w << 24), endian));
+        MEMORY_STORE(address, Swap(b.x | (b.y << 8) | (b.z << 16) | (b.w << 24), endian));
     } else if (mode == 2) {  // 32_FLOAT
-        vk::RawBufferStore<uint>(address, Swap(asuint(v.x), endian));
+        MEMORY_STORE(address, Swap(asuint(v.x), endian));
     } else {  // 16_16_FLOAT
-        vk::RawBufferStore<uint>(address, Swap(f32tof16(v.x) | (f32tof16(v.y) << 16), endian));
+        MEMORY_STORE(address, Swap(f32tof16(v.x) | (f32tof16(v.y) << 16), endian));
     }
 }

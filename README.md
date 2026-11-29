@@ -27,7 +27,7 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 | --- | --- |
 | Boot, menus | Work |
 | Gameplay | Prologue and the first mission play through |
-| Rendering | Vulkan renderer from the game's translated shaders, scene at 640x360 stretched to 720p. A flat strip of road sometimes covers the ground outdoors |
+| Rendering | deko3d renderer from the game's translated shaders (`gtav_native_deko3d`; the Vulkan one is still there), scene at 640x360 upscaled to 720p with FSR. The sky flickers outdoors. A flat strip of road sometimes covers the ground outdoors |
 | Audio | Works, with quiet sources cut |
 | Saving | Fixed in code, not confirmed on the console |
 | Memory | Stable around 1.9 GB of the 3.2 GB a homebrew gets |
@@ -37,15 +37,17 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 Handheld, stock clocks (CPU 1020 MHz, GPU 460.8 MHz), three cores. The goal is a stable 30 fps
 without overclocking.
 
-| Place | fps | GPU per frame |
-| --- | --- | --- |
-| Prologue, bank | 22-25 | 39-44 ms |
-| Prologue, street | 17-23 | 42-57 ms |
-| Los Santos, downtown | 19-22 | 45-51 ms |
-| Los Santos, road | 17 | 50 ms |
+| Place | Vulkan: fps | Vulkan: GPU per frame | deko3d: fps | deko3d: GPU per frame |
+| --- | --- | --- | --- | --- |
+| Prologue, bank | 22-25 | 39-44 ms | 30 | 20-23 ms (before the upscaler was on) |
+| Prologue, street | 17-23 | 42-57 ms | 20-28 | 30-43 ms (with the upscaler) |
+| Los Santos, downtown | 19-22 | 45-51 ms | not measured | |
+| Los Santos, road | 17 | 50 ms | not measured | |
 
-The GPU is the limit. In the bank the G-buffer takes 12.5 ms (8.8 of it vertex work, 595k indices),
-deferred lighting 10.4 ms (7.8 of it pixel shaders), forward and post effects 6.9 ms.
+The GPU is the limit outdoors. On deko3d the street frame is 7.5 ms of G-buffer, 5 ms (up to 17) of
+a multisampled 560-wide pass, 5.7 ms of FSR, 3.5 ms of deferred lighting and about 3 ms of post
+effects. deko3d's Zcull and depth compression are settings (`gtav_deko3d_zcull`,
+`gtav_deko3d_depth_compression`), off until they are measured.
 
 ## Building
 
@@ -62,9 +64,13 @@ On macOS or Linux with CMake, Ninja, clang, Python 3 and Docker:
    [mesa/README.md](mesa/README.md)).
 6. Build the NRO: `LTO=ON tools/build_nro.sh`. Without `LTO` a renderer change relinks in under a
    minute.
-7. Copy `tools/console-test/credentials.env.example` to `credentials.env`, set the console's
+7. Build the deko3d shaders (the uam compiler runs in the build image) and pack them into one file:
+   `python3 tools/mac/shader_census.py`, then
+   `UAM_RUN="docker run --rm -v $PWD:$PWD -w $PWD gtav-nx-build" python3 tools/switch/deko3d_shaders.py`
+   and `python3 tools/switch/deko3d_pack.py`.
+8. Copy `tools/console-test/credentials.env.example` to `credentials.env`, set the console's
    address, then run `tools/console-test/upload_data.sh` (your game files) and
-   `tools/console-test/deploy.sh` (the NRO and `gtav/gtav_switch.toml`).
+   `tools/console-test/deploy.sh --dk` (the NRO, `gtav/gtav_switch.toml` and `dk.pack`).
 
 `tools/console-test/bench.txt` is a script the game runs by itself (`gtav_bench_script`): it goes
 to fixed spots, compares settings in an A/B sweep and quits. `tools/console-test/collect.sh NAME`

@@ -1,0 +1,21 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+wait 3
+tp 195 -933 31
+wait 20
+settle 60
+cam 0 0
+drawn 300
+wait 5
+pos
+set gtav_native_ab_sweep gtav_deko3d_merge_barriers=false|true;gtav_deko3d_lean_barriers=false|true;gtav_deko3d_lean_barrier_skip=false|true;gtav_deko3d_data_only_invalidate=false|true;gtav_deko3d_same_targets_kept=false|true
+mark city
+wait 20
+mark city_sweep
+sweep 2
+quit

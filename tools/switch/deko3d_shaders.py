@@ -16,6 +16,7 @@ SPIRV_CROSS = os.environ.get('SPIRV_CROSS', 'spirv-cross')
 DXC = os.path.join(BUILD, 'tools', 'dxc')
 HLSL = os.path.join(BUILD, 'census_hlsl')
 STAGES = {'vert': 0, 'geom': 3, 'frag': 4, 'comp': 5}
+ONLY = os.environ.get('ONLY', '')
 UBO_MAP = {5: 0, 6: 1, 7: 2}
 
 
@@ -37,6 +38,7 @@ BUILTINS = [
     ('native_diag_flat_ps', 'frag', 'native_blit.hlsl', 'ps_6_0', 'PSDiagFlat'),
     ('native_diag_const_ps', 'frag', 'native_blit.hlsl', 'ps_6_0', 'PSDiagConst'),
     ('native_rectlist_gs', 'geom', 'native_rectlist.hlsl', 'gs_6_0', 'main'),
+    ('native_resolve_memory_cs', 'comp', 'native_memory.hlsl', 'cs_6_0', 'CSResolveToMemory'),
     ('native_menu_vs', 'vert', 'native_menu.hlsl', 'vs_6_0', 'VSMenu'),
     ('native_menu_ps', 'frag', 'native_menu.hlsl', 'ps_6_0', 'PSMenu'),
 ]
@@ -105,6 +107,59 @@ def builtin_shader(item):
     return name, None
 
 
+SDK_SPIRV = os.path.join(ROOT, 'sdk', 'src', 'ui', 'shaders', 'vulkan_spirv')
+SDK_SHADERS = [
+    ('native_fsr_vs', 'vert', 'guest_output_triangle_strip_rect_vs'),
+    ('native_fsr_easu_ps', 'frag', 'guest_output_ffx_fsr_easu_ps'),
+    ('native_fsr_rcas_ps', 'frag', 'guest_output_ffx_fsr_rcas_ps'),
+    ('native_fsr_bilinear_ps', 'frag', 'guest_output_bilinear_ps'),
+]
+
+
+def heap_textures(src):
+    """The SDK's present shaders (one texture and one sampler of their own set) on the renderer's descriptor heaps: the
+    texture and sampler indices follow the shader's constants in the push block (rectangle at 0, constants at 16,
+    indices at 32 and 36)."""
+    block = re.search(r'layout\(push_constant, std430\) uniform (\w+)\n\{\n(.*?)\n\} (\w+);', src, re.S)
+    members = [re.sub(r'layout\(offset = \d+\) ', '', line).strip() for line in block.group(2).split('\n')]
+    if [m.split()[0] for m in members] == ['ivec2', 'float']:
+        members.append('float dk_pad;')
+    members = ['vec4 dk_rect;'] + members + ['uint dk_texture;', 'uint dk_sampler;']
+    push = block.group(3)
+    src = src.replace(block.group(0), 'layout(push_constant, std430) uniform %s\n{\n    %s\n} %s;' %
+                      (block.group(1), '\n    '.join(members), push))
+    texture = re.search(r'layout\(set = 0, binding = 0\) uniform texture2D (\w+);\n', src)
+    sampler = re.search(r'layout\(set = 0, binding = 1\) uniform sampler (\w+);\n', src)
+    src = src.replace(texture.group(0), 'layout(set = 0, binding = 0) uniform texture2D dk_T[];\n')
+    src = re.sub(r'\b%s\b' % texture.group(1), 'dk_T[%s.dk_texture]' % push, src)
+    if sampler:
+        src = src.replace(sampler.group(0), 'layout(set = 3, binding = 0) uniform sampler dk_S[];\n')
+        src = re.sub(r'\b%s\b' % sampler.group(1), 'dk_S[%s.dk_sampler]' % push, src)
+    return src
+
+
+def sdk_shader(item):
+    name, stage, header = item
+    body = open(os.path.join(SDK_SPIRV, header + '.h')).read()
+    words = [int(w, 16) for w in re.findall(r'0x[0-9A-Fa-f]+', body[body.index('{'):body.rindex('}')])]
+    spv = os.path.join(OUT, 'spv', name + '.spv')
+    open(spv, 'wb').write(struct.pack('<%dI' % len(words), *words))
+    vk = os.path.join(OUT, 'vk', name + '.vk.glsl')
+    r = subprocess.run([SPIRV_CROSS, spv, '--version', '460', '--vulkan-semantics', '--relax-nan-checks', '--output', vk],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return name, 'spirv-cross: ' + (r.stderr or r.stdout)[-300:]
+    src = open(vk).read()
+    if stage == 'frag':
+        src = heap_textures(src)
+    try:
+        text, _ = deko3d_glsl.convert(src, stage, UBO_MAP, 'ids')
+    except deko3d_glsl.Unsupported as e:
+        return name, 'convert: ' + str(e)[:300]
+    open(os.path.join(OUT, 'glsl', name + '.glsl'), 'w').write(text)
+    return name, None
+
+
 def stage_of(name):
     if name.endswith('_gs'):
         return 'geom'
@@ -114,15 +169,15 @@ def stage_of(name):
 
 
 def compile_all():
-    script = ('cd "$1/glsl" && ls | xargs -P %d -I{} sh -c \'n=$(basename {} .glsl); s=frag; '
+    script = ('cd "$1/glsl" && ls | grep "^$2" | xargs -P %d -I{} sh -c \'n=$(basename {} .glsl); s=frag; '
               'case $n in vs_*|*_vs) s=vert;; *_gs) s=geom;; *_cs) s=comp;; esac; '
               'uam -s $s -o ../dksh/$n.dksh {} > ../dksh/$n.log 2>&1 || true\'' %
               int(os.environ.get('JOBS', '6')))
     uam = os.environ.get('UAM_RUN')
     if uam:
-        subprocess.run(uam.split() + ['sh', '-c', script, 'sh', OUT], check=True)
+        subprocess.run(uam.split() + ['sh', '-c', script, 'sh', OUT, ONLY], check=True)
     else:
-        subprocess.run(['sh', '-c', script, 'sh', OUT], check=True)
+        subprocess.run(['sh', '-c', script, 'sh', OUT, ONLY], check=True)
 
 
 def pack():
@@ -151,13 +206,22 @@ def main():
     for d in ('hlsl', 'spv', 'vk', 'glsl', 'dksh', 'dk'):
         os.makedirs(os.path.join(OUT, d), exist_ok=True)
     names = sorted(f[:-5] for f in os.listdir(HLSL) if re.match(r'(ps|vs)_[0-9A-F]{16}\w*\.hlsl$', f))
+    names = [name for name in names if name.startswith(ONLY)]
     errors = collections.Counter()
     with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('JOBS', '8'))) as pool:
         for name, error in pool.map(game_shader, names):
             if error:
                 errors[re.sub(r'[0-9A-Fa-f]{6,}|\d+', 'N', error)[:120]] += 1
     for item in BUILTINS:
+        if not item[0].startswith(ONLY):
+            continue
         name, error = builtin_shader(item)
+        if error:
+            errors[name + ': ' + error[:100]] += 1
+    for item in SDK_SHADERS:
+        if not item[0].startswith(ONLY):
+            continue
+        name, error = sdk_shader(item)
         if error:
             errors[name + ': ' + error[:100]] += 1
     compile_all()
