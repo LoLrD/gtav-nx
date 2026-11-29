@@ -1,7 +1,7 @@
 # gtav-nx: GTA V on the Nintendo Switch (homebrew)
 
 Grand Theft Auto V (Xbox 360, Title Update 27) statically recompiled to ARM64 with
-[ReXGlue](https://github.com/rexglue/rexglue-sdk) and drawn with a Vulkan renderer on NVK, for the
+[ReXGlue](https://github.com/rexglue/rexglue-sdk) and drawn with a deko3d renderer, for the
 original Nintendo Switch. No emulator. A Switch branch of
 [gtav-recomp](https://github.com/andrewnakas/gtav-recomp).
 
