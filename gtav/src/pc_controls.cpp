@@ -118,6 +118,10 @@ REX_EXTERN(sub_82CE8B18);
 REX_EXTERN(sub_82C86EE8);
 REX_EXTERN(sub_82C7D360);
 REX_EXTERN(sub_82C871C0);
+REX_EXTERN(sub_82C77D10);  // SET_CLOCK_TIME(hour, minute, second)
+REX_EXTERN(sub_82C77D60);  // PAUSE_CLOCK(paused)
+REX_EXTERN(sub_82CF0E40);  // REQUEST_IPL(name)
+REX_EXTERN(sub_82D1AA58);  // IS_IPL_ACTIVE(name)
 REX_EXTERN(sub_82C7E370);
 REX_EXTERN(sub_82C6ACD0);
 REX_EXTERN(sub_82C6ACE8);
@@ -641,6 +645,18 @@ REX_HOOK_RAW(sub_82CE9CA8) {
             REXLOG_INFO("[controls] set {} {}: {}", arg, value, rex::cvar::SetFlagByName(arg, value));
           }
           if (cmd == "weather") Call(ctx, base, sub_82C871C0, {ScratchString(ctx, base, arg)});
+          if (cmd == "ipl") {  // "ipl <name> ...": the map sections requested, and whether each is active
+            std::istringstream r(arg + " " + rest);
+            std::string name;
+            while (r >> name) {
+              Call(ctx, base, sub_82CF0E40, {ScratchString(ctx, base, name)});
+              REXLOG_INFO("[controls] ipl {} active {}", name, Call(ctx, base, sub_82D1AA58, {ScratchString(ctx, base, name)}));
+            }
+          }
+          if (cmd == "time") {  // "time <hour>": the clock set and paused there
+            Call(ctx, base, sub_82C77D10, {uint32_t(std::stoi(arg)), 0u, 0u});
+            Call(ctx, base, sub_82C77D60, {1u});
+          }
           if (cmd == "timescale") g_timescale = std::stof(arg);
           if (cmd == "shadowscale") Call(ctx, base, sub_82C7D360, {std::bit_cast<uint32_t>(std::stof(arg))});
           if (cmd == "lightshadows") Call(ctx, base, sub_82C7E370, {arg == "off" ? 1u : 0u});
