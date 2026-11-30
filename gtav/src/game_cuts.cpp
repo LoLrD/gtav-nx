@@ -6,6 +6,8 @@
 #include <sys/resource.h>
 #include <time.h>
 #define GTAV_GAME_CPU_CLOCK 1
+#elif defined(__SWITCH__)
+#include <switch.h>
 #endif
 
 #include <algorithm>
@@ -138,6 +140,10 @@ uint64_t ThreadNs() {
   timespec t{};
   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
   return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec);
+#elif defined(__SWITCH__)
+  u64 ticks = 0;
+  svcGetInfo(&ticks, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, UINT64_MAX);
+  return ticks * 625 / 12;
 #else
   return 0;
 #endif
