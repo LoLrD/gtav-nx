@@ -1079,8 +1079,12 @@ Emitted EmitFunction(Pass& P, int fi, std::string_view prefixLines, bool direct,
   wrapper.push_back("}");
   std::vector<std::string> head = outHead;
   instrument(head, 2);
-  result += Join(wrapper) + "\n" + Prototype(f.name, s) + " {\n" + Join(head) + Join(decls) + Join(init) +
-            Join(outBody) + "}\n";
+  std::string prototype = Prototype(f.name, s);
+  if (P.opt.native.count(f.name)) {
+    result += prototype + ";\n";
+    prototype.replace(prototype.find("__fast_"), 7, "__orig_fast_");
+  }
+  result += Join(wrapper) + "\n" + prototype + " {\n" + Join(head) + Join(decls) + Join(init) + Join(outBody) + "}\n";
   em.text = std::move(result);
   return em;
 }

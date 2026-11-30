@@ -423,6 +423,20 @@ bool CodegenWriter::write(bool force) {
           argsOpt.excluded.insert(line);
       }
     }
+    if (!config().argsInRegistersNativeFile.empty()) {
+      std::ifstream in(config().argsInRegistersNativeFile);
+      if (!in) {
+        REXCODEGEN_ERROR("args_in_registers_native_file: cannot read {}", config().argsInRegistersNativeFile);
+        return false;
+      }
+      std::string line;
+      while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+          line.pop_back();
+        if (!line.empty())
+          argsOpt.native.insert(line);
+      }
+    }
     ArgsInRegistersStats argsStats;
     try {
       ApplyArgsInRegisters(bodyNames, bodies, argsDeclarations, argsOpt, &argsStats);

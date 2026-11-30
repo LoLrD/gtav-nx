@@ -41,6 +41,8 @@ struct ArgsInRegistersOptions {
   /// (sub_82XXXXXX). Direct calls to them stay `name(ctx, base)`; their own body still becomes one
   /// body that takes its arguments from ctx.
   std::unordered_set<std::string> excluded;
+  /// Fast functions implemented by the project: their body is emitted as `__orig_fast_<name>`.
+  std::unordered_set<std::string> native;
   /// Emit ME_ARGS_COUNT(name, kind) at every entry (call counters for validation builds).
   bool instrument = false;
   /// Emit ME_ARGS_POISON(mask) before fast calls (tripwire for stale ctx reads, validation builds).

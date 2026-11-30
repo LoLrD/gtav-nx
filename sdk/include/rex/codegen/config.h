@@ -116,6 +116,9 @@ struct RecompilerConfig {
   /// functions named in `argsInRegistersExcludeFile` (hooked ones) keep the old ABI.
   bool argsInRegisters = false;
   std::string argsInRegistersExcludeFile;  ///< one emitted function name (sub_82XXXXXX) per line
+  /// Fast functions whose `__fast_` entry the project implements itself (one name per line): the
+  /// generated body is emitted as `__orig_fast_<name>` and direct callers keep the fast ABI.
+  std::string argsInRegistersNativeFile;
   bool argsInRegistersInstrument = false;  ///< ME_ARGS_COUNT entries (validation builds)
   bool argsInRegistersPoison = false;      ///< ME_ARGS_POISON before fast calls (validation builds)
 

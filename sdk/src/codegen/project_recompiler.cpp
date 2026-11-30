@@ -67,6 +67,8 @@ std::vector<std::filesystem::path> CollectModuleInputs(const RecompilerConfig& c
   }
   if (!cfg.argsInRegistersExcludeFile.empty())
     inputs.emplace_back(cfg.argsInRegistersExcludeFile);
+  if (!cfg.argsInRegistersNativeFile.empty())
+    inputs.emplace_back(cfg.argsInRegistersNativeFile);
   if (!cfg.indirectPromotionsFile.empty())
     inputs.emplace_back(cfg.indirectPromotionsFile);
   if (!cfg.templateDir.empty()) {

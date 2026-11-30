@@ -169,6 +169,12 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       p = std::filesystem::path(filePath).parent_path() / p;
     MergeScalar(cfg.argsInRegistersExcludeFile, p.string(), "args_in_registers_exclude_file");
   }
+  if (auto v = toml["args_in_registers_native_file"].value<std::string>()) {
+    std::filesystem::path p(*v);
+    if (p.is_relative())
+      p = std::filesystem::path(filePath).parent_path() / p;
+    MergeScalar(cfg.argsInRegistersNativeFile, p.string(), "args_in_registers_native_file");
+  }
   MergeBool(cfg.indirectProfile, toml["indirect_profile"].value_or(false), hasBool("indirect_profile"),
             "indirect_profile");
   MergeBool(cfg.indirectPromotionsVerify, toml["indirect_promotions_verify"].value_or(false),
