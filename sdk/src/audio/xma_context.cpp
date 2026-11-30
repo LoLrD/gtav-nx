@@ -19,7 +19,9 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <new>
 #include <set>
 #include <system_error>
 #include <thread>
@@ -506,6 +508,11 @@ void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, 
   const size_t cost = sizeof(FrameNode) + need;
   const size_t limit = size_t(REXCVAR_GET(xma_frame_cache_mb)) << 20;
   if (cost > limit) return;
+  std::unique_ptr<uint8_t[]> bytes(new (std::nothrow) uint8_t[need]);
+  if (!bytes) {
+    REXAPU_WARN("XMA frame cache: {} bytes refused by the allocator, the frame is not cached", need);
+    return;
+  }
   while (c.bytes + cost > limit && EvictOne(c)) {
   }
   uint32_t index;
@@ -524,7 +531,7 @@ void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, 
   n.pcm_bytes = pcm_bytes;
   n.cost = uint32_t(cost);
   n.referenced = 0;
-  n.data.reset(new uint8_t[need]);
+  n.data = std::move(bytes);
   std::memcpy(n.data.get(), prev, prev_size);
   std::memcpy(n.data.get() + prev_size, data, size);
   std::memcpy(n.data.get() + prev_size + size, pcm, pcm_bytes);
