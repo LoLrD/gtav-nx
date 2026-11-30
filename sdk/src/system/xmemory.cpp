@@ -50,11 +50,12 @@ REXCVAR_DEFINE_BOOL(protect_on_release, false, "Memory",
 
 REXCVAR_DEFINE_BOOL(scribble_heap, false, "Memory", "Scribble 0xCD into all allocated heap memory");
 
-REXCVAR_DEFINE_BOOL(dcbt_prefetch, true, "Memory",
-                    "Generated code turns the guest's dcbt / dcbtst cache hints into host prefetches");
+REXCVAR_DEFINE_INT32(dcbt_prefetch, 1, "Memory",
+                     "Guest dcbt / dcbtst cache hints in the generated code: 0 ignored, 1 prefetch the host line "
+                     "holding the address, 2 prefetch the whole 128-byte guest block (two 64-byte host lines)");
 
 extern "C" {
-bool rex_dcbt_prefetch_on = true;
+uint8_t rex_dcbt_prefetch_mode = 1;
 }
 
 REXCVAR_DEFINE_BOOL(heap_free_bitmap, false, "Memory",
@@ -268,7 +269,7 @@ bool UnwatchHotReadPage(uint64_t host_address) {
 #endif
 
 bool Memory::Initialize() {
-  rex_dcbt_prefetch_on = REXCVAR_GET(dcbt_prefetch);
+  rex_dcbt_prefetch_mode = uint8_t(std::clamp(REXCVAR_GET(dcbt_prefetch), 0, 2));
   file_name_ =fmt::format("xenia_memory_{}", chrono::Clock::QueryHostTickCount());
 
   // Create main page file-backed mapping. This is all reserved but
