@@ -10,8 +10,11 @@
 #include <rex/cvar.h>
 #include <rex/hook.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace gtav::native {
 void ProbeFrame();
@@ -28,6 +31,9 @@ REXCVAR_DEFINE_BOOL(gtav_native_skip_alu_packets, false, "GTAV",
                     "With --gtav_native=on and --gpu_skip_rendering: the D3D runtime does not write ALU constant "
                     "packets into the command buffer (only the emulated GPU read them; the native renderer takes "
                     "constants from the device shadow)");
+REXCVAR_DEFINE_STRING(gtav_native_skip_state_bases, "", "GTAV",
+                      "Register bases (hex, comma separated) whose render state packets gtav_native_skip_state_packets "
+                      "bit 1 leaves out; empty = every base from 0x2000 up");
 REXCVAR_DEFINE_INT32(gtav_native_skip_state_packets, 0, "GTAV",
                      "With --gtav_native=on and --gpu_skip_rendering: packets the D3D runtime does not write into the "
                      "command buffer (only the emulated GPU read them; the native renderer takes state from the device "
@@ -57,9 +63,23 @@ extern "C" uint64_t __fast_sub_838183C0(PPCContext& __restrict ctx, uint8_t* bas
 }
 
 REX_EXTERN(__imp__sub_83818300);
+bool SkipStateBase(uint32_t register_base) {
+  static const std::vector<uint32_t> bases = [] {
+    std::vector<uint32_t> out;
+    const std::string& list = REXCVAR_GET(gtav_native_skip_state_bases);
+    for (size_t at = 0; at < list.size();) {
+      const size_t end = std::min(list.find(',', at), list.size());
+      out.push_back(uint32_t(std::stoul(list.substr(at, end - at), nullptr, 16)));
+      at = end + 1;
+    }
+    return out;
+  }();
+  return bases.empty() || std::find(bases.begin(), bases.end(), register_base) != bases.end();
+}
+
 REX_HOOK_RAW(sub_83818300) {
   StatCount(kStatRs);
-  if (ctx.r5.u32 >= 0x2000 && SkipStatePackets(1)) return;
+  if (ctx.r5.u32 >= 0x2000 && SkipStatePackets(1) && SkipStateBase(ctx.r5.u32)) return;
   __imp__sub_83818300(ctx, base);
 }
 
