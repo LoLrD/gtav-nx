@@ -107,6 +107,7 @@ inline std::unique_ptr<plume::RenderShader> BuiltinShader(plume::RenderDevice* d
 REXCVAR_DECLARE(int32_t, gtav_native_probe_frame);
 REXCVAR_DECLARE(bool, gtav_native_compile);
 REXCVAR_DECLARE(bool, gtav_native_flicker_catch);
+REXCVAR_DECLARE(bool, gtav_native_probe_front);
 REXCVAR_DEFINE_INT32(gtav_native_dump_rt, 0x2D0, "GTAV",
                      "Frame dumps: EDRAM base of the color target snapshotted after every draw (0x2D0 = scene HDR)");
 REXCVAR_DEFINE_INT32(gtav_native_dump_rt_skip, 0, "GTAV",
@@ -2770,6 +2771,7 @@ struct Backend::Impl {
 
   // Per-frame stats for the bring-up log.
   uint32_t stat_draws = 0, stat_skipped = 0, stat_pipelines_created = 0, stat_textures = 0, stat_rewritten = 0;
+  bool signature_on = false;
   uint32_t signature_draws[64] = {};
   uint64_t signature_sum[64] = {};
   uint32_t stat_early = 0, stat_silent = 0, stat_fills_reused = 0;
@@ -4835,7 +4837,7 @@ struct Backend::Impl {
   struct DrawProfile {
     double setup = 0, consts = 0, fetch = 0, streams = 0, pipe = 0, submit = 0;
     std::chrono::steady_clock::time_point t;
-    // Timed on every 8th frame only (sums scaled up): ~6 clock reads per draw cost ~0.5 ms a frame.
+    // Timed on every kProfEvery-th frame only (sums scaled up): ~6 clock reads per draw cost ~0.5 ms a frame.
     bool on = false;
     void Start() {
       if (on) t = std::chrono::steady_clock::now();
@@ -4847,6 +4849,7 @@ struct Backend::Impl {
       t = now;
     }
   };
+  static constexpr uint32_t kProfEvery = 32;
   DrawProfile prof, prof_sum;
   uint64_t conv_bytes[4] = {}, conv_draws[4] = {};  // vertices converted: rect lists, inline, snapshots, rebuilt buffers
   struct TextureProfile {
@@ -6176,8 +6179,9 @@ struct Backend::Impl {
     if ((shader_opts & kSpecBlendSkipOpt) && diag == kDiagOff && BlendSkip(r, bind_color, bind_count, colorless, spec, *word(133)))
       spec |= kSpecBlendSkip;
     uint64_t pkey = PipelineKey(d, decl.layout_hash, bind_color, bind_count, depth, r, topo.topology, spec, diag, colorless);
-    if (auto pi = pipeline_inputs.find(pkey); pi != pipeline_inputs.end())
-      input_stat_draws++, input_stat_inputs += pi->second;
+    if (prof.on)
+      if (auto pi = pipeline_inputs.find(pkey); pi != pipeline_inputs.end())
+        input_stat_draws++, input_stat_inputs += pi->second;
     pipeline = Pipeline(pkey, vs, ps, vl, bind_color, bind_count, depth, r, topo.topology, spec, d.primitive == 8, diag,
                         colorless, d.vs_hash, d.ps_hash);
     if (!pipeline) {
@@ -6267,7 +6271,7 @@ struct Backend::Impl {
     rec.viewports = std::max(bind_count, 1u);
     rec.vp = vp;
     rec.scissor = diag_no_pixels.Has(cur_draw_list) ? RenderRect(0, 0, 1, 1) : scissor;
-    {
+    if (signature_on) {
       const uint32_t key[10] = {uint32_t(d.vs_hash), uint32_t(d.ps_hash), d.count, uint32_t(d.primitive),
                                 uint32_t(vp.x), uint32_t(vp.y), uint32_t(vp.width), uint32_t(std::fabs(vp.height)),
                                 uint32_t(vp.minDepth * 16777216.0f), uint32_t(vp.maxDepth * 16777216.0f)};
@@ -6980,7 +6984,7 @@ struct Backend::Impl {
     rc.dead_buffers.clear();
     prehash_next.insert(prehash_next.end(), rc.prehash_next.begin(), rc.prehash_next.end());
     rc.prehash_next.clear();
-    if (rc.prof.on) back_ms_sum += 8.0 * (rc.prof.consts + rc.prof.streams + rc.prof.submit);
+    if (rc.prof.on) back_ms_sum += double(kProfEvery) * (rc.prof.consts + rc.prof.streams + rc.prof.submit);
     prof.consts += rc.prof.consts, prof.streams += rc.prof.streams, prof.submit += rc.prof.submit;
     rc.prof.consts = rc.prof.streams = rc.prof.submit = 0;
     rc.draws = rc.skipped = 0;
@@ -8457,7 +8461,8 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
   s.rect_gs = s.rect_gs_capable && REXCVAR_GET(gtav_native_rect_gs);
   s.InvalidateDrawState();
   s.prof = {};
-  s.prof.on = f.index % 8 == 0;
+  s.prof.on = f.index % s.kProfEvery == 0;
+  s.signature_on = REXCVAR_GET(gtav_native_probe_front);
   int32_t dump_at = REXCVAR_GET(gtav_native_dump_frame);
   bool requested = s.dump_request.exchange(false);
   if (requested) s.dump_frames_left = std::max(1, REXCVAR_GET(gtav_native_dump_frames));
@@ -8621,7 +8626,7 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
   s.defer_writebacks = REXCVAR_GET(gtav_native_defer_writebacks);  // live, from the next frame
   {
     auto& a = s.prof_sum;
-    const double k = s.prof.on ? 8.0 : 0.0;
+    const double k = s.prof.on ? double(s.kProfEvery) : 0.0;
     a.setup += k * s.prof.setup, a.consts += k * s.prof.consts, a.fetch += k * s.prof.fetch;
     a.streams += k * s.prof.streams, a.pipe += k * s.prof.pipe, a.submit += k * s.prof.submit;
     if (++s.prof_frames == 300) {
