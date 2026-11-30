@@ -104,7 +104,12 @@ constexpr uint32_t kMaxChecked = 1u << 20;
 
 inline void MarkCards(uint8_t* base, uint32_t a, uint32_t n) {
 #if defined(REX_STORE_CARDS)
-  if (n) std::memset(base + (a >> 12), 0, ((uint64_t(a) + n - 1) >> 12) - (a >> 12) + 1);
+  if (!n) return;
+  const uint32_t first = a >> 12, last = uint32_t((uint64_t(a) + n - 1) >> 12);
+  if (first == last)
+    base[first] = 0;
+  else
+    std::memset(base + first, 0, last - first + 1);
 #endif
 }
 
