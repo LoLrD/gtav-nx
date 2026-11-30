@@ -138,7 +138,8 @@ constexpr u64 kReportSeconds = 10;
  */
 constexpr u64 kStartDelayNs = 8000000000ULL;
 constexpr size_t kMaxSamples = 1 << 15;
-constexpr size_t kFrames = 10;
+constexpr size_t kFrames = 16;
+constexpr size_t kThreadsPerTick = 2;
 // 0-32 renderer/audio counters (see RexSwitchPerfAdd); 40-55 and 59-61 host-runtime overhead (include/rex/sys_counters.h);
 // 56-58 XMA stuck-voice diagnostics (xma_context.cpp, audio_xma_diag).
 constexpr unsigned kCounterCount = 64;
@@ -1147,7 +1148,8 @@ void ProfilerMain(void*) {
   while (true) {
     __real_svcSleepThread(sample_stacks ? kSampleIntervalNs : kPassiveIntervalNs);
 
-    for (size_t tries = 0; sample_stacks && tries < kMaxThreads; ++tries) {
+    size_t taken = 0;
+    for (size_t tries = 0; sample_stacks && tries < kMaxThreads && taken < kThreadsPerTick; ++tries) {
       const size_t idx = rr;
       rr = (rr + 1) % kMaxThreads;
       Slot& s = g_slots[idx];
@@ -1190,7 +1192,7 @@ void ProfilerMain(void*) {
       }
       svcSetThreadActivity(h, ThreadActivity_Runnable);
       g_pause_busy.store(false, std::memory_order_release);
-      break;
+      ++taken;
     }
 
     const u64 now = armGetSystemTick();
