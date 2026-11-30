@@ -834,10 +834,20 @@ static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive
     const uint8_t* src = shadow;
     alignas(16) uint8_t patched[kAluSize];
     if (g_inline_consts.Any(bank)) {
-      for (const auto& run : use.runs) std::memcpy(patched + 16 * run.first, shadow + 16 * run.first, 16 * run.count);
-      for (const auto& run : use.runs)
-        for (uint32_t i = run.first; i < uint32_t(run.first + run.count); i++)
-          if (g_inline_consts.Valid(bank, i)) std::memcpy(patched + 16 * i, g_inline_consts.data[bank][i], 16);
+      for (const auto& run : use.runs) {
+        std::memcpy(patched + 16 * run.first, shadow + 16 * run.first, 16 * run.count);
+        const uint32_t end = uint32_t(run.first + run.count);
+        for (uint32_t w = run.first >> 6; w < 4 && (w << 6) < end; w++) {
+          const uint32_t lo = std::max<uint32_t>(run.first, w << 6) - (w << 6);
+          const uint32_t hi = std::min<uint32_t>(end, (w + 1) << 6) - (w << 6);
+          uint64_t bits = g_inline_consts.valid[bank][w] & (hi - lo == 64 ? ~0ull : ((1ull << (hi - lo)) - 1) << lo);
+          while (bits) {
+            const uint32_t i = (w << 6) + uint32_t(__builtin_ctzll(bits));
+            bits &= bits - 1;
+            std::memcpy(patched + 16 * i, g_inline_consts.data[bank][i], 16);
+          }
+        }
+      }
       src = patched;
     }
     uint32_t bytes = 0;
