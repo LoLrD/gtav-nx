@@ -1467,8 +1467,8 @@ namespace plume {
         bool vtxSlotBound = false;
         // gtav-nx (2026-11-30): uam's scheduler pairs instructions for dual issue (a stall count of 0), and on the console a
         // texture fetch or attribute interpolation issued second in a pair can hand its consumers a stale register although
-        // its barrier is waited for (whole warps of the sky dome flickered; the Wind Waker HD port saw the same, see
-        // devkitPro/uam#4 and #5). Every stall-0 field of a loaded shader becomes stall 1, no pairs.
+        // its barrier is waited for (whole warps of the sky dome flickered; SwitchWakerHD's uam patch 7 removes the
+        // pairs for the same 4x8-pixel specks). Every stall-0 field of a loaded shader becomes stall 1, no pairs.
         bool breakDualIssue = false;
     };
     // sasrt-nx (2026-11-08, Deko3DOptions::dataOnlyInvalidate): plume's own invalidate bit, above deko3d's flags.
