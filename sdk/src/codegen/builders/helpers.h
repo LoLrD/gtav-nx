@@ -188,7 +188,7 @@ inline void emitLoadWithUpdate(BuilderContext& ctx, const char* load_macro) {
   // rD = MEM[EA]
   ctx.println("\t{}.u64 = {}({});", ctx.r(ctx.insn.operands[0]), load_macro, ctx.ea());
   // rA = EA (update)
-  ctx.println("\t{}.u32 = {};", ctx.r(ctx.insn.operands[2]), ctx.ea());
+  ctx.println("\t{}.{} = {};", ctx.r(ctx.insn.operands[2]), ctx.insn.operands[2] == 1 ? "u64" : "u32", ctx.ea());
 }
 
 /**
@@ -225,7 +225,7 @@ inline void emitStoreWithUpdate(BuilderContext& ctx, const char* store_macro, co
   ctx.println("\t{}({}, {}.{});", BuilderContext::stack_store(store_macro, ctx.insn.operands[2]), ctx.ea(),
               ctx.r(ctx.insn.operands[0]), field);
   // rA = EA (update)
-  ctx.println("\t{}.u32 = {};", ctx.r(ctx.insn.operands[2]), ctx.ea());
+  ctx.println("\t{}.{} = {};", ctx.r(ctx.insn.operands[2]), ctx.insn.operands[2] == 1 ? "u64" : "u32", ctx.ea());
 }
 
 /**
@@ -247,7 +247,7 @@ inline void emitStoreXFormWithUpdate(BuilderContext& ctx, const char* store_macr
               ctx.mmio_check_x_form() ? std::string(mmio_macro)
                                       : BuilderContext::stack_store(store_macro, ctx.insn.operands[1]),
               ctx.ea(), ctx.r(ctx.insn.operands[0]), field);
-  ctx.println("\t{}.u32 = {};", ctx.r(ctx.insn.operands[1]), ctx.ea());
+  ctx.println("\t{}.{} = {};", ctx.r(ctx.insn.operands[1]), ctx.insn.operands[1] == 1 ? "u64" : "u32", ctx.ea());
 }
 
 /**
