@@ -144,7 +144,10 @@ extern PPCFuncMapping PPCFuncMappings[];
 
 #if defined(REX_PLAIN_GUEST_MEMORY)
 #define REX_GUEST_VOLATILE
-#define REX_LOOP_BARRIER() __asm__ __volatile__("" ::: "memory")
+struct RexGuestWindow {
+  char bytes[0x100002000ull];
+};
+#define REX_LOOP_BARRIER() __asm__ __volatile__("" : "+m"(*reinterpret_cast<RexGuestWindow*>(base)))
 #else
 #define REX_GUEST_VOLATILE volatile
 #define REX_LOOP_BARRIER() ((void)0)
