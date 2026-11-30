@@ -1079,10 +1079,6 @@ Emitted EmitFunction(Pass& P, int fi, std::string_view prefixLines, bool direct,
   wrapper.push_back("}");
   std::vector<std::string> head = outHead;
   instrument(head, 2);
-  // Compiler barrier: without it GCC (guest loads are not volatile on the Switch) infers that a fast function which
-  // only reads guest memory is `pure` and hoists / merges calls to it out of polling loops (the old ABI wrote ctx,
-  // which prevented that).
-  head.insert(head.begin() + (head.empty() ? 0 : 1), "\tasm volatile(\"\" ::: \"memory\");");
   result += Join(wrapper) + "\n" + Prototype(f.name, s) + " {\n" + Join(head) + Join(decls) + Join(init) +
             Join(outBody) + "}\n";
   em.text = std::move(result);
