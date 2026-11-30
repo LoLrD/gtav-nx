@@ -22,23 +22,35 @@ float Distance2(float4 a, float4 b) {
     return dot(d, d);
 }
 
+bool Rejected(float4 p) {
+    return !(p.w > 0.0) || any(isnan(p)) || any(isinf(p));
+}
+
+void Emit(Vertex corner, Vertex a, Vertex b, inout TriangleStream<Vertex> stream) {
+    stream.Append(corner);
+    stream.Append(a);
+    stream.Append(b);
+    stream.Append(Fourth(a, b, corner));
+    stream.RestartStrip();
+}
+
 [maxvertexcount(4)]
 void main(triangle Vertex v[3], inout TriangleStream<Vertex> stream) {
     // Rejected rects: GTA's tiled lighting collapses the tiles a light variant skips to
     // (0,0,0,0). On Xenos they cover nothing; emitted here, w = 0 vertices reach the host
     // rasterizer as screen-centre points and the strip becomes a wedge across the screen.
     // Like the SDK's rect-list shader (which drops primitives with NaN positions), cull them.
-    [unroll] for (uint k = 0; k < 3; k++)
-        if (!(v[k].position.w > 0.0) || any(isnan(v[k].position)) || any(isinf(v[k].position)))
-            return;
+    if (Rejected(v[0].position) || Rejected(v[1].position) || Rejected(v[2].position))
+        return;
     float d01 = Distance2(v[0].position, v[1].position);
     float d12 = Distance2(v[1].position, v[2].position);
     float d20 = Distance2(v[2].position, v[0].position);
-    uint c = (d12 >= d01 && d12 >= d20) ? 0 : (d20 >= d01 ? 1 : 2);
-    Vertex corner = v[c], a = v[(c + 1) % 3], b = v[(c + 2) % 3];
-    stream.Append(corner);
-    stream.Append(a);
-    stream.Append(b);
-    stream.Append(Fourth(a, b, corner));
-    stream.RestartStrip();
+    // Constant indices only: a run-time v[c] made SPIR-V copy the three vertices into a local
+    // array (on deko3d 236 registers and 29 KB of scratch a warp).
+    if (d12 >= d01 && d12 >= d20)
+        Emit(v[0], v[1], v[2], stream);
+    else if (d20 >= d01)
+        Emit(v[1], v[2], v[0], stream);
+    else
+        Emit(v[2], v[0], v[1], stream);
 }
