@@ -42,6 +42,8 @@ REXCVAR_DEFINE_BOOL(gtav_nr_resample, true, "GTAV",
                     "Native linear resampler of 16-bit wave data into float voices (sub_831BB3D8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_d3d_consts, true, "GTAV",
                     "Native D3D shader constant writes into the device shadow (sub_83811EF0 vertex, sub_83811FC8 pixel)");
+REXCVAR_DEFINE_BOOL(gtav_nr_matquat, true, "GTAV",
+                    "Native rotation matrix to quaternion conversion behind the fast entry of sub_8221E350");
 REXCVAR_DEFINE_INT32(gtav_nr_check, 0, "GTAV",
                      "Differential check: every Nth call of a replaced function runs both the native and the "
                      "original version and compares them, with timings, logged every 10 s (0 = off)");
@@ -73,6 +75,7 @@ REX_EXTERN(__imp__sub_837A0D88);
 REX_EXTERN(__imp__sub_83811EF0);
 REX_EXTERN(__imp__sub_83811FC8);
 REX_EXTERN(__imp__sub_831BB3D8);
+extern "C" uint64_t __orig_fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* base);
 REX_EXTERN(sub_822174F8);
 REX_EXTERN(sub_82303FC0);
 REX_EXTERN(sub_824FEFF0);
@@ -152,10 +155,12 @@ Stat g_lzx{"lzx sub_837A0D88"};
 Stat g_vs_consts{"vs constants sub_83811EF0"};
 Stat g_ps_consts{"ps constants sub_83811FC8"};
 Stat g_resample{"resample sub_831BB3D8"};
+Stat g_matquat{"matrix to quaternion sub_8221E350"};
 
-std::array<Stat*, 18> g_stats{&g_memcpy,   &g_memcpy2, &g_memset,    &g_memset128, &g_curve3, &g_unpack,
-                              &g_volume,   &g_quat,    &g_cull,      &g_blend,     &g_bound,  &g_pack,
-                              &g_gather,   &g_pow,     &g_lzx,       &g_vs_consts, &g_ps_consts, &g_resample};
+std::array<Stat*, 19> g_stats{&g_memcpy, &g_memcpy2, &g_memset, &g_memset128, &g_curve3,    &g_unpack,
+                              &g_volume, &g_quat,    &g_cull,   &g_blend,     &g_bound,     &g_pack,
+                              &g_gather, &g_pow,     &g_lzx,    &g_vs_consts, &g_ps_consts, &g_resample,
+                              &g_matquat};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -3055,4 +3060,124 @@ REX_HOOK_RAW(sub_837A0D88) {
   t.calls.fetch_add(1, std::memory_order_relaxed);
   t.bytes.fetch_add(bytes, std::memory_order_relaxed);
   LzxReport();
+}
+
+namespace {
+
+#if defined(__aarch64__)
+
+struct MatQuatConsts {
+  uint8x16_t p1590, p15A0, p15B0, p15C0, p15D0, p15E0, p15F0, p1600;
+  uint8x16_t stack_word;
+};
+
+inline uint8x16_t PermIndex(const uint8_t* p) {
+  const uint8x16_t half_reversed = vrev64q_u8(vld1q_u8(p));
+  const uint8x16_t reversed = vextq_u8(half_reversed, half_reversed, 8);
+  return veorq_u8(vandq_u8(reversed, vdupq_n_u8(31)), vdupq_n_u8(15));
+}
+
+MatQuatConsts MatQuatLoad(uint8_t* base) {
+  return {PermIndex(Host(base, 0x82001590u)), PermIndex(Host(base, 0x820015A0u)), PermIndex(Host(base, 0x820015B0u)),
+          PermIndex(Host(base, 0x820015C0u)), PermIndex(Host(base, 0x820015D0u)), PermIndex(Host(base, 0x820015E0u)),
+          PermIndex(Host(base, 0x820015F0u)), PermIndex(Host(base, 0x82001600u)), vld1q_u8(Host(base, 0x820015B0u))};
+}
+
+inline float32x4_t PermF(float32x4_t a, float32x4_t b, uint8x16_t index) {
+  return vreinterpretq_f32_u8(vqtbl2q_u8(uint8x16x2_t{{vreinterpretq_u8_f32(a), vreinterpretq_u8_f32(b)}}, index));
+}
+
+inline uint64_t MatQuat8221E350(PPCContext& ctx, uint8_t* base) {
+  static const MatQuatConsts k = MatQuatLoad(base);
+  const float32x4_t a = vld1q_f32(ctx.v1.f32), b = vld1q_f32(ctx.v2.f32), c = vld1q_f32(ctx.v3.f32);
+  const float32x4_t zero = vdupq_n_f32(0.0f), one = vdupq_n_f32(1.0f), half = vdupq_n_f32(0.5f);
+  const float32x4_t ab0 = vcopyq_laneq_f32(a, 3, b, 3), ab1 = vcopyq_laneq_f32(a, 2, b, 2),
+                    ab2 = vcopyq_laneq_f32(a, 1, b, 1);
+  const float32x4_t a0 = vdupq_laneq_f32(a, 3), b1 = vdupq_laneq_f32(b, 2), c2 = vdupq_laneq_f32(c, 1);
+  const float32x4_t p58 = PermF(ab1, c, k.p15A0), p57 = PermF(ab1, c, k.p1590), p55 = PermF(ab0, c, k.p15D0),
+                    p53 = PermF(ab2, c, k.p15C0), p46 = PermF(ab1, c, k.p15B0);
+  const float32x4_t sum57 = vaddq_f32(p57, p58), dif57 = vsubq_f32(p57, p58);
+  const float32x4_t dif53 = vsubq_f32(p53, p55), sum53 = vaddq_f32(p53, p55);
+  const uint32x4_t b1_over_a0 = vcgtq_f32(b1, a0);
+  const uint32x4_t c2_largest = vandq_u32(vcgtq_f32(c2, a0), vcgtq_f32(c2, b1));
+  const float32x4_t diag = vaddq_f32(sum57, p46), off = vsubq_f32(dif57, p46);
+  const float32x4_t q8 = PermF(sum53, dif53, k.p15F0), q7 = PermF(sum53, dif53, k.p1600),
+                    q0 = PermF(sum53, dif53, k.p15E0);
+  const uint32x4_t trace_positive = vcgtq_f32(vdupq_laneq_f32(diag, 3), zero);
+  const float32x4_t lengths = vaddq_f32(vcopyq_laneq_f32(off, 0, diag, 0), one);
+  const float32x4_t estimate =
+      simde__m128_to_neon_f32(rex::ppc::vrsqrtefp_est(simde__m128_from_neon_f32(lengths)));
+  const float32x4_t correction =
+      vnegq_f32(vsubq_f32(vmulq_f32(half, vmulq_f32(lengths, vmulq_f32(estimate, estimate))), half));
+  const float32x4_t scale = vmulq_f32(vaddq_f32(vmulq_f32(estimate, correction), estimate), half);
+  const float32x4_t row_y = vcopyq_laneq_f32(q8, 2, lengths, 2), row_z = vcopyq_laneq_f32(q7, 1, lengths, 1),
+                    row_w = vcopyq_laneq_f32(dif53, 0, lengths, 0), row_x = vcopyq_laneq_f32(q0, 3, lengths, 3);
+  const float32x4_t qy = vmulq_laneq_f32(row_y, scale, 2), qx = vmulq_laneq_f32(row_x, scale, 3),
+                    qz = vmulq_laneq_f32(row_z, scale, 1), qw = vmulq_laneq_f32(row_w, scale, 0);
+  const float32x4_t pick_xy = vbslq_f32(b1_over_a0, qy, qx);
+  const float32x4_t pick_xyz = vbslq_f32(c2_largest, qz, pick_xy);
+  const float32x4_t result = vbslq_f32(trace_positive, qw, pick_xyz);
+  const uint32_t stack = (ctx.r1.u32 - 16) & ~15u;
+  vst1q_u8(Host(base, stack), k.stack_word);
+  MarkCards(base, stack, 16);
+  const uint32x4_t lane0 = vsetq_lane_u32(~0u, vdupq_n_u32(0), 0);
+  vst1q_f32(ctx.v0.f32, qw);
+  vst1q_f32(ctx.v1.f32, result);
+  vst1q_u32(ctx.v2.u32, lane0);
+  vst1q_f32(ctx.v3.f32, lengths);
+  vst1q_f32(ctx.v4.f32, lengths);
+  vst1q_f32(ctx.v5.f32, dif53);
+  vst1q_f32(ctx.v6.f32, lengths);
+  vst1q_f32(ctx.v7.f32, row_w);
+  vst1q_f32(ctx.v8.f32, row_z);
+  vst1q_f32(ctx.v9.f32, row_x);
+  vst1q_f32(ctx.v10.f32, qx);
+  vst1q_f32(ctx.v11.f32, pick_xy);
+  vst1q_f32(ctx.v12.f32, qz);
+  vst1q_f32(ctx.v13.f32, pick_xyz);
+  constexpr int64_t kConstants = -2113929216;
+  ctx.r5.s64 = kConstants + 5632;
+  ctx.r6.s64 = kConstants + 5616;
+  ctx.r7.s64 = kConstants;
+  ctx.r8.s64 = kConstants;
+  ctx.r9.s64 = kConstants + 5568;
+  return uint64_t(kConstants + 5600);
+}
+
+void MatQuatOriginal(PPCContext& ctx, uint8_t* base) { ctx.r3.u64 = __orig_fast_sub_8221E350(ctx, base); }
+
+void MatQuatNative(PPCContext& ctx, uint8_t* base) { ctx.r3.u64 = MatQuat8221E350(ctx, base); }
+
+bool MatQuatSame(const PPCContext& a, const PPCContext& b) {
+  if (a.r1.u64 != b.r1.u64 || a.r3.u64 != b.r3.u64 || a.r5.u64 != b.r5.u64 || a.r6.u64 != b.r6.u64 ||
+      a.r7.u64 != b.r7.u64 || a.r8.u64 != b.r8.u64 || a.r9.u64 != b.r9.u64)
+    return false;
+  const PPCVRegister* va[] = {&a.v0, &a.v1, &a.v2, &a.v3, &a.v4,  &a.v5,  &a.v6,
+                              &a.v7, &a.v8, &a.v9, &a.v10, &a.v11, &a.v12, &a.v13};
+  const PPCVRegister* vb[] = {&b.v0, &b.v1, &b.v2, &b.v3, &b.v4,  &b.v5,  &b.v6,
+                              &b.v7, &b.v8, &b.v9, &b.v10, &b.v11, &b.v12, &b.v13};
+  for (size_t i = 0; i < std::size(va); ++i)
+    if (std::memcmp(va[i]->u8, vb[i]->u8, 16) != 0) return false;
+  return true;
+}
+
+#endif
+
+}  // namespace
+
+extern "C" uint64_t __fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* base) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_matquat))) [[likely]] {
+    if (CheckNow()) [[unlikely]] {
+      const uint64_t r3 = ctx.r3.u64;
+      Differential(g_matquat, ctx, base, MatQuatOriginal, {{(ctx.r1.u32 - 16) & ~15u, 16}}, MatQuatSame,
+                   MatQuatNative);
+      const uint64_t result = ctx.r3.u64;
+      ctx.r3.u64 = r3;
+      return result;
+    }
+    return MatQuat8221E350(ctx, base);
+  }
+#endif
+  return __orig_fast_sub_8221E350(ctx, base);
 }
