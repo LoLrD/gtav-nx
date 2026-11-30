@@ -768,8 +768,8 @@ void FenceCopiesRecorded(uint64_t frame) {
   g_copy_cv.notify_all();
 }
 
-// Constant bytes per kind (fetch, vs, ps): {compared, copied}, logged every 300 frames.
-static uint64_t g_copy_bytes[3][2];
+// Constant bytes per kind (fetch, vs, ps, registers): {compared, copied}, logged every 300 frames.
+static uint64_t g_copy_bytes[4][2];
 
 static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive, int32_t base_vertex,
                                uint32_t start, uint32_t count) {
@@ -802,23 +802,31 @@ static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive
   d.vs_hash = vs_info.hash;
   d.ps_hash = ps_info.hash;
   d.ps_ucode_hash = ps_info.ucode_hash;
-  d.regs = g_packet.Push(dev + kRegShadowBegin, kRegShadowSize);
+  // Consecutive draws mostly repeat the previous draw's registers, constants and fetch constants:
+  // share its block instead (the replay then skips the byte swap and texture lookups by offset).
+  // Compared before copying: pushing 10 KB a draw and taking it back cost ~8% of the game thread.
+  const DrawCommand* prev = index ? &g_packet.draws[index - 1] : nullptr;
   {
     // RB_MODECONTROL in the device shadow lags: D3D derives it while flushing the draw, after this
     // snapshot. GTA's light volumes follow a depth-only stencil pass and still read 5 (depth only)
     // although they write color (mask 0007, a lighting pixel shader, additive blend), so the
     // lights were dropped. Depth-only draws always have mask 0 and no pixel shader.
-    uint8_t* shadow = g_packet.arena.data() + d.regs;
-    if ((xenos_regs::Read(shadow, xenos_regs::RB_MODECONTROL) & 7) == 5 && d.ps_hash &&
-        (xenos_regs::Read(shadow, xenos_regs::RB_COLOR_MASK) & 0xFFFF) != 0) {
-      uint32_t mode = xenos_regs::Read(shadow, xenos_regs::RB_MODECONTROL);
-      xenos_regs::Write(shadow, xenos_regs::RB_MODECONTROL, (mode & ~7u) | 4);
+    const uint8_t* src = dev + kRegShadowBegin;
+    const bool mode_lags = (xenos_regs::Read(src, xenos_regs::RB_MODECONTROL) & 7) == 5 && d.ps_hash &&
+                           (xenos_regs::Read(src, xenos_regs::RB_COLOR_MASK) & 0xFFFF) != 0;
+    g_copy_bytes[3][0] += kRegShadowSize;
+    if (!mode_lags && prev && std::memcmp(src, g_packet.At(prev->regs), kRegShadowSize) == 0) {
+      d.regs = prev->regs;
+    } else {
+      g_copy_bytes[3][1] += kRegShadowSize;
+      d.regs = g_packet.Push(src, kRegShadowSize);
+      if (mode_lags) {
+        uint8_t* shadow = g_packet.arena.data() + d.regs;
+        uint32_t mode = xenos_regs::Read(shadow, xenos_regs::RB_MODECONTROL);
+        xenos_regs::Write(shadow, xenos_regs::RB_MODECONTROL, (mode & ~7u) | 4);
+      }
     }
   }
-  // Consecutive draws mostly repeat the previous draw's constants and fetch constants: share its
-  // block instead (the replay then skips the byte swap and texture lookups by offset). Compared
-  // before copying: pushing 10 KB a draw and taking it back cost ~8% of the game thread.
-  const DrawCommand* prev = index ? &g_packet.draws[index - 1] : nullptr;
   // Blocks keep their full size (the renderer reads them by offset), but only the registers the
   // shaders read are copied and compared (the rest of a block is undefined).
   auto push_or_share = [](const uint8_t* src, uint32_t size, const uint32_t* previous, int kind) {
@@ -1435,9 +1443,10 @@ void OnCaptureSwap(uint32_t device, uint32_t front_buffer) {
   }
   if (g_buffer_stats.frames % 300 == 299) {
     auto kb = [](uint64_t b) { return b / 300 / 1024; };
-    REXLOG_INFO("[native] capture constants per frame (KB compared / copied): fetch {}/{} vs {}/{} ps {}/{}",
+    REXLOG_INFO("[native] capture constants per frame (KB compared / copied): fetch {}/{} vs {}/{} ps {}/{} "
+                "registers {}/{}",
                 kb(g_copy_bytes[0][0]), kb(g_copy_bytes[0][1]), kb(g_copy_bytes[1][0]), kb(g_copy_bytes[1][1]),
-                kb(g_copy_bytes[2][0]), kb(g_copy_bytes[2][1]));
+                kb(g_copy_bytes[2][0]), kb(g_copy_bytes[2][1]), kb(g_copy_bytes[3][0]), kb(g_copy_bytes[3][1]));
     std::memset(g_copy_bytes, 0, sizeof(g_copy_bytes));
     REXLOG_INFO("[native] inline draws merged into the previous one per frame: {}", g_inline_merged / 300);
     g_inline_merged = 0;
