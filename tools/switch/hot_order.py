@@ -51,7 +51,8 @@ def sections(name):
     m = re.fullmatch(r"(?:__imp__|__fast_)?(sub_[0-9A-F]{8})", name)
     if m:
         return [f".text.__imp__{m.group(1)}", f".text.__fast_{m.group(1)}", f".text.{m.group(1)}"]
-    return [f".text.{name}"]
+    base = re.sub(r"(\.(lto_priv|isra|constprop|part|cold)(\.\d+)?)+$", "", name)
+    return [f".text.{base}", f".text.{base}.*"]
 
 
 def main():
