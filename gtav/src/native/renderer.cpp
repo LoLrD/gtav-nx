@@ -108,6 +108,11 @@ REXCVAR_DEFINE_STRING(gtav_native_ab_sweep, "", "GTAV",
                       "gtav_native_ab_sweep_seconds, logs one SWEEP line per setting, restores it, then the next (wraps)");
 REXCVAR_DEFINE_STRING(gtav_mesa_env, "", "GTAV",
                       "Environment set before the Vulkan device is created (driver knobs): NAME=VALUE;NAME2=VALUE2");
+REXCVAR_DEFINE_BOOL(gtav_native_probe_now, false, "GTAV",
+                    "With --gtav_native_probe_front: start the capture now, as a touch of the screen does (bench scripts)");
+REXCVAR_DEFINE_BOOL(gtav_native_touch_sweep, false, "GTAV",
+                    "Switch: a touch on the screen runs one round of gtav_native_ab_sweep; the number of the setting "
+                    "being flipped is drawn under the frame counter");
 REXCVAR_DEFINE_INT32(gtav_native_ab_sweep_seconds, 12, "GTAV",
                      "Native renderer: seconds each gtav_native_ab_sweep setting is flipped");
 REXCVAR_DEFINE_BOOL(gtav_native_flicker_catch, false, "GTAV",
@@ -1752,6 +1757,9 @@ class Renderer {
     }
     if (backend_ok_ && REXCVAR_GET(gtav_native_fps))
       backend_.DrawCounter(list_, fps_value_, 8, 8, std::max(1u, h / 720), kSwapchainFormat);
+    if (backend_ok_ && REXCVAR_GET(gtav_native_touch_sweep) && AbSweepRunning() && !ab_name_.empty())
+      backend_.DrawCounter(list_, uint32_t(sweep_at_) + 1, 8, 8 + 40 * int32_t(std::max(1u, h / 720)),
+                           2 * std::max(1u, h / 720), kSwapchainFormat);
     if (backend_ok_) {
       double frame_ms = fps_value_ ? 1000.0 / fps_value_ : 0.0;
       if (ImDrawData* menu_data = menu::Frame(w, h, fps_value_, frame_ms, PendingShaders()))
@@ -1836,6 +1844,7 @@ class Renderer {
     HidTouchScreenState state = {};
     if (hidGetTouchScreenStates(&state, 1) && state.count > 0) probe_touched_ = true;
 #endif
+    if (REXCVAR_GET(gtav_native_probe_now)) probe_touched_ = true;
     return probe_touched_;
   }
 
@@ -2127,7 +2136,20 @@ class Renderer {
     }
     return sweep_[sweep_at_];
   }
+  void TouchSweep() {
+#ifdef __SWITCH__
+    if (!REXCVAR_GET(gtav_native_touch_sweep)) return;
+    GateAbSweep();
+    if (!probe_touch_ready_) {
+      hidInitializeTouchScreen();
+      probe_touch_ready_ = true;
+    }
+    HidTouchScreenState state = {};
+    if (!AbSweepRunning() && hidGetTouchScreenStates(&state, 1) && state.count > 0) StartAbSweep(1);
+#endif
+  }
   void AbStep(uint64_t presented) {
+    TouchSweep();
     std::string spec = REXCVAR_GET(gtav_native_ab);
     ab_from_sweep_ = spec.empty();
     if (ab_from_sweep_) spec = SweepSpec();
