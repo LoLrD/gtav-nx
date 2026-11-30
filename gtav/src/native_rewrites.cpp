@@ -38,6 +38,8 @@ REXCVAR_DEFINE_BOOL(gtav_nr_pack, true, "GTAV", "Native packed-element sphere cu
 REXCVAR_DEFINE_BOOL(gtav_nr_gather, true, "GTAV",
                     "Native skeleton local-pose gather and hierarchy transform (sub_83442200)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pow, true, "GTAV", "Native powf that evaluates only the lane it returns (sub_822F4E48)");
+REXCVAR_DEFINE_BOOL(gtav_nr_d3d_consts, true, "GTAV",
+                    "Native D3D shader constant writes into the device shadow (sub_83811EF0 vertex, sub_83811FC8 pixel)");
 REXCVAR_DEFINE_INT32(gtav_nr_check, 0, "GTAV",
                      "Differential check: every Nth call of a replaced function runs both the native and the "
                      "original version and compares them, with timings, logged every 10 s (0 = off)");
@@ -66,6 +68,8 @@ REX_EXTERN(__imp__sub_8358AE80);
 REX_EXTERN(__imp__sub_83442200);
 REX_EXTERN(__imp__sub_822F4E48);
 REX_EXTERN(__imp__sub_837A0D88);
+REX_EXTERN(__imp__sub_83811EF0);
+REX_EXTERN(__imp__sub_83811FC8);
 REX_EXTERN(sub_822174F8);
 REX_EXTERN(sub_82303FC0);
 REX_EXTERN(sub_824FEFF0);
@@ -142,10 +146,12 @@ Stat g_pack{"pack sub_8358AE80"};
 Stat g_gather{"gather sub_83442200"};
 Stat g_pow{"pow sub_822F4E48"};
 Stat g_lzx{"lzx sub_837A0D88"};
+Stat g_vs_consts{"vs constants sub_83811EF0"};
+Stat g_ps_consts{"ps constants sub_83811FC8"};
 
-std::array<Stat*, 15> g_stats{&g_memcpy, &g_memcpy2, &g_memset, &g_memset128, &g_curve3, &g_unpack,
+std::array<Stat*, 17> g_stats{&g_memcpy, &g_memcpy2, &g_memset, &g_memset128, &g_curve3, &g_unpack,
                               &g_volume, &g_quat,    &g_cull,   &g_blend,     &g_bound,  &g_pack,
-                              &g_gather, &g_pow,     &g_lzx};
+                              &g_gather, &g_pow,     &g_lzx,    &g_vs_consts, &g_ps_consts};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -319,7 +325,68 @@ inline void Copy(Stat& s, PPCContext& ctx, uint8_t* base) {
   MarkCards(base, dst, n);
 }
 
+inline uint64_t Load64At(uint8_t* base, uint32_t a) {
+  uint64_t v;
+  std::memcpy(&v, Host(base, a), 8);
+  return __builtin_bswap64(v);
+}
+
+inline void Store64At(uint8_t* base, uint32_t a, uint64_t v) {
+  v = __builtin_bswap64(v);
+  std::memcpy(Host(base, a), &v, 8);
+}
+
+// The D3D runtime's shader constant writes (dev r3, first register r4, data r5, count r6, dirty bits r7): count
+// float4s go to the device shadow at register r4 + bank_register (16-byte aligned stores), then the dirty bits are
+// ORed into the 64-bit word at dev + dirty. The data is copied as it is (big-endian on both sides).
+void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, uint32_t bank_register,
+                  uint32_t dirty) {
+  const uint32_t dev = ctx.r3.u32, src = ctx.r5.u32;
+  const uint32_t dst = (dev + ((ctx.r4.u32 + bank_register) << 4)) & ~15u;
+  const uint64_t count = ctx.r6.u64;
+  const uint32_t n = uint32_t(count) * 16, flag = dev + dirty;
+  if (!Enabled(REXCVAR_GET(gtav_nr_d3d_consts)) || count > 512 || !Flat(dst, n) || !Flat(src, n) ||
+      Overlap(dst, src, n) || (dev & 7) || !Flat(flag, 8)) {
+    original(ctx, base);
+    return;
+  }
+  if (CheckNow()) [[unlikely]] {
+    auto& want = Scratch();
+    want.resize(n);
+    Guards g;
+    g.Take(base, dst, n);
+    const uint64_t r3 = ctx.r3.u64;
+    const auto t0 = Clock::now();
+    std::memcpy(want.data(), Host(base, src), n);
+    const uint64_t want_dirty = Load64At(base, flag) | ctx.r7.u64;
+    const auto t1 = Clock::now();
+    original(ctx, base);
+    const auto t2 = Clock::now();
+    const uint64_t got_dirty = Load64At(base, flag);
+    const bool ok = ctx.r3.u64 == r3 && got_dirty == want_dirty && std::memcmp(Host(base, dst), want.data(), n) == 0;
+    const bool guard_ok = g.Same(base);
+    Record(s, ok, guard_ok, Ns(t0, t1), Ns(t1, t2),
+           ok && guard_ok ? std::string()
+                          : fmt::format("dev {:08X} dst {:08X} src {:08X} n {} dirty {:016X} want {:016X}{}", dev, dst,
+                                        src, n, got_dirty, want_dirty, g.Describe(base)));
+    return;
+  }
+  std::memcpy(Host(base, dst), Host(base, src), n);
+  MarkCards(base, dst, n);
+  Store64At(base, flag, Load64At(base, flag) | ctx.r7.u64);
+  MarkCards(base, flag, 8);
+}
+
 }  // namespace
+
+namespace gtav {
+void NativeShaderConstants(PPCContext& ctx, uint8_t* base, bool pixel) {
+  if (pixel)
+    SetConstants(g_ps_consts, ctx, base, __imp__sub_83811FC8, 376, 8);
+  else
+    SetConstants(g_vs_consts, ctx, base, __imp__sub_83811EF0, 120, 0);
+}
+}  // namespace gtav
 
 REX_HOOK_RAW(sub_8378DEF8) { Copy<__imp__sub_8378DEF8>(g_memcpy, ctx, base); }
 

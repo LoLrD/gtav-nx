@@ -17,6 +17,10 @@ namespace gtav::native {
 void ProbeFrame();
 }
 
+namespace gtav {
+void NativeShaderConstants(PPCContext& ctx, uint8_t* base, bool pixel);
+}
+
 using namespace gtav::native;
 
 REXCVAR_DECLARE(std::string, gtav_native);
@@ -167,16 +171,14 @@ REX_HOOK_RAW(sub_83818698) {
 }
 
 // SetVertexShaderConstantF / SetPixelShaderConstantF (dev, start, data, count): shadow writes.
-REX_EXTERN(__imp__sub_83811EF0);
 REX_HOOK_RAW(sub_83811EF0) {
   OnSetConstants(0, ctx.r4.u32, ctx.r6.u32);
-  __imp__sub_83811EF0(ctx, base);
+  gtav::NativeShaderConstants(ctx, base, false);
 }
 
-REX_EXTERN(__imp__sub_83811FC8);
 REX_HOOK_RAW(sub_83811FC8) {
   OnSetConstants(1, ctx.r4.u32, ctx.r6.u32);
-  __imp__sub_83811FC8(ctx, base);
+  gtav::NativeShaderConstants(ctx, base, true);
 }
 
 // SetStreamSource(dev, stream, vb, offset, stride)
