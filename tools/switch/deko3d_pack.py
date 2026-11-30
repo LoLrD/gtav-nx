@@ -1,4 +1,4 @@
-"""All deko3d shader blobs of build/deko3d/dk and the .indirect markers of out/spirv as one file with an index.
+"""All deko3d shader blobs of build/deko3d/dk and the .indirect markers of build/mac/spirv as one file with an index.
 
     python3 tools/switch/deko3d_pack.py [dk dir] [spirv dir] [out file]
 """
@@ -8,7 +8,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DK = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'build', 'deko3d', 'dk')
-SPIRV = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, 'out', 'spirv')
+SPIRV = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, 'build', 'mac', 'spirv')
 OUT = sys.argv[3] if len(sys.argv) > 3 else os.path.join(ROOT, 'build', 'deko3d', 'dk.pack')
 NAME_BYTES = 44
 ENTRY = struct.Struct(f'<{NAME_BYTES}sII')
