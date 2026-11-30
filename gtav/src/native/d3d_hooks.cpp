@@ -28,16 +28,18 @@ REXCVAR_DEFINE_BOOL(gtav_native_skip_alu_packets, false, "GTAV",
                     "With --gtav_native=on and --gpu_skip_rendering: the D3D runtime does not write ALU constant "
                     "packets into the command buffer (only the emulated GPU read them; the native renderer takes "
                     "constants from the device shadow)");
-REXCVAR_DEFINE_BOOL(gtav_native_skip_state_packets, false, "GTAV",
-                    "With --gtav_native=on and --gpu_skip_rendering: the D3D runtime does not write render state "
-                    "register (0x2000 and up), fetch constant and shader state packets into the command buffer; "
-                    "only the emulated GPU read them, the native renderer takes state from the device shadow");
+REXCVAR_DEFINE_INT32(gtav_native_skip_state_packets, 0, "GTAV",
+                     "With --gtav_native=on and --gpu_skip_rendering: packets the D3D runtime does not write into the "
+                     "command buffer (only the emulated GPU read them; the native renderer takes state from the device "
+                     "shadow), a bit mask: 1 render state registers from 0x2000 up, 2 fetch constants, 4 shader state");
 
 namespace {
-bool SkipStatePackets() {
-  static const bool skip = REXCVAR_GET(gtav_native_skip_state_packets) && REXCVAR_GET(gtav_native) == "on" &&
-                           rex::cvar::GetFlagByName("gpu_skip_rendering") == "true";
-  return skip;
+bool SkipStatePackets(int32_t bit) {
+  static const int32_t mask = REXCVAR_GET(gtav_native) == "on" &&
+                                      rex::cvar::GetFlagByName("gpu_skip_rendering") == "true"
+                                  ? REXCVAR_GET(gtav_native_skip_state_packets)
+                                  : 0;
+  return (mask & bit) != 0;
 }
 }  // namespace
 
@@ -45,19 +47,19 @@ extern "C" uint64_t __orig_fast_sub_83818540(PPCContext& __restrict ctx, uint8_t
 extern "C" uint64_t __orig_fast_sub_838183C0(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4);
 
 extern "C" uint64_t __fast_sub_83818540(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4) {
-  if (SkipStatePackets()) return p_r3;
+  if (SkipStatePackets(2)) return p_r3;
   return __orig_fast_sub_83818540(ctx, base, p_r3, p_r4);
 }
 
 extern "C" uint64_t __fast_sub_838183C0(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4) {
-  if (SkipStatePackets()) return p_r3;
+  if (SkipStatePackets(4)) return p_r3;
   return __orig_fast_sub_838183C0(ctx, base, p_r3, p_r4);
 }
 
 REX_EXTERN(__imp__sub_83818300);
 REX_HOOK_RAW(sub_83818300) {
   StatCount(kStatRs);
-  if (ctx.r5.u32 >= 0x2000 && SkipStatePackets()) return;
+  if (ctx.r5.u32 >= 0x2000 && SkipStatePackets(1)) return;
   __imp__sub_83818300(ctx, base);
 }
 
