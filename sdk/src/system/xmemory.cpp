@@ -50,6 +50,13 @@ REXCVAR_DEFINE_BOOL(protect_on_release, false, "Memory",
 
 REXCVAR_DEFINE_BOOL(scribble_heap, false, "Memory", "Scribble 0xCD into all allocated heap memory");
 
+REXCVAR_DEFINE_BOOL(dcbt_prefetch, true, "Memory",
+                    "Generated code turns the guest's dcbt / dcbtst cache hints into host prefetches");
+
+extern "C" {
+bool rex_dcbt_prefetch_on = true;
+}
+
 REXCVAR_DEFINE_BOOL(heap_free_bitmap, false, "Memory",
                     "BaseHeap::AllocRange searches a free-page bitmap (64 pages per load) instead of reading one "
                     "page-table entry per page; the chosen address is the same as the page-table scan. Removes the "
@@ -261,7 +268,8 @@ bool UnwatchHotReadPage(uint64_t host_address) {
 #endif
 
 bool Memory::Initialize() {
-  file_name_ = fmt::format("xenia_memory_{}", chrono::Clock::QueryHostTickCount());
+  rex_dcbt_prefetch_on = REXCVAR_GET(dcbt_prefetch);
+  file_name_ =fmt::format("xenia_memory_{}", chrono::Clock::QueryHostTickCount());
 
   // Create main page file-backed mapping. This is all reserved but
   // uncommitted (so it shouldn't expand page file).
