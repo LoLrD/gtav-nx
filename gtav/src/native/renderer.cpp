@@ -129,6 +129,9 @@ REXCVAR_DEFINE_STRING(gtav_native_device, "NVIDIA", "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_native_probe_front, false, "GTAV",
                     "Native renderer: gtav_native_probe_frame captures the front buffer of every frame instead of one "
                     "resolve every fourth frame");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_break_dual_issue, true, "GTAV",
+                    "deko3d: loaded shaders issue one instruction at a time (uam's dual-issue pairs made the sky dome "
+                    "flicker); applies to shaders loaded after it changes");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_descriptor_cache, true, "GTAV",
                     "deko3d (live): a sampled image descriptor is built once per view and copied at later writes");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_relaxed_descriptor_counters, true, "GTAV",
@@ -2339,12 +2342,15 @@ class Renderer {
                kept = REXCVAR_GET(gtav_deko3d_same_targets_kept),
                cache = REXCVAR_GET(gtav_deko3d_descriptor_cache),
                relaxed = REXCVAR_GET(gtav_deko3d_relaxed_descriptor_counters),
-               tex_skip = REXCVAR_GET(gtav_deko3d_texture_skip), vtx_dedupe = REXCVAR_GET(gtav_deko3d_vertex_dedupe);
+               tex_skip = REXCVAR_GET(gtav_deko3d_texture_skip), vtx_dedupe = REXCVAR_GET(gtav_deko3d_vertex_dedupe),
+               dual = REXCVAR_GET(gtav_deko3d_break_dual_issue);
     plume::Deko3DOptions& o = deko_options_;
     if (!first && o.mergeBarriers == merge && o.leanBarriers == lean && o.leanBarrierSkip == skip &&
         o.dataOnlyInvalidate == data && o.sameTargetsKept == kept && o.descriptorCache == cache &&
-        o.relaxedDescriptorCounters == relaxed && tex_skip_ == tex_skip && vtx_dedupe_ == vtx_dedupe)
+        o.relaxedDescriptorCounters == relaxed && tex_skip_ == tex_skip && vtx_dedupe_ == vtx_dedupe &&
+        o.breakDualIssue == dual)
       return;
+    o.breakDualIssue = dual;
     o.descriptorCache = cache;
     o.relaxedDescriptorCounters = relaxed;
     tex_skip_ = tex_skip;
@@ -2359,8 +2365,8 @@ class Renderer {
     plume::Deko3DSetOptions(o);
     REXLOG_INFO("[native] deko3d options: merge barriers {}, lean barriers {}, lean barrier skip {}, data only "
                 "invalidate {}, same targets kept {}, depth compression {}, zcull {}, descriptor cache {}, relaxed "
-                "descriptor counters {}, texture skip {}, vertex dedupe {}",
-                merge, lean, skip, data, kept, o.depthCompression, o.zcull, cache, relaxed, tex_skip, vtx_dedupe);
+                "descriptor counters {}, texture skip {}, vertex dedupe {}, dual issue split {}",
+                merge, lean, skip, data, kept, o.depthCompression, o.zcull, cache, relaxed, tex_skip, vtx_dedupe, dual);
   }
   bool tex_skip_ = true, vtx_dedupe_ = true;
 #endif

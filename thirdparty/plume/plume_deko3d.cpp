@@ -2715,6 +2715,40 @@ namespace plume {
     // Shader code: 16 MB blocks, bump allocated (deko3d maps every code block into its one code segment).
     static constexpr uint32_t CodeBlockSize = 16u << 20;
 
+    // The DKSH header: control_sz at byte 8, code_sz at 12, programs_off at 16; the program's type and entrypoint. Graphics
+    // programs start with their 0x50-byte shader program header, then 32-byte bundles of one scheduling word and three
+    // instructions; each scheduling word holds three 21-bit fields whose low 4 bits are the stall count and bit 4 the yield.
+    static void breakDualIssue(uint8_t *dksh, uint32_t size, const char *what) {
+        if (size < 24)
+            return;
+        uint32_t controlSz = 0, codeSz = 0, programsOff = 0, type = 0, entry = 0;
+        memcpy(&controlSz, dksh + 8, 4);
+        memcpy(&codeSz, dksh + 12, 4);
+        memcpy(&programsOff, dksh + 16, 4);
+        if (uint64_t(programsOff) + 8 > size)
+            return;
+        memcpy(&type, dksh + programsOff, 4);
+        memcpy(&entry, dksh + programsOff + 4, 4);
+        const uint64_t begin = uint64_t(controlSz) + entry + (type == 5 ? 0 : 0x50);
+        const uint64_t end = std::min<uint64_t>(uint64_t(controlSz) + codeSz, size);
+        uint32_t pairs = 0;
+        for (uint64_t at = begin; at + 8 <= end; at += 32) {
+            uint64_t word;
+            memcpy(&word, dksh + at, 8);
+            for (int f = 0; f < 3; f++) {
+                const uint64_t field = (word >> (21 * f)) & 0x1FFFFF;
+                if (field & 0xF)
+                    continue;
+                word = (word & ~(0x1FFFFFull << (21 * f))) | (((field & ~0x1Full) | 1) << (21 * f));
+                pairs++;
+            }
+            memcpy(dksh + at, &word, 8);
+        }
+        static std::atomic<uint32_t> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 4)
+            logf("shader %s: %u dual-issue pairs split", what, pairs);
+    }
+
     bool Deko3DDevice::loadCode(const std::vector<uint8_t> &dksh, DkShader &shader, const char *what, uint32_t *vsInputs) {
         if (dksh.size() < 64)
             return false;
@@ -2770,6 +2804,8 @@ namespace plume {
         auto &cb = codeBlocks.back();
         const uint32_t at = alignUp(cb.second, DK_SHADER_CODE_ALIGNMENT);
         memcpy(static_cast<uint8_t *>(dkMemBlockGetCpuAddr(cb.first)) + at, dksh.data(), size);
+        if (g_deko3dOptions.breakDualIssue)
+            breakDualIssue(static_cast<uint8_t *>(dkMemBlockGetCpuAddr(cb.first)) + at, size, what);
         // sasrt-nx (2026-11-09, Deko3DOptions::expSphStoreBits): an EXPERIMENT on a vertex program's header bits
         if (g_deko3dOptions.expSphStoreBits) {
             uint32_t controlSz = 0, programsOff = 0, type = 1, entry = 0, w0 = 0;
