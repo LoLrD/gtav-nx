@@ -1696,6 +1696,21 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     uint32_t instrSize = shader->size;
     bool simpleControlFlow = true;
 
+    // gtav-nx (2026-11-30): the structurizer of renut_nx_ultimate_base's XenosRecomp
+    // (github.com/ChanseyIsTheBest/renut_nx_ultimate_base, GPL-3.0; ssasr-nx's do-while loops). A shader
+    // with an unconditional or backward jump was a switch(pc) state machine: GTA's forward-lit peds and
+    // vehicles (a light loop and if/else diamonds) took 150-255 registers on the console.
+    enum class CfKind : uint8_t { None, Cond, Uncond, LoopStart, LoopEnd, BackCond };
+    struct CfSummary
+    {
+        CfKind kind = CfKind::None;
+        uint32_t target = 0;
+    };
+    std::vector<CfSummary> cfSummaries;
+    std::vector<uint32_t> loopStarts;
+    std::unordered_map<uint32_t, uint32_t> loopEndFor;
+    std::unordered_map<uint32_t, uint32_t> doWhileEndFor;
+
     while (instrAddress < instrSize)
     {
         code0 = controlFlowCode[0];
@@ -1705,6 +1720,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
         for (auto& cfInstr : controlFlow)
         {
+            const uint32_t cfIndex = uint32_t(cfSummaries.size());
+            CfSummary summary;
             uint32_t address = 0;
 
             switch (cfInstr.opcode)
@@ -1726,23 +1743,178 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 address = cfInstr.condExecPred.address;
                 break;
 
+            case ControlFlowOpcode::LoopStart:
+                loopStarts.push_back(cfIndex);
+                summary.kind = CfKind::LoopStart;
+                break;
+
+            case ControlFlowOpcode::LoopEnd:
+                if (loopStarts.empty())
+                {
+                    simpleControlFlow = false;
+                }
+                else
+                {
+                    loopEndFor[loopStarts.back()] = cfIndex;
+                    loopStarts.pop_back();
+                }
+                summary.kind = CfKind::LoopEnd;
+                break;
+
             case ControlFlowOpcode::CondJmp:
             {
-                if (cfInstr.condJmp.isUnconditional || cfInstr.condJmp.direction)
-                    simpleControlFlow = false;
+                const uint32_t target = uint32_t(cfInstr.condJmp.address);
+                if (!cfInstr.condJmp.isUnconditional && target <= cfIndex)
+                {
+                    if (!doWhileEndFor.emplace(target, cfIndex).second)
+                        simpleControlFlow = false;
+                    summary = { CfKind::BackCond, target };
+                }
                 else
-                    ++ifEndLabels[cfInstr.condJmp.address];
-
+                {
+                    if (cfInstr.condJmp.direction || target <= cfIndex)
+                        simpleControlFlow = false;
+                    summary = { cfInstr.condJmp.isUnconditional ? CfKind::Uncond : CfKind::Cond, target };
+                }
                 break;
             }
             }
 
             if (address != 0)
                 instrSize = std::min<uint32_t>(instrSize, address * 12);
+
+            cfSummaries.push_back(summary);
         }
 
         controlFlowCode += 3;
         instrAddress += 12;
+    }
+
+    if (!loopStarts.empty())
+        simpleControlFlow = false;
+
+    const uint32_t cfCount = (instrSize / 12) * 2;
+    if (cfSummaries.size() > cfCount)
+        cfSummaries.resize(cfCount);
+
+    if (simpleControlFlow)
+    {
+        // Xenos control flow is structured code lowered to forward jumps ("cjmp c, ELSE; then; jmp MERGE;
+        // ELSE: else"), the then-exit jump possibly retargeted at an enclosing merge point, LoopStart/LoopEnd
+        // pairs and do-while back edges. structure() walks a region [lo, hi) whose control continues at cont;
+        // any other shape keeps the state machine.
+        std::unordered_set<uint32_t> doWhileOpen;
+        std::function<bool(uint32_t, uint32_t, uint32_t)> structure = [&](uint32_t lo, uint32_t hi, uint32_t cont) -> bool
+        {
+            uint32_t i = lo;
+            while (i < hi)
+            {
+                auto doWhile = doWhileEndFor.find(i);
+                if (doWhile != doWhileEndFor.end() && doWhileOpen.count(i) == 0)
+                {
+                    const uint32_t e = doWhile->second;
+                    if (e >= hi)
+                        return false;
+                    doWhileOpen.insert(i);
+                    doLabels.insert(i);
+                    doWhileEnds.insert(e);
+                    if (!structure(i, e, e))
+                        return false;
+                    i = e + 1;
+                    continue;
+                }
+                const CfSummary& summary = cfSummaries[i];
+                switch (summary.kind)
+                {
+                case CfKind::Uncond:
+                    if (i + 1 == hi && (summary.target == cont || summary.target == hi))
+                        i = hi;
+                    else
+                        return false;
+                    break;
+
+                case CfKind::Cond:
+                {
+                    const uint32_t t = summary.target;
+                    if (t > hi)
+                    {
+                        if (t != cont)
+                            return false;
+                        ++ifEndLabels[hi];
+                        if (!structure(i + 1, hi, cont))
+                            return false;
+                        i = hi;
+                    }
+                    else if (t < hi && t - 1 > i && cfSummaries[t - 1].kind == CfKind::Uncond && cfSummaries[t - 1].target != t)
+                    {
+                        const uint32_t merge = cfSummaries[t - 1].target;
+                        if (merge == cont || merge == hi)
+                        {
+                            elseLabels.insert(t);
+                            ++ifEndLabels[hi];
+                            if (!structure(i + 1, t - 1, merge == cont ? cont : hi))
+                                return false;
+                            if (!structure(t, hi, cont))
+                                return false;
+                            i = hi;
+                        }
+                        else if (merge < hi)
+                        {
+                            elseLabels.insert(t);
+                            ++ifEndLabels[merge];
+                            if (!structure(i + 1, t - 1, merge))
+                                return false;
+                            if (!structure(t, merge, merge))
+                                return false;
+                            i = merge;
+                        }
+                        else
+                        {
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        ++ifEndLabels[t];
+                        if (!structure(i + 1, t, t == hi ? cont : t))
+                            return false;
+                        i = t;
+                    }
+                    break;
+                }
+
+                case CfKind::LoopStart:
+                {
+                    auto loopEnd = loopEndFor.find(i);
+                    if (loopEnd == loopEndFor.end() || loopEnd->second >= hi)
+                        return false;
+                    if (!structure(i + 1, loopEnd->second, loopEnd->second))
+                        return false;
+                    i = loopEnd->second + 1;
+                    break;
+                }
+
+                case CfKind::LoopEnd:
+                case CfKind::BackCond:
+                    return false;
+
+                default:
+                    ++i;
+                    break;
+                }
+            }
+            return true;
+        };
+
+        simpleControlFlow = structure(0, cfCount, cfCount);
+    }
+
+    if (!simpleControlFlow)
+    {
+        ifEndLabels.clear();
+        elseLabels.clear();
+        doLabels.clear();
+        doWhileEnds.clear();
     }
 
     if (simpleControlFlow)
@@ -1788,6 +1960,25 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                         indent();
                         out += "}\n";
                     }
+                }
+                if (elseLabels.count(pc) != 0)
+                {
+                    --indentation;
+                    indent();
+                    out += "}\n";
+                    indent();
+                    out += "else\n";
+                    indent();
+                    out += "{\n";
+                    ++indentation;
+                }
+                if (doLabels.count(pc) != 0)
+                {
+                    indent();
+                    out += "do\n";
+                    indent();
+                    out += "{\n";
+                    ++indentation;
                 }
             }
 
@@ -1895,9 +2086,28 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             {
                 if (cfInstr.condJmp.isUnconditional)
                 {
-                    assert(!simpleControlFlow);
-                    println("\t\t\tpc = {};", uint32_t(cfInstr.condJmp.address));
-                    out += "\t\t\tcontinue;\n";
+                    if (!simpleControlFlow)
+                    {
+                        println("\t\t\tpc = {};", uint32_t(cfInstr.condJmp.address));
+                        out += "\t\t\tcontinue;\n";
+                    }
+                }
+                else if (simpleControlFlow && doWhileEnds.count(pc - 1) != 0)
+                {
+                    --indentation;
+                    indent();
+                    if (cfInstr.condJmp.isPredicated)
+                    {
+                        println("}} while ({}p0);", cfInstr.condJmp.condition ? "" : "!");
+                    }
+                    else
+                    {
+                        auto findResult = boolConstants.find(cfInstr.condJmp.boolAddress);
+                        if (findResult != boolConstants.end())
+                            println("}} while ((g_Booleans & {}) {}= 0);", findResult->second, cfInstr.condJmp.condition ? "!" : "=");
+                        else
+                            println("}} while (b{} {}= 0);", uint32_t(cfInstr.condJmp.boolAddress), cfInstr.condJmp.condition ? "!" : "=");
+                    }
                 }
                 else
                 {
@@ -2150,6 +2360,19 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\t\t}\n";
         out += "\t\tbreak;\n";
         out += "\t}\n";
+    }
+    else
+    {
+        auto findResult = ifEndLabels.find(pc);
+        if (findResult != ifEndLabels.end())
+        {
+            for (uint32_t i = 0; i < findResult->second; i++)
+            {
+                --indentation;
+                indent();
+                out += "}\n";
+            }
+        }
     }
 
 #ifdef UNLEASHED_RECOMP

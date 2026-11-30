@@ -11,12 +11,14 @@
 #include <cstdint>
 #include <execution>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <set>
 #include <smolv.h>
 #include <fmt/core.h>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <xxhash.h>
 #include <zstd.h>
 

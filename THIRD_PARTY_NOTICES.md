@@ -8,6 +8,7 @@
 | [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) by ChanseyIsTheBest | the decoded XMA frame cache in `sdk/src/audio/xma_context.cpp`, from its `sdk/` | BSD-3-Clause |
 | plume's deko3d back end from [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (banjo-nx) by ChanseyIsTheBest | `thirdparty/plume/plume_deko3d*`, `thirdparty/plume/uam_api.h` | MIT, as plume |
 | The deko3d GLSL converter from [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) by ChanseyIsTheBest | `tools/switch/deko3d_glsl.py` | GPL-3.0 |
+| The control flow structurizer of the XenosRecomp in [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) by ChanseyIsTheBest | if/else and do-while emission in `thirdparty/XenosRecomp/XenosRecomp/shader_recompiler.cpp` | GPL-3.0 |
 | [deko3d](https://github.com/devkitPro/deko3d) by fincs (devkitPro) | linked into the NRO | zlib |
 | Horizon (Switch) layer of the SDK by [StevensND](https://github.com/StevensND) | `sdk/src/**/*_switch.*`, `sdk/src/ui/switch_*.cpp`, `sdk/cmake/rexglue_switch.cmake` | BSD-3-Clause |
 | Scripts by [StevensND](https://github.com/StevensND) | `tools/fetch_thirdparty.py` | GPL-3.0 |

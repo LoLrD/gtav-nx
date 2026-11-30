@@ -37,6 +37,9 @@ struct ShaderRecompiler : StringBuffer
     std::unordered_map<uint32_t, const char*> boolConstants;
     std::unordered_map<uint32_t, const char*> samplers;
     std::unordered_map<uint32_t, uint32_t> ifEndLabels;
+    std::set<uint32_t> elseLabels;
+    std::set<uint32_t> doLabels;
+    std::set<uint32_t> doWhileEnds;
     uint32_t specConstantsMask = 0;
     uint32_t pixelOutputs = 0;  // PIXEL_SHADER_OUTPUT_* of the shader being recompiled
 
