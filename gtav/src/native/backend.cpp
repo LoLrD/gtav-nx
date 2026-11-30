@@ -283,6 +283,9 @@ REXCVAR_DEFINE_INT32(gtav_native_render_scale_depth_pitch, 0, "GTAV",
                      "Native renderer: single-sampled depth targets of exactly this pitch take "
                      "--gtav_native_render_scale too (560 with --gtav_native_render_scale_pitch 560: the reflection "
                      "passes; 0: only the full-width depth; read at start)");
+REXCVAR_DEFINE_BOOL(gtav_native_msaa_2x, true, "GTAV",
+                    "Native renderer: 2x multisampled guest surfaces are multisampled on the host (off: one sample "
+                    "a pixel; read at start)");
 REXCVAR_DEFINE_BOOL(gtav_native_fsr, false, "GTAV",
                     "Native renderer (live): upscale the scene rendered below full size (--gtav_native_render_scale "
                     "under 1) with FSR 1 (EASU, then RCAS); a frame still reduced at the present is upscaled whole");
@@ -3391,6 +3394,7 @@ struct Backend::Impl {
     rs = float(std::clamp(REXCVAR_GET(gtav_native_render_scale), 0.5, 2.0));
     scale_pitch = uint32_t(std::max(1, REXCVAR_GET(gtav_native_render_scale_pitch)));
     scale_depth_pitch = uint32_t(std::max(0, REXCVAR_GET(gtav_native_render_scale_depth_pitch)));
+    regs::g_single_sample_2x = !REXCVAR_GET(gtav_native_msaa_2x);
     g_pixel_scale_inv = 1.0f / rs;
     if (rs != 1.0f) REXLOG_INFO("[native] render scale {:.3f} (full-width targets)", rs);
     g_upload_chunk = uint64_t(std::clamp(REXCVAR_GET(gtav_native_upload_chunk_mb), 8, 256)) << 20;

@@ -99,9 +99,13 @@ struct SurfaceInfo {
   uint32_t msaa = 0;   // 0 = 1x, 1 = 2x, 2 = 4x
 };
 
+inline bool g_single_sample_2x = false;
+
 inline SurfaceInfo Surface(const uint8_t* shadow) {
   uint32_t v = Read(shadow, RB_SURFACE_INFO);
-  return {v & 0x3FFF, (v >> 16) & 3};
+  uint32_t msaa = (v >> 16) & 3;
+  if (msaa == 1 && g_single_sample_2x) msaa = 0;
+  return {v & 0x3FFF, msaa};
 }
 
 struct ColorTarget {
