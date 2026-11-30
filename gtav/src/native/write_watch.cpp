@@ -100,6 +100,7 @@ std::unique_ptr<uint64_t[]> g_interest;
 bool Interesting(uint32_t p) { return (g_interest[p >> 6] >> (p & 63)) & 1; }
 std::atomic<uint64_t> g_epoch{1};
 std::once_flag g_init;
+std::atomic<bool> g_init_done{false};
 bool g_ready = false;
 uint64_t g_harvests = 0, g_found = 0;
 std::atomic<uint64_t> g_pages{0};
@@ -398,6 +399,7 @@ bool PendingCards(uint32_t physical, uint32_t size) {
 
 bool Enabled() {
   if (!REXCVAR_GET(gtav_native_write_watch)) return false;
+  if (g_init_done.load(std::memory_order_acquire)) return g_ready;
   std::call_once(g_init, [] {
 #if defined(REX_STORE_CARDS)
     if (REXCVAR_GET(gtav_native_store_cards) && InitCards()) {
@@ -407,6 +409,7 @@ bool Enabled() {
 #endif
     Init();
   });
+  g_init_done.store(true, std::memory_order_release);
   return g_ready;
 }
 
