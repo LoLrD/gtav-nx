@@ -89,6 +89,7 @@ struct SkipRule {
 };
 std::vector<SkipRule> g_skip_rules;
 bool g_skip_parsed = false;
+std::string g_skip_text;
 uint64_t g_dl_frame = 0;
 uint32_t g_dl_instances[256] = {};
 double g_dl_ms[256] = {};
@@ -133,7 +134,9 @@ void TraceDrawList(PPCContext& ctx, uint8_t* base, uint32_t dl) {
 
 void ParseSkipRules() {
   g_skip_parsed = true;
-  std::stringstream in(REXCVAR_GET(gtav_render_skip));
+  g_skip_text = REXCVAR_GET(gtav_render_skip);
+  g_skip_rules.clear();
+  std::stringstream in(g_skip_text);
   std::string item;
   while (std::getline(in, item, ',')) {
     if (item.size() < 2) continue;
@@ -146,7 +149,7 @@ void ParseSkipRules() {
 }
 
 bool SkipDrawList(uint32_t type) {
-  if (!g_skip_parsed) ParseSkipRules();
+  if (!g_skip_parsed || (type == kDlFrameBegin && g_skip_text != REXCVAR_GET(gtav_render_skip))) ParseSkipRules();
   if (type == kDlFrameBegin) {
     g_dl_frame++;
     std::memset(g_dl_instances, 0, sizeof(g_dl_instances));
