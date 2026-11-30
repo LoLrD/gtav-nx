@@ -365,13 +365,18 @@ static inline void rex_stvrx_(uint8_t* base, uint32_t ea, simde__m128i be) {
 // Compile with REX_DCBT_PREFETCH=0 to drop them without regenerating.
 
 #if !defined(REX_DCBT_PREFETCH) || REX_DCBT_PREFETCH
+#if defined(REX_DCBT_PREFETCH_MODE)
+#define REX_DCBT_MODE_ (REX_DCBT_PREFETCH_MODE)
+#else
 extern "C" uint8_t rex_dcbt_prefetch_mode;
+#define REX_DCBT_MODE_ rex_dcbt_prefetch_mode
+#endif
 #define REX_DCBT_BLOCK_(ea, rw)                                                         \
   do {                                                                                  \
     const uint32_t _dcbt_ea = (uint32_t)(ea);                                           \
-    if (rex_dcbt_prefetch_mode == 1) {                                                  \
+    if (REX_DCBT_MODE_ == 1) {                                                          \
       __builtin_prefetch((const void*)REX_RAW_ADDR(_dcbt_ea), rw, 3);                   \
-    } else if (rex_dcbt_prefetch_mode == 2) {                                           \
+    } else if (REX_DCBT_MODE_ == 2) {                                                   \
       __builtin_prefetch((const void*)REX_RAW_ADDR(_dcbt_ea & ~127u), rw, 3);           \
       __builtin_prefetch((const void*)REX_RAW_ADDR((_dcbt_ea & ~127u) + 64u), rw, 3);   \
     }                                                                                   \

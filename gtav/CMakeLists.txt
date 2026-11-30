@@ -294,6 +294,16 @@ if(GTAV_PLAIN_GUEST_MEMORY AND TARGET gtav_recomp)
     target_compile_options(gtav_recomp PRIVATE -fno-strict-aliasing)
 endif()
 
+set(GTAV_DCBT_PREFETCH_MODE "" CACHE STRING
+    "dcbt prefetch mode of the recompiled game code fixed at compile time (0, 1, 2; empty: the dcbt_prefetch cvar, 2 on the Switch)")
+set(_gtav_dcbt_mode "${GTAV_DCBT_PREFETCH_MODE}")
+if(_gtav_dcbt_mode STREQUAL "" AND REXGLUE_PLATFORM_SWITCH)
+    set(_gtav_dcbt_mode 2)
+endif()
+if(NOT _gtav_dcbt_mode STREQUAL "" AND TARGET gtav_recomp)
+    target_compile_definitions(gtav_recomp PRIVATE REX_DCBT_PREFETCH_MODE=${_gtav_dcbt_mode})
+endif()
+
 # The generated registration function (one call per game function, ~100k) takes clang's arm64
 # backend hours (-O3, and GlobalISel at -O0); it runs once at startup: unoptimized, SelectionDAG.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
