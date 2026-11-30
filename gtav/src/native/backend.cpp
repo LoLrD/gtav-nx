@@ -2279,7 +2279,7 @@ struct Backend::Impl {
     if (size <= 16 * 256) return XXH3_64bits(p, size);
     uint32_t step = (size - 256) / 15 & ~255u;
     uint64_t h = 0;
-    for (uint32_t i = 0; i < 16; i++) h = XXH3_64bits_withSeed(p + i * step, 256, h);
+    for (uint32_t i = 0; i < 16; i++) h = XXH3_64bits_withSeed(p + i * step, 240, h);
     return h;
   }
 
