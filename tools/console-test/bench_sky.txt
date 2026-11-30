@@ -1,0 +1,28 @@
+40 pos
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+ipl plg_01 prologue01 prologue01_lod prologue01c prologue01c_lod prologue01d prologue01d_lod prologue01e
+ipl prologue01e_lod prologue01f prologue01f_lod prologue01g prologue01h prologue01h_lod prologue01i prologue01i_lod
+ipl prologue01j prologue01j_lod prologue01k prologue01k_lod prologue01z prologue01z_lod plg_02 prologue02
+ipl prologue02_lod plg_03 prologue03 prologue03_lod prologue03b prologue03b_lod prologue03_grv_dug prologue03_grv_dug_lod
+ipl prologue_grv_torch plg_04 prologue04 prologue04_lod prologue04b prologue04b_lod prologue04_cover des_protree_end
+ipl des_protree_start des_protree_start_lod plg_05 prologue05 prologue05_lod prologue05b prologue05b_lod plg_06
+ipl prologue06 prologue06_lod prologue06b prologue06b_lod prologue06_int prologue06_int_lod prologue06_pannel prologue06_pannel_lod
+ipl prologue_m2_door prologue_m2_door_lod plg_occl_00 prologue_occl plg_rd prologuerd prologuerdb prologuerd_lod
+wait 2
+tp 3360.19 -4849.67 111.8
+wait 15
+settle 60
+drawn 60
+pos
+wait 3
+cam 0 10
+wait 2
+mark sky
+set gtav_native_probe_now true
+wait 60
+mark done
+quit
