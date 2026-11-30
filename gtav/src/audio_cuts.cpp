@@ -18,6 +18,9 @@
 #if defined(__APPLE__)
 #include <pthread.h>
 #include <time.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #endif
 
 namespace gtav {
@@ -261,6 +264,19 @@ bool EmptySubmix(const uint8_t* base, uint32_t sm) {
 }
 
 uint16_t VoiceLoudness(const uint8_t* base, uint32_t v) {
+#if defined(__aarch64__)
+  uint16x8_t loud = vdupq_n_u16(0);
+  for (uint32_t i = 0; i < 8; ++i) {
+    const uint16_t id = L16(base, v + 308 + 2 * i);
+    if (id == 0xFFFF) continue;
+    if (id >= 512) return 0x8000;
+    const uint8_t* gains = base + v + 48 + 32 * i;
+    const int16x8_t lo = vreinterpretq_s16_u8(vrev16q_u8(vld1q_u8(gains)));
+    const int16x8_t hi = vreinterpretq_s16_u8(vrev16q_u8(vld1q_u8(gains + 16)));
+    loud = vmaxq_u16(loud, vmaxq_u16(vreinterpretq_u16_s16(vabsq_s16(lo)), vreinterpretq_u16_s16(vabsq_s16(hi))));
+  }
+  return vmaxvq_u16(loud);
+#else
   uint16_t loud = 0;
   for (uint32_t i = 0; i < 8; ++i) {
     const uint16_t id = L16(base, v + 308 + 2 * i);
@@ -272,6 +288,7 @@ uint16_t VoiceLoudness(const uint8_t* base, uint32_t v) {
     }
   }
   return loud;
+#endif
 }
 
 void MarkBuffer(uint32_t buf, uint16_t loud) {
