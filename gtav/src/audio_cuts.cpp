@@ -66,6 +66,8 @@ constexpr uint32_t kDelayVtable = 0x820AC91C;
 constexpr uint32_t kSynthFxVtable = 0x820AC10C;
 constexpr uint32_t kBuffers = 4096;
 constexpr uint32_t kVoices = 128;
+constexpr uint32_t kCutsceneManagerPtr = 0x83A6BE68;
+constexpr uint32_t kCutscenePlayingFlag = 3147;
 
 std::array<uint8_t, kBuffers> g_state{};
 std::array<uint16_t, kBuffers> g_loud{};
@@ -624,6 +626,20 @@ REX_HOOK_RAW(sub_831BB508) {
   __imp__sub_831BB508(ctx, base);
 }
 
+namespace {
+bool CutscenePlaying(const uint8_t* base) {
+  const uint32_t manager = L32(base, kCutsceneManagerPtr);
+  const bool playing = manager && base[manager + kCutscenePlayingFlag] != 0;
+  static bool was = false;
+  if (playing != was) {
+    was = playing;
+    REXLOG_INFO("[audio-cuts] cutscene {}: audio controller at {}", playing ? "playing" : "over",
+                playing ? "the game's period" : "the throttled period");
+  }
+  return playing;
+}
+}  // namespace
+
 REX_EXTERN(__imp__sub_831E7C10);
 REX_HOOK_RAW(sub_831E7C10) {
   const auto start = std::chrono::steady_clock::now();
@@ -652,6 +668,6 @@ REX_HOOK_RAW(sub_831E7C10) {
     }
   }
   const int32_t ms = REXCVAR_GET(gtav_audio_controller_ms);
-  if (ms > 0 && !AbOff(kAbController))
+  if (ms > 0 && !AbOff(kAbController) && !CutscenePlaying(base))
     std::this_thread::sleep_until(start + std::chrono::milliseconds(ms));
 }
