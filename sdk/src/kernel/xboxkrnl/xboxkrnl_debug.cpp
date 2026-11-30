@@ -26,7 +26,7 @@ namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
 
 void DbgBreakPoint_entry() {
-  rex::debug::Break();
+  REXKRNL_WARN("DbgBreakPoint: no debugger attached, returning");
 }
 
 // https://msdn.microsoft.com/en-us/library/xcb2z8hs.aspx
