@@ -42,6 +42,8 @@ REXCVAR_DEFINE_BOOL(gtav_nr_resample, true, "GTAV",
                     "Native linear resampler of 16-bit wave data into float voices (sub_831BB3D8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_d3d_consts, true, "GTAV",
                     "Native D3D shader constant writes into the device shadow (sub_83811EF0 vertex, sub_83811FC8 pixel)");
+REXCVAR_DEFINE_BOOL(gtav_nr_anim_copy, true, "GTAV",
+                    "Native animation pose conversion: local matrices, translations, rotations and scales (sub_83449860)");
 REXCVAR_DEFINE_BOOL(gtav_nr_matquat, true, "GTAV",
                     "Native rotation matrix to quaternion conversion behind the fast entry of sub_8221E350");
 REXCVAR_DEFINE_INT32(gtav_nr_check, 0, "GTAV",
@@ -75,6 +77,8 @@ REX_EXTERN(__imp__sub_837A0D88);
 REX_EXTERN(__imp__sub_83811EF0);
 REX_EXTERN(__imp__sub_83811FC8);
 REX_EXTERN(__imp__sub_831BB3D8);
+REX_EXTERN(__imp__sub_83449860);
+extern "C" uint8_t rex_dcbt_prefetch_mode;
 extern "C" uint64_t __orig_fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* base);
 REX_EXTERN(sub_822174F8);
 REX_EXTERN(sub_82303FC0);
@@ -156,11 +160,12 @@ Stat g_vs_consts{"vs constants sub_83811EF0"};
 Stat g_ps_consts{"ps constants sub_83811FC8"};
 Stat g_resample{"resample sub_831BB3D8"};
 Stat g_matquat{"matrix to quaternion sub_8221E350"};
+Stat g_anim_copy{"anim pose sub_83449860"};
 
-std::array<Stat*, 19> g_stats{&g_memcpy, &g_memcpy2, &g_memset, &g_memset128, &g_curve3,    &g_unpack,
+std::array<Stat*, 20> g_stats{&g_memcpy, &g_memcpy2, &g_memset, &g_memset128, &g_curve3,    &g_unpack,
                               &g_volume, &g_quat,    &g_cull,   &g_blend,     &g_bound,     &g_pack,
                               &g_gather, &g_pow,     &g_lzx,    &g_vs_consts, &g_ps_consts, &g_resample,
-                              &g_matquat};
+                              &g_matquat, &g_anim_copy};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -3087,9 +3092,11 @@ inline float32x4_t PermF(float32x4_t a, float32x4_t b, uint8x16_t index) {
   return vreinterpretq_f32_u8(vqtbl2q_u8(uint8x16x2_t{{vreinterpretq_u8_f32(a), vreinterpretq_u8_f32(b)}}, index));
 }
 
-inline uint64_t MatQuat8221E350(PPCContext& ctx, uint8_t* base) {
-  static const MatQuatConsts k = MatQuatLoad(base);
-  const float32x4_t a = vld1q_f32(ctx.v1.f32), b = vld1q_f32(ctx.v2.f32), c = vld1q_f32(ctx.v3.f32);
+struct MatQuatValues {
+  float32x4_t qw, result, lengths, dif53, row_w, row_z, row_x, qx, pick_xy, qz, pick_xyz;
+};
+
+inline MatQuatValues MatQuatCompute(const MatQuatConsts& k, float32x4_t a, float32x4_t b, float32x4_t c) {
   const float32x4_t zero = vdupq_n_f32(0.0f), one = vdupq_n_f32(1.0f), half = vdupq_n_f32(0.5f);
   const float32x4_t ab0 = vcopyq_laneq_f32(a, 3, b, 3), ab1 = vcopyq_laneq_f32(a, 2, b, 2),
                     ab2 = vcopyq_laneq_f32(a, 1, b, 1);
@@ -3110,31 +3117,49 @@ inline uint64_t MatQuat8221E350(PPCContext& ctx, uint8_t* base) {
   const float32x4_t correction =
       vnegq_f32(vsubq_f32(vmulq_f32(half, vmulq_f32(lengths, vmulq_f32(estimate, estimate))), half));
   const float32x4_t scale = vmulq_f32(vaddq_f32(vmulq_f32(estimate, correction), estimate), half);
-  const float32x4_t row_y = vcopyq_laneq_f32(q8, 2, lengths, 2), row_z = vcopyq_laneq_f32(q7, 1, lengths, 1),
-                    row_w = vcopyq_laneq_f32(dif53, 0, lengths, 0), row_x = vcopyq_laneq_f32(q0, 3, lengths, 3);
-  const float32x4_t qy = vmulq_laneq_f32(row_y, scale, 2), qx = vmulq_laneq_f32(row_x, scale, 3),
-                    qz = vmulq_laneq_f32(row_z, scale, 1), qw = vmulq_laneq_f32(row_w, scale, 0);
-  const float32x4_t pick_xy = vbslq_f32(b1_over_a0, qy, qx);
-  const float32x4_t pick_xyz = vbslq_f32(c2_largest, qz, pick_xy);
-  const float32x4_t result = vbslq_f32(trace_positive, qw, pick_xyz);
+  MatQuatValues o;
+  o.lengths = lengths;
+  o.dif53 = dif53;
+  const float32x4_t row_y = vcopyq_laneq_f32(q8, 2, lengths, 2);
+  o.row_z = vcopyq_laneq_f32(q7, 1, lengths, 1);
+  o.row_w = vcopyq_laneq_f32(dif53, 0, lengths, 0);
+  o.row_x = vcopyq_laneq_f32(q0, 3, lengths, 3);
+  const float32x4_t qy = vmulq_laneq_f32(row_y, scale, 2);
+  o.qx = vmulq_laneq_f32(o.row_x, scale, 3);
+  o.qz = vmulq_laneq_f32(o.row_z, scale, 1);
+  o.qw = vmulq_laneq_f32(o.row_w, scale, 0);
+  o.pick_xy = vbslq_f32(b1_over_a0, qy, o.qx);
+  o.pick_xyz = vbslq_f32(c2_largest, o.qz, o.pick_xy);
+  o.result = vbslq_f32(trace_positive, o.qw, o.pick_xyz);
+  return o;
+}
+
+const MatQuatConsts& MatQuatTables(uint8_t* base) {
+  static const MatQuatConsts k = MatQuatLoad(base);
+  return k;
+}
+
+inline uint64_t MatQuat8221E350(PPCContext& ctx, uint8_t* base) {
+  const MatQuatConsts& k = MatQuatTables(base);
+  const MatQuatValues o =
+      MatQuatCompute(k, vld1q_f32(ctx.v1.f32), vld1q_f32(ctx.v2.f32), vld1q_f32(ctx.v3.f32));
   const uint32_t stack = (ctx.r1.u32 - 16) & ~15u;
   vst1q_u8(Host(base, stack), k.stack_word);
   MarkCards(base, stack, 16);
-  const uint32x4_t lane0 = vsetq_lane_u32(~0u, vdupq_n_u32(0), 0);
-  vst1q_f32(ctx.v0.f32, qw);
-  vst1q_f32(ctx.v1.f32, result);
-  vst1q_u32(ctx.v2.u32, lane0);
-  vst1q_f32(ctx.v3.f32, lengths);
-  vst1q_f32(ctx.v4.f32, lengths);
-  vst1q_f32(ctx.v5.f32, dif53);
-  vst1q_f32(ctx.v6.f32, lengths);
-  vst1q_f32(ctx.v7.f32, row_w);
-  vst1q_f32(ctx.v8.f32, row_z);
-  vst1q_f32(ctx.v9.f32, row_x);
-  vst1q_f32(ctx.v10.f32, qx);
-  vst1q_f32(ctx.v11.f32, pick_xy);
-  vst1q_f32(ctx.v12.f32, qz);
-  vst1q_f32(ctx.v13.f32, pick_xyz);
+  vst1q_f32(ctx.v0.f32, o.qw);
+  vst1q_f32(ctx.v1.f32, o.result);
+  vst1q_u32(ctx.v2.u32, vsetq_lane_u32(~0u, vdupq_n_u32(0), 0));
+  vst1q_f32(ctx.v3.f32, o.lengths);
+  vst1q_f32(ctx.v4.f32, o.lengths);
+  vst1q_f32(ctx.v5.f32, o.dif53);
+  vst1q_f32(ctx.v6.f32, o.lengths);
+  vst1q_f32(ctx.v7.f32, o.row_w);
+  vst1q_f32(ctx.v8.f32, o.row_z);
+  vst1q_f32(ctx.v9.f32, o.row_x);
+  vst1q_f32(ctx.v10.f32, o.qx);
+  vst1q_f32(ctx.v11.f32, o.pick_xy);
+  vst1q_f32(ctx.v12.f32, o.qz);
+  vst1q_f32(ctx.v13.f32, o.pick_xyz);
   constexpr int64_t kConstants = -2113929216;
   ctx.r5.s64 = kConstants + 5632;
   ctx.r6.s64 = kConstants + 5616;
@@ -3161,6 +3186,124 @@ bool MatQuatSame(const PPCContext& a, const PPCContext& b) {
   return true;
 }
 
+inline float32x4_t Rev4(float32x4_t v) {
+  const float32x4_t r = vrev64q_f32(v);
+  return vextq_f32(r, r, 2);
+}
+
+inline float32x4_t Dot3(float32x4_t a, float32x4_t b) {
+  return vdupq_n_f32(vaddvq_f32(vsetq_lane_f32(0.0f, vmulq_f32(a, b), 3)));
+}
+
+inline float32x4_t Dot4(float32x4_t a, float32x4_t b) { return vdupq_n_f32(vaddvq_f32(vmulq_f32(a, b))); }
+
+inline float32x4_t RsqrtNewton(float32x4_t x) {
+  const float32x4_t half = vdupq_n_f32(0.5f);
+  const float32x4_t e = simde__m128_to_neon_f32(rex::ppc::vrsqrtefp_est(simde__m128_from_neon_f32(x)));
+  const float32x4_t n = vnegq_f32(vsubq_f32(vmulq_f32(half, vmulq_f32(x, vmulq_f32(e, e))), half));
+  return vaddq_f32(vmulq_f32(e, n), e);
+}
+
+struct AnimColumns {
+  float32x4_t c0, c1, c2;
+};
+
+inline AnimColumns Columns(float32x4_t r0, float32x4_t r1, float32x4_t r2) {
+  const float32x4_t zero = vdupq_n_f32(0.0f);
+  const float32x4_t lo02 = vzip1q_f32(r0, r2), lo1 = vzip1q_f32(r1, zero);
+  const float32x4_t hi02 = vzip2q_f32(r0, r2), hi1 = vzip2q_f32(r1, zero);
+  return {vzip1q_f32(lo02, lo1), vzip2q_f32(lo02, lo1), vzip1q_f32(hi02, hi1)};
+}
+
+void AnimLocal(uint8_t* base, uint32_t first, uint32_t count, uint32_t parents) {
+  const uint32_t second = first + count * 64;
+  for (uint32_t i = count - 1; i >= 1; --i) {
+    if (rex_dcbt_prefetch_mode) {
+      __builtin_prefetch(Host(base, second + (i - 4) * 64));
+      __builtin_prefetch(Host(base, first + (i - 4) * 64));
+    }
+    const uint32_t child = second + i * 64, parent = second + (uint32_t(Load16(base, parents + 2 * i)) << 6);
+    const float32x4_t c0 = LoadV(base, child), c1 = LoadV(base, child + 16), c2 = LoadV(base, child + 32),
+                      c3 = LoadV(base, child + 48);
+    const float32x4_t p0 = LoadV(base, parent), p1 = LoadV(base, parent + 16), p2 = LoadV(base, parent + 32),
+                      p3 = LoadV(base, parent + 48);
+    const float32x4_t t = vsubq_f32(c3, p3);
+    const uint32_t local = first + i * 64;
+    StoreV(base, local, vzip1q_f32(vzip1q_f32(Dot3(p0, c0), Dot3(p2, c0)), Dot3(p1, c0)));
+    StoreV(base, local + 16, vzip1q_f32(vzip1q_f32(Dot3(p0, c1), Dot3(p2, c1)), Dot3(p1, c1)));
+    StoreV(base, local + 32, vzip1q_f32(vzip1q_f32(Dot3(p0, c2), Dot3(p2, c2)), Dot3(p1, c2)));
+    StoreV(base, local + 48, vzip1q_f32(vzip1q_f32(Dot3(p0, t), Dot3(p2, t)), Dot3(p1, t)));
+    MarkCards(base, local, 64);
+  }
+}
+
+float32x4_t AnimRotation(const MatQuatConsts& k, uint8_t* base, uint32_t m) {
+  const float32x4_t r0 = LoadV(base, m), r1 = LoadV(base, m + 16), r2 = LoadV(base, m + 32);
+  const AnimColumns c = Columns(r0, r1, r2);
+  const float32x4_t lengths = MulAdd(c.c2, c.c2, MulAdd(c.c1, c.c1, vmulq_f32(c.c0, c.c0)));
+  const float32x4_t inverse = RsqrtNewton(lengths);
+  const float32x4_t q = Rev4(MatQuatCompute(k, Rev4(vmulq_laneq_f32(r0, inverse, 0)),
+                                            Rev4(vmulq_laneq_f32(r1, inverse, 1)),
+                                            Rev4(vmulq_laneq_f32(r2, inverse, 2)))
+                                 .result);
+  const float32x4_t unit = vmulq_f32(q, RsqrtNewton(Dot4(q, q)));
+  const uint32x4_t degenerate = vceqq_f32(Dot3(lengths, lengths), vdupq_n_f32(0.0f));
+  return vbslq_f32(degenerate, vreinterpretq_f32_u32(vdupq_n_u32(~0u)), unit);
+}
+
+float32x4_t AnimScale(uint8_t* base, uint32_t m, float32x4_t threshold) {
+  const AnimColumns c = Columns(LoadV(base, m), LoadV(base, m + 16), LoadV(base, m + 32));
+  const float32x4_t lengths = MulAdd(c.c0, c.c0, MulAdd(c.c1, c.c1, vmulq_f32(c.c2, c.c2)));
+  const uint32x4_t large = vcgeq_f32(lengths, threshold);
+  return vreinterpretq_f32_u32(
+      vandq_u32(large, vreinterpretq_u32_f32(vmulq_f32(lengths, RsqrtNewton(lengths)))));
+}
+
+void AnimCopy83449860(PPCContext& ctx, uint8_t* base) {
+  const uint32_t job = ctx.r3.u32;
+  const uint32_t out = Load32(base, job), table = Load32(base, job + 4), parents = Load32(base, job + 8),
+                 first = Load32(base, job + 12), count = Load32(base, job + 16), fill = Load32(base, job + 60);
+  if (!Host(base, job + 20)[0] && int32_t(count - 1) > 0) AnimLocal(base, first, count, parents);
+  if (!Host(base, job + 24)[0]) {
+    ctx.r3.u64 = out;
+    ctx.r4.u64 = 255;
+    ctx.r5.u64 = fill;
+    sub_8378D940(ctx, base);
+  }
+  uint32_t entry = table + 16;
+  const uint32_t copies = (Load16(base, table) + 3u) >> 2, rotations = (Load16(base, table + 2) + 3u) >> 2,
+                 scales = (Load16(base, table + 4) + 3u) >> 2;
+  for (uint32_t g = 0; g < copies; ++g, entry += 16)
+    for (uint32_t i = 0; i < 4; ++i) {
+      const uint32_t src = (first + (uint32_t(Load16(base, entry + 4 * i + 2)) << 6) + 48) & ~15u;
+      const uint32_t dst = (out + Load16(base, entry + 4 * i)) & ~15u;
+      std::memcpy(Host(base, dst), Host(base, src), 16);
+      MarkCards(base, dst, 16);
+    }
+  const MatQuatConsts& k = MatQuatTables(base);
+  for (uint32_t g = 0; g < rotations; ++g, entry += 16)
+    for (uint32_t i = 0; i < 4; ++i) {
+      const uint32_t dst = out + Load16(base, entry + 4 * i);
+      StoreV(base, dst, AnimRotation(k, base, first + (uint32_t(Load16(base, entry + 4 * i + 2)) << 6)));
+      MarkCards(base, dst & ~15u, 16);
+    }
+  const float32x4_t threshold = LoadV(base, 0x82001480u);
+  for (uint32_t g = 0; g < scales; ++g, entry += 16)
+    for (uint32_t i = 0; i < 4; ++i) {
+      const uint32_t dst = out + Load16(base, entry + 4 * i);
+      StoreV(base, dst, AnimScale(base, first + (uint32_t(Load16(base, entry + 4 * i + 2)) << 6), threshold));
+      MarkCards(base, dst & ~15u, 16);
+    }
+  ctx.r3.u64 = 1;
+}
+
+bool AnimCopyRunnable(uint8_t* base, uint32_t job) {
+  if (!Flat(job, 64)) return false;
+  const uint32_t out = Load32(base, job), table = Load32(base, job + 4), first = Load32(base, job + 12),
+                 count = Load32(base, job + 16);
+  return count <= (1u << 16) && Flat(first, count * 128) && Flat(out, 0x10010) && Flat(table, 16);
+}
+
 #endif
 
 }  // namespace
@@ -3181,3 +3324,24 @@ extern "C" uint64_t __fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* bas
 #endif
   return __orig_fast_sub_8221E350(ctx, base);
 }
+
+namespace gtav {
+
+void NativeAnimCopy(PPCContext& ctx, uint8_t* base) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_anim_copy)) && AnimCopyRunnable(base, ctx.r3.u32)) {
+    if (CheckNow()) [[unlikely]] {
+      const uint32_t job = ctx.r3.u32;
+      const uint32_t first = Load32(base, job + 12), count = Load32(base, job + 16), out = Load32(base, job);
+      Differential(g_anim_copy, ctx, base, __imp__sub_83449860, {{first, count * 64}, {out, 0x10010}}, SameResult,
+                   AnimCopy83449860);
+      return;
+    }
+    AnimCopy83449860(ctx, base);
+    return;
+  }
+#endif
+  __imp__sub_83449860(ctx, base);
+}
+
+}  // namespace gtav

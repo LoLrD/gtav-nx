@@ -198,6 +198,9 @@ void Report() {
 }
 
 }  // namespace
+
+void NativeAnimCopy(PPCContext& ctx, uint8_t* base);
+
 }  // namespace gtav
 
 #define GTAV_TIMED_HOOK(address, slot) \
@@ -220,7 +223,10 @@ GTAV_TIMED_HOOK(834515C8, kAnimRoot)
 GTAV_TIMED_HOOK(83446330, kAnimBlend)
 GTAV_TIMED_HOOK(8343DE80, kAnimClip)
 GTAV_TIMED_HOOK(8344AFF8, kAnimMove)
-GTAV_TIMED_HOOK(83449860, kAnimCopy)
+REX_HOOK_RAW(sub_83449860) {
+  gtav::Timed timed(gtav::kAnimCopy);
+  gtav::NativeAnimCopy(ctx, base);
+}
 GTAV_TIMED_HOOK(834445B0, kAnimComponents)
 GTAV_TIMED_HOOK(83412060, kAnimPhysicsTask)
 GTAV_TIMED_HOOK(835A0950, kScan)
