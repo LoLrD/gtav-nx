@@ -944,6 +944,16 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
       PrintAddr(f, lr_hist[k].addr);
       std::fputc('\n', f);
     }
+    // Every busy sample as image offsets "pc:lr": a leaf function (memmove, a hash) has no frame of its own in the
+    // stacks below, so its callers come from these pairs.
+    if (active) {
+      std::fputs("   pairs", f);
+      for (size_t k = 0; k < pcs.size(); ++k) {
+        if (InText(pcs[k]))
+          std::fprintf(f, " %" PRIx64 ":%" PRIx64, pcs[k] - g_base, InText(lrs[k]) ? lrs[k] - g_base : u64(0));
+      }
+      std::fputc('\n', f);
+    }
 
     // Full stacks, waits included: they say what the thread is waiting for.
     std::vector<const Sample*> by_stack;
