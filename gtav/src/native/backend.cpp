@@ -7534,7 +7534,7 @@ struct Backend::Impl {
     if (!writeback_buffer) {
       writeback_buffer = device->createBuffer(RenderBufferDesc::ReadbackBuffer(
           kWritebackSize, RenderBufferFlag::STORAGE | RenderBufferFlag::UNORDERED_ACCESS |
-                              RenderBufferFlag::DEVICE_ADDRESSABLE));
+                              RenderBufferFlag::DEVICE_ADDRESSABLE | RenderBufferFlag::HOST_CACHED));
       writeback_gpu = writeback_buffer->getDeviceAddress();
     }
     resolve_stamps[address].written_back = true;
@@ -8904,7 +8904,9 @@ void Backend::FrameComplete(uint32_t slot) {
   p.dead_buffers.clear();
   // Resolves the CPU may read (--gtav_native=on): into guest memory now that the GPU wrote them.
   if (!p.writebacks.empty()) {
-    impl_->ApplyWritebacks(p.writebacks, p.writeback_pages, static_cast<const uint8_t*>(p.writeback_buffer->map()));
+    const RenderRange written(0, p.writeback_used);
+    impl_->ApplyWritebacks(p.writebacks, p.writeback_pages,
+                           static_cast<const uint8_t*>(p.writeback_buffer->map(0, &written)));
     p.writeback_buffer->unmap();
     p.writebacks.clear();
     p.writeback_pages.clear();
