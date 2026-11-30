@@ -644,6 +644,14 @@ REX_HOOK_RAW(sub_82CE9CA8) {
             r >> value;
             REXLOG_INFO("[controls] set {} {}: {}", arg, value, rex::cvar::SetFlagByName(arg, value));
           }
+          if (cmd == "dump") {
+            const uint32_t at = uint32_t(std::stoul(arg, nullptr, 16));
+            uint32_t size = 0;
+            std::istringstream(rest) >> std::hex >> size;
+            const auto out = gtav::native::ExeDir() / "logs" / fmt::format("dump_{:08X}.bin", at);
+            std::ofstream(out, std::ios::binary).write(reinterpret_cast<const char*>(base + at), size);
+            REXLOG_INFO("[controls] dump {:08X} +{:X} to {}", at, size, out.string());
+          }
           if (cmd == "weather") Call(ctx, base, sub_82C871C0, {ScratchString(ctx, base, arg)});
           if (cmd == "ipl") {  // "ipl <name> ...": the map sections requested, and whether each is active
             std::istringstream r(arg + " " + rest);
