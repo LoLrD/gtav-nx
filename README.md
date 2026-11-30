@@ -62,7 +62,10 @@ On macOS or Linux with CMake, Ninja, clang, Python 3 and Docker:
    `cmake --build build/mac`.
 5. Build the NRO: `LTO=ON tools/build_nro.sh`. Without `LTO` a renderer change relinks in under a
    minute.
-6. Build the deko3d shaders (the uam compiler runs in the build image) and pack them into one file:
+6. Build the deko3d shaders and pack them into one file. The compiler is uam with the scheduling fixes of
+   [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (devkitPro's uam
+   pairs instructions for dual issue, and its Maxwell barriers race at block ends):
+   `tools/switch/build_uam.sh` builds it in the build image, then
    `python3 tools/mac/shader_census.py`, then
    `UAM_RUN="docker run --rm -v $PWD:$PWD -w $PWD gtav-nx-build" python3 tools/switch/deko3d_shaders.py`
    and `python3 tools/switch/deko3d_pack.py`.

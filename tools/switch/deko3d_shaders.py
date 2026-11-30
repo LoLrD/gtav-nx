@@ -17,6 +17,7 @@ DXC = os.path.join(BUILD, 'tools', 'dxc')
 HLSL = os.path.join(BUILD, 'census_hlsl')
 STAGES = {'vert': 0, 'geom': 3, 'frag': 4, 'comp': 5}
 ONLY = os.environ.get('ONLY', '')
+UAM = os.environ.get('UAM', os.path.join(ROOT, 'build', 'uam-renut', 'b', 'uam'))
 UBO_MAP = {5: 0, 6: 1, 7: 2}
 
 
@@ -171,8 +172,9 @@ def stage_of(name):
 def compile_all():
     script = ('cd "$1/glsl" && ls | grep "^$2" | xargs -P %d -I{} sh -c \'n=$(basename {} .glsl); s=frag; '
               'case $n in vs_*|*_vs) s=vert;; *_gs) s=geom;; *_cs) s=comp;; esac; '
-              'uam -s $s -o ../dksh/$n.dksh {} > ../dksh/$n.log 2>&1 || true\'' %
-              int(os.environ.get('JOBS', '6')))
+              '%s -s $s -o ../dksh/$n.dksh {} > ../dksh/$n.log 2>&1 || '
+              'UAM_BANJO_FLAGS=0 %s -s $s -o ../dksh/$n.dksh {} > ../dksh/$n.log 2>&1 || true\'' %
+              (int(os.environ.get('JOBS', '6')), UAM, UAM))
     uam = os.environ.get('UAM_RUN')
     if uam:
         subprocess.run(uam.split() + ['sh', '-c', script, 'sh', OUT, ONLY], check=True)
