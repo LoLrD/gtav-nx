@@ -225,8 +225,9 @@ void XObject::TraceHandleOp(const char* op) {
     }
     budget = 5000;
   }
+  if (!lo) return;
   uint32_t h = handle();
-  if (!lo || h < lo || h > hi || budget.fetch_sub(1) <= 0) return;
+  if (h < lo || h > hi || budget.fetch_sub(1) <= 0) return;
   auto* thread = XThread::IsInThread() ? XThread::GetCurrentThread() : nullptr;
   uint32_t lr = thread && thread->thread_state() ? uint32_t(thread->thread_state()->context()->lr) : 0;
   REXSYS_WARN("trace {} handle {:08X} thread {} lr {:08X}", op, h, thread ? thread->thread_id() : 0, lr);
