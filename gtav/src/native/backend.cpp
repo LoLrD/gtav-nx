@@ -2386,6 +2386,17 @@ struct Backend::Impl {
     return nullptr;
   }
   std::unordered_map<const RenderTexture*, RenderTextureLayout> layouts;
+  std::array<std::pair<const RenderTexture*, RenderTextureLayout*>, 512> layout_memo{};
+  RenderTextureLayout& LayoutOf(const RenderTexture* t) {
+    auto& memo = layout_memo[(reinterpret_cast<uintptr_t>(t) >> 6) & (layout_memo.size() - 1)];
+    if (memo.first != t || !memo.second) memo = {t, &layouts[t]};
+    return *memo.second;
+  }
+  void ForgetLayout(const RenderTexture* t) {
+    auto& memo = layout_memo[(reinterpret_cast<uintptr_t>(t) >> 6) & (layout_memo.size() - 1)];
+    if (memo.first == t) memo = {nullptr, nullptr};
+    layouts.erase(t);
+  }
   // Objects replaced mid-frame stay alive until the frame's commands completed.
   std::vector<std::unique_ptr<RenderTexture>> dead_textures;
   std::vector<std::unique_ptr<RenderBuffer>> dead_buffers;
@@ -3128,7 +3139,7 @@ struct Backend::Impl {
     if (t.view) dead_views.push_back(std::move(t.view));
     if (t.stencil_view) dead_views.push_back(std::move(t.stencil_view));
     if (t.alias_fb) dead_framebuffers.push_back(std::move(t.alias_fb));
-    layouts.erase(t.texture.get());
+    ForgetLayout(t.texture.get());
     dead_textures.push_back(std::move(t.texture));
     for (auto*& c : bound_color)
       if (c == &t) c = nullptr;
@@ -3147,7 +3158,7 @@ struct Backend::Impl {
       if (sub.second) dead_framebuffers.push_back(std::move(sub.second));
     }
     if (r.texture) {
-      layouts.erase(r.texture.get());
+      ForgetLayout(r.texture.get());
       dead_textures.push_back(std::move(r.texture));
     }
   }
@@ -3348,7 +3359,7 @@ struct Backend::Impl {
 
   void Transition(RenderCommandList* list, RenderTexture* t, RenderTextureLayout layout) {
     if (!pending_clears.empty() && layout != RenderTextureLayout::COLOR_WRITE && t != clears_kept) FlushClearsOf(list, t);
-    auto& cur = layouts[t];
+    auto& cur = LayoutOf(t);
     if (cur == layout) return;
     if (pass_stats) {
       bool attached = false;
@@ -3901,10 +3912,10 @@ struct Backend::Impl {
                     int32_t(Sz(std::min(old_height, t.height), t.scale)));
       grow_list->copyTextureRegion(RenderTextureCopyLocation::Subresource(t.texture.get()),
                                    RenderTextureCopyLocation::Subresource(old_texture.get()), 0, 0, 0, &box);
-      layouts.erase(old_texture.get());
+      ForgetLayout(old_texture.get());
     }
     if (old_texture) {
-      layouts.erase(old_texture.get());
+      ForgetLayout(old_texture.get());
       dead_textures.push_back(std::move(old_texture));
     }
     if (msaa == 0) {  // sampled by resolves (depth through its depth aspect)
@@ -7717,7 +7728,7 @@ struct Backend::Impl {
     if (fetch_restarted) stat_fetch_restarted++;
     // The pass goes on (the guest often draws on into the source): the barrier that makes the
     // stores visible comes with the texture's first use (Transition from GENERAL to SHADER_READ).
-    layouts[dst.texture.get()] = RenderTextureLayout::GENERAL;
+    LayoutOf(dst.texture.get()) = RenderTextureLayout::GENERAL;
     InvalidateDrawState();
     stat_fetch_resolves++;
     return true;
@@ -7794,7 +7805,7 @@ struct Backend::Impl {
     held_run = 0;
     if (!held || held_width != front.width || held_height != front.height || held_format != front.format) {
       if (held) {
-        layouts.erase(held.get());
+        ForgetLayout(held.get());
         dead_textures.push_back(std::move(held));
       }
       held = device->createTexture(
@@ -7975,7 +7986,7 @@ struct Backend::Impl {
     ResolvedTexture& out = upscale_front;
     if (!out.texture || out.width != front.width || out.height != front.height || out.format != front.format) {
       if (out.texture) {
-        layouts.erase(out.texture.get());
+        ForgetLayout(out.texture.get());
         dead_framebuffers.push_back(std::move(out.framebuffer));
         dead_views.push_back(std::move(out.view));
         dead_textures.push_back(std::move(out.texture));
