@@ -1,0 +1,22 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 195 -933 31
+wait 20
+settle 60
+mark city_stand
+wait 30
+drivetest here
+wait 12
+drivelog off
+autodrive -1600 -1000 13 18
+mark city_drive
+wait 150
+mark city_end
+quit

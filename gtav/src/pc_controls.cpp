@@ -31,6 +31,7 @@ extern "C" {
 #include <switch/types.h>
 extern u32 __nx_applet_exit_mode;
 NX_NORETURN void __libnx_exit(int rc);
+void RexSwitchPerfSetLabel(const char* label);
 }
 #endif
 #ifdef _WIN32
@@ -87,6 +88,7 @@ REX_EXTERN(sub_82C87690);         // GET_FRAME_TIME() -> float s
 REX_EXTERN(sub_83525A90);         // TIMESTEP() -> float s
 REX_EXTERN(sub_82C9C000);         // SET_ENTITY_COORDS_NO_OFFSET(entity, x, y, z, 0, 0, 0)
 REX_EXTERN(sub_82CA4DB8);         // CLEAR_AREA(x, y, z, radius, 1, 0, 0, 0)
+REX_EXTERN(sub_82D5E2A8);         // TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE(ped, vehicle, x, y, z, speed, style, stop)
 REX_EXTERN(sub_82D5CBC8);         // CREATE_VEHICLE(model, x, y, z, heading, 1, 1)
 REX_EXTERN(sub_82D4E168);         // SET_VEHICLE_ON_GROUND_PROPERLY(vehicle)
 REX_EXTERN(sub_82D28BB8);         // REQUEST_SCRIPT(name)
@@ -357,6 +359,9 @@ std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock:
     b.settle_until = now + std::chrono::seconds(std::max(1, std::atoi(arg.c_str())));
   } else if (word == "mark") {
     REXLOG_INFO("[bench] MARK {}", arg);
+#if defined(__SWITCH__)
+    RexSwitchPerfSetLabel(arg.c_str());
+#endif
   } else if (word == "sweep") {
     gtav::native::StartAbSweep(std::atoi(arg.c_str()));
     b.sweeping = true;
@@ -860,6 +865,17 @@ REX_HOOK_RAW(sub_82CE9CA8) {
             }
             REXLOG_INFO("[controls] debug car: vehicle {:08X}", vehicle);
             if (vehicle) Call(ctx, base, sub_82D0C3D8, {ped, vehicle, uint32_t(-1)});
+          }
+          if (cmd == "autodrive") {
+            std::istringstream r(arg + " " + rest);
+            float x = 0, y = 0, z = 0, speed = 18.0f;
+            r >> x >> y >> z >> speed;
+            const auto F = [](float f) { return std::bit_cast<uint32_t>(f); };
+            const uint32_t vehicle = Call(ctx, base, sub_82D0C510, {ped, 0});
+            if (vehicle)
+              Call(ctx, base, sub_82D5E2A8, {ped, vehicle, F(x), F(y), F(z), F(speed), 786603u, F(10.0f)});
+            REXLOG_INFO("[controls] autodrive vehicle {:08X} to {:.1f} {:.1f} {:.1f} at {:.1f} m/s", vehicle, x, y, z,
+                        speed);
           }
         }
       }
