@@ -293,6 +293,7 @@ class XmaContext {
 
   memory::RingBuffer PrepareOutputRingBuffer(XMA_CONTEXT_DATA* data);
   int PrepareDecoder(int sample_rate, bool is_two_channel);
+  bool EnsureCodec();
   void PreparePacket(uint32_t frame_size, uint32_t frame_padding);
   bool DecodePacket(AVCodecContext* av_context, const AVPacket* av_packet, AVFrame* av_frame);
   bool DecodeFrame(bool fresh, int sample_rate, bool stereo);
@@ -369,6 +370,12 @@ class XmaContext {
   bool cache_behind_ = false;
   bool cache_prev_first_ = false;
   bool codec_flushed_ = false;
+  bool codec_flush_pending_ = false;
+  bool codec_failed_ = false;
+  bool codec_stereo_ = false;
+  int codec_rate_id_ = 0;
+  int stream_rate_ = 0;
+  int stream_channels_ = 0;
   bool frame_from_codec_ = false;
   uint32_t cache_prev_size_ = 0;
   uint64_t cache_prev_hash_ = 0;

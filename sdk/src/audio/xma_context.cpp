@@ -579,7 +579,7 @@ bool XmaContext::DecodeFrame(bool fresh, int sample_rate, bool stereo) {
     ConvertFrame(reinterpret_cast<const uint8_t**>(&av_frame_->data), stereo, decoded_frame_.data());
     return true;
   };
-  if (!on) return decode();
+  if (!on) return EnsureCodec() && decode();
   if (static std::atomic<uint32_t> frames{0}; (frames.fetch_add(1, std::memory_order_relaxed) & 63) == 0) {
     static std::atomic<int64_t> last_ns{0};
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -624,6 +624,7 @@ bool XmaContext::DecodeFrame(bool fresh, int sample_rate, bool stereo) {
       }
     }
   }
+  if (!EnsureCodec()) return false;
   bool caught_up = false;
   if (cache_behind_) {
     av_packet_->data = cache_prev_packet_.data();
@@ -1264,16 +1265,16 @@ void XmaContext::ResetDecoderState() {
   // ff_xmaframes_decoder's flush callback (ffmpeg-gtav.patch) clears it and the
   // rest of the stream state, like a reopen without rebuilding the codec's tables
   // (reopening for every sound was ~20% of the audio thread on a phone).
-  if (av_context_ && av_context_->sample_rate) {
-    if (REXCVAR_GET(xma_flush_streams)) {
-      avcodec_flush_buffers(av_context_);
-      codec_flushed_ = true;
-      VerifyNextFrames();
-    } else {  // makes PrepareDecoder reopen the codec on the next decode
-      av_context_->sample_rate = 0;
-      av_context_->channels = 0;
-    }
+  if (REXCVAR_GET(xma_flush_streams)) {
+    codec_flush_pending_ = true;
+    codec_flushed_ = true;
+    VerifyNextFrames();
+  } else if (av_context_ && av_context_->sample_rate) {  // makes PrepareDecoder reopen the codec on the next decode
+    av_context_->sample_rate = 0;
+    av_context_->channels = 0;
   }
+  stream_rate_ = 0;
+  stream_channels_ = 0;
   raw_frame_.fill(0);
   decoded_frame_.fill(0);
   carry_frame_.fill(0);
@@ -1711,6 +1712,21 @@ uint32_t XmaContext::Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DA
   return written;
 }
 
+bool XmaContext::EnsureCodec() {
+  const int prepared = PrepareDecoder(codec_rate_id_, codec_stereo_);
+  if (prepared < 0) {
+    codec_failed_ = true;
+    return false;
+  }
+  if (prepared == 1) {
+    reopens_.fetch_add(1, std::memory_order_relaxed);
+  } else if (codec_flush_pending_) {
+    avcodec_flush_buffers(av_context_);
+  }
+  codec_flush_pending_ = false;
+  return true;
+}
+
 int XmaContext::PrepareDecoder(int sample_rate, bool is_two_channel) {
   sample_rate = GetSampleRate(sample_rate);
 
@@ -1975,27 +1991,31 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
     xma_frame_.fill(0);
     const uint32_t padding_start =
         static_cast<uint8_t>(stream.Copy(xma_frame_.data() + 1, packet_info.current_frame_size_));
-    const int prepared = PrepareDecoder(data->sample_rate, bool(data->is_stereo));
-    if (prepared < 0) {
-      data->error_status = 4;
-      return;
-    }
-    if (prepared == 1) reopens_.fetch_add(1, std::memory_order_relaxed);
-    const bool fresh = prepared == 1 || decoder_stale_ || codec_flushed_;
+    const int rate = GetSampleRate(data->sample_rate);
+    const int channels = data->is_stereo ? 2 : 1;
+    const bool new_format = rate != stream_rate_ || channels != stream_channels_;
+    stream_rate_ = rate;
+    stream_channels_ = channels;
+    const bool fresh = new_format || decoder_stale_ || codec_flushed_;
     codec_flushed_ = false;
     if (decoder_stale_) {
-      if (prepared == 0) {
-        avcodec_flush_buffers(av_context_);
-        VerifyNextFrames();
-      }
-    } else if (prepared == 1) {
-      // Reopening the codec restarts its output; the carried tail belongs to the
+      if (!new_format) VerifyNextFrames();
+    } else if (new_format) {
+      // A new codec format restarts its output; the carried tail belongs to the
       // old stream.
       carry_valid_ = false;
     }
+    if (fresh) codec_flush_pending_ = true;
     decoder_stale_ = false;
+    codec_rate_id_ = data->sample_rate;
+    codec_stereo_ = bool(data->is_stereo);
     PreparePacket(packet_info.current_frame_size_, padding_start);
-    decoded = DecodeFrame(fresh, GetSampleRate(data->sample_rate), bool(data->is_stereo));
+    decoded = DecodeFrame(fresh, rate, bool(data->is_stereo));
+    if (codec_failed_) {
+      codec_failed_ = false;
+      data->error_status = 4;
+      return;
+    }
     frames_decoded_.fetch_add(1, std::memory_order_relaxed);
     if (verify_frames_ && decoded && frame_from_codec_) VerifyFlush();
     if (REXCVAR_GET(xma_trace_buffers) && dumped_ptr_ && traced_frames_ < 2000 &&
