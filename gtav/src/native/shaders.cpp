@@ -18,6 +18,7 @@
 #include <rex/logging.h>
 
 #define XXH_INLINE_ALL
+#define XXH_FORCE_MEMORY_ACCESS 0
 #include <xxhash.h>
 
 #include <atomic>
