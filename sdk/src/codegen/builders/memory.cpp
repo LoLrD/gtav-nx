@@ -624,22 +624,20 @@ bool build_stvewx(BuilderContext& ctx) {
 }
 
 bool build_stvlx(BuilderContext& ctx) {
-  // TODO(tomc): vectorize
-  // NOTE: accounting for the full vector reversal here
   emitVectorEA(ctx);
-
-  ctx.println("\tfor (size_t i = 0; i < (16 - ({} & 0xF)); i++)", ctx.ea());
-  ctx.println("\t\tREX_STORE_U8({} + i, {}.u8[15 - i]);", ctx.ea(), ctx.v(ctx.insn.operands[0]));
+  ctx.println(
+      "\trex_stvlx_(base, {}, simde_mm_shuffle_epi8(simde_mm_load_si128((simde__m128i*){}.u8), "
+      "simde_mm_load_si128((simde__m128i*)VectorMaskL)));",
+      ctx.ea(), ctx.v(ctx.insn.operands[0]));
   return true;
 }
 
 bool build_stvrx(BuilderContext& ctx) {
-  // TODO(tomc): vectorize
-  // NOTE: accounting for the full vector reversal here
   emitVectorEA(ctx);
-
-  ctx.println("\tfor (size_t i = 0; i < ({} & 0xF); i++)", ctx.ea());
-  ctx.println("\t\tREX_STORE_U8({} - i - 1, {}.u8[i]);", ctx.ea(), ctx.v(ctx.insn.operands[0]));
+  ctx.println(
+      "\trex_stvrx_(base, {}, simde_mm_shuffle_epi8(simde_mm_load_si128((simde__m128i*){}.u8), "
+      "simde_mm_load_si128((simde__m128i*)VectorMaskL)));",
+      ctx.ea(), ctx.v(ctx.insn.operands[0]));
   return true;
 }
 

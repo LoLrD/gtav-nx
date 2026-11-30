@@ -309,6 +309,52 @@ extern PPCFuncMapping PPCFuncMappings[];
        : __builtin_bswap64(*(volatile u64*)(base + (addr) + REX_PHYS_HOST_OFFSET(addr))))
 
 //=============================================================================
+// Partial vector stores (stvlx / stvrx)
+//=============================================================================
+// Only the bytes the instruction stores are written (no read-modify-write of the rest of the block): two
+// overlapping stores of the largest power-of-two size that fits, then one store card for the block.
+
+static inline void rex_store_bytes_(uint8_t* dst, const uint8_t* src, uint32_t n) {
+  if (n >= 8) {
+    uint64_t a, b;
+    std::memcpy(&a, src, 8);
+    std::memcpy(&b, src + n - 8, 8);
+    std::memcpy(dst, &a, 8);
+    std::memcpy(dst + n - 8, &b, 8);
+  } else if (n >= 4) {
+    uint32_t a, b;
+    std::memcpy(&a, src, 4);
+    std::memcpy(&b, src + n - 4, 4);
+    std::memcpy(dst, &a, 4);
+    std::memcpy(dst + n - 4, &b, 4);
+  } else if (n >= 2) {
+    uint16_t a, b;
+    std::memcpy(&a, src, 2);
+    std::memcpy(&b, src + n - 2, 2);
+    std::memcpy(dst, &a, 2);
+    std::memcpy(dst + n - 2, &b, 2);
+  } else if (n) {
+    dst[0] = src[0];
+  }
+}
+
+static inline void rex_stvlx_(uint8_t* base, uint32_t ea, simde__m128i be) {
+  alignas(16) uint8_t bytes[16];
+  simde_mm_store_si128((simde__m128i*)bytes, be);
+  rex_store_bytes_(REX_RAW_ADDR(ea), bytes, 16 - (ea & 15));
+  REX_CARD(ea);
+}
+
+static inline void rex_stvrx_(uint8_t* base, uint32_t ea, simde__m128i be) {
+  const uint32_t n = ea & 15;
+  if (!n) return;
+  alignas(16) uint8_t bytes[16];
+  simde_mm_store_si128((simde__m128i*)bytes, be);
+  rex_store_bytes_(REX_RAW_ADDR(ea & ~15u), bytes + 16 - n, n);
+  REX_CARD(ea & ~15u);
+}
+
+//=============================================================================
 // Cache hints (dcbt / dcbtst with the codegen option dcbt_prefetch)
 //=============================================================================
 // Host prefetch of the guest effective address; never faults (PRFM). The dcbt_prefetch cvar picks the mode at run
