@@ -3332,8 +3332,14 @@ void NativeAnimCopy(PPCContext& ctx, uint8_t* base) {
   if (Enabled(REXCVAR_GET(gtav_nr_anim_copy)) && AnimCopyRunnable(base, ctx.r3.u32)) {
     if (CheckNow()) [[unlikely]] {
       const uint32_t job = ctx.r3.u32;
-      const uint32_t first = Load32(base, job + 12), count = Load32(base, job + 16), out = Load32(base, job);
-      Differential(g_anim_copy, ctx, base, __imp__sub_83449860, {{first, count * 64}, {out, 0x10010}}, SameResult,
+      const uint32_t first = Load32(base, job + 12), count = Load32(base, job + 16), out = Load32(base, job),
+                     table = Load32(base, job + 4);
+      const uint32_t groups = ((Load16(base, table) + 3u) >> 2) + ((Load16(base, table + 2) + 3u) >> 2) +
+                              ((Load16(base, table + 4) + 3u) >> 2);
+      uint32_t written = Host(base, job + 24)[0] ? 0 : Load32(base, job + 60);
+      for (uint32_t i = 0; i < groups * 4; ++i)
+        written = std::max(written, ((out + Load16(base, table + 16 + 4 * i)) & ~15u) + 16 - out);
+      Differential(g_anim_copy, ctx, base, __imp__sub_83449860, {{first, count * 64}, {out, written}}, SameResult,
                    AnimCopy83449860);
       return;
     }
