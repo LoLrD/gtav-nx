@@ -2154,7 +2154,7 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32
 
 bool BaseHeap::QueryRegionInfo(uint32_t base_address, HeapAllocationInfo* out_info) {
   uint32_t start_page_number = (base_address - heap_base_) >> page_size_shift_;
-  if (start_page_number > page_table_.size()) {
+  if (start_page_number >= page_table_.size()) {
     REXSYS_ERROR("BaseHeap::QueryRegionInfo base page out of range");
     return false;
   }
@@ -2207,7 +2207,7 @@ bool BaseHeap::QueryRegionInfo(uint32_t base_address, HeapAllocationInfo* out_in
 
 bool BaseHeap::QuerySize(uint32_t address, uint32_t* out_size) {
   uint32_t page_number = (address - heap_base_) >> page_size_shift_;
-  if (page_number > page_table_.size()) {
+  if (page_number >= page_table_.size()) {
     REXSYS_ERROR("BaseHeap::QuerySize base page out of range");
     *out_size = 0;
     return false;
@@ -2220,7 +2220,7 @@ bool BaseHeap::QuerySize(uint32_t address, uint32_t* out_size) {
 
 bool BaseHeap::QueryBaseAndSize(uint32_t* in_out_address, uint32_t* out_size) {
   uint32_t page_number = (*in_out_address - heap_base_) >> page_size_shift_;
-  if (page_number > page_table_.size()) {
+  if (page_number >= page_table_.size()) {
     REXSYS_ERROR("BaseHeap::QuerySize base page out of range");
     *out_size = 0;
     return false;
@@ -2234,7 +2234,7 @@ bool BaseHeap::QueryBaseAndSize(uint32_t* in_out_address, uint32_t* out_size) {
 
 bool BaseHeap::QueryProtect(uint32_t address, uint32_t* out_protect) {
   uint32_t page_number = (address - heap_base_) >> page_size_shift_;
-  if (page_number > page_table_.size()) {
+  if (page_number >= page_table_.size()) {
     REXSYS_ERROR("BaseHeap::QueryProtect base page out of range");
     *out_protect = 0;
     return false;
