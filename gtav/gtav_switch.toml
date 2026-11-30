@@ -42,6 +42,7 @@ gtav_audio_batch_kicks = true
 xma_direct_decode = true
 xma_flush_streams = true
 xma_frame_cache_mb = 64
+audio_xma_diag = false
 gtav_reflection_draws = false
 gtav_reflection_every = 1
 gtav_sun_shadow_every = 2

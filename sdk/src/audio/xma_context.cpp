@@ -869,6 +869,7 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
  * sound) write nothing. It does not change anything that is decoded. At most 200 lines per run.
  */
 void XmaContext::NoteProduction(bool produced, uint8_t reason, const XMA_CONTEXT_DATA& data) {
+  if (!REXCVAR_GET(audio_xma_diag)) return;
   static std::atomic<uint32_t> lines{0};
   const auto now = std::chrono::steady_clock::now();
   if (!produced) {
