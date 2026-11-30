@@ -20,6 +20,10 @@
 #include <time.h>
 #endif
 
+namespace gtav {
+void NativeResample(PPCContext& ctx, uint8_t* base);
+}
+
 REXCVAR_DEFINE_BOOL(gtav_audio_skip_silent, true, "GTAV",
                     "Skip synth, resampling and mixing of voices whose gains are all zero");
 REXCVAR_DEFINE_BOOL(gtav_audio_kill_reverb_buses, false, "GTAV", "Do not feed, process or return the reverb and delay buses");
@@ -586,13 +590,12 @@ REX_HOOK_RAW(sub_831C9008) {
   }
 }
 
-REX_EXTERN(__imp__sub_831BB3D8);
 REX_HOOK_RAW(sub_831BB3D8) {
   if (g_wave_silent) {
     Count(g_resample_skip);
     return;
   }
-  __imp__sub_831BB3D8(ctx, base);
+  gtav::NativeResample(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_831BB508);

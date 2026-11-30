@@ -38,6 +38,8 @@ REXCVAR_DEFINE_BOOL(gtav_nr_pack, true, "GTAV", "Native packed-element sphere cu
 REXCVAR_DEFINE_BOOL(gtav_nr_gather, true, "GTAV",
                     "Native skeleton local-pose gather and hierarchy transform (sub_83442200)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pow, true, "GTAV", "Native powf that evaluates only the lane it returns (sub_822F4E48)");
+REXCVAR_DEFINE_BOOL(gtav_nr_resample, true, "GTAV",
+                    "Native linear resampler of 16-bit wave data into float voices (sub_831BB3D8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_d3d_consts, true, "GTAV",
                     "Native D3D shader constant writes into the device shadow (sub_83811EF0 vertex, sub_83811FC8 pixel)");
 REXCVAR_DEFINE_INT32(gtav_nr_check, 0, "GTAV",
@@ -70,6 +72,7 @@ REX_EXTERN(__imp__sub_822F4E48);
 REX_EXTERN(__imp__sub_837A0D88);
 REX_EXTERN(__imp__sub_83811EF0);
 REX_EXTERN(__imp__sub_83811FC8);
+REX_EXTERN(__imp__sub_831BB3D8);
 REX_EXTERN(sub_822174F8);
 REX_EXTERN(sub_82303FC0);
 REX_EXTERN(sub_824FEFF0);
@@ -148,10 +151,11 @@ Stat g_pow{"pow sub_822F4E48"};
 Stat g_lzx{"lzx sub_837A0D88"};
 Stat g_vs_consts{"vs constants sub_83811EF0"};
 Stat g_ps_consts{"ps constants sub_83811FC8"};
+Stat g_resample{"resample sub_831BB3D8"};
 
-std::array<Stat*, 17> g_stats{&g_memcpy, &g_memcpy2, &g_memset, &g_memset128, &g_curve3, &g_unpack,
-                              &g_volume, &g_quat,    &g_cull,   &g_blend,     &g_bound,  &g_pack,
-                              &g_gather, &g_pow,     &g_lzx,    &g_vs_consts, &g_ps_consts};
+std::array<Stat*, 18> g_stats{&g_memcpy,   &g_memcpy2, &g_memset,    &g_memset128, &g_curve3, &g_unpack,
+                              &g_volume,   &g_quat,    &g_cull,      &g_blend,     &g_bound,  &g_pack,
+                              &g_gather,   &g_pow,     &g_lzx,       &g_vs_consts, &g_ps_consts, &g_resample};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -377,9 +381,114 @@ void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, ui
   MarkCards(base, flag, 8);
 }
 
+#if defined(__aarch64__)
+inline int64_t Fctidz(double v) {
+  if (std::isnan(v) || v <= -9223372036854775808.0) return INT64_MIN;
+  if (v >= 9223372036854775807.0) return INT64_MAX;
+  return int64_t(v);
+}
+
+inline uint8x16_t GuestVector(uint8_t* base, uint32_t a) { return vld1q_u8(Host(base, a)); }
+
+inline float32x4_t BeFloats(uint8x16_t be) { return vreinterpretq_f32_u8(vrev32q_u8(be)); }
+
+inline uint8x16_t FloatsBe(float32x4_t v) { return vrev32q_u8(vreinterpretq_u8_f32(v)); }
+
+inline uint8x16_t AddWordsBe(uint8x16_t a, uint8x16_t b) {
+  return vrev32q_u8(vreinterpretq_u8_u32(
+      vaddq_u32(vreinterpretq_u32_u8(vrev32q_u8(a)), vreinterpretq_u32_u8(vrev32q_u8(b)))));
+}
+
+// The voice resampler (count r3, 16-bit big-endian samples r6, float output r7, step f1, start f2): four outputs a
+// step, each a linear blend of two neighbouring samples. The source index comes from a 16.48 fixed-point position, the
+// fractions and the per-lane neighbours from a float position, and the pair of each lane is picked from the eight
+// loaded samples by byte permutes whose control vectors are the game's (0x820AB710/20/30). Writes 4 floats a step to
+// out (16 * steps bytes, big-endian), as the original stores them.
+void ResampleInto(PPCContext& ctx, uint8_t* base, uint8_t* out, uint32_t steps) {
+  const float f1 = float(ctx.f1.f64), f2 = float(ctx.f2.f64);
+  const float k1 = std::bit_cast<float>(Be32(Host(base, 0x82048EB4u), 0));
+  const float k2 = std::bit_cast<float>(Be32(Host(base, 0x820AB9C0u), 0));
+  const double d = std::bit_cast<double>(Load64At(base, 0x820AB9B8u));
+  const double scaled_step = double(float(double(f1) * double(k1)));
+  uint64_t fixed = uint64_t(Fctidz(double(float(double(f2) * double(k2)))));
+  const uint64_t fixed_step = uint64_t(Fctidz(scaled_step * d));
+  const uint8x16_t sel_word = vandq_u8(GuestVector(base, 0x820AB710u), vdupq_n_u8(15));
+  const uint8x16_t next_a = GuestVector(base, 0x820AB730u), next_b = GuestVector(base, 0x820AB720u);
+  const float32x4_t lanes = BeFloats(GuestVector(base, 0x820E6500u));
+  const float32x4_t four = vdupq_n_f32(4.0f);
+  const float32x4_t step4 = vmulq_f32(vdupq_n_f32(f1), four);
+  float32x4_t pos = vaddq_f32(vmulq_f32(vdupq_n_f32(f1), lanes), vdupq_n_f32(f2));
+  const float32x4_t scale = vdupq_n_f32(1.0f / 32768.0f);
+  const uint32_t src = ctx.r6.u32;
+  for (uint32_t i = 0; i < steps; ++i) {
+    const float32x4_t whole = vrndq_f32(pos);
+    const uint32_t index = uint32_t(fixed >> 48);
+    fixed += fixed_step;
+    const uint8_t* p = Host(base, uint32_t(src + ((index << 1) & 0xFFFFFFFEu)));
+    const int16x8_t samples = vreinterpretq_s16_u8(vrev16q_u8(vld1q_u8(p)));
+    const float32x4_t frac = vsubq_f32(pos, whole);
+    pos = vaddq_f32(pos, step4);
+    const float32x4_t rel = vsubq_f32(whole, vdupq_laneq_f32(whole, 0));
+    const float32x4_t lo = vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(samples))), scale);
+    const float32x4_t hi = vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_high_s16(samples))), scale);
+    const uint8x16_t offsets = vrev32q_u8(vreinterpretq_u8_s32(vcvtq_s32_f32(vmulq_f32(rel, four))));
+    const uint8x16_t picked = vqtbl1q_u8(offsets, sel_word);
+    const uint8x16x2_t table = {FloatsBe(lo), FloatsBe(hi)};
+    const float32x4_t a = BeFloats(vqtbl2q_u8(table, vandq_u8(AddWordsBe(picked, next_a), vdupq_n_u8(31))));
+    const float32x4_t b = BeFloats(vqtbl2q_u8(table, vandq_u8(AddWordsBe(picked, next_b), vdupq_n_u8(31))));
+    vst1q_u8(out + 16 * i, FloatsBe(vaddq_f32(vmulq_f32(vsubq_f32(a, b), frac), b)));
+  }
+}
+
+void Resample(PPCContext& ctx, uint8_t* base) {
+  const uint32_t count = ctx.r3.u32;
+  const uint32_t steps = count ? ((count - 1) >> 2) + 1 : 0;
+  const uint32_t dst = ctx.r7.u32 & ~15u;
+  if (!Enabled(REXCVAR_GET(gtav_nr_resample)) || !Flat(dst, 16 * steps) || steps > (1u << 16)) {
+    __imp__sub_831BB3D8(ctx, base);
+    return;
+  }
+  if (!steps) return;
+  if (CheckNow()) [[unlikely]] {
+    auto& want = Scratch();
+    want.resize(16 * steps);
+    Guards g;
+    g.Take(base, dst, 16 * steps);
+    const auto t0 = Clock::now();
+    ResampleInto(ctx, base, want.data(), steps);
+    const auto t1 = Clock::now();
+    __imp__sub_831BB3D8(ctx, base);
+    const auto t2 = Clock::now();
+    const bool ok = std::memcmp(Host(base, dst), want.data(), 16 * steps) == 0;
+    const bool guard_ok = g.Same(base);
+    std::string what;
+    if (!ok)
+      for (uint32_t i = 0; i < 16 * steps; i += 4)
+        if (std::memcmp(Host(base, dst) + i, want.data() + i, 4)) {
+          what = fmt::format("float {} of {}: original {:08X} native {:08X} | count {} src {:08X} f1 {} f2 {}", i / 4,
+                             4 * steps, Be32(Host(base, dst) + i, 0), Be32(want.data() + i, 0), count, ctx.r6.u32,
+                             ctx.f1.f64, ctx.f2.f64);
+          break;
+        }
+    Record(g_resample, ok, guard_ok, Ns(t0, t1), Ns(t1, t2), ok && guard_ok ? std::string() : what + g.Describe(base));
+    return;
+  }
+  ResampleInto(ctx, base, Host(base, dst), steps);
+  MarkCards(base, dst, 16 * steps);
+}
+#endif
+
 }  // namespace
 
 namespace gtav {
+void NativeResample(PPCContext& ctx, uint8_t* base) {
+#if defined(__aarch64__)
+  Resample(ctx, base);
+#else
+  __imp__sub_831BB3D8(ctx, base);
+#endif
+}
+
 void NativeShaderConstants(PPCContext& ctx, uint8_t* base, bool pixel) {
   if (pixel)
     SetConstants(g_ps_consts, ctx, base, __imp__sub_83811FC8, 376, 8);
