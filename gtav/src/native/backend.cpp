@@ -3656,6 +3656,12 @@ struct Backend::Impl {
   }
 
   std::unordered_set<uint64_t> indirect_fetch_shaders;
+  uint64_t indirect_memo_vs = 0;
+  bool indirect_memo = false;
+  bool IndirectFetch(uint64_t vs) {
+    if (vs != indirect_memo_vs) indirect_memo_vs = vs, indirect_memo = indirect_fetch_shaders.count(vs) != 0;
+    return indirect_memo;
+  }
 
   // ps_D258EBE32001470C_tiles2.spv replaces the game's tile classification while
   // --gtav_native_tile_penumbra_all is on (switchable live from the menu: shader and pipeline keys
@@ -3741,6 +3747,7 @@ struct Backend::Impl {
       } else if (ShaderFileExists(dir, marker)) {
         indirect_fetch_shaders.insert(hash);
       }
+      indirect_memo_vs = 0;
     }
     return (shaders[key] = std::move(shader)).get();
   }
@@ -6074,7 +6081,7 @@ struct Backend::Impl {
     // Vertex streams: the layout, the checks that skip a draw, the cache entries DrawBack fills.
     const LayoutMemo& decl = fast ? *memo->decl : *InternLayout(d);
     const vertex_layout::HostLayout& vl = decl.vl;
-    rec.indirect = fast ? memo->indirect : indirect_fetch_shaders.count(d.vs_hash) != 0;
+    rec.indirect = fast ? memo->indirect : IndirectFetch(d.vs_hash);
     // Rect lists without geometry shaders: the three vertices of each rect are gathered and
     // expanded on the CPU (DrawBack: RectGather, RectDraw), drawn as a plain triangle list. The
     // tiled-lighting rects' vertex shaders fetch by an index computed from POSITION.zw (the tile),
