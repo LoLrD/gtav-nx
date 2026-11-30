@@ -93,8 +93,10 @@ struct CachedLookup {
   ShaderInfo info;
 };
 const ShaderInfo& Lookup(uint32_t guest_object) {
-  thread_local CachedLookup cache[64];
-  CachedLookup& e = cache[(guest_object >> 4) & 63];
+  // A frame binds a few hundred shader objects (two per draw): 64 slots indexed by six address bits missed most
+  // draws on the street (the profile's mutex and map lookups).
+  thread_local CachedLookup cache[1024];
+  CachedLookup& e = cache[(guest_object * 2654435761u) >> 22];
   uint32_t generation = g_generation.load(std::memory_order_acquire);
   if (e.object == guest_object && e.generation == generation) return e.info;
   std::lock_guard lock(g_mutex);
