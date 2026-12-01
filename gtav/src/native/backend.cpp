@@ -6119,7 +6119,7 @@ struct Backend::Impl {
         const bool inline_data = d.is_inline && e.stream == 0;
         if (tried[e.stream] || inline_data || sb.offset) continue;
         tried[e.stream] = true;
-        rec.raw[e.stream] = ResolvedMemory(list, sb.address);
+        rec.raw[e.stream] = ResolvedMemory(list, sb.address, sb.endian & 3);
       }
       if (dumping) DumpIndirect(d, rec.raw);
     }
@@ -7244,7 +7244,9 @@ struct Backend::Impl {
   struct MemoryImage {
     std::unique_ptr<RenderBuffer> buffer;
     uint64_t gpu = 0, size = 0, serial = 0;
+    uint32_t endian = 0;
   };
+  std::set<uint64_t> memory_endian_logged;
   std::unordered_map<uint32_t, MemoryImage> memory_images;
 
   // Resolves written tiled and fetched through a linear fetch constant (GTA V's ocean simulation
@@ -7365,7 +7367,7 @@ struct Backend::Impl {
 
   // Device address of the guest-layout copy of the latest resolve to `address`, or 0 when there
   // is none (or its format is not handled): callers then read guest memory.
-  uint64_t ResolvedMemory(RenderCommandList* list, uint32_t address) {
+  uint64_t ResolvedMemory(RenderCommandList* list, uint32_t address, uint32_t endian) {
     auto latest = resolved_latest.find(address);
     if (latest == resolved_latest.end() || !memory_pipeline) return 0;
     ResolvedTexture& r = resolved[latest->second];
@@ -7373,8 +7375,13 @@ struct Backend::Impl {
     r.audit_read = true;
     GuestLayout g;
     if (!GuestLayoutOf(r, &g)) return 0;
+    if (g.endian != endian && memory_endian_logged.insert(uint64_t(address) << 8 | g.endian << 4 | endian).second)
+      REXLOG_INFO("[native] resolve {:08X} ({}x{}, format {}) fetched as vertices with endian {}, its fetch constant "
+                  "says {}", address, r.width, r.height, uint32_t(r.format), endian, g.endian);
+    g.endian = endian;
     auto& m = memory_images[address];
-    if (m.buffer && m.serial == r.serial && m.size >= g.size) return m.gpu;
+    if (m.buffer && m.serial == r.serial && m.size >= g.size && m.endian == endian) return m.gpu;
+    m.endian = endian;
     if (!m.buffer || m.size < g.size) {
       if (m.buffer) dead_buffers.push_back(std::move(m.buffer));
       m.buffer = device->createBuffer(RenderBufferDesc::DefaultBuffer(
