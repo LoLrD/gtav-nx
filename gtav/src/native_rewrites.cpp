@@ -472,8 +472,8 @@ void ResampleInto(PPCContext& ctx, uint8_t* base, uint8_t* out, uint32_t steps) 
   const float k1 = std::bit_cast<float>(Be32(Host(base, 0x82048EB4u), 0));
   const float k2 = std::bit_cast<float>(Be32(Host(base, 0x820AB9C0u), 0));
   const double d = std::bit_cast<double>(Load64At(base, 0x820AB9B8u));
-  const double scaled_step = double(float(double(f1) * double(k1)));
-  uint64_t fixed = uint64_t(Fctidz(double(float(double(f2) * double(k2)))));
+  const double scaled_step = double(float(ctx.f1.f64 * double(k1)));
+  uint64_t fixed = uint64_t(Fctidz(double(float(ctx.f2.f64 * double(k2)))));
   const uint64_t fixed_step = uint64_t(Fctidz(scaled_step * d));
   const uint8x16_t sel_word = vandq_u8(GuestVector(base, 0x820AB710u), vdupq_n_u8(15));
   const uint8x16_t next_a = GuestVector(base, 0x820AB730u), next_b = GuestVector(base, 0x820AB720u);
@@ -2214,8 +2214,10 @@ void PackRun(PPCContext& ctx, uint8_t* base) {
   loop.near2 = near2;
   loop.far2 = far2;
   const int32_t n = first;
-  MarkCards(base, out & ~15u, n > 128 ? uint32_t(((n - 1) >> 5) + 1) * 16u : 64u);
-  if constexpr (kLengths) MarkCards(base, lengths & ~15u, uint32_t(n) * 16u);
+  const auto mark = [&] {
+    MarkCards(base, out & ~15u, n > 128 ? uint32_t(((n - 1) >> 5) + 1) * 16u : 64u);
+    if constexpr (kLengths) MarkCards(base, lengths & ~15u, uint32_t(n) * 16u);
+  };
   if (PackApart(loop, out, uint32_t(n))) {
     uint32_t group = 0;
     uint8_t* dst = Host(base, out & ~15u);
@@ -2236,6 +2238,7 @@ void PackRun(PPCContext& ctx, uint8_t* base) {
                  vrev32q_u8(vreinterpretq_u8_f32(PackLength(s.dist, floor))));
     }
     vst1q_u8(dst, acc);
+    mark();
     return;
   }
   for (int32_t i = 0; i < n; ++i) {
@@ -2248,6 +2251,7 @@ void PackRun(PPCContext& ctx, uint8_t* base) {
       vst1q_u8(Host(base, (lengths + (step << 4)) & ~15u),
                vrev32q_u8(vreinterpretq_u8_f32(PackLength(s.dist, floor))));
   }
+  mark();
 }
 
 void Pack8358AE80(PPCContext& ctx, uint8_t* base) { PackRun<false>(ctx, base); }
@@ -3455,7 +3459,8 @@ bool AnimCopyRunnable(uint8_t* base, uint32_t job) {
   if (!Flat(job, 64)) return false;
   const uint32_t out = Load32(base, job), table = Load32(base, job + 4), first = Load32(base, job + 12),
                  count = Load32(base, job + 16);
-  return count <= (1u << 16) && Flat(first, count * 128) && Flat(out, 0x10010) && Flat(table, 16);
+  return count <= (1u << 16) && Flat(first, count * 128) && Flat(out, 0x10010) && Flat(table, 16) &&
+         (out + 0x10010u <= first || first + count * 128 <= out);
 }
 
 #endif
