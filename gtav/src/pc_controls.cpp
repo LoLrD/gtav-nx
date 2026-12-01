@@ -188,6 +188,10 @@ std::chrono::steady_clock::time_point g_population_at{};
 std::chrono::steady_clock::time_point g_quality_at{};
 std::chrono::steady_clock::time_point g_frame_cuts_at{};
 bool g_quality_loaded = false;
+double g_density_cvar = 1.0;
+int32_t g_budget_applied = 3;
+bool g_lights_applied = true;
+bool g_services_applied = true;
 constexpr float kDriveX = -1336.0f, kDriveY = -3044.0f, kDriveZ = 13.9f, kDriveHeading = 150.0f;
 
 using rex::input::mnk::InputContext;
@@ -482,34 +486,45 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   const auto now = std::chrono::steady_clock::now();
   if (!g_quality_loaded) {
     g_quality_loaded = true;
-    g_density = float(REXCVAR_GET(gtav_density));
+    g_density_cvar = REXCVAR_GET(gtav_density);
+    g_density = float(g_density_cvar);
     g_lodscale = float(REXCVAR_GET(gtav_lod_scale));
   }
   if (now >= g_quality_at) {
     g_quality_at = now + std::chrono::seconds(2);
+    if (const double density = REXCVAR_GET(gtav_density); density != g_density_cvar) {
+      g_density_cvar = density;
+      g_density = float(density);
+    }
     if (const double shadow = REXCVAR_GET(gtav_shadow_scale); shadow > 0.0)
       Call(ctx, base, sub_82C7D360, {std::bit_cast<uint32_t>(float(shadow))});
-    if (!REXCVAR_GET(gtav_light_shadows)) Call(ctx, base, sub_82C7E370, {1u});
+    const bool lights = REXCVAR_GET(gtav_light_shadows);
+    if (!lights || !g_lights_applied) Call(ctx, base, sub_82C7E370, {lights ? 0u : 1u});
+    g_lights_applied = lights;
     if (!REXCVAR_GET(gtav_procobj)) Call(ctx, base, sub_82C6ACD0, {});
     if (!REXCVAR_GET(gtav_distant_cars)) {
       Call(ctx, base, sub_82D32968, {0u});
       Call(ctx, base, sub_82D316A0, {0u});
       Call(ctx, base, sub_82C7E348, {1u});
     }
-    if (const int32_t budget = REXCVAR_GET(gtav_pop_budget); budget < 3) {
+    if (const int32_t budget = REXCVAR_GET(gtav_pop_budget); budget < 3 || budget != g_budget_applied) {
       Call(ctx, base, sub_82CF0F18, {uint32_t(budget)});
       Call(ctx, base, sub_82CF0EF0, {uint32_t(budget)});
+      g_budget_applied = budget;
     }
     if (!REXCVAR_GET(gtav_map_optional)) Call(ctx, base, sub_82C88CD0, {1u});
     if (!REXCVAR_GET(gtav_grass)) Call(ctx, base, sub_82C7D2A0, {1u, 0u, 0u, 0u, std::bit_cast<uint32_t>(100000.0f)});
-    if (!REXCVAR_GET(gtav_ambient_services)) {
-      Call(ctx, base, sub_82D31768, {0u});
-      Call(ctx, base, sub_82D318F8, {0u});
-      Call(ctx, base, sub_82D31918, {0u});
-      Call(ctx, base, sub_82CE66F8, {0u});
-      Call(ctx, base, sub_82D314C8, {0u});
-      for (uint32_t service : {3u, 5u, 11u, 14u}) Call(ctx, base, sub_82C89080, {service, 0u});
+    const bool services = REXCVAR_GET(gtav_ambient_services);
+    if (!services || !g_services_applied) {
+      const uint32_t on = services ? 1u : 0u;
+      Call(ctx, base, sub_82D31768, {on});
+      Call(ctx, base, sub_82D318F8, {on});
+      Call(ctx, base, sub_82D31918, {on});
+      Call(ctx, base, sub_82CE66F8, {on});
+      Call(ctx, base, sub_82D314C8, {on});
+      for (uint32_t service : {3u, 5u, 11u, 14u}) Call(ctx, base, sub_82C89080, {service, on});
     }
+    g_services_applied = services;
     if (!REXCVAR_GET(gtav_model_budget)) {
       Call(ctx, base, sub_82CF0E98, {1u});
       Call(ctx, base, sub_82CF0EB8, {1u});
