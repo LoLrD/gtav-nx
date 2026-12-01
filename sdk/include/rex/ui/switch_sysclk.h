@@ -27,10 +27,13 @@ void FollowMode(bool effective_docked, bool docked_real);
 // Turns all of this on or off (the game passes it from its cvar). Turning it off releases the clocks.
 void Enable(bool enabled);
 
+bool OverrideMemory(uint32_t hz);
+
 #else
 
 inline void FollowMode(bool, bool) {}
 inline void Enable(bool) {}
+inline bool OverrideMemory(uint32_t) { return false; }
 
 #endif  // REX_PLATFORM_SWITCH
 

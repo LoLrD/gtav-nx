@@ -20,6 +20,7 @@
 #include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/logging.h>
 #include <rex/ppc/func.h>
+#include <rex/ui/switch_sysclk.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 #include <rex/runtime.h>
@@ -701,6 +702,11 @@ REX_HOOK_RAW(sub_82CE9CA8) {
             Call(ctx, base, sub_82C77D60, {1u});
           }
           if (cmd == "timescale") g_timescale = std::stof(arg);
+          if (cmd == "memclock") {
+            const uint32_t mhz = uint32_t(std::stoul(arg));
+            REXLOG_INFO("[controls] memory clock {} MHz: {}", mhz,
+                        rex::ui::switch_sysclk::OverrideMemory(mhz * 1000000u) ? "set" : "not available");
+          }
           if (cmd == "shadowscale") Call(ctx, base, sub_82C7D360, {std::bit_cast<uint32_t>(std::stof(arg))});
           if (cmd == "lightshadows") Call(ctx, base, sub_82C7E370, {arg == "off" ? 1u : 0u});
           if (cmd == "procobj") Call(ctx, base, arg == "off" ? sub_82C6ACD0 : sub_82C6ACE8, {});
