@@ -268,6 +268,7 @@ struct SwitchInputDriver::Slot {
    */
   uint64_t menu_shortcuts = 0;
   uint64_t app_menu_held = 0;
+  uint64_t app_menu_swallowed = 0;
 
   // Keystroke synthesis, per pad rather than per guest user.
   uint64_t key_buttons = 0;
@@ -754,9 +755,13 @@ void SwitchInputDriver::Poll(size_t index) {
     if (pressed & (xbox ? HidNpadButton_B : HidNpadButton_A)) keys |= kAppMenuAccept;
     if (pressed & (xbox ? HidNpadButton_A : HidNpadButton_B)) keys |= kAppMenuBack;
     if (menu(keys)) {
+      slot.app_menu_swallowed = held;
       held = 0;
       left = {};
       right = {};
+    } else {
+      slot.app_menu_swallowed &= held;
+      held &= ~slot.app_menu_swallowed;
     }
   }
   X_INPUT_GAMEPAD gamepad{};
