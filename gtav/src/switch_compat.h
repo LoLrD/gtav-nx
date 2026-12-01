@@ -3,5 +3,6 @@
 namespace gtav::switch_compat {
 
 void ApplyPresentInterval();
+void StartIoBench();
 
 }  // namespace gtav::switch_compat
