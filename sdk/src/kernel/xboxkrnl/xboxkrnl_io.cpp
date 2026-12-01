@@ -373,7 +373,7 @@ inline void NoteOpening(uint64_t us, bool ok, const std::string_view path) {
 
   const int32_t warning_ms = REXCVAR_GET(masseffect_io_warning_ms);
   if (warning_ms > 0 && us >= static_cast<uint64_t>(warning_ms) * 1000ull &&
-      g_io_warnings.fetch_add(1, std::memory_order_relaxed) < 300) {
+      g_io_warnings.fetch_add(1, std::memory_order_relaxed) < 5000) {
     REXKRNL_WARN("[io] SLOW: open '{}' took {:.1f} ms ({})", path, us / 1000.0,
                  ok ? "opened" : "does not exist");
   }
@@ -452,7 +452,7 @@ inline void NoteRead(uint64_t us, uint32_t bytes, const std::string_view path,
 
   const int32_t warning_ms = REXCVAR_GET(masseffect_io_warning_ms);
   if (warning_ms > 0 && us >= static_cast<uint64_t>(warning_ms) * 1000ull &&
-      g_io_warnings.fetch_add(1, std::memory_order_relaxed) < 300) {
+      g_io_warnings.fetch_add(1, std::memory_order_relaxed) < 5000) {
     // The offset is included. Without it a sequential sweep cannot be told apart from a reread.
     REXKRNL_WARN("[io] SLOW: read {} bytes of '{}' at {} took {:.1f} ms{}", bytes, path,
                  displacement, us / 1000.0, reread ? " (REREAD)" : "");
