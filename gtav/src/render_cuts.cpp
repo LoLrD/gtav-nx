@@ -245,14 +245,20 @@ void RenderTrace(char kind, PPCContext& ctx, uint8_t* base) {
   const uint8_t* shadow = dev + native::kRegShadowBegin;
   const uint8_t* vp = dev + native::d3d::kDevViewport;
   g_trace += fmt::format(
-      "{} f{} {} rt {:08X} {:08X} ds {:08X} si {:08X} ci {:08X} di {:08X} vp {}x{} vs {:016X} ps {:016X} n {} |",
+      "{} f{} {} rt {:08X} {:08X} ds {:08X} si {:08X} ci {:08X} di {:08X} vp {}x{} vs {:016X} ps {:016X} n {} "
+      "st {:08X} {:08X} {:08X} {:08X} {:08X} |",
       kind, frame, g_trace_events++, Be32(dev + native::d3d::kDevRenderTargets),
       Be32(dev + native::d3d::kDevRenderTargets + 4), Be32(dev + native::d3d::kDevDepthStencil),
       native::xenos_regs::Read(shadow, native::xenos_regs::RB_SURFACE_INFO),
       native::xenos_regs::Read(shadow, native::xenos_regs::RB_COLOR_INFO),
       native::xenos_regs::Read(shadow, native::xenos_regs::RB_DEPTH_INFO), Be32(vp + 8), Be32(vp + 12),
       native::ShaderHash(Be32(dev + native::d3d::kDevVertexShader)),
-      native::ShaderHash(Be32(dev + native::d3d::kDevPixelShader)), ctx.r7.u32);
+      native::ShaderHash(Be32(dev + native::d3d::kDevPixelShader)), ctx.r7.u32,
+      native::xenos_regs::Read(shadow, native::xenos_regs::RB_BLENDCONTROL0),
+      native::xenos_regs::Read(shadow, native::xenos_regs::RB_DEPTHCONTROL),
+      native::xenos_regs::Read(shadow, native::xenos_regs::RB_COLORCONTROL),
+      native::xenos_regs::Read(shadow, native::xenos_regs::RB_COLOR_MASK),
+      native::xenos_regs::Read(shadow, native::xenos_regs::PA_SU_SC_MODE_CNTL));
   if (kind == 'R') {
     const uint8_t* tex = base + ctx.r6.u32;
     g_trace += fmt::format(" dest {:08X} w {:08X} {:08X} {:08X} pt {:08X} |", ctx.r6.u32,
