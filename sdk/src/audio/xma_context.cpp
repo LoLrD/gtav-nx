@@ -984,14 +984,16 @@ bool XmaContext::Work() {
   std::lock_guard<std::mutex> lock(lock_);
   // The immediate work and the XMA thread may have seen the same notification.
   // Only one must consume it; Disable/Release also use this lock.
-  if (!is_allocated() || !is_enabled()) {
+  if (!is_allocated()) {
     return false;
   }
   // Hardware: a context decodes while enabled, until XMADisableContext. GTA V's streamer refills an
   // enabled context (next block of a cutscene track) without kicking it again; with one pass per
   // kick that block was never decoded and the cutscene's dialogue stopped after ~7 s (issues #3/#4).
   const bool persistent = REXCVAR_GET(xma_persistent_enable);
-  if (!persistent) set_is_enabled(false);
+  if (persistent ? !is_enabled() : !is_enabled_.exchange(false, std::memory_order_acq_rel)) {
+    return false;
+  }
 
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
   XMA_CONTEXT_DATA data(context_ptr);
@@ -1221,7 +1223,6 @@ bool XmaContext::Work() {
 }
 
 void XmaContext::Enable() {
-  std::lock_guard<std::mutex> lock(lock_);
   set_is_enabled(true);
 }
 
