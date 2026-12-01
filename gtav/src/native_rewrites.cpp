@@ -39,6 +39,8 @@ REXCVAR_DEFINE_BOOL(gtav_nr_cull, true, "GTAV", "Native triangle binning into th
 REXCVAR_DEFINE_BOOL(gtav_nr_blend, true, "GTAV", "Native animation frame blending (sub_83441C48)");
 REXCVAR_DEFINE_BOOL(gtav_nr_bound, true, "GTAV", "Native sphere against box overlap test (sub_83585DE8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack, true, "GTAV", "Native packed-element sphere culling into a bitmask (sub_8358AE80)");
+REXCVAR_DEFINE_BOOL(gtav_nr_pack_lengths, true, "GTAV",
+                    "Native packed-element sphere culling that also writes the distances (sub_8358B310)");
 REXCVAR_DEFINE_BOOL(gtav_nr_gather, true, "GTAV",
                     "Native skeleton local-pose gather and hierarchy transform (sub_83442200)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pow, true, "GTAV", "Native powf that evaluates only the lane it returns (sub_822F4E48)");
@@ -89,6 +91,8 @@ extern "C" void __orig_fast_sub_8341DAA0(PPCContext& __restrict ctx, uint8_t* ba
                                         uint64_t p_r5);
 extern "C" uint64_t __orig_fast_sub_83585DE8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4);
 extern "C" uint64_t __orig_fast_sub_83587E50(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3);
+extern "C" void __orig_fast_sub_8358B310(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                        uint64_t p_r5, uint64_t p_r6, uint64_t p_r7);
 REX_EXTERN(sub_822174F8);
 REX_EXTERN(sub_82303FC0);
 REX_EXTERN(sub_824FEFF0);
@@ -175,11 +179,12 @@ Stat g_ps_consts{"ps constants sub_83811FC8"};
 Stat g_resample{"resample sub_831BB3D8"};
 Stat g_matquat{"matrix to quaternion sub_8221E350"};
 Stat g_anim_copy{"anim pose sub_83449860"};
+Stat g_pack_lengths{"pack with distances sub_8358B310"};
 
-std::array<Stat*, 20> g_stats{&g_memcpy, &g_memcpy2, &g_memset, &g_memset128, &g_curve3,    &g_unpack,
-                              &g_volume, &g_quat,    &g_cull,   &g_blend,     &g_bound,     &g_pack,
-                              &g_gather, &g_pow,     &g_lzx,    &g_vs_consts, &g_ps_consts, &g_resample,
-                              &g_matquat, &g_anim_copy};
+std::array<Stat*, 21> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,      &g_memset128, &g_curve3,    &g_unpack,
+                              &g_volume,  &g_quat,      &g_cull,        &g_blend,     &g_bound,     &g_pack,
+                              &g_gather,  &g_pow,       &g_lzx,         &g_vs_consts, &g_ps_consts, &g_resample,
+                              &g_matquat, &g_anim_copy, &g_pack_lengths};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -1981,6 +1986,7 @@ constexpr uint32_t kPackMaskTable = 0x83E2BBD0u;
 constexpr uint32_t kPackConstA = 0x8206F5F4u;
 constexpr uint32_t kPackConstB = 0x8206F5F0u;
 constexpr uint32_t kPackDefaultBias = 0x82000E44u;
+constexpr uint32_t kPackLengthFloor = 0x82001480u;
 
 inline float PackBits(uint32_t bits) {
   float f;
@@ -2026,7 +2032,12 @@ struct PackLoop {
   float32x4_t vx, vy, vz, ca, cb, bias, near2, far2;
 };
 
-__attribute__((always_inline)) inline uint32x4_t PackCull(uint8_t* base, const PackLoop& l, uint32_t step) {
+struct PackStep {
+  uint32x4_t cull;
+  float32x4_t dist;
+};
+
+__attribute__((always_inline)) inline PackStep PackEval(uint8_t* base, const PackLoop& l, uint32_t step) {
   const uint16x8_t h = PackHalves(base, l.hs + 16 * step);
   const uint16x4_t u = PackLvlxHalves(base, l.us + 8 * step);
   const float32x4_t p = PackRaw(base, l.ps + 16 * step);
@@ -2048,8 +2059,17 @@ __attribute__((always_inline)) inline uint32x4_t PackCull(uint8_t* base, const P
   const uint32x4_t special = vandq_u32(vceqq_u32(kind, vdupq_n_u32(5)), vcgeq_f32(l.ca, uf));
   const float32x4_t offset = vbslq_f32(special, l.cb, l.ca);
   const float32x4_t radius = vaddq_f32(vaddq_f32(vmulq_f32(uf, scale), offset), l.bias);
-  return vorrq_u32(vcgtq_f32(dist, vmulq_f32(radius, radius)),
-                   vorrq_u32(vcgtq_f32(dist, l.far2), vcgtq_f32(l.near2, dist)));
+  return {vorrq_u32(vcgtq_f32(dist, vmulq_f32(radius, radius)),
+                    vorrq_u32(vcgtq_f32(dist, l.far2), vcgtq_f32(l.near2, dist))),
+          dist};
+}
+
+inline float32x4_t PackLength(float32x4_t dist, float32x4_t floor) {
+  const float32x4_t e = simde__m128_to_neon_f32(rex::ppc::vrsqrtefp_est(simde__m128_from_neon_f32(dist)));
+  const float32x4_t half = vdupq_n_f32(0.5f);
+  const float32x4_t t = vnegq_f32(vsubq_f32(vmulq_f32(half, vmulq_f32(dist, vmulq_f32(e, e))), half));
+  const float32x4_t r = vaddq_f32(vmulq_f32(e, t), e);
+  return vreinterpretq_f32_u32(vandq_u32(vcgeq_f32(dist, floor), vreinterpretq_u32_f32(vmulq_f32(dist, r))));
 }
 
 inline bool PackDisjoint(uint64_t a0, uint64_t a1, uint64_t b0, uint64_t b1) { return a1 <= b0 || b1 <= a0; }
@@ -2081,8 +2101,33 @@ inline uint32_t PackRegionSize(const PPCContext& ctx, uint8_t* base) {
   return n > 128 ? uint32_t(((n - 1) >> 5) + 1) * 16u : 64u;
 }
 
-void Pack8358AE80(PPCContext& ctx, uint8_t* base) {
-  const uint32_t out = ctx.r3.u32, holder = ctx.r4.u32, list = ctx.r5.u32;
+inline bool PackLengthsRunnable(const PPCContext& ctx, uint8_t* base) {
+  if (!PackRunnable(ctx, base)) return false;
+  const uint32_t list = ctx.r5.u32;
+  const int32_t n = int32_t(Load32(base, list + 4));
+  if (n <= 0) return true;
+  const uint64_t l0 = ctx.r6.u32 & ~15u, l1 = l0 + 16ull * uint32_t(n);
+  if (!Flat(uint32_t(l0), uint32_t(l1 - l0))) return false;
+  const uint64_t o0 = ctx.r3.u32 & ~15u, o1 = o0 + PackRegionSize(ctx, base);
+  if (!PackDisjoint(l0, l1, o0, o1) || !PackDisjoint(l0, l1, list, uint64_t(list) + 56) ||
+      !PackDisjoint(l0, l1, kPackMaskTable, uint64_t(kPackMaskTable) + 512) ||
+      !PackDisjoint(l0, l1, kPackLengthFloor, uint64_t(kPackLengthFloor) + 16))
+    return false;
+  const uint64_t narrow = 8ull * uint32_t(n) + 16, wide = 16ull * uint32_t(n) + 16;
+  for (uint32_t at : {20u, 24u}) {
+    const uint32_t a = Load32(base, list + at);
+    if (!PackDisjoint(l0, l1, a & ~15u, uint64_t(a) + narrow)) return false;
+  }
+  for (uint32_t at : {28u, 32u, 36u, 48u, 52u}) {
+    const uint32_t a = Load32(base, list + at);
+    if (!PackDisjoint(l0, l1, a & ~15u, uint64_t(a) + wide)) return false;
+  }
+  return true;
+}
+
+template <bool kLengths>
+void PackRun(PPCContext& ctx, uint8_t* base) {
+  const uint32_t out = ctx.r3.u32, holder = ctx.r4.u32, list = ctx.r5.u32, lengths = ctx.r6.u32;
   const bool own = (ctx.r7.u32 & 0xFF) != 0;
   const uint32_t obj = Load32(base, holder);
   const uint32_t fill = PackRound(Load32(base, obj + 9704));
@@ -2114,8 +2159,9 @@ void Pack8358AE80(PPCContext& ctx, uint8_t* base) {
   const float32x4_t far_v = vdupq_n_f32(PackBits(LvlxWord0(base, obj2 + 9608)));
   const float32x4_t near2 = vmulq_f32(near_v, near_v);
   const float32x4_t far2 = vmulq_f32(far_v, far_v);
-  ctx.lr = 0x8358AE88;
+  if constexpr (!kLengths) ctx.lr = 0x8358AE88;
   if (first <= 0) return;
+  const float32x4_t floor = kLengths ? PackRaw(base, kPackLengthFloor) : vdupq_n_f32(0.0f);
   PackLoop loop;
   loop.us = Load32(base, list + 20);
   loop.gs = Load32(base, list + 24);
@@ -2134,6 +2180,8 @@ void Pack8358AE80(PPCContext& ctx, uint8_t* base) {
   loop.near2 = near2;
   loop.far2 = far2;
   const int32_t n = first;
+  MarkCards(base, out & ~15u, n > 128 ? uint32_t(((n - 1) >> 5) + 1) * 16u : 64u);
+  if constexpr (kLengths) MarkCards(base, lengths & ~15u, uint32_t(n) * 16u);
   if (PackApart(loop, out, uint32_t(n))) {
     uint32_t group = 0;
     uint8_t* dst = Host(base, out & ~15u);
@@ -2147,19 +2195,30 @@ void Pack8358AE80(PPCContext& ctx, uint8_t* base) {
         acc = vld1q_u8(dst);
       }
       const uint8x16_t mask = vld1q_u8(Host(base, (kPackMaskTable + ((step & 31) << 4)) & ~15u));
-      acc = vbslq_u8(mask, vreinterpretq_u8_u32(PackCull(base, loop, step)), acc);
+      const PackStep s = PackEval(base, loop, step);
+      acc = vbslq_u8(mask, vreinterpretq_u8_u32(s.cull), acc);
+      if constexpr (kLengths)
+        vst1q_u8(Host(base, (lengths + (step << 4)) & ~15u),
+                 vrev32q_u8(vreinterpretq_u8_f32(PackLength(s.dist, floor))));
     }
     vst1q_u8(dst, acc);
     return;
   }
   for (int32_t i = 0; i < n; ++i) {
     const uint32_t step = uint32_t(i);
-    const uint32x4_t cull = PackCull(base, loop, step);
+    const PackStep s = PackEval(base, loop, step);
     const uint8x16_t mask = vld1q_u8(Host(base, (kPackMaskTable + ((step & 31) << 4)) & ~15u));
     uint8_t* dst = Host(base, (out + ((step >> 5) << 4)) & ~15u);
-    vst1q_u8(dst, vbslq_u8(mask, vreinterpretq_u8_u32(cull), vld1q_u8(dst)));
+    vst1q_u8(dst, vbslq_u8(mask, vreinterpretq_u8_u32(s.cull), vld1q_u8(dst)));
+    if constexpr (kLengths)
+      vst1q_u8(Host(base, (lengths + (step << 4)) & ~15u),
+               vrev32q_u8(vreinterpretq_u8_f32(PackLength(s.dist, floor))));
   }
 }
+
+void Pack8358AE80(PPCContext& ctx, uint8_t* base) { PackRun<false>(ctx, base); }
+
+void PackLengths8358B310(PPCContext& ctx, uint8_t* base) { PackRun<true>(ctx, base); }
 
 bool PackSameRegs(const PPCContext& a, const PPCContext& b) { return a.r3.u64 == b.r3.u64 && a.r1.u64 == b.r1.u64; }
 
@@ -2183,6 +2242,37 @@ REX_HOOK_RAW(sub_8358AE80) {
   }
 #endif
   __imp__sub_8358AE80(ctx, base);
+}
+
+void PackLengthsOriginal(PPCContext& ctx, uint8_t* base) {
+  __orig_fast_sub_8358B310(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64, ctx.r6.u64, ctx.r7.u64);
+}
+
+extern "C" void __fast_sub_8358B310(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                    uint64_t p_r5, uint64_t p_r6, uint64_t p_r7) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_pack_lengths))) {
+    ctx.r3.u64 = p_r3;
+    ctx.r4.u64 = p_r4;
+    ctx.r5.u64 = p_r5;
+    ctx.r6.u64 = p_r6;
+    ctx.r7.u64 = p_r7;
+    if (PackLengthsRunnable(ctx, base)) [[likely]] {
+      if (CheckNow()) [[unlikely]] {
+        const uint32_t size = PackRegionSize(ctx, base);
+        const uint32_t n = uint32_t(std::max(int32_t(Load32(base, ctx.r5.u32 + 4)), 0));
+        if (size <= (1u << 20) && n <= (1u << 16)) {
+          Differential(g_pack_lengths, ctx, base, PackLengthsOriginal,
+                       {{ctx.r3.u32 & ~15u, size}, {ctx.r6.u32 & ~15u, n * 16}}, PackSameRegs, PackLengths8358B310);
+          return;
+        }
+      }
+      PackLengths8358B310(ctx, base);
+      return;
+    }
+  }
+#endif
+  __orig_fast_sub_8358B310(ctx, base, p_r3, p_r4, p_r5, p_r6, p_r7);
 }
 
 namespace {
