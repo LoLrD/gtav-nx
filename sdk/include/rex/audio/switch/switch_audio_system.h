@@ -76,6 +76,7 @@ class SwitchAudioSystem final : public AudioSystem {
   void StopOutput();
   void OutputThreadMain();
   void FillAndAppend(size_t buffer_index);
+  void RequeueFailed();
   void PumpTick();
 
   std::unique_ptr<Output> output_;

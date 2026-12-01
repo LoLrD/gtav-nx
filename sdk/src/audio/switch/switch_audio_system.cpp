@@ -154,6 +154,7 @@ struct SwitchAudioSystem::Output {
   bool audout_started = false;
   std::array<AudioOutBuffer, kBufferCount> buffers{};
   std::array<s16*, kBufferCount> samples{};
+  std::array<bool, kBufferCount> unqueued{};
   std::array<float, kBufferSamples * 2> mix{};
 };
 
@@ -340,8 +341,19 @@ void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
     RexSwitchPerfAdd(26, pcm_nonzero ? 1 : 0);
     RexSwitchPerfAdd(27, 1);
   }
-  if (R_FAILED(rc)) {
-    REXLOG_ERROR("SwitchAudioSystem: audoutAppendAudioOutBuffer failed: 0x{:08X}", rc);
+  if (R_FAILED(rc) && !output.unqueued[buffer_index]) {
+    REXLOG_ERROR("SwitchAudioSystem: audoutAppendAudioOutBuffer failed: 0x{:08X}, buffer {} retried", rc,
+                 buffer_index);
+  }
+  output.unqueued[buffer_index] = R_FAILED(rc);
+}
+
+void SwitchAudioSystem::RequeueFailed() {
+  Output& output = *output_;
+  for (size_t i = 0; i < kBufferCount; ++i) {
+    if (output.unqueued[i] && R_SUCCEEDED(audoutAppendAudioOutBuffer(&output.buffers[i]))) {
+      output.unqueued[i] = false;
+    }
   }
 }
 
@@ -366,6 +378,7 @@ void SwitchAudioSystem::OutputThreadMain() {
   const u64 interval = armNsToTicks(kPumpIntervalNs);
   u64 deadline = armGetSystemTick() + interval;
   while (output.running.load(std::memory_order_relaxed)) {
+    RequeueFailed();
     u64 timeout_ns = kWaitTimeoutNs;
     if (output.pump) {
       const u64 now = armGetSystemTick();
