@@ -25,6 +25,7 @@ fctiwz_inline = true
 dcbt_prefetch = true
 fast_vmx_estimates = true
 single_float_ops = true
+dform_disp_split = true
 indirect_promotions_file = "indirect_promotions.txt"
 args_in_registers_exclude_file = "args_in_registers_exclude.txt"
 args_in_registers_native_file = "args_in_registers_native.txt"
