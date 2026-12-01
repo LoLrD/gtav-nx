@@ -46,6 +46,8 @@ REXCVAR_DEFINE_BOOL(gtav_nr_pack_lengths, true, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_nr_dispatch, true, "GTAV",
                     "Native per-entity scan phase dispatcher of scene traversal (sub_83594868): phase mask tests and "
                     "the result record, the phase visibility tests stay the game's");
+REXCVAR_DEFINE_BOOL(gtav_nr_mix, true, "GTAV",
+                    "Native voice mixer (sub_831CAF88): voice filter, fade and the ramped mix into the submix channels");
 REXCVAR_DEFINE_BOOL(gtav_nr_gather, true, "GTAV",
                     "Native skeleton local-pose gather and hierarchy transform (sub_83442200)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pow, true, "GTAV", "Native powf that evaluates only the lane it returns (sub_822F4E48)");
@@ -90,6 +92,8 @@ REX_EXTERN(__imp__sub_83811EF0);
 REX_EXTERN(__imp__sub_83811FC8);
 REX_EXTERN(__imp__sub_831BB3D8);
 REX_EXTERN(__imp__sub_83449860);
+REX_EXTERN(__imp__sub_831CAF88);
+REX_EXTERN(sub_831BC8B0);
 extern "C" uint8_t rex_dcbt_prefetch_mode;
 extern "C" uint64_t __orig_fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __orig_fast_sub_8341DAA0(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
@@ -112,6 +116,8 @@ extern "C" uint64_t __fast_sub_83588B58(PPCContext& __restrict ctx, uint8_t* bas
                                        uint64_t p_r5, uint64_t p_r6, uint64_t p_r1);
 extern "C" uint64_t __fast_sub_83588A40(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
                                        uint64_t p_r5, uint64_t p_r6, uint64_t p_r1);
+extern "C" uint64_t __fast_sub_831C86F8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r1);
+extern "C" void __fast_sub_82210100(PPCContext& __restrict ctx, uint8_t* base, simde__m128i p_v1, simde__m128i p_v2);
 extern "C" void __orig_fast_sub_8358B310(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
                                         uint64_t p_r5, uint64_t p_r6, uint64_t p_r7);
 REX_EXTERN(sub_822174F8);
@@ -202,11 +208,12 @@ Stat g_matquat{"matrix to quaternion sub_8221E350"};
 Stat g_anim_copy{"anim pose sub_83449860"};
 Stat g_pack_lengths{"pack with distances sub_8358B310"};
 Stat g_dispatch{"scan dispatch sub_83594868"};
+Stat g_mix{"voice mix sub_831CAF88"};
 
-std::array<Stat*, 22> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,    &g_unpack,
+std::array<Stat*, 23> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,    &g_unpack,
                               &g_volume,  &g_quat,      &g_cull,         &g_blend,     &g_bound,     &g_pack,
                               &g_gather,  &g_pow,       &g_lzx,          &g_vs_consts, &g_ps_consts, &g_resample,
-                              &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch};
+                              &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -609,7 +616,7 @@ uint32_t Writable(uint32_t a, uint32_t n) {
 }
 
 template <class Native>
-void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, std::initializer_list<Region> asked,
+void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, const std::vector<Region>& asked,
                   RegsEqual same, Native native) {
   thread_local std::vector<uint8_t> before, after_native;
   thread_local std::vector<Region> regions;
@@ -3877,6 +3884,282 @@ void NativeAnimCopy(PPCContext& ctx, uint8_t* base) {
   }
 #endif
   __imp__sub_83449860(ctx, base);
+}
+
+}  // namespace gtav
+
+#if defined(__aarch64__)
+
+namespace {
+
+constexpr uint32_t kMixState = 0x83D00000u;
+constexpr uint32_t kMixScratch = 0x83D04000u;
+constexpr uint32_t kMixRoutes = 0x8398C2C0u;
+constexpr uint32_t kMixFilterScale = 0x820AB6B0u;
+constexpr uint32_t kMixFilterArg = 0x820AB6C0u;
+constexpr uint32_t kMixFadeA = 0x820AB6E0u;
+constexpr uint32_t kMixFadeB = 0x820AB6F0u;
+constexpr uint32_t kMixFadeStep = 0x820AB700u;
+constexpr uint32_t kMixRampScale = 0x820AB740u;
+constexpr uint32_t kMixRampLanes = 0x820E6500u;
+constexpr uint32_t kMixFilterPerm = 0x8202E090u;
+
+inline void MixPut(uint8_t* base, uint32_t a, simde__m128 v) {
+  ScanPutGuestPs(base, a, v);
+  MarkCards(base, a & ~15u, 16);
+}
+
+inline simde__m128 MixSplat(simde__m128 v, int lane) {
+  const simde__m128i i = simde_mm_castps_si128(v);
+  switch (lane) {
+    case 0: return simde_mm_castsi128_ps(simde_mm_shuffle_epi32(i, 0xFF));
+    case 1: return simde_mm_castsi128_ps(simde_mm_shuffle_epi32(i, 0xAA));
+    case 2: return simde_mm_castsi128_ps(simde_mm_shuffle_epi32(i, 0x55));
+    default: return simde_mm_castsi128_ps(simde_mm_shuffle_epi32(i, 0x00));
+  }
+}
+
+inline simde__m128 MixPerm(simde__m128 a, simde__m128 b, simde__m128i c) {
+  return simde_mm_castsi128_ps(rex::ppc::simde_mm_perm_epi8_(simde_mm_castps_si128(a), simde_mm_castps_si128(b), c));
+}
+
+inline simde__m128 MixMerge(simde__m128 a, simde__m128 b) {
+  return simde_mm_blend_ps(a, simde_mm_permute_ps(b, 78), 3);
+}
+
+inline simde__m128 MixAdd(simde__m128 a, simde__m128 b, simde__m128 c) {
+  return simde_mm_add_ps(simde_mm_mul_ps(a, b), c);
+}
+
+inline simde__m128 MixGains(simde__m128i halves, bool high) {
+  const simde__m128i words = simde_mm_cvtepi16_epi32(high ? simde_mm_unpackhi_epi64(halves, halves) : halves);
+  return simde_mm_mul_ps(simde_mm_cvtepi32_ps(words), simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x38000000))));
+}
+
+void MixChannel(uint8_t* base, uint32_t src, uint32_t dst, float start, float end) {
+  const float32x4_t s = vdupq_n_f32(start);
+  const float32x4_t d = vmulq_f32(vsubq_f32(vdupq_n_f32(end), s), LoadV(base, kMixRampScale));
+  const float32x4_t off = vmulq_f32(d, LoadV(base, kMixRampLanes));
+  const float32x4_t step = vmulq_f32(d, vdupq_n_f32(8.0f));
+  float32x4_t g0 = vaddq_f32(s, off);
+  float32x4_t g1 = vaddq_f32(vmulq_f32(vdupq_n_f32(2.0f), off), s);
+  const uint8_t* in = Host(base, src);
+  uint8_t* out = Host(base, dst);
+  for (int i = 0; i < 1024; i += 32) {
+    const float32x4_t x0 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(in + i)));
+    const float32x4_t y0 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + i)));
+    const float32x4_t x1 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(in + i + 16)));
+    const float32x4_t y1 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + i + 16)));
+    vst1q_u8(out + i, vrev32q_u8(vreinterpretq_u8_f32(vaddq_f32(vmulq_f32(x0, g0), y0))));
+    vst1q_u8(out + i + 16, vrev32q_u8(vreinterpretq_u8_f32(vaddq_f32(vmulq_f32(x1, g1), y1))));
+    g0 = vaddq_f32(g0, step);
+    g1 = vaddq_f32(g1, step);
+  }
+  MarkCards(base, dst, 1024);
+}
+
+uint32_t MixTarget(uint8_t* base, uint32_t voice, uint32_t route, uint32_t& entry) {
+  const uint32_t h = Load16(base, voice + 308 + 2 * route);
+  if (h == 0xFFFF) return 0;
+  entry = h >= 512 ? 0u : ((h + 388) << 3) + Load32(base, kMixRoutes);
+  const uint32_t obj = ((Load32(base, entry + 4) >> 6) & 0x3FF) * 208 + Load32(base, kMixState + 17424);
+  return int32_t(Load32(base, obj + 200)) < 0 ? 0 : obj + 16;
+}
+
+struct MixPlan {
+  bool runnable = true, checkable = true;
+  std::vector<Region> regions;
+};
+
+MixPlan PlanMix(uint8_t* base, uint32_t voice) {
+  MixPlan p;
+  const uint32_t src = (Load32(base, voice + 304) << 10) + Load32(base, Load32(base, kMixState + 17488) + 1040);
+  const uint32_t buffers = Load32(base, Load32(base, kMixState + 17488) + 1040);
+  if ((src & 15) || (buffers & 15) || !Flat(src, 1024)) p.runnable = false;
+  p.regions = {{kMixScratch, 1024}, {voice + 16, 32}, {voice + 64, 256}};
+  for (uint32_t r = 0; r < 8; ++r) {
+    uint32_t entry = 0;
+    const uint32_t target = MixTarget(base, voice, r, entry);
+    if (!target) continue;
+    p.regions.push_back({target + 180, 4});
+    if (!Host(base, target + 200)[0]) p.checkable = false;
+    const uint32_t channels = ((Load32(base, entry + 4) >> 3) & 7) + 1;
+    const uint32_t n = Load32(base, target + 192) != 1 ? 4 : channels == 1 ? 1 : channels == 2 ? 2 : channels < 6 ? 4 : 6;
+    for (uint32_t c = 0; c < n; ++c) {
+      const uint32_t dst = (uint32_t(Load16(base, target + 148 + 2 * c)) << 10) + buffers;
+      if (!Flat(dst, 1024) || (uint64_t(dst) < uint64_t(src) + 1024 && uint64_t(src) < uint64_t(dst) + 1024) ||
+          (uint64_t(dst) < uint64_t(kMixScratch) + 1024 && uint64_t(kMixScratch) < uint64_t(dst) + 1024))
+        p.runnable = false;
+      p.regions.push_back({dst, 1024});
+    }
+  }
+  return p;
+}
+
+uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
+  const uint32_t voice = ctx.r3.u32;
+  uint64_t r3 = ctx.r3.u64;
+  const uint32_t index = Load32(base, voice + 304);
+  if (index >= 0xFFFF) return r3;
+  const uint32_t sp0 = ctx.r1.u32, sp = sp0 - 320;
+  uint32_t src = (index << 10) + Load32(base, Load32(base, kMixState + 17488) + 1040);
+  const uint8_t flags = Host(base, voice + 332)[0];
+  ctx.fpscr.enableFlushMode();
+  if (flags & 0x30) {
+    const simde__m128 a = ScanGuestPs(base, kMixFilterArg);
+    const simde__m128 b = simde_mm_mul_ps(ScanGuestPs(base, voice), ScanGuestPs(base, kMixFilterScale));
+    __fast_sub_82210100(ctx, base, simde_mm_castps_si128(a), simde_mm_castps_si128(b));
+    ctx.fpscr.enableFlushMode();
+    const simde__m128 v1 = simde_mm_load_ps(ctx.v1.f32);
+    const simde__m128 v0 = MixSplat(v1, 0), v13 = MixSplat(v1, 1);
+    simde__m128 v12 = ScanGuestPs(base, voice + 32), v10 = ScanGuestPs(base, voice + 16);
+    const simde__m128 v59 = simde_mm_sub_ps(simde_mm_set1_ps(1.0f), v1);
+    const simde__m128 v63 = MixSplat(v59, 0), v62 = MixSplat(v59, 1);
+    std::memset(Host(base, kMixScratch), 0, 1024);
+    MarkCards(base, kMixScratch, 1024);
+    const simde__m128i perm = simde_mm_castps_si128(ScanGuestPs(base, kMixFilterPerm));
+    const bool twin = Host(base, voice + 332)[0] & 0x10;
+    uint32_t in = src, out = kMixScratch;
+    for (int i = 0; i < 64; ++i, in += 16, out += 16) {
+      const simde__m128 x = ScanGuestPs(base, in);
+      const simde__m128 x0 = MixSplat(x, 0), x1 = MixSplat(x, 1), x2 = MixSplat(x, 2), x3 = MixSplat(x, 3);
+      if (!twin) {
+        simde__m128 a13 = simde_mm_mul_ps(v63, x0), a11 = simde_mm_mul_ps(v63, x1), a9 = simde_mm_mul_ps(v63, x2),
+                    a8 = simde_mm_mul_ps(v63, x3);
+        a13 = MixAdd(v0, v12, a13);
+        v12 = MixAdd(v0, a13, a11);
+        a11 = MixAdd(v0, v12, a9);
+        const simde__m128 lo = MixPerm(a13, v12, perm);
+        v12 = MixAdd(v0, a11, a8);
+        MixPut(base, out, MixMerge(lo, MixPerm(a11, v12, perm)));
+      } else {
+        simde__m128 a11 = simde_mm_mul_ps(v63, x0), a9 = simde_mm_mul_ps(v63, x1), a8 = simde_mm_mul_ps(v63, x2),
+                    a6 = simde_mm_mul_ps(v63, x3);
+        v12 = MixAdd(v0, v12, a11);
+        a11 = MixAdd(v0, v12, a9);
+        a9 = simde_mm_mul_ps(v62, v12);
+        a9 = MixAdd(v13, v10, a9);
+        v10 = MixAdd(v0, a11, a8);
+        a8 = simde_mm_mul_ps(v62, a11);
+        simde__m128 d61 = simde_mm_sub_ps(v12, a9);
+        v12 = MixAdd(v0, v10, a6);
+        a8 = MixAdd(v13, a9, a8);
+        a9 = simde_mm_mul_ps(v62, v10);
+        simde__m128 d60 = simde_mm_sub_ps(a11, a8);
+        a9 = MixAdd(v13, a8, a9);
+        a11 = simde_mm_mul_ps(v62, v12);
+        const simde__m128 lo = MixPerm(d61, d60, perm);
+        d61 = simde_mm_sub_ps(v10, a9);
+        a11 = MixAdd(v13, a9, a11);
+        v10 = a11;
+        d60 = simde_mm_sub_ps(v12, v10);
+        MixPut(base, out, MixMerge(lo, MixPerm(d61, d60, perm)));
+      }
+    }
+    MixPut(base, voice + 16, v10);
+    MixPut(base, voice + 32, v12);
+    src = kMixScratch;
+  } else {
+    MixPut(base, voice + 16, simde_mm_setzero_ps());
+    MixPut(base, voice + 32, simde_mm_setzero_ps());
+  }
+  if (Host(base, voice + 332)[0] & 0x80) {
+    simde__m128 a = ScanGuestPs(base, kMixFadeA), b = ScanGuestPs(base, kMixFadeB);
+    const simde__m128 step = ScanGuestPs(base, kMixFadeStep);
+    uint32_t in = src, out = kMixScratch;
+    for (int i = 0; i < 32; ++i, in += 32, out += 32) {
+      const simde__m128 y0 = simde_mm_mul_ps(ScanGuestPs(base, in), a);
+      a = simde_mm_add_ps(a, step);
+      const simde__m128 y1 = simde_mm_mul_ps(ScanGuestPs(base, in + 16), b);
+      b = simde_mm_add_ps(b, step);
+      ScanPutGuestPs(base, out, y0);
+      ScanPutGuestPs(base, out + 16, y1);
+    }
+    MarkCards(base, kMixScratch, 1024);
+    src = kMixScratch;
+  }
+  for (uint32_t r = 0; r < 8; ++r) {
+    const uint32_t gains = voice + 64 + 32 * r;
+    uint32_t entry = 0;
+    const uint32_t target = MixTarget(base, voice, r, entry);
+    if (!target) continue;
+    const bool invert = (Load32(base, entry + 4) >> 2) & 1;
+    const simde__m128i now = simde_mm_castps_si128(ScanGuestPs(base, gains));
+    const simde__m128i next = simde_mm_castps_si128(ScanGuestPs(base, gains - 16));
+    simde__m128 v124 = MixGains(now, false), v126 = MixGains(now, true), v125 = MixGains(next, false),
+                v127 = MixGains(next, true);
+    if (invert) {
+      const simde__m128 minus = simde_mm_set1_ps(-1.0f);
+      v127 = simde_mm_mul_ps(v127, minus);
+      v125 = simde_mm_mul_ps(v125, minus);
+      v126 = simde_mm_mul_ps(v126, minus);
+      v124 = simde_mm_mul_ps(v124, minus);
+    }
+    r3 = __fast_sub_831C86F8(ctx, base, target, sp);
+    ctx.fpscr.enableFlushMode();
+    ScanPut32Card(base, target + 180, Load32(base, target + 180) + 1);
+    if (Host(base, target + 200)[0]) {
+      const uint32_t channels = ((Load32(base, entry + 4) >> 3) & 7) + 1;
+      const uint32_t buffers = Load32(base, Load32(base, kMixState + 17488) + 1040);
+      if (int32_t(Load32(base, target + 192)) != 1) {
+        const uint32_t h0 = uint32_t(Load16(base, target + 148)) << 10, h1 = uint32_t(Load16(base, target + 150)) << 10,
+                       h2 = uint32_t(Load16(base, target + 152)) << 10, h3 = uint32_t(Load16(base, target + 154)) << 10;
+        ctx.r3.u64 = src == kMixScratch ? uint64_t(int64_t(int32_t(src))) : uint64_t(src);
+        ctx.r4.u64 = uint64_t(h0) + buffers;
+        ctx.r5.u64 = uint64_t(h1) + buffers;
+        ctx.r6.u64 = uint64_t(h2) + buffers;
+        ctx.r7.u64 = uint64_t(h3) + buffers;
+        ctx.r8.u64 = h1;
+        ctx.r9.u64 = h2;
+        ctx.r10.u64 = h3;
+        simde_mm_store_ps(ctx.v1.f32, v126);
+        simde_mm_store_ps(ctx.v2.f32, v127);
+        ctx.r1.u32 = sp;
+        sub_831BC8B0(ctx, base);
+        ctx.r1.u32 = sp0;
+        r3 = ctx.r3.u64;
+      } else {
+        const float start[6] = {simde_mm_cvtss_f32(MixSplat(v126, 0)), simde_mm_cvtss_f32(MixSplat(v126, 1)),
+                                simde_mm_cvtss_f32(MixSplat(v126, 2)), simde_mm_cvtss_f32(MixSplat(v126, 3)),
+                                simde_mm_cvtss_f32(MixSplat(v124, 0)), simde_mm_cvtss_f32(MixSplat(v124, 1))};
+        const float end[6] = {simde_mm_cvtss_f32(MixSplat(v127, 0)), simde_mm_cvtss_f32(MixSplat(v127, 1)),
+                              simde_mm_cvtss_f32(MixSplat(v127, 2)), simde_mm_cvtss_f32(MixSplat(v127, 3)),
+                              simde_mm_cvtss_f32(MixSplat(v125, 0)), simde_mm_cvtss_f32(MixSplat(v125, 1))};
+        const uint32_t n = channels == 1 ? 1 : channels == 2 ? 2 : channels < 6 ? 4 : 6;
+        for (uint32_t c = 0; c < n; ++c)
+          MixChannel(base, src, (uint32_t(Load16(base, target + 148 + 2 * c)) << 10) + buffers, start[c], end[c]);
+      }
+    }
+    std::memcpy(Host(base, gains & ~15u), Host(base, (gains - 16) & ~15u), 16);
+    MarkCards(base, gains & ~15u, 16);
+  }
+  ctx.r1.u32 = sp0;
+  return r3;
+}
+
+void MixNative(PPCContext& ctx, uint8_t* base) { ctx.r3.u64 = Mix831CAF88(ctx, base); }
+
+}  // namespace
+
+#endif
+
+namespace gtav {
+
+void NativeMix(PPCContext& ctx, uint8_t* base) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_mix)) && Load32(base, ctx.r3.u32 + 304) < 0xFFFF) {
+    const MixPlan plan = PlanMix(base, ctx.r3.u32);
+    if (plan.runnable) {
+      if (plan.checkable && CheckNow()) [[unlikely]] {
+        Differential(g_mix, ctx, base, __imp__sub_831CAF88, plan.regions, SameResult, MixNative);
+        return;
+      }
+      ctx.r3.u64 = Mix831CAF88(ctx, base);
+      return;
+    }
+  }
+#endif
+  __imp__sub_831CAF88(ctx, base);
 }
 
 }  // namespace gtav

@@ -25,6 +25,7 @@
 
 namespace gtav {
 void NativeResample(PPCContext& ctx, uint8_t* base);
+void NativeMix(PPCContext& ctx, uint8_t* base);
 }
 
 REXCVAR_DEFINE_BOOL(gtav_audio_skip_silent, true, "GTAV",
@@ -530,7 +531,7 @@ REX_HOOK_RAW(sub_831CAF88) {
                                L32(base, v + 304) < 0xFFFF
                            ? Compact(base, v, done)
                            : 0;
-    __imp__sub_831CAF88(ctx, base);
+    gtav::NativeMix(ctx, base);
     Restore(base, done, n);
     AddTime(g_ns_mix, start);
     return;
