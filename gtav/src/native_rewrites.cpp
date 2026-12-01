@@ -15,10 +15,14 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#endif
+#if defined(__SWITCH__)
+#include <switch.h>
 #endif
 
 REXCVAR_DEFINE_BOOL(gtav_native_rewrites, true, "GTAV",
@@ -46,6 +50,9 @@ REXCVAR_DEFINE_BOOL(gtav_nr_anim_copy, true, "GTAV",
                     "Native animation pose conversion: local matrices, translations, rotations and scales (sub_83449860)");
 REXCVAR_DEFINE_BOOL(gtav_nr_matquat, true, "GTAV",
                     "Native rotation matrix to quaternion conversion behind the fast entry of sub_8221E350");
+REXCVAR_DEFINE_BOOL(gtav_nr_publish, true, "GTAV",
+                    "Native ordered publication of scene traversal results (sub_83587E50): it yields the core while "
+                    "it waits for earlier writers instead of spinning");
 REXCVAR_DEFINE_INT32(gtav_nr_check, 0, "GTAV",
                      "Differential check: every Nth call of a replaced function runs both the native and the "
                      "original version and compares them, with timings, logged every 10 s (0 = off)");
@@ -80,6 +87,7 @@ REX_EXTERN(__imp__sub_831BB3D8);
 REX_EXTERN(__imp__sub_83449860);
 extern "C" uint8_t rex_dcbt_prefetch_mode;
 extern "C" uint64_t __orig_fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" uint64_t __orig_fast_sub_83587E50(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3);
 REX_EXTERN(sub_822174F8);
 REX_EXTERN(sub_82303FC0);
 REX_EXTERN(sub_824FEFF0);
@@ -3328,6 +3336,109 @@ extern "C" uint64_t __fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* bas
   }
 #endif
   return __orig_fast_sub_8221E350(ctx, base);
+}
+
+namespace {
+
+constexpr uint32_t kPublishSpins = 64;
+
+struct PublishStats {
+  std::atomic<uint64_t> calls{0}, waits{0}, yields{0}, wait_ns{0};
+  std::atomic<int64_t> logged_at{0};
+} g_publish;
+
+inline uint32_t GuestWord(uint8_t* base, uint32_t a) { return Be32(Host(base, a), 0); }
+
+inline void SetGuestWord(uint8_t* base, uint32_t a, uint32_t v) {
+  v = __builtin_bswap32(v);
+  std::memcpy(Host(base, a), &v, 4);
+}
+
+uint32_t GuestFetchAdd(uint8_t* base, uint32_t a, uint32_t delta) {
+  uint32_t* word = reinterpret_cast<uint32_t*>(Host(base, a));
+  uint32_t raw = __atomic_load_n(word, __ATOMIC_RELAXED);
+  while (!__atomic_compare_exchange_n(word, &raw, __builtin_bswap32(__builtin_bswap32(raw) + delta), true,
+                                      __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+  }
+  MarkCards(base, a, 4);
+  return __builtin_bswap32(raw);
+}
+
+void YieldCore() {
+#if defined(__SWITCH__)
+  svcSleepThread(YieldType_ToAnyThread);
+#else
+  std::this_thread::yield();
+#endif
+}
+
+void LogPublish() {
+  const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(Clock::now().time_since_epoch()).count();
+  int64_t last = g_publish.logged_at.load(std::memory_order_relaxed);
+  if (now - last < 10 || !g_publish.logged_at.compare_exchange_strong(last, now)) return;
+  REXLOG_INFO("[native-rewrites] traversal publish, 10 s: {} calls, {} waited ({} yields, {:.1f} ms waiting)",
+              g_publish.calls.exchange(0), g_publish.waits.exchange(0), g_publish.yields.exchange(0),
+              g_publish.wait_ns.exchange(0) / 1e6);
+}
+
+uint64_t Publish83587E50(uint8_t* base, uint64_t r3) {
+  const uint32_t job = uint32_t(r3);
+  if (!GuestWord(base, job + 136)) return r3;
+  const uint32_t owner = GuestWord(base, job);
+  const uint32_t at = GuestFetchAdd(base, GuestWord(base, owner + 9580), (GuestWord(base, job + 136) << 4) & ~15u);
+  const uint32_t count = GuestWord(base, job + 136);
+  const uint32_t bytes = (count << 4) & ~15u;
+  std::memcpy(Host(base, at), Host(base, GuestWord(base, job + 128)), bytes);
+  MarkCards(base, at, bytes);
+  const uint32_t index = GuestFetchAdd(base, GuestWord(base, GuestWord(base, job) + 9592), 1);
+  const uint32_t entry = GuestWord(base, GuestWord(base, job) + 9588) + index * 8;
+  const uint32_t published_count = GuestWord(base, job + 136);
+  SetGuestWord(base, entry, at);
+  SetGuestWord(base, entry + 4, published_count);
+  MarkCards(base, entry, 8);
+  std::atomic_thread_fence(std::memory_order_release);
+  g_publish.calls.fetch_add(1, std::memory_order_relaxed);
+  Clock::time_point waited_from{};
+  uint64_t yields = 0;
+  for (uint32_t spins = 0;; ++spins) {
+    const uint32_t a = GuestWord(base, GuestWord(base, job) + 9596);
+    uint32_t* word = reinterpret_cast<uint32_t*>(Host(base, a));
+    uint32_t raw = __atomic_load_n(word, __ATOMIC_ACQUIRE);
+    if (int32_t(__builtin_bswap32(raw)) == int32_t(index)) {
+      if (__atomic_compare_exchange_n(word, &raw, __builtin_bswap32(index + 1), false, __ATOMIC_ACQ_REL,
+                                      __ATOMIC_RELAXED)) {
+        MarkCards(base, a, 4);
+        break;
+      }
+      continue;
+    }
+    if (!spins) waited_from = Clock::now();
+    if (spins >= kPublishSpins) {
+      YieldCore();
+      ++yields;
+    }
+  }
+  if (waited_from != Clock::time_point{}) {
+    g_publish.waits.fetch_add(1, std::memory_order_relaxed);
+    g_publish.yields.fetch_add(yields, std::memory_order_relaxed);
+    g_publish.wait_ns.fetch_add(uint64_t(Ns(waited_from, Clock::now())), std::memory_order_relaxed);
+  }
+  LogPublish();
+  return published_count;
+}
+
+bool PublishRunnable(uint8_t* base, uint32_t job) {
+  if (!Flat(job, 140)) return false;
+  const uint32_t owner = GuestWord(base, job), bytes = (GuestWord(base, job + 136) << 4) & ~15u;
+  return Flat(owner, 9600) && Flat(GuestWord(base, job + 128), bytes) && bytes <= (1u << 24);
+}
+
+}  // namespace
+
+extern "C" uint64_t __fast_sub_83587E50(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3) {
+  if (Enabled(REXCVAR_GET(gtav_nr_publish)) && PublishRunnable(base, uint32_t(p_r3))) [[likely]]
+    return Publish83587E50(base, p_r3);
+  return __orig_fast_sub_83587E50(ctx, base, p_r3);
 }
 
 namespace gtav {
