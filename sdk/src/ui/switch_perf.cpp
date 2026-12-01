@@ -42,7 +42,8 @@
 #include <malloc.h>
 #include <unistd.h>
 
-// libnx: the end of the heap that newlib's sbrk hands out (see HeapState).
+// libnx: the heap that newlib's sbrk hands out (see HeapState).
+extern "C" char* fake_heap_start;
 extern "C" char* fake_heap_end;
 extern "C" const char* RexSwitchCodeBlocksReport(void) __attribute__((weak));
 extern "C" void RexSwitchMallocCacheStats(uint64_t out[6]) __attribute__((weak));
@@ -131,6 +132,9 @@ std::string StackFlagPath() {
   return std::string(RexSwitchLogDir()) + "stacks_profile.flag";
 }
 constexpr u64 kReportSeconds = 10;
+constexpr unsigned kHeapStateEveryReports = 6;
+constexpr int kSamplerPriority = 0x2A;
+constexpr int kReportPriority = 0x3B;
 /*
  * Let the game start first. This only delays stack sampling and the first report, which read the
  * SD and pause threads. The console overlays (FPS and resolution) are published from second zero:
@@ -331,13 +335,13 @@ extern "C" void RexSwitchPerfToggleAb(void) {
  */
 // The process "used" size above includes the whole heap that libnx reserves at start, so it is always close to the
 // total. The real state of the host heap: bytes malloc hands out, free bytes inside what malloc already took from the
-// heap, and the heap that malloc has not taken yet (fake_heap_end - sbrk(0)).
+// heap, and the heap that malloc has not taken yet (fake_heap_end - fake_heap_start - arena).
 void HeapState(u64* in_use_mb, u64* free_in_arena_mb, u64* untouched_mb) {
   const struct mallinfo mi = mallinfo();
   *in_use_mb = static_cast<u64>(mi.uordblks) >> 20;
   *free_in_arena_mb = static_cast<u64>(mi.fordblks) >> 20;
-  char* top = static_cast<char*>(sbrk(0));
-  *untouched_mb = (fake_heap_end && top && fake_heap_end > top) ? static_cast<u64>(fake_heap_end - top) >> 20 : 0;
+  const char* top = fake_heap_start + static_cast<size_t>(mi.arena);
+  *untouched_mb = fake_heap_end > top ? static_cast<u64>(fake_heap_end - top) >> 20 : 0;
 }
 
 void LimitOfMapping(u64* used_mb, u64* cap_mb, u64* process_mb, u64* total_mb) {
@@ -604,8 +608,11 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
 
   u64 lim_used = 0, lim_cap = 0, proc_used = 0, proc_total = 0;
   LimitOfMapping(&lim_used, &lim_cap, &proc_used, &proc_total);
-  u64 heap_in_use = 0, heap_free = 0, heap_untouched = 0;
-  HeapState(&heap_in_use, &heap_free, &heap_untouched);
+  static u64 heap_in_use = 0, heap_free = 0, heap_untouched = 0;
+  static unsigned heap_reports = 0;
+  if (heap_reports++ % kHeapStateEveryReports == 0) {
+    HeapState(&heap_in_use, &heap_free, &heap_untouched);
+  }
 
   double total_cpu = 0.0;
   for (size_t i : order) {
@@ -1212,9 +1219,11 @@ void ProfilerMain(void*) {
     // Once per second, FPS and resolution for the overlay (the profile report runs every 10 s).
     overlay.Step(now, tick_freq, true);
     if (now - report_start >= kReportSeconds * tick_freq) {
+      svcSetThreadPriority(CUR_THREAD_HANDLE, kReportPriority);
       mutexLock(&g_file_mutex);
       Report(now - report_start, tick_freq, counters_last, ModeAt(mode_index).name);
       mutexUnlock(&g_file_mutex);
+      svcSetThreadPriority(CUR_THREAD_HANDLE, kSamplerPriority);
       if (g_ab_active.load(std::memory_order_relaxed)) {
         mode_index = (mode_index + 1) % ModeCount();
         g_skip_mask.store(ModeAt(mode_index).mask, std::memory_order_relaxed);
@@ -1245,7 +1254,7 @@ __attribute__((constructor(102))) void StartProfiler() {
   std::strncpy(g_slots[0].name, "main (UI)", sizeof(g_slots[0].name) - 1);
   // 0x2A: above everything in the game (audio runs at 0x2B), so the samples
   // are taken on time. It sleeps almost all the time.
-  if (R_SUCCEEDED(__real_threadCreate(&g_thread, ProfilerMain, nullptr, nullptr, 0x10000, 0x2A,
+  if (R_SUCCEEDED(__real_threadCreate(&g_thread, ProfilerMain, nullptr, nullptr, 0x10000, kSamplerPriority,
                                       -2))) {
     threadStart(&g_thread);
   }
