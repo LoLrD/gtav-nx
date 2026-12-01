@@ -347,10 +347,11 @@ bool build_slw(BuilderContext& ctx) {
 
 bool build_srad(BuilderContext& ctx) {
   ctx.println("\t{}.u64 = {}.u64 & 0x7F;", ctx.temp(), ctx.r(ctx.insn.operands[2]));
+  ctx.println(
+      "\t{0}.ca = ({1}.s64 < 0) & ({2}.u64 > 0x3F || "
+      "(({1}.s64 >> {2}.u64) << {2}.u64) != {1}.s64);",
+      ctx.xer(), ctx.r(ctx.insn.operands[1]), ctx.temp());
   ctx.println("\tif ({}.u64 > 0x3F) {}.u64 = 0x3F;", ctx.temp(), ctx.temp());
-  ctx.println("\t{}.ca = ({}.s64 < 0) & ((({}.s64 >> {}.u64) << {}.u64) != {}.s64);", ctx.xer(),
-              ctx.r(ctx.insn.operands[1]), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.temp(),
-              ctx.r(ctx.insn.operands[1]));
   ctx.println("\t{}.s64 = {}.s64 >> {}.u64;", ctx.r(ctx.insn.operands[0]),
               ctx.r(ctx.insn.operands[1]), ctx.temp());
   emitRecordFormCompare(ctx);
@@ -374,10 +375,11 @@ bool build_sradi(BuilderContext& ctx) {
 
 bool build_sraw(BuilderContext& ctx) {
   ctx.println("\t{}.u32 = {}.u32 & 0x3F;", ctx.temp(), ctx.r(ctx.insn.operands[2]));
+  ctx.println(
+      "\t{0}.ca = ({1}.s32 < 0) & ({2}.u32 > 0x1F || "
+      "(({1}.s32 >> {2}.u32) << {2}.u32) != {1}.s32);",
+      ctx.xer(), ctx.r(ctx.insn.operands[1]), ctx.temp());
   ctx.println("\tif ({}.u32 > 0x1F) {}.u32 = 0x1F;", ctx.temp(), ctx.temp());
-  ctx.println("\t{}.ca = ({}.s32 < 0) & ((({}.s32 >> {}.u32) << {}.u32) != {}.s32);", ctx.xer(),
-              ctx.r(ctx.insn.operands[1]), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.temp(),
-              ctx.r(ctx.insn.operands[1]));
   ctx.println("\t{}.s64 = {}.s32 >> {}.u32;", ctx.r(ctx.insn.operands[0]),
               ctx.r(ctx.insn.operands[1]), ctx.temp());
   emitRecordFormCompare(ctx);
