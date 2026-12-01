@@ -554,8 +554,11 @@ void ApplyExclusiveCore(FILE* f, const std::vector<size_t>& order) {
   }
 }
 
-void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
-            const char* mode) {
+void Report(u64 tick_freq, u64 counters_last[kCounterCount], const char* mode) {
+  static u64 last_read = 0;
+  const u64 read_at = armGetSystemTick();
+  const u64 elapsed_ticks = last_read ? read_at - last_read : 1;
+  last_read = read_at;
   const double seconds = double(elapsed_ticks) / double(tick_freq);
 
   u64 counters_now[kCounterCount];
@@ -1161,7 +1164,7 @@ void ProfilerMain(void*) {
 
   // A short first report just to set the starting CPU time.
   u64 report_start = armGetSystemTick();
-  Report(1, tick_freq, counters_last, "startup");
+  Report(tick_freq, counters_last, "startup");
   mutexUnlock(&g_file_mutex);
   report_start = armGetSystemTick();
 
@@ -1227,7 +1230,7 @@ void ProfilerMain(void*) {
     if (now - report_start >= kReportSeconds * tick_freq) {
       svcSetThreadPriority(CUR_THREAD_HANDLE, kReportPriority);
       mutexLock(&g_file_mutex);
-      Report(now - report_start, tick_freq, counters_last, ModeAt(mode_index).name);
+      Report(tick_freq, counters_last, ModeAt(mode_index).name);
       mutexUnlock(&g_file_mutex);
       svcSetThreadPriority(CUR_THREAD_HANDLE, kSamplerPriority);
       if (g_ab_active.load(std::memory_order_relaxed)) {
