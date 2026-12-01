@@ -16,6 +16,9 @@
 
 REXCVAR_DEFINE_INT32(gtav_switch_present_interval, 0, "GTAV",
                      "Vblanks each presented frame stays on screen on Switch (0 = the window's default)");
+REXCVAR_DEFINE_UINT32(gtav_switch_handheld_config, 0x92220007, "GTAV",
+                      "Horizon performance configuration requested for handheld mode at start (0x92220007 = GPU "
+                      "460.8 MHz with memory 1600 MHz; 0 = keep the system's)");
 REXCVAR_DEFINE_STRING(gtav_io_bench_file, "", "GTAV",
                       "Diagnostic (Switch): 10 s after start, time 64 KB reads of this SD file (sdmc:/...) through "
                       "pread and through fsFileRead, alternating, and log both");
@@ -32,6 +35,21 @@ namespace gtav::switch_compat {
 
 void ApplyPresentInterval() {
   RexSwitchPerfIntervalSwap(unsigned(std::max(0, REXCVAR_GET(gtav_switch_present_interval))));
+}
+
+void ApplyHandheldConfiguration() {
+  const uint32_t config = REXCVAR_GET(gtav_switch_handheld_config);
+  if (!config) {
+    return;
+  }
+  if (Result rc = apmInitialize(); R_FAILED(rc)) {
+    REXLOG_WARN("apm: service unavailable (0x{:X}), handheld clocks left to the system", rc);
+    return;
+  }
+  uint32_t before = 0;
+  apmGetPerformanceConfiguration(ApmPerformanceMode_Normal, &before);
+  const Result rc = apmSetPerformanceConfiguration(ApmPerformanceMode_Normal, config);
+  REXLOG_INFO("apm: handheld configuration 0x{:08X} -> 0x{:08X} (result 0x{:X})", before, config, rc);
 }
 
 namespace {

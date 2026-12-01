@@ -88,6 +88,7 @@ class GtavApp : public rex::ReXApp {
                                     30.0);
 #if defined(__SWITCH__)
     gtav::switch_compat::ApplyPresentInterval();
+    gtav::switch_compat::ApplyHandheldConfiguration();
     gtav::switch_compat::StartIoBench();
 #endif
 #if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
