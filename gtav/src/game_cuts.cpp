@@ -292,6 +292,16 @@ REX_HOOK_RAW(sub_835273D8) {
 
 REX_EXTERN(__imp__sub_82927BE0);
 REX_HOOK_RAW(sub_82927BE0) {
+  if (const int32_t slow = REXCVAR_GET(gtav_slow_call_ms); slow > 0 && !REXCVAR_GET(gtav_game_cpu_times)) {
+    const uint32_t thread = ctx.r3.u32;
+    const auto at = std::chrono::steady_clock::now();
+    __imp__sub_82927BE0(ctx, base);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - at).count();
+    if (ms > slow)
+      REXLOG_INFO("[game-cpu] slow script {} {:.1f} ms", reinterpret_cast<const char*>(base + thread + gtav::kScriptName),
+                  ms);
+    return;
+  }
   if (!REXCVAR_GET(gtav_game_cpu_times)) {
     __imp__sub_82927BE0(ctx, base);
     return;
