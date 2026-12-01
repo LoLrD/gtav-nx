@@ -181,17 +181,21 @@ struct Sample {
 };
 
 /*
- * Long frame windows. The renderer calls RexSwitchPerfHitch with the interval of every frame over
- * 45 ms; the report separates the samples taken inside those intervals and says what each thread was
- * doing right then (section "during the hitches"). Only works with stacks_profile.flag.
+ * Long frame windows. The present wrapper calls RexSwitchPerfHitch with every interval between two
+ * presents over kHitchNs; the report separates the samples taken inside those intervals and says what
+ * each thread was doing right then (section "during the hitches"). Only works with stacks_profile.flag.
  */
 constexpr size_t kMaxHitches = 256;
+constexpr u64 kHitchNs = 100000000ULL;
+constexpr u64 kStallNs = 50000000ULL;
+constexpr size_t kThreadsPerStallTick = 4;
 struct WindowHitch {
   u64 start;
   u64 end;
 };
 WindowHitch g_hitches[kMaxHitches];
 std::atomic<u32> g_num_hitches{0};
+std::atomic<u64> g_last_present{0};
 Sample g_samples[kMaxSamples];
 size_t g_sample_count = 0;
 
@@ -830,7 +834,8 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
         auto it = std::upper_bound(v.begin(), v.end(), t, [](u64 x, const WindowHitch& w) { return x < w.start; });
         return it != v.begin() && t <= (it - 1)->end;
       };
-      std::fprintf(f, "\n== during the hitches: %u frames over 45 ms (%.0f ms in total) ==\n", nt, ms_total);
+      std::fprintf(f, "\n== during the hitches: %u frames over %llu ms (%.0f ms in total) ==\n", nt,
+                   static_cast<unsigned long long>(kHitchNs / 1000000ULL), ms_total);
       for (size_t i : order) {
         std::vector<u64> pcs;
         std::vector<const Sample*> all;
@@ -1145,11 +1150,15 @@ void ProfilerMain(void*) {
 
   size_t rr = 0;
   size_t mode_index = 0;
+  const u64 stall_ticks = kStallNs * tick_freq / kSecondNs;
   while (true) {
     __real_svcSleepThread(sample_stacks ? kSampleIntervalNs : kPassiveIntervalNs);
 
+    const u64 last_present = g_last_present.load(std::memory_order_relaxed);
+    const size_t per_tick =
+        last_present && armGetSystemTick() - last_present > stall_ticks ? kThreadsPerStallTick : kThreadsPerTick;
     size_t taken = 0;
-    for (size_t tries = 0; sample_stacks && tries < kMaxThreads && taken < kThreadsPerTick; ++tries) {
+    for (size_t tries = 0; sample_stacks && tries < kMaxThreads && taken < per_tick; ++tries) {
       const size_t idx = rr;
       rr = (rr + 1) % kMaxThreads;
       Slot& s = g_slots[idx];
@@ -1393,6 +1402,7 @@ static const char* WindowCallName(u32 call) {
 std::atomic<unsigned> g_interval_swap{0};
 
 void RexSwitchPerfCount(unsigned id);
+void RexSwitchPerfHitch(u64 start, u64 end);
 
 Result __wrap_nwindowQueueBuffer(NWindow* nw, s32 slot, const NvMultiFence* fence) {
   const u64 from = armGetSystemTick();
@@ -1405,6 +1415,9 @@ Result __wrap_nwindowQueueBuffer(NWindow* nw, s32 slot, const NvMultiFence* fenc
   Note(kQueueBuffer, from);
   if (R_SUCCEEDED(rc)) {
     RexSwitchPerfCount(0);
+    const u64 now = armGetSystemTick();
+    const u64 last = g_last_present.exchange(now, std::memory_order_relaxed);
+    if (last && now - last > kHitchNs * armGetSystemTickFreq() / kSecondNs) RexSwitchPerfHitch(last, now);
   }
   if (R_FAILED(rc)) {
     // cur_slot from before the call: a mismatch with slot means the WSI queued an image it had not dequeued.
