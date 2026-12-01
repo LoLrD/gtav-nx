@@ -45,6 +45,7 @@ constexpr Mask kFwd = kAll & ~kTemp;  // r3-r10, f1-f13, lr and v0-v13 are forwa
 constexpr Mask kR3 = 1u;
 constexpr Mask kF1 = Mask{1} << 8;
 constexpr Mask kV1 = Mask{1} << (kV0 + 1);
+constexpr Mask kVec = kAll & ~((Mask{1} << kV0) - 1);
 
 const char* const kRegName[kNR] = {"r3",  "r4",  "r5",  "r6",  "r7",  "r8",  "r9", "r10", "f1",  "f2",
                                    "f3",  "f4",  "f5",  "f6",  "f7",  "f8",  "f9", "f10", "f11", "f12",
@@ -848,6 +849,10 @@ void Evaluate(Pass& P, int fi, EvalResult& r, bool direct) {
   }
   r.newpar = H[0];
   r.newld = A[0] & ~H[0];
+  if (P.IsNative(fi)) {  // project-written entries read vector arguments from ctx: callers store them
+    r.newld |= r.newpar & kVec;
+    r.newpar &= ~kVec;
+  }
   r.newfw = r.newld;
   for (const Site& st : s.calls) {
     if (st.callee == -1)
