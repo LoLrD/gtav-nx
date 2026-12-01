@@ -205,6 +205,8 @@ size_t g_sample_count = 0;
  */
 std::atomic<bool> g_pause_busy{false};
 
+Mutex g_file_mutex;
+
 std::atomic<u64> g_counters[kCounterCount];
 
 /*
@@ -1120,6 +1122,7 @@ void ProfilerMain(void*) {
 
   // Invasive sampling is only enabled explicitly, for diagnostics.
   // The normal mode keeps FPS, CPU and counters, without stopping the game.
+  mutexLock(&g_file_mutex);
   bool sample_stacks = false;
   if (FILE* flag = std::fopen(StackFlagPath().c_str(), "r")) {
     sample_stacks = true;
@@ -1146,6 +1149,7 @@ void ProfilerMain(void*) {
   // A short first report just to set the starting CPU time.
   u64 report_start = armGetSystemTick();
   Report(1, tick_freq, counters_last, "startup");
+  mutexUnlock(&g_file_mutex);
   report_start = armGetSystemTick();
 
   size_t rr = 0;
@@ -1208,7 +1212,9 @@ void ProfilerMain(void*) {
     // Once per second, FPS and resolution for the overlay (the profile report runs every 10 s).
     overlay.Step(now, tick_freq, true);
     if (now - report_start >= kReportSeconds * tick_freq) {
+      mutexLock(&g_file_mutex);
       Report(now - report_start, tick_freq, counters_last, ModeAt(mode_index).name);
+      mutexUnlock(&g_file_mutex);
       if (g_ab_active.load(std::memory_order_relaxed)) {
         mode_index = (mode_index + 1) % ModeCount();
         g_skip_mask.store(ModeAt(mode_index).mask, std::memory_order_relaxed);
@@ -1616,6 +1622,8 @@ void RexSwitchPerfHitch(u64 start, u64 end) {
     g_hitches[i] = {start, end};
   }
 }
+
+void RexSwitchPerfStop(void) { mutexLock(&g_file_mutex); }
 
 void RexSwitchPerfExclusiveCore(int core) {
   // 10 + K: core K, light guest threads allowed on it too.

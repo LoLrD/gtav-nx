@@ -32,6 +32,7 @@ extern "C" {
 extern u32 __nx_applet_exit_mode;
 NX_NORETURN void __libnx_exit(int rc);
 void RexSwitchPerfSetLabel(const char* label);
+void RexSwitchPerfStop(void);
 }
 #endif
 #ifdef _WIN32
@@ -279,6 +280,7 @@ void QuitNow(rex::Runtime* runtime) {
   rex::FlushLogging();
   std::fflush(nullptr);
 #if defined(__SWITCH__)
+  RexSwitchPerfStop();
   __nx_applet_exit_mode = 1;
   __libnx_exit(0);
 #else

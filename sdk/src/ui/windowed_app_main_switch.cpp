@@ -25,6 +25,7 @@ extern "C" {
 // libnx runtime internals used for the exit below.
 extern u32 __nx_applet_exit_mode;
 NX_NORETURN void __libnx_exit(int rc);
+void RexSwitchPerfStop(void);
 }
 
 namespace {
@@ -51,6 +52,7 @@ namespace {
   REXLOG_INFO("Switch: exiting process ({})", result);
   rex::FlushLogging();
   std::fflush(nullptr);
+  RexSwitchPerfStop();
   __nx_applet_exit_mode = 1;
   __libnx_exit(result);
 }

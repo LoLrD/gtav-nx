@@ -53,6 +53,7 @@ extern "C" {
 extern u32 __nx_applet_exit_mode;
 NX_NORETURN void __libnx_exit(int rc);
 void RexSwitchNeonProbe(void);
+void RexSwitchPerfStop(void);
 const char* RexSwitchCodeBlocksReport(void) __attribute__((weak));
 }
 #endif
@@ -579,6 +580,7 @@ void ReXApp::OnClosing(ui::UIEvent& e) {
   // occurred"): with __nx_applet_exit_mode = 1, libnx closes the services and
   // sends ISelfController::Exit. See windowed_app_main_switch.cpp.
   std::fflush(nullptr);
+  RexSwitchPerfStop();
   __nx_applet_exit_mode = 1;
   __libnx_exit(0);
 #else
