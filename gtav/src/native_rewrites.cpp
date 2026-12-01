@@ -69,13 +69,11 @@ REX_EXTERN(__imp__sub_8378DEF8);
 REX_EXTERN(__imp__sub_83773B60);
 REX_EXTERN(__imp__sub_8378D940);
 REX_EXTERN(__imp__sub_8378DAE0);
-REX_EXTERN(__imp__sub_8341DAA0);
 REX_EXTERN(__imp__sub_8329BDA0);
 REX_EXTERN(__imp__sub_8315B8D0);
 REX_EXTERN(__imp__sub_83420D18);
 REX_EXTERN(__imp__sub_831665D8);
 REX_EXTERN(__imp__sub_83441C48);
-REX_EXTERN(__imp__sub_83585DE8);
 REX_EXTERN(sub_826B9248);
 REX_EXTERN(__imp__sub_8358AE80);
 REX_EXTERN(__imp__sub_83442200);
@@ -87,6 +85,9 @@ REX_EXTERN(__imp__sub_831BB3D8);
 REX_EXTERN(__imp__sub_83449860);
 extern "C" uint8_t rex_dcbt_prefetch_mode;
 extern "C" uint64_t __orig_fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void __orig_fast_sub_8341DAA0(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                        uint64_t p_r5);
+extern "C" uint64_t __orig_fast_sub_83585DE8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4);
 extern "C" uint64_t __orig_fast_sub_83587E50(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3);
 REX_EXTERN(sub_822174F8);
 REX_EXTERN(sub_82303FC0);
@@ -711,18 +712,26 @@ void Curve3(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-REX_HOOK_RAW(sub_8341DAA0) {
+void Curve3Original(PPCContext& ctx, uint8_t* base) {
+  __orig_fast_sub_8341DAA0(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64);
+}
+
+extern "C" void __fast_sub_8341DAA0(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                    uint64_t p_r5) {
 #if defined(__aarch64__)
-  if (Enabled(REXCVAR_GET(gtav_nr_anim)) && Load32(base, ctx.r4.u32 + 8) != 0) {
+  if (Enabled(REXCVAR_GET(gtav_nr_anim)) && Load32(base, uint32_t(p_r4) + 8) != 0) {
+    ctx.r3.u64 = p_r3;
+    ctx.r4.u64 = p_r4;
+    ctx.r5.u64 = p_r5;
     if (CheckNow()) [[unlikely]] {
-      Differential(g_curve3, ctx, base, __imp__sub_8341DAA0, {{ctx.r3.u32 & ~15u, 16}}, SameResult, Curve3);
+      Differential(g_curve3, ctx, base, Curve3Original, {{ctx.r3.u32 & ~15u, 16}}, SameResult, Curve3);
       return;
     }
     Curve3(ctx, base);
     return;
   }
 #endif
-  __imp__sub_8341DAA0(ctx, base);
+  __orig_fast_sub_8341DAA0(ctx, base, p_r3, p_r4, p_r5);
 }
 
 namespace {
@@ -1942,18 +1951,24 @@ void Bound83585DE8(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-REX_HOOK_RAW(sub_83585DE8) {
+void BoundOriginal(PPCContext& ctx, uint8_t* base) {
+  ctx.r3.u64 = __orig_fast_sub_83585DE8(ctx, base, ctx.r3.u64, ctx.r4.u64);
+}
+
+extern "C" uint64_t __fast_sub_83585DE8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4) {
 #if defined(__aarch64__)
   if (Enabled(REXCVAR_GET(gtav_nr_bound))) {
+    ctx.r3.u64 = p_r3;
+    ctx.r4.u64 = p_r4;
     if (CheckNow() && !(Load32(base, ctx.r3.u32 + 268) & 1)) [[unlikely]] {
-      Differential(g_bound, ctx, base, __imp__sub_83585DE8, {}, SameResult, Bound83585DE8);
-      return;
+      Differential(g_bound, ctx, base, BoundOriginal, {}, SameResult, Bound83585DE8);
+      return ctx.r3.u64;
     }
     Bound83585DE8(ctx, base);
-    return;
+    return ctx.r3.u64;
   }
 #endif
-  __imp__sub_83585DE8(ctx, base);
+  return __orig_fast_sub_83585DE8(ctx, base, p_r3, p_r4);
 }
 
 namespace {
