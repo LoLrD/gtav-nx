@@ -6,8 +6,9 @@ original Nintendo Switch. No emulator. A Switch branch of
 [gtav-recomp](https://github.com/andrewnakas/gtav-recomp).
 
 > [!WARNING]
-> **The port is not finished.** It boots and plays through the prologue and the first mission at
-> 17-25 fps on stock clocks, with rendering problems. Performance is being worked on.
+> **The port is not finished.** It boots, plays the prologue and the first mission, and free roam
+> in Los Santos runs at 25-29 fps on stock clocks with 30% traffic and lower with full traffic. A
+> few rendering problems remain. The goal is a stable 30 fps without overclocking.
 
 **No game is included, ever.** Not in this repository, not in any release. You bring your own
 Xbox 360 discs and title update; everything made from them (the recompiled code, the game files,
@@ -26,28 +27,41 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 | Area | State |
 | --- | --- |
 | Boot, menus | Work |
-| Gameplay | Prologue and the first mission play through |
-| Rendering | deko3d renderer from the game's translated shaders, scene at 640x360 upscaled to 720p with FSR. The sky flickers outdoors. A flat strip of road sometimes covers the ground outdoors |
-| Audio | Works, with quiet sources cut |
+| Gameplay | Prologue, the first mission and free roam in Los Santos |
+| Rendering | deko3d renderer from the game's translated shaders, scene at 640x360 upscaled to 720p. Rain particles draw. The sky flickers outdoors. A flat strip of road sometimes covers the ground outdoors |
+| Audio | Works, with sources quieter than -48 dB cut, raised 9 dB over the game's level with soft peak limiting |
 | Saving | Fixed in code, not confirmed on the console |
 | Memory | Stable around 1.9 GB of the 3.2 GB a homebrew gets |
+| Settings | L+R+Minus opens the port's menu: resolution, sharpening, traffic and population, world detail |
 
 ## Performance
 
-Handheld, stock clocks (CPU 1020 MHz, GPU 460.8 MHz), three cores. The goal is a stable 30 fps
-without overclocking.
+Handheld, stock clocks: CPU 1020 MHz on three cores, GPU 460.8 MHz, memory 1600 MHz. The port asks
+Horizon for Nintendo's own handheld profile with these GPU and memory clocks (`0x92220007`) at
+start; nothing is overclocked.
 
-| Place | Draws | fps | GPU per frame | Render thread |
-| --- | --- | --- | --- | --- |
-| Prologue, bank | 500-750 | 30 | 25.5-29 ms | 11-17 ms |
-| Prologue, street | 450-1070 | 17-21 | 39-43 ms | 16-18 ms |
-| Los Santos | | not measured | | |
+| Place | fps |
+| --- | --- |
+| Legion Square, standing | 30 |
+| City drive on autopilot (`tools/console-test/bench_city.txt`), 30% traffic | 25-29 |
+| Free roam, 100% traffic | 19-23 |
 
-Scene at 640x360 with FSR; per-pass GPU timing was on in these runs, which costs some time itself.
-The GPU is the limit outdoors. The street frame is 7.5 ms of G-buffer, 5 ms (up to 17) of a
-multisampled 560-wide pass, 5.7 ms of FSR, 4-5 ms of deferred lighting and 3-4 ms of post effects.
-deko3d's Zcull and depth compression are settings (`gtav_deko3d_zcull`,
-`gtav_deko3d_depth_compression`), off until they are measured.
+The city is CPU-bound: all three cores are busy, about 110 ms of CPU time per frame across them,
+and close to half of it is waiting on memory (memory at 2333 MHz alone gives 12-21% more frames).
+The GPU takes 28-31 ms of the 33 ms frame, which is the second limit. deko3d's Zcull and depth
+compression are settings (`gtav_deko3d_zcull`, `gtav_deko3d_depth_compression`), off until they are
+measured.
+
+What brought it here, in short:
+
+- generated code passes values, the stack pointer and v0-v13 in registers between functions, and
+  splits D-form base and displacement so the compiler can pair loads;
+- hand-written ARM64 versions of hot game functions (scene traversal and culling, occlusion tests,
+  animation, the voice mixer and resampler, memcpy and memset), each checked against the
+  recompiled original by a differential mode (`gtav_nr_check`);
+- the draw capture compares and copies only the registers and constants the renderer reads, and
+  XMA frames are decoded once and cached;
+- PGO and LTO on the console build.
 
 ## Building
 
@@ -61,7 +75,9 @@ On macOS or Linux with CMake, Ninja, clang, Python 3 and Docker:
    `cmake -S gtav -B build/mac -G Ninja -DCMAKE_BUILD_TYPE=Release -DREXSDK_DIR=$PWD/sdk`, then
    `cmake --build build/mac`.
 5. Build the NRO: `LTO=ON tools/build_nro.sh`. Without `LTO` a renderer change relinks in under a
-   minute.
+   minute. A profile-guided build takes a profile from the console first: `PGO=GENERATE
+   tools/build_nro.sh`, play about 15 minutes, `tools/console-test/pgo_fetch.sh`, then
+   `PGO=USE LTO=ON tools/build_nro.sh`.
 6. Build the deko3d shaders and pack them into one file. The compiler is uam with the scheduling fixes of
    [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (devkitPro's uam
    pairs instructions for dual issue, and its Maxwell barriers race at block ends):
@@ -74,8 +90,9 @@ On macOS or Linux with CMake, Ninja, clang, Python 3 and Docker:
    `tools/console-test/deploy.sh --dk` (the NRO, `gtav/gtav_switch.toml` and `dk.pack`).
 
 `tools/console-test/bench.txt` is a script the game runs by itself (`gtav_bench_script`): it goes
-to fixed spots, compares settings in an A/B sweep and quits. `tools/console-test/collect.sh NAME`
-fetches the logs and prints the sweep as a table.
+to fixed spots, compares settings in an A/B sweep and quits. `bench_city.txt` drives the same
+route through Los Santos on autopilot every time, for comparing builds.
+`tools/console-test/collect.sh NAME` fetches the logs and prints the sweep as a table.
 
 ## Credits
 
