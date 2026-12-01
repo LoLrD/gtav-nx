@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -41,6 +43,9 @@ REXCVAR_DEFINE_BOOL(gtav_nr_bound, true, "GTAV", "Native sphere against box over
 REXCVAR_DEFINE_BOOL(gtav_nr_pack, true, "GTAV", "Native packed-element sphere culling into a bitmask (sub_8358AE80)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack_lengths, true, "GTAV",
                     "Native packed-element sphere culling that also writes the distances (sub_8358B310)");
+REXCVAR_DEFINE_BOOL(gtav_nr_dispatch, true, "GTAV",
+                    "Native per-entity scan phase dispatcher of scene traversal (sub_83594868): phase mask tests and "
+                    "the result record, the phase visibility tests stay the game's");
 REXCVAR_DEFINE_BOOL(gtav_nr_gather, true, "GTAV",
                     "Native skeleton local-pose gather and hierarchy transform (sub_83442200)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pow, true, "GTAV", "Native powf that evaluates only the lane it returns (sub_822F4E48)");
@@ -91,6 +96,22 @@ extern "C" void __orig_fast_sub_8341DAA0(PPCContext& __restrict ctx, uint8_t* ba
                                         uint64_t p_r5);
 extern "C" uint64_t __orig_fast_sub_83585DE8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4);
 extern "C" uint64_t __orig_fast_sub_83587E50(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3);
+extern "C" uint64_t __orig_fast_sub_83594868(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                            uint64_t p_r5, uint64_t p_r6, uint64_t p_r7, uint64_t p_r8, uint64_t p_r9);
+extern "C" uint64_t __fast_sub_835882D8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                       uint64_t p_r5, uint64_t p_r1);
+extern "C" uint64_t __fast_sub_835884C0(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                       uint64_t p_r5, uint64_t p_r1);
+extern "C" uint64_t __fast_sub_83588880(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                       uint64_t p_r5, uint64_t p_r1);
+extern "C" uint64_t __fast_sub_83593DE8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                       uint64_t p_r5, uint64_t p_r1);
+extern "C" uint64_t __fast_sub_83593FC8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                       uint64_t p_r5, uint64_t p_r6, uint64_t p_r1);
+extern "C" uint64_t __fast_sub_83588B58(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                       uint64_t p_r5, uint64_t p_r6, uint64_t p_r1);
+extern "C" uint64_t __fast_sub_83588A40(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                       uint64_t p_r5, uint64_t p_r6, uint64_t p_r1);
 extern "C" void __orig_fast_sub_8358B310(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
                                         uint64_t p_r5, uint64_t p_r6, uint64_t p_r7);
 REX_EXTERN(sub_822174F8);
@@ -180,11 +201,12 @@ Stat g_resample{"resample sub_831BB3D8"};
 Stat g_matquat{"matrix to quaternion sub_8221E350"};
 Stat g_anim_copy{"anim pose sub_83449860"};
 Stat g_pack_lengths{"pack with distances sub_8358B310"};
+Stat g_dispatch{"scan dispatch sub_83594868"};
 
-std::array<Stat*, 21> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,      &g_memset128, &g_curve3,    &g_unpack,
-                              &g_volume,  &g_quat,      &g_cull,        &g_blend,     &g_bound,     &g_pack,
-                              &g_gather,  &g_pow,       &g_lzx,         &g_vs_consts, &g_ps_consts, &g_resample,
-                              &g_matquat, &g_anim_copy, &g_pack_lengths};
+std::array<Stat*, 22> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,    &g_unpack,
+                              &g_volume,  &g_quat,      &g_cull,         &g_blend,     &g_bound,     &g_pack,
+                              &g_gather,  &g_pow,       &g_lzx,          &g_vs_consts, &g_ps_consts, &g_resample,
+                              &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -3546,6 +3568,290 @@ extern "C" uint64_t __fast_sub_83587E50(PPCContext& __restrict ctx, uint8_t* bas
   if (Enabled(REXCVAR_GET(gtav_nr_publish)) && PublishRunnable(base, uint32_t(p_r3))) [[likely]]
     return Publish83587E50(base, p_r3);
   return __orig_fast_sub_83587E50(ctx, base, p_r3);
+}
+
+#if defined(__aarch64__)
+
+namespace {
+
+constexpr uint32_t kScanBitTable = 0x83E2BBD0u;
+constexpr uint32_t kScanGlobalFlags = 0x839C9A60u;
+constexpr uint32_t kScanKeyScale = 0x82001458u;
+constexpr uint32_t kScanKeyBias = 0x820CCE2Cu;
+
+inline void ScanPut32(uint8_t* base, uint32_t a, uint32_t v) {
+  v = __builtin_bswap32(v);
+  std::memcpy(Host(base, a), &v, 4);
+}
+
+inline void ScanPut32Card(uint8_t* base, uint32_t a, uint32_t v) {
+  ScanPut32(base, a, v);
+  MarkCards(base, a, 4);
+}
+
+inline float ScanFloat(uint8_t* base, uint32_t a) { return std::bit_cast<float>(Load32(base, a)); }
+
+inline uint32_t ScanShl(uint32_t v, uint32_t s) { return (s & 0x20) ? 0u : v << (s & 0x1F); }
+
+inline uint32x4_t ScanHits(uint8_t* base, uint32_t bits, uint32_t mask) {
+  return vtstq_u32(vld1q_u32(reinterpret_cast<const uint32_t*>(Host(base, mask & ~15u))),
+                   vld1q_u32(reinterpret_cast<const uint32_t*>(Host(base, bits & ~15u))));
+}
+
+inline bool ScanAllSet(uint32x4_t hits, uint32x4_t keep) { return vminvq_u32(vorrq_u32(hits, keep)) == 0xFFFFFFFFu; }
+
+inline simde__m128 ScanGuestPs(uint8_t* base, uint32_t a) {
+  return simde_mm_castsi128_ps(
+      simde_mm_shuffle_epi8(simde_mm_loadu_si128(reinterpret_cast<const simde__m128i*>(Host(base, a & ~15u))),
+                            simde_mm_load_si128(reinterpret_cast<const simde__m128i*>(VectorMaskL))));
+}
+
+inline void ScanPutGuestPs(uint8_t* base, uint32_t a, simde__m128 v) {
+  simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(Host(base, a & ~15u)),
+                        simde_mm_shuffle_epi8(simde_mm_castps_si128(v),
+                                              simde_mm_load_si128(reinterpret_cast<const simde__m128i*>(VectorMaskL))));
+}
+
+bool ScanTooFar(PPCContext& ctx, uint8_t* base, uint32_t phase, uint32_t entity, uint32_t scratch) {
+  ctx.fpscr.enableFlushMode();
+  const simde__m128 d = simde_mm_sub_ps(ScanGuestPs(base, entity + 16), ScanGuestPs(base, phase + 224));
+  ScanPutGuestPs(base, scratch, simde_mm_dp_ps(d, d, 0xEF));
+  ctx.fpscr.disableFlushModeUnconditional();
+  const double dist = double(ScanFloat(base, scratch));
+  const uint16_t kind = Load16(base, entity + 6);
+  const double limit = double(ScanFloat(base, phase + (kind == 1 ? 332u : kind == 4 ? 336u : 340u)));
+  return dist > limit;
+}
+
+struct ScanArgs {
+  uint32_t job, index, first, entity, fallback, masks, extra;
+};
+
+uint64_t ScanDispatch(PPCContext& ctx, uint8_t* base, uint64_t r3, const ScanArgs& a) {
+  const uint64_t r1_entry = ctx.r1.u64;
+  const uint32_t sp0 = ctx.r1.u32, sp = sp0 - 368;
+  ScanPut32(base, sp, sp0);
+  ScanPut32(base, sp0 + 84, a.extra);
+  if (!Load32(base, a.entity)) return r3;
+  const uint32_t low = Load32(base, sp + 92) & 0xFFu;
+  uint32_t r20 = Load32(base, sp + 88) & 0xFF000000u;
+  const uint32_t job_flags = Load32(base, a.job + 1408);
+  ScanPut32(base, sp + 92, low);
+  ScanPut32(base, sp + 88, r20);
+  ScanPut32(base, sp + 80, a.first + (a.index << 2));
+  r3 = job_flags & 1;
+  if (r3) ScanPut32(base, sp + 92, low | 0x40000u);
+  const uint8x16_t v1 = vld1q_u8(ctx.v1.u8);
+  const uint32x4_t keep = vreinterpretq_u32_u8(vextq_u8(vrev64q_u8(v1), vrev64q_u8(v1), 8));
+  const uint32_t bits = kScanBitTable + ((a.index << 4) & 0x1F0u);
+  const uint32_t group = uint32_t(int32_t(a.index) >> 5) << 4;
+  bool listed = false, shared = false;
+  for (uint32_t k = 0; k < Load32(base, a.job + 100); ++k) {
+    const uint32_t extra = Load32(base, sp0 + 84);
+    const uint32_t mask = Load32(base, a.masks + 4 * k);
+    const uint32_t phase = Load32(base, a.job + 4 + 4 * k);
+    const uint32x4_t hits = ScanHits(base, bits, (mask ? mask : a.fallback) + group);
+    vst1q_u32(reinterpret_cast<uint32_t*>(Host(base, (mask ? sp + 128 : sp + 144) & ~15u)), hits);
+    if (ScanAllSet(hits, keep)) continue;
+    const uint32_t flags = Load32(base, phase + 268);
+    uint32_t result = 1;
+    bool culled = false;
+    uint32_t reloaded = 0;
+    if (flags & 4) {
+      culled = ScanAllSet(ScanHits(base, bits, group + extra), keep);
+      if (!culled) {
+        r3 = __fast_sub_835882D8(ctx, base, a.job, phase, a.entity, sp);
+        culled = (r3 & 0xFF) != 0;
+      }
+      if (!culled) {
+        const uint32_t now = Load32(base, a.job + 1408);
+        if ((now & 1) ? (flags >> 13) & 1 : (flags >> 12) & 1) {
+          r3 = __fast_sub_835884C0(ctx, base, a.job, phase, a.entity, sp);
+          culled = (r3 & 0xFF) != 0;
+        }
+      }
+      if (!culled) {
+        reloaded = Load32(base, phase + 268);
+        if ((reloaded & 0x4000) && (Load16(base, a.entity + 46) & 1))
+          culled = ScanTooFar(ctx, base, phase, a.entity, sp + 96);
+      }
+    } else {
+      r3 = __fast_sub_835882D8(ctx, base, a.job, phase, a.entity, sp);
+      culled = (r3 & 0xFF) != 0;
+      if (!culled) {
+        if (flags & 0x20000) {
+          r3 = __fast_sub_83593FC8(ctx, base, a.job, phase, a.entity, sp + 88, sp);
+          r20 = Load32(base, sp + 88);
+        } else if (flags & 0x40000) {
+          r3 = __fast_sub_83588B58(ctx, base, a.job, phase, a.entity, sp + 88, sp);
+          r20 = Load32(base, sp + 88);
+        } else if (flags & 0x80000) {
+          r3 = __fast_sub_83588A40(ctx, base, a.job, phase, a.entity, 3, sp);
+        } else {
+          r3 = __fast_sub_83588880(ctx, base, a.job, phase, a.entity, sp);
+        }
+        culled = (r3 & 0xFF) != 0;
+      }
+      if (!culled) {
+        const uint8_t lod = Host(base, phase + 344)[0];
+        const bool skip = lod != 255 && (Load16(base, a.entity + 10) & 0xF000u) == 0xB000u && (lod & 0x80);
+        if (!skip) {
+          const uint32_t now = Load32(base, a.job + 1408), again = Load32(base, phase + 268);
+          if ((now & 1) ? (again >> 13) & 1 : (again >> 12) & 1) {
+            r3 = __fast_sub_835884C0(ctx, base, a.job, phase, a.entity, sp);
+            culled = (r3 & 0xFF) != 0;
+          }
+        }
+      }
+      if (!culled) {
+        reloaded = Load32(base, phase + 268);
+        if ((reloaded & 0x4000) && (Load16(base, a.entity + 46) & 1))
+          culled = ScanTooFar(ctx, base, phase, a.entity, sp + 112);
+      }
+    }
+    if (culled) continue;
+    if ((Load32(base, kScanGlobalFlags) & 1) && !(Load32(base, a.job + 1408) & 1) && (reloaded & 0x18000)) {
+      r3 = __fast_sub_83593DE8(ctx, base, a.job, phase, a.entity, sp);
+      if (r3 & 0xFF) result = 3;
+    }
+    if (!(result & 2)) {
+      const uint32_t bit = Load32(base, phase + 256), phase_flags = Load32(base, phase + 268);
+      r20 = ((ScanShl(1, bit) | r20) & 0x00FFFFFFu) | (r20 & 0xFF000000u);
+      ScanPut32(base, sp + 88, r20);
+      if (!(phase_flags & 0x01000000u)) listed = true;
+    }
+    if (Load32(base, phase + 268) & 0x00800000u) shared = true;
+  }
+  ctx.r1.u64 = r1_entry;
+  if (!listed && !shared) return r3;
+  uint32_t word = Load32(base, sp + 92);
+  if (shared) word |= 0x80000u;
+  if (!listed) word |= 0x100000u;
+  if ((ScanShl(1, Load32(base, Load32(base, a.job + 160) + 256)) & r20 & 0x00FFFFFFu) &&
+      (Load32(base, a.job + 1408) & 2))
+    word |= 0x200000u;
+  const uint32_t owner = Load32(base, a.job);
+  const uint32_t h = Load16(base, a.entity + 10);
+  r3 = h >> 10;
+  word |= ((h >> 3) & 1) << 22 | ((h >> 1) & 1) << 23 | (r3 & 1) << 24;
+  if (!(Load32(base, owner + 9712) & r20 & 0x00FFFFFFu) &&
+      !(ScanShl(1, (h >> 4) & 7) & Load32(base, owner + 9708)))
+    return r3;
+  const uint32_t h2 = Load16(base, a.entity + 10);
+  const uint32_t slot = (h >> 4) & 7;
+  ctx.fpscr.disableFlushMode();
+  float f0 = ScanFloat(base, kPackConstA);
+  const float f10 = ScanFloat(base, Load32(base, a.job + 124) + (Load32(base, sp + 80) << 2));
+  r3 = (Load32(base, owner + ((((h2 >> 4) & 7) + 2419) << 2)) & 7) << 5 | ((h2 >> 11) & 0x1E) | (word & 0xFFFFFF01u);
+  ScanPut32(base, sp + 92, uint32_t(r3));
+  uint32_t near = 0;
+  if ((h2 & 0x70) == 0x50) {
+    const int64_t count = int32_t(Load16(base, a.entity + 8));
+    Store64At(base, sp + 80, uint64_t(count));
+    near = !(double(float(double(count))) > double(f0));
+  }
+  const int64_t count = int32_t(Load16(base, a.entity + 8));
+  Store64At(base, sp + 80, uint64_t(count));
+  const float f9a = ScanFloat(base, owner + ((slot + 2404) << 2));
+  float f13 = ScanFloat(base, kPackConstB);
+  const float f11a = float(double(count));
+  const float f12a = f9a * f11a;
+  if (near) f0 = f13;
+  f0 = f12a + f0;
+  if (!near) f13 = ScanFloat(base, owner + ((slot + 2412) << 2));
+  const float f9 = f0 - f13;
+  const uint32_t at = Load32(base, a.job + 136), records = Load32(base, a.job + 128);
+  ScanPut32Card(base, a.job + 136, at + 1);
+  const uint32_t record = (at << 4) + records;
+  const float f12 = ScanFloat(base, kScanKeyScale), f11 = ScanFloat(base, kScanKeyBias);
+  const float f8 = f10 - f9;
+  const float f7 = double(f8) >= 0.0 ? f10 : f9;
+  const uint32_t id = Load32(base, a.entity);
+  ScanPut32Card(base, record + 4, std::bit_cast<uint32_t>(f10));
+  ScanPut32Card(base, record, id);
+  const float f6 = f7 - f0;
+  const float f5 = double(f6) >= 0.0 ? f0 : f7;
+  const float f4 = f0 - f5;
+  const float f3 = f4 / f13;
+  const float f2 = fmaf(f3, f12, f11);
+  const double d2 = double(f2);
+  const int64_t f1 = std::isnan(d2)               ? int64_t(0x8000000000000000ULL)
+                     : d2 > double(LLONG_MAX) ? LLONG_MAX
+                                                : simde_mm_cvttsd_si64(simde_mm_load_sd(&d2));
+  Store64At(base, sp + 80, uint64_t(f1));
+  r20 = (Load32(base, sp + 84) & 0xFFu) << 24 | (r20 & 0x00FFFFFFu);
+  ScanPut32(base, sp + 88, r20);
+  r3 = Load64At(base, sp + 88);
+  Store64At(base, record + 8, r3);
+  MarkCards(base, record + 8, 8);
+  ctx.f1.s64 = f1;
+  if (Load32(base, a.job + 136) < 32) return r3;
+  ctx.r6.u64 = uint64_t(at) + 1;
+  ctx.f2.f64 = d2;
+  ctx.f3.f64 = double(f3);
+  ctx.f4.f64 = double(f4);
+  ctx.f5.f64 = double(f5);
+  ctx.f6.f64 = double(f6);
+  ctx.f7.f64 = double(f7);
+  ctx.f8.f64 = double(f8);
+  ctx.f9.f64 = double(f9);
+  ctx.f10.f64 = double(f10);
+  ctx.f11.f64 = double(f11);
+  ctx.f12.f64 = double(f12);
+  ctx.f13.f64 = double(f13);
+  ctx.r1.u32 = sp;
+  r3 = __fast_sub_83587E50(ctx, base, a.job);
+  ScanPut32Card(base, a.job + 136, 0);
+  ctx.r1.u64 = r1_entry;
+  return r3;
+}
+
+void ScanNative(PPCContext& ctx, uint8_t* base) {
+  ctx.r3.u64 = ScanDispatch(ctx, base, ctx.r3.u64,
+                            {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, ctx.r9.u32});
+}
+
+void ScanOriginal(PPCContext& ctx, uint8_t* base) {
+  ctx.r3.u64 = __orig_fast_sub_83594868(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64, ctx.r6.u64, ctx.r7.u64,
+                                        ctx.r8.u64, ctx.r9.u64);
+}
+
+bool ScanSame(const PPCContext& a, const PPCContext& b) {
+  return a.r3.u64 == b.r3.u64 && a.r1.u64 == b.r1.u64 && a.f1.u64 == b.f1.u64;
+}
+
+}  // namespace
+
+#endif
+
+extern "C" uint64_t __fast_sub_83594868(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                        uint64_t p_r5, uint64_t p_r6, uint64_t p_r7, uint64_t p_r8, uint64_t p_r9) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_dispatch))) [[likely]] {
+    if (CheckNow()) [[unlikely]] {
+      const uint32_t at = Load32(base, uint32_t(p_r3) + 136);
+      if (at + 1 < 32) {
+        ctx.r3.u64 = p_r3;
+        ctx.r4.u64 = p_r4;
+        ctx.r5.u64 = p_r5;
+        ctx.r6.u64 = p_r6;
+        ctx.r7.u64 = p_r7;
+        ctx.r8.u64 = p_r8;
+        ctx.r9.u64 = p_r9;
+        const uint32_t sp0 = ctx.r1.u32;
+        Differential(g_dispatch, ctx, base, ScanOriginal,
+                     {{sp0 - 368, 4}, {sp0 - 288, 80}, {sp0 + 84, 4}, {uint32_t(p_r3) + 136, 4},
+                      {Load32(base, uint32_t(p_r3) + 128) + (at << 4), 16}},
+                     ScanSame, ScanNative);
+        return ctx.r3.u64;
+      }
+    }
+    return ScanDispatch(ctx, base, p_r3,
+                        {uint32_t(p_r3), uint32_t(p_r4), uint32_t(p_r5), uint32_t(p_r6), uint32_t(p_r7),
+                         uint32_t(p_r8), uint32_t(p_r9)});
+  }
+#endif
+  return __orig_fast_sub_83594868(ctx, base, p_r3, p_r4, p_r5, p_r6, p_r7, p_r8, p_r9);
 }
 
 namespace gtav {
