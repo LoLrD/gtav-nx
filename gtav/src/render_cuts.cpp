@@ -41,6 +41,9 @@ REXCVAR_DEFINE_BOOL(gtav_light_shadow_draws, true, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_reflection_draws, true, "GTAV",
                     "Draw objects into the paraboloid reflection map (off: the map is still cleared, no environment reflections)");
 REXCVAR_DEFINE_BOOL(gtav_minimap, true, "GTAV", "Draw the minimap (off: no radar at all)");
+REXCVAR_DEFINE_INT32(gtav_reflection_scan_phase, 9, "GTAV",
+                     "Scene scan phase of the paraboloid reflection map: while gtav_reflection_draws is off it is left "
+                     "out of every traversal job, so no entity is tested or listed for it (-1 = keep it)");
 REXCVAR_DEFINE_BOOL(gtav_scene_fog_meshes, true, "GTAV",
                     "Draw the fog-lit forward meshes of the scene pass (callback 8270E2A8, one shader, ~65 draws "
                     "in the prologue bank with no visible change when off)");
@@ -74,8 +77,16 @@ constexpr float kLightShadowMaxWidth = 256.0f;
 constexpr float kSunCascadeWidth = 640.0f;
 constexpr uint32_t kTlsDrawList = 344;
 constexpr uint32_t kParaboloidShadowIndex = 1072;
+constexpr uint32_t kScanJobPhases = 1412;
 
 uint32_t Be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+void SetBe32(uint8_t* p, uint32_t v) {
+  p[0] = uint8_t(v >> 24);
+  p[1] = uint8_t(v >> 16);
+  p[2] = uint8_t(v >> 8);
+  p[3] = uint8_t(v);
+}
 
 std::string g_trace;
 uint32_t g_trace_events = 0;
@@ -325,4 +336,18 @@ REX_HOOK_RAW(sub_8270E2A8) {
 REX_HOOK_RAW(sub_826EC5E0) {
   if (gtav::g_current_dl == gtav::kDlParaboloidReflection && !REXCVAR_GET(gtav_reflection_draws) && gtav::Cut()) return;
   __imp__sub_826EC5E0(ctx, base);
+}
+
+extern "C" uint64_t __orig_fast_sub_835953F8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3);
+
+extern "C" uint64_t __fast_sub_835953F8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3) {
+  const int32_t phase = REXCVAR_GET(gtav_reflection_scan_phase);
+  if (phase < 0 || phase > 31 || REXCVAR_GET(gtav_reflection_draws) || !gtav::Cut())
+    return __orig_fast_sub_835953F8(ctx, base, p_r3);
+  uint8_t* at = base + uint32_t(p_r3) + gtav::kScanJobPhases;
+  const uint32_t phases = gtav::Be32(at);
+  gtav::SetBe32(at, phases & ~(1u << phase));
+  const uint64_t r3 = __orig_fast_sub_835953F8(ctx, base, p_r3);
+  gtav::SetBe32(at, phases);
+  return r3;
 }
