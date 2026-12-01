@@ -5654,6 +5654,7 @@ struct Backend::Impl {
   struct DrawMemo {
     DrawMemoKey key;
     uint64_t frame = ~0ull, used = 0;
+    uint32_t regs_at = ~0u;
     uint32_t words[32];
     uint32_t spec_words = 0, spec = 0, diag = 0, bind_count = 0;
     const LayoutMemo* decl = nullptr;
@@ -5704,7 +5705,7 @@ struct Backend::Impl {
       if (std::memcmp(&m.key, &k, offsetof(DrawMemoKey, elements)) != 0 ||
           std::memcmp(m.key.elements, d.elements, sizeof(VertexElement) * d.element_count) != 0)
         continue;
-      if (std::memcmp(m.key.regs, r, kRegShadowSize) == 0) {
+      if (m.regs_at == d.regs || regs::SameRendererReads(m.key.regs, r)) {
         m.used = ++draw_memo_uses;
         return &m;
       }
@@ -6214,6 +6215,7 @@ struct Backend::Impl {
     } else if (memo_try && diag == kDiagOff) {
       out.key = draw_memo_key;
       std::memcpy(out.key.regs, r, kRegShadowSize);
+      out.regs_at = d.regs;
       out.frame = frame;
       out.used = ++draw_memo_uses;
       ReplaceDrawMemo() = out;
