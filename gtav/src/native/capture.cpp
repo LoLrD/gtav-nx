@@ -281,8 +281,13 @@ void OnSetPixelShader(uint32_t, uint32_t shader) { g_bound.pixel_shader = shader
 static void FlushIndexedVertices();
 
 static uint32_t GuestPhysical(uint32_t virtual_address) {
+  thread_local uint32_t page = 1, physical_page = 0;
+  if ((virtual_address & ~0xFFFu) == page) return physical_page | (virtual_address & 0xFFF);
   uint32_t physical = REX_KERNEL_MEMORY()->GetPhysicalAddress(virtual_address);
-  return physical != UINT32_MAX ? physical : virtual_address & 0x1FFFFFFF;
+  physical = physical != UINT32_MAX ? physical : virtual_address & 0x1FFFFFFF;
+  page = virtual_address & ~0xFFFu;
+  physical_page = physical & ~0xFFFu;
+  return physical;
 }
 
 // Where the device writes its next PM4 packet: the ring, or a D3D command buffer being recorded.
