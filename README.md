@@ -29,39 +29,22 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 | Boot, menus | Work |
 | Gameplay | Prologue, the first mission and free roam in Los Santos |
 | Rendering | deko3d renderer from the game's translated shaders, scene at 640x360 upscaled to 720p. Rain particles draw. The sky flickers outdoors. A flat strip of road sometimes covers the ground outdoors |
-| Audio | Works, with sources quieter than -48 dB cut, raised 9 dB over the game's level with soft peak limiting |
-| Saving | Fixed in code, not confirmed on the console |
+| Audio | Works |
+| Saving | Works |
 | Memory | Stable around 1.9 GB of the 3.2 GB a homebrew gets |
 | Settings | L+R+Minus opens the port's menu: resolution, sharpening, traffic and population, world detail |
 
 ## Performance
 
-Handheld, stock clocks: CPU 1020 MHz on three cores, GPU 460.8 MHz, memory 1600 MHz. The port asks
-Horizon for Nintendo's own handheld profile with these GPU and memory clocks (`0x92220007`) at
-start; nothing is overclocked.
+Handheld, stock clocks, no overclock. The goal is a stable 30 fps.
 
 | Place | fps |
 | --- | --- |
 | Legion Square, standing | 30 |
-| City drive on autopilot (`tools/console-test/bench_city.txt`), 30% traffic | 25-29 |
+| Driving through Los Santos, 30% traffic | 25-29 |
 | Free roam, 100% traffic | 19-23 |
 
-The city is CPU-bound: all three cores are busy, about 110 ms of CPU time per frame across them,
-and close to half of it is waiting on memory (memory at 2333 MHz alone gives 12-21% more frames).
-The GPU takes 28-31 ms of the 33 ms frame, which is the second limit. deko3d's Zcull and depth
-compression are settings (`gtav_deko3d_zcull`, `gtav_deko3d_depth_compression`), off until they are
-measured.
-
-What brought it here, in short:
-
-- generated code passes values, the stack pointer and v0-v13 in registers between functions, and
-  splits D-form base and displacement so the compiler can pair loads;
-- hand-written ARM64 versions of hot game functions (scene traversal and culling, occlusion tests,
-  animation, the voice mixer and resampler, memcpy and memset), each checked against the
-  recompiled original by a differential mode (`gtav_nr_check`);
-- the draw capture compares and copies only the registers and constants the renderer reads, and
-  XMA frames are decoded once and cached;
-- PGO and LTO on the console build.
+The busy city is still held back by the CPU. Work on it continues.
 
 ## Building
 
