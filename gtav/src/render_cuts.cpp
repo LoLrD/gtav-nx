@@ -61,6 +61,7 @@ REX_EXTERN(__imp__sub_835F7E68);
 REX_EXTERN(__imp__sub_82740D58);
 REX_EXTERN(__imp__sub_82297D20);
 REX_EXTERN(__imp__sub_8270E2A8);
+REX_EXTERN(__imp__sub_826EC5E0);
 
 namespace gtav {
 namespace {
@@ -319,4 +320,9 @@ REX_HOOK_RAW(sub_82297D20) {
 REX_HOOK_RAW(sub_8270E2A8) {
   if (!REXCVAR_GET(gtav_scene_fog_meshes) && gtav::Cut()) return;
   __imp__sub_8270E2A8(ctx, base);
+}
+
+REX_HOOK_RAW(sub_826EC5E0) {
+  if (gtav::g_current_dl == gtav::kDlParaboloidReflection && !REXCVAR_GET(gtav_reflection_draws) && gtav::Cut()) return;
+  __imp__sub_826EC5E0(ctx, base);
 }
