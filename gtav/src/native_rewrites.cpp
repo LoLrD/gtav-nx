@@ -1474,7 +1474,9 @@ inline float32x4_t CullNmsub(float32x4_t a, float32x4_t b, float32x4_t c) {
       veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(a, b), c)), vdupq_n_u32(0x80000000u)));
 }
 
-inline float32x4_t CullRcp(float32x4_t a) { return vdivq_f32(vdupq_n_f32(1.0f), a); }
+inline float32x4_t CullRcp(float32x4_t a) {
+  return simde__m128_to_neon_f32(rex::ppc::vrefp_est(simde__m128_from_neon_f32(a)));
+}
 
 inline float32x4_t CullPerm99(float32x4_t b) {
   const float32x4_t t = vextq_f32(b, b, 1);
@@ -1857,7 +1859,7 @@ void Blend83441C48(PPCContext& ctx, uint8_t* base) {
     const float32x4_t q0 = BlendNear<0>(s, a0, b0, wt, flip), q1 = BlendNear<1>(s, a1, b1, wt, flip);
     const float32x4_t q2 = BlendNear<2>(s, a2, b2, wt, flip), q3 = BlendNear<3>(s, a3, b3, wt, flip);
     const float32x4_t len = BlendSums(vmulq_f32(q0, q0), vmulq_f32(q1, q1), vmulq_f32(q2, q2), vmulq_f32(q3, q3));
-    const float32x4_t r = vdivq_f32(s.one, vsqrtq_f32(len));
+    const float32x4_t r = simde__m128_to_neon_f32(rex::ppc::vrsqrtefp_est(simde__m128_from_neon_f32(len)));
     const float32x4_t e = BlendFloat(
         veorq_u32(BlendBits(vsubq_f32(vmulq_f32(half, vmulq_f32(len, vmulq_f32(r, r))), half)), vdupq_n_u32(0x80000000u)));
     const float32x4_t f = MulAdd(r, e, r);
