@@ -87,6 +87,7 @@ constexpr const char* kSettings[] = {
     "gtav_density",
     "gtav_pop_budget",
     "gtav_pop_range",
+    "gtav_ambient_traffic",
     "gtav_reflection_draws",
     "gtav_light_shadows",
     "gtav_light_shadow_draws",
@@ -406,9 +407,10 @@ struct Population {
   double density;
   int budget;
   double range;
+  bool traffic;
 };
 constexpr Population kPopulations[] = {
-    {"30 %", 0.3, 1, 0.8}, {"50 %", 0.5, 3, 1.0}, {"70 %", 0.7, 3, 1.0}, {"100 %", 1.0, 3, 1.0}};
+    {"30 %", 0.3, 1, 0.8, false}, {"50 %", 0.5, 3, 1.0, true}, {"70 %", 0.7, 3, 1.0, true}, {"100 %", 1.0, 3, 1.0, true}};
 
 struct SwitchChoices {
   int resolution = 4;
@@ -456,6 +458,7 @@ void ApplySwitch(const SwitchChoices& c) {
   rex::cvar::SetFlagByName("gtav_density", std::to_string(p.density));
   rex::cvar::SetFlagByName("gtav_pop_budget", std::to_string(p.budget));
   rex::cvar::SetFlagByName("gtav_pop_range", std::to_string(p.range));
+  SetBool("gtav_ambient_traffic", p.traffic);
   SetBool("gtav_reflection_draws", c.reflections);
   SetBool("gtav_light_shadows", c.lamp_shadows);
   SetBool("gtav_light_shadow_draws", c.lamp_shadows);

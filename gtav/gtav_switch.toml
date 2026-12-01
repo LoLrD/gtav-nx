@@ -54,6 +54,7 @@ gtav_pop_range = 0.8
 gtav_grass = false
 gtav_decals = true
 gtav_ambient_services = true
+gtav_ambient_traffic = false
 gtav_ambient_events = true
 gtav_native_fence_wait = true
 gtav_native_skip_alu_packets = true
