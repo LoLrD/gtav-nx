@@ -35,6 +35,9 @@ REXCVAR_DEFINE_STRING(gtav_script_throttle, "", "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_game_cpu_times, false, "GTAV",
                     "Diagnostic: log the CPU time per frame of the game's main thread systems, worker jobs and "
                     "scripts every 300 frames");
+REXCVAR_DEFINE_INT32(gtav_slow_call_ms, 0, "GTAV",
+                     "Diagnostic: log every call of a timed game system that takes longer than this many ms of wall "
+                     "time (0 = off)");
 REXCVAR_DEFINE_BOOL(gtav_game_cuts_ab, false, "GTAV",
                     "Diagnostic, with --gtav_game_cpu_times: the game cuts are on and off for alternate 300-frame "
                     "reports (an A/B under the same load)");
@@ -65,13 +68,14 @@ enum Slot {
   kPhysicsTask2,
   kGlassTask,
   kGlassTask2,
+  kLoadCaller,
   kSlots
 };
 
 constexpr const char* kSlotNames[kSlots] = {
     "frame",     "world",     "entities",  "physics",   "scripts",   "prerender",  "camera",     "anim.root",
     "anim.blend", "anim.clip", "anim.move", "anim.copy", "anim.comp", "anim.phys",  "scan",       "scan.ents",
-    "scan.setup", "scan.jobs", "phys.task", "phys.task2", "glass.task", "glass.task2"};
+    "scan.setup", "scan.jobs", "phys.task", "phys.task2", "glass.task", "glass.task2", "load.caller"};
 
 constexpr uint32_t kReportFrames = 300;
 constexpr uint32_t kPlayerInfo = 0x83AAC7E4;
@@ -163,8 +167,15 @@ uint64_t ProcessNs() {
 struct Timed {
   Slot slot;
   uint64_t at;
-  explicit Timed(Slot s) : slot(s), at(REXCVAR_GET(gtav_game_cpu_times) ? ThreadNs() : 0) {}
+  std::chrono::steady_clock::time_point wall_at{};
+  explicit Timed(Slot s) : slot(s), at(REXCVAR_GET(gtav_game_cpu_times) ? ThreadNs() : 0) {
+    if (REXCVAR_GET(gtav_slow_call_ms) > 0) wall_at = std::chrono::steady_clock::now();
+  }
   ~Timed() {
+    if (wall_at != std::chrono::steady_clock::time_point{}) {
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall_at).count();
+      if (ms > REXCVAR_GET(gtav_slow_call_ms)) REXLOG_INFO("[game-cpu] slow {} {:.1f} ms", kSlotNames[slot], ms);
+    }
     if (!at) return;
     g_ns[slot].fetch_add(ThreadNs() - at, std::memory_order_relaxed);
     g_calls[slot].fetch_add(1, std::memory_order_relaxed);
@@ -243,6 +254,7 @@ GTAV_TIMED_HOOK(833CE9D0, kPhysicsTask)
 GTAV_TIMED_HOOK(833CB750, kPhysicsTask2)
 GTAV_TIMED_HOOK(8316BFA8, kGlassTask)
 GTAV_TIMED_HOOK(831618C0, kGlassTask2)
+GTAV_TIMED_HOOK(827D6DD0, kLoadCaller)
 
 GTAV_ANIM_HOOK(8280FDA0)
 GTAV_ANIM_HOOK(827DDE80)
