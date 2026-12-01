@@ -48,6 +48,8 @@ REXCVAR_DEFINE_BOOL(gtav_nr_dispatch, true, "GTAV",
                     "the result record, the phase visibility tests stay the game's");
 REXCVAR_DEFINE_BOOL(gtav_nr_mix, true, "GTAV",
                     "Native voice mixer (sub_831CAF88): voice filter, fade and the ramped mix into the submix channels");
+REXCVAR_DEFINE_BOOL(gtav_nr_hiz, true, "GTAV",
+                    "Native occlusion test of a projected box against the 16x16-tile depth buffer (sub_83161530)");
 REXCVAR_DEFINE_BOOL(gtav_nr_gather, true, "GTAV",
                     "Native skeleton local-pose gather and hierarchy transform (sub_83442200)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pow, true, "GTAV", "Native powf that evaluates only the lane it returns (sub_822F4E48)");
@@ -118,6 +120,8 @@ extern "C" uint64_t __fast_sub_83588A40(PPCContext& __restrict ctx, uint8_t* bas
                                        uint64_t p_r5, uint64_t p_r6, uint64_t p_r1);
 extern "C" uint64_t __fast_sub_831C86F8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r1);
 extern "C" void __fast_sub_82210100(PPCContext& __restrict ctx, uint8_t* base, simde__m128i p_v1, simde__m128i p_v2);
+extern "C" void __orig_fast_sub_83161530(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                        uint64_t p_r5);
 extern "C" void __orig_fast_sub_8358B310(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
                                         uint64_t p_r5, uint64_t p_r6, uint64_t p_r7);
 REX_EXTERN(sub_822174F8);
@@ -209,11 +213,12 @@ Stat g_anim_copy{"anim pose sub_83449860"};
 Stat g_pack_lengths{"pack with distances sub_8358B310"};
 Stat g_dispatch{"scan dispatch sub_83594868"};
 Stat g_mix{"voice mix sub_831CAF88"};
+Stat g_hiz{"depth tile test sub_83161530"};
 
-std::array<Stat*, 23> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,    &g_unpack,
+std::array<Stat*, 24> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,    &g_unpack,
                               &g_volume,  &g_quat,      &g_cull,         &g_blend,     &g_bound,     &g_pack,
                               &g_gather,  &g_pow,       &g_lzx,          &g_vs_consts, &g_ps_consts, &g_resample,
-                              &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix};
+                              &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix,       &g_hiz};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -4163,3 +4168,175 @@ void NativeMix(PPCContext& ctx, uint8_t* base) {
 }
 
 }  // namespace gtav
+
+#if defined(__aarch64__)
+
+namespace {
+
+constexpr uint32_t kHizScaleA = 0x820450A8u;
+constexpr uint32_t kHizScaleB = 0x82001A6Cu;
+constexpr uint32_t kHizBiasA = 0x820A8EB0u;
+constexpr uint32_t kHizBiasB = 0x820A8EC0u;
+constexpr uint32_t kHizVisible = 0x82003B40u;
+constexpr uint32_t kHizMaxColumns = 64;
+
+inline simde__m128 HizMax(simde__m128 a, simde__m128 b) {
+  const simde__m128 n = simde_mm_cmpunord_ps(a, b);
+  return simde_mm_or_ps(simde_mm_andnot_ps(n, simde_mm_max_ps(a, b)), simde_mm_and_ps(n, simde_mm_add_ps(a, b)));
+}
+
+inline simde__m128 HizMin(simde__m128 a, simde__m128 b) {
+  const simde__m128 n = simde_mm_cmpunord_ps(a, b);
+  return simde_mm_or_ps(simde_mm_andnot_ps(n, simde_mm_min_ps(a, b)), simde_mm_and_ps(n, simde_mm_add_ps(a, b)));
+}
+
+inline simde__m128 HizSelect(simde__m128 a, simde__m128 b, simde__m128 mask) {
+  return simde_mm_or_ps(simde_mm_andnot_ps(mask, a), simde_mm_and_ps(mask, b));
+}
+
+inline simde__m128 HizSplatWord(uint8_t* base, uint32_t a) { return simde_mm_set1_ps(ScanFloat(base, a)); }
+
+template <int kImm>
+inline simde__m128 HizShuffle(simde__m128 v) {
+  return simde_mm_castsi128_ps(simde_mm_shuffle_epi32(simde_mm_castps_si128(v), kImm));
+}
+
+inline simde__m128 HizAbs(simde__m128 v) {
+  return simde_mm_andnot_ps(simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x80000000))), v);
+}
+
+void Hiz83161530(PPCContext& ctx, uint8_t* base) {
+  const uint32_t tiles = ctx.r3.u32, a_at = ctx.r4.u32, b_at = ctx.r5.u32, sp = ctx.r1.u32 - 1056;
+  const simde__m128 in1 = simde_mm_load_ps(ctx.v1.f32), in2 = simde_mm_load_ps(ctx.v2.f32);
+  const simde__m128 zero = simde_mm_setzero_ps(), half = simde_mm_set1_ps(0.5f), one = simde_mm_set1_ps(1.0f);
+  ctx.fpscr.enableFlushMode();
+  const simde__m128 p61 = HizShuffle<0x80>(in2), p60 = HizShuffle<0xD0>(in2);
+  const simde__m128 a0 = ScanGuestPs(base, a_at), a1 = ScanGuestPs(base, a_at + 16), a2 = ScanGuestPs(base, a_at + 32);
+  const simde__m128 b0 = ScanGuestPs(base, b_at), b1 = ScanGuestPs(base, b_at + 16), b2 = ScanGuestPs(base, b_at + 32);
+  const simde__m128 na1 = simde_mm_sub_ps(zero, a1), nb1 = simde_mm_sub_ps(zero, b1);
+  const simde__m128 lo = simde_mm_blend_ps(simde_mm_floor_ps(p60), simde_mm_permute_ps(simde_mm_ceil_ps(p61), 78), 3);
+  const simde__m128 limit =
+      simde_mm_blend_ps(HizSplatWord(base, kHizScaleB), simde_mm_permute_ps(HizSplatWord(base, kHizScaleA), 78), 3);
+  const simde__m128 sa0 = simde_mm_mul_ps(a0, HizSelect(zero, half, simde_mm_cmpgt_ps(zero, a0)));
+  const simde__m128 sb0 = simde_mm_mul_ps(b0, HizSelect(zero, half, simde_mm_cmpgt_ps(zero, b0)));
+  const simde__m128 clamped = HizMin(HizMax(HizShuffle<0xD8>(lo), zero), limit);
+  const simde__m128 da = MixAdd(simde_mm_sub_ps(zero, na1), HizSelect(half, zero, simde_mm_cmpgt_ps(zero, na1)), sa0);
+  const simde__m128 db = MixAdd(simde_mm_sub_ps(zero, nb1), HizSelect(half, zero, simde_mm_cmpgt_ps(zero, nb1)), sb0);
+  const simde__m128 c9 = MixSplat(clamped, 2), c8 = MixSplat(clamped, 0);
+  const simde__m128i rect = rex::ppc::simde_mm_vctsxs(clamped);
+  const simde__m128 ea = MixAdd(na1, c8, MixAdd(a0, c9, a2));
+  const simde__m128 eb = MixAdd(nb1, c8, MixAdd(b0, c9, b2));
+  ScanPutGuestPs(base, sp + 16, simde_mm_castsi128_ps(rect));
+  const int32_t x0 = int32_t(Load32(base, sp + 16)), x1 = int32_t(Load32(base, sp + 20));
+  const int32_t y0 = int32_t(Load32(base, sp + 24)), y1 = int32_t(Load32(base, sp + 28));
+  const simde__m128 quarter = simde_mm_set1_ps(0.25f);
+  const simde__m128 bias_a = ScanGuestPs(base, kHizBiasA), bias_b = ScanGuestPs(base, kHizBiasB);
+  const simde__m128 edges = simde_mm_sub_ps(ea, da);
+  const simde__m128 e55 = MixSplat(edges, 0), e54 = MixSplat(edges, 1), e53 = MixSplat(edges, 2);
+  const simde__m128 two = simde_mm_set1_ps(2.0f);
+  const simde__m128 sy = simde_mm_round_ps(simde_mm_mul_ps(p60, two), SIMDE_MM_FROUND_TO_ZERO | SIMDE_MM_FROUND_NO_EXC);
+  const simde__m128 sx = simde_mm_ceil_ps(simde_mm_mul_ps(p61, two));
+  const simde__m128 step11 = MixSplat(na1, 0), step9 = MixSplat(na1, 1), step12 = MixSplat(na1, 2);
+  const simde__m128 step6 = MixSplat(nb1, 0), step5 = MixSplat(nb1, 1), step10 = MixSplat(nb1, 2);
+  const simde__m128 row_y = simde_mm_add_ps(simde_mm_add_ps(c8, quarter), bias_a);
+  const simde__m128 row_x = simde_mm_add_ps(simde_mm_add_ps(c9, quarter), bias_b);
+  const simde__m128 edges2 = simde_mm_sub_ps(eb, db);
+  const simde__m128 e52 = MixSplat(edges2, 0), e51 = MixSplat(edges2, 1), e50 = MixSplat(edges2, 2);
+  const simde__m128 est = rex::ppc::vrefp_est(in1);
+  const simde__m128 refine = simde_mm_xor_ps(simde_mm_sub_ps(simde_mm_mul_ps(in1, est), one),
+                                             simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x80000000))));
+  const simde__m128 depth = MixAdd(est, refine, est);
+  const simde__m128 g29 = MixAdd(bias_a, step11, simde_mm_mul_ps(MixSplat(a0, 0), bias_b));
+  const simde__m128 g28 = MixAdd(bias_a, step9, simde_mm_mul_ps(MixSplat(a0, 1), bias_b));
+  const simde__m128 g31 = MixAdd(bias_a, step12, simde_mm_mul_ps(MixSplat(a0, 2), bias_b));
+  const simde__m128 g8 = MixAdd(bias_a, step6, simde_mm_mul_ps(MixSplat(b0, 0), bias_b));
+  const simde__m128 g13 = MixAdd(bias_a, step5, simde_mm_mul_ps(MixSplat(b0, 1), bias_b));
+  const simde__m128 g0 = MixAdd(bias_a, step10, simde_mm_mul_ps(MixSplat(b0, 2), bias_b));
+  const simde__m128 mid = simde_mm_mul_ps(simde_mm_add_ps(simde_mm_mul_ps(sy, half), simde_mm_mul_ps(sx, half)), half);
+  const simde__m128 span = simde_mm_mul_ps(simde_mm_sub_ps(simde_mm_mul_ps(sx, half), simde_mm_mul_ps(sy, half)), half);
+  const simde__m128 reach_x = MixSplat(span, 0), reach_y = MixSplat(span, 1);
+  simde__m128 col = simde_mm_sub_ps(row_y, MixSplat(mid, 0));
+  simde__m128 row = simde_mm_sub_ps(row_x, MixSplat(mid, 1));
+  const int32_t columns = x1 - x0, rows = y1 - y0;
+  if (columns > int32_t(kHizMaxColumns)) {
+    __orig_fast_sub_83161530(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64);
+    return;
+  }
+  simde__m128 column_ok[kHizMaxColumns];
+  for (int32_t i = 0; i < columns; ++i) {
+    column_ok[i] = simde_mm_cmpge_ps(reach_x, HizAbs(col));
+    ScanPutGuestPs(base, sp + 32 + 16 * uint32_t(i), column_ok[i]);
+    col = simde_mm_add_ps(col, one);
+  }
+  simde__m128 r48 = simde_mm_sub_ps(zero, g29), r47 = simde_mm_sub_ps(zero, g28), r46 = simde_mm_sub_ps(zero, g31);
+  simde__m128 r45 = simde_mm_sub_ps(zero, g8), r44 = simde_mm_sub_ps(zero, g13), r43 = simde_mm_sub_ps(zero, g0);
+  const simde__m128 dy42 = MixSplat(a0, 0), dy41 = MixSplat(a0, 1), dy40 = MixSplat(a0, 2);
+  const simde__m128 dy39 = MixSplat(b0, 0), dy38 = MixSplat(b0, 1), dy37 = MixSplat(b0, 2);
+  bool visible = false;
+  uint32_t line = tiles + ((((uint32_t(y0) << 6) + uint32_t(x0)) << 4) & ~15u);
+  for (int32_t y = 0; y < rows && !visible; ++y, line += 1024) {
+    const simde__m128 row_ok = simde_mm_cmpge_ps(reach_y, HizAbs(row));
+    simde__m128 t63 = r48, t62 = r47, t61 = r46, t60 = r45, t59 = r44, t58 = r43;
+    for (int32_t i = 0; i < columns; ++i) {
+      const simde__m128 tile = ScanGuestPs(base, line + 16 * uint32_t(i));
+      simde__m128 m = simde_mm_and_ps(column_ok[i], row_ok);
+      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e55, t63));
+      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e54, t62));
+      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e53, t61));
+      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e52, t60));
+      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e51, t59));
+      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e50, t58));
+      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(depth, tile));
+      if (simde_mm_movemask_ps(m)) {
+        visible = true;
+        break;
+      }
+      t63 = simde_mm_sub_ps(t63, step11);
+      t62 = simde_mm_sub_ps(t62, step9);
+      t61 = simde_mm_sub_ps(t61, step12);
+      t60 = simde_mm_sub_ps(t60, step6);
+      t59 = simde_mm_sub_ps(t59, step5);
+      t58 = simde_mm_sub_ps(t58, step10);
+    }
+    row = simde_mm_add_ps(row, one);
+    r48 = simde_mm_sub_ps(r48, dy42);
+    r47 = simde_mm_sub_ps(r47, dy41);
+    r46 = simde_mm_sub_ps(r46, dy40);
+    r45 = simde_mm_sub_ps(r45, dy39);
+    r44 = simde_mm_sub_ps(r44, dy38);
+    r43 = simde_mm_sub_ps(r43, dy37);
+  }
+  simde_mm_store_ps(ctx.v1.f32, visible ? ScanGuestPs(base, kHizVisible) : zero);
+}
+
+inline bool HizRunnable(const PPCContext& ctx) { return ((ctx.r1.u32 - 1056) & 15) == 0; }
+
+void HizOriginal(PPCContext& ctx, uint8_t* base) {
+  __orig_fast_sub_83161530(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64);
+}
+
+bool HizSame(const PPCContext& a, const PPCContext& b) {
+  return std::memcmp(a.v1.u8, b.v1.u8, 16) == 0 && a.r1.u64 == b.r1.u64;
+}
+
+}  // namespace
+
+#endif
+
+extern "C" void __fast_sub_83161530(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
+                                    uint64_t p_r5) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_hiz)) && HizRunnable(ctx)) [[likely]] {
+    ctx.r3.u64 = p_r3;
+    ctx.r4.u64 = p_r4;
+    ctx.r5.u64 = p_r5;
+    if (CheckNow()) [[unlikely]] {
+      Differential(g_hiz, ctx, base, HizOriginal, {}, HizSame, Hiz83161530);
+      return;
+    }
+    Hiz83161530(ctx, base);
+    return;
+  }
+#endif
+  __orig_fast_sub_83161530(ctx, base, p_r3, p_r4, p_r5);
+}
