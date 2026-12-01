@@ -58,6 +58,7 @@ static uint64_t MetalAllocatedBytes() {
 #endif
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -771,6 +772,29 @@ void FenceCopiesRecorded(uint64_t frame) {
 // Constant bytes per kind (fetch, vs, ps, registers): {compared, copied}, logged every 300 frames.
 static uint64_t g_copy_bytes[4][2];
 
+static uint32_t PushFetch(const uint8_t* src, uint32_t mask, const uint32_t* previous) {
+  constexpr uint32_t kSlot = kFetchSize / 32;
+  const uint32_t bytes = kSlot * uint32_t(std::popcount(mask));
+  g_copy_bytes[0][0] += bytes;
+  if (previous) {
+    const uint8_t* old = g_packet.At(*previous);
+    bool same = true;
+    for (uint32_t m = mask; m && same; m &= m - 1) {
+      const uint32_t at = kSlot * uint32_t(std::countr_zero(m));
+      same = std::memcmp(src + at, old + at, kSlot) == 0;
+    }
+    if (same) return *previous;
+  }
+  g_copy_bytes[0][1] += bytes;
+  const uint32_t at = uint32_t(g_packet.arena.size());
+  uint8_t* dst = g_packet.arena.Grow(kFetchSize);
+  for (uint32_t m = mask; m; m &= m - 1) {
+    const uint32_t slot = kSlot * uint32_t(std::countr_zero(m));
+    std::memcpy(dst + slot, src + slot, kSlot);
+  }
+  return at;
+}
+
 static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive, int32_t base_vertex,
                                uint32_t start, uint32_t count) {
   FlushIndexedVertices();
@@ -814,8 +838,8 @@ static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive
     const uint8_t* src = dev + kRegShadowBegin;
     const bool mode_lags = (xenos_regs::Read(src, xenos_regs::RB_MODECONTROL) & 7) == 5 && d.ps_hash &&
                            (xenos_regs::Read(src, xenos_regs::RB_COLOR_MASK) & 0xFFFF) != 0;
-    g_copy_bytes[3][0] += kRegShadowSize;
-    if (!mode_lags && prev && std::memcmp(src, g_packet.At(prev->regs), kRegShadowSize) == 0) {
+    g_copy_bytes[3][0] += xenos_regs::kRendererReadBytes;
+    if (!mode_lags && prev && xenos_regs::SameRendererReads(src, g_packet.At(prev->regs))) {
       d.regs = prev->regs;
     } else {
       g_copy_bytes[3][1] += kRegShadowSize;
@@ -829,13 +853,6 @@ static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive
   }
   // Blocks keep their full size (the renderer reads them by offset), but only the registers the
   // shaders read are copied and compared (the rest of a block is undefined).
-  auto push_or_share = [](const uint8_t* src, uint32_t size, const uint32_t* previous, int kind) {
-    g_copy_bytes[kind][0] += size;
-    if (previous && std::memcmp(src, g_packet.At(*previous), size) == 0) return *previous;
-    g_copy_bytes[kind][1] += size;
-    return g_packet.Push(src, size);
-  };
-  d.fetch = push_or_share(dev + d3d::kDevFetchConstants, kFetchSize, prev ? &prev->fetch : nullptr, 0);
   FlushInlineConstants();
   // Constants the D3D shadow does not hold yet (written by inline PM4 packets) are patched in.
   auto push_constants = [&](uint32_t bank, const uint8_t* shadow, const ConstantUse& use, const uint32_t* previous) {
@@ -884,6 +901,8 @@ static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive
   d.ps_const_count = uint16_t(ps_use.count);
   d.vs_use = &vs_use;
   d.ps_use = &ps_use;
+  d.fetch = PushFetch(dev + d3d::kDevFetchConstants, vs_use.texture_mask | ps_use.texture_mask,
+                      prev ? &prev->fetch : nullptr);
   d.vs_consts = push_constants(0, dev + d3d::kDevVsConstants, vs_use, prev ? &prev->vs_consts : nullptr);
   d.ps_consts = push_constants(1, dev + d3d::kDevPsConstants, ps_use, prev ? &prev->ps_consts : nullptr);
   // --gtav_native_dump_on_collapse: wind-animated tree leaf draws (VS AF15EF63) whose

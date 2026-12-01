@@ -5025,7 +5025,9 @@ struct Backend::Impl {
            d.streams[0].stride, d.indexed ? d.index_address : 0, d.start, d.count, d.primitive, d.base_vertex,
            {}, uint8_t(d.snap_vertices != 0), 0, 0, 0};
       const uint8_t* fetch = f.At(d.fetch);
-      for (uint32_t slot = 0, k = 0; slot < 32 && k < 4; slot++) {
+      const uint32_t sampled = (d.vs_use ? d.vs_use->texture_mask : ~0u) | (d.ps_use ? d.ps_use->texture_mask : ~0u);
+      for (uint32_t m = sampled, k = 0; m && k < 4; m &= m - 1) {
+        const uint32_t slot = uint32_t(std::countr_zero(m));
         uint32_t w0 = be32(fetch + slot * 24), w1 = be32(fetch + slot * 24 + 4);
         if ((w0 & 3) == 2 && (w1 & ~0xFFFu)) n.tex[k++] = w1 & ~0xFFFu;
       }
@@ -5863,9 +5865,8 @@ struct Backend::Impl {
     // vertex fetch constants (a different buffer address every draw), so whole-block keys rarely
     // matched, and descriptors for unsampled slots were never read.
     const uint8_t* fetch = f.At(d.fetch);
-    // (A dump frame logs every slot and takes nothing from the memos.)
-    const uint32_t tex_mask =
-        dumping ? ~0u : (d.vs_use ? d.vs_use->texture_mask : ~0u) | (d.ps_use ? d.ps_use->texture_mask : ~0u);
+    // (A dump frame takes nothing from the memos.)
+    const uint32_t tex_mask = (d.vs_use ? d.vs_use->texture_mask : ~0u) | (d.ps_use ? d.ps_use->texture_mask : ~0u);
     const bool no_memo = dumping || !REXCVAR_GET(gtav_native_slot_memo);
     if (dumping) texture_log.clear();
     bool fetch_cached = !no_memo && fetch_cache.valid && fetch_cache.offset == d.fetch && fetch_cache.mask == tex_mask &&
@@ -6015,8 +6016,8 @@ struct Backend::Impl {
       spec = memo->spec_words;
     } else {
     std::memset(rec.words, 0, sizeof(rec.words));
-    const uint8_t* bools = r;  // the shadow starts with the 0x4900 bool constants
-    *word(128) = (be32(bools) & 0xFFFF) | (be32(bools + 16) & 0xFFFF) << 16;
+    *word(128) = (regs::Read(r, regs::SHADER_CONSTANT_BOOL_000_031) & 0xFFFF) |
+                 (regs::Read(r, regs::SHADER_CONSTANT_BOOL_128_159) & 0xFFFF) << 16;
     float alpha_ref = regs::ReadFloat(r, regs::RB_ALPHA_REF);
     std::memcpy(word(132), &alpha_ref, 4);
     const uint32_t colorcontrol = regs::Read(r, regs::RB_COLORCONTROL);

@@ -85,7 +85,47 @@ enum : uint32_t {
   PA_SU_POLY_OFFSET_FRONT_OFFSET = 0x2381,
   PA_SU_POLY_OFFSET_BACK_SCALE = 0x2382,
   PA_SU_POLY_OFFSET_BACK_OFFSET = 0x2383,
+  SHADER_CONSTANT_BOOL_000_031 = 0x4900,
+  SHADER_CONSTANT_BOOL_128_159 = 0x4904,
 };
+
+constexpr uint32_t ShadowOffset(uint32_t reg) {
+  for (const auto& b : kBlocks)
+    if (reg >= b.first_reg && reg < b.first_reg + b.count) return b.device_offset - kRegShadowBegin + 4 * (reg - b.first_reg);
+  return ~0u;
+}
+
+struct Span {
+  uint32_t offset, size;
+};
+
+constexpr Span RegSpan(uint32_t first, uint32_t last) {
+  return {ShadowOffset(first), ShadowOffset(last) + 4 - ShadowOffset(first)};
+}
+
+constexpr Span kRendererReads[] = {
+    RegSpan(SHADER_CONSTANT_BOOL_000_031, SHADER_CONSTANT_BOOL_000_031),
+    RegSpan(SHADER_CONSTANT_BOOL_128_159, SHADER_CONSTANT_BOOL_128_159),
+    RegSpan(RB_SURFACE_INFO, RB_COLOR3_INFO),
+    RegSpan(D3D_WINDOW_SCISSOR_TL, D3D_WINDOW_SCISSOR_BR),
+    RegSpan(RB_COLOR_MASK, RB_COLOR_MASK),
+    RegSpan(RB_STENCILREFMASK_BF, PA_CL_VPORT_ZOFFSET),
+    RegSpan(RB_DEPTHCONTROL, RB_BLENDCONTROL1 + 2),
+    RegSpan(PA_SU_VTX_CNTL, PA_SU_VTX_CNTL),
+    RegSpan(PA_SU_POLY_OFFSET_FRONT_SCALE, PA_SU_POLY_OFFSET_BACK_OFFSET),
+};
+
+constexpr uint32_t kRendererReadBytes = [] {
+  uint32_t n = 0;
+  for (const auto& s : kRendererReads) n += s.size;
+  return n;
+}();
+
+inline bool SameRendererReads(const uint8_t* a, const uint8_t* b) {
+  for (const auto& s : kRendererReads)
+    if (__builtin_memcmp(a + s.offset, b + s.offset, s.size) != 0) return false;
+  return true;
+}
 
 // Xenos ColorRenderTargetFormat (RB_COLOR_INFO bits 16-19).
 enum class ColorFormat : uint32_t {
