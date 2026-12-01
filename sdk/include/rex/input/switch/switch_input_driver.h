@@ -19,6 +19,17 @@
 
 namespace rex::input::nx {
 
+enum : uint32_t {
+  kAppMenuUp = 1u << 0,
+  kAppMenuDown = 1u << 1,
+  kAppMenuLeft = 1u << 2,
+  kAppMenuRight = 1u << 3,
+  kAppMenuAccept = 1u << 4,
+  kAppMenuBack = 1u << 5,
+};
+using AppMenuInput = bool (*)(uint32_t pressed);
+void SetAppMenuInput(AppMenuInput callback);
+
 // Polls the pads directly from HID shared memory on the calling guest thread.
 // Unlike the SDL driver it needs no window and no UI-thread event pump.
 //

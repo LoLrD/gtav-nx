@@ -246,7 +246,11 @@ uint64_t AnalogToKeyfield(const X_INPUT_GAMEPAD& gamepad) {
   return f;
 }
 
+std::atomic<AppMenuInput> g_app_menu{nullptr};
+
 }  // namespace
+
+void SetAppMenuInput(AppMenuInput callback) { g_app_menu.store(callback, std::memory_order_release); }
 
 struct SwitchInputDriver::Slot {
   HidNpadIdType npad_id = HidNpadIdType_No1;
@@ -263,6 +267,7 @@ struct SwitchInputDriver::Slot {
    * See DispatchMenuShortcuts.
    */
   uint64_t menu_shortcuts = 0;
+  uint64_t app_menu_held = 0;
 
   // Keystroke synthesis, per pad rather than per guest user.
   uint64_t key_buttons = 0;
@@ -737,6 +742,23 @@ void SwitchInputDriver::Poll(size_t index) {
     RouteRecording(held, left, right);
   }
   DispatchMenuShortcuts(slot, held);
+  if (const AppMenuInput menu = g_app_menu.load(std::memory_order_acquire)) {
+    const uint64_t pressed = held & ~slot.app_menu_held;
+    slot.app_menu_held = held;
+    const bool xbox = REXCVAR_GET(input_xbox_layout);
+    uint32_t keys = 0;
+    if (pressed & (HidNpadButton_Up | HidNpadButton_StickLUp)) keys |= kAppMenuUp;
+    if (pressed & (HidNpadButton_Down | HidNpadButton_StickLDown)) keys |= kAppMenuDown;
+    if (pressed & (HidNpadButton_Left | HidNpadButton_StickLLeft)) keys |= kAppMenuLeft;
+    if (pressed & (HidNpadButton_Right | HidNpadButton_StickLRight)) keys |= kAppMenuRight;
+    if (pressed & (xbox ? HidNpadButton_B : HidNpadButton_A)) keys |= kAppMenuAccept;
+    if (pressed & (xbox ? HidNpadButton_A : HidNpadButton_B)) keys |= kAppMenuBack;
+    if (menu(keys)) {
+      held = 0;
+      left = {};
+      right = {};
+    }
+  }
   X_INPUT_GAMEPAD gamepad{};
   uint16_t buttons = 0;
   const auto& fronts =
@@ -821,6 +843,7 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
       {HidNpadButton_Right, rex::ui::VirtualKey::kF4},
       {HidNpadButton_Down, rex::ui::VirtualKey::kOem3},
       {HidNpadButton_Left, rex::ui::VirtualKey::kF7},
+      {HidNpadButton_Minus, rex::ui::VirtualKey::kF8},
   };
 
   const bool modifier = (held & kModifier) == kModifier;
