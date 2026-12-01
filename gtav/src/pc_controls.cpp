@@ -164,6 +164,11 @@ REXCVAR_DEFINE_BOOL(gtav_grass, true, "GTAV", "Procedural grass");
 REXCVAR_DEFINE_BOOL(gtav_decals, true, "GTAV", "Decal rendering");
 REXCVAR_DEFINE_BOOL(gtav_ambient_services, true, "GTAV",
                     "Random trains, boats, garbage trucks, cops, low priority parked cars, fire, ambulance, gangs, army");
+REXCVAR_DEFINE_BOOL(gtav_ambient_traffic, true, "GTAV",
+                    "With gtav_ambient_services: random trains, boats, garbage trucks and low priority parked cars");
+REXCVAR_DEFINE_BOOL(gtav_random_cops, true, "GTAV", "With gtav_ambient_services: random police patrols");
+REXCVAR_DEFINE_BOOL(gtav_dispatch_services, true, "GTAV",
+                    "With gtav_ambient_services: fire, ambulance, gang and army dispatch");
 REXCVAR_DEFINE_BOOL(gtav_ambient_events, true, "GTAV", "Ambient ped event reactions and shocking events");
 REXCVAR_DEFINE_BOOL(gtav_model_budget, true, "GTAV", "Full ped and vehicle model memory budget");
 REXCVAR_DEFINE_BOOL(gtav_debug_commands, false, "GTAV",
@@ -191,7 +196,9 @@ bool g_quality_loaded = false;
 double g_density_cvar = 1.0;
 int32_t g_budget_applied = 3;
 bool g_lights_applied = true;
-bool g_services_applied = true;
+bool g_traffic_applied = true;
+bool g_cops_applied = true;
+bool g_dispatch_applied = true;
 constexpr float kDriveX = -1336.0f, kDriveY = -3044.0f, kDriveZ = 13.9f, kDriveHeading = 150.0f;
 
 using rex::input::mnk::InputContext;
@@ -515,16 +522,22 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     if (!REXCVAR_GET(gtav_map_optional)) Call(ctx, base, sub_82C88CD0, {1u});
     if (!REXCVAR_GET(gtav_grass)) Call(ctx, base, sub_82C7D2A0, {1u, 0u, 0u, 0u, std::bit_cast<uint32_t>(100000.0f)});
     const bool services = REXCVAR_GET(gtav_ambient_services);
-    if (!services || !g_services_applied) {
-      const uint32_t on = services ? 1u : 0u;
+    const bool traffic = services && REXCVAR_GET(gtav_ambient_traffic);
+    const bool cops = services && REXCVAR_GET(gtav_random_cops);
+    const bool dispatch = services && REXCVAR_GET(gtav_dispatch_services);
+    if (!traffic || !g_traffic_applied) {
+      const uint32_t on = traffic ? 1u : 0u;
       Call(ctx, base, sub_82D31768, {on});
       Call(ctx, base, sub_82D318F8, {on});
       Call(ctx, base, sub_82D31918, {on});
-      Call(ctx, base, sub_82CE66F8, {on});
       Call(ctx, base, sub_82D314C8, {on});
-      for (uint32_t service : {3u, 5u, 11u, 14u}) Call(ctx, base, sub_82C89080, {service, on});
     }
-    g_services_applied = services;
+    if (!cops || !g_cops_applied) Call(ctx, base, sub_82CE66F8, {cops ? 1u : 0u});
+    if (!dispatch || !g_dispatch_applied)
+      for (uint32_t service : {3u, 5u, 11u, 14u}) Call(ctx, base, sub_82C89080, {service, dispatch ? 1u : 0u});
+    g_traffic_applied = traffic;
+    g_cops_applied = cops;
+    g_dispatch_applied = dispatch;
     if (!REXCVAR_GET(gtav_model_budget)) {
       Call(ctx, base, sub_82CF0E98, {1u});
       Call(ctx, base, sub_82CF0EB8, {1u});
