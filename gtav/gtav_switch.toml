@@ -18,6 +18,7 @@ guest_thread_host_stack_kb = 2048
 switch_code_blocks = "hot"
 kernel_critsec_spin = 256
 thread_address_waits = true
+xam_overlapped_delay_ms = 0
 guest_sleep_zero_us = 0
 switch_guest_audio_threads = "8321B728/831E7ED0"
 gtav_native_render_scale = 0.5

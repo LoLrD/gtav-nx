@@ -16,6 +16,7 @@
 
 #include <fmt/format.h>
 #include <rex/assert.h>
+#include <rex/cvar.h>
 #include <rex/image_info.h>
 #include <rex/logging.h>
 #include <rex/math.h>
@@ -43,9 +44,11 @@
 #include <rex/system/xthread.h>
 #include <rex/system/xtimer.h>
 
-namespace rex::system {
+REXCVAR_DEFINE_INT32(xam_overlapped_delay_ms, 100, "Kernel",
+                     "Sleep before a deferred XAM operation completes (enumerations, content creation, UI); the "
+                     "operation's event is reset when it is queued, so 0 is safe");
 
-constexpr uint32_t kDeferredOverlappedDelayMillis = 100;
+namespace rex::system {
 
 // This is a global object initialized with the XboxkrnlModule.
 // It references the current kernel state object that all kernel methods should
@@ -1220,6 +1223,11 @@ void KernelState::CompleteOverlappedDeferredEx(
   auto ptr = memory()->TranslateVirtual(overlapped_ptr);
   XOverlappedSetResult(ptr, X_ERROR_IO_PENDING);
   XOverlappedSetContext(ptr, XThread::GetCurrentThreadHandle());
+  if (X_HANDLE event_handle = XOverlappedGetEvent(ptr)) {
+    if (auto ev = object_table()->LookupObject<XEvent>(event_handle)) {
+      ev->Reset();
+    }
+  }
   auto global_lock = global_critical_region_.Acquire();
   dispatch_queue_.push_back(
       [this, completion_callback, overlapped_ptr, pre_callback, post_callback]() {
@@ -1227,9 +1235,9 @@ void KernelState::CompleteOverlappedDeferredEx(
         if (pre_callback) {
           pre_callback();
         }
-        REXSYS_DEBUG("Deferred overlapped {:08X}: sleeping {}ms", overlapped_ptr,
-                     kDeferredOverlappedDelayMillis);
-        rex::thread::Sleep(std::chrono::milliseconds(kDeferredOverlappedDelayMillis));
+        if (const int32_t delay_ms = REXCVAR_GET(xam_overlapped_delay_ms); delay_ms > 0) {
+          rex::thread::Sleep(std::chrono::milliseconds(delay_ms));
+        }
         uint32_t extended_error, length;
         REXSYS_DEBUG("Deferred overlapped {:08X}: running completion", overlapped_ptr);
         auto result = completion_callback(extended_error, length);
