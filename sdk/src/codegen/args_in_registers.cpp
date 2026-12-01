@@ -243,6 +243,19 @@ void VectorDefs(std::string_view s, Mask& dfull, Mask& dpart, size_t& restStart)
                           (op.size() >= 2 && op[1] == '=' && std::strchr("+-|&^*", op[0]) != nullptr);
       if (opens && assign)
         dpart |= Bit(idx);
+    } else if (m == e) {
+      size_t q = e;
+      while (q < s.size() && s[q] == ' ')
+        ++q;
+      if (q < s.size() && s[q] == '=' && !(q + 1 < s.size() && s[q + 1] == '=')) {
+        const std::string_view lead = Trim(head);
+        if (single && lead.empty()) {
+          dfull |= Bit(idx);
+          restStart = q + 1;
+        } else if (lead.empty() || EndsWith(lead, "{") || EndsWith(lead, ";")) {
+          dpart |= Bit(idx);
+        }
+      }
     }
     pos = e;
   }
