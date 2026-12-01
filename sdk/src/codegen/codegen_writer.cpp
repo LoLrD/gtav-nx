@@ -409,6 +409,9 @@ bool CodegenWriter::write(bool force) {
     ArgsInRegistersOptions argsOpt;
     argsOpt.instrument = config().argsInRegistersInstrument;
     argsOpt.poison = config().argsInRegistersPoison;
+    argsOpt.r1 = config().argsInRegistersR1;
+    argsOpt.traps = config().argsInRegistersTraps;
+    argsOpt.vector = config().argsInRegistersVector;
     if (!config().argsInRegistersExcludeFile.empty()) {
       std::ifstream in(config().argsInRegistersExcludeFile);
       if (!in) {
@@ -449,6 +452,10 @@ bool CodegenWriter::write(bool force) {
         "arguments by value, {} calls keep the old ABI",
         argsStats.functions, argsStats.eligible, argsOpt.excluded.size(), argsStats.combined, argsStats.fastSites,
         argsStats.argsByValue, argsStats.unknownSites);
+    if (argsOpt.r1)
+      REXCODEGEN_INFO("args_in_registers: {} fast entries take r1 by value, {} functions change r1 without a frame "
+                      "and keep the old ABI",
+                      argsStats.r1ByValue, argsStats.r1Unbalanced);
   }
 
   auto partition = OutputPartition::Load(outputPath / kPartitionFileName);

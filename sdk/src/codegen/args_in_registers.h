@@ -47,6 +47,15 @@ struct ArgsInRegistersOptions {
   bool instrument = false;
   /// Emit ME_ARGS_POISON(mask) before fast calls (tripwire for stale ctx reads, validation builds).
   bool poison = false;
+  /// r1 by value: fast entries take p_r1, bodies keep r1 in a local and write ctx.r1 only around calls that keep
+  /// the old ABI; the stable entries restore ctx.r1 when the body may have written it. Functions that change r1
+  /// without a frame of their own (epilogue fragments, funclets) stay ineligible.
+  bool r1 = false;
+  /// ppc_trap with a code other than 20 and 26 reads nothing from ctx and keeps the function eligible.
+  bool traps = false;
+  /// v0-v13 join the tracked registers: locals in the bodies, simde__m128i arguments of fast entries, v1 exported
+  /// through ctx at the exits for indirect callers like r3 and f1.
+  bool vector = false;
 };
 
 struct ArgsInRegistersStats {
@@ -56,6 +65,8 @@ struct ArgsInRegistersStats {
   size_t fastSites = 0;     ///< direct fast call sites
   size_t unknownSites = 0;  ///< calls that keep the old ABI (indirect, hooked, imports)
   size_t argsByValue = 0;
+  size_t r1ByValue = 0;    ///< fast entries taking p_r1
+  size_t r1Unbalanced = 0; ///< functions left ineligible because they change r1 without a frame
 };
 
 /**

@@ -162,6 +162,12 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
             hasBool("args_in_registers_instrument"), "args_in_registers_instrument");
   MergeBool(cfg.argsInRegistersPoison, toml["args_in_registers_poison"].value_or(false),
             hasBool("args_in_registers_poison"), "args_in_registers_poison");
+  MergeBool(cfg.argsInRegistersR1, toml["args_in_registers_r1"].value_or(false), hasBool("args_in_registers_r1"),
+            "args_in_registers_r1");
+  MergeBool(cfg.argsInRegistersTraps, toml["args_in_registers_traps"].value_or(false),
+            hasBool("args_in_registers_traps"), "args_in_registers_traps");
+  MergeBool(cfg.argsInRegistersVector, toml["args_in_registers_vector"].value_or(false),
+            hasBool("args_in_registers_vector"), "args_in_registers_vector");
   if (auto v = toml["args_in_registers_exclude_file"].value<std::string>()) {
     // relative to the TOML that names it
     std::filesystem::path p(*v);

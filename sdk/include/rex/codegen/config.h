@@ -121,6 +121,13 @@ struct RecompilerConfig {
   std::string argsInRegistersNativeFile;
   bool argsInRegistersInstrument = false;  ///< ME_ARGS_COUNT entries (validation builds)
   bool argsInRegistersPoison = false;      ///< ME_ARGS_POISON before fast calls (validation builds)
+  /// Fast functions take r1 by value (p_r1) and keep it in a local; ctx.r1 is written only around calls that keep
+  /// the old ABI. Relies on every eligible function returning with the r1 it was called with.
+  bool argsInRegistersR1 = false;
+  /// `ppc_trap(ctx, base, N)` for N other than 20 and 26 (which read r3/r4 from ctx) keeps a function eligible.
+  bool argsInRegistersTraps = false;
+  /// v0-v13 are tracked like r3-r10 and f1-f13: locals in the bodies, by value between fast functions.
+  bool argsInRegistersVector = false;
 
   bool indirectProfile = false;
   std::string indirectPromotionsFile;
