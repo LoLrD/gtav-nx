@@ -682,6 +682,12 @@ REX_HOOK_RAW(sub_82CE9CA8) {
           }
           if (cmd == "density") g_density = std::stof(arg);
           if (cmd == "lodscale") g_lodscale = std::stof(arg);
+          if (cmd == "budget") {
+            const uint32_t budget = uint32_t(std::stoul(arg));
+            Call(ctx, base, sub_82CF0F18, {budget});
+            Call(ctx, base, sub_82CF0EF0, {budget});
+            REXLOG_INFO("[controls] population budget {}", budget);
+          }
           if (cmd == "density" || cmd == "lodscale")
             REXLOG_INFO("[controls] population: density {} lodscale {} (game lodscale {})", g_density.load(),
                         g_lodscale.load(), std::bit_cast<float>(Call(ctx, base, sub_82CF1510, {})));
