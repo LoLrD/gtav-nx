@@ -28,7 +28,7 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 | --- | --- |
 | Boot, menus | Work |
 | Gameplay | Prologue, the first mission and free roam in Los Santos |
-| Rendering | deko3d renderer from the game's translated shaders, scene at 640x360 upscaled to 720p. Rain particles draw. The sky flickers outdoors. A flat strip of road sometimes covers the ground outdoors |
+| Rendering | Works |
 | Audio | Works |
 | Saving | Works |
 | Memory | Stable around 1.9 GB of the 3.2 GB a homebrew gets |
