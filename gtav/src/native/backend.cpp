@@ -6343,7 +6343,16 @@ struct Backend::Impl {
   GTAV_SWAP16_TARGET UploadAllocation ConstantUpload(RecordContext& rc, const uint8_t* src, uint32_t offset,
                                                     const ConstantUse* use, LastConstants& last) {
     if (last.valid && last.offset == offset && (last.use == use || !last.use)) return last.gpu;
-    auto a = ContextUpload(rc, kAluSize);
+    const uint32_t lo = use && !use->runs.empty() ? (use->runs.front().first * 16u) & ~255u : 0;
+    const uint32_t hi = use ? use->count * 16 : kAluSize;
+    auto a = ContextUpload(rc, hi - lo);
+    if (a.offset >= lo && a.offset - lo + kAluSize <= g_upload_chunk) {
+      a.offset -= lo;
+      a.cpu -= lo;
+      a.gpu -= lo;
+    } else if (lo || hi != kAluSize) {
+      a = ContextUpload(rc, kAluSize);
+    }
     auto run = [&](uint32_t first, uint32_t count) { SwapWords(a.cpu + first * 16, src + first * 16, count * 16); };
     if (use)
       for (const auto& r : use->runs) run(r.first, r.count);
