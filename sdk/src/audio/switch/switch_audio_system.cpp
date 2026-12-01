@@ -28,6 +28,8 @@ extern "C" void RexSwitchPerfAdd(unsigned id, u64 value);
 extern "C" void RexSwitchPerfMax(unsigned id, u64 value);
 
 REXCVAR_DEFINE_BOOL(audio_mute, false, "Audio", "Mute audio output");
+REXCVAR_DEFINE_DOUBLE(audio_output_gain_db, 0.0, "Audio",
+                      "Output gain in dB; above 0 the peaks over 0.7 are folded softly under 1.0 instead of clipped");
 REXCVAR_DEFINE_BOOL(audio_switch_pump, true, "Audio",
                     "Ask the game for one frame every 5.333 ms (187.5 Hz pump, like "
                     "MarathonRecomp-NX) instead of 4 in a row when each audout buffer is consumed, which "
@@ -292,7 +294,8 @@ void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
   output.mix.fill(0.0f);
   // Snapshot once, so a change mid-buffer cannot split it across two mixes.
   const StereoFold fold = GetStereoFold();
-  const float gain = GetOutputGain();
+  const double boost_db = REXCVAR_GET(audio_output_gain_db);
+  const float gain = GetOutputGain() * static_cast<float>(std::pow(10.0, boost_db / 20.0));
   uint32_t frames_mixed = 0;
   uint32_t frames_missing = 0;
   {
@@ -319,6 +322,7 @@ void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
     std::memset(samples, 0, kBufferBytes);
   } else {
     // NEON on the console, the same results as the scalar loop (tests/cpu/test_audio_output.cpp).
+    if (boost_db > 0.0) conversion::soft_knee(output.mix.data(), output.mix.size());
     const conversion::MixStats stats = conversion::mix_to_s16(samples, output.mix.data(), output.mix.size());
     pico = stats.peak;
     saturated = stats.saturated;

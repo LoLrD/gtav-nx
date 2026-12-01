@@ -50,6 +50,7 @@
 #endif
 
 REXCVAR_DEFINE_BOOL(audio_mute, false, "Audio", "Mute audio output");
+REXCVAR_DEFINE_DOUBLE(audio_output_gain_db, 0.0, "Audio", "Output gain in dB");
 REXCVAR_DEFINE_INT32(audio_sdl_burst_frames, 0, "Audio",
                      "Diagnostic: the SDL driver pulls the game's frames N at a time, with N "
                      "releases in a row, like the Switch driver with 4-frame buffers; "
@@ -513,7 +514,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
   // Snapshot once. A change mid-callback would split the frame across two mixes.
   const StereoFold fold = GetStereoFold();
   const SurroundMix mix = GetSurroundMix();
-  const float gain = GetOutputGain();
+  const float gain = GetOutputGain() * static_cast<float>(std::pow(10.0, REXCVAR_GET(audio_output_gain_db) / 20.0));
   // gtav: audio health, once per ~10 s of output: silence fills mean the guest delivered late
   // (dropouts), a deep queue means it delivered in bursts (latency).
   static uint32_t stat_frames = 0, stat_silence = 0, stat_max_queued = 0;

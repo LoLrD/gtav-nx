@@ -206,6 +206,14 @@ inline void sequential_6_BE_fold_add_interleaved_2_LE(float* accum, const float*
 #endif
 }
 
+inline void soft_knee(float* mix, size_t count) {
+  constexpr float knee = 0.7f, room = 0.3f;
+  for (size_t i = 0; i < count; ++i) {
+    const float magnitude = std::fabs(mix[i]);
+    if (magnitude > knee) mix[i] = std::copysign(knee + room * std::tanh((magnitude - knee) / room), mix[i]);
+  }
+}
+
 // Output stage statistics of mix_to_s16 (counting only).
 struct MixStats {
   float peak = 0.0f;        // largest |sample| before clipping (non-finite samples count as 0)
