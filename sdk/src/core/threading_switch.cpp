@@ -23,8 +23,15 @@
 #include <errno.h>
 #include <sched.h>
 
+#include <rex/cvar.h>
+
 #include <mutex>
 #include <unordered_map>
+
+REXCVAR_DEFINE_BOOL(switch_core3_listed_only, true, "Kernel",
+                    "Switch, with core 3 in the process (the NSP forwarder): every thread stays on cores 0-2 and only "
+                    "the guest threads of switch_guest_core3_threads also get core 3. false = every thread may use all "
+                    "four cores, as libnx creates them");
 
 namespace {
 
@@ -312,14 +319,14 @@ uint64_t RexSwitchProcessCoreMask(void) {
 
 void RexSwitchKeepCurrentThreadOffSystemCore(void) {
   const uint64_t mask = RexSwitchProcessCoreMask();
-  if (mask & 0x8) svcSetThreadCoreMask(threadGetCurHandle(), -3, u32(mask & 0x7));
+  if ((mask & 0x8) && REXCVAR_GET(switch_core3_listed_only)) svcSetThreadCoreMask(threadGetCurHandle(), -1, u32(mask & 0x7));
 }
 
 bool RexSwitchAllowCurrentThreadSystemCore(void) {
   const uint64_t mask = RexSwitchProcessCoreMask();
   if (!(mask & 0x8)) return false;
   Thread* self = threadGetSelf();
-  return R_SUCCEEDED(svcSetThreadCoreMask(self ? self->handle : CUR_THREAD_HANDLE, -3, u32(mask)));
+  return R_SUCCEEDED(svcSetThreadCoreMask(self ? self->handle : CUR_THREAD_HANDLE, -1, u32(mask)));
 }
 
 bool RexSwitchPinCurrentThreadToCore(int core) {

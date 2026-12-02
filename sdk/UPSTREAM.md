@@ -157,4 +157,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   `switch_guest_core3_threads` widen their own mask to 0-3 when they start. The system shares core 3 (another port
   measured about a third of it left for the game, and real-time audio there dropped out), so it takes throughput work
   such as the game's job workers, never the audio or the threads on the frame's critical path. With three cores
-  (a launch from the Homebrew menu) nothing changes.
+  (a launch from the Homebrew menu) nothing changes. `switch_core3_listed_only = false` leaves every thread on the four
+  cores, as libnx creates them. The ideal core passed is -1: libnx creates threads with "any core", and with that
+  ideal core Horizon refuses -3 (keep the ideal core) as an invalid combination.
