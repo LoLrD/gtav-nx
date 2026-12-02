@@ -4031,8 +4031,9 @@ struct Backend::Impl {
     // Watched copies still get a full check every 64 frames: writes the watch cannot see (the
     // SDK writing guest memory through its raw physical view) were seen about once in 3 million
     // lookups (--gtav_native_write_watch_verify).
-    if (t.texture && watching && frame - t.full_frame < uint64_t(std::max(1, REXCVAR_GET(gtav_native_watch_full_frames))) &&
-        t.watch.Clean()) {  // no guest write since
+    const bool armed = t.texture && watching && t.watch.epoch && t.watch.ranges[1];
+    const bool clean = armed && t.watch.Clean();
+    if (clean && frame - t.full_frame < uint64_t(std::max(1, REXCVAR_GET(gtav_native_watch_full_frames)))) {
       tprof.watched++;
       if (!REXCVAR_GET(gtav_native_write_watch_verify) || HashGuestTexture(words) == t.raw_hash) {
         t.checked_frame = frame;
@@ -4047,7 +4048,7 @@ struct Backend::Impl {
                     t.watch.ranges[0], t.watch.ranges[1], t.watch.ranges[2], t.watch.ranges[3], words[1] & 0x3F,
                     (words[2] & 0x1FFF) + 1, ((words[2] >> 13) & 0x1FFF) + 1, frame, t.full_frame);
     }
-    if (t.texture && t.bytes > kSmallTexture &&
+    if (t.texture && t.bytes > kSmallTexture && (!armed || clean) &&
         frame - t.checked_frame < uint64_t(std::max(1, REXCVAR_GET(gtav_native_texture_recheck_frames))) &&
         !REXCVAR_GET(gtav_native_exact_cache)) {
       ScopedMs st{tprof.sampled_ms};
