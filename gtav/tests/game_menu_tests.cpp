@@ -1,3 +1,4 @@
+#include "menu/menu_xml.h"
 #include "menu/rpf.h"
 
 #include "crypto/rijndael-alg-fst.h"
@@ -85,11 +86,63 @@ void test_read_rpf_plain() {
   std::filesystem::remove(path);
 }
 
+const char kMenu[] =
+    "<CMenuArray>\n"
+    "<DisplayValues>\n"
+    "<Item>\n<MenuOption>MENU_OPTION_DISPLAY_GPS_SPEECH</MenuOption>\n"
+    "<MenuDisplayOptions>\n<Item> <cTextId>OLD_VALUE</cTextId> </Item>\n</MenuDisplayOptions>\n</Item>\n"
+    "</DisplayValues>\n"
+    "<Item> <cTextId>PM_PANE_FB</cTextId> <MenuAction>MENU_OPTION_ACTION_LINK</MenuAction> </Item>\n"
+    "<Item> <cTextId>MO_LAN</cTextId> <MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>\t<MenuUniqueId>X</MenuUniqueId> "
+    "<Contexts>*NONE*,Final</Contexts></Item>\n"
+    "<Item>\n<MenuScreen>MENU_UNIQUE_ID_SETTINGS_FACEBOOK</MenuScreen>\n<depth>2</depth>\n"
+    "<MenuItems>\n<Item> <cTextId>OLD_ROW</cTextId> </Item>\n</MenuItems>\n</Item>\n"
+    "</CMenuArray>\n";
+
+size_t Count(const std::string& text, const std::string& what) {
+  size_t n = 0;
+  for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+  return n;
+}
+
+void test_patch_pause_menu() {
+  const auto patched = gtav::menu::PatchPauseMenu(kMenu);
+  CHECK(patched);
+  CHECK(Count(*patched, "*NONE*,Final") == 0);
+  CHECK(Count(*patched, "<MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>") == 1);
+  CHECK(Count(*patched, "PM_PANE_FB") == 0);
+  CHECK(Count(*patched, "<cTextId>GTAVNX_PANE_GFX</cTextId>") == 1);
+  CHECK(Count(*patched, "OLD_ROW") == 0);
+  CHECK(Count(*patched, "<MenuPref>") == 12);
+  CHECK(Count(*patched, "<MenuPref>PREF_MP_CAMERA_ZOOM_ON_FOOT</MenuPref>") == 1);
+  CHECK(Count(*patched, "<MenuPref>PREF_FACEBOOK_UPDATES</MenuPref>") == 1);
+  CHECK(Count(*patched, "<MenuUniqueIdHash>RESTORE_DEFAULTS_GTAVNX_GRAPHICS</MenuUniqueIdHash>") == 1);
+  CHECK(Count(*patched, "OLD_VALUE") == 0);
+  CHECK(Count(*patched, "<cTextId>GTAVNX_RES_0</cTextId>") == 1);
+  CHECK(Count(*patched, "<cTextId>GTAVNX_RES_4</cTextId>") == 1);
+  CHECK(Count(*patched, "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_FACEBOOK</MenuScreen>") == 1);
+}
+
+void test_patch_pause_menu_needs_each_anchor_once() {
+  const std::string menu = kMenu;
+  std::string twice = menu;
+  twice.insert(twice.find("</CMenuArray>"), "<Item> <cTextId>PM_PANE_FB</cTextId> </Item>\n");
+  CHECK(!gtav::menu::PatchPauseMenu(twice));
+  std::string no_screen = menu;
+  no_screen.replace(no_screen.find("MENU_UNIQUE_ID_SETTINGS_FACEBOOK"), 32, "MENU_UNIQUE_ID_SETTINGS_OTHER___");
+  CHECK(!gtav::menu::PatchPauseMenu(no_screen));
+  std::string no_final = menu;
+  no_final.replace(no_final.find("*NONE*,Final"), 12, "*NONE*,Other");
+  CHECK(!gtav::menu::PatchPauseMenu(no_final));
+}
+
 }  // namespace
 
 int main() {
   test_strip_xmem_chunks();
   test_read_rpf_plain();
+  test_patch_pause_menu();
+  test_patch_pause_menu_needs_each_anchor_once();
   std::puts("ok");
   return 0;
 }
