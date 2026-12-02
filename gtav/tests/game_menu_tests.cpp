@@ -13,8 +13,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #define CHECK(condition)                                                          \
@@ -72,6 +75,114 @@ std::filesystem::path WritePlainRpf(const std::string& text) {
   const auto path = std::filesystem::temp_directory_path() / "gtav_menu_test.rpf";
   std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), std::streamsize(file.size()));
   return path;
+}
+
+struct TestEntry {
+  std::string name;
+  uint32_t first = 0, count = 0;
+  std::vector<uint8_t> data;
+  bool dir = false;
+};
+
+std::vector<uint8_t> BuildRpf(const std::vector<TestEntry>& entries, const std::array<uint8_t, 32>& key) {
+  std::string names;
+  std::vector<uint32_t> name_at;
+  for (const TestEntry& e : entries) {
+    name_at.push_back(uint32_t(names.size()));
+    names += e.name;
+    names += '\0';
+  }
+  names.resize((names.size() + 15) & ~size_t(15), '\0');
+  const size_t toc_size = entries.size() * 16 + names.size();
+  uint64_t block = (16 + toc_size + 511) / 512;
+  std::vector<uint8_t> toc;
+  std::vector<std::pair<uint64_t, const std::vector<uint8_t>*>> data;
+  for (size_t i = 0; i < entries.size(); ++i) {
+    const TestEntry& e = entries[i];
+    if (e.dir) {
+      PutBe32(toc, 0x7FFFFF00);
+      PutBe32(toc, name_at[i]);
+      PutBe32(toc, e.first);
+      PutBe32(toc, e.count);
+      continue;
+    }
+    PutBe64(toc, (block << 40) | name_at[i]);
+    PutBe32(toc, uint32_t(e.data.size()));
+    PutBe32(toc, 0);
+    data.emplace_back(block, &e.data);
+    block += (e.data.size() + 511) / 512;
+  }
+  toc.insert(toc.end(), names.begin(), names.end());
+  uint32_t rk[60];
+  const int rounds = rijndaelKeySetupEnc(rk, key.data(), 256);
+  for (size_t i = 0; i < toc.size(); i += 16) rijndaelEncrypt(rk, rounds, &toc[i], &toc[i]);
+  std::vector<uint8_t> file = {'R', 'P', 'F', '7'};
+  PutBe32(file, uint32_t(entries.size()));
+  PutBe32(file, uint32_t(names.size()));
+  PutBe32(file, 0x0FFFFFF7);
+  file.insert(file.end(), toc.begin(), toc.end());
+  for (const auto& [at, bytes] : data) {
+    file.resize(at * 512, 0);
+    file.insert(file.end(), bytes->begin(), bytes->end());
+  }
+  return file;
+}
+
+std::vector<uint8_t> NestedRpf(const std::array<uint8_t, 32>& key) {
+  const std::vector<uint8_t> inner = BuildRpf(
+      {{"", 1, 2, {}, true}, {"a.bin", 0, 0, {'A', 'A'}}, {"f.bin", 0, 0, {'O', 'L', 'D'}}}, key);
+  return BuildRpf({{"", 1, 2, {}, true}, {"data", 3, 1, {}, true}, {"top.bin", 0, 0, {'T'}}, {"inner.rpf", 0, 0, inner}},
+                  key);
+}
+
+gtav::menu::RpfReader Reader(const std::vector<uint8_t>& file) {
+  return [&file](uint64_t offset, std::span<uint8_t> out) {
+    if (offset + out.size() > file.size()) return false;
+    std::memcpy(out.data(), file.data() + offset, out.size());
+    return true;
+  };
+}
+
+std::string Text(const std::optional<std::vector<uint8_t>>& bytes) {
+  return bytes ? std::string(bytes->begin(), bytes->end()) : std::string("<none>");
+}
+
+void test_find_nested_entry() {
+  const auto key = Key(0x10);
+  const std::vector<uint8_t> file = NestedRpf(key);
+  const auto read = Reader(file);
+  const auto top = gtav::menu::FindRpfEntry(read, 0, "top.bin", key);
+  CHECK(top && Text(gtav::menu::ReadRpfEntry(read, *top, key)) == "T");
+  const auto nested = gtav::menu::FindRpfEntry(read, 0, "data/inner.rpf/f.bin", key);
+  CHECK(nested && Text(gtav::menu::ReadRpfEntry(read, *nested, key)) == "OLD");
+  CHECK(!gtav::menu::FindRpfEntry(read, 0, "data/inner.rpf/missing.bin", key));
+  CHECK(!gtav::menu::FindRpfEntry(read, 0, "inner.rpf/f.bin", key));
+  CHECK(!gtav::menu::FindRpfEntry(read, 0, "data/inner.rpf/f.bin", Key(0x77)));
+}
+
+void test_relocate_entry() {
+  const auto key = Key(0x10);
+  const std::vector<uint8_t> file = NestedRpf(key);
+  const auto read = Reader(file);
+  const auto archive = gtav::menu::FindRpfEntry(read, 0, "data/inner.rpf", key);
+  const auto entry = gtav::menu::FindRpfEntry(read, 0, "data/inner.rpf/f.bin", key);
+  CHECK(archive && entry);
+  const std::vector<uint8_t> fresh(1300, 'N');
+  const auto patches = gtav::menu::RelocateRpfEntry(*archive, *entry, fresh, file.size(), key);
+  CHECK(patches.size() == 3);
+  const gtav::menu::RpfReader patched = [&](uint64_t offset, std::span<uint8_t> out) {
+    const size_t have = offset < file.size() ? std::min<size_t>(out.size(), size_t(file.size() - offset)) : 0;
+    if (have) std::memcpy(out.data(), file.data() + offset, have);
+    gtav::menu::ApplyPatches(patches, offset, out.first(have));
+    const size_t total = have == out.size() ? have : gtav::menu::ExtendRead(patches, offset, out, have);
+    return total == out.size();
+  };
+  const auto moved = gtav::menu::FindRpfEntry(patched, 0, "data/inner.rpf/f.bin", key);
+  CHECK(moved && moved->data_at >= file.size() && moved->data_at % 512 == 0 && !moved->encrypted && moved->packed == 0);
+  CHECK(Text(gtav::menu::ReadRpfEntry(patched, *moved, key)) == std::string(1300, 'N'));
+  const auto other = gtav::menu::FindRpfEntry(patched, 0, "data/inner.rpf/a.bin", key);
+  CHECK(other && Text(gtav::menu::ReadRpfEntry(patched, *other, key)) == "AA");
+  CHECK(gtav::menu::PatchedSize(patches, file.size()) == moved->data_at + 1300);
 }
 
 void test_strip_xmem_chunks() {
@@ -263,6 +374,8 @@ void test_language_codes() {
 int main() {
   test_strip_xmem_chunks();
   test_read_rpf_plain();
+  test_find_nested_entry();
+  test_relocate_entry();
   test_patch_pause_menu();
   test_patch_pause_menu_needs_each_anchor_once();
   test_rows_round_trip();
