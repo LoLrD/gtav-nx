@@ -29,6 +29,8 @@ enum : uint32_t {
 };
 using AppMenuInput = bool (*)(uint32_t pressed);
 void SetAppMenuInput(AppMenuInput callback);
+void SetGyroAiming(bool aiming);
+void SetGyroPaused(bool paused);
 
 // Polls the pads directly from HID shared memory on the calling guest thread.
 // Unlike the SDL driver it needs no window and no UI-thread event pump.

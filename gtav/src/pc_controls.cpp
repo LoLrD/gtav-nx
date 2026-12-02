@@ -28,6 +28,7 @@
 
 #include "native/safe_read.h"
 #if defined(__SWITCH__)
+#include <rex/input/switch/switch_input_driver.h>
 extern "C" {
 #include <switch/types.h>
 extern u32 __nx_applet_exit_mode;
@@ -77,6 +78,8 @@ REX_EXTERN(sub_82CB2690);         // GET_ENTITY_MODEL(entity)
 REX_EXTERN(sub_82D32000);         // IS_THIS_MODEL_A_BICYCLE(model)
 REX_EXTERN(sub_82D0CD48);         // GET_PED_PARACHUTE_STATE(ped)
 REX_EXTERN(sub_82C835F0);         // IS_PAUSE_MENU_ACTIVE()
+REX_EXTERN(sub_82C8FF98);
+REX_EXTERN(sub_82C770B0);
 REX_EXTERN(sub_82D57A40);         // GET_SELECTED_PED_WEAPON(ped)
 REX_EXTERN(sub_82D5C080);         // HAS_PED_GOT_WEAPON(ped, hash, 0)
 REX_EXTERN(sub_82D5BFD0);         // SET_CURRENT_PED_WEAPON(ped, hash, equip_now)
@@ -603,6 +606,9 @@ REX_HOOK_RAW(sub_82CE9CA8) {
                                      "boat",    "submarine", "parachute", "pause menu"};
       REXLOG_INFO("[controls] {} layout", kNames[int(context)]);
     }
+#if defined(__SWITCH__)
+    rex::input::nx::SetGyroAiming((Call(ctx, base, sub_82C8FF98, {}) & 0xFF) || (Call(ctx, base, sub_82C770B0, {}) & 0xFF));
+#endif
     if (REXCVAR_GET(gtav_debug_commands)) {
       static auto next = now;
       const auto path = gtav::native::ExeDir() / "logs" / "native_cmd";
@@ -1139,6 +1145,9 @@ void StartVehicleContextPoll() {
       if (paused != last) {
         last = paused;
         rex::input::mnk::SetFrontendActive(paused);
+#if defined(__SWITCH__)
+        rex::input::nx::SetGyroPaused(paused);
+#endif
         REXLOG_INFO("[controls] {} layout", paused ? "pause menu" : "gameplay");
       }
     }

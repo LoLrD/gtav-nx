@@ -143,3 +143,10 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   language otherwise. XConfig returned the cvar as it is, 0 by default, and a game that reads the language through its
   own static `XGetLanguage` (GTA V) took 0 for an unknown language and fell back to English; `XamGetLanguage` was a
   stub that returned 0.
+- `src/input/switch/switch_input_driver.cpp`, `include/rex/input/switch/switch_input_driver.h`: gyro aiming on pad 1
+  (cvars `input_gyro*`). The motion sensor of the right hand (the console in handheld, the Pro Controller, the right
+  Joy-Con of a pair) is read every poll, its new samples averaged; the yaw is the turn around the up direction measured
+  by the accelerometer, so it does not depend on how the device is held, and the pitch the turn around the device's
+  left-right axis. Both become right stick deflection on top of the physical stick, past a tremor deadzone and with the
+  game's stick deadzone jumped. The title says when the game aims and when it is paused (`SetGyroAiming`,
+  `SetGyroPaused`); by default the gyro works only while aiming.

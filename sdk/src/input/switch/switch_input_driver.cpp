@@ -69,6 +69,18 @@ REXCVAR_DEFINE_DOUBLE(input_touch_camera_smoothing_ms, 40.0, "Input",
                       "Touch camera: time constant of the finger speed smoothing in ms (0 = none)");
 REXCVAR_DEFINE_BOOL(input_touch_camera_invert_y, false, "Input",
                     "Touch camera: drag up looks down instead of up");
+REXCVAR_DEFINE_INT32(input_gyro, 1, "Input",
+                     "Gyro aiming on pad 1: 0 off, 1 while the game aims, 2 always during play");
+REXCVAR_DEFINE_DOUBLE(input_gyro_sensitivity, 1.0, "Input",
+                      "Gyro: full right stick at 120 degrees per second divided by this");
+REXCVAR_DEFINE_DOUBLE(input_gyro_deadzone, 1.5, "Input",
+                      "Gyro: turns slower than this many degrees per second give no stick (hand tremor)");
+REXCVAR_DEFINE_INT32(input_gyro_min_stick, 8000, "Input",
+                     "Gyro: smallest stick value sent once past the deadzone (jumps the game's own deadzone)");
+REXCVAR_DEFINE_DOUBLE(input_gyro_smoothing_ms, 15.0, "Input",
+                      "Gyro: time constant of the turn speed smoothing in ms (0 = none)");
+REXCVAR_DEFINE_BOOL(input_gyro_invert_x, false, "Input", "Gyro: turning left looks right");
+REXCVAR_DEFINE_BOOL(input_gyro_invert_y, false, "Input", "Gyro: tilting up looks down");
 // Dialogue tap band (1280x720 touch coordinates, measured on a console screenshot of the wheel: wheel
 // graphic at about (650, 640), reply lines right of it at y ~600/636/670, investigate/charm/intimidate
 // lines left of it at the same heights). Players tap the option text, so the band covers the lines.
@@ -247,10 +259,14 @@ uint64_t AnalogToKeyfield(const X_INPUT_GAMEPAD& gamepad) {
 }
 
 std::atomic<AppMenuInput> g_app_menu{nullptr};
+std::atomic<bool> g_gyro_aiming{false};
+std::atomic<bool> g_gyro_paused{false};
 
 }  // namespace
 
 void SetAppMenuInput(AppMenuInput callback) { g_app_menu.store(callback, std::memory_order_release); }
+void SetGyroAiming(bool aiming) { g_gyro_aiming.store(aiming, std::memory_order_relaxed); }
+void SetGyroPaused(bool paused) { g_gyro_paused.store(paused, std::memory_order_relaxed); }
 
 struct SwitchInputDriver::Slot {
   HidNpadIdType npad_id = HidNpadIdType_No1;
@@ -712,6 +728,112 @@ void NoteTouchRead() {
   }
 }
 
+struct GyroInput {
+  bool started = false;
+  std::array<HidSixAxisSensorHandle, 4> handles{};
+  int source = -1;
+  uint64_t last_sample = 0;
+  uint64_t last_tick = 0;
+  std::array<double, 3> up{0.0, 0.0, 1.0};
+  double yaw = 0.0;
+  double pitch = 0.0;
+};
+
+GyroInput gyro_;
+
+void StartGyro(GyroInput& g) {
+  const Result handheld =
+      hidGetSixAxisSensorHandles(&g.handles[0], 1, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld);
+  const Result pro = hidGetSixAxisSensorHandles(&g.handles[1], 1, HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey);
+  const Result joycons = hidGetSixAxisSensorHandles(&g.handles[2], 2, HidNpadIdType_No1, HidNpadStyleTag_NpadJoyDual);
+  int started = 0;
+  for (const HidSixAxisSensorHandle& handle : g.handles) started += R_SUCCEEDED(hidStartSixAxisSensor(handle));
+  REXLOG_INFO("[gyro] motion sensors: handles {:X} {:X} {:X}, {} of 4 started", handheld, pro, joycons, started);
+  g.started = true;
+}
+
+int GyroSource(const PadState& pad) {
+  if (pad.active_handheld) return 0;
+  const uint32_t style = padGetStyleSet(&pad);
+  if (style & HidNpadStyleTag_NpadFullKey) return 1;
+  if (style & HidNpadStyleTag_NpadJoyDual) return (padGetAttributes(&pad) & HidNpadAttribute_IsRightConnected) ? 3 : 2;
+  return -1;
+}
+
+bool GyroWanted() {
+  const int mode = REXCVAR_GET(input_gyro);
+  if (mode <= 0 || g_gyro_paused.load(std::memory_order_relaxed)) return false;
+  return mode >= 2 || g_gyro_aiming.load(std::memory_order_relaxed);
+}
+
+int GyroStick(double degrees_per_second) {
+  const double past = std::abs(degrees_per_second) - std::max(0.0, REXCVAR_GET(input_gyro_deadzone));
+  if (past <= 0.0) return 0;
+  const double full = 120.0 / std::max(0.01, REXCVAR_GET(input_gyro_sensitivity));
+  const double min_stick = std::clamp(double(REXCVAR_GET(input_gyro_min_stick)), 0.0, 32767.0);
+  return int(std::copysign(min_stick + std::min(1.0, past / full) * (32767.0 - min_stick), degrees_per_second));
+}
+
+void UpdateUp(std::array<double, 3>& up, const HidVector& acceleration) {
+  const double length = std::sqrt(double(acceleration.x) * acceleration.x + double(acceleration.y) * acceleration.y +
+                                  double(acceleration.z) * acceleration.z);
+  if (length < 0.5 || length > 1.5) return;
+  const std::array<double, 3> measured = {-acceleration.x / length, -acceleration.y / length, -acceleration.z / length};
+  double norm = 0.0;
+  for (size_t i = 0; i < 3; ++i) {
+    up[i] += 0.05 * (measured[i] - up[i]);
+    norm += up[i] * up[i];
+  }
+  for (double& axis : up) axis /= std::sqrt(norm);
+}
+
+void ApplyGyro(const PadState& pad, int16_t& rx, int16_t& ry) {
+  GyroInput& g = gyro_;
+  const int source = GyroWanted() ? GyroSource(pad) : -1;
+  if (source < 0) {
+    g.source = -1;
+    return;
+  }
+  if (!g.started) StartGyro(g);
+  std::array<HidSixAxisSensorState, 17> states{};
+  const size_t count = hidGetSixAxisSensorStates(g.handles[size_t(source)], states.data(), states.size());
+  const uint64_t now = armGetSystemTick();
+  if (source != g.source) {
+    g.source = source;
+    g.last_sample = 0;
+    for (size_t i = 0; i < count; ++i) g.last_sample = std::max(g.last_sample, states[i].sampling_number);
+    g.last_tick = now;
+    g.yaw = g.pitch = 0.0;
+    return;
+  }
+  double yaw = 0.0, pitch = 0.0;
+  int fresh = 0;
+  uint64_t newest = g.last_sample;
+  for (size_t i = count; i-- > 0;) {
+    const HidSixAxisSensorState& s = states[i];
+    if (s.sampling_number <= g.last_sample) continue;
+    newest = std::max(newest, s.sampling_number);
+    UpdateUp(g.up, s.acceleration);
+    const HidVector& w = s.angular_velocity;
+    yaw += 360.0 * (w.x * g.up[0] + w.y * g.up[1] + w.z * g.up[2]);
+    pitch += 360.0 * w.x;
+    ++fresh;
+  }
+  g.last_sample = newest;
+  const double dt_ms = TicksToMs(now - g.last_tick);
+  g.last_tick = now;
+  if (fresh) {
+    const double tau = REXCVAR_GET(input_gyro_smoothing_ms);
+    const double alpha = tau > 0.0 ? 1.0 - std::exp(-dt_ms / tau) : 1.0;
+    g.yaw += alpha * (yaw / fresh - g.yaw);
+    g.pitch += alpha * (pitch / fresh - g.pitch);
+  }
+  const int x = GyroStick(REXCVAR_GET(input_gyro_invert_x) ? g.yaw : -g.yaw);
+  const int y = GyroStick(REXCVAR_GET(input_gyro_invert_y) ? -g.pitch : g.pitch);
+  rx = ClampStickAxis(rx + x);
+  ry = ClampStickAxis(ry + y);
+}
+
 }  // namespace
 
 void SwitchInputDriver::Poll(size_t index) {
@@ -786,6 +908,7 @@ void SwitchInputDriver::Poll(size_t index) {
   // The touch screen belongs to the console itself, so it feeds pad 1 (handheld) only.
   if (index == 0) {
     ApplyTouch(thumb_lx, thumb_ly, thumb_rx, thumb_ry, buttons);
+    ApplyGyro(slot.pad, thumb_rx, thumb_ry);
   }
   gamepad.buttons = buttons;
   // ZL and ZR are digital.
