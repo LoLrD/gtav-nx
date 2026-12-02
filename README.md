@@ -32,7 +32,7 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 | Audio | Works |
 | Saving | Works |
 | Memory | Stable around 1.9 GB of the 3.2 GB a homebrew gets |
-| Settings | L+R+Minus opens the port's menu: resolution, sharpening, traffic and population, world detail |
+| Settings | In the game's pause menu: Settings > Graphics (resolution, population, distance, shadows and more) and Display > Language; the language follows the console |
 
 ## Performance
 
