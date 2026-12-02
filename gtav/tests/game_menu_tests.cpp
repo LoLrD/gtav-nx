@@ -1,10 +1,12 @@
 #include "menu/menu_xml.h"
+#include "menu/read_patches.h"
 #include "menu/rpf.h"
 
 #include <rex/system_language.h>
 
 #include "crypto/rijndael-alg-fst.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #define CHECK(condition)                                                          \
@@ -209,6 +212,38 @@ void test_pause_menu_archive() {
   std::filesystem::remove_all(root);
 }
 
+std::vector<uint8_t> Bytes(std::string_view text) { return std::vector<uint8_t>(text.begin(), text.end()); }
+
+void test_apply_patches() {
+  const std::vector<gtav::menu::ReadPatch> patches = {
+      {95, Bytes("abcdefgh")}, {108, Bytes("12345")}, {103, Bytes("Q")}, {200, Bytes("zz")}};
+  std::vector<uint8_t> data(10, 'x');
+  gtav::menu::ApplyPatches(patches, 100, data);
+  CHECK(std::string(data.begin(), data.end()) == "fghQxxxx12");
+}
+
+void test_extend_read() {
+  const std::vector<gtav::menu::ReadPatch> patches = {{1024, Bytes("DATA")}, {10, Bytes("in")}};
+  std::vector<uint8_t> buffer(8, '?');
+  CHECK(gtav::menu::ExtendRead(patches, 1024, buffer, 0) == 4);
+  CHECK(std::string(buffer.begin(), buffer.begin() + 4) == "DATA");
+  std::vector<uint8_t> straddle(40, '?');
+  CHECK(gtav::menu::ExtendRead(patches, 990, straddle, 10) == 38);
+  CHECK(std::all_of(straddle.begin() + 10, straddle.begin() + 34, [](uint8_t b) { return b == 0; }));
+  CHECK(std::string(straddle.begin() + 34, straddle.begin() + 38) == "DATA");
+  CHECK(straddle[0] == '?' && straddle[38] == '?');
+  std::vector<uint8_t> full(10, '?');
+  CHECK(gtav::menu::ExtendRead(patches, 0, full, 10) == 0);
+  std::vector<uint8_t> miss(8, '?');
+  CHECK(gtav::menu::ExtendRead(patches, 2000, miss, 0) == 0);
+}
+
+void test_patched_size() {
+  const std::vector<gtav::menu::ReadPatch> patches = {{10, Bytes("12345")}, {1024, Bytes("DATA")}};
+  CHECK(gtav::menu::PatchedSize(patches, 1000) == 1028);
+  CHECK(gtav::menu::PatchedSize(patches, 5000) == 5000);
+}
+
 void test_language_codes() {
   CHECK(rex::XLanguageFromCode("ru") == 12);
   CHECK(rex::XLanguageFromCode("ru-RU") == 12);
@@ -235,6 +270,9 @@ int main() {
   test_population_steps();
   test_changed_row();
   test_pause_menu_archive();
+  test_apply_patches();
+  test_extend_read();
+  test_patched_size();
   test_language_codes();
   std::puts("ok");
   return 0;
