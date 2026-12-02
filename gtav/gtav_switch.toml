@@ -22,6 +22,7 @@ xam_overlapped_delay_ms = 0
 heap_free_bitmap = true
 guest_sleep_zero_us = 0
 switch_guest_audio_threads = "8321B728/831E7ED0"
+switch_guest_core3_threads = "8321B728,837C5368"
 gtav_native_render_scale = 0.5
 gtav_native_render_scale_pitch = 560
 gtav_density = 0.3

@@ -61,6 +61,7 @@ extern "C" void RexSwitchMallocCacheStats(uint64_t out[6]) __attribute__((weak))
 #include "rex/ui/switch_saltynx.h"
 #include "rex/ui/switch_sysclk.h"
 #include "rex/ui/switch_thread_snapshot.h"
+#include "../core/threading_switch.h"
 
 extern "C" {
 void _start(void);
@@ -1277,6 +1278,7 @@ Result __wrap_threadCreate(Thread* t, ThreadFunc entry, void* arg, void* stack_m
                            size_t stack_sz, int prio, int cpuid) {
   const Result rc = __real_threadCreate(t, entry, arg, stack_mem, stack_sz, prio, cpuid);
   if (R_SUCCEEDED(rc) && t) {
+    RexSwitchKeepThreadOffSystemCore(t->handle);
     Register(t->handle);
   }
   return rc;

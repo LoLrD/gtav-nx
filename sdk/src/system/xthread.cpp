@@ -74,6 +74,11 @@ REXCVAR_DEFINE_STRING(switch_guest_audio_threads, "", "Kernel",
                       "start context (a trampoline whose context starts with the real routine); only for threads "
                       "that sleep or block between short bursts of work, such as the game's audio feeder. Their "
                       "Sleep(0) sleeps instead of yielding");
+REXCVAR_DEFINE_STRING(switch_guest_core3_threads, "", "Kernel",
+                      "Switch: guest threads (hex, comma-separated, as switch_guest_audio_threads) that may also run "
+                      "on core 3 when the launcher's NPDM gives the process that core (the NSP forwarder). Every "
+                      "other thread stays on cores 0-2: the system shares core 3, so only throughput work such as "
+                      "the game's job workers goes there, never the audio or the frame's critical threads");
 
 namespace rex::system {
 
@@ -146,8 +151,7 @@ thread_local bool guest_audio_thread_tls_ = false;
 
 namespace {
 
-bool IsGuestAudioThread(uint32_t entry, uint32_t context, memory::Memory* guest_memory) {
-  const std::string list = REXCVAR_GET(switch_guest_audio_threads);
+bool InGuestThreadList(const std::string& list, uint32_t entry, uint32_t context, memory::Memory* guest_memory) {
   for (size_t at = 0; at < list.size();) {
     const size_t end = std::min(list.find(',', at), list.size());
     const std::string item = list.substr(at, end - at);
@@ -517,9 +521,9 @@ X_STATUS XThread::Create() {
   rex::thread::Thread::CreationParameters params;
   params.stack_size = rex::round_up(size_t(REXCVAR_GET(guest_thread_host_stack_kb)) << 10, size_t(4096));
   params.create_suspended = true;
-  const bool guest_audio = guest_thread_ && !REXCVAR_GET(switch_guest_audio_threads).empty() &&
-                           IsGuestAudioThread(creation_params_.start_address, creation_params_.start_context,
-                                              memory());
+  const bool guest_audio = guest_thread_ && InGuestThreadList(REXCVAR_GET(switch_guest_audio_threads),
+                                                              creation_params_.start_address,
+                                                              creation_params_.start_context, memory());
   if (guest_audio) {
     REXSYS_INFO("XThread: guest thread {:08X} (context {:08X}) runs as an audio thread",
                 creation_params_.start_address, creation_params_.start_context);
@@ -536,6 +540,13 @@ X_STATUS XThread::Create() {
     RexSwitchSetCurrentThreadPriority(SwitchPriorityFor(guest_thread_, guest_audio, start_name));
     if (guest_thread_) {
       RexSwitchPerfSetCurrentGuestEntry(creation_params_.start_address, creation_params_.start_context);
+    }
+    if (guest_thread_ && !guest_audio &&
+        InGuestThreadList(REXCVAR_GET(switch_guest_core3_threads), creation_params_.start_address,
+                          creation_params_.start_context, memory()) &&
+        RexSwitchAllowCurrentThreadSystemCore()) {
+      REXSYS_INFO("XThread: guest thread {:08X} (context {:08X}) may also run on core 3",
+                  creation_params_.start_address, creation_params_.start_context);
     }
 #endif
     runtime::ThreadState::Bind(thread_state_.get());

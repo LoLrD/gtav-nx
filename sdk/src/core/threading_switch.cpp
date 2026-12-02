@@ -302,6 +302,26 @@ bool RexSwitchSetCurrentThreadCore(int core) {
  * thread does not get to run. That is why it sits behind a cvar that is off by default and is
  * checked in the log. See docs/platform-notes.md (Threads).
  */
+uint64_t RexSwitchProcessCoreMask(void) {
+  static const uint64_t mask = [] {
+    u64 value = 0;
+    return R_SUCCEEDED(svcGetInfo(&value, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) ? uint64_t(value) : uint64_t(0x7);
+  }();
+  return mask;
+}
+
+void RexSwitchKeepThreadOffSystemCore(RexSwitchHandle thread) {
+  const uint64_t mask = RexSwitchProcessCoreMask();
+  if (mask & 0x8) svcSetThreadCoreMask(thread, -3, u32(mask & 0x7));
+}
+
+bool RexSwitchAllowCurrentThreadSystemCore(void) {
+  const uint64_t mask = RexSwitchProcessCoreMask();
+  if (!(mask & 0x8)) return false;
+  Thread* self = threadGetSelf();
+  return R_SUCCEEDED(svcSetThreadCoreMask(self ? self->handle : CUR_THREAD_HANDLE, -3, u32(mask)));
+}
+
 bool RexSwitchPinCurrentThreadToCore(int core) {
   if (core < 0) {
     return false;

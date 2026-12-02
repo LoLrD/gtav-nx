@@ -150,3 +150,10 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   left-right axis. Both become right stick deflection on top of the physical stick, past a tremor deadzone and with the
   game's stick deadzone jumped. The title says when the game aims and when it is paused (`SetGyroAiming`,
   `SetGyroPaused`); by default the gyro works only while aiming.
+- `src/core/threading_switch.cpp`, `src/ui/switch_perf.cpp`, `src/system/xthread.cpp`: the fourth core. When the
+  launcher's NPDM gives the process cores 0-3 (the NSP forwarder of `tools/switch/build_forwarder.sh`), every new
+  thread is kept on cores 0-2 in the `threadCreate` wrapper, and only the guest threads listed in
+  `switch_guest_core3_threads` widen their own mask to 0-3 when they start. The system shares core 3 (another port
+  measured about a third of it left for the game, and real-time audio there dropped out), so it takes throughput work
+  such as the game's job workers, never the audio or the threads on the frame's critical path. With three cores
+  (a launch from the Homebrew menu) nothing changes.
