@@ -112,7 +112,16 @@ set(GTAV_SOURCES
     src/menu/read_patches.cpp
     src/menu/gfx_movie.cpp
     src/menu/switch_buttons.cpp
+    src/native/switch_controller.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/generated_art/switch_controller_png.cpp
 )
+
+set(GTAV_SWITCH_CONTROLLER_PNG ${CMAKE_CURRENT_SOURCE_DIR}/art/switch_controller.png)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GTAV_SWITCH_CONTROLLER_PNG})
+file(READ ${GTAV_SWITCH_CONTROLLER_PNG} _gtav_png_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _gtav_png_bytes "${_gtav_png_hex}")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/generated_art/switch_controller_png.cpp
+    "#include <cstddef>\n#include <cstdint>\nnamespace gtav::assets {\nextern const uint8_t kSwitchControllerPng[] = {${_gtav_png_bytes}};\nextern const size_t kSwitchControllerPngSize = sizeof(kSwitchControllerPng);\n}\n")
 
 if(WIN32)
     add_executable(gtav WIN32 ${GTAV_SOURCES})

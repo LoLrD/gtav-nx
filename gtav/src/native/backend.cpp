@@ -17,6 +17,7 @@
 #include <plume_deko3d.h>
 #endif
 #include "shader_compiler.h"
+#include "switch_controller.h"
 
 #include "menu.h"
 #include "native_blit_shaders.h"
@@ -4104,6 +4105,7 @@ struct Backend::Impl {
       return dim == 2 ? kNull3D : kNull2D;
     }
     uint64_t content = Hash(dec.data.data(), std::min<size_t>(dec.data.size(), 1 << 20));
+    ReplaceWithSwitchController(content, &dec);
     t.checked_frame = frame;
     t.raw_hash = raw;
     texture_bytes_total += dec.data.size() - t.bytes;
