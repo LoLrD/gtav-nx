@@ -308,6 +308,16 @@ if(NOT _gtav_dcbt_mode STREQUAL "" AND TARGET gtav_recomp)
     target_compile_definitions(gtav_recomp PRIVATE REX_DCBT_PREFETCH_MODE=${_gtav_dcbt_mode})
 endif()
 
+set(GTAV_INDIRECT_DISPATCH 2 CACHE STRING
+    "Guest indirect calls of the recompiled game code: 0 legacy table, 1 compact table, 2 inline cache per call site")
+option(GTAV_INDIRECT_DISPATCH_VERIFY "Compare every guest indirect call target with the legacy lookup" OFF)
+if(TARGET gtav_recomp)
+    target_compile_definitions(gtav_recomp PRIVATE REX_INDIRECT_DISPATCH=${GTAV_INDIRECT_DISPATCH})
+    if(GTAV_INDIRECT_DISPATCH_VERIFY)
+        target_compile_definitions(gtav_recomp PRIVATE REX_INDIRECT_DISPATCH_VERIFY=1)
+    endif()
+endif()
+
 # The generated registration function (one call per game function, ~100k) takes clang's arm64
 # backend hours (-O3, and GlobalISel at -O0); it runs once at startup: unoptimized, SelectionDAG.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
