@@ -106,6 +106,7 @@ set(GTAV_SOURCES
     src/native/write_watch.cpp
     src/native/shader_compiler.cpp
     src/native/touch_controls.cpp
+    src/menu/rpf.cpp
 )
 
 if(WIN32)
@@ -224,6 +225,16 @@ else()
 endif()
 if(REXSDK_DIR)
     target_include_directories(gtav PRIVATE ${REXSDK_DIR}/thirdparty/xxHash)
+endif()
+target_include_directories(gtav PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdk/thirdparty)
+
+option(GTAV_BUILD_TESTS "Build the host tests of the port's own logic (gtav_game_menu_tests)" OFF)
+if(GTAV_BUILD_TESTS AND NOT REXGLUE_PLATFORM_SWITCH)
+    add_executable(gtav_game_menu_tests tests/game_menu_tests.cpp src/menu/rpf.cpp)
+    target_include_directories(gtav_game_menu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+                               ${CMAKE_CURRENT_SOURCE_DIR}/../sdk/thirdparty)
+    target_link_libraries(gtav_game_menu_tests PRIVATE rex::runtime)
+    target_compile_features(gtav_game_menu_tests PRIVATE cxx_std_20)
 endif()
 
 # The SDK builds recompiled code with -mcmodel=large ("large executable support"): every call
