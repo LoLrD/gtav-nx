@@ -111,6 +111,7 @@ set(GTAV_SOURCES
     src/menu/game_menu.cpp
     src/menu/read_patches.cpp
     src/menu/gfx_movie.cpp
+    src/menu/switch_buttons.cpp
 )
 
 if(WIN32)
