@@ -225,6 +225,9 @@ const char kMenu[] =
     "\t\t\t\t<Item> <cTextId>MO_VIB</cTextId> <MenuPref>PREF_VIBRATION</MenuPref> </Item>\n"
     "\t\t\t\t<Item> <cTextId>MO_RDF</cTextId> <MenuAction>MENU_OPTION_ACTION_TRIGGER</MenuAction> "
     "<MenuUniqueIdHash>RESTORE_DEFAULTS_CONTROLS</MenuUniqueIdHash> </Item>\n</MenuItems>\n</Item>\n"
+    "<!-- <Item>\n<MenuScreen>MENU_UNIQUE_ID_SETTINGS_CAMERA</MenuScreen>\n<MenuItems>\n"
+    "\t\t\t\t<Item> <cTextId>MO_RDF</cTextId> <MenuAction>MENU_OPTION_ACTION_TRIGGER</MenuAction> "
+    "<MenuUniqueIdHash>RESTORE_DEFAULTS_CONTROLS</MenuUniqueIdHash> </Item>\n</MenuItems>\n</Item> -->\n"
     "</CMenuArray>\n";
 
 size_t Count(const std::string& text, const std::string& what) {
@@ -286,6 +289,8 @@ void test_patch_pause_menu_gyro_rows() {
   CHECK(patched->find("</Item>\n\t\t\t\t<Item> <cTextId>MO_RDF</cTextId>") != std::string::npos);
   const size_t graphics = patched->find("<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>");
   CHECK(patched->find("GTAVNX_GYRO", graphics) > patched->find("</MenuItems>", graphics));
+  CHECK(Count(*patched, "GTAVNX_GYRO") == 2);
+  CHECK(patched->find("GTAVNX_GYRO") < patched->find("MENU_UNIQUE_ID_SETTINGS_CAMERA"));
   std::string no_restore = kMenu;
   no_restore.replace(no_restore.find("RESTORE_DEFAULTS_CONTROLS"), 25, "RESTORE_DEFAULTS_OTHER___");
   CHECK(gtav::menu::PatchPauseMenu(no_restore, false));

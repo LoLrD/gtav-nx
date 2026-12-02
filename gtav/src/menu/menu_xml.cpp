@@ -82,6 +82,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
   constexpr std::string_view kGraphicsScreenId = "MENU_UNIQUE_ID_SETTINGS_SIXAXIS";
   constexpr std::string_view kGraphicsScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>";
   constexpr std::string_view kResolutionList = "<MenuOption>MENU_OPTION_DISPLAY_GPS_SPEECH</MenuOption>";
+  constexpr std::string_view kControlsScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_CONTROLS</MenuScreen>";
   constexpr std::string_view kControlsRestore = "<MenuUniqueIdHash>RESTORE_DEFAULTS_CONTROLS</MenuUniqueIdHash>";
 
   std::string text(xml);
@@ -110,11 +111,12 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
     return {};
 
   if (gyro_rows) {
-    const size_t restore = FindOnce(text, kControlsRestore);
-    if (restore == std::string::npos) return {};
-    const size_t item = text.rfind("<Item>", restore);
-    if (item == std::string::npos) return {};
-    text.insert(item, ControlItems());
+    const size_t controls = FindOnce(text, kControlsScreen);
+    if (controls == std::string::npos) return {};
+    const size_t items_end = text.find("</MenuItems>", controls);
+    const size_t restore = text.find(kControlsRestore, controls);
+    if (items_end == std::string::npos || restore == std::string::npos || restore > items_end) return {};
+    text.insert(text.rfind("<Item>", restore), ControlItems());
   }
   return text;
 }
