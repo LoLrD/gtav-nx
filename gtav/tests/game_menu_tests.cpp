@@ -1,6 +1,8 @@
 #include "menu/menu_xml.h"
 #include "menu/rpf.h"
 
+#include <rex/system_language.h>
+
 #include "crypto/rijndael-alg-fst.h"
 
 #include <array>
@@ -184,6 +186,20 @@ void test_population_steps() {
   CHECK(cvars.density > 0.04 && cvars.density < 0.06);
 }
 
+void test_language_codes() {
+  CHECK(rex::XLanguageFromCode("ru") == 12);
+  CHECK(rex::XLanguageFromCode("ru-RU") == 12);
+  CHECK(rex::XLanguageFromCode("zh-Hant") == 8);
+  CHECK(rex::XLanguageFromCode("zh-TW") == 8);
+  CHECK(rex::XLanguageFromCode("zh-Hans") == 10);
+  CHECK(rex::XLanguageFromCode("pt-BR") == 9);
+  CHECK(rex::XLanguageFromCode("en-GB") == 1);
+  CHECK(rex::XLanguageFromCode("ja") == 2);
+  CHECK(rex::XLanguageFromCode("pl") == 11);
+  CHECK(rex::XLanguageFromCode("nl") == 1);
+  CHECK(rex::XLanguageFromCode("") == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -194,6 +210,7 @@ int main() {
   test_rows_round_trip();
   test_rows_nearest_step();
   test_population_steps();
+  test_language_codes();
   std::puts("ok");
   return 0;
 }

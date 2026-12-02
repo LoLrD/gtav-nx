@@ -20,6 +20,7 @@
 #include <rex/system/xenumerator.h>
 #include <rex/system/xthread.h>
 #include <rex/cvar.h>
+#include <rex/system_language.h>
 
 REXCVAR_DECLARE(uint32_t, user_language);
 #include <rex/system/xtypes.h>
@@ -187,24 +188,7 @@ u32 XGetGameRegion_entry() {
 }
 
 u32 XGetLanguage_entry() {
-  // --user_language (1 English, 2 Japanese, 3 German, 4 French, 5 Spanish, 6 Italian, 7 Korean,
-  // 8 Traditional Chinese, 9 Portuguese, 10 Simplified Chinese, 11 Polish, 12 Russian): the
-  // console's language setting, which games pick their text from.
-  const uint32_t user = REXCVAR_GET(user_language);
-  if (user > uint32_t(XLanguage::kInvalid) && user < uint32_t(XLanguage::kMaxLanguages)) return user;
-  auto desired_language = XLanguage::kEnglish;
-
-  // Switch the language based on game region.
-  // TODO(benvanik): pull from xex header.
-  uint32_t game_region = XEX_REGION_NTSCU;
-  if (game_region & XEX_REGION_NTSCU) {
-    desired_language = XLanguage::kEnglish;
-  } else if (game_region & XEX_REGION_NTSCJ) {
-    desired_language = XLanguage::kJapanese;
-  }
-  // Add more overrides?
-
-  return uint32_t(desired_language);
+  return rex::UserLanguage();
 }
 
 u32 XamGetCurrentTitleId_entry() {

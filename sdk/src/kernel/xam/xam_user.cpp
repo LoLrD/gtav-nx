@@ -15,6 +15,7 @@
 #include <cstring>
 
 #include <rex/cvar.h>
+#include <rex/system_language.h>
 #include <rex/kernel/xam/private.h>
 #include <rex/logging.h>
 #include <rex/math.h>
@@ -28,7 +29,17 @@
 #include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
 
-REXCVAR_DEFINE_UINT32(user_language, 1, "Kernel", "User's language ID");
+REXCVAR_DEFINE_UINT32(user_language, 0, "Kernel", "User's language ID (0 = the system language)");
+
+namespace rex {
+
+uint32_t UserLanguage() {
+  const uint32_t user = REXCVAR_GET(user_language);
+  const bool chosen = user > uint32_t(system::XLanguage::kInvalid) && user < uint32_t(system::XLanguage::kMaxLanguages);
+  return chosen ? user : SystemLanguage();
+}
+
+}  // namespace rex
 
 namespace rex {
 namespace kernel {
@@ -658,7 +669,7 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
     const util::XdbfGameData db = ks->title_xdbf();
     if (db.is_valid()) {
       const XLanguage language =
-          db.GetExistingLanguage(static_cast<XLanguage>(REXCVAR_GET(user_language)));
+          db.GetExistingLanguage(static_cast<XLanguage>(rex::UserLanguage()));
       for (const util::XdbfAchievementTableEntry& entry : db.GetAchievements()) {
         auto item = XStaticAchievementEnumerator::AchievementDetails{
             entry.id,

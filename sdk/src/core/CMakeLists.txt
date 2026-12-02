@@ -18,6 +18,7 @@ add_library(rexcore OBJECT
     mutex.cpp
     ring_buffer.cpp
     string_buffer.cpp
+    system_language.cpp
     threading.cpp
     timer_queue.cpp
     utf8.cpp
