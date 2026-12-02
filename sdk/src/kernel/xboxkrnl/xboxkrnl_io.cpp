@@ -19,6 +19,7 @@
 #include <rex/cvar.h>
 #include <rex/filesystem/block_cache.h>
 #include <rex/filesystem/device.h>
+#include <rex/filesystem/read_filter.h>
 #include <rex/filesystem/devices/host_path_device.h>
 #include <rex/filesystem/devices/host_path_file.h>
 #include <rex/kernel/xboxkrnl/private.h>
@@ -1039,7 +1040,7 @@ u32 NtQueryFullAttributesFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> obj_attribs,
     file_info->last_write_time = entry->write_timestamp();
     file_info->change_time = entry->write_timestamp();
     file_info->allocation_size = entry->allocation_size();
-    file_info->end_of_file = entry->size();
+    file_info->end_of_file = rex::filesystem::ReportedSize(*entry);
     file_info->attributes = entry->attributes();
 
     REXKRNL_IMPORT_RESULT("NtQueryFullAttributesFile", "0x0 size={}", (uint64_t)entry->size());

@@ -96,6 +96,12 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   After a successful guest read, `XFile::ReadInternal` passes the file's entry, offset and the bytes read to the filter
   set with `rex::filesystem::SetReadFilter`. NieR uses it to show Switch button icons and texts without changing the
   game files.
+- `include/rex/filesystem/read_filter.h`, `src/filesystem/read_filter.cpp`, `src/system/xfile.cpp`,
+  `src/kernel/xboxkrnl/xboxkrnl_io.cpp`, `src/kernel/xboxkrnl/xboxkrnl_io_info.cpp`: a file can grow past its end
+  without changing it on disk. `SetReadExtension` is asked after every guest read (also one that hit the end of the
+  file) and may fill the rest of the buffer, returning the new byte count; `SetSizeExtension` adds bytes to the size
+  that `NtQueryFullAttributesFile` and `NtQueryInformationFile(FileNetworkOpenInformation)` report
+  (`ReportedSize`). GTA V uses it to place a restyled Scaleform movie after the end of an archive.
 - `src/codegen/codegen_writer.cpp`, `src/codegen/args_in_registers.cpp` (`FindUninitializedLocalReads`): after
   emitting, every body is checked for register locals (r0-r31, f0-f31, cr0-cr7, ctr) read before any write on every
   path from its entry. Such a function continues another one (a tail stub split off by the manifest, an entry in the

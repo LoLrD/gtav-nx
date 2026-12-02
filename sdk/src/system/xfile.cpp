@@ -164,6 +164,21 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
                       : memory()->TranslateVirtual(buffer_guest_address),
                   buffer_length),
               size_t(byte_offset), &bytes_read);
+          if (const auto extension = rex::filesystem::GetReadExtension();
+              extension && (XSUCCEEDED(result) || result == X_STATUS_END_OF_FILE)) {
+            const size_t extended = extension(
+                *file_->entry(), byte_offset,
+                std::span<uint8_t>(buffer_physical_heap
+                                       ? memory()->TranslatePhysical(
+                                             buffer_physical_heap->GetPhysicalAddress(buffer_guest_address))
+                                       : memory()->TranslateVirtual(buffer_guest_address),
+                                   buffer_length),
+                XSUCCEEDED(result) ? bytes_read : 0);
+            if (extended) {
+              bytes_read = extended;
+              result = X_STATUS_SUCCESS;
+            }
+          }
           if (XSUCCEEDED(result)) {
             if (const auto filter = rex::filesystem::GetReadFilter(); filter && bytes_read) {
               filter(*file_->entry(), byte_offset,
