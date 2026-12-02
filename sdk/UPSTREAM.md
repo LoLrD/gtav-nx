@@ -138,3 +138,8 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   project sets it, `out/<platform>` otherwise. A Switch title sets it to its own build directory, so its normal,
   profile-generating and profile-using builds no longer overwrite each other's libraries in the shared
   `out/switch-arm64` and the SDK can be built with the title's PGO flags.
+- `src/kernel/xboxkrnl/xboxkrnl_xconfig.cpp` (`XCONFIG_USER_LANGUAGE`), `src/kernel/xam/xam_locale.cpp`
+  (`XamGetLanguage`): answer with `rex::UserLanguage()`, the `user_language` cvar when it is set and the system
+  language otherwise. XConfig returned the cvar as it is, 0 by default, and a game that reads the language through its
+  own static `XGetLanguage` (GTA V) took 0 for an unknown language and fell back to English; `XamGetLanguage` was a
+  stub that returned 0.

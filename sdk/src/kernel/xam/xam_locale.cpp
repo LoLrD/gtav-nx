@@ -20,6 +20,7 @@
 #include <rex/system/xenumerator.h>
 #include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
+#include <rex/system_language.h>
 
 REXCVAR_DEFINE_UINT32(user_country, 103, "Kernel", "User's country ID");
 
@@ -357,6 +358,10 @@ u32 XamGetLocaleFromOnlineCountry_entry(u32 id) {
   return xeXamGetLocaleFromOnlineCountry(static_cast<uint8_t>(id));
 }
 
+u32 XamGetLanguage_entry() {
+  return rex::UserLanguage();
+}
+
 u32 XamGetLanguageFromOnlineLanguage_entry(u32 id) {
   return xeXamGetLanguageFromOnlineLanguage(static_cast<uint8_t>(id));
 }
@@ -418,7 +423,7 @@ REX_EXPORT_STUB(__imp__XamFormatMessage);
 REX_EXPORT_STUB(__imp__XamFormatSystemDateString);
 REX_EXPORT_STUB(__imp__XamGetCountry);
 REX_EXPORT_STUB(__imp__XamGetCurrencyFormat);
-REX_EXPORT_STUB(__imp__XamGetLanguage);
+REX_EXPORT(__imp__XamGetLanguage, rex::kernel::xam::XamGetLanguage_entry)
 REX_EXPORT_STUB(__imp__XamGetLanguageLocaleFallbackString);
 REX_EXPORT_STUB(__imp__XamGetLanguageTypeface);
 REX_EXPORT_STUB(__imp__XamGetLanguageTypefacePatch);
