@@ -89,6 +89,8 @@ REX_EXTERN(sub_82C87678);         // GET_GAME_TIMER() -> ms
 REX_EXTERN(sub_82C87690);         // GET_FRAME_TIME() -> float s
 REX_EXTERN(sub_83525A90);         // TIMESTEP() -> float s
 REX_EXTERN(sub_82C9C000);         // SET_ENTITY_COORDS_NO_OFFSET(entity, x, y, z, 0, 0, 0)
+REX_EXTERN(sub_82C9C068);         // SET_ENTITY_HEADING(entity, heading)
+REX_EXTERN(sub_82CF9418);         // GET_CLOSEST_OBJECT_OF_TYPE(x, y, z, radius, model, 0, 0, 0)
 REX_EXTERN(sub_82CA4DB8);         // CLEAR_AREA(x, y, z, radius, 1, 0, 0, 0)
 REX_EXTERN(sub_82D5E2A8);         // TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE(ped, vehicle, x, y, z, speed, style, stop)
 REX_EXTERN(sub_82D5CBC8);         // CREATE_VEHICLE(model, x, y, z, heading, 1, 1)
@@ -644,11 +646,26 @@ REX_HOOK_RAW(sub_82CE9CA8) {
           }
           if (cmd == "tp") {
             std::istringstream r(arg + " " + rest);
-            float x = 0, y = 0, z = 0;
+            float x = 0, y = 0, z = 0, heading = 0;
             r >> x >> y >> z;
             Call(ctx, base, sub_82C9C000,
                  {ped, std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), std::bit_cast<uint32_t>(z), 0, 0, 0});
+            if (r >> heading) Call(ctx, base, sub_82C9C068, {ped, std::bit_cast<uint32_t>(heading)});
             REXLOG_INFO("[controls] tp {:.1f} {:.1f} {:.1f}", x, y, z);
+          }
+          if (cmd == "near") {
+            std::istringstream r(rest);
+            float radius = 20.0f;
+            r >> radius;
+            uint32_t at[3];
+            CallVector(ctx, base, sub_82C9ADD8, {ped, 1}, at);
+            const uint32_t object = Call(ctx, base, sub_82CF9418,
+                                         {at[0], at[1], at[2], std::bit_cast<uint32_t>(radius), Joaat(arg), 0, 0, 0});
+            uint32_t xyz[3] = {};
+            if (object) CallVector(ctx, base, sub_82C9ADD8, {object, 1}, xyz);
+            REXLOG_INFO("[controls] near {}: object {} at {:.2f} {:.2f} {:.2f} heading {:.1f}", arg, object,
+                        std::bit_cast<float>(xyz[0]), std::bit_cast<float>(xyz[1]), std::bit_cast<float>(xyz[2]),
+                        object ? std::bit_cast<float>(Call(ctx, base, sub_82C9AF18, {object})) : 0.0f);
           }
           if (cmd == "killscript") {
             const uint32_t table = Load32(base, 0x83DDD928), count = Load32(base, 0x83DDD928 + 4) >> 16;
