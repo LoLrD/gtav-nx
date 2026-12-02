@@ -63,6 +63,10 @@ constexpr uint32_t Joaat(std::string_view text) {
   return h;
 }
 
+constexpr uint32_t kRestoreGraphics = Joaat("RESTORE_DEFAULTS_GTAVNX_GRAPHICS");
+
+constexpr Cvars kPortDefaults = {0.5, -1.0, 0.3, 0.8, 0.0, 0.5, 1, false, false, false, false, false, false, false};
+
 struct Label {
   uint32_t hash;
   const char* english;
@@ -205,6 +209,16 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
 
 }  // namespace
 
+void RestoreGraphicsDefaults(uint8_t* base) {
+  WriteCvars(kPortDefaults);
+  for (size_t row = 0; row < kGraphicsRows.size(); ++row) {
+    g_shown[row] = ToPref(int(row), kPortDefaults);
+    StoreBe32(base + kPreferences + 4 * kGraphicsRows[row].pref_index, uint32_t(g_shown[row]));
+  }
+  gtav::native::menu::SaveSettings();
+  REXLOG_INFO("[menu] Graphics restored to the port defaults");
+}
+
 void SyncPreferences(uint8_t* base) {
   if (!g_installed.load(std::memory_order_acquire)) return;
   uint8_t* prefs = base + kPreferences;
@@ -243,6 +257,14 @@ REX_HOOK_RAW(sub_822C29A0) {
   if (REXCVAR_GET(gtav_game_menu))
     std::call_once(once, [] { gtav::menu::Install(gtav::menu::g_game_root, gtav::menu::g_update_root); });
   __imp__sub_822C29A0(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_822CD8D8);
+REX_HOOK_RAW(sub_822CD8D8) {
+  const uint32_t action = ctx.r5.u32;
+  __imp__sub_822CD8D8(ctx, base);
+  if (action == gtav::menu::kRestoreGraphics && gtav::menu::g_installed.load(std::memory_order_acquire))
+    gtav::menu::RestoreGraphicsDefaults(base);
 }
 
 REX_EXTERN(__imp__sub_82EE1CA8);
