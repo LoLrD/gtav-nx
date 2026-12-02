@@ -6980,6 +6980,9 @@ struct Backend::Impl {
     } else {
       list->drawInstanced(d.count, 1, d.start - snap_first, 0);
     }
+#ifdef PLUME_DEKO3D
+    if (!rec.not_issued && d.ps_use && d.ps_use->writes_depth) plume::Deko3DInvalidateZcull(list);
+#endif
     rc.draws++;
     rc.prof.Mark(rc.prof.submit);
   }

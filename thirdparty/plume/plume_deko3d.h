@@ -1027,6 +1027,7 @@ namespace plume {
     // lines to memory (DkInvalidateFlags_L2Cache: L2FlushDirty + L2SysmemInvalidate), as a pending barrier: what a compute
     // shader wrote for the CPU is in memory when the list's fence is reached.
     void Deko3DFlushL2(RenderCommandList *commandList);
+    void Deko3DInvalidateZcull(RenderCommandList *commandList);
     // sasrt-nx (2026-11-08, sasrt_gpu_export_raster_discard): the next draw recorded with the rasterizer off (3D method
     // 0x0DF RasterizerEnable 0, then 1 again: plume's pipelines all rasterize): its vertex shader runs and exports, no
     // primitive reaches clipping, setup or the scissor.

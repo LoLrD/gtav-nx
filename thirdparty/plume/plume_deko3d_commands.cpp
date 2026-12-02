@@ -2286,6 +2286,14 @@ namespace plume {
         return cl ? cl->bufferWaits : 0;
     }
 
+    void Deko3DInvalidateZcull(RenderCommandList *commandList) {
+        Deko3DCommandList *cl = static_cast<Deko3DCommandList *>(commandList);
+        if (!cl || !Deko3DGetOptions().zcull)
+            return;
+        cl->flushBarriers();
+        dkCmdBufBarrier(cl->cmd, DkBarrier_None, DkInvalidateFlags_Zcull);
+    }
+
     void Deko3DFlushL2(RenderCommandList *commandList) {
         Deko3DCommandList *cl = static_cast<Deko3DCommandList *>(commandList);
         if (!cl)
