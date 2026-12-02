@@ -92,6 +92,10 @@ constexpr const char* kSettings[] = {
     "gtav_grass",
     "gtav_distant_cars",
     "gtav_native_msaa_2x",
+#if defined(__SWITCH__)
+    "input_gyro",
+    "input_gyro_sensitivity",
+#endif
 };
 
 std::filesystem::path SettingsPath() { return ExeDir() / "gtav_settings.ini"; }

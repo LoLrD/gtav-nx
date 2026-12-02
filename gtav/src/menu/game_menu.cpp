@@ -38,6 +38,10 @@ REXCVAR_DECLARE(bool, gtav_grass);
 REXCVAR_DECLARE(bool, gtav_procobj);
 REXCVAR_DECLARE(bool, gtav_distant_cars);
 REXCVAR_DECLARE(uint32_t, user_language);
+#if defined(__SWITCH__)
+REXCVAR_DECLARE(int32_t, input_gyro);
+REXCVAR_DECLARE(double, input_gyro_sensitivity);
+#endif
 
 namespace gtav::menu {
 
@@ -67,6 +71,12 @@ constexpr uint32_t Joaat(std::string_view text) {
 }
 
 constexpr uint32_t kRestoreGraphics = Joaat("RESTORE_DEFAULTS_GTAVNX_GRAPHICS");
+constexpr uint32_t kRestoreControls = Joaat("RESTORE_DEFAULTS_CONTROLS");
+#if defined(__SWITCH__)
+constexpr bool kGyroRows = true;
+#else
+constexpr bool kGyroRows = false;
+#endif
 
 struct Label {
   uint32_t hash;
@@ -78,7 +88,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name), english, russian};
 }
 
-constexpr std::array<Label, 17> kLabels = {{
+constexpr std::array<Label, 19> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Scene resolution *", "Разрешение сцены *"),
     MakeLabel("GTAVNX_MSAA", "MSAA 2x *", "MSAA 2x *"),
@@ -91,6 +101,8 @@ constexpr std::array<Label, 17> kLabels = {{
     MakeLabel("GTAVNX_GRASS", "Grass *", "Трава *"),
     MakeLabel("GTAVNX_PROC", "Small objects *", "Мелкие объекты *"),
     MakeLabel("GTAVNX_CARS", "Distant cars *", "Дальние машины *"),
+    MakeLabel("GTAVNX_GYRO", "Gyro aiming", "Прицеливание гироскопом"),
+    MakeLabel("GTAVNX_GYRO_SENS", "Gyro sensitivity", "Чувствительность гироскопа"),
     MakeLabel("GTAVNX_RES_0", "640x360", "640x360"),
     MakeLabel("GTAVNX_RES_1", "768x432", "768x432"),
     MakeLabel("GTAVNX_RES_2", "896x504", "896x504"),
@@ -130,6 +142,13 @@ Cvars ReadCvars() {
   c.grass = REXCVAR_GET(gtav_grass);
   c.procobj = REXCVAR_GET(gtav_procobj);
   c.distant_cars = REXCVAR_GET(gtav_distant_cars);
+#if defined(__SWITCH__)
+  c.gyro_mode = REXCVAR_GET(input_gyro);
+  c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
+#else
+  c.gyro_mode = 0;
+  c.gyro_sensitivity = 1.0;
+#endif
   return c;
 }
 
@@ -149,12 +168,22 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_grass, c.grass);
   REXCVAR_SET(gtav_procobj, c.procobj);
   REXCVAR_SET(gtav_distant_cars, c.distant_cars);
+#if defined(__SWITCH__)
+  REXCVAR_SET(input_gyro, c.gyro_mode);
+  REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
+#endif
 }
 
 #if defined(__SWITCH__)
-constexpr Cvars kPortDefaults = {0.5, -1.0, 0.3, 0.8, 0.0, 0.5, 1, false, false, false, false, false, false, false};
+constexpr Cvars kPortDefaults = {0.5, -1.0, 0.3, 0.8, 0.0, 0.5, 1, false, false, false, false, false, false, false, 1, 1.0};
 
-void ResetGraphicsCvars() { WriteCvars(kPortDefaults); }
+void ResetGraphicsCvars() {
+  Cvars defaults = kPortDefaults;
+  const Cvars now = ReadCvars();
+  defaults.gyro_mode = now.gyro_mode;
+  defaults.gyro_sensitivity = now.gyro_sensitivity;
+  WriteCvars(defaults);
+}
 #else
 constexpr std::array<std::string_view, 15> kGraphicsCvars = {
     "gtav_native_render_scale", "gtav_native_fsr_sharpness", "gtav_density",       "gtav_pop_range",
@@ -198,7 +227,7 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
     REXLOG_WARN("[menu] pausemenu.xml not read from {}: the game's pause menu is left as it is", source);
     return;
   }
-  const std::optional<std::string> patched = PatchPauseMenu(*xml);
+  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows);
   if (!patched) {
     REXLOG_WARN("[menu] pausemenu.xml from {} is not the expected one: the game's pause menu is left as it is", source);
     return;
@@ -225,16 +254,28 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
 
 }  // namespace
 
+void ShowRows(uint8_t* prefs, const Cvars& cvars) {
+  for (size_t row = 0; row < kMenuRows.size(); ++row) {
+    g_shown[row] = ToPref(int(row), cvars);
+    StoreBe32(prefs + 4 * kMenuRows[row].pref_index, uint32_t(g_shown[row]));
+  }
+}
+
 void RestoreGraphicsDefaults(uint8_t* base) {
   std::lock_guard lock(g_sync_mutex);
   ResetGraphicsCvars();
-  const Cvars defaults = ReadCvars();
-  for (size_t row = 0; row < kGraphicsRows.size(); ++row) {
-    g_shown[row] = ToPref(int(row), defaults);
-    StoreBe32(base + kPreferences + 4 * kGraphicsRows[row].pref_index, uint32_t(g_shown[row]));
-  }
+  ShowRows(base + kPreferences, ReadCvars());
   gtav::native::menu::SaveSettings();
   REXLOG_INFO("[menu] Graphics restored to the defaults");
+}
+
+void RestoreGyroDefaults(uint8_t* base) {
+  std::lock_guard lock(g_sync_mutex);
+  rex::cvar::ResetToDefault("input_gyro");
+  rex::cvar::ResetToDefault("input_gyro_sensitivity");
+  ShowRows(base + kPreferences, ReadCvars());
+  gtav::native::menu::SaveSettings();
+  REXLOG_INFO("[menu] gyro restored to the defaults");
 }
 
 void SyncPreferences(uint8_t* base) {
@@ -244,7 +285,7 @@ void SyncPreferences(uint8_t* base) {
   Cvars cvars = ReadCvars();
   if (base[kPauseFlags[0]] || base[kPauseFlags[1]]) {
     RowValues now;
-    for (size_t row = 0; row < now.size(); ++row) now[row] = int(Be32(prefs + 4 * kGraphicsRows[row].pref_index));
+    for (size_t row = 0; row < now.size(); ++row) now[row] = int(Be32(prefs + 4 * kMenuRows[row].pref_index));
     const int changed = ChangedRow(g_shown, now);
     if (changed < 0 && now == g_shown) return;
     if (changed < 0) {
@@ -253,13 +294,10 @@ void SyncPreferences(uint8_t* base) {
       FromPref(changed, now[size_t(changed)], cvars);
       WriteCvars(cvars);
       gtav::native::menu::SaveSettings();
-      REXLOG_INFO("[menu] {} = {}", kGraphicsRows[size_t(changed)].label, now[size_t(changed)]);
+      REXLOG_INFO("[menu] {} = {}", kMenuRows[size_t(changed)].label, now[size_t(changed)]);
     }
   }
-  for (size_t row = 0; row < kGraphicsRows.size(); ++row) {
-    g_shown[row] = ToPref(int(row), cvars);
-    StoreBe32(prefs + 4 * kGraphicsRows[row].pref_index, uint32_t(g_shown[row]));
-  }
+  ShowRows(prefs, cvars);
 }
 
 void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
@@ -296,8 +334,9 @@ REX_EXTERN(__imp__sub_822CD8D8);
 REX_HOOK_RAW(sub_822CD8D8) {
   const uint32_t action = ctx.r5.u32;
   __imp__sub_822CD8D8(ctx, base);
-  if (action == gtav::menu::kRestoreGraphics && gtav::menu::g_installed.load(std::memory_order_acquire))
-    gtav::menu::RestoreGraphicsDefaults(base);
+  if (!gtav::menu::g_installed.load(std::memory_order_acquire)) return;
+  if (action == gtav::menu::kRestoreGraphics) gtav::menu::RestoreGraphicsDefaults(base);
+  if (gtav::menu::kGyroRows && action == gtav::menu::kRestoreControls) gtav::menu::RestoreGyroDefaults(base);
 }
 
 REX_EXTERN(__imp__sub_82EE1CA8);

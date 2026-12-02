@@ -26,16 +26,27 @@ bool ReplaceBetween(std::string& text, size_t from, std::string_view open, std::
   return true;
 }
 
+std::string RowItem(const MenuRow& row) {
+  return fmt::format(
+      "<Item> <cTextId>{}</cTextId> <MenuAction>MENU_OPTION_ACTION_PREF_CHANGE</MenuAction> "
+      "<MenuPref>{}</MenuPref> <MenuOption>{}</MenuOption> <MenuUniqueId>MENU_UNIQUE_ID_SETTINGS_LIST</MenuUniqueId> "
+      "</Item>",
+      row.label, row.pref, row.option);
+}
+
 std::string GraphicsItems() {
   std::string items = "\n";
-  for (const GraphicsRow& row : kGraphicsRows)
-    items += fmt::format(
-        "\t\t\t\t<Item> <cTextId>{}</cTextId> <MenuAction>MENU_OPTION_ACTION_PREF_CHANGE</MenuAction> "
-        "<MenuPref>{}</MenuPref> <MenuOption>{}</MenuOption> <MenuUniqueId>MENU_UNIQUE_ID_SETTINGS_LIST</MenuUniqueId> "
-        "</Item>\n",
-        row.label, row.pref, row.option);
+  for (const MenuRow& row : kMenuRows)
+    if (row.screen == Screen::kGraphics) items += "\t\t\t\t" + RowItem(row) + "\n";
   items += "\t\t\t\t<Item> <cTextId>MO_RDF</cTextId> <MenuAction>MENU_OPTION_ACTION_TRIGGER</MenuAction> "
            "<MenuUniqueIdHash>RESTORE_DEFAULTS_GTAVNX_GRAPHICS</MenuUniqueIdHash> </Item>\n\t\t\t";
+  return items;
+}
+
+std::string ControlItems() {
+  std::string items;
+  for (const MenuRow& row : kMenuRows)
+    if (row.screen == Screen::kControls) items += RowItem(row) + "\n\t\t\t\t";
   return items;
 }
 
@@ -51,6 +62,7 @@ constexpr int kSliderTop = 10;
 
 double PopulationDensity(int value) { return value == 0 ? 0.05 : 0.1 * value; }
 double SliderScale(int value) { return 0.5 + 0.05 * value; }
+double GyroSensitivity(int value) { return std::pow(2.0, 0.4 * (value - 5)); }
 
 template <typename F>
 int NearestStep(int count, double target, F step) {
@@ -62,7 +74,7 @@ int NearestStep(int count, double target, F step) {
 
 }  // namespace
 
-std::optional<std::string> PatchPauseMenu(std::string_view xml) {
+std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) {
   constexpr std::string_view kLanguagePref = "<MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>";
   constexpr std::string_view kFinal = " <Contexts>*NONE*,Final</Contexts>";
   constexpr std::string_view kFacebookPane = "<cTextId>PM_PANE_FB</cTextId>";
@@ -70,6 +82,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml) {
   constexpr std::string_view kGraphicsScreenId = "MENU_UNIQUE_ID_SETTINGS_SIXAXIS";
   constexpr std::string_view kGraphicsScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>";
   constexpr std::string_view kResolutionList = "<MenuOption>MENU_OPTION_DISPLAY_GPS_SPEECH</MenuOption>";
+  constexpr std::string_view kControlsRestore = "<MenuUniqueIdHash>RESTORE_DEFAULTS_CONTROLS</MenuUniqueIdHash>";
 
   std::string text(xml);
   const size_t language = FindOnce(text, kLanguagePref);
@@ -95,6 +108,14 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml) {
   const size_t screen = FindOnce(text, kGraphicsScreen);
   if (screen == std::string::npos || !ReplaceBetween(text, screen, "<MenuItems>", "</MenuItems>", GraphicsItems()))
     return {};
+
+  if (gyro_rows) {
+    const size_t restore = FindOnce(text, kControlsRestore);
+    if (restore == std::string::npos) return {};
+    const size_t item = text.rfind("<Item>", restore);
+    if (item == std::string::npos) return {};
+    text.insert(item, ControlItems());
+  }
   return text;
 }
 
@@ -110,7 +131,9 @@ int ToPref(int row, const Cvars& c) {
     case 7: return c.reflections;
     case 8: return c.grass;
     case 9: return c.procobj;
-    default: return c.distant_cars;
+    case 10: return c.distant_cars;
+    case 11: return c.gyro_mode > 0;
+    default: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
   }
 }
 
@@ -133,7 +156,9 @@ void FromPref(int row, int value, Cvars& c) {
     case 7: c.reflections = value != 0; break;
     case 8: c.grass = value != 0; break;
     case 9: c.procobj = value != 0; break;
-    default: c.distant_cars = value != 0; break;
+    case 10: c.distant_cars = value != 0; break;
+    case 11: c.gyro_mode = value ? std::max(c.gyro_mode, 1) : 0; break;
+    default: c.gyro_sensitivity = GyroSensitivity(std::clamp(value, 0, kSliderTop)); break;
   }
 }
 
