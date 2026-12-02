@@ -415,6 +415,76 @@ SwfTag ShapeTag(uint16_t id, int x0, int x1, int y0, int y1) {
   return {22, data};
 }
 
+using Rgb = std::array<uint8_t, 3>;
+
+struct TestPath {
+  std::vector<Rgb> new_styles;
+  uint32_t fill0 = 0, fill1 = 0;
+  std::vector<std::pair<int32_t, int32_t>> points;
+};
+
+void PutSigned(BitWriter& w, int32_t v, int bits) { w.Put(uint32_t(v) & ((1u << bits) - 1u), bits); }
+
+void PutStyles(BitWriter& w, const std::vector<Rgb>& fills) {
+  w.Align();
+  w.Put(uint32_t(fills.size()), 8);
+  for (const Rgb& c : fills) w.Put(0, 8), w.Put(c[0], 8), w.Put(c[1], 8), w.Put(c[2], 8);
+  w.Put(0, 8);
+  w.Put(2, 4);
+  w.Put(0, 4);
+}
+
+SwfTag DrawnShapeTag(uint16_t id, int x0, int x1, int y0, int y1, const std::vector<Rgb>& fills,
+                     const std::vector<TestPath>& paths) {
+  std::vector<uint8_t> data;
+  PutLe16(data, id);
+  const auto rect = RectBytes(x0, x1, y0, y1);
+  data.insert(data.end(), rect.begin(), rect.end());
+  BitWriter w;
+  PutStyles(w, fills);
+  for (const TestPath& path : paths) {
+    if (!path.new_styles.empty()) {
+      w.Put(0, 1);
+      w.Put(0b10000, 5);
+      PutStyles(w, path.new_styles);
+    }
+    w.Put(0, 1);
+    w.Put(0b00111, 5);
+    w.Put(16, 5);
+    PutSigned(w, path.points[0].first, 16);
+    PutSigned(w, path.points[0].second, 16);
+    w.Put(path.fill0, 2);
+    w.Put(path.fill1, 2);
+    for (size_t i = 1; i <= path.points.size(); ++i) {
+      const auto& from = path.points[i - 1];
+      const auto& to = path.points[i % path.points.size()];
+      w.Put(1, 1);
+      w.Put(1, 1);
+      w.Put(14, 4);
+      w.Put(1, 1);
+      PutSigned(w, to.first - from.first, 16);
+      PutSigned(w, to.second - from.second, 16);
+    }
+  }
+  w.Put(0, 6);
+  data.insert(data.end(), w.out.begin(), w.out.end());
+  return {22, data};
+}
+
+SwfTag DiscTag(uint16_t id, const Rgb& colour) {
+  return DrawnShapeTag(id, 0, 1280, 0, 1279, {{0, 0, 0}},
+                       {{{}, 1, 0, {{1280, 640}, {640, 1279}, {0, 640}, {640, 0}}},
+                        {{colour}, 0, 1, {{1200, 640}, {640, 1200}, {80, 640}, {640, 80}}}});
+}
+
+SwfTag PillTag(uint16_t id) {
+  return DrawnShapeTag(id, -10, 586, -10, 487, {{255, 255, 255}},
+                       {{{}, 0, 1, {{0, 0}, {576, 0}, {576, 477}, {0, 477}}},
+                        {{{0, 0, 0}}, 1, 0, {{-10, -10}, {586, -10}, {586, 487}, {-10, 487}}},
+                        {{{255, 255, 255}}, 0, 1, {{20, 20}, {556, 20}, {556, 457}, {20, 457}}},
+                        {{{0, 0, 0}}, 1, 0, {{300, 150}, {300, 350}, {450, 250}}}});
+}
+
 SwfTag TextTag(uint16_t id, const std::vector<std::pair<uint32_t, uint32_t>>& glyphs, std::optional<int16_t> x) {
   std::vector<uint8_t> data;
   PutLe16(data, id);
@@ -478,9 +548,9 @@ std::vector<uint8_t> GfxMovie(const std::vector<SwfTag>& tags) {
 }
 
 std::vector<SwfTag> ButtonTags() {
-  return {ShapeTag(21, 0, 1280, 0, 1280),        ShapeTag(49, 0, 1280, 0, 1280),
-          ShapeTag(52, 0, 1280, 0, 1280),        ShapeTag(55, 0, 1280, 0, 1279),
-          ShapeTag(58, 0, 1280, 0, 1279),        ShapeTag(33, -10, 586, -10, 487),
+  return {ShapeTag(21, 0, 1280, 0, 1280),        DiscTag(49, {176, 140, 0}),
+          DiscTag(52, {30, 80, 180}),            DiscTag(55, {170, 20, 20}),
+          DiscTag(58, {76, 150, 4}),             PillTag(33),
           ShapeTag(42, 0, 1280, 0, 640),         TextTag(50, {{57, 500}}, 100),
           TextTag(53, {{56, 500}}, 100),         TextTag(56, {{34, 500}}, 100),
           TextTag(59, {{33, 500}}, 100),         TextTag(47, {{44, 400}, {34, 420}}, std::nullopt),
@@ -552,22 +622,62 @@ uint16_t PlacedAt(const SwfTag& sprite, uint16_t depth) {
   return 0;
 }
 
-std::vector<std::array<uint8_t, 3>> FillColors(const SwfTag& shape) {
+struct ScannedPath {
+  std::vector<Rgb> styles;
+  uint32_t fill0, fill1;
+  int edges;
+};
+
+std::vector<Rgb> ReadStyles(BitReader& r, int* fill_bits) {
+  r.Align();
+  std::vector<Rgb> fills(r.Get(8));
+  for (Rgb& c : fills) {
+    CHECK(r.Get(8) == 0);
+    c = {uint8_t(r.Get(8)), uint8_t(r.Get(8)), uint8_t(r.Get(8))};
+  }
+  CHECK(r.Get(8) == 0);
+  *fill_bits = int(r.Get(4));
+  CHECK(r.Get(4) == 0);
+  return fills;
+}
+
+std::vector<ScannedPath> ShapePaths(const SwfTag& shape) {
+  CHECK(shape.code == 2 || shape.code == 22);
   BitReader r{shape.data};
   r.Get(16);
-  const int bits = int(r.Get(5));
-  r.Get(4 * bits);
-  r.Align();
-  const size_t at = r.Byte();
-  std::vector<std::array<uint8_t, 3>> colors;
-  const size_t count = shape.data[at];
-  const size_t stride = shape.code == 32 ? 5 : 4;
-  for (size_t i = 0; i < count; ++i) {
-    const uint8_t* fill = shape.data.data() + at + 1 + i * stride;
-    CHECK(fill[0] == 0);
-    colors.push_back({fill[1], fill[2], fill[3]});
+  const int rect_bits = int(r.Get(5));
+  r.Get(4 * rect_bits);
+  int fill_bits = 0;
+  std::vector<Rgb> styles = ReadStyles(r, &fill_bits);
+  std::vector<ScannedPath> paths;
+  while (true) {
+    if (r.Get(1) == 0) {
+      const uint32_t flags = r.Get(5);
+      if (!flags) break;
+      uint32_t fill0 = 0, fill1 = 0;
+      if (flags & 1) {
+        const int bits = int(r.Get(5));
+        r.Signed(bits);
+        r.Signed(bits);
+      }
+      if (flags & 2) fill0 = r.Get(fill_bits);
+      if (flags & 4) fill1 = r.Get(fill_bits);
+      CHECK(!(flags & 8));
+      if (flags & 16) styles = ReadStyles(r, &fill_bits);
+      if (flags & 1) paths.push_back({styles, fill0, fill1, 0});
+      continue;
+    }
+    const bool straight = r.Get(1);
+    const int bits = int(r.Get(4)) + 2;
+    if (straight) {
+      if (r.Get(1)) r.Signed(bits), r.Signed(bits);
+      else r.Get(1), r.Signed(bits);
+    } else {
+      for (int i = 0; i < 4; ++i) r.Signed(bits);
+    }
+    ++paths.back().edges;
   }
-  return colors;
+  return paths;
 }
 
 std::pair<std::vector<uint32_t>, int> TextGlyphs(const SwfTag& text) {
@@ -613,27 +723,62 @@ void test_switch_buttons_texts() {
   for (uint16_t id : {50, 53, 56, 59}) CHECK(TextGlyphs(*FindTag(tags, id)).first.size() == 1);
 }
 
-void test_switch_buttons_shapes() {
-  const auto out = gtav::menu::SwitchButtonsMovie(GfxMovie(ButtonTags()));
+void test_switch_buttons_faces() {
+  const auto in = ButtonTags();
+  const auto out = gtav::menu::SwitchButtonsMovie(GfxMovie(in));
   CHECK(out);
   const auto tags = ParseGfx(*out);
-  const std::array<uint16_t, 6> originals = {58, 55, 52, 49, 34, 34};
-  const std::array<uint16_t, 6> sprites = {60, 57, 54, 51, 36, 35};
+  const std::array<std::pair<uint16_t, uint16_t>, 4> faces = {{{60, 58}, {57, 55}, {54, 52}, {51, 49}}};
   std::vector<uint16_t> seen;
-  for (size_t i = 0; i < sprites.size(); ++i) {
-    size_t sprite_at = 0;
-    const SwfTag* sprite = FindTag(tags, sprites[i], &sprite_at);
+  for (const auto& [sprite_id, original_id] : faces) {
+    size_t sprite_at = 0, shape_at = 0;
+    const SwfTag* sprite = FindTag(tags, sprite_id, &sprite_at);
     const uint16_t placed = PlacedAt(*sprite, 2);
-    CHECK(placed != originals[i] && std::find(seen.begin(), seen.end(), placed) == seen.end());
+    CHECK(placed != original_id && std::find(seen.begin(), seen.end(), placed) == seen.end());
     seen.push_back(placed);
-    size_t shape_at = 0;
     const SwfTag* shape = FindTag(tags, placed, &shape_at);
     CHECK(shape && shape_at < sprite_at);
-    const auto colors = FillColors(*shape);
-    CHECK(std::find(colors.begin(), colors.end(), std::array<uint8_t, 3>{0, 0, 0}) != colors.end());
-    CHECK(std::find(colors.begin(), colors.end(), std::array<uint8_t, 3>{255, 255, 255}) != colors.end());
+    const auto restyled = ShapePaths(*shape);
+    const auto original = ShapePaths(*FindTag(in, original_id));
+    CHECK(restyled.size() == original.size());
+    for (size_t i = 0; i < original.size(); ++i) {
+      CHECK(restyled[i].edges == original[i].edges && restyled[i].fill0 == original[i].fill0 &&
+            restyled[i].fill1 == original[i].fill1 && restyled[i].styles.size() == original[i].styles.size());
+      for (size_t k = 0; k < original[i].styles.size(); ++k)
+      {
+        const Rgb want = original[i].styles[k] == Rgb{0, 0, 0} ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
+        CHECK(restyled[i].styles[k] == want);
+      }
+    }
+    CHECK(PlacedAt(*sprite, 3) == original_id + 1);
   }
-  CHECK(PlacedAt(*FindTag(tags, 60), 3) == 59);
+}
+
+void test_switch_buttons_plus_minus() {
+  const auto in = ButtonTags();
+  const auto out = gtav::menu::SwitchButtonsMovie(GfxMovie(in));
+  CHECK(out);
+  const auto tags = ParseGfx(*out);
+  const auto original = ShapePaths(*FindTag(in, 33));
+  const std::array<std::pair<uint16_t, int>, 2> buttons = {{{36, 12}, {35, 4}}};
+  std::vector<uint16_t> seen;
+  for (const auto& [sprite_id, edges] : buttons) {
+    size_t sprite_at = 0, shape_at = 0;
+    const SwfTag* sprite = FindTag(tags, sprite_id, &sprite_at);
+    const uint16_t placed = PlacedAt(*sprite, 2);
+    CHECK(placed != 34 && placed != 33 && std::find(seen.begin(), seen.end(), placed) == seen.end());
+    seen.push_back(placed);
+    const SwfTag* shape = FindTag(tags, placed, &shape_at);
+    CHECK(shape && shape_at < sprite_at);
+    const auto paths = ShapePaths(*shape);
+    CHECK(paths.size() == original.size());
+    for (size_t i = 0; i + 1 < original.size(); ++i)
+      CHECK(paths[i].edges == original[i].edges && paths[i].styles == original[i].styles);
+    CHECK(paths.back().edges == edges);
+    const std::vector<Rgb> black = {Rgb{0, 0, 0}};
+    CHECK(paths.back().styles == black);
+    CHECK(paths.back().fill0 == 1 || paths.back().fill1 == 1);
+  }
   CHECK(PlacedAt(*FindTag(tags, 48), 2) == 42);
 }
 
@@ -683,7 +828,8 @@ int main() {
   test_extend_read();
   test_patched_size();
   test_switch_buttons_texts();
-  test_switch_buttons_shapes();
+  test_switch_buttons_faces();
+  test_switch_buttons_plus_minus();
   test_switch_buttons_needs_exports();
   test_language_codes();
   std::puts("ok");

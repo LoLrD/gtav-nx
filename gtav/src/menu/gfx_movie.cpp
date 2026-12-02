@@ -13,7 +13,6 @@ namespace gtav::menu {
 namespace {
 
 constexpr uint16_t kEnd = 0;
-constexpr uint16_t kShape = 2;
 constexpr uint16_t kPlaceObject2 = 26;
 constexpr uint16_t kSprite = 39;
 constexpr uint16_t kText = 11;
@@ -27,8 +26,6 @@ constexpr uint32_t kGlyphL = 'L' - 32;
 constexpr uint32_t kGlyphR = 'R' - 32;
 constexpr uint32_t kGlyphZ = 'Z' - 32;
 constexpr uint32_t kGlyphB = 'B' - 32;
-constexpr uint32_t kBlack = 1;
-constexpr uint32_t kWhite = 2;
 
 uint16_t Le16(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
 uint32_t Le32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
@@ -64,6 +61,7 @@ class BitReader {
 
   void Align() { bit_ = (bit_ + 7) & ~size_t(7); }
   size_t Byte() const { return bit_ >> 3; }
+  size_t Bit() const { return bit_; }
 
  private:
   std::span<const uint8_t> data_;
@@ -313,121 +311,192 @@ std::vector<uint8_t> WriteText(const Text& text) {
   return out;
 }
 
-struct Segment {
-  bool curve;
-  int32_t cx, cy, x, y;
-};
-
-struct Contour {
-  int32_t x, y;
-  std::vector<Segment> segments;
-  uint32_t fill0, fill1;
-};
-
-Contour Circle(double cx, double cy, double r, uint32_t fill0, uint32_t fill1) {
-  const double pi = std::acos(-1.0);
-  auto at = [&](double angle, double radius) {
-    return std::pair<int32_t, int32_t>{int32_t(std::lround(cx + radius * std::cos(angle))),
-                                       int32_t(std::lround(cy + radius * std::sin(angle)))};
-  };
-  const auto [x0, y0] = at(0, r);
-  Contour contour{x0, y0, {}, fill0, fill1};
-  for (int i = 1; i <= 8; ++i) {
-    const auto [cpx, cpy] = at((i - 0.5) * pi / 4, r / std::cos(pi / 8));
-    const auto [ax, ay] = i == 8 ? std::pair<int32_t, int32_t>{x0, y0} : at(i * pi / 4, r);
-    contour.segments.push_back({true, cpx, cpy, ax, ay});
-  }
-  return contour;
+bool SkipBytes(BitReader& r, size_t count) {
+  uint32_t skipped = 0;
+  for (size_t i = 0; i < count; ++i)
+    if (!r.Get(8, &skipped)) return false;
+  return true;
 }
 
-Contour RoundedRect(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t r, uint32_t fill0, uint32_t fill1) {
-  Contour contour{x0 + r, y0, {}, fill0, fill1};
-  contour.segments = {{false, 0, 0, x1 - r, y0}, {true, x1, y0, x1, y0 + r}, {false, 0, 0, x1, y1 - r},
-                      {true, x1, y1, x1 - r, y1}, {false, 0, 0, x0 + r, y1}, {true, x0, y1, x0, y1 - r},
-                      {false, 0, 0, x0, y0 + r}, {true, x0, y0, x0 + r, y0}};
-  return contour;
+bool ReadCount(BitReader& r, bool extended, uint32_t* count) {
+  if (!r.Get(8, count)) return false;
+  if (*count != 0xFF || !extended) return true;
+  uint32_t low = 0, high = 0;
+  if (!r.Get(8, &low) || !r.Get(8, &high)) return false;
+  *count = low | high << 8;
+  return true;
 }
 
-Contour Polygon(const std::vector<std::pair<int32_t, int32_t>>& points, uint32_t fill0, uint32_t fill1) {
-  Contour contour{points[0].first, points[0].second, {}, fill0, fill1};
-  for (size_t i = 1; i <= points.size(); ++i) {
-    const auto& p = points[i % points.size()];
-    contour.segments.push_back({false, 0, 0, p.first, p.second});
-  }
-  return contour;
-}
-
-std::vector<uint8_t> ShapeData(uint16_t id, const Rect& bounds, const std::vector<Contour>& contours) {
-  std::vector<uint8_t> out;
-  PutLe16(out, id);
-  BitWriter rect;
-  const int rect_bits = std::max({SignedBits(bounds.x0), SignedBits(bounds.x1), SignedBits(bounds.y0), SignedBits(bounds.y1)});
-  rect.Put(uint32_t(rect_bits), 5);
-  for (int32_t v : {bounds.x0, bounds.x1, bounds.y0, bounds.y1}) rect.Signed(v, rect_bits);
-  out.insert(out.end(), rect.Bytes().begin(), rect.Bytes().end());
-  out.insert(out.end(), {2, 0x00, 0, 0, 0, 0x00, 255, 255, 255, 0});
-  BitWriter w;
-  constexpr int kFillBits = 2;
-  w.Put(kFillBits, 4);
-  w.Put(0, 4);
-  for (const Contour& contour : contours) {
-    w.Put(0, 1);
-    w.Put(0b00111, 5);
-    const int move_bits = std::max(SignedBits(contour.x), SignedBits(contour.y));
-    w.Put(uint32_t(move_bits), 5);
-    w.Signed(contour.x, move_bits);
-    w.Signed(contour.y, move_bits);
-    w.Put(contour.fill0, kFillBits);
-    w.Put(contour.fill1, kFillBits);
-    int32_t x = contour.x, y = contour.y;
-    for (const Segment& s : contour.segments) {
-      w.Put(1, 1);
-      if (s.curve) {
-        const int32_t d[4] = {s.cx - x, s.cy - y, s.x - s.cx, s.y - s.cy};
-        const int bits = std::max({2, SignedBits(d[0]), SignedBits(d[1]), SignedBits(d[2]), SignedBits(d[3])});
-        w.Put(0, 1);
-        w.Put(uint32_t(bits - 2), 4);
-        for (int32_t v : d) w.Signed(v, bits);
-      } else {
-        const int32_t dx = s.x - x, dy = s.y - y;
-        const int bits = std::max({2, SignedBits(dx), SignedBits(dy)});
-        w.Put(1, 1);
-        w.Put(uint32_t(bits - 2), 4);
-        w.Put(1, 1);
-        w.Signed(dx, bits);
-        w.Signed(dy, bits);
-      }
-      x = s.x, y = s.y;
+bool ReadStyles(BitReader& r, int version, std::vector<size_t>* colors) {
+  r.Align();
+  const size_t color_size = version >= 3 ? 4 : 3;
+  uint32_t count = 0;
+  if (!ReadCount(r, version >= 2, &count)) return false;
+  for (uint32_t i = 0; i < count; ++i) {
+    uint32_t type = 0;
+    bool identity = true;
+    if (!r.Get(8, &type)) return false;
+    if (type == 0x00) {
+      colors->push_back(r.Byte());
+      if (!SkipBytes(r, color_size)) return false;
+    } else if (type == 0x10 || type == 0x12 || type == 0x13) {
+      uint32_t head = 0;
+      if (!SkipMatrix(r, &identity) || !r.Get(8, &head) || !SkipBytes(r, (head & 0x0F) * (1 + color_size)) ||
+          (type == 0x13 && !SkipBytes(r, 2)))
+        return false;
+    } else if (type >= 0x40 && type <= 0x43) {
+      if (!SkipBytes(r, 2) || !SkipMatrix(r, &identity)) return false;
+    } else {
+      return false;
     }
   }
-  w.Put(0, 6);
-  out.insert(out.end(), w.Bytes().begin(), w.Bytes().end());
-  return out;
+  uint32_t lines = 0;
+  return ReadCount(r, true, &lines) && SkipBytes(r, lines * (2 + color_size));
 }
 
-std::vector<uint8_t> DiscShape(uint16_t id, const Rect& b) {
-  const double cx = (b.x0 + b.x1) / 2.0, cy = (b.y0 + b.y1) / 2.0;
-  const double r = std::min(b.x1 - b.x0, b.y1 - b.y0) / 2.0;
-  return ShapeData(id, b, {Circle(cx, cy, r, 0, kBlack), Circle(cx, cy, r * 0.88, kBlack, kWhite)});
+struct ShapeScan {
+  std::vector<size_t> colors;
+  size_t last_path_bit = 0;
+  uint32_t fill_bits = 0;
+  uint32_t last_fill0 = 0, last_fill1 = 0;
+  bool last_path_new_styles = false;
+  int last_path_edges = 0;
+  Rect last_box{};
+};
+
+std::optional<ShapeScan> ScanShape(const Tag& shape) {
+  const int version = shape.code == 2 ? 1 : shape.code == 22 ? 2 : shape.code == 32 ? 3 : 0;
+  if (!version) return {};
+  BitReader r(shape.data, 2);
+  Rect bounds;
+  ShapeScan scan;
+  uint32_t fill_bits = 0, line_bits = 0;
+  if (!ReadRect(r, &bounds) || !ReadStyles(r, version, &scan.colors) || !r.Get(4, &fill_bits) ||
+      !r.Get(4, &line_bits))
+    return {};
+  bool any_path = false;
+  int32_t x = 0, y = 0;
+  auto extend = [&scan, &x, &y] {
+    scan.last_box = {std::min(scan.last_box.x0, x), std::max(scan.last_box.x1, x), std::min(scan.last_box.y0, y),
+                     std::max(scan.last_box.y1, y)};
+  };
+  while (true) {
+    const size_t start = r.Bit();
+    uint32_t edge = 0;
+    if (!r.Get(1, &edge)) return {};
+    if (!edge) {
+      uint32_t flags = 0, fill0 = 0, fill1 = 0, line = 0;
+      if (!r.Get(5, &flags)) return {};
+      if (!flags) break;
+      const uint32_t record_fill_bits = fill_bits;
+      if (flags & 1) {
+        uint32_t bits = 0;
+        if (!r.Get(5, &bits) || !r.Signed(int(bits), &x) || !r.Signed(int(bits), &y)) return {};
+      }
+      if (((flags & 2) && !r.Get(int(fill_bits), &fill0)) || ((flags & 4) && !r.Get(int(fill_bits), &fill1)) ||
+          ((flags & 8) && !r.Get(int(line_bits), &line)))
+        return {};
+      if ((flags & 16) &&
+          (!ReadStyles(r, version, &scan.colors) || !r.Get(4, &fill_bits) || !r.Get(4, &line_bits)))
+        return {};
+      if (flags & 1) {
+        scan.last_path_bit = start;
+        scan.fill_bits = record_fill_bits;
+        scan.last_fill0 = fill0;
+        scan.last_fill1 = fill1;
+        scan.last_path_new_styles = flags & 16;
+        scan.last_path_edges = 0;
+        scan.last_box = {x, x, y, y};
+        any_path = true;
+      }
+      continue;
+    }
+    uint32_t straight = 0, bits_field = 0;
+    if (!r.Get(1, &straight) || !r.Get(4, &bits_field)) return {};
+    const int bits = int(bits_field) + 2;
+    int32_t dx = 0, dy = 0;
+    if (straight) {
+      uint32_t general = 0, vertical = 0;
+      if (!r.Get(1, &general)) return {};
+      if (general) {
+        if (!r.Signed(bits, &dx) || !r.Signed(bits, &dy)) return {};
+      } else if (!r.Get(1, &vertical) || !r.Signed(bits, vertical ? &dy : &dx)) {
+        return {};
+      }
+      x += dx, y += dy;
+    } else {
+      int32_t cx = 0, cy = 0;
+      if (!r.Signed(bits, &cx) || !r.Signed(bits, &cy) || !r.Signed(bits, &dx) || !r.Signed(bits, &dy)) return {};
+      x += cx + dx, y += cy + dy;
+    }
+    extend();
+    ++scan.last_path_edges;
+  }
+  if (!any_path) return {};
+  return scan;
 }
 
-std::vector<uint8_t> PillShape(uint16_t id, const Rect& b, bool plus) {
-  const int32_t side = std::min(b.x1 - b.x0, b.y1 - b.y0);
-  const int32_t ring = std::max(1, side * 7 / 100);
-  const int32_t radius = side * 30 / 100;
-  const int32_t cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
-  const int32_t arm = side * 24 / 100, half = std::max(1, side * 6 / 100);
-  std::vector<std::pair<int32_t, int32_t>> mark = {{cx - arm, cy - half}, {cx + arm, cy - half}, {cx + arm, cy + half},
-                                                   {cx - arm, cy + half}};
+std::optional<std::vector<uint8_t>> WhitenFace(const Tag& shape, uint16_t id) {
+  const std::optional<ShapeScan> scan = ScanShape(shape);
+  if (!scan) return {};
+  std::vector<uint8_t> data = shape.data;
+  size_t whitened = 0;
+  for (size_t at : scan->colors) {
+    if (!data[at] && !data[at + 1] && !data[at + 2]) continue;
+    data[at] = data[at + 1] = data[at + 2] = 255;
+    ++whitened;
+  }
+  if (!whitened) return {};
+  data[0] = uint8_t(id), data[1] = uint8_t(id >> 8);
+  return data;
+}
+
+std::optional<std::vector<uint8_t>> ReplaceArrow(const Tag& shape, uint16_t id, bool plus) {
+  const std::optional<ShapeScan> scan = ScanShape(shape);
+  if (!scan || scan->last_path_new_styles || scan->last_path_edges < 3 || scan->last_path_edges > 8) return {};
+  const uint32_t fill = scan->last_fill0 ? scan->last_fill0 : scan->last_fill1;
+  if (!fill) return {};
+  Rect bounds;
+  BitReader header(shape.data, 2);
+  if (!ReadRect(header, &bounds)) return {};
+  const int32_t side = std::max(scan->last_box.x1 - scan->last_box.x0, scan->last_box.y1 - scan->last_box.y0);
+  const int32_t cx = (bounds.x0 + bounds.x1) / 2, cy = (bounds.y0 + bounds.y1) / 2;
+  const int32_t arm = side / 2, half = std::max(1, side * 14 / 100);
+  std::vector<std::pair<int32_t, int32_t>> points = {
+      {cx - arm, cy - half}, {cx + arm, cy - half}, {cx + arm, cy + half}, {cx - arm, cy + half}};
   if (plus)
-    mark = {{cx - half, cy - arm}, {cx + half, cy - arm}, {cx + half, cy - half}, {cx + arm, cy - half},
-            {cx + arm, cy + half}, {cx + half, cy + half}, {cx + half, cy + arm}, {cx - half, cy + arm},
-            {cx - half, cy + half}, {cx - arm, cy + half}, {cx - arm, cy - half}, {cx - half, cy - half}};
-  return ShapeData(id, b,
-                   {RoundedRect(b.x0, b.y0, b.x1, b.y1, radius, 0, kBlack),
-                    RoundedRect(b.x0 + ring, b.y0 + ring, b.x1 - ring, b.y1 - ring, std::max(1, radius - ring), kBlack,
-                                kWhite),
-                    Polygon(mark, kWhite, kBlack)});
+    points = {{cx - half, cy - arm}, {cx + half, cy - arm}, {cx + half, cy - half}, {cx + arm, cy - half},
+              {cx + arm, cy + half}, {cx + half, cy + half}, {cx + half, cy + arm}, {cx - half, cy + arm},
+              {cx - half, cy + half}, {cx - arm, cy + half}, {cx - arm, cy - half}, {cx - half, cy - half}};
+  BitReader copy(shape.data, 0);
+  BitWriter w;
+  for (size_t i = 0; i < scan->last_path_bit; ++i) {
+    uint32_t bit = 0;
+    copy.Get(1, &bit);
+    w.Put(bit, 1);
+  }
+  const int move_bits = std::max(SignedBits(points[0].first), SignedBits(points[0].second));
+  w.Put(0, 1);
+  w.Put(0b00111, 5);
+  w.Put(uint32_t(move_bits), 5);
+  w.Signed(points[0].first, move_bits);
+  w.Signed(points[0].second, move_bits);
+  w.Put(0, int(scan->fill_bits));
+  w.Put(fill, int(scan->fill_bits));
+  for (size_t i = 1; i <= points.size(); ++i) {
+    const int32_t dx = points[i % points.size()].first - points[i - 1].first;
+    const int32_t dy = points[i % points.size()].second - points[i - 1].second;
+    const int bits = std::max({2, SignedBits(dx), SignedBits(dy)});
+    w.Put(0b11, 2);
+    w.Put(uint32_t(bits - 2), 4);
+    w.Put(1, 1);
+    w.Signed(dx, bits);
+    w.Signed(dy, bits);
+  }
+  w.Put(0, 6);
+  std::vector<uint8_t> data = std::move(w.Bytes());
+  data[0] = uint8_t(id), data[1] = uint8_t(id >> 8);
+  return data;
 }
 
 class Restyler {
@@ -518,11 +587,10 @@ class Restyler {
       shape = candidate;
     }
     if (!target) return false;
-    Rect bounds;
-    BitReader r(shape->data, 2);
-    if (!ReadRect(r, &bounds) || bounds.x1 <= bounds.x0 || bounds.y1 <= bounds.y0) return false;
     const uint16_t id = uint16_t(next_id_++);
-    added_.push_back({kShape, face ? DiscShape(id, bounds) : PillShape(id, bounds, number == 38), true});
+    std::optional<std::vector<uint8_t>> restyled = face ? WhitenFace(*shape, id) : ReplaceArrow(*shape, id, number == 38);
+    if (!restyled) return false;
+    added_.push_back({shape->code, std::move(*restyled), true});
     sprite->data[target->character_at] = uint8_t(id);
     sprite->data[target->character_at + 1] = uint8_t(id >> 8);
     first_sprite_ = std::min(first_sprite_, sprite_index);
