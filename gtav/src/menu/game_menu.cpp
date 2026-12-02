@@ -65,8 +65,6 @@ constexpr uint32_t Joaat(std::string_view text) {
 
 constexpr uint32_t kRestoreGraphics = Joaat("RESTORE_DEFAULTS_GTAVNX_GRAPHICS");
 
-constexpr Cvars kPortDefaults = {0.5, -1.0, 0.3, 0.8, 0.0, 0.5, 1, false, false, false, false, false, false, false};
-
 struct Label {
   uint32_t hash;
   const char* english;
@@ -149,6 +147,23 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_distant_cars, c.distant_cars);
 }
 
+#if defined(__SWITCH__)
+constexpr Cvars kPortDefaults = {0.5, -1.0, 0.3, 0.8, 0.0, 0.5, 1, false, false, false, false, false, false, false};
+
+void ResetGraphicsCvars() { WriteCvars(kPortDefaults); }
+#else
+constexpr std::array<std::string_view, 15> kGraphicsCvars = {
+    "gtav_native_render_scale", "gtav_native_fsr_sharpness", "gtav_density",       "gtav_pop_range",
+    "gtav_lod_scale",           "gtav_shadow_scale",         "gtav_pop_budget",    "gtav_native_msaa_2x",
+    "gtav_ambient_traffic",     "gtav_light_shadows",        "gtav_light_shadow_draws",
+    "gtav_reflection_draws",    "gtav_grass",                "gtav_procobj",       "gtav_distant_cars",
+};
+
+void ResetGraphicsCvars() {
+  for (const std::string_view name : kGraphicsCvars) rex::cvar::ResetToDefault(name);
+}
+#endif
+
 uint32_t GuestLabel(uint8_t* base, size_t index) {
   const int language = Be32(base + kPreferences + 4 * kPrefLanguage) == kLanguageRussian ? 1 : 0;
   std::lock_guard lock(g_labels_mutex);
@@ -207,13 +222,14 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
 }  // namespace
 
 void RestoreGraphicsDefaults(uint8_t* base) {
-  WriteCvars(kPortDefaults);
+  ResetGraphicsCvars();
+  const Cvars defaults = ReadCvars();
   for (size_t row = 0; row < kGraphicsRows.size(); ++row) {
-    g_shown[row] = ToPref(int(row), kPortDefaults);
+    g_shown[row] = ToPref(int(row), defaults);
     StoreBe32(base + kPreferences + 4 * kGraphicsRows[row].pref_index, uint32_t(g_shown[row]));
   }
   gtav::native::menu::SaveSettings();
-  REXLOG_INFO("[menu] Graphics restored to the port defaults");
+  REXLOG_INFO("[menu] Graphics restored to the defaults");
 }
 
 void SyncPreferences(uint8_t* base) {
