@@ -200,6 +200,7 @@ std::chrono::steady_clock::time_point g_quality_at{};
 std::chrono::steady_clock::time_point g_frame_cuts_at{};
 bool g_quality_loaded = false;
 double g_density_cvar = 1.0;
+double g_lodscale_cvar = 0.0;
 int32_t g_budget_applied = 3;
 bool g_lights_applied = true;
 bool g_traffic_applied = true;
@@ -502,13 +503,18 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     g_quality_loaded = true;
     g_density_cvar = REXCVAR_GET(gtav_density);
     g_density = float(g_density_cvar);
-    g_lodscale = float(REXCVAR_GET(gtav_lod_scale));
+    g_lodscale_cvar = REXCVAR_GET(gtav_lod_scale);
+    g_lodscale = float(g_lodscale_cvar);
   }
   if (now >= g_quality_at) {
     g_quality_at = now + std::chrono::seconds(2);
     if (const double density = REXCVAR_GET(gtav_density); density != g_density_cvar) {
       g_density_cvar = density;
       g_density = float(density);
+    }
+    if (const double lodscale = REXCVAR_GET(gtav_lod_scale); lodscale != g_lodscale_cvar) {
+      g_lodscale_cvar = lodscale;
+      g_lodscale = float(lodscale);
     }
     if (const double shadow = REXCVAR_GET(gtav_shadow_scale); shadow > 0.0)
       Call(ctx, base, sub_82C7D360, {std::bit_cast<uint32_t>(float(shadow))});

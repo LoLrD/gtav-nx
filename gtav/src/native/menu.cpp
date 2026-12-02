@@ -75,19 +75,20 @@ constexpr const char* kSettings[] = {
     "gtav_native_texture_recheck_frames",
     "gtav_native_record_workers",
     "gtav_touch_controls",
+    "gtav_native_render_scale",
 #if !GTAV_MENU_PHONE
     "gtav_fullscreen",
-    "gtav_native_render_scale",
     "mnk_mouse",
     "mnk_sensitivity",
     "audio_force_stereo",
 #endif
-#if defined(__SWITCH__)
     "gtav_native_fsr_sharpness",
     "gtav_density",
     "gtav_pop_budget",
     "gtav_pop_range",
     "gtav_ambient_traffic",
+    "gtav_lod_scale",
+    "gtav_shadow_scale",
     "gtav_reflection_draws",
     "gtav_light_shadows",
     "gtav_light_shadow_draws",
@@ -95,17 +96,20 @@ constexpr const char* kSettings[] = {
     "gtav_grass",
     "gtav_distant_cars",
     "gtav_native_msaa_2x",
-#endif
     "user_language",
 };
 
 std::filesystem::path SettingsPath() { return ExeDir() / "gtav_settings.ini"; }
+
+}  // namespace
 
 void SaveSettings() {
   std::ofstream out(SettingsPath());
   out << "# GTA V native renderer settings (Esc menu). name=value, applied over the command line.\n";
   for (const char* name : kSettings) out << name << '=' << rex::cvar::GetFlagByName(name) << '\n';
 }
+
+namespace {
 
 bool GetBool(const char* name) { return rex::cvar::GetFlagByName(name) == "true"; }
 void SetBool(const char* name, bool value) { rex::cvar::SetFlagByName(name, value ? "true" : "false"); }

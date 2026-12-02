@@ -8,6 +8,7 @@
 // tie it to the display, so uncapped play also wants --vsync=false.
 
 #include "linux_threads.h"
+#include "menu/game_menu.h"
 
 #include <rex/chrono/clock.h>
 #include <rex/cvar.h>
@@ -131,6 +132,7 @@ REX_EXTERN(__imp__sub_827B5878);
 REX_HOOK_RAW(sub_827B5878) {
   gtav::linux_threads::Note(gtav::linux_threads::kMain);
   ApplyPowerThrottling();
+  gtav::menu::SyncPreferences(base);
   int32_t limit = REXCVAR_GET(gtav_fps_limit);
   if (REXCVAR_GET(gtav_vehicle_30fps)) {
     // The player's context comes from the game (pc_controls.cpp, also without keyboard/mouse).

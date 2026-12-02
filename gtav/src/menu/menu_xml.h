@@ -30,6 +30,15 @@ inline constexpr std::array<GraphicsRow, 11> kGraphicsRows = {{
 
 inline constexpr int kResolutionSteps = 5;
 
+struct Cvars {
+  double render_scale, fsr_sharpness, density, pop_range, lod_scale, shadow_scale;
+  int pop_budget;
+  bool msaa, ambient_traffic, light_shadows, reflections, grass, procobj, distant_cars;
+};
+
+int ToPref(int row, const Cvars& c);
+void FromPref(int row, int value, Cvars& c);
+
 std::optional<std::string> PatchPauseMenu(std::string_view xml);
 
 }  // namespace gtav::menu

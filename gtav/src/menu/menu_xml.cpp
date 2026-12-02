@@ -2,6 +2,9 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace gtav::menu {
 
 namespace {
@@ -43,6 +46,20 @@ std::string ResolutionValues() {
   return values + "\t\t\t";
 }
 
+constexpr std::array<double, kResolutionSteps> kResolutionScales = {0.5, 0.6, 0.7, 0.8, 1.0};
+constexpr int kSliderTop = 10;
+
+double PopulationDensity(int value) { return value == 0 ? 0.05 : 0.1 * value; }
+double SliderScale(int value) { return 0.5 + 0.05 * value; }
+
+template <typename F>
+int NearestStep(int count, double target, F step) {
+  int best = 0;
+  for (int i = 1; i < count; ++i)
+    if (std::abs(step(i) - target) < std::abs(step(best) - target)) best = i;
+  return best;
+}
+
 }  // namespace
 
 std::optional<std::string> PatchPauseMenu(std::string_view xml) {
@@ -79,6 +96,45 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml) {
   if (screen == std::string::npos || !ReplaceBetween(text, screen, "<MenuItems>", "</MenuItems>", GraphicsItems()))
     return {};
   return text;
+}
+
+int ToPref(int row, const Cvars& c) {
+  switch (row) {
+    case 0: return NearestStep(kResolutionSteps, c.render_scale, [](int i) { return kResolutionScales[size_t(i)]; });
+    case 1: return c.msaa;
+    case 2: return c.fsr_sharpness >= 0.0;
+    case 3: return NearestStep(kSliderTop + 1, c.density, PopulationDensity);
+    case 4: return c.lod_scale <= 0.0 ? kSliderTop : NearestStep(kSliderTop, c.lod_scale, SliderScale);
+    case 5: return c.shadow_scale <= 0.0 ? kSliderTop : NearestStep(kSliderTop + 1, c.shadow_scale, SliderScale);
+    case 6: return c.light_shadows;
+    case 7: return c.reflections;
+    case 8: return c.grass;
+    case 9: return c.procobj;
+    default: return c.distant_cars;
+  }
+}
+
+void FromPref(int row, int value, Cvars& c) {
+  switch (row) {
+    case 0: c.render_scale = kResolutionScales[size_t(std::clamp(value, 0, kResolutionSteps - 1))]; break;
+    case 1: c.msaa = value != 0; break;
+    case 2: c.fsr_sharpness = value ? 0.25 : -1.0; break;
+    case 3: {
+      const int v = std::clamp(value, 0, kSliderTop);
+      c.density = PopulationDensity(v);
+      c.pop_budget = v <= 3 ? 1 : 3;
+      c.pop_range = v <= 3 ? 0.8 : 1.0;
+      c.ambient_traffic = v > 3;
+      break;
+    }
+    case 4: c.lod_scale = value >= kSliderTop ? 0.0 : SliderScale(std::clamp(value, 0, kSliderTop)); break;
+    case 5: c.shadow_scale = SliderScale(std::clamp(value, 0, kSliderTop)); break;
+    case 6: c.light_shadows = value != 0; break;
+    case 7: c.reflections = value != 0; break;
+    case 8: c.grass = value != 0; break;
+    case 9: c.procobj = value != 0; break;
+    default: c.distant_cars = value != 0; break;
+  }
 }
 
 }  // namespace gtav::menu

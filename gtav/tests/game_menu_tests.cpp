@@ -144,6 +144,46 @@ void test_patch_pause_menu_needs_each_anchor_once() {
   CHECK(!gtav::menu::PatchPauseMenu(no_final));
 }
 
+void test_rows_round_trip() {
+  const int ranges[gtav::menu::kGraphicsRows.size()] = {5, 2, 2, 11, 11, 11, 2, 2, 2, 2, 2};
+  for (int row = 0; row < int(gtav::menu::kGraphicsRows.size()); ++row)
+    for (int value = 0; value < ranges[row]; ++value) {
+      gtav::menu::Cvars cvars{};
+      gtav::menu::FromPref(row, value, cvars);
+      CHECK(gtav::menu::ToPref(row, cvars) == value);
+    }
+}
+
+void test_rows_nearest_step() {
+  gtav::menu::Cvars cvars{};
+  cvars.render_scale = 0.55;
+  const int resolution = gtav::menu::ToPref(0, cvars);
+  CHECK(resolution == 0 || resolution == 1);
+  cvars.render_scale = 2.0;
+  CHECK(gtav::menu::ToPref(0, cvars) == 4);
+  cvars.density = 0.3;
+  CHECK(gtav::menu::ToPref(3, cvars) == 3);
+  cvars.lod_scale = 0.0;
+  CHECK(gtav::menu::ToPref(4, cvars) == 10);
+  cvars.shadow_scale = 0.5;
+  CHECK(gtav::menu::ToPref(5, cvars) == 0);
+  cvars.shadow_scale = 0.0;
+  CHECK(gtav::menu::ToPref(5, cvars) == 10);
+  cvars.fsr_sharpness = -1.0;
+  CHECK(gtav::menu::ToPref(2, cvars) == 0);
+}
+
+void test_population_steps() {
+  gtav::menu::Cvars cvars{};
+  gtav::menu::FromPref(3, 3, cvars);
+  CHECK(cvars.density > 0.29 && cvars.density < 0.31 && cvars.pop_budget == 1 && cvars.pop_range < 0.81 &&
+        !cvars.ambient_traffic);
+  gtav::menu::FromPref(3, 10, cvars);
+  CHECK(cvars.density > 0.99 && cvars.pop_budget == 3 && cvars.pop_range > 0.99 && cvars.ambient_traffic);
+  gtav::menu::FromPref(3, 0, cvars);
+  CHECK(cvars.density > 0.04 && cvars.density < 0.06);
+}
+
 }  // namespace
 
 int main() {
@@ -151,6 +191,9 @@ int main() {
   test_read_rpf_plain();
   test_patch_pause_menu();
   test_patch_pause_menu_needs_each_anchor_once();
+  test_rows_round_trip();
+  test_rows_nearest_step();
+  test_population_steps();
   std::puts("ok");
   return 0;
 }

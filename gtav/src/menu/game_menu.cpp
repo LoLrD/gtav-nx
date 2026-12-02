@@ -1,6 +1,7 @@
 #include "game_menu.h"
 
 #include "menu_xml.h"
+#include "native/menu.h"
 #include "rpf.h"
 
 #include <rex/cvar.h>
@@ -11,6 +12,7 @@
 #include <rex/system/xmemory.h>
 
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <fstream>
 #include <mutex>
@@ -18,6 +20,21 @@
 
 REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
                     "Pause menu: the language row and the port's Graphics settings (read when the game starts)");
+REXCVAR_DECLARE(double, gtav_native_render_scale);
+REXCVAR_DECLARE(bool, gtav_native_msaa_2x);
+REXCVAR_DECLARE(double, gtav_native_fsr_sharpness);
+REXCVAR_DECLARE(double, gtav_density);
+REXCVAR_DECLARE(int32_t, gtav_pop_budget);
+REXCVAR_DECLARE(double, gtav_pop_range);
+REXCVAR_DECLARE(bool, gtav_ambient_traffic);
+REXCVAR_DECLARE(double, gtav_lod_scale);
+REXCVAR_DECLARE(double, gtav_shadow_scale);
+REXCVAR_DECLARE(bool, gtav_light_shadows);
+REXCVAR_DECLARE(bool, gtav_light_shadow_draws);
+REXCVAR_DECLARE(bool, gtav_reflection_draws);
+REXCVAR_DECLARE(bool, gtav_grass);
+REXCVAR_DECLARE(bool, gtav_procobj);
+REXCVAR_DECLARE(bool, gtav_distant_cars);
 
 namespace gtav::menu {
 
@@ -31,6 +48,7 @@ constexpr uint32_t kRpfKey = 0x83D2FEF8;
 constexpr uint32_t kPreferences = 0x839F6138;
 constexpr int kPrefLanguage = 28;
 constexpr int kLanguageRussian = 7;
+constexpr uint32_t kPauseFlags[] = {0x839F64F1, 0x839F64DB};
 
 constexpr uint32_t Joaat(std::string_view text) {
   uint32_t h = 0;
@@ -76,12 +94,55 @@ constexpr std::array<Label, 17> kLabels = {{
 }};
 
 std::filesystem::path g_game_root;
+std::atomic<bool> g_installed{false};
+std::array<int, kGraphicsRows.size()> g_shown{};
 std::filesystem::path g_update_root;
 std::mutex g_labels_mutex;
 std::array<std::array<uint32_t, 2>, kLabels.size()> g_label_guest{};
 
 uint32_t Be32(const uint8_t* p) {
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+
+void StoreBe32(uint8_t* p, uint32_t v) {
+  p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v);
+}
+
+Cvars ReadCvars() {
+  Cvars c;
+  c.render_scale = REXCVAR_GET(gtav_native_render_scale);
+  c.fsr_sharpness = REXCVAR_GET(gtav_native_fsr_sharpness);
+  c.density = REXCVAR_GET(gtav_density);
+  c.pop_range = REXCVAR_GET(gtav_pop_range);
+  c.lod_scale = REXCVAR_GET(gtav_lod_scale);
+  c.shadow_scale = REXCVAR_GET(gtav_shadow_scale);
+  c.pop_budget = REXCVAR_GET(gtav_pop_budget);
+  c.msaa = REXCVAR_GET(gtav_native_msaa_2x);
+  c.ambient_traffic = REXCVAR_GET(gtav_ambient_traffic);
+  c.light_shadows = REXCVAR_GET(gtav_light_shadows) && REXCVAR_GET(gtav_light_shadow_draws);
+  c.reflections = REXCVAR_GET(gtav_reflection_draws);
+  c.grass = REXCVAR_GET(gtav_grass);
+  c.procobj = REXCVAR_GET(gtav_procobj);
+  c.distant_cars = REXCVAR_GET(gtav_distant_cars);
+  return c;
+}
+
+void WriteCvars(const Cvars& c) {
+  REXCVAR_SET(gtav_native_render_scale, c.render_scale);
+  REXCVAR_SET(gtav_native_fsr_sharpness, c.fsr_sharpness);
+  REXCVAR_SET(gtav_density, c.density);
+  REXCVAR_SET(gtav_pop_range, c.pop_range);
+  REXCVAR_SET(gtav_lod_scale, c.lod_scale);
+  REXCVAR_SET(gtav_shadow_scale, c.shadow_scale);
+  REXCVAR_SET(gtav_pop_budget, c.pop_budget);
+  REXCVAR_SET(gtav_native_msaa_2x, c.msaa);
+  REXCVAR_SET(gtav_ambient_traffic, c.ambient_traffic);
+  REXCVAR_SET(gtav_light_shadows, c.light_shadows);
+  REXCVAR_SET(gtav_light_shadow_draws, c.light_shadows);
+  REXCVAR_SET(gtav_reflection_draws, c.reflections);
+  REXCVAR_SET(gtav_grass, c.grass);
+  REXCVAR_SET(gtav_procobj, c.procobj);
+  REXCVAR_SET(gtav_distant_cars, c.distant_cars);
 }
 
 uint32_t GuestLabel(uint8_t* base, size_t index) {
@@ -137,11 +198,37 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
   std::memset(path, 0, kOriginalPath.size() + 1);
   std::memcpy(path, kPatchedPath.data(), kPatchedPath.size());
   heap->Protect(kMenuPathPage, 0x1000, old);
+  g_installed = true;
   REXLOG_INFO("[menu] pausemenu.xml from {} ({} bytes) with the language row and the Graphics screen", source,
               patched->size());
 }
 
 }  // namespace
+
+void SyncPreferences(uint8_t* base) {
+  if (!g_installed.load(std::memory_order_acquire)) return;
+  uint8_t* prefs = base + kPreferences;
+  Cvars cvars = ReadCvars();
+  if (!base[kPauseFlags[0]] && !base[kPauseFlags[1]]) {
+    for (size_t row = 0; row < kGraphicsRows.size(); ++row) {
+      g_shown[row] = ToPref(int(row), cvars);
+      StoreBe32(prefs + 4 * kGraphicsRows[row].pref_index, uint32_t(g_shown[row]));
+    }
+    return;
+  }
+  bool changed = false;
+  for (size_t row = 0; row < kGraphicsRows.size(); ++row) {
+    const int value = int(Be32(prefs + 4 * kGraphicsRows[row].pref_index));
+    if (value == g_shown[row]) continue;
+    FromPref(int(row), value, cvars);
+    g_shown[row] = value;
+    changed = true;
+    REXLOG_INFO("[menu] {} = {}", kGraphicsRows[row].label, value);
+  }
+  if (!changed) return;
+  WriteCvars(cvars);
+  gtav::native::menu::SaveSettings();
+}
 
 void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
   g_game_root = game_root;

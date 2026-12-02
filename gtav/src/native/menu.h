@@ -25,6 +25,7 @@ void ToggleFullscreen();
 
 // Applies gtav_settings.ini (next to the exe) over the command line. Once, before the first frame.
 void LoadSettings();
+void SaveSettings();
 
 // Render thread: sets one of the menu's settings as its controls do (logs/menu_set test hook).
 void TestSet(const std::string& name, const std::string& value);
