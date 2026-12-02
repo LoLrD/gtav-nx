@@ -7,8 +7,9 @@ original Nintendo Switch. No emulator. A Switch branch of
 
 > [!WARNING]
 > **The port is not finished.** It boots, plays the prologue and the first mission, and free roam
-> in Los Santos runs at 25-29 fps on stock clocks with 30% traffic and lower with full traffic. A
-> few rendering problems remain. The goal is a stable 30 fps without overclocking.
+> in Los Santos runs at 28-30 fps on stock clocks with 30% traffic when started from the HOME menu,
+> lower with full traffic. A few rendering problems remain. The goal is a stable 30 fps without
+> overclocking.
 
 **No game is included, ever.** Not in this repository, not in any release. You bring your own
 Xbox 360 discs and title update; everything made from them (the recompiled code, the game files,
@@ -32,20 +33,23 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 | Audio | Works |
 | Saving | Works |
 | Memory | Stable around 1.9 GB of the 3.2 GB a homebrew gets |
-| Settings | In the game's pause menu: Settings > Graphics (resolution, population, distance, shadows and more) and Display > Language; the language follows the console |
+| Settings | In the game's pause menu: Settings > Graphics (resolution, population, distance, shadows and more) and Display > Language; the game starts in the console's language, and a language chosen in the menu is kept |
 | Buttons | Switch button icons in hints and menus, a Switch on the controls screen |
+| Gyro | Aiming with motion while the game aims (ZL); on/off and sensitivity in Settings > Controls |
 
 ## Performance
 
 Handheld, stock clocks, no overclock. The goal is a stable 30 fps.
 
-| Place | fps |
-| --- | --- |
-| Legion Square, standing | 30 |
-| Driving through Los Santos, 30% traffic | 25-29 |
-| Free roam, 100% traffic | 19-23 |
+| Place | From the HOME menu | From the Homebrew menu |
+| --- | --- | --- |
+| Legion Square, standing | 30 | 30 |
+| Driving through Los Santos, 30% traffic | 28-30 | 25-27 |
+| Free roam, 100% traffic | not measured yet | 19-23 |
 
-The busy city is still held back by the CPU. Work on it continues.
+Started from the HOME menu (the game's own icon, see step 8 below), the game also gets the
+Switch's fourth CPU core, which the system shares with it. The busy city is still held back by
+the CPU and the GPU. Work on it continues.
 
 ## Building
 
@@ -72,6 +76,14 @@ On macOS or Linux with CMake, Ninja, clang, Python 3 and Docker:
 7. Copy `tools/console-test/credentials.env.example` to `credentials.env`, set the console's
    address, then run `tools/console-test/upload_data.sh` (your game files) and
    `tools/console-test/deploy.sh --dk` (the NRO, `gtav/gtav_switch.toml` and `dk.pack`).
+
+8. The HOME menu icon (recommended: the fourth CPU core, about 10% faster). It is a small NSP
+   that starts the NRO above, so updating the game means replacing the NRO only. You need your
+   own console's `prod.keys` (only its `header_key` and `key_area_key_application_00` are read;
+   the file is never copied) and sigpatches to install it:
+   `PYTHON=/usr/bin/python3 tools/switch/build_forwarder.sh` (Python needs `cryptography` and
+   `Pillow`), then install `out/nsp/gtav-nx.nsp` with DBI or Sphaira. Never share the NSP or the
+   keys.
 
 `tools/console-test/bench.txt` is a script the game runs by itself (`gtav_bench_script`): it goes
 to fixed spots, compares settings in an A/B sweep and quits. `bench_city.txt` drives the same
