@@ -40,10 +40,12 @@ void RexSwitchPerfStop(void);
 #include <windows.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <sstream>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <map>
 #include <bit>
 #include <atomic>
@@ -781,6 +783,33 @@ REX_HOOK_RAW(sub_82CE9CA8) {
               }
             }
             REXLOG_INFO("[controls] debug find {}: {}", arg, hits);
+          }
+          if (cmd == "findtext") {
+            const std::string want = arg + rest;
+            std::vector<uint8_t> chunk(1u << 20);
+            std::string hits;
+            int found = 0;
+            for (uint64_t a = 0x40000000; a < 0x100000000ull && found < 256 && !want.empty(); a += chunk.size()) {
+              if (a >= 0x80000000ull && a < 0x82000000ull) continue;
+              if (!gtav::native::SafeReadMemory(chunk.data(), base + a, chunk.size())) continue;
+              for (auto it = chunk.begin(); found < 256;) {
+                it = std::search(it, chunk.end(), want.begin(), want.end());
+                if (it == chunk.end()) break;
+                hits += fmt::format(" {:08X}", uint32_t(a + (it - chunk.begin())));
+                found++;
+                ++it;
+              }
+            }
+            REXLOG_INFO("[controls] debug findtext '{}' ({}):{}", want, found, hits);
+          }
+          if (cmd == "savemem") {
+            const uint32_t at = uint32_t(std::strtoul(arg.c_str(), nullptr, 16));
+            const uint32_t size = std::min<uint32_t>(uint32_t(std::strtoul(rest.c_str(), nullptr, 16)), 64u << 20);
+            std::vector<uint8_t> data(size);
+            const bool ok = size && gtav::native::SafeReadMemory(data.data(), base + at, size);
+            const auto file = gtav::native::ExeDir() / "logs" / fmt::format("mem_{:08X}.bin", at);
+            if (ok) std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), size);
+            REXLOG_INFO("[controls] debug savemem {:08X} {:X}: {}", at, size, ok ? file.string() : "unreadable");
           }
           if (cmd == "words") {  // "words <hex address>": 64 words there
             const uint32_t at = uint32_t(std::strtoul(arg.c_str(), nullptr, 16));
