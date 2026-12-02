@@ -137,4 +137,14 @@ void FromPref(int row, int value, Cvars& c) {
   }
 }
 
+int ChangedRow(const RowValues& shown, const RowValues& now) {
+  int changed = -1;
+  for (size_t row = 0; row < shown.size(); ++row) {
+    if (shown[row] == now[row]) continue;
+    if (changed >= 0) return -1;
+    changed = int(row);
+  }
+  return changed;
+}
+
 }  // namespace gtav::menu

@@ -186,6 +186,18 @@ void test_population_steps() {
   CHECK(cvars.density > 0.04 && cvars.density < 0.06);
 }
 
+void test_changed_row() {
+  std::array<int, gtav::menu::kGraphicsRows.size()> shown{0, 0, 0, 3, 10, 0, 0, 0, 0, 0, 0};
+  auto now = shown;
+  CHECK(gtav::menu::ChangedRow(shown, now) == -1);
+  now[3] = 4;
+  CHECK(gtav::menu::ChangedRow(shown, now) == 3);
+  for (int pref_index : {41, 42, 43, 44, 45, 46, 32})
+    for (size_t row = 0; row < now.size(); ++row)
+      if (gtav::menu::kGraphicsRows[row].pref_index == pref_index) now[row] = 1;
+  CHECK(gtav::menu::ChangedRow(shown, now) == -1);
+}
+
 void test_language_codes() {
   CHECK(rex::XLanguageFromCode("ru") == 12);
   CHECK(rex::XLanguageFromCode("ru-RU") == 12);
@@ -210,6 +222,7 @@ int main() {
   test_rows_round_trip();
   test_rows_nearest_step();
   test_population_steps();
+  test_changed_row();
   test_language_codes();
   std::puts("ok");
   return 0;

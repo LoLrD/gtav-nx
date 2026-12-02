@@ -36,8 +36,11 @@ struct Cvars {
   bool msaa, ambient_traffic, light_shadows, reflections, grass, procobj, distant_cars;
 };
 
+using RowValues = std::array<int, kGraphicsRows.size()>;
+
 int ToPref(int row, const Cvars& c);
 void FromPref(int row, int value, Cvars& c);
+int ChangedRow(const RowValues& shown, const RowValues& now);
 
 std::optional<std::string> PatchPauseMenu(std::string_view xml);
 

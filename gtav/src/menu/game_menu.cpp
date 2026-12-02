@@ -99,7 +99,7 @@ constexpr std::array<Label, 17> kLabels = {{
 
 std::filesystem::path g_game_root;
 std::atomic<bool> g_installed{false};
-std::array<int, kGraphicsRows.size()> g_shown{};
+RowValues g_shown{};
 std::filesystem::path g_update_root;
 std::mutex g_labels_mutex;
 std::array<std::array<uint32_t, 2>, kLabels.size()> g_label_guest{};
@@ -223,25 +223,24 @@ void SyncPreferences(uint8_t* base) {
   if (!g_installed.load(std::memory_order_acquire)) return;
   uint8_t* prefs = base + kPreferences;
   Cvars cvars = ReadCvars();
-  if (!base[kPauseFlags[0]] && !base[kPauseFlags[1]]) {
-    for (size_t row = 0; row < kGraphicsRows.size(); ++row) {
-      g_shown[row] = ToPref(int(row), cvars);
-      StoreBe32(prefs + 4 * kGraphicsRows[row].pref_index, uint32_t(g_shown[row]));
+  if (base[kPauseFlags[0]] || base[kPauseFlags[1]]) {
+    RowValues now;
+    for (size_t row = 0; row < now.size(); ++row) now[row] = int(Be32(prefs + 4 * kGraphicsRows[row].pref_index));
+    const int changed = ChangedRow(g_shown, now);
+    if (changed < 0 && now == g_shown) return;
+    if (changed < 0) {
+      REXLOG_INFO("[menu] the game rewrote several Graphics rows at once: the port settings are kept");
+    } else {
+      FromPref(changed, now[size_t(changed)], cvars);
+      WriteCvars(cvars);
+      gtav::native::menu::SaveSettings();
+      REXLOG_INFO("[menu] {} = {}", kGraphicsRows[size_t(changed)].label, now[size_t(changed)]);
     }
-    return;
   }
-  bool changed = false;
   for (size_t row = 0; row < kGraphicsRows.size(); ++row) {
-    const int value = int(Be32(prefs + 4 * kGraphicsRows[row].pref_index));
-    if (value == g_shown[row]) continue;
-    FromPref(int(row), value, cvars);
-    g_shown[row] = value;
-    changed = true;
-    REXLOG_INFO("[menu] {} = {}", kGraphicsRows[row].label, value);
+    g_shown[row] = ToPref(int(row), cvars);
+    StoreBe32(prefs + 4 * kGraphicsRows[row].pref_index, uint32_t(g_shown[row]));
   }
-  if (!changed) return;
-  WriteCvars(cvars);
-  gtav::native::menu::SaveSettings();
 }
 
 void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
