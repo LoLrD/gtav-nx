@@ -136,6 +136,7 @@ struct RecompilerConfig {
   bool fastVmxEstimates = false;
   bool singleFloatOps = false;
   bool fpFormsVerify = false;
+  bool relaxedStoreConditional = false;
 
   // === Analysis tuning (optional) ===
   uint32_t maxJumpExtension = 65536;  ///< Max bytes to extend function for jump table targets

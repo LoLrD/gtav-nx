@@ -307,11 +307,21 @@ inline void emitAtomicStoreConditional(BuilderContext& ctx, const char* ptr_type
   ctx.println("{}.u32;", ctx.r(ctx.insn.operands[2]));
   ctx.println("\t{}.lt = 0;", ctx.cr(0));
   ctx.println("\t{}.gt = 0;", ctx.cr(0));
-  ctx.println(
-      "\t{}.eq = __sync_bool_compare_and_swap(reinterpret_cast<{}*>(REX_RAW_ADDR({})), "
-      "{}.{}, {}({}.{}));",
-      ctx.cr(0), ptr_type, ctx.ea(), ctx.reserved(), field, bswap_func, ctx.r(ctx.insn.operands[0]),
-      field);
+  if (ctx.config().relaxedStoreConditional) {
+    ctx.println("\t{{");
+    ctx.println("\t{} _expected = {}({}.{});", ptr_type, ptr_type, ctx.reserved(), field);
+    ctx.println(
+        "\t{}.eq = __atomic_compare_exchange_n(reinterpret_cast<{}*>(REX_RAW_ADDR({})), &_expected, "
+        "{}({}({}.{})), false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);",
+        ctx.cr(0), ptr_type, ctx.ea(), ptr_type, bswap_func, ctx.r(ctx.insn.operands[0]), field);
+    ctx.println("\t}}");
+  } else {
+    ctx.println(
+        "\t{}.eq = __sync_bool_compare_and_swap(reinterpret_cast<{}*>(REX_RAW_ADDR({})), "
+        "{}.{}, {}({}.{}));",
+        ctx.cr(0), ptr_type, ctx.ea(), ctx.reserved(), field, bswap_func, ctx.r(ctx.insn.operands[0]),
+        field);
+  }
   ctx.println("\tREX_CARD({});", ctx.ea());
   ctx.println("\t{}.so = {}.so;", ctx.cr(0), ctx.xer());
 }
