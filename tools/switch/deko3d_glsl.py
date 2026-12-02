@@ -22,9 +22,11 @@ The input is `spirv-cross x.spv --version 460 --vulkan-semantics --relax-nan-che
 Exit status 1 with a message when the shader has something this does not handle (it is listed, not guessed at).
 """
 import argparse
+import os
 import re
 import sys
 
+INVARIANT_POSITION = os.environ.get('INVARIANT_POSITION', '') == '1'
 PUSH_UBO_BINDING = 5
 RAW_WINDOW_SET = 15
 RAW_WINDOW_BINDING = 15
@@ -425,6 +427,9 @@ def convert(src, stage, ubo_map, sampler_words='ids'):
     for k, stype in sorted(ms_bound.values()):
         extra.append(f'layout(binding = {k}) uniform {stype} dk_ms_b{k};')
     lines[1:1] = extra
+    if stage == 'vert' and INVARIANT_POSITION:
+        last = max(i for i, l in enumerate(lines) if i == 0 or l.startswith('#extension'))
+        lines.insert(last + 1, 'invariant gl_Position;')
     return '\n'.join(lines), notes
 
 
