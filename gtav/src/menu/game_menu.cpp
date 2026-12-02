@@ -97,6 +97,7 @@ constexpr std::array<Label, 17> kLabels = {{
 
 std::filesystem::path g_game_root;
 std::atomic<bool> g_installed{false};
+std::mutex g_sync_mutex;
 RowValues g_shown{};
 std::filesystem::path g_update_root;
 std::mutex g_labels_mutex;
@@ -222,6 +223,7 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
 }  // namespace
 
 void RestoreGraphicsDefaults(uint8_t* base) {
+  std::lock_guard lock(g_sync_mutex);
   ResetGraphicsCvars();
   const Cvars defaults = ReadCvars();
   for (size_t row = 0; row < kGraphicsRows.size(); ++row) {
@@ -234,6 +236,7 @@ void RestoreGraphicsDefaults(uint8_t* base) {
 
 void SyncPreferences(uint8_t* base) {
   if (!g_installed.load(std::memory_order_acquire)) return;
+  std::lock_guard lock(g_sync_mutex);
   uint8_t* prefs = base + kPreferences;
   Cvars cvars = ReadCvars();
   if (base[kPauseFlags[0]] || base[kPauseFlags[1]]) {
