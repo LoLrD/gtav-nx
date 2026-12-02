@@ -33,6 +33,7 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 | Saving | Works |
 | Memory | Stable around 1.9 GB of the 3.2 GB a homebrew gets |
 | Settings | In the game's pause menu: Settings > Graphics (resolution, population, distance, shadows and more) and Display > Language; the language follows the console |
+| Buttons | Switch button icons in hints and menus, a Switch on the controls screen |
 
 ## Performance
 
