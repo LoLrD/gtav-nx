@@ -310,9 +310,9 @@ uint64_t RexSwitchProcessCoreMask(void) {
   return mask;
 }
 
-void RexSwitchKeepThreadOffSystemCore(RexSwitchHandle thread) {
+void RexSwitchKeepCurrentThreadOffSystemCore(void) {
   const uint64_t mask = RexSwitchProcessCoreMask();
-  if (mask & 0x8) svcSetThreadCoreMask(thread, -3, u32(mask & 0x7));
+  if (mask & 0x8) svcSetThreadCoreMask(threadGetCurHandle(), -3, u32(mask & 0x7));
 }
 
 bool RexSwitchAllowCurrentThreadSystemCore(void) {

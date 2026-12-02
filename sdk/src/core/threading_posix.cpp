@@ -2085,6 +2085,10 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
   }
 #endif
 
+#if defined(__SWITCH__)
+  RexSwitchKeepCurrentThreadOffSystemCore();
+#endif
+
   auto start_data = static_cast<ThreadStartData*>(parameter);
   assert_not_null(start_data);
   assert_not_null(start_data->thread_obj);
