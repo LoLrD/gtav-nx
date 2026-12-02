@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -41,6 +43,7 @@ using RowValues = std::array<int, kGraphicsRows.size()>;
 int ToPref(int row, const Cvars& c);
 void FromPref(int row, int value, Cvars& c);
 int ChangedRow(const RowValues& shown, const RowValues& now);
+std::optional<uint32_t> ProfileLanguage(std::span<const uint8_t> profile);
 
 std::optional<std::string> PatchPauseMenu(std::string_view xml);
 

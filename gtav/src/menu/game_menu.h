@@ -6,6 +6,7 @@
 namespace gtav::menu {
 
 void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root);
+void ApplySavedLanguage();
 void SyncPreferences(uint8_t* base);
 
 }  // namespace gtav::menu

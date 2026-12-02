@@ -9,6 +9,7 @@
 #include <rex/logging.h>
 #include <rex/ppc/func.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xam/user_profile.h>
 #include <rex/system/xmemory.h>
 
 #include <array>
@@ -16,6 +17,7 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <string_view>
 
 REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
@@ -35,6 +37,7 @@ REXCVAR_DECLARE(bool, gtav_reflection_draws);
 REXCVAR_DECLARE(bool, gtav_grass);
 REXCVAR_DECLARE(bool, gtav_procobj);
 REXCVAR_DECLARE(bool, gtav_distant_cars);
+REXCVAR_DECLARE(uint32_t, user_language);
 
 namespace gtav::menu {
 
@@ -262,6 +265,21 @@ void SyncPreferences(uint8_t* base) {
 void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
   g_game_root = game_root;
   g_update_root = update_root;
+}
+
+void ApplySavedLanguage() {
+  if (!REXCVAR_GET(gtav_game_menu) || REXCVAR_GET(user_language)) return;
+  constexpr uint32_t kTitleSettings = 0x63E83FFF;
+  using rex::system::xam::UserProfile;
+  const auto* settings = static_cast<UserProfile::BinarySetting*>(
+      REX_KERNEL_STATE()->user_profile()->GetSetting(kTitleSettings));
+  const std::optional<uint32_t> language = ProfileLanguage(settings->value);
+  if (!language) {
+    REXLOG_INFO("[menu] no language in the saved profile: the game starts in the console's language");
+    return;
+  }
+  REXCVAR_SET(user_language, *language);
+  REXLOG_INFO("[menu] the game starts in the language of the saved profile ({})", *language);
 }
 
 }  // namespace gtav::menu

@@ -71,6 +71,7 @@ class GtavApp : public rex::ReXApp {
   // Used to rescan the patched code for entry points the analyzer misses.
   void OnPostLoadXexImage() override {
     gtav::menu::Configure(game_data_root(), update_data_root());
+    gtav::menu::ApplySavedLanguage();
     gtav::menu::InstallSwitchButtons();
     const char* path = std::getenv("GTAV_DUMP_IMAGE");
     if (!path) return;

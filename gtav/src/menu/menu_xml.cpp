@@ -147,4 +147,20 @@ int ChangedRow(const RowValues& shown, const RowValues& now) {
   return changed;
 }
 
+std::optional<uint32_t> ProfileLanguage(std::span<const uint8_t> profile) {
+  constexpr uint32_t kLanguageSetting = 206;
+  constexpr std::array<uint32_t, 12> kXLanguages = {1, 4, 3, 6, 5, 9, 11, 12, 7, 8, 0, 5};
+  const auto word = [&](size_t at) {
+    return uint32_t(profile[at]) << 24 | uint32_t(profile[at + 1]) << 16 | uint32_t(profile[at + 2]) << 8 |
+           uint32_t(profile[at + 3]);
+  };
+  for (size_t at = 0; at + 8 <= profile.size(); at += 8) {
+    if (word(at) != kLanguageSetting) continue;
+    const uint32_t language = word(at + 4);
+    if (language >= kXLanguages.size() || !kXLanguages[language]) return std::nullopt;
+    return kXLanguages[language];
+  }
+  return std::nullopt;
+}
+
 }  // namespace gtav::menu
