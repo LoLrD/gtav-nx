@@ -47,6 +47,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     endif()
 endif()
 
+if(REXGLUE_PLATFORM_SWITCH)
+    set(REXGLUE_OUTPUT_DIR "${CMAKE_BINARY_DIR}/rexglue-sdk/out")
+endif()
+
 if(GTAV_GAME_DLL)
     find_package(rexglue 0.10.0 REQUIRED CONFIG)
 else()
@@ -597,7 +601,8 @@ if(REXGLUE_PLATFORM_SWITCH)
         message(FATAL_ERROR "GTAV_PGO must be OFF, GENERATE or USE, not '${GTAV_PGO}'")
     endif()
     if(_gtav_pgo_options)
-        foreach(_gtav_target gtav_recomp gtav plume)
+        foreach(_gtav_target gtav_recomp gtav plume rexcore rexruntime rexaudio rexfilesystem rexinput rexui
+                rexgpu-xenos rexglue_switch_startup libavcodec libavutil mspack o1heap)
             target_compile_options(${_gtav_target} PRIVATE ${_gtav_pgo_options}
                                    "-fprofile-prefix-path=${CMAKE_BINARY_DIR}")
         endforeach()

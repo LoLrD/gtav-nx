@@ -134,3 +134,7 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   two dominant targets directly behind a compare of the target (`if (ctr != T) goto miss; sub_T(ctx, base);`), so the
   arguments-in-registers pass sees an ordinary direct call. Any other target takes the dispatch table as before. The
   verify option checks every guarded call against the table (`indirect promotion DIFFERENCE`).
+- `CMakeLists.txt`: the output directory of the libraries and tools is `REXGLUE_OUTPUT_DIR` when the including
+  project sets it, `out/<platform>` otherwise. A Switch title sets it to its own build directory, so its normal,
+  profile-generating and profile-using builds no longer overwrite each other's libraries in the shared
+  `out/switch-arm64` and the SDK can be built with the title's PGO flags.

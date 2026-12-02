@@ -72,7 +72,7 @@ ftp_del "$PGO_SD/pgo.pack"
 rm -rf "$PGO_OUT/pgo"
 mv "$fetch_dir" "$PGO_OUT/pgo"
 echo "ok: $got .gcda files ($(du -sh "$PGO_OUT/pgo" | cut -f1)) in $PGO_OUT/pgo"
-for dir in "$PGO_OUT/CMakeFiles/gtav_recomp.dir" "$PGO_OUT/CMakeFiles/gtav.dir" "$PGO_OUT/plume"; do
+for dir in "$PGO_OUT/CMakeFiles/gtav_recomp.dir" "$PGO_OUT/CMakeFiles/gtav.dir" "$PGO_OUT/plume" "$PGO_OUT/rexglue-sdk"; do
   if [[ -d "$dir" ]]; then
     find "$dir" \( -name '*.obj' -o -name '*.gch' \) -delete
     echo "objects built with the previous profile removed from ${dir#"$ROOT"/}"
