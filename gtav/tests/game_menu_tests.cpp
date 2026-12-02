@@ -1,3 +1,4 @@
+#include "menu/gfx_movie.h"
 #include "menu/menu_xml.h"
 #include "menu/read_patches.h"
 #include "menu/rpf.h"
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -355,6 +358,299 @@ void test_patched_size() {
   CHECK(gtav::menu::PatchedSize(patches, 5000) == 5000);
 }
 
+struct BitWriter {
+  std::vector<uint8_t> out;
+  int used = 8;
+
+  void Put(uint32_t value, int bits) {
+    for (int i = bits - 1; i >= 0; --i) {
+      if (used == 8) out.push_back(0), used = 0;
+      out.back() |= uint8_t(((value >> i) & 1) << (7 - used));
+      ++used;
+    }
+  }
+  void Align() { used = 8; }
+};
+
+struct BitReader {
+  std::span<const uint8_t> data;
+  size_t bit = 0;
+
+  uint32_t Get(int bits) {
+    uint32_t value = 0;
+    for (int i = 0; i < bits; ++i, ++bit) value = value << 1 | ((data[bit >> 3] >> (7 - (bit & 7))) & 1);
+    return value;
+  }
+  int32_t Signed(int bits) {
+    const uint32_t value = Get(bits);
+    return bits && (value >> (bits - 1)) ? int32_t(value) - (int32_t(1) << bits) : int32_t(value);
+  }
+  void Align() { bit = (bit + 7) & ~size_t(7); }
+  size_t Byte() const { return bit >> 3; }
+};
+
+struct SwfTag {
+  uint16_t code;
+  std::vector<uint8_t> data;
+};
+
+void PutLe16(std::vector<uint8_t>& out, uint32_t v) {
+  out.push_back(uint8_t(v));
+  out.push_back(uint8_t(v >> 8));
+}
+
+std::vector<uint8_t> RectBytes(int x0, int x1, int y0, int y1) {
+  BitWriter w;
+  w.Put(13, 5);
+  for (int v : {x0, x1, y0, y1}) w.Put(uint32_t(v) & 0x1FFF, 13);
+  return w.out;
+}
+
+SwfTag ShapeTag(uint16_t id, int x0, int x1, int y0, int y1) {
+  std::vector<uint8_t> data;
+  PutLe16(data, id);
+  const auto rect = RectBytes(x0, x1, y0, y1);
+  data.insert(data.end(), rect.begin(), rect.end());
+  data.insert(data.end(), {0, 0, 0, 0});
+  return {22, data};
+}
+
+SwfTag TextTag(uint16_t id, const std::vector<std::pair<uint32_t, uint32_t>>& glyphs, std::optional<int16_t> x) {
+  std::vector<uint8_t> data;
+  PutLe16(data, id);
+  const auto rect = RectBytes(0, 1280, 0, 1280);
+  data.insert(data.end(), rect.begin(), rect.end());
+  data.insert(data.end(), {0, 6, 11, uint8_t(x ? 0x8F : 0x8E)});
+  PutLe16(data, 7);
+  data.insert(data.end(), {0, 0, 0});
+  if (x) PutLe16(data, uint16_t(*x));
+  PutLe16(data, 200);
+  PutLe16(data, 760);
+  data.push_back(uint8_t(glyphs.size()));
+  BitWriter w;
+  for (const auto& [glyph, advance] : glyphs) w.Put(glyph, 6), w.Put(advance, 11);
+  data.insert(data.end(), w.out.begin(), w.out.end());
+  data.push_back(0);
+  return {11, data};
+}
+
+SwfTag SpriteTag(uint16_t id, const std::vector<std::pair<uint16_t, uint16_t>>& places) {
+  std::vector<uint8_t> data;
+  PutLe16(data, id);
+  PutLe16(data, 1);
+  for (const auto& [depth, character] : places) {
+    PutLe16(data, uint16_t(26 << 6 | 6));
+    data.push_back(0x06);
+    PutLe16(data, depth);
+    PutLe16(data, character);
+    data.push_back(0);
+  }
+  PutLe16(data, uint16_t(1 << 6));
+  PutLe16(data, 0);
+  return {39, data};
+}
+
+SwfTag ExportTag(const std::vector<std::pair<uint16_t, std::string>>& names) {
+  std::vector<uint8_t> data;
+  PutLe16(data, uint16_t(names.size()));
+  for (const auto& [id, name] : names) {
+    PutLe16(data, id);
+    data.insert(data.end(), name.begin(), name.end());
+    data.push_back(0);
+  }
+  return {56, data};
+}
+
+std::vector<uint8_t> GfxMovie(const std::vector<SwfTag>& tags) {
+  std::vector<uint8_t> body = {0x00, 0x00, 0x18, 0x01, 0x00};
+  for (const SwfTag& tag : tags) {
+    PutLe16(body, uint32_t(tag.code) << 6 | 0x3F);
+    PutBe32(body, 0);
+    const uint32_t size = uint32_t(tag.data.size());
+    for (int i = 0; i < 4; ++i) body[body.size() - 4 + i] = uint8_t(size >> (8 * i));
+    body.insert(body.end(), tag.data.begin(), tag.data.end());
+  }
+  PutLe16(body, 0);
+  std::vector<uint8_t> file = {'G', 'F', 'X', 8, 0, 0, 0, 0};
+  file.insert(file.end(), body.begin(), body.end());
+  for (int i = 0; i < 4; ++i) file[4 + i] = uint8_t(file.size() >> (8 * i));
+  return file;
+}
+
+std::vector<SwfTag> ButtonTags() {
+  return {ShapeTag(21, 0, 1280, 0, 1280),        ShapeTag(49, 0, 1280, 0, 1280),
+          ShapeTag(52, 0, 1280, 0, 1280),        ShapeTag(55, 0, 1280, 0, 1279),
+          ShapeTag(58, 0, 1280, 0, 1279),        ShapeTag(33, -10, 586, -10, 487),
+          ShapeTag(42, 0, 1280, 0, 640),         TextTag(50, {{57, 500}}, 100),
+          TextTag(53, {{56, 500}}, 100),         TextTag(56, {{34, 500}}, 100),
+          TextTag(59, {{33, 500}}, 100),         TextTag(47, {{44, 400}, {34, 420}}, std::nullopt),
+          TextTag(45, {{44, 400}, {52, 380}}, 100), TextTag(43, {{50, 430}, {34, 420}}, 100),
+          TextTag(39, {{50, 430}, {52, 380}}, 100), SpriteTag(34, {{4, 33}}),
+          SpriteTag(60, {{2, 58}, {3, 59}}),     SpriteTag(57, {{2, 55}, {3, 56}}),
+          SpriteTag(54, {{2, 52}, {3, 53}}),     SpriteTag(51, {{2, 49}, {3, 50}}),
+          SpriteTag(48, {{1, 21}, {2, 42}, {4, 47}}), SpriteTag(46, {{1, 21}, {2, 42}, {4, 45}}),
+          SpriteTag(44, {{1, 21}, {2, 42}, {4, 43}}), SpriteTag(40, {{1, 21}, {2, 42}, {4, 39}}),
+          SpriteTag(36, {{1, 21}, {2, 34}}),     SpriteTag(35, {{1, 21}, {2, 34}}),
+          ExportTag({{60, "button_30"}, {57, "button_31"}, {54, "button_32"}, {51, "button_33"}, {48, "button_34"},
+                     {46, "button_35"}, {44, "button_36"}, {40, "button_37"}, {36, "button_38"}, {35, "button_39"}})};
+}
+
+std::vector<SwfTag> ParseGfx(const std::vector<uint8_t>& gfx) {
+  CHECK(gfx.size() > 8 && gfx[0] == 'G' && gfx[1] == 'F' && gfx[2] == 'X');
+  CHECK((uint32_t(gfx[4]) | uint32_t(gfx[5]) << 8 | uint32_t(gfx[6]) << 16 | uint32_t(gfx[7]) << 24) == gfx.size());
+  BitReader r{std::span<const uint8_t>(gfx).subspan(8)};
+  const int bits = int(r.Get(5));
+  r.Get(4 * bits);
+  r.Align();
+  size_t at = 8 + r.Byte() + 4;
+  std::vector<SwfTag> tags;
+  while (true) {
+    const uint32_t head = uint32_t(gfx[at]) | uint32_t(gfx[at + 1]) << 8;
+    at += 2;
+    uint32_t size = head & 0x3F;
+    if (size == 0x3F) {
+      size = uint32_t(gfx[at]) | uint32_t(gfx[at + 1]) << 8 | uint32_t(gfx[at + 2]) << 16 | uint32_t(gfx[at + 3]) << 24;
+      at += 4;
+    }
+    tags.push_back({uint16_t(head >> 6), std::vector<uint8_t>(gfx.begin() + at, gfx.begin() + at + size)});
+    at += size;
+    if ((head >> 6) == 0) break;
+  }
+  CHECK(at == gfx.size());
+  return tags;
+}
+
+uint16_t TagId(const SwfTag& tag) { return uint16_t(tag.data[0] | tag.data[1] << 8); }
+
+const SwfTag* FindTag(const std::vector<SwfTag>& tags, uint16_t id, size_t* index = nullptr) {
+  for (size_t i = 0; i < tags.size(); ++i)
+    if ((tags[i].code == 2 || tags[i].code == 22 || tags[i].code == 32 || tags[i].code == 11 ||
+         tags[i].code == 39) &&
+        TagId(tags[i]) == id) {
+      if (index) *index = i;
+      return &tags[i];
+    }
+  return nullptr;
+}
+
+uint16_t PlacedAt(const SwfTag& sprite, uint16_t depth) {
+  size_t at = 4;
+  while (at + 2 <= sprite.data.size()) {
+    const uint32_t head = uint32_t(sprite.data[at]) | uint32_t(sprite.data[at + 1]) << 8;
+    at += 2;
+    uint32_t size = head & 0x3F;
+    if (size == 0x3F) {
+      size = uint32_t(sprite.data[at]) | uint32_t(sprite.data[at + 1]) << 8 | uint32_t(sprite.data[at + 2]) << 16 |
+             uint32_t(sprite.data[at + 3]) << 24;
+      at += 4;
+    }
+    const uint8_t* body = sprite.data.data() + at;
+    if ((head >> 6) == 26 && (body[0] & 2) && uint16_t(body[1] | body[2] << 8) == depth)
+      return uint16_t(body[3] | body[4] << 8);
+    at += size;
+  }
+  return 0;
+}
+
+std::vector<std::array<uint8_t, 3>> FillColors(const SwfTag& shape) {
+  BitReader r{shape.data};
+  r.Get(16);
+  const int bits = int(r.Get(5));
+  r.Get(4 * bits);
+  r.Align();
+  const size_t at = r.Byte();
+  std::vector<std::array<uint8_t, 3>> colors;
+  const size_t count = shape.data[at];
+  const size_t stride = shape.code == 32 ? 5 : 4;
+  for (size_t i = 0; i < count; ++i) {
+    const uint8_t* fill = shape.data.data() + at + 1 + i * stride;
+    CHECK(fill[0] == 0);
+    colors.push_back({fill[1], fill[2], fill[3]});
+  }
+  return colors;
+}
+
+std::pair<std::vector<uint32_t>, int> TextGlyphs(const SwfTag& text) {
+  BitReader r{text.data};
+  r.Get(16);
+  const int bits = int(r.Get(5));
+  r.Get(4 * bits);
+  r.Align();
+  CHECK(r.Get(1) == 0 && r.Get(1) == 0);
+  const int translate_bits = int(r.Get(5));
+  r.Signed(translate_bits);
+  r.Signed(translate_bits);
+  r.Align();
+  const int glyph_bits = int(r.Get(8));
+  const int advance_bits = int(r.Get(8));
+  const uint32_t flags = r.Get(8);
+  CHECK((flags & 0xFE) == 0x8E);
+  r.Get(16);
+  r.Get(24);
+  const uint32_t x_raw = flags & 1 ? r.Get(16) : 0;
+  const int x = int16_t(uint16_t((x_raw >> 8) | (x_raw << 8)));
+  r.Get(32);
+  const uint32_t count = r.Get(8);
+  std::vector<uint32_t> glyphs;
+  for (uint32_t i = 0; i < count; ++i) {
+    glyphs.push_back(r.Get(glyph_bits));
+    r.Signed(advance_bits);
+  }
+  return {glyphs, x};
+}
+
+void test_switch_buttons_texts() {
+  const auto out = gtav::menu::SwitchButtonsMovie(GfxMovie(ButtonTags()));
+  CHECK(out);
+  const auto tags = ParseGfx(*out);
+  const std::vector<std::tuple<uint16_t, std::vector<uint32_t>, int>> expected = {
+      {47, {44}, 210}, {45, {58, 44}, 80}, {43, {50}, 310}, {39, {58, 50}, 80}};
+  for (const auto& [id, glyphs, x] : expected) {
+    const auto [got, got_x] = TextGlyphs(*FindTag(tags, id));
+    CHECK(got == glyphs);
+    CHECK(std::abs(got_x - x) <= 1);
+  }
+  for (uint16_t id : {50, 53, 56, 59}) CHECK(TextGlyphs(*FindTag(tags, id)).first.size() == 1);
+}
+
+void test_switch_buttons_shapes() {
+  const auto out = gtav::menu::SwitchButtonsMovie(GfxMovie(ButtonTags()));
+  CHECK(out);
+  const auto tags = ParseGfx(*out);
+  const std::array<uint16_t, 6> originals = {58, 55, 52, 49, 34, 34};
+  const std::array<uint16_t, 6> sprites = {60, 57, 54, 51, 36, 35};
+  std::vector<uint16_t> seen;
+  for (size_t i = 0; i < sprites.size(); ++i) {
+    size_t sprite_at = 0;
+    const SwfTag* sprite = FindTag(tags, sprites[i], &sprite_at);
+    const uint16_t placed = PlacedAt(*sprite, 2);
+    CHECK(placed != originals[i] && std::find(seen.begin(), seen.end(), placed) == seen.end());
+    seen.push_back(placed);
+    size_t shape_at = 0;
+    const SwfTag* shape = FindTag(tags, placed, &shape_at);
+    CHECK(shape && shape_at < sprite_at);
+    const auto colors = FillColors(*shape);
+    CHECK(std::find(colors.begin(), colors.end(), std::array<uint8_t, 3>{0, 0, 0}) != colors.end());
+    CHECK(std::find(colors.begin(), colors.end(), std::array<uint8_t, 3>{255, 255, 255}) != colors.end());
+  }
+  CHECK(PlacedAt(*FindTag(tags, 60), 3) == 59);
+  CHECK(PlacedAt(*FindTag(tags, 48), 2) == 42);
+}
+
+void test_switch_buttons_needs_exports() {
+  auto tags = ButtonTags();
+  tags.back() = ExportTag({{60, "button_30"}, {57, "button_31"}, {54, "button_32"}, {51, "button_33"},
+                           {48, "button_34"}, {46, "button_35"}, {44, "button_36"}, {40, "button_37"},
+                           {36, "button_38"}});
+  CHECK(!gtav::menu::SwitchButtonsMovie(GfxMovie(tags)));
+  auto twice = ButtonTags();
+  for (SwfTag& tag : twice)
+    if (tag.code == 39 && TagId(tag) == 60) tag = SpriteTag(60, {{2, 58}, {3, 59}, {5, 55}});
+  CHECK(!gtav::menu::SwitchButtonsMovie(GfxMovie(twice)));
+  const std::vector<uint8_t> not_gfx = {'C', 'F', 'X', 8, 8, 0, 0, 0};
+  CHECK(!gtav::menu::SwitchButtonsMovie(not_gfx));
+}
+
 void test_language_codes() {
   CHECK(rex::XLanguageFromCode("ru") == 12);
   CHECK(rex::XLanguageFromCode("ru-RU") == 12);
@@ -386,6 +682,9 @@ int main() {
   test_apply_patches();
   test_extend_read();
   test_patched_size();
+  test_switch_buttons_texts();
+  test_switch_buttons_shapes();
+  test_switch_buttons_needs_exports();
   test_language_codes();
   std::puts("ok");
   return 0;
