@@ -11,6 +11,7 @@
 #include "native/menu.h"
 #include "native/controls.h"
 #include "pc_controls.h"
+#include "menu/game_menu.h"
 #include "bug_report.h"
 #include "native/touch_controls.h"
 #include <rex/system/kernel_state.h>
@@ -68,6 +69,7 @@ class GtavApp : public rex::ReXApp {
   // GTAV_DUMP_IMAGE=<path>: write the loaded (title-update patched) guest image and exit.
   // Used to rescan the patched code for entry points the analyzer misses.
   void OnPostLoadXexImage() override {
+    gtav::menu::Configure(game_data_root(), update_data_root());
     const char* path = std::getenv("GTAV_DUMP_IMAGE");
     if (!path) return;
     auto* image = REX_KERNEL_MEMORY()->TranslateVirtual(0x82000000);

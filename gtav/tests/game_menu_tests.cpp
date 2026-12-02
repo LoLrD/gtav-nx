@@ -92,11 +92,15 @@ const char kMenu[] =
     "<Item>\n<MenuOption>MENU_OPTION_DISPLAY_GPS_SPEECH</MenuOption>\n"
     "<MenuDisplayOptions>\n<Item> <cTextId>OLD_VALUE</cTextId> </Item>\n</MenuDisplayOptions>\n</Item>\n"
     "</DisplayValues>\n"
-    "<Item> <cTextId>PM_PANE_FB</cTextId> <MenuAction>MENU_OPTION_ACTION_LINK</MenuAction> </Item>\n"
+    "<Item> <cTextId>PM_PANE_FB</cTextId> <MenuAction>MENU_OPTION_ACTION_LINK</MenuAction> "
+    "<MenuUniqueId>MENU_UNIQUE_ID_SETTINGS_FACEBOOK</MenuUniqueId> </Item>\n"
+    "<Item> <cTextId>MO_SIXAXIS</cTextId> <MenuAction>MENU_OPTION_ACTION_LINK</MenuAction> "
+    "<MenuUniqueId>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuUniqueId> <Contexts>*ALL*,PS3</Contexts></Item>\n"
     "<Item> <cTextId>MO_LAN</cTextId> <MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>\t<MenuUniqueId>X</MenuUniqueId> "
     "<Contexts>*NONE*,Final</Contexts></Item>\n"
     "<Item>\n<MenuScreen>MENU_UNIQUE_ID_SETTINGS_FACEBOOK</MenuScreen>\n<depth>2</depth>\n"
-    "<MenuItems>\n<Item> <cTextId>OLD_ROW</cTextId> </Item>\n</MenuItems>\n</Item>\n"
+    "<MenuItems>\n<Item> <cTextId>OLD_ROW</cTextId> </Item>\n</MenuItems>\n</Item>\n"    "<Item>\n<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>\n<depth>2</depth>\n"
+    "<MenuItems>\n<Item> <cTextId>OLD_MOTION</cTextId> </Item>\n</MenuItems>\n</Item>\n"
     "</CMenuArray>\n";
 
 size_t Count(const std::string& text, const std::string& what) {
@@ -112,7 +116,10 @@ void test_patch_pause_menu() {
   CHECK(Count(*patched, "<MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>") == 1);
   CHECK(Count(*patched, "PM_PANE_FB") == 0);
   CHECK(Count(*patched, "<cTextId>GTAVNX_PANE_GFX</cTextId>") == 1);
-  CHECK(Count(*patched, "OLD_ROW") == 0);
+  CHECK(Count(*patched, "OLD_ROW") == 1);
+  CHECK(Count(*patched, "OLD_MOTION") == 0);
+  CHECK(Count(*patched, "<cTextId>GTAVNX_PANE_GFX</cTextId> <MenuAction>MENU_OPTION_ACTION_LINK</MenuAction> "
+                        "<MenuUniqueId>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuUniqueId>") == 1);
   CHECK(Count(*patched, "<MenuPref>") == 12);
   CHECK(Count(*patched, "<MenuPref>PREF_MP_CAMERA_ZOOM_ON_FOOT</MenuPref>") == 1);
   CHECK(Count(*patched, "<MenuPref>PREF_FACEBOOK_UPDATES</MenuPref>") == 1);
@@ -120,7 +127,8 @@ void test_patch_pause_menu() {
   CHECK(Count(*patched, "OLD_VALUE") == 0);
   CHECK(Count(*patched, "<cTextId>GTAVNX_RES_0</cTextId>") == 1);
   CHECK(Count(*patched, "<cTextId>GTAVNX_RES_4</cTextId>") == 1);
-  CHECK(Count(*patched, "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_FACEBOOK</MenuScreen>") == 1);
+  CHECK(Count(*patched, "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>") == 1);
+  CHECK(Count(*patched, "MENU_UNIQUE_ID_SETTINGS_FACEBOOK") == 1);
 }
 
 void test_patch_pause_menu_needs_each_anchor_once() {
@@ -129,7 +137,7 @@ void test_patch_pause_menu_needs_each_anchor_once() {
   twice.insert(twice.find("</CMenuArray>"), "<Item> <cTextId>PM_PANE_FB</cTextId> </Item>\n");
   CHECK(!gtav::menu::PatchPauseMenu(twice));
   std::string no_screen = menu;
-  no_screen.replace(no_screen.find("MENU_UNIQUE_ID_SETTINGS_FACEBOOK"), 32, "MENU_UNIQUE_ID_SETTINGS_OTHER___");
+  no_screen.replace(no_screen.find("<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS"), 43, "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_OTHER__");
   CHECK(!gtav::menu::PatchPauseMenu(no_screen));
   std::string no_final = menu;
   no_final.replace(no_final.find("*NONE*,Final"), 12, "*NONE*,Other");

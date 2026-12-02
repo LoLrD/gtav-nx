@@ -108,6 +108,7 @@ set(GTAV_SOURCES
     src/native/touch_controls.cpp
     src/menu/rpf.cpp
     src/menu/menu_xml.cpp
+    src/menu/game_menu.cpp
 )
 
 if(WIN32)

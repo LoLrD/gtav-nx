@@ -49,7 +49,9 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml) {
   constexpr std::string_view kLanguagePref = "<MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>";
   constexpr std::string_view kFinal = " <Contexts>*NONE*,Final</Contexts>";
   constexpr std::string_view kFacebookPane = "<cTextId>PM_PANE_FB</cTextId>";
-  constexpr std::string_view kFacebookScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_FACEBOOK</MenuScreen>";
+  constexpr std::string_view kFacebookScreenId = "MENU_UNIQUE_ID_SETTINGS_FACEBOOK";
+  constexpr std::string_view kGraphicsScreenId = "MENU_UNIQUE_ID_SETTINGS_SIXAXIS";
+  constexpr std::string_view kGraphicsScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>";
   constexpr std::string_view kResolutionList = "<MenuOption>MENU_OPTION_DISPLAY_GPS_SPEECH</MenuOption>";
 
   std::string text(xml);
@@ -62,6 +64,10 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml) {
 
   const size_t pane = FindOnce(text, kFacebookPane);
   if (pane == std::string::npos) return {};
+  const size_t pane_end = text.find("</Item>", pane);
+  const size_t link = text.find(kFacebookScreenId, pane);
+  if (pane_end == std::string::npos || link == std::string::npos || link > pane_end) return {};
+  text.replace(link, kFacebookScreenId.size(), kGraphicsScreenId);
   text.replace(pane, kFacebookPane.size(), "<cTextId>GTAVNX_PANE_GFX</cTextId>");
 
   const size_t list = FindOnce(text, kResolutionList);
@@ -69,7 +75,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml) {
       !ReplaceBetween(text, list, "<MenuDisplayOptions>", "</MenuDisplayOptions>", ResolutionValues()))
     return {};
 
-  const size_t screen = FindOnce(text, kFacebookScreen);
+  const size_t screen = FindOnce(text, kGraphicsScreen);
   if (screen == std::string::npos || !ReplaceBetween(text, screen, "<MenuItems>", "</MenuItems>", GraphicsItems()))
     return {};
   return text;
