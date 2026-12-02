@@ -5,12 +5,15 @@
 
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 extern "C" void __gcov_dump(void);
 extern "C" void __gcov_reset(void);
@@ -40,12 +43,53 @@ void Prepare() {
               kPeriodSeconds, Dir());
 }
 
-void Dump(const char* reason) {
+bool WriteEntry(FILE* out, const std::filesystem::path& path) {
+  FILE* in = std::fopen(path.c_str(), "rb");
+  if (!in) return false;
+  std::vector<uint8_t> data(std::filesystem::file_size(path));
+  const bool read = std::fread(data.data(), 1, data.size(), in) == data.size();
+  std::fclose(in);
+  const std::string name = path.filename().string();
+  const uint32_t name_size = uint32_t(name.size());
+  const uint32_t data_size = uint32_t(data.size());
+  return read && std::fwrite(&name_size, sizeof(name_size), 1, out) == 1 &&
+         std::fwrite(name.data(), 1, name.size(), out) == name.size() &&
+         std::fwrite(&data_size, sizeof(data_size), 1, out) == 1 &&
+         std::fwrite(data.data(), 1, data.size(), out) == data.size();
+}
+
+void Pack() {
+  const std::filesystem::path pack = std::filesystem::path(Dir()) / "pgo.pack";
+  const std::filesystem::path part = std::filesystem::path(Dir()) / "pgo.pack.part";
+  FILE* out = std::fopen(part.c_str(), "wb");
+  if (!out) {
+    REXLOG_ERROR("[pgo] cannot create {}: {}", part.string(), std::strerror(errno));
+    return;
+  }
+  size_t files = 0;
+  bool ok = true;
+  for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(Dir())) {
+    if (entry.path().extension() != ".gcda") continue;
+    ok = WriteEntry(out, entry.path());
+    if (!ok) break;
+    ++files;
+  }
+  ok = std::fclose(out) == 0 && ok;
+  std::remove(pack.c_str());
+  if (!ok || std::rename(part.c_str(), pack.c_str()) != 0) {
+    REXLOG_ERROR("[pgo] {} not written after {} files: {}", pack.string(), files, std::strerror(errno));
+    return;
+  }
+  REXLOG_INFO("[pgo] {} profile files packed into {}", files, pack.string());
+}
+
+void Dump(const char* reason, bool pack) {
   std::call_once(g_prepared, Prepare);
   std::lock_guard lock(g_dump_mutex);
   const auto start = std::chrono::steady_clock::now();
   __gcov_dump();
   __gcov_reset();
+  if (pack) Pack();
   const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
   REXLOG_INFO("[pgo] profile #{} written to {} ({}, {:.1f} s)", ++g_dumps, Dir(), reason, took.count());
   rex::FlushLogging();
@@ -62,7 +106,7 @@ void Run() {
     struct stat st;
     if (stat(flag.c_str(), &st) == 0) {
       if (!answered) {
-        Dump("requested");
+        Dump("requested", true);
         answered = true;
         idle = 0;
       }
@@ -72,7 +116,7 @@ void Run() {
       continue;
     }
     if (++idle >= kPeriodSeconds) {
-      Dump("periodic");
+      Dump("periodic", false);
       idle = 0;
     }
   }
@@ -86,6 +130,6 @@ const bool g_started = [] {
 }  // namespace
 
 extern "C" [[noreturn]] void __wrap___libnx_exit(int rc) {
-  Dump("exit");
+  Dump("exit", true);
   __real___libnx_exit(rc);
 }

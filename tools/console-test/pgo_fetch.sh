@@ -15,8 +15,6 @@ BATCH=200
 
 check_console
 
-url_names() { sed -e 's/%/%25/g' -e 's/#/%23/g' -e 's/ /%20/g'; }
-
 if [[ "$MODE" == "--clean" ]]; then
   files=()
   while IFS= read -r f; do [[ -n "$f" ]] && files+=("$f"); done < <(ftp_list "$PGO_SD")
@@ -47,27 +45,29 @@ if [[ "$MODE" == "dump" ]]; then
   echo "profile written after ${t} s"
 fi
 
-listing="$(ftp_list "$PGO_SD")"
-names="$(grep '\.gcda$' <<<"$listing" || true)"
-[[ -n "$names" ]] || { echo "error: no .gcda files in $PGO_SD" >&2; exit 1; }
-files=()
-while IFS= read -r f; do files+=("$f"); done <<<"$names"
-encoded=()
-while IFS= read -r f; do encoded+=("$f"); done < <(url_names <<<"$names")
-
 fetch_dir="$PGO_OUT/pgo.fetch"
 rm -rf "$fetch_dir"
 mkdir -p "$fetch_dir"
-for ((i = 0; i < ${#files[@]}; i += BATCH)); do
-  args=()
-  for ((j = i; j < i + BATCH && j < ${#files[@]}; j++)); do
-    args+=("${FTP_BASE}${PGO_SD}/${encoded[j]}" -o "$fetch_dir/${files[j]}")
-  done
-  ftp_curl --globoff "${args[@]}"
-  echo "fetched $((j)) / ${#files[@]}"
-done
-got=$(find "$fetch_dir" -name '*.gcda' -size +0 | wc -l | tr -d ' ')
-((got == ${#files[@]})) || { echo "error: $got of ${#files[@]} .gcda files downloaded" >&2; exit 1; }
+ftp_get "$PGO_SD/pgo.pack" "$fetch_dir.pack" || { echo "error: no pgo.pack in $PGO_SD" >&2; exit 1; }
+got=$(python3 -I - "$fetch_dir.pack" "$fetch_dir" <<'EOF'
+import os, struct, sys
+data, out, at, count = open(sys.argv[1], 'rb').read(), sys.argv[2], 0, 0
+while at < len(data):
+    (size,) = struct.unpack_from('<I', data, at)
+    name = data[at + 4:at + 4 + size].decode()
+    at += 4 + size
+    (size,) = struct.unpack_from('<I', data, at)
+    if '/' in name or not name.endswith('.gcda') or at + 4 + size > len(data):
+        sys.exit(f'error: bad entry {name!r} in the pack')
+    open(os.path.join(out, name), 'wb').write(data[at + 4:at + 4 + size])
+    at += 4 + size
+    count += 1
+print(count)
+EOF
+)
+rm -f "$fetch_dir.pack"
+((got > 0)) || { echo "error: the pack holds no .gcda files" >&2; exit 1; }
+ftp_del "$PGO_SD/pgo.pack"
 
 rm -rf "$PGO_OUT/pgo"
 mv "$fetch_dir" "$PGO_OUT/pgo"
