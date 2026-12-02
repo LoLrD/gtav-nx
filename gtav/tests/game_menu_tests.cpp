@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
@@ -810,6 +811,30 @@ void test_language_codes() {
   CHECK(rex::XLanguageFromCode("") == 1);
 }
 
+std::vector<uint8_t> ProfileBlob(std::initializer_list<std::pair<uint32_t, uint32_t>> settings) {
+  std::vector<uint8_t> blob;
+  for (const auto& [id, value] : settings)
+    for (const uint32_t word : {id, value})
+      for (int shift = 24; shift >= 0; shift -= 8) blob.push_back(uint8_t(word >> shift));
+  return blob;
+}
+
+void test_profile_language() {
+  CHECK(gtav::menu::ProfileLanguage(ProfileBlob({{0, 0}, {205, 1}, {206, 7}, {300, 9}})) == 12u);
+  CHECK(gtav::menu::ProfileLanguage(ProfileBlob({{206, 0}})) == 1u);
+  CHECK(gtav::menu::ProfileLanguage(ProfileBlob({{206, 1}})) == 4u);
+  CHECK(gtav::menu::ProfileLanguage(ProfileBlob({{206, 2}})) == 3u);
+  CHECK(gtav::menu::ProfileLanguage(ProfileBlob({{206, 6}})) == 11u);
+  CHECK(gtav::menu::ProfileLanguage(ProfileBlob({{206, 11}})) == 5u);
+  CHECK(!gtav::menu::ProfileLanguage(ProfileBlob({{206, 10}})));
+  CHECK(!gtav::menu::ProfileLanguage(ProfileBlob({{206, 12}})));
+  CHECK(!gtav::menu::ProfileLanguage(ProfileBlob({{205, 7}})));
+  CHECK(!gtav::menu::ProfileLanguage({}));
+  std::vector<uint8_t> cut = ProfileBlob({{0, 0}, {206, 7}});
+  cut.pop_back();
+  CHECK(!gtav::menu::ProfileLanguage(cut));
+}
+
 }  // namespace
 
 int main() {
@@ -832,6 +857,7 @@ int main() {
   test_switch_buttons_plus_minus();
   test_switch_buttons_needs_exports();
   test_language_codes();
+  test_profile_language();
   std::puts("ok");
   return 0;
 }
