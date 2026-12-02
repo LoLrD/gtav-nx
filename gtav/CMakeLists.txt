@@ -21,8 +21,12 @@ add_compile_definitions(REX_PPC_FIXED_FLUSH_MODE)
 # Store cards: every guest store outside the stack marks its 4 KB page in a table at guest address 0
 # (generated code and the SDK's host writers); --gtav_native_store_cards reads them instead of hashing.
 option(GTAV_STORE_CARDS "Mark the 4 KB page of every guest store for the native renderer's write watch" ON)
+option(GTAV_STORE_CARDS_CHECKED "Write a store card only when it is not already marked, so cores keep the table lines shared" ON)
 if(GTAV_STORE_CARDS)
     add_compile_definitions(REX_STORE_CARDS)
+    if(GTAV_STORE_CARDS_CHECKED)
+        add_compile_definitions(REX_STORE_CARDS_CHECKED)
+    endif()
 endif()
 
 # GTAV_GAME_DLL: the release layout. The exe holds no recompiled game code; it loads gtav_game.dll,

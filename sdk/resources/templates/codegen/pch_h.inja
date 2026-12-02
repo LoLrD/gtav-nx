@@ -168,7 +168,15 @@ struct RexGuestWindow {
 // Store cards (REX_STORE_CARDS): every guest store outside the stack clears the byte of its 4 KB page in a 1 MB
 // table at guest address 0, so a consumer of guest memory learns which pages changed without hashing them.
 #if defined(REX_STORE_CARDS)
+#if defined(REX_STORE_CARDS_CHECKED)
+#define REX_CARD(x)                                      \
+  ({                                                     \
+    u8* const _card = (u8*)(base + ((u32)(x) >> 12));    \
+    if (__builtin_expect(*_card != 0, 0)) *_card = 0;    \
+  })
+#else
 #define REX_CARD(x) (*(u8*)(base + ((u32)(x) >> 12)) = 0)
+#endif
 #define REX_CARDED_STORE(store, x, y) \
   ({                                  \
     const u32 _card_ea = (u32)(x);    \
