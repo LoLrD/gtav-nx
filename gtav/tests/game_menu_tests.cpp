@@ -221,6 +221,10 @@ const char kMenu[] =
     "<Item>\n<MenuScreen>MENU_UNIQUE_ID_SETTINGS_FACEBOOK</MenuScreen>\n<depth>2</depth>\n"
     "<MenuItems>\n<Item> <cTextId>OLD_ROW</cTextId> </Item>\n</MenuItems>\n</Item>\n"    "<Item>\n<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>\n<depth>2</depth>\n"
     "<MenuItems>\n<Item> <cTextId>OLD_MOTION</cTextId> </Item>\n</MenuItems>\n</Item>\n"
+    "<Item>\n<MenuScreen>MENU_UNIQUE_ID_SETTINGS_CONTROLS</MenuScreen>\n<depth>2</depth>\n<MenuItems>\n"
+    "\t\t\t\t<Item> <cTextId>MO_VIB</cTextId> <MenuPref>PREF_VIBRATION</MenuPref> </Item>\n"
+    "\t\t\t\t<Item> <cTextId>MO_RDF</cTextId> <MenuAction>MENU_OPTION_ACTION_TRIGGER</MenuAction> "
+    "<MenuUniqueIdHash>RESTORE_DEFAULTS_CONTROLS</MenuUniqueIdHash> </Item>\n</MenuItems>\n</Item>\n"
     "</CMenuArray>\n";
 
 size_t Count(const std::string& text, const std::string& what) {
@@ -230,7 +234,7 @@ size_t Count(const std::string& text, const std::string& what) {
 }
 
 void test_patch_pause_menu() {
-  const auto patched = gtav::menu::PatchPauseMenu(kMenu);
+  const auto patched = gtav::menu::PatchPauseMenu(kMenu, false);
   CHECK(patched);
   CHECK(Count(*patched, "*NONE*,Final") == 0);
   CHECK(Count(*patched, "<MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>") == 1);
@@ -240,7 +244,8 @@ void test_patch_pause_menu() {
   CHECK(Count(*patched, "OLD_MOTION") == 0);
   CHECK(Count(*patched, "<cTextId>GTAVNX_PANE_GFX</cTextId> <MenuAction>MENU_OPTION_ACTION_LINK</MenuAction> "
                         "<MenuUniqueId>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuUniqueId>") == 1);
-  CHECK(Count(*patched, "<MenuPref>") == 12);
+  CHECK(Count(*patched, "<MenuPref>") == 13);
+  CHECK(Count(*patched, "GTAVNX_GYRO") == 0);
   CHECK(Count(*patched, "<MenuPref>PREF_MP_CAMERA_ZOOM_ON_FOOT</MenuPref>") == 1);
   CHECK(Count(*patched, "<MenuPref>PREF_FACEBOOK_UPDATES</MenuPref>") == 1);
   CHECK(Count(*patched, "<MenuUniqueIdHash>RESTORE_DEFAULTS_GTAVNX_GRAPHICS</MenuUniqueIdHash>") == 1);
@@ -255,18 +260,63 @@ void test_patch_pause_menu_needs_each_anchor_once() {
   const std::string menu = kMenu;
   std::string twice = menu;
   twice.insert(twice.find("</CMenuArray>"), "<Item> <cTextId>PM_PANE_FB</cTextId> </Item>\n");
-  CHECK(!gtav::menu::PatchPauseMenu(twice));
+  CHECK(!gtav::menu::PatchPauseMenu(twice, false));
   std::string no_screen = menu;
   no_screen.replace(no_screen.find("<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS"), 43, "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_OTHER__");
-  CHECK(!gtav::menu::PatchPauseMenu(no_screen));
+  CHECK(!gtav::menu::PatchPauseMenu(no_screen, false));
   std::string no_final = menu;
   no_final.replace(no_final.find("*NONE*,Final"), 12, "*NONE*,Other");
-  CHECK(!gtav::menu::PatchPauseMenu(no_final));
+  CHECK(!gtav::menu::PatchPauseMenu(no_final, false));
+}
+
+void test_patch_pause_menu_gyro_rows() {
+  const auto patched = gtav::menu::PatchPauseMenu(kMenu, true);
+  CHECK(patched);
+  CHECK(Count(*patched, "<MenuPref>") == 15);
+  CHECK(Count(*patched, "<cTextId>GTAVNX_GYRO</cTextId>") == 1);
+  CHECK(Count(*patched, "<MenuPref>PREF_SIXAXIS_CALIBRATION</MenuPref>") == 1);
+  CHECK(Count(*patched, "<MenuPref>PREF_SIXAXIS_ACTIVITY</MenuPref>") == 1);
+  const size_t controls = patched->find("MENU_UNIQUE_ID_SETTINGS_CONTROLS");
+  const size_t vibration = patched->find("MO_VIB");
+  const size_t gyro = patched->find("<cTextId>GTAVNX_GYRO</cTextId>");
+  const size_t sensitivity = patched->find("<cTextId>GTAVNX_GYRO_SENS</cTextId>");
+  const size_t restore = patched->find("RESTORE_DEFAULTS_CONTROLS");
+  CHECK(controls < vibration && vibration < gyro && gyro < sensitivity && sensitivity < restore);
+  CHECK(patched->find("\t\t\t\t<Item> <cTextId>GTAVNX_GYRO</cTextId>") != std::string::npos);
+  CHECK(patched->find("</Item>\n\t\t\t\t<Item> <cTextId>MO_RDF</cTextId>") != std::string::npos);
+  const size_t graphics = patched->find("<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>");
+  CHECK(patched->find("GTAVNX_GYRO", graphics) > patched->find("</MenuItems>", graphics));
+  std::string no_restore = kMenu;
+  no_restore.replace(no_restore.find("RESTORE_DEFAULTS_CONTROLS"), 25, "RESTORE_DEFAULTS_OTHER___");
+  CHECK(gtav::menu::PatchPauseMenu(no_restore, false));
+  CHECK(!gtav::menu::PatchPauseMenu(no_restore, true));
+}
+
+void test_gyro_rows() {
+  gtav::menu::Cvars cvars{};
+  cvars.gyro_mode = 2;
+  CHECK(gtav::menu::ToPref(11, cvars) == 1);
+  gtav::menu::FromPref(11, 1, cvars);
+  CHECK(cvars.gyro_mode == 2);
+  gtav::menu::FromPref(11, 0, cvars);
+  CHECK(cvars.gyro_mode == 0);
+  CHECK(gtav::menu::ToPref(11, cvars) == 0);
+  gtav::menu::FromPref(11, 1, cvars);
+  CHECK(cvars.gyro_mode == 1);
+  gtav::menu::FromPref(12, 5, cvars);
+  CHECK(cvars.gyro_sensitivity > 0.99 && cvars.gyro_sensitivity < 1.01);
+  gtav::menu::FromPref(12, 0, cvars);
+  CHECK(cvars.gyro_sensitivity > 0.24 && cvars.gyro_sensitivity < 0.26);
+  gtav::menu::FromPref(12, 10, cvars);
+  CHECK(cvars.gyro_sensitivity > 3.99 && cvars.gyro_sensitivity < 4.01);
+  cvars.gyro_sensitivity = 1.1;
+  CHECK(gtav::menu::ToPref(12, cvars) == 5);
+  CHECK(gtav::menu::kMenuRows[11].pref_index == 53 && gtav::menu::kMenuRows[12].pref_index == 54);
 }
 
 void test_rows_round_trip() {
-  const int ranges[gtav::menu::kGraphicsRows.size()] = {5, 2, 2, 11, 11, 11, 2, 2, 2, 2, 2};
-  for (int row = 0; row < int(gtav::menu::kGraphicsRows.size()); ++row)
+  const int ranges[gtav::menu::kMenuRows.size()] = {5, 2, 2, 11, 11, 11, 2, 2, 2, 2, 2, 2, 11};
+  for (int row = 0; row < int(gtav::menu::kMenuRows.size()); ++row)
     for (int value = 0; value < ranges[row]; ++value) {
       gtav::menu::Cvars cvars{};
       gtav::menu::FromPref(row, value, cvars);
@@ -305,14 +355,14 @@ void test_population_steps() {
 }
 
 void test_changed_row() {
-  std::array<int, gtav::menu::kGraphicsRows.size()> shown{0, 0, 0, 3, 10, 0, 0, 0, 0, 0, 0};
+  std::array<int, gtav::menu::kMenuRows.size()> shown{0, 0, 0, 3, 10, 0, 0, 0, 0, 0, 0};
   auto now = shown;
   CHECK(gtav::menu::ChangedRow(shown, now) == -1);
   now[3] = 4;
   CHECK(gtav::menu::ChangedRow(shown, now) == 3);
   for (int pref_index : {41, 42, 43, 44, 45, 46, 32})
     for (size_t row = 0; row < now.size(); ++row)
-      if (gtav::menu::kGraphicsRows[row].pref_index == pref_index) now[row] = 1;
+      if (gtav::menu::kMenuRows[row].pref_index == pref_index) now[row] = 1;
   CHECK(gtav::menu::ChangedRow(shown, now) == -1);
 }
 
@@ -844,6 +894,8 @@ int main() {
   test_relocate_entry();
   test_patch_pause_menu();
   test_patch_pause_menu_needs_each_anchor_once();
+  test_patch_pause_menu_gyro_rows();
+  test_gyro_rows();
   test_rows_round_trip();
   test_rows_nearest_step();
   test_population_steps();
