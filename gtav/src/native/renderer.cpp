@@ -160,6 +160,12 @@ REXCVAR_DEFINE_BOOL(gtav_deko3d_depth_compression, false, "GTAV",
                     "deko3d: compressed depth targets, decompressed before they are sampled (read when the device is made)");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_zcull, false, "GTAV",
                     "deko3d: hierarchical depth culling in the queue (read when the device is made)");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_cached_commands, false, "GTAV",
+                    "deko3d (live, at each list begun): command memory CPU-cached and cleaned before submission");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_tiled_cache, false, "GTAV",
+                    "deko3d (live, at each list begun): Maxwell's tiled caching (binning) on");
+REXCVAR_DEFINE_BOOL(gtav_deko3d_present_compression, true, "GTAV",
+                    "deko3d: swapchain images with hardware compression (read when the swapchain is made)");
 REXCVAR_DEFINE_STRING(gtav_native_spirv_dir, "", "GTAV",
                       "Directory of precompiled shaders (<vs|ps>_<hash>.spv); default derive/native/census1/spirv");
 
@@ -922,6 +928,7 @@ class Renderer {
       deko_options_.depthResolve = deko_options_.depthCompression;
       deko_options_.depthResolveLazy = deko_options_.depthCompression;
       deko_options_.zcull = REXCVAR_GET(gtav_deko3d_zcull);
+      deko_options_.presentCompression = REXCVAR_GET(gtav_deko3d_present_compression);
       ApplyDeko3DOptions(true);
       plume::Deko3DSetSwapChainSize(1280, 720);
       interface_ = plume::CreateDeko3DInterface();
@@ -2365,14 +2372,17 @@ class Renderer {
                cache = REXCVAR_GET(gtav_deko3d_descriptor_cache),
                relaxed = REXCVAR_GET(gtav_deko3d_relaxed_descriptor_counters),
                tex_skip = REXCVAR_GET(gtav_deko3d_texture_skip), vtx_dedupe = REXCVAR_GET(gtav_deko3d_vertex_dedupe),
-               dual = REXCVAR_GET(gtav_deko3d_break_dual_issue);
+               dual = REXCVAR_GET(gtav_deko3d_break_dual_issue),
+               cached = REXCVAR_GET(gtav_deko3d_cached_commands), tiled = REXCVAR_GET(gtav_deko3d_tiled_cache);
     plume::Deko3DOptions& o = deko_options_;
     if (!first && o.mergeBarriers == merge && o.leanBarriers == lean && o.leanBarrierSkip == skip &&
         o.dataOnlyInvalidate == data && o.sameTargetsKept == kept && o.descriptorCache == cache &&
         o.relaxedDescriptorCounters == relaxed && tex_skip_ == tex_skip && vtx_dedupe_ == vtx_dedupe &&
-        o.breakDualIssue == dual)
+        o.breakDualIssue == dual && o.cachedCommands == cached && o.tiledCache == tiled)
       return;
     o.breakDualIssue = dual;
+    o.cachedCommands = cached;
+    o.tiledCache = tiled;
     o.descriptorCache = cache;
     o.relaxedDescriptorCounters = relaxed;
     tex_skip_ = tex_skip;
@@ -2387,8 +2397,10 @@ class Renderer {
     plume::Deko3DSetOptions(o);
     REXLOG_INFO("[native] deko3d options: merge barriers {}, lean barriers {}, lean barrier skip {}, data only "
                 "invalidate {}, same targets kept {}, depth compression {}, zcull {}, descriptor cache {}, relaxed "
-                "descriptor counters {}, texture skip {}, vertex dedupe {}, dual issue split {}",
-                merge, lean, skip, data, kept, o.depthCompression, o.zcull, cache, relaxed, tex_skip, vtx_dedupe, dual);
+                "descriptor counters {}, texture skip {}, vertex dedupe {}, dual issue split {}, cached commands {}, "
+                "tiled cache {}, present compression {}",
+                merge, lean, skip, data, kept, o.depthCompression, o.zcull, cache, relaxed, tex_skip, vtx_dedupe, dual,
+                cached, tiled, o.presentCompression);
   }
   bool tex_skip_ = true, vtx_dedupe_ = true;
 #endif

@@ -1396,6 +1396,7 @@ namespace plume {
         // fragments for it (DkBarrier_Tiles / _Fragments), its fences flush it; a full barrier (the copy engine next)
         // gets a tiled cache flush ahead of it here. Off: a list starts with it off when it was ever on (the in-run A/B).
         bool tiledCache = false;
+        bool presentCompression = true;
         // banjo-nx (2026-11-21, banjo_deko3d_cached_commands, A/B 173; the render thread to 33 ms): command memory CPU-cached
         // (deko3d's own advice is uncached: every command word and every pushed constant went to the bus a store at a time,
         // and the profile's memcpy, 4.6 % of the render thread, ran its long loop at about 0.9 GB/s). The list's written
