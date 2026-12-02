@@ -198,6 +198,17 @@ void test_changed_row() {
   CHECK(gtav::menu::ChangedRow(shown, now) == -1);
 }
 
+void test_pause_menu_archive() {
+  const auto root = std::filesystem::temp_directory_path() / "gtav_menu_archive_test";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "game");
+  std::filesystem::create_directories(root / "update");
+  CHECK(gtav::menu::PauseMenuArchive(root / "game", root / "update") == root / "game" / "common.rpf");
+  std::ofstream(root / "update" / "update.rpf", std::ios::binary) << "broken";
+  CHECK(gtav::menu::PauseMenuArchive(root / "game", root / "update") == root / "update" / "update.rpf");
+  std::filesystem::remove_all(root);
+}
+
 void test_language_codes() {
   CHECK(rex::XLanguageFromCode("ru") == 12);
   CHECK(rex::XLanguageFromCode("ru-RU") == 12);
@@ -223,6 +234,7 @@ int main() {
   test_rows_nearest_step();
   test_population_steps();
   test_changed_row();
+  test_pause_menu_archive();
   test_language_codes();
   std::puts("ok");
   return 0;

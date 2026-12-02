@@ -85,4 +85,10 @@ std::optional<std::string> ReadRpfFile(const std::filesystem::path& rpf, std::st
   return {};
 }
 
+std::filesystem::path PauseMenuArchive(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
+  const auto update = update_root / "update.rpf";
+  std::error_code error;
+  return std::filesystem::exists(update, error) ? update : game_root / "common.rpf";
+}
+
 }  // namespace gtav::menu

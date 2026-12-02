@@ -172,14 +172,11 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
   }
   std::array<uint8_t, 32> key;
   std::memcpy(key.data(), memory->TranslateVirtual<uint8_t*>(kRpfKey), key.size());
-  std::string_view source = "update.rpf";
-  std::optional<std::string> xml = ReadRpfFile(update_root / "update.rpf", "pausemenu.xml", key);
+  const auto archive = PauseMenuArchive(game_root, update_root);
+  const std::string source = archive.filename().string();
+  const std::optional<std::string> xml = ReadRpfFile(archive, "pausemenu.xml", key);
   if (!xml) {
-    source = "common.rpf";
-    xml = ReadRpfFile(game_root / "common.rpf", "pausemenu.xml", key);
-  }
-  if (!xml) {
-    REXLOG_WARN("[menu] pausemenu.xml not found in update.rpf or common.rpf: the game's pause menu is left as it is");
+    REXLOG_WARN("[menu] pausemenu.xml not read from {}: the game's pause menu is left as it is", source);
     return;
   }
   const std::optional<std::string> patched = PatchPauseMenu(*xml);
