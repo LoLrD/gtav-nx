@@ -108,6 +108,14 @@ uint g_SpecConstants();
 #define XENOS_SAMPLE(texture, samplerState, texCoord) (texture).Sample(samplerState, texCoord)
 #endif
 
+float2 xenosPixelPos(float2 pos)
+{
+    float2 guest = pos * g_PixelScaleInv - 0.5;
+    [branch] if (g_PixelScaleInv == 2.0)
+        guest += frac(pos * 0.5) * 2.0 - 0.5;
+    return guest;
+}
+
 Texture2D<float4> g_Texture2DDescriptorHeap[] : register(t0, space0);
 Texture3D<float4> g_Texture3DDescriptorHeap[] : register(t0, space1);
 TextureCube<float4> g_TextureCubeDescriptorHeap[] : register(t0, space2);
