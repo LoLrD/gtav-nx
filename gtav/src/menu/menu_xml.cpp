@@ -26,6 +26,26 @@ bool ReplaceBetween(std::string& text, size_t from, std::string_view open, std::
   return true;
 }
 
+bool RemoveOnlineTabs(std::string& text) {
+  constexpr std::string_view kHeader = "<MenuScreen>MENU_UNIQUE_ID_HEADER</MenuScreen>";
+  constexpr std::string_view kTabs[] = {"<MenuUniqueId>MENU_UNIQUE_ID_MISSION_CREATOR</MenuUniqueId>",
+                                        "<MenuUniqueId>MENU_UNIQUE_ID_FRIENDS</MenuUniqueId>",
+                                        "<MenuUniqueId>MENU_UNIQUE_ID_GALLERY</MenuUniqueId>",
+                                        "<MenuUniqueId>MENU_UNIQUE_ID_STORE</MenuUniqueId>"};
+  constexpr std::string_view kItemEnd = "</Item>";
+  const size_t header = FindOnce(text, kHeader);
+  if (header == std::string::npos) return false;
+  for (std::string_view tab : kTabs) {
+    const size_t items_end = text.find("</MenuItems>", header);
+    const size_t at = text.find(tab, header);
+    if (items_end == std::string::npos || at == std::string::npos || at > items_end) return false;
+    const size_t start = text.rfind("<Item>", at);
+    const size_t end = text.find(kItemEnd, at) + kItemEnd.size();
+    text.erase(start, end - start);
+  }
+  return true;
+}
+
 std::string RowItem(const MenuRow& row) {
   return fmt::format(
       "<Item> <cTextId>{}</cTextId> <MenuAction>MENU_OPTION_ACTION_PREF_CHANGE</MenuAction> "
@@ -118,6 +138,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
     if (items_end == std::string::npos || restore == std::string::npos || restore > items_end) return {};
     text.insert(text.rfind("<Item>", restore), ControlItems());
   }
+  if (!RemoveOnlineTabs(text)) return {};
   return text;
 }
 

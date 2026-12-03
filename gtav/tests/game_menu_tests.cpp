@@ -229,6 +229,18 @@ const char kMenu[] =
     "<!-- <Item>\n<MenuScreen>MENU_UNIQUE_ID_SETTINGS_CAMERA</MenuScreen>\n<MenuItems>\n"
     "\t\t\t\t<Item> <cTextId>MO_RDF</cTextId> <MenuAction>MENU_OPTION_ACTION_TRIGGER</MenuAction> "
     "<MenuUniqueIdHash>RESTORE_DEFAULTS_CONTROLS</MenuUniqueIdHash> </Item>\n</MenuItems>\n</Item> -->\n"
+    "<Item>\n<MenuScreen>MENU_UNIQUE_ID_HEADER</MenuScreen>\n<MenuItems>\n"
+    "\t<Item> <cTextId>PM_SCR_MAP</cTextId> <MenuUniqueId>MENU_UNIQUE_ID_MAP</MenuUniqueId> </Item>\n"
+    "\t<Item> <cTextId>PM_SCR_MIS</cTextId> <MenuUniqueId>MENU_UNIQUE_ID_MISSION_CREATOR</MenuUniqueId> </Item>\n"
+    "\t<Item> <cTextId>PM_SCR_FRI</cTextId> <MenuUniqueId>MENU_UNIQUE_ID_FRIENDS</MenuUniqueId> </Item>\n"
+    "\t<!--<Item> <cTextId>PM_SCR_SOC</cTextId> <MenuUniqueId>MENU_UNIQUE_ID_SOCIALCLUB</MenuUniqueId> </Item>-->\n"
+    "\t<Item> <cTextId>PM_SCR_GAL</cTextId> <MenuUniqueId>MENU_UNIQUE_ID_GALLERY</MenuUniqueId> </Item>\n"
+    "\t<Item> <cTextId>CMRC_GOTOSTORE</cTextId> <MenuUniqueId>MENU_UNIQUE_ID_STORE</MenuUniqueId> </Item>\n"
+    "</MenuItems>\n</Item>\n"
+    "<Item>\n<MenuScreen>MENU_UNIQUE_ID_HEADER_MULTIPLAYER</MenuScreen>\n<MenuItems>\n"
+    "\t<Item> <cTextId>PM_SCR_MIS</cTextId> <MenuUniqueId>MENU_UNIQUE_ID_MISSION_CREATOR</MenuUniqueId> </Item>\n"
+    "\t<Item> <cTextId>PM_SCR_FRI</cTextId> <MenuUniqueId>MENU_UNIQUE_ID_FRIENDS_MP</MenuUniqueId> </Item>\n"
+    "</MenuItems>\n</Item>\n"
     "</CMenuArray>\n";
 
 size_t Count(const std::string& text, const std::string& what) {
@@ -258,6 +270,26 @@ void test_patch_pause_menu() {
   CHECK(Count(*patched, "<cTextId>GTAVNX_RES_4</cTextId>") == 1);
   CHECK(Count(*patched, "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>") == 1);
   CHECK(Count(*patched, "MENU_UNIQUE_ID_SETTINGS_FACEBOOK") == 1);
+}
+
+void test_patch_pause_menu_online_tabs() {
+  const auto patched = gtav::menu::PatchPauseMenu(kMenu, false);
+  CHECK(patched);
+  const std::string header = patched->substr(patched->find("<MenuScreen>MENU_UNIQUE_ID_HEADER</MenuScreen>"),
+                                             patched->find("MENU_UNIQUE_ID_HEADER_MULTIPLAYER") -
+                                                 patched->find("<MenuScreen>MENU_UNIQUE_ID_HEADER</MenuScreen>"));
+  CHECK(Count(header, "<MenuUniqueId>MENU_UNIQUE_ID_MAP</MenuUniqueId>") == 1);
+  CHECK(Count(header, "MENU_UNIQUE_ID_GALLERY") == 0);
+  CHECK(Count(header, "MENU_UNIQUE_ID_MISSION_CREATOR") == 0);
+  CHECK(Count(header, "<MenuUniqueId>MENU_UNIQUE_ID_FRIENDS</MenuUniqueId>") == 0);
+  CHECK(Count(header, "MENU_UNIQUE_ID_STORE") == 0);
+  CHECK(Count(header, "<!--<Item> <cTextId>PM_SCR_SOC</cTextId>") == 1);
+  CHECK(Count(header, "<Item>") == Count(header, "</Item>"));
+  CHECK(Count(*patched, "MENU_UNIQUE_ID_MISSION_CREATOR") == 1);
+  CHECK(Count(*patched, "MENU_UNIQUE_ID_FRIENDS_MP") == 1);
+  std::string no_store = kMenu;
+  no_store.replace(no_store.find("MENU_UNIQUE_ID_STORE"), 20, "MENU_UNIQUE_ID_OTHER");
+  CHECK(!gtav::menu::PatchPauseMenu(no_store, false));
 }
 
 void test_patch_pause_menu_needs_each_anchor_once() {
@@ -910,6 +942,7 @@ int main() {
   test_find_nested_entry();
   test_relocate_entry();
   test_patch_pause_menu();
+  test_patch_pause_menu_online_tabs();
   test_patch_pause_menu_needs_each_anchor_once();
   test_patch_pause_menu_gyro_rows();
   test_gyro_rows();
