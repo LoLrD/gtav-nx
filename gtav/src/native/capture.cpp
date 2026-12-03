@@ -800,6 +800,8 @@ static uint32_t PushFetch(const uint8_t* src, uint32_t mask, const uint32_t* pre
   return at;
 }
 
+static const ConstantUse kNoConstants{0, {}, 0, false, false, false};
+
 static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive, int32_t base_vertex,
                                uint32_t start, uint32_t count) {
   FlushIndexedVertices();
@@ -900,7 +902,6 @@ static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive
     return at;
   };
   const ConstantUse& vs_use = *vs_info.consts;
-  static const ConstantUse kNoConstants{0, {}, 0, false, false, false};
   const ConstantUse& ps_use = pixel_shader ? *ps_info.consts : kNoConstants;
   d.vs_const_count = uint16_t(vs_use.count);
   d.ps_const_count = uint16_t(ps_use.count);
