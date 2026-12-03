@@ -969,13 +969,14 @@ REX_HOOK_RAW(sub_82CE9CA8) {
           if (cmd == "autodrive") {
             std::istringstream r(arg + " " + rest);
             float x = 0, y = 0, z = 0, speed = 18.0f;
-            r >> x >> y >> z >> speed;
+            uint32_t style = 786603u;
+            r >> x >> y >> z >> speed >> style;
             const auto F = [](float f) { return std::bit_cast<uint32_t>(f); };
             const uint32_t vehicle = Call(ctx, base, sub_82D0C510, {ped, 0});
             if (vehicle)
-              Call(ctx, base, sub_82D5E2A8, {ped, vehicle, F(x), F(y), F(z), F(speed), 786603u, F(10.0f)});
-            REXLOG_INFO("[controls] autodrive vehicle {:08X} to {:.1f} {:.1f} {:.1f} at {:.1f} m/s", vehicle, x, y, z,
-                        speed);
+              Call(ctx, base, sub_82D5E2A8, {ped, vehicle, F(x), F(y), F(z), F(speed), style, F(10.0f)});
+            REXLOG_INFO("[controls] autodrive vehicle {:08X} to {:.1f} {:.1f} {:.1f} at {:.1f} m/s, style {}", vehicle, x,
+                        y, z, speed, style);
           }
         }
       }
