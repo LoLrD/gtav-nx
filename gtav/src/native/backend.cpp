@@ -3758,6 +3758,7 @@ struct Backend::Impl {
       }
       indirect_memo_vs = 0;
     }
+    if (!shader) REXLOG_WARN("[native] shader {} is not in {}: its draws are skipped", name, dir);
     return (shaders[key] = std::move(shader)).get();
   }
 
