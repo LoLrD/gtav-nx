@@ -3,6 +3,7 @@
 // arm64 (macOS, Android). unit = 4 (32-bit words) or 2 (16-bit halves).
 
 #include <cstdint>
+#include <cstring>
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
@@ -30,6 +31,17 @@ GTAV_SWAP16_TARGET inline void SwapWords(uint8_t* out, const uint8_t* in, uint32
   if (avx2) return SwapWordsAvx2(out, in, bytes);
   for (uint32_t i = 0; i < bytes; i += 16) Swap16Bytes(out + i, in + i, 4);
 }
+inline uint32_t SwapFiniteWords(uint8_t* out, const uint8_t* in, uint32_t bytes) {
+  uint32_t bad = 0;
+  for (uint32_t i = 0; i < bytes; i += 4) {
+    const uint32_t v = uint32_t(in[i]) << 24 | uint32_t(in[i + 1]) << 16 | uint32_t(in[i + 2]) << 8 | in[i + 3];
+    const bool finite = (v & 0x7F800000u) != 0x7F800000u;
+    bad += !finite;
+    const uint32_t w = finite ? v : 0u;
+    std::memcpy(out + i, &w, 4);
+  }
+  return bad;
+}
 }  // namespace gtav::native
 #elif defined(__aarch64__) || defined(_M_ARM64)
 #include <arm_neon.h>
@@ -42,6 +54,17 @@ inline void Swap16Bytes(uint8_t* out, const uint8_t* in, uint32_t unit) {
 inline void SwapWords(uint8_t* out, const uint8_t* in, uint32_t bytes) {
   for (uint32_t i = 0; i < bytes; i += 16) Swap16Bytes(out + i, in + i, 4);
 }
+inline uint32_t SwapFiniteWords(uint8_t* out, const uint8_t* in, uint32_t bytes) {
+  const float32x4_t inf = vdupq_n_f32(__builtin_inff());
+  uint32x4_t bad = vdupq_n_u32(0);
+  for (uint32_t i = 0; i < bytes; i += 16) {
+    const uint32x4_t v = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(in + i)));
+    const uint32x4_t finite = vcltq_f32(vabsq_f32(vreinterpretq_f32_u32(v)), inf);
+    bad = vsubq_u32(bad, vmvnq_u32(finite));
+    vst1q_u8(out + i, vreinterpretq_u8_u32(vandq_u32(v, finite)));
+  }
+  return vaddvq_u32(bad);
+}
 }  // namespace gtav::native
 #else
 #define GTAV_SWAP16_TARGET
@@ -52,6 +75,17 @@ inline void Swap16Bytes(uint8_t* out, const uint8_t* in, uint32_t unit) {
 }
 inline void SwapWords(uint8_t* out, const uint8_t* in, uint32_t bytes) {
   for (uint32_t i = 0; i < bytes; i += 16) Swap16Bytes(out + i, in + i, 4);
+}
+inline uint32_t SwapFiniteWords(uint8_t* out, const uint8_t* in, uint32_t bytes) {
+  uint32_t bad = 0;
+  for (uint32_t i = 0; i < bytes; i += 4) {
+    const uint32_t v = uint32_t(in[i]) << 24 | uint32_t(in[i + 1]) << 16 | uint32_t(in[i + 2]) << 8 | in[i + 3];
+    const bool finite = (v & 0x7F800000u) != 0x7F800000u;
+    bad += !finite;
+    const uint32_t w = finite ? v : 0u;
+    std::memcpy(out + i, &w, 4);
+  }
+  return bad;
 }
 }  // namespace gtav::native
 #endif

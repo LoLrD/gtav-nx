@@ -137,6 +137,10 @@ REXCVAR_DEFINE_BOOL(gtav_deko3d_upload_ring_cached, true, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_native_texture_stable_frames, 1, "GTAV",
                      "Frames between the checks of a cached texture whose guest bytes never changed in its last 8 "
                      "checks (1: every frame it is used; one change makes it checked every frame for good)");
+REXCVAR_DEFINE_BOOL(gtav_native_finite_constants, true, "GTAV",
+                    "Upload NaN and infinite shader constants as 0 and count them in the stats. GTA V leaves some "
+                    "vertex shader registers it never set (0xFFCCCCCC, a NaN): Xenos multiplies them by a zero weight "
+                    "to 0, the Switch's and the Mac's GPUs to NaN");
 REXCVAR_DEFINE_BOOL(gtav_native_exact_cache, false, "GTAV",
                     "Check cached vertex/index buffers and textures with a full content hash every frame "
                     "(no sampled-hash shortcut for large ones)");
@@ -4997,6 +5001,7 @@ struct Backend::Impl {
   uint64_t stat_pipeline_binds = 0;  // vkCmdBindPipeline calls (5% of the render thread in the driver, 11-15)
   uint32_t prof_frames = 0;
   uint64_t tstats_watched_buffers = 0, watch_missed = 0, watch_late = 0;
+  uint64_t nonfinite_constants = 0;
   std::atomic<uint32_t> watch_missed_logged{0};
   uint64_t hashed_bytes[2] = {};
 
@@ -5174,6 +5179,7 @@ struct Backend::Impl {
     uint64_t snap_hits = 0, snap_misses = 0, rect_hits = 0, rect_misses = 0;
     uint64_t prehash_hits = 0, prehash_late = 0, prehash_misses = 0;
     uint64_t watched_buffers = 0, watch_missed = 0, watch_late = 0;
+    uint64_t nonfinite_constants = 0;
     uint64_t hashed_bytes[2] = {};  // guest vertex/index bytes hashed: buffers, fence-copied snapshots
     void BeginFrame(bool profile) {
       draw_state = DrawState{};
@@ -6367,7 +6373,13 @@ struct Backend::Impl {
     } else if (lo || hi != kAluSize) {
       a = ContextUpload(rc, kAluSize);
     }
-    auto run = [&](uint32_t first, uint32_t count) { SwapWords(a.cpu + first * 16, src + first * 16, count * 16); };
+    static const bool finite = REXCVAR_GET(gtav_native_finite_constants);
+    auto run = [&](uint32_t first, uint32_t count) {
+      if (finite)
+        rc.nonfinite_constants += SwapFiniteWords(a.cpu + first * 16, src + first * 16, count * 16);
+      else
+        SwapWords(a.cpu + first * 16, src + first * 16, count * 16);
+    };
     if (use)
       for (const auto& r : use->runs) run(r.first, r.count);
     else
@@ -7010,6 +7022,8 @@ struct Backend::Impl {
     rect_hits += rc.rect_hits, rect_misses += rc.rect_misses;
     prehash_hits += rc.prehash_hits, prehash_late += rc.prehash_late, prehash_misses += rc.prehash_misses;
     tstats_watched_buffers += rc.watched_buffers, watch_missed += rc.watch_missed, watch_late += rc.watch_late;
+    nonfinite_constants += rc.nonfinite_constants;
+    rc.nonfinite_constants = 0;
     hashed_bytes[0] += rc.hashed_bytes[0], hashed_bytes[1] += rc.hashed_bytes[1];
     rc.hashed_bytes[0] = rc.hashed_bytes[1] = 0;
     buffer_bytes_total += rc.buffer_bytes;
@@ -8767,6 +8781,10 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
                         : std::string());
         s.watch_missed = s.watch_late = 0;
         s.tstats_watched_buffers = 0;
+      }
+      if (REXCVAR_GET(gtav_native_finite_constants)) {
+        REXLOG_INFO("[native]   non-finite shader constants zeroed per frame: {:.1f}", s.nonfinite_constants / n);
+        s.nonfinite_constants = 0;
       }
       s.slot_memo_hits = 0;
       s.block_memo_hits = 0;
