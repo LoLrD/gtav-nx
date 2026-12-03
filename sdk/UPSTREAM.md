@@ -246,3 +246,7 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   for up to a second.
 - `src/system/kernel_state.cpp`: an overlapped completion reads the event, completion routine and context before it
   publishes the result; a game polling the result may reuse the structure the moment it sees it (kameo-nx 83fed1ab).
+- `src/kernel/xboxkrnl/xboxkrnl_threading.cpp`: a guest spin lock still taken after 512 tries sleeps 10 us between
+  tries instead of yielding: Horizon's yield only lets a thread of the same priority run, so the guest audio thread
+  (0x2E) spinning on a lock held by a 0x3B thread on the same core could spin until the owner moved cores
+  (MarathonRecomp-NX's fix for the same inversion).

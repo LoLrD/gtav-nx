@@ -1003,8 +1003,12 @@ uint32_t xeKeKfAcquireSpinLock(PPCContext* ctx, X_KSPINLOCK* lock, bool change_i
   uint32_t pcr_addr = static_cast<uint32_t>(ctx->r13.u64);
   const uint32_t self = rex::byte_swap(pcr_addr);
   assert_true(lock->prcb_of_owner.value != self);  // self-deadlock detection
-  while (!rex::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value)) {
-    rex::thread::MaybeYield();
+  for (uint32_t tries = 0; !rex::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value); ++tries) {
+    if (tries < 512) {
+      rex::thread::MaybeYield();
+    } else {
+      rex::thread::Sleep(std::chrono::microseconds(10));
+    }
   }
   return old_irql;
 }
