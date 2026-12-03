@@ -123,6 +123,7 @@ gtav_deko3d_zcull = true
 gtav_deko3d_depth_compression = true
 gtav_deko3d_cached_commands = true
 gtav_deko3d_present_compression = false
+gtav_deko3d_upload_ring_cached = false
 gtav_native_render_scale_depth_pitch = 560
 gtav_native_msaa_2x = false
 gtav_render_skip = "17/2,18/2"
