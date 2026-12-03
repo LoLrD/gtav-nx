@@ -233,3 +233,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   console keeps none of the attributes it is given (rexglue-sdk PR 691).
 - `src/kernel/xam/xam_user.cpp`: a binary profile setting is copied only when it has data; memcpy from a null
   vector is undefined even for size 0 (rexglue-sdk PR 503: Gears of War crashed saving settings).
+- `src/system/xam/content_manager.cpp`: the per-game profile folder is always `profile/User` (as before the Switch
+  nickname became the profile's name), so saved settings and the port's language are found again and a nickname with
+  characters the SD refuses does not stop them being written.
