@@ -186,3 +186,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   mutant returns X_STATUS_MUTANT_NOT_OWNED instead of calling through null (renut_nx_ultimate_base port 110).
 - `src/kernel/xam/xam_info.cpp`: `XamLoaderLaunchTitle` keeps the joined launch path in a string; a string_view
   pointed at the freed temporary (renut_nx_ultimate_base port 497).
+- `src/filesystem/devices/stfs_container_device.cpp`: a file or directory-table chain that reaches a block
+  without a hash entry ends there with an error instead of reading through null (port 505, a damaged package).

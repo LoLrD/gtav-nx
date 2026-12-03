@@ -609,6 +609,10 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
           entry->block_list_.push_back({0, offset, block_size});
           remaining_size -= block_size;
           auto block_hash = GetBlockHash(block_index);
+          if (!block_hash) {
+            REXFS_ERROR("STFS file {}: no block hash for block 0x{:X}, its chain ends here", name, block_index);
+            break;
+          }
           block_index = block_hash->level0_next_block();
         }
 
@@ -637,6 +641,10 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
     }
 
     auto block_hash = GetBlockHash(table_block_index);
+    if (!block_hash) {
+      REXFS_ERROR("STFS: no block hash for directory table block 0x{:X}, the table ends here", table_block_index);
+      break;
+    }
     table_block_index = block_hash->level0_next_block();
     if (table_block_index == kEndOfChain) {
       break;
