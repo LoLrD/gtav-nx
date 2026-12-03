@@ -241,3 +241,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `src/system/xam/content_manager.cpp`: setting a save aside, putting one back and dropping it at close each run under
   the global lock, and a close drops the set-aside copy before the path leaves the rewriting list, so a listing or an
   existence check on another thread can no longer put an old save over one just written.
+- `src/input/switch/switch_input_driver.cpp`: a controller inside its disconnect grace reports a neutral pad (no
+  buttons, centred sticks) instead of its last state, so a dropout mid-drive does not hold the throttle or the trigger
+  for up to a second.
