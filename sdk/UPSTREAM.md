@@ -194,3 +194,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   included (it was added to the old position; port 312).
 - `src/system/kernel_state.cpp`: an overlapped completion writes the extended error and the length, then a
   release fence, then the result the game polls (port 312).
+- `src/system/xam/content_manager.cpp`: existence checks and folder creation use error codes, so an SD error is
+  a failed save instead of an exception; the thumbnail is not written through a null file (port 313).
