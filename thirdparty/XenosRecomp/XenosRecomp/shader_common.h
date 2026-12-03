@@ -112,7 +112,7 @@ float2 xenosPixelPos(float2 pos)
 {
     float2 guest = pos * g_PixelScaleInv - 0.5;
     [branch] if (g_PixelScaleInv == 2.0)
-        guest += frac(pos * 0.5) * 2.0 - 0.5;
+        guest += frac(pos * 0.5) * 2.0 - 1.0;
     return guest;
 }
 
