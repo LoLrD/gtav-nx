@@ -140,6 +140,30 @@ std::optional<RpfEntry> FindRpfEntry(const RpfReader& read, uint64_t base, std::
   }
 }
 
+void ForEachRpfFile(const RpfReader& read, uint64_t base, std::span<const uint8_t, 32> key,
+                    const std::function<void(const std::string& path, const RpfEntry& entry)>& visit) {
+  const std::optional<Toc> toc = ReadToc(read, base, key);
+  if (!toc) return;
+  const std::function<void(uint32_t, const std::string&)> walk = [&](uint32_t directory, const std::string& prefix) {
+    const uint32_t first = Be32(toc->Entry(directory) + 8);
+    const uint32_t count = Be32(toc->Entry(directory) + 12);
+    if (first > toc->count || count > toc->count - first) return;
+    for (uint32_t i = first; i < first + count; ++i) {
+      const std::string path = prefix + std::string(toc->Name(i));
+      if (toc->IsDirectory(i)) {
+        walk(i, path + "/");
+        continue;
+      }
+      const RpfEntry entry = toc->File(i);
+      visit(path, entry);
+      if (path.ends_with(".rpf") && !entry.packed && !entry.encrypted)
+        ForEachRpfFile(read, entry.data_at, key,
+                       [&](const std::string& inner, const RpfEntry& e) { visit(path + "/" + inner, e); });
+    }
+  };
+  walk(0, "");
+}
+
 std::optional<std::vector<uint8_t>> ReadRpfEntry(const RpfReader& read, const RpfEntry& entry,
                                                  std::span<const uint8_t, 32> key) {
   std::vector<uint8_t> data(entry.packed ? entry.packed : entry.full);

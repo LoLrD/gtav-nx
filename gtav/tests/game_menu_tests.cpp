@@ -2,6 +2,7 @@
 #include "menu/menu_xml.h"
 #include "menu/read_patches.h"
 #include "menu/rpf.h"
+#include "shader_harvest.h"
 
 #include <rex/system_language.h>
 #include <rex/system_user.h>
@@ -163,6 +164,43 @@ void test_find_nested_entry() {
   CHECK(!gtav::menu::FindRpfEntry(read, 0, "data/inner.rpf/missing.bin", key));
   CHECK(!gtav::menu::FindRpfEntry(read, 0, "inner.rpf/f.bin", key));
   CHECK(!gtav::menu::FindRpfEntry(read, 0, "data/inner.rpf/f.bin", Key(0x77)));
+}
+
+void test_for_each_rpf_file() {
+  const auto key = Key(0x10);
+  const std::vector<uint8_t> file = NestedRpf(key);
+  std::vector<std::string> seen;
+  gtav::menu::ForEachRpfFile(Reader(file), 0, key,
+                             [&](const std::string& path, const gtav::menu::RpfEntry&) { seen.push_back(path); });
+  std::sort(seen.begin(), seen.end());
+  CHECK((seen == std::vector<std::string>{"data/inner.rpf", "data/inner.rpf/a.bin", "data/inner.rpf/f.bin",
+                                          "top.bin"}));
+  std::vector<std::string> none;
+  gtav::menu::ForEachRpfFile(Reader(file), 0, Key(0x77),
+                             [&](const std::string& path, const gtav::menu::RpfEntry&) { none.push_back(path); });
+  CHECK(none.empty());
+}
+
+void test_find_shader_containers() {
+  std::vector<uint8_t> data = {1, 2, 3};
+  auto container = [&](uint8_t kind, uint32_t a, uint32_t b) {
+    const size_t at = data.size();
+    PutBe32(data, 0x102A1100u | kind);
+    PutBe32(data, a);
+    PutBe32(data, b);
+    data.resize(at + a + b, 0xAB);
+    return at;
+  };
+  const size_t ps = container(0, 0x30, 0x10);
+  data.insert(data.end(), {0x10, 0x2A, 0x11, 0x00, 0, 0, 0, 0});
+  const size_t vs = container(1, 0x20, 0x40);
+  PutBe32(data, 0x102A1100u);
+  PutBe32(data, 0x7FFFFFF0u);
+  PutBe32(data, 0x10u);
+  const auto found = gtav::shader_harvest::FindShaderContainers(data);
+  CHECK(found.size() == 2);
+  CHECK(found[0].pixel && found[0].bytes.data() == data.data() + ps && found[0].bytes.size() == 0x40);
+  CHECK(!found[1].pixel && found[1].bytes.data() == data.data() + vs && found[1].bytes.size() == 0x60);
 }
 
 void test_relocate_entry() {
@@ -940,6 +978,8 @@ int main() {
   test_strip_xmem_chunks();
   test_read_rpf_plain();
   test_find_nested_entry();
+  test_for_each_rpf_file();
+  test_find_shader_containers();
   test_relocate_entry();
   test_patch_pause_menu();
   test_patch_pause_menu_online_tabs();

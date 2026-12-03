@@ -3,6 +3,7 @@
 #include "menu_xml.h"
 #include "native/menu.h"
 #include "rpf.h"
+#include "shader_harvest.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -12,13 +13,17 @@
 #include <rex/system/xam/user_profile.h>
 #include <rex/system/xmemory.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <mutex>
 #include <optional>
 #include <string_view>
+#include <thread>
 
 REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
                     "Pause menu: the language row and the port's Graphics settings (read when the game starts)");
@@ -211,6 +216,12 @@ uint32_t GuestLabel(uint8_t* base, size_t index) {
   return at;
 }
 
+std::array<uint8_t, 32> ArchiveKey() {
+  std::array<uint8_t, 32> key;
+  std::memcpy(key.data(), REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(kRpfKey), key.size());
+  return key;
+}
+
 void Install(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
   auto* memory = REX_KERNEL_MEMORY();
   char* path = memory->TranslateVirtual<char*>(kMenuPath);
@@ -218,8 +229,7 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
     REXLOG_WARN("[menu] not the TU27 image: the game's pause menu is left as it is");
     return;
   }
-  std::array<uint8_t, 32> key;
-  std::memcpy(key.data(), memory->TranslateVirtual<uint8_t*>(kRpfKey), key.size());
+  const std::array<uint8_t, 32> key = ArchiveKey();
   const auto archive = PauseMenuArchive(game_root, update_root);
   const std::string source = archive.filename().string();
   const std::optional<std::string> xml = ReadRpfFile(archive, "pausemenu.xml", key);
@@ -303,6 +313,19 @@ void SyncPreferences(uint8_t* base) {
 void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
   g_game_root = game_root;
   g_update_root = update_root;
+}
+
+void HarvestShadersWhenReady(const std::filesystem::path& out_dir) {
+  std::thread([out_dir] {
+    std::array<uint8_t, 32> key = ArchiveKey();
+    while (std::all_of(key.begin(), key.end(), [](uint8_t b) { return b == 0; })) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      key = ArchiveKey();
+    }
+    shader_harvest::Harvest(g_game_root, g_update_root, key, out_dir);
+    rex::FlushLogging();
+    std::_Exit(0);
+  }).detach();
 }
 
 void ApplySavedLanguage() {

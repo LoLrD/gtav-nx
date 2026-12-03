@@ -33,6 +33,8 @@ std::optional<RpfEntry> FindRpfEntry(const RpfReader& read, uint64_t base, std::
                                      std::span<const uint8_t, 32> key);
 std::optional<std::vector<uint8_t>> ReadRpfEntry(const RpfReader& read, const RpfEntry& entry,
                                                  std::span<const uint8_t, 32> key);
+void ForEachRpfFile(const RpfReader& read, uint64_t base, std::span<const uint8_t, 32> key,
+                    const std::function<void(const std::string& path, const RpfEntry& entry)>& visit);
 std::vector<ReadPatch> RelocateRpfEntry(const RpfEntry& archive, const RpfEntry& file, std::vector<uint8_t> data,
                                         uint64_t file_size, std::span<const uint8_t, 32> key);
 
