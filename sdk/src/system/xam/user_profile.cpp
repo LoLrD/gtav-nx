@@ -95,6 +95,7 @@ UserProfile::UserProfile() {
 }
 
 void UserProfile::AddSetting(std::unique_ptr<Setting> setting) {
+  std::lock_guard<std::mutex> lock(settings_mutex_);
   Setting* previous_setting = setting.get();
   std::swap(settings_[setting->setting_id], previous_setting);
 
@@ -117,6 +118,7 @@ void UserProfile::AddSetting(std::unique_ptr<Setting> setting) {
 }
 
 UserProfile::Setting* UserProfile::GetSetting(uint32_t setting_id) {
+  std::lock_guard<std::mutex> lock(settings_mutex_);
   const auto& it = settings_.find(setting_id);
   if (it == settings_.end()) {
     return nullptr;
@@ -140,8 +142,14 @@ void UserProfile::LoadSetting(UserProfile::Setting* setting) {
     auto file = rex::filesystem::OpenFile(file_path, "rb");
     if (file) {
       fseek(file, 0, SEEK_END);
-      uint32_t input_file_size = static_cast<uint32_t>(ftell(file));
+      const long end = ftell(file);
       fseek(file, 0, SEEK_SET);
+      if (end < 0) {
+        fclose(file);
+        REXSYS_ERROR("Profile setting {} could not be sized", setting_id);
+        return;
+      }
+      uint32_t input_file_size = static_cast<uint32_t>(end);
 
       std::vector<uint8_t> serialized_data(input_file_size);
       fread(serialized_data.data(), 1, serialized_data.size(), file);
@@ -160,10 +168,15 @@ void UserProfile::SaveSetting(UserProfile::Setting* setting) {
   if (setting->is_title_specific()) {
     auto serialized_setting = setting->Serialize();
     auto content_dir = kernel_state_->content_manager()->ResolveGameUserContentPath();
-    std::filesystem::create_directories(content_dir);
+    std::error_code ec;
+    std::filesystem::create_directories(content_dir, ec);
     auto setting_id = fmt::format("{:08X}", setting->setting_id);
     auto file_path = content_dir / setting_id;
     auto file = rex::filesystem::OpenFile(file_path, "wb");
+    if (!file) {
+      REXSYS_ERROR("Profile setting {} could not be written to {}", setting_id, rex::path_to_utf8(file_path));
+      return;
+    }
     fwrite(serialized_setting.data(), 1, serialized_setting.size(), file);
     fclose(file);
   } else {

@@ -196,3 +196,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   release fence, then the result the game polls (port 312).
 - `src/system/xam/content_manager.cpp`: existence checks and folder creation use error codes, so an SD error is
   a failed save instead of an exception; the thumbnail is not written through a null file (port 313).
+- `include/rex/system/xam/user_profile.h`, `src/system/xam/user_profile.cpp`: settings have a virtual
+  destructor, the settings map is locked, and a setting file that cannot be sized or written is logged instead of
+  crashing (ports 159 and 358).
