@@ -192,3 +192,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   view of guest memory the game may reuse before it runs (port 292).
 - `src/system/xfile.cpp`: after a read the position is the read's offset plus the bytes read, a read at offset 0
   included (it was added to the old position; port 312).
+- `src/system/kernel_state.cpp`: an overlapped completion writes the extended error and the length, then a
+  release fence, then the result the game polls (port 312).
