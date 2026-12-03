@@ -236,3 +236,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `src/system/xam/content_manager.cpp`: the per-game profile folder is always `profile/User` (as before the Switch
   nickname became the profile's name), so saved settings and the port's language are found again and a nickname with
   characters the SD refuses does not stop them being written.
+- `src/system/xfile.cpp`: a scatter read at explicit offset 0 reads from offset 0; it was taken as "the current
+  position" (only -1 and -2 mean that).
