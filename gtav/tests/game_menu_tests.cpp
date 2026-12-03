@@ -4,6 +4,7 @@
 #include "menu/rpf.h"
 #include "shader_harvest.h"
 
+#include <rex/audio/conversion.h>
 #include <rex/audio/xma/context.h>
 #include <rex/system_language.h>
 #include <rex/system_user.h>
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <random>
 #include <span>
@@ -980,6 +982,25 @@ void test_xma_loop_fields() {
   }
 }
 
+void test_fold_drops_bad_channels() {
+  constexpr size_t n = 8;
+  float clean[6 * n], dirty[6 * n];
+  for (size_t c = 0; c < 6; ++c)
+    for (size_t s = 0; s < n; ++s) clean[c * n + s] = 0.01f * float(c + 1) + 0.001f * float(s);
+  std::memcpy(dirty, clean, sizeof(clean));
+  dirty[2 * n + 1] = std::numeric_limits<float>::quiet_NaN();
+  dirty[4 * n + 2] = std::numeric_limits<float>::infinity();
+  clean[2 * n + 1] = 0.0f;
+  clean[4 * n + 2] = 0.0f;
+  for (float& v : clean) v = rex::byte_swap(v);
+  for (float& v : dirty) v = rex::byte_swap(v);
+  const rex::audio::StereoFold fold{0.7f, 0.3f, 0.5f, 0.6f};
+  float want[2 * n] = {}, got[2 * n] = {};
+  rex::audio::conversion::sequential_6_BE_fold_add_interleaved_2_LE(want, clean, n, fold, 1.0f);
+  rex::audio::conversion::sequential_6_BE_fold_add_interleaved_2_LE(got, dirty, n, fold, 1.0f);
+  for (size_t i = 0; i < 2 * n; ++i) CHECK(std::isfinite(got[i]) && std::fabs(got[i] - want[i]) < 1e-6f);
+}
+
 void test_gamer_name() {
   CHECK(rex::GamerName("") == "User");
   CHECK(rex::GamerName("Adil") == "Adil");
@@ -1021,6 +1042,7 @@ int main() {
   test_profile_language();
   test_gamer_name();
   test_xma_loop_fields();
+  test_fold_drops_bad_channels();
   std::puts("ok");
   return 0;
 }

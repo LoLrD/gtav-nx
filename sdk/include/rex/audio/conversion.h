@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include <rex/assert.h>
 #include <rex/audio/downmix.h>
@@ -164,7 +165,11 @@ inline void sequential_6_BE_fold_add_interleaved_2_LE(float* accum, const float*
   const float32x4_t scale = vdupq_n_f32(fold.scale * gain);
   const float32x4_t lo = vdupq_n_f32(-1.0f);
   const float32x4_t hi = vdupq_n_f32(1.0f);
-  auto load_be = [](const float* p) { return vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(p)))); };
+  const float32x4_t inf = vdupq_n_f32(std::numeric_limits<float>::infinity());
+  auto load_be = [&](const float* p) {
+    const float32x4_t v = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(p))));
+    return vreinterpretq_f32_u32(vandq_u32(vcltq_f32(vabsq_f32(v), inf), vreinterpretq_u32_f32(v)));
+  };
   // std::clamp(v, lo, hi): v < lo ? lo : (hi < v ? hi : v); a NaN stays a NaN.
   auto clamp = [&](float32x4_t v) { return vbslq_f32(vcltq_f32(v, lo), lo, vbslq_f32(vcltq_f32(hi, v), hi, v)); };
   for (size_t sample = 0; sample < ch_sample_count; sample += 4) {
@@ -189,14 +194,18 @@ inline void sequential_6_BE_fold_add_interleaved_2_LE(float* accum, const float*
     const size_t n = std::min(kChunk, ch_sample_count - done);
     // A chunk of the frame: the channel planes stay ch_sample_count apart.
     const float scale = fold.scale * gain;
+    auto load_be = [](float v) {
+      const float x = rex::byte_swap(v);
+      return std::isfinite(x) ? x : 0.0f;
+    };
     for (size_t sample = 0; sample < n; sample++) {
       const size_t s = done + sample;
-      const float fl = rex::byte_swap(input[0 * ch_sample_count + s]);
-      const float fr = rex::byte_swap(input[1 * ch_sample_count + s]);
-      const float fc = rex::byte_swap(input[2 * ch_sample_count + s]);
-      const float lf = rex::byte_swap(input[3 * ch_sample_count + s]);
-      const float bl = rex::byte_swap(input[4 * ch_sample_count + s]);
-      const float br = rex::byte_swap(input[5 * ch_sample_count + s]);
+      const float fl = load_be(input[0 * ch_sample_count + s]);
+      const float fr = load_be(input[1 * ch_sample_count + s]);
+      const float fc = load_be(input[2 * ch_sample_count + s]);
+      const float lf = load_be(input[3 * ch_sample_count + s]);
+      const float bl = load_be(input[4 * ch_sample_count + s]);
+      const float br = load_be(input[5 * ch_sample_count + s]);
       const float mid = fc * fold.center + lf * fold.lfe;
       folded[sample * 2] = std::clamp((fl + mid + bl * fold.surround) * scale, -1.0f, 1.0f);
       folded[sample * 2 + 1] = std::clamp((fr + mid + br * fold.surround) * scale, -1.0f, 1.0f);

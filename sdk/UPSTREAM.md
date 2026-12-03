@@ -168,3 +168,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   12-byte `XMA_LOOP_DATA` (start, end, count, subframes), not a whole 64-byte context, and writes only the context's
   loop fields, each word with one atomic update so the decoder's writes to the same words are kept (port 463 of
   renut_nx_ultimate_base, from Ridge Racer 6 Recomp; there looping music got a loop count of 0).
+- `include/rex/audio/conversion.h`: the 5.1-to-stereo fold reads a NaN or infinite channel sample as silence, so one
+  bad voice no longer turns both speakers into NaN until the next frame (ports 399/457 of renut_nx_ultimate_base).
