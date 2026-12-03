@@ -210,3 +210,8 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   absent is kept, with its last state, until it has been gone that long, so a Bluetooth hiccup does not reach the game
   as a disconnect (GTA V's "controller disconnected" pause); a controller connecting meanwhile ends it at once
   (renut_nx_ultimate_base port 52, from sasrt-nx).
+- `src/system/xam/content_manager.cpp`, `src/kernel/xam/xam_content.cpp`: a save the game writes again
+  (XamContentCreate's CREATE_ALWAYS / TRUNCATE_EXISTING) is moved aside to `<xuid>/<title>/Rewriting/<type>/<name>`
+  instead of being deleted, and dropped when the game closes the new one; if the game never closed it (a crash while
+  saving), the save before it is put back at the next look (listing, existence check, open). Before, a crash mid-save
+  left an empty save (renut_nx_ultimate_base port 330, from blur-nx 1.0.2). Test test_save_set_aside_until_closed.

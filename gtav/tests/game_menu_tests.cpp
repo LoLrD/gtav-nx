@@ -9,6 +9,7 @@
 #include <rex/chrono/clock.h>
 #include <rex/ppc/context.h>
 #include <rex/system_language.h>
+#include <rex/system/xam/content_manager.h>
 #include <rex/system_user.h>
 #include <rex/thread/timer_queue.h>
 
@@ -1052,6 +1053,44 @@ void test_clock_cuts_a_nap() {
   CHECK(nap > 0.24 && nap < 0.27);
 }
 
+void test_save_set_aside_until_closed() {
+  using rex::X_RESULT;
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / "gtav_nx_content_test";
+  std::error_code ec;
+  fs::remove_all(root, ec);
+  rex::system::xam::XCONTENT_AGGREGATE_DATA data{};
+  data.content_type = rex::system::XContentType::kSavedGame;
+  data.title_id = 0x12345678;
+  data.xuid = 0x1234;
+  data.set_file_name("SAVE0");
+  const fs::path package = root / "0000000000001234" / "12345678" / "00000001" / "SAVE0";
+  auto write = [&](const char* text) {
+    fs::create_directories(package);
+    std::ofstream(package / "data", std::ios::binary) << text;
+  };
+  auto read = [&] {
+    std::ifstream in(package / "data", std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  write("old");
+  {
+    rex::system::xam::ContentManager content(nullptr, root);
+    CHECK(content.SetAsideContent(0x1234, data) == X_ERROR_SUCCESS);
+    CHECK(!fs::exists(package));
+    CHECK(!content.ContentExists(0x1234, data));
+    write("unfinished");
+  }
+  {
+    rex::system::xam::ContentManager content(nullptr, root);
+    CHECK(content.ContentExists(0x1234, data));
+    CHECK(read() == "old");
+    CHECK(content.DeleteContent(0x1234, data) == X_ERROR_SUCCESS);
+    CHECK(!content.ContentExists(0x1234, data));
+  }
+  fs::remove_all(root, ec);
+}
+
 void test_gamer_name() {
   CHECK(rex::GamerName("") == "User");
   CHECK(rex::GamerName("Adil") == "Adil");
@@ -1097,6 +1136,7 @@ int main() {
   test_vmx_madd_rounds_once();
   test_timer_skips_missed_intervals();
   test_clock_cuts_a_nap();
+  test_save_set_aside_until_closed();
   std::puts("ok");
   return 0;
 }

@@ -162,6 +162,7 @@ class ContentManager {
   X_RESULT SetContentThumbnail(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
                                std::vector<uint8_t> buffer);
   X_RESULT DeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
+  X_RESULT SetAsideContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
   X_RESULT UnmountContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
   X_RESULT UnmountAndDeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
 
@@ -195,6 +196,10 @@ class ContentManager {
   FindOpenPackageByData(const XCONTENT_AGGREGATE_DATA& data);
   ContentPackage* DetachPackage(std::unordered_map<string::string_key_case, ContentPackage*,
                                                    string::string_key_case::Hash>::iterator it);
+  std::filesystem::path ResolveSetAsidePath(const std::filesystem::path& package_path) const;
+  bool IsPackagePathOpen(const std::filesystem::path& package_path);
+  void PutBackInterrupted(const std::filesystem::path& package_path);
+  void PutBackInterruptedUnder(const std::filesystem::path& package_root);
 
   KernelState* kernel_state_;
   std::filesystem::path root_path_;
@@ -203,6 +208,7 @@ class ContentManager {
   rex::thread::global_critical_region global_critical_region_;
   std::unordered_map<string::string_key_case, ContentPackage*, string::string_key_case::Hash>
       open_packages_;
+  std::vector<std::filesystem::path> rewriting_;
 };
 
 }  // namespace xam

@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <queue>
@@ -395,6 +396,9 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
   // Search path:
   // content_root/xuid/title_id/type_name/*
   auto package_root = ResolvePackageRoot(xuid, content_type, title_id);
+  if (!marketplace) {
+    PutBackInterruptedUnder(package_root);
+  }
   auto file_infos = rex::filesystem::ListFiles(package_root);
   for (const auto& file_info : file_infos) {
     if (file_info.type != rex::filesystem::FileInfo::Type::kDirectory) {
@@ -465,6 +469,7 @@ std::unique_ptr<ContentPackage> ContentManager::ResolvePackage(
 
 bool ContentManager::ContentExists(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
   auto path = ResolvePackagePath(xuid, data);
+  PutBackInterrupted(path);
   return PathExists(path);
 }
 
@@ -582,6 +587,7 @@ X_RESULT ContentManager::OpenContent(const std::string_view root_name, uint64_t 
   }
 
   auto package_path = ResolvePackagePath(xuid, data);
+  PutBackInterrupted(package_path);
   if (!PathExists(package_path)) {
     REXSYS_WARN("[save] open '{}': {} does not exist", data.file_name(),
                 rex::path_to_utf8(package_path));
@@ -640,6 +646,20 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
   const std::string name = package->GetPackageContentData().file_name();
   const bool marketplace = IsMarketplace(package->GetPackageContentData().content_type);
   delete package;  // unmounts the guest drive: from here on the files are in place
+  bool was_rewriting = false;
+  {
+    auto global_lock = global_critical_region_.Acquire();
+    const auto it = std::find(rewriting_.begin(), rewriting_.end(), path);
+    if (it != rewriting_.end()) {
+      rewriting_.erase(it);
+      was_rewriting = true;
+    }
+  }
+  if (was_rewriting) {
+    std::error_code ec;
+    std::filesystem::remove_all(ResolveSetAsidePath(path), ec);
+    REXSYS_INFO("[save] '{}' written again and closed: the save set aside for it is dropped", name);
+  }
 
   if (marketplace) {
     // DLC is read-only and hundreds of MB: never copied to content_backup_root.
@@ -704,6 +724,7 @@ X_RESULT ContentManager::DeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_D
   if (ec) {
     return X_ERROR_ACCESS_DENIED;
   }
+  std::filesystem::remove_all(ResolveSetAsidePath(package_path), ec);
 
   uint64_t used_xuid = (data.xuid != uint64_t(-1) && data.xuid != 0) ? uint64_t(data.xuid) : xuid;
   auto header_path =
@@ -715,6 +736,86 @@ X_RESULT ContentManager::DeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_D
     return X_ERROR_SUCCESS;
   }
   return X_ERROR_FILE_NOT_FOUND;
+}
+
+std::filesystem::path ContentManager::ResolveSetAsidePath(const std::filesystem::path& package_path) const {
+  const std::filesystem::path type_dir = package_path.parent_path();
+  return type_dir.parent_path() / "Rewriting" / type_dir.filename() / package_path.filename();
+}
+
+bool ContentManager::IsPackagePathOpen(const std::filesystem::path& package_path) {
+  auto global_lock = global_critical_region_.Acquire();
+  if (std::find(rewriting_.begin(), rewriting_.end(), package_path) != rewriting_.end()) {
+    return true;
+  }
+  return std::any_of(open_packages_.cbegin(), open_packages_.cend(), [&package_path](const auto& content) {
+    return content.second->package_path() == package_path;
+  });
+}
+
+void ContentManager::PutBackInterrupted(const std::filesystem::path& package_path) {
+  const std::filesystem::path aside = ResolveSetAsidePath(package_path);
+  if (!PathExists(aside) || IsPackagePathOpen(package_path)) {
+    return;
+  }
+  const std::string unfinished = ThatHasInside(package_path);
+  std::error_code ec;
+  std::filesystem::remove_all(package_path, ec);
+  ec.clear();
+  std::filesystem::rename(aside, package_path, ec);
+  if (ec) {
+    REXSYS_ERROR("[save] '{}': its last write never finished and the save before it could not be put back from {} "
+                 "({})",
+                 rex::path_to_utf8(package_path.filename()), rex::path_to_utf8(aside), ec.message());
+    return;
+  }
+  REXSYS_WARN("[save] '{}': its last write never finished (it held {}), the save before it is back -> {}",
+              rex::path_to_utf8(package_path.filename()), unfinished, ThatHasInside(package_path));
+}
+
+void ContentManager::PutBackInterruptedUnder(const std::filesystem::path& package_root) {
+  const std::filesystem::path aside_root = ResolveSetAsidePath(package_root / "x").parent_path();
+  if (!PathExists(aside_root)) {
+    return;
+  }
+  for (const auto& info : rex::filesystem::ListFiles(aside_root)) {
+    if (info.type == rex::filesystem::FileInfo::Type::kDirectory) {
+      PutBackInterrupted(package_root / info.name);
+    }
+  }
+}
+
+X_RESULT ContentManager::SetAsideContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
+  {
+    auto global_lock = global_critical_region_.Acquire();
+    if (IsContentOpen(data)) {
+      return X_ERROR_ACCESS_DENIED;
+    }
+  }
+  const std::filesystem::path path = ResolvePackagePath(xuid, data);
+  PutBackInterrupted(path);
+  if (!PathExists(path)) {
+    return X_ERROR_FILE_NOT_FOUND;
+  }
+  const std::filesystem::path aside = ResolveSetAsidePath(path);
+  std::error_code ec;
+  std::filesystem::remove_all(aside, ec);
+  ec.clear();
+  std::filesystem::create_directories(aside.parent_path(), ec);
+  ec.clear();
+  std::filesystem::rename(path, aside, ec);
+  if (ec) {
+    REXSYS_WARN("[save] '{}' could not be set aside while it is written again ({}): deleted instead",
+                data.file_name(), ec.message());
+    return DeleteContent(xuid, data);
+  }
+  {
+    auto global_lock = global_critical_region_.Acquire();
+    rewriting_.push_back(path);
+  }
+  REXSYS_INFO("[save] '{}' set aside in {} while the game writes it again", data.file_name(),
+              rex::path_to_utf8(aside));
+  return X_ERROR_SUCCESS;
 }
 
 X_RESULT ContentManager::UnmountContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
