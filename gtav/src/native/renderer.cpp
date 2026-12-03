@@ -210,6 +210,10 @@ static void PinToCores(int where) {
   for (int i = 0; i < (where == 1 ? n / 2 : n); i++) CPU_SET(i, &set);
   sched_setaffinity(0, sizeof(set), &set);
 }
+#elif defined(__SWITCH__)
+extern "C" void RexSwitchKeepCurrentThreadOffSystemCore(void);
+static void PinToBigCores() { RexSwitchKeepCurrentThreadOffSystemCore(); }
+static void PinToCores(int) { RexSwitchKeepCurrentThreadOffSystemCore(); }
 #else
 static void PinToBigCores() {}
 static void PinToCores(int) {}
