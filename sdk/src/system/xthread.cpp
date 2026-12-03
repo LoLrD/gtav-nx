@@ -198,9 +198,11 @@ XThread* XThread::GetCurrentThread() {
 }
 
 void XThread::CheckTitleTermination() {
+  if (!REX_KERNEL_STATE()->is_terminating_title()) [[likely]] {
+    return;
+  }
   XThread* self = GetBoundCurrentXThread();
-  if (self && self->is_guest_thread() && self->is_running() &&
-      self->kernel_state()->is_terminating_title()) {
+  if (self && self->is_guest_thread() && self->is_running()) {
     // Unwind cleanly at this safe point. Does not return.
     self->Exit(0);
   }

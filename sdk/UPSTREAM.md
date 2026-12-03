@@ -260,3 +260,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   the marketplace UI shows the Guide for 500 ms (XN_SYS_UI true, then false from the timer queue), the gamer card
   for a XUID fails with ERROR_NOT_LOGGED_ON, XNetLogonGetTitleID returns the running title and
   XamBackgroundDownloadSetMode succeeds (from ketsui-nx and futari-nx).
+- `src/system/xthread.cpp`: CheckTitleTermination reads the global terminate flag first and the current thread only
+  when the title is ending; it ran at every guest wait and read the thread pointer (a call on the Switch) each time.
