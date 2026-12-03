@@ -252,3 +252,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   (MarathonRecomp-NX's fix for the same inversion).
 - `src/core/threading_posix.cpp`: a thread creation refused for memory (ENOMEM) is tried again with half the stack,
   down to 256 KB, and logged (MarathonRecomp-NX: with 2 MB guest stacks a refused worker hung the console).
+- `src/kernel/xam/xam_enum.cpp`: an overlapped XEnumerate that fails (the end of the list included) completes with
+  ERROR_FUNCTION_FAILED and the real error as the extended error, as the console and xenia do; GTA V's enumeration
+  code compares with 1627 (from futari-nx).
