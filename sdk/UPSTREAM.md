@@ -188,3 +188,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   pointed at the freed temporary (renut_nx_ultimate_base port 497).
 - `src/filesystem/devices/stfs_container_device.cpp`: a file or directory-table chain that reaches a block
   without a hash entry ends there with an error instead of reading through null (port 505, a damaged package).
+- `src/kernel/xam/xam_content.cpp`: the deferred XamContentCreate work holds its own copy of the root name, not a
+  view of guest memory the game may reuse before it runs (port 292).
