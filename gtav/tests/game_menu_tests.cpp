@@ -4,6 +4,7 @@
 #include "menu/rpf.h"
 #include "shader_harvest.h"
 
+#include <rex/audio/xma/context.h>
 #include <rex/system_language.h>
 #include <rex/system_user.h>
 
@@ -19,6 +20,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -961,6 +963,23 @@ void test_profile_language() {
   CHECK(!gtav::menu::ProfileLanguage(cut));
 }
 
+void test_xma_loop_fields() {
+  std::mt19937 rng(463);
+  for (int round = 0; round < 2000; ++round) {
+    alignas(64) uint32_t ctx[16], before[16], loop_bits[16] = {};
+    for (uint32_t& w : ctx) w = rng();
+    std::memcpy(before, ctx, sizeof(ctx));
+    const uint32_t start = rng() & 0x3FFFFFF, end = rng() & 0x3FFFFFF, count = rng() & 0xFF, se = rng() & 3,
+                   sk = rng() & 7;
+    rex::audio::SetContextLoopFields(ctx, start, end, count, se, sk);
+    const rex::audio::XMA_CONTEXT_DATA d(ctx);
+    CHECK(d.loop_start == start && d.loop_end == end && d.loop_count == count && d.loop_subframe_end == se &&
+          d.loop_subframe_skip == sk);
+    rex::audio::SetContextLoopFields(loop_bits, 0x3FFFFFF, 0x3FFFFFF, 0xFF, 3, 7);
+    for (int i = 0; i < 16; ++i) CHECK(((ctx[i] ^ before[i]) & ~loop_bits[i]) == 0);
+  }
+}
+
 void test_gamer_name() {
   CHECK(rex::GamerName("") == "User");
   CHECK(rex::GamerName("Adil") == "Adil");
@@ -1001,6 +1020,7 @@ int main() {
   test_language_codes();
   test_profile_language();
   test_gamer_name();
+  test_xma_loop_fields();
   std::puts("ok");
   return 0;
 }

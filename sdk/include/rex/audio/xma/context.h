@@ -13,6 +13,7 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <mutex>
 
@@ -172,6 +173,33 @@ struct XMA_CONTEXT_DATA {
   }
 };
 static_assert_size(XMA_CONTEXT_DATA, 64);
+
+inline void SetContextLoopFields(void* context_be, uint32_t loop_start, uint32_t loop_end, uint32_t loop_count,
+                                 uint32_t subframe_end, uint32_t subframe_skip) {
+  constexpr size_t kWords = sizeof(XMA_CONTEXT_DATA) / 4;
+  auto host_words = [](uint32_t start, uint32_t end, uint32_t count, uint32_t se, uint32_t sk) {
+    const uint8_t zero[sizeof(XMA_CONTEXT_DATA)] = {};
+    XMA_CONTEXT_DATA data(zero);
+    data.loop_start = start;
+    data.loop_end = end;
+    data.loop_count = count;
+    data.loop_subframe_end = se;
+    data.loop_subframe_skip = sk;
+    return std::bit_cast<std::array<uint32_t, kWords>>(data);
+  };
+  static const std::array<uint32_t, kWords> mask = host_words(0x3FFFFFF, 0x3FFFFFF, 0xFF, 0x3, 0x7);
+  const std::array<uint32_t, kWords> wanted = host_words(loop_start, loop_end, loop_count, subframe_end, subframe_skip);
+  auto* words = static_cast<uint32_t*>(context_be);
+  for (size_t i = 0; i < kWords; ++i) {
+    if (!mask[i]) continue;
+    std::atomic_ref<uint32_t> word(words[i]);
+    uint32_t old_be = word.load(std::memory_order_relaxed);
+    uint32_t new_be;
+    do {
+      new_be = rex::byte_swap((rex::byte_swap(old_be) & ~mask[i]) | (wanted[i] & mask[i]));
+    } while (!word.compare_exchange_weak(old_be, new_be, std::memory_order_acq_rel));
+  }
+}
 
 #pragma pack(push, 1)
 // XMA2WAVEFORMATEX

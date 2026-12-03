@@ -164,3 +164,7 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   (`XamUserGetName`, `XamUserGetSigninInfo`) is the nickname of the console user (the user picked at launch, else the
   last one who opened a game), cut to the 15 bytes of an Xbox gamertag without splitting a UTF-8 character; "User"
   when there is none or on other platforms.
+- `src/kernel/xboxkrnl/xboxkrnl_audio_xma.cpp`, `include/rex/audio/xma/context.h`: `XMASetLoopData` reads the caller's
+  12-byte `XMA_LOOP_DATA` (start, end, count, subframes), not a whole 64-byte context, and writes only the context's
+  loop fields, each word with one atomic update so the decoder's writes to the same words are kept (port 463 of
+  renut_nx_ultimate_base, from Ridge Racer 6 Recomp; there looping music got a loop count of 0).

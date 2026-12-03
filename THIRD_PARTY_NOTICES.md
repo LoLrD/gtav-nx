@@ -9,6 +9,7 @@
 | plume's deko3d back end from [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (banjo-nx) by ChanseyIsTheBest | `thirdparty/plume/plume_deko3d*`, `thirdparty/plume/uam_api.h` | MIT, as plume |
 | The deko3d GLSL converter from [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) by ChanseyIsTheBest | `tools/switch/deko3d_glsl.py` | GPL-3.0 |
 | The control flow structurizer of the XenosRecomp in [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) by ChanseyIsTheBest | if/else and do-while emission in `thirdparty/XenosRecomp/XenosRecomp/shader_recompiler.cpp` | GPL-3.0 |
+| The atomic update of an XMA context's loop fields from Ridge Racer 6 Recomp (`src/xma_loop_fix.cpp`) by Sirhalo23, through [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (port 463) | `SetContextLoopFields` in `sdk/include/rex/audio/xma/context.h` | BSD-3-Clause |
 | [deko3d](https://github.com/devkitPro/deko3d) by fincs (devkitPro) | linked into the NRO | zlib |
 | [nx-hbloader](https://github.com/switchbrew/nx-hbloader) v2.4.5 by the nx-hbloader authors | fetched and built by `tools/switch/build_forwarder.sh` as the loader of the HOME menu forwarder (the path of the NRO and the exit after it are edited) | ISC |
 | [nier-nx](https://github.com/LoLrD/nier-nx) | the NSP packer of `tools/switch/build_forwarder.py`, from its `tools/build_nsp.py` | GPL-3.0 |
