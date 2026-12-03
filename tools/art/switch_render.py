@@ -112,7 +112,7 @@ def grip(side, shell, cap, rim, ink, anchors):
     x = side * ((WIDTH - GRIP) / 2 if LAYOUT == "console" else (PAIR_GAP + GRIP) / 2)
     slab("grip", (x, 0, 0), (GRIP, DEPTH, HEIGHT), shell, 0.12, ((side, 1.0), (side, -1.0)), 1.65)
     stick_z, keys_z = (2.15, -1.2) if side < 0 else (-1.2, 2.15)
-    disc("stick_base", (x, FRONT - 0.05, stick_z), 0.95, 0.12, cap)
+    disc("stick_base", (x, FRONT - 0.065, stick_z), 0.95, 0.09, cap, 0.03)
     disc("stick_neck", (x, FRONT - 0.3, stick_z), 0.45, 0.5, cap)
     disc("stick_cap", (x, FRONT - 0.62, stick_z), 0.78, 0.26, cap, 0.1)
     top = FRONT - 0.76
@@ -126,7 +126,7 @@ def grip(side, shell, cap, rim, ink, anchors):
     letters = {"up": "X", "down": "B", "left": "Y", "right": "A"}
     for direction, (dx, dz) in {"up": (0, 0.82), "down": (0, -0.82), "left": (-0.82, 0), "right": (0.82, 0)}.items():
         kx, kz = x + dx, keys_z + dz
-        disc("key", (kx, FRONT - 0.06, kz), 0.36, 0.2, cap)
+        disc("key", (kx, FRONT - 0.09, kz), 0.36, 0.14, cap)
         if side < 0:
             arrow(f"arrow_{direction}", kx, kz, 0.17, direction, ink)
             anchors[f"dpad_{direction}"] = (kx, FRONT - 0.16, kz)
@@ -137,9 +137,9 @@ def grip(side, shell, cap, rim, ink, anchors):
     mark(slab("sign", (sign_x, FRONT - 0.03, 4.05), (0.46, 0.1, 0.12), ink, 0.02))
     if side > 0:
         mark(slab("sign", (sign_x, FRONT - 0.03, 4.05), (0.12, 0.1, 0.46), ink, 0.02))
-        disc("home", (x - side * 0.55, FRONT - 0.03, -3.3), 0.3, 0.12, cap, 0.02)
+        disc("home", (x - side * 0.55, FRONT - 0.055, -3.3), 0.3, 0.07, cap, 0.02)
     else:
-        slab("capture", (x - side * 0.55, FRONT - 0.03, -3.3), (0.5, 0.12, 0.5), cap, 0.05)
+        slab("capture", (x - side * 0.55, FRONT - 0.055, -3.3), (0.5, 0.07, 0.5), cap, 0.03)
     anchors["minus" if side < 0 else "plus"] = (sign_x, FRONT - 0.08, 4.05)
     shoulder_x, shoulder_w = x + side * 0.05, GRIP - 1.0
     slab("shoulder", (shoulder_x, -0.1, HEIGHT / 2 - 0.02), (shoulder_w, 0.6, 0.22), cap, 0.08)
