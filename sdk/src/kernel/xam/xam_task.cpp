@@ -66,6 +66,8 @@ u32 XamTaskSchedule_entry(mapped_void callback, ppc_ptr_t<XTASK_MESSAGE> message
     return result;
   }
 
+  thread->ReleaseHandle();
+
   REXKRNL_DEBUG("XAM task ({:08X}) scheduled asynchronously", callback.guest_address());
 
   return X_STATUS_SUCCESS;

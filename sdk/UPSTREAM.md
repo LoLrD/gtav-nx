@@ -220,3 +220,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   (renut_nx_ultimate_base port 282: Blur's 2359-0001 at load, 1 start in 19).
 - `src/kernel/xam/apps/xam_app.cpp`: the content enumeration message writes its item count on NO_MORE_FILES too (0),
   so a caller never reads a stale count and enumerates forever (rexglue-sdk PR 496).
+- `src/kernel/xam/xam_task.cpp`: XamTaskSchedule releases the handle Create() took (the guest only gets a dummy
+  handle), so each task thread no longer leaks with its guest stack (rexglue-sdk PR 496).
