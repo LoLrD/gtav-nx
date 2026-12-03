@@ -667,7 +667,7 @@ u32 NtReleaseSemaphore_entry(u32 sem_handle, u32 release_count, mapped_u32 previ
   } else {
     result = X_STATUS_INVALID_HANDLE;
   }
-  if (previous_count_ptr) {
+  if (previous_count_ptr && XSUCCEEDED(result)) {
     *previous_count_ptr = (uint32_t)previous_count;
   }
 
@@ -801,7 +801,7 @@ u32 NtSetTimerEx_entry(u32 timer_handle, mapped_u64 due_time_ptr,
   return result;
 }
 
-u32 NtCancelTimer_entry(u32 timer_handle, mapped_u32 current_state_ptr) {
+u32 NtCancelTimer_entry(u32 timer_handle, mapped_u8 current_state_ptr) {
   X_STATUS result = X_STATUS_SUCCESS;
 
   auto timer = REX_KERNEL_OBJECTS()->LookupObject<XTimer>(timer_handle);
