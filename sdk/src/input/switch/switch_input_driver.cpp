@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -108,6 +109,10 @@ REXCVAR_DEFINE_INT32(input_touch_dialogue_stick_ms, 150, "Input",
                      "Dialogue tap: how long the left stick is held towards the slot before A");
 REXCVAR_DEFINE_INT32(input_touch_dialogue_a_ms, 100, "Input",
                      "Dialogue tap: how long A is held (the stick stays pushed meanwhile)");
+REXCVAR_DEFINE_INT32(input_switch_disconnect_grace_ms, 1000, "Input",
+                     "A controller HID reports as not connected is kept, with its last state, for this long before "
+                     "the game is told it is gone (a Bluetooth hiccup clears in well under a second); a controller "
+                     "that connects meanwhile ends it at once. 0: reported at once");
 
 namespace rex::ui {
 // rex/ui/overlay/debug_overlay.h (not included here because it pulls in ImGui).
@@ -273,6 +278,8 @@ struct SwitchInputDriver::Slot {
   PadState pad{};
   bool connected = false;
   DeviceId id = DeviceId::kInvalid;
+  int64_t disconnected_since_ns = 0;
+  uint32_t disconnected_at_count = 0;
 
   X_INPUT_STATE state{};
   bool state_changed = false;
@@ -841,6 +848,24 @@ void SwitchInputDriver::Poll(size_t index) {
   padUpdate(&slot.pad);
 
   const bool connected = padIsConnected(&slot.pad);
+  if (!connected && slot.connected) {
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    if (slot.disconnected_since_ns == 0) {
+      slot.disconnected_since_ns = now;
+      slot.disconnected_at_count = connection_counter_;
+    }
+    const int64_t absent_ms = (now - slot.disconnected_since_ns) / 1000000;
+    const int64_t grace_ms = REXCVAR_GET(input_switch_disconnect_grace_ms);
+    if (grace_ms > 0 && absent_ms < grace_ms && connection_counter_ == slot.disconnected_at_count) {
+      return;
+    }
+    REXLOG_INFO("SwitchInputDriver: pad {} absent for {} ms: reported disconnected", index, absent_ms);
+    slot.disconnected_since_ns = 0;
+  } else if (connected && slot.disconnected_since_ns != 0) {
+    slot.disconnected_since_ns = 0;
+  }
   if (connected != slot.connected) {
     slot.connected = connected;
     if (connected) {

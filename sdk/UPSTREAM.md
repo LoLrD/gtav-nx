@@ -206,3 +206,7 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   (the console asleep or at HOME) is cut to 250 ms of guest time, so the game does not see the whole nap as one frame
   (renut_nx_ultimate_base port 57, from ds3-nx: Dead Space 2's audio crashed within seconds of waking). Test
   test_clock_cuts_a_nap.
+- `src/input/switch/switch_input_driver.cpp`: `input_switch_disconnect_grace_ms` (1000): a controller HID reports
+  absent is kept, with its last state, until it has been gone that long, so a Bluetooth hiccup does not reach the game
+  as a disconnect (GTA V's "controller disconnected" pause); a controller connecting meanwhile ends it at once
+  (renut_nx_ultimate_base port 52, from sasrt-nx).
