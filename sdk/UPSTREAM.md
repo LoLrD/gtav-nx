@@ -176,3 +176,9 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `src/codegen/builders/vector.cpp`, `include/rex/ppc/context.h`: `vmaddfp` (and its VMX128 forms) and `vnmsubfp` are
   emitted as one fused multiply-add (`simde_mm_fmadd_ps`, `vfmaq_f32` on AArch64), rounded once as on Xenon, instead of
   a multiply and an add that only fused while the compiler contracted floating point.
+- `src/ui/switch_libc.c`: `_sbrk_r` replaces libsysbase's weak one with the same moves under malloc's recursive lock
+  (renut_nx_ultimate_base port 270, from Blur and SASRT). libsysbase's moves the break with a plain load and store,
+  `sbrk(0)` included, and plume reads the heap's room with `sbrk(0)` from its own threads: a read just before malloc
+  moves the break and the store after it undoes the move, and malloc fails with the heap's room untouched
+  (`std::bad_alloc` on the console). Past the end it first asks plume's GPU region for its free bottom
+  (`plume_region_give_back_for_sbrk`, which our plume already had with no caller).
