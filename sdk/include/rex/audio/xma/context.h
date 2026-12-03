@@ -178,7 +178,7 @@ inline void SetContextLoopFields(void* context_be, uint32_t loop_start, uint32_t
                                  uint32_t subframe_end, uint32_t subframe_skip) {
   constexpr size_t kWords = sizeof(XMA_CONTEXT_DATA) / 4;
   auto host_words = [](uint32_t start, uint32_t end, uint32_t count, uint32_t se, uint32_t sk) {
-    const uint8_t zero[sizeof(XMA_CONTEXT_DATA)] = {};
+    alignas(4) const uint8_t zero[sizeof(XMA_CONTEXT_DATA)] = {};
     XMA_CONTEXT_DATA data(zero);
     data.loop_start = start;
     data.loop_end = end;
