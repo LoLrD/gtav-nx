@@ -9,6 +9,8 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>
+
 #include <rex/logging.h>
 #include <rex/stream.h>
 #include <rex/system/kernel_state.h>
@@ -45,6 +47,12 @@ X_STATUS XMutant::ReleaseMutant(uint32_t priority_increment, bool abandon, bool 
 
   // TODO(benvanik): abandoning.
   assert_false(abandon);
+  if (!mutant_) [[unlikely]] {
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true))
+      REXSYS_WARN("XMutant {:08X}: released before its native mutant exists", handle());
+    return X_STATUS_MUTANT_NOT_OWNED;
+  }
   if (mutant_->Release()) {
     return X_STATUS_SUCCESS;
   } else {

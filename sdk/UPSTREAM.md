@@ -182,3 +182,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   moves the break and the store after it undoes the move, and malloc fails with the heap's room untouched
   (`std::bad_alloc` on the console). Past the end it first asks plume's GPU region for its free bottom
   (`plume_region_give_back_for_sbrk`, which our plume already had with no caller).
+- `src/system/xmutant.cpp`: a release of a mutant whose handle is published before Initialize creates its native
+  mutant returns X_STATUS_MUTANT_NOT_OWNED instead of calling through null (renut_nx_ultimate_base port 110).
