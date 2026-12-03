@@ -105,6 +105,10 @@ class TimerQueue {
                     WaitItem::State::kInCallbackSelfDisarmed) {
               // Item is recurring and didn't self-disarm during callback:
               wait_item->due_ += wait_item->interval_;
+              const auto now = clock::now();
+              if (now - wait_item->due_ > std::chrono::seconds(1)) {
+                wait_item->due_ += ((now - wait_item->due_) / wait_item->interval_ + 1) * wait_item->interval_;
+              }
               wait_item->state_.store(WaitItem::State::kIdle, std::memory_order_release);
               wait_item->state_.notify_all();
               wait_items.push_front(std::move(wait_item));

@@ -199,3 +199,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `include/rex/system/xam/user_profile.h`, `src/system/xam/user_profile.cpp`: settings have a virtual
   destructor, the settings map is locked, and a setting file that cannot be sized or written is logged instead of
   crashing (ports 159 and 358).
+- `src/core/timer_queue.cpp`: a recurring timer more than a second late (the console slept, the process was suspended)
+  goes on from now instead of firing once for every interval it missed (renut_nx_ultimate_base, from katamari-nx:
+  after a 6.5-hour sleep that replay held 66-88% of a core for minutes). Test test_timer_skips_missed_intervals.

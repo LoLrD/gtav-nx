@@ -9,11 +9,14 @@
 #include <rex/ppc/context.h>
 #include <rex/system_language.h>
 #include <rex/system_user.h>
+#include <rex/thread/timer_queue.h>
 
 #include "crypto/rijndael-alg-fst.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +30,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -1020,6 +1024,18 @@ void test_vmx_madd_rounds_once() {
   CHECK(madd[3] == 3.0f && nmsub[3] == 0.0f && std::signbit(nmsub[3]));
 }
 
+void test_timer_skips_missed_intervals() {
+  std::atomic<int> calls{0};
+  auto item = rex::thread::QueueTimerRecurring(
+      [&calls](void*) {
+        if (calls.fetch_add(1) == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+      },
+      nullptr, std::chrono::steady_clock::now(), std::chrono::milliseconds(10));
+  std::this_thread::sleep_for(std::chrono::milliseconds(1700));
+  item.lock()->Disarm();
+  CHECK(calls.load() < 40);
+}
+
 void test_gamer_name() {
   CHECK(rex::GamerName("") == "User");
   CHECK(rex::GamerName("Adil") == "Adil");
@@ -1063,6 +1079,7 @@ int main() {
   test_xma_loop_fields();
   test_fold_drops_bad_channels();
   test_vmx_madd_rounds_once();
+  test_timer_skips_missed_intervals();
   std::puts("ok");
   return 0;
 }
