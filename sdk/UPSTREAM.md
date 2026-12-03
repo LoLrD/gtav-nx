@@ -190,3 +190,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   without a hash entry ends there with an error instead of reading through null (port 505, a damaged package).
 - `src/kernel/xam/xam_content.cpp`: the deferred XamContentCreate work holds its own copy of the root name, not a
   view of guest memory the game may reuse before it runs (port 292).
+- `src/system/xfile.cpp`: after a read the position is the read's offset plus the bytes read, a read at offset 0
+  included (it was added to the old position; port 312).
