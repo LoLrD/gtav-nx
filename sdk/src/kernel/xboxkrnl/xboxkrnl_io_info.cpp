@@ -268,7 +268,6 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
         basic_result &= file->entry()->SetWriteTimestamp(info->last_write_time);
       }
 
-      basic_result &= file->entry()->SetAttributes(info->attributes);
       if (!basic_result) {
         result = X_STATUS_UNSUCCESSFUL;
       }

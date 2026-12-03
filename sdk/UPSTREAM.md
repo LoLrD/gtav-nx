@@ -228,3 +228,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `src/kernel/xboxkrnl/xboxkrnl_threading.cpp`: NtReleaseSemaphore writes the previous count only on success, and
   NtCancelTimer writes its BOOLEAN state as one byte instead of a u32 that overwrote three bytes after it
   (rexglue-sdk PR 693).
+- `include/rex/system/info/file.h`, `src/kernel/xboxkrnl/xboxkrnl_io_info.cpp`: X_FILE_BASIC_INFORMATION's attributes
+  are a ULONG and padding (a u64 read the padding word), and setting basic information applies only the times, as the
+  console keeps none of the attributes it is given (rexglue-sdk PR 691).
