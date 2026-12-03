@@ -250,3 +250,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   tries instead of yielding: Horizon's yield only lets a thread of the same priority run, so the guest audio thread
   (0x2E) spinning on a lock held by a 0x3B thread on the same core could spin until the owner moved cores
   (MarathonRecomp-NX's fix for the same inversion).
+- `src/core/threading_posix.cpp`: a thread creation refused for memory (ENOMEM) is tried again with half the stack,
+  down to 256 KB, and logged (MarathonRecomp-NX: with 2 MB guest stacks a refused worker hung the console).

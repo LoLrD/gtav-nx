@@ -18,6 +18,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <array>
 #include <cerrno>
 #include <cstddef>
+#include <cstdio>
 #include <ctime>
 #include <deque>
 #include <condition_variable>
@@ -31,8 +32,6 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <semaphore.h>
 
 #if defined(__APPLE__)
-#include <cstdio>
-
 #include <fcntl.h>
 #include <os/clock.h>
 #include <os/os_sync_wait_on_address.h>
@@ -1114,7 +1113,14 @@ class PosixCondition<Thread> : public PosixConditionBase {
         return false;
       }
     }
-    if (pthread_create(&thread_, &attr, ThreadStartRoutine, start_data) != 0) {
+    size_t stack_size = params.stack_size;
+    int result;
+    while ((result = pthread_create(&thread_, &attr, ThreadStartRoutine, start_data)) == ENOMEM &&
+           stack_size > (size_t(256) << 10) && pthread_attr_setstacksize(&attr, stack_size / 2) == 0) {
+      stack_size /= 2;
+      std::fprintf(stderr, "[thread] no memory for a thread: trying again with a %zu KB stack\n", stack_size >> 10);
+    }
+    if (result != 0) {
       pthread_attr_destroy(&attr);
       return false;
     }
