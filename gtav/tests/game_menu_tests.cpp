@@ -6,6 +6,7 @@
 
 #include <rex/audio/conversion.h>
 #include <rex/audio/xma/context.h>
+#include <rex/chrono/clock.h>
 #include <rex/ppc/context.h>
 #include <rex/system_language.h>
 #include <rex/system_user.h>
@@ -1036,6 +1037,21 @@ void test_timer_skips_missed_intervals() {
   CHECK(calls.load() < 40);
 }
 
+void test_clock_cuts_a_nap() {
+  using rex::chrono::Clock;
+  const double frequency = double(Clock::guest_tick_frequency());
+  uint64_t before = Clock::QueryGuestTickCount();
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  uint64_t after = Clock::QueryGuestTickCount();
+  const double short_gap = double(after - before) / frequency;
+  before = after;
+  std::this_thread::sleep_for(std::chrono::milliseconds(600));
+  after = Clock::QueryGuestTickCount();
+  const double nap = double(after - before) / frequency;
+  CHECK(short_gap > 0.045 && short_gap < 0.2);
+  CHECK(nap > 0.24 && nap < 0.27);
+}
+
 void test_gamer_name() {
   CHECK(rex::GamerName("") == "User");
   CHECK(rex::GamerName("Adil") == "Adil");
@@ -1080,6 +1096,7 @@ int main() {
   test_fold_drops_bad_channels();
   test_vmx_madd_rounds_once();
   test_timer_skips_missed_intervals();
+  test_clock_cuts_a_nap();
   std::puts("ok");
   return 0;
 }

@@ -202,3 +202,7 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `src/core/timer_queue.cpp`: a recurring timer more than a second late (the console slept, the process was suspended)
   goes on from now instead of firing once for every interval it missed (renut_nx_ultimate_base, from katamari-nx:
   after a 6.5-hour sleep that replay held 66-88% of a core for minutes). Test test_timer_skips_missed_intervals.
+- `src/core/clock.cpp`: `clock_nap_clamp` (on): a gap of more than 250 ms in which no thread read the guest clock
+  (the console asleep or at HOME) is cut to 250 ms of guest time, so the game does not see the whole nap as one frame
+  (renut_nx_ultimate_base port 57, from ds3-nx: Dead Space 2's audio crashed within seconds of waking). Test
+  test_clock_cuts_a_nap.

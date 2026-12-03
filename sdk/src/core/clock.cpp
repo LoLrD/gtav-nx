@@ -24,6 +24,9 @@ REXCVAR_DEFINE_BOOL(clock_no_scaling, false, "Clock",
 
 REXCVAR_DEFINE_BOOL(clock_source_raw, false, "Clock", "Use raw clock source without scaling");
 
+REXCVAR_DEFINE_BOOL(clock_nap_clamp, true, "Clock",
+                    "A gap of more than 250 ms with no clock read at all (the console asleep or at HOME: the process "
+                    "suspended) is cut to 250 ms of guest time instead of reaching the game as one huge frame");
 REXCVAR_DEFINE_BOOL(clock_nonblocking, true, "Clock",
                     "UpdateGuestClock never blocks on the clock mutex: a caller that finds another thread in the "
                     "middle of an update returns that thread's published count (equivalent to waiting for it "
@@ -85,6 +88,10 @@ uint64_t UpdateGuestClock() {
     uint64_t host_tick_delta =
         host_tick_count > last_host_tick_count_ ? host_tick_count - last_host_tick_count_ : 0;
     last_host_tick_count_ = host_tick_count;
+    static const uint64_t nap_ticks = Clock::QueryHostTickFrequency() / 4;
+    if (host_tick_delta > nap_ticks && REXCVAR_GET(clock_nap_clamp)) {
+      host_tick_delta = nap_ticks;
+    }
     uint64_t guest_tick_delta =
         host_tick_delta * guest_tick_ratio_.first / guest_tick_ratio_.second;
     const uint64_t guest_tick_count =
