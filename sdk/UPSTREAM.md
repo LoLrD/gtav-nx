@@ -244,3 +244,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `src/input/switch/switch_input_driver.cpp`: a controller inside its disconnect grace reports a neutral pad (no
   buttons, centred sticks) instead of its last state, so a dropout mid-drive does not hold the throttle or the trigger
   for up to a second.
+- `src/system/kernel_state.cpp`: an overlapped completion reads the event, completion routine and context before it
+  publishes the result; a game polling the result may reuse the structure the moment it sees it (kameo-nx 83fed1ab).
