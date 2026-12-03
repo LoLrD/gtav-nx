@@ -215,3 +215,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   instead of being deleted, and dropped when the game closes the new one; if the game never closed it (a crash while
   saving), the save before it is put back at the next look (listing, existence check, open). Before, a crash mid-save
   left an empty save (renut_nx_ultimate_base port 330, from blur-nx 1.0.2). Test test_save_set_aside_until_closed.
+- `src/ui/switch_perf.cpp`: a refused `nvMapCreate` or GPU `MapBufferEx` is retried for up to 10 s with pauses of
+  1 to 250 ms (it was three tries over 26 ms); deko3d aborts on such a failure, so a long wait beats a crash
+  (renut_nx_ultimate_base port 282: Blur's 2359-0001 at load, 1 start in 19).

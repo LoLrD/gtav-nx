@@ -52,6 +52,7 @@ extern "C" void RexSwitchMallocCacheStats(uint64_t out[6]) __attribute__((weak))
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -213,7 +214,21 @@ Mutex g_file_mutex;
 
 std::atomic<u64> g_counters[kCounterCount];
 std::atomic<u64> g_nv_retries{0};
-constexpr u64 kNvRetryPauseNs[] = {1000000ULL, 5000000ULL, 20000000ULL};
+constexpr u64 kNvRetryPauseNs[] = {1000000ULL, 5000000ULL, 20000000ULL, 50000000ULL, 100000000ULL, 250000000ULL};
+constexpr u64 kNvRetryLimitNs = 10000000000ULL;
+
+template <typename Call>
+Result RetryNv(Result rc, Call call) {
+  u64 waited = 0;
+  for (size_t attempt = 0; R_FAILED(rc) && waited < kNvRetryLimitNs; ++attempt) {
+    const u64 pause = kNvRetryPauseNs[std::min(attempt, std::size(kNvRetryPauseNs) - 1)];
+    g_nv_retries.fetch_add(1, std::memory_order_relaxed);
+    __real_svcSleepThread(pause);
+    waited += pause;
+    rc = call();
+  }
+  return rc;
+}
 
 /*
  * Wrapped libnx calls (see the file header): how many, how much time inside and, where it makes
@@ -1306,15 +1321,8 @@ Result __wrap_nvGpuChannelKickoff(NvGpuChannel* c) {
 
 Result __wrap_nvMapCreate(NvMap* m, void* cpu_addr, u32 size, u32 align, NvKind kind, bool is_cpu_cacheable) {
   const u64 from = armGetSystemTick();
-  Result rc = __real_nvMapCreate(m, cpu_addr, size, align, kind, is_cpu_cacheable);
-  for (u64 pause : kNvRetryPauseNs) {
-    if (R_SUCCEEDED(rc)) {
-      break;
-    }
-    g_nv_retries.fetch_add(1, std::memory_order_relaxed);
-    __real_svcSleepThread(pause);
-    rc = __real_nvMapCreate(m, cpu_addr, size, align, kind, is_cpu_cacheable);
-  }
+  const Result rc = RetryNv(__real_nvMapCreate(m, cpu_addr, size, align, kind, is_cpu_cacheable),
+                            [&] { return __real_nvMapCreate(m, cpu_addr, size, align, kind, is_cpu_cacheable); });
   Note(is_cpu_cacheable ? kNvMapCached : kNvMapNoCache, from, size);
   if (R_SUCCEEDED(rc)) {
     g_nvmap_live_bytes.fetch_add(size, std::memory_order_relaxed);
@@ -1340,17 +1348,13 @@ Result __wrap_nvAddressSpaceAllocFixed(NvAddressSpace* a, bool sparse, u64 size,
 Result __wrap_nvioctlNvhostAsGpu_MapBufferEx(u32 fd, u32 flags, u32 kind, u32 nvmap_handle, u32 page_size,
                                              u64 buffer_offset, u64 mapping_size, u64 input_offset, u64* offset) {
   const u64 from = armGetSystemTick();
-  Result rc = __real_nvioctlNvhostAsGpu_MapBufferEx(fd, flags, kind, nvmap_handle, page_size, buffer_offset,
-                                                    mapping_size, input_offset, offset);
-  for (u64 pause : kNvRetryPauseNs) {
-    if (R_SUCCEEDED(rc)) {
-      break;
-    }
-    g_nv_retries.fetch_add(1, std::memory_order_relaxed);
-    __real_svcSleepThread(pause);
-    rc = __real_nvioctlNvhostAsGpu_MapBufferEx(fd, flags, kind, nvmap_handle, page_size, buffer_offset, mapping_size,
-                                               input_offset, offset);
-  }
+  const Result rc = RetryNv(
+      __real_nvioctlNvhostAsGpu_MapBufferEx(fd, flags, kind, nvmap_handle, page_size, buffer_offset, mapping_size,
+                                            input_offset, offset),
+      [&] {
+        return __real_nvioctlNvhostAsGpu_MapBufferEx(fd, flags, kind, nvmap_handle, page_size, buffer_offset,
+                                                     mapping_size, input_offset, offset);
+      });
   Note(kMappingGpu, from, mapping_size);
   return rc;
 }
