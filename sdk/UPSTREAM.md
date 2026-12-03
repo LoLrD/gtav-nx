@@ -231,3 +231,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `include/rex/system/info/file.h`, `src/kernel/xboxkrnl/xboxkrnl_io_info.cpp`: X_FILE_BASIC_INFORMATION's attributes
   are a ULONG and padding (a u64 read the padding word), and setting basic information applies only the times, as the
   console keeps none of the attributes it is given (rexglue-sdk PR 691).
+- `src/kernel/xam/xam_user.cpp`: a binary profile setting is copied only when it has data; memcpy from a null
+  vector is undefined even for size 0 (rexglue-sdk PR 503: Gears of War crashed saving settings).
