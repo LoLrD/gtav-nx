@@ -238,3 +238,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   characters the SD refuses does not stop them being written.
 - `src/system/xfile.cpp`: a scatter read at explicit offset 0 reads from offset 0; it was taken as "the current
   position" (only -1 and -2 mean that).
+- `src/system/xam/content_manager.cpp`: setting a save aside, putting one back and dropping it at close each run under
+  the global lock, and a close drops the set-aside copy before the path leaves the rewriting list, so a listing or an
+  existence check on another thread can no longer put an old save over one just written.

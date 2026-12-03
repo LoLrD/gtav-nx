@@ -651,13 +651,13 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
     auto global_lock = global_critical_region_.Acquire();
     const auto it = std::find(rewriting_.begin(), rewriting_.end(), path);
     if (it != rewriting_.end()) {
+      std::error_code ec;
+      std::filesystem::remove_all(ResolveSetAsidePath(path), ec);
       rewriting_.erase(it);
       was_rewriting = true;
     }
   }
   if (was_rewriting) {
-    std::error_code ec;
-    std::filesystem::remove_all(ResolveSetAsidePath(path), ec);
     REXSYS_INFO("[save] '{}' written again and closed: the save set aside for it is dropped", name);
   }
 
@@ -754,6 +754,7 @@ bool ContentManager::IsPackagePathOpen(const std::filesystem::path& package_path
 }
 
 void ContentManager::PutBackInterrupted(const std::filesystem::path& package_path) {
+  auto global_lock = global_critical_region_.Acquire();
   const std::filesystem::path aside = ResolveSetAsidePath(package_path);
   if (!PathExists(aside) || IsPackagePathOpen(package_path)) {
     return;
@@ -786,11 +787,9 @@ void ContentManager::PutBackInterruptedUnder(const std::filesystem::path& packag
 }
 
 X_RESULT ContentManager::SetAsideContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
-  {
-    auto global_lock = global_critical_region_.Acquire();
-    if (IsContentOpen(data)) {
-      return X_ERROR_ACCESS_DENIED;
-    }
+  auto global_lock = global_critical_region_.Acquire();
+  if (IsContentOpen(data)) {
+    return X_ERROR_ACCESS_DENIED;
   }
   const std::filesystem::path path = ResolvePackagePath(xuid, data);
   PutBackInterrupted(path);
@@ -809,10 +808,7 @@ X_RESULT ContentManager::SetAsideContent(uint64_t xuid, const XCONTENT_AGGREGATE
                 data.file_name(), ec.message());
     return DeleteContent(xuid, data);
   }
-  {
-    auto global_lock = global_critical_region_.Acquire();
-    rewriting_.push_back(path);
-  }
+  rewriting_.push_back(path);
   REXSYS_INFO("[save] '{}' set aside in {} while the game writes it again", data.file_name(),
               rex::path_to_utf8(aside));
   return X_ERROR_SUCCESS;
