@@ -218,3 +218,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `src/ui/switch_perf.cpp`: a refused `nvMapCreate` or GPU `MapBufferEx` is retried for up to 10 s with pauses of
   1 to 250 ms (it was three tries over 26 ms); deko3d aborts on such a failure, so a long wait beats a crash
   (renut_nx_ultimate_base port 282: Blur's 2359-0001 at load, 1 start in 19).
+- `src/kernel/xam/apps/xam_app.cpp`: the content enumeration message writes its item count on NO_MORE_FILES too (0),
+  so a caller never reads a stale count and enumerates forever (rexglue-sdk PR 496).
