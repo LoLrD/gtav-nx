@@ -170,3 +170,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   renut_nx_ultimate_base, from Ridge Racer 6 Recomp; there looping music got a loop count of 0).
 - `include/rex/audio/conversion.h`: the 5.1-to-stereo fold reads a NaN or infinite channel sample as silence, so one
   bad voice no longer turns both speakers into NaN until the next frame (ports 399/457 of renut_nx_ultimate_base).
+- `src/system/xthread.cpp`, `src/core/threading_switch.{h,cpp}`: `switch_audio_core3` (off) runs the Audio Worker and
+  the XMA Decoder on core 3 only when the process has it, for a console A/B against Theft4-NX's measurement (GTA IV on
+  this base: 5-7% of a frame).

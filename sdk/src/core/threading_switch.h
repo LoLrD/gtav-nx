@@ -172,6 +172,7 @@ int RexSwitchCurrentCore(void);
 uint64_t RexSwitchProcessCoreMask(void);
 void RexSwitchKeepCurrentThreadOffSystemCore(void);
 bool RexSwitchAllowCurrentThreadSystemCore(void);
+bool RexSwitchMoveCurrentThreadToSystemCore(void);
 
 void RexSwitchWaitForAddress(const uint32_t* address, uint32_t expected, int64_t timeout_ns);
 void RexSwitchSignalToAddress(const uint32_t* address, int32_t count);
