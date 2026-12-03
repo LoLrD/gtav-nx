@@ -4,6 +4,7 @@
 #include "menu/rpf.h"
 
 #include <rex/system_language.h>
+#include <rex/system_user.h>
 
 #include "crypto/rijndael-alg-fst.h"
 
@@ -890,6 +891,17 @@ void test_profile_language() {
   CHECK(!gtav::menu::ProfileLanguage(cut));
 }
 
+void test_gamer_name() {
+  CHECK(rex::GamerName("") == "User");
+  CHECK(rex::GamerName("Adil") == "Adil");
+  CHECK(rex::GamerName("ABCDEFGHIJKLMNO") == "ABCDEFGHIJKLMNO");
+  CHECK(rex::GamerName("ABCDEFGHIJKLMNOPQ") == "ABCDEFGHIJKLMNO");
+  CHECK(rex::GamerName("\xD0\x90\xD0\xB4\xD0\xB8\xD0\xBB\xD1\x8C\xD0\xB6\xD0\xB0\xD0\xBD") ==
+        "\xD0\x90\xD0\xB4\xD0\xB8\xD0\xBB\xD1\x8C\xD0\xB6\xD0\xB0");
+  CHECK(rex::GamerName("abcdefghijklmn\xE2\x82\xAC") == "abcdefghijklmn");
+  CHECK(rex::GamerName("abcdefghijklm\xE2\x82\xAC") == "abcdefghijklm");
+}
+
 }  // namespace
 
 int main() {
@@ -915,6 +927,7 @@ int main() {
   test_switch_buttons_needs_exports();
   test_language_codes();
   test_profile_language();
+  test_gamer_name();
   std::puts("ok");
   return 0;
 }

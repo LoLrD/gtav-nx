@@ -160,3 +160,7 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   (a launch from the Homebrew menu) nothing changes. `switch_core3_listed_only = false` leaves every thread on the four
   cores, as libnx creates them. The ideal core passed is -1: libnx creates threads with "any core", and with that
   ideal core Horizon refuses -3 (keep the ideal core) as an invalid combination.
+- `src/system/xam/user_profile.cpp`, `src/core/system_user.cpp`, `include/rex/system_user.h`: the profile's name
+  (`XamUserGetName`, `XamUserGetSigninInfo`) is the nickname of the console user (the user picked at launch, else the
+  last one who opened a game), cut to the 15 bytes of an Xbox gamertag without splitting a UTF-8 character; "User"
+  when there is none or on other platforms.
