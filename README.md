@@ -69,7 +69,11 @@ On macOS or Linux with CMake, Ninja, clang, Python 3 and Docker:
 6. Build the deko3d shaders and pack them into one file. The compiler is uam with the scheduling fixes of
    [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (devkitPro's uam
    pairs instructions for dual issue, and its Maxwell barriers race at block ends):
-   `tools/switch/build_uam.sh` builds it in the build image, then
+   `tools/switch/build_uam.sh` builds it in the build image, then collect every shader of the game from
+   your files (the desktop build exits after a few seconds; without this step the pack only has the
+   shaders your own desktop runs met, and the console skips the draws of the others):
+   `GTAV_HARVEST_SHADERS=$PWD/build/mac/shader_cache build/mac/gtav --game_data_root=<game>
+   --update_data_root=<update> --user_data_root=<user>`, then
    `python3 tools/mac/shader_census.py`, then
    `UAM_RUN="docker run --rm -v $PWD:$PWD -w $PWD gtav-nx-build" python3 tools/switch/deko3d_shaders.py`
    and `python3 tools/switch/deko3d_pack.py`.
