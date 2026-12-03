@@ -26,7 +26,7 @@ import os
 import re
 import sys
 
-INVARIANT_POSITION = os.environ.get('INVARIANT_POSITION', '') == '1'
+INVARIANT_POSITION = os.environ.get('INVARIANT_POSITION', '1') == '1'
 PUSH_UBO_BINDING = 5
 RAW_WINDOW_SET = 15
 RAW_WINDOW_BINDING = 15
