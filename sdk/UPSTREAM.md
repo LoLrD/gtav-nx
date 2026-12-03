@@ -222,3 +222,6 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   so a caller never reads a stale count and enumerates forever (rexglue-sdk PR 496).
 - `src/kernel/xam/xam_task.cpp`: XamTaskSchedule releases the handle Create() took (the guest only gets a dummy
   handle), so each task thread no longer leaks with its guest stack (rexglue-sdk PR 496).
+- `src/system/xobject.cpp`, `src/kernel/xboxkrnl/xboxkrnl_ob.cpp`: CreateNative stores the handle in the object header
+  and ObDereferenceObject looks it up there first, so dereferencing an enumerator (no dispatch header) no longer
+  releases whatever object its body happened to name (rexglue-sdk PR 496).
