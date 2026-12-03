@@ -499,6 +499,36 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     }
 }
 
+static bool scalarReadsVectorWrite(const AluInstruction& instr)
+{
+    if (instr.exportData || instr.vectorWriteMask == 0 || instr.vectorDestRelative)
+        return false;
+    if (instr.scalarOpcode == AluScalarOpcode::MaxAs || instr.scalarOpcode == AluScalarOpcode::MaxAsf)
+        return false;
+    if (instr.vectorOpcode >= AluVectorOpcode::SetpEqPush && instr.vectorOpcode <= AluVectorOpcode::SetpGePush &&
+        instr.scalarOpcode >= AluScalarOpcode::SetpEq && instr.scalarOpcode <= AluScalarOpcode::SetpRstr)
+        return false;
+
+    uint32_t reg;
+    uint32_t lanes;
+    if (instr.scalarOpcode >= AluScalarOpcode::Mulsc0 && instr.scalarOpcode <= AluScalarOpcode::Subsc1)
+    {
+        reg = (uint32_t(instr.scalarOpcode) & 1) | (instr.src3Select << 1) | (instr.src3Swizzle & 0x3C);
+        lanes = 1u << (instr.src3Swizzle & 0x3);
+    }
+    else if (instr.src3Select)
+    {
+        reg = instr.src3Register & 0x3F;
+        lanes = (1u << (((instr.src3Swizzle >> 6) + 3) & 0x3)) | (1u << (instr.src3Swizzle & 0x3));
+    }
+    else
+    {
+        return false;
+    }
+
+    return reg == instr.vectorDest && (instr.vectorWriteMask & lanes) != 0;
+}
+
 void ShaderRecompiler::recompile(const AluInstruction& instr)
 {
     if (instr.isPredicated)
@@ -510,6 +540,10 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         out += "{\n";
         ++indentation;
     }
+
+    uint32_t vectorWriteMask = instr.vectorWriteMask;
+    if (instr.exportData)
+        vectorWriteMask &= ~instr.scalarWriteMask;
 
     enum
     {
@@ -661,7 +695,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                     break;
 
                 default:
-                    mask = instr.vectorWriteMask != 0 ? instr.vectorWriteMask : 0b1;
+                    mask = vectorWriteMask != 0 ? vectorWriteMask : 0b1;
                     break;
                 }
 
@@ -802,9 +836,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         println("a0 = (int)clamp(floor(({}).w + 0.5), -256.0, 255.0);", op(VECTOR_0));
     }
 
-    uint32_t vectorWriteMask = instr.vectorWriteMask;
-    if (instr.exportData)
-        vectorWriteMask &= ~instr.scalarWriteMask;
+    const size_t vectorBlockStart = out.size();
 
     if (vectorWriteMask != 0)
     {
@@ -960,6 +992,8 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
 
     if (instr.scalarOpcode != AluScalarOpcode::RetainPrev)
     {
+        const size_t scalarBlockStart = out.size();
+
         if (instr.scalarOpcode >= AluScalarOpcode::SetpEq && instr.scalarOpcode <= AluScalarOpcode::SetpRstr)
         {
             indent();
@@ -1086,14 +1120,20 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             print("clamp(log2({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
-        case AluScalarOpcode::Rcpc:
         case AluScalarOpcode::Rcpf:
+            print("rcpf({})", op(SCALAR_0));
+            break;
+
+        case AluScalarOpcode::Rsqf:
+            print("rsqf({})", op(SCALAR_0));
+            break;
+
+        case AluScalarOpcode::Rcpc:
         case AluScalarOpcode::Rcp:
             print("clamp(rcp({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::Rsqc:
-        case AluScalarOpcode::Rsqf:
         case AluScalarOpcode::Rsq:
             print("clamp(rsqrt({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
@@ -1114,7 +1154,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluScalarOpcode::SetpInv:
-            print("{0} == 0.0 ? 1.0 : {0}", op(SCALAR_0));
+            print("{0} == 1.0 ? 0.0 : ({0} == 0.0 ? 1.0 : {0})", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::SetpPop:
@@ -1192,6 +1232,13 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             indent();
             println("a0 = (int)clamp(floor({}), -256.0, 255.0);", op(SCALAR_0));
             break;
+        }
+
+        if (scalarReadsVectorWrite(instr))
+        {
+            std::string scalarBlock = out.substr(scalarBlockStart);
+            out.resize(scalarBlockStart);
+            out.insert(vectorBlockStart, scalarBlock);
         }
     }
 
@@ -2067,6 +2114,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             case ControlFlowOpcode::LoopEnd:
                 if (simpleControlFlow)
                 {
+                    if (cfInstr.loopEnd.isPredicatedBreak)
+                    {
+                        indent();
+                        println("if ({}p0) break;", cfInstr.loopEnd.condition ? "" : "!");
+                    }
                     --indentation;
                     indent();
                     out += "}\n";
@@ -2074,7 +2126,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 else
                 {
                     out += "\t\t\t++aL;\n";
-                    println("\t\t\tif (aL < i{}.x)", uint32_t(cfInstr.loopEnd.loopId));
+                    if (cfInstr.loopEnd.isPredicatedBreak)
+                        println("\t\t\tif (aL < i{}.x && {}p0)", uint32_t(cfInstr.loopEnd.loopId),
+                                cfInstr.loopEnd.condition ? "!" : "");
+                    else
+                        println("\t\t\tif (aL < i{}.x)", uint32_t(cfInstr.loopEnd.loopId));
                     out += "\t\t\t{\n";
                     println("\t\t\t\tpc = {};", uint32_t(cfInstr.loopEnd.address));
                     out += "\t\t\t\tcontinue;\n";

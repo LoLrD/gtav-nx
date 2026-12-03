@@ -152,6 +152,18 @@ bool xenosTextureSizeWrong(Texture2D<float4> texture, float2 size)
 // ocean wave simulation became a blend of neighbours and drifted).
 #define XENOS_FETCH_ROUNDING (1.5 / 1024.0)
 
+float rcpf(float value)
+{
+    float result = rcp(value);
+    return isinf(result) ? asfloat(asuint(result) & 0x80000000) : result;
+}
+
+float rsqf(float value)
+{
+    float result = rsqrt(value);
+    return isinf(result) ? asfloat(asuint(result) & 0x80000000) : result;
+}
+
 // 1D textures are bound as 2D textures of height 1.
 float4 tfetch1D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 size, float texCoord)
 {
