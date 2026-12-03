@@ -2612,6 +2612,14 @@ namespace plume {
             const uint32_t size = uint32_t(dkImageLayoutGetSize(&t->layout));
             const uint32_t align = dkImageLayoutGetAlignment(&t->layout);
             DkMemBlock block = device->makeBlock(alignUp(size, std::max<uint32_t>(align, DK_MEMBLOCK_ALIGNMENT)), DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "swapchain image");
+            if (!block) {
+                logf("swapchain image %u of %ux%u: no memory block, the present is skipped", i, w, h);
+                textures.clear();
+                for (DkMemBlock b : blocks)
+                    device->destroyBlock(b);
+                blocks.clear();
+                return false;
+            }
             blocks.push_back(block);
             dkImageInitialize(&t->image, &t->layout, block, 0);
             t->valid = true;
