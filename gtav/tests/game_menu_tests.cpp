@@ -6,6 +6,7 @@
 
 #include <rex/audio/conversion.h>
 #include <rex/audio/xma/context.h>
+#include <rex/ppc/context.h>
 #include <rex/system_language.h>
 #include <rex/system_user.h>
 
@@ -1001,6 +1002,24 @@ void test_fold_drops_bad_channels() {
   for (size_t i = 0; i < 2 * n; ++i) CHECK(std::isfinite(got[i]) && std::fabs(got[i] - want[i]) < 1e-6f);
 }
 
+#define VMX_MADD(a, b, c) simde_mm_fmadd_ps(a, b, c)
+#define VMX_NMSUB(a, b, c) simde_mm_xor_ps(simde_mm_fmadd_ps(a, b, simde_mm_xor_ps(c, sign)), sign)
+
+void test_vmx_madd_rounds_once() {
+  const simde__m128 sign = simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x80000000)));
+  const float a = 1.0f + std::ldexp(1.0f, -12);
+  alignas(16) float va[4] = {a, a, 2.0f, 3.0f}, vb[4] = {a, a, 3.0f, 0.5f};
+  alignas(16) float vc[4] = {-(1.0f + std::ldexp(1.0f, -11)), 1.0f + std::ldexp(1.0f, -11), 6.0f, 1.5f};
+  alignas(16) float madd[4], nmsub[4];
+  const simde__m128 A = simde_mm_load_ps(va), B = simde_mm_load_ps(vb), C = simde_mm_load_ps(vc);
+  simde_mm_store_ps(madd, VMX_MADD(A, B, C));
+  simde_mm_store_ps(nmsub, VMX_NMSUB(A, B, C));
+  CHECK(madd[0] == std::ldexp(1.0f, -24));
+  CHECK(nmsub[1] == -std::ldexp(1.0f, -24));
+  CHECK(madd[2] == 12.0f && nmsub[2] == 0.0f && std::signbit(nmsub[2]));
+  CHECK(madd[3] == 3.0f && nmsub[3] == 0.0f && std::signbit(nmsub[3]));
+}
+
 void test_gamer_name() {
   CHECK(rex::GamerName("") == "User");
   CHECK(rex::GamerName("Adil") == "Adil");
@@ -1043,6 +1062,7 @@ int main() {
   test_gamer_name();
   test_xma_loop_fields();
   test_fold_drops_bad_channels();
+  test_vmx_madd_rounds_once();
   std::puts("ok");
   return 0;
 }
