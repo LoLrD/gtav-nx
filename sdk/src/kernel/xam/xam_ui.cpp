@@ -604,11 +604,41 @@ uint32_t XamShowMessageBoxUIEx_entry() {
   return 0;
 }
 
+u32 XamShowMarketplaceDownloadItemsUI_entry(u32 user_index, u32 entry_point, mapped_void offer_ids,
+                                             u32 offer_count, u32 unknown1, mapped_u32 result_ptr,
+                                             mapped_void overlapped, u32 unknown2) {
+  if (user_index >= 4) {
+    return X_ERROR_INVALID_PARAMETER;
+  }
+  return xeXamDispatchHeadless(
+      [result_ptr]() -> X_RESULT {
+        if (result_ptr) {
+          *result_ptr = 0;
+        }
+        return X_ERROR_SUCCESS;
+      },
+      overlapped.guest_address());
+}
+
+u32 XamShowGamerCardUIForXUID_entry(u32 user_index, u64 xuid) {
+  return X_ERROR_NOT_LOGGED_ON;
+}
+
+u32 XamShowMarketplaceUI_entry(u32 user_index, u32 entry_point, u64 offer_id, u32 content_categories) {
+  REX_KERNEL_STATE()->BroadcastNotification(0x9, true);
+  rex::thread::QueueTimerOnce([](void*) { REX_KERNEL_STATE()->BroadcastNotification(0x9, false); }, nullptr,
+                              rex::thread::TimerQueueWaitItem::clock::now() + std::chrono::milliseconds(500));
+  return X_ERROR_SUCCESS;
+}
+
 }  // namespace xam
 }  // namespace kernel
 }  // namespace rex
 
 REX_EXPORT(__imp__XamIsUIActive, rex::kernel::xam::XamIsUIActive_entry)
+REX_EXPORT(__imp__XamShowMarketplaceDownloadItemsUI, rex::kernel::xam::XamShowMarketplaceDownloadItemsUI_entry)
+REX_EXPORT(__imp__XamShowGamerCardUIForXUID, rex::kernel::xam::XamShowGamerCardUIForXUID_entry)
+REX_EXPORT(__imp__XamShowMarketplaceUI, rex::kernel::xam::XamShowMarketplaceUI_entry)
 REX_EXPORT(__imp__XamShowMessageBoxUI, rex::kernel::xam::XamShowMessageBoxUI_entry)
 REX_EXPORT(__imp__XamShowKeyboardUI, rex::kernel::xam::XamShowKeyboardUI_entry)
 REX_EXPORT(__imp__XamShowDeviceSelectorUI, rex::kernel::xam::XamShowDeviceSelectorUI_entry)
@@ -658,7 +688,6 @@ REX_EXPORT_STUB(__imp__XamShowFriendsUIp);
 REX_EXPORT_STUB(__imp__XamShowGameInviteUI);
 REX_EXPORT_STUB(__imp__XamShowGameVoiceChannelUI);
 REX_EXPORT_STUB(__imp__XamShowGamerCardUI);
-REX_EXPORT_STUB(__imp__XamShowGamerCardUIForXUID);
 REX_EXPORT_STUB(__imp__XamShowGamerCardUIForXUIDp);
 REX_EXPORT_STUB(__imp__XamShowGamesUI);
 REX_EXPORT_STUB(__imp__XamShowGenericOnlineAppUI);
@@ -672,11 +701,9 @@ REX_EXPORT_STUB(__imp__XamShowKeyboardUIMessenger);
 REX_EXPORT_STUB(__imp__XamShowLiveSignupUI);
 REX_EXPORT_STUB(__imp__XamShowLiveUpsellUI);
 REX_EXPORT_STUB(__imp__XamShowLiveUpsellUIEx);
-REX_EXPORT_STUB(__imp__XamShowMarketplaceDownloadItemsUI);
 REX_EXPORT_STUB(__imp__XamShowMarketplaceGetOrderReceipts);
 REX_EXPORT_STUB(__imp__XamShowMarketplacePurchaseOrderUI);
 REX_EXPORT_STUB(__imp__XamShowMarketplacePurchaseOrderUIEx);
-REX_EXPORT_STUB(__imp__XamShowMarketplaceUI);
 REX_EXPORT_STUB(__imp__XamShowMarketplaceUIEx);
 REX_EXPORT_STUB(__imp__XamShowMessageBox);
 REX_EXPORT_STUB(__imp__XamShowMessageComposeUI);

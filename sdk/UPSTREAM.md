@@ -255,3 +255,8 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
 - `src/kernel/xam/xam_enum.cpp`: an overlapped XEnumerate that fails (the end of the list included) completes with
   ERROR_FUNCTION_FAILED and the real error as the extended error, as the console and xenia do; GTA V's enumeration
   code compares with 1627 (from futari-nx).
+- `src/kernel/xam/xam_ui.cpp`, `src/kernel/xam/xam_misc.cpp`: five XAM functions GTA V imports were stubs whose result was
+  their first argument: the marketplace download UI completes its overlapped with S_OK as if the player backed out,
+  the marketplace UI shows the Guide for 500 ms (XN_SYS_UI true, then false from the timer queue), the gamer card
+  for a XUID fails with ERROR_NOT_LOGGED_ON, XNetLogonGetTitleID returns the running title and
+  XamBackgroundDownloadSetMode succeeds (from ketsui-nx and futari-nx).
