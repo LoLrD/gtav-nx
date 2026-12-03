@@ -184,3 +184,5 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   (`plume_region_give_back_for_sbrk`, which our plume already had with no caller).
 - `src/system/xmutant.cpp`: a release of a mutant whose handle is published before Initialize creates its native
   mutant returns X_STATUS_MUTANT_NOT_OWNED instead of calling through null (renut_nx_ultimate_base port 110).
+- `src/kernel/xam/xam_info.cpp`: `XamLoaderLaunchTitle` keeps the joined launch path in a string; a string_view
+  pointed at the freed temporary (renut_nx_ultimate_base port 497).
