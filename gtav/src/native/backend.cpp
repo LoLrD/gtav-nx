@@ -1300,6 +1300,7 @@ constexpr uint32_t kUnusedColorShift = 16;
 constexpr uint32_t kSpecUnusedColorOpt = 1u << 31;
 constexpr uint32_t kSpecBlendSkip = 1u << 5;
 constexpr uint32_t kSpecAlphaToMask = 1u << 6;
+constexpr uint32_t kSpecSampleMask = 1u << 7;
 constexpr uint32_t kSpecBlendSkipOpt = 1u << 30;
 constexpr uint32_t kSpecTextureSizeVerify = 1u << 15;
 uint32_t ShaderOpts() {
@@ -3831,7 +3832,7 @@ struct Backend::Impl {
       return false;
     const uint32_t dc = regs::Read(r, regs::RB_DEPTHCONTROL);
     if (!(dc & 3)) return false;
-    const bool kills = d.ps_use->kills || (spec & 2) || alpha_to_mask ||
+    const bool kills = d.ps_use->kills || (spec & (2 | kSpecSampleMask)) || alpha_to_mask ||
                        ((regs::Read(r, regs::RB_COLORCONTROL) >> 4) & 1);
     return kills ? !DepthStencilWrites(r, dc) : mode >= 2;
   }
@@ -5816,6 +5817,8 @@ struct Backend::Impl {
         ((d.ps_hash == 0xF1490AFF1455E54Full && REXCVAR_GET(gtav_native_skip_depth_restore)) ||
          REXCVAR_GET(gtav_native_skip_depth_restore_strips)))
       return false;
+    const uint32_t sample_mask = regs::SampleMaskWord(r);
+    if (regs::SampleMaskEmpty(sample_mask)) return false;
     shader_pending = false;
     RenderShader* vs = Shader(d.vs_hash, false);
     RenderShader* ps = Shader(d.ps_hash, true);
@@ -6053,6 +6056,7 @@ struct Backend::Impl {
                          SampleCount(AttachmentMsaa(color, count, depth, r)) == RenderSampleCount::COUNT_1
                      ? (colorcontrol >> 24) | 0x100u
                      : 0u;
+    *word(139) = sample_mask;
     // NDC mapping (g_NdcScale at 536, g_NdcOffset at 544): identity when the viewport transform
     // is on; with it off the shader writes pixel positions, mapped here onto the whole target
     // (the generated SPIR-V negates y afterwards).
@@ -6095,6 +6099,7 @@ struct Backend::Impl {
     }
     spec = (colorcontrol & 8) ? 2u : 0u;
     if (*word(133)) spec |= kSpecAlphaToMask;
+    if (sample_mask) spec |= kSpecSampleMask;
     if ((count ? color[0]->scale : depth ? depth->scale : 1.0f) != 1.0f) spec |= kSpecScaled;
     spec |= shader_opts & ~(kSpecUnusedColorOpt | kSpecBlendSkipOpt);
     }
