@@ -161,76 +161,133 @@ struct Command {
   uint8_t draw_list = kNoDrawList;
 };
 
-// Append-only bytes without std::vector's zero fill: a frame pushes tens of MB of register
-// shadows and constants, and packets are recycled (TakeSpare), so the capacity is kept.
-inline std::atomic<uint64_t> g_arena_grows{0}, g_arena_grow_bytes{0};  // stats: reallocations, bytes moved
-// Largest size an arena of each kind needed: a new arena starts there instead of growing up from
-// 1 MB (each growth copied tens of MB in the open world: a hitch whenever a new packet was made).
+// Append-only bytes for one frame, addressed by offset. The bytes live in blocks of whole megabytes
+// that are never moved or copied: an offset is a megabyte slot and a place inside it, and a piece
+// larger than a megabyte gets a block of its own that spans several slots. Blocks are kept between
+// frames (Recycle), so a steady frame asks the allocator for nothing.
+inline std::atomic<uint64_t> g_arena_grows{0}, g_arena_grow_bytes{0};  // stats: blocks asked for, their bytes
+inline std::atomic<size_t> g_arena_largest_block{0};                    // stats: largest block asked for
+// Most bytes a frame put in an arena of each kind.
 inline std::atomic<size_t> g_arena_peak{0}, g_fence_arena_peak{0};
 inline std::atomic<int64_t> g_arena_bytes{0}, g_arena_count{0};
 inline std::atomic<uint32_t> g_writeback_epoch{0};
 
 class ByteArena {
  public:
+  static constexpr uint32_t kSlotShift = 20;
+  static constexpr size_t kSlot = size_t(1) << kSlotShift;
+  struct Position {
+    uint32_t next = 0;
+    size_t room = 0, size = 0, taken = 0;
+  };
+
   ByteArena() = default;
   explicit ByteArena(std::atomic<size_t>* peak) : peak_(peak) {}
-  ByteArena(ByteArena&& o) noexcept
-      : buf_(std::move(o.buf_)), size_(o.size_), cap_(o.cap_), recent_(o.recent_), peak_(o.peak_) {
-    o.size_ = o.cap_ = o.recent_ = 0;
-  }
+  ByteArena(ByteArena&& o) noexcept { Take(o); }
   ByteArena& operator=(ByteArena&& o) noexcept {
     if (this != &o) {
       Release();
-      buf_ = std::move(o.buf_), size_ = o.size_, cap_ = o.cap_, recent_ = o.recent_, peak_ = o.peak_;
-      o.size_ = o.cap_ = o.recent_ = 0;
+      Take(o);
     }
     return *this;
   }
   ~ByteArena() { Release(); }
-  uint8_t* At(uint32_t offset) { return buf_.get() + offset; }
-  const uint8_t* At(uint32_t offset) const { return buf_.get() + offset; }
-  size_t size() const { return size_; }
-  void clear() { size_ = 0; }
-  void Recycle() {
-    constexpr size_t kStep = size_t(1) << 20;
-    recent_ = std::max(size_, recent_ - recent_ / 32);
-    size_ = 0;
-    if (cap_ <= 2 * recent_ + kStep) return;
-    const size_t cap = (recent_ + recent_ / 4 + kStep - 1) & ~(kStep - 1);
-    buf_.reset();
-    if (cap) buf_ = std::make_unique_for_overwrite<uint8_t[]>(cap);
-    g_arena_bytes += int64_t(cap) - int64_t(cap_);
-    if (!cap) g_arena_count--;
-    cap_ = cap;
-  }
-  void Shrink(size_t n) { size_ -= std::min(n, size_); }
-  uint8_t* Grow(size_t n, uint32_t* at) {
-    *at = uint32_t(size_);
-    if (size_ + n > cap_) {
-      constexpr size_t kStep = size_t(1) << 20;
-      const size_t need = size_ + n;
-      size_t cap = std::max(need, cap_ ? cap_ + cap_ / 2 : std::max(kStep, peak_->load()));
-      cap = (cap + kStep - 1) & ~(kStep - 1);
-      auto buf = std::make_unique_for_overwrite<uint8_t[]>(cap);
-      if (size_) std::memcpy(buf.get(), buf_.get(), size_);
-      g_arena_grows++, g_arena_grow_bytes += size_;
-      g_arena_bytes += int64_t(cap) - int64_t(cap_);
-      if (!cap_) g_arena_count++;
-      buf_ = std::move(buf);
-      cap_ = cap;
-      for (size_t peak = peak_->load(); need > peak && !peak_->compare_exchange_weak(peak, need);) {}
+  uint8_t* At(uint32_t offset) { return slots_[offset >> kSlotShift] + (offset & (kSlot - 1)); }
+  const uint8_t* At(uint32_t offset) const { return slots_[offset >> kSlotShift] + (offset & (kSlot - 1)); }
+  size_t size() const { return at_.size; }
+  void clear() { Rewind({}); }
+  Position Mark() const { return at_; }
+  void Rewind(const Position& mark) {
+    for (; taken_.size() > mark.taken; taken_.pop_back()) {
+      Block& block = blocks_[taken_.back()];
+      block.taken = false;
+      slots_.resize(slots_.size() - block.slots);
     }
-    uint8_t* p = buf_.get() + size_;
-    size_ += n;
-    return p;
+    at_ = mark;
+  }
+  void Recycle() {
+    for (size_t peak = peak_->load(); at_.size > peak && !peak_->compare_exchange_weak(peak, at_.size);) {}
+    recent_ = std::max(slots_.size() << kSlotShift, recent_ - recent_ / 32);
+    if (held_ > 2 * recent_ + kSlot) {
+      const size_t keep = (recent_ + recent_ / 4 + kSlot - 1) & ~(kSlot - 1);
+      for (size_t i = blocks_.size(); i-- > 0 && held_ > keep;) {
+        if (blocks_[i].taken) continue;
+        const size_t bytes = size_t(blocks_[i].slots) << kSlotShift;
+        blocks_.erase(blocks_.begin() + ptrdiff_t(i));
+        held_ -= bytes;
+        g_arena_bytes -= int64_t(bytes);
+      }
+      if (!held_) g_arena_count--;
+    }
+    for (Block& block : blocks_) block.taken = false;
+    taken_.clear();
+    slots_.clear();
+    at_ = {};
+    refused_ = ~size_t(0);
+  }
+  uint8_t* Grow(size_t n, uint32_t* at) {
+    if (n > at_.room || !at_.room) Extend(std::max<size_t>(n, 1));
+    *at = at_.next;
+    at_.next += uint32_t(n);
+    at_.room -= n;
+    at_.size += n;
+    return At(*at);
   }
 
  private:
-  void Release() {
-    if (cap_) g_arena_bytes -= int64_t(cap_), g_arena_count--;
+  struct Block {
+    std::unique_ptr<uint8_t[]> bytes;
+    uint32_t slots = 0;
+    bool taken = false;
+  };
+  void Extend(size_t n) {
+    const uint32_t slots = uint32_t((n + kSlot - 1) >> kSlotShift);
+    size_t pick = blocks_.size();
+    for (size_t i = 0; i < blocks_.size(); i++) {
+      const Block& block = blocks_[i];
+      if (block.taken || block.slots < slots) continue;
+      if (pick == blocks_.size() || block.slots < blocks_[pick].slots) pick = i;
+    }
+    const size_t bytes = size_t(slots) << kSlotShift;
+    if (pick == blocks_.size() && bytes >= refused_) throw std::bad_alloc();
+    taken_.reserve(taken_.size() + 1);
+    slots_.reserve(slots_.size() + (pick == blocks_.size() ? slots : blocks_[pick].slots));
+    if (pick == blocks_.size()) {
+      blocks_.reserve(blocks_.size() + 1);
+      g_arena_grows++, g_arena_grow_bytes += bytes;
+      for (size_t most = g_arena_largest_block.load(); bytes > most && !g_arena_largest_block.compare_exchange_weak(most, bytes);) {}
+      try {
+        blocks_.push_back({std::make_unique_for_overwrite<uint8_t[]>(bytes), slots, false});
+      } catch (const std::bad_alloc&) {
+        refused_ = bytes;
+        throw;
+      }
+      if (!held_) g_arena_count++;
+      held_ += bytes;
+      g_arena_bytes += int64_t(bytes);
+    }
+    Block& block = blocks_[pick];
+    block.taken = true;
+    taken_.push_back(uint32_t(pick));
+    at_.next = uint32_t(slots_.size() << kSlotShift);
+    at_.room = size_t(block.slots) << kSlotShift;
+    at_.taken = taken_.size();
+    for (uint32_t i = 0; i < block.slots; i++) slots_.push_back(block.bytes.get() + (size_t(i) << kSlotShift));
   }
-  std::unique_ptr<uint8_t[]> buf_;
-  size_t size_ = 0, cap_ = 0, recent_ = 0;
+  void Take(ByteArena& o) {
+    blocks_ = std::move(o.blocks_), slots_ = std::move(o.slots_), taken_ = std::move(o.taken_);
+    at_ = o.at_, held_ = o.held_, recent_ = o.recent_, refused_ = o.refused_, peak_ = o.peak_;
+    o.blocks_.clear(), o.slots_.clear(), o.taken_.clear();
+    o.at_ = {}, o.held_ = o.recent_ = 0, o.refused_ = ~size_t(0);
+  }
+  void Release() {
+    if (held_) g_arena_bytes -= int64_t(held_), g_arena_count--;
+  }
+  std::vector<Block> blocks_;
+  std::vector<uint8_t*> slots_;
+  std::vector<uint32_t> taken_;
+  Position at_;
+  size_t held_ = 0, recent_ = 0, refused_ = ~size_t(0);
   std::atomic<size_t>* peak_ = &g_arena_peak;
 };
 

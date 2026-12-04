@@ -673,7 +673,7 @@ static void FenceReached(uint32_t value) {
         }
       }
       ByteArena& arena = found->second;
-      const size_t before = arena.size();
+      const ByteArena::Position mark = arena.Mark();
       bool copied = true;
       try {
         SnapshotDrawData(c.d, [&](const uint8_t* data, uint32_t size) {
@@ -687,10 +687,10 @@ static void FenceReached(uint32_t value) {
       }
       if (copied && c.d.snap_vertices) {
         g_copy_stats.copies++;
-        g_copy_stats.bytes += arena.size() - before;
+        g_copy_stats.bytes += arena.size() - mark.size;
         g_fence_copies[{p.frame, p.draw}] = std::move(c);
       } else {
-        arena.Shrink(arena.size() - before);
+        arena.Rewind(mark);
       }
     }
     g_pending_copies.pop_front();

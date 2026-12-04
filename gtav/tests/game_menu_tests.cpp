@@ -2,6 +2,7 @@
 #include "menu/menu_xml.h"
 #include "menu/read_patches.h"
 #include "menu/rpf.h"
+#include "native/frame.h"
 #include "native/memory_guard.h"
 #include "native/textures.h"
 #include "shader_harvest.h"
@@ -56,10 +57,15 @@
 
 namespace {
 thread_local long t_new_budget = -1;
+thread_local size_t t_new_refuse_from = ~size_t(0);
+thread_local size_t t_new_largest = 0;
+thread_local size_t t_new_calls = 0;
 }
 
 void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
-  if (t_new_budget == 0) return nullptr;
+  ++t_new_calls;
+  if (size > t_new_largest) t_new_largest = size;
+  if (t_new_budget == 0 || size >= t_new_refuse_from) return nullptr;
   if (t_new_budget > 0) --t_new_budget;
   return std::malloc(size ? size : 1);
 }
@@ -1255,6 +1261,153 @@ void test_xma_cache_evicts_the_oldest_frame_not_asked_for() {
   CHECK(FindXmaFrame(cache, 0) && !FindXmaFrame(cache, 2) && FindXmaFrame(cache, 3));
 }
 
+constexpr size_t kArenaMb = size_t(1) << 20;
+
+void FillArena(gtav::native::ByteArena& arena, size_t bytes, uint32_t piece) {
+  for (size_t done = 0; done < bytes; done += piece) {
+    uint32_t at;
+    arena.Grow(piece, &at);
+  }
+}
+
+void test_frame_arena_keeps_pieces_in_place_while_it_grows() {
+  gtav::native::ByteArena arena;
+  constexpr uint32_t kPiece = 48 * 1024, kPieces = 1000;
+  std::vector<std::pair<uint32_t, uint8_t*>> pieces;
+  pieces.reserve(kPieces);
+  for (uint32_t i = 0; i < kPieces; ++i) {
+    uint32_t at;
+    uint8_t* p = arena.Grow(kPiece, &at);
+    std::memset(p, int(i & 0xFF), kPiece);
+    pieces.emplace_back(at, p);
+  }
+  CHECK(arena.size() == size_t(kPiece) * kPieces);
+  bool in_place = true, intact = true;
+  for (uint32_t i = 0; i < kPieces; ++i) {
+    const uint8_t* now = arena.At(pieces[i].first);
+    in_place = in_place && now == pieces[i].second;
+    intact = intact && now[0] == uint8_t(i) && now[kPiece - 1] == uint8_t(i);
+  }
+  CHECK(in_place);
+  CHECK(intact);
+}
+
+void test_frame_arena_asks_the_allocator_for_one_megabyte_at_a_time() {
+  gtav::native::ByteArena arena;
+  t_new_largest = 0;
+  FillArena(arena, 40 * kArenaMb, 16 * 1024);
+  CHECK(t_new_largest <= kArenaMb);
+}
+
+void test_frame_arena_gives_a_large_piece_one_run_of_bytes() {
+  gtav::native::ByteArena arena;
+  constexpr uint32_t kLarge = 3 * 1024 * 1024 + 512 * 1024;
+  uint32_t small_at, large_at, after_at;
+  std::memset(arena.Grow(1000, &small_at), 1, 1000);
+  uint8_t* large = arena.Grow(kLarge, &large_at);
+  for (uint32_t i = 0; i < kLarge; ++i) large[i] = uint8_t(i * 7);
+  std::memset(arena.Grow(1000, &after_at), 2, 1000);
+  bool intact = arena.At(large_at) == large;
+  for (uint32_t i = 0; i < kLarge && intact; i += 4099) intact = arena.At(large_at + i)[0] == uint8_t(i * 7);
+  CHECK(intact);
+  CHECK(arena.At(small_at)[999] == 1 && arena.At(after_at)[0] == 2 && arena.At(after_at)[999] == 2);
+  arena.Recycle();
+  t_new_calls = 0;
+  arena.Grow(1000, &small_at);
+  arena.Grow(kLarge, &large_at);
+  CHECK(t_new_calls == 0);
+}
+
+void test_frame_arena_recycle_keeps_its_blocks_for_the_next_frame() {
+  gtav::native::ByteArena arena;
+  FillArena(arena, 20 * kArenaMb, 16 * 1024);
+  arena.Recycle();
+  CHECK(arena.size() == 0);
+  t_new_calls = 0;
+  FillArena(arena, 20 * kArenaMb, 16 * 1024);
+  CHECK(t_new_calls == 0);
+}
+
+void test_frame_arena_gives_memory_back_without_asking_for_any() {
+  const int64_t base = gtav::native::g_arena_bytes.load();
+  {
+    gtav::native::ByteArena arena;
+    FillArena(arena, 40 * kArenaMb, 16 * 1024);
+    arena.Recycle();
+    CHECK(gtav::native::g_arena_bytes.load() - base >= int64_t(40 * kArenaMb));
+    size_t asked = 0;
+    for (int frame = 0; frame < 400; ++frame) {
+      FillArena(arena, 4096, 4096);
+      t_new_calls = 0;
+      arena.Recycle();
+      asked += t_new_calls;
+    }
+    CHECK(asked == 0);
+    CHECK(gtav::native::g_arena_bytes.load() - base <= int64_t(4 * kArenaMb));
+  }
+  CHECK(gtav::native::g_arena_bytes.load() == base);
+}
+
+void test_frame_arena_rewind_takes_back_the_pieces_after_a_mark() {
+  gtav::native::ByteArena arena;
+  uint32_t first, next;
+  std::memset(arena.Grow(1000, &first), 5, 1000);
+  const gtav::native::ByteArena::Position mark = arena.Mark();
+  FillArena(arena, 3 * kArenaMb, 16 * 1024);
+  arena.Rewind(mark);
+  CHECK(arena.size() == 1000);
+  arena.Grow(16, &next);
+  CHECK(next == first + 1000);
+  CHECK(arena.At(first)[0] == 5 && arena.At(first)[999] == 5);
+  t_new_calls = 0;
+  FillArena(arena, 3 * kArenaMb, 16 * 1024);
+  CHECK(t_new_calls == 0);
+}
+
+void test_frame_arena_keeps_its_pieces_when_a_block_is_refused() {
+  gtav::native::ByteArena arena;
+  uint32_t first, at;
+  std::memset(arena.Grow(1000, &first), 9, 1000);
+  bool threw = false;
+  t_new_budget = 0;
+  try {
+    FillArena(arena, 4 * kArenaMb, 64 * 1024);
+  } catch (const std::bad_alloc&) {
+    threw = true;
+  }
+  t_new_budget = -1;
+  CHECK(threw);
+  CHECK(arena.At(first)[0] == 9 && arena.At(first)[999] == 9);
+  std::memset(arena.Grow(1000, &at), 3, 1000);
+  CHECK(arena.At(at)[999] == 3 && arena.At(first)[999] == 9);
+}
+
+void test_frame_arena_does_not_ask_again_for_what_was_refused() {
+  gtav::native::ByteArena arena;
+  uint32_t at;
+  constexpr uint32_t kLarge = 3 * 1024 * 1024;
+  auto refused = [&](uint32_t size) {
+    try {
+      arena.Grow(size, &at);
+    } catch (const std::bad_alloc&) {
+      return true;
+    }
+    return false;
+  };
+  t_new_refuse_from = 2 * kArenaMb;
+  CHECK(refused(kLarge));
+  t_new_calls = 0;
+  int again = 0;
+  for (int i = 0; i < 50; ++i) again += refused(kLarge);
+  CHECK(again == 50);
+  CHECK(t_new_calls == 0);
+  FillArena(arena, 2 * kArenaMb, 64 * 1024);
+  CHECK(t_new_calls > 0);
+  t_new_refuse_from = ~size_t(0);
+  arena.Recycle();
+  CHECK(!refused(kLarge));
+}
+
 void test_out_of_memory_handler_counts_a_call_that_freed_nothing() {
   gtav::native::InstallOutOfMemoryHandler();
   const std::new_handler handler = std::set_new_handler(nullptr);
@@ -1378,6 +1531,14 @@ int main() {
   test_xma_cache_add_survives_a_refused_allocation();
   test_xma_cache_trims_an_emptied_cache_as_fast_as_a_new_one();
   test_out_of_memory_handler_counts_a_call_that_freed_nothing();
+  test_frame_arena_keeps_pieces_in_place_while_it_grows();
+  test_frame_arena_asks_the_allocator_for_one_megabyte_at_a_time();
+  test_frame_arena_gives_a_large_piece_one_run_of_bytes();
+  test_frame_arena_recycle_keeps_its_blocks_for_the_next_frame();
+  test_frame_arena_gives_memory_back_without_asking_for_any();
+  test_frame_arena_rewind_takes_back_the_pieces_after_a_mark();
+  test_frame_arena_keeps_its_pieces_when_a_block_is_refused();
+  test_frame_arena_does_not_ask_again_for_what_was_refused();
   std::puts("ok");
   return 0;
 }
