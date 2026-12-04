@@ -114,10 +114,21 @@ uint32_t g_cascade_instance = 0xFFFFFFFF;
 
 bool Cut() { return !g_cuts_paused.load(std::memory_order_relaxed); }
 
-bool Tracing() {
+uint64_t TraceStart() {
+  static int32_t seen = 0;
+  static uint64_t start = 0;
   const int32_t at = REXCVAR_GET(gtav_render_trace);
+  if (at != seen) {
+    seen = at;
+    start = at < 0 ? native::GuestFrame() + 1 : uint64_t(at);
+  }
+  return at == 0 ? 0 : start;
+}
+
+bool Tracing() {
+  const uint64_t at = TraceStart();
   const uint64_t frame = native::GuestFrame();
-  return at > 0 && !g_trace_done && frame >= uint64_t(at) && frame <= uint64_t(at) + 1;
+  return at > 0 && !g_trace_done && frame >= at && frame <= at + 1;
 }
 
 void TraceBegin() {
@@ -242,12 +253,13 @@ void RenderTrace(char kind, PPCContext& ctx, uint8_t* base) {
     traced_at = at;
     g_trace_done = false;
   }
-  if (at <= 0 || g_trace_done) return;
+  const uint64_t start = TraceStart();
+  if (start == 0 || g_trace_done) return;
   const uint64_t frame = native::GuestFrame();
-  if (frame < uint64_t(at)) return;
-  if (frame > uint64_t(at) + 1) {
+  if (frame < start) return;
+  if (frame > start + 1) {
     g_trace_done = true;
-    std::ofstream(native::LogPath("render_trace.txt")) << g_trace;
+    std::ofstream(native::LogPath(fmt::format("render_trace_{}.txt", start))) << g_trace;
     REXLOG_INFO("[render-cuts] trace: wrote {} events", g_trace_events);
     g_trace.clear();
     return;
