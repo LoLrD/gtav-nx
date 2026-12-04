@@ -1408,6 +1408,20 @@ void test_frame_arena_does_not_ask_again_for_what_was_refused() {
   CHECK(!refused(kLarge));
 }
 
+uint32_t SwitchSetting(const std::string& name) {
+  std::ifstream in(std::filesystem::path(__FILE__).parent_path().parent_path() / "gtav_switch.toml");
+  const std::string prefix = name + " = ";
+  for (std::string line; std::getline(in, line);)
+    if (line.rfind(prefix, 0) == 0) return uint32_t(std::stoul(line.substr(prefix.size())));
+  CHECK(!"the setting is in gtav_switch.toml");
+  return 0;
+}
+
+void test_switch_sound_and_read_caches_keep_to_their_share_of_the_heap() {
+  constexpr uint32_t kShareMb = 224;
+  CHECK(SwitchSetting("xma_frame_cache_mb") + SwitchSetting("masseffect_io_ranges_mb") <= kShareMb);
+}
+
 void test_out_of_memory_handler_counts_a_call_that_freed_nothing() {
   gtav::native::InstallOutOfMemoryHandler();
   const std::new_handler handler = std::set_new_handler(nullptr);
@@ -1531,6 +1545,7 @@ int main() {
   test_xma_cache_add_survives_a_refused_allocation();
   test_xma_cache_trims_an_emptied_cache_as_fast_as_a_new_one();
   test_out_of_memory_handler_counts_a_call_that_freed_nothing();
+  test_switch_sound_and_read_caches_keep_to_their_share_of_the_heap();
   test_frame_arena_keeps_pieces_in_place_while_it_grows();
   test_frame_arena_asks_the_allocator_for_one_megabyte_at_a_time();
   test_frame_arena_gives_a_large_piece_one_run_of_bytes();
