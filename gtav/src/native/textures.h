@@ -24,6 +24,15 @@ struct DecodedTexture {
   plume::RenderComponentMapping swizzle;
 };
 
+struct GuestMip {
+  uint32_t address = 0;
+  uint32_t pitch_blocks = 0;
+  uint32_t x_blocks = 0, y_blocks = 0;
+  uint32_t size = 0;
+};
+
+uint32_t LocateGuestMips(const uint32_t words[6], GuestMip mips[16]);
+
 // Decodes the 2D texture a fetch constant describes (mip chain untiled, endian-swapped,
 // unsupported formats converted), or the base level of a 3D texture. Returns false for anything
 // not handled yet (cube, stacked, unknown formats); the caller binds a null texture instead.

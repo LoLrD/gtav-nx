@@ -2,6 +2,7 @@
 #include "menu/menu_xml.h"
 #include "menu/read_patches.h"
 #include "menu/rpf.h"
+#include "native/textures.h"
 #include "shader_harvest.h"
 
 #include <rex/audio/conversion.h>
@@ -1154,6 +1155,20 @@ void test_gamer_name() {
 
 }  // namespace
 
+void test_packed_mips_sit_on_4k_levels() {
+  const uint32_t words[6] = {0x8080C802, 0x173BE002, 0x0007E03F, 0x00A81400, 0x00000103, 0x173BCA10};
+  gtav::native::GuestMip mips[16];
+  CHECK(gtav::native::LocateGuestMips(words, mips) == 5);
+  CHECK(mips[0].address == 0x173BE000);
+  CHECK(mips[1].address == 0x173BC000 && mips[1].pitch_blocks == 32 && mips[1].x_blocks == 0);
+  CHECK(mips[2].address == 0x173BD000 && mips[2].x_blocks == 16 && mips[2].y_blocks == 0);
+  CHECK(mips[3].address == 0x173BD000 && mips[3].x_blocks == 8 && mips[3].y_blocks == 0);
+  CHECK(mips[4].address == 0x173BD000 && mips[4].x_blocks == 4 && mips[4].y_blocks == 0);
+  uint32_t ranges[4];
+  CHECK(gtav::native::GuestTextureRanges(words, ranges));
+  CHECK(ranges[2] == 0x173BC000 && ranges[2] + ranges[3] > 0x173BD000);
+}
+
 int main() {
   test_strip_xmem_chunks();
   test_read_rpf_plain();
@@ -1189,6 +1204,7 @@ int main() {
   test_save_set_aside_until_closed();
   test_range_cache_keeps_devices_apart();
   test_package_device_writes_no_index();
+  test_packed_mips_sit_on_4k_levels();
   std::puts("ok");
   return 0;
 }

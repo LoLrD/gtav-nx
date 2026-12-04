@@ -1,6 +1,6 @@
 // gtav - guest texture decode, ported from the Skate 3 native renderer's
-// EnsureGuestTextureFromWords (same SDK texture helpers): packed small mips are located with
-// GetMipLocation, tiled mips are sized with the swizzle-aware upper bound and untiled in
+// EnsureGuestTextureFromWords (same SDK texture helpers): mips are located with the SDK guest
+// texture layout (4 KB aligned levels, packed tail offsets), tiled mips are sized with the swizzle-aware upper bound and untiled in
 // contiguous runs, and every mip is endian-swapped per the fetch constant.
 
 #include "textures.h"
@@ -281,6 +281,59 @@ plume::RenderComponentMapping Swizzle(xenos::TextureFormat format, uint32_t swiz
 
 }  // namespace
 
+uint32_t LocateGuestMips(const uint32_t words[6], GuestMip mips[16]) {
+  xenos::xe_gpu_texture_fetch_t fetch = {};
+  fetch.dword_0 = words[0];
+  fetch.dword_1 = words[1];
+  fetch.dword_2 = words[2];
+  fetch.dword_3 = words[3];
+  fetch.dword_4 = words[4];
+  fetch.dword_5 = words[5];
+  if (fetch.type != xenos::FetchConstantType::kTexture || fetch.base_address == 0) return 0;
+  const auto* pre = rex::graphics::FormatInfo::Get(uint32_t(fetch.format));
+  if (!pre || !pre->block_width || !pre->block_height || !pre->bytes_per_block()) return 0;
+  rex::graphics::TextureInfo info;
+  if (!rex::graphics::TextureInfo::Prepare(fetch, &info) ||
+      info.dimension != xenos::DataDimension::k2DOrStacked || info.is_stacked)
+    return 0;
+  const uint32_t width = info.width + 1, height = info.height + 1;
+  const uint32_t bpb = pre->bytes_per_block();
+  const uint32_t max_level =
+      info.memory.mip_address ? std::min(info.mip_max_level, rex::log2_floor(std::max(width, height))) : 0;
+  const auto layout = rex::graphics::texture_util::GetGuestTextureLayout(
+      info.dimension, fetch.pitch, width, height, 1, info.is_tiled, info.format, info.has_packed_mips, true,
+      max_level);
+  for (uint32_t m = 0; m <= layout.max_level; m++) {
+    GuestMip& mip = mips[m];
+    mip = {};
+    if (m == 0) {
+      mip.address = info.memory.base_address;
+      mip.pitch_blocks = info.extent.block_pitch_h;
+      mip.size = info.memory.base_size;
+    } else {
+      const uint32_t stored = std::min(m, layout.packed_level);
+      mip.address = info.memory.mip_address + layout.mip_offsets_bytes[stored];
+      mip.pitch_blocks = layout.mips[stored].row_pitch_bytes / bpb;
+      mip.size = layout.mips[stored].level_data_extent_bytes;
+    }
+    if (m >= layout.packed_level) {
+      uint32_t z = 0;
+      rex::graphics::texture_util::GetPackedMipOffset(width, height, 1, info.format, m, mip.x_blocks,
+                                                      mip.y_blocks, z);
+    }
+  }
+  return layout.max_level + 1;
+}
+
+static uint32_t GuestMipBytes(const uint32_t words[6], const rex::graphics::TextureInfo& info) {
+  GuestMip mips[16];
+  const uint32_t levels = LocateGuestMips(words, mips);
+  if (!levels) return info.memory.mip_size;
+  uint32_t end = info.memory.mip_address;
+  for (uint32_t m = 1; m < levels; m++) end = std::max(end, mips[m].address + mips[m].size);
+  return end - info.memory.mip_address;
+}
+
 uint32_t FetchBaseAddress(const uint32_t words[6]) {
   if ((words[0] & 3) != uint32_t(xenos::FetchConstantType::kTexture)) return 0;
   return words[1] & 0xFFFFF000;
@@ -299,6 +352,7 @@ uint64_t HashGuestTexture(const uint32_t words[6], bool sampled) {
   if (!pre || !pre->block_width || !pre->block_height || !pre->bytes_per_block()) return 0;
   rex::graphics::TextureInfo info;
   if (!rex::graphics::TextureInfo::Prepare(fetch, &info)) return 0;
+  const uint32_t mip_bytes = GuestMipBytes(words, info);
   auto* mem = REX_KERNEL_MEMORY();
   auto hash_range = [&](uint32_t addr, uint32_t size, uint64_t seed) {
     if (!addr || !size || size > (64u << 20) || (addr & 0x1FFFFFFF) + uint64_t(size) > 0x20000000) return seed;
@@ -314,10 +368,10 @@ uint64_t HashGuestTexture(const uint32_t words[6], bool sampled) {
       return seed;
     };
     uint64_t h = sample(info.memory.base_address, info.memory.base_size, 16, 1);
-    return sample(info.memory.mip_address, info.memory.mip_size, 4, h);
+    return sample(info.memory.mip_address, mip_bytes, 4, h);
   }
   uint64_t h = hash_range(info.memory.base_address, info.memory.base_size, 1);
-  return hash_range(info.memory.mip_address, info.memory.mip_size, h);
+  return hash_range(info.memory.mip_address, mip_bytes, h);
 }
 
 bool GuestTextureRanges(const uint32_t words[6], uint32_t ranges[4]) {
@@ -334,7 +388,7 @@ bool GuestTextureRanges(const uint32_t words[6], uint32_t ranges[4]) {
   rex::graphics::TextureInfo info;
   if (!rex::graphics::TextureInfo::Prepare(fetch, &info)) return false;
   ranges[0] = info.memory.base_address, ranges[1] = info.memory.base_size;
-  ranges[2] = info.memory.mip_address, ranges[3] = info.memory.mip_address ? info.memory.mip_size : 0;
+  ranges[2] = info.memory.mip_address, ranges[3] = info.memory.mip_address ? GuestMipBytes(words, info) : 0;
   return ranges[0] && ranges[1];
 }
 
@@ -451,14 +505,12 @@ bool DecodeGuestTexture(const uint32_t words[6], DecodedTexture* out) {
   const uint32_t bw = fi->block_width, bh = fi->block_height;
   const bool pow2 = !(width & (width - 1)) && !(height & (height - 1));
 
+  GuestMip located[16];
+  const uint32_t levels = LocateGuestMips(words, located);
+  if (!levels) return false;
   uint32_t mip_count = 1;
-  if (pow2 && info.memory.mip_address) {
-    uint32_t avail = std::min(info.mip_levels(), info.GetMaxMipLevels());
-    while (mip_count < avail && (width >> mip_count) >= bw && (height >> mip_count) >= bh) {
-      uint32_t ox, oy;
-      if (!info.GetMipLocation(mip_count, &ox, &oy, true)) break;
-      mip_count++;
-    }
+  if (pow2) {
+    while (mip_count < levels && (width >> mip_count) >= bw && (height >> mip_count) >= bh) mip_count++;
   }
 
   auto* mem = REX_KERNEL_MEMORY();
@@ -469,15 +521,11 @@ bool DecodeGuestTexture(const uint32_t words[6], DecodedTexture* out) {
   out->data.clear();
   std::vector<uint8_t> row, converted;
   for (uint32_t m = 0; m < mip_count; m++) {
-    uint32_t ox = 0, oy = 0;
-    // Mip 0 goes through GetMipLocation too: textures <= 16 texels store their base level packed
-    // inside a 32x32 tile at a block offset.
-    uint32_t addr = info.GetMipLocation(m, &ox, &oy, true);
-    auto ext = info.GetMipExtent(m, true);
-    uint32_t pitch_blocks = m == 0 ? info.extent.block_pitch_h : ext.block_pitch_h;
+    const uint32_t addr = located[m].address, ox = located[m].x_blocks, oy = located[m].y_blocks;
+    const uint32_t pitch_blocks = located[m].pitch_blocks;
     uint32_t mw = std::max(width >> m, 1u), mh = std::max(height >> m, 1u);
     uint32_t cols = (mw + bw - 1) / bw, rows = (mh + bh - 1) / bh;
-    uint32_t src_size = m == 0 ? info.memory.base_size : ext.all_blocks() * bpb;
+    uint32_t src_size = located[m].size;
     if (info.is_tiled)
       src_size = std::max(src_size, rex::graphics::texture_util::GetTiledAddressUpperBound2D(
                                         cols + ox, rows + oy, pitch_blocks, bpb_log2));

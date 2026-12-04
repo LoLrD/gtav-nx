@@ -250,10 +250,10 @@ target_include_directories(gtav PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdk/third
 option(GTAV_BUILD_TESTS "Build the host tests of the port's own logic (gtav_game_menu_tests)" OFF)
 if(GTAV_BUILD_TESTS AND NOT REXGLUE_PLATFORM_SWITCH)
     add_executable(gtav_game_menu_tests tests/game_menu_tests.cpp src/menu/rpf.cpp src/shader_harvest.cpp src/menu/menu_xml.cpp
-        src/menu/read_patches.cpp src/menu/gfx_movie.cpp)
+        src/menu/read_patches.cpp src/menu/gfx_movie.cpp src/native/textures.cpp)
     target_include_directories(gtav_game_menu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
                                ${CMAKE_CURRENT_SOURCE_DIR}/../sdk/thirdparty ${CMAKE_CURRENT_SOURCE_DIR}/../sdk/thirdparty/xxHash)
-    target_link_libraries(gtav_game_menu_tests PRIVATE rex::runtime)
+    target_link_libraries(gtav_game_menu_tests PRIVATE rex::runtime plume)
     target_compile_features(gtav_game_menu_tests PRIVATE cxx_std_20)
 endif()
 
