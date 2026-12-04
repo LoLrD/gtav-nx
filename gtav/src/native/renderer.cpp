@@ -164,6 +164,9 @@ REXCVAR_DEFINE_BOOL(gtav_deko3d_zcull, false, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_deko3d_gpu_region, false, "GTAV",
                     "deko3d: GPU memory blocks from a region of their own at the heap's top instead of among the "
                     "heap's small allocations (read when the device is made)");
+REXCVAR_DEFINE_INT32(gtav_deko3d_gpu_region_reserve_mb, 32, "GTAV",
+                     "deko3d, with --gtav_deko3d_gpu_region: heap room above the allocator's break that the region "
+                     "leaves to everything else (read when the device is made)");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_cached_commands, false, "GTAV",
                     "deko3d (live, at each list begun): command memory CPU-cached and cleaned before submission");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_tiled_cache, false, "GTAV",
@@ -932,6 +935,7 @@ class Renderer {
     {
       plume::SetDeko3DLogCallback([](const char* message) { REXLOG_INFO("[deko3d] {}", message); });
       plume::Deko3DSetGpuRegion(REXCVAR_GET(gtav_deko3d_gpu_region));
+      plume::Deko3DSetRegionCpuReserve(uint64_t(REXCVAR_GET(gtav_deko3d_gpu_region_reserve_mb)) << 20);
       deko_options_.swapInterval = 0;
       deko_options_.depthCompression = REXCVAR_GET(gtav_deko3d_depth_compression);
       deko_options_.depthResolve = deko_options_.depthCompression;
