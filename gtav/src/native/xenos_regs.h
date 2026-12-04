@@ -79,6 +79,7 @@ enum : uint32_t {
   PA_SU_SC_MODE_CNTL = 0x2205,
   PA_CL_VTE_CNTL = 0x2206,
   PA_SU_VTX_CNTL = 0x2302,
+  PA_SC_AA_MASK = 0x2312,
   RB_MODECONTROL = 0x2208,
   RB_BLENDCONTROL1 = 0x2209,
   PA_SU_POLY_OFFSET_FRONT_SCALE = 0x2380,
@@ -112,6 +113,7 @@ constexpr Span kRendererReads[] = {
     RegSpan(RB_STENCILREFMASK_BF, PA_CL_VPORT_ZOFFSET),
     RegSpan(RB_DEPTHCONTROL, RB_BLENDCONTROL1 + 2),
     RegSpan(PA_SU_VTX_CNTL, PA_SU_VTX_CNTL),
+    RegSpan(PA_SC_AA_MASK, PA_SC_AA_MASK),
     RegSpan(PA_SU_POLY_OFFSET_FRONT_SCALE, PA_SU_POLY_OFFSET_BACK_OFFSET),
 };
 
@@ -147,6 +149,17 @@ inline SurfaceInfo Surface(const uint8_t* shadow) {
   if (msaa == 1 && g_single_sample_2x) msaa = 0;
   return {v & 0x3FFF, msaa};
 }
+
+constexpr uint32_t kSampleMaskOn = 1u << 18;
+
+inline uint32_t SampleMaskWord(const uint8_t* shadow) {
+  const uint32_t samples = (Read(shadow, RB_SURFACE_INFO) >> 16) & 3;
+  const uint32_t live = samples == 0 ? 0x1111u : samples == 1 ? 0x3333u : 0xFFFFu;
+  const uint32_t mask = Read(shadow, PA_SC_AA_MASK) & live;
+  return mask == live ? 0 : mask | samples << 16 | kSampleMaskOn;
+}
+
+inline bool SampleMaskEmpty(uint32_t word) { return word && !(word & 0xFFFF); }
 
 struct ColorTarget {
   uint32_t base = 0;  // EDRAM tiles

@@ -5,6 +5,7 @@
 #include "native/frame.h"
 #include "native/memory_guard.h"
 #include "native/textures.h"
+#include "native/xenos_regs.h"
 #include "shader_harvest.h"
 
 #include <rex/audio/conversion.h>
@@ -1551,6 +1552,47 @@ void test_xma_cache_trims_an_emptied_cache_as_fast_as_a_new_one() {
   CHECK(emptied_ms < 20.0 * fresh_ms + 50.0);
 }
 
+using RegShadow = std::array<uint8_t, gtav::native::kRegShadowSize>;
+
+RegShadow MaskedShadow(uint32_t msaa, uint32_t mask) {
+  RegShadow shadow{};
+  gtav::native::xenos_regs::Write(shadow.data(), 0x2000, msaa << 16);
+  gtav::native::xenos_regs::Write(shadow.data(), 0x2312, mask);
+  return shadow;
+}
+
+void test_sample_mask_tells_draws_apart() {
+  namespace regs = gtav::native::xenos_regs;
+  CHECK(!regs::SameRendererReads(MaskedShadow(1, 0xFFFF).data(), MaskedShadow(1, 0xF00F).data()));
+}
+
+void test_full_sample_mask_needs_no_discard() {
+  namespace regs = gtav::native::xenos_regs;
+  CHECK(regs::SampleMaskWord(MaskedShadow(0, 0x1111).data()) == 0);
+  CHECK(regs::SampleMaskWord(MaskedShadow(1, 0x3333).data()) == 0);
+  CHECK(regs::SampleMaskWord(MaskedShadow(1, 0xFFFF).data()) == 0);
+  CHECK(regs::SampleMaskWord(MaskedShadow(2, 0xFFFF).data()) == 0);
+  CHECK(regs::SampleMaskWord(MaskedShadow(2, 0x3333).data()) != 0);
+}
+
+void test_partial_sample_mask_keeps_live_bits_and_sample_count() {
+  namespace regs = gtav::native::xenos_regs;
+  const uint32_t two = regs::SampleMaskWord(MaskedShadow(1, 0xF0EF).data());
+  CHECK((two & 0xFFFF) == 0x3023 && ((two >> 16) & 3) == 1);
+  const uint32_t one = regs::SampleMaskWord(MaskedShadow(0, 0xFFEF).data());
+  CHECK((one & 0xFFFF) == 0x1101 && ((one >> 16) & 3) == 0);
+  const uint32_t four = regs::SampleMaskWord(MaskedShadow(2, 0xFFEF).data());
+  CHECK((four & 0xFFFF) == 0xFFEF && ((four >> 16) & 3) == 2);
+}
+
+void test_empty_sample_mask_draws_nothing() {
+  namespace regs = gtav::native::xenos_regs;
+  CHECK(regs::SampleMaskEmpty(regs::SampleMaskWord(MaskedShadow(1, 0x000C).data())));
+  CHECK(regs::SampleMaskEmpty(regs::SampleMaskWord(MaskedShadow(0, 0x000E).data())));
+  CHECK(!regs::SampleMaskEmpty(regs::SampleMaskWord(MaskedShadow(1, 0x000E).data())));
+  CHECK(!regs::SampleMaskEmpty(regs::SampleMaskWord(MaskedShadow(1, 0xFFFF).data())));
+}
+
 int main() {
   test_strip_xmem_chunks();
   test_read_rpf_plain();
@@ -1604,6 +1646,10 @@ int main() {
   test_frame_arena_keeps_its_pieces_when_a_block_is_refused();
   test_frame_arena_does_not_ask_again_for_what_was_refused();
   test_frame_arena_keeps_every_piece_through_random_frames();
+  test_sample_mask_tells_draws_apart();
+  test_full_sample_mask_needs_no_discard();
+  test_partial_sample_mask_keeps_live_bits_and_sample_count();
+  test_empty_sample_mask_draws_nothing();
   std::puts("ok");
   return 0;
 }
