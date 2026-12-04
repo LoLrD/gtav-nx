@@ -9,6 +9,7 @@
 
 #include "d3d_map.h"
 #include "frame.h"
+#include "memory_guard.h"
 #include "paths.h"
 #include "renderer.h"
 #include "shaders.h"
@@ -28,6 +29,9 @@
 #define XXH_INLINE_ALL
 #define XXH_FORCE_MEMORY_ACCESS 0
 #include <xxhash.h>
+#ifdef PLUME_DEKO3D
+#include <plume_deko3d.h>
+#endif
 
 #include "safe_read.h"
 #include "../linux_threads.h"
@@ -769,6 +773,22 @@ void FenceCopiesRecorded(uint64_t frame) {
                   g_arena_grows.exchange(0), g_arena_grow_bytes.exchange(0) >> 20, g_arena_count.load(),
                   g_arena_bytes.load() >> 20, g_arena_peak.load() >> 10, g_fence_arena_peak.load() >> 10);
       st = {};
+      const OutOfMemoryStats oom = TakeOutOfMemoryStats();
+#ifdef PLUME_DEKO3D
+      plume::Deko3DGpuRegionInfo region;
+      plume::Deko3DGpuRegionFigures(region);
+      const uint64_t heap_free = frame % 3000 == 0 ? plume::Deko3DHeapFreeBytes() >> 20 : 0;
+      REXLOG_INFO("[native] heap per 300 frames: {} MB room for newlib{}, GPU region {} ({} MB, {} MB used, {} MB "
+                  "free at its bottom); out-of-memory handler ran {} times and freed {} MB",
+                  plume::Deko3DHeapRoomBytes() >> 20,
+                  heap_free ? fmt::format(" and {} MB free in all", heap_free) : std::string(),
+                  region.on ? "on" : "off", region.size >> 20, region.used >> 20, region.freeBottom >> 20, oom.calls,
+                  oom.freed >> 20);
+#else
+      if (oom.calls)
+        REXLOG_INFO("[native] out-of-memory handler per 300 frames: ran {} times and freed {} MB", oom.calls,
+                    oom.freed >> 20);
+#endif
       if (ReleaseMode()) {
         auto& rs = g_release_stats;
         REXLOG_INFO("[native] fence release per 300 frames: {} stores by the renderer, emergency releases {} for a "
