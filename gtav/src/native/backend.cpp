@@ -482,9 +482,11 @@ extern std::atomic<uint64_t> g_statDeviceMemoryAllocs, g_statDeviceMemoryFrees, 
 #ifdef PLUME_DEKO3D
 inline uint64_t VulkanMemorySize(const RenderBuffer*) { return 0; }
 inline uint64_t VulkanMemorySize(const RenderTexture*) { return 0; }
+inline uint64_t ReportedMemorySize(const RenderTexture* texture) { return Deko3DTextureMemory(texture); }
 #else
 uint64_t VulkanMemorySize(const RenderBuffer* buffer);
 uint64_t VulkanMemorySize(const RenderTexture* texture);
+inline uint64_t ReportedMemorySize(const RenderTexture* texture) { return VulkanMemorySize(texture); }
 void VulkanPoolStats(RenderPool* pool, uint64_t* blocks, uint64_t* block_bytes, uint64_t* allocation_bytes);
 std::string VulkanMemoryReport(RenderDevice* device);
 #endif
@@ -3084,7 +3086,7 @@ struct Backend::Impl {
   struct MemorySum {
     uint64_t count = 0, bytes = 0;
     void Add(const RenderTexture* t) {
-      if (t) count++, bytes += VulkanMemorySize(t);
+      if (t) count++, bytes += ReportedMemorySize(t);
     }
     void Add(const RenderBuffer* b) {
       if (b) count++, bytes += VulkanMemorySize(b);

@@ -1174,6 +1174,7 @@ namespace plume {
     // sasrt-nx (2026-11-09 night; port 58): what sbrk can still give (newlib's room below the GPU region), O(1): the
     // figure for a look every few frames.
     uint64_t Deko3DHeapRoomBytes();
+    uint64_t Deko3DTextureMemory(const RenderTexture *texture);
     // sasrt-nx (2026-11-09 night; port 58): a texture or a memory block plume could not make sets this; the renderer
     // takes it (true once) at its next frame and frees what it can then, without waiting for its next look.
     bool Deko3DTakeMemoryEmergency();

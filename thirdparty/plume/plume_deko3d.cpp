@@ -165,6 +165,9 @@ namespace plume {
         char *brk = static_cast<char *>(sbrk(0));
         return fake_heap_end > brk ? uint64_t(fake_heap_end - brk) : 0;
     }
+    uint64_t Deko3DTextureMemory(const RenderTexture *texture) {  // plume_deko3d.h
+        return static_cast<const Deko3DTexture *>(texture)->alloc.size;
+    }
     static std::atomic<bool> g_memoryEmergency{false};  // Deko3DTakeMemoryEmergency
     bool Deko3DTakeMemoryEmergency() { return g_memoryEmergency.exchange(false, std::memory_order_relaxed); }
 

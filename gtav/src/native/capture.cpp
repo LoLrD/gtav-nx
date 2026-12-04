@@ -767,24 +767,28 @@ void FenceCopiesRecorded(uint64_t frame) {
     if (frame % 300 == 0) {
       auto& st = g_copy_stats;
       REXLOG_INFO("[native] fence copies per 300 frames: {} draws ({} KB), GPU waited for the renderer {} times "
-                  "({:.1f} ms, {} timeouts), {} queued, {} not copied for lack of memory; packet arenas grew {} times "
-                  "({} MB moved), {} arenas hold {} MB (largest packet {} KB, largest fence copies {} KB)",
+                  "({:.1f} ms, {} timeouts), {} queued, {} not copied for lack of memory; packet arenas took {} new "
+                  "blocks ({} MB, largest {} KB), {} arenas hold {} MB (largest packet {} KB, largest fence copies {} KB)",
                   st.copies, st.bytes / 1024, st.waits, st.wait_ms, st.wait_timeouts, g_pending_copies.size(), st.no_memory,
-                  g_arena_grows.exchange(0), g_arena_grow_bytes.exchange(0) >> 20, g_arena_count.load(),
-                  g_arena_bytes.load() >> 20, g_arena_peak.load() >> 10, g_fence_arena_peak.load() >> 10);
+                  g_arena_grows.exchange(0), g_arena_grow_bytes.exchange(0) >> 20, g_arena_largest_block.exchange(0) >> 10,
+                  g_arena_count.load(), g_arena_bytes.load() >> 20, g_arena_peak.load() >> 10,
+                  g_fence_arena_peak.load() >> 10);
       st = {};
       const OutOfMemoryStats oom = TakeOutOfMemoryStats();
 #ifdef PLUME_DEKO3D
       plume::Deko3DGpuRegionInfo region;
       plume::Deko3DGpuRegionFigures(region);
       const uint64_t heap_free = frame % 3000 == 0 ? plume::Deko3DHeapFreeBytes() >> 20 : 0;
-      REXLOG_INFO("[native] heap per 300 frames: {} MB room for newlib{}, GPU region {} ({} MB, {} MB used, {} MB "
-                  "free at its bottom); out-of-memory handler ran {} times ({} with nothing to give back) and "
-                  "freed {} MB",
+      REXLOG_INFO("[native] heap per 300 frames: {} MB room for newlib{}, GPU region {} ({} MB, {} MB used in {} "
+                  "blocks, peak {} MB, {} MB free in {} ranges, largest {} MB, {} MB free at its bottom; grew {} times, "
+                  "gave back {} times and {} MB, {} blocks did not fit, {} refused for the CPU reserve); out-of-memory "
+                  "handler ran {} times ({} with nothing to give back) and freed {} MB",
                   plume::Deko3DHeapRoomBytes() >> 20,
                   heap_free ? fmt::format(" and {} MB free in all", heap_free) : std::string(),
-                  region.on ? "on" : "off", region.size >> 20, region.used >> 20, region.freeBottom >> 20, oom.calls,
-                  oom.empty, oom.freed >> 20);
+                  region.on ? "on" : "off", region.size >> 20, region.used >> 20, region.blocks, region.peak >> 20,
+                  region.freeBytes >> 20, region.freeRanges, region.largestFree >> 20, region.freeBottom >> 20,
+                  region.growths, region.givebacks, region.givenBack >> 20, region.refused, region.reserveRefused,
+                  oom.calls, oom.empty, oom.freed >> 20);
 #else
       if (oom.calls)
         REXLOG_INFO("[native] out-of-memory handler per 300 frames: ran {} times ({} with nothing to give back) and "
