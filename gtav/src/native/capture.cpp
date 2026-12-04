@@ -779,15 +779,17 @@ void FenceCopiesRecorded(uint64_t frame) {
       plume::Deko3DGpuRegionFigures(region);
       const uint64_t heap_free = frame % 3000 == 0 ? plume::Deko3DHeapFreeBytes() >> 20 : 0;
       REXLOG_INFO("[native] heap per 300 frames: {} MB room for newlib{}, GPU region {} ({} MB, {} MB used, {} MB "
-                  "free at its bottom); out-of-memory handler ran {} times and freed {} MB",
+                  "free at its bottom); out-of-memory handler ran {} times ({} with nothing to give back) and "
+                  "freed {} MB",
                   plume::Deko3DHeapRoomBytes() >> 20,
                   heap_free ? fmt::format(" and {} MB free in all", heap_free) : std::string(),
                   region.on ? "on" : "off", region.size >> 20, region.used >> 20, region.freeBottom >> 20, oom.calls,
-                  oom.freed >> 20);
+                  oom.empty, oom.freed >> 20);
 #else
       if (oom.calls)
-        REXLOG_INFO("[native] out-of-memory handler per 300 frames: ran {} times and freed {} MB", oom.calls,
-                    oom.freed >> 20);
+        REXLOG_INFO("[native] out-of-memory handler per 300 frames: ran {} times ({} with nothing to give back) and "
+                    "freed {} MB",
+                    oom.calls, oom.empty, oom.freed >> 20);
 #endif
       if (ReleaseMode()) {
         auto& rs = g_release_stats;

@@ -2,6 +2,7 @@
 #include "menu/menu_xml.h"
 #include "menu/read_patches.h"
 #include "menu/rpf.h"
+#include "native/memory_guard.h"
 #include "native/textures.h"
 #include "shader_harvest.h"
 
@@ -1254,6 +1255,21 @@ void test_xma_cache_evicts_the_oldest_frame_not_asked_for() {
   CHECK(FindXmaFrame(cache, 0) && !FindXmaFrame(cache, 2) && FindXmaFrame(cache, 3));
 }
 
+void test_out_of_memory_handler_counts_a_call_that_freed_nothing() {
+  gtav::native::InstallOutOfMemoryHandler();
+  const std::new_handler handler = std::set_new_handler(nullptr);
+  gtav::native::TakeOutOfMemoryStats();
+  bool threw = false;
+  try {
+    handler();
+  } catch (const std::bad_alloc&) {
+    threw = true;
+  }
+  const gtav::native::OutOfMemoryStats stats = gtav::native::TakeOutOfMemoryStats();
+  CHECK(threw);
+  CHECK(stats.calls == 1 && stats.freed == 0 && stats.empty == 1);
+}
+
 void test_xma_cache_trim_survives_a_refused_allocation() {
   rex::audio::XmaFrameCache cache;
   constexpr uint32_t kFrames = 2000;
@@ -1361,6 +1377,7 @@ int main() {
   test_xma_cache_trim_survives_a_refused_allocation();
   test_xma_cache_add_survives_a_refused_allocation();
   test_xma_cache_trims_an_emptied_cache_as_fast_as_a_new_one();
+  test_out_of_memory_handler_counts_a_call_that_freed_nothing();
   std::puts("ok");
   return 0;
 }
