@@ -66,6 +66,7 @@ static uint64_t MetalAllocatedBytes() {
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <string>
 
@@ -543,7 +544,7 @@ static std::atomic<uint32_t> g_fence_address{0};  // guest physical, where the G
 static constexpr uint32_t kDevFence = 11036;      // next fence value (InsertFence 8380E440)
 static constexpr uint32_t kDevFenceDone = 11024;  // -> where the GPU writes the completed fence
 static struct {
-  uint64_t copies = 0, bytes = 0, waits = 0, wait_timeouts = 0;
+  uint64_t copies = 0, bytes = 0, waits = 0, wait_timeouts = 0, no_memory = 0;
   double wait_ms = 0;
 } g_copy_stats;
 
@@ -669,12 +670,18 @@ static void FenceReached(uint32_t value) {
       }
       ByteArena& arena = found->second;
       const size_t before = arena.size();
-      SnapshotDrawData(c.d, [&](const uint8_t* data, uint32_t size) {
-        uint32_t at = uint32_t(arena.size());
-        std::memcpy(arena.Grow(size), data, size);
-        return at;
-      });
-      if (c.d.snap_vertices) {
+      bool copied = true;
+      try {
+        SnapshotDrawData(c.d, [&](const uint8_t* data, uint32_t size) {
+          uint32_t at = uint32_t(arena.size());
+          std::memcpy(arena.Grow(size), data, size);
+          return at;
+        });
+      } catch (const std::bad_alloc&) {
+        copied = false;
+        g_copy_stats.no_memory++;
+      }
+      if (copied && c.d.snap_vertices) {
         g_copy_stats.copies++;
         g_copy_stats.bytes += arena.size() - before;
         g_fence_copies[{p.frame, p.draw}] = std::move(c);
@@ -756,9 +763,9 @@ void FenceCopiesRecorded(uint64_t frame) {
     if (frame % 300 == 0) {
       auto& st = g_copy_stats;
       REXLOG_INFO("[native] fence copies per 300 frames: {} draws ({} KB), GPU waited for the renderer {} times "
-                  "({:.1f} ms, {} timeouts), {} queued; packet arenas grew {} times ({} MB moved), {} arenas hold "
-                  "{} MB (largest packet {} KB, largest fence copies {} KB)",
-                  st.copies, st.bytes / 1024, st.waits, st.wait_ms, st.wait_timeouts, g_pending_copies.size(),
+                  "({:.1f} ms, {} timeouts), {} queued, {} not copied for lack of memory; packet arenas grew {} times "
+                  "({} MB moved), {} arenas hold {} MB (largest packet {} KB, largest fence copies {} KB)",
+                  st.copies, st.bytes / 1024, st.waits, st.wait_ms, st.wait_timeouts, g_pending_copies.size(), st.no_memory,
                   g_arena_grows.exchange(0), g_arena_grow_bytes.exchange(0) >> 20, g_arena_count.load(),
                   g_arena_bytes.load() >> 20, g_arena_peak.load() >> 10, g_fence_arena_peak.load() >> 10);
       st = {};
