@@ -7,6 +7,7 @@
 
 #include <rex/audio/conversion.h>
 #include <rex/audio/xma/context.h>
+#include <rex/audio/xma/frame_cache.h>
 #include <rex/chrono/clock.h>
 #include <rex/cvar.h>
 #include <rex/filesystem/devices/host_path_device.h>
@@ -33,6 +34,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <limits>
+#include <new>
 #include <optional>
 #include <random>
 #include <span>
@@ -50,6 +52,23 @@
       std::abort();                                                               \
     }                                                                             \
   } while (0)
+
+namespace {
+thread_local long t_new_budget = -1;
+}
+
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+  if (t_new_budget == 0) return nullptr;
+  if (t_new_budget > 0) --t_new_budget;
+  return std::malloc(size ? size : 1);
+}
+void* operator new(std::size_t size) {
+  void* p = operator new(size, std::nothrow);
+  if (!p) throw std::bad_alloc();
+  return p;
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 
@@ -1209,6 +1228,97 @@ void test_range_cache_gives_memory_back() {
   fs::remove_all(root, ec);
 }
 
+constexpr size_t kXmaCacheLimit = size_t(256) << 20;
+
+void AddXmaFrame(rex::audio::XmaFrameCache& cache, uint32_t id) {
+  uint8_t packet[32] = {}, pcm[64] = {};
+  std::memcpy(packet, &id, sizeof(id));
+  cache.Add(kXmaCacheLimit, id + 1, 1, packet, 0, packet, sizeof(packet), pcm, sizeof(pcm));
+}
+
+rex::audio::XmaFrameNode* FindXmaFrame(rex::audio::XmaFrameCache& cache, uint32_t id) {
+  uint8_t packet[32] = {};
+  std::memcpy(packet, &id, sizeof(id));
+  return cache.Find(id + 1, 1, packet, 0, packet, sizeof(packet), 64);
+}
+
+void test_xma_cache_evicts_the_oldest_frame_not_asked_for() {
+  rex::audio::XmaFrameCache cache;
+  for (uint32_t id = 0; id < 3; ++id) AddXmaFrame(cache, id);
+  FindXmaFrame(cache, 0)->referenced = 1;
+  CHECK(cache.Trim(1) > 0);
+  CHECK(cache.live == 2);
+  CHECK(FindXmaFrame(cache, 0) && !FindXmaFrame(cache, 1) && FindXmaFrame(cache, 2));
+  AddXmaFrame(cache, 3);
+  CHECK(cache.Trim(1) > 0);
+  CHECK(FindXmaFrame(cache, 0) && !FindXmaFrame(cache, 2) && FindXmaFrame(cache, 3));
+}
+
+void test_xma_cache_trim_survives_a_refused_allocation() {
+  rex::audio::XmaFrameCache cache;
+  constexpr uint32_t kFrames = 2000;
+  for (uint32_t id = 0; id < kFrames; ++id) AddXmaFrame(cache, id);
+  CHECK(cache.live == kFrames);
+  const size_t before = cache.bytes;
+  size_t freed = 0;
+  bool threw = false;
+  t_new_budget = 0;
+  try {
+    freed = cache.Trim(before / 2);
+  } catch (const std::bad_alloc&) {
+    threw = true;
+  }
+  t_new_budget = -1;
+  CHECK(!threw);
+  CHECK(freed >= before / 2 && cache.bytes == before - freed);
+  CHECK(cache.Trim(~size_t(0)) == before - freed);
+  CHECK(cache.live == 0 && cache.bytes == 0);
+  for (uint32_t id = 0; id < kFrames; ++id) CHECK(!FindXmaFrame(cache, id));
+}
+
+void test_xma_cache_add_survives_a_refused_allocation() {
+  rex::audio::XmaFrameCache cache;
+  uint32_t cached = 0;
+  for (uint32_t id = 0; id < 600; ++id) {
+    bool threw = false;
+    t_new_budget = long(id % 6);
+    try {
+      AddXmaFrame(cache, id);
+    } catch (const std::bad_alloc&) {
+      threw = true;
+    }
+    t_new_budget = -1;
+    CHECK(!threw);
+    cached += FindXmaFrame(cache, id) != nullptr;
+    CHECK(cache.live == cached);
+    CHECK(cache.refused == id + 1 - cached);
+  }
+  CHECK(cached >= 100 && cached < 600);
+  const size_t before = cache.bytes;
+  CHECK(cache.Trim(~size_t(0)) == before);
+  CHECK(cache.live == 0 && cache.bytes == 0);
+}
+
+double XmaAddAndTrimMs(rex::audio::XmaFrameCache& cache, uint32_t first_id) {
+  const auto start = std::chrono::steady_clock::now();
+  for (uint32_t i = 0; i < 20000; ++i) {
+    AddXmaFrame(cache, first_id + i);
+    CHECK(cache.Trim(1) > 0);
+  }
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+void test_xma_cache_trims_an_emptied_cache_as_fast_as_a_new_one() {
+  rex::audio::XmaFrameCache fresh, emptied;
+  constexpr uint32_t kFrames = 200000;
+  for (uint32_t id = 0; id < kFrames; ++id) AddXmaFrame(emptied, id);
+  emptied.Trim(~size_t(0));
+  CHECK(emptied.live == 0);
+  const double fresh_ms = XmaAddAndTrimMs(fresh, 0);
+  const double emptied_ms = XmaAddAndTrimMs(emptied, kFrames);
+  CHECK(emptied_ms < 20.0 * fresh_ms + 50.0);
+}
+
 int main() {
   test_strip_xmem_chunks();
   test_read_rpf_plain();
@@ -1247,6 +1357,10 @@ int main() {
   test_packed_mips_sit_on_4k_levels();
   test_packed_base_keeps_its_mips_at_the_base();
   test_range_cache_gives_memory_back();
+  test_xma_cache_evicts_the_oldest_frame_not_asked_for();
+  test_xma_cache_trim_survives_a_refused_allocation();
+  test_xma_cache_add_survives_a_refused_allocation();
+  test_xma_cache_trims_an_emptied_cache_as_fast_as_a_new_one();
   std::puts("ok");
   return 0;
 }

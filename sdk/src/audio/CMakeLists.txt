@@ -8,6 +8,7 @@ add_library(rexaudio OBJECT
     downmix.cpp
     xma_context.cpp
     xma_decoder.cpp
+    xma_frame_cache.cpp
     xma_register_file.cpp
     # NOP backend (always available)
     nop/nop_audio_system.cpp
