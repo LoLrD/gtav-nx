@@ -180,7 +180,7 @@ void WriteCvars(const Cvars& c) {
 }
 
 #if defined(__SWITCH__)
-constexpr Cvars kPortDefaults = {0.5, -1.0, 0.3, 0.8, 0.0, 0.5, 1, false, false, false, false, false, false, false, 1, 1.0};
+constexpr Cvars kPortDefaults = {0.5, 0.25, 0.3, 0.8, 0.0, 1.0, 1, false, false, false, false, false, false, false, 1, 1.0};
 
 void ResetGraphicsCvars() {
   Cvars defaults = kPortDefaults;
