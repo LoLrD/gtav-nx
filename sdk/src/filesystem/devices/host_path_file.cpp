@@ -621,7 +621,7 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
    */
   if (file_handle_ && entry && entry->is_read_only() && !wants_write &&
       (REXCVAR_GET(masseffect_io_cache_mb) > 0 || REXCVAR_GET(masseffect_io_ranges_mb) > 0)) {
-    cache_id_ = IdOfPath(entry->path());
+    cache_id_ = IdOfPath(entry->host_path().string());
   }
   // Block cache for streamed packages (block_cache.cpp, docs/streaming-io.md). Same read-only
   // condition: saves and profiles never get an id. 0 when the cache and its ghost are off.

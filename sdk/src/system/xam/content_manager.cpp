@@ -269,7 +269,8 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
     fs->RegisterDevice(std::move(device));
   } else {
     auto device = std::make_unique<rex::filesystem::HostPathDevice>(
-        device_path_, package_path, false, /*allow_share_delete=*/true);
+        device_path_, package_path, IsMarketplace(data.content_type), /*allow_share_delete=*/true,
+        false);
     device->Initialize();
     fs->RegisterDevice(std::move(device));
   }

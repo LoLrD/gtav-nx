@@ -212,7 +212,7 @@ std::filesystem::path HostPathDevice::PathIndex() const {
 }
 
 bool HostPathDevice::ActiveIndex() const {
-  return read_only_ && REXCVAR_GET(vfs_index);
+  return read_only_ && index_ && REXCVAR_GET(vfs_index);
 }
 
 namespace {

@@ -7,6 +7,10 @@
 #include <rex/audio/conversion.h>
 #include <rex/audio/xma/context.h>
 #include <rex/chrono/clock.h>
+#include <rex/cvar.h>
+#include <rex/filesystem/devices/host_path_device.h>
+#include <rex/filesystem/entry.h>
+#include <rex/filesystem/file.h>
 #include <rex/ppc/context.h>
 #include <rex/system_language.h>
 #include <rex/system/xam/content_manager.h>
@@ -1091,6 +1095,52 @@ void test_save_set_aside_until_closed() {
   fs::remove_all(root, ec);
 }
 
+void test_range_cache_keeps_devices_apart() {
+  using rex::X_STATUS;
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / "gtav_nx_range_test";
+  std::error_code ec;
+  fs::remove_all(root, ec);
+  rex::cvar::SetFlagByName("masseffect_io_window_kb", "0");
+  rex::cvar::SetFlagByName("masseffect_io_ranges_mb", "64");
+  rex::cvar::SetFlagByName("masseffect_io_ranges_min_kb", "32");
+  constexpr size_t kSize = 64 * 1024;
+  auto read_first = [&](const char* name, uint8_t fill) {
+    const fs::path dir = root / name;
+    fs::create_directories(dir);
+    std::ofstream(dir / "part.rpf", std::ios::binary) << std::string(kSize, char(fill));
+    rex::filesystem::HostPathDevice device(std::string("\\Device\\") + name, dir, true);
+    CHECK(device.Initialize());
+    rex::filesystem::File* file = nullptr;
+    CHECK(device.ResolvePath("part.rpf")->Open(rex::filesystem::FileAccess::kFileReadData, &file) ==
+          X_STATUS_SUCCESS);
+    std::vector<uint8_t> buffer(kSize);
+    size_t read = 0;
+    CHECK(file->ReadSync(buffer, 0, &read) == X_STATUS_SUCCESS);
+    file->Destroy();
+    return read == kSize ? buffer[kSize - 1] : uint8_t(0);
+  };
+  CHECK(read_first("A", 0x11) == 0x11);
+  CHECK(read_first("B", 0x22) == 0x22);
+  rex::cvar::SetFlagByName("masseffect_io_ranges_mb", "0");
+  fs::remove_all(root, ec);
+}
+
+void test_package_device_writes_no_index() {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / "gtav_nx_index_test";
+  std::error_code ec;
+  fs::remove_all(root, ec);
+  fs::create_directories(root / "00000002" / "PKG");
+  std::ofstream(root / "00000002" / "PKG" / "part.rpf", std::ios::binary) << "data";
+  rex::filesystem::HostPathDevice device("\\Device\\Content\\1\\", root / "00000002" / "PKG", true,
+                                         true, false);
+  CHECK(device.Initialize());
+  CHECK(device.ResolvePath("part.rpf") != nullptr);
+  CHECK(!fs::exists(root / "00000002" / "cache"));
+  fs::remove_all(root, ec);
+}
+
 void test_gamer_name() {
   CHECK(rex::GamerName("") == "User");
   CHECK(rex::GamerName("Adil") == "Adil");
@@ -1137,6 +1187,8 @@ int main() {
   test_timer_skips_missed_intervals();
   test_clock_cuts_a_nap();
   test_save_set_aside_until_closed();
+  test_range_cache_keeps_devices_apart();
+  test_package_device_writes_no_index();
   std::puts("ok");
   return 0;
 }

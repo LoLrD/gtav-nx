@@ -262,3 +262,9 @@ code generator and runtime changes of masseffect-nx. The third-party sources are
   XamBackgroundDownloadSetMode succeeds (from ketsui-nx and futari-nx).
 - `src/system/xthread.cpp`: CheckTitleTermination reads the global terminate flag first and the current thread only
   when the title is ending; it ran at every guest wait and read the thread pointer (a call on the Switch) each time.
+- `src/system/xam/content_manager.cpp`, `src/filesystem/devices/host_path_device.cpp`, `host_path_index.cpp`:
+  Marketplace content folders are mounted read-only and without a tree index (the index would land in a `cache`
+  folder beside the packages). GTA V's install parts part0-3.rpf live there and were mounted read-write, so none of
+  the read caches saw them: on the console 1434 of their reads went straight to the SD with a 512 MB range cache on.
+- `src/filesystem/devices/host_path_file.cpp`: the range and RAM cache id is keyed by the host path, as the block
+  cache already was; the device-relative path made two read-only devices with the same file name share cached bytes.

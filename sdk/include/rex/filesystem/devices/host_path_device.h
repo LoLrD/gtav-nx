@@ -40,7 +40,7 @@ StatsPaths ReadStatsPaths();
 class HostPathDevice : public Device {
  public:
   HostPathDevice(const std::string_view mount_path, const std::filesystem::path& host_path,
-                 bool read_only, bool allow_share_delete = false);
+                 bool read_only, bool allow_share_delete = false, bool index = true);
   ~HostPathDevice() override;
 
   bool Initialize() override;
@@ -78,6 +78,7 @@ class HostPathDevice : public Device {
   std::unique_ptr<Entry> root_entry_;
   bool read_only_;
   bool allow_share_delete_;
+  bool index_;
 };
 
 }  // namespace rex::filesystem
