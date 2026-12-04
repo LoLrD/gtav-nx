@@ -7453,6 +7453,8 @@ struct Backend::Impl {
   struct Writeback {
     uint32_t address;
     uint64_t offset, size;
+    uint32_t width, height, pitch, bpp_log2;
+    bool linear;
     uint32_t dest_bytes = 0, dest_epoch = 0, first_page = 0;
   };
   std::vector<Writeback> writebacks;
@@ -7501,7 +7503,8 @@ struct Backend::Impl {
     }
     for (size_t i = 0; i < ws.size(); i++)
       if (writeback_keep[i]) {
-        std::memcpy(mem->TranslatePhysical(ws[i].address), data + ws[i].offset, ws[i].size);
+        CopyGuestTexels(mem->TranslatePhysical(ws[i].address), data + ws[i].offset, ws[i].width, ws[i].height,
+                        ws[i].pitch, ws[i].bpp_log2, ws[i].linear);
         write_watch::Touch(ws[i].address, ws[i].size);  // a physical-view write: no fault to see it
       }
     const uint32_t epoch = g_writeback_epoch.load(std::memory_order_relaxed) + 1;
@@ -7633,7 +7636,7 @@ struct Backend::Impl {
       pending_writebacks.push_back({&r, address, offset, g});
     else
       WriteGuestLayout(list, r, g, writeback_buffer.get(), writeback_gpu + offset);
-    Writeback w{address, offset, g.size};
+    Writeback w{address, offset, g.size, r.width, r.height, g.pitch, g.bpp_log2, g.linear};
     NoteResolveDest(w, f, rc);
     writebacks.push_back(w);
   }

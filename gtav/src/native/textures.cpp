@@ -281,6 +281,28 @@ plume::RenderComponentMapping Swizzle(xenos::TextureFormat format, uint32_t swiz
 
 }  // namespace
 
+void CopyGuestTexels(uint8_t* to, const uint8_t* from, uint32_t width, uint32_t height, uint32_t pitch,
+                     uint32_t bpp_log2, bool linear) {
+  if (width == pitch && !(height & 31)) {
+    std::memcpy(to, from, size_t(pitch) * height << bpp_log2);
+    return;
+  }
+  const uint32_t run_texels = std::clamp(16u >> bpp_log2, 1u, 8u);
+  for (uint32_t y = 0; y < height; y++) {
+    if (linear) {
+      const size_t at = size_t(y) * pitch << bpp_log2;
+      std::memcpy(to + at, from + at, size_t(width) << bpp_log2);
+      continue;
+    }
+    for (uint32_t x = 0; x < width;) {
+      const uint32_t run = std::min(width - x, run_texels - (x & (run_texels - 1)));
+      const size_t at = size_t(rex::graphics::texture_util::GetTiledOffset2D(int32_t(x), int32_t(y), pitch, bpp_log2));
+      std::memcpy(to + at, from + at, size_t(run) << bpp_log2);
+      x += run;
+    }
+  }
+}
+
 uint32_t LocateGuestMips(const uint32_t words[6], GuestMip mips[16]) {
   xenos::xe_gpu_texture_fetch_t fetch = {};
   fetch.dword_0 = words[0];

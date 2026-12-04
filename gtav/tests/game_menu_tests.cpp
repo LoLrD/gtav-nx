@@ -17,6 +17,7 @@
 #include <rex/filesystem/devices/host_path_file.h>
 #include <rex/filesystem/entry.h>
 #include <rex/filesystem/file.h>
+#include <rex/graphics/pipeline/texture/util.h>
 #include <rex/ppc/context.h>
 #include <rex/system_language.h>
 #include <rex/system/xam/content_manager.h>
@@ -1209,6 +1210,32 @@ void test_packed_base_keeps_its_mips_at_the_base() {
   CHECK(mips[2].address == 0x10000000 && mips[2].x_blocks == 4 && mips[2].y_blocks == 0);
 }
 
+void test_guest_texel_copy_leaves_the_rest_of_the_block_alone() {
+  struct Case {
+    uint32_t width, height, bpp_log2;
+    bool linear;
+  };
+  const Case cases[] = {{1, 1, 3, false},  {1, 1, 3, true},    {1, 1, 2, false},   {16, 9, 3, false},
+                        {40, 23, 3, false}, {40, 23, 2, true},  {40, 23, 1, false},  {33, 65, 2, false},
+                        {128, 128, 2, true}, {128, 128, 2, false}, {96, 64, 3, false}, {100, 32, 0, false}};
+  for (const Case& c : cases) {
+    const uint32_t pitch = (c.width + 31) & ~31u;
+    const size_t size = size_t(pitch) * ((c.height + 31) & ~31u) << c.bpp_log2;
+    std::vector<uint8_t> block(size, 0xAA), from(size, 0x55), texel(size, 0);
+    for (uint32_t y = 0; y < c.height; y++)
+      for (uint32_t x = 0; x < c.width; x++) {
+        const size_t at = c.linear ? (size_t(y) * pitch + x) << c.bpp_log2
+                                   : size_t(rex::graphics::texture_util::GetTiledOffset2D(int32_t(x), int32_t(y), pitch,
+                                                                                          c.bpp_log2));
+        CHECK(at + (size_t(1) << c.bpp_log2) <= size);
+        std::fill_n(texel.begin() + at, size_t(1) << c.bpp_log2, uint8_t(1));
+      }
+    CHECK(size_t(std::count(texel.begin(), texel.end(), uint8_t(1))) == (size_t(c.width) * c.height << c.bpp_log2));
+    gtav::native::CopyGuestTexels(block.data(), from.data(), c.width, c.height, pitch, c.bpp_log2, c.linear);
+    for (size_t i = 0; i < size; i++) CHECK(block[i] == (texel[i] ? 0x55 : 0xAA));
+  }
+}
+
 void test_range_cache_gives_memory_back() {
   using rex::X_STATUS;
   namespace fs = std::filesystem;
@@ -1650,6 +1677,7 @@ int main() {
   test_full_sample_mask_needs_no_discard();
   test_partial_sample_mask_keeps_live_bits_and_sample_count();
   test_empty_sample_mask_draws_nothing();
+  test_guest_texel_copy_leaves_the_rest_of_the_block_alone();
   std::puts("ok");
   return 0;
 }

@@ -33,6 +33,9 @@ struct GuestMip {
 
 uint32_t LocateGuestMips(const uint32_t words[6], GuestMip mips[16]);
 
+void CopyGuestTexels(uint8_t* to, const uint8_t* from, uint32_t width, uint32_t height, uint32_t pitch,
+                     uint32_t bpp_log2, bool linear);
+
 // Decodes the 2D texture a fetch constant describes (mip chain untiled, endian-swapped,
 // unsupported formats converted), or the base level of a 3D texture. Returns false for anything
 // not handled yet (cube, stacked, unknown formats); the caller binds a null texture instead.
