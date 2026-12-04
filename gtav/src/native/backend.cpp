@@ -7363,6 +7363,7 @@ struct Backend::Impl {
       case RenderFormat::R8G8B8A8_UNORM: g->mode = 1, g->bpp_log2 = 2; break;
       case RenderFormat::R32_FLOAT: g->mode = 2, g->bpp_log2 = 2; break;
       case RenderFormat::R16G16_FLOAT: g->mode = 3, g->bpp_log2 = 2; break;
+      case RenderFormat::R32G32_FLOAT: g->mode = 4, g->bpp_log2 = 3; break;
       default: return false;
     }
     const uint32_t* w = r.fetch_words;
