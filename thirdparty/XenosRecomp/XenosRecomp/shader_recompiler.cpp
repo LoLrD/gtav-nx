@@ -2302,6 +2302,23 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     indent();
                     out += "}";
 
+                    indent();
+                    out += "[branch] if (g_SpecConstants() & SPEC_CONSTANT_SAMPLE_MASK)";
+                    indent();
+                    out += '{';
+                    indent();
+                    out += "\tuint sampleMask = g_SampleMask;\n";
+                    indent();
+                    out += "\tuint2 maskPos = uint2(iPos.xy);\n";
+                    indent();
+                    out += "\tuint2 maskBlock = (maskPos >> 1) & 1;\n";
+                    indent();
+                    out += "\tuint maskSample = (sampleMask & 0x20000) ? (maskBlock.x | (maskBlock.y << 1)) : ((sampleMask >> 16) & (maskBlock.x ^ maskBlock.y));\n";
+                    indent();
+                    out += "\tclip(((sampleMask >> ((((maskPos.x & 1) | ((maskPos.y & 1) << 1)) << 2) + maskSample)) & 1) ? 1.0 : -1.0);\n";
+                    indent();
+                    out += '}';
+
                     // GTA V: RB_COLORCONTROL alpha-to-mask without MSAA (g_AlphaToMask = offsets
                     // | 0x100): the Xenos 2x2 dither, a pixel survives when alpha >= 1 - offset/4
                     // with its quad position's 2-bit offset, index = y low bit | x high bit (Xenia's 1-sample path).

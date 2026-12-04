@@ -9,6 +9,7 @@
 #define SPEC_CONSTANT_KILL_SKIP             (1 << 13)
 #define SPEC_CONSTANT_BLEND_SKIP            (1 << 5)
 #define SPEC_CONSTANT_ALPHA_TO_MASK         (1 << 6)
+#define SPEC_CONSTANT_SAMPLE_MASK           (1 << 7)
 #define SPEC_CONSTANT_UNUSED_COLOR_SHIFT    16
 #define SPEC_CONSTANT_TEXCOORD_MASK32       (1 << 14)
 #define SPEC_CONSTANT_TEXTURE_SIZE          (1 << 11)
@@ -66,6 +67,7 @@ struct XenosConstantsShared { uint4 v[128]; };
 #define g_NdcScale                 (XENOS_UBO ? XENOS_SHARED_FLOAT2(536) : vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 536))
 #define g_NdcOffset                (XENOS_UBO ? XENOS_SHARED_FLOAT2(544) : vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 544))
 #define g_AlphaFunc                (XENOS_UBO ? XENOS_SHARED_UINT(552) : vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 552))
+#define g_SampleMask               (XENOS_UBO ? XENOS_SHARED_UINT(556) : vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 556))
 #define g_ColorScale(INDEX)        (XENOS_UBO ? asfloat(g_UboShared.v[35 + (INDEX)]) : vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 560 + (INDEX) * 16))
 // Host pixels per guest pixel, inverted (render scale below 1): vPos stays in guest pixels.
 #ifdef GTAV_DEKO3D
@@ -87,6 +89,7 @@ struct XenosConstantsShared { uint4 v[128]; };
     float2 g_NdcScale : packoffset(c33.z); \
     float2 g_NdcOffset : packoffset(c34.x); \
     uint g_AlphaFunc : packoffset(c34.z); \
+    uint g_SampleMask : packoffset(c34.w); \
     float4 g_ColorScaleArray[4] : packoffset(c35);
 
 uint g_SpecConstants();
