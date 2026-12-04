@@ -1169,6 +1169,18 @@ void test_packed_mips_sit_on_4k_levels() {
   CHECK(ranges[2] == 0x173BC000 && ranges[2] + ranges[3] > 0x173BD000);
 }
 
+void test_packed_base_keeps_its_mips_at_the_base() {
+  const uint32_t words[6] = {0x80400002, 0x10000086, 0x0001E00F, 0x00000000, 0x00000100, 0x10002A00};
+  gtav::native::GuestMip mips[16];
+  CHECK(gtav::native::LocateGuestMips(words, mips) == 5);
+  CHECK(mips[0].address == 0x10000000 && mips[0].x_blocks == 16 && mips[0].y_blocks == 0);
+  CHECK(mips[1].address == 0x10000000 && mips[1].x_blocks == 8 && mips[1].y_blocks == 0);
+  CHECK(mips[4].address == 0x10000000 && mips[4].x_blocks == 0 && mips[4].y_blocks == 4);
+  const uint32_t no_mip_address[6] = {0x80400002, 0x10000086, 0x0001E00F, 0x00000000, 0x00000100, 0x00000A00};
+  CHECK(gtav::native::LocateGuestMips(no_mip_address, mips) == 5);
+  CHECK(mips[2].address == 0x10000000 && mips[2].x_blocks == 4 && mips[2].y_blocks == 0);
+}
+
 int main() {
   test_strip_xmem_chunks();
   test_read_rpf_plain();
@@ -1205,6 +1217,7 @@ int main() {
   test_range_cache_keeps_devices_apart();
   test_package_device_writes_no_index();
   test_packed_mips_sit_on_4k_levels();
+  test_packed_base_keeps_its_mips_at_the_base();
   std::puts("ok");
   return 0;
 }

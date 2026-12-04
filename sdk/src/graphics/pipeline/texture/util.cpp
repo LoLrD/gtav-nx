@@ -70,6 +70,10 @@ void GetSubresourcesFromFetchConstant(const xenos::xe_gpu_texture_fetch_t& fetch
 
   uint32_t base_page = fetch.base_address & 0x1FFFF;
   uint32_t mip_page = fetch.mip_address & 0x1FFFF;
+  if (base_page != 0 && fetch.packed_mips && fetch.dimension != xenos::DataDimension::k1D &&
+      GetPackedMipLevel(width_minus_1 + 1, height_minus_1 + 1) == 0) {
+    mip_page = base_page;
+  }
 
   uint32_t mip_min_level, mip_max_level;
   // Not taking mip_filter == kBaseMap into account for mip_max_level because
@@ -154,10 +158,11 @@ bool GetPackedMipOffset(uint32_t width, uint32_t height, uint32_t depth,
   }
   uint32_t packed_mip_base = (log2_size > 4) ? (log2_size - 4) : 0;
   uint32_t packed_mip = mip - packed_mip_base;
+  bool is_wide = log2_width > std::max(log2_height, uint32_t(1));
 
   // Find the block offset of the mip.
   if (packed_mip < 3) {
-    if (log2_width > log2_height) {
+    if (is_wide) {
       // Wider than tall. Laid out vertically.
       x_blocks = 0;
       y_blocks = 16 >> packed_mip;
@@ -169,7 +174,7 @@ bool GetPackedMipOffset(uint32_t width, uint32_t height, uint32_t depth,
     z_blocks = 0;
   } else {
     uint32_t offset;
-    if (log2_width > log2_height) {
+    if (is_wide) {
       // Wider than tall. Laid out horizontally.
       offset = (1 << (log2_width - packed_mip_base)) >> (packed_mip - 2);
       x_blocks = offset;

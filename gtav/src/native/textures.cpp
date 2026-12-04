@@ -298,8 +298,12 @@ uint32_t LocateGuestMips(const uint32_t words[6], GuestMip mips[16]) {
     return 0;
   const uint32_t width = info.width + 1, height = info.height + 1;
   const uint32_t bpb = pre->bytes_per_block();
-  const uint32_t max_level =
-      info.memory.mip_address ? std::min(info.mip_max_level, rex::log2_floor(std::max(width, height))) : 0;
+  const bool packed_base =
+      info.has_packed_mips && rex::graphics::texture_util::GetPackedMipLevel(width, height) == 0;
+  const uint32_t mip_base = packed_base ? info.memory.base_address : info.memory.mip_address;
+  const uint32_t wanted_level =
+      packed_base ? std::max(uint32_t(fetch.mip_min_level), uint32_t(fetch.mip_max_level)) : info.mip_max_level;
+  const uint32_t max_level = mip_base ? std::min(wanted_level, rex::log2_floor(std::max(width, height))) : 0;
   const auto layout = rex::graphics::texture_util::GetGuestTextureLayout(
       info.dimension, fetch.pitch, width, height, 1, info.is_tiled, info.format, info.has_packed_mips, true,
       max_level);
@@ -312,7 +316,7 @@ uint32_t LocateGuestMips(const uint32_t words[6], GuestMip mips[16]) {
       mip.size = info.memory.base_size;
     } else {
       const uint32_t stored = std::min(m, layout.packed_level);
-      mip.address = info.memory.mip_address + layout.mip_offsets_bytes[stored];
+      mip.address = mip_base + layout.mip_offsets_bytes[stored];
       mip.pitch_blocks = layout.mips[stored].row_pitch_bytes / bpb;
       mip.size = layout.mips[stored].level_data_extent_bytes;
     }
@@ -329,6 +333,7 @@ static uint32_t GuestMipBytes(const uint32_t words[6], const rex::graphics::Text
   GuestMip mips[16];
   const uint32_t levels = LocateGuestMips(words, mips);
   if (!levels) return info.memory.mip_size;
+  if (levels < 2 || mips[1].address != info.memory.mip_address) return 0;
   uint32_t end = info.memory.mip_address;
   for (uint32_t m = 1; m < levels; m++) end = std::max(end, mips[m].address + mips[m].size);
   return end - info.memory.mip_address;
