@@ -677,8 +677,8 @@ static void FenceReached(uint32_t value) {
       bool copied = true;
       try {
         SnapshotDrawData(c.d, [&](const uint8_t* data, uint32_t size) {
-          uint32_t at = uint32_t(arena.size());
-          std::memcpy(arena.Grow(size), data, size);
+          uint32_t at;
+          std::memcpy(arena.Grow(size, &at), data, size);
           return at;
         });
       } catch (const std::bad_alloc&) {
@@ -820,8 +820,8 @@ static uint32_t PushFetch(const uint8_t* src, uint32_t mask, const uint32_t* pre
     if (same) return *previous;
   }
   g_copy_bytes[0][1] += bytes;
-  const uint32_t at = uint32_t(g_packet.arena.size());
-  uint8_t* dst = g_packet.arena.Grow(kFetchSize);
+  uint32_t at;
+  uint8_t* dst = g_packet.arena.Grow(kFetchSize, &at);
   for (uint32_t m = mask; m; m &= m - 1) {
     const uint32_t slot = kSlot * uint32_t(std::countr_zero(m));
     std::memcpy(dst + slot, src + slot, kSlot);
@@ -881,7 +881,7 @@ static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive
       g_copy_bytes[3][1] += kRegShadowSize;
       d.regs = g_packet.Push(src, kRegShadowSize);
       if (mode_lags) {
-        uint8_t* shadow = g_packet.arena.data() + d.regs;
+        uint8_t* shadow = g_packet.arena.At(d.regs);
         uint32_t mode = xenos_regs::Read(shadow, xenos_regs::RB_MODECONTROL);
         xenos_regs::Write(shadow, xenos_regs::RB_MODECONTROL, (mode & ~7u) | 4);
       }
@@ -925,8 +925,8 @@ static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive
       if (same) return *previous;
     }
     g_copy_bytes[1 + bank][1] += bytes;
-    uint32_t at = uint32_t(g_packet.arena.size());
-    uint8_t* dst = g_packet.arena.Grow(kAluSize);
+    uint32_t at;
+    uint8_t* dst = g_packet.arena.Grow(kAluSize, &at);
     for (const auto& run : use.runs) std::memcpy(dst + 16 * run.first, src + 16 * run.first, 16 * run.count);
     return at;
   };
@@ -1076,7 +1076,7 @@ static bool MergeInline(uint32_t index, const uint8_t* data) {
       p.depth_stencil != d.depth_stencil || std::memcmp(p.render_targets, d.render_targets, sizeof(d.render_targets)) ||
       std::memcmp(p.elements, d.elements, d.element_count * sizeof(VertexElement)) ||
       std::memcmp(&p.streams[1], &d.streams[1], (kMaxStreams - 1) * sizeof(StreamBinding)) ||
-      !SameDrawRegisters(g_packet.arena.data() + p.regs, g_packet.arena.data() + d.regs))
+      !SameDrawRegisters(g_packet.At(p.regs), g_packet.At(d.regs)))
     return false;
   const uint64_t frame = GuestFrame();
   const bool merged = g_inline_merge.frame == frame && g_inline_merge.draw == target;
@@ -1086,9 +1086,9 @@ static bool MergeInline(uint32_t index, const uint8_t* data) {
   const uint32_t bytes = (held + added) * stride;
   if (!merged || bytes > g_inline_merge.capacity) {
     const uint32_t capacity = std::max(bytes * 2, 2048u);
-    const uint32_t at = uint32_t(g_packet.arena.size());
-    uint8_t* dst = g_packet.arena.Grow(capacity);
-    const uint8_t* src = g_packet.arena.data() + p.inline_vertices;
+    uint32_t at;
+    uint8_t* dst = g_packet.arena.Grow(capacity, &at);
+    const uint8_t* src = g_packet.At(p.inline_vertices);
     if (merged)
       std::memcpy(dst, src, size_t(held) * stride);
     else
@@ -1096,7 +1096,7 @@ static bool MergeInline(uint32_t index, const uint8_t* data) {
     p.inline_vertices = at;
     g_inline_merge = {frame, target, capacity};
   }
-  AppendList(g_packet.arena.data() + p.inline_vertices + size_t(held) * stride, data, d.primitive, d.count, stride);
+  AppendList(g_packet.arena.At(p.inline_vertices) + size_t(held) * stride, data, d.primitive, d.count, stride);
   p.primitive = 4;
   p.count = held + added;
   p.inline_size = bytes;

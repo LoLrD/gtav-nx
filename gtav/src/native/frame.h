@@ -187,8 +187,8 @@ class ByteArena {
     return *this;
   }
   ~ByteArena() { Release(); }
-  uint8_t* data() { return buf_.get(); }
-  const uint8_t* data() const { return buf_.get(); }
+  uint8_t* At(uint32_t offset) { return buf_.get() + offset; }
+  const uint8_t* At(uint32_t offset) const { return buf_.get() + offset; }
   size_t size() const { return size_; }
   void clear() { size_ = 0; }
   void Recycle() {
@@ -204,7 +204,8 @@ class ByteArena {
     cap_ = cap;
   }
   void Shrink(size_t n) { size_ -= std::min(n, size_); }
-  uint8_t* Grow(size_t n) {
+  uint8_t* Grow(size_t n, uint32_t* at) {
+    *at = uint32_t(size_);
     if (size_ + n > cap_) {
       constexpr size_t kStep = size_t(1) << 20;
       const size_t need = size_ + n;
@@ -249,8 +250,8 @@ struct FramePacket {
   uint32_t end_fence = 0;  // the device's next GPU fence value at Swap: every fence below it was issued in the frame
 
   uint32_t Push(const void* data, uint32_t size) {
-    uint32_t at = uint32_t(arena.size());
-    std::memcpy(arena.Grow(size), data, size);
+    uint32_t at;
+    std::memcpy(arena.Grow(size, &at), data, size);
     return at;
   }
   // Empties the packet but keeps every buffer's capacity for the next frame.
@@ -267,7 +268,7 @@ struct FramePacket {
     end_fence = 0;
   }
   const uint8_t* At(uint32_t offset) const {
-    return offset & kFenceBit ? fence_arena.data() + (offset & ~kFenceBit) : arena.data() + offset;
+    return offset & kFenceBit ? fence_arena.At(offset & ~kFenceBit) : arena.At(offset);
   }
 };
 
