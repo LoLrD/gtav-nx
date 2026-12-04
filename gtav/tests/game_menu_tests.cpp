@@ -10,6 +10,7 @@
 #include <rex/chrono/clock.h>
 #include <rex/cvar.h>
 #include <rex/filesystem/devices/host_path_device.h>
+#include <rex/filesystem/devices/host_path_file.h>
 #include <rex/filesystem/entry.h>
 #include <rex/filesystem/file.h>
 #include <rex/ppc/context.h>
@@ -1181,6 +1182,33 @@ void test_packed_base_keeps_its_mips_at_the_base() {
   CHECK(mips[2].address == 0x10000000 && mips[2].x_blocks == 4 && mips[2].y_blocks == 0);
 }
 
+void test_range_cache_gives_memory_back() {
+  using rex::X_STATUS;
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / "gtav_nx_range_trim_test";
+  std::error_code ec;
+  fs::remove_all(root, ec);
+  fs::create_directories(root);
+  rex::cvar::SetFlagByName("masseffect_io_window_kb", "0");
+  rex::cvar::SetFlagByName("masseffect_io_ranges_mb", "64");
+  rex::cvar::SetFlagByName("masseffect_io_ranges_min_kb", "32");
+  rex::filesystem::TrimRangeCache(~0ull);
+  constexpr size_t kSize = 64 * 1024;
+  std::ofstream(root / "part.rpf", std::ios::binary) << std::string(kSize, char(0x33));
+  rex::filesystem::HostPathDevice device("\\Device\\T", root, true);
+  CHECK(device.Initialize());
+  rex::filesystem::File* file = nullptr;
+  CHECK(device.ResolvePath("part.rpf")->Open(rex::filesystem::FileAccess::kFileReadData, &file) == X_STATUS_SUCCESS);
+  std::vector<uint8_t> buffer(kSize);
+  size_t read = 0;
+  CHECK(file->ReadSync(buffer, 0, &read) == X_STATUS_SUCCESS);
+  file->Destroy();
+  CHECK(rex::filesystem::TrimRangeCache(1) == kSize);
+  CHECK(rex::filesystem::TrimRangeCache(1) == 0);
+  rex::cvar::SetFlagByName("masseffect_io_ranges_mb", "0");
+  fs::remove_all(root, ec);
+}
+
 int main() {
   test_strip_xmem_chunks();
   test_read_rpf_plain();
@@ -1218,6 +1246,7 @@ int main() {
   test_package_device_writes_no_index();
   test_packed_mips_sit_on_4k_levels();
   test_packed_base_keeps_its_mips_at_the_base();
+  test_range_cache_gives_memory_back();
   std::puts("ok");
   return 0;
 }

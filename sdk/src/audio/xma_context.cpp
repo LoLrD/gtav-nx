@@ -556,6 +556,16 @@ std::string FrameCacheReport() {
 
 }  // namespace
 
+uint64_t TrimXmaFrameCache(uint64_t bytes) {
+  FrameCache& c = Cache();
+  std::unique_lock<std::mutex> lock(c.mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return 0;
+  const size_t before = c.bytes;
+  while (before - c.bytes < bytes && EvictOne(c)) {
+  }
+  return before - c.bytes;
+}
+
 void XmaContext::CacheKeepPrev(const uint8_t* data, uint32_t size, uint64_t hash) {
   static_assert(sizeof(cache_prev_packet_) >= sizeof(xma_frame_) + AV_INPUT_BUFFER_PADDING_SIZE);
   std::memcpy(cache_prev_packet_.data(), data, size);

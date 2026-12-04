@@ -152,4 +152,6 @@ class HostPathFile : public File {
   uint32_t trace_tag_ = 0;
 };
 
+uint64_t TrimRangeCache(uint64_t bytes);
+
 }  // namespace rex::filesystem

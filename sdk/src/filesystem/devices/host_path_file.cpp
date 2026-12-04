@@ -941,4 +941,23 @@ X_STATUS HostPathFile::SetLength(size_t length) {
   }
 }
 
+uint64_t TrimRangeCache(uint64_t bytes) {
+  std::unique_lock<std::mutex> lock(g_ranges_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return 0;
+  uint64_t freed = 0;
+  while (freed < bytes && !g_ranges.empty()) {
+    size_t old = 0;
+    for (size_t i = 1; i < g_ranges.size(); ++i) {
+      if (g_ranges[i].usage < g_ranges[old].usage) old = i;
+    }
+    freed += g_ranges[old].data->size();
+    g_ranges_bytes -= g_ranges[old].data->size();
+    g_ranges.erase(g_ranges.begin() + static_cast<ptrdiff_t>(old));
+    g_ranges_evictions.fetch_add(1, std::memory_order_relaxed);
+  }
+  g_ranges_inputs.store(g_ranges.size(), std::memory_order_relaxed);
+  g_ranges_bytes_live.store(g_ranges_bytes, std::memory_order_relaxed);
+  return freed;
+}
+
 }  // namespace rex::filesystem

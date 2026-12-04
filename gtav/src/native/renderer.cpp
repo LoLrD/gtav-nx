@@ -11,6 +11,7 @@
 #include "controls.h"
 #include "paths.h"
 #include "shader_compiler.h"
+#include "memory_guard.h"
 #include "stats.h"
 
 #include <plume_render_interface.h>
@@ -923,6 +924,7 @@ class Renderer {
       return false;
     }
 #endif
+    InstallOutOfMemoryHandler();
 #ifdef PLUME_DEKO3D
     {
       plume::SetDeko3DLogCallback([](const char* message) { REXLOG_INFO("[deko3d] {}", message); });

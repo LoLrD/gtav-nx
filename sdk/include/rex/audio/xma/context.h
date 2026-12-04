@@ -425,4 +425,6 @@ class XmaContext {
   uint8_t pending_start_skip_ = 0;
 };
 
+uint64_t TrimXmaFrameCache(uint64_t bytes);
+
 }  // namespace rex::audio
