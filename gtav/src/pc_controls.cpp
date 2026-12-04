@@ -48,10 +48,12 @@ void RexSwitchPerfStop(void);
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <bit>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -325,6 +327,34 @@ void LoadBench(std::chrono::steady_clock::time_point now) {
   }
   gtav::native::GateAbSweep();
   REXLOG_INFO("[bench] {}: {} lines", REXCVAR_GET(gtav_bench_script), g_bench.lines.size());
+}
+
+std::string TakeDebugCommand() {
+  static std::mutex mutex;
+  static std::deque<std::string> lines;
+  static const bool poller = [] {
+    std::thread([] {
+      const auto path = gtav::native::ExeDir() / "logs" / "native_cmd";
+      for (;;) {
+        std::error_code ec;
+        if (std::filesystem::exists(path, ec)) {
+          std::string line;
+          std::getline(std::ifstream(path), line);
+          std::filesystem::remove(path, ec);
+          std::lock_guard lock(mutex);
+          lines.push_back(std::move(line));
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+      }
+    }).detach();
+    return true;
+  }();
+  (void)poller;
+  std::lock_guard lock(mutex);
+  if (lines.empty()) return {};
+  std::string line = std::move(lines.front());
+  lines.pop_front();
+  return line;
 }
 
 std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock::time_point now) {
@@ -610,17 +640,8 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     rex::input::nx::SetGyroAiming((Call(ctx, base, sub_82C8FF98, {}) & 0xFF) || (Call(ctx, base, sub_82C770B0, {}) & 0xFF));
 #endif
     if (REXCVAR_GET(gtav_debug_commands)) {
-      static auto next = now;
       const auto path = gtav::native::ExeDir() / "logs" / "native_cmd";
-      std::string line;
-      if (now >= next) {
-        next = now + std::chrono::seconds(1);
-        std::error_code ec;
-        if (std::filesystem::exists(path, ec)) {
-          std::getline(std::ifstream(path), line);
-          std::filesystem::remove(path, ec);
-        }
-      }
+      std::string line = TakeDebugCommand();
       if (line.empty() && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
       {
         if (!line.empty()) {
