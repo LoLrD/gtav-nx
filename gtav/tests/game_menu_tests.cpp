@@ -1408,6 +1408,55 @@ void test_frame_arena_does_not_ask_again_for_what_was_refused() {
   CHECK(!refused(kLarge));
 }
 
+void test_frame_arena_keeps_every_piece_through_random_frames() {
+  gtav::native::ByteArena arena;
+  std::mt19937 rng(20261205);
+  struct Piece {
+    uint32_t at, size;
+    uint8_t seed;
+  };
+  auto fill = [](uint8_t* p, uint32_t size, uint8_t seed) {
+    for (uint32_t i = 0; i < size; i += 61) p[i] = uint8_t(seed + i);
+    p[size - 1] = uint8_t(seed ^ 0x5A);
+  };
+  auto holds = [](const uint8_t* p, uint32_t size, uint8_t seed) {
+    for (uint32_t i = 0; i + 1 < size; i += 61)
+      if (p[i] != uint8_t(seed + i)) return false;
+    return p[size - 1] == uint8_t(seed ^ 0x5A);
+  };
+  bool intact = true, apart = true;
+  for (int frame = 0; frame < 60; ++frame) {
+    std::vector<Piece> pieces;
+    const int count = 200 + int(rng() % 400);
+    for (int i = 0; i < count; ++i) {
+      const bool rewind = rng() % 16 == 0;
+      const gtav::native::ByteArena::Position mark = arena.Mark();
+      const size_t kept = pieces.size();
+      const int burst = rewind ? 1 + int(rng() % 40) : 1;
+      for (int b = 0; b < burst; ++b) {
+        const uint32_t roll = rng() % 100;
+        const uint32_t size = roll < 80 ? 16 + rng() % 8192 : roll < 97 ? 8192 + rng() % 300000 : 900000 + rng() % 3000000;
+        Piece piece{0, size, uint8_t(rng())};
+        fill(arena.Grow(size, &piece.at), size, piece.seed);
+        pieces.push_back(piece);
+      }
+      if (rewind) {
+        arena.Rewind(mark);
+        pieces.resize(kept);
+      }
+    }
+    size_t total = 0;
+    for (const Piece& piece : pieces) {
+      intact = intact && holds(arena.At(piece.at), piece.size, piece.seed);
+      total += piece.size;
+    }
+    apart = apart && arena.size() == total;
+    arena.Recycle();
+  }
+  CHECK(intact);
+  CHECK(apart);
+}
+
 uint32_t SwitchSetting(const std::string& name) {
   std::ifstream in(std::filesystem::path(__FILE__).parent_path().parent_path() / "gtav_switch.toml");
   const std::string prefix = name + " = ";
@@ -1554,6 +1603,7 @@ int main() {
   test_frame_arena_rewind_takes_back_the_pieces_after_a_mark();
   test_frame_arena_keeps_its_pieces_when_a_block_is_refused();
   test_frame_arena_does_not_ask_again_for_what_was_refused();
+  test_frame_arena_keeps_every_piece_through_random_frames();
   std::puts("ok");
   return 0;
 }
