@@ -130,10 +130,6 @@ REXCVAR_DEFINE_INT32(gtav_native_texture_recheck_frames, 30, "GTAV",
 #endif
 REXCVAR_DEFINE_INT32(gtav_native_texture_sample_frames, GTAV_TEXTURE_SAMPLE_FRAMES_DEFAULT, "GTAV",
                      "Frames between the sampled checks of a large cached texture (1: every frame it is used)");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_upload_ring_cached, true, "GTAV",
-                    "deko3d: the per-frame upload ring (shader constants, converted inline vertices) in CPU-cached "
-                    "memory, cleaned for the GPU after each frame's writes; false = uncached write-combined memory with "
-                    "nothing to clean (read when the ring's chunks are created)");
 REXCVAR_DEFINE_INT32(gtav_native_texture_stable_frames, 1, "GTAV",
                      "Frames between the checks of a cached texture whose guest bytes never changed in its last 8 "
                      "checks (1: every frame it is used; one change makes it checked every frame for good)");
@@ -1857,10 +1853,6 @@ inline RenderBufferFlags UploadFlags(RenderBufferFlags flags) {
   return g_deko3d ? flags | RenderBufferFlag::HOST_CACHED : flags;
 }
 
-inline RenderBufferFlags RingFlags(RenderBufferFlags flags) {
-  return REXCVAR_GET(gtav_deko3d_upload_ring_cached) ? UploadFlags(flags) : flags;
-}
-
 inline void PublishBuffer(RenderBuffer* buffer, uint64_t begin, uint64_t end) {
   if (!g_deko3d || end <= begin) return;
   const RenderRange range(begin, end);
@@ -1898,8 +1890,8 @@ struct UploadRing {
     while (chunks.size() <= chunk) {
       Chunk c;
       c.buffer = device->createBuffer(RenderBufferDesc::UploadBuffer(
-          g_upload_chunk, RingFlags(RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX |
-                                    RenderBufferFlag::DEVICE_ADDRESSABLE)));
+          g_upload_chunk, RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX |
+                              RenderBufferFlag::DEVICE_ADDRESSABLE));
       c.cpu = static_cast<uint8_t*>(c.buffer->map());
       c.gpu = c.buffer->getDeviceAddress();
       chunks.push_back(std::move(c));

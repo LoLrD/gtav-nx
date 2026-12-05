@@ -135,22 +135,6 @@ REXCVAR_DEFINE_STRING(gtav_native_device, "NVIDIA", "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_native_probe_front, false, "GTAV",
                     "Native renderer: gtav_native_probe_frame captures the front buffer of every frame instead of one "
                     "resolve every fourth frame");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_break_dual_issue, true, "GTAV",
-                    "deko3d: loaded shaders issue one instruction at a time (uam's dual-issue pairs made the sky dome "
-                    "flicker); applies to shaders loaded after it changes");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_descriptor_cache, true, "GTAV",
-                    "deko3d (live): a sampled image descriptor is built once per view and copied at later writes");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_relaxed_descriptor_counters, true, "GTAV",
-                    "deko3d (live): descriptor writes are counted with relaxed atomics");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_texture_skip, true, "GTAV",
-                    "deko3d (live): texture binding is skipped for a draw whose pipeline, descriptors and texture words "
-                    "are those of its last run");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_vertex_dedupe, true, "GTAV",
-                    "deko3d (live): only the vertex buffer slots whose range changed are bound");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_merge_barriers, true, "GTAV",
-                    "deko3d (live): barriers with no GPU work between them become one");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_lean_barriers, true, "GTAV",
-                    "deko3d (live): a transition into a written layout keeps the texture cache");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_lean_barrier_skip, false, "GTAV",
                     "deko3d (live): a barrier into a written layout is not recorded when nothing ran since the last wait");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_data_only_invalidate, false, "GTAV",
@@ -159,20 +143,12 @@ REXCVAR_DEFINE_BOOL(gtav_deko3d_same_targets_kept, false, "GTAV",
                     "deko3d (live): binding the framebuffer that is bound already does nothing");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_depth_compression, false, "GTAV",
                     "deko3d: compressed depth targets, decompressed before they are sampled (read when the device is made)");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_zcull, false, "GTAV",
-                    "deko3d: hierarchical depth culling in the queue (read when the device is made)");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_gpu_region, false, "GTAV",
                     "deko3d: GPU memory blocks from a region of their own at the heap's top instead of among the "
                     "heap's small allocations (read when the device is made)");
 REXCVAR_DEFINE_INT32(gtav_deko3d_gpu_region_reserve_mb, 32, "GTAV",
                      "deko3d, with --gtav_deko3d_gpu_region: heap room above the allocator's break that the region "
                      "leaves to everything else (read when the device is made)");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_cached_commands, false, "GTAV",
-                    "deko3d (live, at each list begun): command memory CPU-cached and cleaned before submission");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_tiled_cache, false, "GTAV",
-                    "deko3d (live, at each list begun): Maxwell's tiled caching (binning) on");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_present_compression, true, "GTAV",
-                    "deko3d: swapchain images with hardware compression (read when the swapchain is made)");
 REXCVAR_DEFINE_STRING(gtav_native_spirv_dir, "", "GTAV",
                       "Directory of precompiled shaders (<vs|ps>_<hash>.spv); default derive/native/census1/spirv");
 
@@ -940,8 +916,16 @@ class Renderer {
       deko_options_.depthCompression = REXCVAR_GET(gtav_deko3d_depth_compression);
       deko_options_.depthResolve = deko_options_.depthCompression;
       deko_options_.depthResolveLazy = deko_options_.depthCompression;
-      deko_options_.zcull = REXCVAR_GET(gtav_deko3d_zcull);
-      deko_options_.presentCompression = REXCVAR_GET(gtav_deko3d_present_compression);
+      deko_options_.zcull = true;
+      deko_options_.presentCompression = false;
+      deko_options_.breakDualIssue = true;
+      deko_options_.cachedCommands = true;
+      deko_options_.descriptorCache = true;
+      deko_options_.relaxedDescriptorCounters = true;
+      deko_options_.mergeBarriers = true;
+      deko_options_.leanBarriers = true;
+      plume::Deko3DSetTextureSkip(true);
+      plume::Deko3DSetVertexBufferDedupe(true);
       ApplyDeko3DOptions(true);
       plume::Deko3DSetSwapChainSize(1280, 720);
       interface_ = plume::CreateDeko3DInterface();
@@ -2379,43 +2363,18 @@ class Renderer {
 #ifdef PLUME_DEKO3D
   plume::Deko3DOptions deko_options_;
   void ApplyDeko3DOptions(bool first) {
-    const bool merge = REXCVAR_GET(gtav_deko3d_merge_barriers), lean = REXCVAR_GET(gtav_deko3d_lean_barriers),
-               skip = REXCVAR_GET(gtav_deko3d_lean_barrier_skip), data = REXCVAR_GET(gtav_deko3d_data_only_invalidate),
-               kept = REXCVAR_GET(gtav_deko3d_same_targets_kept),
-               cache = REXCVAR_GET(gtav_deko3d_descriptor_cache),
-               relaxed = REXCVAR_GET(gtav_deko3d_relaxed_descriptor_counters),
-               tex_skip = REXCVAR_GET(gtav_deko3d_texture_skip), vtx_dedupe = REXCVAR_GET(gtav_deko3d_vertex_dedupe),
-               dual = REXCVAR_GET(gtav_deko3d_break_dual_issue),
-               cached = REXCVAR_GET(gtav_deko3d_cached_commands), tiled = REXCVAR_GET(gtav_deko3d_tiled_cache);
+    const bool skip = REXCVAR_GET(gtav_deko3d_lean_barrier_skip), data = REXCVAR_GET(gtav_deko3d_data_only_invalidate),
+               kept = REXCVAR_GET(gtav_deko3d_same_targets_kept);
     plume::Deko3DOptions& o = deko_options_;
-    if (!first && o.mergeBarriers == merge && o.leanBarriers == lean && o.leanBarrierSkip == skip &&
-        o.dataOnlyInvalidate == data && o.sameTargetsKept == kept && o.descriptorCache == cache &&
-        o.relaxedDescriptorCounters == relaxed && tex_skip_ == tex_skip && vtx_dedupe_ == vtx_dedupe &&
-        o.breakDualIssue == dual && o.cachedCommands == cached && o.tiledCache == tiled)
-      return;
-    o.breakDualIssue = dual;
-    o.cachedCommands = cached;
-    o.tiledCache = tiled;
-    o.descriptorCache = cache;
-    o.relaxedDescriptorCounters = relaxed;
-    tex_skip_ = tex_skip;
-    vtx_dedupe_ = vtx_dedupe;
-    plume::Deko3DSetTextureSkip(tex_skip);
-    plume::Deko3DSetVertexBufferDedupe(vtx_dedupe);
-    o.mergeBarriers = merge;
-    o.leanBarriers = lean;
+    if (!first && o.leanBarrierSkip == skip && o.dataOnlyInvalidate == data && o.sameTargetsKept == kept) return;
     o.leanBarrierSkip = skip;
     o.dataOnlyInvalidate = data;
     o.sameTargetsKept = kept;
     plume::Deko3DSetOptions(o);
-    REXLOG_INFO("[native] deko3d options: merge barriers {}, lean barriers {}, lean barrier skip {}, data only "
-                "invalidate {}, same targets kept {}, depth compression {}, zcull {}, descriptor cache {}, relaxed "
-                "descriptor counters {}, texture skip {}, vertex dedupe {}, dual issue split {}, cached commands {}, "
-                "tiled cache {}, present compression {}",
-                merge, lean, skip, data, kept, o.depthCompression, o.zcull, cache, relaxed, tex_skip, vtx_dedupe, dual,
-                cached, tiled, o.presentCompression);
+    REXLOG_INFO("[native] deko3d options: lean barrier skip {}, data only invalidate {}, same targets kept {}, depth "
+                "compression {}",
+                skip, data, kept, o.depthCompression);
   }
-  bool tex_skip_ = true, vtx_dedupe_ = true;
 #endif
   static constexpr uint32_t kShotW = 1280, kShotH = 720;
   // Flicker catcher (--gtav_native_flicker_catch).
