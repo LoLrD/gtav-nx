@@ -9,6 +9,10 @@
 #include "renut_engine/gpu/render/smaa.h"
 #include "renut_engine/gpu/render/ui_scale.h"  // banjo-nx (2026-10-21, internal resolution)  // banjo-nx (2026-10-21): banjo_renut_smaa
 
+#if defined(__aarch64__)
+#include <arm_acle.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -13786,12 +13790,12 @@ uint64_t RenderStateIdLocked(const u32 rs[20], const Targets &t) {
     for (u32 i = 0; i < 20; i += 2) {
       uint64_t w;
       std::memcpy(&w, rs + i, 8);
-      c = __builtin_aarch64_crc32cx(c, w);
+      c = __crc32cd(c, w);
     }
     for (u32 i = 0; i < 8; i += 2) {
       uint64_t w;
       std::memcpy(&w, sig + i, 8);
-      c = __builtin_aarch64_crc32cx(c, w);
+      c = __crc32cd(c, w);
     }
     slot = (c ^ (c >> 8) ^ (c >> 16) ^ (c >> 24)) & 0xFFu;
     if (ways) {
