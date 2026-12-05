@@ -349,6 +349,8 @@ namespace plume {
         bool scissorBound = false;
         float boundDepthBias[3] = {};
         bool depthBiasBound = false;
+        VkPipelineLayout boundGraphicsSet0Layout = VK_NULL_HANDLE;
+        VkDescriptorSet boundGraphicsSet0 = VK_NULL_HANDLE;
 
         // Scratch storage for the hot paths (instead of thread_local vectors, which cost a TLS
         // lookup per access; a command list is only recorded by one thread at a time).
@@ -397,6 +399,7 @@ namespace plume {
         void resetQueryPool(const RenderQueryPool *queryPool, uint32_t queryFirstIndex, uint32_t queryCount) override;
         void writeTimestamp(const RenderQueryPool *queryPool, uint32_t queryIndex) override;
         void checkActiveRenderPass();
+        void rebindGraphicsSet0AfterClear();
         void resetStateCache();
         void endActiveRenderPass();
         void setDescriptorSet(VkPipelineBindPoint bindPoint, const VulkanPipelineLayout *pipelineLayout, const RenderDescriptorSet *descriptorSet, uint32_t setIndex);

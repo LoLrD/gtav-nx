@@ -3364,6 +3364,7 @@ namespace plume {
         viewportBound = false;
         scissorBound = false;
         depthBiasBound = false;
+        boundGraphicsSet0 = VK_NULL_HANDLE;
     }
 
     void VulkanCommandList::begin() {
@@ -3835,6 +3836,7 @@ namespace plume {
         attachment.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         attachment.colorAttachment = attachmentIndex;
         vkCmdClearAttachments(vk, 1, &attachment, uint32_t(rectVector.size()), rectVector.data());
+        rebindGraphicsSet0AfterClear();
     }
 
     void VulkanCommandList::clearDepthStencil(bool clearDepth, bool clearStencil, float depthValue, uint32_t stencilValue, const RenderRect *clearRects, uint32_t clearRectsCount) {
@@ -3858,6 +3860,15 @@ namespace plume {
         }
 
         vkCmdClearAttachments(vk, 1, &attachment, uint32_t(rectVector.size()), rectVector.data());
+        rebindGraphicsSet0AfterClear();
+    }
+
+    void VulkanCommandList::rebindGraphicsSet0AfterClear() {
+#if defined(__APPLE__)
+        if (boundGraphicsSet0 != VK_NULL_HANDLE) {
+            vkCmdBindDescriptorSets(vk, VK_PIPELINE_BIND_POINT_GRAPHICS, boundGraphicsSet0Layout, 0, 1, &boundGraphicsSet0, 0, nullptr);
+        }
+#endif
     }
 
     void VulkanCommandList::copyBufferRegion(RenderBufferReference dstBuffer, RenderBufferReference srcBuffer, uint64_t size) {
@@ -4204,6 +4215,9 @@ namespace plume {
 
         const VulkanDescriptorSet *interfaceSet = static_cast<const VulkanDescriptorSet *>(descriptorSet);
         vkCmdBindDescriptorSets(vk, VK_PIPELINE_BIND_POINT_GRAPHICS, activeGraphicsPipelineLayout->vk, setIndex, 1, &interfaceSet->vk, dynamicOffsetsCount, dynamicOffsets);
+        if (setIndex == 0) {
+            boundGraphicsSet0 = VK_NULL_HANDLE;
+        }
     }
 
     void VulkanCommandList::setDescriptorSet(VkPipelineBindPoint bindPoint, const VulkanPipelineLayout *pipelineLayout, const RenderDescriptorSet *descriptorSet, uint32_t setIndex) {
@@ -4213,6 +4227,10 @@ namespace plume {
 
         const VulkanDescriptorSet *interfaceSet = static_cast<const VulkanDescriptorSet *>(descriptorSet);
         vkCmdBindDescriptorSets(vk, bindPoint, pipelineLayout->vk, setIndex, 1, &interfaceSet->vk, 0, nullptr);
+        if ((bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS) && (setIndex == 0)) {
+            boundGraphicsSet0Layout = pipelineLayout->vk;
+            boundGraphicsSet0 = interfaceSet->vk;
+        }
     }
 
     // VulkanCommandFence
