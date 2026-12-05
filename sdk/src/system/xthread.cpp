@@ -79,10 +79,6 @@ REXCVAR_DEFINE_STRING(switch_guest_core3_threads, "", "Kernel",
                       "on core 3 when the launcher's NPDM gives the process that core (the NSP forwarder). Every "
                       "other thread stays on cores 0-2: the system shares core 3, so only throughput work such as "
                       "the game's job workers goes there, never the audio or the frame's critical threads");
-REXCVAR_DEFINE_BOOL(switch_audio_core3, false, "Kernel",
-                    "Switch, with core 3 in the process (the NSP forwarder): the Audio Worker and the XMA Decoder run "
-                    "on core 3 only, away from the game's threads (Theft4-NX, GTA IV on this base: 5-7% of a frame). "
-                    "Off: they stay on cores 0-2");
 
 namespace rex::system {
 
@@ -553,11 +549,6 @@ X_STATUS XThread::Create() {
         RexSwitchAllowCurrentThreadSystemCore()) {
       REXSYS_INFO("XThread: guest thread {:08X} (context {:08X}) may also run on core 3",
                   creation_params_.start_address, creation_params_.start_context);
-    }
-    if (!guest_thread_ && REXCVAR_GET(switch_audio_core3) &&
-        (start_name.starts_with("Audio Worker") || start_name.starts_with("XMA Decoder")) &&
-        RexSwitchMoveCurrentThreadToSystemCore()) {
-      REXSYS_INFO("XThread: {} runs on core 3", start_name);
     }
 #endif
     runtime::ThreadState::Bind(thread_state_.get());

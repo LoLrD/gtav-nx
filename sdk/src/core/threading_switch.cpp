@@ -329,12 +329,6 @@ bool RexSwitchAllowCurrentThreadSystemCore(void) {
   return R_SUCCEEDED(svcSetThreadCoreMask(self ? self->handle : CUR_THREAD_HANDLE, -1, u32(mask)));
 }
 
-bool RexSwitchMoveCurrentThreadToSystemCore(void) {
-  if (!(RexSwitchProcessCoreMask() & 0x8)) return false;
-  Thread* self = threadGetSelf();
-  return R_SUCCEEDED(svcSetThreadCoreMask(self ? self->handle : CUR_THREAD_HANDLE, 3, 0x8));
-}
-
 bool RexSwitchPinCurrentThreadToCore(int core) {
   if (core < 0) {
     return false;
