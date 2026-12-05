@@ -1107,6 +1107,11 @@ endif()
 
 # Nintendo Switch: renut.nro next to the ELF. On the SD card it goes in
 # sdmc:/switch/banjo-nx/ with the extracted disc in game_root/ beside it.
+if(APPLE)
+    target_link_options(renut PRIVATE "LINKER:-U,_nvk_switch_dibujo" "LINKER:-U,_nvk_switch_draw" "LINKER:-U,_nvk_switch_set4"
+                        "LINKER:-U,_vk_switch_preload_pipeline")
+endif()
+
 if(REXGLUE_PLATFORM_SWITCH)
     # Link map: which object each function came from, for ranking the profiler's samples per function
     # (tools/switch-cpu-profile.py). It must come from the same build as the NRO that was profiled.
