@@ -309,6 +309,12 @@ add_dependencies(renut renut_build_stamp)
 target_include_directories(renut PRIVATE "${RENUT_BUILD_STAMP_DIR}")
 set_source_files_properties(src/build_stamp.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/gtav_defaults.toml" GTAV_DEFAULTS_TEXT)
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/gtav_defaults.h.in"
+               "${CMAKE_CURRENT_BINARY_DIR}/gtav_config/gtav_defaults.h" @ONLY)
+target_include_directories(renut PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gtav_config")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gtav_defaults.toml")
+
 # GPU_PLUGINS stages the emulated-GPU backend (rexgpu-xenos.dll) next to the exe.
 # It is only used when the gpu_plugin cvar is "xenos"; empty means no GPU at all
 # (the game runs but the screen stays black).
@@ -1133,7 +1139,7 @@ if(REXGLUE_PLATFORM_SWITCH)
             if(NOT Python3_EXECUTABLE)
                 message(STATUS "RENUT_TOML_CHECK: no Python 3 found, the tomls are not checked")
             else()
-                foreach(_renut_toml katamari_switch_defaults.toml katamari_switch.toml)
+                foreach(_renut_toml gtav_defaults.toml katamari_switch_defaults.toml katamari_switch.toml)
                     execute_process(
                         COMMAND "${Python3_EXECUTABLE}" -c "import sys, tomllib; tomllib.load(open(sys.argv[1], 'rb'))"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/${_renut_toml}"

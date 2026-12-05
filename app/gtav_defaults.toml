@@ -1,0 +1,3 @@
+xam_swap_disc_signal = true
+renut_record_heap_mb = 16
+banjo_renut_shader_get_function = true

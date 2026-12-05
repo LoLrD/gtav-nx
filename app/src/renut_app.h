@@ -35,6 +35,7 @@
 #if defined(KATAMARI_BUILTIN_CONFIG)
 #include "katamari_builtin_config.h"  // generated from app/katamari_switch_defaults.toml and katamari_switch.toml (CMake)
 #endif
+#include "gtav_defaults.h"
 namespace katamari::stage_diag {
 void Start();  // src/cpu/katamari_stage_diag.cpp
 }
@@ -98,9 +99,10 @@ public:
     // katamari.toml, which holds only the player's options (a key added there still overrides these: test runs).
     std::string_view BuiltInConfig() const override {
 #if defined(KATAMARI_BUILTIN_CONFIG)
-        return kKatamariBuiltInConfig;
+        static const std::string text = std::string(kGtavDefaults) + "\n" + kKatamariBuiltInConfig;
+        return text;
 #else
-        return {};
+        return kGtavDefaults;
 #endif
     }
     // Without a katamari.toml next to the NRO, the player's default one is written there.
