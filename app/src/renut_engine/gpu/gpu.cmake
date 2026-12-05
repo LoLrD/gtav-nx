@@ -103,6 +103,16 @@ function(renut_host_shader TARGET STEM PROFILE)
             endif()
         endif()
         set(out "${RENUT_GPU_GEN_DIR}/host_shaders/${STEM}.${fmt}.h")
+        if(BANJO_PREBUILT_HOST_SHADERS)
+            add_custom_command(
+                OUTPUT "${out}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}/host_shaders"
+                COMMAND ${CMAKE_COMMAND} -E copy "${BANJO_PREBUILT_HOST_SHADERS}/${STEM}.${fmt}.h" "${out}"
+                DEPENDS "${BANJO_PREBUILT_HOST_SHADERS}/${STEM}.${fmt}.h"
+                VERBATIM)
+            target_sources(${TARGET} PRIVATE "${out}")
+            continue()
+        endif()
         add_custom_command(
             OUTPUT "${out}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}/host_shaders"
@@ -120,6 +130,16 @@ function(renut_host_shader TARGET STEM PROFILE)
     if(BANJO_DEKO3D_HOST_SHADERS)
         set(out "${RENUT_GPU_GEN_DIR}/host_shaders/${STEM}.deko3d.h")
         set(tool "${CMAKE_SOURCE_DIR}/../tools/deko3d_host_shader.py")
+        if(BANJO_PREBUILT_HOST_SHADERS)
+            add_custom_command(
+                OUTPUT "${out}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}/host_shaders"
+                COMMAND ${CMAKE_COMMAND} -E copy "${BANJO_PREBUILT_HOST_SHADERS}/${STEM}.deko3d.h" "${out}"
+                DEPENDS "${BANJO_PREBUILT_HOST_SHADERS}/${STEM}.deko3d.h"
+                VERBATIM)
+            target_sources(${TARGET} PRIVATE "${out}")
+            return()
+        endif()
         list(GET RENUT_DXC -1 dxc_exe)
         list(LENGTH RENUT_DXC dxc_words)
         math(EXPR dxc_env_words "${dxc_words} - 1")

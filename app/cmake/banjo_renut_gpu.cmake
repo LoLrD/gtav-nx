@@ -54,11 +54,15 @@ if(REXGLUE_PLATFORM_SWITCH)
         "SPIRV-Cross for the deko3d host shaders (tools/deko3d_build_tools.sh)")
     set(BANJO_DEKO3D_UAM "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/uam-build/uam.exe" CACHE FILEPATH
         "uam (thirdparty/uam built for the PC) for the deko3d host shaders (tools/deko3d_build_tools.sh)")
-    foreach(_banjo_tool BANJO_DEKO3D_SPIRV_CROSS BANJO_DEKO3D_UAM)
-        if(NOT EXISTS "${${_banjo_tool}}")
-            message(FATAL_ERROR "No ${${_banjo_tool}}: run tools/deko3d_build_tools.sh first")
-        endif()
-    endforeach()
+    set(BANJO_PREBUILT_HOST_SHADERS "" CACHE PATH
+        "Host shader headers made by a Mac build with BANJO_DEKO3D_HOST_SHADERS_HOST (its renut_gpu/host_shaders)")
+    if(NOT BANJO_PREBUILT_HOST_SHADERS)
+        foreach(_banjo_tool BANJO_DEKO3D_SPIRV_CROSS BANJO_DEKO3D_UAM)
+            if(NOT EXISTS "${${_banjo_tool}}")
+                message(FATAL_ERROR "No ${${_banjo_tool}}: run tools/deko3d_build_tools.sh first")
+            endif()
+        endforeach()
+    endif()
     # katamari-nx (2026-11-02, futari-nx's design): the release build (tools/renut_release_shaders.py,
     # app/out/renut_switch_release): no translated game shader in the NRO and the shader table without SPIR-V; the game's
     # shaders come from deko3d_glsl.bin beside the NRO, which the web installer makes from the player's files. OFF (the
