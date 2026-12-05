@@ -1021,6 +1021,27 @@ void D3DDevice_RunCommandBuffer_hook(u32 device_va, u32 command_buffer,
   }
 }
 
+constexpr u32 kDeviceOffsetSwapCallback = 0x4234;
+constexpr u32 kDeviceOffsetCompletedSwaps = 0x4250;
+constexpr u32 kSwapDataSlots = 8;
+constexpr u32 kSwapDataBytes = 28;
+
+void QueueSwapCallback(u32 callback, u32 swap) {
+  if (!callback)
+    return;
+  static const u32 slots = REX_KERNEL_MEMORY()->HostToGuestVirtual(records::AllocRaw(kSwapDataSlots * kSwapDataBytes));
+  const u32 data = slots + (swap % kSwapDataSlots) * kSwapDataBytes;
+  auto *words = GuestPtr<be_u32>(data);
+  words[0] = 0;
+  words[1] = swap;
+  words[2] = swap * 2;
+  words[3] = swap * 2;
+  words[4] = 0;
+  words[5] = 0;
+  words[6] = swap * 2;
+  InsertCallback(callback, data);
+}
+
 // void D3DDevice_Swap(D3DDevice *pDevice, D3DBaseTexture *pFrontBuffer,
 //     const D3DVIDEO_SCALER_PARAMETERS *pParameters) [0x822554F8]
 // The frame goes to the render thread, which presents it; the game thread
@@ -1060,6 +1081,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
       return *reinterpret_cast<be_u32 *>(device + offset);
     };
     word(d3d::kDeviceOffsetSwapCount) = u32(word(d3d::kDeviceOffsetSwapCount)) + 1;
+    QueueSwapCallback(u32(word(kDeviceOffsetSwapCallback)), u32(word(d3d::kDeviceOffsetSwapCount)));
     const u32 fence_tag = word(d3d::kDeviceOffsetFenceTag);
     word(d3d::kDeviceOffsetSwapFenceTag) = fence_tag;
     word(d3d::kDeviceOffsetPresentFenceTag) = fence_tag;
@@ -1158,6 +1180,15 @@ void D3DDevice_InsertCallback_hook(u32 device, u32 /*type*/, u32 callback, u32 c
   FlushDeferredVertices(device);
   RunReadyCallbacks();
   InsertCallback(callback, context);
+}
+
+void D3DDevice_QuerySwapStatus_hook(u32 device, mapped_u32 status) {
+  RunReadyCallbacks();
+  const native::Device d = native::DeviceAt(device);
+  const u32 swaps = d.W(d3d::kDeviceOffsetSwapCount);
+  status[0] = 0;
+  status[1] = swaps;
+  status[2] = swaps - d.W(kDeviceOffsetCompletedSwaps);
 }
 
 // ---------------------------------------------------------------------------
@@ -1509,6 +1540,7 @@ BANJO_RENUT_HOOK(sub_8380CCC8, RingBufferDeviceAllocate_hook);  // D3D_RingBuffe
 BANJO_RENUT_HOOK(sub_8380D170, AllocateInlineData_hook);  // D3D_CDevice_AllocateInlineData
 BANJO_RENUT_HOOK(sub_8380E6B8, D3DDevice_SetRingBufferParameters_hook);  // D3DDevice_SetRingBufferParameters
 BANJO_RENUT_HOOK(sub_838146B8, D3DDevice_Swap_hook);  // D3DDevice_Swap
+BANJO_RENUT_HOOK(sub_83814160, D3DDevice_QuerySwapStatus_hook);  // D3DDevice_QuerySwapStatus
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82640818, D3DDevice_BeginCommandBuffer_hook);  // D3DDevice_BeginCommandBuffer
 BANJO_RENUT_UNHOOKED_HOOK(sub_82640DE8, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_821F1A78, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer
