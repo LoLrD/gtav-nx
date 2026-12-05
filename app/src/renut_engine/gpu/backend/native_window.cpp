@@ -97,6 +97,7 @@ bool GetRenderWindowPixelSize(uint32_t &width, uint32_t &height) {
 
 namespace {
 
+#if !defined(__APPLE__)
 // Runs before main, so before the SDK initialises SDL. plume builds its Vulkan
 // surface with VK_KHR_xlib_surface, which needs the X11 video driver (XWayland
 // on Wayland sessions). An explicit user setting is left alone.
@@ -104,6 +105,7 @@ namespace {
   setenv("SDL_VIDEO_DRIVER", "x11", 0);
   return true;
 }();
+#endif
 
 // The app owns one window.
 SDL_Window *FindGameSdlWindow() {
