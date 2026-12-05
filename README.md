@@ -7,9 +7,8 @@ original Nintendo Switch. No emulator. A Switch branch of
 
 > [!WARNING]
 > **The port is not finished.** It boots, plays the prologue and the first mission, and free roam
-> in Los Santos runs at 28-30 fps on stock clocks with 30% traffic when started from the HOME menu,
-> lower with full traffic. A few rendering problems remain. The goal is a stable 30 fps without
-> overclocking.
+> in Los Santos runs at 20-30 fps on stock clocks. A few rendering problems remain. The goal is a
+> stable 30 fps without overclocking.
 
 **No game is included, ever.** Not in this repository, not in any release. You bring your own
 Xbox 360 discs and title update; everything made from them (the recompiled code, the game files,
@@ -33,23 +32,41 @@ the translated shaders, the NRO) is made on your own computer and stays there.
 | Audio | Works |
 | Saving | Works |
 | Memory | Stable around 1.9 GB of the 3.2 GB a homebrew gets |
-| Settings | In the game's pause menu: Settings > Graphics (resolution, population, distance, shadows and more) and Display > Language; the game starts in the console's language, and a language chosen in the menu is kept |
+| Settings | In the game's pause menu: Settings > Graphics has one row, the mode (Speed or Graphics, see [Modes](#modes)); Display > Language; the game starts in the console's language, and a language chosen in the menu is kept |
 | Buttons | Switch button icons in hints and menus, a Switch on the controls screen |
 | Gyro | Aiming with motion while the game aims (ZL); on/off and sensitivity in Settings > Controls |
 
+## Modes
+
+The game has two looks. Choose one in the pause menu, Settings > Graphics > Mode; it takes effect
+the next time the game starts.
+
+| Mode | Picture | Streets | Sound |
+| --- | --- | --- | --- |
+| Speed (default) | 854x480 | Half of the people and cars | No reverb |
+| Graphics | 1280x720 | As many people and cars as on the Xbox 360 | With reverb |
+
+Everything else is the same in both and matches the original: reflections, shadows, grass, small
+objects, distant cars.
+
+**Speed** is made for a Switch on stock clocks. **Graphics** looks like the game on the Xbox 360
+and is meant for an overclocked Switch: on stock clocks it is slow.
+
 ## Performance
 
-Handheld, stock clocks, no overclock. The goal is a stable 30 fps.
+Speed mode, handheld, stock clocks, no overclock, started from the HOME menu. The goal is a stable
+30 fps.
 
-| Place | From the HOME menu | From the Homebrew menu |
-| --- | --- | --- |
-| Legion Square, standing | 30 | 30 |
-| Driving through Los Santos, 30% traffic | 28-30 | 25-27 |
-| Free roam, 100% traffic | not measured yet | 19-23 |
+| Place | fps |
+| --- | --- |
+| Legion Square, standing | 22-24 |
+| Open country | 26 |
+| A street at night | 28-30 |
+| Driving through Los Santos | about 20 |
 
 Started from the HOME menu (the game's own icon, see step 8 below), the game also gets the
-Switch's fourth CPU core, which the system shares with it. The busy city is still held back by
-the CPU and the GPU. Work on it continues.
+Switch's fourth CPU core, which the system shares with it. At 480p the game is held back by the
+GPU almost everywhere. Work on it continues.
 
 ## Building
 
