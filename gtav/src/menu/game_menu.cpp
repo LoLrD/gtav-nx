@@ -27,6 +27,9 @@
 
 REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
                     "Pause menu: the language row and the port's Graphics settings (read when the game starts)");
+REXCVAR_DEFINE_INT32(gtav_look, 0, "GTAV",
+                     "Look of the game, applied when it starts: 1 = Speed (854x480, half the population, no reverb), "
+                     "2 = Graphics (1280x720, the game's own population and reverb), 0 = the settings as given");
 REXCVAR_DECLARE(double, gtav_native_render_scale);
 REXCVAR_DECLARE(bool, gtav_native_msaa_2x);
 REXCVAR_DECLARE(double, gtav_native_fsr_sharpness);
@@ -42,6 +45,8 @@ REXCVAR_DECLARE(bool, gtav_reflection_draws);
 REXCVAR_DECLARE(bool, gtav_grass);
 REXCVAR_DECLARE(bool, gtav_procobj);
 REXCVAR_DECLARE(bool, gtav_distant_cars);
+REXCVAR_DECLARE(bool, gtav_audio_reverb);
+REXCVAR_DECLARE(bool, gtav_audio_kill_reverb_buses);
 REXCVAR_DECLARE(uint32_t, user_language);
 #if defined(__SWITCH__)
 REXCVAR_DECLARE(int32_t, input_gyro);
@@ -326,6 +331,22 @@ void HarvestShadersWhenReady(const std::filesystem::path& out_dir) {
     rex::FlushLogging();
     std::_Exit(0);
   }).detach();
+}
+
+void ApplyLook() {
+  const int look = REXCVAR_GET(gtav_look);
+  if (look != kLookSpeed && look != kLookGraphics) return;
+  const Look& preset = look == kLookGraphics ? kGraphicsLook : kSpeedLook;
+  REXCVAR_SET(gtav_native_render_scale, preset.render_scale);
+  REXCVAR_SET(gtav_density, preset.density);
+  REXCVAR_SET(gtav_pop_range, preset.pop_range);
+  REXCVAR_SET(gtav_pop_budget, preset.pop_budget);
+  REXCVAR_SET(gtav_ambient_traffic, preset.ambient_traffic);
+  REXCVAR_SET(gtav_audio_reverb, preset.reverb);
+  REXCVAR_SET(gtav_audio_kill_reverb_buses, !preset.reverb);
+  REXLOG_INFO("[menu] look {}: render scale {:.4f}, population density {:.1f}, reverb {}",
+              look == kLookGraphics ? "Graphics" : "Speed", preset.render_scale, preset.density,
+              preset.reverb ? "on" : "off");
 }
 
 void ApplySavedLanguage() {

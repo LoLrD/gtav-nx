@@ -6,6 +6,7 @@
 #include "touch_controls.h"
 #include "controls.h"
 #include "../bug_report.h"
+#include "../menu/game_menu.h"
 #include "shader_compiler.h"
 
 #include "paths.h"
@@ -422,6 +423,7 @@ static void LogEffectiveSettings(bool ini_ignored) {
 void LoadSettings() {
   // GTAV_IGNORE_SETTINGS=1: command-line settings only (benchmark runs).
   if (std::getenv("GTAV_IGNORE_SETTINGS") || !REXCVAR_GET(gtav_bench_script).empty()) {
+    gtav::menu::ApplyLook();
     LogEffectiveSettings(true);
     return;
   }
@@ -439,6 +441,7 @@ void LoadSettings() {
       if (rex::cvar::SetFlagByName(name, value)) REXLOG_INFO("[native] setting {} = {} (gtav_settings.ini)", name, value);
     }
   }
+  gtav::menu::ApplyLook();
   LogEffectiveSettings(false);
 }
 

@@ -37,6 +37,18 @@ inline constexpr std::array<MenuRow, 13> kMenuRows = {{
 
 inline constexpr int kResolutionSteps = 5;
 
+inline constexpr int kLookSpeed = 1;
+inline constexpr int kLookGraphics = 2;
+
+struct Look {
+  double render_scale, density, pop_range;
+  int pop_budget;
+  bool ambient_traffic, reverb;
+};
+
+inline constexpr Look kSpeedLook = {0.6672, 0.5, 0.8, 1, false, false};
+inline constexpr Look kGraphicsLook = {1.0, 1.0, 1.0, 3, true, true};
+
 struct Cvars {
   double render_scale, fsr_sharpness, density, pop_range, lod_scale, shadow_scale;
   int pop_budget;

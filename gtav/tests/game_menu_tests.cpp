@@ -487,6 +487,15 @@ void test_changed_row() {
   CHECK(gtav::menu::ChangedRow(shown, now) == -1);
 }
 
+void test_look_presets() {
+  const gtav::menu::Look& speed = gtav::menu::kSpeedLook;
+  CHECK(std::lround(1280 * speed.render_scale) == 854 && std::lround(720 * speed.render_scale) == 480);
+  CHECK(speed.density == 0.5 && speed.pop_budget == 1 && !speed.ambient_traffic && !speed.reverb);
+  const gtav::menu::Look& graphics = gtav::menu::kGraphicsLook;
+  CHECK(graphics.render_scale == 1.0 && graphics.density == 1.0 && graphics.pop_range == 1.0);
+  CHECK(graphics.pop_budget == 3 && graphics.ambient_traffic && graphics.reverb);
+}
+
 void test_pause_menu_archive() {
   const auto root = std::filesystem::temp_directory_path() / "gtav_menu_archive_test";
   std::filesystem::remove_all(root);
@@ -1636,6 +1645,7 @@ int main() {
   test_rows_nearest_step();
   test_population_steps();
   test_changed_row();
+  test_look_presets();
   test_pause_menu_archive();
   test_apply_patches();
   test_extend_read();
