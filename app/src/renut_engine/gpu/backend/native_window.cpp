@@ -14,6 +14,9 @@
 
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
+#if defined(__APPLE__)
+#include <SDL3/SDL_metal.h>
+#endif
 #endif
 
 namespace renut::gpu {
@@ -121,6 +124,16 @@ bool GetNativeRenderWindow(plume::RenderWindow &out) {
   }
 
   const SDL_PropertiesID props = SDL_GetWindowProperties(sdl_window);
+#if defined(__APPLE__)
+  static SDL_MetalView metal_view = SDL_Metal_CreateView(sdl_window);
+  out.window = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+  out.view = metal_view ? SDL_Metal_GetLayer(metal_view) : nullptr;
+  if (!out.window || !out.view) {
+    RGPU_ERROR("SDL window has no Cocoa window or Metal layer");
+    return false;
+  }
+  return true;
+#else
   out.display = static_cast<Display *>(
       SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
   out.window = static_cast<Window>(
@@ -132,6 +145,7 @@ bool GetNativeRenderWindow(plume::RenderWindow &out) {
     return false;
   }
   return true;
+#endif
 }
 
 bool GetRenderWindowPixelSize(uint32_t &width, uint32_t &height) {
