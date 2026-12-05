@@ -135,12 +135,6 @@ REXCVAR_DEFINE_STRING(gtav_native_device, "NVIDIA", "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_native_probe_front, false, "GTAV",
                     "Native renderer: gtav_native_probe_frame captures the front buffer of every frame instead of one "
                     "resolve every fourth frame");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_lean_barrier_skip, false, "GTAV",
-                    "deko3d (live): a barrier into a written layout is not recorded when nothing ran since the last wait");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_data_only_invalidate, false, "GTAV",
-                    "deko3d (live): a buffer barrier drops the shaders' data caches, not their instruction cache");
-REXCVAR_DEFINE_BOOL(gtav_deko3d_same_targets_kept, false, "GTAV",
-                    "deko3d (live): binding the framebuffer that is bound already does nothing");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_depth_compression, false, "GTAV",
                     "deko3d: compressed depth targets, decompressed before they are sampled (read when the device is made)");
 REXCVAR_DEFINE_BOOL(gtav_deko3d_gpu_region, false, "GTAV",
@@ -926,7 +920,8 @@ class Renderer {
       deko_options_.leanBarriers = true;
       plume::Deko3DSetTextureSkip(true);
       plume::Deko3DSetVertexBufferDedupe(true);
-      ApplyDeko3DOptions(true);
+      plume::Deko3DSetOptions(deko_options_);
+      REXLOG_INFO("[native] deko3d options: depth compression {}", deko_options_.depthCompression);
       plume::Deko3DSetSwapChainSize(1280, 720);
       interface_ = plume::CreateDeko3DInterface();
     }
@@ -1490,9 +1485,6 @@ class Renderer {
       list_->resetQueryPool(gpu_times_[slot].get(), 0, 2);
       list_->writeTimestamp(gpu_times_[slot].get(), 0);
     }
-#ifdef PLUME_DEKO3D
-    if (g_deko3d) ApplyDeko3DOptions(false);
-#endif
     if (backend_ok_) backend_.BeginFrame(slot);
     // logs/dump_request (any content): same as F9, for scripted captures without keyboard focus.
     // The control files are polled on a background thread: a metadata lookup on the game's disk
@@ -2362,19 +2354,6 @@ class Renderer {
   Backend backend_;
 #ifdef PLUME_DEKO3D
   plume::Deko3DOptions deko_options_;
-  void ApplyDeko3DOptions(bool first) {
-    const bool skip = REXCVAR_GET(gtav_deko3d_lean_barrier_skip), data = REXCVAR_GET(gtav_deko3d_data_only_invalidate),
-               kept = REXCVAR_GET(gtav_deko3d_same_targets_kept);
-    plume::Deko3DOptions& o = deko_options_;
-    if (!first && o.leanBarrierSkip == skip && o.dataOnlyInvalidate == data && o.sameTargetsKept == kept) return;
-    o.leanBarrierSkip = skip;
-    o.dataOnlyInvalidate = data;
-    o.sameTargetsKept = kept;
-    plume::Deko3DSetOptions(o);
-    REXLOG_INFO("[native] deko3d options: lean barrier skip {}, data only invalidate {}, same targets kept {}, depth "
-                "compression {}",
-                skip, data, kept, o.depthCompression);
-  }
 #endif
   static constexpr uint32_t kShotW = 1280, kShotH = 720;
   // Flicker catcher (--gtav_native_flicker_catch).
