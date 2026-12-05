@@ -3,7 +3,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
-#include <windows.h>
+#include <rex/filesystem.h>
 
 namespace PathConfigStore {
 
@@ -31,10 +31,7 @@ namespace PathConfigStore {
     }
 
     inline std::filesystem::path GetStorePath(const std::string& app_name) {
-        wchar_t exe_path[MAX_PATH] = {};
-        GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
-        std::filesystem::path dir = std::filesystem::path(exe_path).parent_path();
-        return dir / (app_name + ".cfg");
+        return rex::filesystem::GetExecutableFolder() / (app_name + ".cfg");
     }
 
     inline std::optional<SavedPaths> TryLoad(const std::string& app_name) {
