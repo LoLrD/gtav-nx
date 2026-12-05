@@ -22,6 +22,10 @@ foreach(_banjo_var CMAKE_C_COMPILER_TARGET CMAKE_CXX_COMPILER_TARGET CMAKE_LINKE
         list(APPEND BANJO_RENUT_XENOS_RECOMP_ARGS "-D${_banjo_var}=${${_banjo_var}}")
     endif()
 endforeach()
+if(APPLE)
+    list(APPEND BANJO_RENUT_XENOS_RECOMP_ARGS
+         "-DCMAKE_BUILD_RPATH=${CMAKE_SOURCE_DIR}/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/lib/${CMAKE_SYSTEM_PROCESSOR}")
+endif()
 
 # Renut's SDK exports o1heap as rex::o1heap; banjo-nx's SDK fork names it o1heap.
 if(TARGET o1heap AND NOT TARGET rex::o1heap)
