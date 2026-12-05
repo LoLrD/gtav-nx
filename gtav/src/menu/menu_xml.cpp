@@ -58,9 +58,7 @@ std::string GraphicsItems() {
   std::string items = "\n";
   for (const MenuRow& row : kMenuRows)
     if (row.screen == Screen::kGraphics) items += "\t\t\t\t" + RowItem(row) + "\n";
-  items += "\t\t\t\t<Item> <cTextId>MO_RDF</cTextId> <MenuAction>MENU_OPTION_ACTION_TRIGGER</MenuAction> "
-           "<MenuUniqueIdHash>RESTORE_DEFAULTS_GTAVNX_GRAPHICS</MenuUniqueIdHash> </Item>\n\t\t\t";
-  return items;
+  return items + "\t\t\t";
 }
 
 std::string ControlItems() {
@@ -70,18 +68,13 @@ std::string ControlItems() {
   return items;
 }
 
-std::string ResolutionValues() {
-  std::string values = "\n";
-  for (int i = 0; i < kResolutionSteps; ++i)
-    values += fmt::format("\t\t\t\t<Item> <cTextId>GTAVNX_RES_{}</cTextId> </Item>\n", i);
-  return values + "\t\t\t";
+std::string LookValues() {
+  return "\n\t\t\t\t<Item> <cTextId>GTAVNX_MODE_0</cTextId> </Item>\n"
+         "\t\t\t\t<Item> <cTextId>GTAVNX_MODE_1</cTextId> </Item>\n\t\t\t";
 }
 
-constexpr std::array<double, kResolutionSteps> kResolutionScales = {0.5, 0.6, 0.7, 0.8, 1.0};
 constexpr int kSliderTop = 10;
 
-double PopulationDensity(int value) { return value == 0 ? 0.05 : 0.1 * value; }
-double SliderScale(int value) { return 0.5 + 0.05 * value; }
 double GyroSensitivity(int value) { return std::pow(2.0, 0.4 * (value - 5)); }
 
 template <typename F>
@@ -101,7 +94,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
   constexpr std::string_view kFacebookScreenId = "MENU_UNIQUE_ID_SETTINGS_FACEBOOK";
   constexpr std::string_view kGraphicsScreenId = "MENU_UNIQUE_ID_SETTINGS_SIXAXIS";
   constexpr std::string_view kGraphicsScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>";
-  constexpr std::string_view kResolutionList = "<MenuOption>MENU_OPTION_DISPLAY_GPS_SPEECH</MenuOption>";
+  constexpr std::string_view kLookList = "<MenuOption>MENU_OPTION_DISPLAY_GPS_SPEECH</MenuOption>";
   constexpr std::string_view kControlsScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_CONTROLS</MenuScreen>";
   constexpr std::string_view kControlsRestore = "<MenuUniqueIdHash>RESTORE_DEFAULTS_CONTROLS</MenuUniqueIdHash>";
 
@@ -121,9 +114,9 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
   text.replace(link, kFacebookScreenId.size(), kGraphicsScreenId);
   text.replace(pane, kFacebookPane.size(), "<cTextId>GTAVNX_PANE_GFX</cTextId>");
 
-  const size_t list = FindOnce(text, kResolutionList);
+  const size_t list = FindOnce(text, kLookList);
   if (list == std::string::npos ||
-      !ReplaceBetween(text, list, "<MenuDisplayOptions>", "</MenuDisplayOptions>", ResolutionValues()))
+      !ReplaceBetween(text, list, "<MenuDisplayOptions>", "</MenuDisplayOptions>", LookValues()))
     return {};
 
   const size_t screen = FindOnce(text, kGraphicsScreen);
@@ -144,43 +137,16 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
 
 int ToPref(int row, const Cvars& c) {
   switch (row) {
-    case 0: return NearestStep(kResolutionSteps, c.render_scale, [](int i) { return kResolutionScales[size_t(i)]; });
-    case 1: return c.msaa;
-    case 2: return c.fsr_sharpness >= 0.0;
-    case 3: return NearestStep(kSliderTop + 1, c.density, PopulationDensity);
-    case 4: return c.lod_scale <= 0.0 ? kSliderTop : NearestStep(kSliderTop, c.lod_scale, SliderScale);
-    case 5: return c.shadow_scale <= 0.0 ? kSliderTop : NearestStep(kSliderTop + 1, c.shadow_scale, SliderScale);
-    case 6: return c.light_shadows;
-    case 7: return c.reflections;
-    case 8: return c.grass;
-    case 9: return c.procobj;
-    case 10: return c.distant_cars;
-    case 11: return c.gyro_mode > 0;
+    case 0: return c.look == kLookGraphics;
+    case 1: return c.gyro_mode > 0;
     default: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
   }
 }
 
 void FromPref(int row, int value, Cvars& c) {
   switch (row) {
-    case 0: c.render_scale = kResolutionScales[size_t(std::clamp(value, 0, kResolutionSteps - 1))]; break;
-    case 1: c.msaa = value != 0; break;
-    case 2: c.fsr_sharpness = value ? 0.25 : -1.0; break;
-    case 3: {
-      const int v = std::clamp(value, 0, kSliderTop);
-      c.density = PopulationDensity(v);
-      c.pop_budget = v <= 3 ? 1 : 3;
-      c.pop_range = v <= 3 ? 0.8 : 1.0;
-      c.ambient_traffic = v > 3;
-      break;
-    }
-    case 4: c.lod_scale = value >= kSliderTop ? 0.0 : SliderScale(std::clamp(value, 0, kSliderTop)); break;
-    case 5: c.shadow_scale = SliderScale(std::clamp(value, 0, kSliderTop)); break;
-    case 6: c.light_shadows = value != 0; break;
-    case 7: c.reflections = value != 0; break;
-    case 8: c.grass = value != 0; break;
-    case 9: c.procobj = value != 0; break;
-    case 10: c.distant_cars = value != 0; break;
-    case 11: c.gyro_mode = value ? std::max(c.gyro_mode, 1) : 0; break;
+    case 0: c.look = value ? kLookGraphics : kLookSpeed; break;
+    case 1: c.gyro_mode = value ? std::max(c.gyro_mode, 1) : 0; break;
     default: c.gyro_sensitivity = GyroSensitivity(std::clamp(value, 0, kSliderTop)); break;
   }
 }

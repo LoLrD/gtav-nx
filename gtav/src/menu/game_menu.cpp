@@ -31,20 +31,10 @@ REXCVAR_DEFINE_INT32(gtav_look, 0, "GTAV",
                      "Look of the game, applied when it starts: 1 = Speed (854x480, half the population, no reverb), "
                      "2 = Graphics (1280x720, the game's own population and reverb), 0 = the settings as given");
 REXCVAR_DECLARE(double, gtav_native_render_scale);
-REXCVAR_DECLARE(bool, gtav_native_msaa_2x);
-REXCVAR_DECLARE(double, gtav_native_fsr_sharpness);
 REXCVAR_DECLARE(double, gtav_density);
 REXCVAR_DECLARE(int32_t, gtav_pop_budget);
 REXCVAR_DECLARE(double, gtav_pop_range);
 REXCVAR_DECLARE(bool, gtav_ambient_traffic);
-REXCVAR_DECLARE(double, gtav_lod_scale);
-REXCVAR_DECLARE(double, gtav_shadow_scale);
-REXCVAR_DECLARE(bool, gtav_light_shadows);
-REXCVAR_DECLARE(bool, gtav_light_shadow_draws);
-REXCVAR_DECLARE(bool, gtav_reflection_draws);
-REXCVAR_DECLARE(bool, gtav_grass);
-REXCVAR_DECLARE(bool, gtav_procobj);
-REXCVAR_DECLARE(bool, gtav_distant_cars);
 REXCVAR_DECLARE(bool, gtav_audio_reverb);
 REXCVAR_DECLARE(bool, gtav_audio_kill_reverb_buses);
 REXCVAR_DECLARE(uint32_t, user_language);
@@ -80,7 +70,6 @@ constexpr uint32_t Joaat(std::string_view text) {
   return h;
 }
 
-constexpr uint32_t kRestoreGraphics = Joaat("RESTORE_DEFAULTS_GTAVNX_GRAPHICS");
 constexpr uint32_t kRestoreControls = Joaat("RESTORE_DEFAULTS_CONTROLS");
 #if defined(__SWITCH__)
 constexpr bool kGyroRows = true;
@@ -98,26 +87,13 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name), english, russian};
 }
 
-constexpr std::array<Label, 19> kLabels = {{
+constexpr std::array<Label, 6> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
-    MakeLabel("GTAVNX_RES", "Scene resolution *", "Разрешение сцены *"),
-    MakeLabel("GTAVNX_MSAA", "MSAA 2x *", "MSAA 2x *"),
-    MakeLabel("GTAVNX_FSR", "Sharpening (FSR)", "Резкость (FSR)"),
-    MakeLabel("GTAVNX_POP", "Population density", "Плотность населения"),
-    MakeLabel("GTAVNX_LOD", "Distance scaling", "Масштаб дальности"),
-    MakeLabel("GTAVNX_SHADOW", "Shadow distance", "Дальность теней"),
-    MakeLabel("GTAVNX_LAMPS", "Lamp shadows", "Тени от фонарей"),
-    MakeLabel("GTAVNX_REFL", "Reflections", "Отражения"),
-    MakeLabel("GTAVNX_GRASS", "Grass *", "Трава *"),
-    MakeLabel("GTAVNX_PROC", "Small objects *", "Мелкие объекты *"),
-    MakeLabel("GTAVNX_CARS", "Distant cars *", "Дальние машины *"),
+    MakeLabel("GTAVNX_MODE", "Mode (after restart)", "Режим (после перезапуска)"),
+    MakeLabel("GTAVNX_MODE_0", "Speed", "Скорость"),
+    MakeLabel("GTAVNX_MODE_1", "Graphics", "Графика"),
     MakeLabel("GTAVNX_GYRO", "Gyro aiming", "Прицеливание гироскопом"),
     MakeLabel("GTAVNX_GYRO_SENS", "Gyro sensitivity", "Чувствительность гироскопа"),
-    MakeLabel("GTAVNX_RES_0", "640x360", "640x360"),
-    MakeLabel("GTAVNX_RES_1", "768x432", "768x432"),
-    MakeLabel("GTAVNX_RES_2", "896x504", "896x504"),
-    MakeLabel("GTAVNX_RES_3", "1024x576", "1024x576"),
-    MakeLabel("GTAVNX_RES_4", "1280x720", "1280x720"),
 }};
 
 std::filesystem::path g_game_root;
@@ -138,20 +114,7 @@ void StoreBe32(uint8_t* p, uint32_t v) {
 
 Cvars ReadCvars() {
   Cvars c;
-  c.render_scale = REXCVAR_GET(gtav_native_render_scale);
-  c.fsr_sharpness = REXCVAR_GET(gtav_native_fsr_sharpness);
-  c.density = REXCVAR_GET(gtav_density);
-  c.pop_range = REXCVAR_GET(gtav_pop_range);
-  c.lod_scale = REXCVAR_GET(gtav_lod_scale);
-  c.shadow_scale = REXCVAR_GET(gtav_shadow_scale);
-  c.pop_budget = REXCVAR_GET(gtav_pop_budget);
-  c.msaa = REXCVAR_GET(gtav_native_msaa_2x);
-  c.ambient_traffic = REXCVAR_GET(gtav_ambient_traffic);
-  c.light_shadows = REXCVAR_GET(gtav_light_shadows) && REXCVAR_GET(gtav_light_shadow_draws);
-  c.reflections = REXCVAR_GET(gtav_reflection_draws);
-  c.grass = REXCVAR_GET(gtav_grass);
-  c.procobj = REXCVAR_GET(gtav_procobj);
-  c.distant_cars = REXCVAR_GET(gtav_distant_cars);
+  c.look = REXCVAR_GET(gtav_look);
 #if defined(__SWITCH__)
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
@@ -163,49 +126,12 @@ Cvars ReadCvars() {
 }
 
 void WriteCvars(const Cvars& c) {
-  REXCVAR_SET(gtav_native_render_scale, c.render_scale);
-  REXCVAR_SET(gtav_native_fsr_sharpness, c.fsr_sharpness);
-  REXCVAR_SET(gtav_density, c.density);
-  REXCVAR_SET(gtav_pop_range, c.pop_range);
-  REXCVAR_SET(gtav_lod_scale, c.lod_scale);
-  REXCVAR_SET(gtav_shadow_scale, c.shadow_scale);
-  REXCVAR_SET(gtav_pop_budget, c.pop_budget);
-  REXCVAR_SET(gtav_native_msaa_2x, c.msaa);
-  REXCVAR_SET(gtav_ambient_traffic, c.ambient_traffic);
-  REXCVAR_SET(gtav_light_shadows, c.light_shadows);
-  REXCVAR_SET(gtav_light_shadow_draws, c.light_shadows);
-  REXCVAR_SET(gtav_reflection_draws, c.reflections);
-  REXCVAR_SET(gtav_grass, c.grass);
-  REXCVAR_SET(gtav_procobj, c.procobj);
-  REXCVAR_SET(gtav_distant_cars, c.distant_cars);
+  REXCVAR_SET(gtav_look, c.look);
 #if defined(__SWITCH__)
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
 #endif
 }
-
-#if defined(__SWITCH__)
-constexpr Cvars kPortDefaults = {0.5, 0.25, 0.5, 0.8, 0.0, 1.0, 1, false, false, false, false, false, false, false, 1, 1.0};
-
-void ResetGraphicsCvars() {
-  Cvars defaults = kPortDefaults;
-  const Cvars now = ReadCvars();
-  defaults.gyro_mode = now.gyro_mode;
-  defaults.gyro_sensitivity = now.gyro_sensitivity;
-  WriteCvars(defaults);
-}
-#else
-constexpr std::array<std::string_view, 15> kGraphicsCvars = {
-    "gtav_native_render_scale", "gtav_native_fsr_sharpness", "gtav_density",       "gtav_pop_range",
-    "gtav_lod_scale",           "gtav_shadow_scale",         "gtav_pop_budget",    "gtav_native_msaa_2x",
-    "gtav_ambient_traffic",     "gtav_light_shadows",        "gtav_light_shadow_draws",
-    "gtav_reflection_draws",    "gtav_grass",                "gtav_procobj",       "gtav_distant_cars",
-};
-
-void ResetGraphicsCvars() {
-  for (const std::string_view name : kGraphicsCvars) rex::cvar::ResetToDefault(name);
-}
-#endif
 
 uint32_t GuestLabel(uint8_t* base, size_t index) {
   const int language = Be32(base + kPreferences + 4 * kPrefLanguage) == kLanguageRussian ? 1 : 0;
@@ -274,14 +200,6 @@ void ShowRows(uint8_t* prefs, const Cvars& cvars) {
     g_shown[row] = ToPref(int(row), cvars);
     StoreBe32(prefs + 4 * kMenuRows[row].pref_index, uint32_t(g_shown[row]));
   }
-}
-
-void RestoreGraphicsDefaults(uint8_t* base) {
-  std::lock_guard lock(g_sync_mutex);
-  ResetGraphicsCvars();
-  ShowRows(base + kPreferences, ReadCvars());
-  gtav::native::menu::SaveSettings();
-  REXLOG_INFO("[menu] Graphics restored to the defaults");
 }
 
 void RestoreGyroDefaults(uint8_t* base) {
@@ -379,7 +297,6 @@ REX_HOOK_RAW(sub_822CD8D8) {
   const uint32_t action = ctx.r5.u32;
   __imp__sub_822CD8D8(ctx, base);
   if (!gtav::menu::g_installed.load(std::memory_order_acquire)) return;
-  if (action == gtav::menu::kRestoreGraphics) gtav::menu::RestoreGraphicsDefaults(base);
   if (gtav::menu::kGyroRows && action == gtav::menu::kRestoreControls) gtav::menu::RestoreGyroDefaults(base);
 }
 
