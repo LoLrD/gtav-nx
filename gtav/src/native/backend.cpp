@@ -340,13 +340,6 @@ REXCVAR_DEFINE_BOOL(gtav_native_shader_opt_color_mask, false, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_native_shader_opt_blend_skip, false, "GTAV",
                     "Native renderer (live): alpha-blended pixels with alpha 0 or less, which leave an 8-bit target "
                     "unchanged, are discarded before the blend");
-REXCVAR_DEFINE_BOOL(gtav_native_skip_silent_draws, false, "GTAV",
-                    "Native renderer: skip draws that write no colour, depth, stencil or memory outside occlusion "
-                    "queries");
-REXCVAR_DEFINE_BOOL(gtav_native_keep_targets, false, "GTAV",
-                    "Native renderer: draws into some of the bound pass's attachments (fewer colour targets, or no "
-                    "depth) keep the pass and leave the others unwritten, instead of starting a pass with the "
-                    "smaller set (live)");
 REXCVAR_DEFINE_INT32(gtav_native_idle_target_frames, 0, "GTAV",
                      "Native renderer: render targets not drawn, cleared or resolved for this many frames are "
                      "released (recreated empty when the game uses them again), and so are resolve copies of guest "
@@ -377,10 +370,6 @@ REXCVAR_DEFINE_BOOL(gtav_native_resolve_discard, true, "GTAV",
                     "Native renderer: resolve copies over a whole destination do not load its old contents");
 REXCVAR_DEFINE_BOOL(gtav_native_defer_clears, true, "GTAV",
                     "Native renderer: apply resolve clears in the target's next render pass instead of a pass of their own");
-REXCVAR_DEFINE_INT32(gtav_native_resolve_src_barrier, 0, "GTAV",
-                     "Native renderer: a colour resolve first ends its source's render pass and makes the source "
-                     "SHADER_READ, before anything else of the resolve (0: off, 1: full-width sources only, 2: every "
-                     "colour resolve; live)");
 REXCVAR_DEFINE_BOOL(gtav_native_fetch_resolves, false, "GTAV",
                     "Native renderer: in-pass colour resolves when available (macOS; GTAV_NATIVE_FETCH_RESOLVE=0 at start: "
                     "off; on, the lit scene intermittently lost its sun and ambient light above row 512)");
@@ -515,9 +504,6 @@ struct DrawListMask {
 REXCVAR_DEFINE_BOOL(gtav_native_shader_opt_vs_outputs, false, "GTAV",
                     "Zero the vertex shader outputs the pixel shader of the pipeline does not read (all of them "
                     "without a pixel shader), so the driver drops the vertex work that only fed them");
-REXCVAR_DEFINE_BOOL(gtav_native_vertex_inputs_used, false, "GTAV",
-                    "Native renderer: pipelines declare only the vertex inputs their vertex shader reads (from the "
-                    "SPIR-V) instead of the declaration plus zero inputs at all 32 locations");
 
 uint32_t SpirvInputsRead(const uint8_t* bytes, size_t size) {
   if (g_deko3d || size < 20 || size % 4) return ~0u;
@@ -4492,7 +4478,6 @@ struct Backend::Impl {
     k.mode = regs::Read(r, regs::PA_SU_SC_MODE_CNTL);
     k.alpha_to_mask = (regs::Read(r, regs::RB_COLORCONTROL) >> 4) & 1;
     uint32_t exp = (REXCVAR_GET(gtav_native_depth_clamp) ? 1u : 0u) | (REXCVAR_GET(gtav_native_lightvol_keep) ? 2u : 0u) |
-                   (REXCVAR_GET(gtav_native_vertex_inputs_used) ? 4u : 0u) |
                    (REXCVAR_GET(gtav_native_shader_opt_vs_outputs) ? 8u : 0u);
     return Hash(&k, sizeof(k), Hash(&exp, 4, layout_hash));
   }
@@ -4630,8 +4615,7 @@ struct Backend::Impl {
     // Input layout: the declaration's elements, plus zero inputs for every other location (the
     // shader's declared inputs are not known here; unused ones are ignored).
     uint32_t read = ~0u;
-    if (REXCVAR_GET(gtav_native_vertex_inputs_used))
-      if (auto vi = vs_inputs.find(vs); vi != vs_inputs.end()) read = vi->second;
+    if (auto vi = vs_inputs.find(vs); vi != vs_inputs.end()) read = vi->second;
     std::vector<RenderInputElement> elements;
     bool used[32] = {}, stream_read[kMaxStreams] = {};
     for (uint32_t i = 0; i < vl.element_count; i++) {
@@ -5645,7 +5629,7 @@ struct Backend::Impl {
       bind_count = 0;
       while (bind_count < 4 && bound_color[bind_count]) bind_count++;
     }
-    if (REXCVAR_GET(gtav_native_skip_silent_draws) && count == 0 && active_query < 0 && d.vs_use &&
+    if (count == 0 && active_query < 0 && d.vs_use &&
         !d.vs_use->memexport && !(d.ps_use && d.ps_use->memexport) && !DepthStencilWrites(r, dc)) {
       stat_silent++;
       return false;
@@ -5921,7 +5905,7 @@ struct Backend::Impl {
     if (count && diag == kDiagOff && ps && diag_const_ps_lists.Has(cur_draw_list) && diag_const_ps) diag = kDiagConst;
     if (diag == kDiagFlat || diag == kDiagFlatDepthAlways) ps = diag_flat_ps.get();
     if (diag == kDiagConst) ps = diag_const_ps.get();
-    if (!colorless && count && bound_fb && REXCVAR_GET(gtav_native_keep_targets)) {
+    if (!colorless && count && bound_fb) {
       uint32_t bound_count = 0;
       while (bound_count < 4 && bound_color[bound_count]) bound_count++;
       bool subset =
@@ -7856,8 +7840,7 @@ struct Backend::Impl {
         front_pitch = surface.pitch;
       }
       FlushClears(list, src);
-      if (const int32_t barrier = REXCVAR_GET(gtav_native_resolve_src_barrier);
-          barrier > 0 && src->descriptor && (barrier > 1 || surface.pitch >= 1280))
+      if (src->descriptor && surface.pitch >= 1280)
         Transition(list, src->texture.get(), RenderTextureLayout::SHADER_READ);
     } else {
       auto d = regs::Depth(r);
@@ -8470,8 +8453,7 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
   if (s.census_on) s.CensusFrameEnd();
   if (++s.input_stat_frames == 300) {
     if (s.input_stat_draws)
-      REXLOG_INFO("[native] vertex inputs declared per draw {:.1f} (gtav_native_vertex_inputs_used {})",
-                  double(s.input_stat_inputs) / s.input_stat_draws, REXCVAR_GET(gtav_native_vertex_inputs_used));
+      REXLOG_INFO("[native] vertex inputs declared per draw {:.1f}", double(s.input_stat_inputs) / s.input_stat_draws);
       REXLOG_INFO("[native] vertex shaders with trimmed outputs: {} (gtav_native_shader_opt_vs_outputs {})",
                   g_trimmed_vs.Created(), REXCVAR_GET(gtav_native_shader_opt_vs_outputs));
     s.input_stat_draws = s.input_stat_inputs = s.input_stat_frames = 0;
