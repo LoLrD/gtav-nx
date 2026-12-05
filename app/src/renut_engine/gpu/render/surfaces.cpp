@@ -1935,6 +1935,9 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
 // it in GetHostSurfaceSlow, and keeps that size. What it held is lost: the game clears it next.
 HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_t width, uint32_t height) {
   const auto *desc = GuestPtr<const d3d::SurfaceDesc>(surface_va + sizeof(d3d::Resource));
+  d3d::SurfaceDesc captured;
+  if (CapturedSurfaceDescLocked(surface_va, captured))
+    desc = &captured;
   if (!desc || FindHostSurfaceLocked(surface_va) != depth)
     return depth;
   const uint32_t min_width = std::max(width, depth->width), min_height = std::max(height, depth->height);
