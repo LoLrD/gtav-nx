@@ -59,10 +59,10 @@ Speed mode, handheld, stock clocks, no overclock, started from the HOME menu. Th
 
 | Place | fps |
 | --- | --- |
-| Legion Square, standing | 22-24 |
-| Open country | 26 |
-| A street at night | 28-30 |
-| Driving through Los Santos | about 20 |
+| Legion Square, standing | 23 |
+| Open country | 24-25 |
+| A street at night | 28-29 |
+| Driving through Los Santos | 21 |
 
 Started from the HOME menu (the game's own icon, see step 8 below), the game also gets the
 Switch's fourth CPU core, which the system shares with it. At 480p the game is held back by the
