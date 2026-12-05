@@ -851,7 +851,6 @@ static DrawCommand* RecordDraw(uint32_t device, bool indexed, uint32_t primitive
   const uint32_t index = uint32_t(g_packet.draws.size());
   if (!index) TimelineMark(kTlGameDraw, GuestFrame());
   DrawCommand& d = g_packet.draws.emplace_back();
-  d.light_fill = gtav::LightShadowPass(dev);
   d.indexed = indexed;
   d.primitive = primitive;
   d.base_vertex = base_vertex;
@@ -1076,7 +1075,7 @@ static bool MergeInline(uint32_t index, const uint8_t* data) {
   if (!p.is_inline || p.indexed || d.indexed || !p.inline_size || !stride || p.streams[0].stride != stride) return false;
   if (!ListPrimitive(d.primitive) || !ListPrimitive(p.primitive)) return false;
   if (p.vs_hash != d.vs_hash || p.ps_hash != d.ps_hash || p.fetch != d.fetch || p.vs_consts != d.vs_consts ||
-      p.ps_consts != d.ps_consts || p.element_count != d.element_count || p.light_fill != d.light_fill ||
+      p.ps_consts != d.ps_consts || p.element_count != d.element_count ||
       p.depth_stencil != d.depth_stencil || std::memcmp(p.render_targets, d.render_targets, sizeof(d.render_targets)) ||
       std::memcmp(p.elements, d.elements, d.element_count * sizeof(VertexElement)) ||
       std::memcmp(&p.streams[1], &d.streams[1], (kMaxStreams - 1) * sizeof(StreamBinding)) ||
@@ -1254,7 +1253,6 @@ void OnResolve(uint32_t device, uint32_t flags, uint32_t rect, uint32_t dest_tex
   FlushIndexedVertices();
   if (!Active()) return;
   ResolveCommand r;
-  r.light_fill = gtav::LightShadowPass(Guest(device));
   r.flags = flags;
   r.dest_texture = dest_texture;
   r.dest_level = level;

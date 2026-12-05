@@ -347,14 +347,6 @@ REXCVAR_DEFINE_BOOL(gtav_native_shader_opt_blend_skip, false, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_native_skip_silent_draws, false, "GTAV",
                     "Native renderer: skip draws that write no colour, depth, stencil or memory outside occlusion "
                     "queries");
-REXCVAR_DEFINE_BOOL(gtav_native_light_fill_reuse, false, "GTAV",
-                    "Native renderer, with --gtav_light_shadow_draws=false: a local light shadow face that is only "
-                    "its fill quad and a resolve into a texture that already holds that fill keeps the texture "
-                    "(no copy; the quad itself is skipped too when it writes neither depth nor stencil)");
-REXCVAR_DEFINE_INT32(gtav_native_cube_every, 1, "GTAV",
-                     "Native renderer: the game redraws its reflection cube map (six multisampled faces) every "
-                     "frame. N > 1 redraws it every Nth frame and passes over its draws, clears and resolves on "
-                     "the others: reflections on cars and windows then move at 1/N of the frame rate (live)");
 REXCVAR_DEFINE_BOOL(gtav_native_keep_targets, false, "GTAV",
                     "Native renderer: draws into some of the bound pass's attachments (fewer colour targets, or no "
                     "depth) keep the pass and leave the others unwritten, instead of starting a pass with the "
@@ -389,12 +381,6 @@ REXCVAR_DEFINE_BOOL(gtav_native_resolve_discard, true, "GTAV",
                     "Native renderer: resolve copies over a whole destination do not load its old contents");
 REXCVAR_DEFINE_BOOL(gtav_native_defer_clears, true, "GTAV",
                     "Native renderer: apply resolve clears in the target's next render pass instead of a pass of their own");
-REXCVAR_DEFINE_BOOL(gtav_native_resolve_keep_clears, false, "GTAV",
-                    "Native renderer: a resolve reading only texels outside the source's deferred clears leaves "
-                    "them deferred (no render pass of their own between the halves of a split resolve)");
-REXCVAR_DEFINE_BOOL(gtav_native_clear_aliases_first, false, "GTAV",
-                    "Native renderer: a clear's alias clears run before its own pass and its G-buffer alpha clear "
-                    "inside it, so the draws after the clear keep that pass");
 REXCVAR_DEFINE_INT32(gtav_native_resolve_src_barrier, 0, "GTAV",
                      "Native renderer: a colour resolve first ends its source's render pass and makes the source "
                      "SHADER_READ, before anything else of the resolve (0: off, 1: full-width sources only, 2: every "
@@ -440,9 +426,6 @@ REXCVAR_DEFINE_BOOL(gtav_native_preload_all_shaders, true, "GTAV",
                     "Read every SPIR-V file at start and create its shader module ahead of use (the modules stay "
                     "in memory); off: only the shaders of the pipelines from earlier runs (shader_cache/pipelines.bin), "
                     "the others are read when first drawn");
-REXCVAR_DEFINE_DOUBLE(gtav_native_new_texture_ms, 0.0, "GTAV",
-                      "A frame creates new guest textures for this long; the draws of the ones left over are "
-                      "skipped until a later frame creates them (0: no limit)");
 REXCVAR_DEFINE_BOOL(gtav_native_lazy_shaders, false, "GTAV",
                     "Read and create a shader that is not in memory yet on a worker thread (its draws are "
                     "skipped until it is ready) instead of stalling the frame");
@@ -459,12 +442,6 @@ REXCVAR_DEFINE_BOOL(gtav_native_scissor, true, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_native_watch_full_frames, 64, "GTAV",
                      "Native renderer, with a write watch: frames after which a cached texture or buffer the watch "
                      "keeps finding unchanged is hashed in full anyway");
-REXCVAR_DEFINE_BOOL(gtav_native_draw_memo, false, "GTAV",
-                    "Native renderer: a draw whose shaders, registers, vertex declaration and targets match one of the "
-                    "last 8 prepared draws of the frame reuses its shared constant words, layout and pipeline");
-REXCVAR_DEFINE_BOOL(gtav_native_draw_memo_verify, false, "GTAV",
-                    "Native renderer, with gtav_native_draw_memo: prepare every draw in full and log where a memo "
-                    "hit would have differed (diagnostic)");
 REXCVAR_DEFINE_BOOL(gtav_native_resolve_audit, false, "GTAV",
                     "Native renderer (diagnostic): log per resolve kind how many resolves a frame overwrite a "
                     "destination nothing read since its last resolve, and how many copy the same source again");
@@ -1978,9 +1955,6 @@ struct ResolvedTexture {
   uint32_t width, height, descriptor;
   bool render_target = false;
   bool depth_copy = false;  // R32F copy of a depth resolve (only for depth-format fetches)
-  bool light_fill = false;
-  uint64_t fill_sig = 0;
-  uint32_t fill_rect[6] = {};
   float scale = 1.0f;       // of the source target: the texture is width * scale by height * scale
   uint64_t serial = 0;  // last write order
   uint32_t draw_list = 0;
@@ -2248,8 +2222,6 @@ struct Backend::Impl {
   std::array<std::pair<uint64_t, RenderTarget*>, 16> target_memo{};
   std::array<std::pair<uint64_t, RenderShader*>, 64> shader_memo{};
   bool shader_pending = false;
-  bool texture_pending = false;
-  double new_texture_ms = 0;
   std::unordered_set<uint64_t> depth_formats_seen;  // diagnostic log of depth target variants
   uint64_t last_depth_seen = ~0ull;
   RenderCommandList* grow_list = nullptr;  // the frame's command list (Target copies grown targets on it)
@@ -2790,19 +2762,7 @@ struct Backend::Impl {
   bool signature_on = false;
   uint32_t signature_draws[64] = {};
   uint64_t signature_sum[64] = {};
-  uint32_t stat_early = 0, stat_silent = 0, stat_fills_reused = 0;
-  bool fill_resolve_next = false, fill_drawn = false, fill_sig_valid = false;
-  uint64_t fill_sig = 0;
-  const DrawCommand* skipped_fill = nullptr;
-
-  static uint64_t FillSignature(const FramePacket& f, const DrawCommand& d) {
-    uint64_t h = Hash(&d.vs_hash, sizeof(d.vs_hash), d.ps_hash);
-    h = Hash(f.At(d.inline_vertices), d.inline_size, h);
-    h = Hash(f.At(d.regs), kRegShadowSize, h);
-    if (d.ps_use)
-      for (const auto& run : d.ps_use->runs) h = Hash(f.At(d.ps_consts) + 16 * run.first, 16 * run.count, h);
-    return h;
-  }
+  uint32_t stat_early = 0, stat_silent = 0;
   // Draws lost this frame to work still in flight (logged per frame: a candidate for the one-frame
   // black flickers): pipeline still compiling, vertex shader or pixel shader SPIR-V not ready
   // (a missing pixel shader draws depth-only).
@@ -3328,43 +3288,7 @@ struct Backend::Impl {
     labels.push_back(std::move(label));
   }
 
-  std::vector<uint8_t> skip_commands;
-  uint32_t cube_skipped = 0, kept_targets = 0;
-  void MarkCubeSkips(const FramePacket& f) {
-    skip_commands.clear();
-    const int every = REXCVAR_GET(gtav_native_cube_every);
-    if (every <= 1 || frame % uint64_t(every) == 0) return;
-    for (size_t i = 0; i < f.commands.size(); i++) {
-      if (f.commands[i].kind != CommandKind::kResolve) continue;
-      const ResolveCommand& rc = f.resolves[f.commands[i].index];
-      const uint32_t source = rc.flags & 7;
-      const uint32_t* words = rc.dest_words + 7;
-      const uint32_t base = FetchBaseAddress(words) & 0x1FFFFFFF;
-      const uint32_t dw = (words[2] & 0x1FFF) + 1, dh = ((words[2] >> 13) & 0x1FFF) + 1;
-      if (source >= 4 || !base || ((words[5] >> 9) & 3) != 3 || dw != dh || rc.dest_level || rc.dest_face >= 6)
-        continue;
-      const uint8_t* r = f.At(rc.regs);
-      const auto surface = regs::Surface(r);
-      if (!surface.msaa) continue;
-      auto latest = resolved_latest.find(base);
-      if (latest == resolved_latest.end()) continue;
-      auto have = resolved.find(latest->second);
-      if (have == resolved.end() || !have->second.texture || !(have->second.cube_faces >> rc.dest_face & 1)) continue;
-      const uint32_t target = regs::Color(r, int(source)).base;
-      auto same_target = [&](const uint8_t* rr) {
-        const auto there = regs::Surface(rr);
-        return there.pitch == surface.pitch && there.msaa == surface.msaa && regs::Color(rr, int(source)).base == target;
-      };
-      if (skip_commands.empty()) skip_commands.assign(f.commands.size(), 0);
-      skip_commands[i] = 1;
-      for (size_t j = i; j-- > 0;) {
-        const Command& c = f.commands[j];
-        if (c.kind == CommandKind::kDraw && same_target(f.At(f.draws[c.index].regs))) skip_commands[j] = 1;
-        else if (c.kind == CommandKind::kClear && same_target(f.At(f.clears[c.index].regs))) skip_commands[j] = 1;
-        else break;
-      }
-    }
-  }
+  uint32_t kept_targets = 0;
 
   void PassBegin(const char* why) {
     if (pass_stats) pass_reasons[why]++;
@@ -3376,7 +3300,7 @@ struct Backend::Impl {
   std::string seq_note;
 
   void Transition(RenderCommandList* list, RenderTexture* t, RenderTextureLayout layout) {
-    if (!pending_clears.empty() && layout != RenderTextureLayout::COLOR_WRITE && t != clears_kept) FlushClearsOf(list, t);
+    if (!pending_clears.empty() && layout != RenderTextureLayout::COLOR_WRITE) FlushClearsOf(list, t);
     auto& cur = LayoutOf(t);
     if (cur == layout) return;
     if (pass_stats) {
@@ -4008,20 +3932,6 @@ struct Backend::Impl {
     t.used_frame = frame;
     tprof.lookups++;
     if (t.failed) return dim == 2 ? kNull3D : kNull2D;
-    if (const double budget = REXCVAR_GET(gtav_native_new_texture_ms);
-        !t.texture && budget > 0 && new_texture_ms >= budget && !dumping) {
-      texture_pending = true;
-      if (resolved) *resolved = kUnmemoizable;
-      return dim == 2 ? kNull3D : kNull2D;
-    }
-    struct NewTimer {
-      double* acc;
-      std::chrono::steady_clock::time_point t0;
-      ~NewTimer() {
-        if (acc) *acc += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-      }
-    } new_timer{t.texture ? nullptr : &new_texture_ms,
-                t.texture ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now()};
     // Guest memory changes under a cached texture, and the emulator's write watches see every
     // change: the CPU rewrites some textures in place (vehicle damage maps, 128x128 32_FLOAT), and
     // streaming recycles same-size slots, so another texture arrives at the same address with the
@@ -4380,16 +4290,6 @@ struct Backend::Impl {
   };
   std::unordered_map<RenderTarget*, std::vector<PendingClear>> pending_clears;
   bool defer_clears = true;
-  const RenderTexture* clears_kept = nullptr;  // a resolve's source whose deferred clears it does not read
-  uint32_t stat_clears_kept = 0;
-  bool ClearsOutside(RenderTarget* t, const RenderRect& read) const {
-    auto it = pending_clears.find(t);
-    if (it == pending_clears.end()) return false;
-    for (const auto& c : it->second)
-      if (c.rect.left < read.right && read.left < c.rect.right && c.rect.top < read.bottom && read.top < c.rect.bottom)
-        return false;
-    return true;
-  }
   void FlushClears(RenderCommandList* list, RenderTarget* t) {
     if (pending_clears.find(t) == pending_clears.end()) return;
     RenderTarget* targets[4] = {t};
@@ -5656,119 +5556,7 @@ struct Backend::Impl {
     }
   }
   // False: the draw is skipped (nothing for DrawBack).
-  struct DrawMemoKey {
-    uint64_t vs_hash, ps_hash;
-    const ConstantUse* vs_use;
-    const ConstantUse* ps_use;
-    RenderShader* ps;
-    uint32_t primitive, element_count, count, tw, th;
-    float scale;
-    bool colorless, redirect2x;
-    RenderTarget* color[4];
-    RenderTarget* depth;
-    const RenderFramebuffer* bound_fb;
-    RenderTarget* bound_color[4];
-    RenderTarget* bound_depth;
-    VertexElement elements[kMaxVertexElements];
-    uint8_t regs[kRegShadowSize];
-  };
-  struct DrawMemo {
-    DrawMemoKey key;
-    uint64_t frame = ~0ull, used = 0;
-    uint32_t regs_at = ~0u;
-    uint32_t words[32];
-    uint32_t spec_words = 0, spec = 0, diag = 0, bind_count = 0;
-    const LayoutMemo* decl = nullptr;
-    RenderShader* ps_out = nullptr;
-    RenderPipeline* pipeline = nullptr;
-    bool indirect = false, kept = false, early = false;
-  };
-  static constexpr uint32_t kDrawMemos = 8;
-  std::array<DrawMemo, kDrawMemos> draw_memos;
-  uint64_t draw_memo_uses = 0;
-  bool draw_memo_on = false, draw_memo_verify = false;
   uint32_t shader_opts = 0;
-  uint64_t draw_memo_hits = 0, draw_memo_new_shaders = 0, draw_memo_regs = 0,
-           draw_memo_targets = 0, draw_memo_mismatches = 0;
-  uint32_t draw_memo_logged = 0;
-  DrawMemoKey draw_memo_key;
-  std::map<uint32_t, uint64_t> draw_memo_reg_diffs;
-  void FillDrawMemoKey(DrawMemoKey& k, const DrawCommand& d, const uint8_t* r, RenderTarget* const color[4],
-                       uint32_t count, RenderTarget* depth, bool colorless, RenderShader* ps) {
-    std::memset(&k, 0, offsetof(DrawMemoKey, elements));
-    k.vs_hash = d.vs_hash;
-    k.ps_hash = d.ps_hash;
-    k.vs_use = d.vs_use;
-    k.ps_use = d.ps_use;
-    k.ps = ps;
-    k.primitive = d.primitive;
-    k.element_count = d.element_count;
-    k.count = count;
-    const RenderTarget* first = count ? color[0] : depth;
-    k.tw = first->width;
-    k.th = first->height;
-    k.scale = first->scale;
-    k.colorless = colorless;
-    k.redirect2x = redirect2x;
-    for (uint32_t i = 0; i < count; i++) k.color[i] = color[i];
-    k.depth = depth;
-    k.bound_fb = bound_fb;
-    for (uint32_t i = 0; i < 4; i++) k.bound_color[i] = bound_color[i];
-    k.bound_depth = bound_depth;
-    std::memset(k.elements, 0, sizeof(k.elements));
-    std::memcpy(k.elements, d.elements, sizeof(VertexElement) * d.element_count);
-  }
-  DrawMemo* FindDrawMemo(const DrawMemoKey& k, const DrawCommand& d, const uint8_t* r) {
-    bool shaders = false, regs = false;
-    for (auto& m : draw_memos) {
-      if (m.frame != frame || m.key.vs_hash != k.vs_hash || m.key.ps_hash != k.ps_hash) continue;
-      shaders = true;
-      if (std::memcmp(&m.key, &k, offsetof(DrawMemoKey, elements)) != 0 ||
-          std::memcmp(m.key.elements, d.elements, sizeof(VertexElement) * d.element_count) != 0)
-        continue;
-      if (m.regs_at == d.regs || regs::SameRendererReads(m.key.regs, r)) {
-        m.used = ++draw_memo_uses;
-        return &m;
-      }
-      regs = true;
-      if (draw_memo_verify)
-        for (uint32_t at = 0; at < kRegShadowSize; at += 4)
-          if (std::memcmp(m.key.regs + at, r + at, 4) != 0) {
-            draw_memo_reg_diffs[at]++;
-            break;
-          }
-    }
-    if (!shaders) draw_memo_new_shaders++;
-    else if (regs) draw_memo_regs++;
-    else draw_memo_targets++;
-    return nullptr;
-  }
-  DrawMemo& ReplaceDrawMemo() {
-    DrawMemo* oldest = &draw_memos[0];
-    for (auto& m : draw_memos) {
-      if (m.frame != frame) return m;
-      if (m.used < oldest->used) oldest = &m;
-    }
-    return *oldest;
-  }
-  void VerifyDrawMemo(const DrawMemo& m, const DrawMemo& out, const DrawCommand& d) {
-    const char* field = std::memcmp(m.words, out.words, sizeof(m.words)) ? "words"
-                        : m.spec_words != out.spec_words                   ? "spec words"
-                        : m.decl != out.decl                               ? "layout"
-                        : m.indirect != out.indirect                       ? "indirect"
-                        : m.diag != out.diag                               ? "diag"
-                        : m.ps_out != out.ps_out                           ? "pixel shader"
-                        : m.kept != out.kept || m.bind_count != out.bind_count ? "targets"
-                        : m.early != out.early || m.spec != out.spec       ? "spec"
-                        : m.pipeline != out.pipeline                       ? "pipeline"
-                                                                           : nullptr;
-    draw_memo_hits++;
-    if (!field) return;
-    draw_memo_mismatches++;
-    if (draw_memo_logged++ < 20)
-      REXLOG_INFO("[native] draw memo mismatch at frame {}: {} (vs {:016X} ps {:016X})", frame, field, d.vs_hash,
-                  d.ps_hash);
-  }
 
   bool DrawFront(RenderCommandList* list, const FramePacket& f, const DrawCommand& d, DrawRecord& rec) {
     prof.Start();
@@ -5804,15 +5592,6 @@ struct Backend::Impl {
     // colour targets alias the depth surface (bases 000, 020, ... with depth at the base before).
     // Native targets never lose their contents, so the restore has nothing to do here; drawn, it
     // was 25 render passes into separate targets that nothing reads (~1 ms of GPU on the M1).
-    if (d.light_fill && d.is_inline && fill_resolve_next && !dumping && REXCVAR_GET(gtav_native_light_fill_reuse)) {
-      fill_sig = FillSignature(f, d);
-      fill_sig_valid = true;
-      if (!DepthStencilWrites(r, regs::Read(r, regs::RB_DEPTHCONTROL))) {
-        skipped_fill = &d;
-        return false;
-      }
-      fill_drawn = true;
-    }
     if (d.vs_hash == 0x5A4385B7FE6CD154ull &&
         ((d.ps_hash == 0xF1490AFF1455E54Full && REXCVAR_GET(gtav_native_skip_depth_restore)) ||
          REXCVAR_GET(gtav_native_skip_depth_restore_strips)))
@@ -5940,7 +5719,6 @@ struct Backend::Impl {
     std::array<RenderTexture*, 32> slot_tex;
     uint32_t* sc = nullptr;
     if (!fetch_cached) slots = sc = NewSlotBlock();
-    texture_pending = false;
     for (uint32_t slot = 0; slot < 32 && !fetch_cached; slot++) {
       sc[0 * 32 + slot] = kNull2D;
       sc[1 * 32 + slot] = kNull3D;
@@ -6008,10 +5786,6 @@ struct Backend::Impl {
       bm->generation = 0;
       bm = nullptr;
     }
-    if (texture_pending) {
-      stat_skipped++;
-      return false;
-    }
     if (bm) {  // a block memo miss: remember this block
       bm->tex = slot_tex;
       bm->tex_mask = slot_tex_mask;
@@ -6025,20 +5799,8 @@ struct Backend::Impl {
     if (bm_hit) fetch_cache = {bm_hit, bm_hit->hash, d.fetch, tex_mask, true};
     prof.Mark(prof.fetch);
 
-    DrawMemo* memo = nullptr;
-    const bool memo_try = draw_memo_on && !dumping;
-    if (memo_try) {
-      FillDrawMemoKey(draw_memo_key, d, r, color, count, depth, colorless, ps);
-      memo = FindDrawMemo(draw_memo_key, d, r);
-    }
-    const bool fast = memo && !draw_memo_verify;
     // Shared constant words 128-159, from the registers and the targets.
     auto word = [&](uint32_t index) -> uint32_t* { return &rec.words[index - 128]; };
-    uint32_t spec = 0;
-    if (fast) {
-      std::memcpy(rec.words, memo->words, sizeof(rec.words));
-      spec = memo->spec_words;
-    } else {
     std::memset(rec.words, 0, sizeof(rec.words));
     *word(128) = (regs::Read(r, regs::SHADER_CONSTANT_BOOL_000_031) & 0xFFFF) |
                  (regs::Read(r, regs::SHADER_CONSTANT_BOOL_128_159) & 0xFFFF) << 16;
@@ -6097,18 +5859,16 @@ struct Backend::Impl {
       float v[4] = {scale, scale, scale, scale};
       std::memcpy(word(140 + 4 * i), v, sizeof(v));
     }
-    spec = (colorcontrol & 8) ? 2u : 0u;
+    uint32_t spec = (colorcontrol & 8) ? 2u : 0u;
     if (*word(133)) spec |= kSpecAlphaToMask;
     if (sample_mask) spec |= kSpecSampleMask;
     if ((count ? color[0]->scale : depth ? depth->scale : 1.0f) != 1.0f) spec |= kSpecScaled;
     spec |= shader_opts & ~(kSpecUnusedColorOpt | kSpecBlendSkipOpt);
-    }
-    const uint32_t spec_words = spec;
 
     // Vertex streams: the layout, the checks that skip a draw, the cache entries DrawBack fills.
-    const LayoutMemo& decl = fast ? *memo->decl : *InternLayout(d);
+    const LayoutMemo& decl = *InternLayout(d);
     const vertex_layout::HostLayout& vl = decl.vl;
-    rec.indirect = fast ? memo->indirect : IndirectFetch(d.vs_hash);
+    rec.indirect = IndirectFetch(d.vs_hash);
     // Rect lists without geometry shaders: the three vertices of each rect are gathered and
     // expanded on the CPU (DrawBack: RectGather, RectDraw), drawn as a plain triangle list. The
     // tiled-lighting rects' vertex shaders fetch by an index computed from POSITION.zw (the tile),
@@ -6165,26 +5925,7 @@ struct Backend::Impl {
     }
     prof.Mark(prof.streams);
 
-    uint32_t diag = kDiagOff;
-    bool kept = false, early = false;
-    RenderPipeline* pipeline = nullptr;
-    if (fast) {
-      diag = memo->diag;
-      ps = memo->ps_out;
-      kept = memo->kept;
-      early = memo->early;
-      if (kept) {
-        bind_color = bound_color;
-        bind_count = memo->bind_count;
-        depth = bound_depth;
-        kept_targets++;
-      }
-      spec = memo->spec;
-      stat_early += early;
-      pipeline = memo->pipeline;
-      draw_memo_hits++;
-    } else {
-    diag = count ? DiagFor(d.vs_hash, d.ps_hash) : kDiagOff;
+    uint32_t diag = count ? DiagFor(d.vs_hash, d.ps_hash) : kDiagOff;
     if (count && diag == kDiagOff && ps && diag_const_ps_lists.Has(cur_draw_list) && diag_const_ps) diag = kDiagConst;
     if (diag == kDiagFlat || diag == kDiagFlatDepthAlways) ps = diag_flat_ps.get();
     if (diag == kDiagConst) ps = diag_const_ps.get();
@@ -6199,7 +5940,6 @@ struct Backend::Impl {
         bind_count = bound_count;
         depth = bound_depth;
         kept_targets++;
-        kept = true;
       }
     }
     if (ps && diag == kDiagOff && EarlyTests(r, d, depth, spec, *word(133)))
@@ -6207,7 +5947,6 @@ struct Backend::Impl {
         ps = early_ps;
         spec |= kSpecEarlyTests;
         stat_early++;
-        early = true;
       }
     if ((shader_opts & kSpecUnusedColorOpt) && diag == kDiagOff) spec |= UnusedColor(r, bind_count, colorless, spec, *word(133));
     if ((shader_opts & kSpecBlendSkipOpt) && diag == kDiagOff && BlendSkip(r, bind_color, bind_count, colorless, spec, *word(133)))
@@ -6216,35 +5955,12 @@ struct Backend::Impl {
     if (prof.on)
       if (auto pi = pipeline_inputs.find(pkey); pi != pipeline_inputs.end())
         input_stat_draws++, input_stat_inputs += pi->second;
-    pipeline = Pipeline(pkey, vs, ps, vl, bind_color, bind_count, depth, r, topo.topology, spec, d.primitive == 8, diag,
-                        colorless, d.vs_hash, d.ps_hash);
+    RenderPipeline* pipeline = Pipeline(pkey, vs, ps, vl, bind_color, bind_count, depth, r, topo.topology, spec,
+                                        d.primitive == 8, diag, colorless, d.vs_hash, d.ps_hash);
     if (!pipeline) {
       stat_skipped++;
       if (!pipeline_failed) NoteLost(lost_pipeline, "pipeline", d, r);
       return false;
-    }
-    DrawMemo out;
-    std::memcpy(out.words, rec.words, sizeof(out.words));
-    out.spec_words = spec_words;
-    out.decl = &decl;
-    out.indirect = rec.indirect;
-    out.diag = diag;
-    out.ps_out = ps;
-    out.kept = kept;
-    out.bind_count = bind_count;
-    out.early = early;
-    out.spec = spec;
-    out.pipeline = pipeline;
-    if (memo) {
-      VerifyDrawMemo(*memo, out, d);
-    } else if (memo_try && diag == kDiagOff) {
-      out.key = draw_memo_key;
-      std::memcpy(out.key.regs, r, kRegShadowSize);
-      out.regs_at = d.regs;
-      out.frame = frame;
-      out.used = ++draw_memo_uses;
-      ReplaceDrawMemo() = out;
-    }
     }
     prof.Mark(prof.pipe);
 
@@ -7158,16 +6874,6 @@ struct Backend::Impl {
         aliases.push_back(&t);
       }
     }
-    bool aliases_first = REXCVAR_GET(gtav_native_clear_aliases_first) && !dumping;
-    for (RenderTarget* alias : aliases)
-      aliases_first = aliases_first && std::find(targets, targets + count, alias) == targets + count;
-    auto clear_aliases = [&] {
-      for (RenderTarget* alias : aliases) {
-        BindTargets(list, &alias, 1, nullptr);
-        if (rects_for(alias, &rc, &rn)) list->clearColor(0, col, rc, rn);
-      }
-    };
-    if (aliases_first) clear_aliases();
     // Depth/stencil-only clears of the bound pass's depth target stay in that pass (see DrawFront).
     if (count == 0 && depth == bound_depth && bound_fb && bound_color[0] && bound_color[0]->msaa == depth->msaa) {
     } else {
@@ -7176,7 +6882,10 @@ struct Backend::Impl {
     for (uint32_t i = 0; i < count; i++)
       if ((c.flags & (1u << i)) && rects_for(targets[i], &rc, &rn)) ClearAttachment(list, i, col, rc, rn);
     if (depth && rects_for(depth, &rc, &rn)) list->clearDepthStencil(z, stencil, c.z, c.stencil & 0xFF, rc, rn);
-    if (!aliases_first) clear_aliases();
+    for (RenderTarget* alias : aliases) {
+      BindTargets(list, &alias, 1, nullptr);
+      if (rects_for(alias, &rc, &rn)) list->clearColor(0, col, rc, rn);
+    }
     // G-buffer RT2 (600) leftover alpha: the G-buffer clear (target 0 at 180) leaves RT2 alone, and
     // where no G-buffer draw lands (sky) the Xbox keeps alpha 1 there (the emulator's resolve of
     // RT2 to 06AA0000 has it; natively the top tile kept 0). That alpha is a flag the screen-space
@@ -7190,13 +6899,8 @@ struct Backend::Impl {
             ((key >> 12) & 0xF) != 0 || ("," + alpha1 + ",").find(fmt::format(",{:X},", key & 0xFFF)) == std::string::npos)
           continue;
         RenderTarget* rt = &t;
-        const uint32_t in_pass = uint32_t(std::find(bound_color, bound_color + 4, rt) - bound_color);
-        if (aliases_first && bound_fb && in_pass < 4) {
-          ClearAttachment(list, in_pass, RenderColor(0.0f, 0.0f, 0.0f, 1.0f), nullptr, 0);
-        } else {
-          BindTargets(list, &rt, 1, nullptr);
-          list->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
-        }
+        BindTargets(list, &rt, 1, nullptr);
+        list->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
         if (rt3_alpha_logged++ < 3)
           REXLOG_INFO("[native] G-buffer clear: target {:03X} cleared to alpha 1", uint32_t(key & 0xFFF));
       }
@@ -8136,10 +7840,6 @@ struct Backend::Impl {
     return q;
   }
   void Resolve(RenderCommandList* list, const FramePacket& f, const ResolveCommand& rc) {
-    ResolveBody(list, f, rc);
-    clears_kept = nullptr;
-  }
-  void ResolveBody(RenderCommandList* list, const FramePacket& f, const ResolveCommand& rc) {
     ScopedMs timer{t_resolve};
     fetch_cache.valid = false;
     slot_generation++;  // (the block memo; the slot memo is invalidated by address below)
@@ -8163,15 +7863,7 @@ struct Backend::Impl {
         front_format = uint32_t(c.format);
         front_pitch = surface.pitch;
       }
-      const ResolveRect rr = SourceRect(rc, src, dw, dh);
-      if (REXCVAR_GET(gtav_native_resolve_keep_clears) && !dumping && !src->msaa && rr.x2 > rr.x1 && rr.y2 > rr.y1 &&
-          ClearsOutside(src, ScaleRect(RenderRect{int32_t(rr.x1), int32_t(rr.y1), int32_t(rr.x2), int32_t(rr.y2)},
-                                       src->scale))) {
-        clears_kept = src->texture.get();
-        stat_clears_kept++;
-      } else {
-        FlushClears(list, src);
-      }
+      FlushClears(list, src);
       if (const int32_t barrier = REXCVAR_GET(gtav_native_resolve_src_barrier);
           barrier > 0 && src->descriptor && (barrier > 1 || surface.pitch >= 1280))
         Transition(list, src->texture.get(), RenderTextureLayout::SHADER_READ);
@@ -8279,29 +7971,11 @@ struct Backend::Impl {
     }
     if (probe_log)
       REXLOG_INFO("[native] probe resolve: draw list {:02X} {} {:03X} pitch {} target {}x{} scale {} rect {},{}-{},{} to "
-                  "{:08X} {}x{} at {},{} flags {:X} rect {} point {} shader copy {} format {} fill {}",
+                  "{:08X} {}x{} at {},{} flags {:X} rect {} point {} shader copy {} format {}",
                   cur_draw_list, depth_resolve ? "depth" : "color",
                   depth_resolve ? regs::Depth(r).base : regs::Color(r, int(source)).base, surface.pitch, src->width,
                   src->height, s, x1, y1, x2, y2, base, dw, dh, px, py, rc.flags, rc.has_rect, rc.has_point, shader_copy,
-                  uint32_t(dst_format), rc.light_fill);
-    const uint32_t fill_rect[6] = {x1, y1, x2, y2, px, py};
-    const bool fill = rc.light_fill && !depth_resolve && !(rc.flags & 0x300) && !src->msaa;
-    const DrawCommand* skipped = std::exchange(skipped_fill, nullptr);
-    const bool drawn = std::exchange(fill_drawn, false), signed_fill = std::exchange(fill_sig_valid, false);
-    if ((skipped || drawn) && fill && dst.light_fill && dst.fill_sig == fill_sig &&
-        std::equal(fill_rect, fill_rect + 6, dst.fill_rect)) {
-      stat_fills_reused++;
-      Transition(list, dst.texture.get(), RenderTextureLayout::SHADER_READ);
-      if (writeback_resolves) QueueWriteback(list, dst, base, f, rc);
-      return;
-    }
-    if (skipped) {
-      fill_resolve_next = false;
-      Draw(list, f, *skipped);
-    }
-    dst.light_fill = fill && signed_fill;
-    dst.fill_sig = fill_sig;
-    std::copy(fill_rect, fill_rect + 6, dst.fill_rect);
+                  uint32_t(dst_format));
     if (dumping && !depth_resolve) DumpTarget(list, src, 8 + source);  // the source as the copy sees it
     if (seqdiag)
       seq_note = fmt::format("resolve src {} {} ({}x{} fmt {}{}) rect {},{}-{},{} -> {:08X} {}x{} fmt {} at {},{} L{} F{} flags {:X}{}",
@@ -8502,22 +8176,17 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
   s.full_size_from = s.FullSizeFrom(f);
   s.frame_target_serial = s.target_serial;
   s.stat_draws = s.stat_skipped = s.stat_pipelines_created = s.stat_textures = s.stat_rewritten = 0;
-  s.stat_early = s.stat_silent = s.stat_fills_reused = s.cube_skipped = s.kept_targets = 0;
-  s.skipped_fill = nullptr;
-  s.fill_drawn = s.fill_sig_valid = false;
+  s.stat_early = s.stat_silent = s.kept_targets = 0;
   s.notes.clear();
   s.take_notes = REXCVAR_GET(gtav_native_flicker_catch);
   s.t_shader = s.t_pipeline = s.t_texture = s.t_resolve = 0;
-  s.new_texture_ms = 0;
   s.tile_split = 0;
   s.fetch_candidates = 0;
   s.tile_resolves.clear();
   s.tile_alias_done.clear();
   write_watch::Harvest();  // before this frame's texture and buffer lookups
   s.fetch_cache.valid = false;
-  s.draw_memo_on = REXCVAR_GET(gtav_native_draw_memo);
   s.shader_opts = ShaderOpts();
-  s.draw_memo_verify = s.draw_memo_on && REXCVAR_GET(gtav_native_draw_memo_verify);
   s.slot_generation++;
   s.frame_generation++;
   s.EvictTextures();
@@ -8615,7 +8284,6 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
     consts(n.ps_consts, n.ps_use);
   };
   size_t next_draw = 0;  // index in f.commands of the first kDraw after the current command
-  s.MarkCubeSkips(f);
   const bool dl_stats = s.pass_times && !s.stream;
   for (size_t ci = 0; ci < f.commands.size(); ci++) {
     const auto& c = f.commands[ci];
@@ -8623,23 +8291,12 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
     const uint32_t passes_before = plume::g_statRenderPasses, barriers_before = plume::g_statBarriers;
     const uint64_t front_before = s.front_serial;
     if (ci == s.full_size_from) s.BeginFullSize(list);
-    if (!s.skip_commands.empty() && s.skip_commands[ci]) {
-      if (c.kind == CommandKind::kDraw) {
-        s.cur_draw = c.index + 1;
-        s.cube_skipped++;
-        if (!s.stream) DrawsRecorded(c.index + 1);
-      }
-      continue;
-    }
     switch (c.kind) {
       case CommandKind::kDraw:
         if (next_draw <= ci) next_draw = ci + 1;
         while (next_draw < f.commands.size() && f.commands[next_draw].kind != CommandKind::kDraw) next_draw++;
         if (next_draw < f.commands.size()) prefetch_draw(f.draws[f.commands[next_draw].index]);
         s.cur_draw = c.index;
-        s.fill_resolve_next = ci + 1 < f.commands.size() && f.commands[ci + 1].kind == CommandKind::kResolve &&
-                              f.resolves[f.commands[ci + 1].index].light_fill &&
-                              !(f.resolves[f.commands[ci + 1].index].flags & 0x300);
         if (!s.stream && !s.dumping && !s.take_notes) FenceReleaseBefore(f.draws[c.index].fence);
         s.Draw(list, f, f.draws[c.index]);
         s.cur_draw = c.index + 1;
@@ -8756,20 +8413,6 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
                   "ones not checked",
                   t.lookups / n, t.cached_blocks / n, t.sampled / n, t.sampled_ms / n, t.full / n,
                   t.full_bytes / n / 1048576.0, t.guest_bytes / n / 1024, t.full_ms / n, t.stable / n);
-      if (s.draw_memo_on) {
-        REXLOG_INFO("[native]   draw memo per frame: {:.0f} hits, misses {:.0f} new shaders, {:.0f} other registers, "
-                    "{:.0f} other targets{}",
-                    s.draw_memo_hits / n, s.draw_memo_new_shaders / n, s.draw_memo_regs / n, s.draw_memo_targets / n,
-                    s.draw_memo_verify ? fmt::format(", {} mismatches (verify)", s.draw_memo_mismatches) : std::string());
-        s.draw_memo_hits = s.draw_memo_new_shaders = s.draw_memo_regs = s.draw_memo_targets = s.draw_memo_mismatches = 0;
-        std::vector<std::pair<uint64_t, uint32_t>> diffs;
-        for (auto& [at, c] : s.draw_memo_reg_diffs) diffs.emplace_back(c, at);
-        std::sort(diffs.rbegin(), diffs.rend());
-        std::string top;
-        for (size_t i = 0; i < diffs.size() && i < 8; i++) top += fmt::format(" +{}:{:.0f}", diffs[i].second, diffs[i].first / n);
-        if (!top.empty()) REXLOG_INFO("[native]   draw memo register misses by first changed shadow byte:{}", top);
-        s.draw_memo_reg_diffs.clear();
-      }
       REXLOG_INFO("[native]   texture ms per frame: slots {:.2f}, {:.0f} slots from the memo, {:.0f} blocks from the memo; "
                   "{:.0f} pipeline binds",
                   t.descriptor_ms / n, s.slot_memo_hits / n, s.block_memo_hits / n, s.stat_pipeline_binds / n);
@@ -8815,11 +8458,11 @@ RenderTexture* Backend::Execute(const FramePacket& f, RenderCommandList* list, u
   if (f.index % 150 == 0)
     REXLOG_INFO("[native] replay frame {}: {} drawn, {} skipped, {} new pipelines ({} total), {} texture uploads, "
                 "{} targets, {} resolve targets, descriptors {} used / {} free, {} textures cached, {} early-test "
-                "draws, {} silent draws skipped, {} light fills reused, {} cube draws passed over, {} draws kept "
+                "draws, {} silent draws skipped, {} draws kept "
                 "the bound targets",
                 f.index, s.stat_draws, s.stat_skipped, s.stat_pipelines_created, s.pipelines.size(), s.stat_textures,
                 s.targets.size(), s.resolved.size(), s.next_descriptor, s.free_descriptors.size(), s.textures.size(),
-                s.stat_early, s.stat_silent, s.stat_fills_reused, s.cube_skipped, s.kept_targets);
+                s.stat_early, s.stat_silent, s.kept_targets);
   // The front buffer is the last resolve into the texture passed to Swap.
   ResolvedTexture* r = nullptr;
   for (auto it = f.resolves.rbegin(); it != f.resolves.rend(); ++it) {

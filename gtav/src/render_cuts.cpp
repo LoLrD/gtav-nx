@@ -12,7 +12,6 @@
 #endif
 
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -28,32 +27,14 @@
 #include "native/shaders.h"
 #include "native/xenos_regs.h"
 
-REXCVAR_DEFINE_INT32(gtav_reflection_every, 1, "GTAV",
-                     "Render the paraboloid reflection map (cars, glass, wet surfaces) every Nth frame (1 = game)");
-REXCVAR_DEFINE_INT32(gtav_sun_shadow_every, 1, "GTAV",
-                     "Render the sun's cascaded shadow map (the shadow draw list with the 640x640 cascades) every "
-                     "Nth frame; the frames between keep the previous map and its matrices (1 = game; live)");
-REXCVAR_DEFINE_INT32(gtav_light_shadow_every, 1, "GTAV",
-                     "Render a local light's shadow map at most every Nth frame, the lights in turn (1 = game, "
-                     "0 = never)");
-REXCVAR_DEFINE_BOOL(gtav_light_shadow_draws, true, "GTAV",
-                    "Draw objects into the local light shadow maps (off: the maps are still cleared, lights unshadowed)");
-REXCVAR_DEFINE_BOOL(gtav_reflection_draws, true, "GTAV",
-                    "Draw objects into the paraboloid reflection map (off: the map is still cleared, no environment reflections)");
 REXCVAR_DEFINE_BOOL(gtav_minimap, true, "GTAV", "Draw the minimap (off: no radar at all)");
-REXCVAR_DEFINE_INT32(gtav_reflection_scan_phase, 9, "GTAV",
-                     "Scene scan phase of the paraboloid reflection map: while gtav_reflection_draws is off it is left "
-                     "out of every traversal job, so no entity is tested or listed for it (-1 = keep it)");
-REXCVAR_DEFINE_BOOL(gtav_scene_fog_meshes, true, "GTAV",
-                    "Draw the fog-lit forward meshes of the scene pass (callback 8270E2A8, one shader, ~65 draws "
-                    "in the prologue bank with no visible change when off)");
 REXCVAR_DEFINE_INT32(gtav_render_trace, 0, "GTAV",
                      "Diagnostic: write every draw, clear, resolve and draw list of guest frames N..N+1 with their "
                      "host call chains to logs/render_trace.txt");
 REXCVAR_DEFINE_BOOL(gtav_render_dl_times, false, "GTAV",
                     "Diagnostic: log the game render thread's time and draws per draw list type every 300 frames");
 REXCVAR_DEFINE_BOOL(gtav_render_cuts_ab, false, "GTAV",
-                    "Diagnostic, with --gtav_render_dl_times: the cuts above are on and off for alternate 300-frame "
+                    "Diagnostic, with --gtav_render_dl_times: gtav_minimap is on and off for alternate 300-frame "
                     "reports (an A/B under the same load)");
 REXCVAR_DEFINE_STRING(gtav_render_skip, "", "GTAV",
                       "Diagnostic: draw lists the render thread skips, comma-separated TT[.I][/N] (type TT in hex, "
@@ -61,32 +42,16 @@ REXCVAR_DEFINE_STRING(gtav_render_skip, "", "GTAV",
 
 REX_EXTERN(__imp__sub_83811030);
 REX_EXTERN(__imp__sub_835F7E68);
-REX_EXTERN(__imp__sub_82740D58);
 REX_EXTERN(__imp__sub_82297D20);
-REX_EXTERN(__imp__sub_8270E2A8);
-REX_EXTERN(__imp__sub_826EC5E0);
 
 namespace gtav {
 namespace {
 
 constexpr uint32_t kDlFrameBegin = 0x1A;
 constexpr uint32_t kDlFrameEnd = 0x1B;
-constexpr uint32_t kDlParaboloidReflection = 0x0A;
-constexpr uint32_t kDlShadows = 0x0C;
-constexpr float kLightShadowMaxWidth = 256.0f;
-constexpr float kSunCascadeWidth = 640.0f;
 constexpr uint32_t kTlsDrawList = 344;
-constexpr uint32_t kParaboloidShadowIndex = 1072;
-constexpr uint32_t kScanJobPhases = 1412;
 
 uint32_t Be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
-
-void SetBe32(uint8_t* p, uint32_t v) {
-  p[0] = uint8_t(v >> 24);
-  p[1] = uint8_t(v >> 16);
-  p[2] = uint8_t(v >> 8);
-  p[3] = uint8_t(v);
-}
 
 std::string g_trace;
 uint32_t g_trace_events = 0;
@@ -110,7 +75,6 @@ uint64_t g_dl_indices[256] = {};
 uint32_t g_dl_report_frames = 0;
 std::atomic<bool> g_cuts_paused{false};
 uint32_t g_current_dl = 0xFFFFFFFF;
-uint32_t g_cascade_instance = 0xFFFFFFFF;
 
 bool Cut() { return !g_cuts_paused.load(std::memory_order_relaxed); }
 
@@ -178,14 +142,6 @@ bool SkipDrawList(uint32_t type) {
     std::memset(g_dl_instances, 0, sizeof(g_dl_instances));
   }
   const uint32_t instance = g_dl_instances[type]++;
-  if (type == kDlParaboloidReflection) {
-    const int32_t every = REXCVAR_GET(gtav_reflection_every);
-    if (every > 1 && Cut() && g_dl_frame % uint32_t(every)) return true;
-  }
-  if (type == kDlShadows && instance == g_cascade_instance) {
-    const int32_t every = REXCVAR_GET(gtav_sun_shadow_every);
-    if (every > 1 && Cut() && g_dl_frame % uint32_t(every)) return true;
-  }
   for (const auto& r : g_skip_rules)
     if (r.type == type && (r.instance < 0 || uint32_t(r.instance) == instance) && (!r.every || g_dl_frame % r.every))
       return true;
@@ -226,23 +182,7 @@ void ReportDrawListTimes() {
 
 }  // namespace
 
-bool SkipDraw(const uint8_t* base, uint32_t device) {
-  if (g_current_dl == kDlShadows) {
-    const float width = std::bit_cast<float>(Be32(base + device + native::d3d::kDevViewport + 8));
-    if (width == kSunCascadeWidth) g_cascade_instance = g_dl_instances[kDlShadows] - 1;
-    if (!Cut()) return false;
-    if (!REXCVAR_GET(gtav_light_shadow_draws)) return width <= kLightShadowMaxWidth;
-  }
-  if (!Cut()) return false;
-  return g_current_dl == kDlParaboloidReflection && !REXCVAR_GET(gtav_reflection_draws);
-}
-
 uint8_t CurrentDrawList() { return uint8_t(g_current_dl); }
-
-bool LightShadowPass(const uint8_t* device) {
-  return Cut() && g_current_dl == kDlShadows && !REXCVAR_GET(gtav_light_shadow_draws) &&
-         std::bit_cast<float>(Be32(device + native::d3d::kDevViewport + 8)) <= kLightShadowMaxWidth;
-}
 
 void RenderTrace(char kind, PPCContext& ctx, uint8_t* base) {
   if (kind != 'C' && kind != 'R') g_draw_calls++;
@@ -326,40 +266,7 @@ REX_HOOK_RAW(sub_835F7E68) {
   if (type == gtav::kDlFrameEnd && ++gtav::g_dl_report_frames == 300) gtav::ReportDrawListTimes();
 }
 
-REX_HOOK_RAW(sub_82740D58) {
-  const int32_t every = REXCVAR_GET(gtav_light_shadow_every);
-  if (every != 1 && gtav::Cut()) {
-    const uint32_t light = gtav::Be32(base + ctx.r3.u32 + gtav::kParaboloidShadowIndex);
-    if (every <= 0 || (gtav::native::GuestFrame() + light) % uint32_t(every)) return;
-  }
-  __imp__sub_82740D58(ctx, base);
-}
-
 REX_HOOK_RAW(sub_82297D20) {
   if (!REXCVAR_GET(gtav_minimap) && gtav::Cut()) return;
   __imp__sub_82297D20(ctx, base);
-}
-
-REX_HOOK_RAW(sub_8270E2A8) {
-  if (!REXCVAR_GET(gtav_scene_fog_meshes) && gtav::Cut()) return;
-  __imp__sub_8270E2A8(ctx, base);
-}
-
-REX_HOOK_RAW(sub_826EC5E0) {
-  if (gtav::g_current_dl == gtav::kDlParaboloidReflection && !REXCVAR_GET(gtav_reflection_draws) && gtav::Cut()) return;
-  __imp__sub_826EC5E0(ctx, base);
-}
-
-extern "C" uint64_t __orig_fast_sub_835953F8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3);
-
-extern "C" uint64_t __fast_sub_835953F8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3) {
-  const int32_t phase = REXCVAR_GET(gtav_reflection_scan_phase);
-  if (phase < 0 || phase > 31 || REXCVAR_GET(gtav_reflection_draws) || !gtav::Cut())
-    return __orig_fast_sub_835953F8(ctx, base, p_r3);
-  uint8_t* at = base + uint32_t(p_r3) + gtav::kScanJobPhases;
-  const uint32_t phases = gtav::Be32(at);
-  gtav::SetBe32(at, phases & ~(1u << phase));
-  const uint64_t r3 = __orig_fast_sub_835953F8(ctx, base, p_r3);
-  gtav::SetBe32(at, phases);
-  return r3;
 }
