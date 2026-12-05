@@ -1,0 +1,157 @@
+/**
+ * Port 474 (2026-12-01; the idea from naruto-rise-of-a-ninja-nx's heap_free_bitmap, its commit 25159ed; this is the
+ * base's own code): a guest heap's pages as bits, one per page, set while the page's state is not 0 (reserved or
+ * committed), and the searches BaseHeap::AllocRange makes over them a 64-bit word at a time.
+ *
+ * FindFreeRun gives exactly the page the page table's linear scan gives (the lowest aligned base, or the highest when
+ * top down, whose `count` pages are all free): it tries the same bases in the same order and only skips bases that
+ * hold a page it has found used. Pure functions over the words, so tools/tests/heap_used_bitmap_test.cpp checks them
+ * against that scan without the SDK.
+ */
+#pragma once
+
+#include <algorithm>
+#include <bit>
+#include <climits>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace rex::memory::page_bits {
+
+constexpr uint32_t kNone = UINT32_MAX;
+// FindFreeRun: a bottom-up search from a `low` that is not a multiple of the stride. The linear scan steps from it by
+// the stride when its base page is used (bases off the stride's multiples) and rounds to the multiples elsewhere, so
+// the caller keeps the scan for it (heaps start on 256 MB, so a low address aligned to the request is aligned here).
+constexpr uint32_t kScan = UINT32_MAX - 1;
+
+inline bool Used(const std::vector<uint64_t>& bits, uint32_t page) {
+  const size_t word = page >> 6;
+  return word >= bits.size() || ((bits[word] >> (page & 63)) & 1u);  // past the end counts as used
+}
+
+// Sets (used) or clears the bits of pages [first, first + count). Pages past the words are left alone.
+inline void Mark(std::vector<uint64_t>& bits, uint32_t first, uint32_t count, bool used) {
+  if (!count || bits.empty()) {
+    return;
+  }
+  uint64_t end = uint64_t(first) + count;  // one past the last
+  const uint64_t limit = uint64_t(bits.size()) * 64;
+  if (first >= limit) {
+    return;
+  }
+  if (end > limit) {
+    end = limit;
+  }
+  uint64_t page = first;
+  while (page < end) {
+    const size_t word = size_t(page >> 6);
+    const uint32_t lo = uint32_t(page & 63);
+    const uint32_t n = uint32_t(std::min<uint64_t>(64 - lo, end - page));
+    const uint64_t mask = (n == 64 ? ~0ull : ((1ull << n) - 1)) << lo;
+    bits[word] = used ? (bits[word] | mask) : (bits[word] & ~mask);
+    page += n;
+  }
+}
+
+// The first used page in [first, last], or kNone.
+inline uint32_t FirstUsed(const std::vector<uint64_t>& bits, uint32_t first, uint32_t last) {
+  if (first > last) {
+    return kNone;
+  }
+  size_t word = first >> 6;
+  const size_t last_word = last >> 6;
+  if (word >= bits.size()) {
+    return first;  // past the end: used
+  }
+  uint64_t w = bits[word] & (~0ull << (first & 63));
+  while (true) {
+    if (word == last_word) {
+      const uint32_t hi = last & 63;
+      w &= hi == 63 ? ~0ull : ((1ull << (hi + 1)) - 1);
+    }
+    if (w) {
+      return uint32_t(word * 64 + uint32_t(std::countr_zero(w)));
+    }
+    if (word == last_word) {
+      return kNone;
+    }
+    ++word;
+    if (word >= bits.size()) {
+      return uint32_t(word * 64);  // past the end: used
+    }
+    w = bits[word];
+  }
+}
+
+// The last used page in [first, last], or kNone.
+inline uint32_t LastUsed(const std::vector<uint64_t>& bits, uint32_t first, uint32_t last) {
+  if (first > last) {
+    return kNone;
+  }
+  if ((size_t(last) >> 6) >= bits.size()) {
+    return last;  // past the end: used
+  }
+  size_t word = last >> 6;
+  const size_t first_word = first >> 6;
+  const uint32_t hi = last & 63;
+  uint64_t w = bits[word] & (hi == 63 ? ~0ull : ((1ull << (hi + 1)) - 1));
+  while (true) {
+    if (word == first_word) {
+      w &= ~0ull << (first & 63);
+    }
+    if (w) {
+      return uint32_t(word * 64 + 63 - uint32_t(std::countl_zero(w)));
+    }
+    if (word == first_word) {
+      return kNone;
+    }
+    --word;
+    w = bits[word];
+  }
+}
+
+// The base page of `count` free pages in [low, high] (the run inside it), on the scan's alignment `stride` (pages),
+// as BaseHeap::AllocRange's linear scan finds it, or kNone. low <= high, count >= 1, stride >= 1.
+inline uint32_t FindFreeRun(const std::vector<uint64_t>& bits, uint32_t low, uint32_t high, uint32_t count,
+                            uint32_t stride, bool top_down) {
+  if (!count || !stride || high < low || uint64_t(count) > uint64_t(high) - low + 1) {
+    return kNone;
+  }
+  const uint32_t max_base = high + 1 - count;
+  if (top_down) {
+    // The scan: from max_base rounded down to the stride, down to low; at a used page p of the range, on to the
+    // highest base whose range ends before p.
+    int64_t base = int64_t(max_base) - int64_t(max_base % stride);
+    while (base >= int64_t(low)) {
+      const uint32_t p = FirstUsed(bits, uint32_t(base), uint32_t(base) + count - 1);
+      if (p == kNone) {
+        return uint32_t(base);
+      }
+      if (p < count) {
+        return kNone;  // no base below p fits
+      }
+      int64_t next = int64_t(p) - int64_t(count);
+      next -= next % stride;
+      base = next;
+    }
+    return kNone;
+  }
+  if (low % stride) {
+    return kScan;
+  }
+  // The scan: from low up; at a used page p of the range, on to the next aligned base after it. The last used page of
+  // the range is the same answer sooner (every base up to it holds it).
+  uint64_t base = low;
+  while (base <= max_base) {
+    const uint32_t p = LastUsed(bits, uint32_t(base), uint32_t(base) + count - 1);
+    if (p == kNone) {
+      return uint32_t(base);
+    }
+    const uint64_t next = (uint64_t(p) + 1 + stride - 1) / stride * stride;
+    base = next;
+  }
+  return kNone;
+}
+
+}  // namespace rex::memory::page_bits
