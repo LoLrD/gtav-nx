@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <span>
 
 #include "renut_engine/gpu/log.h"
@@ -930,6 +931,154 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
     }
     std::memcpy(host + size_t(first) * host_stride, chunk, size_t(count) * host_stride);
   }
+}
+
+namespace {
+
+u16 FloatToHalf(float value) {
+  u32 bits;
+  std::memcpy(&bits, &value, 4);
+  const u32 sign = (bits >> 16) & 0x8000u;
+  const u32 biased = (bits >> 23) & 0xFFu;
+  u32 mantissa = bits & 0x7FFFFFu;
+  if (biased == 0xFFu)
+    return u16(sign | 0x7C00u | (mantissa ? 0x200u : 0u));
+  const int32_t exponent = int32_t(biased) - 112;
+  if (exponent >= 31)
+    return u16(sign | 0x7C00u);
+  if (exponent <= 0) {
+    if (exponent < -10)
+      return u16(sign);
+    mantissa |= 0x800000u;
+    const u32 shift = u32(14 - exponent);
+    u32 half = mantissa >> shift;
+    const u32 rest = mantissa & ((1u << shift) - 1u), middle = 1u << (shift - 1);
+    if (rest > middle || (rest == middle && (half & 1u)))
+      ++half;
+    return u16(sign | half);
+  }
+  u32 half = sign | (u32(exponent) << 10) | (mantissa >> 13);
+  const u32 rest = mantissa & 0x1FFFu;
+  if (rest > 0x1000u || (rest == 0x1000u && (half & 1u)))
+    ++half;
+  return u16(half);
+}
+
+template <typename T>
+T LoadAt(const u8 *data, u32 i) {
+  T value;
+  std::memcpy(&value, data + size_t(i) * sizeof(T), sizeof(T));
+  return value;
+}
+
+template <typename T>
+void StoreAt(u8 *data, u32 i, T value) {
+  std::memcpy(data + size_t(i) * sizeof(T), &value, sizeof(T));
+}
+
+void OppositeFloats(const u8 *a, const u8 *b, const u8 *c, u8 *out, u32 count) {
+  for (u32 i = 0; i < count; ++i)
+    StoreAt<float>(out, i, LoadAt<float>(a, i) + LoadAt<float>(b, i) - LoadAt<float>(c, i));
+}
+
+void OppositeHalves(const u8 *a, const u8 *b, const u8 *c, u8 *out, u32 count) {
+  for (u32 i = 0; i < count; ++i)
+    StoreAt<u16>(out, i,
+                 FloatToHalf(HalfToFloat(LoadAt<u16>(a, i)) + HalfToFloat(LoadAt<u16>(b, i)) -
+                             HalfToFloat(LoadAt<u16>(c, i))));
+}
+
+template <typename T>
+void OppositeIntegers(const u8 *a, const u8 *b, const u8 *c, u8 *out, u32 count) {
+  for (u32 i = 0; i < count; ++i) {
+    const int32_t value = int32_t(LoadAt<T>(a, i)) + int32_t(LoadAt<T>(b, i)) - int32_t(LoadAt<T>(c, i));
+    StoreAt<T>(out, i, T(std::clamp<int32_t>(value, std::numeric_limits<T>::min(), std::numeric_limits<T>::max())));
+  }
+}
+
+template <typename T>
+void NormalizedComponents(const u8 *data, u32 count, float scale, float out[4]) {
+  for (u32 i = 0; i < count; ++i)
+    out[i] = std::max(float(LoadAt<T>(data, i)) * scale, -1.0f);
+}
+
+} // namespace
+
+bool DecodeHostElement(const HostVertexElement &element, const u8 *data, float out[4]) {
+  using F = plume::RenderFormat;
+  out[0] = out[1] = out[2] = 0.0f;
+  out[3] = 1.0f;
+  switch (element.host_format) {
+  case F::R32_FLOAT:
+  case F::R32G32_FLOAT:
+  case F::R32G32B32_FLOAT:
+  case F::R32G32B32A32_FLOAT:
+    for (u32 i = 0; i < element.host_size / 4; ++i)
+      out[i] = LoadAt<float>(data, i);
+    return true;
+  case F::R16G16_FLOAT:
+  case F::R16G16B16A16_FLOAT:
+    for (u32 i = 0; i < element.host_size / 2; ++i)
+      out[i] = HalfToFloat(LoadAt<u16>(data, i));
+    return true;
+  case F::R16G16_SNORM:
+  case F::R16G16B16A16_SNORM:
+    NormalizedComponents<int16_t>(data, element.host_size / 2, 1.0f / 32767.0f, out);
+    return true;
+  case F::R16G16_UNORM:
+  case F::R16G16B16A16_UNORM:
+    NormalizedComponents<uint16_t>(data, element.host_size / 2, 1.0f / 65535.0f, out);
+    return true;
+  case F::R8G8B8A8_SNORM:
+    NormalizedComponents<int8_t>(data, 4, 1.0f / 127.0f, out);
+    return true;
+  case F::R8G8B8A8_UNORM:
+    NormalizedComponents<uint8_t>(data, 4, 1.0f / 255.0f, out);
+    return true;
+  case F::B8G8R8A8_UNORM:
+    NormalizedComponents<uint8_t>(data, 4, 1.0f / 255.0f, out);
+    std::swap(out[0], out[2]);
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool OppositeHostVertex(const HostVertexStream &stream, const u8 *a, const u8 *b, const u8 *c, u8 *out) {
+  using F = plume::RenderFormat;
+  for (const HostVertexElement &element : stream.elements) {
+    const u32 offset = element.host_offset;
+    switch (element.host_format) {
+    case F::R32_FLOAT:
+    case F::R32G32_FLOAT:
+    case F::R32G32B32_FLOAT:
+    case F::R32G32B32A32_FLOAT:
+      OppositeFloats(a + offset, b + offset, c + offset, out + offset, element.host_size / 4);
+      break;
+    case F::R16G16_FLOAT:
+    case F::R16G16B16A16_FLOAT:
+      OppositeHalves(a + offset, b + offset, c + offset, out + offset, element.host_size / 2);
+      break;
+    case F::R16G16_SNORM:
+    case F::R16G16B16A16_SNORM:
+      OppositeIntegers<int16_t>(a + offset, b + offset, c + offset, out + offset, element.host_size / 2);
+      break;
+    case F::R16G16_UNORM:
+    case F::R16G16B16A16_UNORM:
+      OppositeIntegers<uint16_t>(a + offset, b + offset, c + offset, out + offset, element.host_size / 2);
+      break;
+    case F::R8G8B8A8_SNORM:
+      OppositeIntegers<int8_t>(a + offset, b + offset, c + offset, out + offset, 4);
+      break;
+    case F::R8G8B8A8_UNORM:
+    case F::B8G8R8A8_UNORM:
+      OppositeIntegers<uint8_t>(a + offset, b + offset, c + offset, out + offset, 4);
+      break;
+    default:
+      return false;
+    }
+  }
+  return true;
 }
 
 } // namespace renut::gpu

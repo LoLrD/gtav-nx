@@ -119,6 +119,8 @@ void ConvertVertices(const HostVertexStream &stream, const u8 *guest, u32 guest_
 // arena instead of a copy of the stream's vector, a heap allocation per fill).
 void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 host_stride, const u8 *guest,
                      u32 guest_stride, u32 vertex_count, u32 endian, u8 *host);
+bool DecodeHostElement(const HostVertexElement &element, const u8 *data, float out[4]);
+bool OppositeHostVertex(const HostVertexStream &stream, const u8 *a, const u8 *b, const u8 *c, u8 *out);
 
 const char *UsageSemantic(u8 usage);
 bool VertexInputLocation(u8 usage, u8 usage_index, u32 &location);  // deadpool-nx

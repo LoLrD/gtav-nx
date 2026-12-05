@@ -7015,9 +7015,6 @@ void TrackIndices(const IndexKey &key, u32 lo, u32 max_index) {
 
 bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &g) {
   const bool expand = call.primitive == kTriangleFan || call.primitive == kQuadList;
-  static uint32_t rect_logged = 0;
-  if (call.primitive == kRectangleList && !State().rectangle_list_gs && LogLimited(rect_logged, 1))
-    RGPU_WARN("Rectangle lists are drawn as triangle lists");
 
   u32 lo = 0, max_index = 0;  // host indices are g_indices - lo, the largest max_index
   IndexKey index_key{};
@@ -7473,6 +7470,138 @@ struct GpuStreams {
   plume::RenderBufferReference ref[kMaxVertexStreams];
   u32 bytes[kMaxVertexStreams] = {};
 };
+
+bool RectangleQuadsWanted(const DrawCall &call) {
+  return call.primitive == kRectangleList && !State().rectangle_list_gs;
+}
+
+const char *RectangleQuadsRefusal(const DrawCall &call, const ShaderRecord &vs) {
+  if (call.indexed)
+    return "indexed";
+  if (call.tessellation)
+    return "tessellated";
+  if (call.count < 3 || call.count % 3)
+    return "not whole rectangles";
+  if (!vs.entry)
+    return "no shader cache entry";
+  if (vs.entry->vertexFetchMemoryMask)
+    return "fetch by address";
+  return nullptr;
+}
+
+u32 RectangleCorner(const float p[3][4]) {
+  auto skew = [&](u32 i, u32 j, u32 k) {
+    return std::fabs((p[j][0] - p[i][0]) * (p[k][0] - p[i][0]) + (p[j][1] - p[i][1]) * (p[k][1] - p[i][1]));
+  };
+  const float s0 = skew(0, 1, 2), s1 = skew(1, 2, 0), s2 = skew(2, 0, 1);
+  if (s1 < s0 && s1 <= s2)
+    return 1;
+  if (s2 < s0 && s2 < s1)
+    return 2;
+  return 0;
+}
+
+const char *BuildRectangleQuads(const GuestDevice &device, const DrawCall &call, const ShaderRecord &vs,
+                                const u32 *shader_strides, const HostVertexLayout &layout, Geometry &g,
+                                GpuStreams &out) {
+  if (const char *refusal = RectangleQuadsRefusal(call, vs))
+    return refusal;
+  const u32 rects = call.count / 3;
+  static std::vector<u8> converted[kMaxVertexStreams];
+  static std::vector<u8> corners;
+  const HostVertexElement *position = nullptr;
+  u32 position_stream = 0;
+  for (u32 left = layout.used_mask; left; left &= left - 1) {
+    const u32 stream = u32(std::countr_zero(left));
+    const HostVertexStream &hs = layout.streams[stream];
+    if (out.bytes[stream])
+      return "exported stream";
+    const StreamSource src = GetStreamSource(device, call, vs, shader_strides, stream);
+    std::vector<u8> &host = converted[stream];
+    host.assign(size_t(call.count) * hs.host_stride, 0);
+    if (src.data && src.stride == 0) {
+      ConvertVertices(hs, src.data, 0, 1, src.endian, host.data());
+      for (u32 v = 1; v < call.count; ++v)
+        std::memcpy(host.data() + size_t(v) * hs.host_stride, host.data(), hs.host_stride);
+    } else if (src.data && g.first_vertex < src.vertex_count) {
+      ConvertVertices(hs, src.data + size_t(g.first_vertex) * src.stride, src.stride,
+                      std::min(call.count, src.vertex_count - g.first_vertex), src.endian, host.data());
+    }
+    for (const HostVertexElement &e : hs.elements)
+      if (!position && (e.usage == 0 || e.usage == 9) && e.usage_index == 0) {
+        position = &e;
+        position_stream = stream;
+      }
+  }
+  if (!position)
+    return "no position element";
+  corners.resize(rects);
+  const u32 position_stride = layout.streams[position_stream].host_stride;
+  const u8 *positions = converted[position_stream].data() + position->host_offset;
+  for (u32 r = 0; r < rects; ++r) {
+    float p[3][4];
+    for (u32 k = 0; k < 3; ++k)
+      if (!DecodeHostElement(*position, positions + (size_t(r) * 3 + k) * position_stride, p[k]))
+        return "position format";
+    corners[r] = u8(RectangleCorner(p));
+  }
+  const u32 vertices = call.count + rects;
+  GpuStreams quads;
+  for (u32 left = layout.used_mask; left; left &= left - 1) {
+    const u32 stream = u32(std::countr_zero(left));
+    const HostVertexStream &hs = layout.streams[stream];
+    const size_t stride = hs.host_stride;
+    const u32 bytes = u32(vertices * stride);
+    UploadAllocation alloc = Video::UploadsLocked().Allocate(bytes, 16);
+    if (!alloc)
+      return "no upload memory";
+    u8 *dst = static_cast<u8 *>(alloc.cpu);
+    std::memcpy(dst, converted[stream].data(), size_t(call.count) * stride);
+    for (u32 r = 0; r < rects; ++r) {
+      const u32 c = corners[r], a = (c + 1) % 3, b = (c + 2) % 3;
+      const u8 *rect = converted[stream].data() + size_t(r) * 3 * stride;
+      u8 *opposite = dst + (size_t(call.count) + r) * stride;
+      if (!OppositeHostVertex(hs, rect + a * stride, rect + b * stride, rect + c * stride, opposite))
+        return "element format";
+    }
+    quads.ref[stream] = alloc.ref;
+    quads.bytes[stream] = bytes;
+  }
+  const bool wide = vertices > 0xFFFF;
+  const u32 index_count = rects * 6;
+  const u32 index_bytes = index_count * (wide ? 4 : 2);
+  UploadAllocation indices = Video::UploadsLocked().Allocate(index_bytes, 16);
+  if (!indices)
+    return "no upload memory";
+  for (u32 r = 0; r < rects; ++r) {
+    const u32 c = r * 3 + corners[r], a = r * 3 + (corners[r] + 1) % 3, b = r * 3 + (corners[r] + 2) % 3;
+    const u32 d = call.count + r;
+    const u32 quad[6] = {c, a, d, c, d, b};
+    for (u32 i = 0; i < 6; ++i) {
+      if (wide)
+        static_cast<u32 *>(indices.cpu)[r * 6 + i] = quad[i];
+      else
+        static_cast<uint16_t *>(indices.cpu)[r * 6 + i] = uint16_t(quad[i]);
+    }
+  }
+  g.indexed = true;
+  g.index_count = index_count;
+  g.index_view = plume::RenderIndexBufferView(indices.ref, index_bytes,
+                                              wide ? plume::RenderFormat::R32_UINT : plume::RenderFormat::R16_UINT);
+  out = quads;
+  return nullptr;
+}
+
+void NoteRectangleQuads(const ShaderRecord &vs, const char *refusal) {
+  static std::unordered_map<uint64_t, bool> seen;
+  static uint32_t logged = 0;
+  if (!seen.emplace(vs.hash, refusal == nullptr).second || !LogLimited(logged, 64))
+    return;
+  if (refusal)
+    RGPU_WARN("Rectangle list of vertex shader {:016X} drawn as triangles: {}", vs.hash, refusal);
+  else
+    RGPU_INFO("Rectangle list of vertex shader {:016X} drawn as quads made on the CPU", vs.hash);
+}
 
 // pokersmash-nx (2026-11-26, the screen-edge columns): banjo_renut_diag_stream_dump_vs takes up to four vertex shader
 // hashes, comma separated (one hash: as before; before, "A,B" read as A alone), for every user of the key. Parsed once.
@@ -18987,8 +19116,9 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   u32 tessellation[4] = {};
   // banjo-nx (2026-10-26, API-level stage 2): from whole-buffer copies when every stream and the indices have one.
   CachedStream *whole_copies[kMaxVertexStreams] = {};
-  const bool whole = WholeGeometryLocked(device, call, *vs, shader_strides, declaration->layout,
-                                         declaration->layout_hash, geometry, whole_copies);
+  const bool rect_quads = RectangleQuadsWanted(call);
+  const bool whole = !rect_quads && WholeGeometryLocked(device, call, *vs, shader_strides, declaration->layout,
+                                                        declaration->layout_hash, geometry, whole_copies);
   whole_seq = whole ? index_hint.seq : 0;  // banjo-nx (2026-10-26, stage 4): see likely_whole
   if (whole) {
     ++g_whole_draws;
@@ -19024,6 +19154,9 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     ++g_dropped_draws[kDropStreams];
     return false;
   }
+  if (rect_quads)
+    NoteRectangleQuads(*vs, BuildRectangleQuads(device, call, *vs, shader_strides, declaration->layout, geometry,
+                                                gpu_streams));
 
   // banjo-nx (2026-10-26, banjo_renut_persistent_shared): the entries and fetch slots the last draw set, put back.
   if (persistent_sc) {
