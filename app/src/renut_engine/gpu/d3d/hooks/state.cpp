@@ -250,6 +250,29 @@ void D3DDevice_SetPixelShaderConstantI_hook(u32 device, u32 start, mapped_u32 da
   SetShaderConstantsI(device, 0x27E0, start, data, count);
 }
 
+constexpr u32 kShaderConstantsF = offsetof(d3d::Device, m_Constants) + offsetof(d3d::Constants, VertexShaderF);
+
+void MarkShaderConstantsF(native::Device d, u32 first, u32 count) {
+  u64 mask[2] = {};
+  for (u32 g = first >> 2; g < (first + count + 3) >> 2; ++g)
+    mask[g >> 6] |= u64(1) << (63 - (g & 63));
+  d.Dirty(0, mask[0]);
+  d.Dirty(1, mask[1]);
+}
+
+u32 D3DDevice_GpuBeginShaderConstantF4_hook(u32 device, u32 pixel, u32 start, u32 count) {
+  const u32 first = (pixel ? 256 : 0) + start;
+  MarkShaderConstantsF(native::DeviceAt(device), first, count);
+  return device + kShaderConstantsF + first * 16;
+}
+
+void D3DDevice_GpuLoadShaderConstantF4Pointer_hook(u32 device, u32 pixel, u32 start, u32 data, u32 count) {
+  const u32 first = (pixel ? 256 : 0) + start;
+  native::Device d = native::DeviceAt(device);
+  std::memcpy(d.bytes + kShaderConstantsF + first * 16, GuestPtr<u8>(data), count * 16);
+  MarkShaderConstantsF(d, first, count);
+}
+
 // void D3DDevice_EndIndexedVertices(D3DDevice*) [0x8263ED90]: the inline end
 // of BeginIndexedVertices, back to the ring pointer it saved.
 // dmc_devil-nx (527367bb): XDK 21119 ends both Begin*Vertices forms with a called D3DDevice_EndVertices (DmC's
@@ -1009,6 +1032,8 @@ BANJO_RENUT_UNHOOKED_HOOK(sub_82637138, D3DDevice_SetVertexFetchConstant_hook); 
 BANJO_RENUT_HOOK(sub_838120A0, D3DDevice_SetVertexShaderConstantB_hook);  // D3DDevice_SetVertexShaderConstantB
 BANJO_RENUT_UNHOOKED_HOOK(sub_824D44D0, D3DDevice_SetPixelShaderConstantB_hook);  // D3DDevice_SetPixelShaderConstantB
 BANJO_RENUT_HOOK(sub_83812100, D3DDevice_SetVertexShaderConstantI_hook);  // D3DDevice_SetVertexShaderConstantI
+BANJO_RENUT_HOOK(sub_83813580, D3DDevice_GpuBeginShaderConstantF4_hook);
+BANJO_RENUT_HOOK(sub_83813610, D3DDevice_GpuLoadShaderConstantF4Pointer_hook);
 BANJO_RENUT_UNHOOKED_HOOK(sub_82637500, D3DDevice_SetPixelShaderConstantI_hook);  // D3DDevice_SetPixelShaderConstantI
 BANJO_RENUT_HOOK(sub_83810208, D3DDevice_EndIndexedVertices_hook);  // D3DDevice_EndIndexedVertices
 RENUT_D3DQUERY_GETDATA_HOOK(sub_83816260);
