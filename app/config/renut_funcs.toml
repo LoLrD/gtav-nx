@@ -1,58 +1,423 @@
-# katamari-nx: named functions and function boundaries of Beautiful Katamari (docs/katamari-notes.md, "Code generation").
 [functions]
-# First codegen (2026-10-30): three "target not in any function", each a function reached only by a tail jump from a
-# thunk, after its neighbour's blr / bctr and padding (tools/ppc_dis.py):
-#   0x825387E8 from 0x82538814 (`addi r3,r3,-4; b 0x825387E8`): `addi r11,r3,4; lwz r10,4(r11); addi r3,r10,1;
-#     stw r3,4(r11); blr` (an AddRef through an adjusted this).
-#   0x8266DEA0 from 0x82270930 (`b 0x8266DEA0`): `mr r11,r4; mr r4,r3; mr r3,r11; lwz r10,0(r11); lwz r11,136(r10);
-#     bctr` (a virtual call through the second argument's vtable, slot 34).
-#   0x82408488 from 0x823DD968 (`addi r3,r11,288; b 0x82408488`): a table lookup that tail-calls sub_824A3650.
-"0x825387E8" = { }
-"0x8266DEA0" = { }
-"0x82408488" = { }
-# Second codegen: three "Unresolved conditional branch". Each target is a `li r3,0; blr` tail that the scanner left
-# outside the function branching to it (0x822AC5C0's function ends at the blr before it; sub_82685530 is a registered
-# start that branches back to 0x82685528, its entry stub's tail). Declared as functions of their own, the branches
-# become conditional tail calls with the same effect (return 0). 0x82685520 (`cmplwi cr6,r4,0; bne cr6,0x82685530`,
-# then the tail) is the entry stub of the function the scanner started at 0x82685530: declared as one function over
-# the whole body (the generator emits no fall-through into a next function, and refuses overlapping declarations).
-"0x822AC5E8" = { end = 0x822AC5F0 }
-"0x82685520" = { end = 0x826855C8 }
-
-# katamari-nx (2026-10-30 evening, the register-diet codegen): split pieces that read non-volatile registers their
-# parent set up (tools/read_before_write.py on code generated WITH non_volatile_as_local, out/audit/gen2; the pieces
-# also listed in overrides.toml carry the mark there). Without it sub_824CF3F8 read a zeroed r31 and handed a wrong
-# frame to its __finally funclet: the boot crash of the first diet build.
-"0x824C97F0" = { share_registers = true }  # reads r30
-"0x824C9B80" = { share_registers = true }  # reads r30
-"0x827F91D4" = { share_registers = true }  # reads r31
-"0x828C74A8" = { share_registers = true }  # reads r24 r26 r27 r29
-"0x828C8DE8" = { share_registers = true }  # reads r30
-"0x828CC530" = { share_registers = true }  # reads r22
-"0x828D0AC8" = { share_registers = true }  # reads r29
-"0x828D27B0" = { share_registers = true }  # reads r30
-"0x828D2B28" = { share_registers = true }  # reads r17
-"0x828D6CA0" = { share_registers = true }  # reads r25
-"0x828D7780" = { share_registers = true }  # reads r15 r17 r27 r28 r29 r30
-"0x828E4F78" = { share_registers = true }  # reads r18 r19 r28
-"0x828ED618" = { share_registers = true }  # reads f26 f27 f28 f29 f30 r14 r22 r23 r26 r31
-"0x82904F58" = { share_registers = true }  # reads r22 r24
-"0x82912CF0" = { share_registers = true }  # reads r30
-"0x82917C90" = { share_registers = true }  # reads r26
-"0x8291A458" = { share_registers = true }  # reads r28 r29
-"0x82927520" = { share_registers = true }  # reads f31 r16 r17 r18 r23 r25 r28 r29
-"0x8292FC58" = { share_registers = true }  # reads r24 r25 r26
-"0x829304B8" = { share_registers = true }  # reads r25 r29
-"0x82939A30" = { share_registers = true }  # reads r28
-"0x8293C418" = { share_registers = true }  # reads r31
-"0x8293D220" = { share_registers = true }  # reads r22
-"0x829462A0" = { share_registers = true }  # reads r28 r30
-"0x829469A8" = { share_registers = true }  # reads r16 r22 r24 r25 r29
-"0x82949378" = { share_registers = true }  # reads r20 r28 r29 r30
-"0x82949DE8" = { share_registers = true }  # reads f31 r22 r23 r24 r25
-"0x82970030" = { share_registers = true }  # reads r28
-"0x829EC658" = { share_registers = true }  # reads v69 v72
-"0x829ECA00" = { share_registers = true }  # reads v69
-"0x829ECCC0" = { share_registers = true }  # reads v69 v72
-"0x829ECF28" = { share_registers = true }  # reads v69
-"0x829EE070" = { share_registers = true }  # reads v64 v65
+"0x82210398" = { size = 0x10 }
+"0x822103D8" = { size = 0x28 }
+"0x822271A0" = { size = 0x18 }
+"0x82CF0980" = { size = 0x78 }
+"0x82FADD60" = { size = 0x14 }
+"0x83452B08" = { size = 0x28 }
+"0x822397D0" = {}
+"0x824C9948" = {}
+"0x824E43A8" = {}
+"0x824F86B0" = {}
+"0x8260AA00" = {}
+"0x8260AA48" = {}
+"0x8260AA88" = {}
+"0x826C9320" = {}
+"0x826C9368" = {}
+"0x826C93A0" = {}
+"0x826C93C8" = {}
+"0x826C93E8" = {}
+"0x826C9400" = {}
+"0x826C9420" = {}
+"0x826C9458" = {}
+"0x826C9490" = {}
+"0x826C94E8" = {}
+"0x826C9500" = {}
+"0x826C9518" = {}
+"0x826C9530" = {}
+"0x826C9568" = {}
+"0x826C9590" = {}
+"0x827DDF88" = {}
+"0x828CA2C8" = {}
+"0x829ED654" = {}
+"0x829FF2F0" = {}
+"0x82B51B00" = {}
+"0x82C6C3F8" = {}
+"0x82C6C528" = {}
+"0x82C714E8" = {}
+"0x82C71BA0" = {}
+"0x82C7D3E8" = {}
+"0x82C7D430" = {}
+"0x82C7D4E8" = {}
+"0x82C7D500" = {}
+"0x82C7ECF8" = {}
+"0x82C81C68" = {}
+"0x82C82840" = {}
+"0x82C82A88" = {}
+"0x82C82AA0" = {}
+"0x82C83648" = {}
+"0x82C87F00" = {}
+"0x82C88078" = {}
+"0x82C9D510" = {}
+"0x82CDB588" = {}
+"0x82CDB5A0" = {}
+"0x82CDB5E0" = {}
+"0x82CDB5F8" = {}
+"0x82CDB638" = {}
+"0x82CDBA48" = {}
+"0x82CDBA68" = {}
+"0x82CDBA88" = {}
+"0x82CDBAA8" = {}
+"0x82CDC038" = {}
+"0x82CDC420" = {}
+"0x82CDC7F0" = {}
+"0x82CDF370" = {}
+"0x82CDF390" = {}
+"0x82CDF3B0" = {}
+"0x82CDF3D0" = {}
+"0x82CDF410" = {}
+"0x82CDF468" = {}
+"0x82CDF488" = {}
+"0x82CDF4A8" = {}
+"0x82CDF4C8" = {}
+"0x82CDF4E8" = {}
+"0x82CDF560" = {}
+"0x82CE7090" = {}
+"0x82CEAAC8" = {}
+"0x82CEFD50" = {}
+"0x82CF09F8" = {}
+"0x82CF1560" = {}
+"0x82CF1690" = {}
+"0x82CF19B8" = {}
+"0x82CF19D0" = {}
+"0x82CF19E8" = {}
+"0x82CF6EE8" = {}
+"0x83249850" = {}
+"0x83430BF8" = {}
+"0x83432A58" = {}
+"0x83512150" = {}
+"0x835F7728" = {}
+"0x836065A8" = {}
+"0x83776364" = {}
+"0x8377799C" = {}
+"0x837787A4" = {}
+"0x837788CC" = {}
+"0x8377A654" = {}
+"0x8377B3C8" = {}
+"0x8378013C" = {}
+"0x83780330" = {}
+"0x8378818C" = {}
+"0x83788308" = {}
+"0x83788C98" = {}
+"0x837891E8" = {}
+"0x8378A550" = {}
+"0x8378ABF0" = {}
+"0x83793E48" = {}
+"0x83794C28" = {}
+"0x83794F1C" = {}
+"0x8379561C" = {}
+"0x83795794" = {}
+"0x837957D8" = {}
+"0x837A2C48" = {}
+"0x837A5058" = {}
+"0x837A9050" = {}
+"0x837A9058" = {}
+"0x837A9060" = {}
+"0x837A9068" = {}
+"0x837A9070" = {}
+"0x837A9080" = {}
+"0x837A9088" = {}
+"0x837A9090" = {}
+"0x837A90E8" = {}
+"0x837AE188" = {}
+"0x837AE198" = {}
+"0x837AE1A0" = {}
+"0x837AE1A8" = {}
+"0x837AE1B0" = {}
+"0x837AF540" = {}
+"0x837AF550" = {}
+"0x837AF558" = {}
+"0x837AF560" = {}
+"0x837AF568" = {}
+"0x837AF570" = {}
+"0x837B4A20" = {}
+"0x837B56B0" = {}
+"0x837B6320" = {}
+"0x837B6810" = {}
+"0x837B9298" = {}
+"0x837B9550" = {}
+"0x837C2EA0" = {}
+"0x837C5A78" = {}
+"0x837C6D00" = {}
+"0x837C7210" = {}
+"0x837C7220" = {}
+"0x837C8AE8" = {}
+"0x837C8B08" = {}
+"0x838355B8" = {}
+"0x838355D0" = {}
+"0x8388E338" = {}
+"0x83795654" = {}
+"0x837A2C58" = {}
+"0x837C5A88" = {}
+"0x82210400" = {}
+"0x8221830C" = {}
+"0x822183CC" = {}
+"0x822183EC" = {}
+"0x82238EF8" = {}
+"0x82238F20" = {}
+"0x8224095C" = {}
+"0x822409B0" = {}
+"0x82249170" = {}
+"0x822560C4" = {}
+"0x8226D248" = {}
+"0x82319318" = {}
+"0x82376D10" = {}
+"0x8237F018" = {}
+"0x8237F050" = {}
+"0x823842E0" = {}
+"0x82391380" = {}
+"0x823CD924" = {}
+"0x8240A780" = {}
+"0x82495B34" = {}
+"0x82495BE4" = {}
+"0x824A8E20" = {}
+"0x824CA818" = {}
+"0x824E4288" = {}
+"0x824FA2A0" = {}
+"0x824FB644" = {}
+"0x824FBAC8" = {}
+"0x8257EA84" = {}
+"0x8259B3FC" = {}
+"0x82600A70" = {}
+"0x826050DC" = {}
+"0x82608158" = {}
+"0x8261FF14" = {}
+"0x82620AD8" = {}
+"0x8265E1E8" = {}
+"0x8265E308" = {}
+"0x826BD6AC" = {}
+"0x826C93B8" = {}
+"0x826CAA08" = {}
+"0x8271A1E4" = {}
+"0x8271A250" = {}
+"0x8272A8B0" = {}
+"0x827537FC" = {}
+"0x82778348" = {}
+"0x82778428" = {}
+"0x82779520" = {}
+"0x82788CC8" = {}
+"0x827DADA4" = {}
+"0x827DB14C" = {}
+"0x827DB4C8" = {}
+"0x827DB9D8" = {}
+"0x827DDEAC" = {}
+"0x827DDEE4" = {}
+"0x827DDF28" = {}
+"0x827E0570" = {}
+"0x827E6B04" = {}
+"0x827EB04C" = {}
+"0x8285CC98" = {}
+"0x82866F9C" = {}
+"0x82866FC4" = {}
+"0x8299F59C" = {}
+"0x8299F9A4" = {}
+"0x829A031C" = {}
+"0x829A4774" = {}
+"0x829FF3C0" = {}
+"0x82A67F8C" = {}
+"0x82A68464" = {}
+"0x82A68E78" = {}
+"0x82A68EA0" = {}
+"0x82A77FD0" = {}
+"0x82A78030" = {}
+"0x82A9B908" = {}
+"0x82AA2294" = {}
+"0x82AAE188" = {}
+"0x82B693C8" = {}
+"0x82B7496C" = {}
+"0x82B7DA20" = {}
+"0x82B857C0" = {}
+"0x82BDE2EC" = {}
+"0x82C67D34" = {}
+"0x82C88D54" = {}
+"0x82C890B4" = {}
+"0x82C890EC" = {}
+"0x82CA5138" = {}
+"0x82CBF51C" = {}
+"0x82CBF604" = {}
+"0x82CBF6C4" = {}
+"0x82CD51C0" = {}
+"0x82CD6E88" = {}
+"0x82CDB494" = {}
+"0x82CDB4C8" = {}
+"0x82CDB618" = {}
+"0x82CDF444" = {}
+"0x82CE06A8" = {}
+"0x82CE1290" = {}
+"0x82CF0F14" = {}
+"0x82CF0F3C" = {}
+"0x82D3313C" = {}
+"0x82DEAD98" = {}
+"0x82E3A25C" = {}
+"0x82E3A2D4" = {}
+"0x82E3A34C" = {}
+"0x82E3A3C4" = {}
+"0x82E3A43C" = {}
+"0x82E3A564" = {}
+"0x82E3A5DC" = {}
+"0x82E3A654" = {}
+"0x82E3A6CC" = {}
+"0x82E3A744" = {}
+"0x82E3A7BC" = {}
+"0x82E3A834" = {}
+"0x82E3A8AC" = {}
+"0x82E3A924" = {}
+"0x82E3A99C" = {}
+"0x82E3AA14" = {}
+"0x82E5478C" = {}
+"0x82E6C2F0" = {}
+"0x82ED9140" = {}
+"0x82EEECEC" = {}
+"0x82EEED1C" = {}
+"0x82F183E4" = {}
+"0x82F1846C" = {}
+"0x82F1856C" = {}
+"0x82F2F504" = {}
+"0x82F7D76C" = {}
+"0x82FA06CC" = {}
+"0x82FAC680" = {}
+"0x82FAC6A0" = {}
+"0x82FADD74" = {}
+"0x82FADD94" = {}
+"0x82FADDE0" = {}
+"0x82FB37E0" = {}
+"0x82FC1BF8" = {}
+"0x82FC1C18" = {}
+"0x82FC1C80" = {}
+"0x82FC1D8C" = {}
+"0x82FC29AC" = {}
+"0x82FC2D98" = {}
+"0x83019C04" = {}
+"0x8301B6D0" = {}
+"0x8301D730" = {}
+"0x8301F598" = {}
+"0x830212C0" = {}
+"0x83021480" = {}
+"0x83021814" = {}
+"0x83021B80" = {}
+"0x830734F0" = {}
+"0x830ACEE0" = {}
+"0x830FF318" = {}
+"0x8310B788" = {}
+"0x8310B820" = {}
+"0x8311B214" = {}
+"0x8311DD28" = {}
+"0x8312222C" = {}
+"0x831B30C4" = {}
+"0x831D0980" = {}
+"0x83217F84" = {}
+"0x83221EBC" = {}
+"0x83243A2C" = {}
+"0x83256700" = {}
+"0x832793D4" = {}
+"0x832A7B68" = {}
+"0x832A7BD4" = {}
+"0x832AB9C4" = {}
+"0x832BC1FC" = {}
+"0x832C8354" = {}
+"0x832C8400" = {}
+"0x832ECE68" = {}
+"0x8330A600" = {}
+"0x833203C8" = {}
+"0x83323670" = {}
+"0x8332641C" = {}
+"0x83345DE8" = {}
+"0x8339EDE8" = {}
+"0x8339EE5C" = {}
+"0x833A5098" = {}
+"0x833B6460" = {}
+"0x833B64BC" = {}
+"0x833B6558" = {}
+"0x833EE778" = {}
+"0x833FDB30" = {}
+"0x833FDBBC" = {}
+"0x833FDCD8" = {}
+"0x8341666C" = {}
+"0x834166FC" = {}
+"0x83430EA0" = {}
+"0x83430F30" = {}
+"0x83430FFC" = {}
+"0x8343DAD0" = {}
+"0x8343ED54" = {}
+"0x834560AC" = {}
+"0x8345B85C" = {}
+"0x8345B8B4" = {}
+"0x8345B90C" = {}
+"0x834A2DF0" = {}
+"0x8352CEEC" = {}
+"0x8354F098" = {}
+"0x8355EAC8" = {}
+"0x8355EFF4" = {}
+"0x83568914" = {}
+"0x835A6EF0" = {}
+"0x835A72D8" = {}
+"0x835A97F4" = {}
+"0x835A9814" = {}
+"0x835A9834" = {}
+"0x835A9890" = {}
+"0x835A98D4" = {}
+"0x835A9914" = {}
+"0x835A9954" = {}
+"0x835A9994" = {}
+"0x835A99D4" = {}
+"0x835A9A14" = {}
+"0x835A9A54" = {}
+"0x835A9A94" = {}
+"0x835A9CA8" = {}
+"0x835AA50C" = {}
+"0x835AC91C" = {}
+"0x835ACE68" = {}
+"0x835F7778" = {}
+"0x83604E24" = {}
+"0x8360524C" = {}
+"0x8360A7A4" = {}
+"0x83631708" = {}
+"0x83631760" = {}
+"0x836325F0" = {}
+"0x83632728" = {}
+"0x83632A98" = {}
+"0x83632AC0" = {}
+"0x83632B00" = {}
+"0x836348D8" = {}
+"0x8363DD38" = {}
+"0x83641780" = {}
+"0x8365FB70" = {}
+"0x836686D4" = {}
+"0x836D9AA0" = {}
+"0x8371DE08" = {}
+"0x83777810" = {}
+"0x83778628" = {}
+"0x83778808" = {}
+"0x8377B228" = {}
+"0x8377FDA0" = {}
+"0x83780218" = {}
+"0x837803C0" = {}
+"0x837868D0" = {}
+"0x83788040" = {}
+"0x83788B20" = {}
+"0x8378AAA0" = {}
+"0x8378D758" = {}
+"0x83793DA8" = {}
+"0x83794378" = {}
+"0x83794C70" = {}
+"0x8379F0B8" = {}
+"0x837A2C00" = {}
+"0x837A7BF4" = {}
+"0x837A7C18" = {}
+"0x837A7C40" = {}
+"0x837A7C68" = {}
+"0x837AF66C" = {}
+"0x837B44E8" = {}
+"0x837B4510" = {}
+"0x837B4538" = {}
+"0x837C5A38" = {}
+"0x837E1FB0" = {}
+"0x837E206C" = {}
+"0x837E3750" = {}
+"0x837E3780" = {}
+"0x83823C94" = {}
+"0x838A09A4" = {}
+"0x834A2E00" = {}
+"0x834A2E10" = { size = 0x10 }
+"0x834A2E20" = { size = 0x10 }
+"0x834A2E30" = { size = 0x10 }
