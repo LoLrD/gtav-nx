@@ -1119,6 +1119,8 @@ void D3DVertexShader_Bind_hook(u32 shader_va, u32 declaration_va, mapped_u32 str
 
 BANJO_RENUT_HOOK(sub_83813218, D3DDevice_CreateVertexShader_hook);  // D3DDevice_CreateVertexShader
 BANJO_RENUT_HOOK(sub_83813030, D3DDevice_CreatePixelShader_hook);  // D3DDevice_CreatePixelShader
+BANJO_RENUT_HOOK(sub_83812FD8, D3DVertexShader_GetFunction_hook);  // D3DVertexShader_GetFunction
+BANJO_RENUT_HOOK(sub_83812F80, D3DPixelShader_GetFunction_hook);  // D3DPixelShader_GetFunction
 BANJO_RENUT_HOOK(sub_838126B8, D3DDevice_CreateVertexDeclaration_hook);  // D3DDevice_CreateVertexDeclaration
 BANJO_RENUT_UNHOOKED_HOOK(sub_8263FBD0, D3DVertexShader_Bind_hook);  // D3DVertexShader_Bind
 BANJO_RENUT_HOOK(sub_83813120, XGRegisterVertexShader_hook);  // XGRegisterVertexShader
