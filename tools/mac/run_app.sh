@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BUILD="${BUILD_DIR:-$ROOT/app/out/mac}"
+DATA="${GTAV_DATA:-$HOME/gtav-data}"
+NAME="${1:-run}"
+SECONDS_TO_RUN="${2:-90}"
+shift $(( $# > 2 ? 2 : $# ))
+RUN="$ROOT/out/mac_runs/$NAME"
+
+if pgrep -x renut > /dev/null || pgrep -x gtav > /dev/null; then
+  echo "a game copy is already running" >&2
+  exit 1
+fi
+mkdir -p "$RUN" "$ROOT/out/mac_user"
+rm -f "$RUN/$NAME.log"
+cd "$BUILD"
+export DYLD_LIBRARY_PATH="$BUILD/vulkan/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+export VK_DRIVER_FILES="$BUILD/vulkan/share/vulkan/icd.d/MoltenVK_icd.json"
+export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+./renut "--log_file=$RUN/$NAME.log" --audio_mute=true --headless=true --fullscreen=false "--game_data_root=$DATA/game" \
+  "--update_data_root=$DATA/update" "--user_data_root=$ROOT/out/mac_user" --log_file_writer=false "$@" \
+  > "$RUN/stdout.txt" 2> "$RUN/stderr.txt" &
+PID=$!
+echo "started pid $PID"
+for _ in $(seq "$SECONDS_TO_RUN"); do
+  kill -0 "$PID" 2> /dev/null || break
+  sleep 1
+done
+if kill -0 "$PID" 2> /dev/null; then
+  kill -9 "$PID"
+  echo "stopped pid $PID after $SECONDS_TO_RUN s"
+else
+  wait "$PID" && echo "exited by itself with code 0" || echo "exited by itself with code $?"
+fi
+tail -n 25 "$RUN/$NAME.log" 2> /dev/null || true
