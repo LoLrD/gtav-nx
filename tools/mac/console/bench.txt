@@ -1,0 +1,47 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 195 -933 31 351
+wait 5
+cam 0 0
+wait 20
+settle 30
+wait 6
+mark stand
+wait 40
+mark stand_end
+tp 1747 3273 41.3 180
+wait 5
+cam 0 0
+wait 20
+settle 30
+wait 6
+mark field
+wait 40
+mark field_end
+time 0
+tp 273.9 -1832.4 26.9 351
+wait 5
+cam 0 0
+wait 20
+settle 30
+wait 6
+mark night
+wait 40
+mark night_end
+time 13
+tp 229.5 -980.5 29.5 352
+wait 3
+vehicle BLISTA
+wait 12
+autodrive -1600 -1000 13 18
+mark drive
+wait 120
+mark drive_end
+quit

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+CONSOLE_ENV="${CONSOLE_ENV:-$ROOT/tools/mac/console.env}"
+[ -f "$CONSOLE_ENV" ] && source "$CONSOLE_ENV"
+: "${SWITCH_IP:?SWITCH_IP is not set: write it to tools/mac/console.env}"
+FTP_BASE="ftp://$SWITCH_IP:${FTP_PORT:-5000}"
+SD_DIR="${SD_DIR:-/switch/gtav-nx}"
+NRO="${NRO:-$ROOT/app/out/switch/renut.nro}"
+
+ftp() { curl -sS --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$@"; }
+put() { ftp --ftp-create-dirs -T "$1" "$FTP_BASE$SD_DIR/$2"; }
+check() {
+  ftp --max-time 30 "$FTP_BASE/" -l > /dev/null \
+    || { echo "no connection to $SWITCH_IP (console off, other IP, or sys-ftpd not running)" >&2; exit 1; }
+}
+
+case "${1:-}" in
+  deploy)
+    check
+    put "$NRO" gtav-ultimate.nro
+    put "$ROOT/tools/mac/console/katamari.toml" katamari.toml
+    put "$ROOT/tools/mac/console/bench.txt" renut_bench.txt
+    echo "uploaded to $SD_DIR: gtav-ultimate.nro, katamari.toml, renut_bench.txt"
+    ;;
+  collect)
+    NAME="${2:?usage: console.sh collect NAME}"
+    RUN="$ROOT/out/console_runs/$NAME"
+    check
+    mkdir -p "$RUN"
+    ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/renut.log" -o "$RUN/renut.log"
+    ftp "$FTP_BASE/" -Q "DELE $SD_DIR/logs/renut.log" -o /dev/null
+    for dir in /atmosphere/crash_reports /atmosphere/fatal_reports; do
+      ftp "$FTP_BASE$dir/" -l 2> /dev/null | tr -d '\r' | sed 's#.*/##' | grep -v '^\.*$' | sort > "$RUN/${dir##*/}.txt" || true
+    done
+    python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
+    ;;
+  *)
+    echo "usage: console.sh deploy | collect NAME" >&2
+    exit 1
+    ;;
+esac

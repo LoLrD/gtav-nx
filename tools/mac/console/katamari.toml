@@ -1,0 +1,9 @@
+log_level = "info"
+log_file = "sdmc:/switch/gtav-nx/logs/renut.log"
+log_file_writer = true
+msaa_level = 1
+banjo_renut_smaa = false
+banjo_renut_render_height_handheld = 480
+banjo_forwarder_program_id = ""
+gtav_debug_commands = true
+gtav_bench_script = "sdmc:/switch/gtav-nx/renut_bench.txt"
