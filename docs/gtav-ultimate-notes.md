@@ -14,7 +14,7 @@
 | `gpu_plugin`, `headless`, `gtav_native`, `gpu_skip_rendering`, `gpu_skip_rendering_lag_ms`, `window_presenter`, `gtav_native_spirv_dir` и все `gtav_native_*` (35 ключей рендерера) | — | Renut | не читает: рендерер старого порта не переносится |
 | `vsync` | false | `vsync`, `renut_vsync` | читает |
 | `dlc_enable` | true | `renut_dlc_folder` | не читает, форма базы |
-| `gtav_fps_limit` | 30 | ограничитель кадров базы | решить на шаге 3 |
+| `gtav_fps_limit` | 30 | `frame_cap = "Game"` | не читает: игра просит интервал 2, база держит 30 к/с |
 | `gtav_audio_unsync_at_30` | true | — | пересаживается (`frame_limit.cpp`) |
 | `guest_memory_large_pages` | 1 | `banjo_window_blocks` | не читает, форма базы |
 | `guest_thread_host_stack_kb` | 2048 | `switch_thread_stack_pool` | не читает, форма базы |
@@ -29,7 +29,7 @@
 | `audio_output_gain_db` | 4.6 | — | не читает (выбор игрока, список c) |
 | `gtav_audio_quiet_xma`, `gtav_audio_quiet_loop_every`, `gtav_audio_native_filters`, `gtav_audio_float_filters`, `gtav_audio_silence_db`, `gtav_audio_compact_channels`, `gtav_audio_batch_kicks` | вкл. | — | шаг 7, по одному с замером |
 | `xma_direct_decode`, `xma_flush_streams`, `xma_frame_cache_mb` | true, true, 96 | XMA базы, `banjo_xma_frame_cache_mb` | не читает, форма базы |
-| `gtav_pool_list_lock` | true | — | пересаживается |
+| `gtav_pool_list_lock` | true | тот же ключ (4e70b91d) | читает; по умолчанию выкл. до A/B на воде |
 | `masseffect_io_ranges_mb`, `masseffect_io_ranges_min_kb` | 128, 4 | те же ключи (порт me2a-nx) | читает |
 | `gtav_nr_lzx` | true | — | шаг 7 |
 | `dcbt_prefetch` | 2 | ключ кодогенерации базы | сверить на шаге 3 |
@@ -40,3 +40,6 @@
 ## Ход работ
 
 - 06.12: опись (`ultimate-rebase-plan.md`).
+- 06.12: шаг 3 — конфиг GTA вместо Katamari (`gtav.toml`, `gtav_switch_defaults.toml`), слой Katamari убран,
+  13 правок SDK и ключ scatter read перенесены (таблица в `ultimate-rebase-plan.md`), замок списков пулов и
+  наблюдатель звука катсцены.
