@@ -31,6 +31,12 @@ case "${1:-}" in
     put "$ROOT/tools/mac/console/bench.txt" renut_bench.txt
     echo "uploaded to $SD_DIR: $target, katamari.toml, renut_bench.txt"
     ;;
+  config)
+    check
+    put "$ROOT/tools/mac/console/katamari.toml" katamari.toml
+    put "$ROOT/tools/mac/console/bench.txt" renut_bench.txt
+    echo "uploaded to $SD_DIR: katamari.toml, renut_bench.txt"
+    ;;
   swap)
     check
     names | grep -qx gtav-nx-old.nro && { echo "already swapped: gtav-nx-old.nro is there" >&2; exit 1; }
@@ -52,13 +58,14 @@ case "${1:-}" in
     mkdir -p "$RUN"
     ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/renut.log" -o "$RUN/renut.log"
     ftp "$FTP_BASE/" -Q "DELE $SD_DIR/logs/renut.log" -o /dev/null
+    ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/rex/rex_profile.log" -o "$RUN/rex_profile.log"
     for dir in /atmosphere/crash_reports /atmosphere/fatal_reports; do
       ftp "$FTP_BASE$dir/" -l 2> /dev/null | tr -d '\r' | sed 's#.*/##' | grep -v '^\.*$' | sort > "$RUN/${dir##*/}.txt" || true
     done
     python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
     ;;
   *)
-    echo "usage: console.sh deploy | swap | restore | collect NAME" >&2
+    echo "usage: console.sh deploy | config | swap | restore | collect NAME" >&2
     exit 1
     ;;
 esac
