@@ -20,6 +20,7 @@ add_library(rexcore OBJECT
     ppc_estimates.cpp  # renut-ultimate (2026-11-16, port 144): the 360's estimate tables (tw2de_nx, Xenia)
     ring_buffer.cpp
     string_buffer.cpp
+    system_user.cpp
     threading.cpp
     timer_queue.cpp
     utf8.cpp
