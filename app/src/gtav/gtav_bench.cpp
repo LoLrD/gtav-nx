@@ -55,6 +55,9 @@ REX_EXTERN(sub_82D4E168);
 REX_EXTERN(sub_82D0C3D8);
 REX_EXTERN(sub_82D0C510);
 REX_EXTERN(sub_82D5E2A8);
+REX_EXTERN(sub_82C9C078);
+
+void GtavWatchCutsceneAudio(const uint8_t* base);
 
 REXCVAR_DEFINE_BOOL(gtav_debug_commands, false, "GTAV",
                     "Test hook: <exe>/logs/native_cmd is run on the script thread and deleted");
@@ -300,6 +303,11 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     if (vehicle) Call(ctx, base, sub_82D5E2A8, {ped, vehicle, F(x), F(y), F(z), F(speed), style, F(10.0f)});
     REXLOG_INFO("[controls] autodrive vehicle {:08X} to {:.1f} {:.1f} {:.1f} at {:.1f} m/s, style {}", vehicle, x, y, z,
                 speed, style);
+  } else if (cmd == "health") {
+    uint32_t health = 0;
+    in >> health;
+    Call(ctx, base, sub_82C9C078, {ped, health});
+    REXLOG_INFO("[controls] health {}", health);
   } else if (cmd == "set") {
     std::string name, value;
     in >> name >> value;
@@ -343,6 +351,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   __imp__sub_82CE9CA8(ctx, base);
   const auto now = std::chrono::steady_clock::now();
   if (now < g_next_check || g_busy.exchange(true)) return;
+  GtavWatchCutsceneAudio(base);
   g_next_check = now + std::chrono::milliseconds(30);
   const uint32_t ped = Load32(base, Load32(base, call));
   static bool logged = false;
