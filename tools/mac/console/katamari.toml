@@ -4,5 +4,7 @@ log_file_writer = true
 msaa_level = 1
 banjo_renut_smaa = false
 banjo_renut_render_height_handheld = 480
+banjo_renut_smaa_after_ps = ""
+asura_renut_scale_without_composite_list = true
 gtav_debug_commands = true
 gtav_bench_script = "sdmc:/switch/gtav-nx/renut_bench.txt"
