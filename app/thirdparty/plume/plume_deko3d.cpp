@@ -3680,14 +3680,26 @@ namespace plume {
         // banjo-nx (2026-10-18, Deko3DOptions::vsOutputs): the vertex shader's constant 905, the locations the pixel
         // shader reads of the ones it writes, when that is not all of them (tools/deko3d_variant_cache.py's stage_spec
         // gives the DKSH cache the same).
+        auto hasOutputsSpec = [](const Deko3DShader *s) {
+            return s && std::find(s->specIds.begin(), s->specIds.end(), 905u) != s->specIds.end();
+        };
+        const bool gsOutputs = hasOutputsSpec(stages[1]);
         std::vector<RenderSpecConstant> vsSpec;
-        if (g_deko3dOptions.vsOutputs && stages[0] && !stages[1] &&
-            std::find(stages[0]->specIds.begin(), stages[0]->specIds.end(), 905u) != stages[0]->specIds.end()) {
+        if (g_deko3dOptions.vsOutputs && (!stages[1] || gsOutputs) && hasOutputsSpec(stages[0])) {
             const uint32_t outs = stages[0]->usage.outputMask;
             const uint32_t mask = (stages[2] ? stages[2]->usage.inputMask : 0u) & outs;
             if (mask != outs) {
                 vsSpec.assign(desc.specConstants, desc.specConstants + desc.specConstantsCount);
                 vsSpec.push_back(RenderSpecConstant(905, mask));
+            }
+        }
+        std::vector<RenderSpecConstant> gsSpec;
+        if (g_deko3dOptions.vsOutputs && gsOutputs) {
+            const uint32_t outs = stages[1]->usage.outputMask;
+            const uint32_t mask = (stages[2] ? stages[2]->usage.inputMask : 0u) & outs;
+            if (mask != outs) {
+                gsSpec.assign(desc.specConstants, desc.specConstants + desc.specConstantsCount);
+                gsSpec.push_back(RenderSpecConstant(905, mask));
             }
         }
         // banjo-nx (2026-10-18): the pixel shader's constant 906, its inputs the vertex shader writes as zero (not with a
@@ -3705,9 +3717,10 @@ namespace plume {
             if (!stages[i])
                 continue;
             const bool own = i == 0 && !vsSpec.empty();
+            const bool ownGs = i == 1 && !gsSpec.empty();
             const bool ownPs = i == 2 && !psSpec.empty();
-            const RenderSpecConstant *stageSpec = own ? vsSpec.data() : ownPs ? psSpec.data() : desc.specConstants;
-            const uint32_t stageSpecCount = own ? uint32_t(vsSpec.size()) : ownPs ? uint32_t(psSpec.size()) : desc.specConstantsCount;
+            const RenderSpecConstant *stageSpec = own ? vsSpec.data() : ownGs ? gsSpec.data() : ownPs ? psSpec.data() : desc.specConstants;
+            const uint32_t stageSpecCount = own ? uint32_t(vsSpec.size()) : ownGs ? uint32_t(gsSpec.size()) : ownPs ? uint32_t(psSpec.size()) : desc.specConstantsCount;
             Deko3DVariantRequest request;
             const DkShader *s = loadVariant(stages[i], stageSpec, stageSpecCount,
                                             g_deko3dOptions.asyncVariants ? &request : nullptr);

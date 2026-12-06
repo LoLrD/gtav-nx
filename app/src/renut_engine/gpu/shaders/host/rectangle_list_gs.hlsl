@@ -14,18 +14,43 @@
 // order, then the point sprite coordinate and size (see point_sprite_gs.hlsl).
 // SPIR-V matches stages by location, which follows the order.
 
+#define RENUT_VARYINGS(X) \
+    X(float4, texcoord0, TEXCOORD0) \
+    X(float4, texcoord1, TEXCOORD1) \
+    X(float4, texcoord2, TEXCOORD2) \
+    X(float4, texcoord3, TEXCOORD3) \
+    X(float4, texcoord4, TEXCOORD4) \
+    X(float4, texcoord5, TEXCOORD5) \
+    X(float4, texcoord6, TEXCOORD6) \
+    X(float4, texcoord7, TEXCOORD7) \
+    X(float4, texcoord8, TEXCOORD8) \
+    X(float4, texcoord9, TEXCOORD9) \
+    X(float4, texcoord10, TEXCOORD10) \
+    X(float4, texcoord11, TEXCOORD11) \
+    X(float4, texcoord12, TEXCOORD12) \
+    X(float4, texcoord13, TEXCOORD13) \
+    X(float4, texcoord14, TEXCOORD14) \
+    X(float4, texcoord15, TEXCOORD15) \
+    X(float4, color0, COLOR0) \
+    X(float4, color1, COLOR1) \
+    X(float4, normal0, NORMAL0) \
+    X(float4, normal1, NORMAL1) \
+    X(float4, normal2, NORMAL2) \
+    X(float4, tangent, TANGENT0) \
+    X(float4, binormal, BINORMAL0) \
+    X(float4, fog, FOG0) \
+    X(float4, position2, POSITION2) \
+    X(float2, pointCoord, POINTCOORD) \
+    X(float, pointSize, POINTSIZE)
+
+#define RENUT_FIELD(type, name, semantic) type name : semantic;
+#define RENUT_OPPOSITE(type, name, semantic) d.name = a.name + b.name - c.name;
+#define RENUT_COPY(type, name, semantic) o.name = v.name;
+
 struct Vertex
 {
     float4 position : SV_Position;
-    float4 texcoord[16] : TEXCOORD0;
-    float4 color[2] : COLOR0;
-    float4 normal[3] : NORMAL0;
-    float4 tangent : TANGENT0;
-    float4 binormal : BINORMAL0;
-    float4 fog : FOG0;  // kameo-nx (2026-11-04): see point_sprite_gs.hlsl
-    float4 position2 : POSITION2;  // renut-ultimate: see point_sprite_gs.hlsl
-    float2 pointCoord : POINTCOORD;
-    float pointSize : POINTSIZE;
+    RENUT_VARYINGS(RENUT_FIELD)
     // renut-ultimate (the user clip plane, every vertex shader writes it): passed through, so the GPU clips the sprite with it.
     float clipDistance : SV_ClipDistance0;
 };
@@ -40,30 +65,14 @@ struct Vertex
 struct OutVertex
 {
     float4 position : SV_Position;
-    float4 texcoord[16] : TEXCOORD0;
-    float4 color[2] : COLOR0;
-    float4 normal[3] : NORMAL0;
-    float4 tangent : TANGENT0;
-    float4 binormal : BINORMAL0;
-    float4 fog : FOG0;
-    float4 position2 : POSITION2;
-    float2 pointCoord : POINTCOORD;
-    float pointSize : POINTSIZE;
+    RENUT_VARYINGS(RENUT_FIELD)
 };
 
 OutVertex Out(Vertex v)
 {
     OutVertex o;
     o.position = v.position;
-    o.texcoord = v.texcoord;
-    o.color = v.color;
-    o.normal = v.normal;
-    o.tangent = v.tangent;
-    o.binormal = v.binormal;
-    o.fog = v.fog;
-    o.position2 = v.position2;
-    o.pointCoord = v.pointCoord;
-    o.pointSize = v.pointSize;
+    RENUT_VARYINGS(RENUT_COPY)
     return o;
 }
 #else
@@ -76,18 +85,7 @@ Vertex Opposite(Vertex a, Vertex b, Vertex c)
 {
     Vertex d;
     d.position = a.position + b.position - c.position;
-    [unroll] for (uint i = 0; i < 16; ++i)
-        d.texcoord[i] = a.texcoord[i] + b.texcoord[i] - c.texcoord[i];
-    [unroll] for (uint j = 0; j < 2; ++j)
-        d.color[j] = a.color[j] + b.color[j] - c.color[j];
-    [unroll] for (uint k = 0; k < 3; ++k)
-        d.normal[k] = a.normal[k] + b.normal[k] - c.normal[k];
-    d.tangent = a.tangent + b.tangent - c.tangent;
-    d.binormal = a.binormal + b.binormal - c.binormal;
-    d.fog = a.fog + b.fog - c.fog;
-    d.position2 = a.position2 + b.position2 - c.position2;
-    d.pointCoord = a.pointCoord + b.pointCoord - c.pointCoord;
-    d.pointSize = a.pointSize + b.pointSize - c.pointSize;
+    RENUT_VARYINGS(RENUT_OPPOSITE)
     d.clipDistance = a.clipDistance + b.clipDistance - c.clipDistance;  // renut-ultimate
     return d;
 }

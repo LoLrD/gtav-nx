@@ -17,6 +17,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deko3d_glsl  # noqa: E402
+import deko3d_glsl_opt  # noqa: E402
 
 STAGES = {'vs': ('vert', 0), 'gs': ('geom', 3), 'ps': ('frag', 4), 'cs': ('comp', 5)}
 
@@ -47,6 +48,8 @@ def main():
             glsl, _ = deko3d_glsl.convert(open(vk, encoding='utf-8').read(), stage_name, deko3d_glsl.DEFAULT_UBO_MAP)
         except deko3d_glsl.Unsupported as e:
             sys.exit(f'deko3d_host_shader: {a.src}: {e}')
+        if stage_name == 'geom' and a.stem.startswith('rectangle_list'):
+            glsl = deko3d_glsl_opt.pass_vsout(glsl)
         glsl_path = os.path.join(tmp, a.stem + '.glsl')
         with open(glsl_path, 'w', encoding='utf-8', newline='\n') as f:
             f.write(glsl)
