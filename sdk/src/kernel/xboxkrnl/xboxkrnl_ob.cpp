@@ -161,8 +161,19 @@ u32 ObDereferenceObject_entry(u32 native_ptr) {
     return 0;
   }
 
-  auto object = XObject::GetNativeObject<XObject>(
-      REX_KERNEL_STATE(), REX_KERNEL_MEMORY()->TranslateVirtual(native_ptr));
+  object_ref<XObject> object;
+  if ((native_ptr & 0xFFF) >= sizeof(X_OBJECT_HEADER)) {
+    auto header = REX_KERNEL_MEMORY()->TranslateVirtual<X_OBJECT_HEADER*>(native_ptr -
+                                                                          sizeof(X_OBJECT_HEADER));
+    object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(header->unk_04);
+    if (object && object->guest_object() != native_ptr) {
+      object.reset();
+    }
+  }
+  if (!object) {
+    object = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(),
+                                               REX_KERNEL_MEMORY()->TranslateVirtual(native_ptr));
+  }
   if (object) {
     object->ReleaseHandle();
   }
