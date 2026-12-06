@@ -708,6 +708,19 @@ std::vector<std::string> Init(int argc, char** argv) {
   return positional;
 }
 
+namespace {
+std::string g_config_error;  // port 193: the configs' parse failures, empty when none
+
+void KeepConfigError(std::string_view origin, const toml::parse_error& err) {
+  std::fprintf(stderr, "CONFIG NOT LOADED: %.*s: %s (line %u)\n", static_cast<int>(origin.size()), origin.data(),
+               std::string(err.description()).c_str(), static_cast<unsigned>(err.source().begin.line));
+  std::fflush(stderr);
+  if (!g_config_error.empty()) g_config_error += "; ";
+  g_config_error += std::string(origin) + ": " + std::string(err.description()) + " (line " +
+                    std::to_string(err.source().begin.line) + ")";
+}
+}  // namespace
+
 void LoadConfigString(std::string_view toml_text, std::string_view origin) {
   try {
     auto config = toml::parse(toml_text, origin);
@@ -715,12 +728,9 @@ void LoadConfigString(std::string_view toml_text, std::string_view origin) {
     REXLOG_DEBUG("Loaded config from {}", origin);
   } catch (const toml::parse_error& err) {
     REXLOG_ERROR("Failed to parse config {}: {}", origin, err.what());
+    KeepConfigError(origin, err);
   }
 }
-
-namespace {
-std::string g_config_error;  // port 193: LoadConfig's last parse failure, empty when none
-}  // namespace
 
 void LoadConfig(const std::filesystem::path& config_path) {
   if (!std::filesystem::exists(config_path)) {
@@ -739,11 +749,7 @@ void LoadConfig(const std::filesystem::path& config_path) {
     // was lost and a toml with one duplicate key silently applied nothing (TFU's first Switch test ran on defaults).
     // stderr is open from the start (kept in memory with logging off, port 183, and in a crash report), and the reason
     // is kept for the app to log again once the log is up (rex_app.cpp).
-    std::fprintf(stderr, "CONFIG NOT LOADED: %s: %s (line %u)\n", config_path.string().c_str(),
-                 std::string(err.description()).c_str(), static_cast<unsigned>(err.source().begin.line));
-    std::fflush(stderr);
-    g_config_error = config_path.string() + ": " + std::string(err.description()) + " (line " +
-                     std::to_string(err.source().begin.line) + ")";
+    KeepConfigError(config_path.string(), err);
   }
 }
 
