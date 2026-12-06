@@ -1,0 +1,7 @@
+# GTA V (tools/cc_entry_census.py, 2026-12-06): pointer-reached functions that read these on entry.
+v61  # sub_8382C368, sub_83864290, sub_8388C398, sub_838510E0: vrlimi128 vD,v61,7,0 before any write of v61
+v62  # sub_8382C368, sub_8385B4B0, sub_8385D6D8, sub_8385CF90: vrlimi128 vD,v62,7,0 before any write of v62
+v63  # sub_8385B4B0, sub_8385D6D8, sub_8385CF90, sub_8385B0A8: vrlimi128 vD,v63,7,0 before any write of v63
+v60  # sub_838510E0: vrlimi128 v53,v60,7,0 before any write of v60
+v58  # sub_833A5EE0: vmrghw128 v52,v38,v58 on a path before v58 is written; sub_8318A2B8
+v50  # sub_833CD188, sub_833B67E0, sub_833CCEC0, sub_833B6600: vpkuwus128 v50,v51,v52, read by reg_liveness's table
