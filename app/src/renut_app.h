@@ -364,6 +364,17 @@ public:
         // every built-in setting.
         paths.config_path = rex::filesystem::GetExecutableFolder() / "katamari.toml";
 #endif
+#if REX_PLATFORM_SWITCH
+        const auto data = rex::filesystem::GetExecutableFolder() / "data";
+        if (paths.game_data_root.empty()) {
+            paths.game_data_root = data / "game";
+        }
+        if (paths.update_data_root.empty()) {
+            paths.update_data_root = data / "update";
+        }
+        paths.user_data_root = data / "user";
+        paths.cache_root = data / "user" / "cache_renut";
+#endif
         if (paths.game_data_root.empty()) {
             const auto folder = rex::filesystem::GetExecutableFolder();
             std::error_code ec;
