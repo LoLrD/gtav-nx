@@ -6,7 +6,7 @@
 
 REXCVAR_DEFINE_BOOL(gtav_watch_cutscene_audio, false, "GTAV",
                     "Log the cutscene audio entity's state (83A320F8 +5068), its deferred release flag (+5072) and its "
-                    "two stream slots' position and end while a release is deferred: whether a stream that played to "
+                    "two stream slots' position and end every 2 s while it is not idle: whether a stream that played to "
                     "its end is ever released");
 
 namespace {
@@ -46,8 +46,8 @@ void GtavWatchCutsceneAudio(const uint8_t* base) {
   const uint8_t deferred = base[kAudio + 5072];
   const auto now = std::chrono::steady_clock::now();
   const bool changed = state != g_state || deferred != g_deferred;
-  const bool waiting = state == 5 && deferred;
-  if (!changed && !(waiting && now >= g_next_wait_line)) return;
+  const bool active = state != 0;
+  if (!changed && !(active && now >= g_next_wait_line)) return;
   g_state = state;
   g_deferred = deferred;
   g_next_wait_line = now + std::chrono::seconds(2);
