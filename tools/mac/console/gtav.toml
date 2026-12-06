@@ -1,12 +1,5 @@
 log_level = "info"
-log_file = "sdmc:/switch/gtav-nx/logs/renut.log"
 log_file_writer = true
-msaa_level = 1
-banjo_renut_smaa = false
-banjo_renut_render_height_handheld = 480
-banjo_renut_smaa_after_ps = ""
-asura_renut_scale_without_composite_list = true
-banjo_system_core = 2
 renut_gpu_profile = 10.0
 renut_gpu_profile_counters = true
 banjo_renut_diag_gpu_shaders = true

@@ -16,6 +16,14 @@ rename() {
   curl -sS --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$FTP_BASE$SD_DIR/" -Q "RNFR $SD_DIR/$1" -Q "RNTO $SD_DIR/$2" -l -o /dev/null || true
   names | grep -qx "$2" || { echo "rename of $1 to $2 failed" >&2; exit 1; }
 }
+player_config() {
+  local tmp="$ROOT/out/console_toml"
+  mkdir -p "$tmp"
+  rm -f "$tmp/player.toml"
+  names | grep -qx gtav.toml && ftp "$FTP_BASE$SD_DIR/gtav.toml" -o "$tmp/player.toml"
+  python3 "$ROOT/tools/mac/toml_overlay.py" "$tmp/player.toml" "$ROOT/tools/mac/console/gtav.toml" "$tmp/gtav.toml"
+  put "$tmp/gtav.toml" gtav.toml
+}
 check() {
   ftp --max-time 30 "$FTP_BASE/" -l > /dev/null \
     || { echo "no connection to $SWITCH_IP (console off, other IP, or sys-ftpd not running)" >&2; exit 1; }
@@ -27,15 +35,15 @@ case "${1:-}" in
     target=gtav-ultimate.nro
     if names | grep -qx gtav-nx-old.nro; then target=gtav-nx.nro; fi
     put "$NRO" "$target"
-    put "$ROOT/tools/mac/console/katamari.toml" katamari.toml
+    player_config
     put "$ROOT/tools/mac/console/bench.txt" renut_bench.txt
-    echo "uploaded to $SD_DIR: $target, katamari.toml, renut_bench.txt"
+    echo "uploaded to $SD_DIR: $target, gtav.toml with the test keys, renut_bench.txt"
     ;;
   config)
     check
-    put "$ROOT/tools/mac/console/katamari.toml" katamari.toml
+    player_config
     put "${2:-$ROOT/tools/mac/console/bench.txt}" renut_bench.txt
-    echo "uploaded to $SD_DIR: katamari.toml, renut_bench.txt from ${2:-bench.txt}"
+    echo "uploaded to $SD_DIR: gtav.toml with the test keys, renut_bench.txt from ${2:-bench.txt}"
     ;;
   swap)
     check
@@ -56,8 +64,8 @@ case "${1:-}" in
     RUN="$ROOT/out/console_runs/$NAME"
     check
     mkdir -p "$RUN"
-    ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/renut.log" -o "$RUN/renut.log"
-    ftp "$FTP_BASE/" -Q "DELE $SD_DIR/logs/renut.log" -o /dev/null
+    ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/gtav.log" -o "$RUN/renut.log"
+    ftp "$FTP_BASE/" -Q "DELE $SD_DIR/logs/gtav.log" -o /dev/null
     ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/rex/rex_profile.log" -o "$RUN/rex_profile.log"
     for diag in $(names logs | grep '^frame_diag_'); do
       ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/$diag" -o "$RUN/$diag"
