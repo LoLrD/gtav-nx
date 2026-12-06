@@ -650,14 +650,9 @@ u32 XamUserWriteProfileSettings_entry(u32 title_id, u32 user_index, u32 setting_
                         uint32_t(setting.setting_id), n, binary_size);
           continue;
         }
-        std::vector<uint8_t> bytes;
-        if (setting.data.binary.ptr) {
-          // Copy provided data
-          bytes.resize(binary_size);
+        std::vector<uint8_t> bytes(binary_size);
+        if (setting.data.binary.ptr && binary_size) {
           std::memcpy(bytes.data(), binary_ptr, binary_size);
-        } else {
-          // Data pointer was NULL, so just fill with zeroes
-          bytes.resize(binary_size, 0);
         }
         user_profile->AddSetting(
             std::make_unique<xam::UserProfile::BinarySetting>(setting.setting_id, bytes));
