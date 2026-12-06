@@ -24,10 +24,12 @@ check() {
 case "${1:-}" in
   deploy)
     check
-    put "$NRO" gtav-ultimate.nro
+    target=gtav-ultimate.nro
+    if names | grep -qx gtav-nx-old.nro; then target=gtav-nx.nro; fi
+    put "$NRO" "$target"
     put "$ROOT/tools/mac/console/katamari.toml" katamari.toml
     put "$ROOT/tools/mac/console/bench.txt" renut_bench.txt
-    echo "uploaded to $SD_DIR: gtav-ultimate.nro, katamari.toml, renut_bench.txt"
+    echo "uploaded to $SD_DIR: $target, katamari.toml, renut_bench.txt"
     ;;
   swap)
     check
