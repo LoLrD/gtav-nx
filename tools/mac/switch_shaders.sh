@@ -19,6 +19,7 @@ unset BANJO_CENTROID
 BANJO_HLSL_DUMP_ONLY=1 "$EXE" "$DUMP" "$WORK/early_alpha_pass1.cpp" "$COMMON" "$EARLY"
 "$PY" "$ROOT/tools/renut_early_alpha.py" "$EARLY"
 "$PY" "$ROOT/tools/pgr3_no_fallthrough.py" "$EARLY" --hash-file "$ROOT/tools/pgr3_no_fallthrough_hashes.txt"
+[ "${GTAV_TILE_PENUMBRA_ALL:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_tile_penumbra_all.py" "$EARLY"
 BANJO_HLSL_OVERRIDE="$EARLY" BANJO_DEKO3D_SPIRV_DIR="$SPIRV" "$EXE" "$DUMP" "$WORK/shader_cache_deko3d.cpp" "$COMMON"
 cd "$ROOT"
 "$PY" tools/deko3d_shaders.py --spirv "$SPIRV" --out "$WORK"
