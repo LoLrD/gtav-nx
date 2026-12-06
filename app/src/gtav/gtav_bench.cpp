@@ -22,6 +22,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -50,6 +51,13 @@ REX_EXTERN(sub_82C76A08);
 REX_EXTERN(sub_82CF0ED8);
 REX_EXTERN(sub_82C77D10);
 REX_EXTERN(sub_82C77D60);
+REX_EXTERN(sub_82CF0CC0);
+REX_EXTERN(sub_82CF0A90);
+REX_EXTERN(sub_82D5CBC8);
+REX_EXTERN(sub_82D4E168);
+REX_EXTERN(sub_82D0C3D8);
+REX_EXTERN(sub_82D0C510);
+REX_EXTERN(sub_82D5E2A8);
 
 REXCVAR_DEFINE_BOOL(gtav_debug_commands, false, "GTAV",
                     "Test hook: <exe>/logs/native_cmd is run on the script thread and deleted");
@@ -103,6 +111,25 @@ uint32_t ScratchString(PPCContext& ctx, uint8_t* base, const std::string& text) 
 }
 
 uint32_t F(float v) { return std::bit_cast<uint32_t>(v); }
+
+constexpr uint32_t Joaat(std::string_view s) {
+  uint32_t h = 0;
+  for (char c : s) {
+    h += uint8_t(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    h += h << 10;
+    h ^= h >> 6;
+  }
+  h += h << 3;
+  h ^= h >> 11;
+  h += h << 15;
+  return h;
+}
+
+struct PendingVehicle {
+  uint32_t model = 0;
+  std::chrono::steady_clock::time_point until;
+};
+PendingVehicle g_vehicle;
 
 std::filesystem::path CommandPath() { return rex::filesystem::GetExecutableFolder() / "logs" / "native_cmd"; }
 
@@ -189,6 +216,7 @@ std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock:
     b.settling = false;
     REXLOG_INFO("[bench] settled ({} streaming requests)", requests);
   }
+  if (g_vehicle.model) return {};
   if (b.next >= b.lines.size()) return {};
   const auto& [at, text] = b.lines[b.next];
   if (at >= 0 && now < b.t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -274,6 +302,22 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     Call(ctx, base, sub_82C77D10, {hour, 0u, 0u});
     Call(ctx, base, sub_82C77D60, {1u});
     REXLOG_INFO("[controls] time {}", hour);
+  } else if (cmd == "vehicle") {
+    std::string name;
+    in >> name;
+    g_vehicle = {Joaat(name), std::chrono::steady_clock::now() + std::chrono::seconds(15)};
+    Call(ctx, base, sub_82CF0CC0, {g_vehicle.model});
+    REXLOG_INFO("[controls] vehicle {}: requested", name);
+  } else if (cmd == "autodrive") {
+    float x = 0, y = 0, z = 0, speed = 18.0f;
+    uint32_t style = 786603u;
+    in >> x >> y >> z;
+    if (float v; in >> v) speed = v;
+    if (uint32_t v; in >> v) style = v;
+    const uint32_t vehicle = Call(ctx, base, sub_82D0C510, {ped, 0});
+    if (vehicle) Call(ctx, base, sub_82D5E2A8, {ped, vehicle, F(x), F(y), F(z), F(speed), style, F(10.0f)});
+    REXLOG_INFO("[controls] autodrive vehicle {:08X} to {:.1f} {:.1f} {:.1f} at {:.1f} m/s, style {}", vehicle, x, y, z,
+                speed, style);
   } else if (cmd == "set") {
     std::string name, value;
     in >> name >> value;
@@ -281,6 +325,30 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
   } else {
     REXLOG_WARN("[controls] unknown command: {}", line);
   }
+}
+
+void SpawnPendingVehicle(PPCContext& ctx, uint8_t* base, uint32_t ped, std::chrono::steady_clock::time_point now) {
+  if (!g_vehicle.model) return;
+  if (!(Call(ctx, base, sub_82CF0A90, {g_vehicle.model}) & 0xFF)) {
+    if (now < g_vehicle.until) {
+      Call(ctx, base, sub_82CF0CC0, {g_vehicle.model});
+      return;
+    }
+    REXLOG_WARN("[controls] vehicle: model not loaded");
+    g_vehicle.model = 0;
+    return;
+  }
+  uint32_t xyz[3];
+  Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
+  const uint32_t heading = Call(ctx, base, sub_82C9AF18, {ped});
+  const uint32_t vehicle = Call(ctx, base, sub_82D5CBC8,
+                                {g_vehicle.model, xyz[0], xyz[1], F(std::bit_cast<float>(xyz[2]) + 0.5f), heading, 1, 1});
+  if (vehicle) {
+    Call(ctx, base, sub_82D4E168, {vehicle});
+    Call(ctx, base, sub_82D0C3D8, {ped, vehicle, uint32_t(-1)});
+  }
+  REXLOG_INFO("[controls] vehicle {:08X}", vehicle);
+  g_vehicle.model = 0;
 }
 
 std::atomic<bool> g_busy{false};
@@ -304,6 +372,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     std::string line = TakeDebugCommand();
     if (line.empty() && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
     if (!line.empty()) RunCommand(ctx, base, ped, line);
+    SpawnPendingVehicle(ctx, base, ped, now);
   }
   g_busy = false;
 }
