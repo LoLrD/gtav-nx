@@ -9418,6 +9418,75 @@ REXCVAR_DEFINE_BOOL(renut_fetch_lead_bytes, true, "Renut",
                     "particle trails). false: the buffer alone, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(gtav_renut_resolve_vertex_fetch, true, "GTAV/Renut",
+                    "A vertex shader that reads a resolve destination's memory by address (GTA V's tiled lighting its "
+                    "80x45 tile classes, its rain the particle state) gets the resolve's texels there, in the guest's "
+                    "layout and its fetch's byte order. false: guest memory, which no resolve writes (no sun, no rain)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+struct FetchResolve {
+  u32 va, base, bytes;
+};
+constexpr u32 kFetchResolveCount = 16;
+FetchResolve g_fetch_resolves[kFetchResolveCount] = {};
+u32 g_fetch_resolve_count = 0, g_fetch_resolve_next = 0;
+
+bool FetchResolveTexture(const HostTexture *d) {
+  return d && d->texture && d->gpu_written && d->dimension == TextureDimension::Tex2D && !d->stacked && d->base_page &&
+         d->guest_format == GpuTextureFormat::Fmt16_16_16_16_Float &&
+         d->host_format == plume::RenderFormat::R16G16B16A16_FLOAT && d->width <= 0xFFFFu && d->height <= 0xFFFFu;
+}
+
+bool FetchResolveTiled(const HostTexture &d) { return (d.desc[0] >> 31) != 0; }
+
+u32 FetchResolvePitch(const HostTexture &d) {
+  const u32 pitch = std::max<u32>(((d.desc[0] >> 22) & 0x1FFu) * 32u, d.width);
+  return FetchResolveTiled(d) ? (pitch + 31u) & ~31u : pitch;
+}
+
+u32 FetchResolveBytes(const HostTexture &d) {
+  const u32 rows = FetchResolveTiled(d) ? (d.height + 31u) & ~31u : d.height;
+  return FetchResolvePitch(d) * rows * 8u;
+}
+
+void NoteFetchResolveLocked(HostTexture *dest, u32 dest_va, uint32_t slice, uint32_t z, u32 level) {
+  static const bool on = REXCVAR_GET(gtav_renut_resolve_vertex_fetch);
+  if (!on || slice || z || level || !FetchResolveTexture(dest))
+    return;
+  const FetchResolve r{dest_va, dest->base_page << 12, FetchResolveBytes(*dest)};
+  for (u32 i = 0; i < g_fetch_resolve_count; ++i) {
+    if (g_fetch_resolves[i].va == dest_va) {
+      g_fetch_resolves[i] = r;
+      return;
+    }
+  }
+  if (g_fetch_resolve_count < kFetchResolveCount)
+    g_fetch_resolves[g_fetch_resolve_count++] = r;
+  else
+    g_fetch_resolves[g_fetch_resolve_next++ % kFetchResolveCount] = r;
+}
+
+HostTexture *FetchResolveFor(u32 index, u32 guest, u32 size, u32 endian, u32 &base) {
+  for (u32 i = 0; i < g_fetch_resolve_count; ++i) {
+    const FetchResolve &r = g_fetch_resolves[i];
+    if (guest >= r.base + r.bytes || r.base >= guest + size)
+      continue;
+    HostTexture *t = FindHostTextureLocked(r.va);
+    if (!FetchResolveTexture(t) || (t->base_page << 12) != r.base)
+      continue;
+    static uint32_t logged = 0;
+    if (logged++ < 16) {
+      RGPU_INFO("[gtav] vertex fetch {} at {:08X} ({} bytes, endian {}) reads resolve {:08X} at {:08X} ({}x{}, {}, "
+                "pitch {}, {} bytes, endian {}, scale {:.3f})",
+                index, guest, size, endian, r.va, r.base, t->width, t->height, FetchResolveTiled(*t) ? "tiled" : "linear",
+                FetchResolvePitch(*t), r.bytes, (t->desc[1] >> 6) & 3u, t->scale.Factor());
+    }
+    base = r.base;
+    return t;
+  }
+  return nullptr;
+}
+
 UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall &call, u32 mask,
                                        SharedConstants &sc) {
   struct Copy {
@@ -9429,11 +9498,15 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
     u32 export_slot;
     uint64_t export_offset;
     u32 lead;             // port 406: bytes before the buffer copied with it (the slot is moved past them)
+
+    HostTexture *resolved = nullptr;
+    u32 resolved_base = 0;
   };
   Copy copies[32];
   u32 copy_count = 0;
   u32 total = 16;
   bool any_exported = false;
+  bool any_resolved = false;
   static const bool fetch_lead = REXCVAR_GET(renut_fetch_lead_bytes);  // port 406
   const u32 up_fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(0);
   for (u32 bits = mask; bits; bits &= bits - 1) {  // banjo-nx (2026-10-23): the set bits, in the same order
@@ -9467,6 +9540,10 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
     }
     if (c.size && !cp_fetch && FetchFromExportWindow(device, call, index, c.export_slot, c.export_offset))
       any_exported = c.exported = true;
+    if (g_fetch_resolve_count && c.size && !c.exported && !cp_fetch && !(index == up_fetch_index && call.up_vertices)) {
+      c.resolved = FetchResolveFor(index, device.VertexFetchWord(index, 0) & ~3u, c.size, c.endian, c.resolved_base);
+      any_resolved |= c.resolved != nullptr;
+    }
     // Port 406 (renut_fetch_lead_bytes): the guest memory just before the buffer too (guest physical memory is one
     // mapping, so the 256 bytes below an address of 256 or more are there to read).
     if (fetch_lead && c.size && !c.exported && !cp_fetch && !(index == up_fetch_index && call.up_vertices)) {
@@ -9485,14 +9562,14 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
   // banjo-nx (2026-10-20, banjo_deko3d_skin_once): the draw's fetch copies, for FurSkinLocked's key (the bone data
   // by its guest bytes: each kick copies it again, to another offset).
   g_fetch_record.count = copy_count;
-  g_fetch_record.unusable = any_exported || call.up_vertices;
+  g_fetch_record.unusable = any_exported || any_resolved || call.up_vertices;
   for (u32 i = 0; i < copy_count; ++i)
     g_fetch_record.copies[i] = {copies[i].index, copies[i].src, copies[i].size, copies[i].endian};
 
   // Without exports the slots count from the start of the upload chunk, so a
   // buffer an earlier draw has queued a copy of in the same chunk is read
   // there (FetchCopy) and not copied again.
-  const bool shared = !any_exported;
+  const bool shared = !any_exported && !any_resolved;
   // banjo-nx (2026-10-27, banjo_renut_fetch_cache / A/B 47): every buffer kept in the fetch cache, in one pool chunk:
   // the chunk is the draw's fetch data and the slots count from its start. Not for a draw with Draw*UP data in a fetch
   // or a fetch of no bytes (the ring's slot for it points at the draw's other copies; the pool's would not).
@@ -9646,7 +9723,7 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
   if (!s.gpu_fetch_data[s.frame] || used + total > s.gpu_fetch_data_capacity[s.frame]) {
     // The draws before still read the old buffer, retired with the slot.
     if (!EnsureBuffer(s.gpu_fetch_data[s.frame], s.gpu_fetch_data_capacity[s.frame], used + total,
-                      plume::RenderBufferDesc::DefaultBuffer(0, AddressableBufferFlags()),
+                      plume::RenderBufferDesc::DefaultBuffer(0, AddressableBufferFlags() | StorageBufferFlags()),
                       "renut gpu fetch data")) {
       return UploadAllocation{};
     }
@@ -9656,6 +9733,53 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
   const uint64_t region = used;
   used = (used + total + 255u) & ~uint64_t(255);
   plume::RenderCommandList *cmd = s.command_list;
+  auto write_resolves = [&] {
+    std::unique_ptr<plume::RenderDescriptorSet> &set = s.resolve_fetch_set[s.frame];
+    if (!s.resolve_fetch_pipeline)
+      return;
+    if (!set || s.resolve_fetch_set_buffer[s.frame] != dest) {
+      if (set)
+        Video::RetireLocked(std::move(set));
+      set = detail::CreateTargetReadbackSet(s);
+      if (!set)
+        return;
+      set->setBuffer(0, dest);
+      s.resolve_fetch_set_buffer[s.frame] = dest;
+    }
+    cmd->barriers(plume::RenderBarrierStage::COMPUTE,
+                  plume::RenderBufferBarrier(dest, plume::RenderBufferAccess::WRITE));
+    u32 at = 0;
+    for (u32 i = 0; i < copy_count; ++i) {
+      const Copy &c = copies[i];
+      const u32 texture_slot = c.resolved ? RawViewSlotLocked(*c.resolved) : kInvalidDescriptor;
+      if (texture_slot != kInvalidDescriptor) {
+        HostTexture &t = *c.resolved;
+        const u32 guest = device.VertexFetchWord(c.index, 0) & ~3u;
+        const u32 end = std::min(guest + (c.size - c.lead), c.resolved_base + FetchResolveBytes(t));
+        TransitionTextureLocked(&t, plume::RenderTextureLayout::SHADER_READ);
+        cmd->barriers(plume::RenderBarrierStage::COMPUTE,
+                      plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+        cmd->setComputePipelineLayout(s.target_readback_layout.get());
+        cmd->setPipeline(s.resolve_fetch_pipeline.get());
+        cmd->setComputeDescriptorSet(s.texture_set.get(), 0);
+        cmd->setComputeDescriptorSet(set.get(), 1);
+        const u32 push[8] = {texture_slot,
+                             t.width | t.height << 16,
+                             FetchResolvePitch(t) | u32(FetchResolveTiled(t)) << 16 | c.endian << 17,
+                             u32(region) + at + c.lead + c.resolved_base - guest,
+                             guest > c.resolved_base ? guest - c.resolved_base : 0u,
+                             end - c.resolved_base,
+                             RenderScale::kNumerators[t.scale.code] | RenderScale::kDenominators[t.scale.code] << 16,
+                             0};
+        static_assert(sizeof(push) == sizeof(TargetReadbackPush));
+        cmd->setComputePushConstants(0, push, 0, sizeof(push));
+        cmd->dispatch((t.width + 7u) / 8u, (t.height + 7u) / 8u, 1);
+      }
+      at += (c.size + 15u) & ~15u;
+    }
+    g_bound.pipeline = nullptr;
+    g_bound.framebuffer = nullptr;
+  };
   plume::RenderBufferBarrier to_copy[kFramesInFlight + 1];
   u32 barrier_count = 0;
   to_copy[barrier_count++] = plume::RenderBufferBarrier(dest, plume::RenderBufferAccess::WRITE);
@@ -9708,6 +9832,8 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
         }
         offset += (c.size + 15u) & ~15u;
       }
+      if (any_resolved)
+        write_resolves();
       to_copy[0] = plume::RenderBufferBarrier(dest, plume::RenderBufferAccess::READ);
       for (u32 i = 1; i < barrier_count; ++i)
         to_copy[i].accessBits = plume::RenderBufferAccess::WRITE;
@@ -9739,6 +9865,8 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
     }
     offset += (c.size + 15u) & ~15u;
   }
+  if (any_resolved)
+    write_resolves();
   // Read by the vertex shader (as a root SRV on D3D12).
   to_copy[0] = plume::RenderBufferBarrier(dest, plume::RenderBufferAccess::READ);
   for (u32 i = 1; i < barrier_count; ++i)
@@ -25036,6 +25164,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           }
         }
         detail::QueueResolveReadbackLocked(s, dest, slice, z, dest_level);  // sasrt-nx (2026-10-30)
+        NoteFetchResolveLocked(dest, dest_texture_va, slice, z, dest_level);
         if (dest->extra_levels && LazyResolveMipsOn()) {
           // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips; from sa2-nx): made where they are read
           // (FlushResolveMipsLocked), or before level 0 is written another way. Every way a draw takes a texture's words

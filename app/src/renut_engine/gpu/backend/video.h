@@ -324,6 +324,8 @@ struct VideoState {
   // (texel_readback_cs, in target_readback_layout).
   std::unique_ptr<plume::RenderShader> texel_readback_cs;
   std::unique_ptr<plume::RenderPipeline> texel_readback_pipeline;
+  std::unique_ptr<plume::RenderShader> resolve_fetch_cs;
+  std::unique_ptr<plume::RenderPipeline> resolve_fetch_pipeline;
   // ssasr-nx (2026-12-01, deko3d only): the GPU's reciprocals of 1 .. 16384 (render/draw.cpp RequestRcpTableLocked).
   std::unique_ptr<plume::RenderShader> rcp_table_cs;
   std::unique_ptr<plume::RenderPipeline> rcp_table_pipeline;
@@ -350,6 +352,8 @@ struct VideoState {
   int present_check_slot = -1;
   std::unique_ptr<plume::RenderDescriptorSet> texel_readback_set[kFramesInFlight];
   const plume::RenderBuffer *texel_readback_set_buffer[kFramesInFlight] = {};
+  std::unique_ptr<plume::RenderDescriptorSet> resolve_fetch_set[kFramesInFlight];
+  const plume::RenderBuffer *resolve_fetch_set_buffer[kFramesInFlight] = {};
 
   // Destruction deferred until the slot's fence has been waited.
   std::vector<std::unique_ptr<plume::RenderTexture>> retired_textures[kFramesInFlight];

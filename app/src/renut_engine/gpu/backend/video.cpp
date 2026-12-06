@@ -64,6 +64,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/stream_convert_cs.spirv.h"
 #include "host_shaders/fetch_copy_cs.spirv.h"  // sasrt-nx (2026-11-08)
 #include "host_shaders/texel_readback_cs.spirv.h"  // sasrt-nx (2026-11-08)
+#include "host_shaders/resolve_fetch_cs.spirv.h"
 #include "host_shaders/rcp_table_cs.spirv.h"  // ssasr-nx (2026-12-01)
 #include "host_shaders/rcp_mantissa_cs.spirv.h"  // ssasr-nx (2026-12-01)
 #include "host_shaders/present_lut_cs.spirv.h"  // ssasr-nx (2026-12-01)
@@ -95,6 +96,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/stream_convert_cs.deko3d.h"
 #include "host_shaders/fetch_copy_cs.deko3d.h"  // sasrt-nx (2026-11-08)
 #include "host_shaders/texel_readback_cs.deko3d.h"  // sasrt-nx (2026-11-08)
+#include "host_shaders/resolve_fetch_cs.deko3d.h"
 #include "host_shaders/rcp_table_cs.deko3d.h"  // ssasr-nx (2026-12-01)
 #include "host_shaders/rcp_mantissa_cs.deko3d.h"  // ssasr-nx (2026-12-01)
 #include "host_shaders/present_lut_cs.deko3d.h"  // ssasr-nx (2026-12-01)
@@ -127,6 +129,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/stream_convert_cs.dxil.h"
 #include "host_shaders/fetch_copy_cs.dxil.h"  // sasrt-nx (2026-11-08)
 #include "host_shaders/texel_readback_cs.dxil.h"  // sasrt-nx (2026-11-08)
+#include "host_shaders/resolve_fetch_cs.dxil.h"
 #include "host_shaders/rcp_table_cs.dxil.h"  // ssasr-nx (2026-12-01)
 #include "host_shaders/rcp_mantissa_cs.dxil.h"  // ssasr-nx (2026-12-01)
 #include "host_shaders/present_lut_cs.dxil.h"  // ssasr-nx (2026-12-01)
@@ -854,6 +857,14 @@ void BuildTargetReadbackPipeline(VideoState &s) {
     return;
   }
   s.target_readback_pipeline->setName("renut target readback");
+  s.resolve_fetch_cs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_fetch_cs), "resolve_fetch_cs");
+  if (s.resolve_fetch_cs)
+    s.resolve_fetch_pipeline = s.device->createComputePipeline(plume::RenderComputePipelineDesc(
+        s.target_readback_layout.get(), s.resolve_fetch_cs.get(), 8, 8, 1));
+  if (s.resolve_fetch_pipeline)
+    s.resolve_fetch_pipeline->setName("gtav resolve fetch");
+  else
+    RGPU_WARN("[gtav] resolve fetch pipeline creation failed: vertex shaders read resolves from guest memory");
   // sasrt-nx (2026-11-08, sasrt_gpu_texel_readback_compute; deko3d only): the 1x1 float readback in the same layout.
   if (IsDeko3D()) {
     s.texel_readback_cs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(texel_readback_cs), "texel_readback_cs");

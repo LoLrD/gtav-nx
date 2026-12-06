@@ -366,6 +366,7 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} stream_convert_cs cs_6_0)
     renut_host_shader(${TARGET} fetch_copy_cs cs_6_0)  # sasrt-nx (2026-11-08, sasrt_gpu_fetch_copy_compute)
     renut_host_shader(${TARGET} texel_readback_cs cs_6_0)  # sasrt-nx (2026-11-08, sasrt_gpu_texel_readback_compute)
+    renut_host_shader(${TARGET} resolve_fetch_cs cs_6_0)
     renut_host_shader(${TARGET} rcp_table_cs cs_6_0)  # ssasr-nx (2026-12-01): the GPU's reciprocals (pass rcptab)
     renut_host_shader(${TARGET} rcp_mantissa_cs cs_6_0)  # ssasr-nx (2026-12-01): its reciprocal model (preshader)
     renut_host_shader(${TARGET} present_lut_cs cs_6_0)  # ssasr-nx (2026-12-01): the scan-out by the compute engine
