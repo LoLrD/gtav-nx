@@ -1140,10 +1140,14 @@ if(REXGLUE_PLATFORM_SWITCH)
             if(NOT Python3_EXECUTABLE)
                 message(STATUS "RENUT_TOML_CHECK: no Python 3 found, the tomls are not checked")
             else()
-                foreach(_renut_toml gtav_defaults.toml gtav_switch_defaults.toml gtav_switch.toml)
+                foreach(_renut_toml gtav_defaults.toml gtav_switch_defaults.toml gtav_switch.toml
+                                    "gtav_defaults.toml+gtav_switch_defaults.toml")
+                    string(REPLACE "+" ";" _renut_toml_files "${_renut_toml}")
+                    list(TRANSFORM _renut_toml_files PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
                     execute_process(
-                        COMMAND "${Python3_EXECUTABLE}" -c "import sys, tomllib; tomllib.load(open(sys.argv[1], 'rb'))"
-                                "${CMAKE_CURRENT_SOURCE_DIR}/${_renut_toml}"
+                        COMMAND "${Python3_EXECUTABLE}" -c
+                                "import sys, tomllib; tomllib.loads(chr(10).join(open(f, encoding='utf-8').read() for f in sys.argv[1:]))"
+                                ${_renut_toml_files}
                         RESULT_VARIABLE _renut_toml_result ERROR_VARIABLE _renut_toml_error)
                     if(_renut_toml_result EQUAL 0)
                         continue()
