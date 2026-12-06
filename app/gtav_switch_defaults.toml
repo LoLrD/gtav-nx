@@ -70,7 +70,6 @@ banjo_gpu_no_texture_signs = true
 banjo_gpu_identity_remap = true
 banjo_gpu_index_base_held = true
 banjo_gpu_early_alpha = true
-banjo_cpu_guest_cas_no_barrier = true
 kernel_critsec_pcr_owner = true
 thread_signal_skip_idle = true
 banjo_native_partial_resolve_inside = true
