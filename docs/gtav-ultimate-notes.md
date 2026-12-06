@@ -29,7 +29,7 @@
 | `audio_output_gain_db` | 4.6 | — | не читает (выбор игрока, список c) |
 | `gtav_audio_quiet_xma`, `gtav_audio_quiet_loop_every`, `gtav_audio_native_filters`, `gtav_audio_float_filters`, `gtav_audio_silence_db`, `gtav_audio_compact_channels`, `gtav_audio_batch_kicks` | вкл. | — | шаг 7, по одному с замером |
 | `xma_direct_decode`, `xma_flush_streams`, `xma_frame_cache_mb` | true, true, 96 | XMA базы, `banjo_xma_frame_cache_mb` | не читает, форма базы |
-| `gtav_pool_list_lock` | true | тот же ключ (4e70b91d) | читает; по умолчанию выкл. до A/B на воде |
+| `gtav_pool_list_lock` | true | тот же ключ (4e70b91d) | читает; выкл.: зависание в воде было от порядка CAS, не от ABA |
 | `masseffect_io_ranges_mb`, `masseffect_io_ranges_min_kb` | 128, 4 | те же ключи (порт me2a-nx) | читает |
 | `gtav_nr_lzx` | true | — | шаг 7 |
 | `dcbt_prefetch` | 2 | ключ кодогенерации базы | сверить на шаге 3 |
@@ -43,3 +43,6 @@
 - 06.12: шаг 3 — конфиг GTA вместо Katamari (`gtav.toml`, `gtav_switch_defaults.toml`), слой Katamari убран,
   13 правок SDK и ключ scatter read перенесены (таблица в `ultimate-rebase-plan.md`), замок списков пулов и
   наблюдатель звука катсцены.
+- 06.12: зависание в воде у причала — relaxed CAS без барьера теряет элемент очереди `sub_835E3CC0`;
+  `blur_guest_cas_relaxed = false`, `banjo_cpu_guest_cas_no_barrier = false` в `gtav_defaults.toml` (разбор в
+  `ultimate-rebase-plan.md`).
