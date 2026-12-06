@@ -1,0 +1,5 @@
+40 settle 60
+mark cutscene
+wait 180
+mark cutscene_end
+quit
