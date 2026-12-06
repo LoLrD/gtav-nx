@@ -1,16 +1,12 @@
-# Beautiful Katamari for the Switch: the fixed settings, compiled into the NRO (app/CMakeLists.txt, src/renut_app.h
-# BuiltInConfig) and applied before the SD card's katamari.toml, which holds the player's options
-# (app/katamari_switch.toml). Made from dist/switch/katamari-nx/configs/renut_pgo.toml (the settings the released PGO
-# profile was taken with): no log, no profilers, no diagnostics; rex_crash.log and rex_stderr.log stay.
+# GTA V for the Switch: the fixed settings, compiled into the NRO and applied before the SD card's gtav.toml,
+# which holds the player's options (app/gtav_switch.toml).
 gpu_plugin = ""
 masseffect_renderer_native = false
 gpu_allow_invalid_fetch_constants = true
 readback_memexport = false
 readback_memexport_fast = false
 disable_msaa = false
-# 2026-11-24 (the user: "Make sure 4xmsaa is on by default"): the game's own 4x MSAA; the base's msaa_level is 1
-# (port 118). The player's katamari.toml (app/katamari_switch.toml) writes 4 too and overrides this.
-msaa_level = 4
+msaa_level = 1
 banjo_shader_misses = ""
 log_level = "off"
 log_file_writer = false
@@ -102,24 +98,6 @@ banjo_gpu_dead_raster = true
 banjo_gpu_rect_split = true
 banjo_gpu_proof_depth_only = true
 banjo_gpu_edram4_split_tiles = true
-banjo_cpu_native_sub_82376878 = true
-banjo_cpu_native_sub_823769E8 = true
-banjo_cpu_native_sub_82B6B258 = true
-banjo_cpu_native_sub_82373F70 = true
-banjo_cpu_native_sub_821F9BB8 = true
-banjo_cpu_native_sub_822DA610 = true
-banjo_cpu_native_sub_82377E88 = true
-banjo_cpu_native_sub_823828A8 = true
-banjo_cpu_native_sub_82376450 = true
-banjo_cpu_native_sub_8222A1D0 = true
-banjo_cpu_native_sub_82378BC0 = true
-banjo_cpu_native_sub_82229110 = true
-banjo_cpu_native_sub_82382780 = true
-banjo_cpu_native_xaudio_src_m03 = true
-banjo_cpu_native_sub_82A02D00 = true
-banjo_cpu_native_sub_822216C8 = true
-banjo_cpu_native_sub_82376768 = true
-banjo_cpu_native_sub_82229C90 = true
 banjo_renut_textures_reserve_mb = 384
 banjo_renut_stream_cache_mb = 128
 banjo_cpu_native_bulk = true
@@ -181,12 +159,14 @@ banjo_deko3d_gpr32 = false
 banjo_deko3d_light_branch = false
 banjo_deko3d_skin_once = true
 banjo_deko3d_eager_kicks = true
-banjo_renut_smaa = true
+banjo_renut_smaa = false
 banjo_renut_fur_shells_percent = 75
 banjo_renut_portrait_fur_shells_percent = 50
 banjo_renut_portrait_msaa_samples = 2
-banjo_renut_render_height_handheld = 720
-banjo_renut_render_height_docked = 1080
+banjo_renut_render_height_handheld = 480
+banjo_renut_render_height_docked = 720
+banjo_renut_smaa_after_ps = ""
+asura_renut_scale_without_composite_list = true
 banjo_renut_display_height_docked = 1080
 banjo_renut_upscale_filter = 0
 banjo_renut_host_mips = false
@@ -212,7 +192,7 @@ banjo_renut_dynamic_docked_high = 1080
 banjo_renut_dynamic_steps = 4
 banjo_renut_dynamic_gpu_ms = 34.5
 banjo_renut_dynamic_up_s = 1.0
-banjo_system_core = 1
+banjo_system_core = 2
 banjo_system_core_compiles = false
 banjo_system_core_uam = false  # port 254: compiles on core 2 (the user, 2026-11-22)
 banjo_system_core_xma = false
@@ -229,8 +209,4 @@ banjo_deko3d_provisional_count = true
 banjo_renut_diag_terrain = false
 renut_shadow_resolution = "1x"
 renut_ambient_occlusion = "Half"
-katamari_hand_matrix_copy = true
-katamari_hand_matrix_multiply = true
-katamari_hand_matrix_translation = true
-katamari_hand_sphere_box = false
 banjo_xma_frame_cache = false
