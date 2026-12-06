@@ -11,6 +11,11 @@ NRO="${NRO:-$ROOT/app/out/switch/renut.nro}"
 
 ftp() { curl -sS --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$@"; }
 put() { ftp --ftp-create-dirs -T "$1" "$FTP_BASE$SD_DIR/$2"; }
+names() { ftp "$FTP_BASE$SD_DIR/" -l | tr -d '\r' | sed 's#.*/##'; }
+rename() {
+  curl -sS --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$FTP_BASE$SD_DIR/" -Q "RNFR $SD_DIR/$1" -Q "RNTO $SD_DIR/$2" -l -o /dev/null || true
+  names | grep -qx "$2" || { echo "rename of $1 to $2 failed" >&2; exit 1; }
+}
 check() {
   ftp --max-time 30 "$FTP_BASE/" -l > /dev/null \
     || { echo "no connection to $SWITCH_IP (console off, other IP, or sys-ftpd not running)" >&2; exit 1; }
@@ -23,6 +28,20 @@ case "${1:-}" in
     put "$ROOT/tools/mac/console/katamari.toml" katamari.toml
     put "$ROOT/tools/mac/console/bench.txt" renut_bench.txt
     echo "uploaded to $SD_DIR: gtav-ultimate.nro, katamari.toml, renut_bench.txt"
+    ;;
+  swap)
+    check
+    names | grep -qx gtav-nx-old.nro && { echo "already swapped: gtav-nx-old.nro is there" >&2; exit 1; }
+    rename gtav-nx.nro gtav-nx-old.nro
+    rename gtav-ultimate.nro gtav-nx.nro
+    echo "the forwarder now starts Renut; the old port is gtav-nx-old.nro"
+    ;;
+  restore)
+    check
+    names | grep -qx gtav-nx-old.nro || { echo "not swapped: no gtav-nx-old.nro" >&2; exit 1; }
+    rename gtav-nx.nro gtav-ultimate.nro
+    rename gtav-nx-old.nro gtav-nx.nro
+    echo "the forwarder starts the old port again"
     ;;
   collect)
     NAME="${2:?usage: console.sh collect NAME}"
@@ -37,7 +56,7 @@ case "${1:-}" in
     python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
     ;;
   *)
-    echo "usage: console.sh deploy | collect NAME" >&2
+    echo "usage: console.sh deploy | swap | restore | collect NAME" >&2
     exit 1
     ;;
 esac
