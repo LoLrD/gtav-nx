@@ -223,6 +223,9 @@ set(RENUT_SOURCES
     src/main.cpp
     src/build_stamp.cpp  # port 193: the build stamp, the first line of every log (cmake/build_stamp.cmake)
     src/katamari_keys.cpp
+    src/gtav/gtav_audio_cuts.cpp
+    src/gtav/gtav_audio_diag.cpp
+    src/gtav/gtav_audio_dsp.cpp
     src/gtav/gtav_audio_unsync.cpp
     src/gtav/gtav_bench.cpp
     src/gtav/gtav_cutscene_audio_watch.cpp
