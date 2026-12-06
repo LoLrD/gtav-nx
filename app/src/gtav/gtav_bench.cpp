@@ -15,15 +15,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
-#include <mutex>
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -175,31 +172,16 @@ void LoadBench(std::chrono::steady_clock::time_point now) {
   REXLOG_INFO("[bench] {}: {} lines", REXCVAR_GET(gtav_bench_script), g_bench.lines.size());
 }
 
-std::string TakeDebugCommand() {
-  static std::mutex mutex;
-  static std::deque<std::string> lines;
-  static const bool poller = [] {
-    std::thread([] {
-      const auto path = CommandPath();
-      for (;;) {
-        std::error_code ec;
-        if (std::filesystem::exists(path, ec)) {
-          std::string line;
-          std::getline(std::ifstream(path), line);
-          std::filesystem::remove(path, ec);
-          std::lock_guard lock(mutex);
-          lines.push_back(std::move(line));
-        }
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-      }
-    }).detach();
-    return true;
-  }();
-  (void)poller;
-  std::lock_guard lock(mutex);
-  if (lines.empty()) return {};
-  std::string line = std::move(lines.front());
-  lines.pop_front();
+std::string TakeDebugCommand(std::chrono::steady_clock::time_point now) {
+  static std::chrono::steady_clock::time_point next{};
+  if (now < next) return {};
+  next = now + std::chrono::seconds(1);
+  const auto path = CommandPath();
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) return {};
+  std::string line;
+  std::getline(std::ifstream(path), line);
+  std::filesystem::remove(path, ec);
   return line;
 }
 
@@ -369,7 +351,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     REXLOG_INFO("[controls] player ped {:08X}: layout active", ped);
   }
   if (ped && REXCVAR_GET(gtav_debug_commands)) {
-    std::string line = TakeDebugCommand();
+    std::string line = TakeDebugCommand(now);
     if (line.empty() && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
     if (!line.empty()) RunCommand(ctx, base, ped, line);
     SpawnPendingVehicle(ctx, base, ped, now);
