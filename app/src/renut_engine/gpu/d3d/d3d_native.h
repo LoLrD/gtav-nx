@@ -32,6 +32,10 @@
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 
+namespace plume {
+struct RenderCommandList;
+}
+
 namespace renut::gpu::native {
 
 // banjo-nx (2026-10-26, banjo_renut_tags): the device chunks the native layer writes, per recording device. A recorded
@@ -565,5 +569,9 @@ bool RealOcclusionOn();
 // out of a game query open around them (d3d/hooks/state.cpp).
 void OcclusionExcludeBeginLocked();
 void OcclusionExcludeEndLocked();
+bool OcclusionDrawBeginLocked(plume::RenderCommandList *cmd, u32 &index);
+void OcclusionDrawEndLocked(plume::RenderCommandList *cmd, u32 index);
+void OcclusionListBeginLocked(plume::RenderCommandList *cmd, u32 slot);
+void OcclusionSlotDoneLocked(u32 slot);
 
 }  // namespace renut::gpu::native

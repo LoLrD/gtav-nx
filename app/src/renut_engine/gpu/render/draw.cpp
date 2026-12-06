@@ -15696,6 +15696,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (vs->entry && vs->entry->textureFetchMask)
     VertexTextureBarrierLocked();  // port 161 (banjo_deko3d_vertex_texture_barrier)
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
+  u32 occlusion_index = 0;
+  const bool occlusion = native::g_occlusion_query_open && native::OcclusionDrawBeginLocked(cmd, occlusion_index);
   if (geometry.indexed) {
     // banjo-nx (2026-10-27, render thread night, A/B 38): a whole index copy is a piece of a pool chunk: the chunk bound at
     // its start and the copy's place given as the first index, so the draws of every copy in one chunk keep one binding
@@ -15720,6 +15722,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     ::renut::gpu::census::Scope draw_scope(::renut::gpu::census::kHostDraw);  // blur-nx (2026-11-17)
     cmd->drawInstanced(geometry.vertex_count, geometry.instance_count, base_draw ? geometry.whole_base : 0u, 0);
   }
+  if (occlusion)
+    native::OcclusionDrawEndLocked(cmd, occlusion_index);
   f.seq = chain.seq;
   if (targets_changed) {
     f.targets = targets;
@@ -19866,6 +19870,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // sasrt-nx (2026-11-08, sasrt_gpu_exp_export_twice): a memexport draw drawn twice (the second writes the same bytes).
   const bool export_twice = g_ds_keys.export_twice;
   for (int pass = 0; pass < (export_count && export_twice ? 2 : 1); ++pass) {
+  u32 occlusion_index = 0;
+  const bool occlusion = pass == 0 && native::g_occlusion_query_open && native::OcclusionDrawBeginLocked(cmd, occlusion_index);
   if (geometry.indexed) {
     SetIndexBuffer(cmd, geometry.index_view);
     // banjo-nx: instanced for a tessellation grid (banjo_gpu_tess_grid); 1 for every other indexed draw.
@@ -19875,6 +19881,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   } else {
     cmd->drawInstanced(geometry.vertex_count, geometry.instance_count, 0, 0);
   }
+  if (occlusion)
+    native::OcclusionDrawEndLocked(cmd, occlusion_index);
   }
   if (export_count && FinishMemExportLocked(s, exports, export_count, export_offsets))
     g_bound.framebuffer = nullptr;  // the copies end any render pass

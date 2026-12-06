@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 #include <plume_render_interface.h>
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>
@@ -521,7 +522,7 @@ u32 QueryBlockPhysical(u32 p) { return (p & 0x1FFFFFFFu) + ((((p >> 20) + 0x200u
 // The query object's layout (the type at +4, the issued state, the fence, the blocks and their count) is the XDK's:
 // this file's is Blur's XDK; Gears' 2.0.3529 had to change AnswerOcclusionQuery's offsets (its docs/gears-notes.md).
 REXCVAR_DEFINE_BOOL(renut_occlusion_real, false, "Banjo/Renut",
-                    "deko3d, with blur_renut_occlusion_queries and a port's D3DQuery_Issue and GetData hooks: occlusion "
+                    "deko3d or Vulkan, with blur_renut_occlusion_queries and a port's D3DQuery_Issue and GetData hooks: occlusion "
                     "queries answered with the GPU's real count of samples passed when it is in by the time the game "
                     "asks (visible until then): primitives behind walls culled as on the 360 (Gears-NX: 23 -> 26-27 "
                     "fps). false: every query reads 1000 samples passed, as before")
@@ -562,21 +563,46 @@ OcclusionExclusions g_occlusion_excl[kOcclusionPairs];
 u32 g_occlusion_open_pair = UINT32_MAX;
 u32 g_occlusion_excl_next = 0;
 int32_t g_occlusion_excl_pending = -1;  // the exclusion pair begun and not ended (-1: none)
+constexpr u32 kOcclusionHostQueries = 1024;
+struct OcclusionHostPair {
+  u32 first = 0, count = 0, slot = 0;
+  bool valid = false;
+};
+bool g_occlusion_host = false;
+std::unique_ptr<uint64_t[]> g_occlusion_host_words;
+OcclusionHostPair g_occlusion_host_pairs[kOcclusionPairs];
+u32 g_occlusion_host_used[kFramesInFlight] = {};
+bool g_occlusion_host_reset[kFramesInFlight] = {};
+std::vector<u32> g_occlusion_host_ended[kFramesInFlight];
 }  // namespace
 bool g_occlusion_query_open = false;  // render thread: between a BEGIN and its END (draw.cpp keeps such draws)
 float g_occlusion_draw_ratio = 0.0f;  // render thread: render/draw.cpp's BindTargets, inside a query (pgr3-nx)
 
 bool RealOcclusionOn() {
-#if defined(PLUME_DEKO3D)
-  static const bool on = REXCVAR_GET(renut_occlusion_real) && IsDeko3D() && banjo::renut_gpu::OcclusionQueriesOn();
+  static const bool on = REXCVAR_GET(renut_occlusion_real) && banjo::renut_gpu::OcclusionQueriesOn();
   return on;
-#else
-  return false;
-#endif
 }
 
 namespace {
+void OcclusionHostReportLocked(u32 index) {
+  const u32 pair = index / 2;
+  if (pair >= kOcclusionPairs)
+    return;
+  const u32 slot = State().frame;
+  OcclusionHostPair &p = g_occlusion_host_pairs[pair];
+  if (!(index & 1)) {
+    p = {slot * kOcclusionHostQueries + g_occlusion_host_used[slot], 0, slot, g_occlusion_host_reset[slot]};
+    return;
+  }
+  if (p.valid && p.slot == slot)
+    g_occlusion_host_ended[slot].push_back(pair);
+}
+
 void OcclusionReportLocked(u32 index) {
+  if (g_occlusion_host) {
+    OcclusionHostReportLocked(index);
+    return;
+  }
 #if defined(PLUME_DEKO3D)
   VideoState &s = State();
   // Through the record wrapper: with the deko3d command stage (port 251) the list is the stage's proxy (plume's own call
@@ -606,11 +632,21 @@ void NoteOcclusionIssue(u32 query, u32 flags) {
     if (!g_occlusion_pool_asked.exchange(true)) {
       render_thread::Queue([] {
         VideoState &s = State();
-        g_occlusion_pool = s.device ? s.device->createQueryPool((kOcclusionPairs + kExcludePairs) * 2) : nullptr;
 #if defined(PLUME_DEKO3D)
-        if (g_occlusion_pool)
-          g_occlusion_words.store(plume::Deko3DQueryPoolWords(g_occlusion_pool.get()), std::memory_order_release);
+        if (IsDeko3D()) {
+          g_occlusion_pool = s.device ? s.device->createQueryPool((kOcclusionPairs + kExcludePairs) * 2) : nullptr;
+          if (g_occlusion_pool)
+            g_occlusion_words.store(plume::Deko3DQueryPoolWords(g_occlusion_pool.get()), std::memory_order_release);
+        } else
 #endif
+        {
+          g_occlusion_pool = s.device ? s.device->createOcclusionQueryPool(kFramesInFlight * kOcclusionHostQueries) : nullptr;
+          if (g_occlusion_pool) {
+            g_occlusion_host = true;
+            g_occlusion_host_words = std::make_unique<uint64_t[]>(size_t(kOcclusionPairs + kExcludePairs) * 4);
+            g_occlusion_words.store(g_occlusion_host_words.get(), std::memory_order_release);
+          }
+        }
         RGPU_INFO("[renut] occlusion queries: a ring of {} report pairs {} (renut_occlusion_real)", kOcclusionPairs,
                   g_occlusion_pool ? "made" : "NOT made");
       });
@@ -684,7 +720,7 @@ bool PairOwnSamples(u32 pair, const volatile uint64_t *words, uint64_t &own) {
 // their own around them, taken off the query's when it is answered. Nothing while no query is open.
 void OcclusionExcludeBeginLocked() {
   g_occlusion_excl_pending = -1;
-  if (!RealOcclusionOn() || !g_occlusion_query_open || g_occlusion_open_pair >= kOcclusionPairs)
+  if (!RealOcclusionOn() || g_occlusion_host || !g_occlusion_query_open || g_occlusion_open_pair >= kOcclusionPairs)
     return;
   const volatile uint64_t *words = g_occlusion_words.load(std::memory_order_acquire);
   if (!words)
@@ -787,42 +823,48 @@ int OcclusionLatest(u32 query, u32 &samples) {
   return answer;
 }
 
-// The samples GetData reads for an issued query: the GPU's count once both reports are in, else the fallback.
-u32 OcclusionSamples(u32 query, u32 fallback) {
-  if (!RealOcclusionOn())
-    return fallback;
-  const volatile uint64_t *words = g_occlusion_words.load(std::memory_order_acquire);
-  u32 pair = 0;
-  bool have = false;
-  {
-    std::lock_guard lock(g_occlusion_mutex);
-    const auto it = g_occlusion_queries.find(query);
-    if (it != g_occlusion_queries.end() && it->second.ended) {
-      pair = it->second.pair;
-      have = true;
-    }
+bool OcclusionDrawBeginLocked(plume::RenderCommandList *cmd, u32 &index) {
+  if (!g_occlusion_host || g_occlusion_open_pair >= kOcclusionPairs)
+    return false;
+  const u32 slot = State().frame;
+  OcclusionHostPair &p = g_occlusion_host_pairs[g_occlusion_open_pair];
+  if (!p.valid || p.slot != slot || g_occlusion_host_used[slot] >= kOcclusionHostQueries)
+    return false;
+  index = slot * kOcclusionHostQueries + g_occlusion_host_used[slot]++;
+  ++p.count;
+  cmd->beginOcclusionQuery(g_occlusion_pool.get(), index);
+  return true;
+}
+
+void OcclusionDrawEndLocked(plume::RenderCommandList *cmd, u32 index) {
+  cmd->endOcclusionQuery(g_occlusion_pool.get(), index);
+}
+
+void OcclusionListBeginLocked(plume::RenderCommandList *cmd, u32 slot) {
+  if (!g_occlusion_host)
+    return;
+  cmd->resetQueryPool(g_occlusion_pool.get(), slot * kOcclusionHostQueries, kOcclusionHostQueries);
+  g_occlusion_host_used[slot] = 0;
+  g_occlusion_host_reset[slot] = true;
+}
+
+void OcclusionSlotDoneLocked(u32 slot) {
+  if (!g_occlusion_host)
+    return;
+  uint64_t *words = g_occlusion_host_words.get();
+  for (const u32 pair : g_occlusion_host_ended[slot]) {
+    const OcclusionHostPair &p = g_occlusion_host_pairs[pair];
+    uint64_t samples = 0;
+    if (!g_occlusion_pool->occlusionResults(p.first, p.count, samples))
+      continue;
+    uint64_t *w = words + size_t(pair) * 4;
+    w[0] = 0;
+    w[2] = samples;
+    std::atomic_thread_fence(std::memory_order_release);
+    w[1] = 1;
+    w[3] = 1;
   }
-  u32 samples = fallback;
-  if (!have || !words) {
-    g_occlusion_counts[3].fetch_add(1, std::memory_order_relaxed);
-  } else {
-    const volatile uint64_t *w = words + size_t(pair) * 4;
-    uint64_t own = 0;  // port 550: the renderer's own draws inside it
-    if (w[1] && w[3] && PairOwnSamples(pair, words, own)) {
-      const uint64_t a = w[0], b = w[2];
-      samples = b >= a ? u32(std::min<uint64_t>(OcclusionGameSamples(a, b, own), 0xFFFFFFFFull)) : fallback;
-      g_occlusion_counts[samples ? 0 : 1].fetch_add(1, std::memory_order_relaxed);
-    } else {
-      g_occlusion_counts[2].fetch_add(1, std::memory_order_relaxed);
-    }
-  }
-  static std::atomic<uint32_t> calls{0};
-  if ((calls.fetch_add(1, std::memory_order_relaxed) + 1) % 5000 == 0)
-    RGPU_INFO("[renut] occlusion queries (renut_occlusion_real), so far: {} answered with the GPU's count ({} of them 0 "
-              "samples: culled), {} not in yet (visible), {} without a pair (visible)",
-              g_occlusion_counts[0].load() + g_occlusion_counts[1].load(), g_occlusion_counts[1].load(),
-              g_occlusion_counts[2].load(), g_occlusion_counts[3].load());
-  return samples;
+  g_occlusion_host_ended[slot].clear();
 }
 
 bool AnswerOcclusionQuery(u32 query) {
@@ -834,8 +876,9 @@ bool AnswerOcclusionQuery(u32 query) {
   const u32 blocks = std::min<u32>(QueryBe(q + 148), 30);
   // Port 395 (Gears-NX): the GPU's count in the first block and 0 in the rest with renut_occlusion_real; off, 1000 in
   // every block, as before.
-  const bool real = RealOcclusionOn();
-  u32 samples = real ? OcclusionSamples(query, kQueryFakeSamples) : kQueryFakeSamples;
+  u32 latest = 0;
+  const bool real = OcclusionLatest(query, latest) == kOcclusionIn;
+  u32 samples = real ? latest : kQueryFakeSamples;
   bool answered = false;
   for (u32 i = 0; i < blocks; ++i) {
     const u32 pointer = QueryBe(q + 28 + 4 * i);
@@ -856,7 +899,7 @@ bool AnswerOcclusionQuery(u32 query) {
     static uint32_t logged = 0;
     if (logged++ < 4)
       RGPU_INFO("[renut] occlusion query {:08X}: {} block(s) answered with {} samples passed, as the reference's GPU "
-                "does (blur_renut_occlusion_queries)", query, blocks, kQueryFakeSamples);
+                "does (blur_renut_occlusion_queries)", query, blocks, real ? latest : kQueryFakeSamples);
   }
   return answered;
 }

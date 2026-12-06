@@ -44,6 +44,7 @@ bool SsasrPresentComputeOn();
 #include "renut_engine/gpu/banjo_renut_record.h"  // banjo-nx (package 28b): banjo_renut_record_worker
 #include "renut_engine/gpu/render/surfaces.h"  // banjo-nx (2026-10-28): NoteGpuFrameForDynamicResolution
 #include "renut_engine/gpu/render/textures.h"  // port 506: ReclaimUploadMemoryLocked
+#include "renut_engine/gpu/d3d/d3d_native.h"
 #include <rex/frame_latency.h>  // banjo-nx (2026-10-20): the latency probe's "input -> GPU done"
 #include <rex/cvar.h>  // sa2-nx (2026-10-20): pacman_renut_double_buffer
 #if defined(PLUME_DEKO3D)
@@ -1379,6 +1380,7 @@ void WaitSlotLocked(VideoState &s, uint32_t slot) {
     render_thread::WaitScope wait;
     s.queue->waitForCommandFence(s.fences[slot].get());
   }
+  ::renut::gpu::native::OcclusionSlotDoneLocked(slot);
   NoteGpuDoneSeenLocked(slot, true);
   s.submitted[slot] = false;
   CollectGpuTime(s, slot);
@@ -1423,6 +1425,7 @@ void SubmitAndWaitLocked(VideoState &s) {
     render_thread::WaitScope wait;
     s.queue->waitForCommandFence(s.fences[cur].get());
   }
+  ::renut::gpu::native::OcclusionSlotDoneLocked(cur);
   s.submitted[cur] = false;
   // The slot's upload ring and retired objects stay: the rest of the frame
   // records into the same slot. banjo-nx: every list of it has run, so its first list is free again.
@@ -1687,6 +1690,7 @@ bool Video::EnsureCommandListLocked() {
   // banjo-nx (banjo_renut_record_worker, package 28b): the proxy over the slot's list, played by the worker.
   s.command_list = banjo::renut_gpu::record::Wrap(detail::SlotList(s, s.frame));
   s.command_list->begin();
+  ::renut::gpu::native::OcclusionListBeginLocked(s.command_list, s.frame);
   s.list_open = true;
   s.list_draws = 0;  // banjo-nx (2026-10-19, banjo_deko3d_kick_submit)
   ++s.list_generation;

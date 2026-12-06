@@ -139,7 +139,7 @@ enum Op : uint16_t {
   kSetIndexBuffer, kSetVertexBuffers, kSetViewports, kSetScissors, kSetFramebuffer, kSetDepthBias,
   kSetStencilReference, kClearColor, kClearDepthStencil, kCopyBufferRegion, kCopyTextureRegion, kCopyBuffer,
   kCopyTexture, kResolveTexture, kResolveTextureRegion, kDiscardTexture, kResetQueryPool, kWriteTimestamp,
-  kBlendConstants,
+  kBlendConstants, kBeginOcclusionQuery, kEndOcclusionQuery,
   // banjo-nx (2026-11-21, the deko3d command stage): plume's deko3d calls that take the list, and the image tables.
   kD3PushUniform, kD3BindUniform, kD3BindStorage, kD3SetSharedWords, kD3SharedLines, kD3BindFragTextures,
   kD3BindMemExport, kD3BindFetchData, kD3FlushL2, kD3DiscardNextDraw, kD3SampleMask, kD3NextPrimitive, kD3BufferWait,
@@ -583,6 +583,8 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
     case kDiscardTexture: cmd->discardTexture(static_cast<const plume::RenderTexture *>(At<Ptr>(p).p)); break;
     case kResetQueryPool: { const QueryHead &q = At<QueryHead>(p); cmd->resetQueryPool(q.pool, q.first, q.count); break; }
     case kWriteTimestamp: { const QueryHead &q = At<QueryHead>(p); cmd->writeTimestamp(q.pool, q.first); break; }
+    case kBeginOcclusionQuery: { const QueryHead &q = At<QueryHead>(p); cmd->beginOcclusionQuery(q.pool, q.first); break; }
+    case kEndOcclusionQuery: { const QueryHead &q = At<QueryHead>(p); cmd->endOcclusionQuery(q.pool, q.first); break; }
     case kBlendConstants: {
       const Floats4 &f = At<Floats4>(p);
 #if defined(PLUME_DEKO3D)
@@ -968,6 +970,14 @@ public:
   }
   void writeTimestamp(const plume::RenderQueryPool *pool, uint32_t index) override {
     Put(Emit(kWriteTimestamp, Size<QueryHead>()), QueryHead{pool, index, 0});
+    Done();
+  }
+  void beginOcclusionQuery(const plume::RenderQueryPool *pool, uint32_t index) override {
+    Put(Emit(kBeginOcclusionQuery, Size<QueryHead>()), QueryHead{pool, index, 0});
+    Done();
+  }
+  void endOcclusionQuery(const plume::RenderQueryPool *pool, uint32_t index) override {
+    Put(Emit(kEndOcclusionQuery, Size<QueryHead>()), QueryHead{pool, index, 0});
     Done();
   }
   void BlendConstants(const float rgba[4]) {
