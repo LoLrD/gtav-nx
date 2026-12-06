@@ -46,3 +46,5 @@
 - 06.12: зависание в воде у причала — relaxed CAS без барьера теряет элемент очереди `sub_835E3CC0`;
   `blur_guest_cas_relaxed = false`, `banjo_cpu_guest_cas_no_barrier = false` в `gtav_defaults.toml` (разбор в
   `ultimate-rebase-plan.md`).
+- 06.12: звук вступительной катсцены идёт так же, как у старого порта (снимок слотов потоков и каналов в обоих,
+  `--gtav_trace_cutscene_audio=true`); правка `cutscene_audio_fix.cpp` не переносится без воспроизведения.
