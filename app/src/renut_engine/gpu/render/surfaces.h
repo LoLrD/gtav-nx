@@ -186,6 +186,7 @@ struct HostSurface {
   // looked for other views' writes over its EDRAM (InheritEdramBeforeDrawLocked, render/draw.cpp): none since, it need
   // not look again.
   uint64_t blur_inherit_checked = 0;
+  uint64_t gtav_last_tile_checked = 0;
 
   // gpu_profile labels of draws with it as the first target: color only,
   // color with depth, depth only. Made on first use.
@@ -252,6 +253,9 @@ bool EdramInheritSpanLocked(const HostSurface *surface, u32 &bits, u32 &rows);
 // written after it (write_seq), oldest first, with the same EDRAM format and at the guest's scale like it; 'skipped'
 // counts the ones over it written after it that are of another format or scale (not taken).
 void EdramInheritSourcesLocked(const HostSurface *target, std::vector<HostSurface *> &out, u32 &skipped);
+void ColorTargetsWrittenSinceLocked(uint64_t seq, std::vector<std::pair<uint64_t, HostSurface *>> &out);
+HostSurface *TargetByKeyLocked(uint64_t key);
+bool EdramTilesWrittenSinceLocked(u32 base, u32 count, uint64_t seq);
 HostSurface *DepthRestoreSourceLocked(const HostSurface *depth);
 
 // The host target for the D3DSurface at 'surface_va', created or rebuilt as

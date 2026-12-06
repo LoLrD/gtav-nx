@@ -1503,6 +1503,35 @@ void EdramInheritSourcesLocked(const HostSurface *target, std::vector<HostSurfac
   std::reverse(out.begin(), out.end());
 }
 
+void ColorTargetsWrittenSinceLocked(uint64_t seq, std::vector<std::pair<uint64_t, HostSurface *>> &out) {
+  out.clear();
+  for (const auto &[key, target] : g_targets)
+    if (target && target->texture && !target->depth && target->write_seq > seq)
+      out.emplace_back(key, target.get());
+}
+
+HostSurface *TargetByKeyLocked(uint64_t key) {
+  const auto it = g_targets.find(key);
+  return it == g_targets.end() ? nullptr : it->second.get();
+}
+
+bool EdramTilesWrittenSinceLocked(u32 base, u32 count, uint64_t seq) {
+  EdramSpan mine;
+  mine.base = base & 2047u;
+  mine.columns = count;
+  mine.rows = 1;
+  for (const auto &[key, target] : g_targets) {
+    (void)key;
+    if (!target || !target->texture || target->write_seq <= seq)
+      continue;
+    EdramSpan theirs = EdramSpanOf(target.get());
+    theirs.rows = (std::min(d3d::SurfaceHeight(target->size_word), target->height) * theirs.samples_y + 15) / 16;
+    if (EdramSpansIntersect(mine, theirs))
+      return true;
+  }
+  return false;
+}
+
 // blur-nx (2026-11-10, port 76; its key 216: blur_renut_sample_grid_resolve; see surfaces.h).
 HostSurface *SampleGridAliasLocked(const HostSurface *s) {
   if (!s || s->depth)

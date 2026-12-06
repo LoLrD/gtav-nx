@@ -6,3 +6,4 @@ content_marketplace_read_only = true
 kernel_scatter_read_offset_zero = true
 blur_guest_cas_relaxed = false
 banjo_cpu_guest_cas_no_barrier = false
+gtav_renut_tiling_last_tile = true

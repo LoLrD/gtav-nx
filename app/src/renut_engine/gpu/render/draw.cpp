@@ -3712,6 +3712,165 @@ void InheritEdramBeforeDrawLocked(const Targets &t, u32 color_mask, const u32 *b
   }
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_tiling_last_tile, false, "GTAV/Renut",
+                    "After predicated tiling the console's EDRAM holds each tiled target's last tile, and a later colour "
+                    "view over that EDRAM sees it there. Before such a view's first draw or resolve after the tiling it "
+                    "takes the tiles of every target tiled then whose EDRAM lies in its own, at the rows the EDRAM puts "
+                    "them (the view's own target excepted: here it is the same image). GTA V on the street skips the "
+                    "bottom tile's resolve of a G-buffer target (EDRAM base 1536) and draws and resolves a 1280x720 view "
+                    "at base 1152 over it. false: each view keeps only what it drew (a dark band below row 384)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+struct TilingLastTile {
+  struct Tiled {
+    uint64_t key = 0, generation = 0;
+    HostSurface *surface = nullptr;
+  };
+  uint64_t start_seq = 0, end_seq = 0;
+  std::vector<ClearRect> tiles;
+  std::vector<Tiled> targets;
+};
+TilingLastTile g_last_tile;
+
+bool TilingLastTileOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_tiling_last_tile);
+  return on;
+}
+
+void NoteTilingLastTileLocked(const ClearRect *rects, u32 count) {
+  if (rects && count) {
+    if (g_tiles.empty()) {
+      g_last_tile.start_seq = g_surface_write_seq;
+      g_last_tile.targets.clear();
+    }
+    return;
+  }
+  if (g_tiles.empty())
+    return;
+  g_last_tile.end_seq = g_surface_write_seq;
+  g_last_tile.tiles = g_tiles;
+  static std::vector<std::pair<uint64_t, HostSurface *>> written;
+  ColorTargetsWrittenSinceLocked(g_last_tile.start_seq, written);
+  g_last_tile.targets.clear();
+  for (const auto &[key, surface] : written)
+    g_last_tile.targets.push_back({key, surface->generation, surface});
+}
+
+u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 height) {
+  const std::vector<ClearRect> &tiles = g_last_tile.tiles;
+  const RenderScale scale = view->scale;
+  const i32 src_w = i32(scale.Size(source->width)), src_h = i32(scale.Size(source->height));
+  const i32 dst_w = i32(scale.Size(view->width)), dst_h = std::min(i32(scale.Size(view->height)), scale.Coord(height));
+  i32 rows = 0;
+  for (const ClearRect &t : tiles)
+    rows = std::max(rows, t.y2 - (t.y1 & ~31));
+  static std::vector<uint8_t> covered;
+  covered.assign(size_t(rows), 0);
+  plume::RenderCommandList *cmd = State().command_list;
+  u32 copies = 0;
+  for (size_t k = tiles.size(); k-- > 0;) {
+    const ClearRect &t = tiles[k];
+    const i32 ox = t.x1 & ~31, oy = t.y1 & ~31;
+    const i32 c0 = t.x1 - ox, c1 = t.x2 - ox, r0 = t.y1 - oy, r1 = t.y2 - oy;
+    bool exact = r1 > r0 && c1 > c0;
+    for (size_t j = k + 1; j < tiles.size() && exact; ++j) {
+      const ClearRect &l = tiles[j];
+      const i32 lox = l.x1 & ~31, loy = l.y1 & ~31;
+      exact = l.y1 - loy >= r1 || l.y2 - loy <= r0 || (l.x1 - lox <= c0 && l.x2 - lox >= c1);
+    }
+    for (i32 r = r0; exact && r < r1;) {
+      if (covered[size_t(r)]) {
+        ++r;
+        continue;
+      }
+      i32 e = r;
+      while (e < r1 && !covered[size_t(e)])
+        ++e;
+      const i32 left = scale.Coord(t.x1), top = scale.Coord(oy + r);
+      const i32 dx = scale.Coord(c0), dy = scale.Coord(row + r);
+      const i32 w = std::min(std::min(scale.Coord(t.x2), src_w) - left, dst_w - dx);
+      const i32 h = std::min(std::min(scale.Coord(oy + e), src_h) - top, dst_h - dy);
+      if (w > 0 && h > 0) {
+        if (!copies) {
+          TransitionSurfaceLocked(source, plume::RenderTextureLayout::COPY_SOURCE);
+          TransitionSurfaceLocked(view, plume::RenderTextureLayout::COPY_DEST);
+        }
+        const plume::RenderBox box(left, top, left + w, top + h);
+        cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(view->texture.get()),
+                               plume::RenderTextureCopyLocation::Subresource(source->texture.get()), uint32_t(dx),
+                               uint32_t(dy), 0, &box);
+        ++copies;
+      }
+      r = e;
+    }
+    for (i32 r = r0; r < r1; ++r)
+      covered[size_t(r)] = 1;
+  }
+  return copies;
+}
+
+void TilingLastTileBeforeReadLocked(HostSurface *view) {
+  if (g_last_tile.targets.empty() || !view || view->depth || view->write_seq > g_last_tile.end_seq ||
+      view->gtav_last_tile_checked == g_last_tile.end_seq)
+    return;
+  view->gtav_last_tile_checked = g_last_tile.end_seq;
+  if (!view->texture || view->samples != plume::RenderSampleCount::COUNT_1 || ((view->info_word >> 16) & 3))
+    return;
+  const u32 pitch = view->info_word & 0x3FFF;
+  const u32 format = (u32(view->color_info_word) >> 16) & 0xF;
+  const u32 tile_x = (format == 5 || format == 7 || format == 15) ? 40 : 80;
+  const u32 columns = (pitch + tile_x - 1) / tile_x;
+  if (!columns)
+    return;
+  const u32 base = u32(view->color_info_word) & 0xFFF;
+  const i32 height = i32(std::min(d3d::SurfaceHeight(view->size_word), view->height));
+  i32 storage = 0;
+  for (const ClearRect &t : g_last_tile.tiles)
+    storage = std::max(storage, t.y2 - (t.y1 & ~31));
+  const u32 storage_tiles = u32(storage + 15) / 16 * columns;
+  if (view->handed)
+    DepthHandOverBeforeBindLocked(view, nullptr, 0);
+  u32 copies = 0;
+  for (const TilingLastTile::Tiled &tiled : g_last_tile.targets) {
+    HostSurface *source = tiled.surface;
+    if (source == view || TargetByKeyLocked(tiled.key) != source || source->generation != tiled.generation ||
+        !source->texture || source->write_seq > g_last_tile.end_seq || source->samples != view->samples ||
+        ((source->info_word >> 16) & 3) || (source->info_word & 0x3FFF) != pitch ||
+        ((u32(source->color_info_word) >> 16) & 0xF) != format || source->format != view->format ||
+        !(source->scale == view->scale))
+      continue;
+    const u32 source_base = u32(source->color_info_word) & 0xFFF;
+    const u32 offset = (source_base - base) & 2047u;
+    const i32 row = i32(offset / columns) * 16;
+    if (offset % columns || row >= height)
+      continue;
+    if (EdramTilesWrittenSinceLocked(source_base, storage_tiles, g_last_tile.end_seq)) {
+      static u32 logged = 0;
+      if (LogLimited(logged, 8))
+        RGPU_INFO("[gtav] {}x{} view at EDRAM base {}: the target tiled at base {} was written over since the tiling "
+                  "(gtav_renut_tiling_last_tile)", view->width, height, base, source_base);
+      continue;
+    }
+    const u32 n = CopyLastTilesLocked(source, view, row, height);
+    copies += n;
+    static u32 logged = 0;
+    if (n && LogLimited(logged, 16))
+      RGPU_INFO("[gtav] {}x{} view at EDRAM base {} takes the tiles of the target tiled at base {} from row {} ({} "
+                "copies; gtav_renut_tiling_last_tile)", view->width, height, base, source_base, row, n);
+  }
+  if (!copies)
+    return;
+  ++view->writes;
+  view->write_seq = ++g_surface_write_seq;
+  g_blur_color_write_last = view->write_seq;
+  g_bound.framebuffer = nullptr;
+}
+
+void TilingLastTileBeforeDrawLocked(const Targets &t) {
+  for (u32 i = 0; i < t.color_count; ++i)
+    TilingLastTileBeforeReadLocked(t.colors[i]);
+}
+
 // Port 179 (from fnxf_xiii, its render/draw.cpp EdramCarryLocked of 2026-10-31 and 2026-11-01; banjo_renut_edram_carry,
 // off by default). On the console a colour target is a view of EDRAM, which keeps what was last written there: a game that
 // draws into a target without clearing it leaves the pixels its geometry misses as the EDRAM held them, often another
@@ -13237,6 +13396,8 @@ void SetTilesLocked(const ClearRect *rects, u32 count) {
       line += fmt::format(" ({},{} - {},{})", rects[i].x1, rects[i].y1, rects[i].x2, rects[i].y2);
     RGPU_INFO("[tilelog] tiles {}:{}", count, line);
   }
+  if (TilingLastTileOn())
+    NoteTilingLastTileLocked(rects, count);
   g_tiles.assign(rects, rects + (rects ? count : 0));
 }
 
@@ -15679,6 +15840,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     SyncColorViewBeforeDrawLocked(targets, f.kp_hot.color_mask);
   if (g_uip.active && targets.depth == g_uip.ui) [[unlikely]]  // ssasr-nx (2026-12-01, ssasr_ui_depth_partial)
     UiDepthBeforeDrawLocked(fast_dc, f.viewport.viewport, f.viewport.scissor);
+  if (TilingLastTileOn()) [[unlikely]]
+    TilingLastTileBeforeDrawLocked(targets);
   if (targets_changed || !g_bound.framebuffer || g_bound.framebuffer != f.bound_framebuffer ||
       f.bind_layout_epoch != g_layout_epoch || f.framebuffer_epoch != FramebufferEpochLocked() ||
       (targets.depth && targets.depth->handed && (fast_depth_writes || !banjo::renut_gpu::DepthHandOverReadOnlyOn())) ||
@@ -19726,6 +19889,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     CarryEdramBeforeDrawLocked(targets);
   if (pipeline && AsuraViewSync32bppOn()) [[unlikely]]  // asura-nx
     SyncColorViewBeforeDrawLocked(targets, key.color_mask);
+  if (pipeline && TilingLastTileOn()) [[unlikely]]
+    TilingLastTileBeforeDrawLocked(targets);
   // blur-nx (2026-11-11, port 76; its key 220: blur_renut_edram_inherit): what other views wrote over a target this draw
   // keeps in part.
   if (pipeline)
@@ -24585,6 +24750,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
   // blur-nx (2026-11-13, M-35): word 4 is the depth-stencil surface (kDeviceOffsetDepthStencil), as before.
   const u32 source_va = targets[source];
   HostSurface *surface = GetHostSurfaceLocked(source_va);
+  if (TilingLastTileOn() && source < 4) [[unlikely]]
+    TilingLastTileBeforeReadLocked(surface);
   // sasrt-nx (2026-11-09, sasrt_gpu_diag_profile_vs; the fourth round): with the shaders' breakdown, each resolve's own
   // label: its source's size and format, colour or depth, and whether it clears after.
   if (surface && ((banjo::renut_gpu::DiagGpuShadersOn() && SasrtProfileVsOn()) || gpu_profile::FrameDiagActive()) &&
