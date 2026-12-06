@@ -41,7 +41,8 @@ uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, mapped_void buffer_ptr,
     return X_ERROR_INVALID_HANDLE;
   }
 
-  auto run = [e, buffer_ptr](uint32_t& extended_error, uint32_t& length) -> X_RESULT {
+  const bool overlapped = overlapped_ptr != 0;
+  auto run = [e, buffer_ptr, overlapped](uint32_t& extended_error, uint32_t& length) -> X_RESULT {
     X_RESULT result;
     uint32_t item_count = 0;
     if (!buffer_ptr) {
@@ -51,6 +52,9 @@ uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, mapped_void buffer_ptr,
     }
     extended_error = X_HRESULT_FROM_WIN32(result);
     length = item_count;
+    if (result != X_ERROR_SUCCESS && overlapped) {
+      result = X_ERROR_FUNCTION_FAILED;
+    }
     return result;
   };
 
