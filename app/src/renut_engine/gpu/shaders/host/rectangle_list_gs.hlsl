@@ -116,6 +116,8 @@ void EmitRectangle(Vertex c, Vertex a, Vertex b, inout TriangleStream<OutVertex>
 [maxvertexcount(4)]
 void main(triangle Vertex input[3], inout TriangleStream<OutVertex> output)
 {
+    if (input[0].position.w == 0.0 && input[1].position.w == 0.0 && input[2].position.w == 0.0)
+        return;
     const float2 p0 = ScreenPosition(input[0].position);
     const float2 p1 = ScreenPosition(input[1].position);
     const float2 p2 = ScreenPosition(input[2].position);
