@@ -11,7 +11,7 @@ NRO="${NRO:-$ROOT/app/out/switch/renut.nro}"
 
 ftp() { curl -sS --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$@"; }
 put() { ftp --ftp-create-dirs -T "$1" "$FTP_BASE$SD_DIR/$2"; }
-names() { ftp "$FTP_BASE$SD_DIR/" -l | tr -d '\r' | sed 's#.*/##'; }
+names() { ftp "$FTP_BASE$SD_DIR/${1:+$1/}" -l | tr -d '\r' | sed 's#.*/##'; }
 rename() {
   curl -sS --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$FTP_BASE$SD_DIR/" -Q "RNFR $SD_DIR/$1" -Q "RNTO $SD_DIR/$2" -l -o /dev/null || true
   names | grep -qx "$2" || { echo "rename of $1 to $2 failed" >&2; exit 1; }
@@ -34,8 +34,8 @@ case "${1:-}" in
   config)
     check
     put "$ROOT/tools/mac/console/katamari.toml" katamari.toml
-    put "$ROOT/tools/mac/console/bench.txt" renut_bench.txt
-    echo "uploaded to $SD_DIR: katamari.toml, renut_bench.txt"
+    put "${2:-$ROOT/tools/mac/console/bench.txt}" renut_bench.txt
+    echo "uploaded to $SD_DIR: katamari.toml, renut_bench.txt from ${2:-bench.txt}"
     ;;
   swap)
     check
@@ -59,13 +59,17 @@ case "${1:-}" in
     ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/renut.log" -o "$RUN/renut.log"
     ftp "$FTP_BASE/" -Q "DELE $SD_DIR/logs/renut.log" -o /dev/null
     ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/rex/rex_profile.log" -o "$RUN/rex_profile.log"
+    for diag in $(names logs | grep '^frame_diag_'); do
+      ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/$diag" -o "$RUN/$diag"
+      ftp "$FTP_BASE/" -Q "DELE $SD_DIR/logs/$diag" -o /dev/null
+    done
     for dir in /atmosphere/crash_reports /atmosphere/fatal_reports; do
       ftp "$FTP_BASE$dir/" -l 2> /dev/null | tr -d '\r' | sed 's#.*/##' | grep -v '^\.*$' | sort > "$RUN/${dir##*/}.txt" || true
     done
     python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
     ;;
   *)
-    echo "usage: console.sh deploy | config | swap | restore | collect NAME" >&2
+    echo "usage: console.sh deploy | config [SCRIPT] | swap | restore | collect NAME" >&2
     exit 1
     ;;
 esac
