@@ -12,3 +12,4 @@ gtav_audio_native_filters = true
 gtav_audio_float_filters = true
 gtav_audio_silence_db = -48.0
 gtav_audio_compact_channels = true
+gtav_nr_lzx = true
