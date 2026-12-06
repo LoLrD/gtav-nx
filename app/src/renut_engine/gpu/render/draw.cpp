@@ -19929,6 +19929,7 @@ void ReleaseCacheCopiesLocked(uint32_t slot) {
 struct ResolveReadback {
   u32 guest_pa;
   u32 offset;
+  u32 words;
 };
 constexpr u32 kReadbackStride = 512, kReadbackCount = 16;  // D3D12: 512-byte placement, 256-byte rows
 std::vector<ResolveReadback> g_resolve_readbacks[kFramesInFlight];
@@ -20025,7 +20026,7 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
 
 bool ReadbackDestination(const HostTexture *dest) {
   return banjo::renut_gpu::ResolveReadbackOn() && dest && dest->width == 1 && dest->height == 1 &&
-         dest->host_format == plume::RenderFormat::R32_FLOAT;
+         (dest->host_format == plume::RenderFormat::R32_FLOAT || dest->host_format == plume::RenderFormat::R32G32_FLOAT);
 }
 
 void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level) {
@@ -20050,7 +20051,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
   // for the CPU (Deko3DFlushL2) instead of the copy layout's full barriers on both sides of a copy-engine copy. The
   // same 32 bits land at the same place.
   if (IsDeko3D() && s.texel_readback_pipeline && dest->slot != UINT32_MAX && dest->texture &&
-      sasrt::gpu_round::On(sasrt::gpu_round::kTexelReadback)) {
+      dest->host_format == plume::RenderFormat::R32_FLOAT && sasrt::gpu_round::On(sasrt::gpu_round::kTexelReadback)) {
     std::unique_ptr<plume::RenderDescriptorSet> &set = s.texel_readback_set[s.frame];
     if (!set || s.texel_readback_set_buffer[s.frame] != buffer) {
       if (set)
@@ -20079,7 +20080,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
         sasrt::gpu_round::Count(sasrt::gpu_round::kFenceFlush);
       else
         banjo::renut_gpu::record::FlushL2(cmd);
-      list.push_back({dest->base_page << 12, offset});
+      list.push_back({dest->base_page << 12, offset, 1});
       sasrt::gpu_round::Count(sasrt::gpu_round::kTexelReadback);
       g_bound.pipeline = nullptr;
       g_bound.framebuffer = nullptr;
@@ -20089,11 +20090,12 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
 #endif
   TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
   const plume::RenderBox box(0, 0, 1, 1);
+  const u32 words = dest->host_format == plume::RenderFormat::R32G32_FLOAT ? 2 : 1;
   s.command_list->copyTextureRegion(
-      plume::RenderTextureCopyLocation::PlacedFootprint(buffer, plume::RenderFormat::R32_FLOAT, 1, 1, 1, 64, offset),
+      plume::RenderTextureCopyLocation::PlacedFootprint(buffer, dest->host_format, 1, 1, 1, 64 / words, offset),
       plume::RenderTextureCopyLocation::Subresource(dest->texture.get()), 0, 0, 0, &box);
   TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
-  list.push_back({dest->base_page << 12, offset});
+  list.push_back({dest->base_page << 12, offset, words});
   g_bound.framebuffer = nullptr;  // the copy ends any render pass
 }
 
@@ -20106,19 +20108,21 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
   const plume::RenderRange range(0, uint64_t(kReadbackStride) * kReadbackCount);
   if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
     for (const ResolveReadback &r : list) {
-      u32 bits;
-      std::memcpy(&bits, data + r.offset, 4);
+      u32 bits[2];
+      std::memcpy(bits, data + r.offset, r.words * 4);
       if (u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa)) {
-        const u32 big = __builtin_bswap32(bits);
-        std::memcpy(guest, &big, 4);
+        for (u32 i = 0; i < r.words; ++i) {
+          const u32 big = __builtin_bswap32(bits[i]);
+          std::memcpy(guest + i * 4, &big, 4);
+        }
       }
       // S4ep2-XBLA-nx: every one in and after a capture frame (the value the CPU gets, by guest address).
       if (g_resolve_readbacks_done++ < 4 || (g_resolve_readbacks_done & 0x3FF) == 0 || s4cap::g_active ||
           s4cap::g_readback_log_frames > 0) {
-        float v;
-        std::memcpy(&v, &bits, 4);
-        RGPU_INFO("[renut] resolve readback {}: {} to guest {:08X} (sasrt_renut_resolve_readback)", g_resolve_readbacks_done, v,
-                  r.guest_pa);
+        float v[2] = {};
+        std::memcpy(v, bits, r.words * 4);
+        RGPU_INFO("[renut] resolve readback {}: {} {} ({} words) to guest {:08X} (sasrt_renut_resolve_readback)",
+                  g_resolve_readbacks_done, v[0], v[1], r.words, r.guest_pa);
       }
     }
     buffer->unmap();
