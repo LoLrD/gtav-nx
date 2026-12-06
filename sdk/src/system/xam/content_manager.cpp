@@ -107,6 +107,12 @@ REXCVAR_DEFINE_BOOL(vfs_index_dlc, true, "Kernel",
                     "falls back to the scan. false = a scan at every open, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(content_marketplace_read_only, false, "Kernel",
+                    "Marketplace content mounted from a folder is a read-only device, so the read-ahead window and the "
+                    "range cache, which take read-only files only, cover it (a game's install parts). false: "
+                    "read-write, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace {
 bool DlcIndexOn() {
   static const bool on = REXCVAR_GET(vfs_index_dlc);
@@ -407,7 +413,9 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
     REXSYS_ERROR("[dlc] '{}': its package {} could not be read; the folder {} is used", data.file_name(),
                  rex::path_to_utf8(package_file), rex::path_to_utf8(package_path));
   }
-  auto device = std::make_unique<rex::filesystem::HostPathDevice>(device_path_, package_path, false,
+  const bool read_only =
+      REXCVAR_GET(content_marketplace_read_only) && data.content_type == XContentType::kMarketplaceContent;
+  auto device = std::make_unique<rex::filesystem::HostPathDevice>(device_path_, package_path, read_only,
                                                                   /*allow_share_delete=*/true);
   // Port 542 (wwe2k14-nx v1.0.1, its 0906b13f; hardened): WWE 2K14 opens its four DLC packages ~10 s into the title
   // movie and again after the title screen; each open was a full stat scan of the package (45-53 entries, 115-172 ms
