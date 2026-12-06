@@ -4,3 +4,5 @@ banjo_renut_shader_get_function = true
 renut_occlusion_real = true
 content_marketplace_read_only = true
 kernel_scatter_read_offset_zero = true
+blur_guest_cas_relaxed = false
+banjo_cpu_guest_cas_no_barrier = false
