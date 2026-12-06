@@ -1,0 +1,42 @@
+# GTA V на ultimate base: заметки ребейза
+
+## Папка игрока
+
+`/switch/gtav-nx`: `gtav-nx.nro`, `gtav.toml`, `gtav_settings.ini` (настройки меню), данные игры в `data/`.
+Ребейз сохраняет папку, имя NRO и имя конфига.
+
+## Ключи последней сборки старого порта (`gtav/gtav_switch.toml`) и их форма в базе
+
+| Ключ старого | Значение | В базе | Что делает новая сборка |
+|---|---|---|---|
+| `log_file`, `log_level` | `logs/gtav.log`, info | те же ключи | читает |
+| `log_nonblocking` | true | `log_file_writer` | не читает, форма базы |
+| `gpu_plugin`, `headless`, `gtav_native`, `gpu_skip_rendering`, `gpu_skip_rendering_lag_ms`, `window_presenter`, `gtav_native_spirv_dir` и все `gtav_native_*` (35 ключей рендерера) | — | Renut | не читает: рендерер старого порта не переносится |
+| `vsync` | false | `vsync`, `renut_vsync` | читает |
+| `dlc_enable` | true | `renut_dlc_folder` | не читает, форма базы |
+| `gtav_fps_limit` | 30 | ограничитель кадров базы | решить на шаге 3 |
+| `gtav_audio_unsync_at_30` | true | — | пересаживается (`frame_limit.cpp`) |
+| `guest_memory_large_pages` | 1 | `banjo_window_blocks` | не читает, форма базы |
+| `guest_thread_host_stack_kb` | 2048 | `switch_thread_stack_pool` | не читает, форма базы |
+| `switch_code_blocks` | hot | `banjo_code_blocks` | не читает, форма базы |
+| `kernel_critsec_spin` | 256 | тот же ключ | читает |
+| `thread_address_waits` | true | `thread_event_address_wait`, `thread_semaphore_address_wait` | не читает, форма базы |
+| `xam_overlapped_delay_ms` | 0 | `kernel_deferred_overlapped_delay_ms` | не читает, форма базы |
+| `heap_free_bitmap` | true | `heap_used_bitmap` | не читает, форма базы |
+| `guest_sleep_zero_us` | 0 | `switch_yield_backoff*` | не читает, форма базы |
+| `switch_guest_audio_threads`, `switch_guest_core3_threads` | 8321B728, 837C5368 | хук старта потока (порт 424), `banjo_system_core` | пересаживается через хук |
+| `gtav_look` | 1 | — | пересаживается с меню |
+| `audio_output_gain_db` | 4.6 | — | не читает (выбор игрока, список c) |
+| `gtav_audio_quiet_xma`, `gtav_audio_quiet_loop_every`, `gtav_audio_native_filters`, `gtav_audio_float_filters`, `gtav_audio_silence_db`, `gtav_audio_compact_channels`, `gtav_audio_batch_kicks` | вкл. | — | шаг 7, по одному с замером |
+| `xma_direct_decode`, `xma_flush_streams`, `xma_frame_cache_mb` | true, true, 96 | XMA базы, `banjo_xma_frame_cache_mb` | не читает, форма базы |
+| `gtav_pool_list_lock` | true | — | пересаживается |
+| `masseffect_io_ranges_mb`, `masseffect_io_ranges_min_kb` | 128, 4 | те же ключи (порт me2a-nx) | читает |
+| `gtav_nr_lzx` | true | — | шаг 7 |
+| `dcbt_prefetch` | 2 | ключ кодогенерации базы | сверить на шаге 3 |
+| `gtav_debug_commands` | true | уже в новой сборке | читает |
+
+Ключ старого конфига, которого нет в базе: новая сборка должна пропускать его со строкой в журнале (проверить на шаге 3).
+
+## Ход работ
+
+- 06.12: опись (`ultimate-rebase-plan.md`).
