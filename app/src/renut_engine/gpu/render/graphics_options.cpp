@@ -13,6 +13,10 @@
 #include "renut_engine/gpu/guest/widescreen.h"
 #include "renut_engine/gpu/render/format.h"
 
+REXCVAR_DEFINE_BOOL(gtav_renut_data_targets_1x, true, "GTAV/Renut",
+                    "16_16_16_16_FLOAT colour targets at most a sixteenth of the screen wide stay at the console's "
+                    "size: GTA V's 80x45 tile classes and 32x512 rain particles are data, one texel a tile or particle")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(renut_shadow_resolution, "Resolution", "Nuts&Bolts/Graphics",
                       "Shadow map resolution, as a multiple of the console's: Resolution follows "
                       "renut_resolution; 1x is the console's; 2x, 3x and 4x are sharper.")
@@ -219,6 +223,10 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
     return resolution.Times(2);
   if (IsPostProcessBuffer(desc, width, height))
     return {};  // the console's
+  static const bool data_targets_1x = REXCVAR_GET(gtav_renut_data_targets_1x);
+  if (data_targets_1x && !d3d::IsDepthFormat(desc.Format) && width * 16 <= GuestScreenWidth() &&
+      GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt16_16_16_16_Float)
+    return {};
   // asura-nx (asura_renut_stacked_resolve_alias, textures.cpp): colour-grading LUT targets (e.g. UE3 16x512 tiled
   // stacked-slice resolve target) kept at exact 1x guest texels so the stacked 2D array slice copies align 1:1.
   static const bool lut_targets_1x = REXCVAR_QUERY(bool, asura_renut_stacked_resolve_alias);
