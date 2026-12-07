@@ -187,6 +187,8 @@ struct HostSurface {
   // not look again.
   uint64_t blur_inherit_checked = 0;
   uint64_t gtav_last_tile_checked = 0;
+  uint64_t gtav_grid_key = UINT64_MAX;
+  uint64_t gtav_grid_epoch = 0;
 
   // gpu_profile labels of draws with it as the first target: color only,
   // color with depth, depth only. Made on first use.
@@ -285,6 +287,7 @@ void SetReplayStackHeaders(const StackHeaderSet *set);
 // single-sampled target over the same EDRAM base with the same host format and scale whose pixels are its samples (4x:
 // twice the pitch; 2x: the same pitch, twice the rows), or nullptr.
 HostSurface *SampleGridAliasLocked(const HostSurface *surface);
+HostSurface *SampleGridViewLocked(HostSurface *surface);
 // blur-nx (2026-11-10, port 76; its key 218: blur_renut_wipe_overwritten): whether another colour target whose EDRAM
 // tiles meet this one's was written (drawn or cleared) after write sequence 'seq'.
 bool OverlapWrittenSinceLocked(const HostSurface *surface, uint64_t seq);

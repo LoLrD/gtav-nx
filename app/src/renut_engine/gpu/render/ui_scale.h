@@ -31,5 +31,6 @@ HostSurface *UiDepthPassLocked(HostSurface *depth, bool begin, const plume::Rend
 // ssasr-nx (2026-12-01, ssasr_cascade_layers): the pass one to one into 'fb' from the float texture in 'source_slot'.
 bool UiDepthCopyLocked(plume::RenderFramebuffer *fb, plume::RenderFormat depth_format, uint32_t source_slot, uint32_t w,
                        uint32_t h);
+bool SampleGridCopyLocked(HostSurface *source, HostSurface *target);
 
 }  // namespace renut::gpu

@@ -13,6 +13,7 @@
 // Recorded like render/smaa.cpp: the utility layout, its bindless tables and push block.
 #include "renut_engine/gpu/render/ui_scale.h"
 
+#include <algorithm>
 #include <memory>
 #include <unordered_map>
 
@@ -67,8 +68,9 @@ UiScalePass g_pass;
 
 plume::RenderPipeline *Pipeline(VideoState &s, plume::RenderFormat format, uint32_t filter) {
   UiScalePass &p = g_pass;
-  if (!p.vs) {
-    p.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
+  if (!p.ps[0]) {
+    if (!p.vs)
+      p.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
     p.ps[0] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_ps), "ui_upscale_ps");
     p.ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_bicubic_ps), "ui_upscale_bicubic_ps");
     if (!p.vs || !p.ps[0] || !p.ps[1]) {
@@ -172,6 +174,43 @@ bool UiDepthCopyLocked(plume::RenderFramebuffer *fb, plume::RenderFormat depth_f
   cmd->setFramebuffer(fb);
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(w), float(h)));
   cmd->setScissors(plume::RenderRect(0, 0, int32_t(w), int32_t(h)));
+  cmd->setPipeline(pipeline);
+  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  cmd->drawInstanced(3, 1, 0, 0);
+  return true;
+}
+
+bool SampleGridCopyLocked(HostSurface *source, HostSurface *target) {
+  VideoState &s = State();
+  plume::RenderPipeline *pipeline = target->depth ? DepthPipeline(s, target->format) : Pipeline(s, target->format, 0);
+  const uint32_t source_slot = SurfaceSampleSlotLocked(source);
+  HostSurface *const colors[] = {target};
+  plume::RenderFramebuffer *framebuffer =
+      target->depth ? GetFramebufferLocked(nullptr, 0, target) : GetFramebufferLocked(colors, 1, nullptr);
+  if (!pipeline || source_slot == kInvalidDescriptor || !framebuffer)
+    return false;
+  plume::RenderCommandList *cmd = s.command_list;
+  TransitionSurfaceLocked(source, plume::RenderTextureLayout::SHADER_READ);
+  TransitionSurfaceLocked(target, target->depth ? plume::RenderTextureLayout::DEPTH_WRITE
+                                                : plume::RenderTextureLayout::COLOR_WRITE);
+  const uint32_t source_width = source->scale.Size(source->width);
+  const uint32_t source_height = source->scale.Size(source->height);
+  const uint32_t width = target->scale.Size(source->width * 2);
+  const uint32_t height = target->scale.Size(source->height * 2);
+  UtilityPush push{};
+  push.scale[0] = 1.0f / float(source_width);
+  push.scale[1] = 1.0f / float(source_height);
+  push.translate[0] = float(source_width);
+  push.translate[1] = float(source_height);
+  push.texture_index = source_slot;
+  push.sampler_index = kPointClampSamplerSlot;
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  cmd->setFramebuffer(framebuffer);
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
+  cmd->setScissors(plume::RenderRect(0, 0, int32_t(std::min(width, target->scale.Size(target->width))),
+                                     int32_t(std::min(height, target->scale.Size(target->height)))));
   cmd->setPipeline(pipeline);
   cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
   cmd->drawInstanced(3, 1, 0, 0);

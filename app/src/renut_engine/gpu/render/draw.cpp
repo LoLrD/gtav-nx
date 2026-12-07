@@ -3871,6 +3871,64 @@ void TilingLastTileBeforeDrawLocked(const Targets &t) {
     TilingLastTileBeforeReadLocked(t.colors[i]);
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_sample_grid_inherit, false, "GTAV/Renut",
+                    "A 4x view and a single-sampled view of twice its width and height at the same EDRAM base are one "
+                    "sample grid on the console: a pixel drawn through the 4x view is four pixels of the other. Before "
+                    "a draw or resolve through the single-sampled view (colour or depth) it takes the 4x view's "
+                    "picture, nearest texel, when the 4x view was written after it (a 4x view with one host sample "
+                    "only). GTA V fills the water's fog depth and zeroes its lighting through 320x180 4x views, then "
+                    "draws the water quads with a depth test through the 640x360 views of the same EDRAM. false: each "
+                    "view keeps only what it drew (the quads fail the test and the water turns magenta)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+bool SampleGridInheritOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_sample_grid_inherit);
+  return on;
+}
+
+void SampleGridInheritLocked(HostSurface *target) {
+  HostSurface *view = SampleGridViewLocked(target);
+  if (!view || view->write_seq <= target->write_seq || !view->texture ||
+      view->samples != plume::RenderSampleCount::COUNT_1)
+    return;
+  if (target->handed)
+    DepthHandOverBeforeBindLocked(target, nullptr, 0);
+  if (!SampleGridCopyLocked(view, target))
+    return;
+  ++target->writes;
+  target->write_seq = ++g_surface_write_seq;
+  if (target->depth) {
+    if (AsuraShadowDirtyRectOn())
+      target->depth_dirty_tracked = false;
+#if defined(PLUME_DEKO3D)
+    if (IsDeko3D())
+      banjo::renut_gpu::record::InvalidateZcull(State().command_list);
+#endif
+  } else {
+    g_blur_color_write_last = target->write_seq;
+  }
+  g_bound.framebuffer = nullptr;
+  g_bound.pipeline = nullptr;
+  g_bound.layout = false;
+  g_bound.viewport_set = false;
+  static u32 logged_views[8];
+  static u32 logged = 0;
+  const u32 logged_view = (u32(target->color_info_word) & 0xFFF) | u32(target->depth) << 12;
+  if (logged < 8 && std::find(logged_views, logged_views + logged, logged_view) == logged_views + logged) {
+    logged_views[logged++] = logged_view;
+    RGPU_INFO("[gtav] {}x{} {} view at EDRAM base {} takes the picture of its {}x{} 4x view "
+              "(gtav_renut_sample_grid_inherit)", target->width, target->height, target->depth ? "depth" : "colour",
+              u32(target->color_info_word) & 0xFFF, view->width, view->height);
+  }
+}
+
+void SampleGridInheritBeforeDrawLocked(const Targets &t) {
+  for (u32 i = 0; i < t.color_count; ++i)
+    SampleGridInheritLocked(t.colors[i]);
+  if (t.depth)
+    SampleGridInheritLocked(t.depth);
+}
+
 // Port 179 (from fnxf_xiii, its render/draw.cpp EdramCarryLocked of 2026-10-31 and 2026-11-01; banjo_renut_edram_carry,
 // off by default). On the console a colour target is a view of EDRAM, which keeps what was last written there: a game that
 // draws into a target without clearing it leaves the pixels its geometry misses as the EDRAM held them, often another
@@ -15851,6 +15909,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       (gpu_profile::Timed() && !banjo::renut_gpu::DiagGpuShadersOn())) {
     // blur-nx (2026-11-11, port 76; its key 220: blur_renut_edram_inherit): what other views wrote over a target this
     // draw keeps in part.
+    if (SampleGridInheritOn())
+      SampleGridInheritBeforeDrawLocked(targets);
     InheritEdramBeforeDrawLocked(targets, f.kp_hot.color_mask, f.kp ? f.kp->blend_control : nullptr);
     if (!BindTargets(targets, fast_depth_writes, f.kp_hot.color_mask))  // dmc_devil-nx: the key's colour mask
       return -1;
@@ -19894,6 +19954,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     TilingLastTileBeforeDrawLocked(targets);
   // blur-nx (2026-11-11, port 76; its key 220: blur_renut_edram_inherit): what other views wrote over a target this draw
   // keeps in part.
+  if (pipeline && SampleGridInheritOn())
+    SampleGridInheritBeforeDrawLocked(targets);
   if (pipeline)
     InheritEdramBeforeDrawLocked(targets, key.color_mask, key.blend_control);
   if (pipeline && g_uip.active && targets.depth == g_uip.ui) [[unlikely]]  // ssasr-nx (2026-12-01, ssasr_ui_depth_partial)
@@ -24894,6 +24956,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
   HostSurface *surface = GetHostSurfaceLocked(source_va);
   if (TilingLastTileOn() && source < 4) [[unlikely]]
     TilingLastTileBeforeReadLocked(surface);
+  if (SampleGridInheritOn() && surface)
+    SampleGridInheritLocked(surface);
   // sasrt-nx (2026-11-09, sasrt_gpu_diag_profile_vs; the fourth round): with the shaders' breakdown, each resolve's own
   // label: its source's size and format, colour or depth, and whether it clears after.
   if (surface && ((banjo::renut_gpu::DiagGpuShadersOn() && SasrtProfileVsOn()) || gpu_profile::FrameDiagActive()) &&

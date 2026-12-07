@@ -7,6 +7,7 @@ kernel_scatter_read_offset_zero = true
 blur_guest_cas_relaxed = false
 banjo_cpu_guest_cas_no_barrier = false
 gtav_renut_tiling_last_tile = true
+gtav_renut_sample_grid_inherit = true
 gtav_audio_unsync_at_30 = true
 gtav_audio_native_filters = true
 gtav_audio_float_filters = true

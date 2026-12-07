@@ -1561,6 +1561,31 @@ HostSurface *SampleGridAliasLocked(const HostSurface *s) {
   return it->second.get();
 }
 
+HostSurface *SampleGridViewLocked(HostSurface *s) {
+  if (s->gtav_grid_epoch != g_surface_epoch) {
+    s->gtav_grid_epoch = g_surface_epoch;
+    s->gtav_grid_key = UINT64_MAX;
+    if ((s->info_word >> 16) & 3)
+      return nullptr;
+    const u32 pitch = u32(s->info_word) & 0x3FFF;
+    const u32 base_and_format = u32(s->color_info_word) & 0xF0FFF;
+    uint64_t latest = 0;
+    for (const auto &[key, target] : g_targets) {
+      const HostSurface *view = target.get();
+      if (!view || view->depth != s->depth || ((u32(view->info_word) >> 16) & 3) != 2 ||
+          (u32(view->info_word) & 0x3FFF) * 2 != pitch || (u32(view->color_info_word) & 0xF0FFF) != base_and_format)
+        continue;
+      if (s->gtav_grid_key == UINT64_MAX || view->write_seq > latest) {
+        s->gtav_grid_key = key;
+        latest = view->write_seq;
+      }
+    }
+  }
+  if (s->gtav_grid_key == UINT64_MAX)
+    return nullptr;
+  return TargetByKeyLocked(s->gtav_grid_key);
+}
+
 // blur-nx (2026-11-10, port 76; its key 215; see surfaces.h): the operation being replayed (render thread).
 const StackHeaderSet *g_replay_stack_headers = nullptr;
 
