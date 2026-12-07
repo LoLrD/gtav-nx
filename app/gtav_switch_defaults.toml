@@ -211,3 +211,5 @@ renut_ambient_occlusion = "Half"
 banjo_xma_frame_cache_mb = 96
 banjo_renut_stream_redeem = false
 switch_perf_count_calls = false
+kernel_handle_lookup_striped = true
+kernel_critsec_direct_futex = true
