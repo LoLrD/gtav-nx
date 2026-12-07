@@ -56,6 +56,9 @@ REX_EXTERN(sub_82D0C3D8);
 REX_EXTERN(sub_82D0C510);
 REX_EXTERN(sub_82D5E2A8);
 REX_EXTERN(sub_82C9C078);
+REX_EXTERN(sub_82C82C60);
+REX_EXTERN(sub_82CA4EE8);
+REX_EXTERN(sub_82C88098);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
@@ -308,6 +311,17 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     in >> health;
     Call(ctx, base, sub_82C9C078, {ped, health});
     REXLOG_INFO("[controls] health {}", health);
+  } else if (cmd == "fow") {
+    float x = 0, y = 0;
+    in >> x >> y;
+    REXLOG_INFO("[controls] fow {:.1f} {:.1f}: revealed {}", x, y,
+                Call(ctx, base, sub_82C82C60, {F(x), F(y), F(0.0f)}) & 0xFF);
+  } else if (cmd == "savemenu") {
+    Call(ctx, base, sub_82CA4EE8, {1u});
+    REXLOG_INFO("[controls] savemenu");
+  } else if (cmd == "autosave") {
+    Call(ctx, base, sub_82C88098, {});
+    REXLOG_INFO("[controls] autosave");
   } else if (cmd == "set") {
     std::string name, value;
     in >> name >> value;
