@@ -248,6 +248,8 @@ struct VideoState {
   std::unique_ptr<plume::RenderShader> edram_inherit_dst_ms_ps;
   std::unique_ptr<plume::RenderShader> edram_inherit_ms_ms_ps;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> edram_inherit_pipelines;
+  std::unique_ptr<plume::RenderShader> sample_grid_depth_ms_ps;
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> sample_grid_depth_ms_pipelines;
   std::unique_ptr<plume::RenderPipeline> depth_resolve_pipeline[2];
   // banjo-nx (2026-10-19, banjo_renut_depth_words_lazy): the same with the words target's writes masked off.
   std::unique_ptr<plume::RenderPipeline> depth_resolve_float_pipeline[2];

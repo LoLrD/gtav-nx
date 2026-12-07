@@ -82,6 +82,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/sample_grid_resolve_ps.spirv.h"  // blur-nx (port 76)
 #include "host_shaders/edram_inherit_ps.spirv.h"  // blur-nx (port 76)
 #include "host_shaders/edram_inherit_src_ms_ps.spirv.h"  // blur-nx (port 76)
+#include "host_shaders/sample_grid_depth_ms_ps.spirv.h"
 #include "host_shaders/edram_inherit_dst_ms_ps.spirv.h"  // blur-nx (port 76)
 #include "host_shaders/edram_inherit_ms_ms_ps.spirv.h"  // blur-nx (port 76)
 #if defined(PLUME_DEKO3D)  // banjo-nx (2026-10-17): the deko3d back end's (tools/deko3d_host_shader.py)
@@ -115,6 +116,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/sample_grid_resolve_ps.deko3d.h"  // blur-nx (port 76)
 #include "host_shaders/edram_inherit_ps.deko3d.h"  // blur-nx (port 76)
 #include "host_shaders/edram_inherit_src_ms_ps.deko3d.h"  // blur-nx (port 76)
+#include "host_shaders/sample_grid_depth_ms_ps.deko3d.h"
 #include "host_shaders/edram_inherit_dst_ms_ps.deko3d.h"  // blur-nx (port 76)
 #include "host_shaders/edram_inherit_ms_ms_ps.deko3d.h"  // blur-nx (port 76)
 #endif
@@ -149,6 +151,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/sample_grid_resolve_ps.dxil.h"  // blur-nx (port 76)
 #include "host_shaders/edram_inherit_ps.dxil.h"  // blur-nx (port 76)
 #include "host_shaders/edram_inherit_src_ms_ps.dxil.h"  // blur-nx (port 76)
+#include "host_shaders/sample_grid_depth_ms_ps.dxil.h"
 #include "host_shaders/edram_inherit_dst_ms_ps.dxil.h"  // blur-nx (port 76)
 #include "host_shaders/edram_inherit_ms_ms_ps.dxil.h"  // blur-nx (port 76)
 #endif
@@ -637,6 +640,8 @@ bool BuildDepthResolvePipelines(VideoState &s) {
       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(edram_inherit_dst_ms_ps), "edram_inherit_dst_ms_ps");
   s.edram_inherit_ms_ms_ps =
       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(edram_inherit_ms_ms_ps), "edram_inherit_ms_ms_ps");
+  s.sample_grid_depth_ms_ps =
+      CreateHostShader(s.device.get(), RENUT_HOST_SHADER(sample_grid_depth_ms_ps), "sample_grid_depth_ms_ps");
   s.depth_resolve_ps[0] =
       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ps), "depth_resolve_ps");
   s.depth_resolve_ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ms_ps),

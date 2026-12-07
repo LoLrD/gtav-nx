@@ -348,6 +348,7 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} edram_inherit_src_ms_ps ps_6_0)
     renut_host_shader(${TARGET} edram_inherit_dst_ms_ps ps_6_0)
     renut_host_shader(${TARGET} edram_inherit_ms_ms_ps ps_6_0)
+    renut_host_shader(${TARGET} sample_grid_depth_ms_ps ps_6_0)
     renut_host_shader(${TARGET} resolve_clamp_ps ps_6_0)  # sasrt-nx (2026-10-20): 16-bit fixed-point resolves
     renut_host_shader(${TARGET} resolve_clamp_scaled_ps ps_6_0)  # asura-nx (asura_renut_fixed16_bias)
     renut_host_shader(${TARGET} s4ep2_resolve_7e3_ps ps_6_0)  # S4ep2-XBLA-nx (s4ep2_resolve_clamp_7e3)

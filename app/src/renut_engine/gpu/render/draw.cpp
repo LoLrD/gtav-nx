@@ -3875,8 +3875,8 @@ REXCVAR_DEFINE_BOOL(gtav_renut_sample_grid_inherit, false, "GTAV/Renut",
                     "A 4x view and a single-sampled view of twice its width and height at the same EDRAM base are one "
                     "sample grid on the console: a pixel drawn through the 4x view is four pixels of the other. Before "
                     "a draw or resolve through the single-sampled view (colour or depth) it takes the 4x view's "
-                    "picture, nearest texel, when the 4x view was written after it (a 4x view with one host sample "
-                    "only). GTA V fills the water's fog depth and zeroes its lighting through 320x180 4x views, then "
+                    "picture when the 4x view was written after it: nearest texel from a 4x view with one host "
+                    "sample, sample by sample from one with 2 or 4 (msaa_level; both views at 1x). GTA V fills the water's fog depth and zeroes its lighting through 320x180 4x views, then "
                     "draws the water quads with a depth test through the 640x360 views of the same EDRAM. false: each "
                     "view keeps only what it drew (the quads fail the test and the water turns magenta)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -3886,14 +3886,107 @@ bool SampleGridInheritOn() {
   return on;
 }
 
+bool SampleGridCopyMsLocked(HostSurface *view, HostSurface *target) {
+  auto &s = State();
+  if (view->scale.code != 0 || target->scale.code != 0 || !s.present_vs)
+    return false;
+  UtilityPush push{};
+  plume::RenderPipeline *pipeline = nullptr;
+  if (target->depth) {
+    if (!s.sample_grid_depth_ms_ps)
+      return false;
+    auto &made = s.sample_grid_depth_ms_pipelines[uint32_t(target->format)];
+    if (!made) {
+      plume::RenderGraphicsPipelineDesc desc;
+      desc.pipelineLayout = s.utility_layout.get();
+      desc.vertexShader = s.present_vs.get();
+      desc.pixelShader = s.sample_grid_depth_ms_ps.get();
+      desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+      desc.cullMode = plume::RenderCullMode::NONE;
+      desc.renderTargetCount = 0;
+      desc.depthTargetFormat = target->format;
+      desc.depthEnabled = true;
+      desc.depthWriteEnabled = true;
+      desc.depthFunction = plume::RenderComparisonFunction::ALWAYS;
+      made = s.device->createGraphicsPipeline(desc);
+      if (!made)
+        return false;
+      made->setName("renut sample grid depth");
+    }
+    pipeline = made.get();
+    const u32 host_samples = u32(view->samples);
+    std::memcpy(&push.param1, &host_samples, 4);
+  } else {
+    u32 dst_bits = 0, dst_rows = 0, src_bits = 0, src_rows = 0;
+    if (!s.edram_inherit_src_ms_ps || !EdramInheritSpanLocked(target, dst_bits, dst_rows) ||
+        !EdramInheritSpanLocked(view, src_bits, src_rows))
+      return false;
+    auto &made = s.edram_inherit_pipelines[uint32_t(target->format) | (uint32_t(target->samples) << 20) | 0x80000000u];
+    if (!made) {
+      plume::RenderGraphicsPipelineDesc desc;
+      desc.pipelineLayout = s.utility_layout.get();
+      desc.vertexShader = s.present_vs.get();
+      desc.pixelShader = s.edram_inherit_src_ms_ps.get();
+      desc.multisampling = plume::RenderMultisampling(plume::RenderSampleCounts(target->samples));
+      desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+      desc.cullMode = plume::RenderCullMode::NONE;
+      desc.renderTargetCount = 1;
+      desc.renderTargetFormat[0] = target->format;
+      desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+      desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
+      made = s.device->createGraphicsPipeline(desc);
+      if (!made)
+        return false;
+      made->setName("renut edram inherit");
+    }
+    pipeline = made.get();
+    std::memcpy(&push.scale[0], &dst_bits, 4);
+    std::memcpy(&push.scale[1], &src_bits, 4);
+    const u32 src_w = view->width, src_h = view->height;
+    std::memcpy(&push.translate[0], &src_w, 4);
+    std::memcpy(&push.translate[1], &src_h, 4);
+    std::memcpy(&push.param0, &src_rows, 4);
+    const u32 host_samples = (u32(target->samples) & 0xFu) | ((u32(view->samples) & 0xFu) << 4);
+    std::memcpy(&push.param1, &host_samples, 4);
+  }
+  const uint32_t source_slot = SurfaceSampleSlotLocked(view);
+  HostSurface *const colors[] = {target};
+  plume::RenderFramebuffer *framebuffer =
+      target->depth ? GetFramebufferLocked(nullptr, 0, target) : GetFramebufferLocked(colors, 1, nullptr);
+  if (source_slot == kInvalidDescriptor || !framebuffer)
+    return false;
+  plume::RenderCommandList *cmd = s.command_list;
+  TransitionSurfaceLocked(view, plume::RenderTextureLayout::SHADER_READ);
+  TransitionSurfaceLocked(target, target->depth ? plume::RenderTextureLayout::DEPTH_WRITE
+                                                : plume::RenderTextureLayout::COLOR_WRITE);
+  const uint32_t width = std::min(view->width * 2, target->width);
+  const uint32_t height = std::min(view->height * 2, target->height);
+  push.texture_index = source_slot;
+  push.sampler_index = kPointClampSamplerSlot;
+  cmd->setFramebuffer(framebuffer);
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(target->width), float(target->height)));
+  cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setPipeline(pipeline);
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+#if defined(PLUME_DEKO3D)
+  if (IsDeko3D())
+    banjo::renut_gpu::record::BindFragmentTextures(cmd, 0, &source_slot, 1);
+#endif
+  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  cmd->drawInstanced(3, 1, 0, 0);
+  return true;
+}
+
 void SampleGridInheritLocked(HostSurface *target) {
   HostSurface *view = SampleGridViewLocked(target);
-  if (!view || view->write_seq <= target->write_seq || !view->texture ||
-      view->samples != plume::RenderSampleCount::COUNT_1)
+  if (!view || view->write_seq <= target->write_seq || !view->texture)
     return;
   if (target->handed)
     DepthHandOverBeforeBindLocked(target, nullptr, 0);
-  if (!SampleGridCopyLocked(view, target))
+  if (!(view->samples == plume::RenderSampleCount::COUNT_1 ? SampleGridCopyLocked(view, target)
+                                                           : SampleGridCopyMsLocked(view, target)))
     return;
   ++target->writes;
   target->write_seq = ++g_surface_write_seq;
@@ -3916,9 +4009,9 @@ void SampleGridInheritLocked(HostSurface *target) {
   const u32 logged_view = (u32(target->color_info_word) & 0xFFF) | u32(target->depth) << 12;
   if (logged < 8 && std::find(logged_views, logged_views + logged, logged_view) == logged_views + logged) {
     logged_views[logged++] = logged_view;
-    RGPU_INFO("[gtav] {}x{} {} view at EDRAM base {} takes the picture of its {}x{} 4x view "
-              "(gtav_renut_sample_grid_inherit)", target->width, target->height, target->depth ? "depth" : "colour",
-              u32(target->color_info_word) & 0xFFF, view->width, view->height);
+    RGPU_INFO("[gtav] {}x{} {} view at EDRAM base {} takes the picture of its {}x{} 4x view ({} host samples; "
+              "gtav_renut_sample_grid_inherit)", target->width, target->height, target->depth ? "depth" : "colour",
+              u32(target->color_info_word) & 0xFFF, view->width, view->height, u32(view->samples));
   }
 }
 
