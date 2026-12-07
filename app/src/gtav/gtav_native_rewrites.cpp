@@ -28,6 +28,59 @@
 #endif
 
 namespace {
+#if defined(__aarch64__)
+inline float32x4_t NrFma(float32x4_t a, float32x4_t b, float32x4_t c) {
+#if defined(REX_VMX_FUSED_MADD)
+  return vfmaq_f32(c, a, b);
+#else
+  return vaddq_f32(vmulq_f32(a, b), c);
+#endif
+}
+inline float32x4_t NrFnms(float32x4_t a, float32x4_t b, float32x4_t c) {
+#if defined(REX_VMX_FUSED_MADD)
+  return vnegq_f32(vfmaq_f32(vnegq_f32(c), a, b));
+#else
+  return vreinterpretq_f32_u32(
+      veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(a, b), c)), vdupq_n_u32(0x80000000u)));
+#endif
+}
+inline simde__m128 NrFmaS(simde__m128 a, simde__m128 b, simde__m128 c) {
+  return simde__m128_from_neon_f32(
+      NrFma(simde__m128_to_neon_f32(a), simde__m128_to_neon_f32(b), simde__m128_to_neon_f32(c)));
+}
+inline float VlogefpEst(float x) {
+#if defined(REX_VMX_FAST_ESTIMATES)
+  const float32x4_t v = vdupq_n_f32(x);
+  const uint32x4_t bits = vreinterpretq_u32_f32(v);
+  const uint32x4_t expo = vandq_u32(vshrq_n_u32(bits, 23), vdupq_n_u32(0xFFu));
+  float32x4_t m = vreinterpretq_f32_u32(vorrq_u32(vandq_u32(bits, vdupq_n_u32(0x007FFFFFu)), vdupq_n_u32(0x3F800000u)));
+  const uint32x4_t big = vcgtq_f32(m, vdupq_n_f32(1.41421356f));
+  m = vbslq_f32(big, vmulq_n_f32(m, 0.5f), m);
+  const int32x4_t e = vsubq_s32(vsubq_s32(vreinterpretq_s32_u32(expo), vdupq_n_s32(127)), vreinterpretq_s32_u32(big));
+  const float32x4_t t = vsubq_f32(m, vdupq_n_f32(1.0f));
+  float32x4_t p = vdupq_n_f32(-1.457423121e-01f);
+  p = vfmaq_f32(vdupq_n_f32(2.368895411e-01f), p, t);
+  p = vfmaq_f32(vdupq_n_f32(-2.500694096e-01f), p, t);
+  p = vfmaq_f32(vdupq_n_f32(2.867075801e-01f), p, t);
+  p = vfmaq_f32(vdupq_n_f32(-3.600871861e-01f), p, t);
+  p = vfmaq_f32(vdupq_n_f32(4.809394479e-01f), p, t);
+  p = vfmaq_f32(vdupq_n_f32(-7.213571668e-01f), p, t);
+  p = vfmaq_f32(vdupq_n_f32(1.442694783e+00f), p, t);
+  float32x4_t r = vaddq_f32(vcvtq_f32_s32(e), vmulq_f32(p, t));
+  const uint32x4_t zero = vceqq_u32(expo, vdupq_n_u32(0u));
+  const uint32x4_t neg = vtstq_u32(bits, vdupq_n_u32(0x80000000u));
+  const uint32x4_t top = vceqq_u32(expo, vdupq_n_u32(0xFFu));
+  const uint32x4_t nan = vmvnq_u32(vceqq_f32(v, v));
+  r = vbslq_f32(zero, vdupq_n_f32(-__builtin_inff()), r);
+  r = vbslq_f32(vbicq_u32(neg, zero), vreinterpretq_f32_u32(vdupq_n_u32(0x7FC00000u)), r);
+  r = vbslq_f32(vbicq_u32(top, neg), v, r);
+  r = vbslq_f32(nan, vreinterpretq_f32_u32(vorrq_u32(bits, vdupq_n_u32(0x00400000u))), r);
+  return vgetq_lane_f32(r, 0);
+#else
+  return log2f(x);
+#endif
+}
+#endif
 #if (defined(__aarch64__) || defined(_M_ARM64)) && defined(REX_VMX_FAST_ESTIMATES)
 inline simde__m128 VrsqrtefpEst(simde__m128 x) {
   const float32x4_t v = simde__m128_to_neon_f32(x);
@@ -497,7 +550,7 @@ void ResampleInto(PPCContext& ctx, uint8_t* base, uint8_t* out, uint32_t steps) 
   const float32x4_t lanes = BeFloats(GuestVector(base, 0x820E6500u));
   const float32x4_t four = vdupq_n_f32(4.0f);
   const float32x4_t step4 = vmulq_f32(vdupq_n_f32(f1), four);
-  float32x4_t pos = vaddq_f32(vmulq_f32(vdupq_n_f32(f1), lanes), vdupq_n_f32(f2));
+  float32x4_t pos = NrFma(vdupq_n_f32(f1), lanes, vdupq_n_f32(f2));
   const float32x4_t scale = vdupq_n_f32(1.0f / 32768.0f);
   const uint32_t src = ctx.r6.u32;
   for (uint32_t i = 0; i < steps; ++i) {
@@ -516,7 +569,7 @@ void ResampleInto(PPCContext& ctx, uint8_t* base, uint8_t* out, uint32_t steps) 
     const uint8x16x2_t table = {FloatsBe(lo), FloatsBe(hi)};
     const float32x4_t a = BeFloats(vqtbl2q_u8(table, vandq_u8(AddWordsBe(picked, next_a), vdupq_n_u8(31))));
     const float32x4_t b = BeFloats(vqtbl2q_u8(table, vandq_u8(AddWordsBe(picked, next_b), vdupq_n_u8(31))));
-    vst1q_u8(out + 16 * i, FloatsBe(vaddq_f32(vmulq_f32(vsubq_f32(a, b), frac), b)));
+    vst1q_u8(out + 16 * i, FloatsBe(NrFma(vsubq_f32(a, b), frac, b)));
   }
 }
 
@@ -726,7 +779,7 @@ inline uint16_t Load16(uint8_t* base, uint32_t a) {
   return __builtin_bswap16(v);
 }
 
-inline float32x4_t MulAdd(float32x4_t a, float32x4_t b, float32x4_t c) { return vaddq_f32(vmulq_f32(a, b), c); }
+inline float32x4_t MulAdd(float32x4_t a, float32x4_t b, float32x4_t c) { return NrFma(a, b, c); }
 
 void Curve3(PPCContext& ctx, uint8_t* base) {
   const uint32_t out = ctx.r3.u32, curves = ctx.r4.u32, src = ctx.r5.u32;
@@ -1020,7 +1073,7 @@ inline float32x4_t NrBits(uint32_t v) { return vreinterpretq_f32_u32(vdupq_n_u32
 
 inline float32x4_t NrNmsub(float32x4_t a, float32x4_t b, float32x4_t c) {
   return vreinterpretq_f32_u32(
-      veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(a, b), c)), vdupq_n_u32(0x80000000u)));
+      vreinterpretq_u32_f32(NrFnms(a, b, c)));
 }
 
 inline uint32x4_t NrGt(float32x4_t a, float32x4_t b) { return vcgtq_f32(a, b); }
@@ -1096,11 +1149,11 @@ void Native8315B8D0(PPCContext& ctx, uint8_t* base) {
   const float32x4_t c0 = LoadV(base, 0x820E6500u), c1 = LoadV(base, 0x820A8EB0u), c2 = LoadV(base, 0x820A8EC0u),
                     c3 = LoadV(base, 0x820A8F20u);
   const float32x4_t v120 = vmulq_f32(c0, s17);
-  const float32x4_t v115 = vaddq_f32(vmulq_f32(c0, s31), vy);
+  const float32x4_t v115 = NrFma(c0, s31, vy);
   const float32x4_t v122 = vaddq_f32(c1, vx);
   const float32x4_t v121 = vaddq_f32(c2, vy);
-  const float32x4_t v117 = vaddq_f32(vmulq_f32(c3, s17), vx);
-  const float32x4_t v116 = vaddq_f32(vmulq_f32(c3, s31), vy);
+  const float32x4_t v117 = NrFma(c3, s17, vx);
+  const float32x4_t v116 = NrFma(c3, s31, vy);
   const float32x4_t v114 = vaddq_f32(vx, v120);
   if (count <= 0) return;
   const float32x4_t zero = vreinterpretq_f32_u32(vdupq_n_u32(0));
@@ -1119,16 +1172,16 @@ void Native8315B8D0(PPCContext& ctx, uint8_t* base) {
     const float32x4_t v126 = NrNmsub(v121, vdupq_laneq_f32(e1, 1), vmulq_f32(vdupq_laneq_f32(e2, 1), v122));
     const float32x4_t v125 = NrNmsub(v121, vdupq_laneq_f32(e1, 2), vmulq_f32(vdupq_laneq_f32(e2, 2), v122));
     const float32x4_t v124 = NrNmsub(v121, vdupq_laneq_f32(e1, 3), vmulq_f32(vdupq_laneq_f32(e2, 3), v122));
-    const float32x4_t px = vaddq_f32(vmulq_f32(v120, vdupq_laneq_f32(v4, 0)), vdupq_laneq_f32(e0, 0));
-    const float32x4_t py = vaddq_f32(vmulq_f32(v120, vdupq_laneq_f32(v4, 1)), vdupq_laneq_f32(e0, 1));
-    const float32x4_t pz = vaddq_f32(vmulq_f32(v120, vdupq_laneq_f32(v4, 2)), vdupq_laneq_f32(e0, 2));
-    const float32x4_t v12 = vaddq_f32(vmulq_f32(vy, e1), vmulq_f32(vx, v4));
-    float32x4_t q1 = vaddq_f32(vmulq_f32(v30, v26), vmulq_f32(e2, v27));
+    const float32x4_t px = NrFma(v120, vdupq_laneq_f32(v4, 0), vdupq_laneq_f32(e0, 0));
+    const float32x4_t py = NrFma(v120, vdupq_laneq_f32(v4, 1), vdupq_laneq_f32(e0, 1));
+    const float32x4_t pz = NrFma(v120, vdupq_laneq_f32(v4, 2), vdupq_laneq_f32(e0, 2));
+    const float32x4_t v12 = NrFma(vy, e1, vmulq_f32(vx, v4));
+    float32x4_t q1 = NrFma(v30, v26, vmulq_f32(e2, v27));
     q1 = vsubq_f32(q1, v12);
     const float32x4_t q0 = vsubq_f32(q1, v38);
     const float32x4_t v13 = vsubq_f32(zero, v38);
-    const float32x4_t q2 = vaddq_f32(vmulq_f32(v13, two), q1);
-    const float32x4_t q3 = vaddq_f32(vmulq_f32(v13, three), q1);
+    const float32x4_t q2 = NrFma(v13, two, q1);
+    const float32x4_t q3 = NrFma(v13, three, q1);
     const uint32x4_t lanes =
         vandq_u32(NrGt(v117, vdupq_laneq_f32(e3, 0)), NrGt(vdupq_laneq_f32(e3, 1), v114));
     const uint32x4_t slabs =
@@ -1144,15 +1197,15 @@ void Native8315B8D0(PPCContext& ctx, uint8_t* base) {
     for (uint32_t j = 0; j < 16; ++j) {
       if (!hits[j]) continue;
       const float32x4_t r0 =
-          NrNmsub(e2, NrBits(cbits[j & 3]), vaddq_f32(vmulq_f32(e1, vdupq_n_f32(fcol[j >> 2])), e0));
+          NrNmsub(e2, NrBits(cbits[j & 3]), NrFma(e1, vdupq_n_f32(fcol[j >> 2]), e0));
       const float32x4_t rows[8] = {r0,
                                    vaddq_f32(r0, v4),
-                                   vaddq_f32(vmulq_f32(v4, two), r0),
-                                   vaddq_f32(vmulq_f32(v4, three), r0),
-                                   vaddq_f32(vmulq_f32(v4, four), r0),
-                                   vaddq_f32(vmulq_f32(v4, five), r0),
-                                   vaddq_f32(vmulq_f32(v4, six), r0),
-                                   vaddq_f32(vmulq_f32(v4, seven), r0)};
+                                   NrFma(v4, two, r0),
+                                   NrFma(v4, three, r0),
+                                   NrFma(v4, four, r0),
+                                   NrFma(v4, five, r0),
+                                   NrFma(v4, six, r0),
+                                   NrFma(v4, seven, r0)};
       const uint32_t cell = (grid & ~15u) + 3072u * (j >> 2) + 128u * (j & 3);
       NrVolumeRows(base, cell, rows, v127, v126, v125, v124, steps);
       NrVolumeRows(base, cell + 64, rows + 4, v127, v126, v125, v124, steps);
@@ -1203,7 +1256,7 @@ inline float32x4_t QuatF(uint32x4_t v) { return vreinterpretq_f32_u32(v); }
 inline uint32x4_t QuatU(float32x4_t v) { return vreinterpretq_u32_f32(v); }
 
 inline uint32x4_t QuatMulAdd(uint32x4_t a, uint32x4_t b, uint32x4_t c) {
-  return QuatU(vaddq_f32(vmulq_f32(QuatF(a), QuatF(b)), QuatF(c)));
+  return QuatU(NrFma(QuatF(a), QuatF(b), QuatF(c)));
 }
 
 inline uint32x4_t QuatRev(uint32x4_t v) {
@@ -1313,7 +1366,7 @@ void Quat83420D18(PPCContext& ctx, uint8_t* base) {
       v50 = vandq_u32(v12, v62);
       v18 = vceqq_u32(v54, v63);
       v52 = v16;
-      v12 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v5)), vreinterpretq_f32_u32(v29))), sign);
+      v12 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v29)));
       v29 = vceqq_u32(v51, v63);
       v17 = vceqq_u32(v53, v63);
       v16 = vceqq_u32(v50, v63);
@@ -1321,15 +1374,15 @@ void Quat83420D18(PPCContext& ctx, uint8_t* base) {
       v48 = vandq_u32(v6, v62);
       v41 = vandq_u32(v52, v0);
       v40 = vandq_u32(v52, v62);
-      v12 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v5)), vreinterpretq_f32_u32(v12))), sign);
+      v12 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v12)));
       v13 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v12), vreinterpretq_f32_u32(v12)));
-      v5 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v26), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v25)));
-      v4 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v24), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v23)));
+      v5 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v26), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v25)));
+      v4 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v24), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v23)));
       v2 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v12)));
-      v5 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v22)));
-      v4 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v21)));
-      v13 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v20)));
-      v12 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v2)), vreinterpretq_f32_u32(v12)));
+      v5 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v22)));
+      v4 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v21)));
+      v13 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v20)));
+      v12 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v12)));
       v47 = v13;
       v46 = v12;
       v2 = vbslq_u32(v18, v12, v13);
@@ -1350,13 +1403,13 @@ void Quat83420D18(PPCContext& ctx, uint8_t* base) {
       v43 = v13;
       v42 = vreinterpretq_u32_f32(vaddq_f32(vreinterpretq_f32_u32(v37), vreinterpretq_f32_u32(v5)));
       v13 = v32;
-      v12 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v31), vreinterpretq_f32_u32(v11)), vreinterpretq_f32_u32(v28))), sign);
+      v12 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v31), vreinterpretq_f32_u32(v11), vreinterpretq_f32_u32(v28)));
       v4 = v56;
       v28 = vceqq_u32(v49, v63);
       v31 = vceqq_u32(v48, v63);
       v1 = vceqq_u32(v40, v63);
       v39 = vreinterpretq_u32_s32(vcvtq_s32_f32(vreinterpretq_f32_u32(v42)));
-      v11 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v30), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v12))), sign);
+      v11 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v30), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v12)));
       v13 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v11), vreinterpretq_f32_u32(v11)));
       v6 = vandq_u32(v39, v55);
       v5 = vreinterpretq_u32_f32(vcvtq_f32_s32(vreinterpretq_s32_u32(v39)));
@@ -1365,18 +1418,18 @@ void Quat83420D18(PPCContext& ctx, uint8_t* base) {
       v37 = vandq_u32(v6, v62);
       v36 = vandq_u32(v15, v0);
       v35 = vandq_u32(v15, v62);
-      v30 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v26), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v25)));
-      v27 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v3), vreinterpretq_f32_u32(v5)), vreinterpretq_f32_u32(v27))), sign);
-      v18 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v24), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v23)));
+      v30 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v26), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v25)));
+      v27 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v3), vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v27)));
+      v18 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v24), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v23)));
       v2 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v11)));
-      v30 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v30), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v22)));
-      v12 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v5)), vreinterpretq_f32_u32(v27))), sign);
-      v3 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v18), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v21)));
-      v5 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v30), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v20)));
+      v30 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v30), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v22)));
+      v12 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v27)));
+      v3 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v18), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v21)));
+      v5 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v30), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v20)));
       v13 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v12), vreinterpretq_f32_u32(v12)));
-      v11 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v3), vreinterpretq_f32_u32(v2)), vreinterpretq_f32_u32(v11)));
-      v18 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v26), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v25)));
-      v27 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v24), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v23)));
+      v11 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v3), vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v11)));
+      v18 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v26), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v25)));
+      v27 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v24), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v23)));
       v4 = vbslq_u32(v29, v11, v5);
       v30 = vbslq_u32(v28, v11, v5);
       v2 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v12)));
@@ -1385,16 +1438,16 @@ void Quat83420D18(PPCContext& ctx, uint8_t* base) {
       v10 = veorq_u32(v10, v34);
       v3 = vbslq_u32(v31, v30, v4);
       v11 = v34;
-      v29 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v18), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v22)));
+      v29 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v18), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v22)));
       v4 = vceqq_u32(v36, v63);
-      v30 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v27), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v21)));
+      v30 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v27), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v21)));
       v32 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v43), vreinterpretq_f32_u32(v3)));
       v5 = vbslq_u32(v1, v11, v10);
       v33 = v5;
       v5 = vceqq_u32(v38, v63);
       v1 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v44), vreinterpretq_f32_u32(v33)));
-      v11 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v29), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v20)));
-      v13 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v30), vreinterpretq_f32_u32(v2)), vreinterpretq_f32_u32(v12)));
+      v11 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v29), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v20)));
+      v13 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v30), vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v12)));
       v54 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v43), vreinterpretq_f32_u32(v33)));
       v2 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v44), vreinterpretq_f32_u32(v3)));
       v3 = v9;
@@ -1422,29 +1475,29 @@ void Quat83420D18(PPCContext& ctx, uint8_t* base) {
       v29 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v54), vreinterpretq_f32_u32(v50)));
       v28 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v32), vreinterpretq_f32_u32(v50)));
       v30 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v54), vreinterpretq_f32_u32(v13)));
-      v10 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v11), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v10))), sign);
-      v12 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v29)));
-      v11 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v1), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v28)));
-      v13 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v4)), vreinterpretq_f32_u32(v30))), sign);
+      v10 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v11), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v10)));
+      v12 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v29)));
+      v11 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v1), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v28)));
+      v13 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v30)));
       v27 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v60), vreinterpretq_f32_u32(v10)));
       v29 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v60), vreinterpretq_f32_u32(v12)));
       v28 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v60), vreinterpretq_f32_u32(v11)));
       v2 = v11;
       v30 = vreinterpretq_u32_f32(vmulq_f32(vreinterpretq_f32_u32(v60), vreinterpretq_f32_u32(v13)));
       v4 = v13;
-      v27 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v12), vreinterpretq_f32_u32(v9)), vreinterpretq_f32_u32(v27)));
-      v29 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v9), vreinterpretq_f32_u32(v10)), vreinterpretq_f32_u32(v29))), sign);
-      v28 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v12), vreinterpretq_f32_u32(v8)), vreinterpretq_f32_u32(v28)));
-      v12 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v12), vreinterpretq_f32_u32(v7)), vreinterpretq_f32_u32(v30)));
-      v30 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v8), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v27)));
-      v1 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v8), vreinterpretq_f32_u32(v2)), vreinterpretq_f32_u32(v29))), sign);
-      v31 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v7), vreinterpretq_f32_u32(v10)), vreinterpretq_f32_u32(v28)));
+      v27 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v12), vreinterpretq_f32_u32(v9), vreinterpretq_f32_u32(v27)));
+      v29 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v9), vreinterpretq_f32_u32(v10), vreinterpretq_f32_u32(v29)));
+      v28 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v12), vreinterpretq_f32_u32(v8), vreinterpretq_f32_u32(v28)));
+      v12 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v12), vreinterpretq_f32_u32(v7), vreinterpretq_f32_u32(v30)));
+      v30 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v8), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v27)));
+      v1 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v8), vreinterpretq_f32_u32(v2), vreinterpretq_f32_u32(v29)));
+      v31 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v7), vreinterpretq_f32_u32(v10), vreinterpretq_f32_u32(v28)));
       v60 = v1;
-      v12 = vreinterpretq_u32_f32(vaddq_f32(vmulq_f32(vreinterpretq_f32_u32(v9), vreinterpretq_f32_u32(v11)), vreinterpretq_f32_u32(v12)));
-      v9 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v7), vreinterpretq_f32_u32(v11)), vreinterpretq_f32_u32(v30))), sign);
-      v60 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v6), vreinterpretq_f32_u32(v13)), vreinterpretq_f32_u32(v60))), sign);
-      v8 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v3), vreinterpretq_f32_u32(v4)), vreinterpretq_f32_u32(v31))), sign);
-      v7 = veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v10)), vreinterpretq_f32_u32(v12))), sign);
+      v12 = vreinterpretq_u32_f32(NrFma(vreinterpretq_f32_u32(v9), vreinterpretq_f32_u32(v11), vreinterpretq_f32_u32(v12)));
+      v9 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v7), vreinterpretq_f32_u32(v11), vreinterpretq_f32_u32(v30)));
+      v60 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v6), vreinterpretq_f32_u32(v13), vreinterpretq_f32_u32(v60)));
+      v8 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v3), vreinterpretq_f32_u32(v4), vreinterpretq_f32_u32(v31)));
+      v7 = vreinterpretq_u32_f32(NrFnms(vreinterpretq_f32_u32(v5), vreinterpretq_f32_u32(v10), vreinterpretq_f32_u32(v12)));
     }
   }
   const uint32x4_t m48 = vzip2q_u32(v8, v60), m49 = vzip2q_u32(v9, v7), m46 = vzip1q_u32(v8, v60),
@@ -1515,11 +1568,11 @@ inline float32x4_t CullMax(float32x4_t a, float32x4_t b) {
   return vbslq_f32(n, vaddq_f32(a, b), vbslq_f32(vcgtq_f32(a, b), a, b));
 }
 
-inline float32x4_t CullMadd(float32x4_t a, float32x4_t b, float32x4_t c) { return vaddq_f32(vmulq_f32(a, b), c); }
+inline float32x4_t CullMadd(float32x4_t a, float32x4_t b, float32x4_t c) { return NrFma(a, b, c); }
 
 inline float32x4_t CullNmsub(float32x4_t a, float32x4_t b, float32x4_t c) {
   return vreinterpretq_f32_u32(
-      veorq_u32(vreinterpretq_u32_f32(vsubq_f32(vmulq_f32(a, b), c)), vdupq_n_u32(0x80000000u)));
+      vreinterpretq_u32_f32(NrFnms(a, b, c)));
 }
 
 inline float32x4_t CullRcp(float32x4_t a) {
@@ -1909,7 +1962,7 @@ void Blend83441C48(PPCContext& ctx, uint8_t* base) {
     const float32x4_t len = BlendSums(vmulq_f32(q0, q0), vmulq_f32(q1, q1), vmulq_f32(q2, q2), vmulq_f32(q3, q3));
     const float32x4_t r = simde__m128_to_neon_f32(VrsqrtefpEst(simde__m128_from_neon_f32(len)));
     const float32x4_t e = BlendFloat(
-        veorq_u32(BlendBits(vsubq_f32(vmulq_f32(half, vmulq_f32(len, vmulq_f32(r, r))), half)), vdupq_n_u32(0x80000000u)));
+        BlendBits(NrFnms(half, vmulq_f32(len, vmulq_f32(r, r)), half)));
     const float32x4_t f = MulAdd(r, e, r);
     BlendStore(a, BlendNorm<0>(q0, a0, b0, f, keep_a, keep_b));
     BlendStore(a + 16, BlendNorm<1>(q1, a1, b1, f, keep_a, keep_b));
@@ -2090,14 +2143,14 @@ __attribute__((always_inline)) inline PackStep PackEval(uint8_t* base, const Pac
   const float32x4_t dx = vsubq_f32(vaddq_f32(q, x), l.vx);
   const float32x4_t dy = vsubq_f32(vaddq_f32(p, y), l.vy);
   const float32x4_t dz = vsubq_f32(vaddq_f32(r, z), l.vz);
-  const float32x4_t dist = vaddq_f32(vmulq_f32(dz, dz), vaddq_f32(vmulq_f32(dx, dx), vmulq_f32(dy, dy)));
+  const float32x4_t dist = NrFma(dz, dz, NrFma(dx, dx, vmulq_f32(dy, dy)));
   const float32x4_t uf = vcvtq_f32_u32(vmovl_u16(u));
   const uint32x4_t kind = vmovl_u16(vshr_n_u16(vand_u16(g, vdup_n_u16(0x70)), 4));
   const uint32x4_t pick = vmlaq_u32(vdupq_n_u32(0x03020100u), kind, vdupq_n_u32(0x04040404u));
   const float32x4_t scale = vreinterpretq_f32_u8(vqtbl2q_u8(l.table, vreinterpretq_u8_u32(pick)));
   const uint32x4_t special = vandq_u32(vceqq_u32(kind, vdupq_n_u32(5)), vcgeq_f32(l.ca, uf));
   const float32x4_t offset = vbslq_f32(special, l.cb, l.ca);
-  const float32x4_t radius = vaddq_f32(vaddq_f32(vmulq_f32(uf, scale), offset), l.bias);
+  const float32x4_t radius = vaddq_f32(NrFma(uf, scale, offset), l.bias);
   return {vorrq_u32(vcgtq_f32(dist, vmulq_f32(radius, radius)),
                     vorrq_u32(vcgtq_f32(dist, l.far2), vcgtq_f32(l.near2, dist))),
           dist};
@@ -2106,8 +2159,8 @@ __attribute__((always_inline)) inline PackStep PackEval(uint8_t* base, const Pac
 inline float32x4_t PackLength(float32x4_t dist, float32x4_t floor) {
   const float32x4_t e = simde__m128_to_neon_f32(VrsqrtefpEst(simde__m128_from_neon_f32(dist)));
   const float32x4_t half = vdupq_n_f32(0.5f);
-  const float32x4_t t = vnegq_f32(vsubq_f32(vmulq_f32(half, vmulq_f32(dist, vmulq_f32(e, e))), half));
-  const float32x4_t r = vaddq_f32(vmulq_f32(e, t), e);
+  const float32x4_t t = NrFnms(half, vmulq_f32(dist, vmulq_f32(e, e)), half);
+  const float32x4_t r = NrFma(e, t, e);
   return vreinterpretq_f32_u32(vandq_u32(vcgeq_f32(dist, floor), vreinterpretq_u32_f32(vmulq_f32(dist, r))));
 }
 
@@ -2333,11 +2386,11 @@ inline uint32x4_t GatherMul(uint32x4_t a, uint32x4_t b) { return GatherU(vmulq_f
 inline uint32x4_t GatherAdd(uint32x4_t a, uint32x4_t b) { return GatherU(vaddq_f32(GatherF(a), GatherF(b))); }
 
 inline uint32x4_t GatherMadd(uint32x4_t a, uint32x4_t b, uint32x4_t c) {
-  return GatherU(vaddq_f32(vmulq_f32(GatherF(a), GatherF(b)), GatherF(c)));
+  return GatherU(NrFma(GatherF(a), GatherF(b), GatherF(c)));
 }
 
 inline uint32x4_t GatherNmsub(uint32x4_t a, uint32x4_t b, uint32x4_t c) {
-  return veorq_u32(GatherU(vsubq_f32(vmulq_f32(GatherF(a), GatherF(b)), GatherF(c))), vdupq_n_u32(0x80000000u));
+  return GatherU(NrFnms(GatherF(a), GatherF(b), GatherF(c)));
 }
 
 template <int L>
@@ -2347,7 +2400,7 @@ inline uint32x4_t GatherMulLane(uint32x4_t a, uint32x4_t s) {
 
 template <int L>
 inline uint32x4_t GatherMaddLane(uint32x4_t a, uint32x4_t s, uint32x4_t c) {
-  return GatherU(vaddq_f32(vmulq_laneq_f32(GatherF(a), GatherF(s), L), GatherF(c)));
+  return GatherU(NrFma(GatherF(a), vdupq_laneq_f32(GatherF(s), L), GatherF(c)));
 }
 
 template <int A, int B, int C, int D>
@@ -2906,11 +2959,11 @@ inline simde__m128 PowExp2(simde__m128 x) {
   simde__m128 n = simde_mm_round_ps(x, SIMDE_MM_FROUND_TO_NEG_INF | SIMDE_MM_FROUND_NO_EXC);
   simde__m128 f = simde_mm_sub_ps(x, n);
   simde__m128 p = simde_mm_set1_ps(1.8775767e-3f);
-  p = simde_mm_add_ps(simde_mm_mul_ps(p, f), simde_mm_set1_ps(8.9893397e-3f));
-  p = simde_mm_add_ps(simde_mm_mul_ps(p, f), simde_mm_set1_ps(5.5826318e-2f));
-  p = simde_mm_add_ps(simde_mm_mul_ps(p, f), simde_mm_set1_ps(2.4015361e-1f));
-  p = simde_mm_add_ps(simde_mm_mul_ps(p, f), simde_mm_set1_ps(6.9315308e-1f));
-  p = simde_mm_add_ps(simde_mm_mul_ps(p, f), simde_mm_set1_ps(1.0f));
+  p = NrFmaS(p, f, simde_mm_set1_ps(8.9893397e-3f));
+  p = NrFmaS(p, f, simde_mm_set1_ps(5.5826318e-2f));
+  p = NrFmaS(p, f, simde_mm_set1_ps(2.4015361e-1f));
+  p = NrFmaS(p, f, simde_mm_set1_ps(6.9315308e-1f));
+  p = NrFmaS(p, f, simde_mm_set1_ps(1.0f));
   simde__m128i exp_bits = simde_mm_slli_epi32(simde_mm_add_epi32(simde_mm_cvttps_epi32(n), simde_mm_set1_epi32(127)), 23);
   simde__m128 r = simde_mm_mul_ps(p, simde_mm_castsi128_ps(exp_bits));
   r = simde_mm_andnot_ps(simde_mm_cmplt_ps(x, simde_mm_set1_ps(-126.0f)), r);
@@ -2937,7 +2990,7 @@ void Pow822F4E48(PPCContext& ctx, uint8_t* base) {
   const simde__m128 xs = simde_mm_and_ps(x, sign);
   const simde__m128 y_neg = simde_mm_cmpgt_ps(zero, y);
   const simde__m128 y_zero = simde_mm_cmpeq_ps(y, zero);
-  const simde__m128 l = simde_mm_set1_ps(log2f(simde_mm_cvtss_f32(ax)));
+  const simde__m128 l = simde_mm_set1_ps(VlogefpEst(simde_mm_cvtss_f32(ax)));
   const simde__m128 x_neg = simde_mm_cmpgt_ps(zero, x);
   const simde__m128 qnan = simde_mm_castsi128_ps(simde_mm_set1_epi32(0x7FC00000));
   const simde__m128i odd = simde_mm_and_si128(yi, simde_mm_set1_epi32(1));
@@ -3270,8 +3323,8 @@ inline MatQuatValues MatQuatCompute(const MatQuatConsts& k, float32x4_t a, float
   const float32x4_t estimate =
       simde__m128_to_neon_f32(VrsqrtefpEst(simde__m128_from_neon_f32(lengths)));
   const float32x4_t correction =
-      vnegq_f32(vsubq_f32(vmulq_f32(half, vmulq_f32(lengths, vmulq_f32(estimate, estimate))), half));
-  const float32x4_t scale = vmulq_f32(vaddq_f32(vmulq_f32(estimate, correction), estimate), half);
+      NrFnms(half, vmulq_f32(lengths, vmulq_f32(estimate, estimate)), half);
+  const float32x4_t scale = vmulq_f32(NrFma(estimate, correction, estimate), half);
   MatQuatValues o;
   o.lengths = lengths;
   o.dif53 = dif53;
@@ -3355,8 +3408,8 @@ inline float32x4_t Dot4(float32x4_t a, float32x4_t b) { return vdupq_n_f32(vaddv
 inline float32x4_t RsqrtNewton(float32x4_t x) {
   const float32x4_t half = vdupq_n_f32(0.5f);
   const float32x4_t e = simde__m128_to_neon_f32(VrsqrtefpEst(simde__m128_from_neon_f32(x)));
-  const float32x4_t n = vnegq_f32(vsubq_f32(vmulq_f32(half, vmulq_f32(x, vmulq_f32(e, e))), half));
-  return vaddq_f32(vmulq_f32(e, n), e);
+  const float32x4_t n = NrFnms(half, vmulq_f32(x, vmulq_f32(e, e)), half);
+  return NrFma(e, n, e);
 }
 
 struct AnimColumns {
@@ -3932,7 +3985,7 @@ inline simde__m128 MixMerge(simde__m128 a, simde__m128 b) {
 }
 
 inline simde__m128 MixAdd(simde__m128 a, simde__m128 b, simde__m128 c) {
-  return simde_mm_add_ps(simde_mm_mul_ps(a, b), c);
+  return NrFmaS(a, b, c);
 }
 
 inline simde__m128 MixGains(simde__m128i halves, bool high) {
@@ -3946,7 +3999,7 @@ void MixChannel(uint8_t* base, uint32_t src, uint32_t dst, float start, float en
   const float32x4_t off = vmulq_f32(d, LoadV(base, kMixRampLanes));
   const float32x4_t step = vmulq_f32(d, vdupq_n_f32(8.0f));
   float32x4_t g0 = vaddq_f32(s, off);
-  float32x4_t g1 = vaddq_f32(vmulq_f32(vdupq_n_f32(2.0f), off), s);
+  float32x4_t g1 = NrFma(vdupq_n_f32(2.0f), off, s);
   const uint8_t* in = Host(base, src);
   uint8_t* out = Host(base, dst);
   for (int i = 0; i < 1024; i += 32) {
@@ -3954,8 +4007,8 @@ void MixChannel(uint8_t* base, uint32_t src, uint32_t dst, float start, float en
     const float32x4_t y0 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + i)));
     const float32x4_t x1 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(in + i + 16)));
     const float32x4_t y1 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + i + 16)));
-    vst1q_u8(out + i, vrev32q_u8(vreinterpretq_u8_f32(vaddq_f32(vmulq_f32(x0, g0), y0))));
-    vst1q_u8(out + i + 16, vrev32q_u8(vreinterpretq_u8_f32(vaddq_f32(vmulq_f32(x1, g1), y1))));
+    vst1q_u8(out + i, vrev32q_u8(vreinterpretq_u8_f32(NrFma(x0, g0, y0))));
+    vst1q_u8(out + i + 16, vrev32q_u8(vreinterpretq_u8_f32(NrFma(x1, g1, y1))));
     g0 = vaddq_f32(g0, step);
     g1 = vaddq_f32(g1, step);
   }
@@ -4253,7 +4306,7 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   const simde__m128 g8 = MixAdd(bias_a, step6, simde_mm_mul_ps(MixSplat(b0, 0), bias_b));
   const simde__m128 g13 = MixAdd(bias_a, step5, simde_mm_mul_ps(MixSplat(b0, 1), bias_b));
   const simde__m128 g0 = MixAdd(bias_a, step10, simde_mm_mul_ps(MixSplat(b0, 2), bias_b));
-  const simde__m128 mid = simde_mm_mul_ps(simde_mm_add_ps(simde_mm_mul_ps(sy, half), simde_mm_mul_ps(sx, half)), half);
+  const simde__m128 mid = simde_mm_mul_ps(NrFmaS(sy, half, simde_mm_mul_ps(sx, half)), half);
   const simde__m128 span = simde_mm_mul_ps(simde_mm_sub_ps(simde_mm_mul_ps(sx, half), simde_mm_mul_ps(sy, half)), half);
   const simde__m128 reach_x = MixSplat(span, 0), reach_y = MixSplat(span, 1);
   simde__m128 col = simde_mm_sub_ps(row_y, MixSplat(mid, 0));
