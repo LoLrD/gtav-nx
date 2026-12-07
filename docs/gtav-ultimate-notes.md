@@ -15,7 +15,7 @@
 | `vsync` | false | `vsync`, `renut_vsync` | читает |
 | `dlc_enable` | true | `renut_dlc_folder` | не читает, форма базы |
 | `gtav_fps_limit` | 30 | `frame_cap = "Game"` | не читает: игра просит интервал 2, база держит 30 к/с |
-| `gtav_audio_unsync_at_30` | true | — | пересаживается (`frame_limit.cpp`) |
+| `gtav_audio_unsync_at_30` | true | тот же ключ (07ee780c, `gtav_audio_unsync.cpp`) | читает |
 | `guest_memory_large_pages` | 1 | `banjo_window_blocks` | не читает, форма базы |
 | `guest_thread_host_stack_kb` | 2048 | `switch_thread_stack_pool` | не читает, форма базы |
 | `switch_code_blocks` | hot | `banjo_code_blocks` | не читает, форма базы |
@@ -27,12 +27,13 @@
 | `switch_guest_audio_threads`, `switch_guest_core3_threads` | 8321B728, 837C5368 | хук старта потока (порт 424), `banjo_system_core` | пересаживается через хук |
 | `gtav_look` | 1 | — | пересаживается с меню |
 | `audio_output_gain_db` | 4.6 | — | не читает (выбор игрока, список c) |
-| `gtav_audio_quiet_xma`, `gtav_audio_quiet_loop_every`, `gtav_audio_native_filters`, `gtav_audio_float_filters`, `gtav_audio_silence_db`, `gtav_audio_compact_channels`, `gtav_audio_batch_kicks` | вкл. | — | шаг 7, по одному с замером |
+| `gtav_audio_native_filters`, `gtav_audio_float_filters`, `gtav_audio_silence_db`, `gtav_audio_compact_channels` | вкл. | те же ключи (0ba3cb5e) | читает |
+| `gtav_audio_quiet_xma`, `gtav_audio_quiet_loop_every`, `gtav_audio_batch_kicks` | вкл. | — | не читает: нужны правки XMA-декодера старого SDK |
 | `xma_direct_decode`, `xma_flush_streams`, `xma_frame_cache_mb` | true, true, 96 | XMA базы, `banjo_xma_frame_cache_mb` | не читает, форма базы |
 | `gtav_pool_list_lock` | true | тот же ключ (4e70b91d) | читает; выкл.: зависание в воде было от порядка CAS, не от ABA |
 | `masseffect_io_ranges_mb`, `masseffect_io_ranges_min_kb` | 128, 4 | те же ключи (порт me2a-nx) | читает |
-| `gtav_nr_lzx` | true | — | шаг 7 |
-| `dcbt_prefetch` | 2 | ключ кодогенерации базы | сверить на шаге 3 |
+| `gtav_nr_lzx` и все `gtav_nr_*` | true | те же ключи (dced3af0, 717ae749) | читает |
+| `dcbt_prefetch` | 2 | ключ кодогенерации базы (`dcbt_prefetch = true`) | не читает; предвыборка в нативе позы анимации всегда |
 | `gtav_debug_commands` | true | уже в новой сборке | читает |
 
 Ключ старого конфига, которого нет в базе: новая сборка должна пропускать его со строкой в журнале (проверить на шаге 3).
@@ -53,3 +54,6 @@
 - 07.12: чёрный экран на консоли — встроенный конфиг Switch не разбирался из-за ключа, заданного в обоих файлах
   настроек, и консоль шла на значениях кода. Повтор убран, сборка проверяет склейку файлов (разбор в
   `ultimate-rebase-plan.md`).
+- 07.12, ночь: шаг 7 — звук (снятие ожидания звукового кадра, биквады, отсечения), нативы через хуки базы и
+  побитово, 511 машинных копий по профилю консоли, ключи кодогенерации `vmx_expte_range` и `vmx_exact_minmax`;
+  проверка рендера на Маке (разбор в `ultimate-rebase-plan.md`, шаг 7).
