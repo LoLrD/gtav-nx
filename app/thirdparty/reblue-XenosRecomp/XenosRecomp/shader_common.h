@@ -938,6 +938,9 @@ void banjoBlendSkip(float4 c)
 // cancel, here each pass came out 32 times too dark and the backdrop black. What reads a target then gets the scaled
 // colour, as on the console (the resolve applies its own exponent bias on top: blur_renut_resolve_exp_bias).
 [[vk::constant_id(927)]] const uint g_banjoTargetBiasRgb = 0;
+#ifndef BANJO_DEKO3D
+[[vk::constant_id(990)]] const uint g_banjoClamp7e3 = 0;
+#endif
 #endif
 // halo3-nx (2026-11-03): linear to Xenos' piecewise-linear gamma (slopes 1/4, 1/2, 1 and 2 in gamma against linear, the breaks
 // at 64, 96 and 192 of 255): the encode of a gamma target's writes, the inverse of renutPWLGammaToLinear (port 25).
@@ -970,7 +973,15 @@ float4 banjoTrim(float4 c, uint target)
 #endif
     const uint m = (g_banjoOutputTrim >> (target * 4u)) & 0xFu;
     const float v = g_banjoTrimPoison != 0u ? 60000.0 : 0.0;
-    return select(bool4((m & 1u) != 0u, (m & 2u) != 0u, (m & 4u) != 0u, (m & 8u) != 0u), float4(v, v, v, v), c);
+    c = select(bool4((m & 1u) != 0u, (m & 2u) != 0u, (m & 4u) != 0u, (m & 8u) != 0u), float4(v, v, v, v), c);
+#ifndef BANJO_DEKO3D
+    if (((g_banjoClamp7e3 >> target) & 1u) != 0u)
+    {
+        c = select(isnan(c), float4(0.0, 0.0, 0.0, 0.0), c);
+        c = float4(clamp(c.xyz, 0.0, 31.875), saturate(c.w));
+    }
+#endif
+    return c;
 #else
     return c;
 #endif

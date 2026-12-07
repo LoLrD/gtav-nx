@@ -10654,8 +10654,6 @@ namespace {
                                                               const Targets *targets = nullptr,
                                                               u32 color_mask = 0xFFFFu) {  // asura-nx
   SasrtSpecWords s{};
-  if (!IsDeko3D())
-    return s;
   // dishonored-nx (2026-10-31, dishonored_renut_clamp_7e3; port 106): [7] bits 28-31, colour target i a
   // 2_10_10_10_FLOAT (7e3) one with colour exponent bias 0 (RB_COLOR_INFO format 3, or 12,
   // 2_10_10_10_FLOAT_AS_16_16_16_16, the same storage on the Xenos and here: render/format.cpp; dishonored-nx: 3 only;
@@ -10675,6 +10673,8 @@ namespace {
         s.w[7] |= 0x10000000u << i;
     }
   }
+  if (!IsDeko3D())
+    return s;
   // asura-nx (asura_renut_fixed16_bias): [7] bit 16, a written 16-bit fixed-point target with a colour exponent bias
   // (constant 927 = 2). Never set with the key off.
   if (AsuraFixed16BiasOn() && ps_entry && targets && banjo::renut_gpu::TargetBiasRgbOn()) {
