@@ -169,6 +169,7 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
   context_bitmap_.Resize(kContextCount);
 
   worker_running_ = true;
+  instance_ = this;
   work_event_ = rex::thread::Event::CreateAutoResetEvent(false);
   assert_not_null(work_event_);
   worker_thread_ = system::object_ref<system::XHostThread>(
@@ -609,6 +610,10 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
       if (value & 1) {
         uint32_t context_id = base_context_id + i;
         auto& context = contexts_[context_id];
+        ++tls_kicks_;
+        tls_kicks_looping_ +=
+            XMA_CONTEXT_DATA(memory()->TranslateVirtual(context.guest_ptr())).loop_count == 255;
+        context.set_quiet(tls_quiet_kicks_);
         context.Enable();
       }
     }
@@ -627,7 +632,18 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
     const int32_t worker_mode = REXCVAR_GET(audio_xma_in_worker);
     const int64_t kick_before = NowNs();
     uint64_t kick_contexts = 0;
-    if (worker_mode == 1 || worker_mode == 2) {
+    if ((worker_mode == 1 || worker_mode == 2) && tls_quiet_kicks_) {
+      for (int i = 0; kicked_value && i < 32; ++i, kicked_value >>= 1) {
+        if (kicked_value & 1) {
+          auto& context = contexts_[base_context_id + i];
+          if (context.Work()) {
+            context.SignalWorkDone();
+          }
+          ++kick_contexts;
+        }
+      }
+    }
+    if ((worker_mode == 1 || worker_mode == 2) && kicked_value) {
       uint32_t marked = kicked_value;
       for (int i = 0; marked && i < 32; ++i, marked >>= 1) {
         if (marked & 1) {
@@ -637,7 +653,9 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
       g_pending_from_ns.store(NowNs(), std::memory_order_release);
       // blur-nx (2026-11-13, #65): a worker that is not waiting finds the marks itself (g_worker_waiting).
       static const bool idle_only = REXCVAR_GET(audio_xma_kick_wake_idle_only);
-      if (!idle_only || g_worker_waiting.load(std::memory_order_seq_cst)) {
+      if (tls_defer_wake_) {
+        tls_wake_pending_ = true;
+      } else if (!idle_only || g_worker_waiting.load(std::memory_order_seq_cst)) {
         work_event_->Set();
       } else {
         g_kick_wakes_skipped.fetch_add(1, std::memory_order_relaxed);
@@ -744,6 +762,13 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
 #pragma warning(suppress : 4065)
     }
   }
+}
+
+void XmaDecoder::WakeDeferred() {
+  tls_defer_wake_ = false;
+  if (!tls_wake_pending_) return;
+  tls_wake_pending_ = false;
+  instance_->work_event_->Set();
 }
 
 void XmaDecoder::Pause() {

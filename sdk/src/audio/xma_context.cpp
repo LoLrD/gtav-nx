@@ -1418,6 +1418,8 @@ void XmaContext::ResetDecoderState() {
   codec_rate_ = 0;
   codec_channels_ = 0;
   raw_frame_.fill(0);
+  decoder_stale_ = false;
+  set_quiet(false);
   in_silence_ = false;  // a new sound does not inherit the previous one's silence
   current_frame_remaining_subframes_ = 0;
   loop_frame_output_limit_ = 0;
@@ -1996,7 +1998,9 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
   // the frame (the padding, which is part of the packet's bytes: the cache's key and compare) and copies the bytes
   // between whole; FFmpeg may read AV_INPUT_BUFFER_PADDING_SIZE bytes past the packet. So those bytes are zeroed, as the
   // fill left them: the packet's data bytes (the frame's, within 8 of its ends rewritten whole) and 64 past them.
-  {
+  const bool quiet = is_quiet();
+  uint32_t padding_start = 0;
+  if (!quiet) {
     const uint32_t frame_bits = ((relative_offset - kBitsPerPacketHeader) & 7) + packet_info.current_frame_size_;
     const size_t data_bytes = (frame_bits + 7) / 8;
     const size_t head = std::min<size_t>(data_bytes, 8);
@@ -2004,19 +2008,27 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
     const size_t tail_begin = 1 + (data_bytes > 8 ? data_bytes - 8 : 0);
     const size_t tail_end = std::min<size_t>(xma_frame_.size(), 1 + data_bytes + AV_INPUT_BUFFER_PADDING_SIZE);
     if (tail_end > tail_begin) std::memset(xma_frame_.data() + tail_begin, 0, tail_end - tail_begin);
+    padding_start = static_cast<uint8_t>(stream.Copy(xma_frame_.data() + 1, packet_info.current_frame_size_));
   }
-
-  const uint32_t padding_start =
-      static_cast<uint8_t>(stream.Copy(xma_frame_.data() + 1, packet_info.current_frame_size_));
 
   // blur-nx (2026-11-13, M-03): no raw_frame_.fill(0): DecodeFrame writes every byte that is read (ConvertFrame the
   // whole 512 samples of each channel, an answer the node's same bytes), and a frame that fails is not output.
 
   // culdcept-nx (2026-11-20): a frame of a NAME.xmo takes its samples from Opus (DecodeXmoFrame); FFmpeg is not asked.
   bool decoded = false;
-  if (DecodeXmoFrame(packet, relative_offset, bool(data->is_stereo)) > 0) {
+  if (quiet) {
+    std::memset(raw_frame_.data(), 0, size_t(kBytesPerFrameChannel) << data->is_stereo);
+    decoder_stale_ = true;
+    frames_quiet_.fetch_add(1, std::memory_order_relaxed);
+    decoded = true;
+  } else if (DecodeXmoFrame(packet, relative_offset, bool(data->is_stereo)) > 0) {
     decoded = true;
   } else {
+  if (decoder_stale_) {
+    codec_rate_ = 0;
+    codec_channels_ = 0;
+    decoder_stale_ = false;
+  }
   const int prepared = PrepareDecoder(data->sample_rate, bool(data->is_stereo));
   if (prepared < 0) {
     data->error_status = 4;

@@ -284,6 +284,9 @@ class XmaContext {
   uint32_t guest_ptr() { return guest_ptr_; }
   bool is_allocated() { return is_allocated_.load(std::memory_order_acquire); }
   bool is_enabled() { return is_enabled_.load(std::memory_order_acquire); }
+  bool is_quiet() const { return quiet_.load(std::memory_order_relaxed); }
+  void set_quiet(bool quiet) { quiet_.store(quiet, std::memory_order_relaxed); }
+  static inline std::atomic<uint64_t> frames_quiet_{0};
 
   void set_is_allocated(bool is_allocated) {
     is_allocated_.store(is_allocated, std::memory_order_release);
@@ -351,6 +354,8 @@ class XmaContext {
   uint8_t silence_reason_ = 0;
   std::atomic<bool> is_allocated_ = false;
   std::atomic<bool> is_enabled_ = false;
+  std::atomic<bool> quiet_ = false;
+  bool decoder_stale_ = false;
 
   // ffmpeg structures
   AVPacket* av_packet_ = nullptr;
