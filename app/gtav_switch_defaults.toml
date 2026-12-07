@@ -208,4 +208,4 @@ banjo_deko3d_provisional_count = true
 banjo_renut_diag_terrain = false
 renut_shadow_resolution = "1x"
 renut_ambient_occlusion = "Half"
-banjo_xma_frame_cache = false
+banjo_xma_frame_cache_mb = 96
