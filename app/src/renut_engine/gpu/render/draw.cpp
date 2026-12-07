@@ -20330,6 +20330,118 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
   list.clear();
 }
 
+REXCVAR_DEFINE_BOOL(renut_resolve_readback_r8, true, "Renut",
+                    "A resolve into a small 8-bit texture (at most 128x128, at 1x) is also copied back to guest memory "
+                    "when its frame's GPU work is done, where the game's CPU reads it (GTA V saves the map's fog of war "
+                    "from there); when the CPU wrote that memory since, the texture is read from memory again (a loaded "
+                    "save's fog). false: kept on the host only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+constexpr u32 kByteReadbackSide = 128, kByteReadbackRow = kByteReadbackSide * 8,
+              kByteReadbackStride = kByteReadbackSide * kByteReadbackRow, kByteReadbackCount = 4;
+struct ByteReadback {
+  u32 guest_pa, offset, width, height, desc0, desc1, texel_bytes, channel;
+};
+std::vector<ByteReadback> g_byte_readbacks[kFramesInFlight];
+plume::RenderBuffer *g_byte_readback_buffer[kFramesInFlight] = {};
+std::unordered_map<u32, std::vector<u8>> g_byte_readback_shadows;
+std::unordered_set<u32> g_byte_readback_cpu_written;
+uint64_t g_byte_readbacks_done = 0;
+u32 ByteReadbackTexelBytes(plume::RenderFormat format) {
+  switch (format) {
+  case plume::RenderFormat::R8_UNORM: return 1;
+  case plume::RenderFormat::R8G8B8A8_UNORM: return 4;
+  case plume::RenderFormat::R16G16B16A16_UNORM: return 8;
+  default: return 0;
+  }
+}
+bool ByteReadbackShape(const HostTexture *d) {
+  static const bool on = REXCVAR_GET(renut_resolve_readback_r8);
+  return on && d->dimension == TextureDimension::Tex2D && !d->stacked && d->width <= kByteReadbackSide &&
+         d->height <= kByteReadbackSide && d->guest_format == GpuTextureFormat::Fmt8 &&
+         ByteReadbackTexelBytes(d->host_format) && d->scale.Factor() == 1.0f && d->base_page;
+}
+bool ByteReadbackDestination(const HostTexture *d) {
+  return d && d->texture && ByteReadbackShape(d) && !d->handed_from && !d->held_current;
+}
+void QueueByteReadbackLocked(VideoState &s, HostTexture *dest) {
+  std::vector<ByteReadback> &list = g_byte_readbacks[s.frame];
+  const u32 guest_pa = dest->base_page << 12;
+  auto same = std::find_if(list.begin(), list.end(), [&](const ByteReadback &r) { return r.guest_pa == guest_pa; });
+  if (same == list.end() && list.size() >= kByteReadbackCount)
+    return;
+  plume::RenderBuffer *&buffer = g_byte_readback_buffer[s.frame];
+  if (!buffer)
+    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kByteReadbackStride * kByteReadbackCount))
+                 .release();
+  if (!buffer)
+    return;
+  const u32 offset = same != list.end() ? same->offset : u32(list.size()) * kByteReadbackStride;
+  const u32 texel_bytes = ByteReadbackTexelBytes(dest->host_format);
+  TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
+  const plume::RenderBox box(0, 0, int32_t(dest->width), int32_t(dest->height));
+  s.command_list->copyTextureRegion(
+      plume::RenderTextureCopyLocation::PlacedFootprint(buffer, dest->host_format, dest->width, dest->height, 1,
+                                                         kByteReadbackRow / texel_bytes, offset),
+      plume::RenderTextureCopyLocation::Subresource(dest->texture.get()), 0, 0, 0, &box);
+  TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
+  const ByteReadback entry{guest_pa,      offset,        dest->width, dest->height,
+                           dest->desc[0], dest->desc[1], texel_bytes, dest->view_swap_red_blue ? 2u : 0u};
+  if (same != list.end())
+    *same = entry;
+  else
+    list.push_back(entry);
+  g_bound.framebuffer = nullptr;
+}
+u8 ByteReadbackTexel(const ByteReadback &r, const u8 *texel) {
+  if (r.texel_bytes == 8) {
+    uint16_t v;
+    std::memcpy(&v, texel + r.channel * 2, 2);
+    return u8((u32(v) * 255u + 32767u) / 65535u);
+  }
+  return texel[r.texel_bytes == 4 ? r.channel : 0];
+}
+void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
+  static constexpr u32 kSwap[4] = {0, 1, 3, 2};
+  u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
+  std::vector<u8> &shadow = g_byte_readback_shadows[r.guest_pa];
+  if (!shadow.empty() && std::memcmp(guest, shadow.data(), shadow.size()) != 0) {
+    g_byte_readback_cpu_written.insert(r.guest_pa);
+    g_byte_readback_shadows.erase(r.guest_pa);
+    return;
+  }
+  const u32 pitch = std::max<u32>(((r.desc0 >> 22) & 0x1FFu) * 32u, r.width);
+  const bool tiled = (r.desc0 >> 31) != 0;
+  const u32 swap = kSwap[(r.desc1 >> 6) & 3u];
+  u32 span = 0, lit = 0;
+  for (u32 y = 0; y < r.height; ++y) {
+    for (u32 x = 0; x < r.width; ++x) {
+      const u32 at = (tiled ? TiledOffset2D(x, y, pitch, 0) : y * pitch + x) ^ swap;
+      const u8 v = ByteReadbackTexel(r, texels + y * kByteReadbackRow + x * r.texel_bytes);
+      guest[at] = v;
+      span = std::max(span, at + 1);
+      lit += v != 0;
+    }
+  }
+  shadow.assign(guest, guest + span);
+  if (g_byte_readbacks_done++ < 4 || (g_byte_readbacks_done & 0x3FF) == 0)
+    RGPU_INFO("[renut] 8-bit resolve readback {}: {}x{} to guest {:08X} ({}, pitch {}, {} bytes a texel), {} texels "
+              "not zero (renut_resolve_readback_r8)", g_byte_readbacks_done, r.width, r.height, r.guest_pa,
+              tiled ? "tiled" : "linear", pitch, r.texel_bytes, lit);
+}
+void CompleteByteReadbacksLocked(uint32_t slot) {
+  std::vector<ByteReadback> &list = g_byte_readbacks[slot];
+  if (list.empty())
+    return;
+  plume::RenderBuffer *buffer = g_byte_readback_buffer[slot];
+  const plume::RenderRange range(0, uint64_t(kByteReadbackStride) * kByteReadbackCount);
+  if (const auto *data = static_cast<const u8 *>(buffer->map(0, &range))) {
+    for (const ByteReadback &r : list)
+      WriteByteReadbackLocked(r, data + r.offset);
+    buffer->unmap();
+  }
+  list.clear();
+}
+
 bool ReadbackDestination(const HostTexture *dest) {
   return banjo::renut_gpu::ResolveReadbackOn() && dest && dest->width == 1 && dest->height == 1 &&
          (dest->host_format == plume::RenderFormat::R32_FLOAT || dest->host_format == plume::RenderFormat::R32G32_FLOAT ||
@@ -20339,6 +20451,10 @@ bool ReadbackDestination(const HostTexture *dest) {
 void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level) {
   if (!slice && !z && !level && SmallReadbackDestination(dest)) {  // ssasr-nx (2026-11-28)
     QueueSmallReadbackLocked(s, dest);
+    return;
+  }
+  if (!slice && !z && !level && ByteReadbackDestination(dest)) {
+    QueueByteReadbackLocked(s, dest);
     return;
   }
   if (!ReadbackDestination(dest) || !dest->texture || slice || z || level || !dest->base_page)
@@ -20409,6 +20525,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
 
 void CompleteResolveReadbacksLocked(uint32_t slot) {
   CompleteSmallReadbacksLocked(slot);  // ssasr-nx (2026-11-28)
+  CompleteByteReadbacksLocked(slot);
   std::vector<ResolveReadback> &list = g_resolve_readbacks[slot];
   if (list.empty())
     return;
@@ -20536,6 +20653,23 @@ void CompleteMemExportsLocked(uint32_t slot) {
 }
 
 } // namespace detail
+
+bool ResolveReadbackOverwrittenLocked(u32 guest_pa) {
+  bool written = detail::g_byte_readback_cpu_written.erase(guest_pa) != 0;
+  auto it = detail::g_byte_readback_shadows.find(guest_pa);
+  if (!written && it != detail::g_byte_readback_shadows.end() &&
+      std::memcmp(GuestPhysicalPtr<u8>(guest_pa), it->second.data(), it->second.size()) != 0) {
+    detail::g_byte_readback_shadows.erase(it);
+    written = true;
+  }
+  if (!written)
+    return false;
+  static uint64_t logged = 0;
+  if (logged++ < 8)
+    RGPU_INFO("[renut] 8-bit resolve destination at {:08X}: the CPU wrote its memory, read from there again "
+              "(renut_resolve_readback_r8)", guest_pa);
+  return true;
+}
 
 // banjo-nx (2026-10-26, banjo_renut_diag_unleashed_census): see draw.h.
 bool UnleashedCensusOn() {
@@ -22464,7 +22598,8 @@ bool HandOverResolveLocked(HostSurface *s, HostTexture *d, const ClearRect &src,
                                       ResolveCopyPossible(s, d) &&
                                       !(IsFixed16Surface(s) && banjo::renut_gpu::Fixed16ClampOn()) &&  // its resolve clamps
                                       !(S4ep2ResolveClamp7e3On() && S4ep2Is7e3Surface(s)) &&  // S4ep2-XBLA-nx: so does this
-                                      !detail::ReadbackDestination(d);  // the CPU reads it (sasrt_renut_resolve_readback)
+                                      !detail::ReadbackDestination(d) &&  // the CPU reads it (sasrt_renut_resolve_readback)
+                                      !detail::ByteReadbackShape(d);
   // Port 466: a target that lost one is drawn from now on (colour and depth); a colour destination no resolve has
   // written yet is drawn once first.
   if (kind_on) {

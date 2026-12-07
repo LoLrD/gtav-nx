@@ -2745,6 +2745,11 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       slot.reset();
     }
   }
+  if (slot && slot->gpu_written && slot->guest_format == GpuTextureFormat::Fmt8 &&
+      ResolveReadbackOverwrittenLocked(slot->base_page << 12)) {
+    Retire(*slot);
+    slot.reset();
+  }
   // What a depth resolve wrote to the memory (only the GPU has it), which is
   // at the resolve's scale; guest data is at the guest size.
   HostTexture *depth_source = !(slot && slot->gpu_written) ? DepthWordsSource(fetch) : nullptr;
