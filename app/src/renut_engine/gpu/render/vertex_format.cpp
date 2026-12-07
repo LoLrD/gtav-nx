@@ -996,6 +996,17 @@ void OppositeIntegers(const u8 *a, const u8 *b, const u8 *c, u8 *out, u32 count)
   }
 }
 
+template <auto kOpposite>
+void OppositeElements(const u8 *vertices, const u8 *corners, u32 rects, size_t stride, u8 *out, u32 count) {
+  static constexpr u8 kNext[3][2] = {{1, 2}, {2, 0}, {0, 1}};
+  for (u32 r = 0; r < rects; ++r) {
+    const u8 *rect = vertices + size_t(r) * 3 * stride;
+    const u32 c = corners[r];
+    kOpposite(rect + kNext[c][0] * stride, rect + kNext[c][1] * stride, rect + c * stride, out + size_t(r) * stride,
+              count);
+  }
+}
+
 template <typename T>
 void NormalizedComponents(const u8 *data, u32 count, float scale, float out[4]) {
   for (u32 i = 0; i < count; ++i)
@@ -1044,35 +1055,37 @@ bool DecodeHostElement(const HostVertexElement &element, const u8 *data, float o
   }
 }
 
-bool OppositeHostVertex(const HostVertexStream &stream, const u8 *a, const u8 *b, const u8 *c, u8 *out) {
+bool OppositeHostVertices(const HostVertexStream &stream, const u8 *vertices, const u8 *corners, u32 rects, u8 *out) {
   using F = plume::RenderFormat;
+  const size_t stride = stream.host_stride;
   for (const HostVertexElement &element : stream.elements) {
-    const u32 offset = element.host_offset;
+    const u8 *in = vertices + element.host_offset;
+    u8 *to = out + element.host_offset;
     switch (element.host_format) {
     case F::R32_FLOAT:
     case F::R32G32_FLOAT:
     case F::R32G32B32_FLOAT:
     case F::R32G32B32A32_FLOAT:
-      OppositeFloats(a + offset, b + offset, c + offset, out + offset, element.host_size / 4);
+      OppositeElements<OppositeFloats>(in, corners, rects, stride, to, element.host_size / 4);
       break;
     case F::R16G16_FLOAT:
     case F::R16G16B16A16_FLOAT:
-      OppositeHalves(a + offset, b + offset, c + offset, out + offset, element.host_size / 2);
+      OppositeElements<OppositeHalves>(in, corners, rects, stride, to, element.host_size / 2);
       break;
     case F::R16G16_SNORM:
     case F::R16G16B16A16_SNORM:
-      OppositeIntegers<int16_t>(a + offset, b + offset, c + offset, out + offset, element.host_size / 2);
+      OppositeElements<OppositeIntegers<int16_t>>(in, corners, rects, stride, to, element.host_size / 2);
       break;
     case F::R16G16_UNORM:
     case F::R16G16B16A16_UNORM:
-      OppositeIntegers<uint16_t>(a + offset, b + offset, c + offset, out + offset, element.host_size / 2);
+      OppositeElements<OppositeIntegers<uint16_t>>(in, corners, rects, stride, to, element.host_size / 2);
       break;
     case F::R8G8B8A8_SNORM:
-      OppositeIntegers<int8_t>(a + offset, b + offset, c + offset, out + offset, 4);
+      OppositeElements<OppositeIntegers<int8_t>>(in, corners, rects, stride, to, 4);
       break;
     case F::R8G8B8A8_UNORM:
     case F::B8G8R8A8_UNORM:
-      OppositeIntegers<uint8_t>(a + offset, b + offset, c + offset, out + offset, 4);
+      OppositeElements<OppositeIntegers<uint8_t>>(in, corners, rects, stride, to, 4);
       break;
     default:
       return false;

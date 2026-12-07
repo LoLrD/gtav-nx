@@ -7829,15 +7829,18 @@ const char *BuildRectangleQuads(const GuestDevice &device, const DrawCall &call,
       return "exported stream";
     const StreamSource src = GetStreamSource(device, call, vs, shader_strides, stream);
     std::vector<u8> &host = converted[stream];
-    host.assign(size_t(call.count) * hs.host_stride, 0);
+    host.resize(size_t(call.count) * hs.host_stride);
+    u32 filled = 0;
     if (src.data && src.stride == 0) {
       ConvertVertices(hs, src.data, 0, 1, src.endian, host.data());
       for (u32 v = 1; v < call.count; ++v)
         std::memcpy(host.data() + size_t(v) * hs.host_stride, host.data(), hs.host_stride);
+      filled = call.count;
     } else if (src.data && g.first_vertex < src.vertex_count) {
-      ConvertVertices(hs, src.data + size_t(g.first_vertex) * src.stride, src.stride,
-                      std::min(call.count, src.vertex_count - g.first_vertex), src.endian, host.data());
+      filled = std::min(call.count, src.vertex_count - g.first_vertex);
+      ConvertVertices(hs, src.data + size_t(g.first_vertex) * src.stride, src.stride, filled, src.endian, host.data());
     }
+    std::memset(host.data() + size_t(filled) * hs.host_stride, 0, size_t(call.count - filled) * hs.host_stride);
     for (const HostVertexElement &e : hs.elements)
       if (!position && (e.usage == 0 || e.usage == 9) && e.usage_index == 0) {
         position = &e;
@@ -7849,11 +7852,18 @@ const char *BuildRectangleQuads(const GuestDevice &device, const DrawCall &call,
   corners.resize(rects);
   const u32 position_stride = layout.streams[position_stream].host_stride;
   const u8 *positions = converted[position_stream].data() + position->host_offset;
+  const bool float_position = position->host_format == plume::RenderFormat::R32G32_FLOAT ||
+                              position->host_format == plume::RenderFormat::R32G32B32_FLOAT ||
+                              position->host_format == plume::RenderFormat::R32G32B32A32_FLOAT;
   for (u32 r = 0; r < rects; ++r) {
     float p[3][4];
-    for (u32 k = 0; k < 3; ++k)
-      if (!DecodeHostElement(*position, positions + (size_t(r) * 3 + k) * position_stride, p[k]))
+    for (u32 k = 0; k < 3; ++k) {
+      const u8 *vertex = positions + (size_t(r) * 3 + k) * position_stride;
+      if (float_position)
+        std::memcpy(p[k], vertex, 2 * sizeof(float));
+      else if (!DecodeHostElement(*position, vertex, p[k]))
         return "position format";
+    }
     corners[r] = u8(RectangleCorner(p));
   }
   const u32 vertices = call.count + rects;
@@ -7868,13 +7878,8 @@ const char *BuildRectangleQuads(const GuestDevice &device, const DrawCall &call,
       return "no upload memory";
     u8 *dst = static_cast<u8 *>(alloc.cpu);
     std::memcpy(dst, converted[stream].data(), size_t(call.count) * stride);
-    for (u32 r = 0; r < rects; ++r) {
-      const u32 c = corners[r], a = (c + 1) % 3, b = (c + 2) % 3;
-      const u8 *rect = converted[stream].data() + size_t(r) * 3 * stride;
-      u8 *opposite = dst + (size_t(call.count) + r) * stride;
-      if (!OppositeHostVertex(hs, rect + a * stride, rect + b * stride, rect + c * stride, opposite))
-        return "element format";
-    }
+    if (!OppositeHostVertices(hs, converted[stream].data(), corners.data(), rects, dst + size_t(call.count) * stride))
+      return "element format";
     quads.ref[stream] = alloc.ref;
     quads.bytes[stream] = bytes;
   }
