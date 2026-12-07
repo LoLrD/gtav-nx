@@ -209,3 +209,5 @@ banjo_renut_diag_terrain = false
 renut_shadow_resolution = "1x"
 renut_ambient_occlusion = "Half"
 banjo_xma_frame_cache_mb = 96
+banjo_renut_stream_redeem = false
+switch_perf_count_calls = false
