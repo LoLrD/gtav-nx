@@ -1,3 +1,4 @@
+#include <rex/audio/xma/decoder.h>
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -28,6 +29,15 @@ void NativeMix(PPCContext& ctx, uint8_t* base);
 REXCVAR_DEFINE_BOOL(gtav_audio_skip_silent, true, "GTAV",
                     "Skip synth, resampling and mixing of voices whose gains are all zero");
 REXCVAR_DEFINE_BOOL(gtav_audio_kill_reverb_buses, false, "GTAV", "Do not feed, process or return the reverb and delay buses");
+REXCVAR_DEFINE_INT32(gtav_audio_quiet_xma, 0, "GTAV",
+                     "A wave player whose voices have had zero gain for this many mixer frames (5.3 ms each) "
+                     "has its XMA parsed but not decoded (silence, the stream keeps its position); 0 = always decode");
+REXCVAR_DEFINE_INT32(gtav_audio_quiet_loop_every, 0, "GTAV",
+                     "A wave player kept quiet by gtav_audio_quiet_xma whose XMA loops forever runs only once in this "
+                     "many mixer frames (its output stays silent, its loop position advances slower); 0 = every frame");
+REXCVAR_DEFINE_BOOL(gtav_audio_batch_kicks, false, "GTAV",
+                    "Wake the XMA decoder thread once after the mixer has generated all sources instead of on every "
+                    "kick (audio_xma_in_worker 1 or 2)");
 REXCVAR_DEFINE_DOUBLE(gtav_audio_silence_db, 0, "GTAV",
                       "Sources whose loudest voice route gain is below this level in dB (e.g. -48) are treated as "
                       "silent: not generated or mixed; 6 dB lower to stay audible; "
@@ -63,6 +73,8 @@ uint32_t g_frame = 0;
 std::array<uint32_t, kBuffers> g_wave_owner{};
 std::array<uint32_t, kBuffers> g_wave_seen{};
 std::array<uint16_t, kBuffers> g_wave_run{};
+std::array<uint32_t, kBuffers> g_wave_called{};
+std::array<bool, kBuffers> g_wave_looping{};
 
 std::atomic<uint64_t> g_synth_run{0}, g_synth_skip{0}, g_mix_run{0}, g_mix_skip{0}, g_resample_skip{0}, g_feed_skip{0},
     g_wave_loud{0}, g_wave_quiet{0}, g_wave_skip{0}, g_controller{0}, g_ns_sources{0}, g_ns_loud{0}, g_ns_quiet{0},
@@ -199,12 +211,14 @@ void Report() {
 bool LongSilent(uint32_t player, uint16_t id, bool silent) {
   const bool same = g_wave_owner[id] == player;
   if (!same || g_wave_seen[id] != g_frame) {
+    if (!same) g_wave_looping[id] = false;
     const uint32_t run = same && g_wave_seen[id] + 1 == g_frame ? g_wave_run[id] : 0u;
     g_wave_run[id] = silent ? uint16_t(std::min<uint32_t>(run + 1u, 0xFFFF)) : 0;
     g_wave_owner[id] = player;
     g_wave_seen[id] = g_frame;
   }
-  return false;
+  const int32_t after = REXCVAR_GET(gtav_audio_quiet_xma);
+  return after > 0 && !AbOff(kAbQuiet) && g_wave_run[id] >= uint32_t(after);
 }
 
 bool VoiceSilent(const uint8_t* base, uint32_t v) {
@@ -347,7 +361,10 @@ REX_HOOK_RAW(sub_831C4708) {
   BuildFrameState(base, ctx.r3.u32);
   Report();
   const auto start = Now();
+  const bool batch = REXCVAR_GET(gtav_audio_batch_kicks) && !AbOff(kAbBatch);
+  if (batch) rex::audio::XmaDecoder::SetDeferWake(true);
   __imp__sub_831C4708(ctx, base);
+  if (batch) rex::audio::XmaDecoder::WakeDeferred();
   AddTime(g_ns_sources, start);
 }
 
@@ -532,12 +549,26 @@ REX_HOOK_RAW(sub_831C9008) {
   const uint16_t id = L16(base, ctx.r3.u32 + 4);
   const bool silent = id < kBuffers && g_state[id] == 1;
   const bool quiet = id < kBuffers && (LongSilent(ctx.r3.u32, id, silent) || Culled(id));
+  const int32_t every = REXCVAR_GET(gtav_audio_quiet_loop_every);
+  if (quiet && every > 1 && !AbOff(kAbLoop) && g_wave_looping[id] && g_frame - g_wave_called[id] < uint32_t(every)) {
+    Count(g_wave_skip);
+    std::memset(base + Pool(base) + (uint32_t(id) << 10), 0, 1024);
+    return;
+  }
   g_wave_silent = REXCVAR_GET(gtav_audio_skip_silent) && silent;
   Count(quiet ? g_wave_quiet : g_wave_loud);
+  rex::audio::XmaDecoder::SetQuietKicks(quiet);
+  rex::audio::XmaDecoder::ResetKickCount();
   const auto start = Now();
   __imp__sub_831C9008(ctx, base);
   AddTime(quiet ? g_ns_quiet : g_ns_loud, start);
+  rex::audio::XmaDecoder::SetQuietKicks(false);
   g_wave_silent = false;
+  if (id < kBuffers) {
+    g_wave_called[id] = g_frame;
+    if (rex::audio::XmaDecoder::kicks())
+      g_wave_looping[id] = rex::audio::XmaDecoder::kicks() == rex::audio::XmaDecoder::kicks_looping();
+  }
 }
 
 REX_HOOK_RAW(sub_831BB3D8) {
