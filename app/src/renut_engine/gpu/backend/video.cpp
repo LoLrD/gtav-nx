@@ -15,6 +15,7 @@ bool SsasrPresentComputeOn();
 #include <condition_variable>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <system_error>
 #include <vector>
 #include <algorithm>  // blur-nx (2026-11-17, audit #4): std::max
@@ -977,6 +978,9 @@ void DrainSlot(VideoState &s, uint32_t slot) {
     s.texture_pool_kept.store(s.texture_pool.size(), std::memory_order_relaxed);
     s.texture_pool_kept_bytes.store(s.texture_pool_bytes, std::memory_order_relaxed);
   }
+#if defined(__APPLE__)
+  std::move(s.retired_buffers[slot].begin(), s.retired_buffers[slot].end(), std::back_inserter(s.held_buffers));
+#endif
   s.retired_buffers[slot].clear();
   s.retired_sets[slot].clear();
   ReleaseCacheCopiesLocked(slot);
@@ -1421,18 +1425,21 @@ void WaitAllSubmitted(VideoState &s) {
   }
 }
 
-void ReleaseTrimmedUploadChunksLocked(VideoState &s) {
-  if (std::none_of(std::begin(s.uploads), std::end(s.uploads),
-                   [](const UploadRing &ring) { return ring.TrimmedHeld(); }))
+void ReleaseHeldBuffersLocked(VideoState &s) {
+  if (s.held_buffers.empty() && std::none_of(std::begin(s.uploads), std::end(s.uploads),
+                                             [](const UploadRing &ring) { return ring.TrimmedHeld(); }))
     return;
   WaitAllSubmitted(s);
   size_t released = 0;
   for (UploadRing &ring : s.uploads)
     released += ring.ReleaseTrimmed();
+  const size_t buffers = s.held_buffers.size();
+  s.held_buffers.clear();
   static uint32_t logged = 0;
   if (logged++ < 8)
-    RGPU_INFO("Upload rings: {} trimmed chunks freed after a wait for every submitted frame (MoltenVK names every "
-              "buffer with a device address in each frame's command buffer)", released);
+    RGPU_INFO("Held buffers: {} trimmed upload ring chunks and {} retired buffers freed after a wait for every "
+              "submitted frame (MoltenVK names every buffer with a device address in each frame's command buffer)",
+              released, buffers);
 }
 
 void SubmitAndWaitLocked(VideoState &s) {
@@ -1544,7 +1551,7 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
   CompletePresentCheckLocked(s, s.frame);  // ssasr-nx (2026-12-01, ssasr_present_compute_check)
   s.timed_lists[s.frame] = 0;
   DrainSlot(s, s.frame);
-  ReleaseTrimmedUploadChunksLocked(s);
+  ReleaseHeldBuffersLocked(s);
 }
 
 } // namespace detail

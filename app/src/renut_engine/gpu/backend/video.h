@@ -361,6 +361,7 @@ struct VideoState {
   std::vector<std::unique_ptr<plume::RenderTexture>> retired_textures[kFramesInFlight];
   std::vector<std::unique_ptr<plume::RenderTextureView>> retired_views[kFramesInFlight];
   std::vector<std::unique_ptr<plume::RenderBuffer>> retired_buffers[kFramesInFlight];
+  std::vector<std::unique_ptr<plume::RenderBuffer>> held_buffers;
   std::vector<std::unique_ptr<plume::RenderFramebuffer>> retired_framebuffers[kFramesInFlight];
   std::vector<std::unique_ptr<plume::RenderDescriptorSet>> retired_sets[kFramesInFlight];
   // blur-nx (2026-11-17, audit #4, blur_renut_texture_pool): render-target images given back by Retire, by the slot of
