@@ -44,6 +44,8 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
 // The host format of the color target 'desc' describes.
 plume::RenderFormat SurfaceColorFormat(const d3d::SurfaceDesc &desc);
 
+bool Fixed16IntegerTarget(u32 color_info);
+
 // The anisotropy linear minification gets at least (1 = the game's own).
 uint32_t MinAnisotropy();
 // banjo-nx (2026-10-28, GPU block): banjo_renut_anisotropy_cap (0: the game's own).

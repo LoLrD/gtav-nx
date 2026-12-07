@@ -55,6 +55,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/d3d/d3d_native.h"  // banjo-nx (2026-11-23): the predication words (banjo_renut_diag_tile_twins)
 #include "renut_engine/gpu/render/format.h"
+#include "renut_engine/gpu/render/graphics_options.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/line_compare.h"
 #include "renut_engine/gpu/guest/guest_records.h"
@@ -11070,7 +11071,8 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
         (!AsuraSpecWrittenTargetsOn() || ((key.color_mask >> (4 * i)) & 0xFu))) {  // asura-nx
       if (((t.colors[i]->color_info_word >> 16) & 0xF) == 1)
         key.reserved |= 0x10u << i;
-      key.reserved |= ((t.colors[i]->color_info_word >> 20) & 0x3Fu) << (8 + 6 * i);
+      if (!Fixed16IntegerTarget(u32(t.colors[i]->color_info_word)))
+        key.reserved |= ((t.colors[i]->color_info_word >> 20) & 0x3Fu) << (8 + 6 * i);
     }
   }
   key.depth_format = t.depth ? t.depth->format : plume::RenderFormat::UNKNOWN;
@@ -20605,6 +20607,93 @@ void CompleteByteReadbacksLocked(uint32_t slot) {
   list.clear();
 }
 
+struct Fixed16Readback {
+  u32 guest_pa, offset, desc0, desc1, x, y, width, height;
+  int shift;
+};
+constexpr u32 kFixed16ReadbackSide = 32, kFixed16ReadbackTexel = 16,
+              kFixed16ReadbackStride = kFixed16ReadbackSide * kFixed16ReadbackSide * kFixed16ReadbackTexel,
+              kFixed16ReadbackCount = 4;
+std::vector<Fixed16Readback> g_fixed16_readbacks[kFramesInFlight];
+plume::RenderBuffer *g_fixed16_readback_buffer[kFramesInFlight] = {};
+uint64_t g_fixed16_readbacks_done = 0;
+bool Fixed16ReadbackResolve(const HostSurface *surface, const HostTexture *dest, int resolve_bias) {
+  return Fixed16IntegerTarget(u32(surface->color_info_word)) && surface->texture &&
+         surface->format == plume::RenderFormat::R32G32B32A32_FLOAT &&
+         surface->samples == plume::RenderSampleCount::COUNT_1 && surface->scale.Factor() == 1.0f &&
+         dest->guest_format == GpuTextureFormat::Fmt16_16_16_16 && dest->dimension == TextureDimension::Tex2D &&
+         !dest->stacked && dest->base_page &&
+         resolve_bias + (int32_t(u32(surface->color_info_word) << 6) >> 26) == 0;
+}
+void QueueFixed16ReadbackLocked(VideoState &s, HostSurface *surface, const HostTexture *dest,
+                                const plume::RenderRect &rect, u32 dest_x, u32 dest_y) {
+  const u32 width = u32(rect.right - rect.left), height = u32(rect.bottom - rect.top);
+  std::vector<Fixed16Readback> &list = g_fixed16_readbacks[s.frame];
+  if (!width || !height || width > kFixed16ReadbackSide || height > kFixed16ReadbackSide ||
+      list.size() >= kFixed16ReadbackCount)
+    return;
+  plume::RenderBuffer *&buffer = g_fixed16_readback_buffer[s.frame];
+  if (!buffer)
+    buffer =
+        s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kFixed16ReadbackStride * kFixed16ReadbackCount))
+            .release();
+  if (!buffer)
+    return;
+  const u32 offset = u32(list.size()) * kFixed16ReadbackStride;
+  TransitionSurfaceLocked(surface, plume::RenderTextureLayout::COPY_SOURCE);
+  const plume::RenderBox box(rect.left, rect.top, rect.right, rect.bottom);
+  s.command_list->copyTextureRegion(
+      plume::RenderTextureCopyLocation::PlacedFootprint(buffer, surface->format, width, height, 1,
+                                                         kFixed16ReadbackSide, offset),
+      plume::RenderTextureCopyLocation::Subresource(surface->texture.get()), 0, 0, 0, &box);
+  list.push_back({dest->base_page << 12, offset, dest->desc[0], dest->desc[1], dest_x, dest_y, width, height,
+                  10 + (int32_t(u32(surface->color_info_word) << 6) >> 26)});
+  g_bound.framebuffer = nullptr;
+}
+u32 Fixed16ReadbackWord(float value, int shift) {
+  if (!std::isfinite(value))
+    return 0;
+  return u32(u16(int16_t(std::clamp(std::lround(std::ldexp(value, shift)), -32768l, 32767l))));
+}
+void CompleteFixed16ReadbacksLocked(uint32_t slot) {
+  std::vector<Fixed16Readback> &list = g_fixed16_readbacks[slot];
+  if (list.empty())
+    return;
+  plume::RenderBuffer *buffer = g_fixed16_readback_buffer[slot];
+  const plume::RenderRange range(0, uint64_t(kFixed16ReadbackStride) * kFixed16ReadbackCount);
+  if (const auto *data = static_cast<const u8 *>(buffer->map(0, &range))) {
+    for (const Fixed16Readback &r : list) {
+      u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
+      const u32 pitch = std::max<u32>(((r.desc0 >> 22) & 0x1FFu) * 32u, r.x + r.width);
+      const bool tiled = (r.desc0 >> 31) != 0;
+      const u32 endian = (r.desc1 >> 6) & 3u;
+      u32 last = 0;
+      for (u32 y = 0; y < r.height; ++y) {
+        for (u32 x = 0; x < r.width; ++x) {
+          float texel[4];
+          std::memcpy(texel, data + r.offset + (y * kFixed16ReadbackSide + x) * kFixed16ReadbackTexel, sizeof(texel));
+          const u32 words[2] = {
+              GuestEndianWord(Fixed16ReadbackWord(texel[0], r.shift) | Fixed16ReadbackWord(texel[1], r.shift) << 16, endian),
+              GuestEndianWord(Fixed16ReadbackWord(texel[2], r.shift) | Fixed16ReadbackWord(texel[3], r.shift) << 16, endian)};
+          const u32 at = tiled ? TiledOffset2D(r.x + x, r.y + y, pitch, 3) : ((r.y + y) * pitch + r.x + x) * 8u;
+          std::memcpy(guest + at, words, 8);
+          last = std::max(last, at + 7u);
+        }
+      }
+      for (u32 page = r.guest_pa >> 12; page <= (r.guest_pa + last) >> 12; ++page)
+        BumpTexturePage(page);
+      ++g_texture_epoch;
+      if (g_fixed16_readbacks_done++ < 8 || (g_fixed16_readbacks_done & 0x3FF) == 0)
+        RGPU_INFO("[renut] 16-bit fixed-point resolve readback {}: {}x{} at {},{} to guest {:08X} ({}, pitch {}, endian "
+                  "{}) as the integers the target holds (gtav_renut_fixed16_integer_targets)",
+                  g_fixed16_readbacks_done, r.width, r.height, r.x, r.y, r.guest_pa, tiled ? "tiled" : "linear", pitch,
+                  endian);
+    }
+    buffer->unmap();
+  }
+  list.clear();
+}
+
 REXCVAR_DEFINE_BOOL(gtav_renut_resolve_readback_float, false, "GTAV/Renut",
                     "A resolve into a 128x128 32_FLOAT texture (at 1x) is also copied back to guest memory when its "
                     "frame's GPU work is done, in the guest's layout (tiled or linear) and byte order, where the "
@@ -20781,6 +20870,7 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
   CompleteSmallReadbacksLocked(slot);  // ssasr-nx (2026-11-28)
   CompleteByteReadbacksLocked(slot);
   CompleteFloatReadbacksLocked(slot);
+  CompleteFixed16ReadbacksLocked(slot);
   std::vector<ResolveReadback> &list = g_resolve_readbacks[slot];
   if (list.empty())
     return;
@@ -25732,6 +25822,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           }
         }
         detail::QueueResolveReadbackLocked(s, dest, slice, z, dest_level);  // sasrt-nx (2026-10-30)
+        if (!slice && !z && !dest_level && detail::Fixed16ReadbackResolve(surface, dest, int(int32_t(flags) >> 26)))
+          detail::QueueFixed16ReadbackLocked(s, surface, dest, rect, dest_x, dest_y);
         NoteFetchResolveLocked(dest, dest_texture_va, slice, z, dest_level);
         if (dest->extra_levels && LazyResolveMipsOn()) {
           // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips; from sa2-nx): made where they are read

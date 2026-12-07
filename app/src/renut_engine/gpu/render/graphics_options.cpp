@@ -17,6 +17,14 @@ REXCVAR_DEFINE_BOOL(gtav_renut_data_targets_1x, true, "GTAV/Renut",
                     "16_16_16_16_FLOAT colour targets at most a sixteenth of the screen wide stay at the console's "
                     "size: GTA V's 80x45 tile classes and 32x512 rain particles are data, one texel a tile or particle")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_fixed16_integer_targets, false, "GTAV/Renut",
+                    "A 16_16_16_16 fixed-point colour target with a negative colour exponent bias is held as 32-bit "
+                    "float at the console's size with the pixel shader's output unscaled, and its resolve with the "
+                    "opposite bias into a 16_16_16_16 texture is also written to guest memory as the 16-bit integers "
+                    "the console stores (GTA V compresses the pause menu's character portrait to DXT1 on the GPU: "
+                    "the pixel shader writes each block's four words as integers, and the texture the menu draws is "
+                    "another view of that memory). false: FP16 scaled by the bias, kept on the host only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(renut_shadow_resolution, "Resolution", "Nuts&Bolts/Graphics",
                       "Shadow map resolution, as a multiple of the console's: Resolution follows "
                       "renut_resolution; 1x is the console's; 2x, 3x and 4x are sharper.")
@@ -212,9 +220,16 @@ bool LatchGraphicsOptionsLocked() {
   return changed;
 }
 
+bool Fixed16IntegerTarget(u32 color_info) {
+  static const bool on = REXCVAR_GET(gtav_renut_fixed16_integer_targets);
+  return on && GpuColorFormat((color_info >> 16) & 0xF) == GpuColorFormat::Fmt16_16_16_16 && (color_info & 0x02000000u);
+}
+
 RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution) {
   if ((u32(desc.SurfaceInfo) >> 16) & 3)
     return resolution;  // multisampled: the scene's
+  if (!d3d::IsDepthFormat(desc.Format) && Fixed16IntegerTarget(u32(desc.ColorInfo)))
+    return {};
   const u32 width = d3d::SurfaceWidth(desc.Size);
   const u32 height = d3d::SurfaceHeight(desc.Size);
   if (IsShadowMap(desc, width, height))
@@ -244,6 +259,8 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
 plume::RenderFormat SurfaceColorFormat(const d3d::SurfaceDesc &desc) {
   // 16-bit unorm keeps 8-bit's clamping to [0, 1], which the game's blends
   // and shaders were made for.
+  if (Fixed16IntegerTarget(u32(desc.ColorInfo)))
+    return plume::RenderFormat::R32G32B32A32_FLOAT;
   if (g_latched.high_precision_post && IsLowPrecisionPostTarget(desc))
     return plume::RenderFormat::R16G16B16A16_UNORM;
   return ColorTargetFormat(GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF));
