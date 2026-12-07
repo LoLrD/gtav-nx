@@ -28,8 +28,8 @@
 | `gtav_look` | 1 | — | пересаживается с меню |
 | `audio_output_gain_db` | 4.6 | — | не читает (выбор игрока, список c) |
 | `gtav_audio_native_filters`, `gtav_audio_float_filters`, `gtav_audio_silence_db`, `gtav_audio_compact_channels` | вкл. | те же ключи (0ba3cb5e) | читает |
-| `gtav_audio_quiet_xma`, `gtav_audio_quiet_loop_every`, `gtav_audio_batch_kicks` | вкл. | — | не читает: нужны правки XMA-декодера старого SDK |
-| `xma_direct_decode`, `xma_flush_streams`, `xma_frame_cache_mb` | true, true, 96 | XMA базы, `banjo_xma_frame_cache_mb` | не читает, форма базы |
+| `gtav_audio_quiet_xma`, `gtav_audio_quiet_loop_every`, `gtav_audio_batch_kicks` | вкл. | те же ключи (5e147dbd, 21b5620a: тихие kick и отложенное пробуждение в XMA-декодере базы) | читает |
+| `xma_direct_decode`, `xma_flush_streams`, `xma_frame_cache_mb` | true, true, 96 | XMA базы, `banjo_xma_frame_cache_mb = 96` (d217c5a4; шаблон Katamari кэш выключал) | не читает, форма базы |
 | `gtav_pool_list_lock` | true | тот же ключ (4e70b91d) | читает; выкл.: зависание в воде было от порядка CAS, не от ABA |
 | `masseffect_io_ranges_mb`, `masseffect_io_ranges_min_kb` | 128, 4 | те же ключи (порт me2a-nx) | читает |
 | `gtav_nr_lzx` и все `gtav_nr_*` | true | те же ключи (dced3af0, 717ae749) | читает |
@@ -57,3 +57,6 @@
 - 07.12, ночь: шаг 7 — звук (снятие ожидания звукового кадра, биквады, отсечения), нативы через хуки базы и
   побитово, 511 машинных копий по профилю консоли, ключи кодогенерации `vmx_expte_range` и `vmx_exact_minmax`;
   проверка рендера на Маке (разбор в `ultimate-rebase-plan.md`, шаг 7).
+- 07.12, утро: шаг 8 — к/с и глитчи на Маке (консоль недоступна): тихие XMA и пачки kick, кэш кадров XMA на
+  Switch, ключи потока отрисовки по журналу консоли, ключи задержки kick как в базе, A/B-наборы для консоли, струи
+  дождя и снежинки (порядок байт подстановки), форматы `16_*_EXPAND` (разбор в `ultimate-rebase-plan.md`, шаг 8).
