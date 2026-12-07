@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <string>
 
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // banjo-nx: banjo_renut_memory_policy
@@ -47,6 +48,7 @@ bool UploadRing::Init(plume::RenderDevice *device, const char *name, bool consta
   host_cached_ = host_cached;
   ++s_resets_;  // banjo-nx (2026-10-23, batch 6): its chunks go
   chunks_.clear();
+  trimmed_.clear();
   current_ = 0;
   offset_ = kChunkGuard;  // fable2-nx (2026-11-19)
   return AddChunk(kChunkSize);
@@ -145,8 +147,12 @@ void UploadRing::Reset() {
   if (window_resets_ >= banjo::renut_gpu::UploadTrimResets(kTrimResets, kFramesInFlight) ||
       (window_resets_ >= kShortHeapTrimResets && HeapRoomShort())) {
     // A large chunk made for one big allocation goes too; the first one stays.
-    if (chunks_.size() > window_chunks_)
-      chunks_.resize(std::max<size_t>(window_chunks_, 1));
+    if (chunks_.size() > window_chunks_) {
+      const size_t keep = std::max<size_t>(window_chunks_, 1);
+      if (hold_trimmed_)
+        std::move(chunks_.begin() + ptrdiff_t(keep), chunks_.end(), std::back_inserter(trimmed_));
+      chunks_.resize(keep);
+    }
     window_chunks_ = 1;
     window_resets_ = 0;
   }
@@ -158,6 +164,12 @@ void UploadRing::Reset() {
   // (1,024 lines) a chunk for nothing and counted it as published data. The GPU reads the same bytes.
   for (Chunk &chunk : chunks_)
     chunk.written = chunk.published = kChunkGuard;
+}
+
+size_t UploadRing::ReleaseTrimmed() {
+  const size_t released = trimmed_.size();
+  trimmed_.clear();
+  return released;
 }
 
 void UploadRing::Publish() {

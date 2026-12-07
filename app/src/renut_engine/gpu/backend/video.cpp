@@ -1416,6 +1416,20 @@ void WaitAllSubmitted(VideoState &s) {
   }
 }
 
+void ReleaseTrimmedUploadChunksLocked(VideoState &s) {
+  if (std::none_of(std::begin(s.uploads), std::end(s.uploads),
+                   [](const UploadRing &ring) { return ring.TrimmedHeld(); }))
+    return;
+  WaitAllSubmitted(s);
+  size_t released = 0;
+  for (UploadRing &ring : s.uploads)
+    released += ring.ReleaseTrimmed();
+  static uint32_t logged = 0;
+  if (logged++ < 8)
+    RGPU_INFO("Upload rings: {} trimmed chunks freed after a wait for every submitted frame (MoltenVK names every "
+              "buffer with a device address in each frame's command buffer)", released);
+}
+
 void SubmitAndWaitLocked(VideoState &s) {
   if (!s.list_open)
     return;
@@ -1525,6 +1539,7 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
   CompletePresentCheckLocked(s, s.frame);  // ssasr-nx (2026-12-01, ssasr_present_compute_check)
   s.timed_lists[s.frame] = 0;
   DrainSlot(s, s.frame);
+  ReleaseTrimmedUploadChunksLocked(s);
 }
 
 } // namespace detail
@@ -1594,6 +1609,9 @@ bool Video::CreateHostDevice() {
     if (REXCVAR_GET(dmc_upload_ring_reclaim))  // port 506: render/textures.cpp ReclaimUploadMemoryLocked
       s.uploads[i].SetReclaimCallback([] { ReclaimUploadMemoryLocked(); });
     s.uploads[i].SetFailInject(uint32_t(std::max(REXCVAR_GET(dmc_upload_ring_fail_inject), 0)));  // port 506's test
+#if defined(__APPLE__)
+    s.uploads[i].HoldTrimmed();
+#endif
     if (s.device->getCapabilities().queryPools)
       s.timestamps[i] = s.device->createQueryPool(2 * VideoState::kTimedLists);
   }

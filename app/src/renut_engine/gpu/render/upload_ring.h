@@ -71,6 +71,9 @@ public:
   void HandOff(std::vector<Range> &out);
   // The slot's fence has been waited: nothing uses the ring's memory.
   void Reset();
+  void HoldTrimmed() { hold_trimmed_ = true; }
+  bool TrimmedHeld() const { return !trimmed_.empty(); }
+  size_t ReleaseTrimmed();
   // banjo-nx (2026-10-23, batch 6): the Reset() calls of every ring so far: an allocation made while this is unchanged
   // still holds what was written into it (render/draw.cpp keeps fetch copies and converted streams across kicks).
   static uint64_t Resets() { return s_resets_; }
@@ -108,6 +111,8 @@ private:
   bool constant_sets_ = false;
   bool host_cached_ = false;
   std::vector<Chunk> chunks_;
+  std::vector<Chunk> trimmed_;
+  bool hold_trimmed_ = false;
   size_t current_ = 0;
   uint64_t offset_ = 0;
   // The most chunks a frame used since the last trim, and the resets since.
