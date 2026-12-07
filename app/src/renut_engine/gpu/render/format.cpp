@@ -324,18 +324,18 @@ TextureFormatInfo GetTextureFormatInfo(GpuTextureFormat format, bool is_signed) 
   case T::Fmt24_8_Float:
     return expand(F::R32_FLOAT, C::Depth24, 4, 4);
   case T::Fmt16:
-  case T::Fmt16_Expand:
     return plain(is_signed ? F::R16_SNORM : F::R16_UNORM, 2);
   case T::Fmt16_16:
-  case T::Fmt16_16_Expand:
     return plain(is_signed ? F::R16G16_SNORM : F::R16G16_UNORM, 4);
   case T::Fmt16_16_16_16:
-  case T::Fmt16_16_16_16_Expand:
     return plain(is_signed ? F::R16G16B16A16_SNORM : F::R16G16B16A16_UNORM, 8);
+  case T::Fmt16_Expand:
   case T::Fmt16_Float:
     return plain(F::R16_FLOAT, 2);
+  case T::Fmt16_16_Expand:
   case T::Fmt16_16_Float:
     return plain(F::R16G16_FLOAT, 4);
+  case T::Fmt16_16_16_16_Expand:
   case T::Fmt16_16_16_16_Float:
     return plain(F::R16G16B16A16_FLOAT, 8);
   case T::Fmt32_Float:
