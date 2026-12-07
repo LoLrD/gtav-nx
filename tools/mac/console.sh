@@ -64,6 +64,22 @@ case "${1:-}" in
     rename gtav-nx-old.nro gtav-nx.nro
     echo "the forwarder starts the old port again"
     ;;
+  shaders)
+    check
+    cache="$ROOT/out/deko3d_shaders"
+    rm -f "$cache/console.bin"
+    if names | grep -qx deko3d_shaders.bin; then
+      ftp --max-time 600 "$FTP_BASE$SD_DIR/deko3d_shaders.bin" -o "$cache/console.bin"
+    fi
+    python3 "$ROOT/tools/deko3d_variant_cache.py" --list "$ROOT/app/out/mac/pipeline_list.bin" --shipped-only \
+      --res-copies --res-odd-heights --merge "$cache/console.bin" --out "$cache/deko3d_shaders.bin"
+    put "$cache/deko3d_shaders.bin" deko3d_shaders.bin
+    if names | grep -qx deko3d_shaders.bin.idx; then
+      ftp "$FTP_BASE/" -Q "DELE $SD_DIR/deko3d_shaders.bin.idx" -o /dev/null
+    fi
+    rm -f "$cache/console.bin"
+    echo "uploaded to $SD_DIR: deko3d_shaders.bin (the console's own variants and the Mac list's)"
+    ;;
   collect)
     NAME="${2:?usage: console.sh collect NAME}"
     RUN="$ROOT/out/console_runs/$NAME"
@@ -82,7 +98,7 @@ case "${1:-}" in
     python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
     ;;
   *)
-    echo "usage: console.sh deploy | config [SCRIPT] | swap | restore | collect NAME" >&2
+    echo "usage: console.sh deploy | config [SCRIPT] | shaders | swap | restore | collect NAME" >&2
     exit 1
     ;;
 esac
