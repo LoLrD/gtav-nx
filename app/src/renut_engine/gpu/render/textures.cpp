@@ -1702,7 +1702,7 @@ HostTexture *LinearResolveSource(u32 texture_va, const TextureFetch &fetch, cons
 }
 
 void CopyLinearResolve(HostTexture &t, HostTexture &source) {
-  if (t.uploaded && t.copied_resolve == source.color_resolve_seq)
+  if (t.uploaded && source.color_resolve_seq && t.copied_resolve == source.color_resolve_seq)
     return;
   auto &s = State();
   plume::RenderCommandList *cmd = s.command_list;
