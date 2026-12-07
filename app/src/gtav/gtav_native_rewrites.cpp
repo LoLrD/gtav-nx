@@ -124,34 +124,23 @@ REX_EXTERN(__imp__sub_831BB3D8);
 REX_EXTERN(__imp__sub_83449860);
 REX_EXTERN(__imp__sub_831CAF88);
 REX_EXTERN(sub_831BC8B0);
-extern "C" uint8_t rex_dcbt_prefetch_mode;
-extern "C" uint64_t __orig_fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* base);
-extern "C" void __orig_fast_sub_8341DAA0(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                        uint64_t p_r5);
-extern "C" uint64_t __orig_fast_sub_83585DE8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4);
-extern "C" uint64_t __orig_fast_sub_83587E50(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3);
-extern "C" uint64_t __orig_fast_sub_83594868(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                            uint64_t p_r5, uint64_t p_r6, uint64_t p_r7, uint64_t p_r8, uint64_t p_r9);
-extern "C" uint64_t __fast_sub_835882D8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                       uint64_t p_r5, uint64_t p_r1);
-extern "C" uint64_t __fast_sub_835884C0(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                       uint64_t p_r5, uint64_t p_r1);
-extern "C" uint64_t __fast_sub_83588880(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                       uint64_t p_r5, uint64_t p_r1);
-extern "C" uint64_t __fast_sub_83593DE8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                       uint64_t p_r5, uint64_t p_r1);
-extern "C" uint64_t __fast_sub_83593FC8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                       uint64_t p_r5, uint64_t p_r6, uint64_t p_r1);
-extern "C" uint64_t __fast_sub_83588B58(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                       uint64_t p_r5, uint64_t p_r6, uint64_t p_r1);
-extern "C" uint64_t __fast_sub_83588A40(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                       uint64_t p_r5, uint64_t p_r6, uint64_t p_r1);
-extern "C" uint64_t __fast_sub_831C86F8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r1);
-extern "C" void __fast_sub_82210100(PPCContext& __restrict ctx, uint8_t* base, simde__m128i p_v1, simde__m128i p_v2);
-extern "C" void __orig_fast_sub_83161530(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                        uint64_t p_r5);
-extern "C" void __orig_fast_sub_8358B310(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                        uint64_t p_r5, uint64_t p_r6, uint64_t p_r7);
+REX_EXTERN(__imp__sub_8221E350);
+REX_EXTERN(__imp__sub_8341DAA0);
+REX_EXTERN(__imp__sub_83585DE8);
+REX_EXTERN(__imp__sub_83587E50);
+REX_EXTERN(__imp__sub_83594868);
+REX_EXTERN(__imp__sub_83161530);
+REX_EXTERN(__imp__sub_8358B310);
+REX_EXTERN(sub_83587E50);
+REX_EXTERN(sub_835882D8);
+REX_EXTERN(sub_835884C0);
+REX_EXTERN(sub_83588880);
+REX_EXTERN(sub_83593DE8);
+REX_EXTERN(sub_83593FC8);
+REX_EXTERN(sub_83588B58);
+REX_EXTERN(sub_83588A40);
+REX_EXTERN(sub_831C86F8);
+REX_EXTERN(sub_82210100);
 REX_EXTERN(sub_822174F8);
 REX_EXTERN(sub_82303FC0);
 REX_EXTERN(sub_824FEFF0);
@@ -580,13 +569,11 @@ void NativeResample(PPCContext& ctx, uint8_t* base) {
 #endif
 }
 
-void NativeShaderConstants(PPCContext& ctx, uint8_t* base, bool pixel) {
-  if (pixel)
-    SetConstants(g_ps_consts, ctx, base, __imp__sub_83811FC8, 376, 8);
-  else
-    SetConstants(g_vs_consts, ctx, base, __imp__sub_83811EF0, 120, 0);
-}
 }  // namespace gtav
+
+REX_HOOK_RAW(sub_83811EF0) { SetConstants(g_vs_consts, ctx, base, __imp__sub_83811EF0, 120, 0); }
+
+REX_HOOK_RAW(sub_83811FC8) { SetConstants(g_ps_consts, ctx, base, __imp__sub_83811FC8, 376, 8); }
 
 REX_HOOK_RAW(sub_8378DEF8) { Copy<__imp__sub_8378DEF8>(g_memcpy, ctx, base); }
 
@@ -779,17 +766,11 @@ void Curve3(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-void Curve3Original(PPCContext& ctx, uint8_t* base) {
-  __orig_fast_sub_8341DAA0(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64);
-}
+void Curve3Original(PPCContext& ctx, uint8_t* base) { __imp__sub_8341DAA0(ctx, base); }
 
-extern "C" void __fast_sub_8341DAA0(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                    uint64_t p_r5) {
+REX_HOOK_RAW(sub_8341DAA0) {
 #if defined(__aarch64__)
-  if (Enabled(REXCVAR_GET(gtav_nr_anim)) && Load32(base, uint32_t(p_r4) + 8) != 0) {
-    ctx.r3.u64 = p_r3;
-    ctx.r4.u64 = p_r4;
-    ctx.r5.u64 = p_r5;
+  if (Enabled(REXCVAR_GET(gtav_nr_anim)) && Load32(base, ctx.r4.u32 + 8) != 0) {
     if (CheckNow()) [[unlikely]] {
       Differential(g_curve3, ctx, base, Curve3Original, {{ctx.r3.u32 & ~15u, 16}}, SameResult, Curve3);
       return;
@@ -798,7 +779,7 @@ extern "C" void __fast_sub_8341DAA0(PPCContext& __restrict ctx, uint8_t* base, u
     return;
   }
 #endif
-  __orig_fast_sub_8341DAA0(ctx, base, p_r3, p_r4, p_r5);
+  __imp__sub_8341DAA0(ctx, base);
 }
 
 namespace {
@@ -2020,24 +2001,20 @@ void Bound83585DE8(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-void BoundOriginal(PPCContext& ctx, uint8_t* base) {
-  ctx.r3.u64 = __orig_fast_sub_83585DE8(ctx, base, ctx.r3.u64, ctx.r4.u64);
-}
+void BoundOriginal(PPCContext& ctx, uint8_t* base) { __imp__sub_83585DE8(ctx, base); }
 
-extern "C" uint64_t __fast_sub_83585DE8(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4) {
+REX_HOOK_RAW(sub_83585DE8) {
 #if defined(__aarch64__)
   if (Enabled(REXCVAR_GET(gtav_nr_bound))) {
-    ctx.r3.u64 = p_r3;
-    ctx.r4.u64 = p_r4;
     if (CheckNow() && !(Load32(base, ctx.r3.u32 + 268) & 1)) [[unlikely]] {
       Differential(g_bound, ctx, base, BoundOriginal, {}, SameResult, Bound83585DE8);
-      return ctx.r3.u64;
+      return;
     }
     Bound83585DE8(ctx, base);
-    return ctx.r3.u64;
+    return;
   }
 #endif
-  return __orig_fast_sub_83585DE8(ctx, base, p_r3, p_r4);
+  __imp__sub_83585DE8(ctx, base);
 }
 
 namespace {
@@ -2310,19 +2287,11 @@ REX_HOOK_RAW(sub_8358AE80) {
   __imp__sub_8358AE80(ctx, base);
 }
 
-void PackLengthsOriginal(PPCContext& ctx, uint8_t* base) {
-  __orig_fast_sub_8358B310(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64, ctx.r6.u64, ctx.r7.u64);
-}
+void PackLengthsOriginal(PPCContext& ctx, uint8_t* base) { __imp__sub_8358B310(ctx, base); }
 
-extern "C" void __fast_sub_8358B310(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                    uint64_t p_r5, uint64_t p_r6, uint64_t p_r7) {
+REX_HOOK_RAW(sub_8358B310) {
 #if defined(__aarch64__)
   if (Enabled(REXCVAR_GET(gtav_nr_pack_lengths))) {
-    ctx.r3.u64 = p_r3;
-    ctx.r4.u64 = p_r4;
-    ctx.r5.u64 = p_r5;
-    ctx.r6.u64 = p_r6;
-    ctx.r7.u64 = p_r7;
     if (PackLengthsRunnable(ctx, base)) [[likely]] {
       if (CheckNow()) [[unlikely]] {
         const uint32_t size = PackRegionSize(ctx, base);
@@ -2338,7 +2307,7 @@ extern "C" void __fast_sub_8358B310(PPCContext& __restrict ctx, uint8_t* base, u
     }
   }
 #endif
-  __orig_fast_sub_8358B310(ctx, base, p_r3, p_r4, p_r5, p_r6, p_r7);
+  __imp__sub_8358B310(ctx, base);
 }
 
 namespace {
@@ -3355,7 +3324,7 @@ inline uint64_t MatQuat8221E350(PPCContext& ctx, uint8_t* base) {
   return uint64_t(kConstants + 5600);
 }
 
-void MatQuatOriginal(PPCContext& ctx, uint8_t* base) { ctx.r3.u64 = __orig_fast_sub_8221E350(ctx, base); }
+void MatQuatOriginal(PPCContext& ctx, uint8_t* base) { __imp__sub_8221E350(ctx, base); }
 
 void MatQuatNative(PPCContext& ctx, uint8_t* base) { ctx.r3.u64 = MatQuat8221E350(ctx, base); }
 
@@ -3404,10 +3373,8 @@ inline AnimColumns Columns(float32x4_t r0, float32x4_t r1, float32x4_t r2) {
 void AnimLocal(uint8_t* base, uint32_t first, uint32_t count, uint32_t parents) {
   const uint32_t second = first + count * 64;
   for (uint32_t i = count - 1; i >= 1; --i) {
-    if (rex_dcbt_prefetch_mode) {
-      __builtin_prefetch(Host(base, second + (i - 4) * 64));
-      __builtin_prefetch(Host(base, first + (i - 4) * 64));
-    }
+    __builtin_prefetch(Host(base, second + (i - 4) * 64));
+    __builtin_prefetch(Host(base, first + (i - 4) * 64));
     const uint32_t child = second + i * 64, parent = second + (uint32_t(Load16(base, parents + 2 * i)) << 6);
     const float32x4_t c0 = LoadV(base, child), c1 = LoadV(base, child + 16), c2 = LoadV(base, child + 32),
                       c3 = LoadV(base, child + 48);
@@ -3495,21 +3462,19 @@ bool AnimCopyRunnable(uint8_t* base, uint32_t job) {
 
 }  // namespace
 
-extern "C" uint64_t __fast_sub_8221E350(PPCContext& __restrict ctx, uint8_t* base) {
+REX_HOOK_RAW(sub_8221E350) {
 #if defined(__aarch64__)
   if (Enabled(REXCVAR_GET(gtav_nr_matquat))) [[likely]] {
     if (CheckNow()) [[unlikely]] {
-      const uint64_t r3 = ctx.r3.u64;
       Differential(g_matquat, ctx, base, MatQuatOriginal, {{(ctx.r1.u32 - 16) & ~15u, 16}}, MatQuatSame,
                    MatQuatNative);
-      const uint64_t result = ctx.r3.u64;
-      ctx.r3.u64 = r3;
-      return result;
+      return;
     }
-    return MatQuat8221E350(ctx, base);
+    ctx.r3.u64 = MatQuat8221E350(ctx, base);
+    return;
   }
 #endif
-  return __orig_fast_sub_8221E350(ctx, base);
+  __imp__sub_8221E350(ctx, base);
 }
 
 namespace {
@@ -3609,10 +3574,12 @@ bool PublishRunnable(uint8_t* base, uint32_t job) {
 
 }  // namespace
 
-extern "C" uint64_t __fast_sub_83587E50(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3) {
-  if (Enabled(REXCVAR_GET(gtav_nr_publish)) && PublishRunnable(base, uint32_t(p_r3))) [[likely]]
-    return Publish83587E50(base, p_r3);
-  return __orig_fast_sub_83587E50(ctx, base, p_r3);
+REX_HOOK_RAW(sub_83587E50) {
+  if (Enabled(REXCVAR_GET(gtav_nr_publish)) && PublishRunnable(base, ctx.r3.u32)) [[likely]] {
+    ctx.r3.u64 = Publish83587E50(base, ctx.r3.u64);
+    return;
+  }
+  __imp__sub_83587E50(ctx, base);
 }
 
 #if defined(__aarch64__)
@@ -3668,6 +3635,18 @@ bool ScanTooFar(PPCContext& ctx, uint8_t* base, uint32_t phase, uint32_t entity,
   return dist > limit;
 }
 
+template <auto Fn, typename... Args>
+uint64_t CallGuest(PPCContext& ctx, uint8_t* base, uint32_t sp, Args... args) {
+  const uint64_t r1 = ctx.r1.u64;
+  const uint64_t values[] = {uint64_t(args)...};
+  PPCRegister* const regs[] = {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7};
+  for (size_t i = 0; i < sizeof...(Args); ++i) regs[i]->u64 = values[i];
+  ctx.r1.u64 = sp;
+  Fn(ctx, base);
+  ctx.r1.u64 = r1;
+  return ctx.r3.u64;
+}
+
 struct ScanArgs {
   uint32_t job, index, first, entity, fallback, masks, extra;
 };
@@ -3705,13 +3684,13 @@ uint64_t ScanDispatch(PPCContext& ctx, uint8_t* base, uint64_t r3, const ScanArg
     if (flags & 4) {
       culled = ScanAllSet(ScanHits(base, bits, group + extra), keep);
       if (!culled) {
-        r3 = __fast_sub_835882D8(ctx, base, a.job, phase, a.entity, sp);
+        r3 = CallGuest<sub_835882D8>(ctx, base, sp, a.job, phase, a.entity);
         culled = (r3 & 0xFF) != 0;
       }
       if (!culled) {
         const uint32_t now = Load32(base, a.job + 1408);
         if ((now & 1) ? (flags >> 13) & 1 : (flags >> 12) & 1) {
-          r3 = __fast_sub_835884C0(ctx, base, a.job, phase, a.entity, sp);
+          r3 = CallGuest<sub_835884C0>(ctx, base, sp, a.job, phase, a.entity);
           culled = (r3 & 0xFF) != 0;
         }
       }
@@ -3721,19 +3700,19 @@ uint64_t ScanDispatch(PPCContext& ctx, uint8_t* base, uint64_t r3, const ScanArg
           culled = ScanTooFar(ctx, base, phase, a.entity, sp + 96);
       }
     } else {
-      r3 = __fast_sub_835882D8(ctx, base, a.job, phase, a.entity, sp);
+      r3 = CallGuest<sub_835882D8>(ctx, base, sp, a.job, phase, a.entity);
       culled = (r3 & 0xFF) != 0;
       if (!culled) {
         if (flags & 0x20000) {
-          r3 = __fast_sub_83593FC8(ctx, base, a.job, phase, a.entity, sp + 88, sp);
+          r3 = CallGuest<sub_83593FC8>(ctx, base, sp, a.job, phase, a.entity, sp + 88);
           r20 = Load32(base, sp + 88);
         } else if (flags & 0x40000) {
-          r3 = __fast_sub_83588B58(ctx, base, a.job, phase, a.entity, sp + 88, sp);
+          r3 = CallGuest<sub_83588B58>(ctx, base, sp, a.job, phase, a.entity, sp + 88);
           r20 = Load32(base, sp + 88);
         } else if (flags & 0x80000) {
-          r3 = __fast_sub_83588A40(ctx, base, a.job, phase, a.entity, 3, sp);
+          r3 = CallGuest<sub_83588A40>(ctx, base, sp, a.job, phase, a.entity, 3);
         } else {
-          r3 = __fast_sub_83588880(ctx, base, a.job, phase, a.entity, sp);
+          r3 = CallGuest<sub_83588880>(ctx, base, sp, a.job, phase, a.entity);
         }
         culled = (r3 & 0xFF) != 0;
       }
@@ -3743,7 +3722,7 @@ uint64_t ScanDispatch(PPCContext& ctx, uint8_t* base, uint64_t r3, const ScanArg
         if (!skip) {
           const uint32_t now = Load32(base, a.job + 1408), again = Load32(base, phase + 268);
           if ((now & 1) ? (again >> 13) & 1 : (again >> 12) & 1) {
-            r3 = __fast_sub_835884C0(ctx, base, a.job, phase, a.entity, sp);
+            r3 = CallGuest<sub_835884C0>(ctx, base, sp, a.job, phase, a.entity);
             culled = (r3 & 0xFF) != 0;
           }
         }
@@ -3756,7 +3735,7 @@ uint64_t ScanDispatch(PPCContext& ctx, uint8_t* base, uint64_t r3, const ScanArg
     }
     if (culled) continue;
     if ((Load32(base, kScanGlobalFlags) & 1) && !(Load32(base, a.job + 1408) & 1) && (reloaded & 0x18000)) {
-      r3 = __fast_sub_83593DE8(ctx, base, a.job, phase, a.entity, sp);
+      r3 = CallGuest<sub_83593DE8>(ctx, base, sp, a.job, phase, a.entity);
       if (r3 & 0xFF) result = 3;
     }
     if (!(result & 2)) {
@@ -3845,7 +3824,9 @@ uint64_t ScanDispatch(PPCContext& ctx, uint8_t* base, uint64_t r3, const ScanArg
   ctx.f12.f64 = double(f12);
   ctx.f13.f64 = double(f13);
   ctx.r1.u32 = sp;
-  r3 = __fast_sub_83587E50(ctx, base, a.job);
+  ctx.r3.u64 = a.job;
+  sub_83587E50(ctx, base);
+  r3 = ctx.r3.u64;
   ScanPut32Card(base, a.job + 136, 0);
   ctx.r1.u64 = r1_entry;
   return r3;
@@ -3856,10 +3837,7 @@ void ScanNative(PPCContext& ctx, uint8_t* base) {
                             {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, ctx.r9.u32});
 }
 
-void ScanOriginal(PPCContext& ctx, uint8_t* base) {
-  ctx.r3.u64 = __orig_fast_sub_83594868(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64, ctx.r6.u64, ctx.r7.u64,
-                                        ctx.r8.u64, ctx.r9.u64);
-}
+void ScanOriginal(PPCContext& ctx, uint8_t* base) { __imp__sub_83594868(ctx, base); }
 
 bool ScanSame(const PPCContext& a, const PPCContext& b) {
   return a.r3.u64 == b.r3.u64 && a.r1.u64 == b.r1.u64 && a.f1.u64 == b.f1.u64;
@@ -3869,39 +3847,28 @@ bool ScanSame(const PPCContext& a, const PPCContext& b) {
 
 #endif
 
-extern "C" uint64_t __fast_sub_83594868(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                        uint64_t p_r5, uint64_t p_r6, uint64_t p_r7, uint64_t p_r8, uint64_t p_r9) {
+REX_HOOK_RAW(sub_83594868) {
 #if defined(__aarch64__)
   if (Enabled(REXCVAR_GET(gtav_nr_dispatch))) [[likely]] {
     if (CheckNow()) [[unlikely]] {
-      const uint32_t at = Load32(base, uint32_t(p_r3) + 136);
+      const uint32_t at = Load32(base, ctx.r3.u32 + 136);
       if (at + 1 < 32) {
-        ctx.r3.u64 = p_r3;
-        ctx.r4.u64 = p_r4;
-        ctx.r5.u64 = p_r5;
-        ctx.r6.u64 = p_r6;
-        ctx.r7.u64 = p_r7;
-        ctx.r8.u64 = p_r8;
-        ctx.r9.u64 = p_r9;
         const uint32_t sp0 = ctx.r1.u32;
         Differential(g_dispatch, ctx, base, ScanOriginal,
-                     {{sp0 - 368, 4}, {sp0 - 288, 80}, {sp0 + 84, 4}, {uint32_t(p_r3) + 136, 4},
-                      {Load32(base, uint32_t(p_r3) + 128) + (at << 4), 16}},
+                     {{sp0 - 368, 4}, {sp0 - 288, 80}, {sp0 + 84, 4}, {ctx.r3.u32 + 136, 4},
+                      {Load32(base, ctx.r3.u32 + 128) + (at << 4), 16}},
                      ScanSame, ScanNative);
-        return ctx.r3.u64;
+        return;
       }
     }
-    return ScanDispatch(ctx, base, p_r3,
-                        {uint32_t(p_r3), uint32_t(p_r4), uint32_t(p_r5), uint32_t(p_r6), uint32_t(p_r7),
-                         uint32_t(p_r8), uint32_t(p_r9)});
+    ScanNative(ctx, base);
+    return;
   }
 #endif
-  return __orig_fast_sub_83594868(ctx, base, p_r3, p_r4, p_r5, p_r6, p_r7, p_r8, p_r9);
+  __imp__sub_83594868(ctx, base);
 }
 
-namespace gtav {
-
-void NativeAnimCopy(PPCContext& ctx, uint8_t* base) {
+REX_HOOK_RAW(sub_83449860) {
 #if defined(__aarch64__)
   if (Enabled(REXCVAR_GET(gtav_nr_anim_copy)) && AnimCopyRunnable(base, ctx.r3.u32)) {
     if (CheckNow()) [[unlikely]] {
@@ -3924,7 +3891,6 @@ void NativeAnimCopy(PPCContext& ctx, uint8_t* base) {
   __imp__sub_83449860(ctx, base);
 }
 
-}  // namespace gtav
 
 #if defined(__aarch64__)
 
@@ -4046,7 +4012,9 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
   if (flags & 0x30) {
     const simde__m128 a = ScanGuestPs(base, kMixFilterArg);
     const simde__m128 b = simde_mm_mul_ps(ScanGuestPs(base, voice), ScanGuestPs(base, kMixFilterScale));
-    __fast_sub_82210100(ctx, base, simde_mm_castps_si128(a), simde_mm_castps_si128(b));
+    simde_mm_store_ps(ctx.v1.f32, a);
+    simde_mm_store_ps(ctx.v2.f32, b);
+    sub_82210100(ctx, base);
     ctx.fpscr.enableFlushMode();
     const simde__m128 v1 = simde_mm_load_ps(ctx.v1.f32);
     const simde__m128 v0 = MixSplat(v1, 0), v13 = MixSplat(v1, 1);
@@ -4133,7 +4101,7 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
       v126 = simde_mm_mul_ps(v126, minus);
       v124 = simde_mm_mul_ps(v124, minus);
     }
-    r3 = __fast_sub_831C86F8(ctx, base, target, sp);
+    r3 = CallGuest<sub_831C86F8>(ctx, base, sp, target);
     ctx.fpscr.enableFlushMode();
     ScanPut32Card(base, target + 180, Load32(base, target + 180) + 1);
     if (Host(base, target + 200)[0]) {
@@ -4292,7 +4260,7 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   simde__m128 row = simde_mm_sub_ps(row_x, MixSplat(mid, 1));
   const int32_t columns = x1 - x0, rows = y1 - y0;
   if (columns > int32_t(kHizMaxColumns)) {
-    __orig_fast_sub_83161530(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64);
+    __imp__sub_83161530(ctx, base);
     return;
   }
   simde__m128 column_ok[kHizMaxColumns];
@@ -4344,9 +4312,7 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
 
 inline bool HizRunnable(const PPCContext& ctx) { return ((ctx.r1.u32 - 1056) & 15) == 0; }
 
-void HizOriginal(PPCContext& ctx, uint8_t* base) {
-  __orig_fast_sub_83161530(ctx, base, ctx.r3.u64, ctx.r4.u64, ctx.r5.u64);
-}
+void HizOriginal(PPCContext& ctx, uint8_t* base) { __imp__sub_83161530(ctx, base); }
 
 bool HizSame(const PPCContext& a, const PPCContext& b) {
   return std::memcmp(a.v1.u8, b.v1.u8, 16) == 0 && a.r1.u64 == b.r1.u64;
@@ -4356,13 +4322,9 @@ bool HizSame(const PPCContext& a, const PPCContext& b) {
 
 #endif
 
-extern "C" void __fast_sub_83161530(PPCContext& __restrict ctx, uint8_t* base, uint64_t p_r3, uint64_t p_r4,
-                                    uint64_t p_r5) {
+REX_HOOK_RAW(sub_83161530) {
 #if defined(__aarch64__)
   if (Enabled(REXCVAR_GET(gtav_nr_hiz)) && HizRunnable(ctx)) [[likely]] {
-    ctx.r3.u64 = p_r3;
-    ctx.r4.u64 = p_r4;
-    ctx.r5.u64 = p_r5;
     if (CheckNow()) [[unlikely]] {
       Differential(g_hiz, ctx, base, HizOriginal, {}, HizSame, Hiz83161530);
       return;
@@ -4371,5 +4333,5 @@ extern "C" void __fast_sub_83161530(PPCContext& __restrict ctx, uint8_t* base, u
     return;
   }
 #endif
-  __orig_fast_sub_83161530(ctx, base, p_r3, p_r4, p_r5);
+  __imp__sub_83161530(ctx, base);
 }
