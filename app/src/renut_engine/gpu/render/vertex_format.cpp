@@ -982,6 +982,21 @@ void OppositeFloats(const u8 *a, const u8 *b, const u8 *c, u8 *out, u32 count) {
 }
 
 void OppositeHalves(const u8 *a, const u8 *b, const u8 *c, u8 *out, u32 count) {
+#if defined(__aarch64__)
+  if (count == 4) {
+    const uint16x4_t ha = vreinterpret_u16_u8(vld1_u8(a)), hb = vreinterpret_u16_u8(vld1_u8(b)),
+                     hc = vreinterpret_u16_u8(vld1_u8(c)), top = vdup_n_u16(0x7C00u);
+    const uint16x4_t special = vorr_u16(vorr_u16(vceq_u16(vand_u16(ha, top), top), vceq_u16(vand_u16(hb, top), top)),
+                                        vceq_u16(vand_u16(hc, top), top));
+    if (!vget_lane_u64(vreinterpret_u64_u16(special), 0)) {
+      const float32x4_t sum = vsubq_f32(vaddq_f32(vcvt_f32_f16(vreinterpret_f16_u16(ha)),
+                                                  vcvt_f32_f16(vreinterpret_f16_u16(hb))),
+                                        vcvt_f32_f16(vreinterpret_f16_u16(hc)));
+      vst1_u8(out, vreinterpret_u8_f16(vcvt_f16_f32(sum)));
+      return;
+    }
+  }
+#endif
   for (u32 i = 0; i < count; ++i)
     StoreAt<u16>(out, i,
                  FloatToHalf(HalfToFloat(LoadAt<u16>(a, i)) + HalfToFloat(LoadAt<u16>(b, i)) -
