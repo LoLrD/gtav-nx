@@ -9580,19 +9580,20 @@ REXCVAR_DEFINE_BOOL(renut_fetch_lead_bytes, true, "Renut",
 REXCVAR_DEFINE_BOOL(gtav_renut_resolve_vertex_fetch, true, "GTAV/Renut",
                     "A vertex shader that reads a resolve destination's memory by address (GTA V's tiled lighting its "
                     "80x45 tile classes, its rain the particle state) gets the resolve's texels there, in the guest's "
-                    "layout and its fetch's byte order. false: guest memory, which no resolve writes (no sun, no rain)")
+                    "layout and the resolve's byte order. false: guest memory, which no resolve writes (no sun, no rain)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 struct FetchResolve {
   u32 va, base, bytes;
 };
-constexpr u32 kFetchResolveCount = 16;
+constexpr u32 kFetchResolveCount = 32;
 FetchResolve g_fetch_resolves[kFetchResolveCount] = {};
 u32 g_fetch_resolve_count = 0, g_fetch_resolve_next = 0;
 
 bool FetchResolveTexture(const HostTexture *d) {
   return d && d->texture && d->gpu_written && d->dimension == TextureDimension::Tex2D && !d->stacked && d->base_page &&
-         d->guest_format == GpuTextureFormat::Fmt16_16_16_16_Float &&
+         (d->guest_format == GpuTextureFormat::Fmt16_16_16_16_Float ||
+          d->guest_format == GpuTextureFormat::Fmt16_16_16_16_Expand) &&
          d->host_format == plume::RenderFormat::R16G16B16A16_FLOAT && d->width <= 0xFFFFu && d->height <= 0xFFFFu;
 }
 
@@ -9924,7 +9925,7 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
         cmd->setComputeDescriptorSet(set.get(), 1);
         const u32 push[8] = {texture_slot,
                              t.width | t.height << 16,
-                             FetchResolvePitch(t) | u32(FetchResolveTiled(t)) << 16 | c.endian << 17,
+                             FetchResolvePitch(t) | u32(FetchResolveTiled(t)) << 16 | ((t.desc[1] >> 6) & 3u) << 17,
                              u32(region) + at + c.lead + c.resolved_base - guest,
                              guest > c.resolved_base ? guest - c.resolved_base : 0u,
                              end - c.resolved_base,
