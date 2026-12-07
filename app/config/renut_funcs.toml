@@ -28,8 +28,8 @@
 "0x826C9568" = {}
 "0x826C9590" = {}
 "0x827DDF88" = {}
-"0x828CA2C8" = {}
-"0x829ED654" = {}
+"0x828CA2C8" = { share_registers = true }
+"0x829ED654" = { share_registers = true }
 "0x829FF2F0" = {}
 "0x82B51B00" = {}
 "0x82C6C3F8" = {}
