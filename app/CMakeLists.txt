@@ -295,6 +295,9 @@ list(APPEND RENUT_SOURCES icon/app.rc)
 else()
     add_executable(renut ${RENUT_SOURCES})
 endif()
+if(APPLE)
+    set_target_properties(renut PROPERTIES OUTPUT_NAME gtav)
+endif()
 
 # Port 193 (TFU-nx's): the build stamp header, rewritten on every build when its text changes (a custom target with no
 # output runs every time; the script leaves the header alone when the commit is the same).
