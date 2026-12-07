@@ -20232,6 +20232,7 @@ struct ResolveReadback {
   u32 guest_pa;
   u32 offset;
   u32 words;
+  u32 endian;
 };
 constexpr u32 kReadbackStride = 512, kReadbackCount = 16;  // D3D12: 512-byte placement, 256-byte rows
 std::vector<ResolveReadback> g_resolve_readbacks[kFramesInFlight];
@@ -20253,6 +20254,14 @@ REXCVAR_DEFINE_BOOL(ssasr_resolve_readback_small, true, "SSASR/GPU",
 struct SmallReadback {
   u32 guest_pa, offset, width, height, desc0, desc1;
 };
+u32 GuestEndianWord(u32 v, u32 endian) {
+  switch (endian) {
+  case 1: return ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);  // 8in16
+  case 2: return __builtin_bswap32(v);                                // 8in32
+  case 3: return (v << 16) | (v >> 16);                               // 16in32
+  default: return v;
+  }
+}
 constexpr u32 kSmallReadbackStride = 16 * 256, kSmallReadbackCount = 4;  // 16 rows of 64 texels (256-byte rows)
 std::vector<SmallReadback> g_small_readbacks[kFramesInFlight];
 plume::RenderBuffer *g_small_readback_buffer[kFramesInFlight] = {};  // kept until exit
@@ -20303,12 +20312,7 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
         for (u32 x = 0; x < r.width; ++x) {
           u32 v;
           std::memcpy(&v, data + r.offset + y * 256u + x * 4u, 4);
-          switch (endian) {
-          case 1: v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu); break;  // 8in16
-          case 2: v = __builtin_bswap32(v); break;                                // 8in32
-          case 3: v = (v << 16) | (v >> 16); break;                               // 16in32
-          default: break;
-          }
+          v = GuestEndianWord(v, endian);
           const u32 at = tiled ? TiledOffset2D(x, y, pitch, 2) : (y * pitch + x) * 4u;
           std::memcpy(guest + at, &v, 4);
         }
@@ -20328,7 +20332,8 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
 
 bool ReadbackDestination(const HostTexture *dest) {
   return banjo::renut_gpu::ResolveReadbackOn() && dest && dest->width == 1 && dest->height == 1 &&
-         (dest->host_format == plume::RenderFormat::R32_FLOAT || dest->host_format == plume::RenderFormat::R32G32_FLOAT);
+         (dest->host_format == plume::RenderFormat::R32_FLOAT || dest->host_format == plume::RenderFormat::R32G32_FLOAT ||
+          dest->host_format == plume::RenderFormat::R16G16B16A16_FLOAT);
 }
 
 void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level) {
@@ -20382,7 +20387,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
         sasrt::gpu_round::Count(sasrt::gpu_round::kFenceFlush);
       else
         banjo::renut_gpu::record::FlushL2(cmd);
-      list.push_back({dest->base_page << 12, offset, 1});
+      list.push_back({dest->base_page << 12, offset, 1, 2});
       sasrt::gpu_round::Count(sasrt::gpu_round::kTexelReadback);
       g_bound.pipeline = nullptr;
       g_bound.framebuffer = nullptr;
@@ -20392,12 +20397,13 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
 #endif
   TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
   const plume::RenderBox box(0, 0, 1, 1);
-  const u32 words = dest->host_format == plume::RenderFormat::R32G32_FLOAT ? 2 : 1;
+  const bool halves = dest->host_format == plume::RenderFormat::R16G16B16A16_FLOAT;
+  const u32 words = dest->host_format == plume::RenderFormat::R32_FLOAT ? 1 : 2;
   s.command_list->copyTextureRegion(
       plume::RenderTextureCopyLocation::PlacedFootprint(buffer, dest->host_format, 1, 1, 1, 64 / words, offset),
       plume::RenderTextureCopyLocation::Subresource(dest->texture.get()), 0, 0, 0, &box);
   TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
-  list.push_back({dest->base_page << 12, offset, words});
+  list.push_back({dest->base_page << 12, offset, words, halves ? (dest->desc[1] >> 6) & 3u : 2u});
   g_bound.framebuffer = nullptr;  // the copy ends any render pass
 }
 
@@ -20414,7 +20420,7 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
       std::memcpy(bits, data + r.offset, r.words * 4);
       if (u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa)) {
         for (u32 i = 0; i < r.words; ++i) {
-          const u32 big = __builtin_bswap32(bits[i]);
+          const u32 big = GuestEndianWord(bits[i], r.endian);
           std::memcpy(guest + i * 4, &big, 4);
         }
       }
