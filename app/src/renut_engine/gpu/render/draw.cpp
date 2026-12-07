@@ -20489,17 +20489,18 @@ REXCVAR_DEFINE_BOOL(renut_resolve_readback_r8, true, "Renut",
                     "A resolve into a small 8-bit texture (at most 128x128, at 1x) is also copied back to guest memory "
                     "when its frame's GPU work is done, where the game's CPU reads it (GTA V saves the map's fog of war "
                     "from there); when the CPU wrote that memory since, the texture is read from memory again (a loaded "
-                    "save's fog). false: kept on the host only")
+                    "save's fog) and the copies queued before that are dropped. false: kept on the host only")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 constexpr u32 kByteReadbackSide = 128, kByteReadbackRow = kByteReadbackSide * 8,
               kByteReadbackStride = kByteReadbackSide * kByteReadbackRow, kByteReadbackCount = 4;
 struct ByteReadback {
-  u32 guest_pa, offset, width, height, desc0, desc1, texel_bytes, channel;
+  u32 guest_pa, offset, width, height, desc0, desc1, texel_bytes, channel, cpu_writes;
 };
 std::vector<ByteReadback> g_byte_readbacks[kFramesInFlight];
 plume::RenderBuffer *g_byte_readback_buffer[kFramesInFlight] = {};
 std::unordered_map<u32, std::vector<u8>> g_byte_readback_shadows;
 std::unordered_set<u32> g_byte_readback_cpu_written;
+std::unordered_map<u32, u32> g_byte_readback_cpu_writes;
 uint64_t g_byte_readbacks_done = 0;
 u32 ByteReadbackTexelBytes(plume::RenderFormat format) {
   switch (format) {
@@ -20540,7 +20541,8 @@ void QueueByteReadbackLocked(VideoState &s, HostTexture *dest) {
       plume::RenderTextureCopyLocation::Subresource(dest->texture.get()), 0, 0, 0, &box);
   TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
   const ByteReadback entry{guest_pa,      offset,        dest->width, dest->height,
-                           dest->desc[0], dest->desc[1], texel_bytes, dest->view_swap_red_blue ? 2u : 0u};
+                           dest->desc[0], dest->desc[1], texel_bytes, dest->view_swap_red_blue ? 2u : 0u,
+                           g_byte_readback_cpu_writes[guest_pa]};
   if (same != list.end())
     *same = entry;
   else
@@ -20558,10 +20560,16 @@ u8 ByteReadbackTexel(const ByteReadback &r, const u8 *texel) {
 void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
   static constexpr u32 kSwap[4] = {0, 1, 3, 2};
   u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
+  u32 &cpu_writes = g_byte_readback_cpu_writes[r.guest_pa];
+  if (r.cpu_writes != cpu_writes)
+    return;
   std::vector<u8> &shadow = g_byte_readback_shadows[r.guest_pa];
   if (!shadow.empty() && std::memcmp(guest, shadow.data(), shadow.size()) != 0) {
     g_byte_readback_cpu_written.insert(r.guest_pa);
     g_byte_readback_shadows.erase(r.guest_pa);
+    ++cpu_writes;
+    ++g_texture_epoch;
+    BumpTexturePage(r.guest_pa >> 12);
     return;
   }
   const u32 pitch = std::max<u32>(((r.desc0 >> 22) & 0x1FFu) * 32u, r.width);
@@ -20907,6 +20915,7 @@ bool ResolveReadbackOverwrittenLocked(u32 guest_pa) {
   if (!written && it != detail::g_byte_readback_shadows.end() &&
       std::memcmp(GuestPhysicalPtr<u8>(guest_pa), it->second.data(), it->second.size()) != 0) {
     detail::g_byte_readback_shadows.erase(it);
+    ++detail::g_byte_readback_cpu_writes[guest_pa];
     written = true;
   }
   if (!written)
