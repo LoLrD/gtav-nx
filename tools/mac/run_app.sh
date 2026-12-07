@@ -19,7 +19,8 @@ cd "$BUILD"
 export DYLD_LIBRARY_PATH="$BUILD/vulkan/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 export VK_DRIVER_FILES="$BUILD/vulkan/share/vulkan/icd.d/MoltenVK_icd.json"
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
-./renut "--log_file=$RUN/$NAME.log" --audio_mute=true --headless=true --fullscreen=false "--game_data_root=$DATA/game" \
+./renut "--log_file=$RUN/$NAME.log" --audio_mute=true --headless=true --fullscreen=false \
+  "--window_hidden=${WINDOW_HIDDEN:-true}" "--game_data_root=$DATA/game" \
   "--update_data_root=$DATA/update" "--user_data_root=$DATA/user" --log_file_writer=false "$@" \
   > "$RUN/stdout.txt" 2> "$RUN/stderr.txt" &
 PID=$!

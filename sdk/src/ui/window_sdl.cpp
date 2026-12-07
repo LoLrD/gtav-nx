@@ -42,6 +42,9 @@
 
 REXCVAR_DEFINE_BOOL(window_start_minimized, false, "UI",
                     "Minimize the game window right after it opens (automated test runs)");
+REXCVAR_DEFINE_BOOL(window_hidden, false, "UI",
+                    "Keep the game window hidden: made but never shown, the game in the Dock only (automated test "
+                    "runs)");
 
 namespace rex::ui {
 
@@ -186,7 +189,8 @@ bool WindowSDL::OpenImpl() {
   // desired state so a reopened window comes back with the state it had.
   ApplyTextInputActiveNow();
   ApplyCursorVisibilityNow();
-  SDL_ShowWindow(sdl_window_);
+  if (!REXCVAR_GET(window_hidden))
+    SDL_ShowWindow(sdl_window_);
 
   // Actualize state for the common Window code. Listener dispatch is handled
   // by Window::Open after OpenImpl returns; these only record initial state.
