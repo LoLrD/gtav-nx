@@ -221,6 +221,8 @@ struct VideoState {
   std::unique_ptr<plume::RenderShader> resolve_copy_ps;  // banjo-nx (2026-10-18): DrawResolveCopy
   std::unique_ptr<plume::RenderShader> stencil_from_colour_ps;  // port 550: EdramStencilFromColourLocked
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_copy_pipelines;  // by format
+  std::unique_ptr<plume::RenderShader> resolve_linear_view_ps;
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_linear_view_pipelines;
   // halo3-nx (2026-11-03): SyncColorViewLocked's, by the target's format.
   std::unique_ptr<plume::RenderShader> view_fp10_encode_ps;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> view_fp10_encode_pipelines;

@@ -1670,6 +1670,96 @@ void CopyStackedResolve(HostTexture &t, HostTexture &source) {
               source.width, source.height, t.guest_va);
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_resolve_linear_view, false, "GTAV/Renut",
+                    "A colour resolve into a tiled texture, read through another header of the same memory that is "
+                    "not tiled (the same format, size and pitch, 4 bytes a texel, whole 32x32 tiles, at 1x): the "
+                    "reader gets a texture of its own, drawn from the resolve after each one with the texels in the "
+                    "order the tiled write leaves them in memory. GTA V resolves its 128x128 32_FLOAT water height "
+                    "map tiled from a picture its shader has permuted beforehand, and every reader takes it row by "
+                    "row. false: the reader samples the resolve's picture as it is (the sea grows spikes)")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+
+HostTexture *LinearResolveSource(u32 texture_va, const TextureFetch &fetch, const u32 desc[6]) {
+  static const bool on = REXCVAR_GET(gtav_renut_resolve_linear_view);
+  if (!on || fetch.Tiled() || fetch.Dimension() != TextureDimension::Tex2D || fetch.Stacked() ||
+      g_resolve_targets.empty())
+    return nullptr;
+  auto it = g_resolve_targets.find(fetch.BasePage());
+  if (it == g_resolve_targets.end() || !it->second)
+    return nullptr;
+  HostTexture *source = it->second;
+  constexpr u32 kPitchBits = 0x7FC00000u;
+  if (!source->texture || source->guest_va == texture_va || !(source->desc[0] >> 31) ||
+      !SameData(source->desc, desc) || ((source->desc[0] ^ desc[0]) & kPitchBits) != 0 || source->words ||
+      source->stacked || source->mip_levels != 1 || source->scale.code != 0 || source->info.block_size != 1 ||
+      source->info.guest_block_bytes != 4 || source->width != fetch.PitchTexels() || (source->width & 31u) != 0 ||
+      (source->height & 31u) != 0)
+    return nullptr;
+  const HostTexture *own = FindHostTextureLocked(texture_va);
+  if (own && own->gpu_written)
+    return nullptr;
+  return source;
+}
+
+void CopyLinearResolve(HostTexture &t, HostTexture &source) {
+  if (t.uploaded && t.copied_resolve == source.color_resolve_seq)
+    return;
+  auto &s = State();
+  plume::RenderCommandList *cmd = s.command_list;
+  if (!cmd || !s.resolve_linear_view_ps)
+    return;
+  auto &pipeline = s.resolve_linear_view_pipelines[uint32_t(t.host_format)];
+  if (!pipeline) {
+    plume::RenderGraphicsPipelineDesc pdesc;
+    pdesc.pipelineLayout = s.utility_layout.get();
+    pdesc.vertexShader = s.present_vs.get();
+    pdesc.pixelShader = s.resolve_linear_view_ps.get();
+    pdesc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+    pdesc.cullMode = plume::RenderCullMode::NONE;
+    pdesc.renderTargetCount = 1;
+    pdesc.renderTargetFormat[0] = t.host_format;
+    pdesc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+    pdesc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
+    pipeline = s.device->createGraphicsPipeline(pdesc);
+    if (!pipeline)
+      return;
+    pipeline->setName("renut resolve linear view");
+  }
+  if (!t.copy_framebuffer) {
+    const plume::RenderTexture *targets[] = {t.texture.get()};
+    t.copy_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(targets, 1));
+    if (!t.copy_framebuffer)
+      return;
+  }
+  const uint32_t source_slot = Level0Slot(source);
+  if (source_slot == kInvalidDescriptor)
+    return;
+  TransitionTextureLocked(&source, plume::RenderTextureLayout::SHADER_READ);
+  TransitionTextureLocked(&t, plume::RenderTextureLayout::COLOR_WRITE);
+  cmd->setFramebuffer(t.copy_framebuffer.get());
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(t.alloc_width), float(t.alloc_height)));
+  cmd->setScissors(plume::RenderRect(0, 0, int32_t(t.alloc_width), int32_t(t.alloc_height)));
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setPipeline(pipeline.get());
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  UtilityPush push{};
+  const u32 tiles = t.width >> 5;
+  std::memcpy(&push.param0, &tiles, 4);
+  push.texture_index = source_slot;
+  push.sampler_index = kPointClampSamplerSlot;
+  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  cmd->drawInstanced(3, 1, 0, 0);
+  TransitionTextureLocked(&t, plume::RenderTextureLayout::SHADER_READ);
+  ForgetBoundGraphicsStateLocked();
+  t.copied_resolve = source.color_resolve_seq;
+  t.uploaded = true;
+  static uint32_t logged = 0;
+  if (logged++ < 8)
+    RGPU_INFO("[gtav] texture {:08X} ({}x{}, not tiled) drawn from the tiled resolve destination {:08X} of its memory "
+              "in memory order (gtav_renut_resolve_linear_view)", t.guest_va, t.width, t.height, source.guest_va);
+}
+
 // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): colour formats a converting draw writes and
 // reads exactly (render/draw.cpp has the same list). renut-ultimate (port 76): with R10G10B10A2_UNORM, 2_10_10_10's host
 // format since port 75 (renut_format_10bit_exact; R16G16B16A16_UNORM, in blur-nx's list, before it).
@@ -2687,7 +2777,13 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
   // 2^adjust). Counted, so a log shows whether the game uses it (the "[renut] exponent adjust" line).
   if (const int adjust = fetch.ExpAdjust())
     banjo::renut_gpu::CountExpAdjust(adjust);
-  if (HostTexture *resolved = ResolvedAlias(texture_va, fetch, desc)) {
+  HostTexture *linear_source = LinearResolveSource(texture_va, fetch, desc);
+  if (linear_source) {
+    linear_source->has_linear_alias = true;
+    if (linear_source->handed_from || linear_source->held_current)
+      linear_source = nullptr;
+  }
+  if (HostTexture *resolved = linear_source ? nullptr : ResolvedAlias(texture_va, fetch, desc)) {
     resolved->used_frame = g_frame;
     if (resolved->words) {
       banjo::renut_gpu::CountDepthFloatSampled();  // banjo-nx (2026-10-18): a depth resolve's float target sampled
@@ -2797,11 +2893,18 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     Retire(*slot);
     slot.reset();
   }
+  if (slot && !slot->gpu_written &&
+      (linear_source ? !slot->render_target || slot->host_format != linear_source->host_format ||
+                           slot->view_swap_red_blue != linear_source->view_swap_red_blue
+                     : slot->render_target)) {
+    Retire(*slot);
+    slot.reset();
+  }
   if (!slot) {
     // banjo-nx (2026-10-18, the colour flashes): memory a resolve wrote, sampled as other data than the resolve's
     // (ResolvedAlias said no) and not as its depth words: this texture is made from guest memory, which only has what
     // the CPU wrote there.
-    if (!depth_source && !stacked_source) {
+    if (!depth_source && !stacked_source && !linear_source) {
       auto it = g_resolve_targets.find(fetch.BasePage());
       if (it != g_resolve_targets.end() && it->second && it->second->texture) {
         static uint32_t logged = 0;
@@ -2816,8 +2919,10 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     slot = std::make_unique<HostTexture>();
     slot->guest_va = texture_va;
     std::memcpy(slot->desc, desc, sizeof(desc));
-    if (!Create(*slot, fetch, false, stacked_source ? stacked_source->host_format : plume::RenderFormat::UNKNOWN,
-                stacked_source ? stacked_source->view_swap_red_blue : false, scale)) {
+    const HostTexture *format_source = stacked_source ? stacked_source : linear_source;
+    if (!Create(*slot, fetch, linear_source != nullptr,
+                format_source ? format_source->host_format : plume::RenderFormat::UNKNOWN,
+                format_source ? format_source->view_swap_red_blue : false, scale)) {
       static uint32_t logged = 0;
       if (logged++ < 16) {
         RGPU_WARN("Texture {:08X}: format {} {}x{}x{} not supported", texture_va,
@@ -2870,6 +2975,9 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     CopyDepthWords(t, *depth_source);
   } else if (stacked_source && !t.gpu_written) {
     CopyStackedResolve(t, *stacked_source);  // asura-nx
+  } else if (linear_source && !t.gpu_written) {
+    linear_source->used_frame = g_frame;
+    CopyLinearResolve(t, *linear_source);
   } else if (!t.gpu_written && t.checked_frame != g_frame) {
     t.checked_frame = g_frame;
     if (!fetch.Tiled()) {
@@ -2930,7 +3038,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
   if (fx) {
     fx->transition[0] = &t;
     fx->float_sampled = t.words != nullptr;
-    fx->slot_texture = !depth_source && !stacked_source;  // banjo-nx (2026-10-27): RefreshBindingLocked's
+    fx->slot_texture = !depth_source && !stacked_source && !linear_source;  // banjo-nx (2026-10-27): RefreshBindingLocked's
   }
   binding.dimension = t.dimension;
   const bool want_srgb = !(t.handed_from || t.held_current) &&

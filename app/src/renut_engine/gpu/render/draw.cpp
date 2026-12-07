@@ -25226,6 +25226,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           S4CaptureNote("path: skipped (the same resolve of an unchanged source is in the destination already)");
       } else if (fits && slice == 0 && z == 0 && dest_level == 0 && exp_bias == 0 && !fused_from &&  // port 507
                  !dest->has_stacked_alias &&  // asura-nx: its stacked alias copies from the image (key on only)
+                 !dest->has_linear_alias &&
                  HandOverResolveLocked(surface, dest, src, dest_x, dest_y, false)) {
         // kameo-nx (2026-11-03, banjo_deko3d_color_handover): left in the target's image; the target stays bound
         // (banjo_deko3d_resolve_keeps_target): nothing was drawn and no target changed.
@@ -25528,10 +25529,10 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
         TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
         // asura-nx (asura_renut_stacked_resolve_alias, textures.cpp): what its stacked alias copies from.
         static const bool stacked_alias_on = REXCVAR_QUERY(bool, asura_renut_stacked_resolve_alias);
-        if (stacked_alias_on) [[unlikely]] {
+        if (stacked_alias_on || dest->has_linear_alias) [[unlikely]] {
           static uint64_t g_color_resolve_seq = 0;
           dest->color_resolve_seq = ++g_color_resolve_seq;
-          if (dest->has_stacked_alias) {
+          if (dest->has_stacked_alias || dest->has_linear_alias) {
             ++g_texture_epoch;
             BumpTexturePage(dest->base_page);
           }

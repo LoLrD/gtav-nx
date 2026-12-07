@@ -153,6 +153,7 @@ struct HostTexture {
   // StackedResolveSource); the stacked texture's per-layer views and framebuffers for the copy draw.
   uint64_t color_resolve_seq = 0;
   bool has_stacked_alias = false;
+  bool has_linear_alias = false;
   std::vector<std::unique_ptr<plume::RenderTextureView>> stacked_layer_views;
   std::vector<std::unique_ptr<plume::RenderFramebuffer>> stacked_layer_framebuffers;
   // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the signature of the last resolve into it (render/draw.cpp), 0 once
