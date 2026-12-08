@@ -668,9 +668,6 @@ def main():
     taken = address_taken(a.gen, a.image, starts, bodies)
     # banjo-nx (2026-10-15): gotos to tools/loop_locals.py's border stubs are followed to their real target first
     # (dead_ctx_defs.resolve_stubs): parse_function took them for edges to the instruction after the stubs.
-    parsed = {addr: parse_function(lines) for addr, (_, lines) in bodies.items()}
-    for addr, (_, lines) in bodies.items():
-        dcd.fix_named_calls(parsed[addr], dcd.chunks_of(lines), named, hooked_named)
     # A call through the hook of a hand-written native (SASRT_HOT_HOOK_NATIVE: memcpy, memset, memmove, the Direct3D
     # constant writers) reads what the original reads: the native takes its arguments, and its guard compares the
     # return and non-volatile registers the two runs produce. Such a call counts as a call of the original. Every
@@ -680,17 +677,13 @@ def main():
     hand = os.path.join(ROOT, 'app', 'src', 'cpu', 'hot', 'hand.txt')
     natives = set(int(m.group(1), 16) for m in re.finditer(r'^([0-9A-Fa-f]{8})\b',
                                                              open(hand, encoding='utf-8').read(), re.M))
-    for nodes in parsed.values():
-        for node in nodes:
-            if node.call and not node.call[1] and node.call[0] in natives:
-                node.call = (node.call[0], True)
     # sasrt-nx (2026-11-11, port 74; its idea 37; sasrt-nx's round A audit, finding 5): a call through the hook of a
     # localized copy (app/src/cpu/hot/localized.txt, localized_bulk.txt) runs the copy, made from this tree's own
     # statements of the function, or the original: it reads what the original reads and writes what it writes, less the
     # write-backs this analysis finds dead. Such a call counts as a call of the original, for the functions nothing else
     # names or hooks (not in `taken`: an app hook or hand native is named in its source). SASRT_LIVE_OUT_LISTS_NAMED=1:
     # unknown, as before.
-    copies_known = 0
+    copies = None
     if os.environ.get('SASRT_LIVE_OUT_LISTS_NAMED', '0') != '1':
         listed = set()
         for path in COPY_LISTS:
@@ -702,96 +695,143 @@ def main():
             except OSError:
                 pass
         copies = {addr for addr in listed if addr in starts and addr not in taken}
-        for nodes in parsed.values():
+    if MID_ASM_HOOKS is None:
+        load_mid_asm_hooks()
+    order = list(bodies)
+    index = {addr: k for k, addr in enumerate(order)}
+    cache = {}
+
+    def prepared(addr):
+        if addr not in cache:
+            lines = bodies[addr][1]
+            nodes = parse_function(lines)
+            dcd.fix_named_calls(nodes, dcd.chunks_of(lines), named, hooked_named)
             for node in nodes:
-                if node.call and not node.call[1] and node.call[0] in copies:
+                if node.call and not node.call[1] and node.call[0] in natives:
                     node.call = (node.call[0], True)
-                    copies_known += 1
-        print('leaf_dead_stores: %d calls through %d localized copies\' hooks counted as calls of the original' % (
-            copies_known, len(copies)))
-    print('leaf_dead_stores: %d functions, %d guest instructions; %d functions have an address outside direct calls' % (
-        len(parsed), sum(len(v) for v in parsed.values()), len(taken)))
-    reasons = collections.Counter(r for why in taken.values() for r in why)
-    print('  found as: ' + ', '.join('%s %d' % kv for kv in reasons.most_common()))
+            known = 0
+            if copies is not None:
+                for node in nodes:
+                    if node.call and not node.call[1] and node.call[0] in copies:
+                        node.call = (node.call[0], True)
+                        known += 1
+            cache[addr] = nodes, known
+        return cache[addr]
 
-    # 1. UE: the registers a function may read before writing them, through its callees, to a fixed point.
-    summary = {}
-    for addr, nodes in parsed.items():
-        undefined = forward_undefined(nodes)
-        local = 0
-        calls = []
-        for node, state in zip(nodes, undefined):
-            local |= node.use & state
-            if node.call:
-                calls.append((node.call, state))
-        summary[addr] = (local, calls)
-    ue = {addr: s[0] for addr, s in summary.items()}
-    callers_of = collections.defaultdict(set)
-    for addr, (_, calls) in summary.items():
-        for (callee, known), _ in calls:
-            callers_of[callee].add(addr)
-    work = set(summary)
-    while work:
-        addr = work.pop()
-        local, calls = summary[addr]
-        new = local
-        for (callee, known), state in calls:
-            new |= (ue.get(callee, ALL) if known else ALL) & state
-        if new != ue[addr]:
-            ue[addr] = new
-            work |= callers_of[addr]
-
-    # 2. Per call site: live after it, as (A, T): A with nothing live at the caller's exits, T the registers that can
-    #    reach an exit unwritten. Live after = A | (LiveOut(caller) & T).
-    def use_of(node):
-        if node.call:
-            callee, known = node.call
-            return node.use | (ue.get(callee, ALL) if known else ALL)
-        return node.use
-
-    sites = collections.defaultdict(list)          # callee -> [(caller, A, T)]
-    tails = collections.defaultdict(set)           # callee -> callers that tail-call it
-    direct = collections.Counter()
-    for addr, nodes in parsed.items():
+    def evaluate(item):
+        addr, values = item
+        nodes, known = prepared(addr)
+        if values is None:
+            undefined = forward_undefined(nodes)
+            local = 0
+            calls = []
+            for node, state in zip(nodes, undefined):
+                local |= node.use & state
+                if node.call:
+                    calls.append((node.call, state))
+            unknown = [node.call[0] for node in nodes if node.call and not node.call[1]]
+            lines = bodies[addr][1]
+            leaf = LEAF_STORE.findall('\n'.join(lines)) if any('REX_LEAF_' in l for l in lines) else None
+            return local, calls, len(nodes), known, len(nodes) == 4 and nodes[3].tail, unknown, leaf
         if not any(node.call for node in nodes):
-            continue
+            return None
+        ue_of = dict(zip((node.call[0] for node in nodes if node.call and node.call[1]), values))
+
+        def use_of(node):
+            if node.call:
+                callee, known = node.call
+                return node.use | (ue_of[callee] if known else ALL)
+            return node.use
+
         live_a = backward(nodes, use_of, 0)
         live_t = backward(nodes, lambda node: 0, ALL)
-        for i, node in enumerate(nodes):
+        found = []
+        for node in nodes:
             if not node.call:
                 continue
             callee, known = node.call
-            direct[callee] += 1
-            if not known:
-                continue
-            if node.tail:
-                tails[callee].add(addr)
-            if not node.tail or node.succ:
+            site = None
+            if known and (not node.tail or node.succ):
                 out_a = 0
                 out_t = ALL if (node.exit and not node.tail) else 0
                 for s in node.succ:
                     out_a |= live_a[s]
                     out_t |= live_t[s]
-                sites[callee].append((addr, out_a, out_t))
+                site = (out_a, out_t)
+            found.append((callee, known, node.tail, site))
+        return found
+
+    with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
+        # 1. UE: the registers a function may read before writing them, through its callees, to a fixed point.
+        summary = {}
+        thunks = set()
+        unknown_calls = set()
+        copies_known = instructions = 0
+        first = shards.map((addr, None) for addr in order)
+        leaves = {}
+        for addr, (local, calls, count, known, thunk, unknown, leaf) in zip(order, first):
+            summary[addr] = (local, calls)
+            leaves[addr] = leaf
+            instructions += count
+            copies_known += known
+            if thunk:
+                thunks.add(addr)
+            unknown_calls.update(unknown)
+        if copies is not None:
+            print('leaf_dead_stores: %d calls through %d localized copies\' hooks counted as calls of the original' % (
+                copies_known, len(copies)))
+        print('leaf_dead_stores: %d functions, %d guest instructions; %d functions have an address outside direct '
+              'calls' % (len(summary), instructions, len(taken)))
+        reasons = collections.Counter(r for why in taken.values() for r in why)
+        print('  found as: ' + ', '.join('%s %d' % kv for kv in reasons.most_common()))
+
+        ue = {addr: s[0] for addr, s in summary.items()}
+        callers_of = collections.defaultdict(set)
+        for addr, (_, calls) in summary.items():
+            for (callee, known), _ in calls:
+                callers_of[callee].add(addr)
+        work = set(summary)
+        while work:
+            addr = work.pop()
+            local, calls = summary[addr]
+            new = local
+            for (callee, known), state in calls:
+                new |= (ue.get(callee, ALL) if known else ALL) & state
+            if new != ue[addr]:
+                ue[addr] = new
+                work |= callers_of[addr]
+
+        # 2. Per call site: live after it, as (A, T): A with nothing live at the caller's exits, T the registers that
+        #    can reach an exit unwritten. Live after = A | (LiveOut(caller) & T).
+        found_sites = shards.map([(addr, tuple(ue.get(callee, ALL) for (callee, known), _ in summary[addr][1] if known))
+                                  for addr in order])
+    sites = collections.defaultdict(list)          # callee -> [(caller, A, T)]
+    tails = collections.defaultdict(set)           # callee -> callers that tail-call it
+    direct = collections.Counter()
+    for addr, found in zip(order, found_sites):
+        if found is None:
+            continue
+        for callee, known, tail, site in found:
+            direct[callee] += 1
+            if not known:
+                continue
+            if tail:
+                tails[callee].add(addr)
+            if site is not None:
+                sites[callee].append((addr, site[0], site[1]))
 
     # 3. LiveOut to a fixed point; ALL for every function with an address outside direct calls or with no caller.
     live_out = {}
-    for addr, nodes in parsed.items():
+    for addr in order:
         if addr in taken:
             live_out[addr] = ALL
         elif not direct[addr]:
             # Nobody calls it directly and its address is nowhere: a jump thunk whose callers the generator sends
             # straight to the target (thunk_calls.py) is unreached and passes nothing on; anything else might be
             # reached in a way this analysis cannot see.
-            thunk = len(nodes) == 4 and nodes[3].tail
-            live_out[addr] = 0 if thunk else ALL
+            live_out[addr] = 0 if addr in thunks else ALL
         else:
             live_out[addr] = 0
-    unknown_calls = set()
-    for addr, nodes in parsed.items():
-        for node in nodes:
-            if node.call and not node.call[1]:
-                unknown_calls.add(node.call[0])
     for addr in unknown_calls:
         if addr in live_out:
             live_out[addr] = ALL
@@ -802,7 +842,7 @@ def main():
     for callee, callers in tails.items():
         for caller in callers:
             callees_of[caller].add(callee)
-    work = set(addr for addr in parsed if live_out[addr] != ALL)
+    work = set(addr for addr in order if live_out[addr] != ALL)
     while work:
         addr = work.pop()
         if live_out[addr] == ALL:
@@ -818,8 +858,8 @@ def main():
 
     # Why the leaf functions' callers keep everything: the first reason found per leaf.
     why = collections.Counter()
-    for addr, (path, lines) in bodies.items():
-        if not any('REX_LEAF_' in l for l in lines):
+    for addr in bodies:
+        if leaves[addr] is None:
             continue
         if live_out[addr] != ALL:
             why['analysed'] += 1
@@ -849,8 +889,7 @@ def main():
     rewrite = {}
     for addr, (path, lines) in bodies.items():
         keep = live_out[addr] | ALWAYS | ~VOLATILE
-        text = '\n'.join(lines)
-        found = LEAF_STORE.findall(text)
+        found = leaves[addr]
         if not found:
             continue
         stores += len(found)
