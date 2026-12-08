@@ -21,6 +21,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ssasr_native_gen as gen  # noqa: E402
 
@@ -121,9 +123,8 @@ def main():
         print('ssasr_copy_rewrites: off (SSASR_COPY_REWRITES=0)')
         return
     files = changed = raw = fwd = lfwd = 0
-    for path in sorted(glob.glob(os.path.join(a.hot, 'n_*.h'))):
+    for c, t in file_pool.pool_map(patch, sorted(glob.glob(os.path.join(a.hot, 'n_*.h'))), a.check):
         files += 1
-        c, t = patch(path, a.check)
         changed += c
         raw += t['raw']
         fwd += t['fwd']

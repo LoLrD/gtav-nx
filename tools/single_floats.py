@@ -38,6 +38,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import leaf_dead_stores as lds  # noqa: E402  (the parser of the guest code and its C++ control flow)
 
@@ -202,9 +204,10 @@ def main():
     counts = collections.Counter()
     changed = 0
     already = 0
-    for path in files:
+    def rewrite_file(path):
+        counts = collections.Counter()
         original = open(path, encoding='utf-8').read()
-        already += sum(original.count(m + '(') for m in ('REX_FADDS', 'REX_FSUBS', 'REX_FMULS', 'REX_FDIVS',
+        already = sum(original.count(m + '(') for m in ('REX_FADDS', 'REX_FSUBS', 'REX_FMULS', 'REX_FDIVS',
                                                            'REX_FSQRTS', 'REX_FRSP_SINGLE'))
         # Every earlier rewrite back to the generator's form first, then the analysis of this run decides again (a
         # changed tree, e.g. a new hook or an inline call, can withdraw a proof).
@@ -300,10 +303,16 @@ def main():
         for k, new in edits.items():
             lines[k] = new
         new_text = '\n'.join(lines)
-        if new_text != original:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new_text)
+        if new_text != original and not a.check:
+            open(path, 'w', encoding='utf-8', newline='\n').write(new_text)
+        return counts, already, new_text != original
+
+    if lds.MID_ASM_HOOKS is None:
+        lds.load_mid_asm_hooks()
+    for file_counts, file_already, differs in file_pool.pool_map(rewrite_file, files):
+        counts.update(file_counts)
+        already += file_already
+        changed += differs
     pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
     if len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): single_floats: no single *_pch.h in %s' % a.gen)

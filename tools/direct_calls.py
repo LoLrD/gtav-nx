@@ -26,6 +26,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # repository root
 APP = os.path.join(ROOT, 'app')
 GEN = os.path.join(APP, 'generated')
@@ -91,6 +93,26 @@ def hooked(gen=GEN):
     return names
 
 
+CALL = re.compile(r'(?<![\w])sub_([0-9A-F]{8})\(ctx, base\);')
+DIRECT = re.compile(r'__imp__sub_([0-9A-F]{8})\(ctx, base\);')
+
+
+def rewrite_file(path, with_hook, undo, redo, dry):
+    text = open(path, encoding='utf-8').read()
+    had = len(DIRECT.findall(text))
+    if undo:
+        new_value, n = DIRECT.subn(lambda m: 'sub_%s(ctx, base);' % m.group(1), text)
+    else:
+        def change(m):
+            return m.group(0) if 'sub_' + m.group(1) in with_hook else '__imp__sub_%s(ctx, base);' % m.group(1)
+        source = DIRECT.sub(lambda m: 'sub_%s(ctx, base);' % m.group(1), text) if redo else text
+        new_value = CALL.sub(change, source)
+        n = len(CALL.findall(source)) - len(CALL.findall(new_value))
+    if new_value != text and not dry:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new_value)
+    return had, n, new_value != text
+
+
 def main():
     undo = '--undo' in sys.argv
     # --redo: --undo and then the conversion, in memory, writing only the files whose final text differs. A new hook
@@ -103,31 +125,15 @@ def main():
         with_hook = set(open(sys.argv[sys.argv.index('--hooked-list') + 1], encoding='utf-8').read().split())
     else:
         with_hook = hooked(gen)
-    call = re.compile(r'(?<![\w])sub_([0-9A-F]{8})\(ctx, base\);')
-    direct = re.compile(r'__imp__sub_([0-9A-F]{8})\(ctx, base\);')
     changed = 0
     files = 0
     seen = 0
     already_direct = 0
-    for f in sorted(os.listdir(gen)):
-        if not re.match(r'\w+_recomp\.\d+\.cpp$', f):  # sa2-nx: <project>_recomp.N.cpp
-            continue
-        path = os.path.join(gen, f)
-        text = open(path, encoding='utf-8').read()
+    paths = [os.path.join(gen, f) for f in sorted(os.listdir(gen)) if re.match(r'\w+_recomp\.\d+\.cpp$', f)]
+    for had, n, differs in file_pool.pool_map(rewrite_file, paths, with_hook, undo, redo, dry):
         seen += 1
-        already_direct += len(direct.findall(text))
-        if undo:
-            new_value, n = direct.subn(lambda m: 'sub_%s(ctx, base);' % m.group(1), text)
-        else:
-            def change(m):
-                return m.group(0) if 'sub_' + m.group(1) in with_hook else '__imp__sub_%s(ctx, base);' % m.group(1)
-            source = direct.sub(lambda m: 'sub_%s(ctx, base);' % m.group(1), text) if redo else text
-            new_value = call.sub(change, source)
-            n = len(call.findall(source)) - len(call.findall(new_value))
-        if new_value != text:
-            files += 1
-            if not dry:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new_value)
+        already_direct += had
+        files += differs
         changed += n
     if seen == 0:
         sys.exit('ERROR (post-codegen patch): direct_calls: no *_recomp.N.cpp in %s' % gen)

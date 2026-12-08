@@ -22,6 +22,8 @@ import glob
 import os
 import re
 
+import file_pool
+
 LABEL = re.compile(r'^(loc_[0-9A-F]+):$')
 FUNC = re.compile(r'^DEFINE_REX_FUNC\(sub_([0-9A-F]{8})\)')
 # Functions whose loops keep the plain barrier: tools/find_self_loops.py on the Switch ELF built with loose barriers
@@ -90,6 +92,25 @@ def patch_text(lines, func=None):
     return n, kept
 
 
+def restore_file(path, check):
+    text = open(path, encoding='utf-8').read()
+    if 'REX_LOOP_BARRIER_W();' not in text:
+        return 0
+    if not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(text.replace('REX_LOOP_BARRIER_W();',
+                                                                           'REX_LOOP_BARRIER();'))
+    return text.count('REX_LOOP_BARRIER_W();')
+
+
+def patch_file(path, check):
+    lines = open(path, encoding='utf-8').read().split('\n')
+    copy = re.match(r'n_([0-9A-F]{8})\.h$', os.path.basename(path))
+    n, kept = patch_text(lines, copy.group(1) if copy else None)
+    if n and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+    return n, kept
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app',
@@ -101,14 +122,7 @@ def main():
     a = ap.parse_args()
     paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))) + sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))
     if a.restore:
-        back = 0
-        for path in paths:
-            text = open(path, encoding='utf-8').read()
-            if 'REX_LOOP_BARRIER_W();' in text:
-                back += text.count('REX_LOOP_BARRIER_W();')
-                if not a.check:
-                    open(path, 'w', encoding='utf-8', newline='\n').write(text.replace('REX_LOOP_BARRIER_W();',
-                                                                                       'REX_LOOP_BARRIER();'))
+        back = sum(file_pool.pool_map(restore_file, paths, a.check))
         print(f'ssasr_loose_barriers --restore: {back} barriers back to REX_LOOP_BARRIER')
         return
     for p in glob.glob(os.path.join(a.gen, '*_pch.h')):
@@ -122,16 +136,11 @@ def main():
         if new != text and not a.check:
             open(p, 'w', encoding='utf-8', newline='\n').write(new)
     total = kept_all = files = 0
-    for path in paths:
-        lines = open(path, encoding='utf-8').read().split('\n')
-        copy = re.match(r'n_([0-9A-F]{8})\.h$', os.path.basename(path))
-        n, kept = patch_text(lines, copy.group(1) if copy else None)
+    for n, kept in file_pool.pool_map(patch_file, paths, a.check):
         kept_all += kept
         if n:
             files += 1
             total += n
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
     print(f'ssasr_loose_barriers: {total} loop barriers in loops that write guest memory as REX_LOOP_BARRIER_W '
           f'({files} files); {kept_all} kept{" (check only)" if a.check else ""}')
 

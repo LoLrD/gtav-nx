@@ -34,6 +34,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 # banjo-nx (2026-11-19, the rebase; a handoff): this folder's tools, not banjo-nx's (the line named
 # 'D:/Banjo kazooie port/banjo-nx/tools', which on this PC put banjo-nx's older leaf_dead_stores.py first).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -165,6 +167,14 @@ def flow(nodes, ins, chunks, pres, assume):
     return exits_ok, sorted(proven - unproven), sorted(unproven)
 
 
+def restore_file(p):
+    t = open(p, encoding='utf-8').read()
+    if 'REX_LR_WRITE_SAME(' not in t:
+        return False
+    open(p, 'w', encoding='utf-8', newline='\n').write(t.replace('REX_LR_WRITE_SAME(', 'REX_LR_WRITE('))
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -175,14 +185,8 @@ def main():
     ap.add_argument('--only-file', help='JSON list: rewrite only these functions (the per-function choice)')
     a = ap.parse_args()
     if a.restore:
-        n = 0
-        for f in os.listdir(a.gen):
-            if re.match(r'\w+_recomp\.\d+\.cpp$', f):
-                p = os.path.join(a.gen, f)
-                t = open(p, encoding='utf-8').read()
-                if 'REX_LR_WRITE_SAME(' in t:
-                    open(p, 'w', encoding='utf-8', newline='\n').write(t.replace('REX_LR_WRITE_SAME(', 'REX_LR_WRITE('))
-                    n += 1
+        n = sum(file_pool.pool_map(restore_file, [os.path.join(a.gen, f) for f in os.listdir(a.gen)
+                                                  if re.match(r'\w+_recomp\.\d+\.cpp$', f)]))
         print('lr_preserve: restored %d files' % n)
         return
     os.makedirs(a.out, exist_ok=True)
@@ -191,34 +195,71 @@ def main():
     hooked = dcd.hooked_names(set(named))
     bodies = dcd.all_functions(a.gen, named)
     names = {v: k for k, v in named.items()}
-    parsed = {}
+    order = list(bodies)
+    index = {addr: k for k, addr in enumerate(order)}
+    everything = set(bodies)
+    cache = {}
+
+    def prepared(addr):
+        if addr not in cache:
+            lines = bodies[addr][1]
+            nodes = lds.parse_function(lines)
+            chunks = dcd.chunks_of(lines)
+            dcd.fix_named_calls(nodes, chunks, named, hooked)
+            cache[addr] = (nodes, instructions(lines), chunks)
+        return cache[addr]
+
+    def evaluate(item):
+        addr, values = item
+        nodes, ins, chunks = prepared(addr)
+        known = [nd.call[0] for nd in nodes if nd.call and nd.call[1]]
+        if values is not None:
+            return flow(nodes, ins, chunks, dict(zip(known, values)).__getitem__, a.assume_indirect)
+        is_plain = any(re.match(r'^\tctx\.lr = (?:ctx\.)?r\d+\.u64;', l) for l in bodies[addr][1])
+        return ([nd.call[0] for nd in nodes if nd.call], known, is_plain,
+                flow(nodes, ins, chunks, lambda x: x in everything, a.assume_indirect))
+
     plain = []
-    for addr, (path, lines) in bodies.items():
-        nodes = lds.parse_function(lines)
-        chunks = dcd.chunks_of(lines)
-        dcd.fix_named_calls(nodes, chunks, named, hooked)
-        parsed[addr] = (nodes, instructions(lines), chunks)
-        if any(re.match(r'^\tctx\.lr = (?:ctx\.)?r\d+\.u64;', l) for l in lines):
-            plain.append(names.get(addr, 'sub_%08X' % addr))
-    pres = set(parsed)
     callers = collections.defaultdict(set)
-    for addr, (nodes, _, _) in parsed.items():
-        for nd in nodes:
-            if nd.call:
-                callers[nd.call[0]].add(addr)
-    work = set(parsed)
-    while work:
-        addr = work.pop()
-        if addr not in pres:
-            continue
-        ok, _, _ = flow(*parsed[addr], lambda x: x in pres, a.assume_indirect)
-        if not ok:
-            pres.discard(addr)
-            work |= callers[addr]
+    known_of, flows = {}, {}
+    with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
+        for addr, (calls, known, is_plain, first) in zip(order, shards.map((addr, None) for addr in order)):
+            if is_plain:
+                plain.append(names.get(addr, 'sub_%08X' % addr))
+            for callee in calls:
+                callers[callee].add(addr)
+            known_of[addr] = known
+            flows[(addr, tuple(x in everything for x in known))] = first
+        pres = set(known_of)
+        work = set(known_of)
+        stale = set()
+        while work:
+            addr = work.pop()
+            if addr not in pres:
+                continue
+            key = (addr, tuple(x in pres for x in known_of[addr]))
+            if key not in flows:
+                batch = [key]
+                for other in stale & work & pres:
+                    other_key = (other, tuple(x in pres for x in known_of[other]))
+                    if other_key not in flows:
+                        batch.append(other_key)
+                stale.clear()
+                for item, result in zip(batch, shards.map(batch)):
+                    flows[item] = result
+            ok, _, _ = flows[key]
+            if not ok:
+                pres.discard(addr)
+                work |= callers[addr]
+                stale |= callers[addr]
+        keys = [(addr, tuple(x in pres for x in known_of[addr])) for addr in order]
+        missing = [key for key in keys if key not in flows]
+        for item, result in zip(missing, shards.map(missing)):
+            flows[item] = result
     proven, unproven = {}, {}
     np = nu = 0
-    for addr in parsed:
-        _, p, u = flow(*parsed[addr], lambda x: x in pres, a.assume_indirect)
+    for addr, key in zip(order, keys):
+        _, p, u = flows[key]
         nm = names.get(addr, 'sub_%08X' % addr)
         if p:
             proven[nm] = p
@@ -229,7 +270,7 @@ def main():
     json.dump({'preserving': sorted(names.get(x, 'sub_%08X' % x) for x in pres), 'proven_sites': proven,
                'unproven_sites': unproven, 'plain_writers': plain}, open(os.path.join(a.out, 'lr_preserve.json'), 'w'))
     print('lr_preserve: %d functions, %d preserve ctx.lr; REX_LR_WRITE sites proven %d, not %d; %d functions with a '
-          'plain ctx.lr = register write' % (len(parsed), len(pres), np, nu, len(plain)))
+          'plain ctx.lr = register write' % (len(order), len(pres), np, nu, len(plain)))
     if a.rewrite:
         if a.only_file:
             keep = set(json.load(open(a.only_file)))

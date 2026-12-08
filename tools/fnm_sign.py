@@ -24,6 +24,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 OPERAND = r'(-?[A-Za-z_][\w.]*)'
 ARGS = OPERAND + r', ' + OPERAND + r', ' + OPERAND
 # The double form's statement: `= -std::fma(A, B, C);`
@@ -77,6 +79,14 @@ def restore(text):
     return text, n[0]
 
 
+def rewrite_file(path, undo, check):
+    text = open(path, encoding='utf-8').read()
+    new, n = (restore if undo else rewrite)(text)
+    if n and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -84,14 +94,11 @@ def main():
     ap.add_argument('--restore', action='store_true', help='write the original forms back')
     a = ap.parse_args()
     total = files = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
-        text = open(path, encoding='utf-8').read()
-        new, n = (restore if a.restore else rewrite)(text)
+    for n in file_pool.pool_map(rewrite_file, sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))), a.restore,
+                                a.check):
         if n:
             total += n
             files += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
     if not a.check and not a.restore:
         pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
         if len(pchs) != 1:

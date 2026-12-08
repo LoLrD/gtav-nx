@@ -38,6 +38,8 @@ import re
 import struct
 import sys
 
+import file_pool
+
 FUNC = re.compile(r'^DEFINE_REX_FUNC\((\w+)\) \{$')
 LABEL = re.compile(r'^loc_[0-9A-Fa-f]+:')
 REGNAME = r'(?:ctx\.)?r\d+'
@@ -198,13 +200,14 @@ def main():
 
     stats = dict(floats=0, doubles=0, ints=0, vectors=0, already=0, changed=0, records=0)
 
-    def unfold(m):
+    def unfold(m, counts):
         if not on_record(int(m.group(2), 16), SIZE[m.group(1)]):
             return m.group(0)
-        stats['records'] += 1
+        counts['records'] += 1
         return 'REX_LOAD_%s(0x%s)' % (m.group(1), m.group(2))
 
-    for f in files:
+    def rewrite_file(f):
+        counts = dict.fromkeys(stats, 0)
         path = os.path.join(a.gen, f)
         lines = open(path, encoding='utf-8').read().split('\n')
         known = {}
@@ -219,7 +222,7 @@ def main():
                 continue
             if records and 'REX_RO_' in line:
                 # A tree folded before --xex existed: a load of an import record goes back to a load.
-                new = RO_USE.sub(unfold, line)
+                new = RO_USE.sub(lambda m: unfold(m, counts), line)
                 m = RO_VECTOR.search(new)
                 if m and on_record(int(m.group(1), 16), 16):
                     sys.exit('ERROR (post-codegen patch): ro_constants: a folded vector load at %s covers an import '
@@ -228,7 +231,7 @@ def main():
                     lines[i] = line = new
                     dirty = True
             if 'REX_RO_U' in line or 'REX_RO_V128' in line:
-                stats['already'] += 1
+                counts['already'] += 1
             if line.startswith('\tea = '):
                 m = EA_SUM.match(line)
                 if m and m.group(1) in known and m.group(2) in known:
@@ -242,7 +245,7 @@ def main():
                 if c:
                     lines[i] = line.replace(VECTOR, 'REX_RO_V128(0x%08X, 0x%016Xull, 0x%016Xull)' %
                                             (c[0], c[1] >> 64, c[1] & 0xFFFFFFFFFFFFFFFF))
-                    stats['vectors'] += 1
+                    counts['vectors'] += 1
                     dirty = True
                     line = lines[i]
             m = CONST.match(line)
@@ -266,7 +269,7 @@ def main():
                 c = constant(known[m.group(2)] + int(m.group(3)), 4)
                 if c:
                     lines[i] = '\t%s.u32 = REX_RO_U32(0x%08X, 0x%08X);' % (m.group(1), c[0], c[1])
-                    stats['floats'] += 1
+                    counts['floats'] += 1
                     dirty = True
                 continue
             m = DOUBLE.match(line)
@@ -274,7 +277,7 @@ def main():
                 c = constant(known[m.group(2)] + int(m.group(3)), 8)
                 if c:
                     lines[i] = '\t%s.u64 = REX_RO_U64(0x%08X, 0x%016Xull);' % (m.group(1), c[0], c[1])
-                    stats['doubles'] += 1
+                    counts['doubles'] += 1
                     dirty = True
                 continue
             m = INT.match(line)
@@ -284,7 +287,7 @@ def main():
                     lines[i] = '\t%s.u64 = REX_RO_%s(0x%08X, 0x%X%s);' % (
                         m.group(1), m.group(2), c[0], c[1], 'ull' if m.group(2) == 'U64' else 'u')
                     known[m.group(1)] = c[1]  # the register now holds a known value too
-                    stats['ints'] += 1
+                    counts['ints'] += 1
                     dirty = True
                     continue
             # Anything else: forget every register this statement may write (an assignment to it, or a mention
@@ -299,9 +302,14 @@ def main():
                 for name in [k for k in known if k.startswith('ctx.')]:
                     del known[name]
         if dirty:
-            stats['changed'] += 1
+            counts['changed'] += 1
             if not a.check:
                 open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+        return counts
+
+    for counts in file_pool.pool_map(rewrite_file, files):
+        for key in stats:
+            stats[key] += counts[key]
     anchor = '#define REX_MEMORY_SIZE'
     if MARKER not in pch or MARKER_V not in pch:
         if anchor not in pch:

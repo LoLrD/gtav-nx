@@ -13,8 +13,37 @@ import glob
 import os
 import re
 
+import file_pool
+
 HEAD = re.compile(r'^(\[\[[\w:, ]+\]\] )?static void f_sub_([0-9A-F]{8})\(PPCContext& __restrict ctx, uint8_t\* base, '
                   r'\[\[maybe_unused\]\] S& s\) \{$')
+
+
+def note_file(path, check):
+    added = 0
+    lines = open(path, encoding='utf-8').read().split('\n')
+    changed = False
+    i = 0
+    while i < len(lines):
+        m = HEAD.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        addr = m.group(2)
+        for k in range(i + 1, min(len(lines), i + 60)):
+            if lines[k] == '}':
+                break
+            if lines[k].strip() == 'REX_FUNC_PROLOGUE();':
+                note = '\tREX_SSASR_MEMO_NOTE(0x%sU);' % addr
+                if lines[k + 1] != note:
+                    lines.insert(k + 1, note)
+                    added += 1
+                    changed = True
+                break
+        i += 1
+    if changed and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+    return added, changed
 
 
 def main():
@@ -24,31 +53,10 @@ def main():
     ap.add_argument('--check', action='store_true')
     a = ap.parse_args()
     added = files = 0
-    for path in sorted(glob.glob(os.path.join(a.hot, 'n_*.h'))):
-        lines = open(path, encoding='utf-8').read().split('\n')
-        changed = False
-        i = 0
-        while i < len(lines):
-            m = HEAD.match(lines[i])
-            if not m:
-                i += 1
-                continue
-            addr = m.group(2)
-            for k in range(i + 1, min(len(lines), i + 60)):
-                if lines[k] == '}':
-                    break
-                if lines[k].strip() == 'REX_FUNC_PROLOGUE();':
-                    note = '\tREX_SSASR_MEMO_NOTE(0x%sU);' % addr
-                    if lines[k + 1] != note:
-                        lines.insert(k + 1, note)
-                        added += 1
-                        changed = True
-                    break
-            i += 1
-        if changed:
-            files += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+    for file_added, changed in file_pool.pool_map(note_file, sorted(glob.glob(os.path.join(a.hot, 'n_*.h'))),
+                                                  a.check):
+        added += file_added
+        files += changed
     print(f'ssasr_memo_census: {added} copies given REX_SSASR_MEMO_NOTE ({files} files){" (check only)" if a.check else ""}')
 
 

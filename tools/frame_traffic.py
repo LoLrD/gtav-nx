@@ -46,6 +46,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 FUNC = re.compile(r'^DEFINE_REX_FUNC\((\w+)\) \{$')
 COMMENT = re.compile(r'^\t// (\S+)(?: (.*))?$')
 MFLR = re.compile(r'^\t((?:ctx\.)?r\d+)\.u64 = ctx\.lr;$')
@@ -87,46 +89,145 @@ STORE_OPS = {'stw', 'std', 'stwu', 'stdu', 'stb', 'sth', 'stwx', 'stdx', 'stfs',
              'blt', 'bgt', 'ble', 'bge', 'mtctr', 'mtlr', 'tw', 'twi', 'td', 'tdi'}
 
 
+STATS = ('functions', 'lr_functions', 'mflr', 'mtlr', 'lr_saves', 'nv_saves', 'chains', 'lr_data', 'changed',
+         'already')
+
+
+def file_chain_walkers(path):
+    walkers = set()
+    fn = None
+    level = {}
+    for line in open(path, encoding='utf-8', errors='replace'):
+        m = FUNC.match(line.rstrip('\n'))
+        if m:
+            fn, level = m.group(1), {'r1': 0}
+            continue
+        if fn is None:
+            continue
+        m = INSN.match(line.rstrip('\n'))
+        if not m:
+            continue
+        op, args = m.group(1), m.group(2).replace(' ', '').split(',')
+        if op == 'mr' and len(args) == 2:
+            if args[1] in level:
+                level[args[0]] = level[args[1]]
+            else:
+                level.pop(args[0], None)
+            continue
+        if op[0] == 'l' and len(args) == 2:
+            mm = re.match(r'(-?\d+)\((r\d+)\)$', args[1])
+            if mm and mm.group(2) in level:
+                lv = level[mm.group(2)]
+                if lv >= 1 and not (args[0] == 'r1' and int(mm.group(1)) == 0):
+                    walkers.add(fn)
+                if int(mm.group(1)) == 0 and op in ('lwz', 'ld') and args[0] != 'r1':
+                    level[args[0]] = lv + 1
+                    continue
+                if args[0] == 'r1':
+                    continue
+        if args and re.fullmatch(r'r\d+', args[0]) and args[0] != 'r1' and op not in STORE_OPS:
+            level.pop(args[0], None)
+    return walkers
+
+
 def find_chain_walkers(gen, files):
     """blur-nx (2026-11-16): the functions that read beyond their own frame through the back chain, by the generator's
     instruction comments in text order (over-approximate: a register keeps its chain level until an instruction names
     it as a destination). Level 0 is r1 and its copies (mr); a load at offset 0 from level n gives level n + 1.
     A load from level 1 or more (other than a frame pop back into r1) reads another frame."""
     walkers = set()
-    for f in files:
-        fn = None
-        level = {}
-        for line in open(os.path.join(gen, f), encoding='utf-8', errors='replace'):
-            m = FUNC.match(line.rstrip('\n'))
-            if m:
-                fn, level = m.group(1), {'r1': 0}
-                continue
-            if fn is None:
-                continue
-            m = INSN.match(line.rstrip('\n'))
-            if not m:
-                continue
-            op, args = m.group(1), m.group(2).replace(' ', '').split(',')
-            if op == 'mr' and len(args) == 2:
-                if args[1] in level:
-                    level[args[0]] = level[args[1]]
-                else:
-                    level.pop(args[0], None)
-                continue
-            if op[0] == 'l' and len(args) == 2:
-                mm = re.match(r'(-?\d+)\((r\d+)\)$', args[1])
-                if mm and mm.group(2) in level:
-                    lv = level[mm.group(2)]
-                    if lv >= 1 and not (args[0] == 'r1' and int(mm.group(1)) == 0):
-                        walkers.add(fn)
-                    if int(mm.group(1)) == 0 and op in ('lwz', 'ld') and args[0] != 'r1':
-                        level[args[0]] = lv + 1
-                        continue
-                    if args[0] == 'r1':
-                        continue
-            if args and re.fullmatch(r'r\d+', args[0]) and args[0] != 'r1' and op not in STORE_OPS:
-                level.pop(args[0], None)
+    for found in file_pool.pool_map(file_chain_walkers, [os.path.join(gen, f) for f in files]):
+        walkers |= found
     return walkers
+
+
+def rewrite_file(path, walkers, check):
+    stats = dict.fromkeys(STATS, 0)
+    lines = open(path, encoding='utf-8').read().split('\n')
+    new = list(lines)
+    i = 0
+    while i < len(lines):
+        if not FUNC.match(lines[i]):
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and lines[j] != '}':
+            j += 1
+        body = range(i + 1, j)
+        stats['functions'] += 1
+        text = '\n'.join(lines[k] for k in body)
+        stats['already'] += text.count('REX_LR_READ(') + text.count('REX_DEAD_SAVE(')
+        # The link register is data here: leave every mention of it alone.
+        lr_data = bool(LR_DATA.search(text))
+        chain_read = False
+        for k in body:
+            m = COMMENT.match(lines[k])
+            if not m:
+                if not lr_data and 'ctx.lr' in lines[k] and not MFLR.match(lines[k]) and not MTLR.match(lines[k]):
+                    lr_data = True
+                continue
+            name, operands = m.group(1), m.group(2) or ''
+            if LRL.match(name):
+                lr_data = True
+            # Anything that could read a back chain: a load at 0 from r1, a copy of r1, an indexed update of r1.
+            if (re.search(r',0\(r1\)$', operands) and name[0] == 'l') or name in ('stwux', 'stdux') or \
+                    re.match(r'^(mr|or) r\d+,r1(,r1)?$', name + ' ' + operands) or \
+                    re.match(r'^addi r\d+,r1,0$', name + ' ' + operands):
+                chain_read = True
+        if lr_data:
+            stats['lr_data'] += 1
+        else:
+            stats['lr_functions'] += 1
+        frame_seen = False  # the first stwu r1: the saves the compiler makes come before it
+        straight = True     # still in the entry's straight line (no label, no branch)
+        k = i + 1
+        while k < j:
+            line = lines[k]
+            s = line.strip()
+            m = COMMENT.match(line)
+            if m:
+                name, operands = m.group(1), m.group(2) or ''
+                if name in ('stwu', 'stdu') and operands.startswith('r1,'):
+                    if not chain_read and not walkers and k + 2 < j and CHAIN.match(lines[k + 2]):
+                        new[k + 2] = '\tREX_CHAIN_STORE(' + lines[k + 2].strip().rstrip(';') + ');'
+                        stats['chains'] += 1
+                    frame_seen = True
+                k += 1
+                continue
+            if s.startswith('loc_') or s.startswith('goto ') or s.startswith('if (') or s.startswith('return'):
+                straight = False
+            if not lr_data:
+                m = MFLR.match(line)
+                if m:
+                    # The compiler's shape only: `mflr rX` and, as the next instruction, `stw rX,-8(r1)`.
+                    nxt = k + 1
+                    while nxt < j and COMMENT.match(lines[nxt]):
+                        nxt += 1
+                    s2 = LR_SLOT.match(lines[nxt]) if nxt < j else None
+                    if s2 and s2.group(1) == m.group(1):
+                        new[k] = '\tREX_LR_READ(%s);' % m.group(1)
+                        new[nxt] = '\tREX_DEAD_LR_SAVE(' + lines[nxt].strip().rstrip(';') + ');'
+                        stats['mflr'] += 1
+                        stats['lr_saves'] += 1
+                    k += 1
+                    continue
+                m = MTLR.match(line)
+                if m:
+                    new[k] = '\tREX_LR_WRITE(%s);' % m.group(1)
+                    stats['mtlr'] += 1
+                    k += 1
+                    continue
+            m = NV_SAVE.match(line)
+            if m and not frame_seen and straight and 14 <= int(m.group(2)) <= 31:
+                new[k] = '\tREX_DEAD_SAVE(' + s.rstrip(';') + ');'
+                stats['nv_saves'] += 1
+            k += 1
+        i = j + 1
+    if new != lines:
+        stats['changed'] += 1
+        if not check:
+            open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(new))
+    return stats
 
 
 def main():
@@ -138,8 +239,7 @@ def main():
     pchs = [f for f in os.listdir(a.gen) if f.endswith('_pch.h')]
     if not files or len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): frame_traffic: no *_recomp.N.cpp or no single *_pch.h in %s' % a.gen)
-    stats = dict(functions=0, lr_functions=0, mflr=0, mtlr=0, lr_saves=0, nv_saves=0, chains=0, lr_data=0, changed=0,
-                 already=0)
+    stats = dict.fromkeys(STATS, 0)
     # blur-nx (2026-11-16, the 15 ms batch, #145): a function only reads its OWN frame's back chain (the cases
     # chain_read below keeps). Another function's would be read only through a chain value: a load at an offset from
     # a register loaded from 0(r1) (a stack walker, or a callee reading its caller's frame). If the program has one,
@@ -149,92 +249,9 @@ def main():
     if walkers:
         print('frame_traffic: %d functions read past their own frame through the back chain (%s): no back-chain '
               'store marked' % (len(walkers), ', '.join(sorted(walkers)[:8])))
-    for f in files:
-        path = os.path.join(a.gen, f)
-        lines = open(path, encoding='utf-8').read().split('\n')
-        new = list(lines)
-        i = 0
-        while i < len(lines):
-            if not FUNC.match(lines[i]):
-                i += 1
-                continue
-            j = i + 1
-            while j < len(lines) and lines[j] != '}':
-                j += 1
-            body = range(i + 1, j)
-            stats['functions'] += 1
-            text = '\n'.join(lines[k] for k in body)
-            stats['already'] += text.count('REX_LR_READ(') + text.count('REX_DEAD_SAVE(')
-            # The link register is data here: leave every mention of it alone.
-            lr_data = bool(LR_DATA.search(text))
-            chain_read = False
-            for k in body:
-                m = COMMENT.match(lines[k])
-                if not m:
-                    if not lr_data and 'ctx.lr' in lines[k] and not MFLR.match(lines[k]) and not MTLR.match(lines[k]):
-                        lr_data = True
-                    continue
-                name, operands = m.group(1), m.group(2) or ''
-                if LRL.match(name):
-                    lr_data = True
-                # Anything that could read a back chain: a load at 0 from r1, a copy of r1, an indexed update of r1.
-                if (re.search(r',0\(r1\)$', operands) and name[0] == 'l') or name in ('stwux', 'stdux') or \
-                        re.match(r'^(mr|or) r\d+,r1(,r1)?$', name + ' ' + operands) or \
-                        re.match(r'^addi r\d+,r1,0$', name + ' ' + operands):
-                    chain_read = True
-            if lr_data:
-                stats['lr_data'] += 1
-            else:
-                stats['lr_functions'] += 1
-            frame_seen = False  # the first stwu r1: the saves the compiler makes come before it
-            straight = True     # still in the entry's straight line (no label, no branch)
-            k = i + 1
-            while k < j:
-                line = lines[k]
-                s = line.strip()
-                m = COMMENT.match(line)
-                if m:
-                    name, operands = m.group(1), m.group(2) or ''
-                    if name in ('stwu', 'stdu') and operands.startswith('r1,'):
-                        if not chain_read and not walkers and k + 2 < j and CHAIN.match(lines[k + 2]):
-                            new[k + 2] = '\tREX_CHAIN_STORE(' + lines[k + 2].strip().rstrip(';') + ');'
-                            stats['chains'] += 1
-                        frame_seen = True
-                    k += 1
-                    continue
-                if s.startswith('loc_') or s.startswith('goto ') or s.startswith('if (') or s.startswith('return'):
-                    straight = False
-                if not lr_data:
-                    m = MFLR.match(line)
-                    if m:
-                        # The compiler's shape only: `mflr rX` and, as the next instruction, `stw rX,-8(r1)`.
-                        nxt = k + 1
-                        while nxt < j and COMMENT.match(lines[nxt]):
-                            nxt += 1
-                        s2 = LR_SLOT.match(lines[nxt]) if nxt < j else None
-                        if s2 and s2.group(1) == m.group(1):
-                            new[k] = '\tREX_LR_READ(%s);' % m.group(1)
-                            new[nxt] = '\tREX_DEAD_LR_SAVE(' + lines[nxt].strip().rstrip(';') + ');'
-                            stats['mflr'] += 1
-                            stats['lr_saves'] += 1
-                        k += 1
-                        continue
-                    m = MTLR.match(line)
-                    if m:
-                        new[k] = '\tREX_LR_WRITE(%s);' % m.group(1)
-                        stats['mtlr'] += 1
-                        k += 1
-                        continue
-                m = NV_SAVE.match(line)
-                if m and not frame_seen and straight and 14 <= int(m.group(2)) <= 31:
-                    new[k] = '\tREX_DEAD_SAVE(' + s.rstrip(';') + ');'
-                    stats['nv_saves'] += 1
-                k += 1
-            i = j + 1
-        if new != lines:
-            stats['changed'] += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(new))
+    for counts in file_pool.pool_map(rewrite_file, [os.path.join(a.gen, f) for f in files], walkers, a.check):
+        for key in STATS:
+            stats[key] += counts[key]
     pch = os.path.join(a.gen, pchs[0])
     text = open(pch, encoding='utf-8').read()
     if MARKER not in text:

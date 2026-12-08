@@ -23,8 +23,11 @@ import os
 import re
 import sys
 
+import file_pool
+
 LANE = r'(?P<ind{k}>\s*)(?P<d{k}>[\w.]+)\.(?P<t{k}>u32|s32)\[{k}\] = (?P<a{k}>[\w.]+)\.(?P=t{k})\[{k}\] >> \((?P<b{k}>[\w.]+)\.u8\[{b}\] & 0x1F\);\n'
 SRW = re.compile(''.join(LANE.format(k=k, b=4 * k) for k in range(4)))
+SRW_LAST_LANE = '.u8[12] & 0x1F);\n'
 SLLV = re.compile(r'(simde__m128i shift = simde_mm_and_si128\(b, simde_mm_set1_epi32\(0x1F\)\);\n\s*'
                   r'simde_mm_store_si128\(\(simde__m128i\*\)[\w.]+\.u8, )simde_mm_sllv_epi32\(a, shift\)\);')
 MARKER = '// rexglue ports: the vector word shifts as whole-vector shifts (tools/vec_shift_whole.py)'
@@ -39,6 +42,32 @@ MACROS = MARKER + '''
 ''' + END
 
 
+def srw(m, n):
+    d, t, aa, b = m.group('d0'), m.group('t0'), m.group('a0'), m.group('b0')
+    if any(m.group('d%d' % k) != d or m.group('t%d' % k) != t or m.group('a%d' % k) != aa or m.group('b%d' % k) != b
+           for k in range(4)):
+        n['mixed'] += 1
+        return m.group(0)
+    n[t] += 1
+    mac = 'REX_VSRW' if t == 'u32' else 'REX_VSRAW'
+    return '%ssimde_mm_store_si128((simde__m128i*)%s.u8, %s(%s, %s));\n' % (m.group('ind0'), d, mac, aa, b)
+
+
+def sllv(m, n):
+    n['sllv'] += 1
+    return m.group(1) + 'REX_SLLV_31(a, shift));'
+
+
+def rewrite_file(path, check):
+    n = {'u32': 0, 's32': 0, 'sllv': 0, 'mixed': 0}
+    text = open(path, encoding='utf-8').read()
+    new = SRW.sub(lambda m: srw(m, n), text) if SRW_LAST_LANE in text else text
+    new = SLLV.sub(lambda m: sllv(m, n), new)
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return n, new != text
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -46,29 +75,11 @@ def main():
     a = ap.parse_args()
     n = {'u32': 0, 's32': 0, 'sllv': 0, 'mixed': 0}
     changed = 0
-
-    def srw(m):
-        d, t, aa, b = m.group('d0'), m.group('t0'), m.group('a0'), m.group('b0')
-        if any(m.group('d%d' % k) != d or m.group('t%d' % k) != t or m.group('a%d' % k) != aa or m.group('b%d' % k) != b
-               for k in range(4)):
-            n['mixed'] += 1
-            return m.group(0)
-        n[t] += 1
-        mac = 'REX_VSRW' if t == 'u32' else 'REX_VSRAW'
-        return '%ssimde_mm_store_si128((simde__m128i*)%s.u8, %s(%s, %s));\n' % (m.group('ind0'), d, mac, aa, b)
-
-    def sllv(m):
-        n['sllv'] += 1
-        return m.group(1) + 'REX_SLLV_31(a, shift));'
-
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
-        text = open(path, encoding='utf-8').read()
-        new = SRW.sub(srw, text)
-        new = SLLV.sub(sllv, new)
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp')))
+    for counts, differs in file_pool.pool_map(rewrite_file, paths, a.check):
+        for key, value in counts.items():
+            n[key] += value
+        changed += differs
     pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
     if len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): vec_shift_whole: no single *_pch.h in %s' % a.gen)

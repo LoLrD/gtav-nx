@@ -24,6 +24,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 STANDARD = re.compile(r'^(?:DEFINE_REX_FUNC\(\w+\)|static inline void inl_sub_[0-9A-F]+\(PPCContext& __restrict ctx, '
                       r'uint8_t\* base\))\s*\{\s*$')
 OTHER_HEADER = re.compile(r'^[A-Za-z_][^;]*\)\s*(?:const\s*)?\{\s*$')
@@ -56,6 +58,16 @@ def rewrite(text):
     return '\n'.join(out), n
 
 
+def rewrite_file(path, check):
+    raw = open(path, 'rb').read()
+    crlf = b'\r\n' in raw
+    text = raw.decode('utf-8').replace('\r\n', '\n')
+    new, n = rewrite(text)
+    if n and not check:
+        open(path, 'wb').write((new.replace('\n', '\r\n') if crlf else new).encode('utf-8'))
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -65,16 +77,10 @@ def main():
         print('tail_calls: off (BANJO_GEN_TAIL_CALLS=0)')
         return 0
     total = files = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, 'renut_recomp.*.cpp'))):
-        raw = open(path, 'rb').read()
-        crlf = b'\r\n' in raw
-        text = raw.decode('utf-8').replace('\r\n', '\n')
-        new, n = rewrite(text)
+    for n in file_pool.pool_map(rewrite_file, sorted(glob.glob(os.path.join(a.gen, 'renut_recomp.*.cpp'))), a.check):
         if n:
             total += n
             files += 1
-            if not a.check:
-                open(path, 'wb').write((new.replace('\n', '\r\n') if crlf else new).encode('utf-8'))
     print(f'tail_calls: {total} calls in tail position made guaranteed tail calls in {files} files'
           + (' (check only)' if a.check else ''))
     return 0

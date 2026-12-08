@@ -15,6 +15,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 
 def gen_file(gen, suffix):
     """renut-ultimate (2026-11-19, port 186; found by sasrt-nx's sync): the generator names its files after the project
@@ -85,6 +87,20 @@ def rewrite_line(line):
     return ''.join(out), n
 
 
+def rewrite_file(path):
+    lines = open(path, encoding='utf-8').read().split('\n')
+    changed = 0
+    for i, l in enumerate(lines):
+        if HEAD in l:
+            new, n = rewrite_line(l)
+            if n:
+                lines[i] = new
+                changed += n
+    if changed:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+    return changed
+
+
 def main():
     args = sys.argv[1:]
     gen = args[args.index('--gen') + 1]
@@ -113,19 +129,7 @@ def main():
         p = open(pch, encoding='utf-8').read()
         if 'REX_VSEL' not in p:
             open(pch, 'w', encoding='utf-8', newline='\n').write(p + PCH_MACRO)
-    total = 0
-    for path in sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
-        lines = open(path, encoding='utf-8').read().split('\n')
-        changed = 0
-        for i, l in enumerate(lines):
-            if HEAD in l:
-                new, n = rewrite_line(l)
-                if n:
-                    lines[i] = new
-                    changed += n
-        if changed:
-            open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
-            total += changed
+    total = sum(file_pool.pool_map(rewrite_file, sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp')))))
     print(f'vsel_neon: {total} vsel as one NEON bit select')
 
 

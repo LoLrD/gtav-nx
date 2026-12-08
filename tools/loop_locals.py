@@ -48,6 +48,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 FUNC = re.compile(r'^DEFINE_REX_FUNC\((\w+)\) \{$')
 
 # banjo-nx (2026-10-16, marathon-nx proposal 3): functions whose A57 code is cheaper without these locals, measured on the
@@ -160,6 +162,13 @@ class Counts:
         self.done = self.already = self.with_call = self.unknown_name = self.no_regs = self.from_below = 0
         self.functions = self.registers = self.read_only = self.stubs = self.open_block = 0
         self.unknown = {}
+
+    def add(self, other):
+        for name, value in vars(other).items():
+            if name != 'unknown':
+                setattr(self, name, getattr(self, name) + value)
+        for name, count in other.unknown.items():
+            self.unknown[name] = self.unknown.get(name, 0) + count
 
 
 def convert(body, c):
@@ -335,8 +344,10 @@ def main():
     changed = 0
     optout = read_optout('loop')
     opted_out = 0
-    for f in files:
+    def rewrite_file(f):
         path = os.path.join(a.gen, f)
+        c = Counts()
+        opted_out = 0
         lines = open(path, encoding='utf-8').read().split('\n')
         out = []
         touched = False
@@ -364,10 +375,14 @@ def main():
             else:
                 out.extend(new)
                 touched = True
-        if touched:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+        if touched and not a.check:
+            open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+        return c, opted_out, touched
+
+    for file_counts, file_opted_out, touched in file_pool.pool_map(rewrite_file, files):
+        c.add(file_counts)
+        opted_out += file_opted_out
+        changed += touched
     pch = os.path.join(a.gen, pchs[0])
     text = open(pch, encoding='utf-8').read()
     installed = install_macros(text)

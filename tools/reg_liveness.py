@@ -34,6 +34,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import leaf_dead_stores as lds  # noqa: E402
 
@@ -309,30 +311,6 @@ def main():
     starts = set(bodies)
     taken = lds.address_taken(a.gen, a.image, starts, bodies)
     _ns['MID_ASM_HOOKS'] = lds.load_mid_asm_hooks(a.gen)  # (the copied parser reads its own namespace's)
-    parsed = {addr: parse_function(lines) for addr, (_, lines) in bodies.items()}
-    for addr, (_, lines) in bodies.items():
-        dcd.fix_named_calls(parsed[addr], dcd.chunks_of(lines), named, hooked_named)
-    # Stage 1c/1d's guard rail: an indirect call or jump whose target is a constant built in the same straight-line run
-    # (lis + addi / ori -> mtctr -> bctr / bctrl: 2026-11-12 census, ~514 of the ~1,120 unresolved bctr) reaches its
-    # target like a direct branch, so nothing says the target follows the convention: it counts as an unknown direct
-    # call of that target (its UE bound by HOOK_USE as before, its LiveOut everything), never as a pointer call.
-    n_const = 0
-    for addr, (_, lines) in bodies.items():
-        nodes = parsed[addr]
-        if not any(node.indirect for node in nodes):
-            continue
-        comments = [lds.COMMENT.match(l) for l in lines]
-        comments = [(c.group(1).rstrip('.'), [o.strip() for o in c.group(2).split(',')]) for c in comments if c]
-        for i, node in enumerate(nodes):
-            if not node.indirect or node.call or i >= len(comments):
-                continue
-            target = const_ctr(comments, i)
-            if target is not None and target in parsed:
-                node.call = (target, False)
-                node.indirect = False
-                n_const += 1
-    print('reg_liveness: %d indirect calls / jumps of a constant target counted as unknown direct calls' % n_const)
-
     # Calls through hooks that run the original's statements or a native that reads what the original reads: as
     # leaf_dead_stores.py counts them (its SASRT_HOT_HOOK_NATIVE natives and the localized copies' lists).
     # renut-ultimate (port 121): the base's hand-written natives, app/src/cpu/hot/hand.txt (the address first on each
@@ -367,86 +345,98 @@ def main():
     # original: it reads and writes what the original does. leaf_dead_stores.py counts it as known only for copies
     # not in `taken`; a copy reached through image pointers too is the same copy for its direct callers.
     copies = {addr for addr in listed if addr in starts and pointer_only(addr)}
-    # sasrt-nx (2026-11-12 18:40): a promoted call with several targets (`if (REX_PROMOTED_IS(..a..)) { sub_a(...) }
-    # else if (REX_PROMOTED_IS(..b..)) { sub_b(...) } ...`) calls each of them: all are call sites. The parser keeps
-    # only the first (node.call); the others go to node.extra. Without them a later target's LiveOut lacked this
-    # caller's after-set (guard: r8 of sub_826A1D38 through its second target 823FE090).
-    n_extra = 0
-    for addr, (_, lines) in bodies.items():
-        nodes = parsed[addr]
-        if not any(node.indirect and node.call for node in nodes):
-            continue
-        idx = node_of_lines(lines)
-        for line, k in zip(lines, idx):
-            if k is None or k >= len(nodes) or 'REX_PROMOTED_IS' not in line:
-                continue
-            node = nodes[k]
-            found = [(int(m.group(2), 16), bool(m.group(1))) for m in lds.CALL.finditer(line)]
-            if node.call:
-                found = [t for t in found if t[0] != node.call[0]]
-            more = tuple(t for t in dict.fromkeys(found))
-            if more:
-                node.extra = tuple(node.extra) + more
-                n_extra += len(more)
-    print('reg_liveness: %d further targets of multi-target promoted calls counted as call sites' % n_extra)
-    for nodes in parsed.values():
+    order = list(bodies)
+    index = {addr: k for k, addr in enumerate(order)}
+    cache = {}
+
+    def prepared(addr):
+        if addr in cache:
+            return cache[addr]
+        lines = bodies[addr][1]
+        nodes = parse_function(lines)
+        dcd.fix_named_calls(nodes, dcd.chunks_of(lines), named, hooked_named)
+        # Stage 1c/1d's guard rail: an indirect call or jump whose target is a constant built in the same straight-line
+        # run (lis + addi / ori -> mtctr -> bctr / bctrl: 2026-11-12 census, ~514 of the ~1,120 unresolved bctr)
+        # reaches its target like a direct branch, so nothing says the target follows the convention: it counts as an
+        # unknown direct call of that target (its UE bound by HOOK_USE as before, its LiveOut everything), never as a
+        # pointer call.
+        n_const = 0
+        if any(node.indirect for node in nodes):
+            comments = [lds.COMMENT.match(l) for l in lines]
+            comments = [(c.group(1).rstrip('.'), [o.strip() for o in c.group(2).split(',')]) for c in comments if c]
+            for i, node in enumerate(nodes):
+                if not node.indirect or node.call or i >= len(comments):
+                    continue
+                target = const_ctr(comments, i)
+                if target is not None and target in starts:
+                    node.call = (target, False)
+                    node.indirect = False
+                    n_const += 1
+        # sasrt-nx (2026-11-12 18:40): a promoted call with several targets (`if (REX_PROMOTED_IS(..a..)) { sub_a(...) }
+        # else if (REX_PROMOTED_IS(..b..)) { sub_b(...) } ...`) calls each of them: all are call sites. The parser
+        # keeps only the first (node.call); the others go to node.extra. Without them a later target's LiveOut lacked
+        # this caller's after-set (guard: r8 of sub_826A1D38 through its second target 823FE090).
+        n_extra = 0
+        if any(node.indirect and node.call for node in nodes):
+            idx = node_of_lines(lines)
+            for line, k in zip(lines, idx):
+                if k is None or k >= len(nodes) or 'REX_PROMOTED_IS' not in line:
+                    continue
+                node = nodes[k]
+                found = [(int(m.group(2), 16), bool(m.group(1))) for m in lds.CALL.finditer(line)]
+                if node.call:
+                    found = [t for t in found if t[0] != node.call[0]]
+                more = tuple(t for t in dict.fromkeys(found))
+                if more:
+                    node.extra = tuple(node.extra) + more
+                    n_extra += len(more)
         for node in nodes:
             if node.call and not node.call[1] and (node.call[0] in natives or node.call[0] in copies):
                 node.call = (node.call[0], True)
             if node.extra:
                 node.extra = tuple((t, kn or t in natives or t in copies) for t, kn in node.extra)
+        cache[addr] = nodes, n_const, n_extra
+        return cache[addr]
 
-    # 1. UE to a fixed point.
-    summary = {}
-    for addr, nodes in parsed.items():
-        undefined = lds_forward(nodes)
-        local = 0
-        calls = []
-        for node, state in zip(nodes, undefined):
-            local |= node.use & state
-            if node.call:
-                calls.append((node.call, state))
-            for t in node.extra:
-                calls.append((t, state))
-        summary[addr] = (local, calls)
-    ue = {addr: s[0] for addr, s in summary.items()}
-    callers_of = collections.defaultdict(set)
-    for addr, (_, calls) in summary.items():
-        for (callee, known), _ in calls:
-            callers_of[callee].add(addr)
-    work = set(summary)
-    while work:
-        addr = work.pop()
-        local, calls = summary[addr]
-        new = local
-        for (callee, known), state in calls:
-            new |= (ue.get(callee, ALL) if known else HOOK_USE) & state
-        if new != ue[addr]:
-            ue[addr] = new
-            work |= callers_of[addr]
-
-    def use_of(node):
-        use = node.use
-        if node.call:
-            callee, known = node.call
-            use |= ue.get(callee, ALL) if known else HOOK_USE
-        for callee, known in node.extra:
-            use |= ue.get(callee, ALL) if known else HOOK_USE
-        return use
-
-    # 2. Per call site: (A, T) as leaf_dead_stores.py (live after = A | LiveOut(caller) & T).
-    site_at = {}                                   # caller -> [(node index, callee, known, A, T)]
-    sites = collections.defaultdict(list)
-    tails = collections.defaultdict(set)
-    direct = collections.Counter()
-    ind_at = {}                                    # caller -> [(node index, A, T)] of its indirect calls (stage 1d)
-    for addr, nodes in parsed.items():
+    def evaluate(item):
+        addr, values = item
+        nodes, n_const, n_extra = prepared(addr)
+        if values is None:
+            undefined = lds_forward(nodes)
+            local = 0
+            calls = []
+            for node, state in zip(nodes, undefined):
+                local |= node.use & state
+                if node.call:
+                    calls.append((node.call, state))
+                for t in node.extra:
+                    calls.append((t, state))
+            unknown = []
+            for node in nodes:
+                if node.call and not node.call[1]:
+                    unknown.append(node.call[0])
+                unknown += [t for t, kn in node.extra if not kn]
+            return local, calls, n_const, n_extra, len(nodes) == 4 and nodes[3].tail, unknown
         if not any(node.call or node.indirect for node in nodes):
-            continue
+            return None
+        known_ue = [callee for node in nodes for callee, known in ((node.call,) if node.call else ()) + node.extra
+                    if known]
+        ue_of = dict(zip(known_ue, values))
+
+        def use_of(node):
+            use = node.use
+            if node.call:
+                callee, known = node.call
+                use |= ue_of[callee] if known else HOOK_USE
+            for callee, known in node.extra:
+                use |= ue_of[callee] if known else HOOK_USE
+            return use
+
         live_a = lds_backward(nodes, use_of, 0)
         live_t = lds_backward(nodes, lambda node: 0, ALL)
         here = []
         ind = []
+        events = []
         for i, node in enumerate(nodes):
             if node.indirect:
                 ind_a = 0
@@ -458,7 +448,7 @@ def main():
             if not node.call:
                 continue
             callee, known = node.call
-            direct[callee] += 1
+            events.append((callee,))
             # (leaf_dead_stores.py's rule: a tail call passes the caller's LiveOut on through `tails`, not as T)
             out_a = 0
             out_t = ALL if (node.exit and not node.tail) else 0
@@ -470,38 +460,88 @@ def main():
             if not known:
                 continue
             if node.tail:
-                tails[callee].add(addr)
+                events.append((callee, None))
             if not node.tail or node.succ:
-                sites[callee].append((addr, out_a, out_t))
+                events.append((callee, out_a, out_t))
             for t, kn in node.extra:
-                direct[t] += 1
+                events.append((t,))
                 if not kn:
                     continue
                 if node.tail:
-                    tails[t].add(addr)
+                    events.append((t, None))
                 if not node.tail or node.succ:
-                    sites[t].append((addr, out_a, out_t))
+                    events.append((t, out_a, out_t))
+        return here, ind, events
+
+    with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
+        summary = {}
+        thunks = set()
+        unknown_of = {}
+        n_const = n_extra = 0
+        first = shards.map((addr, None) for addr in order)
+        for addr, (local, calls, consts, extras, thunk, unknown) in zip(order, first):
+            summary[addr] = (local, calls)
+            n_const += consts
+            n_extra += extras
+            if thunk:
+                thunks.add(addr)
+            unknown_of[addr] = unknown
+        print('reg_liveness: %d indirect calls / jumps of a constant target counted as unknown direct calls' % n_const)
+        print('reg_liveness: %d further targets of multi-target promoted calls counted as call sites' % n_extra)
+
+        # 1. UE to a fixed point.
+        ue = {addr: s[0] for addr, s in summary.items()}
+        callers_of = collections.defaultdict(set)
+        for addr, (_, calls) in summary.items():
+            for (callee, known), _ in calls:
+                callers_of[callee].add(addr)
+        work = set(summary)
+        while work:
+            addr = work.pop()
+            local, calls = summary[addr]
+            new = local
+            for (callee, known), state in calls:
+                new |= (ue.get(callee, ALL) if known else HOOK_USE) & state
+            if new != ue[addr]:
+                ue[addr] = new
+                work |= callers_of[addr]
+        found = shards.map((addr, tuple(ue.get(callee, ALL) for (callee, known), _ in summary[addr][1] if known))
+                           for addr in order)
+
+    # 2. Per call site: (A, T) as leaf_dead_stores.py (live after = A | LiveOut(caller) & T).
+    site_at = {}                                   # caller -> [(node index, callee, known, A, T)]
+    sites = collections.defaultdict(list)
+    tails = collections.defaultdict(set)
+    direct = collections.Counter()
+    ind_at = {}                                    # caller -> [(node index, A, T)] of its indirect calls (stage 1d)
+    for addr, result in zip(order, found):
+        if result is None:
+            continue
+        here, ind, events = result
+        for event in events:
+            if len(event) == 1:
+                direct[event[0]] += 1
+            elif event[1] is None:
+                tails[event[0]].add(addr)
+            else:
+                sites[event[0]].append((addr, event[1], event[2]))
         site_at[addr] = here
         if ind:
             ind_at[addr] = ind
 
     # 3. LiveOut to a fixed point.
     live_out = {}
-    for addr, nodes in parsed.items():
+    for addr in order:
         if addr in taken:
             live_out[addr] = ALL & ~EXIT_DEAD if pointer_only(addr) else ALL
         elif not direct[addr]:
-            thunk = len(nodes) == 4 and nodes[3].tail
-            live_out[addr] = 0 if thunk else ALL
+            live_out[addr] = 0 if addr in thunks else ALL
         else:
             live_out[addr] = 0
-    for nodes in parsed.values():
-        for node in nodes:
-            if node.call and not node.call[1] and node.call[0] in live_out:
-                live_out[node.call[0]] = ALL
-            for t, kn in node.extra:
-                if not kn and t in live_out:
-                    live_out[t] = ALL
+    for addr in order:
+        for target in unknown_of[addr]:
+            if target in live_out:
+                live_out[target] = ALL
     callees_of = collections.defaultdict(set)
     for callee, lst in sites.items():
         for caller, _, _ in lst:
@@ -509,7 +549,7 @@ def main():
     for callee, callers in tails.items():
         for caller in callers:
             callees_of[caller].add(callee)
-    work = set(addr for addr in parsed if live_out[addr] != ALL)
+    work = set(addr for addr in order if live_out[addr] != ALL)
     while work:
         addr = work.pop()
         if live_out[addr] == ALL:
@@ -537,9 +577,10 @@ def main():
             skip = ALL & ~((ue.get(callee, ALL) if known else HOOK_USE) | after)
             if skip:
                 rows.append([i, '%08X' % callee, '%x' % skip])
-                for b in range(NBITS):
-                    if skip >> b & 1:
-                        skipped['r' if b < 32 else 'f' if b < 64 else 'v'] += 1
+                for bank, bits in (('r', skip & 0xFFFFFFFF), ('f', skip >> 32 & 0xFFFFFFFF),
+                                   ('v', skip >> 64 & ((1 << (NBITS - 64)) - 1))):
+                    if bits:
+                        skipped[bank] += bits.bit_count()
         if rows:
             out_sites['%08X' % addr] = rows
     # sasrt-nx (2026-11-12, stage 1d): an indirect call (and the fallback of a promoted one) reaches a function through
@@ -559,7 +600,7 @@ def main():
             out_ind['%08X' % addr] = rows
     print('reg_liveness: %d functions, %d direct call sites, %d with registers that need not be handed over '
           '(general %d, float %d, vector %d register-sites); %d functions with an address outside direct calls' % (
-              len(parsed), n_sites, sum(len(v) for v in out_sites.values()), skipped['r'], skipped['f'],
+              len(order), n_sites, sum(len(v) for v in out_sites.values()), skipped['r'], skipped['f'],
               skipped['v'], len(taken)))
     print('reg_liveness: %d indirect call sites, %d with scratch vector registers that need not be handed over (%d '
           'register-sites); exit bound %s' % (n_ind, sum(len(v) for v in out_ind.values()), skipped['iv'],
@@ -567,9 +608,9 @@ def main():
     if a.check:
         return
     with open(OUT_JSON + '.tmp', 'w') as f:
-        json.dump({'gen': os.path.abspath(a.gen), 'stamp': tree_stamp(a.gen),
-                   'live_out': {'%08X' % k: '%x' % v for k, v in sorted(live_out.items())},
-                   'sites': out_sites, 'indirect': out_ind}, f)
+        f.write(json.dumps({'gen': os.path.abspath(a.gen), 'stamp': tree_stamp(a.gen),
+                            'live_out': {'%08X' % k: '%x' % v for k, v in sorted(live_out.items())},
+                            'sites': out_sites, 'indirect': out_ind}))
     os.replace(OUT_JSON + '.tmp', OUT_JSON)
 
 

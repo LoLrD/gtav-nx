@@ -24,6 +24,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 BINARY = re.compile(r'^(\t+)(\S+)\.f64 = double\(float\((\S+)\.f64 ([-+*/]) (\S+)\.f64\)\);$')
 SQRT = re.compile(r'^(\t+)(\S+)\.f64 = double\(float\(sqrt\((\S+)\.f64\)\)\);$')
 MACRO = {'+': 'REX_FADDS_L', '-': 'REX_FSUBS_L', '*': 'REX_FMULS_L', '/': 'REX_FDIVS_L'}
@@ -121,6 +123,21 @@ def patch_pch(path, check):
     return new != text
 
 
+def rewrite_file(path, check):
+    lines = open(path, encoding='utf-8').read().split('\n')
+    n = demoted = demote_pass(lines)
+    for i, l in enumerate(lines):
+        if 'double(float(' not in l:
+            continue
+        r = rewrite_line(l)
+        if r is not None:
+            lines[i] = r
+            n += 1
+    if n and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+    return n, demoted
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app',
@@ -132,22 +149,12 @@ def main():
         sys.exit('no *_pch.h in ' + a.gen)
     changed_pch = sum(patch_pch(p, a.check) for p in pchs)
     sites = files = demoted = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
-        lines = open(path, encoding='utf-8').read().split('\n')
-        n = demote_pass(lines)
-        demoted += n
-        for i, l in enumerate(lines):
-            if 'double(float(' not in l:
-                continue
-            r = rewrite_line(l)
-            if r is not None:
-                lines[i] = r
-                n += 1
+    for n, file_demoted in file_pool.pool_map(rewrite_file, sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))),
+                                              a.check):
+        demoted += file_demoted
         if n:
             files += 1
             sites += n
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
     print('ssasr_float_loose: %d single operations in %d files as REX_F*S_L (%d of them double operations rounded '
           'next, row 15)%s; pch %s' % (sites, files, demoted, ' (check only)' if a.check else '',
                                       'updated' if changed_pch else 'unchanged'))

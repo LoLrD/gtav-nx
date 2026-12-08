@@ -36,6 +36,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKER = '// ssasr-nx: guest reloads after calls forwarded (tools/call_reloads.py)'
 MACROS = MARKER + '''
@@ -399,6 +401,14 @@ def restore_text(text):
     return '\n'.join(out)
 
 
+def restore_file(p):
+    t = open(p, encoding='utf-8', newline='').read()
+    if 'rex_cf' not in t:
+        return False
+    open(p, 'w', encoding='utf-8', newline='').write(restore_text(t))
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -409,12 +419,7 @@ def main():
     files = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp')))
     pch = glob.glob(os.path.join(a.gen, '*_pch.h'))[0]
     if a.restore:
-        n = 0
-        for p in files:
-            t = open(p, encoding='utf-8', newline='').read()
-            if 'rex_cf' in t:
-                open(p, 'w', encoding='utf-8', newline='').write(restore_text(t))
-                n += 1
+        n = sum(file_pool.pool_map(restore_file, files))
         print('call_reloads --restore: %d files back to the plain loads' % n)
         return
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

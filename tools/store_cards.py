@@ -38,6 +38,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 R1 = re.compile(r'(?<![\w.])(?:ctx\.r1|r1l|l_r1|ll_r1|r1)\.[us](?:32|64)\b')
 # blur-nx (2026-11-13, M-23): and tools/float_loads.py's single stores from the vector unit (REX_STORE_(D_)F32ANY).
 STORE = re.compile(r'\b(REX_STORE_D_U(?:8|16|32|64)|REX_STORE_U(?:8|16|32|64)|REX_STVLX|REX_STVRX|'
@@ -285,6 +287,24 @@ def files(gen):
             sorted(glob.glob(os.path.join(gen, 'hot', 'n_*.h'))))
 
 
+COUNTS = ('REX_STORE_D', 'REX_STORE', 'REX_STVLX', 'REX_STVRX', 'REX_MM_STORE', 'BANJO_HOT', 'vector', 'dcbz', 'cas',
+          'stack')
+
+
+def rewrite_file(path, restore, check):
+    counts = dict.fromkeys(COUNTS, 0)
+    text = open(path, encoding='utf-8').read()
+    base = restore_text(text)
+    if restore:
+        new = base
+    else:
+        lines = base.split('\n')
+        new = '\n'.join(apply_line(lines, k, counts) for k in range(len(lines)))
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return counts, new != text
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp, hot/ and *_pch.h)')
@@ -295,21 +315,12 @@ def main():
     a = ap.parse_args()
     global RAW_CAS
     RAW_CAS = a.raw_cas
-    counts = {k: 0 for k in ('REX_STORE_D', 'REX_STORE', 'REX_STVLX', 'REX_STVRX', 'REX_MM_STORE', 'BANJO_HOT',
-                             'vector', 'dcbz', 'cas', 'stack')}
+    counts = dict.fromkeys(COUNTS, 0)
     changed = 0
-    for path in files(a.gen):
-        text = open(path, encoding='utf-8').read()
-        base = restore_text(text)
-        if a.restore:
-            new = base
-        else:
-            lines = base.split('\n')
-            new = '\n'.join(apply_line(lines, k, counts) for k in range(len(lines)))
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    for file_counts, differs in file_pool.pool_map(rewrite_file, files(a.gen), a.restore, a.check):
+        for key, value in file_counts.items():
+            counts[key] += value
+        changed += differs
     pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
     if len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): store_cards: no single *_pch.h in %s' % a.gen)

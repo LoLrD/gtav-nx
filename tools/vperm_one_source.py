@@ -17,6 +17,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 LOAD = r'simde_mm_load_si128\(\(simde__m128i\*\)(?:ctx\.|l_|ll_)?v\d+\.u8\)'
 PATTERN = re.compile(r'rex::ppc::simde_mm_perm_epi8_\((' + LOAD + r'), \1, ')
 MARKER = '// rexglue ports: a vperm of one vector as a one-register lookup (tools/vperm_one_source.py)'
@@ -32,6 +34,14 @@ MACROS = MARKER + '''
 ''' + END
 
 
+def rewrite_file(path, check):
+    text = open(path, encoding='utf-8').read()
+    new, count = PATTERN.subn(r'REX_VPERM1(\1, ', text)
+    if count and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return text.count('REX_VPERM1('), count, new.count('rex::ppc::simde_mm_perm_epi8_(')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -42,17 +52,12 @@ def main():
     if not files or len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): vperm_one_source: no *_recomp.N.cpp or no single *_pch.h in %s' % a.gen)
     rewritten = already = two_source = changed = 0
-    for name in files:
-        path = os.path.join(a.gen, name)
-        text = open(path, encoding='utf-8').read()
-        already += text.count('REX_VPERM1(')
-        new, count = PATTERN.subn(r'REX_VPERM1(\1, ', text)
-        two_source += new.count('rex::ppc::simde_mm_perm_epi8_(')
+    for had, count, two in file_pool.pool_map(rewrite_file, [os.path.join(a.gen, name) for name in files], a.check):
+        already += had
+        two_source += two
         if count:
             rewritten += count
             changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
     pch = os.path.join(a.gen, pchs[0])
     text = open(pch, encoding='utf-8').read()
     if MACROS not in text:

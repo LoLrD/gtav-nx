@@ -21,6 +21,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 
 def gen_file(gen, suffix):
     """renut-ultimate (2026-11-19, port 186; found by sasrt-nx's sync): the generator names its files after the project
@@ -63,6 +65,23 @@ def make_list(pcs_path, out, minimum):
     print(f'hot_layout: {len(names)} functions listed')
 
 
+def mark_file(path, hot, restore):
+    marked = 0
+    lines = open(path, encoding='utf-8').read().split('\n')
+    out = []
+    for l in lines:
+        if l.endswith(MARK):
+            continue  # an earlier run's declaration: made again below where it still applies
+        m = FUNC_RE.match(l)
+        if m and not restore and m.group(1) in hot:
+            out.append(f'REX_HOT_DECL({m.group(1)}); {MARK}')
+            marked += 1
+        out.append(l)
+    if out != lines:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+    return marked
+
+
 def main():
     args = sys.argv[1:]
     if '--make-list' in args:
@@ -81,20 +100,7 @@ def main():
         p = open(pch, encoding='utf-8').read()
         if 'REX_HOT_DECL' not in p:
             open(pch, 'w', encoding='utf-8', newline='\n').write(p + PCH_MACRO)
-    marked = 0
-    for path in sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
-        lines = open(path, encoding='utf-8').read().split('\n')
-        out = []
-        for l in lines:
-            if l.endswith(MARK):
-                continue  # an earlier run's declaration: made again below where it still applies
-            m = FUNC_RE.match(l)
-            if m and not restore and m.group(1) in hot:
-                out.append(f'REX_HOT_DECL({m.group(1)}); {MARK}')
-                marked += 1
-            out.append(l)
-        if out != lines:
-            open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+    marked = sum(file_pool.pool_map(mark_file, sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))), hot, restore))
     if not restore:
         print(f'hot_layout: {marked} functions declared hot (of {len(hot)} listed)')
 

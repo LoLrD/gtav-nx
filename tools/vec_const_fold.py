@@ -29,6 +29,8 @@ import re
 import struct
 import sys
 
+import file_pool
+
 FUNC_START = re.compile(r'^(?:\[\[gnu::always_inline\]\] )?static (?:inline )?void ([fo])_sub_[0-9A-F]+\(.*\{\s*$')
 REG = r'(?:ll_|l_)?v\d+|vTemp'
 SPLAT = re.compile(r'^(?P<ind>\s*)simde_mm_store_si128\(\(simde__m128i\*\)(?P<d>' + REG + r')\.u(?:8|32), '
@@ -130,6 +132,34 @@ def transform_body(lines, stats):
     return lines
 
 
+def rewrite_file(path, check):
+    stats = {'one': 0, 'cvt': 0}
+    text = open(path, encoding='utf-8', newline='').read()
+    if 'tools/vec_const_fold.py' in text:
+        return stats, False
+    if '\r' in text:
+        sys.exit('ERROR (post-codegen patch): vec_const_fold: %s has CR LF line ends' % path)
+    lines = text.split('\n')
+    out = []
+    start = kind = None
+    before = dict(stats)
+    for l in lines:
+        if start is None:
+            m = FUNC_START.match(l)
+            out.append(l)
+            if m:
+                start, kind = len(out), m.group(1)
+        else:
+            if l == '}':
+                if kind == 'f':
+                    out[start:] = transform_body(out[start:], stats)
+                start = None
+            out.append(l)
+    if stats != before and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+    return stats, stats != before
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (its hot/ copies)')
@@ -145,32 +175,11 @@ def main():
     assert converted(0x01000001, False, 0) == 0x4B800000  # 16777217 rounds to even
     stats = {'one': 0, 'cvt': 0}
     changed = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h'))):
-        text = open(path, encoding='utf-8', newline='').read()
-        if 'tools/vec_const_fold.py' in text:
-            continue  # already done
-        if '\r' in text:
-            sys.exit('ERROR (post-codegen patch): vec_const_fold: %s has CR LF line ends' % path)
-        lines = text.split('\n')
-        out = []
-        start = kind = None
-        before = dict(stats)
-        for l in lines:
-            if start is None:
-                m = FUNC_START.match(l)
-                out.append(l)
-                if m:
-                    start, kind = len(out), m.group(1)
-            else:
-                if l == '}':
-                    if kind == 'f':
-                        out[start:] = transform_body(out[start:], stats)
-                    start = None
-                out.append(l)
-        if stats != before:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+    paths = sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))
+    for counts, differs in file_pool.pool_map(rewrite_file, paths, a.check):
+        for key, value in counts.items():
+            stats[key] += value
+        changed += differs
     print('vec_const_fold: %d vupkd3d128 of zero as 1.0, %d conversions of a known splat as constants, in %d copies' % (
         stats['one'], stats['cvt'], changed))
     return 0

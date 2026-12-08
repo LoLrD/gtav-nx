@@ -38,6 +38,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 FUNC = re.compile(r'^DEFINE_REX_FUNC\((sub_([0-9A-F]{8}))\) \{$')
 # banjo-nx (2026-11-19, the rebase on the ultimate base; handed to the base): every function, named ones too
 # (a config's names: appMainDraw, rex_XInputGetKeystroke ...), by its address in *_init.cpp's table. Before, a named
@@ -144,6 +146,15 @@ DECL_BEGIN = '// rexglue ports: targets of promoted indirect calls (tools/indire
 DECL_END = '// end of promoted targets'
 
 
+def defined_in(path):
+    names = set()
+    for line in open(path, encoding='utf-8').read().split('\n'):
+        m = FUNC.match(line)
+        if m:
+            names.add(m.group(2))
+    return names
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -160,19 +171,14 @@ def main():
             line = line.split('#')[0].split()
             if len(line) >= 3:
                 promote[(line[0].upper(), int(line[1]))] = [t.upper() for t in line[2:5]]
-    texts = {}
     defined = set()
     addresses = function_addresses(a.gen)
-    for f in files:
-        texts[f] = open(os.path.join(a.gen, f), encoding='utf-8').read().split('\n')
-        for line in texts[f]:
-            m = FUNC.match(line)
-            if m:
-                defined.add(m.group(2))
-    tagged = promoted = chained = already = changed = 0
-    used = set()
-    for f in files:
-        lines = texts[f]
+    for names in file_pool.pool_map(defined_in, [os.path.join(a.gen, f) for f in files]):
+        defined |= names
+    def rewrite_file(f):
+        tagged = promoted = chained = already = 0
+        used = []
+        lines = open(os.path.join(a.gen, f), encoding='utf-8').read().split('\n')
         out = list(lines)
         function = None
         ordinal = 0
@@ -211,7 +217,7 @@ def main():
                 targets.update(wanted)
                 promoted += 1
                 chained += len(wanted) > 1
-                used.add((function, site))
+                used.append((function, site))
                 # An earlier run (and tools/direct_calls.py after it) may have written the same line with __imp__.
                 if line.replace('__imp__sub_', 'sub_') == new:
                     already += 1
@@ -231,10 +237,16 @@ def main():
             first = next(k for k, l in enumerate(out) if l.startswith('#include'))
             out[first + 1:first + 1] = [DECL_BEGIN] + ['DECLARE_REX_FUNC(sub_%s);' % t for t in sorted(targets)] + \
                 [DECL_END]
-        if out != lines:
-            changed += 1
-            if not a.check:
-                open(os.path.join(a.gen, f), 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+        if out != lines and not a.check:
+            open(os.path.join(a.gen, f), 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+        return (tagged, promoted, chained, already), used, out != lines
+
+    tagged = promoted = chained = already = changed = 0
+    used = set()
+    for counts, file_used, differs in file_pool.pool_map(rewrite_file, files):
+        tagged, promoted, chained, already = (x + y for x, y in zip((tagged, promoted, chained, already), counts))
+        used.update(file_used)
+        changed += differs
     missing = [k for k in promote if k not in used]
     if missing:
         sys.exit('ERROR (post-codegen patch): indirect_calls: %d sites of %s are not in the generated code (first: %s '

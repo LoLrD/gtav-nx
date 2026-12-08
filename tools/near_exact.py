@@ -23,6 +23,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 INSN = re.compile(r'^\t// (\S+)')
 FORMS = {
     'vmaxfp': ('simde_mm_max_ps(', 'rex::ppc::VMaxFp('),
@@ -56,6 +58,15 @@ def rewrite(text, counts):
     return ''.join(out)
 
 
+def rewrite_file(path, check):
+    counts = {}
+    text = open(path, encoding='utf-8').read()
+    new = rewrite(text, counts)
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return counts, new != text
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -66,13 +77,10 @@ def main():
         sys.exit('near_exact: no generated sources in %s' % args.gen)
     counts = {}
     changed = 0
-    for path in files:
-        text = open(path, encoding='utf-8').read()
-        new = rewrite(text, counts)
-        if new != text:
-            changed += 1
-            if not args.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    for file_counts, differs in file_pool.pool_map(rewrite_file, files, args.check):
+        for key, value in file_counts.items():
+            counts[key] = counts.get(key, 0) + value
+        changed += differs
     print('near_exact: %s in %d files%s' % (', '.join('%d %s' % (v, k.rstrip('(')) for k, v in sorted(counts.items()))
                                             or 'nothing to rewrite', changed, ' (check only)' if args.check else ''))
 

@@ -18,8 +18,10 @@ import os
 import re
 import sys
 
-LANE32 = re.compile(r'([\w.]+)\.u32\[3 - \(\(ea & 0xF\) >> 2\)\]')
-LANE16 = re.compile(r'([\w.]+)\.u16\[7 - \(\(ea & 0xF\) >> 1\)\]')
+import file_pool
+
+LANE32 = re.compile(r'(?<![\w.])([\w.]+)\.u32\[3 - \(\(ea & 0xF\) >> 2\)\]')
+LANE16 = re.compile(r'(?<![\w.])([\w.]+)\.u16\[7 - \(\(ea & 0xF\) >> 1\)\]')
 MARKER = '// rexglue ports: vector lanes by a run-time index without memory (tools/vec_lane_index.py)'
 END = '// (end of the macros of tools/vec_lane_index.py)\n'
 MACROS = MARKER + '''
@@ -36,23 +38,28 @@ MACROS = MARKER + '''
 ''' + END
 
 
+def rewrite_file(path, check):
+    text = open(path, encoding='utf-8').read()
+    had = text.count('REX_LANE_U32(') + text.count('REX_LANE_U16(')
+    new, c32 = LANE32.subn(r'REX_LANE_U32(\1, 3 - ((ea & 0xF) >> 2))', text)
+    new, c16 = LANE16.subn(r'REX_LANE_U16(\1, 7 - ((ea & 0xF) >> 1))', new)
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return had, c32, c16, new != text
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
     ap.add_argument('--check', action='store_true', help='count only, write nothing')
     a = ap.parse_args()
     n32 = n16 = changed = already = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
-        text = open(path, encoding='utf-8').read()
-        already += text.count('REX_LANE_U32(') + text.count('REX_LANE_U16(')
-        new, c32 = LANE32.subn(r'REX_LANE_U32(\1, 3 - ((ea & 0xF) >> 2))', text)
-        new, c16 = LANE16.subn(r'REX_LANE_U16(\1, 7 - ((ea & 0xF) >> 1))', new)
+    paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp')))
+    for had, c32, c16, differs in file_pool.pool_map(rewrite_file, paths, a.check):
+        already += had
         n32 += c32
         n16 += c16
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        changed += differs
     pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
     if len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): vec_lane_index: no single *_pch.h in %s' % a.gen)

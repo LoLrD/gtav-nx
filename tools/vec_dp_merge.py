@@ -35,6 +35,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 DP = re.compile(r'^(?P<ind>\s*)simde_mm_store_ps\((?P<r>v\d+)\.f32, simde_mm_dp_ps\((?P<args>.*), (?P<imm>0x[0-9A-Fa-f]{2})\)\);\s*$')
 MERGE = re.compile(r'^(?P<ind>\s*)simde_mm_store_si128\(\(simde__m128i\*\)(?P<d>(?:ctx\.)?v\d+)\.u32, simde_mm_unpack(?P<hl>hi|lo)_epi32\('
                    r'simde_mm_load_si128\(\(simde__m128i\*\)(?P<a>v\d+)\.u32\), simde_mm_load_si128\(\(simde__m128i\*\)(?P<b>v\d+)\.u32\)\)\);\s*$')
@@ -309,6 +311,40 @@ def transform_function(lines, stats):
 FUNC_START = re.compile(r'^(?:\[\[gnu::always_inline\]\] )?static (?:inline )?void ([fo])_sub_[0-9A-F]+\(.*\{\s*$')
 
 
+STATS = ('pairs', 'quads', 'pair_live', 'pair_flow', 'quad_live', 'quad_flow')
+
+
+def rewrite_file(path, check):
+    stats = dict.fromkeys(STATS, 0)
+    text = open(path, encoding='utf-8', newline='').read()
+    if 'REX_DP_PAIR(' in text or 'REX_DP_QUAD(' in text or 'simde_mm_dp_ps' not in text:
+        return stats, False
+    if '\r' in text:
+        sys.exit('ERROR (post-codegen patch): vec_dp_merge: %s has CR LF line ends' % path)
+    lines = text.split('\n')
+    out = []
+    start = None
+    kind = None
+    before = dict(stats)
+    for l in lines:
+        if start is None:
+            m = FUNC_START.match(l)
+            out.append(l)
+            if m:
+                start, kind = len(out) - 1, m.group(1)
+        else:
+            out.append(l)
+            if l == '}':
+                # only the copies that run (f_); the original statements (o_) stay as the guard's reference
+                if kind == 'f':
+                    out[start:] = transform_function(out[start:], stats)
+                start = None
+    differs = stats['pairs'] != before['pairs'] or stats['quads'] != before['quads']
+    if differs and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+    return stats, differs
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (its hot/ copies and its *_pch.h)')
@@ -317,36 +353,13 @@ def main():
     if os.environ.get('BLUR_DP_MERGE_OFF'):
         print('vec_dp_merge: off (BLUR_DP_MERGE_OFF)')
         return 0
-    stats = {'pairs': 0, 'quads': 0, 'pair_live': 0, 'pair_flow': 0, 'quad_live': 0, 'quad_flow': 0}
+    stats = dict.fromkeys(STATS, 0)
     changed = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h'))):
-        text = open(path, encoding='utf-8', newline='').read()
-        if 'REX_DP_PAIR(' in text or 'REX_DP_QUAD(' in text or 'simde_mm_dp_ps' not in text:
-            continue  # already done, or nothing to do
-        if '\r' in text:
-            sys.exit('ERROR (post-codegen patch): vec_dp_merge: %s has CR LF line ends' % path)
-        lines = text.split('\n')
-        out = []
-        start = None
-        kind = None
-        before = dict(stats)
-        for l in lines:
-            if start is None:
-                m = FUNC_START.match(l)
-                out.append(l)
-                if m:
-                    start, kind = len(out) - 1, m.group(1)
-            else:
-                out.append(l)
-                if l == '}':
-                    # only the copies that run (f_); the original statements (o_) stay as the guard's reference
-                    if kind == 'f':
-                        out[start:] = transform_function(out[start:], stats)
-                    start = None
-        if stats['pairs'] != before['pairs'] or stats['quads'] != before['quads']:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+    paths = sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))
+    for counts, differs in file_pool.pool_map(rewrite_file, paths, a.check):
+        for key, value in counts.items():
+            stats[key] += value
+        changed += differs
     if not a.check:
         pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
         if len(pchs) != 1:

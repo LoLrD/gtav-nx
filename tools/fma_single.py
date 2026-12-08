@@ -25,6 +25,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 OPERAND = r'(-?[A-Za-z_][\w.]*)'
 FORM = re.compile(r'double\(float\((-?)std::fma\(' + OPERAND + r', ' + OPERAND + r', ' + OPERAND + r'\)\)\)')
 
@@ -49,6 +51,14 @@ def rewrite(text):
     return FORM.sub(repl, text), count[0]
 
 
+def rewrite_file(path, check):
+    text = open(path, encoding='utf-8').read()
+    new, n = rewrite(text)
+    if n and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -58,14 +68,10 @@ def main():
         print('fma_single: off (BLUR_FMA_SINGLE_OFF)')
         return 0
     total = files = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
-        text = open(path, encoding='utf-8').read()
-        new, n = rewrite(text)
+    for n in file_pool.pool_map(rewrite_file, sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))), a.check):
         if n:
             total += n
             files += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
     if not a.check:
         pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
         if len(pchs) != 1:
