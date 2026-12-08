@@ -61,6 +61,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import reg_liveness as reg_liveness_mod  # noqa: E402  (sasrt-nx 2026-11-12, stage 1; port 121: tools/reg_liveness.py)
 
@@ -579,6 +581,27 @@ def summarise(name, lines):
             'promoted': promoted, 'traps': traps, 'special': sorted(set(special)), 'lines': len(lines)}
 
 
+def index_file(p):
+    found = []
+    lines = open(p, encoding='utf-8', errors='replace').read().split('\n')
+    i = 0
+    while i < len(lines):
+        m = DEF.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and lines[j] != '}':
+            j += 1
+        code = unleaf([plain_calls(l) for l in lines[i + 1:j] if not l.lstrip().startswith('//')])
+        s = summarise(m.group(1), code)
+        s['file'] = os.path.basename(p)
+        s['at'] = [i + 1, j]
+        found.append((m.group(1), s))
+        i = j + 1
+    return found
+
+
 class Index:
     """Every generated function: where its body is and its summary (cached by the files' modification times)."""
 
@@ -601,26 +624,12 @@ class Index:
         except (OSError, ValueError):
             pass
         self.funcs = {}
-        for p in paths:
-            lines = open(p, encoding='utf-8', errors='replace').read().split('\n')
-            i = 0
-            while i < len(lines):
-                m = DEF.match(lines[i])
-                if not m:
-                    i += 1
-                    continue
-                j = i + 1
-                while j < len(lines) and lines[j] != '}':
-                    j += 1
-                code = unleaf([plain_calls(l) for l in lines[i + 1:j] if not l.lstrip().startswith('//')])
-                s = summarise(m.group(1), code)
-                s['file'] = os.path.basename(p)
-                s['at'] = [i + 1, j]
-                self.funcs[m.group(1)] = s
-                i = j + 1
+        for found in file_pool.pool_map(index_file, paths):
+            for name, s in found:
+                self.funcs[name] = s
         os.makedirs(os.path.dirname(INDEX), exist_ok=True)
-        json.dump({'gen': os.path.abspath(gen), 'stamp': stamp, 'tool': me, 'funcs': self.funcs},
-                  open(INDEX, 'w', encoding='utf-8'))
+        open(INDEX, 'w', encoding='utf-8').write(
+            json.dumps({'gen': os.path.abspath(gen), 'stamp': stamp, 'tool': me, 'funcs': self.funcs}))
 
     def body(self, name):
         f = self.funcs[name]
@@ -2132,6 +2141,10 @@ def default_of(opts):
     return 'true'
 
 
+COUNTERS = (LIVE_OUT_DROPPED, CALL_SKIPPED, ABI_SKIPPED, MEMBER_REFS_STATS, LOOP_STATS, CONST_ARG_FORCED, MERGED,
+            MERGED_LOADS)
+
+
 def write_list(entries, out_dir, bulk=()):
     """banjo_hot_all.h (the copies) and banjo_hot_list.inc (one BANJO_HOT_HOOK line each) for banjo_hot_guest.cpp;
     banjo_hot_bulk_<k>.inc (the bulk list's headers and BANJO_HOT_HOOK_BULK lines) for banjo_hot_shard_<k>.cpp."""
@@ -2278,12 +2291,36 @@ def main():
         for root, opts, what in entries:
             localize(index, hooks, reach, root, what, opts, a.out, hand=hand)
         made, skipped = [], []
-        for root, opts, what in bulk:
+
+        def localize_bulk(entry):
+            root, opts, what = entry
+            saved = [list(c) for c in COUNTERS], dict(MEMBER_REFS_WHY)
+            for c in COUNTERS:
+                c[:] = [0] * len(c)
+            MEMBER_REFS_WHY.clear()
+            refused = None
             try:
                 localize(index, hooks, reach, root, what, opts, a.out, quiet=True, hand=hand)
-                made.append((root, opts, what))
             except SystemExit as e:  # a form the tool refuses: that function stays generated code
-                skipped.append(f'{root} ({str(e).replace("localize_native: ", "")[:90]})')
+                refused = f'{root} ({str(e).replace("localize_native: ", "")[:90]})'
+            counts = [list(c) for c in COUNTERS], dict(MEMBER_REFS_WHY)
+            for c, before in zip(COUNTERS, saved[0]):
+                c[:] = before
+            MEMBER_REFS_WHY.clear()
+            MEMBER_REFS_WHY.update(saved[1])
+            return refused, counts
+
+        reg_liveness()
+        for entry, (refused, (counts, why)) in zip(bulk, file_pool.pool_map(localize_bulk, bulk)):
+            for c, add in zip(COUNTERS, counts):
+                for k, v in enumerate(add):
+                    c[k] += v
+            for k, v in why.items():
+                MEMBER_REFS_WHY[k] = MEMBER_REFS_WHY.get(k, 0) + v
+            if refused is None:
+                made.append(entry)
+            else:
+                skipped.append(refused)
         write_list(entries, a.out, made)
         print(f'localize_native: {LIVE_OUT_DROPPED[0]} return write-backs left out by LiveOut (idea 37)')
         print(f'localize_native: {CALL_SKIPPED[1]} register stores left out of {CALL_SKIPPED[0]} real calls (their '
