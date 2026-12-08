@@ -9,6 +9,7 @@
 #include <rex/ppc.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
 #include <rex/ui/windowed_app_context.h>
 
 #include <algorithm>
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -62,6 +64,27 @@ REX_EXTERN(sub_82C9C078);
 REX_EXTERN(sub_82C82C60);
 REX_EXTERN(sub_82CA4EE8);
 REX_EXTERN(sub_82C88098);
+REX_EXTERN(sub_82CF9418);
+REX_EXTERN(sub_82CD3960);
+REX_EXTERN(sub_82D2DCD0);
+REX_EXTERN(sub_82CF0E40);
+REX_EXTERN(sub_82D1AA58);
+REX_EXTERN(sub_82C86EE8);
+REX_EXTERN(sub_82D1FEC8);
+REX_EXTERN(sub_82D5C0C8);
+REX_EXTERN(sub_82D5BFD0);
+REX_EXTERN(sub_82D5C080);
+REX_EXTERN(sub_82D574F8);
+REX_EXTERN(sub_82D5F218);
+REX_EXTERN(sub_82C728A8);
+REX_EXTERN(sub_82C67E80);
+REX_EXTERN(sub_82C67E90);
+REX_EXTERN(sub_82CE8710);
+REX_EXTERN(sub_82CF0AE0);
+REX_EXTERN(sub_82D28BB8);
+REX_EXTERN(sub_82D28BD8);
+REX_EXTERN(sub_83527850);
+REX_EXTERN(sub_82D28BC8);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
@@ -74,6 +97,9 @@ REXCVAR_DEFINE_STRING(gtav_bench_script, "", "GTAV",
 namespace {
 
 constexpr uint32_t kScriptThreads = 0x83DDD928;
+constexpr uint32_t kScriptStacks = 0x83DDDB38;
+constexpr uint32_t kScriptProgramVtable = 0x820C98C0;
+constexpr uint32_t kScanBlock = 0x10000;
 
 using gtav::script::Call;
 using gtav::script::F;
@@ -106,6 +132,53 @@ struct PendingVehicle {
   std::chrono::steady_clock::time_point until;
 };
 PendingVehicle g_vehicle;
+
+struct PendingLoads {
+  std::string stream, chain_next, model, mission;
+  int stream_tries = 0, mission_tries = 0;
+  std::chrono::steady_clock::time_point stream_next{}, stream_stop{}, mission_next{};
+};
+PendingLoads g_pending;
+float g_timescale = 0.0f;
+
+std::filesystem::path LogsPath(const std::string& name) { return rex::filesystem::GetExecutableFolder() / "logs" / name; }
+
+bool GuestReadable(uint32_t a, uint32_t n) {
+  auto* heap = rex::system::kernel_memory()->LookupHeap(a);
+  return heap && heap->QueryRangeAccess(a, a + n - 1) != rex::memory::PageAccess::kNoAccess;
+}
+
+template <class Fn>
+void ScanGuest(uint64_t from, Fn&& fn) {
+  for (uint64_t a = from; a < 0x100000000ull; a += kScanBlock) {
+    if (a >= 0x80000000ull && a < 0x82000000ull) continue;
+    if (!GuestReadable(uint32_t(a), kScanBlock)) continue;
+    if (!fn(uint32_t(a))) return;
+  }
+}
+
+std::string ThreadName(const uint8_t* base, uint32_t t) {
+  std::string name;
+  for (uint32_t o = 0; o < 63 && base[t + 0x68 + o]; ++o) name += char(base[t + 0x68 + o]);
+  return name;
+}
+
+template <class Fn>
+void ForEachScriptThreadObject(uint8_t* base, const Fn& fn) {
+  const uint32_t table = Load32(base, kScriptThreads), count = Load32(base, kScriptThreads + 4) >> 16;
+  for (uint32_t i = 0; i < count && i < 512; ++i) {
+    const uint32_t t = Load32(base, table + 4 * i);
+    if (t && Load32(base, t + 4)) fn(t);
+  }
+}
+
+std::string Words(const uint8_t* base, uint32_t at) {
+  std::string words;
+  for (uint32_t o = 0; o < 256; o += 4) words += fmt::format(" {:08X}", Load32(base, at + o));
+  return words;
+}
+
+uint32_t ParseHex(const std::string& text) { return uint32_t(std::strtoul(text.c_str(), nullptr, 16)); }
 
 std::filesystem::path CommandPath() { return rex::filesystem::GetExecutableFolder() / "logs" / "native_cmd"; }
 
@@ -207,14 +280,96 @@ std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock:
 }
 
 void ForEachScriptThread(uint8_t* base, const std::string& name, const auto& fn) {
-  const uint32_t table = Load32(base, kScriptThreads), count = Load32(base, kScriptThreads + 4) >> 16;
-  for (uint32_t i = 0; i < count && i < 512; ++i) {
-    const uint32_t t = Load32(base, table + 4 * i);
-    if (!t || !Load32(base, t + 4)) continue;
-    std::string thread_name;
-    for (uint32_t o = 0; o < 63 && base[t + 0x68 + o]; ++o) thread_name += char(base[t + 0x68 + o]);
-    if (thread_name == name) fn(Load32(base, t + 4));
+  ForEachScriptThreadObject(base, [&](uint32_t t) {
+    if (ThreadName(base, t) == name) fn(Load32(base, t + 4));
+  });
+}
+
+bool HasWeapon(PPCContext& ctx, uint8_t* base, uint32_t ped, uint32_t hash) {
+  return Call(ctx, base, sub_82D5C080, {ped, hash, 0}) & 0xFF;
+}
+
+void SaveGuestMemory(const uint8_t* base, uint32_t at, uint32_t size) {
+  size = std::min<uint32_t>(size, 64u << 20);
+  const bool ok = size && GuestReadable(at, size);
+  const auto file = LogsPath(fmt::format("mem_{:08X}.bin", at));
+  if (ok) std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(base + at), size);
+  REXLOG_INFO("[controls] savemem {:08X} {:X}: {}", at, size, ok ? file.string() : "unreadable");
+}
+
+void FindWord(const uint8_t* base, uint32_t want) {
+  std::string hits;
+  int found = 0;
+  ScanGuest(0x40000000ull, [&](uint32_t a) {
+    for (uint32_t o = 0; o < kScanBlock && found < 64; o += 4)
+      if (Load32(base, a + o) == want) hits += fmt::format(" {:08X}", a + o), found++;
+    return found < 64;
+  });
+  REXLOG_INFO("[controls] find {:08X} ({}):{}", want, found, hits);
+}
+
+void FindText(const uint8_t* base, const std::string& want) {
+  std::string hits;
+  int found = 0;
+  ScanGuest(0x40000000ull, [&](uint32_t a) {
+    const uint8_t* begin = base + a;
+    const uint8_t* end = begin + kScanBlock;
+    for (const uint8_t* it = begin; found < 256;) {
+      it = std::search(it, end, want.begin(), want.end());
+      if (it == end) break;
+      hits += fmt::format(" {:08X}", a + uint32_t(it - begin));
+      found++;
+      ++it;
+    }
+    return found < 256;
+  });
+  REXLOG_INFO("[controls] findtext '{}' ({}):{}", want, found, hits);
+}
+
+void DumpScript(const uint8_t* base, const std::string& name) {
+  const uint32_t want = Joaat(name);
+  uint32_t prog = 0;
+  ScanGuest(0xC0000000ull, [&](uint32_t a) {
+    for (uint32_t o = 56; o + 4 <= kScanBlock && !prog; o += 4)
+      if (Load32(base, a + o) == want && Load32(base, a + o - 56) == kScriptProgramVtable) prog = a + o - 56;
+    return !prog;
+  });
+  if (!prog) {
+    REXLOG_INFO("[controls] dumpscript {}: program not found", name);
+    return;
   }
+  const uint32_t code_pages = Load32(base, prog + 8), code_len = Load32(base, prog + 16);
+  const uint32_t statics_count = Load32(base, prog + 24), natives_count = Load32(base, prog + 32);
+  const uint32_t statics = Load32(base, prog + 36), natives = Load32(base, prog + 44);
+  const uint32_t string_pages = Load32(base, prog + 68), strings_len = Load32(base, prog + 72);
+  const auto out_path = LogsPath(fmt::format("script_{:08X}.bin", Load32(base, prog + 56)));
+  std::ofstream out(out_path, std::ios::binary);
+  const auto put = [&](uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+  const auto pages = [&](uint32_t table, uint32_t len) {
+    for (uint32_t off = 0; off < len; off += 0x4000)
+      out.write(reinterpret_cast<const char*>(base + Load32(base, table + 4 * (off / 0x4000))),
+                std::min<uint32_t>(0x4000, len - off));
+  };
+  put(code_len), put(natives_count), put(statics_count), put(strings_len);
+  pages(code_pages, code_len);
+  for (uint32_t i = 0; i < natives_count; ++i) put(Load32(base, natives + 4 * i));
+  for (uint32_t i = 0; i < statics_count; ++i) put(Load32(base, statics + 4 * i));
+  pages(string_pages, strings_len);
+  REXLOG_INFO("[controls] dumpscript {:08X}: code {} natives {} statics {} strings {} -> {}", prog, code_len,
+              natives_count, statics_count, strings_len, out_path.string());
+}
+
+void LogScriptStacks(const uint8_t* base) {
+  const uint32_t table = Load32(base, kScriptStacks), count = Load32(base, kScriptStacks + 4) >> 16;
+  std::map<uint32_t, std::pair<int, int>> sizes;
+  for (uint32_t i = 0; i < count && i < 4096; ++i) {
+    auto& [free_count, total] = sizes[Load32(base, table + 12 * i + 4)];
+    total++;
+    if (!Load32(base, table + 12 * i)) free_count++;
+  }
+  std::string line;
+  for (const auto& [size, ft] : sizes) line += fmt::format(" {}:{}/{}", size, ft.first, ft.second);
+  REXLOG_INFO("[controls] stacks ({} entries, size:free/total):{}", count, line);
 }
 
 void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) {
@@ -299,9 +454,188 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     std::string name, value;
     in >> name >> value;
     REXLOG_INFO("[controls] set {} {}: {}", name, value, rex::cvar::SetFlagByName(name, value));
+  } else if (cmd == "kill") {
+    Call(ctx, base, sub_82C9C078, {ped, 0});
+    REXLOG_INFO("[controls] kill");
+  } else if (cmd == "weapon") {
+    Call(ctx, base, sub_82D5C0C8, {ped, Joaat("WEAPON_CARBINERIFLE"), 9999, 0, 1});
+    const char* equipped = nullptr;
+    for (const char* w : {"WEAPON_CARBINERIFLE", "WEAPON_ASSAULTRIFLE", "WEAPON_ADVANCEDRIFLE", "WEAPON_SMG",
+                          "WEAPON_MICROSMG", "WEAPON_PISTOL", "WEAPON_COMBATPISTOL"}) {
+      if (!HasWeapon(ctx, base, ped, Joaat(w))) continue;
+      Call(ctx, base, sub_82D5BFD0, {ped, Joaat(w), 1});
+      equipped = w;
+      break;
+    }
+    REXLOG_INFO("[controls] weapon: {}", equipped ? equipped : "player has no gun");
+  } else if (cmd == "ammo") {
+    REXLOG_INFO("[controls] ammo: {}", Call(ctx, base, sub_82D574F8, {ped, Joaat("WEAPON_CARBINERIFLE")}));
+  } else if (cmd == "car") {
+    uint32_t xyz[3];
+    Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
+    uint32_t vehicle = 0;
+    for (uint32_t flags : {70u, 71u, 127u, 0u}) {
+      vehicle = Call(ctx, base, sub_82D5F218, {xyz[0], xyz[1], xyz[2], F(30.0f), 0, flags});
+      if (vehicle) break;
+    }
+    if (vehicle) Call(ctx, base, sub_82D0C3D8, {ped, vehicle, uint32_t(-1)});
+    REXLOG_INFO("[controls] car {:08X}", vehicle);
+  } else if (cmd == "near") {
+    std::string name;
+    float radius = 20.0f;
+    in >> name;
+    if (float v; in >> v) radius = v;
+    uint32_t at[3], xyz[3] = {};
+    Call(ctx, base, sub_82C9ADD8, {ped, 1}, at);
+    const uint32_t object = Call(ctx, base, sub_82CF9418, {at[0], at[1], at[2], F(radius), Joaat(name), 0, 0, 0});
+    if (object) Call(ctx, base, sub_82C9ADD8, {object, 1}, xyz);
+    REXLOG_INFO("[controls] near {}: object {} at {:.2f} {:.2f} {:.2f} heading {:.1f}", name, object,
+                std::bit_cast<float>(xyz[0]), std::bit_cast<float>(xyz[1]), std::bit_cast<float>(xyz[2]),
+                object ? std::bit_cast<float>(Call(ctx, base, sub_82C9AF18, {object})) : 0.0f);
+  } else if (cmd == "fill") {
+    Call(ctx, base, sub_82CD3960, {});
+    Call(ctx, base, sub_82D2DCD0, {});
+    REXLOG_INFO("[controls] fill population");
+  } else if (cmd == "ipl") {
+    for (std::string name; in >> name;) {
+      Call(ctx, base, sub_82CF0E40, {ScratchString(ctx, base, name)});
+      REXLOG_INFO("[controls] ipl {} active {}", name,
+                  Call(ctx, base, sub_82D1AA58, {ScratchString(ctx, base, name)}) & 0xFF);
+    }
+  } else if (cmd == "timescale") {
+    in >> g_timescale;
+    REXLOG_INFO("[controls] timescale {}", g_timescale);
+  } else if (cmd == "threads") {
+    std::string name;
+    in >> name;
+    REXLOG_INFO("[controls] threads '{}': {}", name, Call(ctx, base, sub_82D1FEC8, {Joaat(name)}));
+  } else if (cmd == "scripts") {
+    std::string list;
+    ForEachScriptThreadObject(base, [&](uint32_t t) {
+      list += fmt::format(" {}:{}/{}/{:X}", Load32(base, t + 4), ThreadName(base, t), Load32(base, t + 12),
+                          Load32(base, t + 16));
+    });
+    REXLOG_INFO("[controls] scripts (id:name/state/ip):{}", list);
+  } else if (cmd == "thread") {
+    uint32_t id = 0;
+    in >> id;
+    ForEachScriptThreadObject(base, [&](uint32_t t) {
+      if (Load32(base, t + 4) == id) REXLOG_INFO("[controls] thread {} at {:08X}:{}", id, t, Words(base, t));
+    });
+  } else if (cmd == "static") {
+    uint32_t id = 0, index = 0;
+    std::string value;
+    in >> id >> index >> value;
+    ForEachScriptThreadObject(base, [&](uint32_t t) {
+      if (Load32(base, t + 4) != id) return;
+      const uint32_t at = Load32(base, t + 84) + 4 * index;
+      if (!value.empty()) Store32(base, at, uint32_t(std::stoll(value)));
+      REXLOG_INFO("[controls] static {}[{}] = {}", id, index, int32_t(Load32(base, at)));
+    });
+  } else if (cmd == "stacks") {
+    LogScriptStacks(base);
+  } else if (cmd == "words") {
+    std::string at;
+    in >> at;
+    REXLOG_INFO("[controls] words {}:{}", at, Words(base, ParseHex(at)));
+  } else if (cmd == "savemem" || cmd == "dump") {
+    std::string at, size;
+    in >> at >> size;
+    SaveGuestMemory(base, ParseHex(at), ParseHex(size));
+  } else if (cmd == "find") {
+    std::string word;
+    in >> word;
+    FindWord(base, ParseHex(word));
+  } else if (cmd == "findtext") {
+    std::string text;
+    std::getline(in >> std::ws, text);
+    if (!text.empty()) FindText(base, text);
+  } else if (cmd == "dumpscript") {
+    std::string name;
+    in >> name;
+    DumpScript(base, name);
+  } else if (cmd == "stream" || cmd == "streamchain") {
+    g_pending.chain_next.clear();
+    in >> g_pending.stream >> g_pending.chain_next;
+    g_pending.stream_tries = 0;
+    g_pending.stream_stop = {};
+  } else if (cmd == "model") {
+    in >> g_pending.model;
+  } else if (cmd == "mission") {
+    in >> g_pending.mission;
+    g_pending.mission_tries = 0;
   } else {
     REXLOG_WARN("[controls] unknown command: {}", line);
   }
+}
+
+void RunPendingStream(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock::time_point now) {
+  auto& p = g_pending;
+  if (p.stream_stop != std::chrono::steady_clock::time_point{}) {
+    if (now < p.stream_stop) return;
+    Call(ctx, base, sub_82C67E90, {});
+    REXLOG_INFO("[controls] stream {}: stopped", p.stream);
+    p.stream_stop = {};
+    p.stream.clear();
+    return;
+  }
+  if (now < p.stream_next) return;
+  p.stream_next = now + std::chrono::milliseconds(500);
+  ++p.stream_tries;
+  if (Call(ctx, base, sub_82C728A8, {ScratchString(ctx, base, p.stream), 0}) & 0xFF) {
+    Call(ctx, base, sub_82C67E80, {});
+    REXLOG_INFO("[controls] stream {}: loaded after {} tries, playing", p.stream, p.stream_tries);
+    p.stream_tries = 0;
+    if (p.chain_next.empty()) {
+      p.stream_stop = now + std::chrono::seconds(3);
+      return;
+    }
+    p.stream = std::exchange(p.chain_next, {});
+    p.stream_next = now + std::chrono::seconds(1);
+  } else if (p.stream_tries % 10 == 0) {
+    REXLOG_INFO("[controls] stream {}: not loaded after {} tries", p.stream, p.stream_tries);
+    if (p.stream_tries >= 240) p.stream.clear();
+  }
+}
+
+void RunPendingModel(PPCContext& ctx, uint8_t* base) {
+  const uint32_t hash = Joaat(g_pending.model);
+  Call(ctx, base, sub_82CF0CC0, {hash});
+  if (!(Call(ctx, base, sub_82CF0A90, {hash}) & 0xFF)) return;
+  Call(ctx, base, sub_82CE8710, {Call(ctx, base, sub_82CE9A20, {}), hash});
+  Call(ctx, base, sub_82CF0AE0, {hash});
+  REXLOG_INFO("[controls] model: player is now {}", g_pending.model);
+  g_pending.model.clear();
+}
+
+void RunPendingMission(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock::time_point now) {
+  auto& p = g_pending;
+  if (now < p.mission_next) return;
+  p.mission_next = now + std::chrono::milliseconds(500);
+  const std::string name = p.mission;
+  Call(ctx, base, sub_82D28BB8, {ScratchString(ctx, base, name)});
+  if (Call(ctx, base, sub_82D28BD8, {ScratchString(ctx, base, name)}) & 0xFF) {
+    uint32_t id = 0, used = 0;
+    for (uint32_t stack : {15000u, 21000u, 9300u, 8032u, 6304u, 5000u, 4600u, 4592u}) {
+      id = Call(ctx, base, sub_83527850, {ScratchString(ctx, base, name), stack});
+      if (id) {
+        used = stack;
+        break;
+      }
+    }
+    Call(ctx, base, sub_82D28BC8, {ScratchString(ctx, base, name)});
+    REXLOG_INFO("[controls] mission '{}': thread {} (stack {})", name, id, used);
+    p.mission.clear();
+  } else if (++p.mission_tries > 60) {
+    REXLOG_INFO("[controls] mission '{}': script never loaded", name);
+    p.mission.clear();
+  }
+}
+
+void RunPendingLoads(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock::time_point now) {
+  if (!g_pending.stream.empty()) RunPendingStream(ctx, base, now);
+  if (!g_pending.model.empty()) RunPendingModel(ctx, base);
+  if (!g_pending.mission.empty()) RunPendingMission(ctx, base, now);
 }
 
 void SpawnPendingVehicle(PPCContext& ctx, uint8_t* base, uint32_t ped, std::chrono::steady_clock::time_point now) {
@@ -341,6 +675,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   if (now < g_next_step || g_busy.exchange(true)) return;
   g_next_step = now + std::chrono::milliseconds(4);
   gtav::ApplyDensity(ctx, base);
+  if (g_timescale > 0.0f) Call(ctx, base, sub_82C86EE8, {F(g_timescale)});
   if (now < g_next_check) {
     g_busy = false;
     return;
@@ -361,6 +696,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     if (line.empty() && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
     if (!line.empty()) RunCommand(ctx, base, ped, line);
     SpawnPendingVehicle(ctx, base, ped, now);
+    RunPendingLoads(ctx, base, now);
   }
   g_busy = false;
 }
