@@ -250,6 +250,12 @@ function(renut_xenos_shader_cache TARGET)
         list(APPEND early_alpha_commands
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_checker_pos.py" "${early_alpha_dir}")
         list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_checker_pos.py")
+        option(GTAV_RENUT_SHADOW_DITHER_HOST "GTA V: the sun shadow's tap dither per host pixel (tools/gtav_shadow_dither_pos.py)" ON)
+        if(GTAV_RENUT_SHADOW_DITHER_HOST)
+            list(APPEND early_alpha_commands
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_shadow_dither_pos.py" "${early_alpha_dir}")
+            list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_shadow_dither_pos.py")
+        endif()
     else()
         set(early_alpha_commands)
         set(early_alpha_env)
