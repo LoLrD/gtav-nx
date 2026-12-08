@@ -25,6 +25,7 @@ import sys
 
 LANE = r'(?P<ind{k}>\s*)(?P<d{k}>[\w.]+)\.(?P<t{k}>u32|s32)\[{k}\] = (?P<a{k}>[\w.]+)\.(?P=t{k})\[{k}\] >> \((?P<b{k}>[\w.]+)\.u8\[{b}\] & 0x1F\);\n'
 SRW = re.compile(''.join(LANE.format(k=k, b=4 * k) for k in range(4)))
+SRW_LAST_LANE = '.u8[12] & 0x1F);\n'
 SLLV = re.compile(r'(simde__m128i shift = simde_mm_and_si128\(b, simde_mm_set1_epi32\(0x1F\)\);\n\s*'
                   r'simde_mm_store_si128\(\(simde__m128i\*\)[\w.]+\.u8, )simde_mm_sllv_epi32\(a, shift\)\);')
 MARKER = '// rexglue ports: the vector word shifts as whole-vector shifts (tools/vec_shift_whole.py)'
@@ -63,7 +64,7 @@ def main():
 
     for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
         text = open(path, encoding='utf-8').read()
-        new = SRW.sub(srw, text)
+        new = SRW.sub(srw, text) if SRW_LAST_LANE in text else text
         new = SLLV.sub(sllv, new)
         if new != text:
             changed += 1
