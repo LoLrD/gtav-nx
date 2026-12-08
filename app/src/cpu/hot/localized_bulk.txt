@@ -302,7 +302,6 @@
 823CEA88 5 console samples, 56 instructions, 5 direct callees
 8281E738 5 console samples, 56 instructions, 3 direct callees
 828AD150 5 console samples, 756 instructions, 3 direct callees
-8281E5F0 5 console samples, 82 instructions, 4 direct callees
 8326C798 4 console samples, 90 instructions, 6 direct callees
 8377D8B8 4 console samples, 600 instructions, 6 direct callees
 8324FDF8 4 console samples, 108 instructions, 4 direct callees
