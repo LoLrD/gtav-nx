@@ -108,7 +108,14 @@ uint32_t setMakeLanguage(uint64_t LanguageCode, int* Language);
 #endif
 
 namespace rex::system {
+namespace {
+std::atomic<uint32_t> g_language_override{0};
+}  // namespace
+
+void OverrideLanguage(uint32_t language) { g_language_override.store(language, std::memory_order_relaxed); }
+
 uint32_t EffectiveLanguage() {
+  if (const uint32_t forced = g_language_override.load(std::memory_order_relaxed)) return forced;
   static const uint32_t language = [] {
     // The Xbox 360's language IDs (XLanguage) by the names the key takes.
     static const std::pair<const char*, uint32_t> kNames[] = {

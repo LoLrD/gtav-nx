@@ -26,6 +26,7 @@ namespace rex::system {
 // blur-nx (2026-11-18): the language the game is told (XGetLanguage, XCONFIG_USER_LANGUAGE, the achievements' strings):
 // the language key ("System" = the console's own, mapped to the Xbox 360's list), else user_language. Taken once.
 uint32_t EffectiveLanguage();
+void OverrideLanguage(uint32_t language);
 }  // namespace rex::system
 REXCVAR_DECLARE(bool, kernel_pix);
 REXCVAR_DECLARE(std::string, cl);
