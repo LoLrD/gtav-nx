@@ -60,6 +60,7 @@ REX_EXTERN(sub_82D4E168);
 REX_EXTERN(sub_82D0C3D8);
 REX_EXTERN(sub_82D0C510);
 REX_EXTERN(sub_82D5E2A8);
+REX_EXTERN(sub_82D2FE40);
 REX_EXTERN(sub_82C9C078);
 REX_EXTERN(sub_82C82C60);
 REX_EXTERN(sub_82CA4EE8);
@@ -424,6 +425,12 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     g_vehicle = {Joaat(name), std::chrono::steady_clock::now() + std::chrono::seconds(15)};
     Call(ctx, base, sub_82CF0CC0, {g_vehicle.model});
     REXLOG_INFO("[controls] vehicle {}: requested", name);
+  } else if (cmd == "walk") {
+    float x = 0, y = 0, z = 0, speed = 1.0f;
+    in >> x >> y >> z;
+    if (float v; in >> v) speed = v;
+    Call(ctx, base, sub_82D2FE40, {ped, F(x), F(y), F(z), F(speed), 120000u, F(40000.0f), F(0.0f)});
+    REXLOG_INFO("[controls] walk to {:.1f} {:.1f} {:.1f} at {:.1f}", x, y, z, speed);
   } else if (cmd == "autodrive") {
     float x = 0, y = 0, z = 0, speed = 18.0f;
     uint32_t style = 786603u;

@@ -528,6 +528,14 @@ REXCVAR_DEFINE_BOOL(renut_occlusion_real, false, "Banjo/Renut",
                     "fps). false: every query reads 1000 samples passed, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(gtav_renut_occlusion_newest_only, true, "GTAV/Renut",
+                    "renut_occlusion_real: GTA V keeps a ring of four query objects for each thing it measures and "
+                    "falls back to an older object itself when the newest is not ready. A query object is answered "
+                    "only from its last BEGIN / END (never from the same object's use four frames before), and one "
+                    "the GPU has not counted yet reads not ready, as on the console, in place of 1000 samples. false: "
+                    "the newest of the object's last four uses, 1000 while none is in. In-run A/B target 258")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace {
 constexpr u32 kOcclusionPairs = 4096;  // ~100 queries a frame: a pair is handed out again ~40 frames later
 // Port 550 (fnxf_xiii-2, renut_edram_stencil): report pairs of the renderer's own draws inside an open query, after the
@@ -581,6 +589,11 @@ float g_occlusion_draw_ratio = 0.0f;  // render thread: render/draw.cpp's BindTa
 bool RealOcclusionOn() {
   static const bool on = REXCVAR_GET(renut_occlusion_real) && banjo::renut_gpu::OcclusionQueriesOn();
   return on;
+}
+
+bool OcclusionNewestOnly() {
+  static const bool on = REXCVAR_GET(gtav_renut_occlusion_newest_only);
+  return on && banjo::renut_gpu::g_ab_off_plain != 258;
 }
 
 namespace {
@@ -781,7 +794,7 @@ int OcclusionLatest(u32 query, u32 &samples) {
       begun_ns = it->second.begun_ns;
       if (it->second.ended)
         pairs[count++] = it->second.pair;
-      for (u32 i = 0; i < it->second.older_count; ++i)
+      for (u32 i = 0; i < it->second.older_count && !OcclusionNewestOnly(); ++i)
         pairs[count++] = it->second.older[i];
     }
   }
@@ -877,7 +890,10 @@ bool AnswerOcclusionQuery(u32 query) {
   // Port 395 (Gears-NX): the GPU's count in the first block and 0 in the rest with renut_occlusion_real; off, 1000 in
   // every block, as before.
   u32 latest = 0;
-  const bool real = OcclusionLatest(query, latest) == kOcclusionIn;
+  const int answer = OcclusionLatest(query, latest);
+  if (answer == kOcclusionPending && OcclusionNewestOnly())
+    return false;
+  const bool real = answer == kOcclusionIn;
   u32 samples = real ? latest : kQueryFakeSamples;
   bool answered = false;
   for (u32 i = 0; i < blocks; ++i) {

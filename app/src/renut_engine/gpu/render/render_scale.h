@@ -41,8 +41,12 @@ struct RenderScale {
     kFactors[code] = float(numerator) / float(denominator);
   }
 #else
-  static constexpr uint32_t kNumerators[kCount] = {1, 2, 3, 2, 3, 4, 6, 4};
-  static constexpr uint32_t kDenominators[kCount] = {1, 3, 2, 1, 1, 1, 1, 3};
+  static inline uint32_t kNumerators[kCount] = {1, 2, 3, 2, 3, 4, 6, 4};
+  static inline uint32_t kDenominators[kCount] = {1, 3, 2, 1, 1, 1, 1, 3};
+  static void SetRatio(uint32_t code, uint32_t numerator, uint32_t denominator) {
+    kNumerators[code] = numerator;
+    kDenominators[code] = denominator;
+  }
 #endif
   // banjo-nx (2026-10-21): the codes of the internal resolutions (deko3d; on the PC 3x and 6x, as Renut's).
   static constexpr uint32_t kHandheldCode = 4, kDockedCode = 6;

@@ -17,6 +17,18 @@ REXCVAR_DEFINE_BOOL(gtav_renut_data_targets_1x, true, "GTAV/Renut",
                     "16_16_16_16_FLOAT colour targets at most a sixteenth of the screen wide stay at the console's "
                     "size: GTA V's 80x45 tile classes and 32x512 rain particles are data, one texel a tile or particle")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_1x, true, "GTAV/Renut",
+                    "GTA V's sun shadow cascades (one 640x2560 D24FS8 depth target, four 640x640 cascades one above "
+                    "the other) are a shadow map: they keep the console's size as the D24S8 ones do, whatever the 3D "
+                    "image's height. false: they follow the 3D image's height (at 432 lines 384x1536, coarse "
+                    "self-shadowing on characters and shadows that jump as the camera moves)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_minimap_1x, true, "GTAV/Renut",
+                    "GTA V's minimap (a 512x512 8_8_8_8 colour target and its 512x512 D24FS8 depth) keeps the "
+                    "console's size: it is part of the HUD, which is drawn at the display's resolution after the "
+                    "final composite (banjo_renut_smaa_after_ps). false: it follows the 3D image's height (307x307 at "
+                    "432 lines, then stretched onto the HUD)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_fixed16_integer_targets, false, "GTAV/Renut",
                     "A 16_16_16_16 fixed-point colour target with a negative colour exponent bias is held as 32-bit "
                     "float at the console's size with the pixel shader's output unscaled, and its resolve with the "
@@ -145,12 +157,16 @@ namespace {
 // D3DFORMAT low bits of D3DFMT_D24S8 (the shadow maps; the scene's depth is
 // D24FS8).
 constexpr u32 kFormatD24S8 = 22;
+constexpr u32 kFormatD24FS8 = 23;
 // The SSAO targets' EDRAM base (sub_8232E488).
 constexpr u32 kAmbientOcclusionEdramBase = 1864;
 // The game's screen height (widescreen.h).
 constexpr u32 kGuestScreenHeight = 720;
 
 bool IsShadowMap(const d3d::SurfaceDesc &desc, u32 width, u32 height) {
+  static const bool sun_cascades = REXCVAR_GET(gtav_renut_sun_cascades_1x);
+  if (sun_cascades && (u32(desc.Format) & 0x3F) == kFormatD24FS8 && width == 640 && height == 2560)
+    return true;
   if (width != height)
     return false;
   if ((u32(desc.Format) & 0x3F) == kFormatD24S8)
@@ -252,6 +268,11 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
     return {};
   if (IsShadowMap(desc, width, height))
     return g_latched.shadow_follows_resolution ? resolution : g_latched.shadow_scale;
+  static const bool minimap_1x = REXCVAR_GET(gtav_renut_minimap_1x);
+  if (minimap_1x && width == 512 && height == 512 &&
+      (d3d::IsDepthFormat(desc.Format) ? (u32(desc.Format) & 0x3F) == kFormatD24FS8
+                                       : GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt8_8_8_8))
+    return {};
   if (g_latched.full_ambient_occlusion && IsAmbientOcclusion(desc, width, height))
     return resolution.Times(2);
   if (IsPostProcessBuffer(desc, width, height))

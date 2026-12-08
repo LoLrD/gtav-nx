@@ -235,6 +235,7 @@ OFF_SASRT_WORDS = 212
 OFF_BOUND_WORDS = OFF_SASRT_WORDS + 36 * 4
 OFF_TYPES_HI = OFF_BOUND_WORDS + 16 * 4
 OFF_SAMPLE_MASK = OFF_TYPES_HI + 12 * 4
+OFF_ALPHA_TO_MASK = OFF_SAMPLE_MASK + 4
 LIST_KEY_SIZE = 184
 OFF_BOOL_MASK, OFF_BOOL_VALUES, OFF_BLEND_SKIP, OFF_OUTPUT_TRIM, OFF_ALPHA_FUNC = 108, 140, 172, 176, 180
 OFF_FETCH_TYPES, OFF_TESS_KIND, OFF_FETCH_PAD = 188, 204, 208
@@ -461,6 +462,7 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS, primary_only=False):
         fetch_types = struct.unpack_from('<4I', data, at + OFF_FETCH_TYPES) if version >= 5 else (0, 0, 0, 0)
         tess_kind = struct.unpack_from('<I', data, at + OFF_TESS_KIND)[0] if version >= 5 else 0
         sample_mask = struct.unpack_from('<I', data, at + OFF_SAMPLE_MASK)[0] if version >= 10 else 0
+        alpha_to_mask = struct.unpack_from('<I', data, at + OFF_ALPHA_TO_MASK)[0] if version >= 10 else 0
         at += size
         tail = {FLAG_TESS: per_instance, FLAG_GS: rect_list | point_sprite,
                 FLAG_DEPTH_WRITES: depth_writes(depth_control, stencil_ref_mask)}
@@ -508,6 +510,8 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS, primary_only=False):
             spec[926] = plain
         if sample_mask and ps:
             spec[915] = sample_mask
+        if alpha_to_mask and ps:
+            spec[916] = alpha_to_mask
         if ps:  # sasrt-nx (2026-11-09, sasrt_gpu_fetch_conversion_spec): constants 950-957
             for r in range(8):
                 field = (sw[12 + r // 2] >> (16 * (r & 1))) & 0xFFFF

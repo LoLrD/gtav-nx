@@ -77,6 +77,7 @@ ea.Parser.primary = primary
 ALPHA_TEST = 'alphaTest(oC0.w, g_AlphaTestFunc, g_AlphaThreshold);'
 BLEND_SKIP = 'banjoBlendSkip(oC0);'
 SAMPLE_MASK = 'banjoSampleMask(iPos.xy);'
+ALPHA_TO_MASK = 'banjoAlphaToMask(oC0.w, iPos.xy);'
 TRIM_RE = re.compile(r'oC([0-3]) = banjoTrim\(oC\1, \1u\);')  # banjo_gpu_output_trim (package 28)
 CAST_RE = re.compile(r'\((float[234]?|bool)\)\(')
 
@@ -96,7 +97,7 @@ def to_tool(lines):
             out.append(indent + 'if ((g_SpecConstants() & SPEC_CONSTANT_BLEND_SKIP_ALPHA) != 0 && true) discard;')
             origin.append(i)
             continue
-        if s == SAMPLE_MASK:
+        if s in (SAMPLE_MASK, ALPHA_TO_MASK):
             out.append(indent + '// ' + s)
             origin.append(i)
             continue

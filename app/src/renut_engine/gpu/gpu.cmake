@@ -234,7 +234,7 @@ function(renut_xenos_shader_cache TARGET)
         set(early_alpha_commands
             COMMAND ${CMAKE_COMMAND} -E rm -rf "${early_alpha_dir}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${early_alpha_dir}"
-            COMMAND ${CMAKE_COMMAND} -E env BANJO_HLSL_DUMP_ONLY=1 "${recomp_exe}" "${RENUT_SHADER_DUMP_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E env BANJO_HLSL_DUMP_ONLY=1 GTAV_HLSL_DUMP_VERTEX=1 "${recomp_exe}" "${RENUT_SHADER_DUMP_DIR}"
                     "${RENUT_GPU_GEN_DIR}/early_alpha_pass1.cpp" "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
                     "${early_alpha_dir}"
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/renut_early_alpha.py" "${early_alpha_dir}")
@@ -250,6 +250,15 @@ function(renut_xenos_shader_cache TARGET)
         list(APPEND early_alpha_commands
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_checker_pos.py" "${early_alpha_dir}")
         list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_checker_pos.py")
+        list(APPEND early_alpha_commands
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_light_sprite_min_px.py" "${early_alpha_dir}")
+        list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_light_sprite_min_px.py")
+        option(GTAV_RENUT_SHADOW_DITHER_HOST "GTA V: the sun shadow's tap dither per host pixel (tools/gtav_shadow_dither_pos.py)" ON)
+        if(GTAV_RENUT_SHADOW_DITHER_HOST)
+            list(APPEND early_alpha_commands
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_shadow_dither_pos.py" "${early_alpha_dir}")
+            list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_shadow_dither_pos.py")
+        endif()
     else()
         set(early_alpha_commands)
         set(early_alpha_env)

@@ -4274,6 +4274,37 @@ struct ViewportState {
   float pixel_origin[2] = {0.0f, 0.0f};
 };
 
+REXCVAR_DEFINE_BOOL(gtav_renut_alpha_to_mask_dither, true, "GTAV/Renut",
+                    "Alpha to mask on a single-sampled target as the Xenos draws it: a 2x2 grid of thresholds, a "
+                    "pixel kept when its alpha is at least 1 - offset / 4, the offset two bits of RB_COLORCONTROL "
+                    "bits 24-31 at the pixel's place in its quad (Xenia's single-sample path), with the game's own "
+                    "alpha test. false: the base's alpha test at 0.5 (banjo_renut_alpha_to_mask_test). In-run A/B "
+                    "target 257")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+REXCVAR_DEFINE_BOOL(gtav_renut_lightvol_keep, true, "GTAV/Renut",
+                    "GTA V's deferred lights mark their volume with depth and stencil passes without a pixel shader "
+                    "that test only stencil bits 5-6 (reference and read mask within 0x60) but write all 8; over the "
+                    "sky they zero the stencil, and the cloud and distant hill layer drawn later with stencil equal 7 "
+                    "gets a hole in the light's shape. Such passes write bits 5-6 only: the lights get the same "
+                    "results, the low bits stay. false: the game's write mask. In-run A/B target 256")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+bool AlphaToMaskDither() {
+  static const bool on = REXCVAR_GET(gtav_renut_alpha_to_mask_dither);
+  return on && banjo::renut_gpu::g_ab_off_plain != 257;
+}
+
+u32 LightVolumeStencilWords(const PipelineKey &key) {
+  static const bool on = REXCVAR_GET(gtav_renut_lightvol_keep);
+  const u32 s = key.stencil_ref_mask;
+  const u32 ref = s & 0xFFu, read = (s >> 8) & 0xFFu, write = (s >> 16) & 0xFFu;
+  if (!on || banjo::renut_gpu::g_ab_off_plain == 256 || key.pixel_shader || !(key.depth_control & 1) ||
+      write != 0xFFu || !ref || (ref & ~0x60u) || (read & ~0x60u))
+    return s;
+  return (s & 0xFFFFu) | 0x600000u;
+}
+
 // blur-nx (2026-11-13, MSAA lowered; banjo_renut_alpha_to_mask_test): alpha to coverage on a single-sample target covers
 // the pixel when alpha >= 0.5 (MakeKey leaves the pipeline's alpha to coverage off for it). Combined with the game's own
 // alpha test: off (7) -> alpha >= 0.5 as before; greater (4) or greater-or-equal (6) below 0.5 -> alpha >= 0.5 (both must
@@ -11395,6 +11426,15 @@ u32 SampleMaskSpec(const GuestDevice &device, const ShaderRecord *ps, const Targ
   return pixels == 0xFu ? 0u : pixels | 0x10u;
 }
 
+u32 AlphaToMaskSpec(const GuestDevice &device, const ShaderRecord *ps, const Targets &t) {
+  const u32 color_control = u32(device.dev().m_ControlPacket.ColorControl);
+  const HostSurface *first = t.color_count ? t.colors[0] : t.depth;
+  if (!AlphaToMaskDither() || !ps || !first || first->samples != plume::RenderSampleCount::COUNT_1 ||
+      !((color_control >> 4) & 1))
+    return 0;
+  return (color_control >> 24) | 0x100u;
+}
+
 constexpr u32 SampleMaskMisc(u32 spec) { return spec ? ((spec & 0xFu) ^ 0xFu) << 12 : 0u; }
 
 PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const ShaderRecord *ps,
@@ -11454,6 +11494,7 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
   key.depth_control = depth_words ? u32(cp.DepthControl) : 0;
   key.stencil_ref_mask = depth_words ? u32(dev.m_ValuesPacket.StencilRefMask) & 0xFFFFFF : 0;
   key.stencil_ref_mask_bf = depth_words ? u32(dev.m_ValuesPacket.StencilRefMaskBF) & 0xFFFFFF : 0;
+  key.stencil_ref_mask = LightVolumeStencilWords(key);
   key.mode_control = u32(cp.ModeControl) & 0x7;
   // ilomilo-nx (2026-11-25, ilomilo_renut_clip_disable; renut-ultimate port 289): PA_CL_CLIP_CNTL's clip_disable (bit
   // 16), the guest's clipping off: the pipeline clamps depth instead of clipping it (pipeline.cpp; bit 3 of
@@ -11542,6 +11583,7 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
       banjo::renut_gpu::g_ab_off_plain == 17)
     key.reserved |= 4u;
   key.sample_mask = SampleMaskSpec(device, ps, t);
+  key.alpha_to_mask = AlphaToMaskSpec(device, ps, t);
   return key;
 }
 
@@ -14883,7 +14925,7 @@ inline void FastRenderState(const d3d::Device &dev, const u32 *booleans, u32 out
     out[6] = u32(dev.m_ValuesPacket.StencilRefMask) & 0xFFFFFFu;
     out[7] = u32(dev.m_ValuesPacket.StencilRefMaskBF) & 0xFFFFFFu;
     out[8] = u32(cp.ModeControl) & 0x7u;
-    out[9] = u32(cp.ColorControl) & 0x10u;
+    out[9] = u32(cp.ColorControl) & 0xFF000010u;
   } else {
     out[4] = u32(dev.m_ValuesPacket.ColorMask);
     out[5] = u32(cp.DepthControl);
@@ -15938,7 +15980,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     const u32 color_control = dev.m_ControlPacket.ColorControl;
     u32 func = (color_control & 8) ? (color_control & 7) : 7;
     float threshold = dev.m_ValuesPacket.AlphaRef;
-    if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn()) {
+    if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn() && !AlphaToMaskDither()) {
       const HostSurface *first = targets.color_count ? targets.colors[0] : targets.depth;
       if (ps && first && first->samples == plume::RenderSampleCount::COUNT_1)
         AlphaToMaskTestSingleSample(func, threshold);  // blur-nx (2026-11-13): with the game's own test too
@@ -19914,7 +19956,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   float alpha_threshold = dev.m_ValuesPacket.AlphaRef;
   // banjo-nx (2026-10-26): this draw's function (the kept block's sc.alpha_test_func is the draw before's: read here
   // since API-level stage 1, every other alpha-to-coverage draw lost its test, the console's title-screen grass cards).
-  if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn()) {
+  if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn() && !AlphaToMaskDither()) {
     // banjo-nx (banjo_renut_alpha_to_mask_test, 2026-10-18): alpha to coverage on a single-sample target is an alpha
     // test at 0.5 (MakeKey leaves the pipeline's alpha to coverage off for it). NVIDIA GPUs dither alpha to coverage
     // without samples: the checker-patterned grass, fur and foliage edges of the console and Ryujinx runs.
@@ -25713,6 +25755,27 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                            dest_slice, clear_color, clear_depth, clear_stencil);
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_resolve_shared_edge, true, "GTAV/Renut",
+                    "A colour resolve of part of a target whose right or bottom edge falls inside a host pixel also "
+                    "copies that pixel's row or column, which the two parts share. GTA V resolves its G-buffer in two "
+                    "tiles split at row 384 (230.4 at 432 lines) and later redraws the upper part from the texture with "
+                    "a rectangle whose edge covers host row 230: the row the upper tile's resolve left out, last "
+                    "frame's (a grey or dark line across the middle of the screen). false: the edge rounded to the "
+                    "nearest host pixel")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+static bool ResolveSharedEdgeOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_resolve_shared_edge);
+  return on;
+}
+
+static int32_t SharedEdge(int32_t guest, int32_t guest_size, int32_t host, RenderScale scale) {
+  if (guest <= 0 || guest >= guest_size)
+    return host;
+  const int64_t n = RenderScale::kNumerators[scale.code], d = RenderScale::kDenominators[scale.code];
+  return int32_t((int64_t(guest) * n + d - 1) / d);
+}
+
 static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearRect *source_rect,
                                      u32 dest_texture_va, const d3d::TextureFetchConstant *dest_format,
                                      i32 dest_x, i32 dest_y, u32 dest_level, u32 dest_slice,
@@ -26034,12 +26097,20 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
         // The destination is of the surface's scale.
         plume::RenderRect rect =
             ScaleRect(plume::RenderRect(src.x1, src.y1, src.x2, src.y2), surface->scale);
+        if (ResolveSharedEdgeOn() && surface->samples == plume::RenderSampleCount::COUNT_1) {
+          rect.right = SharedEdge(src.x2, int32_t(surface->width), rect.right, surface->scale);
+          rect.bottom = SharedEdge(src.y2, int32_t(surface->height), rect.bottom, surface->scale);
+        }
         const uint32_t host_x = uint32_t(surface->scale.Coord(dest_x));
         const uint32_t host_y = uint32_t(surface->scale.Coord(dest_y));
+        const uint32_t dest_host_level =
+            ResolveLevelsOn() && dest_level < dest->mip_levels && !dest->extra_levels ? dest_level : 0;
+        const uint32_t level_alloc_w = std::max(1u, dest->alloc_width >> dest_host_level);
+        const uint32_t level_alloc_h = std::max(1u, dest->alloc_height >> dest_host_level);
         // At a fractional scale the source rect, rounded at its own edges, can
         // pass the destination's host size by a texel.
-        rect.right = std::min(rect.right, rect.left + int32_t(dest->alloc_width - host_x));
-        rect.bottom = std::min(rect.bottom, rect.top + int32_t(dest->alloc_height - host_y));
+        rect.right = std::min(rect.right, rect.left + int32_t(level_alloc_w) - int32_t(std::min(host_x, level_alloc_w)));
+        rect.bottom = std::min(rect.bottom, rect.top + int32_t(level_alloc_h) - int32_t(std::min(host_y, level_alloc_h)));
         // Port 466: nor read past the source's own image (a drawn resolve sampled its clamped edge there, a copy read
         // outside the image).
         rect.right = std::min(rect.right, int32_t(surface->scale.Size(surface->width)));
@@ -26280,7 +26351,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           // S4ep2-XBLA-nx (s4ep2_resolve_clamp_7e3): a 7e3 target, drawn with the console's range.
         } else if (copy_none) {
           // ssasr-nx (2026-12-01, ssasr_resolve_dirty_rect): nothing the target's writes changed reaches this rect
-        } else if (IsDeko3D() && banjo::renut_gpu::DrawResolvesOn() && slice == 0 && z == 0 &&
+        } else if (IsDeko3D() && banjo::renut_gpu::DrawResolvesOn() && slice == 0 && z == 0 && dest_host_level == 0 &&
                    DrawResolveCopy(surface, dest, copy_rect, copy_x, copy_y)) {
           // banjo-nx (2026-10-18): drawn, not copied (deko3d).
         } else if (IsDeko3D() && banjo::renut_gpu::DrawResolvesOn() && z == 0 && dest_level == 0 && exp_bias == 0 &&
@@ -26294,7 +26365,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_DEST);
           const plume::RenderBox box(copy_rect.left, copy_rect.top, copy_rect.right, copy_rect.bottom);
           cmd->copyTextureRegion(
-              plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), 0, slice),
+              plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), dest_host_level, slice),
               plume::RenderTextureCopyLocation::Subresource(surface->texture.get()), copy_x,
               copy_y, z, &box);
         }

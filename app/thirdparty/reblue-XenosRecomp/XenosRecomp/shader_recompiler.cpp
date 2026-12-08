@@ -4074,6 +4074,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 {
                     indent();
                     out += "alphaTest(oC0.w, g_AlphaTestFunc, g_AlphaThreshold);\n";
+                    indent();
+                    out += "banjoAlphaToMask(oC0.w, iPos.xy);\n";
                     // banjo-nx (banjo_gpu_blend_skip, package 27): shader_common.h, banjoBlendSkip.
                     indent();
                     out += "banjoBlendSkip(oC0);\n";

@@ -1098,6 +1098,23 @@ inline bool AsuraStackedResolveAliasOn() {
   return on;
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_resolve_levels, true, "GTAV/Renut",
+                    "A colour resolve destination whose header has mip levels gets them on the host, and a resolve "
+                    "into level N is copied into level N. GTA V renders its 512x256 reflection map and resolves it "
+                    "into levels 0-3 of one texture every frame; its lighting reads the blurrier levels for rough "
+                    "surfaces. false: one host level, every resolve copied into level 0 (sharp reflections on dry "
+                    "asphalt, the smaller levels over the top left corner of level 0)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+}  // namespace
+
+bool ResolveLevelsOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_resolve_levels);
+  return on;
+}
+
+namespace {
+
 // swap_red_blue: the content was stored with X and Z exchanged (a guest
 // resolve does that when the destination's X swizzle is not X). 'scale': see
 // HostTexture::scale (content the GPU writes only). host_levels: a color
@@ -1136,7 +1153,9 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   // No more levels than the size has (GetMaxMipLevels, 0x8263DC20).
   const u32 largest = std::max({width, height, fetch.Dimension() == TextureDimension::Tex3D ? depth : 1u});
   const u32 size_levels = 32 - u32(std::countl_zero(largest));
-  t.mip_levels = own_format ? 1 : std::min(fetch.MaxMipLevel() + 1, size_levels);
+  const bool resolve_levels = render_target && host_levels && ResolveLevelsOn() &&
+                              t.dimension == TextureDimension::Tex2D && !fetch.Stacked();
+  t.mip_levels = own_format && !resolve_levels ? 1 : std::min(fetch.MaxMipLevel() + 1, size_levels);
   t.render_target = render_target;
   plume::RenderFormat format = own_format ? rt_format : t.info.host;
   if (format == plume::RenderFormat::UNKNOWN)
@@ -1156,7 +1175,7 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   const uint32_t h = scale.Size((t.height + bs - 1) / bs * bs);
   t.extra_levels = 0;
   // banjo-nx (2026-10-21, banjo_renut_host_mips): off, no host levels at all (as at 1x and below).
-  if (render_target && host_levels && t.dimension == TextureDimension::Tex2D &&
+  if (render_target && host_levels && t.dimension == TextureDimension::Tex2D && t.mip_levels == 1 &&
       State().texture_mip_ps && banjo::renut_gpu::HostMipsOn()) {
     // No more than the host size has.
     const uint32_t host_levels_max = 32 - uint32_t(std::countl_zero(std::max(w, h)));
