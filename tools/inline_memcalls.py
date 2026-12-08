@@ -26,6 +26,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 SET_R5 = re.compile(r'^\t(?:ctx\.)?r5\.s64 = (-?\d+);$')
 WRITES_R5 = re.compile(r'(?:ctx\.|l_|ll_|\b)r5\.[su](?:64|32) =|REX_LOOP_(?:IN|OUT)\(ll_r5|\(ctx, base\)|'
                        r'REX_CALL_INDIRECT|ppc_trap|REX_PROMOTED|\bctx\.r5 =')
@@ -84,7 +86,9 @@ def main():
     counts = collections.Counter()
     sizes = collections.Counter()
     changed = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
+    def rewrite_file(path):
+        counts = collections.Counter()
+        sizes = collections.Counter()
         text = open(path, encoding='utf-8').read()
         lines = text.split('\n')
         known = None
@@ -111,10 +115,15 @@ def main():
                 known = None
         counts['already'] += sum(1 for _ in DONE.finditer(text))
         new = '\n'.join(lines)
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        if new != text and not a.check:
+            open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        return counts, sizes, new != text
+
+    paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp')))
+    for file_counts, file_sizes, differs in file_pool.pool_map(rewrite_file, paths):
+        counts.update(file_counts)
+        sizes.update(file_sizes)
+        changed += differs
     pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
     if len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): inline_memcalls: no single *_pch.h in %s' % a.gen)

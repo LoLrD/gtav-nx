@@ -31,6 +31,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 FUNC = re.compile(r'^DEFINE_REX_FUNC\((\w+)\) \{$')
 
 # banjo-nx (2026-10-16, marathon-nx proposal 3): functions whose A57 code is cheaper without these locals, measured on the
@@ -131,8 +133,9 @@ def main():
     done = already = skipped = registers = read_only = changed = 0
     optout = read_optout('leaf')
     opted_out = 0
-    for f in files:
+    def rewrite_file(f):
         path = os.path.join(a.gen, f)
+        done = already = skipped = registers = read_only = opted_out = 0
         lines = open(path, encoding='utf-8').read().split('\n')
         out = []
         i = 0
@@ -198,10 +201,13 @@ def main():
             done += 1
             registers += len(regs)
             touched = True
-        if touched:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+        if touched and not a.check:
+            open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+        return done, already, skipped, registers, read_only, opted_out, touched
+
+    for counts in file_pool.pool_map(rewrite_file, files):
+        done, already, skipped, registers, read_only, opted_out, changed = (
+            x + y for x, y in zip((done, already, skipped, registers, read_only, opted_out, changed), counts))
     pch = os.path.join(a.gen, pchs[0])
     text = open(pch, encoding='utf-8').read()
     installed = install_macros(text)

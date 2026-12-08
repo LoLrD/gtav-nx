@@ -20,6 +20,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 LEFT = re.compile(r'^\tfor \(size_t i = 0; i < \(16 - \(ea & 0xF\)\); i\+\+\)\n'
                   r'\t\tREX_STORE_U8\(ea \+ i, ([\w.]+)\.u8\[15 - i\]\);$', re.M)
 RIGHT = re.compile(r'^\tfor \(size_t i = 0; i < \(ea & 0xF\); i\+\+\)\n'
@@ -40,23 +42,28 @@ MACROS = MARKER + '''
 ''' + END
 
 
+def rewrite_file(path, check):
+    text = open(path, encoding='utf-8').read()
+    had = text.count('REX_STVLX(') + text.count('REX_STVRX(')
+    new, nl = LEFT.subn(r'\tREX_STVLX(ea, \1);', text)
+    new, nr = RIGHT.subn(r'\tREX_STVRX(ea, \1);', new)
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return had, nl, nr, new != text
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
     ap.add_argument('--check', action='store_true', help='count only, write nothing')
     a = ap.parse_args()
     left = right = changed = already = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
-        text = open(path, encoding='utf-8').read()
-        already += text.count('REX_STVLX(') + text.count('REX_STVRX(')
-        new, nl = LEFT.subn(r'\tREX_STVLX(ea, \1);', text)
-        new, nr = RIGHT.subn(r'\tREX_STVRX(ea, \1);', new)
+    paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp')))
+    for had, nl, nr, differs in file_pool.pool_map(rewrite_file, paths, a.check):
+        already += had
         left += nl
         right += nr
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        changed += differs
     pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
     if len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): vec_unaligned_stores: no single *_pch.h in %s' % a.gen)

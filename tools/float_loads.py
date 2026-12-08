@@ -48,6 +48,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 STORE = re.compile(r'^\tREX_STORE(?:_D)?_U32\((.*), (?:ctx\.)?temp\.u32\);$')
 FENCE = re.compile(r'^loc_|\(ctx, base[,)]|REX_CALL_INDIRECT_|REX_LOOP_BARRIER|^DEFINE_REX_FUNC|^\}')
 LOAD = re.compile(r'^\t((?:ctx\.)?temp)\.u32 = (REX_LOAD(?:_D)?)_U32\((.*)\);$')
@@ -156,8 +158,11 @@ def main():
     sites = present = changed = forwarded = 0
     any_loads = any_stores = any_present = any_forwarded = 0  # blur-nx (2026-11-13, M-23)
     dbl_loads = dbl_present = dbl_forwarded = 0  # blur-nx (2026-11-17, #231)
-    for f in files:
+    def rewrite_file(f):
         path = os.path.join(a.gen, f)
+        present = forwarded = 0
+        any_loads = any_stores = any_present = any_forwarded = 0
+        dbl_loads = dbl_present = dbl_forwarded = 0
         lines = open(path, encoding='utf-8').read().split('\n')
         out = []
         i = 0
@@ -255,11 +260,18 @@ def main():
                     continue
             out.append(line)
             i += 1
-        if n:
-            sites += n
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+        if n and not a.check:
+            open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+        return n, (present, forwarded, any_loads, any_stores, any_present, any_forwarded, dbl_loads, dbl_present,
+                   dbl_forwarded)
+
+    totals = [0] * 9
+    for n, counts in file_pool.pool_map(rewrite_file, files):
+        sites += n
+        changed += bool(n)
+        totals = [x + y for x, y in zip(totals, counts)]
+    (present, forwarded, any_loads, any_stores, any_present, any_forwarded, dbl_loads, dbl_present,
+     dbl_forwarded) = totals
     pch = os.path.join(a.gen, pchs[0])
     text = open(pch, encoding='utf-8').read()
     if not a.undo and MARKER not in text:
