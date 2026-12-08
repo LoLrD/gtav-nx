@@ -145,6 +145,19 @@ REXCVAR_DEFINE_BOOL(input_switch_player_numbers, true, "Input",
                     "No2 player 2, ...: the number on the controller's lights, which the controller applet changes), "
                     "whenever they connected. false: by connection order (the first to connect is player 1), as before");
 
+REXCVAR_DEFINE_INT32(input_gyro, 1, "Input",
+                     "Gyro aiming for player 1: 0 off, 1 while the game aims, 2 always during play");
+REXCVAR_DEFINE_DOUBLE(input_gyro_sensitivity, 1.0, "Input",
+                      "Gyro: full right stick at 120 degrees per second divided by this");
+REXCVAR_DEFINE_DOUBLE(input_gyro_deadzone, 1.5, "Input",
+                      "Gyro: turns slower than this many degrees per second give no stick (hand tremor)");
+REXCVAR_DEFINE_INT32(input_gyro_min_stick, 8000, "Input",
+                     "Gyro: smallest stick value sent once past the deadzone (jumps the game's own deadzone)");
+REXCVAR_DEFINE_DOUBLE(input_gyro_smoothing_ms, 15.0, "Input",
+                      "Gyro: time constant of the turn speed smoothing in ms (0 = none)");
+REXCVAR_DEFINE_BOOL(input_gyro_invert_x, false, "Input", "Gyro: turning left looks right");
+REXCVAR_DEFINE_BOOL(input_gyro_invert_y, false, "Input", "Gyro: tilting up looks down");
+
 // Route recording for unattended test runs: the game's own pad input, written and played back here.
 // MINUS on pad 1 marks the start (and, while recording, the end), so the load time before the route does not
 // matter; the game does not see MINUS while either is set. Lines: "ms<TAB>npad buttons (hex)<TAB>lx ly rx ry".
@@ -463,7 +476,124 @@ uint64_t AnalogToKeyfield(const X_INPUT_GAMEPAD& gamepad) {
   return f;
 }
 
+std::atomic<bool> g_gyro_aiming{false};
+std::atomic<bool> g_gyro_paused{false};
+
+struct GyroInput {
+  HidNpadIdType npad_id = HidNpadIdType_Other;
+  uint32_t style = 0;
+  std::array<HidSixAxisSensorHandle, 2> handles{};
+  bool started = false;
+  int handle = -1;
+  uint64_t last_sample = 0;
+  uint64_t last_tick = 0;
+  std::array<double, 3> up{0.0, 0.0, 1.0};
+  double yaw = 0.0;
+  double pitch = 0.0;
+};
+
+GyroInput gyro_;
+
+uint32_t GyroStyle(const PadState& pad) {
+  const uint32_t style = padGetStyleSet(&pad);
+  for (uint32_t tag : {HidNpadStyleTag_NpadHandheld, HidNpadStyleTag_NpadFullKey, HidNpadStyleTag_NpadJoyDual})
+    if (style & tag) return tag;
+  return 0;
+}
+
+bool GyroWanted() {
+  const int mode = REXCVAR_GET(input_gyro);
+  if (mode <= 0 || g_gyro_paused.load(std::memory_order_relaxed)) return false;
+  return mode >= 2 || g_gyro_aiming.load(std::memory_order_relaxed);
+}
+
+void StartGyro(GyroInput& g, HidNpadIdType npad_id, uint32_t style) {
+  g.npad_id = npad_id;
+  g.style = style;
+  g.handle = -1;
+  g.started = false;
+  if (!style) return;
+  const int count = style == HidNpadStyleTag_NpadJoyDual ? 2 : 1;
+  const Result rc = hidGetSixAxisSensorHandles(g.handles.data(), count, npad_id, HidNpadStyleTag(style));
+  int started = 0;
+  for (int i = 0; i < count; ++i) started += R_SUCCEEDED(hidStartSixAxisSensor(g.handles[size_t(i)]));
+  REXLOG_INFO("[gyro] motion sensors of pad {} (style {:X}): handles {:X}, {} of {} started", int(npad_id), style, rc,
+              started, count);
+  g.started = R_SUCCEEDED(rc) && started == count;
+}
+
+int GyroStick(double degrees_per_second) {
+  const double past = std::abs(degrees_per_second) - std::max(0.0, REXCVAR_GET(input_gyro_deadzone));
+  if (past <= 0.0) return 0;
+  const double full = 120.0 / std::max(0.01, REXCVAR_GET(input_gyro_sensitivity));
+  const double min_stick = std::clamp(double(REXCVAR_GET(input_gyro_min_stick)), 0.0, 32767.0);
+  return int(std::copysign(min_stick + std::min(1.0, past / full) * (32767.0 - min_stick), degrees_per_second));
+}
+
+void UpdateUp(std::array<double, 3>& up, const HidVector& acceleration) {
+  const double length = std::sqrt(double(acceleration.x) * acceleration.x + double(acceleration.y) * acceleration.y +
+                                  double(acceleration.z) * acceleration.z);
+  if (length < 0.5 || length > 1.5) return;
+  const std::array<double, 3> measured = {-acceleration.x / length, -acceleration.y / length, -acceleration.z / length};
+  double norm = 0.0;
+  for (size_t i = 0; i < 3; ++i) {
+    up[i] += 0.05 * (measured[i] - up[i]);
+    norm += up[i] * up[i];
+  }
+  for (double& axis : up) axis /= std::sqrt(norm);
+}
+
+void ApplyGyro(const PadState& pad, HidNpadIdType npad_id, HidAnalogStickState& right) {
+  GyroInput& g = gyro_;
+  if (!GyroWanted()) {
+    g.handle = -1;
+    return;
+  }
+  const uint32_t style = GyroStyle(pad);
+  if (npad_id != g.npad_id || style != g.style) StartGyro(g, npad_id, style);
+  if (!g.started) return;
+  const int handle = style == HidNpadStyleTag_NpadJoyDual && (padGetAttributes(&pad) & HidNpadAttribute_IsRightConnected);
+  std::array<HidSixAxisSensorState, 17> states{};
+  const size_t count = hidGetSixAxisSensorStates(g.handles[size_t(handle)], states.data(), states.size());
+  const uint64_t now = armGetSystemTick();
+  if (handle != g.handle) {
+    g.handle = handle;
+    g.last_sample = 0;
+    for (size_t i = 0; i < count; ++i) g.last_sample = std::max(g.last_sample, states[i].sampling_number);
+    g.last_tick = now;
+    g.yaw = g.pitch = 0.0;
+    return;
+  }
+  double yaw = 0.0, pitch = 0.0;
+  int fresh = 0;
+  uint64_t newest = g.last_sample;
+  for (size_t i = count; i-- > 0;) {
+    const HidSixAxisSensorState& s = states[i];
+    if (s.sampling_number <= g.last_sample) continue;
+    newest = std::max(newest, s.sampling_number);
+    UpdateUp(g.up, s.acceleration);
+    const HidVector& w = s.angular_velocity;
+    yaw += 360.0 * (w.x * g.up[0] + w.y * g.up[1] + w.z * g.up[2]);
+    pitch += 360.0 * w.x;
+    ++fresh;
+  }
+  g.last_sample = newest;
+  const double dt_ms = double(armTicksToNs(now - g.last_tick)) / 1e6;
+  g.last_tick = now;
+  if (fresh) {
+    const double tau = REXCVAR_GET(input_gyro_smoothing_ms);
+    const double alpha = tau > 0.0 ? 1.0 - std::exp(-dt_ms / tau) : 1.0;
+    g.yaw += alpha * (yaw / fresh - g.yaw);
+    g.pitch += alpha * (pitch / fresh - g.pitch);
+  }
+  right.x += GyroStick(REXCVAR_GET(input_gyro_invert_x) ? g.yaw : -g.yaw);
+  right.y += GyroStick(REXCVAR_GET(input_gyro_invert_y) ? -g.pitch : g.pitch);
+}
+
 }  // namespace
+
+void SetGyroAiming(bool aiming) { g_gyro_aiming.store(aiming, std::memory_order_relaxed); }
+void SetGyroPaused(bool paused) { g_gyro_paused.store(paused, std::memory_order_relaxed); }
 
 struct SwitchInputDriver::Slot {
   HidNpadIdType npad_id = HidNpadIdType_No1;
@@ -1189,6 +1319,7 @@ void SwitchInputDriver::Poll(size_t index) {
     apply(left);
     apply(right);
   }
+  if (slot.ordinal == 0) ApplyGyro(slot.pad, slot.npad_id, right);
   gamepad.thumb_lx = ClampStickAxis(left.x);
   gamepad.thumb_ly = ClampStickAxis(left.y);
   gamepad.thumb_rx = ClampStickAxis(right.x);

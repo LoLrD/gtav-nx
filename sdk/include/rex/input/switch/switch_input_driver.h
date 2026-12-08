@@ -25,6 +25,8 @@ void RebuildButtonMaps();
 // blur-nx (2026-11-18): the buttons that open the game menu from now on, as input_menu_combo writes them ("L+R+MINUS");
 // false (nothing changed) when the text is not two or more known buttons. Any thread.
 bool SetGameMenuCombo(const std::string& text);
+void SetGyroAiming(bool aiming);
+void SetGyroPaused(bool paused);
 
 // Polls the pads directly from HID shared memory on the calling guest thread.
 // Unlike the SDL driver it needs no window and no UI-thread event pump.

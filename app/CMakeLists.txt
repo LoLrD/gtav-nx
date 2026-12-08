@@ -286,7 +286,8 @@ if(REXGLUE_PLATFORM_SWITCH)
         src/profiler/cpu_profiler_switch.cpp
         src/profiler/stall_watch_switch.cpp
         # PGO profile collection (BANJO_PGO=generate; empty otherwise). From sa2-nx.
-        src/banjo_pgo.cpp)
+        src/banjo_pgo.cpp
+        src/gtav/gtav_gyro.cpp)
 else()
     list(APPEND RENUT_SOURCES src/renut_engine/mnk_controls.cpp
         # Switch profiler counters the native renderer calls (no-ops on PC).

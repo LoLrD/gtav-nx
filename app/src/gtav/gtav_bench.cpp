@@ -1,4 +1,5 @@
 #include "gtav_density.h"
+#include "gtav_gyro.h"
 #include "gtav_script_call.h"
 
 #include <rex/cvar.h>
@@ -352,6 +353,9 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     logged = true;
     REXLOG_INFO("[controls] player ped {:08X}: layout active", ped);
   }
+#if REX_PLATFORM_SWITCH
+  if (ped) gtav::UpdateGyroAim(ctx, base);
+#endif
   if (ped && REXCVAR_GET(gtav_debug_commands)) {
     std::string line = TakeDebugCommand(now);
     if (line.empty() && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
