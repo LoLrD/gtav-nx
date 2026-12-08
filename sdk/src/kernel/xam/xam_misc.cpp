@@ -243,6 +243,9 @@ REX_EXPORT_STUB(__imp__XNetLogonGetServiceInfo);
 REX_EXPORT_STUB(__imp__XNetLogonGetServiceNetworkID);
 REX_EXPORT_STUB(__imp__XNetLogonGetState);
 REX_EXPORT_STUB(__imp__XNetLogonGetTicketOpt);
+// Port 582 (xam_offline_answers, upstream v0.13.0 2f9f23e): an offline console's answer.
+REXCVAR_DECLARE(bool, xam_offline_answers);
+REX_EXPORT_STUB_RETURN_IF(__imp__XNetLogonGetTitleID, REXCVAR_GET(xam_offline_answers), 0);
 REX_EXPORT_STUB(__imp__XNetLogonGetTitleVersion);
 REX_EXPORT_STUB(__imp__XNetLogonGetUserPrivileges);
 REX_EXPORT_STUB(__imp__XNetLogonInitOverrideInfo);
@@ -1034,15 +1037,10 @@ REX_EXPORT_STUB(__imp__wsprintfW);
 
 namespace rex::kernel::xam {
 
-u32 XNetLogonGetTitleID_entry(u32 unknown) {
-  return REX_KERNEL_STATE()->title_id();
-}
-
 u32 XamBackgroundDownloadSetMode_entry(u32 mode) {
   return X_ERROR_SUCCESS;
 }
 
 }  // namespace rex::kernel::xam
 
-REX_EXPORT(__imp__XNetLogonGetTitleID, rex::kernel::xam::XNetLogonGetTitleID_entry)
 REX_EXPORT(__imp__XamBackgroundDownloadSetMode, rex::kernel::xam::XamBackgroundDownloadSetMode_entry)
