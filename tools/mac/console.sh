@@ -45,6 +45,10 @@ fetch_inputs() {
   if [ "$1" = cache ] && listed deko3d_shaders.bin; then
     get+=(--max-time 600 "$FTP_BASE$SD_DIR/deko3d_shaders.bin" -o "$CACHE/console.bin" ::)
   fi
+  rm -f "$CACHE/console_list.new.bin"
+  if [ "$1" = cache ] && listed pipeline_list.bin; then
+    get+=(--max-time 600 "$FTP_BASE$SD_DIR/pipeline_list.bin" -o "$CACHE/console_list.new.bin" ::)
+  fi
   batch ${get[@]+"${get[@]}"}
 }
 build_config() {
@@ -56,9 +60,11 @@ build_config() {
   done
 }
 build_cache() {
-  local previous=()
+  local previous=() lists=(--list "$ROOT/app/out/mac/pipeline_list.bin")
   [ -f "$CACHE/deko3d_shaders.bin" ] && previous=(--merge "$CACHE/deko3d_shaders.bin")
-  python3 "$ROOT/tools/deko3d_variant_cache.py" --list "$ROOT/app/out/mac/pipeline_list.bin" --shipped-only \
+  [ -s "$CACHE/console_list.new.bin" ] && mv "$CACHE/console_list.new.bin" "$CACHE/console_list.bin"
+  [ -f "$CACHE/console_list.bin" ] && lists+=(--list "$CACHE/console_list.bin")
+  python3 "$ROOT/tools/deko3d_variant_cache.py" "${lists[@]}" --shipped-only \
     --res-copies --res-odd-heights --generic --merge "$CACHE/console.bin" ${previous[@]+"${previous[@]}"} \
     --out "$CACHE/deko3d_shaders.new.bin"
   mv "$CACHE/deko3d_shaders.new.bin" "$CACHE/deko3d_shaders.bin"
@@ -161,6 +167,16 @@ case "${1:-}" in
       tr -d '\r' < "$RUN/$kind.raw" 2> /dev/null | sed 's#.*/##' | grep -v '^\.*$' | sort > "$RUN/$kind.txt" || true
       rm -f "$RUN/$kind.raw"
     done
+    captured=$(names shader_capture 2> /dev/null | grep -E '^(ps|vs)_[0-9a-f]{16}\.bin$' || true)
+    if [ -n "$captured" ]; then
+      mkdir -p "$RUN/shader_capture"
+      shots=()
+      for shader in $captured; do
+        shots+=(--max-time 60 "$FTP_BASE$SD_DIR/shader_capture/$shader" -o "$RUN/shader_capture/$shader" ::)
+      done
+      batch "${shots[@]}"
+      echo "shader_capture: $(echo "$captured" | wc -l | tr -d ' ') shaders the cache lacked ($RUN/shader_capture)"
+    fi
     python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
     ;;
   *)
