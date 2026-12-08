@@ -3,6 +3,7 @@
 // tools/switch/nxvideo/build.sh into one object with its FFmpeg linked in and every symbol but nxv_* made local.
 #include "nxvideo.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_nvtegra.h>
 #include <libavutil/mem.h>
+#include <libavutil/nvtegra.h>
 #include <libavutil/pixfmt.h>
 #include <libavutil/version.h>
 
@@ -116,6 +118,23 @@ const AVBitStreamFilter *av_bsf_get_by_name(const char *name) { return NULL; }
 const AVBitStreamFilter *av_bsf_iterate(void **opaque) { return NULL; }
 const AVClass *ff_bsf_child_class_iterate(void **opaque) { return NULL; }
 
+// pgr3-nx (2026-12-02, the heap quarantine's find: the XMA worker's crashes were this). nvtegra's av_nvtegra_driver_init
+// (devkitPro's FFmpeg 7.1, prebuilt) keeps the driver state in a static AVBufferRef and hands that very reference to
+// its first caller (av_buffer_create's result, not a new reference to it); later callers get av_buffer_ref of it, and
+// the state's free callback clears the static only when the last reference goes. Each NVDEC device takes one
+// (nvtegra_device_create). So when the first device is closed while another still holds the state (two movies open at
+// once: the player opens the next one ahead), its av_buffer_unref frees the static's AVBufferRef and the static is
+// left pointing at freed memory; the next device's av_buffer_ref then reads a buffer pointer from whatever was given
+// that memory since and adds one to the word 16 bytes into it (AVBuffer's refcount): a write into someone else's block
+// (FFmpeg's XMA side data, found overwritten), or a fault. Seen in a quarantine build (freed blocks held poisoned): the
+// fault at the poison + 0x10 in av_buffer_ref under av_nvtegra_driver_init, from nxv_open on the movie thread.
+// Fixed here, before any device opens and once for the process: this shim takes the first reference (the static's
+// own) and never lets it go, so the static is valid for good and every device gets a reference of its own. The driver
+// stays initialised between movies (nvtegra closed it when the last device went and opened it again with the next).
+static pthread_once_t g_driver_once = PTHREAD_ONCE_INIT;
+static AVBufferRef *g_driver_kept;
+static void keep_driver(void) { g_driver_kept = av_nvtegra_driver_init(); }
+
 static void close_codec(NxvDecoder *d) {
   if (d->avctx) avcodec_free_context(&d->avctx);
   if (d->device) av_buffer_unref(&d->device);
@@ -138,6 +157,7 @@ static int open_codec(NxvDecoder *d, int hw, char *why, int why_size) {
   }
   int device_err = 0;
   if (hw) {
+    pthread_once(&g_driver_once, keep_driver);  // pgr3-nx (2026-12-02): see keep_driver
     device_err = av_hwdevice_ctx_create(&d->device, AV_HWDEVICE_TYPE_NVTEGRA, NULL, NULL, 0);
     if (device_err >= 0) {
       d->avctx->hw_device_ctx = av_buffer_ref(d->device);

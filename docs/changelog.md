@@ -705,3 +705,11 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
 - Port 569: a texture with the integer number format reads its stored integers exactly (255, not 256), in every
   dimension (`renut_texture_int_exact`, on), with no cost to the fetches that have none (92 of Katamari's 94 shaders with
   fetch conversions compile to the same code). Every port remakes its shader package and DKSH cache once.
+- Ports 570-574 (from pgr4-nx's render-thread round, measured on the console there: about -6.5 % a draw and ~2 ms a
+  frame of waits): fetch copies inside one queued this kick reused, constants pushed without the compare while it rarely
+  pays, latched switches, a relaxed ring test, the state lock held across published draws, two-way mesh objects, stream
+  sources memoised, eager kicks ended and submitted by the command stage (with the present's wait for them), SMAA's
+  blend framebuffers kept per target.
+- Ports 575-578 (pgr4-nx's general fixes): XamEnumerate's count no longer uninitialised (a DLC-check crash), POSITION5-6
+  and a TANGENT1 interpolator as port switches (off), XMA frames released at once with a big enough packet buffer, a
+  movie file's id kept across opens, an "update" folder as the title update's root, and nxvideo's NVDEC driver kept.

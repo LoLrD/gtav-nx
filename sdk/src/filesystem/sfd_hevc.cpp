@@ -101,6 +101,14 @@ struct Registry {
     std::chrono::steady_clock::time_point closed;
   };
   std::map<uint32_t, Entry> movies;
+  // pgr3-nx (2026-12-03, the user: "videos in menus by going back and forth in menus they get glitchy"): a movie file
+  // keeps the id its first open got. The tags are written into the bytes a read returns, and the read caches under the
+  // handle (host_path_file.cpp's exact-range cache, its window, a parked handle) keep those bytes by path and offset: a
+  // movie opened again with a new id was given its first open's bytes, the old id's tags (PGR3's city movies on a second
+  // visit to the menu: "a tagged frame of movie id 6 that is not open", every frame after the first not shown, the
+  // pictures left in Bink's buffers on screen). The same id for the same file makes any copy of its bytes right.
+  std::map<std::string, uint32_t> ids_by_path;
+  std::map<uint32_t, std::string> paths_by_id;
 
   void Prune() {
     const auto now = std::chrono::steady_clock::now();
@@ -116,8 +124,17 @@ struct Registry {
       const uint32_t id = next_id;
       next_id = (next_id + 1) & 0x1FFFFF;  // 21 bits, the tag's
       if (!next_id) next_id = 1;
-      if (!movies.count(id)) return id;
+      if (!movies.count(id) && !paths_by_id.count(id)) return id;
     }
+  }
+  // The id of the movie file at `path` (pgr3-nx: kept across its opens).
+  uint32_t IdFor(const std::string& path) {
+    auto it = ids_by_path.find(path);
+    if (it != ids_by_path.end()) return it->second;
+    const uint32_t id = NewId();
+    ids_by_path.emplace(path, id);
+    paths_by_id.emplace(id, path);
+    return id;
   }
 };
 
@@ -332,10 +349,12 @@ std::unique_ptr<FileHandle> OpenSfdHevc(std::unique_ptr<FileHandle> packed) {
     Registry& r = GetRegistry();
     std::lock_guard<std::mutex> lock(r.mutex);
     r.Prune();
-    movie->id = r.NewId();
+    movie->id = r.IdFor(rex::path_to_utf8(path));
+    // pgr3-nx: open again while a handle is still open (or in its grace): the newest Movie answers (the same file),
+    // the count covers both handles.
     auto& e = r.movies[movie->id];
     e.movie = movie;
-    e.open = 1;
+    ++e.open;
   }
   REXFS_INFO("[hevc] {}: {}x{}, {} H.265 frames, movie id {}", movie->name, header.width, header.height,
              header.frames, movie->id);

@@ -388,6 +388,16 @@ public:
                 paths.game_data_root = extracted;
             }
         }
+        // pgr4-nx (2026-12-04): the title update's data (UPDATE:\Pgr4TitleUpdate.bin, which PGR4 opens) in an "update"
+        // folder next to the NRO / exe, as game_root, when no path was given (--update_data_root on the PC's tests).
+        if (paths.update_data_root.empty()) {
+            const auto folder = rex::filesystem::GetExecutableFolder();
+            std::error_code ec;
+            const auto update = folder / "update";
+            if (!folder.empty() && std::filesystem::is_directory(update, ec)) {
+                paths.update_data_root = update;
+            }
+        }
         renut::dlc::SetUserDataRoot(paths.user_data_root);  // the folder the DLC installer checks for installed ones
     }
 

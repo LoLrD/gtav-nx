@@ -78,6 +78,21 @@
 #define RENUT_VERTEX_INPUT_NORMAL2_ROW(X)
 #endif
 
+// Port 576 (pgr4-nx, 2026-12-04): POSITION5 and POSITION6 beside NORMAL2: 24 of Project Gotham Racing 4's vertex shaders
+// read the two (none POSITION7); with no row they had no vk::location and DXC refused the SPIR-V, as NORMAL2 had.
+// asura-nx's POSITION5-7 rows take 29-31 and so cannot be on with NORMAL2 (29); these take the two left, 30 and 31,
+// which fills the 32 inputs. A port switch, off by default (pgr4-nx: 1, with NORMAL2 1); needs NORMAL2 on and
+// POSITION5_7 off, and is left out with RENUT_VERTEX_INPUTS_MORPH.
+#ifndef RENUT_VERTEX_INPUTS_POSITION5_6
+#define RENUT_VERTEX_INPUTS_POSITION5_6 0
+#endif
+#if RENUT_VERTEX_INPUTS_POSITION5_6 && RENUT_VERTEX_INPUT_NORMAL2 && !RENUT_VERTEX_INPUTS_POSITION5_7 && \
+    !defined(RENUT_VERTEX_INPUTS_MORPH)
+#define RENUT_VERTEX_INPUTS_POSITION5_6_ROWS(X) X(Position, 5, 30) X(Position, 6, 31)
+#else
+#define RENUT_VERTEX_INPUTS_POSITION5_6_ROWS(X)
+#endif
+
 // SPIR-V vertex input locations for reNut, shared with its host input-layout
 // builder. Covers every vertex element N&B's shaders declare. Like reblue's
 // above, only a define: the recompiler reads it under RENUT_RECOMP.
@@ -108,7 +123,8 @@
     RENUT_VERTEX_INPUTS_23_27(X) \
     X(Tangent,   1, 28)  /* rr6-nx (23 there) */ \
     RENUT_VERTEX_INPUTS_29_31(X) \
-    RENUT_VERTEX_INPUT_NORMAL2_ROW(X)
+    RENUT_VERTEX_INPUT_NORMAL2_ROW(X) \
+    RENUT_VERTEX_INPUTS_POSITION5_6_ROWS(X)
 
 // SPEC_CONSTANTS_ONLY keeps the HLSL below out of host C++ TUs, which IntelliSense would otherwise parse.
 #if (!defined(__cplusplus) || defined(__INTELLISENSE__)) && !defined(SHADER_COMMON_SPEC_CONSTANTS_ONLY)

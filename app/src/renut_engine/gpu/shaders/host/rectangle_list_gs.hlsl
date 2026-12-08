@@ -14,6 +14,14 @@
 // order, then the point sprite coordinate and size (see point_sprite_gs.hlsl).
 // SPIR-V matches stages by location, which follows the order.
 
+#include "../../../../../thirdparty/reblue-XenosRecomp/XenosRecomp/renut_interpolators.h"  // port 576: RENUT_INTERPOLATOR_TANGENT1
+
+#if RENUT_INTERPOLATOR_TANGENT1
+#define RENUT_VARYINGS_TANGENT1(X) X(float4, tangent1, TANGENT1)
+#else
+#define RENUT_VARYINGS_TANGENT1(X)
+#endif
+
 #define RENUT_VARYINGS(X) \
     X(float4, texcoord0, TEXCOORD0) \
     X(float4, texcoord1, TEXCOORD1) \
@@ -40,6 +48,7 @@
     X(float4, binormal, BINORMAL0) \
     X(float4, fog, FOG0) \
     X(float4, position2, POSITION2) \
+    RENUT_VARYINGS_TANGENT1(X) \
     X(float2, pointCoord, POINTCOORD) \
     X(float, pointSize, POINTSIZE)
 

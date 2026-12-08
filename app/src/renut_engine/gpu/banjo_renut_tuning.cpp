@@ -1328,6 +1328,18 @@ const char *AbName(int target) {
   case 238: return "runs and resolves wake the render thread as draws do (blur_renut_wake_batch_all, #28)";
   case 239: return "eight viewports kept, not one (blur_renut_viewport_memo, #32)";
   case 240: return "the mesh objects' generation raised only by a whole copy's drop (blur_renut_mesh_gen_whole_only, #36)";
+  // Ports 570-574 (pgr4-nx, 2026-12-05, its render-thread round): 244-254 (pgr4-nx's own numbers 460-473).
+  case 244: return "constants pushed without the compare while it rarely pays (renut_push_constants_skip_compare)";
+  case 245: return "captures' pool bytes measured on the game thread, kept on the draw's line (pgr4-nx CapturePool::Measure)";
+  case 246: return "mesh reproofs' copies and cards prefetched (renut_mesh_reprove_prefetch)";
+  case 247: return "fetch copies read inside a copy queued this kick (renut_fetch_copy_contained)";
+  case 248: return "the index buffer header prefetched as the fast path starts (renut_ib_header_prefetch)";
+  case 249: return "the render ring: the next-item test for its prefetch read relaxed, the slot after it prefetched (pgr4-nx)";
+  case 250: return "State().mutex kept across published locked draws, 8 at most (renut_render_hold_state_lock)";
+  case 251: return "the mesh objects in sets of two entries (renut_mesh_objects_2way)";
+  case 252: return "the bound fetches' stream sources from their slot's last source (renut_stream_source_memo)";
+  case 253: return "an eager kick's list ended and submitted by the command stage, no drain (banjo_deko3d_stage_kick_submit)";
+  case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
   default: {
     // sasrt-nx (2026-11-08): the GPU round's items (sasrt_gpu_round.h: 90 and up).
     const char *name = sasrt::gpu_round::AbName(target);

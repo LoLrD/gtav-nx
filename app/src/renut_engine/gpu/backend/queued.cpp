@@ -207,6 +207,16 @@ struct DrawCapture {
   // rebase's device whose shadow copy is still to be made): the submit worker finishes it (FinishStagedCapture) before
   // the render thread sees it, and clears it. In the padding after 'narrowed', on the line the draw writes anyway.
   bool staged = false;
+  // pgr4-nx (2026-12-05, the user's 24 h render-thread task): 'held' and 'big' measured on the game thread when the
+  // capture is queued (CapturePool::Measure), its vectors' lines there still in that core's cache; the render thread's
+  // Give then reads these two instead of the four vectors' capacities (37 % of Give's console samples on that read,
+  // again in KeepLocked's IsBig 32 captures later). A capture queued another way is measured in Give as before.
+  // Here, on the line RunCaptureItem reads first ('binding', 'snapshot', 'narrowed'), not after the clear's and
+  // resolve's arguments: there the game thread's write in Measure left Give a line from the other core to wait for
+  // ('measured' was the render thread's most sampled line, 1.3 % of it, in the batch 5 console profile).
+  bool big = false;
+  bool measured = false;
+  u32 held = 0;  // bangaio-nx (2026-10-29): the bytes it holds, set when it goes back to the pool (CapturePool::Give)
   std::vector<u8> vertices, indices;
   // blur-nx (2026-11-10, port 76; its key 215: blur_renut_stack_surface_headers): the headers of the stack surfaces bound
   // as targets when this draw, clear or resolve was captured (render/surfaces.h); count 0 nearly always.
@@ -226,7 +236,6 @@ struct DrawCapture {
   d3d::TextureFetchConstant dest_format{};
   u32 resolve_targets[kResolveTargetWords] = {};  // blur-nx (2026-11-13, M-35): a resolve's device words (draw.h)
   float clear_viewport[4] = {};                    // blur-nx (2026-11-13, #55): a clear's viewport (draw.h)
-  u32 held = 0;  // bangaio-nx (2026-10-29): the bytes it holds, set when it goes back to the pool (CapturePool::Give)
   // blur-nx (2026-11-13, #13, banjo_renut_deferred_narrow): a narrowed whole capture's device (allocated once per
   // pooled capture, not initialised: a narrowed capture writes every byte the render thread reads).
   std::unique_ptr<u8[]> narrow;
@@ -258,6 +267,14 @@ bool DeltasVerifyOn();
 std::atomic<uint64_t> g_pool_new{0}, g_pool_deleted{0};
 class CapturePool {
 public:
+  // pgr4-nx (2026-12-05): see DrawCapture::measured.
+  static void Measure(DrawCapture &c) {
+    if (banjo::renut_gpu::g_ab_off_plain == 245) [[unlikely]]  // A/B 245: measured in Give, as before
+      return;
+    c.held = HeldBytes(c);
+    c.big = IsBig(c);
+    c.measured = true;
+  }
   // bangaio-nx (2026-10-29): room for the most the pool keeps, so that no push under the lock reallocates.
   CapturePool() {
     free_.reserve(kMaxFreeSmall);
@@ -389,24 +406,30 @@ public:
       const bool binding_reset = ::rex::LatchedFlag(binding_reset_latch, [&] { return bool(REXCVAR_GET(deadpool_capture_binding_reset)); });
       if (binding_reset)
         capture->binding = 0;  // deadpool-nx: an undrawn capture's LastBindingOf answer
-      capture->held = HeldBytes(*capture);  // its lines are this thread's now: not read again under the lock
+      if (!capture->measured) {  // pgr4-nx (2026-12-05): measured when queued, else here as before
+        capture->held = HeldBytes(*capture);  // its lines are this thread's now: not read again under the lock
+        capture->big = IsBig(*capture);
+      }
+      capture->measured = false;  // measured again when it is next queued
       if (CaptureBatchesOn() && render_thread) {
-        std::vector<DrawCapture *> &given = render_given_;
-        given.push_back(capture);
+        // pgr4-nx (2026-12-05): its size and kind kept beside it, read here on the line the draw read: KeepLocked, 32
+        // draws later, read them from each capture again (a line long gone from the cache by then).
+        std::vector<Given> &given = render_given_;
+        given.push_back({capture, capture->held, capture->big});
         if (given.size() < kBatch)
           return;
         const bool small = SmallCapturesOn();  // its guard and the A/B word read once, not under the lock a capture
         {
           std::lock_guard lock(mutex_);
-          for (DrawCapture *&c : given) {
-            if (KeepLocked(c, small))
-              c = nullptr;
+          for (Given &g : given) {
+            if (KeepLocked(g.capture, g.held, g.big, small))
+              g.capture = nullptr;
           }
         }
-        for (DrawCapture *c : given) {
-          if (c)
+        for (const Given &g : given) {
+          if (g.capture)
             g_pool_deleted.fetch_add(1, std::memory_order_relaxed);  // ssasr-nx (the malloc census)
-          delete c;
+          delete g.capture;
         }
         given.clear();
         return;
@@ -414,7 +437,7 @@ public:
       const bool small = SmallCapturesOn();
       {
         std::lock_guard lock(mutex_);
-        if (KeepLocked(capture, small))
+        if (KeepLocked(capture, capture->held, capture->big, small))
           return;
       }
     }
@@ -448,17 +471,18 @@ private:
                (DeltasVerifyOn() ? c.verify.capacity() : 0) + (c.narrow ? d3d::kDeviceSnapshotSize : 0));  // M7
   }
   // Under mutex_; 'small': SmallCapturesOn().
-  bool KeepLocked(DrawCapture *c, bool small) {
+  // pgr4-nx (2026-12-05): 'c_held' and 'c_big', its measured size and kind (Give), passed in, not read from it.
+  bool KeepLocked(DrawCapture *c, u32 c_held, bool c_big, bool small) {
     // ssasr-nx (2026-11-27, batch 5 N23): a capture holding a big buffer to big_ (its bytes count toward the same cap).
-    const bool big = ::ssasr::host50::On(::ssasr::host50::N(23)) && IsBig(*c);
+    const bool big = ::ssasr::host50::On(::ssasr::host50::N(23)) && c_big;  // pgr4-nx: measured (Give)
     std::vector<DrawCapture *> &list = big ? big_ : free_;
     std::vector<u32> &held = big ? big_held_ : free_held_;
     const size_t count = free_.size() + big_.size();
-    if (small ? count >= kMaxFreeSmall || held_ + c->held > MaxHeldBytes() : count >= kMaxFree)
+    if (small ? count >= kMaxFreeSmall || held_ + c_held > MaxHeldBytes() : count >= kMaxFree)
       return false;
     list.push_back(c);
-    held.push_back(c->held);
-    held_ += c->held;
+    held.push_back(c_held);
+    held_ += c_held;
     return true;
   }
   // ssasr-nx (2026-11-27, loads batch L93): a capture leaving the pool emptied of the last draw's vertices and narrowed
@@ -494,7 +518,12 @@ private:
   std::vector<u32> big_held_;       // their bytes, in the same order
   size_t held_ = 0;             // their sum
   std::vector<DrawCapture *> chain_taken_;   // banjo-nx (from sa2-nx): under g_delta.mutex
-  std::vector<DrawCapture *> render_given_;  // banjo-nx (from sa2-nx): the render thread's
+  struct Given {  // pgr4-nx (2026-12-05): a given-back capture with its measured size and kind (Give)
+    DrawCapture *capture;
+    u32 held;
+    bool big;
+  };
+  std::vector<Given> render_given_;  // banjo-nx (from sa2-nx): the render thread's
 };
 CapturePool g_capture_pool;
 
@@ -1221,6 +1250,7 @@ bool StagingOn();                    // (the same)
                                            &FinishStagedCapture);
     return;
   }
+  CapturePool::Measure(*capture);  // pgr4-nx (2026-12-05): its lines are this thread's now
   // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_prefetch_next): the capture and its device bytes, written on the game thread's core,
   // are fetched into the render thread's cache while it does the item before this one.
   render_thread::QueuePrefetchedPlain(capture, capture->narrowed ? capture->narrow.get() : capture->state.data(),
@@ -1236,6 +1266,7 @@ bool StagingOn();                    // (the same)
                                            &FinishStagedCapture);
     return;
   }
+  CapturePool::Measure(*capture);  // pgr4-nx (2026-12-05)
   render_thread::QueuePrefetchedPlain(capture, capture->state.data(), &RunCaptureItem, capture);
 }
 

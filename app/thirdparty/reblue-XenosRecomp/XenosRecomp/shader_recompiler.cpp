@@ -1,5 +1,6 @@
 #include "shader_recompiler.h"
 #include "shader_common.h"
+#include "renut_interpolators.h"  // port 576: RENUT_INTERPOLATOR_TANGENT1 (the host geometry shaders read it too)
 #ifdef RENUT_RECOMP
 #include "banjo_pred_select.h"  // banjo-nx: predicated blocks without a branch
 #include "banjo_bool_spec.h"    // banjo-nx: bool constants as specialization constants
@@ -444,6 +445,12 @@ static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
     // it keeps its location.
 #ifdef RENUT_INTERPOLATOR_POSITION1  // renut-ultimate: opt-in (every shader declares every interpolator)
     { DeclUsage::Position, 1 },
+#endif
+    // Port 576 (pgr4-nx, 2026-12-04): Project Gotham Racing 4's shaders pass a vector through TANGENT1 (vertex shaders
+    // write oTangent1, pixel shaders read iTangent1). Last, so every interpolator before it keeps its location. Opt-in
+    // (renut_interpolators.h, which the host geometry shaders read too).
+#if RENUT_INTERPOLATOR_TANGENT1
+    { DeclUsage::Tangent, 1 },
 #endif
 #endif
 };

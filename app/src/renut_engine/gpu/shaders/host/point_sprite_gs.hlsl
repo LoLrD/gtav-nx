@@ -9,6 +9,8 @@
 // shader and pixel shader (see rectangle_list_gs.hlsl). A vertex shader that
 // killed its vertex exports a negative size.
 
+#include "../../../../../thirdparty/reblue-XenosRecomp/XenosRecomp/renut_interpolators.h"  // port 576: RENUT_INTERPOLATOR_TANGENT1
+
 struct Vertex
 {
     float4 position : SV_Position;
@@ -19,6 +21,9 @@ struct Vertex
     float4 binormal : BINORMAL0;
     float4 fog : FOG0;  // kameo-nx (2026-11-04, from vivapinata-nx 952a38c2): XenosRecomp's FOG0 moved the coordinate and size up one
     float4 position2 : POSITION2;  // renut-ultimate (halo3-nx's POSITION2 interpolator, after FOG0): up one more
+#if RENUT_INTERPOLATOR_TANGENT1  // port 576 (pgr4-nx): XenosRecomp's TANGENT1 interpolator, after POSITION2: up one more
+    float4 tangent1 : TANGENT1;
+#endif
     float2 pointCoord : POINTCOORD;
     float pointSize : POINTSIZE;
     // renut-ultimate (the user clip plane, every vertex shader writes it): passed through, so the GPU clips the sprite with it.
@@ -39,6 +44,9 @@ struct OutVertex
     float4 binormal : BINORMAL0;
     float4 fog : FOG0;
     float4 position2 : POSITION2;
+#if RENUT_INTERPOLATOR_TANGENT1  // port 576
+    float4 tangent1 : TANGENT1;
+#endif
     float2 pointCoord : POINTCOORD;
     float pointSize : POINTSIZE;
 };
@@ -54,6 +62,9 @@ OutVertex Out(Vertex v)
     o.binormal = v.binormal;
     o.fog = v.fog;
     o.position2 = v.position2;
+#if RENUT_INTERPOLATOR_TANGENT1  // port 576
+    o.tangent1 = v.tangent1;
+#endif
     o.pointCoord = v.pointCoord;
     o.pointSize = v.pointSize;
     return o;

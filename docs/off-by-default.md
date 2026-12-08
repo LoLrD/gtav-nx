@@ -415,7 +415,7 @@ through vmaddfp / vnmsubfp): the two copies' own text has nothing from this sync
 copy or float rewrite), so the NaN-sign class already known, not a change of these ports; the guard turned them off.
 `ssasr_capture_pool_mb` 64 (port 385) is a default, not an off switch: 32 gives the old cap.
 
-## 14. pgr3-nx's, wwe2k14-nx's, fnxf_xiii-2's, vivapinata-nx's, watchdogs-nx's and fnv-nx's switches (ports 538-567), off by the same rule
+## 14. pgr3-nx's, wwe2k14-nx's, fnxf_xiii-2's, vivapinata-nx's, watchdogs-nx's, fnv-nx's and pgr4-nx's switches (ports 538-576), off by the same rule
 
 | Key | What it does | Why it is off |
 |---|---|---|
@@ -429,6 +429,8 @@ copy or float rewrite), so the NaN-sign class already known, not a change of the
 | `input_single_player` (port 552, from vivapinata-nx) | Every controller is player 1 (guest user 0, the profile); their buttons and sticks merged. | A multiplayer game would lose players 2-4 (users 1-3 report no controller); a single-player port whose handheld takes player 1 from a Pro Controller turns it on. |
 | `banjo_deko3d_uam_max_glsl_kb` (port 558, from watchdogs-nx; 0) | A run-time shader compile of more GLSL than this many KiB is refused instead of run (uam ran Watch Dogs out of memory on a 600 KiB shader). | A refused shader draws nothing: a port that would rather lose those draws than its process sets it, with the shaders precompiled into its DKSH cache. |
 | `banjo_deko3d_uam_dual_issue_pass` = false (port 567, from fnv-nx; true) | uam skips its dual-issue pairing pass on Maxwell: the emitter never dual-issues here, and the pass's search stalled on Fallout: New Vegas's largest pixel shaders. | Not exact in order: the pass also moves an independent instruction between two others, which may have hidden latency; 176 of Katamari's 195 shaders change order. A port with compile stalls tries it on the console. |
+| `RENUT_VERTEX_INPUTS_POSITION5_6` (define, shader_common.h; port 576, from pgr4-nx; 0) | Vertex inputs POSITION5 and POSITION6 at locations 30-31 (with NORMAL2 on). | A game's own need (PGR4's 24 shaders); cannot be on with asura-nx's POSITION5-7. |
+| `RENUT_INTERPOLATOR_TANGENT1` (define, XenosRecomp/renut_interpolators.h; port 576, from pgr4-nx; 0) | A TANGENT1 interpolator, last, in XenosRecomp and the host geometry shaders alike. | Changes every game's shader interface (every package and DKSH cache made again); PGR4's shaders need it. |
 
 ## Keeping this page
 

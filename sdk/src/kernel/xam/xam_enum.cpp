@@ -77,7 +77,13 @@ uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, mapped_void buffer_ptr,
 
 u32 XamEnumerate_entry(u32 handle, u32 flags, mapped_void buffer, u32 buffer_length,
                        mapped_u32 items_returned, ppc_ptr_t<XAM_OVERLAPPED> overlapped) {
-  uint32_t dummy;
+  // pgr4-nx (2026-12-05): 0, not uninitialised. xeXamEnumerate returns early (an invalid handle) without writing it,
+  // and it is still copied to the game's count below. PGR4's marketplace check enumerates a handle from
+  // XamCreateEnumeratorHandle (not implemented: error 87, no handle; the game's `bge` takes 87 and then
+  // X_ERROR_INVALID_HANDLE as success), so it read the count left on the host stack (17 in build 21ea6c56) and walked
+  // 17 records of 208 bytes through its 2080-byte stack buffer, past the top of the thread's stack: a memory fault
+  // at its DLC check ("it crashes when it checks for dlc").
+  uint32_t dummy = 0;
   auto result =
       xeXamEnumerate(handle, flags, buffer, buffer_length,
                      !overlapped.guest_address() ? &dummy : nullptr, overlapped.guest_address());

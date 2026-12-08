@@ -441,7 +441,7 @@ REXCVAR_DEFINE_BOOL(dmc_renut_target_wide_alpha, false, "Banjo/Renut",
 
 namespace banjo::renut_gpu {
 int Deko3DUserClipEnable() { return REXCVAR_GET(banjo_deko3d_user_clip_enable); }
-bool ConstNanFlushOn() {
+bool ConstNanFlushOnRead() {
   static const bool on = REXCVAR_GET(banjo_renut_const_nan_flush);
   return on;
 }
@@ -457,7 +457,7 @@ bool FetchOwnerSameDataOn() {
   static const bool on = REXCVAR_GET(renut_fetch_owner_same_data);
   return on;
 }
-bool TextureScaleSizeCheckOn() {
+bool TextureScaleSizeCheckOnRead() {
   static const bool on = REXCVAR_GET(sasrt_texture_scale_size_check);
   return on;
 }
@@ -465,7 +465,7 @@ bool ResolveClearsBothOn() {
   static const bool on = REXCVAR_GET(banjo_renut_resolve_clears_both);
   return on;
 }
-bool Fetch3DOn2DOn() {
+bool Fetch3DOn2DOnRead() {
   static const bool on = REXCVAR_GET(banjo_renut_fetch3d_on_2d);
   return on;
 }
@@ -561,7 +561,7 @@ bool TextureIntExactOn() {
   static const bool on = REXCVAR_GET(renut_texture_int_exact);
   return on;
 }
-bool TargetGammaBiasOn() {
+bool TargetGammaBiasOnRead() {
   static const bool on = REXCVAR_GET(halo3_renut_target_gamma_bias);
   return on;
 }
@@ -673,8 +673,19 @@ bool Clamp7e3On() {
   static const bool on = REXCVAR_GET(dishonored_renut_clamp_7e3);
   return on;
 }
-bool DmcWideAlphaOn() {  // dmc_devil-nx: only with the bias on the colour too (constant 927 is pushed only then)
+bool DmcWideAlphaOnRead() {  // dmc_devil-nx: only with the bias on the colour too (constant 927 is pushed only then)
   static const bool on = REXCVAR_GET(dmc_renut_target_wide_alpha) && TargetBiasRgbOn();
   return on;
+}
+
+// pgr4-nx (2026-12-05): ultimate.h's inline switches, latched once.
+UltLatched g_ult;
+void LatchUltimateSwitches() {
+  g_ult.const_nan_flush = ConstNanFlushOnRead();
+  g_ult.texture_scale_size_check = TextureScaleSizeCheckOnRead();
+  g_ult.fetch3d_on_2d = Fetch3DOn2DOnRead();
+  g_ult.target_gamma_bias = TargetGammaBiasOnRead();
+  g_ult.dmc_wide_alpha = DmcWideAlphaOnRead();
+  g_ult.ready = true;
 }
 }  // namespace banjo::renut_gpu

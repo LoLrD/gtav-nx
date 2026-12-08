@@ -83,7 +83,11 @@ The work, in order
    (app/src/katamari_keys.cpp and the hook files), app/src/cpu/hot's lists, hand.txt and natives,
    app/indirect_promotions.txt, pgo/ and pgo-inplace/, its icon, its tomls and their generator
    (tools/make_katamari_tomls.py, app/katamari_switch*.toml, dist/switch/katamari-nx) and its DLC pack list (stale
-   addresses also block copies: see "Stale mentions" in optimising-functions.md). Run code generation for <GAME>
+   addresses also block copies: see "Stale mentions" in optimising-functions.md). The renderer's D3D natives hold two
+   of Katamari's data addresses as well, app/src/renut_engine/gpu/d3d/hooks/resource.cpp `kGameNoLargePagesVa` and
+   `kHiZOwnerVa` (pgr4-nx's note with ports 575-578): move them with the hooks (found from the game's XPhysicalAlloc and its
+   CreateSurface / D3DResource_Destroy), or the renderer stores the HiZ owner into a word of <GAME>'s own memory and
+   reads XPhysicalAlloc's no-large-pages flag from another. Run code generation for <GAME>
    (tools/codegen.ps1, then python tools/post_codegen.py in full), and get it booting to gameplay on the PC with Renut's
    renderer (the Vulkan back end). Fix what stops it (imports, kernel calls, file system, input). Record every
    game-specific fix in docs/<SHORT>-notes.md.

@@ -676,7 +676,7 @@ namespace plume {
     }
 
     Deko3DBuffer::~Deko3DBuffer() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(1);  // banjo-nx (2026-11-21, the core-3 command stage)
         if (block) {
             {
                 std::lock_guard<std::mutex> lock(device->bufferMutex);
@@ -830,7 +830,7 @@ namespace plume {
     }
 
     Deko3DTexture::~Deko3DTexture() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(2);  // banjo-nx (2026-11-21, the core-3 command stage)
         if (valid && ownsMemory) {
             g_deko3dStats.imageBytes -= alloc.size;
             if (g_imagePoolMb.load(std::memory_order_relaxed) && alloc.chunk >= 0 && poolKey[0])
@@ -1124,7 +1124,7 @@ namespace plume {
     }
 
     Deko3DDescriptorSet::~Deko3DDescriptorSet() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(3);  // banjo-nx (2026-11-21, the core-3 command stage)
         if (imageBlock)
             device->retire({}, imageBlock);
         if (samplerBlock)
@@ -1162,7 +1162,7 @@ namespace plume {
     // renut-ultimate (2026-11-10, port 59, from LostOdysseyRecomp ff013164; Deko3DOptions::relaxedDescriptorCounters): the
     // count and the epoch of a descriptor write. Relaxed, nothing waits for the uncached descriptor store to drain.
     static Deko3DImageTrackHook g_deko3dImageTrackHook = nullptr;  // banjo-nx (2026-11-21): Deko3DSetImageTrackHook
-    void (*g_deko3dBeforeDestroyHook)() = nullptr;  // banjo-nx (2026-11-21): plume_deko3d.h
+    void (*g_deko3dBeforeDestroyHook)(int) = nullptr;  // banjo-nx (2026-11-21): plume_deko3d.h
 
     static void noteDescriptorWrite(Deko3DDevice *device) {
         if (g_deko3dOptions.relaxedDescriptorCounters) {
@@ -1457,7 +1457,7 @@ namespace plume {
     }
 
     Deko3DQueryPool::~Deko3DQueryPool() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(4);  // banjo-nx (2026-11-21, the core-3 command stage)
         if (block)
             device->retire({}, block);
     }
@@ -3184,7 +3184,7 @@ namespace plume {
     Deko3DGraphicsPipeline::Deko3DGraphicsPipeline() { g_graphicsPipelines.fetch_add(1, std::memory_order_relaxed); }
 
     Deko3DGraphicsPipeline::~Deko3DGraphicsPipeline() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(5);  // banjo-nx (2026-11-21, the core-3 command stage)
         g_graphicsPipelines.fetch_sub(1, std::memory_order_relaxed);
         if (provisional.load(std::memory_order_relaxed))
             g_deko3dProvisionalPipelines.fetch_sub(1, std::memory_order_relaxed);

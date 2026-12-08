@@ -121,10 +121,13 @@ namespace plume {
     // calls name (buffers, textures, views, framebuffers, descriptor sets, query pools, pipelines): the renderer's
     // command stage plays what it holds first when such an object goes on the thread that records (a command naming it
     // may not be played yet). Null: none.
-    extern void (*g_deko3dBeforeDestroyHook)();
-    inline void Deko3DBeforeDestroy() {
+    // pgr4-nx (2026-12-05): the object's kind (1 buffer, 2 texture, 3 descriptor set, 4 query pool, 5 pipeline, 6 texture view,
+    // 7 compute pipeline, 8 framebuffer), for
+    // the stage's count of the drains each kind cost (the record worker's 10 s line).
+    extern void (*g_deko3dBeforeDestroyHook)(int kind);
+    inline void Deko3DBeforeDestroy(int kind) {
         if (g_deko3dBeforeDestroyHook)
-            g_deko3dBeforeDestroyHook();
+            g_deko3dBeforeDestroyHook(kind);
     }
 
     struct Deko3DBuffer : RenderBuffer {
@@ -219,7 +222,7 @@ namespace plume {
         // first write. Renut gives every texture slot a view, so this is the cache that serves it.
         mutable DkImageDescriptor sampledDescriptor{};
         mutable std::atomic<bool> sampledDescriptorReady{false};
-        ~Deko3DTextureView() { Deko3DBeforeDestroy(); }  // banjo-nx (2026-11-21)
+        ~Deko3DTextureView() { Deko3DBeforeDestroy(6); }  // banjo-nx (2026-11-21)
     };
 
     struct Deko3DSampler : RenderSampler {
@@ -463,7 +466,7 @@ namespace plume {
         const DkShader *shader = nullptr;
         bool valid = false;
         uint32_t uboMask = 0, ssboMask = 0;
-        ~Deko3DComputePipeline() { Deko3DBeforeDestroy(); }  // banjo-nx (2026-11-21)
+        ~Deko3DComputePipeline() { Deko3DBeforeDestroy(7); }  // banjo-nx (2026-11-21)
     };
 
     struct Deko3DCommandFence : RenderCommandFence {
@@ -487,7 +490,7 @@ namespace plume {
         bool srgb[8] = {};
         uint32_t getWidth() const override { return width; }
         uint32_t getHeight() const override { return height; }
-        ~Deko3DFramebuffer() { Deko3DBeforeDestroy(); }  // banjo-nx (2026-11-21)
+        ~Deko3DFramebuffer() { Deko3DBeforeDestroy(8); }  // banjo-nx (2026-11-21)
     };
 
     struct Deko3DQueryPool : RenderQueryPool {

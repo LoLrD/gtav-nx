@@ -5,6 +5,7 @@
 #include "renut_engine/gpu/render/oob_triangles.h"  // ssasr-nx (ssasr_oob_triangles; port 394)
 #include "renut_engine/gpu/render/texture_layout.h"  // ssasr-nx (2026-11-28): TiledOffset2D (small readbacks)
 #include "renut_engine/gpu/render/texture_int_rule.h"  // port 569
+#include "renut_engine/gpu/render/render_thread_rules.h"  // ports 570-572 (pgr4-nx)
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 #include "renut_engine/gpu/render/smaa.h"
@@ -1293,6 +1294,66 @@ uint64_t g_fetch_copy_generation = 1;
 FetchCopy &FetchCopyFor(const u8 *src, u32 size) {
   const uint64_t key = uint64_t(reinterpret_cast<uintptr_t>(src)) ^ (uint64_t(size) << 40);
   return g_fetch_copies[(key * 0x9E3779B97F4A7C15ull) >> (64 - kFetchCopyBits)];
+}
+
+// pgr4-nx (2026-12-05, the user: "Yes, the copies"): a draw's fetch copy found INSIDE one already queued this kick.
+// PGR4 draws from one big dynamic vertex buffer with a fetch constant per draw that starts at the draw's own offset and
+// runs to the buffer's end (renut_fetch_copy_census, Ryujinx: five draws copying 2,520,000 / 2,519,916 / 2,519,888 /
+// 2,519,664 / 2,519,412 bytes ending at the same address; Tokyo on the console: 2.4 MB a draw, 14-37 MB a frame in
+// the slow stretches). Every copy queued since the last kick reads guest memory at the kick (FlushVertexFillsLocked),
+// so a range inside a queued one holds the same bytes there: the draw points into it. Kept per end address and per
+// 16-byte phase of the start: tools/deko3d_glsl_opt.py's aw4 pass needs every slot base a multiple of 16, which an
+// offset of a multiple of 16 into a copy keeps (at most four copies of a buffer a kick, one per phase of its 4-byte
+// aligned starts, instead of one a draw). Same upload chunk only (the slots count from the chunk). Exact.
+REXCVAR_DEFINE_BOOL(renut_fetch_copy_contained, true, "Renut",
+                    "Renut's renderer, deko3d: a draw whose vertex fetch data lies inside a copy another draw queued "
+                    "since the last kick (the same end, a start a multiple of 16 bytes on) reads that copy instead of "
+                    "making its own (PGR4's draws each copied a dynamic buffer from their offset to its end, about "
+                    "2.4 MB a draw). Exact: every queued copy reads guest memory at the kick")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+struct ContainedCopy {
+  const u8 *src = nullptr;  // the copy's first byte (the lead included)
+  const u8 *end = nullptr;
+  const plume::RenderBuffer *buffer = nullptr;
+  u32 offset = 0;  // in the chunk, as FetchCopy::offset
+  uint64_t generation = 0;
+};
+constexpr u32 kContainedBits = 8;
+ContainedCopy g_contained_copies[1u << kContainedBits];
+uint64_t g_contained_draws = 0, g_contained_bytes = 0;  // the 10 s line's
+
+[[gnu::always_inline]] inline bool FetchContainedOn() {
+  static const bool on = REXCVAR_GET(renut_fetch_copy_contained);
+  return on && banjo::renut_gpu::g_ab_off_plain != 247;  // A/B 247
+}
+
+ContainedCopy &ContainedFor(const u8 *src, u32 size) {
+  const uintptr_t end = reinterpret_cast<uintptr_t>(src) + size;
+  const uint64_t key = uint64_t(end) ^ (uint64_t(reinterpret_cast<uintptr_t>(src) & 15u) << 52);
+  return g_contained_copies[(key * 0x9E3779B97F4A7C15ull) >> (64 - kContainedBits)];
+}
+
+// The offset of [src, src + size) inside a copy queued this kick into 'chunk', or UINT32_MAX.
+u32 FetchContainedOffset(const u8 *src, u32 size, const plume::RenderBuffer *chunk) {
+  if (!FetchContainedOn() || !src || !chunk)
+    return UINT32_MAX;
+  const ContainedCopy &e = ContainedFor(src, size);
+  if (e.generation != g_fetch_copy_generation || e.buffer != chunk)
+    return UINT32_MAX;
+  // Port 570 (render_thread_rules.h): the same end, at or after the start, a multiple of 16 bytes on.
+  return ContainedOffsetOf(reinterpret_cast<uintptr_t>(e.src), reinterpret_cast<uintptr_t>(e.end), e.offset,
+                           reinterpret_cast<uintptr_t>(src), size);
+}
+
+// A copy just queued: the one later draws of this kick look for (the earliest start of its end and phase wins).
+void FetchContainedNote(const u8 *src, u32 size, const plume::RenderBuffer *chunk, u32 offset) {
+  if (!FetchContainedOn() || !src || !chunk)
+    return;
+  ContainedCopy &e = ContainedFor(src, size);
+  if (e.generation == g_fetch_copy_generation && e.buffer == chunk && e.end == src + size && e.src <= src &&
+      ((src - e.src) & 15) == 0)
+    return;  // a larger one of the same phase is already there
+  e = {src, src + size, chunk, offset, g_fetch_copy_generation};
 }
 
 // Streams queued in g_stream_fills since the last flush. The fills all read
@@ -5062,6 +5123,22 @@ uint64_t g_diag_push_float[4] = {};  // [0] VS bytes, [1] PS bytes, [2] VS bytes
 // with the pushed bytes, and those the same (the game set them again unchanged: copied by the recording, pointed at by
 // the replay and compared here for nothing).
 uint64_t g_const_compared = 0, g_const_same = 0;
+// pgr4-nx (2026-12-05, the user's 24 h render-thread task): the compare of a held, dirty group with the pushed bytes
+// finds it the same in 4-5 % of the cases on PGR4's console race (the 10 s line's "the same"): the compare (both
+// groups' lines) then costs more than the pushes it saves. While under 1 in 10 of the groups compared are the same,
+// the group is pushed without the compare (the same bytes pushed again: the buffer holds what it held, exactly); 1
+// group in 32 is still compared, to follow the rate. Off: every such group compared, as before.
+REXCVAR_DEFINE_BOOL(renut_push_constants_skip_compare, true, "Renut",
+                    "Renut's renderer: a dirty float constant group the pushed buffer holds is pushed again without "
+                    "comparing it while fewer than 1 in 10 of the groups compared turn out the same (PGR4: 4-5 %); "
+                    "1 in 32 is still compared to follow the rate. Exact (the same bytes pushed again)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+ConstCompareRate g_const_rate;  // port 571: render_thread_rules.h
+uint64_t g_const_skipped = 0;  // the 10 s line's
+[[gnu::always_inline]] inline bool ConstSkipCompareOn() {
+  static const bool on = REXCVAR_GET(renut_push_constants_skip_compare);
+  return on && banjo::renut_gpu::g_ab_off_plain != 244;  // A/B 244
+}
 bool g_diag_draw_no_ps = false;
 inline bool DiagPushOn() {
   static const bool on = REXCVAR_GET(banjo_renut_diag_push_lines);
@@ -5414,10 +5491,18 @@ bool RunPreshaderProgram(const std::vector<uint32_t> &program, const ShaderRecor
       }
       if (!(registers & ~held) && !((dirty >> bit) & 1))
         continue;  // valid, and the replay has not written it since
+      // pgr4-nx (2026-12-05, renut_push_constants_skip_compare): pushed without the compare while it rarely pays.
+      if (g_const_rate.skip && ConstSkipCompareOn() && ConstCompareSkip(g_const_rate)) {
+        push |= uint64_t(1) << bit;
+        ++g_const_skipped;
+        continue;
+      }
       const bool differs =
           ConstantGroupDiffers(last.bytes + group * kConstantGroupBytes, constants.Register(group * 4), registers);
       ++g_const_compared;
       g_const_same += !differs;
+      if (ConstSkipCompareOn())
+        ConstCompareNote(g_const_rate, !differs);  // port 571 (render_thread_rules.h)
       if (differs)
         push |= uint64_t(1) << bit;
       else
@@ -8340,6 +8425,55 @@ struct LastStreamSource {
 };
 LastStreamSource g_last_stream_sources[kMaxVertexStreams];
 
+// pgr4-nx (2026-12-05, the user's 24 h render-thread task; renut_stream_source_memo, A/B 252): GetStreamSource through
+// A/B 37's last source per stream slot (above; WholeGeometryTry's rule: the same fetch words, buffer object, stride
+// byte, shader and strides, the same source) for DescribeBoundFetches too, which asked GetStreamSource at every draw
+// of a shader with bound fetches: the buffer object's guest header loaded and swapped again each time (the batch 5
+// console profile: DescribeBoundFetches 2.0 % of the render thread, GetStreamSource 2.5 %, a quarter of it on the
+// header's swap). Only without recorded resources and with no export held: GetStreamSource reads those as well, and
+// the slot's key does not hold them.
+REXCVAR_DEFINE_BOOL(renut_stream_source_memo, true, "Renut",
+                    "Renut's renderer: the bound vertex fetches' stream sources (DescribeBoundFetches) from the last "
+                    "source of their stream slot when made of the same fetch words, buffer object, stride, shader and "
+                    "strides (banjo_renut's A/B 37 rule), not read from the buffer's guest header again. Exact")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+[[gnu::always_inline]] inline bool StreamSourceMemoOn() {
+  static const bool on = REXCVAR_GET(renut_stream_source_memo);
+  return on && banjo::renut_gpu::g_ab_off_plain != 252 && banjo::renut_gpu::g_ab_off_plain != 37;
+}
+// pgr4-nx (A/B 252): DescribeBoundFetches' matches of the shader's bound inputs in the declaration, for one shader
+// entry and declaration record (cleared with the last sources: InvalidateFastDrawLocked, ...ForRecordLocked).
+struct BoundFetchPlan {
+  bool valid = false;
+  const ShaderCacheEntry *entry = nullptr;
+  const VertexDeclarationRecord *declaration = nullptr;
+  uint64_t layout_hash = 0;
+  size_t elements = 0;
+  u32 n = 0;
+  struct Match {
+    u8 input, stream;
+    u32 offset_words, type;
+  } m[kMaxBoundFetches];
+};
+BoundFetchPlan g_bound_fetch_plan;
+StreamSource StreamSourceMemo(const GuestDevice &device, const DrawCall &call, const ShaderRecord &vs,
+                              const u32 *shader_strides, u32 stream) {
+  if (!StreamSourceMemoOn() || stream >= kMaxVertexStreams || (stream == 0 && call.up_vertices) || g_draw_resources ||
+      !g_held_exports.empty())
+    return GetStreamSource(device, call, vs, shader_strides, stream);
+  const u32 fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(stream);
+  const u32 w0 = device.VertexFetchWord(fetch_index, 0), w1 = device.VertexFetchWord(fetch_index, 1);
+  const u32 sva = device.U32(d3d::kDeviceOffsetStreamSources + stream * 4);
+  const u32 sbyte = device.U8(d3d::kDeviceOffsetStreamStrides + stream);
+  LastStreamSource &ls = g_last_stream_sources[stream];
+  if (ls.valid && ls.w0 == w0 && ls.w1 == w1 && ls.sva == sva && ls.sbyte == sbyte && ls.vs == &vs &&
+      ls.shader_strides == shader_strides && !ls.src.held)  // (a held export's data: WholeGeometryTry's to judge)
+    return ls.src;
+  const StreamSource src = GetStreamSource(device, call, vs, shader_strides, stream);
+  ls = {true, w0, w1, sva, sbyte, &vs, shader_strides, src};
+  return src;
+}
+
 // banjo-nx (2026-10-26, console profile: WholeStreamCopy + WholeIndexCopy 7.6 % of the render thread, mostly the memo's
 // slot and the map's node missing the cache): the last whole copy each stream slot and the index buffer took. Draws in a
 // row mostly draw meshes of the same buffers, which whole copies share: the entry without a hash or a lookup. Cleared
@@ -8586,6 +8720,28 @@ uint64_t g_whole_draws = 0, g_range_draws = 0;  // the 10 s line's (WholeBuffers
 uint64_t g_base_draws = 0;  // banjo-nx (2026-10-27): of the whole draws, those drawn with their base vertex (FastDrawLocked)
 uint64_t g_fetch_fill_bytes = 0;  // banjo-nx (2026-10-27): fetch copies' bytes copied at the kicks (FlushVertexFillsLocked)
 uint64_t g_fetch_kept_draws = 0;  // banjo-nx (2026-10-27): draws that kept the fetch data of the draw before (A/B 36)
+// pgr4-nx (2026-12-05, the user: "Yes, the copies"): which guest buffers the fetch-data copies are (Tokyo's last two
+// minutes: 14-37 MB a frame of them in the slow stretches, 0-2.4 MB in the fast ones; each copy is the whole buffer its
+// fetch constant describes). Off: nothing is counted. On: per buffer (its address and size) the copies queued and their
+// bytes, the first vertex shader that asked, and the kicks that copied anything; a "[fetch census]" line every 10 s.
+REXCVAR_DEFINE_BOOL(renut_fetch_copy_census, false, "Renut/Diagnostics",
+                    "A census of the renderer's fetch-data copies by guest buffer (address, size, copies, MB, the first "
+                    "vertex shader), logged every 10 s as \"[fetch census]\" lines. Diagnostics only: no change to "
+                    "what is drawn")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+struct FetchCensusEntry {
+  u32 size = 0;
+  uint64_t vs = 0;
+  uint64_t copies = 0;
+  uint64_t bytes = 0;
+};
+std::unordered_map<uint64_t, FetchCensusEntry> g_fetch_census;  // key: guest physical address << 32 | size
+uint64_t g_fetch_census_vs = 0;  // the draw's vertex shader, set by UploadVertexFetchData's callers
+uint64_t g_fetch_census_kicks = 0, g_fetch_census_kicks_all = 0;
+[[gnu::always_inline]] inline bool FetchCensusOn() {
+  static const bool on = REXCVAR_GET(renut_fetch_copy_census);
+  return on;
+}
 bool AnyPendingExports();
 u32 PendingExportSlotsMemo(u32 which, u32 address, u32 size);
 constexpr u32 kExportAnswerFetch = 0, kExportAnswerCopy = 32, kExportAnswerIndex = 64;
@@ -8643,6 +8799,22 @@ static_assert(sizeof(MeshObject) == 256 && offsetof(MeshObject, words) == 64 && 
 // banjo-nx (2026-10-28, the heap): made at the first probe (2 MB that the geometry objects, on by default, never use).
 MeshObject *g_mesh_objects = nullptr;
 uint64_t g_mesh_hits = 0, g_mesh_reproved = 0, g_mesh_kept = 0, g_mesh_stale = 0, g_mesh_misses = 0;
+// pgr4-nx (2026-12-05, the user's 24 h render-thread task; renut_mesh_objects_2way, A/B 251): the table as 4,096 sets
+// of two (the same 8,192 entries). Direct-mapped, two of the race's ~1,900 live meshes on one entry put each other out
+// every frame: PGR4's Quebec start made ~143 objects a frame again (39,859 a 10 s report) and those draws took the old
+// path (the stream sources' guest headers, the memos' slots and entries, the proofs). A key's entry is one of its set's
+// two: the one it was direct-mapped to (its first, as before) or the other; a miss puts the new object over the way
+// that is empty, of an older generation, or proven longest ago.
+REXCVAR_DEFINE_BOOL(renut_mesh_objects_2way, true, "Renut",
+                    "Renut's renderer: the mesh objects (banjo_renut_mesh_objects) in sets of two entries instead of "
+                    "one entry a key, so two meshes of one entry no longer put each other out every frame. Exact (an "
+                    "object answers only for its own key, as before)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+[[gnu::always_inline]] inline bool MeshTwoWayOn() {
+  static const bool on = REXCVAR_GET(renut_mesh_objects_2way);
+  return on && banjo::renut_gpu::g_ab_off_plain != 251;  // A/B 251
+}
+uint64_t g_mesh_other_way = 0;  // the 10 s line's: hits in the set's other entry
 
 // The probe's inputs, read once: the key's words, its hash and the entry they name.
 struct MeshProbe {
@@ -8654,9 +8826,27 @@ struct MeshProbe {
   u32 ib[4] = {};
 };
 
+// pgr4-nx (2026-12-05, the user's 24 h render-thread task): see MeshObjectHit's reproof.
+REXCVAR_DEFINE_BOOL(renut_mesh_reprove_prefetch, true, "Renut",
+                    "Renut's renderer: a mesh object proven again after a kick fetches every part's copy and first card "
+                    "lines before it proves them, so their cache misses overlap. Prefetches only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+[[gnu::always_inline]] inline bool MeshReprovePrefetchOn() {
+  static const bool on = REXCVAR_GET(renut_mesh_reprove_prefetch);
+  return on && banjo::renut_gpu::g_ab_off_plain != 246;  // A/B 246
+}
 inline bool MeshObjectsOn(int ab) {
   static const bool on = REXCVAR_GET(banjo_renut_mesh_objects);
   return on && ab != 42 && banjo::renut_gpu::ExactStreamsOn();
+}
+// pgr4-nx (2026-12-05, the user's 24 h render-thread task): see FastDrawLocked's prefetch of the index buffer header.
+REXCVAR_DEFINE_BOOL(renut_ib_header_prefetch, true, "Renut",
+                    "Renut's renderer: the fast path prefetches an indexed draw's index buffer header (guest memory) as it "
+                    "starts, before the stages ahead of the geometry. Prefetch only. In-run A/B target 248")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+[[gnu::always_inline]] inline bool IbHeaderPrefetchOn() {
+  static const bool on = REXCVAR_GET(renut_ib_header_prefetch);
+  return on && banjo::renut_gpu::g_ab_off_plain != 248;  // A/B 248
 }
 
 inline uint64_t MeshMix(uint64_t h, uint64_t v) {
@@ -8712,6 +8902,9 @@ bool MeshProbeMake(const GuestDevice &device, const DrawCall &call, const Shader
   static_assert(kMeshEntries == 1u << 13);
   for (u32 line = 0; line < sizeof(MeshObject); line += 64)
     __builtin_prefetch(reinterpret_cast<const char *>(p.entry) + line);
+  // pgr4-nx (A/B 251): the set's other entry's key line too (its index differs in the lowest bit only).
+  if (MeshTwoWayOn())
+    __builtin_prefetch(&g_mesh_objects[((h * 0x9E3779B97F4A7C15ull) >> 51) ^ 1u]);
   if (call.indexed) {
     if (!have_ib)
       return false;
@@ -8767,6 +8960,24 @@ bool MeshExportFree(const DrawCall &call, const MeshProbe &p) {
 bool MeshObjectHit(const DrawCall &call, MeshProbe &p, const HostVertexLayout &layout, uint64_t layout_hash,
                    const ShaderRecord &vs, const u32 *shader_strides, u32 base, Geometry &g,
                    CachedStream *copies[kMaxVertexStreams]) {
+  // pgr4-nx (2026-12-05, A/B 251): the set's other entry when it holds the key; on a miss, p.entry becomes the entry
+  // MeshObjectKeep is to fill: an empty one, one of an older generation, or the one proven longest ago.
+  if (p.entry->hash != p.hash && MeshTwoWayOn()) {
+    MeshObject *const other =
+        &g_mesh_objects[size_t(p.entry - g_mesh_objects) ^ 1u];
+    if (other->hash == p.hash) {
+      p.entry = other;
+      ++g_mesh_other_way;
+    } else {
+      MeshObject *const first = p.entry;
+      const bool first_free = first->hash == 0 || first->gen != g_mesh_gen;
+      const bool other_free = other->hash == 0 || other->gen != g_mesh_gen;
+      if (MeshFillOther(first_free, other_free, first->proven_flush, other->proven_flush))  // port 572
+        p.entry = other;
+      ++g_mesh_misses;
+      return false;
+    }
+  }
   MeshObject &e = *p.entry;
   // (Words past the streams and the index words of a draw without indices are zero in both: one 64-byte compare.)
   static_assert(sizeof(e.words) + sizeof(e.ib) == 64 && sizeof(p.words) + sizeof(p.ib) == 64 &&
@@ -8785,6 +8996,20 @@ bool MeshObjectHit(const DrawCall &call, MeshProbe &p, const HostVertexLayout &l
     return false;
   }
   if (e.proven_flush != g_flush_serial) {
+    // pgr4-nx (2026-12-05, renut_mesh_reprove_prefetch): every part's copy and its first card lines fetched before the
+    // proofs below, so their misses overlap (each part's copy, then its cards, waited in turn: ~1,200 such reproofs a
+    // frame in PGR4's race; PagesClean 4.6 % of the render thread, 68 % of it on those loads).
+    if (MeshReprovePrefetchOn()) {
+      for (u32 i = 0; i < p.count; ++i) {
+        if (e.copies[i])
+          __builtin_prefetch(e.copies[i]);
+        PrefetchCards(e.guest[i], e.guest_bytes[i]);
+      }
+      if (call.indexed) {
+        __builtin_prefetch(e.indices);
+        PrefetchCards(e.index_src, e.index_bytes);
+      }
+    }
     // The interval's proof of every part (and their use for the idle passes), as WholeStreamCopy / WholeIndexCopy do.
     for (u32 i = 0; i < p.count; ++i) {
       if (SparseStreamsOn() && !e.copies[i])
@@ -9721,6 +9946,51 @@ u32 DescribeBoundFetches(const GuestDevice &device, const DrawCall &call, const 
   // shader has any input fetched by another index: most have none, and their draws skip the scan of cold input records.
   if (!vs.entry || !DrawSummaryOf(vs).bound_fetches)
     return 0;
+  // pgr4-nx (2026-12-05, A/B 252): the inputs' elements as matched for the last shader entry and declaration (each
+  // bound input against every element at every draw before: 13 % of the function's samples on the elements' walk).
+  // The record's own words decide the match, and a dropped record clears it (InvalidateFastDraw*).
+  if (StreamSourceMemoOn()) {
+    BoundFetchPlan &plan = g_bound_fetch_plan;
+    if (!(plan.valid && plan.entry == vs.entry && plan.declaration == &declaration &&
+          plan.layout_hash == declaration.layout_hash && plan.elements == declaration.elements.size())) {
+      const ShaderVertexInput *inputs = g_activeShaderVertexInputs + vs.entry->vertexInputOffset;
+      const u32 count = std::min<u32>(vs.entry->vertexInputCount, kMaxBoundFetches);
+      plan.n = 0;
+      for (u32 i = 0; i < count; ++i) {
+        if (!(inputs[i].flags & kVertexInputBoundFetch))
+          continue;
+        for (const GuestVertexElement &e : declaration.elements) {
+          if (e.Usage != inputs[i].usage || e.UsageIndex != inputs[i].usageIndex)
+            continue;
+          if (u32(e.Stream) < kMaxVertexStreams)
+            plan.m[plan.n++] = {u8(i), u8(e.Stream), u32(e.Offset) / 4, BoundDeclType(u32(e.Type)) & 0x3FFFFFu};
+          break;
+        }
+      }
+      plan.entry = vs.entry;
+      plan.declaration = &declaration;
+      plan.layout_hash = declaration.layout_hash;
+      plan.elements = declaration.elements.size();
+      plan.valid = true;
+    }
+    u32 mask = 0;
+    for (u32 k = 0; k < plan.n; ++k) {
+      const BoundFetchPlan::Match &m = plan.m[k];
+      const u32 fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(m.stream);
+      const StreamSource src = StreamSourceMemo(device, call, vs, shader_strides, m.stream);
+      u32 *const f = sc.bound_fetch[m.input];
+      f[0] = fetch_index;
+      f[1] = m.offset_words;
+      f[2] = src.stride / 4;
+      f[3] = m.type;
+      if (BoundFetchEndianOn() && fetch_index >= 64u && fetch_index - 64u < 32u)
+        f[3] |= (1u << 24) | ((src.endian & 3u) << 22) | (1u << 30) | ((fetch_index - 64u) << 25);
+      mask |= 1u << (fetch_index - 64);
+      if (entries)
+        *entries |= 1u << m.input;
+    }
+    return mask;
+  }
   const ShaderVertexInput *inputs = g_activeShaderVertexInputs + vs.entry->vertexInputOffset;
   const u32 count = std::min<u32>(vs.entry->vertexInputCount, kMaxBoundFetches);
   u32 mask = 0;
@@ -9734,7 +10004,7 @@ u32 DescribeBoundFetches(const GuestDevice &device, const DrawCall &call, const 
       if (stream >= kMaxVertexStreams)
         break;
       const u32 fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(stream);
-      const StreamSource src = GetStreamSource(device, call, vs, shader_strides, stream);
+      const StreamSource src = StreamSourceMemo(device, call, vs, shader_strides, stream);  // pgr4-nx (A/B 252)
       sc.bound_fetch[i][0] = fetch_index;
       sc.bound_fetch[i][1] = u32(e.Offset) / 4;
       sc.bound_fetch[i][2] = src.stride / 4;
@@ -10010,6 +10280,16 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
         FetchCopy &known = FetchCopyFor(c.src, c.size);
         reused[i] = FetchCopyHeld(known, c.src, c.size, chunk);
         reused_offset[i] = known.offset;
+        if (!reused[i]) {
+          // pgr4-nx (2026-12-05, renut_fetch_copy_contained): or inside a copy queued this kick.
+          const u32 inside = FetchContainedOffset(c.src, c.size, chunk);
+          if (inside != UINT32_MAX) {
+            reused[i] = true;
+            reused_offset[i] = inside;
+            ++g_contained_draws;
+            g_contained_bytes += c.size;
+          }
+        }
       }
       if (!reused[i])
         needed += (c.size + 15u) & ~15u;
@@ -10035,19 +10315,38 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
       continue;
     }
     if (c.size && !c.exported) {
+      bool queued = false;  // pgr4-nx (renut_fetch_copy_census)
       if (c.index == up_fetch_index && call.up_vertices) {
         std::memcpy(dst, c.src, c.size);
       } else if (shared) {
         FetchCopy &known = FetchCopyFor(c.src, c.size);
+        u32 inside = UINT32_MAX;
         if (FetchCopyHeld(known, c.src, c.size, alloc.ref.ref)) {
           at = known.offset;
+        } else if ((inside = FetchContainedOffset(c.src, c.size, alloc.ref.ref)) != UINT32_MAX) {
+          at = inside;  // pgr4-nx (2026-12-05, renut_fetch_copy_contained): inside a copy queued this kick
+          ++g_contained_draws;
+          g_contained_bytes += c.size;
         } else {
           g_copy_fills.push_back({c.src, dst, c.size});
+          queued = true;
           known = {c.src, c.size, g_fetch_copy_generation, alloc.ref.ref, at, g_flush_serial + 1, UploadRing::Resets(),
                    0, dst};
+          FetchContainedNote(c.src, c.size, alloc.ref.ref, at);
         }
       } else {
         g_copy_fills.push_back({c.src, dst, c.size});
+        queued = true;
+      }
+      if (queued && FetchCensusOn()) [[unlikely]] {
+        // pgr4-nx (2026-12-05, renut_fetch_copy_census): this draw queued a copy of the buffer.
+        FetchCensusEntry &e = g_fetch_census[(uint64_t(PhysicalOf(c.src + c.lead)) << 32) | (c.size - c.lead)];
+        if (!e.copies) {
+          e.size = c.size - c.lead;
+          e.vs = g_fetch_census_vs;
+        }
+        ++e.copies;
+        e.bytes += c.size;
       }
     }
     sc.vertex_fetch_slots[c.index] = (at + c.lead) | c.endian;  // port 406: past the lead bytes
@@ -13580,6 +13879,43 @@ void FlushVertexFillsLocked() {
       std::memset(c.dst + readable, 0, c.size - readable);
     g_fetch_fill_bytes += c.size;  // banjo-nx (2026-10-27): the 10 s line's
   }
+  if (FetchContainedOn()) {
+    // pgr4-nx (2026-12-05, renut_fetch_copy_contained): what it saved, every 10 s.
+    static auto next_contained = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    if (std::chrono::steady_clock::now() >= next_contained) {
+      next_contained = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+      if (g_contained_draws)  // port 570: said only when it saved something (most games never meet the case)
+        RGPU_INFO("[renut] fetch copies inside a copy queued this kick (renut_fetch_copy_contained), 10 s: {} draws read "
+                "one, {:.1f} MB not copied",
+                g_contained_draws, double(g_contained_bytes) / 1048576.0);
+      g_contained_draws = g_contained_bytes = 0;
+    }
+  }
+  if (FetchCensusOn()) [[unlikely]] {
+    // pgr4-nx (2026-12-05, renut_fetch_copy_census): the kicks, and every 10 s the buffers copied most (by bytes).
+    ++g_fetch_census_kicks_all;
+    if (!g_copy_fills.empty())
+      ++g_fetch_census_kicks;
+    static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    if (std::chrono::steady_clock::now() >= next) {
+      next = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+      std::vector<std::pair<uint64_t, FetchCensusEntry>> top(g_fetch_census.begin(), g_fetch_census.end());
+      std::sort(top.begin(), top.end(), [](const auto &a, const auto &b) { return a.second.bytes > b.second.bytes; });
+      uint64_t all_bytes = 0, all_copies = 0;
+      for (const auto &t : top) {
+        all_bytes += t.second.bytes;
+        all_copies += t.second.copies;
+      }
+      RGPU_INFO("[fetch census] 10 s: {} copies, {:.1f} MB, of {} buffers; {} of {} kicks copied fetch data",
+                all_copies, double(all_bytes) / 1048576.0, top.size(), g_fetch_census_kicks, g_fetch_census_kicks_all);
+      for (size_t i = 0; i < top.size() && i < 8; ++i)
+        RGPU_INFO("[fetch census]   {:08X} {} bytes: {} copies, {:.1f} MB; first vertex shader {:016X}",
+                  uint32_t(top[i].first >> 32), top[i].second.size, top[i].second.copies,
+                  double(top[i].second.bytes) / 1048576.0, top[i].second.vs);
+      g_fetch_census.clear();
+      g_fetch_census_kicks = g_fetch_census_kicks_all = 0;
+    }
+  }
   g_copy_fills.clear();
   ++g_fetch_copy_generation;
 }
@@ -14754,6 +15090,7 @@ void InvalidateFastDrawLocked() {
   ++g_packet_epoch;  // banjo-nx (2026-10-28, host packets)
   for (LastStreamSource &l : g_last_stream_sources)  // banjo-nx (2026-10-27): they name the shader record
     l.valid = false;
+  g_bound_fetch_plan.valid = false;  // pgr4-nx (A/B 252)
 }
 // banjo-nx (2026-10-28, per-draw night, render/draw.h). The fast state names records by its shader pointers, its
 // declaration (a vertex shader's bound or fetch declaration is inside that shader's record's ownership) and its
@@ -14766,6 +15103,7 @@ void InvalidateFastDrawForRecordLocked(const void *record) {
     g_fast.valid = false;
   for (LastStreamSource &l : g_last_stream_sources)
     l.valid = false;
+  g_bound_fetch_plan.valid = false;  // pgr4-nx (A/B 252)
   ++g_fast_record_drops;
   ++g_packet_epoch;  // banjo-nx (2026-10-28, host packets): a packet may name the record (a few a 10 s in the city)
 }
@@ -15045,6 +15383,14 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const GuestDevice device(device_state);
   if (!device.valid())
     return FastMiss(kFastNoState);
+  // pgr4-nx (2026-12-05, renut_ib_header_prefetch / A/B 248): the index buffer's header in guest memory, which
+  // WholeGeometryTry reads (its byte swaps 8 % of that function's console samples) after the shaders, the targets and the
+  // texture words: fetched now, while those run.
+  if (call.indexed && IbHeaderPrefetchOn()) {
+    if (const u32 ib_va = device.U32(d3d::kDeviceOffsetIndexBuffer))
+      if (const auto *ib = GuestPtr<const d3d::IndexBuffer>(ib_va))
+        __builtin_prefetch(ib);
+  }
 
   // banjo-nx (2026-10-28, host packets): this state's packet, when one holds (its first lines came an op ago). The slot
   // gets this draw's answers at the end when it has none for this state, or stale ones. A/B 65's off half neither takes
@@ -15694,6 +16040,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     }
     const uint64_t old_data = sc.vertex_fetch_data;
     const u32 old_bytes = sc.vertex_fetch_bytes;
+    if (FetchCensusOn()) [[unlikely]]
+      g_fetch_census_vs = vs->hash;  // pgr4-nx (renut_fetch_copy_census)
     const UploadAllocation fetch_alloc = UploadVertexFetchData(device, call, fetch_mask, sc);
     if (!fetch_alloc)
       return -1;
@@ -16714,8 +17062,9 @@ std::string FastDrawReport() {
 #if defined(PLUME_DEKO3D)
   if (g_const_compared) {  // banjo-nx (2026-10-28)
     const uint64_t compared = std::exchange(g_const_compared, 0), same = std::exchange(g_const_same, 0);
-    out += fmt::format(" written constant groups compared with the pushed {}, the same {:.1f} %,", compared,
-                       100.0 * double(same) / double(compared));
+    out += fmt::format(" written constant groups compared with the pushed {}, the same {:.1f} %, pushed without the "
+                       "compare {} (renut_push_constants_skip_compare),",
+                       compared, 100.0 * double(same) / double(compared), std::exchange(g_const_skipped, 0));
   }
 #endif
   if (HostPacketsOn())  // banjo-nx (2026-10-28, host packets)
@@ -19711,6 +20060,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     g_fetch_record.count = 0;
     g_fetch_record.unusable = call.up_vertices != nullptr;
   } else {
+    if (FetchCensusOn()) [[unlikely]]
+      g_fetch_census_vs = vs ? vs->hash : 0;  // pgr4-nx (renut_fetch_copy_census)
     fetch_alloc = UploadVertexFetchData(device, call, fetch_mask, sc);
     // banjo-nx (2026-10-26): what it set: the mask's slots and the data's address and size.
     for (u32 bits = fetch_mask; bits; bits &= bits - 1)
@@ -21337,8 +21688,8 @@ std::string WholeBuffersReport() {
   g_fetch_kept_draws = 0;
   // banjo-nx (2026-10-27, #8): the mesh objects' answers.
   const uint64_t mesh_hits = g_mesh_hits, mesh_reproved = g_mesh_reproved, mesh_kept = g_mesh_kept,
-                 mesh_stale = g_mesh_stale, mesh_misses = g_mesh_misses;
-  g_mesh_hits = g_mesh_reproved = g_mesh_kept = g_mesh_stale = g_mesh_misses = 0;
+                 mesh_stale = g_mesh_stale, mesh_misses = g_mesh_misses, mesh_other_way = g_mesh_other_way;
+  g_mesh_hits = g_mesh_reproved = g_mesh_kept = g_mesh_stale = g_mesh_misses = g_mesh_other_way = 0;
   if (!whole && !range)
     return {};
   uint64_t w[kWhyCount];
@@ -21384,8 +21735,9 @@ std::string WholeBuffersReport() {
   return objects + "\n" + fetch_cache + "\n" + geometry + "\n" + (extents.empty() ? std::string() : extents + "\n") +
          (shadows.empty() ? std::string() : shadows + "\n") +
          fmt::format("mesh objects (banjo_renut_mesh_objects, A/B 42): {} draws answered ({} after proving their "
-                     "copies for a new interval), {} objects made, {} of an older generation, {} other keys or none; "
-                     "generation {}\n", mesh_hits, mesh_reproved, mesh_kept, mesh_stale, mesh_misses, g_mesh_gen) +
+                     "copies for a new interval; {} found in their set's other entry, renut_mesh_objects_2way), {} "
+                     "objects made, {} of an older generation, {} other keys or none; generation {}\n",
+                     mesh_hits, mesh_reproved, mesh_other_way, mesh_kept, mesh_stale, mesh_misses, g_mesh_gen) +
          fmt::format("whole buffers (banjo_renut_whole_buffers): {} draws from whole-buffer copies, {} from ranges "
                      "({:.1f} % whole; {} drawn with their base vertex, A/B 30; {} draws took {} draws after them, A/B 33); fetch copies made {:.1f} MB, {} draws kept the fetch data of the draw before (A/B 36); shaders' literals found still pushed {} (A/B 34); cache {:.1f} MB, whole copies made {:.1f} MB, range copies they replaced "
                      "dropped {:.1f} MB; ranges because: kind {}, stream source {}, stream in an export window {}, "
