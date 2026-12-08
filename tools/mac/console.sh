@@ -80,6 +80,16 @@ case "${1:-}" in
     rm -f "$cache/console.bin"
     echo "uploaded to $SD_DIR: deko3d_shaders.bin (the console's own variants and the Mac list's)"
     ;;
+  sampler)
+    check
+    flag=logs/rex/stacks_profile.flag
+    if [ "${2:-}" = on ]; then
+      put /dev/null "$flag"
+    elif names logs/rex | grep -qx stacks_profile.flag; then
+      ftp "$FTP_BASE/" -Q "DELE $SD_DIR/$flag" -o /dev/null
+    fi
+    echo "stack sampling ${2:-off} at the next start"
+    ;;
   collect)
     NAME="${2:?usage: console.sh collect NAME}"
     RUN="$ROOT/out/console_runs/$NAME"
@@ -98,7 +108,7 @@ case "${1:-}" in
     python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
     ;;
   *)
-    echo "usage: console.sh deploy | config [SCRIPT] | shaders | swap | restore | collect NAME" >&2
+    echo "usage: console.sh deploy | config [SCRIPT] | shaders | swap | restore | sampler [on] | collect NAME" >&2
     exit 1
     ;;
 esac

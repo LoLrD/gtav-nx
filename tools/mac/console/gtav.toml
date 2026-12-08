@@ -7,3 +7,4 @@ deadpool_frame_diag_at_s = 125.0
 gtav_debug_commands = true
 gtav_bench_script = "sdmc:/switch/gtav-nx/renut_bench.txt"
 switch_perf_count_calls = true
+banjo_renut_draw_counts = true
