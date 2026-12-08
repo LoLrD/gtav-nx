@@ -43,11 +43,13 @@ def pool_map(func, items, *args):
     if workers <= 1:
         return [func(item, *args) for item in items]
     _job = (func, args)
+    gc.freeze()
     try:
         with multiprocessing.get_context('fork').Pool(workers) as pool:
             out = pool.map(_call, items, max(1, len(items) // (workers * 32)))
     finally:
         _job = None
+        gc.unfreeze()
     return _results(out)
 
 
@@ -72,6 +74,7 @@ class Shards:
 
     def __enter__(self):
         if jobs() > 1:
+            gc.freeze()
             context = multiprocessing.get_context('fork')
             for _ in range(jobs()):
                 here, there = context.Pipe()
@@ -91,6 +94,8 @@ class Shards:
             process.join(5)
             if process.is_alive():
                 process.terminate()
+        if self.workers:
+            gc.unfreeze()
         self.workers = []
 
     def map(self, items):
