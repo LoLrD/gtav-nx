@@ -15,6 +15,7 @@
 #include <rex/cvar.h>
 #include <rex/filesystem/device.h>
 #include <rex/filesystem/devices/host_path_device.h>
+#include <rex/filesystem/read_filter.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
@@ -181,7 +182,7 @@ u32 NtQueryInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> i
       info->last_write_time = file->entry()->write_timestamp();
       info->change_time = file->entry()->write_timestamp();
       info->allocation_size = file->entry()->allocation_size();
-      info->end_of_file = file->entry()->size();
+      info->end_of_file = rex::filesystem::ReportedSize(*file->entry());
       info->attributes = file->entry()->attributes();
       out_length = sizeof(*info);
       break;

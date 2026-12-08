@@ -18,6 +18,7 @@ add_library(rexfilesystem OBJECT
     devices/stfs_container_entry.cpp
     devices/stfs_container_file.cpp
     lz4_blocks.cpp
+    read_filter.cpp
     opus_decoder.cpp  # rr6-nx (2026-11-21): NAME.opcm, raw PCM as Opus (base port 259)
     opus_pcm.cpp
     sfd_hevc.cpp      # rr6-nx (2026-11-21): NAME.hevc[.lz4b], the movies as H.265
