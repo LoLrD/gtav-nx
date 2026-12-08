@@ -22,11 +22,11 @@ player_config() {
   rm -f "$tmp/player.toml"
   names | grep -qx gtav.toml && ftp "$FTP_BASE$SD_DIR/gtav.toml" -o "$tmp/player.toml"
   python3 "$ROOT/tools/mac/toml_overlay.py" "$tmp/player.toml" "$ROOT/tools/mac/console/gtav.toml" "$tmp/gtav.toml"
-  if [ -n "${AB:-}" ]; then
+  for set in ${AB:-}; do
     mv "$tmp/gtav.toml" "$tmp/bench.toml"
-    python3 "$ROOT/tools/mac/toml_overlay.py" "$tmp/bench.toml" "$ROOT/tools/mac/console/ab/$AB.toml" "$tmp/gtav.toml"
-    echo "A/B set $AB on top of the test keys"
-  fi
+    python3 "$ROOT/tools/mac/toml_overlay.py" "$tmp/bench.toml" "$ROOT/tools/mac/console/ab/$set.toml" "$tmp/gtav.toml"
+    echo "A/B set $set on top of the test keys"
+  done
   put "$tmp/gtav.toml" gtav.toml
 }
 check() {
