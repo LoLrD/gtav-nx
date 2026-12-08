@@ -25755,6 +25755,27 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                            dest_slice, clear_color, clear_depth, clear_stencil);
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_resolve_shared_edge, true, "GTAV/Renut",
+                    "A colour resolve of part of a target whose right or bottom edge falls inside a host pixel also "
+                    "copies that pixel's row or column, which the two parts share. GTA V resolves its G-buffer in two "
+                    "tiles split at row 384 (230.4 at 432 lines) and later redraws the upper part from the texture with "
+                    "a rectangle whose edge covers host row 230: the row the upper tile's resolve left out, last "
+                    "frame's (a grey or dark line across the middle of the screen). false: the edge rounded to the "
+                    "nearest host pixel")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+static bool ResolveSharedEdgeOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_resolve_shared_edge);
+  return on;
+}
+
+static int32_t SharedEdge(int32_t guest, int32_t guest_size, int32_t host, RenderScale scale) {
+  if (guest <= 0 || guest >= guest_size)
+    return host;
+  const int64_t n = RenderScale::kNumerators[scale.code], d = RenderScale::kDenominators[scale.code];
+  return int32_t((int64_t(guest) * n + d - 1) / d);
+}
+
 static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearRect *source_rect,
                                      u32 dest_texture_va, const d3d::TextureFetchConstant *dest_format,
                                      i32 dest_x, i32 dest_y, u32 dest_level, u32 dest_slice,
@@ -26076,6 +26097,10 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
         // The destination is of the surface's scale.
         plume::RenderRect rect =
             ScaleRect(plume::RenderRect(src.x1, src.y1, src.x2, src.y2), surface->scale);
+        if (ResolveSharedEdgeOn() && surface->samples == plume::RenderSampleCount::COUNT_1) {
+          rect.right = SharedEdge(src.x2, int32_t(surface->width), rect.right, surface->scale);
+          rect.bottom = SharedEdge(src.y2, int32_t(surface->height), rect.bottom, surface->scale);
+        }
         const uint32_t host_x = uint32_t(surface->scale.Coord(dest_x));
         const uint32_t host_y = uint32_t(surface->scale.Coord(dest_y));
         const uint32_t dest_host_level =
