@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/app/out/mac}"
-DATA="${GTAV_DATA:-$HOME/gtav-data}"
+DATA="${GTAV_DATA:-$(cd "$ROOT/../data" && pwd)}"
 NAME="${1:-run}"
 SECONDS_TO_RUN="${2:-90}"
 shift $(( $# > 2 ? 2 : $# ))
