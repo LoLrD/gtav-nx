@@ -36,6 +36,7 @@
 #include "katamari_builtin_config.h"  // generated from app/gtav_switch_defaults.toml and gtav_switch.toml (CMake)
 #endif
 #include "gtav_defaults.h"
+#include "gtav/menu/switch_buttons.h"
 namespace blur::small_alloc {
 void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur_small_alloc.cpp, after setup
 }
@@ -125,6 +126,10 @@ public:
 
     //     rex::cvar::LoadConfig("renut.toml");
     // }
+
+    void OnPostLoadXexImage() override {
+        gtav::menu::InstallSwitchButtons();
+    }
 
     // blur-nx (2026-11-18): the game menu's fonts (the console's own shared font) in the SDK drawer's atlas.
     void OnConfigureFonts(ImFontAtlas* atlas) override { blur::AddGameMenuFonts(atlas); }
