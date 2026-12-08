@@ -827,7 +827,8 @@ def main():
                     help='only the predicted pipelines scored at least this (the size against the coverage)')
     ap.add_argument('--glsl', default=os.path.join(ROOT, 'out', 'deko3d_shaders', 'glsl_opt'))
     ap.add_argument('--out', default=os.path.join(ROOT, 'out', 'deko3d_shaders', 'deko3d_shaders.bin'))
-    ap.add_argument('--merge', default=None, help='an existing cache whose entries are kept')
+    ap.add_argument('--merge', action='append', default=[],
+                    help='an existing cache whose entries are kept (repeatable)')
     ap.add_argument('--plain-guess', default=None,
                     help="port 44: the NRO's shader table (app/out/renut_switch*/shader_cache_switch.cpp): each list "
                          "pixel shader's variant with every fetch plain (constant 926), for lists made before the "
@@ -1146,7 +1147,9 @@ def main():
         with open(a.export_variants, 'w', encoding='utf-8', newline='\n') as f:
             f.write('\n'.join(lines_out) + '\n')
         print(f'deko3d_variant_cache: {len(lines_out)} variants written to {a.export_variants} (every key checked)')
-    entries = read_cache(a.merge)
+    entries = {}
+    for path in a.merge:
+        entries.update(read_cache(path))
     if a.dry_run:
         known = sum(1 for key in entries if key in todo)
         print(f'deko3d_variant_cache: {lines} pipelines, {len(todo)} stage variants, {missing} stages without GLSL; '
