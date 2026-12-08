@@ -700,6 +700,13 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_vtx_dedupe, true, "Banjo/Enhancements",
                     "deko3d renderer (2026-10-26, Unleashed-style step 2): a vertex buffer slot bound again with the "
                     "range it holds in the command list is not sent again (every draw bound each of its streams and the "
                     "zero stream). Same bindings. Read at start");
+// Port 587 (ds2-nx 4a53af4, its 2026-11-22 fix; exact: a missing wait): see TransitionSurfaceLocked (render/surfaces.cpp).
+REXCVAR_DEFINE_BOOL(ds2_depth_write_after_read_idle, true, "DS2/Renderer",
+                    "Port 587 (ds2-nx 4a53af4, exact): deko3d renderer: a depth target that is written (cleared, drawn) "
+                    "after a depth resolve or a draw read it from a read layout waits for the GPU's primitives first, "
+                    "not for the fragments only; without it the clear overtook the read and rows of a shadow atlas came "
+                    "out cleared (ds2-nx: a wall torch's light flickering). +0.07 ms GPU there. false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_deko3d_barrier_lean, true, "Banjo/Enhancements",
                     "deko3d renderer (2026-10-19, GPU): a transition into a layout that is only written next keeps "
                     "the texture cache (only a read after a write needs it invalidated, and that read's transition "
@@ -1998,6 +2005,7 @@ bool Deko3DStripRestartOn() { return REXCVAR_GET(banjo_deko3d_strip_restart); }
 bool Deko3DGpuRegionOn() { return REXCVAR_GET(banjo_deko3d_gpu_region); }
 bool Deko3DBarrierMergeOn() { return REXCVAR_GET(banjo_deko3d_barrier_merge); }
 bool Deko3DBarrierLeanOn() { return REXCVAR_GET(banjo_deko3d_barrier_lean); }
+bool DepthWriteAfterReadIdleOn() { return REXCVAR_GET(ds2_depth_write_after_read_idle); }  // port 587
 bool Deko3DVtxDedupeOn() { return REXCVAR_GET(banjo_deko3d_vtx_dedupe); }
 bool Deko3DTextureSkipOn() { return REXCVAR_GET(banjo_deko3d_texture_skip); }  // banjo-nx (2026-10-27)
 bool Deko3DProvisionalCountOn() { return REXCVAR_GET(banjo_deko3d_provisional_count); }  // banjo-nx (2026-10-28)

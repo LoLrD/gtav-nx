@@ -47,6 +47,9 @@
 #include "../core/threading_switch.h"
 #endif
 
+#include <rex/system/kernel_exact_rules.h>  // port 579
+REXCVAR_DECLARE(bool, kernel_suspend_counts_exact);  // port 579 (xboxkrnl_threading.cpp)
+
 // asura-nx (v1.0.0), off by default (Asura's own layout): with the guest core layout (banjo_renut_core_layout), the
 // main XThread raised to 0x30 (above the 0x3B workers and the timer queue, below the render thread 0x2C and audio), and
 // the other guest threads spread round-robin over the layout's cores instead of all on its preferred core.
@@ -1256,8 +1259,19 @@ X_STATUS XThread::Resume(uint32_t* out_suspend_count) {
 
 X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
   auto guest_thread = guest_object<X_KTHREAD>();
-  uint8_t previous_suspend_count =
-      reinterpret_cast<std::atomic_uint8_t*>(&guest_thread->suspend_count)->fetch_add(1);
+  auto* count = reinterpret_cast<std::atomic_uint8_t*>(&guest_thread->suspend_count);
+  uint8_t previous_suspend_count;
+  // Port 579 (kernel_suspend_counts_exact, upstream v0.13.0 3dfaf6d): the console stops at 127 and leaves the count.
+  static const bool counts_exact = REXCVAR_GET(kernel_suspend_counts_exact);
+  if (counts_exact) {
+    previous_suspend_count = count->load();
+    do {
+      if (!rex::kernel_exact::SuspendAllowed(previous_suspend_count))
+        return X_STATUS_SUSPEND_COUNT_EXCEEDED;
+    } while (!count->compare_exchange_weak(previous_suspend_count, uint8_t(previous_suspend_count + 1)));
+  } else {
+    previous_suspend_count = count->fetch_add(1);
+  }
   if (out_suspend_count) {
     *out_suspend_count = previous_suspend_count;
   }

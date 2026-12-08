@@ -67,6 +67,15 @@ REXCVAR_DEFINE_UINT32(max_eh_ip_map_entries, 200, "Codegen",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly)
     .range(1, 100000);
 
+// Port 585 (ds2-nx 4a53af4, its function_scanner.cpp of 2026-10-31; exact).
+REXCVAR_DEFINE_BOOL(codegen_jump_table_shifted_short, true, "Codegen",
+                    "Port 585 (ds2-nx 4a53af4, exact): a jump table of 16-bit entries whose loaded offset is shifted "
+                    "before it is added to the base (lhzx, slwi N, add) is read as 16-bit entries, each shifted by N; "
+                    "before, the shift made the scanner call it a table of bytes and every case of the switch went to "
+                    "the wrong handler (Dark Souls II: Scholar's event command dispatcher, the character creation "
+                    "never opened). false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_UINT32(max_seh_scope_entries, 100, "Codegen",
                       "Max SEH scope table entries")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly)
@@ -90,5 +99,15 @@ REXCVAR_DEFINE_UINT32(max_blocks_per_function, 10000, "Codegen",
                       "Safety limit on blocks per function")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly)
     .range(1, 1000000);
+
+// Port 586 (ds2-nx 4a53af4, SA2's "Switch case out of range" of 2026-10-05). Off: a regenerated game's tables may change.
+REXCVAR_DEFINE_BOOL(codegen_switch_bound_straight_line, false, "Codegen",
+                    "Port 586 (ds2-nx 4a53af4): a jump table's number of cases comes from forward value numbering over "
+                    "the straight-line code before the bctr (rex/codegen/switch_bound.h): the bound belongs to the value "
+                    "the index register holds there. The old walk took the first cmplwi / clrlwi naming the register "
+                    "up to 64 instructions back, also one from before the register was reloaded (SA2 emitted 8 of 68 "
+                    "cases). Off by default: it changes the generated code of every game that is regenerated; "
+                    "compare the switches of a regeneration first. false: the old walk")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // clang-format on

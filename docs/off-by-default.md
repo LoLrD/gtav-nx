@@ -415,7 +415,7 @@ through vmaddfp / vnmsubfp): the two copies' own text has nothing from this sync
 copy or float rewrite), so the NaN-sign class already known, not a change of these ports; the guard turned them off.
 `ssasr_capture_pool_mb` 64 (port 385) is a default, not an off switch: 32 gives the old cap.
 
-## 14. pgr3-nx's, wwe2k14-nx's, fnxf_xiii-2's, vivapinata-nx's, watchdogs-nx's, fnv-nx's and pgr4-nx's switches (ports 538-576), off by the same rule
+## 14. pgr3-nx's, wwe2k14-nx's, fnxf_xiii-2's, vivapinata-nx's, watchdogs-nx's, fnv-nx's, pgr4-nx's and ds2-nx's switches (ports 538-586), off by the same rule
 
 | Key | What it does | Why it is off |
 |---|---|---|
@@ -431,6 +431,7 @@ copy or float rewrite), so the NaN-sign class already known, not a change of the
 | `banjo_deko3d_uam_dual_issue_pass` = false (port 567, from fnv-nx; true) | uam skips its dual-issue pairing pass on Maxwell: the emitter never dual-issues here, and the pass's search stalled on Fallout: New Vegas's largest pixel shaders. | Not exact in order: the pass also moves an independent instruction between two others, which may have hidden latency; 176 of Katamari's 195 shaders change order. A port with compile stalls tries it on the console. |
 | `RENUT_VERTEX_INPUTS_POSITION5_6` (define, shader_common.h; port 576, from pgr4-nx; 0) | Vertex inputs POSITION5 and POSITION6 at locations 30-31 (with NORMAL2 on). | A game's own need (PGR4's 24 shaders); cannot be on with asura-nx's POSITION5-7. |
 | `RENUT_INTERPOLATOR_TANGENT1` (define, XenosRecomp/renut_interpolators.h; port 576, from pgr4-nx; 0) | A TANGENT1 interpolator, last, in XenosRecomp and the host geometry shaders alike. | Changes every game's shader interface (every package and DKSH cache made again); PGR4's shaders need it. |
+| `codegen_switch_bound_straight_line` (port 586, from ds2-nx; code generation) | A switch's number of cases from forward value numbering over the straight-line code before its bctr, not the first cmplwi / clrlwi naming the register up to 64 instructions back (sa2-nx's 68-case switch read as 8). | Changes a regenerated game's switches: Katamari gets 68 cases more in its 766 switches, not compared case by case. A port that meets "Switch case out of range" turns it on and compares its switches. |
 
 ## Keeping this page
 

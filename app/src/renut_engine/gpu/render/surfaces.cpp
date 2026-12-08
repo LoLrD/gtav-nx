@@ -2205,9 +2205,22 @@ void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout la
            l == plume::RenderTextureLayout::RESOLVE_SOURCE || l == plume::RenderTextureLayout::RESOLVE_DEST;
   };
   const bool from_copy = IsDeko3D() && banjo::renut_gpu::Deko3DCopyWaitOn() && copy_layout(surface->layout);
+  // Port 587 (ds2-nx 4a53af4, ds2_depth_write_after_read_idle): read before the barrier is recorded, whose layout change
+  // does not say it was a read.
+  const bool depth_write_after_read = IsDeko3D() && layout == plume::RenderTextureLayout::DEPTH_WRITE &&
+                                      ReadOnlyLayout(surface->layout) &&
+                                      banjo::renut_gpu::DepthWriteAfterReadIdleOn();
   cmd->barriers(copy_layout(layout) || from_copy ? plume::RenderBarrierStage::COPY
                                                  : plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(surface->texture.get(), layout));
+  // Port 587 (ds2-nx 4a53af4, 2026-11-22): a depth target that was read (a depth resolve sampled it) and is written next
+  // (a clear, a draw) waits for the GPU to be idle of primitives, not for the fragments only (the layout's barrier,
+  // DkBarrier_Fragments). With the fragments only, the clear that followed each face of ds2-nx's shadow cube reached the
+  // depth before the resolve had read all of it: rows of the shadow atlas got the cleared depth, no shadow, and a wall
+  // torch's light switched pixels on and off. Merged with the barrier above by the deko3d back end (a COMPUTE-stage
+  // barrier with no resources is a DkBarrier_Primitives).
+  if (depth_write_after_read)
+    cmd->barriers(plume::RenderBarrierStage::COMPUTE, static_cast<const plume::RenderBufferBarrier *>(nullptr), 0u);
   surface->layout = layout;
 }
 

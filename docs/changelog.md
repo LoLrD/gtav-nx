@@ -713,3 +713,14 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
 - Ports 575-578 (pgr4-nx's general fixes): XamEnumerate's count no longer uninitialised (a DLC-check crash), POSITION5-6
   and a TANGENT1 interpolator as port switches (off), XMA frames released at once with a big enough packet buffer, a
   movie file's id kept across opens, an "update" folder as the title update's root, and nxvideo's NVDEC driver kept.
+- Ports 579-584 (upstream ReXGlue SDK v0.13.0, audited and hardened): a read/write lock's writer woken when the owner
+  leaves (it waited forever), NtRemoveIoCompletion's 64-bit timeout, NtCancelTimer's one-byte state (3 bytes past it
+  before), suspend and release counts as the console keeps them, wait-all duplicates refused, the memory queries and
+  64 KB placement as on the console, file attributes ignored on set, three offline XAM answers, the FP mode forgotten
+  after a mid-function hook, and a title update's header delta applied whole with every delta entry bounds-checked.
+  Each under a key, on.
+- Ports 585-589 (ds2-nx): shifted 16-bit jump tables read right by the code generator (on; Katamari's code unchanged),
+  a switch bound from straight-line value numbering (off: it changes a regenerated game's switches), a primitives wait
+  before a depth target read by a resolve is written again (deko3d, on: a shadow atlas's cleared rows), a new handle's
+  slot found from a hint instead of a walk over every live handle, and a closed handle's object released after the
+  kernel's global critical region. Each under a key.
