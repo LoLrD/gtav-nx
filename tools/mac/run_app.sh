@@ -21,7 +21,8 @@ export VK_DRIVER_FILES="$BUILD/vulkan/share/vulkan/icd.d/MoltenVK_icd.json"
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
 ./gtav "--log_file=$RUN/$NAME.log" --audio_mute=true --headless=true --fullscreen=false \
   "--window_hidden=${WINDOW_HIDDEN:-true}" "--game_data_root=$DATA/game" \
-  "--update_data_root=$DATA/update" "--user_data_root=$DATA/user" --log_file_writer=false "$@" \
+  "--update_data_root=$DATA/update" "--user_data_root=$DATA/user" --log_file_writer=false \
+  "--gtav_settings_file=${SETTINGS_FILE:-false}" "$@" \
   > "$RUN/stdout.txt" 2> "$RUN/stderr.txt" &
 PID=$!
 echo "started pid $PID"

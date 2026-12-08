@@ -36,6 +36,7 @@
 #include "katamari_builtin_config.h"  // generated from app/gtav_switch_defaults.toml and gtav_switch.toml (CMake)
 #endif
 #include "gtav_defaults.h"
+#include "gtav/gtav_settings.h"
 #include "gtav/menu/switch_buttons.h"
 namespace blur::small_alloc {
 void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur_small_alloc.cpp, after setup
@@ -190,6 +191,7 @@ public:
     // (src/me, from masseffect-nx) and the emulated Xenos GPU plugin is not loaded (ReXApp only loads it
     // when config.graphics is empty).
     void OnPreSetup(rex::RuntimeConfig& config) override {
+        gtav::settings::Load();
         banjo::ApplyMasterSwitches();
 #if REX_PLATFORM_SWITCH
         // Before the Vulkan device exists (the graphics system creates it after this). Mesa's own disk cache

@@ -232,6 +232,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_density.cpp
     src/gtav/gtav_native_rewrites.cpp
     src/gtav/gtav_pool_list_lock.cpp
+    src/gtav/gtav_settings.cpp
     src/gtav/menu/gfx_movie.cpp
     src/gtav/menu/read_patches.cpp
     src/gtav/menu/rpf.cpp
