@@ -595,6 +595,8 @@ void ApplyGyro(const PadState& pad, HidNpadIdType npad_id, HidAnalogStickState& 
 void SetGyroAiming(bool aiming) { g_gyro_aiming.store(aiming, std::memory_order_relaxed); }
 void SetGyroPaused(bool paused) { g_gyro_paused.store(paused, std::memory_order_relaxed); }
 
+const X_INPUT_GAMEPAD kNeutralGamepad{};
+
 struct SwitchInputDriver::Slot {
   HidNpadIdType npad_id = HidNpadIdType_No1;
   PadState pad{};
@@ -1209,6 +1211,10 @@ void SwitchInputDriver::Poll(size_t index) {
     }
     const int64_t absent_ms = (now - slot.disconnected_since_ns) / 1000000;
     if (grace_ms > 0 && absent_ms < grace_ms && connection_counter_ == slot.disconnected_at_count) {
+      if (std::memcmp(&slot.state.gamepad, &kNeutralGamepad, sizeof(kNeutralGamepad)) != 0) {
+        slot.state.gamepad = kNeutralGamepad;
+        slot.state_changed = true;
+      }
       return;
     }
     REXLOG_INFO("SwitchInputDriver: pad {} absent for {} ms: reported disconnected{}", index, absent_ms,
