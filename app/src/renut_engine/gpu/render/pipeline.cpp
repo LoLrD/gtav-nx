@@ -906,6 +906,14 @@ bool RoundSpecialised(const PipelineKey &key) {
 }
 std::atomic<uint64_t> g_round_urgent_builds{0};
 
+REXCVAR_DEFINE_BOOL(gtav_renut_draws_never_compile, false, "GTAV",
+                    "deko3d renderer: a draw whose pipeline needs a shader variant that is neither loaded nor in the "
+                    "DKSH cache is skipped until a prebuild worker has compiled it, instead of stopping the render "
+                    "thread for the compile or for a worker that builds the same pipeline. Rectangle lists wait as "
+                    "before. false: the render thread compiles and waits")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+uint64_t g_draw_deferred_builds = 0;
+
 struct Job {
   PipelineKey key{};
   uint64_t hash = 0;
@@ -921,6 +929,7 @@ struct Job {
   // banjo-nx (2026-10-31): a draw asked for it (SpecialisedPipeline; it draws with the generic pipeline meanwhile):
   // queued ahead of the list's jobs, and its variants are queued as a draw's (plume::Deko3DSetDrawVariants).
   bool for_draw = false;
+  bool draw_skips = false;
 };
 
 // banjo-nx (2026-10-28, the heap): the shared block for a layout, by its fields as the record has them.
@@ -1306,7 +1315,7 @@ void PrebuildWorker() {
     const bool fetch_urgent = FetchSpecialised(job.key);
     static const bool round_urgent_on = REXCVAR_GET(ssasr_gpu_round_urgent);  // ssasr-nx (2026-11-25)
     const bool round_urgent = !fetch_urgent && round_urgent_on && job.for_draw && RoundSpecialised(job.key);
-    const bool urgent = fetch_urgent || round_urgent;
+    const bool urgent = fetch_urgent || round_urgent || job.draw_skips;
     if (round_urgent)
       g_round_urgent_builds.fetch_add(1, std::memory_order_relaxed);
     const auto build_start = std::chrono::steady_clock::now();
@@ -1576,6 +1585,85 @@ plume::RenderPipeline *TakePrebuilt(const PipelineKey &key, uint64_t hash,
   return out.get();
 }
 
+#if defined(PLUME_DEKO3D)
+enum class DeferState { Done, Pending };
+
+DeferState DeferredPipeline(const PipelineKey &key, uint64_t hash, const PipelineInputs &inputs,
+                            std::unique_ptr<plume::RenderPipeline> &out) {
+  Job *job = nullptr;
+  bool defer = true;
+  {
+    std::lock_guard lock(g_prebuild.mutex);
+    if (auto it = g_prebuild.by_hash.find(hash); it != g_prebuild.by_hash.end()) {
+      for (Job *j : it->second) {
+        if (std::memcmp(&j->key, &key, sizeof(key)) == 0)
+          job = j;
+      }
+    }
+    if (job) {
+      if (job->stage == Job::Stage::Done) {
+        out = std::move(job->pipeline);
+        return DeferState::Done;
+      }
+      if (job->stage == Job::Stage::Building || job->draw_skips)
+        return DeferState::Pending;
+      job->stage = Job::Stage::Done;
+      job->released = false;
+      defer = job->shaders_missing == 0;
+    }
+  }
+  std::unique_ptr<Job> fresh;
+  if (!job) {
+    fresh = std::make_unique<Job>();
+    const std::vector<char> record = EncodeRecord(key, *inputs.layout);
+    if (DecodeRecord(record.data(), record.size(), *fresh)) {
+      fresh->key = key;
+      fresh->hash = hash;
+    } else {
+      defer = false;
+    }
+  }
+  if (!defer) {
+    out = Build(key, inputs);
+    return DeferState::Done;
+  }
+  plume::Deko3DSetNoCompile(true);
+  out = Build(key, inputs);
+  plume::Deko3DSetNoCompile(false);
+  const bool refused = plume::Deko3DTakeCompileRefused();
+  if (out || !refused)
+    return DeferState::Done;
+  std::lock_guard lock(g_prebuild.mutex);
+  if (g_prebuild.stop)
+    return DeferState::Done;
+  if (fresh) {
+    job = fresh.get();
+    g_prebuild.jobs.push_back(std::move(fresh));
+    g_prebuild.by_hash[hash].push_back(job);
+    job->for_draw = true;
+    job->draw_skips = true;
+    QueueOrWait(*job);
+  } else {
+    job->stage = Job::Stage::Pending;
+    job->for_draw = true;
+    job->draw_skips = true;
+    std::erase(g_prebuild.queue, job);
+    g_prebuild.queue.push_front(job);
+  }
+  StartWorkersLocked();
+  g_prebuild.work.notify_one();
+  const uint64_t n = ++g_draw_deferred_builds;
+  if (n <= 64 || (n & (n - 1)) == 0) {
+    const auto *vs = static_cast<const ShaderCacheEntry *>(key.vertex_shader);
+    const auto *ps = static_cast<const ShaderCacheEntry *>(key.pixel_shader);
+    RGPU_INFO("[renut] gtav_renut_draws_never_compile: VS {:016X} PS {:016X} needs a variant the DKSH cache lacks; "
+              "its draws are skipped until a worker has built the pipeline ({} so far)",
+              vs ? vs->hash : 0, ps ? ps->hash : 0, n);
+  }
+  return DeferState::Pending;
+}
+#endif
+
 } // namespace
 
 bool BuildDrawLayout(VideoState &s) {
@@ -1812,6 +1900,18 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
   }
   std::unique_ptr<plume::RenderPipeline> pipeline;
   bool claimed = false;
+#if defined(PLUME_DEKO3D)
+  static const bool never_compile = REXCVAR_GET(gtav_renut_draws_never_compile) && IsDeko3D();
+  if (never_compile && !key.rectangle_list) {
+    if (DeferredPipeline(key, hash, inputs, pipeline) == DeferState::Pending) {
+      kind = 1;
+      memo_epoch = g_prebuild_epoch.load(std::memory_order_acquire);
+      return nullptr;
+    }
+    if (pipeline)
+      g_list.Append(key, hash, *inputs.layout);
+  } else
+#endif
   if (!TakePrebuilt(key, hash, pipeline, claimed)) {
     pipeline = Build(key, inputs);
     if (pipeline && !claimed)

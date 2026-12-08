@@ -2844,7 +2844,7 @@ namespace plume {
                 // searches from there); every compile a draw waits for is named (up to 512), the others the first 64.
                 static uint32_t named = 0, namedBlocking = 0;
                 const bool drawBlocked = !job->async && job->drawWaits;
-                if (drawBlocked ? namedBlocking < 512 : named < 64) {
+                if (drawBlocked ? namedBlocking < 512 : named < (g_deko3dOptions.logEveryCompile ? 100000u : 64u)) {
                     (drawBlocked ? namedBlocking : named)++;
                     // The variant's own defines: the lines plume inserted after the first one (2026-10-20: only those;
                     // the shader's defaults further down are not logged). And which shader: the text without them,
@@ -2951,6 +2951,8 @@ namespace plume {
     // variant (banjo_gpu_fetch_spec): its variants compiled now, on this thread (a compile it waits for: ahead of the
     // background ones), not queued in the background.
     static thread_local bool t_urgentVariants = false;
+    static thread_local bool t_noCompile = false;
+    static thread_local bool t_compileRefused = false;
 
     // banjo-nx (2026-10-23, the user's request, Deko3DOptions::compileWaitBoost): while a drawing thread waits for a
     // compile (the game is stopped), the console in boost mode: CPU 1785 MHz (the system drops the GPU to 76.8 MHz,
@@ -3329,6 +3331,12 @@ namespace plume {
     void Deko3DSetBackgroundThread(bool background) { t_backgroundThread = background; }
     void Deko3DSetDrawVariants(bool draw) { t_drawVariants = draw; }
     void Deko3DSetUrgentVariants(bool urgent) { t_urgentVariants = urgent; }
+    void Deko3DSetNoCompile(bool noCompile) { t_noCompile = noCompile; }
+    bool Deko3DTakeCompileRefused() {
+        const bool refused = t_compileRefused;
+        t_compileRefused = false;
+        return refused;
+    }
     void Deko3DHurryCompiles(bool waiting) {
         g_compileHurry.fetch_add(waiting ? 1 : -1, std::memory_order_relaxed);
         if (waiting && g_imageDevice) {
@@ -3540,8 +3548,10 @@ namespace plume {
                     logMissedVariant(key, uint32_t(shader->stage), glsl, defines, source.size());
                 return generic();
             }
-            if (!have && noCompile)
+            if (!have && (noCompile || t_noCompile)) {
+                t_compileRefused = t_compileRefused || !noCompile;
                 return nullptr;  // banjo-nx (2026-10-23): the caller does without it
+            }
             if (!have) {
                 std::string log;
                 // Port 564 (compileRecheck): with its key; the uam thread stores it (or read it from the cache).
