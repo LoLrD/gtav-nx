@@ -8,50 +8,67 @@ CONSOLE_ENV="${CONSOLE_ENV:-$ROOT/tools/mac/console.env}"
 FTP_BASE="ftp://$SWITCH_IP:${FTP_PORT:-5000}"
 SD_DIR="${SD_DIR:-/switch/gtav-nx}"
 NRO="${NRO:-$ROOT/app/out/switch/renut.nro}"
+TOML="$ROOT/out/console_toml"
+CACHE="$ROOT/out/deko3d_shaders"
 
 ftp() { curl -sS --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$@"; }
+batch() {
+  local args=(--fail-early) part=() a
+  for a in "$@" ::; do
+    if [ "$a" != :: ]; then
+      part+=("$a")
+      continue
+    fi
+    [ ${#part[@]} -gt 0 ] || continue
+    if [ ${#args[@]} -gt 1 ]; then args+=(--next); fi
+    args+=(--retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "${part[@]}")
+    part=()
+  done
+  if [ ${#args[@]} -gt 1 ]; then curl -sS "${args[@]}"; fi
+}
 put() { ftp --ftp-create-dirs -T "$1" "$FTP_BASE$SD_DIR/$2"; }
-names() { ftp "$FTP_BASE$SD_DIR/${1:+$1/}" -l | tr -d '\r' | sed 's#.*/##'; }
+names() { ftp --max-time 30 "$FTP_BASE$SD_DIR/${1:+$1/}" -l | tr -d '\r' | sed 's#.*/##'; }
+listing() {
+  mkdir -p "$TOML"
+  names "${1:-}" > "$TOML/names.txt" \
+    || { echo "no connection to $SWITCH_IP (console off, other IP, or sys-ftpd not running)" >&2; exit 1; }
+}
+listed() { grep -qx "$1" "$TOML/names.txt"; }
 rename() {
   curl -sS --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$FTP_BASE$SD_DIR/" -Q "RNFR $SD_DIR/$1" -Q "RNTO $SD_DIR/$2" -l -o /dev/null || true
   names | grep -qx "$2" || { echo "rename of $1 to $2 failed" >&2; exit 1; }
 }
-player_config() {
-  local tmp="$ROOT/out/console_toml"
-  mkdir -p "$tmp"
-  rm -f "$tmp/player.toml"
-  names | grep -qx gtav.toml && ftp "$FTP_BASE$SD_DIR/gtav.toml" -o "$tmp/player.toml"
-  python3 "$ROOT/tools/mac/toml_overlay.py" "$tmp/player.toml" "$ROOT/tools/mac/console/gtav.toml" "$tmp/gtav.toml"
+fetch_inputs() {
+  local get=()
+  rm -f "$TOML/player.toml" "$CACHE/console.bin"
+  if listed gtav.toml; then get+=("$FTP_BASE$SD_DIR/gtav.toml" -o "$TOML/player.toml" ::); fi
+  if [ "$1" = cache ] && listed deko3d_shaders.bin; then
+    get+=(--max-time 600 "$FTP_BASE$SD_DIR/deko3d_shaders.bin" -o "$CACHE/console.bin" ::)
+  fi
+  batch ${get[@]+"${get[@]}"}
+}
+build_config() {
+  python3 "$ROOT/tools/mac/toml_overlay.py" "$TOML/player.toml" "$ROOT/tools/mac/console/gtav.toml" "$TOML/gtav.toml"
   for set in ${AB:-}; do
-    mv "$tmp/gtav.toml" "$tmp/bench.toml"
-    python3 "$ROOT/tools/mac/toml_overlay.py" "$tmp/bench.toml" "$ROOT/tools/mac/console/ab/$set.toml" "$tmp/gtav.toml"
+    mv "$TOML/gtav.toml" "$TOML/bench.toml"
+    python3 "$ROOT/tools/mac/toml_overlay.py" "$TOML/bench.toml" "$ROOT/tools/mac/console/ab/$set.toml" "$TOML/gtav.toml"
     echo "A/B set $set on top of the test keys"
   done
-  put "$tmp/gtav.toml" gtav.toml
 }
-check() {
-  ftp --max-time 30 "$FTP_BASE/" -l > /dev/null \
-    || { echo "no connection to $SWITCH_IP (console off, other IP, or sys-ftpd not running)" >&2; exit 1; }
+build_cache() {
+  local previous=()
+  [ -f "$CACHE/deko3d_shaders.bin" ] && previous=(--merge "$CACHE/deko3d_shaders.bin")
+  python3 "$ROOT/tools/deko3d_variant_cache.py" --list "$ROOT/app/out/mac/pipeline_list.bin" --shipped-only \
+    --res-copies --res-odd-heights --generic --merge "$CACHE/console.bin" ${previous[@]+"${previous[@]}"} \
+    --out "$CACHE/deko3d_shaders.new.bin"
+  mv "$CACHE/deko3d_shaders.new.bin" "$CACHE/deko3d_shaders.bin"
+}
+cache_part() {
+  CACHE_PART=(-T "$CACHE/deko3d_shaders.bin" "$FTP_BASE$SD_DIR/deko3d_shaders.bin")
+  if listed deko3d_shaders.bin.idx; then CACHE_PART+=(-Q "-DELE $SD_DIR/deko3d_shaders.bin.idx"); fi
 }
 nro_tag() { grep -a -o -m1 -E 'uam[0-9]+-sw[0-9]+-bnx[0-9]+' "$NRO" | head -1 || true; }
 tool_tag() { sed -n -E "s/^TAG = b'([^\\\\']+).*/\1/p" "$ROOT/tools/deko3d_variant_cache.py"; }
-shader_cache() {
-  local cache="$ROOT/out/deko3d_shaders" previous=()
-  rm -f "$cache/console.bin"
-  if names | grep -qx deko3d_shaders.bin; then
-    ftp --max-time 600 "$FTP_BASE$SD_DIR/deko3d_shaders.bin" -o "$cache/console.bin"
-  fi
-  [ -f "$cache/deko3d_shaders.bin" ] && previous=(--merge "$cache/deko3d_shaders.bin")
-  python3 "$ROOT/tools/deko3d_variant_cache.py" --list "$ROOT/app/out/mac/pipeline_list.bin" --shipped-only \
-    --res-copies --res-odd-heights --generic --merge "$cache/console.bin" ${previous[@]+"${previous[@]}"} \
-    --out "$cache/deko3d_shaders.new.bin"
-  mv "$cache/deko3d_shaders.new.bin" "$cache/deko3d_shaders.bin"
-  put "$cache/deko3d_shaders.bin" deko3d_shaders.bin
-  if names | grep -qx deko3d_shaders.bin.idx; then
-    ftp "$FTP_BASE/" -Q "DELE $SD_DIR/deko3d_shaders.bin.idx" -o /dev/null
-  fi
-  rm -f "$cache/console.bin"
-}
 record_deploy() {
   mkdir -p "$ROOT/out/console_runs"
   echo "$(date '+%Y-%m-%d %H:%M') $1: $(stat -f%z "$NRO") bytes, md5 $(md5 -q "$NRO"), built $(stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$NRO"), shaders $2, AB ${AB:-none}, checks $CHECKS" \
@@ -65,13 +82,18 @@ case "${1:-}" in
     tag="$(nro_tag)"
     [ -n "$tag" ] && [ "$tag" = "$(tool_tag)" ] \
       || { echo "the NRO's shader compiler is '$tag', tools/deko3d_variant_cache.py makes '$(tool_tag)'" >&2; exit 1; }
-    check
+    listing
     target=gtav-ultimate.nro
-    if names | grep -qx gtav-nx-old.nro; then target=gtav-nx.nro; fi
-    put "$NRO" "$target"
-    player_config
-    put "$ROOT/tools/mac/console/bench.txt" renut_bench.txt
-    shader_cache
+    if listed gtav-nx-old.nro; then target=gtav-nx.nro; fi
+    fetch_inputs cache
+    build_config
+    build_cache
+    cache_part
+    batch --ftp-create-dirs -T "$NRO" "$FTP_BASE$SD_DIR/$target" :: \
+      -T "$TOML/gtav.toml" "$FTP_BASE$SD_DIR/gtav.toml" :: \
+      -T "$ROOT/tools/mac/console/bench.txt" "$FTP_BASE$SD_DIR/renut_bench.txt" :: \
+      "${CACHE_PART[@]}"
+    rm -f "$CACHE/console.bin"
     record_deploy "$target" "$tag"
     echo "uploaded to $SD_DIR: $target, gtav.toml with the test keys, renut_bench.txt, deko3d_shaders.bin ($tag)"
     echo
@@ -79,54 +101,65 @@ case "${1:-}" in
     cat "$CHECKS"
     ;;
   config)
-    check
-    player_config
-    put "${2:-$ROOT/tools/mac/console/bench.txt}" renut_bench.txt
+    listing
+    fetch_inputs config
+    build_config
+    batch -T "$TOML/gtav.toml" "$FTP_BASE$SD_DIR/gtav.toml" :: \
+      -T "${2:-$ROOT/tools/mac/console/bench.txt}" "$FTP_BASE$SD_DIR/renut_bench.txt"
     echo "uploaded to $SD_DIR: gtav.toml with the test keys, renut_bench.txt from ${2:-bench.txt}"
     ;;
   swap)
-    check
-    names | grep -qx gtav-nx-old.nro && { echo "already swapped: gtav-nx-old.nro is there" >&2; exit 1; }
+    listing
+    listed gtav-nx-old.nro && { echo "already swapped: gtav-nx-old.nro is there" >&2; exit 1; }
     rename gtav-nx.nro gtav-nx-old.nro
     rename gtav-ultimate.nro gtav-nx.nro
     echo "the forwarder now starts Renut; the old port is gtav-nx-old.nro"
     ;;
   restore)
-    check
-    names | grep -qx gtav-nx-old.nro || { echo "not swapped: no gtav-nx-old.nro" >&2; exit 1; }
+    listing
+    listed gtav-nx-old.nro || { echo "not swapped: no gtav-nx-old.nro" >&2; exit 1; }
     rename gtav-nx.nro gtav-ultimate.nro
     rename gtav-nx-old.nro gtav-nx.nro
     echo "the forwarder starts the old port again"
     ;;
   shaders)
-    check
-    shader_cache
+    listing
+    fetch_inputs cache
+    build_cache
+    cache_part
+    batch "${CACHE_PART[@]}"
+    rm -f "$CACHE/console.bin"
     echo "uploaded to $SD_DIR: deko3d_shaders.bin (the console's own variants, the last upload's and the Mac list's)"
     ;;
   sampler)
-    check
     flag=logs/rex/stacks_profile.flag
     if [ "${2:-}" = on ]; then
       put /dev/null "$flag"
-    elif names logs/rex | grep -qx stacks_profile.flag; then
-      ftp "$FTP_BASE/" -Q "DELE $SD_DIR/$flag" -o /dev/null
+    else
+      listing logs/rex
+      if listed stacks_profile.flag; then
+        batch "$FTP_BASE$SD_DIR/logs/rex/" -l -o /dev/null -Q "-DELE $SD_DIR/$flag"
+      fi
     fi
     echo "stack sampling ${2:-off} at the next start"
     ;;
   collect)
     NAME="${2:?usage: console.sh collect NAME}"
     RUN="$ROOT/out/console_runs/$NAME"
-    check
     mkdir -p "$RUN"
-    ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/gtav.log" -o "$RUN/renut.log"
-    ftp "$FTP_BASE/" -Q "DELE $SD_DIR/logs/gtav.log" -o /dev/null
-    ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/rex/rex_profile.log" -o "$RUN/rex_profile.log"
-    for diag in $(names logs | grep '^frame_diag_'); do
-      ftp --max-time 300 "$FTP_BASE$SD_DIR/logs/$diag" -o "$RUN/$diag"
-      ftp "$FTP_BASE/" -Q "DELE $SD_DIR/logs/$diag" -o /dev/null
+    listing logs
+    get=(--max-time 300 "$FTP_BASE$SD_DIR/logs/gtav.log" -o "$RUN/renut.log" -Q "-DELE $SD_DIR/logs/gtav.log" ::)
+    get+=(--max-time 300 "$FTP_BASE$SD_DIR/logs/rex/rex_profile.log" -o "$RUN/rex_profile.log" ::)
+    get+=(--max-time 60 "$FTP_BASE$SD_DIR/logs/rex/rex_stderr.log" -o "$RUN/rex_stderr.log" ::)
+    for diag in $(grep '^frame_diag_' "$TOML/names.txt" || true); do
+      get+=(--max-time 300 "$FTP_BASE$SD_DIR/logs/$diag" -o "$RUN/$diag" -Q "-DELE $SD_DIR/logs/$diag" ::)
     done
-    for dir in /atmosphere/crash_reports /atmosphere/fatal_reports; do
-      ftp "$FTP_BASE$dir/" -l 2> /dev/null | tr -d '\r' | sed 's#.*/##' | grep -v '^\.*$' | sort > "$RUN/${dir##*/}.txt" || true
+    batch "${get[@]}"
+    batch "$FTP_BASE/atmosphere/crash_reports/" -l -o "$RUN/crash_reports.raw" :: \
+      "$FTP_BASE/atmosphere/fatal_reports/" -l -o "$RUN/fatal_reports.raw" 2> /dev/null || true
+    for kind in crash_reports fatal_reports; do
+      tr -d '\r' < "$RUN/$kind.raw" 2> /dev/null | sed 's#.*/##' | grep -v '^\.*$' | sort > "$RUN/$kind.txt" || true
+      rm -f "$RUN/$kind.raw"
     done
     python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
     ;;
