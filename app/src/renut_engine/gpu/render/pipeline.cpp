@@ -432,7 +432,7 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // constants make it an alpha test at 0.5 (draw.cpp). The key keeps the bit: the same keys and shader variants.
   desc.alphaToCoverageEnabled = key.alpha_to_coverage != 0 &&
                                 !(key.samples == uint32_t(plume::RenderSampleCount::COUNT_1) &&
-                                  banjo::renut_gpu::AlphaToMaskTestOn());
+                                  (banjo::renut_gpu::AlphaToMaskTestOn() || key.alpha_to_mask));
 
   // banjo-nx (banjo_gpu_bool_spec): the key's bools as the shaders' specialization constants (banjo_bool_spec.h). One
   // list for every stage: a stage takes the ids it declares (vertex and pixel shader bools have distinct ones).
@@ -451,6 +451,8 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
     spec[spec_count++] = plume::RenderSpecConstant(900, key.blend_skip);
   if (key.sample_mask)
     spec[spec_count++] = plume::RenderSpecConstant(915, key.sample_mask);
+  if (key.alpha_to_mask && key.pixel_shader)
+    spec[spec_count++] = plume::RenderSpecConstant(916, key.alpha_to_mask);
   // halo3-nx (2026-11-03): the targets the GPU would gamma-encode (draw.cpp, shader_common.h banjoTrim), constant 924, and
   // their colour exponent biases, 925 (920 / 921 in halo3-nx).
   if (key.pixel_shader && ((key.reserved >> 4) & 0xFu))

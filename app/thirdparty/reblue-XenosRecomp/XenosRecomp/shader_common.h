@@ -1026,6 +1026,22 @@ void banjoSampleMask(float2 pos)
 #endif
 }
 
+#ifdef __spirv__
+[[vk::constant_id(916)]] const uint g_banjoAlphaToMask = 0;
+#endif
+void banjoAlphaToMask(float alpha, float2 pos)
+{
+#ifdef __spirv__
+    if (g_banjoAlphaToMask != 0u)
+    {
+        const uint2 q = uint2(pos) & 1u;
+        const uint offset = (g_banjoAlphaToMask >> ((q.y | (q.x << 1u)) * 2u)) & 3u;
+        if (!(alpha >= 1.0 - float(offset) * 0.25))
+            discard;
+    }
+#endif
+}
+
 float2 banjoCheckerPos(float2 pos)
 {
     return floor(pos - g_PixelOrigin * g_ResolutionScale);

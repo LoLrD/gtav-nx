@@ -4274,6 +4274,14 @@ struct ViewportState {
   float pixel_origin[2] = {0.0f, 0.0f};
 };
 
+REXCVAR_DEFINE_BOOL(gtav_renut_alpha_to_mask_dither, true, "GTAV/Renut",
+                    "Alpha to mask on a single-sampled target as the Xenos draws it: a 2x2 grid of thresholds, a "
+                    "pixel kept when its alpha is at least 1 - offset / 4, the offset two bits of RB_COLORCONTROL "
+                    "bits 24-31 at the pixel's place in its quad (Xenia's single-sample path), with the game's own "
+                    "alpha test. false: the base's alpha test at 0.5 (banjo_renut_alpha_to_mask_test). In-run A/B "
+                    "target 257")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_BOOL(gtav_renut_lightvol_keep, true, "GTAV/Renut",
                     "GTA V's deferred lights mark their volume with depth and stencil passes without a pixel shader "
                     "that test only stencil bits 5-6 (reference and read mask within 0x60) but write all 8; over the "
@@ -4281,6 +4289,11 @@ REXCVAR_DEFINE_BOOL(gtav_renut_lightvol_keep, true, "GTAV/Renut",
                     "gets a hole in the light's shape. Such passes write bits 5-6 only: the lights get the same "
                     "results, the low bits stay. false: the game's write mask. In-run A/B target 256")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+bool AlphaToMaskDither() {
+  static const bool on = REXCVAR_GET(gtav_renut_alpha_to_mask_dither);
+  return on && banjo::renut_gpu::g_ab_off_plain != 257;
+}
 
 u32 LightVolumeStencilWords(const PipelineKey &key) {
   static const bool on = REXCVAR_GET(gtav_renut_lightvol_keep);
@@ -11413,6 +11426,15 @@ u32 SampleMaskSpec(const GuestDevice &device, const ShaderRecord *ps, const Targ
   return pixels == 0xFu ? 0u : pixels | 0x10u;
 }
 
+u32 AlphaToMaskSpec(const GuestDevice &device, const ShaderRecord *ps, const Targets &t) {
+  const u32 color_control = u32(device.dev().m_ControlPacket.ColorControl);
+  const HostSurface *first = t.color_count ? t.colors[0] : t.depth;
+  if (!AlphaToMaskDither() || !ps || !first || first->samples != plume::RenderSampleCount::COUNT_1 ||
+      !((color_control >> 4) & 1))
+    return 0;
+  return (color_control >> 24) | 0x100u;
+}
+
 constexpr u32 SampleMaskMisc(u32 spec) { return spec ? ((spec & 0xFu) ^ 0xFu) << 12 : 0u; }
 
 PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const ShaderRecord *ps,
@@ -11561,6 +11583,7 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
       banjo::renut_gpu::g_ab_off_plain == 17)
     key.reserved |= 4u;
   key.sample_mask = SampleMaskSpec(device, ps, t);
+  key.alpha_to_mask = AlphaToMaskSpec(device, ps, t);
   return key;
 }
 
@@ -14902,7 +14925,7 @@ inline void FastRenderState(const d3d::Device &dev, const u32 *booleans, u32 out
     out[6] = u32(dev.m_ValuesPacket.StencilRefMask) & 0xFFFFFFu;
     out[7] = u32(dev.m_ValuesPacket.StencilRefMaskBF) & 0xFFFFFFu;
     out[8] = u32(cp.ModeControl) & 0x7u;
-    out[9] = u32(cp.ColorControl) & 0x10u;
+    out[9] = u32(cp.ColorControl) & 0xFF000010u;
   } else {
     out[4] = u32(dev.m_ValuesPacket.ColorMask);
     out[5] = u32(cp.DepthControl);
@@ -15957,7 +15980,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     const u32 color_control = dev.m_ControlPacket.ColorControl;
     u32 func = (color_control & 8) ? (color_control & 7) : 7;
     float threshold = dev.m_ValuesPacket.AlphaRef;
-    if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn()) {
+    if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn() && !AlphaToMaskDither()) {
       const HostSurface *first = targets.color_count ? targets.colors[0] : targets.depth;
       if (ps && first && first->samples == plume::RenderSampleCount::COUNT_1)
         AlphaToMaskTestSingleSample(func, threshold);  // blur-nx (2026-11-13): with the game's own test too
@@ -19933,7 +19956,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   float alpha_threshold = dev.m_ValuesPacket.AlphaRef;
   // banjo-nx (2026-10-26): this draw's function (the kept block's sc.alpha_test_func is the draw before's: read here
   // since API-level stage 1, every other alpha-to-coverage draw lost its test, the console's title-screen grass cards).
-  if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn()) {
+  if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn() && !AlphaToMaskDither()) {
     // banjo-nx (banjo_renut_alpha_to_mask_test, 2026-10-18): alpha to coverage on a single-sample target is an alpha
     // test at 0.5 (MakeKey leaves the pipeline's alpha to coverage off for it). NVIDIA GPUs dither alpha to coverage
     // without samples: the checker-patterned grass, fur and foliage edges of the console and Ryujinx runs.

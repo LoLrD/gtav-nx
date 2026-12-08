@@ -141,7 +141,7 @@ struct PipelineKey {
   // 1389-1395 (ssasr_gpu_vfetch_types_hi, A/B 311). Port 461 (2026-12-01): one field for both, list version 9.
   uint32_t fetch_types_hi[12];
   uint32_t sample_mask;
-  uint32_t sample_mask_pad;
+  uint32_t alpha_to_mask;
 };
 static_assert(sizeof(PipelineKey) % 8 == 0, "the key is compared and hashed in 8-byte words (port 419 had a pad word)");
 
