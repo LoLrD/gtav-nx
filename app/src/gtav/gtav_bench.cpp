@@ -1,3 +1,4 @@
+#include "gtav_density.h"
 #include "gtav_script_call.h"
 
 #include <rex/cvar.h>
@@ -327,6 +328,7 @@ void SpawnPendingVehicle(PPCContext& ctx, uint8_t* base, uint32_t ped, std::chro
 }
 
 std::atomic<bool> g_busy{false};
+std::chrono::steady_clock::time_point g_next_step{};
 std::chrono::steady_clock::time_point g_next_check{};
 
 }  // namespace
@@ -335,7 +337,13 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   const uint32_t call = ctx.r3.u32;
   __imp__sub_82CE9CA8(ctx, base);
   const auto now = std::chrono::steady_clock::now();
-  if (now < g_next_check || g_busy.exchange(true)) return;
+  if (now < g_next_step || g_busy.exchange(true)) return;
+  g_next_step = now + std::chrono::milliseconds(4);
+  gtav::ApplyDensity(ctx, base);
+  if (now < g_next_check) {
+    g_busy = false;
+    return;
+  }
   GtavWatchCutsceneAudio(base);
   g_next_check = now + std::chrono::milliseconds(30);
   const uint32_t ped = Load32(base, Load32(base, call));

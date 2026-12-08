@@ -229,6 +229,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_audio_unsync.cpp
     src/gtav/gtav_bench.cpp
     src/gtav/gtav_cutscene_audio_watch.cpp
+    src/gtav/gtav_density.cpp
     src/gtav/gtav_native_rewrites.cpp
     src/gtav/gtav_pool_list_lock.cpp
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)
