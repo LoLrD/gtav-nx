@@ -2,12 +2,12 @@
 83211A40 209 console samples, 4138 instructions, 85 direct callees
 831F4268 176 console samples, 312 instructions, 2 direct callees
 834260A0 148 console samples, 1814 instructions, 14 direct callees
-831DF138 off guard difference on the Mac 07.12, 132 console samples, 474 instructions, 3 direct callees
+831DF138 onemode guard difference on the Mac 07.12 with FPCR switches only, none in one mode 08.12, 132 console samples, 474 instructions, 3 direct callees
 831E3D40 124 console samples, 1106 instructions, 14 direct callees
-831E0050 off guard difference on the Mac 07.12, 120 console samples, 892 instructions, 5 direct callees
+831E0050 onemode guard difference on the Mac 07.12 with FPCR switches only, none in one mode 08.12, 120 console samples, 892 instructions, 5 direct callees
 83165CD0 118 console samples, 578 instructions, 4 direct callees
 83525E00 103 console samples, 1344 instructions, 6 direct callees
-832BC380 off guard difference on the Mac 07.12, 89 console samples, 222 instructions, 3 direct callees
+832BC380 onemode guard difference on the Mac 07.12 with FPCR switches only, none in one mode 08.12, 89 console samples, 222 instructions, 3 direct callees
 82DF0478 77 console samples, 558 instructions, 8 direct callees
 832BA8D8 75 console samples, 214 instructions, 6 direct callees
 831F5E80 72 console samples, 700 instructions, 20 direct callees
@@ -64,7 +64,7 @@
 8378DBE0 22 console samples, 76 instructions, 2 direct callees
 82587618 22 console samples, 346 instructions, 7 direct callees
 831D5C28 22 console samples, 54 instructions, 0 direct callees
-833D1B70 off guard difference on the Mac 08.12, 21 console samples, 96 instructions, 3 direct callees
+833D1B70 onemode guard difference on the Mac 08.12 with FPCR switches only, none in one mode 08.12, 21 console samples, 96 instructions, 3 direct callees
 83584C68 21 console samples, 86 instructions, 0 direct callees
 823EF3C8 21 console samples, 40 instructions, 1 direct callees
 82710F08 21 console samples, 158 instructions, 7 direct callees
@@ -73,7 +73,7 @@
 837730C0 21 console samples, 56 instructions, 0 direct callees
 8344A8D0 21 console samples, 286 instructions, 5 direct callees
 8329E050 21 console samples, 100 instructions, 2 direct callees
-833D07B8 off guard difference on the Mac 08.12, 20 console samples, 262 instructions, 3 direct callees
+833D07B8 onemode guard difference on the Mac 08.12 with FPCR switches only, none in one mode 08.12, 20 console samples, 262 instructions, 3 direct callees
 82A68F50 20 console samples, 88 instructions, 5 direct callees
 832C54F8 20 console samples, 98 instructions, 5 direct callees
 8343DFF0 19 console samples, 74 instructions, 4 direct callees
@@ -133,7 +133,7 @@
 83772EB0 12 console samples, 76 instructions, 0 direct callees
 82E36F20 12 console samples, 780 instructions, 12 direct callees
 83437250 12 console samples, 116 instructions, 13 direct callees
-832BC748 off guard difference on the Mac 07.12, 11 console samples, 150 instructions, 3 direct callees
+832BC748 onemode guard difference on the Mac 07.12 with FPCR switches only, none in one mode 08.12, 11 console samples, 150 instructions, 3 direct callees
 837751A0 11 console samples, 228 instructions, 4 direct callees
 8320EFC0 11 console samples, 44 instructions, 0 direct callees
 831BEFC8 11 console samples, 584 instructions, 11 direct callees
@@ -421,7 +421,7 @@
 83211628 3 console samples, 68 instructions, 0 direct callees
 833ECE18 3 console samples, 200 instructions, 2 direct callees
 82A68168 3 console samples, 42 instructions, 0 direct callees
-831FAA10 off guard difference on the Mac 07.12, 3 console samples, 420 instructions, 13 direct callees
+831FAA10 onemode guard difference on the Mac 07.12 with FPCR switches only, none in one mode 08.12, 3 console samples, 420 instructions, 13 direct callees
 823A8A30 3 console samples, 66 instructions, 0 direct callees
 823C81A8 3 console samples, 1514 instructions, 24 direct callees
 82408F80 3 console samples, 266 instructions, 10 direct callees
@@ -484,7 +484,7 @@
 826D7248 3 console samples, 44 instructions, 3 direct callees
 826632F0 3 console samples, 104 instructions, 3 direct callees
 82561EF0 3 console samples, 518 instructions, 21 direct callees
-832408F0 off guard difference on the Mac 07.12, 3 console samples, 418 instructions, 0 direct callees
+832408F0 onemode guard difference on the Mac 07.12 with FPCR switches only, none in one mode 08.12, 3 console samples, 418 instructions, 0 direct callees
 82D638B0 3 console samples, 54 instructions, 0 direct callees
 8343DF20 3 console samples, 52 instructions, 0 direct callees
 82800900 3 console samples, 52 instructions, 0 direct callees
@@ -1477,7 +1477,7 @@
 8261BED8 1 console samples, 156 instructions, 5 direct callees
 82E658E0 1 console samples, 376 instructions, 11 direct callees
 83415C18 1 console samples, 138 instructions, 7 direct callees
-831BA888 off guard difference on the Mac 08.12, 1 console samples, 114 instructions, 0 direct callees
+831BA888 onemode guard difference on the Mac 08.12 with FPCR switches only, none in one mode 08.12, 1 console samples, 114 instructions, 0 direct callees
 831CA328 1 console samples, 150 instructions, 4 direct callees
 831EA490 1 console samples, 218 instructions, 0 direct callees
 83593BC0 1 console samples, 138 instructions, 2 direct callees

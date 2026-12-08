@@ -200,6 +200,11 @@ void PoisonDead(PPCContext& ctx, const RegSkip& skip);
 // SYM: the generated function's name; ID: the namespace suffix of its header (n_<ID>); KEY: its cvar; SLOT: its
 // PPCContext::host_counters slot. Written by tools/localize_native.py (app/generated/hot/banjo_hot_list.inc, and
 // banjo_hot_bulk_<k>.inc for the bulk list: BANJO_HOT_HOOK_BULK, its keys in a category of their own).
+#if defined(REX_FPCR_ONE_MODE)
+#define BANJO_HOT_ONE_MODE_ON true
+#else
+#define BANJO_HOT_ONE_MODE_ON false
+#endif
 #define BANJO_HOT_HOOK(SYM, ID, KEY, DEFAULT, SLOT, DESC) \
   BANJO_HOT_HOOK_EX(SYM, ID, KEY, DEFAULT, SLOT, DESC, false, "Banjo/Enhancements")
 #define BANJO_HOT_HOOK_BULK(SYM, ID, KEY, DEFAULT, SLOT, DESC) \
