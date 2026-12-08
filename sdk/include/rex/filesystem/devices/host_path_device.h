@@ -57,6 +57,7 @@ class HostPathDevice : public Device {
   bool Initialize() override;
   void Dump(string::StringBuffer* string_buffer) override;
   Entry* ResolvePath(const std::string_view path) override;
+  Entry* RefreshPath(const std::string_view path) override;
 
   bool is_read_only() const override { return read_only_; }
   // NOTE(tomc): When true, host file handles open with FILE_SHARE_DELETE so an open read

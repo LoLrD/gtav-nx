@@ -295,6 +295,31 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
   return current_entry;
 }
 
+Entry* HostPathDevice::RefreshPath(const std::string_view path) {
+  auto* current_entry = static_cast<HostPathEntry*>(root_entry_.get());
+  for (const auto& part : rex::string::utf8_split_path(path)) {
+    if (part.empty()) {
+      continue;
+    }
+    auto* child = static_cast<HostPathEntry*>(current_entry->GetChild(part));
+    if (!child) {
+      const auto host_path = current_entry->host_path() / rex::to_path(part);
+      rex::filesystem::FileInfo info;
+      if (!rex::filesystem::GetInfo(host_path, &info)) {
+        return nullptr;
+      }
+      child = HostPathEntry::Create(this, current_entry, host_path, info);
+      if (!child) {
+        return nullptr;
+      }
+      current_entry->children_.push_back(std::unique_ptr<Entry>(child));
+    }
+    current_entry = child;
+  }
+  current_entry->update();
+  return current_entry;
+}
+
 void HostPathDevice::PopulateEntry(HostPathEntry* parent_entry) {
   // Port 548 (fnxf_xiii-2, 2026-11-18, its save menu: ~185 ms to mount each save's folder of 129 files): a writable
   // device (a save or profile container) is listed quickly (names, types and sizes in one directory read; each entry's

@@ -154,6 +154,22 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
   return entry;
 }
 
+Entry* VirtualFileSystem::RefreshPath(const std::string_view path) {
+  auto global_lock = global_critical_region_.Acquire();
+  auto normalized_path(rex::string::utf8_canonicalize_guest_path(path));
+  std::string resolved_path;
+  if (ResolveSymbolicLink(normalized_path, resolved_path)) {
+    normalized_path = resolved_path;
+  }
+  auto it = std::find_if(devices_.cbegin(), devices_.cend(), [&](const auto& d) {
+    return rex::string::utf8_starts_with_case(normalized_path, d->mount_path());
+  });
+  if (it == devices_.cend()) {
+    return nullptr;
+  }
+  return (*it)->RefreshPath(normalized_path.substr((*it)->mount_path().size()));
+}
+
 Entry* VirtualFileSystem::CreatePath(const std::string_view path, uint32_t attributes) {
   // Create all required directories recursively.
   auto path_parts = rex::string::utf8_split_path(path);
