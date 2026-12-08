@@ -26078,10 +26078,14 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
             ScaleRect(plume::RenderRect(src.x1, src.y1, src.x2, src.y2), surface->scale);
         const uint32_t host_x = uint32_t(surface->scale.Coord(dest_x));
         const uint32_t host_y = uint32_t(surface->scale.Coord(dest_y));
+        const uint32_t dest_host_level =
+            ResolveLevelsOn() && dest_level < dest->mip_levels && !dest->extra_levels ? dest_level : 0;
+        const uint32_t level_alloc_w = std::max(1u, dest->alloc_width >> dest_host_level);
+        const uint32_t level_alloc_h = std::max(1u, dest->alloc_height >> dest_host_level);
         // At a fractional scale the source rect, rounded at its own edges, can
         // pass the destination's host size by a texel.
-        rect.right = std::min(rect.right, rect.left + int32_t(dest->alloc_width - host_x));
-        rect.bottom = std::min(rect.bottom, rect.top + int32_t(dest->alloc_height - host_y));
+        rect.right = std::min(rect.right, rect.left + int32_t(level_alloc_w) - int32_t(std::min(host_x, level_alloc_w)));
+        rect.bottom = std::min(rect.bottom, rect.top + int32_t(level_alloc_h) - int32_t(std::min(host_y, level_alloc_h)));
         // Port 466: nor read past the source's own image (a drawn resolve sampled its clamped edge there, a copy read
         // outside the image).
         rect.right = std::min(rect.right, int32_t(surface->scale.Size(surface->width)));
@@ -26322,7 +26326,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           // S4ep2-XBLA-nx (s4ep2_resolve_clamp_7e3): a 7e3 target, drawn with the console's range.
         } else if (copy_none) {
           // ssasr-nx (2026-12-01, ssasr_resolve_dirty_rect): nothing the target's writes changed reaches this rect
-        } else if (IsDeko3D() && banjo::renut_gpu::DrawResolvesOn() && slice == 0 && z == 0 &&
+        } else if (IsDeko3D() && banjo::renut_gpu::DrawResolvesOn() && slice == 0 && z == 0 && dest_host_level == 0 &&
                    DrawResolveCopy(surface, dest, copy_rect, copy_x, copy_y)) {
           // banjo-nx (2026-10-18): drawn, not copied (deko3d).
         } else if (IsDeko3D() && banjo::renut_gpu::DrawResolvesOn() && z == 0 && dest_level == 0 && exp_bias == 0 &&
@@ -26336,7 +26340,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_DEST);
           const plume::RenderBox box(copy_rect.left, copy_rect.top, copy_rect.right, copy_rect.bottom);
           cmd->copyTextureRegion(
-              plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), 0, slice),
+              plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), dest_host_level, slice),
               plume::RenderTextureCopyLocation::Subresource(surface->texture.get()), copy_x,
               copy_y, z, &box);
         }
