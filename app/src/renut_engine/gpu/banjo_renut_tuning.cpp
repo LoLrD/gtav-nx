@@ -2099,6 +2099,11 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_uam_early_discards, true, "Banjo/Enhancements",
                     "From pgr3-nx (uam; off: flag 134217728): the alpha test's discard moved up to just after its "
                     "predicate is known. The same pixels. false: as before (another DKSH cache)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(banjo_deko3d_uam_dual_issue_pass, true, "Banjo/Enhancements",
+                    "Port 567 (fnv-nx; uam, false: flag 268435456): uam's dual-issue pairing pass runs on Maxwell. Its "
+                    "pairs are never dual-issued here (only reordered); false skips it, which cuts very large shaders' "
+                    "compile time and changes their instruction order (another DKSH cache). true: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 unsigned Deko3DUamFlags() {
   // PRMT (1), offsets in the load (2), the shift distribution (4), the input interpolation cache (8), the choice
   // per pixel shader (16), value numbering (32) keeping the interpolations (128), no reconvergence around uniform
@@ -2132,6 +2137,9 @@ unsigned Deko3DUamFlags() {
     flags |= 67108864u;
   if (!REXCVAR_GET(banjo_deko3d_uam_early_discards))
     flags |= 134217728u;
+  // Port 567 (fnv-nx): the dual-issue pairing pass skipped (off unless the key is false).
+  if (!REXCVAR_GET(banjo_deko3d_uam_dual_issue_pass))
+    flags |= 268435456u;
   return flags;
 }
 // banjo-nx (2026-10-27): the background threads' core: the system core when the process has it

@@ -24,7 +24,10 @@ def main():
     magic, version, count, dict_size, table, data_off, r0, r1 = struct.unpack_from('<4s7I', data, 0)
     if magic != b'BDKG':
         sys.exit('not a BDKG package: %r' % magic)
-    zd = zstd.ZstdDict(data[32:32 + dict_size]) if dict_size else None
+    dictionary = data[32:32 + dict_size]
+    # Port 568 (fnv-nx): ZSTD_createDDict at run time takes a trained dictionary (magic 37 A4 30 EC) or raw content
+    # (what zstd --train leaves when it cannot train); this tool took only the first.
+    zd = zstd.ZstdDict(dictionary, is_raw=not dictionary.startswith(b'\x37\xa4\x30\xec')) if dict_size else None
     os.makedirs(out, exist_ok=True)
     stages = {0: 'vs', 4: 'ps'}
     done = 0

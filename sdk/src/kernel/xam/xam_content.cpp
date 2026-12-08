@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>  // port 568
 #include <string>
 
 #include <rex/cvar.h>
@@ -53,8 +54,13 @@ u32 XamContentResolve_entry(u32 user_index, mapped_void content_data_ptr, mapped
   // Result of buffer_ptr is sent to RtlInitAnsiString.
   // buffer_size is usually 260 (max path).
   // Games expect zero if resolve was successful.
-  assert_always();
-  REXKRNL_WARN("XamContentResolve unimplemented!");
+  // Port 568 (fnv-nx): no assert (a debug build stopped here; Fallout: New Vegas calls it for its DLC), the content
+  // named in the warning, the first 8 times.
+  static std::atomic<uint32_t> told{0};
+  if (told.fetch_add(1, std::memory_order_relaxed) < 8)
+    REXKRNL_WARN("XamContentResolve unimplemented (user {}, '{}', type {:08X}): not found", uint32_t(user_index),
+                 content_data ? content_data->file_name() : std::string("?"),
+                 content_data ? uint32_t(content_data->content_type.get()) : 0u);
   return X_ERROR_NOT_FOUND;
 }
 

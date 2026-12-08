@@ -697,3 +697,8 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   indexed (the same code, 2.7x faster on Katamari); the XMA key's CRC through ACLE; a command buffer's first op
   copies its shadow; deko3d clears new targets, its warp scratch and an optional GLSL size limit as keys;
   default.xex found through the file system; L+R+D-pad menus can be turned off; zxcb_pack checked and --lz4.
+- Ports 562-568 (from fnv-nx): a bare relative path opens from game:\ as on the 360; a fence wait no longer sleeps
+  through a completion that came between its check and its wait; deko3d compiles a shader once when two jobs ask for it
+  at the same time; a game_data_root or update_data_root in the config file is used; d:\ opens as the disc's volume;
+  uam's dual-issue pass can be skipped on Maxwell (off); quieter AllocFixed and XamContentResolve lines, and the
+  package extractor reads raw dictionaries.

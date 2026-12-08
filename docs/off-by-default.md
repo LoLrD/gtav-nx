@@ -415,7 +415,7 @@ through vmaddfp / vnmsubfp): the two copies' own text has nothing from this sync
 copy or float rewrite), so the NaN-sign class already known, not a change of these ports; the guard turned them off.
 `ssasr_capture_pool_mb` 64 (port 385) is a default, not an off switch: 32 gives the old cap.
 
-## 14. pgr3-nx's, wwe2k14-nx's, fnxf_xiii-2's, vivapinata-nx's and watchdogs-nx's switches (ports 538-558), off by the same rule
+## 14. pgr3-nx's, wwe2k14-nx's, fnxf_xiii-2's, vivapinata-nx's, watchdogs-nx's and fnv-nx's switches (ports 538-567), off by the same rule
 
 | Key | What it does | Why it is off |
 |---|---|---|
@@ -428,6 +428,7 @@ copy or float rewrite), so the NaN-sign class already known, not a change of the
 | `renut_read_waits_exports` (port 549, from fnxf_xiii-2) | A file read into guest memory first drains the render queue and waits for the memexports pending over its buffer, while export draws were recorded in the last 2 s. Closer to the console. | Each such read waits for the render thread; a port that sees GPU-written data come back over a file it read (FF XIII-2's save cards) turns it on. |
 | `input_single_player` (port 552, from vivapinata-nx) | Every controller is player 1 (guest user 0, the profile); their buttons and sticks merged. | A multiplayer game would lose players 2-4 (users 1-3 report no controller); a single-player port whose handheld takes player 1 from a Pro Controller turns it on. |
 | `banjo_deko3d_uam_max_glsl_kb` (port 558, from watchdogs-nx; 0) | A run-time shader compile of more GLSL than this many KiB is refused instead of run (uam ran Watch Dogs out of memory on a 600 KiB shader). | A refused shader draws nothing: a port that would rather lose those draws than its process sets it, with the shaders precompiled into its DKSH cache. |
+| `banjo_deko3d_uam_dual_issue_pass` = false (port 567, from fnv-nx; true) | uam skips its dual-issue pairing pass on Maxwell: the emitter never dual-issues here, and the pass's search stalled on Fallout: New Vegas's largest pixel shaders. | Not exact in order: the pass also moves an independent instruction between two others, which may have hidden latency; 176 of Katamari's 195 shaders change order. A port with compile stalls tries it on the console. |
 
 ## Keeping this page
 

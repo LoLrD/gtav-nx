@@ -15,6 +15,12 @@
 #include <rex/string.h>
 
 #include <rex/filesystem/devices/host_path_entry.h>
+#include <rex/filesystem/guest_path_rules.h>  // port 562
+
+REXCVAR_DEFINE_BOOL(vfs_relative_paths, true, "Filesystem",
+                    "Port 562 (fnv-nx): a path with no drive and no root (\"Fallout - Textures.bsa\") opens from "
+                    "game:\\, the title's current directory, as on the 360. false: such a path finds no device (as "
+                    "before)");
 
 REXCVAR_DEFINE_BOOL(allow_game_relative_writes, false, "Filesystem",
                     "Not useful to non-developers. Allows code to write to paths "
@@ -120,6 +126,25 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
   auto it = std::find_if(devices_.cbegin(), devices_.cend(), [&](const auto& d) {
     return rex::string::utf8_starts_with_case(normalized_path, d->mount_path());
   });
+  // Port 562 (fnv-nx; rex/filesystem/guest_path_rules.h): a bare relative name, as game:\<name>. Only when no device
+  // takes the path as it is, and only through the game: link SetupVfs made (none: as before).
+  if (it == devices_.cend() && IsBareRelativeGuestPath(normalized_path)) {
+    static const bool relative_on = REXCVAR_GET(vfs_relative_paths);
+    std::string rooted;
+    if (relative_on && ResolveSymbolicLink(std::string("game:\\") + normalized_path, rooted)) {
+      auto rooted_it = std::find_if(devices_.cbegin(), devices_.cend(), [&](const auto& d) {
+        return rex::string::utf8_starts_with_case(rooted, d->mount_path());
+      });
+      if (rooted_it != devices_.cend()) {
+        static std::atomic<uint32_t> told{0};
+        if (told.fetch_add(1, std::memory_order_relaxed) < 8)
+          REXFS_INFO("VFS: relative '{}' opened as game:\\{} (vfs_relative_paths)", path, normalized_path);
+        normalized_path = std::move(rooted);
+        had_symlink = true;
+        it = rooted_it;
+      }
+    }
+  }
   if (it == devices_.cend()) {
     REXFS_WARN("VFS: '{}' -> [no device]", path);
     // Supress logging the error for ShaderDumpxe:\CompareBackEnds as this is

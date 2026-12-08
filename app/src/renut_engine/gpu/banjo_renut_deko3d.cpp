@@ -54,6 +54,11 @@ REXCVAR_DEFINE_INT32(banjo_deko3d_uam_max_glsl_kb, 0, "Banjo/Renut",
                      "600 KiB vertex shader ran the process out of memory). 0: no limit (the default)")
     .range(0, 1 << 20)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(banjo_deko3d_compile_recheck, true, "Banjo/Renut",
+                    "deko3d (port 564, fnv-nx): a shader compile a thread waits for is stored in the DKSH cache as the "
+                    "compiler finishes it, and the compiler looks there before each such compile, so the same cache "
+                    "miss asked twice at once (a draw and the prebuild) compiles once. The same code. false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(asura_deko3d_vtx_slot_bound, false, "Banjo/Enhancements",
                     "deko3d (from asura-nx): a vertex element on slot 16 or above (the zero stream) is made a constant "
                     "attribute instead of pointing at buffer 16, which deko3d never sets up. false: as before. Read at "
@@ -1037,6 +1042,7 @@ void InstallShaderCache() {
   options.compileWaitBoost = Deko3DCompileWaitBoostOn();  // 2026-10-23
   options.fastFirstCompile = Deko3DFastFirstCompileOn();  // port 56 (mk9-nx)
   options.discardClears = REXCVAR_GET(banjo_deko3d_discard_clears);  // port 558 (watchdogs-nx)
+  options.compileRecheck = REXCVAR_GET(banjo_deko3d_compile_recheck);  // port 564 (fnv-nx)
   options.warpScratchKB = uint32_t(std::clamp<int32_t>(REXCVAR_GET(banjo_deko3d_warp_scratch_kb), 32, 1024));
   options.uamMaxGlslKB = uint32_t(std::max<int32_t>(REXCVAR_GET(banjo_deko3d_uam_max_glsl_kb), 0));
   options.asyncCacheReads = Deko3DAsyncCacheReadsOn();     // 2026-10-23
@@ -1328,6 +1334,9 @@ std::string ReportBody(const plume::Deko3DStats &st, uint64_t compiles) {
   // sasrt-nx (2026-12-03): draws that bound a provisional pipeline, and those drawn with a generic variant still.
   r += fmt::format("; provisional pipeline binds {} ({} drawn with a generic variant still)", st.provisionalBinds.load(),
                    st.provisionalWaiting.load());
+  // Port 564 (fnv-nx): compiles another job had made meanwhile, read from the cache instead.
+  if (const uint64_t rechecks = st.compileRecheckHits.load())
+    r += fmt::format("; compiles read from the cache, another job's (banjo_deko3d_compile_recheck): {}", rechecks);
   return r;
 }
 

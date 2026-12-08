@@ -656,6 +656,11 @@ u32 D3DDevice_SetRingBufferParameters_hook(u32 /*device*/, u32 /*parameters*/) {
 // sasrt-nx (2026-12-03, Carrier Zone: the game thread waited on fences 160-800 ms a second, ~1 a frame; Ocean View and
 // Snaking Skies ~7 a second): sasrt_diag_fence_callers groups the waits that waited by the blocker type and the guest's
 // return address with the two callers above it (the stack's back chain), and every 10 s logs the costliest.
+// Port 563 (fnv-nx, CypherNoodle/FNV-NX at e9e53ce): BlockOnFence_hook's wait counts progress from before its check.
+REXCVAR_DEFINE_BOOL(renut_fence_wait_snapshot, true, "Renut",
+                    "Port 563 (fnv-nx): a fence wait (BlockOnFence) counts the render thread's progress from before it "
+                    "checks the fence, so a fence completed between the check and the wait ends the wait at once "
+                    "instead of after its 2 ms. false: counted as the wait starts (as before)");
 REXCVAR_DEFINE_BOOL(sasrt_diag_fence_callers, false, "SASRT/Diagnostics",
                     "Every 10 s: the fence waits (CDevice::BlockOnFence) that waited, by blocker type and guest caller "
                     "(return address and two callers above), with their count, time and how many fences were queued "
@@ -748,11 +753,16 @@ u32 BlockOnFence_hook(u32 device_va, u32 fence, u32 type, u32 /*no_kick*/) {
   const auto waiting = std::chrono::steady_clock::now();
   const bool hb_census = ::renut::gpu::host_batch::CensusOn();  // blur-nx (2026-11-18, the census's #8)
   const uint64_t hb_t0 = hb_census ? ::renut::gpu::host_batch::Ticks() : 0;
+  static const bool snapshot = REXCVAR_GET(renut_fence_wait_snapshot);  // port 563 (fnv-nx)
   for (;;) {
+    // Port 563: the count before the check, so a completion between the check and the wait is seen.
+    const uint64_t progress = snapshot ? render_thread::FenceProgress() : 0;
     RunReadyCallbacks();
     if (!FencePending(bytes, fence))
       break;
-    if (!render_thread::WaitForFenceProgress(std::chrono::milliseconds(2)))
+    const bool running = snapshot ? render_thread::WaitForFenceProgress(progress, std::chrono::milliseconds(2))
+                                  : render_thread::WaitForFenceProgress(std::chrono::milliseconds(2));
+    if (!running)
       break;  // no render thread: nothing would complete it
   }
   if (hb_census) {
