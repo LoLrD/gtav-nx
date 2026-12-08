@@ -110,9 +110,10 @@ def all_functions(gen, named):
                 continue
             name = m.group(1)
             addr = int(name[4:], 16) if re.fullmatch(r'sub_[0-9A-F]{8}', name) else named.get(name)
-            j = i + 1
-            while j < len(lines) and lines[j] != '}':
-                j += 1
+            try:
+                j = lines.index('}', i + 1)
+            except ValueError:
+                j = len(lines)
             if addr is not None:
                 out[addr] = (path, lines[i + 1:j])
             i = j + 1
