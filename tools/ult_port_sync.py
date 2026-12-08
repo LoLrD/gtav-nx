@@ -12,9 +12,10 @@ work (the base's form of them came from it).
     python tools/ult_port_sync.py --base <BASE_DIR> [--port <PORT_DIR>] PORTS.json [--dry-run] [--hand PREFIX ...]
     python tools/ult_port_sync.py --base <BASE_DIR> [--port <PORT_DIR>] --range A..B [--dry-run] [--skip N ...]
 
-PORTS.json: [[port number, commit], ...] in the order to apply. --range: the base's "Port N: ..." commits in A..B, oldest
-first (its "docs: port N" commits are docs/ only and skipped anyway); --skip leaves out port numbers. <PORT_DIR> is the
-current directory by default; the base is only read. Writes <PORT_DIR>/out/ult_port_sync.txt (what happened to each file).
+PORTS.json: [[port number, commit], ...] in the order to apply. --range: the base's "Port N: ..." and "Ports N-M: ..."
+commits in A..B, oldest first (its "docs: port N" commits are docs/ only and skipped anyway); --skip leaves out port
+numbers (a "Ports N-M" commit by its first number). <PORT_DIR> is the current directory by default; the base is only
+read. Writes <PORT_DIR>/out/ult_port_sync.txt (what happened to each file).
 A file with conflicts gets diff3 markers (<<<<<<< ours / ||||||| base before / ======= / >>>>>>> base port N) in place:
 resolve them by hand, then build and test.
 """
@@ -58,7 +59,7 @@ def ports_in_range(base, rng, skip):
     ports = []
     for line in out.splitlines():
         h, _, subject = line.partition(' ')
-        m = re.match(r'Port (\d+)\b', subject)
+        m = re.match(r'Ports? (\d+)(?:-\d+)?\b', subject)
         if m and int(m.group(1)) not in skip:
             ports.append([int(m.group(1)), h])
     return ports
@@ -73,7 +74,7 @@ def main():
     ap.add_argument('ports_json', nargs='?')
     ap.add_argument('--base', required=True, help='the ultimate base checkout (read only)')
     ap.add_argument('--port', default=os.getcwd(), help="the game's port checkout (default: the current directory)")
-    ap.add_argument('--range', help='base commits A..B: their "Port N:" commits, oldest first')
+    ap.add_argument('--range', help='base commits A..B: their "Port N:" and "Ports N-M:" commits, oldest first')
     ap.add_argument('--skip', type=int, nargs='*', default=[], help='port numbers to leave out (with --range)')
     ap.add_argument('--hand', nargs='*', help='path prefixes the port keeps in its own form (default: the per-XDK files)')
     ap.add_argument('--dry-run', action='store_true')
