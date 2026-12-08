@@ -37,6 +37,7 @@
 #endif
 #include "gtav_defaults.h"
 #include "gtav/gtav_settings.h"
+#include "gtav/menu/game_menu.h"
 #include "gtav/menu/switch_buttons.h"
 namespace blur::small_alloc {
 void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur_small_alloc.cpp, after setup
@@ -129,6 +130,8 @@ public:
     // }
 
     void OnPostLoadXexImage() override {
+        gtav::menu::Configure(game_data_root(), update_data_root());
+        gtav::menu::ApplySavedLanguage();
         gtav::menu::InstallSwitchButtons();
     }
 

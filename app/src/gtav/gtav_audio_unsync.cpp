@@ -1,4 +1,5 @@
 #include "gtav_gyro.h"
+#include "menu/game_menu.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -19,6 +20,7 @@ constexpr uint32_t kAudioSyncTimedOut = 0x83D0D4CD;
 REX_EXTERN(__imp__sub_827B5878);
 REX_HOOK_RAW(sub_827B5878) {
   if (REXCVAR_GET(gtav_audio_unsync_at_30)) base[kAudioSyncTimedOut] = 1;
+  gtav::menu::SyncPreferences(base);
 #if REX_PLATFORM_SWITCH
   gtav::UpdateGyroPause(base);
 #endif
