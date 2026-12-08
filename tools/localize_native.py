@@ -54,6 +54,7 @@ switches them all (each also has its own key).
   python tools/localize_native.py --survey sub_82949790 [more ...]         what a copy of each would look like
 """
 import argparse
+import functools
 import glob
 import json
 import os
@@ -435,6 +436,7 @@ def atomic_stop(l):
 ALL = None  # "reach unknown": every register
 
 
+@functools.lru_cache(maxsize=None)
 def order(reg):
     return (re.sub(r'\d', '', reg), int(re.sub(r'\D', '', reg) or 0))
 
