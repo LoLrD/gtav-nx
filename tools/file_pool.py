@@ -1,4 +1,6 @@
+import gc
 import multiprocessing
+import multiprocessing.connection
 import os
 import traceback
 
@@ -63,9 +65,10 @@ def _serve(conn, func):
 
 
 class Shards:
-    def __init__(self, func, shard):
-        self.func, self.shard = func, shard
+    def __init__(self, func, key):
+        self.func, self.key = func, key
         self.workers = []
+        self.owner = {}
 
     def __enter__(self):
         if jobs() > 1:
@@ -94,23 +97,47 @@ class Shards:
         items = list(items)
         if not self.workers:
             return [self.func(item) for item in items]
-        groups = [[] for _ in self.workers]
-        where = []
-        for item in items:
-            k = self.shard(item) % len(self.workers)
-            where.append((k, len(groups[k])))
-            groups[k].append(item)
-        for (process, conn), group in zip(self.workers, groups):
-            if group:
-                conn.send(group)
-        done = {}
-        for k, ((process, conn), group) in enumerate(zip(self.workers, groups)):
-            if group:
-                done[k] = conn.recv()
-        for k in sorted(done):
-            status, value = done[k]
+        keys = [self.key(item) for item in items]
+        owned = [[] for _ in self.workers]
+        free = []
+        for k, key in enumerate(keys):
+            if key in self.owner:
+                owned[self.owner[key]].append(k)
+            else:
+                free.append(k)
+        size = max(1, min(256, len(free) // (len(self.workers) * 8)))
+        chunks = iter([free[k:k + size] for k in range(0, len(free), size)])
+        pending = [[] for _ in self.workers]
+
+        def send(w, positions):
+            for k in positions:
+                self.owner.setdefault(keys[k], w)
+            self.workers[w][1].send([items[k] for k in positions])
+            pending[w].append(positions)
+
+        for w, positions in enumerate(owned):
+            chunk = positions or next(chunks, None)
+            if chunk:
+                send(w, chunk)
+        out = [None] * len(items)
+        failed = []
+        index = {conn: w for w, (process, conn) in enumerate(self.workers)}
+        while any(pending):
+            for conn in multiprocessing.connection.wait([conn for conn, w in index.items() if pending[w]]):
+                w = index[conn]
+                status, value = conn.recv()
+                positions = pending[w].pop()
+                if status:
+                    failed.append((positions[0], status, value))
+                else:
+                    for k, result in zip(positions, value):
+                        out[k] = result
+                    chunk = next(chunks, None)
+                    if chunk:
+                        send(w, chunk)
+        if failed:
+            _, status, value = min(failed)
             if status == 1:
                 raise SystemExit(value)
-            if status == 2:
-                raise RuntimeError(value)
-        return [done[k][1][i] for k, i in where]
+            raise RuntimeError(value)
+        return out
