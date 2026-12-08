@@ -878,8 +878,8 @@ def main():
     if not a.check:
         import json
         with open(LIVE_OUT_JSON + '.tmp', 'w') as f:
-            json.dump({'gen': os.path.abspath(a.gen),
-                       'live_out': {'%08X' % addr: live_out[addr] for addr in sorted(live_out)}}, f)
+            f.write(json.dumps({'gen': os.path.abspath(a.gen),
+                                'live_out': {'%08X' % addr: live_out[addr] for addr in sorted(live_out)}}))
         os.replace(LIVE_OUT_JSON + '.tmp', LIVE_OUT_JSON)
 
     # 4. The leaf write-backs.

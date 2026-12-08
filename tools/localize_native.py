@@ -2104,9 +2104,9 @@ inline void NativeCounted(PPCContext& ctx, uint8_t* base) {{
         same = False
     if not same:
         open(path, 'w', encoding='utf-8', newline='\n').write(header)
-    json.dump({'root': root, 'id': rid, 'members': members, 'blocks': blocks, 'entry': entry_block,
-               'header': header_lines, 'original': original_lines},
-              open(os.path.join(out_dir, f'n_{rid}.blocks.json'), 'w', encoding='utf-8'))
+    open(os.path.join(out_dir, f'n_{rid}.blocks.json'), 'w', encoding='utf-8').write(
+        json.dumps({'root': root, 'id': rid, 'members': members, 'blocks': blocks, 'entry': entry_block,
+                    'header': header_lines, 'original': original_lines}))
     if not quiet:
         print(f'{root}: {len(funcs[root]["regs"])} registers, closure {len(members)} functions '
               f'({sum(funcs[m]["lines"] for m in members)} lines), calls {stats["calls_closed"]} to copies + '

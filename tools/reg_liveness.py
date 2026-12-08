@@ -608,9 +608,9 @@ def main():
     if a.check:
         return
     with open(OUT_JSON + '.tmp', 'w') as f:
-        json.dump({'gen': os.path.abspath(a.gen), 'stamp': tree_stamp(a.gen),
-                   'live_out': {'%08X' % k: '%x' % v for k, v in sorted(live_out.items())},
-                   'sites': out_sites, 'indirect': out_ind}, f)
+        f.write(json.dumps({'gen': os.path.abspath(a.gen), 'stamp': tree_stamp(a.gen),
+                            'live_out': {'%08X' % k: '%x' % v for k, v in sorted(live_out.items())},
+                            'sites': out_sites, 'indirect': out_ind}))
     os.replace(OUT_JSON + '.tmp', OUT_JSON)
 
 
