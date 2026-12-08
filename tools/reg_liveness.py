@@ -577,9 +577,10 @@ def main():
             skip = ALL & ~((ue.get(callee, ALL) if known else HOOK_USE) | after)
             if skip:
                 rows.append([i, '%08X' % callee, '%x' % skip])
-                for b in range(NBITS):
-                    if skip >> b & 1:
-                        skipped['r' if b < 32 else 'f' if b < 64 else 'v'] += 1
+                for bank, bits in (('r', skip & 0xFFFFFFFF), ('f', skip >> 32 & 0xFFFFFFFF),
+                                   ('v', skip >> 64 & ((1 << (NBITS - 64)) - 1))):
+                    if bits:
+                        skipped[bank] += bits.bit_count()
         if rows:
             out_sites['%08X' % addr] = rows
     # sasrt-nx (2026-11-12, stage 1d): an indirect call (and the fallback of a promoted one) reaches a function through
