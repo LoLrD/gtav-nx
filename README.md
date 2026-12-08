@@ -14,6 +14,23 @@ its switch. A new port starts from here instead of from one game's copy.
 > functions) is katamari-nx's. The renderer, the shader translator, plume, the SDK and the tools are the shared part. You
 > need your own copy of a game to build anything; this repository holds no game files and no code generated from a game.
 
+## GTA V: settings
+
+This copy of the base builds **GTA V**. The port's settings are rows in the game's own pause menu, under Settings, and
+are kept in `gtav_settings.ini` next to the NRO.
+
+| Where | Row | What it does |
+| --- | --- | --- |
+| Graphics | Resolution | How sharp the picture is in handheld mode: 1280x720, 1024x576 (default) or 768x432. Lower is faster. It changes after you restart the game. On the TV the game always draws 1280x720. |
+| Graphics | Density | How many people and cars are on the streets: 50%, 80% (default) or 100% (as on the Xbox 360). Fewer is faster. It changes at once. |
+| Controls | Gyro aiming | Aim by moving the console or the controller while the game aims (ZL). On by default. |
+| Controls | Gyro sensitivity | How far a movement turns the aim. |
+| Display | Language | The game's language. The game starts in the console's language. |
+
+Hints and menus show Switch buttons, and the controls screen shows a Switch. The online tabs of the pause menu are
+hidden. Starting the game from its own HOME menu icon (`tools/mac/build_forwarder.sh` makes it) gives it the fourth
+CPU core.
+
 ## What's in it
 
 Every fix, with its source port and commit, the evidence for it, how it was tested here and its switch, is in
