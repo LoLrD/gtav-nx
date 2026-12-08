@@ -23,7 +23,10 @@ void Report() {
 }
 }  // namespace
 
-REX_EXTERN(__imp__sub_831B5F98);
+namespace gtav {
+void NativeRamp(PPCContext& ctx, uint8_t* base);
+}
+
 REX_HOOK_RAW(sub_831B5F98) {
   bool silent = true;
   for (int i = 0; i < 4; ++i) silent &= ctx.v1.u32[i] == 0 && ctx.v2.u32[i] == 0;
@@ -33,7 +36,7 @@ REX_HOOK_RAW(sub_831B5F98) {
     Report();
   }
   if (!silent) {
-    __imp__sub_831B5F98(ctx, base);
+    gtav::NativeRamp(ctx, base);
     return;
   }
   ctx.v0 = ctx.v1;

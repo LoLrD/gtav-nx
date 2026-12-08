@@ -129,6 +129,8 @@ REXCVAR_DEFINE_BOOL(gtav_nr_dispatch, true, "GTAV",
                     "the result record, the phase visibility tests stay the game's");
 REXCVAR_DEFINE_BOOL(gtav_nr_mix, true, "GTAV",
                     "Native voice mixer (sub_831CAF88): voice filter, fade and the ramped mix into the submix channels");
+REXCVAR_DEFINE_BOOL(gtav_nr_ramp, true, "GTAV",
+                    "Native ramped mix of 64 mono samples into four channels (sub_831B5F98)");
 REXCVAR_DEFINE_BOOL(gtav_nr_hiz, true, "GTAV",
                     "Native occlusion test of a projected box against the 16x16-tile depth buffer (sub_83161530)");
 REXCVAR_DEFINE_BOOL(gtav_nr_gather, true, "GTAV",
@@ -176,6 +178,7 @@ REX_EXTERN(__imp__sub_83811FC8);
 REX_EXTERN(__imp__sub_831BB3D8);
 REX_EXTERN(__imp__sub_83449860);
 REX_EXTERN(__imp__sub_831CAF88);
+REX_EXTERN(__imp__sub_831B5F98);
 REX_EXTERN(sub_831BC8B0);
 REX_EXTERN(__imp__sub_8221E350);
 REX_EXTERN(__imp__sub_8341DAA0);
@@ -284,11 +287,13 @@ Stat g_pack_lengths{"pack with distances sub_8358B310"};
 Stat g_dispatch{"scan dispatch sub_83594868"};
 Stat g_mix{"voice mix sub_831CAF88"};
 Stat g_hiz{"depth tile test sub_83161530"};
+Stat g_ramp{"ramp mix sub_831B5F98"};
 
-std::array<Stat*, 24> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,    &g_unpack,
+std::array<Stat*, 25> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,    &g_unpack,
                               &g_volume,  &g_quat,      &g_cull,         &g_blend,     &g_bound,     &g_pack,
                               &g_gather,  &g_pow,       &g_lzx,          &g_vs_consts, &g_ps_consts, &g_resample,
-                              &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix,       &g_hiz};
+                              &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix,       &g_hiz,
+                              &g_ramp};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -4015,6 +4020,51 @@ void MixChannel(uint8_t* base, uint32_t src, uint32_t dst, float start, float en
   MarkCards(base, dst, 1024);
 }
 
+inline float32x4_t RampLanes(float32x4_t v) {
+  const float32x4_t pairs = vrev64q_f32(v);
+  return vextq_f32(pairs, pairs, 2);
+}
+
+template <int kLane>
+inline float32x4_t RampSample(uint8_t* base, uint32_t at, float32x4_t x, float32x4_t& gain, float32x4_t step) {
+  const float32x4_t d = NrFma(vdupq_laneq_f32(x, kLane), gain, LoadV(base, at));
+  StoreV(base, at, d);
+  gain = vaddq_f32(gain, step);
+  return d;
+}
+
+void Ramp831B5F98(PPCContext& ctx, uint8_t* base) {
+  const uint32_t src = ctx.r3.u32, dst = ctx.r4.u32;
+  ctx.fpscr.enableFlushMode();
+  float32x4_t gain = RampLanes(vld1q_f32(ctx.v1.f32)), step = RampLanes(vld1q_f32(ctx.v2.f32));
+  __asm__ volatile("" : "+w"(gain), "+w"(step));
+  float32x4_t x = gain, d = gain;
+  for (uint32_t j = 0; j < 16; ++j) {
+    x = LoadV(base, src + 16 * j);
+    const uint32_t out = dst + 64 * j;
+    RampSample<0>(base, out, x, gain, step);
+    RampSample<1>(base, out + 16, x, gain, step);
+    RampSample<2>(base, out + 32, x, gain, step);
+    d = RampSample<3>(base, out + 48, x, gain, step);
+  }
+  vst1q_f32(ctx.v0.f32, RampLanes(gain));
+  vst1q_f32(ctx.v9.f32, vdupq_laneq_f32(x, 0));
+  vst1q_f32(ctx.v10.f32, vdupq_laneq_f32(x, 1));
+  vst1q_f32(ctx.v11.f32, vdupq_laneq_f32(x, 2));
+  vst1q_f32(ctx.v12.f32, vdupq_laneq_f32(x, 3));
+  vst1q_f32(ctx.v13.f32, RampLanes(d));
+  ctx.r9.u64 = 16;
+  ctx.r10.u64 = ctx.r3.u64 + 256;
+  MarkCards(base, dst & ~15u, 1024);
+}
+
+bool RampSame(const PPCContext& a, const PPCContext& b) {
+  return std::memcmp(a.v0.u8, b.v0.u8, 16) == 0 && std::memcmp(a.v9.u8, b.v9.u8, 16) == 0 &&
+         std::memcmp(a.v10.u8, b.v10.u8, 16) == 0 && std::memcmp(a.v11.u8, b.v11.u8, 16) == 0 &&
+         std::memcmp(a.v12.u8, b.v12.u8, 16) == 0 && std::memcmp(a.v13.u8, b.v13.u8, 16) == 0 &&
+         a.r9.u64 == b.r9.u64 && a.r10.u64 == b.r10.u64;
+}
+
 uint32_t MixTarget(uint8_t* base, uint32_t voice, uint32_t route, uint32_t& entry) {
   const uint32_t h = Load16(base, voice + 308 + 2 * route);
   if (h == 0xFFFF) return 0;
@@ -4219,6 +4269,20 @@ void NativeMix(PPCContext& ctx, uint8_t* base) {
   }
 #endif
   __imp__sub_831CAF88(ctx, base);
+}
+
+void NativeRamp(PPCContext& ctx, uint8_t* base) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_ramp))) {
+    if (CheckNow()) [[unlikely]] {
+      Differential(g_ramp, ctx, base, __imp__sub_831B5F98, {{ctx.r4.u32 & ~15u, 1024}}, RampSame, Ramp831B5F98);
+      return;
+    }
+    Ramp831B5F98(ctx, base);
+    return;
+  }
+#endif
+  __imp__sub_831B5F98(ctx, base);
 }
 
 }  // namespace gtav
