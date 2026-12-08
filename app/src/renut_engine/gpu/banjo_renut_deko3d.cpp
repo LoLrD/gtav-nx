@@ -445,7 +445,7 @@ const PackageEntry *Find(InstalledPackage &p, uint64_t hash) {
 // lib/variants.js and its wasm uam (rebuilt from this tree: docs/building.md).
 // Port 535 (wwe2k14-nx, 2026-11-06): bnx6 with uam patch 10 (a zero test of a SET_AND / SET_OR folded by inverting only
 // its compare, PATCHES.md): binaries compiled before may test the wrong condition (tools/tests/uam_set_and_fold_test.py).
-constexpr char kCacheTag[16] = "uam110-sw8-bnx6";
+constexpr char kCacheTag[16] = "uam110-sw8-bnx7";
 
 constexpr uint32_t kDkshMagic = 0x48534B44u;  // "DKSH", the first word of every record's data
 // ssasr-nx (2026-12-02; the user: "Add dictionary-compressed shader caches"): a version 2 cache has a zstd dictionary
