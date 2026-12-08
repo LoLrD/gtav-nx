@@ -72,7 +72,7 @@ case "${1:-}" in
       ftp --max-time 600 "$FTP_BASE$SD_DIR/deko3d_shaders.bin" -o "$cache/console.bin"
     fi
     python3 "$ROOT/tools/deko3d_variant_cache.py" --list "$ROOT/app/out/mac/pipeline_list.bin" --shipped-only \
-      --res-copies --res-odd-heights --merge "$cache/console.bin" --out "$cache/deko3d_shaders.bin"
+      --res-copies --res-odd-heights --generic --merge "$cache/console.bin" --out "$cache/deko3d_shaders.bin"
     put "$cache/deko3d_shaders.bin" deko3d_shaders.bin
     if names | grep -qx deko3d_shaders.bin.idx; then
       ftp "$FTP_BASE/" -Q "DELE $SD_DIR/deko3d_shaders.bin.idx" -o /dev/null
