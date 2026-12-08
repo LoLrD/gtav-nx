@@ -455,13 +455,20 @@ float4 renutSigns(float4 value, uint resourceDescriptorIndex, uint samplerDescri
     return value;
 }
 
+#if defined(__spirv__) && !defined(BANJO_DEKO3D)
+[[vk::constant_id(917)]] const uint g_banjoScaleCode1ThreeFifths = 0;
+#define RENUT_SCALE_CODE1 (g_banjoScaleCode1ThreeFifths != 0u ? 3.0f / 5.0f : 2.0f / 3.0f)
+#else
+#define RENUT_SCALE_CODE1 (2.0f / 3.0f)
+#endif
+
 // Host texels per guest texel, by the host's RenderScale code (render_scale.h): 1x, 2/3 (480p),
 // 1.5 (1080p), 2 (1440p), 3 (4K), 4, 6 and 4/3 (shadow maps and ambient occlusion rendered finer).
 float renutTextureScale(uint resourceDescriptorIndex)
 {
     const uint code = (resourceDescriptorIndex >> RENUT_RESOLUTION_SCALE_SHIFT) & 7u;
     // banjo-nx: select(), not a chain of ?: (a branch each; the code is the descriptor's, known only at run time).
-    return select(code == 1u, 2.0f / 3.0f,  // port 416: float literals (2/3 and 4/3 round to the same floats)
+    return select(code == 1u, RENUT_SCALE_CODE1,  // port 416: float literals (2/3 and 4/3 round to the same floats)
            select(code == 2u, 1.5f,
            select(code == 3u, 2.0f,
            select(code == 4u, 3.0f,

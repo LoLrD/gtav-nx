@@ -38,6 +38,7 @@ REXCVAR_DEFINE_BOOL(sasrt_smaa_replaces_fxaa, true, "SASRT/Graphics",
                     "(banjo_renut_smaa_after_ps = 6C215354C35798B8 in sasrt_switch.toml). Read at start; the pipelines "
                     "built with it keep it (no in-run A/B: configs/sasrt_fxaa_game.toml for the game's FXAA)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DECLARE(bool, gtav_renut_mac_432);
 namespace banjo::renut_gpu {
 bool SmaaOn();  // banjo_renut_tuning.h
 }
@@ -453,6 +454,9 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
     spec[spec_count++] = plume::RenderSpecConstant(915, key.sample_mask);
   if (key.alpha_to_mask && key.pixel_shader)
     spec[spec_count++] = plume::RenderSpecConstant(916, key.alpha_to_mask);
+  static const bool mac_432 = !IsDeko3D() && REXCVAR_GET(gtav_renut_mac_432);
+  if (mac_432)
+    spec[spec_count++] = plume::RenderSpecConstant(917, 1);
   // halo3-nx (2026-11-03): the targets the GPU would gamma-encode (draw.cpp, shader_common.h banjoTrim), constant 924, and
   // their colour exponent biases, 925 (920 / 921 in halo3-nx).
   if (key.pixel_shader && ((key.reserved >> 4) & 0xFu))

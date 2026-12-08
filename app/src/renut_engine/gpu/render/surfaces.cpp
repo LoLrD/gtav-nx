@@ -69,6 +69,11 @@ REXCVAR_DEFINE_STRING(renut_resolution, "720p", "Nuts&Bolts/Graphics",
                       "Internal render resolution, by its height: 480p, 720p (the game's own), "
                       "1080p, 1440p or 4K (2160 lines). Applies from the next frame.")
     .allowed({"480p", "720p", "1080p", "1440p", "4K"});
+REXCVAR_DEFINE_BOOL(gtav_renut_mac_432, false, "GTAV/Renut",
+                    "PC back ends (Vulkan on the Mac): renut_resolution 480p draws at 3/5 of the game's size, 768x432, "
+                    "the Switch's 432 lines, so the Mac shows what the console's scale does to the picture (the "
+                    "pipelines get it as specialization constant 917). false: 480p is 2/3, 853x480. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // ssasr-nx (2026-11-26, batch 4 #17): CaptureStackHeaders latches it (banjo_renut_tuning.cpp defines it).
 REXCVAR_DECLARE(bool, blur_renut_stack_surface_headers);  // banjo_renut_tuning.cpp
@@ -658,6 +663,15 @@ void LatchResolutionScaleLocked() {
     g_msaa_latched = level;
     ++g_surface_epoch;
   }
+#if !defined(PLUME_DEKO3D)
+  static const bool mac_432 = [] {
+    const bool on = REXCVAR_GET(gtav_renut_mac_432);
+    if (on)
+      RenderScale::SetRatio(1, 3, 5);
+    return on;
+  }();
+  (void)mac_432;
+#endif
   const std::string resolution = REXCVAR_GET(renut_resolution);
   // Codes of RenderScale.
   RenderScale scale{resolution == "480p"    ? 1u
