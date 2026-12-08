@@ -171,119 +171,156 @@ def analysis(gen, image, abi_indirect=False):
     # A named function the sources name by its address (a toml hook, a native) is hooked as well.
     hooked |= {name for name, addr in named.items()
                if any(reason.startswith('named in') for reason in taken.get(addr, ()))}
-    parsed = {addr: lds.parse_function(lines) for addr, (_, lines) in bodies.items()}
-    for addr, (_, lines) in bodies.items():
-        chunks = chunks_of(lines)
-        fix_named_calls(parsed[addr], chunks, named, hooked)
-        fix_switches(parsed[addr], chunks, abi_indirect)
-        if abi_indirect:
-            fix_imports(parsed[addr], chunks)
     hand = os.path.join(lds.ROOT, 'app', 'src', 'cpu', 'hot', 'hand.txt')
     natives = set()
     if os.path.exists(hand):
         natives = set(int(m.group(1), 16) for m in re.finditer(r'^([0-9A-Fa-f]{8})\b',
                                                                  open(hand, encoding='utf-8').read(), re.M))
-    for nodes in parsed.values():
-        for node in nodes:
-            if node.call and not node.call[1] and node.call[0] in natives:
-                node.call = (node.call[0], True)
     ALL = lds.ALL
-    summary = {}
-    for addr, nodes in parsed.items():
-        undefined = lds.forward_undefined(nodes)
-        local, calls = 0, []
-        for node, state in zip(nodes, undefined):
-            local |= node.use & state
+    if lds.MID_ASM_HOOKS is None:
+        lds.load_mid_asm_hooks()
+    order = list(bodies)
+    index = {addr: k for k, addr in enumerate(order)}
+    cache = {}
+
+    def prepared(addr):
+        if addr not in cache:
+            lines = bodies[addr][1]
+            nodes = lds.parse_function(lines)
+            chunks = chunks_of(lines)
+            fix_named_calls(nodes, chunks, named, hooked)
+            fix_switches(nodes, chunks, abi_indirect)
+            if abi_indirect:
+                fix_imports(nodes, chunks)
+            for node in nodes:
+                if node.call and not node.call[1] and node.call[0] in natives:
+                    node.call = (node.call[0], True)
+            cache[addr] = nodes
+        return cache[addr]
+
+    def evaluate(item):
+        addr, ue_values, out = item
+        nodes = prepared(addr)
+        if ue_values is None:
+            undefined = lds.forward_undefined(nodes)
+            local, calls = 0, []
+            for node, state in zip(nodes, undefined):
+                local |= node.use & state
+                if node.call:
+                    calls.append((node.call, state))
+            return local, calls, len(nodes) == 4 and nodes[3].tail
+        ue_of = dict(zip((node.call[0] for node in nodes if node.call and node.call[1]), ue_values))
+
+        def use_of(node):
             if node.call:
-                calls.append((node.call, state))
-        summary[addr] = (local, calls)
-    ue = {addr: s[0] for addr, s in summary.items()}
-    callers_of = collections.defaultdict(set)
-    for addr, (_, calls) in summary.items():
-        for (callee, known), _ in calls:
-            callers_of[callee].add(addr)
-    work = set(summary)
-    while work:
-        addr = work.pop()
-        local, calls = summary[addr]
-        new = local
-        for (callee, known), state in calls:
-            new |= (ue.get(callee, ALL) if known else ALL) & state
-        if new != ue[addr]:
-            ue[addr] = new
-            work |= callers_of[addr]
+                callee, known = node.call
+                return node.use | (ue_of[callee] if known else ALL)
+            return node.use
 
-    def use_of(node):
-        if node.call:
-            callee, known = node.call
-            return node.use | (ue.get(callee, ALL) if known else ALL)
-        return node.use
-
-    sites = collections.defaultdict(list)
-    tails = collections.defaultdict(set)
-    direct = collections.Counter()
-    for addr, nodes in parsed.items():
+        if out is not None:
+            return dead_writes(nodes, bodies[addr][1], use_of, out)
         if not any(node.call for node in nodes):
-            continue
+            return None
         live_a = lds.backward(nodes, use_of, 0)
         live_t = lds.backward(nodes, lambda node: 0, ALL)
-        for i, node in enumerate(nodes):
+        found = []
+        for node in nodes:
             if not node.call:
                 continue
             callee, known = node.call
-            direct[callee] += 1
-            if not known:
-                continue
-            if node.tail:
-                tails[callee].add(addr)
-            if not node.tail or node.succ:
+            site = None
+            if known and (not node.tail or node.succ):
                 out_a = 0
                 out_t = ALL if (node.exit and not node.tail) else 0
                 for s in node.succ:
                     out_a |= live_a[s]
                     out_t |= live_t[s]
-                sites[callee].append((addr, out_a, out_t))
-    live_out = {}
-    for addr, nodes in parsed.items():
-        if addr in taken:
-            # A guest function pointer (a data word, a lis pair) is called by guest code that cannot know it; the
-            # entry point and an address the port's sources name (host code, hooks, natives) keep everything.
-            pointer_only = taken[addr] <= {'data word', 'lis pair'}
-            live_out[addr] = ABI_OUT if abi_indirect and pointer_only else ALL
-        elif not direct[addr]:
-            thunk = len(nodes) == 4 and nodes[3].tail
-            live_out[addr] = 0 if thunk else ALL
-        else:
-            live_out[addr] = 0
-    for nodes in parsed.values():
-        for node in nodes:
-            if node.call and not node.call[1] and node.call[0] in live_out:
-                live_out[node.call[0]] = ALL
-    callees_of = collections.defaultdict(set)
-    for callee, lst in sites.items():
-        for caller, _, _ in lst:
-            callees_of[caller].add(callee)
-    for callee, callers in tails.items():
-        for caller in callers:
-            callees_of[caller].add(callee)
-    if abi_indirect:
-        # A function both taken and called directly also gets what its direct callers need (the fixed point below);
-        # one that is called through a hook keeps everything.
-        pass
-    work = set(addr for addr in parsed if live_out[addr] != ALL)
-    while work:
-        addr = work.pop()
-        if live_out[addr] == ALL:
-            continue
-        new = live_out[addr]
-        for caller, out_a, out_t in sites.get(addr, ()):
-            new |= out_a | (live_out.get(caller, ALL) & out_t)
-        for caller in tails.get(addr, ()):
-            new |= live_out.get(caller, ALL)
-        if new != live_out[addr]:
-            live_out[addr] = new
-            work |= callees_of[addr]
-    return bodies, parsed, use_of, live_out
+                site = (out_a, out_t)
+            found.append((callee, known, node.tail, site))
+        return found
+
+    with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
+        summary = {}
+        thunks = set()
+        for addr, (local, calls, thunk) in zip(order, shards.map((addr, None, None) for addr in order)):
+            summary[addr] = (local, calls)
+            if thunk:
+                thunks.add(addr)
+        ue = {addr: s[0] for addr, s in summary.items()}
+        callers_of = collections.defaultdict(set)
+        for addr, (_, calls) in summary.items():
+            for (callee, known), _ in calls:
+                callers_of[callee].add(addr)
+        work = set(summary)
+        while work:
+            addr = work.pop()
+            local, calls = summary[addr]
+            new = local
+            for (callee, known), state in calls:
+                new |= (ue.get(callee, ALL) if known else ALL) & state
+            if new != ue[addr]:
+                ue[addr] = new
+                work |= callers_of[addr]
+
+        def ue_values(addr):
+            return tuple(ue.get(callee, ALL) for (callee, known), _ in summary[addr][1] if known)
+
+        found_sites = shards.map((addr, ue_values(addr), None) for addr in order)
+        sites = collections.defaultdict(list)
+        tails = collections.defaultdict(set)
+        direct = collections.Counter()
+        for addr, found in zip(order, found_sites):
+            if found is None:
+                continue
+            for callee, known, tail, site in found:
+                direct[callee] += 1
+                if not known:
+                    continue
+                if tail:
+                    tails[callee].add(addr)
+                if site is not None:
+                    sites[callee].append((addr, site[0], site[1]))
+        live_out = {}
+        for addr in order:
+            if addr in taken:
+                # A guest function pointer (a data word, a lis pair) is called by guest code that cannot know it; the
+                # entry point and an address the port's sources name (host code, hooks, natives) keep everything.
+                pointer_only = taken[addr] <= {'data word', 'lis pair'}
+                live_out[addr] = ABI_OUT if abi_indirect and pointer_only else ALL
+            elif not direct[addr]:
+                live_out[addr] = 0 if addr in thunks else ALL
+            else:
+                live_out[addr] = 0
+        for addr in order:
+            for (callee, known), _ in summary[addr][1]:
+                if not known and callee in live_out:
+                    live_out[callee] = ALL
+        callees_of = collections.defaultdict(set)
+        for callee, lst in sites.items():
+            for caller, _, _ in lst:
+                callees_of[caller].add(callee)
+        for callee, callers in tails.items():
+            for caller in callers:
+                callees_of[caller].add(callee)
+        if abi_indirect:
+            # A function both taken and called directly also gets what its direct callers need (the fixed point below);
+            # one that is called through a hook keeps everything.
+            pass
+        work = set(addr for addr in order if live_out[addr] != ALL)
+        while work:
+            addr = work.pop()
+            if live_out[addr] == ALL:
+                continue
+            new = live_out[addr]
+            for caller, out_a, out_t in sites.get(addr, ()):
+                new |= out_a | (live_out.get(caller, ALL) & out_t)
+            for caller in tails.get(addr, ()):
+                new |= live_out.get(caller, ALL)
+            if new != live_out[addr]:
+                live_out[addr] = new
+                work |= callees_of[addr]
+        dead = shards.map((addr, ue_values(addr), live_out[addr]) for addr in order)
+    return bodies, dict(zip(order, dead))
 
 
 def fix_switches(nodes, chunks, abi_indirect=False):
@@ -355,6 +392,55 @@ def removable(node, chunk):
     return 'ok', 'plain writes', [(k, 'REX_DEAD_DEF(%s, %s);' % (m.group(1), text[:-1]))]
 
 
+def dead_writes(nodes, lines, use_of, live_out):
+    events, changes = [], []
+    if not nodes:
+        return events, changes, 0
+    chunks = chunks_of(lines)
+    if len(chunks) != len(nodes):
+        return ['functions skipped (parse mismatch)'], changes, 0
+    # Removing a dead instruction removes its reads too, which can make others dead: to a fixed point (the
+    # callers' LiveOut and the callees' UE stay as computed with every read in: a superset, so still sound).
+    removed = {}
+    dropped = set()   # statements left out whole: their reads go too. A record form keeps its computation (for
+                      # cr0), so it still reads its operands: the write that feeds it stays live (the first build
+                      # left out the `lbz` feeding a `rlwinm.` bit test, and the test read a stale register).
+    while True:
+        live_in = lds.backward(nodes, lambda n: 0 if id(n) in dropped else use_of(n), live_out)
+        new = 0
+        for i, node in enumerate(nodes):
+            if id(node) in removed or not node.defn or node.defn & (node.defn - 1) or node.defn & NEVER_DEAD:
+                continue          # no register write, or more than one
+            out = live_out if node.exit else 0
+            for s in node.succ:
+                out |= live_in[s]
+            if node.defn & out:
+                continue
+            verdict = removable(node, chunks[i])
+            if verdict[0] == 'kept':
+                continue
+            removed[id(node)] = (i, verdict)
+            if verdict[1] != 'record forms (cr0 kept)':
+                dropped.add(id(node))
+            new += 1
+        if not new:
+            break
+    for i, node in enumerate(nodes):
+        if not node.defn or node.defn & (node.defn - 1) or id(node) in removed:
+            continue
+        out = live_out if node.exit else 0
+        for s in node.succ:
+            out |= live_in[s]
+        if not node.defn & out:
+            events.append('kept: ' + removable(node, chunks[i])[1])
+    for i, verdict in removed.values():
+        kind, what, edits = verdict
+        events.append('left out: ' + what)
+        for k, new_text in edits:
+            changes.append((k, lines[k].strip(), new_text))
+    return events, changes, len(removed)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -373,58 +459,18 @@ def main():
         restored = restore(a.gen)
         if restored:
             print('dead_ctx_defs: %d files restored to their statements before the analysis' % restored)
-    bodies, parsed, use_of, live_out = analysis(a.gen, a.image, a.abi_indirect)
+    bodies, dead = analysis(a.gen, a.image, a.abi_indirect)
     counts = collections.Counter()
     per_function = collections.Counter()
     rewrite = collections.defaultdict(dict)   # path -> {line index in its file: (reg, text)}
     for addr, (path, lines) in bodies.items():
-        nodes = parsed[addr]
-        if not nodes:
-            continue
-        chunks = chunks_of(lines)
-        if len(chunks) != len(nodes):
-            counts['functions skipped (parse mismatch)'] += 1
-            continue
-        # Removing a dead instruction removes its reads too, which can make others dead: to a fixed point (the
-        # callers' LiveOut and the callees' UE stay as computed with every read in: a superset, so still sound).
-        removed = {}
-        dropped = set()   # statements left out whole: their reads go too. A record form keeps its computation (for
-                          # cr0), so it still reads its operands: the write that feeds it stays live (the first build
-                          # left out the `lbz` feeding a `rlwinm.` bit test, and the test read a stale register).
-        while True:
-            live_in = lds.backward(nodes, lambda n: 0 if id(n) in dropped else use_of(n), live_out[addr])
-            new = 0
-            for i, node in enumerate(nodes):
-                if id(node) in removed or not node.defn or node.defn & (node.defn - 1) or node.defn & NEVER_DEAD:
-                    continue          # no register write, or more than one
-                out = live_out[addr] if node.exit else 0
-                for s in node.succ:
-                    out |= live_in[s]
-                if node.defn & out:
-                    continue
-                verdict = removable(node, chunks[i])
-                if verdict[0] == 'kept':
-                    continue
-                removed[id(node)] = (i, verdict)
-                if verdict[1] != 'record forms (cr0 kept)':
-                    dropped.add(id(node))
-                new += 1
-            if not new:
-                break
-        for i, node in enumerate(nodes):
-            if not node.defn or node.defn & (node.defn - 1) or id(node) in removed:
-                continue
-            out = live_out[addr] if node.exit else 0
-            for s in node.succ:
-                out |= live_in[s]
-            if not node.defn & out:
-                counts['kept: ' + removable(node, chunks[i])[1]] += 1
-        for i, verdict in removed.values():
-            kind, what, edits = verdict
-            counts['left out: ' + what] += 1
-            per_function[addr] += 1
-            for k, new_text in edits:
-                rewrite[path][(addr, k)] = (lines[k].strip(), new_text)
+        events, changes, removed = dead[addr]
+        for event in events:
+            counts[event] += 1
+        if removed:
+            per_function[addr] += removed
+        for k, old, new_text in changes:
+            rewrite[path][(addr, k)] = (old, new_text)
     for k, v in counts.most_common():
         print('dead_ctx_defs: %8d  %s' % (v, k))
     print('dead_ctx_defs: %d functions with writes left out' % len(per_function))
