@@ -1,8 +1,14 @@
 /**
  * rr6-nx (2026-11-21): reading NAME.opcm files (rex/filesystem/opus_pcm.h has the format): the game's file with its PCM
  * samples decoded from Opus as it reads them.
+ *
+ * kanelynch-nx (2026-12-05): a stream may have 4, 6 or 8 channels (Kane & Lynch's level music: 2-4 stereo stems
+ * interleaved sample by sample in XBox2_Def.str). Such a stream is channels / 2 stereo Opus streams of the same length,
+ * one decoder each; its packet table holds packets x pairs entries, packet p of pair s at p * pairs + s (written by
+ * kanelynch-nx-installer's lib/opcm.js). Channels 1 and 2 are read as before.
  */
 #include <rex/filesystem/opus_pcm.h>
+#include "opus_resample.h"  // port 607
 
 #include "opus_decoder.h"
 
@@ -22,7 +28,7 @@
 #include <rex/string.h>
 
 REXCVAR_DEFINE_BOOL(opus_pcm_log, false, "Filesystem",
-                    "One [opcm] line when a handle on a NAME.opcm closes (Opus music): its reads, the PCM made, the "
+                    "One [opcm] line when a handle on a NAME.opcm closes (Opus music), and one every 10 s over all of them: its reads, the PCM made, the "
                     "packets decoded, the jumps (a loop or a seek: decoded from 320 ms before) and the time decoding")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(opus_pcm_dump, "", "Filesystem",
@@ -72,6 +78,41 @@ int64_t NowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
 }
 
+// kanelynch-nx: with opus_pcm_log, one [opcm] line every 10 s of wall clock over every NAME.opcm (a handle the game
+// keeps open never closes, so its own line never comes): the reads that made PCM, the time in them (decode, resample,
+// the rest), the longest one. The decode cost on the console is read from these.
+struct WindowStats {
+  std::mutex m;
+  int64_t start_ns = -1;
+  uint64_t reads = 0, pcm_bytes = 0, packets = 0;
+  int64_t read_ns = 0, decode_ns = 0, resample_ns = 0, max_read_ns = 0;
+};
+WindowStats g_window;
+
+void AddWindow(uint64_t pcm_bytes, uint64_t packets, int64_t read_ns, int64_t decode_ns, int64_t resample_ns) {
+  WindowStats& w = g_window;
+  std::lock_guard<std::mutex> lock(w.m);
+  const int64_t now = NowNs();
+  if (w.start_ns < 0) w.start_ns = now;
+  ++w.reads;
+  w.pcm_bytes += pcm_bytes;
+  w.packets += packets;
+  w.read_ns += read_ns;
+  w.decode_ns += decode_ns;
+  w.resample_ns += resample_ns;
+  w.max_read_ns = std::max(w.max_read_ns, read_ns);
+  const int64_t span = now - w.start_ns;
+  if (span < 10'000'000'000) return;
+  REXFS_INFO("[opcm] {:.1f} s: {} reads made {:.2f} MB of PCM, {} packets decoded; {:.1f} ms in the reads ({:.2f} % "
+             "of the time): decode {:.1f} ms, resample {:.1f} ms; the longest read {:.2f} ms",
+             double(span) / 1e9, w.reads, double(w.pcm_bytes) / 1048576.0, w.packets, double(w.read_ns) / 1e6,
+             100.0 * double(w.read_ns) / double(span), double(w.decode_ns) / 1e6, double(w.resample_ns) / 1e6,
+             double(w.max_read_ns) / 1e6);
+  w.start_ns = now;
+  w.reads = w.pcm_bytes = w.packets = 0;
+  w.read_ns = w.decode_ns = w.resample_ns = w.max_read_ns = 0;
+}
+
 struct Header {
   uint32_t streams = 0;
   uint64_t size = 0;
@@ -103,6 +144,11 @@ struct Filter {
   uint32_t L = 1, M = 1;
   std::vector<float> h;  // L x kTaps
 };
+
+// Port 607 (kanelynch-nx): the resampler's inner loop is opus_resample.h's ResampleFrames (one loop per channel count,
+// two frames side by side, bit for bit the old sums; tools/opcm_resample_test.cpp).
+static_assert(kTaps == opus_resample::kTaps && kHalf == opus_resample::kHalf);
+using opus_resample::ResampleFrames;
 
 double BesselI0(double x) {
   double sum = 1.0, term = 1.0;
@@ -154,11 +200,12 @@ std::shared_ptr<const Filter> GetFilter(uint32_t rate) {
 
 struct Stream {
   uint16_t channels = 0, bits = 0;
+  uint32_t pairs = 1;  // kanelynch-nx: 4-8 channels: stereo Opus streams; else 1
   uint32_t rate = 0, flags = 0, pre_skip = 0;
   uint64_t frames = 0;
   uint32_t packets = 0, frame_size = 0;
   uint64_t sizes_offset = 0, packets_offset = 0;
-  std::vector<uint64_t> packet_offset;  // packets + 1 entries, absolute in the .opcm
+  std::vector<uint64_t> packet_offset;  // packets x pairs + 1 entries, absolute in the .opcm
   std::shared_ptr<const Filter> filter;  // null at 48 kHz
 };
 
@@ -186,7 +233,8 @@ class OpusPcmHandle final : public FileHandle {
                  "{:.0f} ms resampling",
                  rex::path_to_utf8(path_.filename()), reads_, double(pcm_bytes_) / 1048576.0, packets_decoded_,
                  jumps_, double(decode_ns_) / 1e6, double(resample_ns_) / 1e6);
-    for (auto& s : sessions_) opus::Destroy(s.decoder);
+    for (auto& s : sessions_)
+      for (auto* d : s.decoders) opus::Destroy(d);
   }
 
   bool Read(size_t file_offset, void* buffer, size_t buffer_length, size_t* out_bytes_read) override {
@@ -194,6 +242,8 @@ class OpusPcmHandle final : public FileHandle {
     *out_bytes_read = 0;
     if (file_offset >= header_.size) return true;
     ++reads_;
+    const int64_t t0 = NowNs(), decode0 = decode_ns_, resample0 = resample_ns_;
+    const uint64_t pcm0 = pcm_bytes_, packets0 = packets_decoded_;
     const size_t want = size_t(std::min<uint64_t>(buffer_length, header_.size - file_offset));
     auto* out = static_cast<uint8_t*>(buffer);
     // The segment the read starts in: the last one that starts at or before it.
@@ -221,6 +271,10 @@ class OpusPcmHandle final : public FileHandle {
     }
     *out_bytes_read = done;
     if (!dump_path_.empty()) Dump(file_offset, out, done);
+    static const bool log = REXCVAR_GET(opus_pcm_log);
+    if (log && pcm_bytes_ != pcm0)
+      AddWindow(pcm_bytes_ - pcm0, packets_decoded_ - packets0, NowNs() - t0, decode_ns_ - decode0,
+                resample_ns_ - resample0);
     return true;
   }
 
@@ -234,7 +288,7 @@ class OpusPcmHandle final : public FileHandle {
  private:
   // The decoder of one stream: the 48 kHz samples decoded so far that later reads may need, as interleaved floats.
   struct Session {
-    opus::Decoder* decoder = nullptr;
+    std::vector<opus::Decoder*> decoders;  // one a stereo pair (kanelynch-nx); empty: no libopus
     bool tried = false;     // Create was called (null: no libopus)
     bool valid = false;     // `next` and `buf` continue one decode
     int64_t next = 0;       // the next packet to decode
@@ -309,29 +363,24 @@ class OpusPcmHandle final : public FileHandle {
       for (uint64_t f = f0; f < f1; ++f)
         for (int c = 0; c < ch; ++c) *out++ = to16(at(int64_t(f), c));
     } else {
-      float acc[2];
-      for (uint64_t f = f0; f < f1; ++f) {
+      // A frame whose taps reach outside what was decoded: the samples there count as 0.
+      auto edge = [&](uint64_t f, int16_t* o) {
+        float acc[8] = {};
         const uint64_t q = f * filt->M;
-        const int64_t i = int64_t(q / filt->L);
         const float* h = filt->h.data() + size_t(q % filt->L) * kTaps;
-        const int64_t j0 = i - kHalf + 1;
-        const int64_t k0 = j0 + pre - se.buf_d0;
-        acc[0] = acc[1] = 0.0f;
-        if (k0 >= 0 && k0 + kTaps <= have) {
-          const float* x = se.buf.data() + size_t(k0) * ch;
-          if (ch == 2) {
-            for (int t = 0; t < kTaps; ++t) {
-              acc[0] += h[t] * x[2 * t];
-              acc[1] += h[t] * x[2 * t + 1];
-            }
-          } else {
-            for (int t = 0; t < kTaps; ++t) acc[0] += h[t] * x[t];
-          }
-        } else {
-          for (int t = 0; t < kTaps; ++t)
-            for (int c = 0; c < ch; ++c) acc[c] += h[t] * at(j0 + t, c);
-        }
-        for (int c = 0; c < ch; ++c) *out++ = to16(acc[c]);
+        const int64_t j0 = int64_t(q / filt->L) - kHalf + 1;
+        for (int t = 0; t < kTaps; ++t)
+          for (int c = 0; c < ch; ++c) acc[c] += h[t] * at(j0 + t, c);
+        for (int c = 0; c < ch; ++c) o[c] = to16(acc[c]);
+      };
+      const float* b = se.buf.data();
+      const int64_t base = pre - se.buf_d0;
+      switch (ch) {
+        case 1: ResampleFrames<1>(*filt, b, have, base, f0, f1, out, edge); break;
+        case 2: ResampleFrames<2>(*filt, b, have, base, f0, f1, out, edge); break;
+        case 4: ResampleFrames<4>(*filt, b, have, base, f0, f1, out, edge); break;
+        case 6: ResampleFrames<6>(*filt, b, have, base, f0, f1, out, edge); break;
+        default: ResampleFrames<8>(*filt, b, have, base, f0, f1, out, edge); break;
       }
     }
     resample_ns_ += NowNs() - t0;
@@ -342,10 +391,20 @@ class OpusPcmHandle final : public FileHandle {
   bool Ensure(const Stream& st, Session& se, int64_t m_lo, int64_t m_hi) {
     if (!se.tried) {
       se.tried = true;
-      se.decoder = opus::Create(st.channels);
+      const int sub = st.pairs > 1 ? 2 : st.channels;
+      for (uint32_t s = 0; s < st.pairs; ++s) {
+        opus::Decoder* d = opus::Create(sub);
+        if (!d) {
+          for (auto* x : se.decoders) opus::Destroy(x);
+          se.decoders.clear();
+          break;
+        }
+        se.decoders.push_back(d);
+      }
     }
-    if (!se.decoder) return false;
+    if (se.decoders.empty()) return false;
     const int ch = st.channels;
+    const int sub = st.pairs > 1 ? 2 : ch;
     const int64_t fs = st.frame_size;
     const int64_t total = int64_t(st.packets) * fs;
     const int64_t d_lo = std::clamp<int64_t>(m_lo + st.pre_skip, 0, total);
@@ -354,7 +413,7 @@ class OpusPcmHandle final : public FileHandle {
     // Go on from the last decode when the read starts inside what it holds or a little after (as cheap as the
     // pre-roll); otherwise start again 320 ms before the packet wanted.
     if (!(se.valid && d_lo >= se.buf_d0 && d_lo <= (se.next + kPrerollPackets) * fs)) {
-      opus::Reset(se.decoder);
+      for (auto* d : se.decoders) opus::Reset(d);
       se.next = std::max<int64_t>(0, d_lo / fs - kPrerollPackets);
       se.buf.clear();
       se.buf_d0 = se.next * fs;
@@ -363,21 +422,27 @@ class OpusPcmHandle final : public FileHandle {
     }
     const int64_t t0 = NowNs();
     std::vector<float> frame(size_t(fs) * ch);
+    std::vector<float> pair(st.pairs > 1 ? size_t(fs) * 2 : 0);
     while (se.next * fs < d_hi && se.next < int64_t(st.packets)) {
       const uint32_t p = uint32_t(se.next);
-      const uint8_t* data = nullptr;
-      int size = 0;
-      if (!PacketData(st, p, &data, &size)) {
-        std::fill(frame.begin(), frame.end(), 0.0f);
-      } else {
-        const int n = opus::Decode(se.decoder, data, size, frame.data(), int(fs));
+      for (uint32_t s = 0; s < st.pairs; ++s) {
+        float* to = st.pairs > 1 ? pair.data() : frame.data();
+        const uint8_t* data = nullptr;
+        int size = 0;
+        int n = -1;
+        if (PacketData(st, p * st.pairs + s, &data, &size)) n = opus::Decode(se.decoders[s], data, size, to, int(fs));
         if (n != fs) {
           static std::atomic<uint32_t> logged{0};
-          if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+          if (n >= 0 && logged.fetch_add(1, std::memory_order_relaxed) < 8)
             REXFS_ERROR("[opcm] {}: packet {} decoded to {} samples (not {})", rex::path_to_utf8(path_.filename()), p,
                         n, fs);
-          std::fill(frame.begin(), frame.end(), 0.0f);
+          std::fill(to, to + size_t(fs) * sub, 0.0f);
         }
+        if (st.pairs > 1)
+          for (int64_t f = 0; f < fs; ++f) {
+            frame[size_t(f) * ch + 2 * s] = pair[size_t(f) * 2];
+            frame[size_t(f) * ch + 2 * s + 1] = pair[size_t(f) * 2 + 1];
+          }
       }
       se.buf.insert(se.buf.end(), frame.begin(), frame.end());
       ++se.next;
@@ -397,7 +462,7 @@ class OpusPcmHandle final : public FileHandle {
   bool PacketData(const Stream& st, uint32_t p, const uint8_t** data, int* size) {
     const uint64_t begin = st.packet_offset[p], end = st.packet_offset[p + 1];
     if (!(cache_stream_ == &st && begin >= cache_begin_ && end <= cache_begin_ + cache_.size())) {
-      const uint32_t last = std::min<uint32_t>(st.packets, p + kPacketBatch);
+      const uint32_t last = std::min<uint32_t>(st.packets * st.pairs, p + kPacketBatch);
       const uint64_t to = st.packet_offset[last];
       cache_.resize(size_t(to - begin));
       cache_stream_ = nullptr;
@@ -509,19 +574,22 @@ std::unique_ptr<FileHandle> OpenOpusPcm(std::unique_ptr<FileHandle> packed) {
       st.frame_size = Le32(p + 28);
       st.sizes_offset = Le64(p + 32);
       st.packets_offset = Le64(p + 40);
-      if ((st.channels != 1 && st.channels != 2) || st.bits != 16 || st.rate < 8000 || st.rate > 192000 ||
-          st.frame_size == 0 || st.frame_size > 5760 || !within(st.sizes_offset, uint64_t(st.packets) * 2)) {
+      const bool pairs_ok = st.channels == 4 || st.channels == 6 || st.channels == 8;  // kanelynch-nx
+      st.pairs = pairs_ok ? st.channels / 2u : 1u;
+      const uint64_t entries = uint64_t(st.packets) * st.pairs;
+      if ((st.channels != 1 && st.channels != 2 && !pairs_ok) || st.bits != 16 || st.rate < 8000 || st.rate > 192000 ||
+          st.frame_size == 0 || st.frame_size > 5760 || entries > 0xFFFFFFFFull || !within(st.sizes_offset, entries * 2)) {
         LogBad(path, "a stream is not one the format allows");
         return nullptr;
       }
-      std::vector<uint8_t> sizes(size_t(st.packets) * 2);
+      std::vector<uint8_t> sizes(size_t(entries) * 2);
       if (!sizes.empty() && !ReadExactly(*packed, st.sizes_offset, sizes.data(), sizes.size())) {
         LogBad(path, "a stream's packet sizes could not be read");
         return nullptr;
       }
-      st.packet_offset.resize(size_t(st.packets) + 1);
+      st.packet_offset.resize(size_t(entries) + 1);
       st.packet_offset[0] = st.packets_offset;
-      for (uint32_t k = 0; k < st.packets; ++k) st.packet_offset[k + 1] = st.packet_offset[k] + Le16(&sizes[size_t(k) * 2]);
+      for (uint32_t k = 0; k < uint32_t(entries); ++k) st.packet_offset[k + 1] = st.packet_offset[k] + Le16(&sizes[size_t(k) * 2]);
       if (!within(st.packets_offset, st.packet_offset.back() - st.packets_offset)) {
         LogBad(path, "a stream's packets are not inside it");
         return nullptr;

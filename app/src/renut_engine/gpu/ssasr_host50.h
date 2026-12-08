@@ -85,7 +85,9 @@ extern std::atomic<uint64_t> g_count[kCountCount];
 }
 uint64_t Ticks();
 // #2's sparse check (the console's guard): a change the marks missed turns the marked compare off for the run.
-void MarksMissed(uint32_t chunk_offset, uint64_t marks);
+// Port 594: 'learned' (ssasr_renut_host50_learn_chunks): the chunk is compared at every delta from now on and the marked
+// compare stays on.
+void MarksMissed(uint32_t chunk_offset, uint64_t marks, bool learned = false);
 [[gnu::always_inline]] inline int MarkCheckEvery() { return S().mark_check; }  // ssasr_renut_host50_mark_check
 extern std::atomic<bool> g_marks_failed;
 // N13 (batch 5): the dirty tags pending at a marked delta (m_Pending words 2-4: with H3, the game's own inline writes'

@@ -277,7 +277,10 @@ The work, in order
         above 0 with those calls, it confirms the case. Above 0 without them (Beautiful Katamari: 8-30 in 3 of 13
         windows) is the base handing a Set to a later waiter, usually the higher-priority one Horizon wakes first:
         harmless for a job queue, so it stays off unless a guest thread is seen stuck in a wait. With more than one
-        thread blocked a release wakes them all: the console A/B checks that costs nothing.
+        thread blocked a release wakes them all: the console A/B checks that costs nothing. Measured both ways
+        (2026-12-08): Kane & Lynch, which pulses, gained (its pulse 16.3 % -> 1.1 % of its main thread); Beautiful
+        Katamari, which does not, lost in Ryujinx (its 3D save screen 49-55 fps on against 60 off: its threads
+        waited more, its CPU lower). So no pulses in the census: leave it off.
       - CMake REX_THREADING_HORIZON_WAITS (port 400, sleeping-dogs-nx's whole threading file; a build option): no
         census line of its own. On when the profile shows the game's threads in waits (WaitMultiple, alertable sleeps)
         and a Ryujinx run of the build with it is clean; the console ABBA of the two builds confirms.
@@ -286,7 +289,10 @@ The work, in order
       433, so its census is fine for kernel_handle_lookup_striped and kernel_critsec_direct_futex (their check runs
       clean: the PC and Ryujinx runs of ports 401-402); mutant waits 0, PulseEvent and SignalObjectAndWait on an event
       0, so the other two stay off.
-   m. The checks of ports 413-459 (2026-11-30). Write each line's numbers and verdict in the table.
+   m. The checks of ports 413-459 (2026-11-30). Write each line's numbers and verdict in the table. A rebase past port
+      591 also takes the porting prompt's step 7 m (the marked deltas' warning and ssasr_renut_host50_always_compare,
+      ssasr_oob_triangles off since port 600 (a port that needs it sets it on), sasrt_gpu_one_x and
+      renut_dynamic_cpu_side under dynamic resolution, core 3).
       - The merged vector loads (port 438; ON in the base, app/CMakeLists.txt's set(THEFT4_HOT_MERGED_LOADS ON): an
         lvlx / lvrx / vor triple of the machine copies as one 16-byte load). The code generation's line says how many
         this game's copies have ("localize_native: merged vector loads ...: N triples in M copies"). Check them on this
@@ -304,7 +310,8 @@ The work, in order
         - "[renut] renut_color_info_epoch: N surface epoch raises" (port 449): the game binds a target again with
           another format or exponent bias. Each raise drops every surface's kept answers on the fast path, so thousands
           a second cost the render thread: write it in the report with the scene.
-        - "[renut] ssasr_oob_triangles: ... kept whole, ... from the memo" (ports 394, 448): "kept whole" above 0 means
+        - "[renut] ssasr_oob_triangles: ... kept whole, ... from the memo" (ports 394, 448; only with the key on: off
+          since port 600): "kept whole" above 0 means
           index lists with a triangle in range after one that reads past the vertex buffer: drawn whole, as before;
           look at one in the draw log (it is not the particle batch the cut was made for).
         - "[renut] renut_fetch_spec_hi_fallback: N lookups took the four-slot pipeline" (port 445): in Ryujinx or on the

@@ -181,6 +181,7 @@ banjo_renut_game_gamma = false
 banjo_renut_store_cards = true
 banjo_renut_cpu_memos = true
 banjo_renut_pipeline_memo = true
+ssasr_renut_host50_always_compare = "0x2A40,0x30C0"
 renut_gpu_profile = 0.0
 banjo_renut_diag_resolve_trace = false
 banjo_renut_diag_gpu_shaders = false

@@ -1664,8 +1664,10 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
   for (uint32_t page_number = start_page_number; page_number <= end_page_number; ++page_number) {
     uint32_t state = page_table_[page_number].state;
     if ((allocation_type == memory::kMemoryAllocationReserve) && state) {
-      // Already reserved.
-      REXSYS_ERROR(
+      // Already reserved. Port 568 (fnv-nx, CypherNoodle/FNV-NX at e9e53ce): one line per call wrote 1,073 errors in 8 ms
+      // at Fallout: New Vegas's start on the console, every one a harmless repeat the caller already reports (its
+      // NtAllocateVirtualMemory warning). The failure is unchanged; the line now needs log_noisy.
+      REXSYS_NOISY_DEBUG(
           "BaseHeap::AllocFixed attempting to reserve an already reserved "
           "range");
       return false;

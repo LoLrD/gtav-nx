@@ -300,6 +300,14 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t a
   // blur-nx (2026-11-14, rex/system/wait_registry.h): the stall dumps' record of a blocked wait (polls are not marked).
   waitreg::Begin(handles_.empty() ? 0u : uint32_t(handles_[0]), uint32_t(type_), 1, waitreg::kWaitOne,
                  opt_timeout ? int64_t(timeout_ms.count()) : -1);
+  // Port 592 (Theft4-NX U45): the object's guest address (an event inside a guest critical section: the dump names the
+  // section's owner) and this thread's KTHREAD, while the watchdog notes the waits (timeout 0: Begin noted nothing).
+  if (waitreg::ObjectNotesOn() && timeout_ms.count() != 0) [[unlikely]] {
+    XThread* self = XThread::IsInThread() ? XThread::GetCurrentThread() : nullptr;
+    waitreg::NoteObjectSlow(guest_object_ptr_,
+                            guest_object_ptr_ ? memory()->TranslateVirtual<const uint8_t*>(guest_object_ptr_) : nullptr,
+                            self ? self->guest_object() : 0u);
+  }
   auto result = [&] {
     const GuestWaitRelease release(timeout_ms.count() != 0);  // port 472
     return rex::thread::Wait(wait_handle, alertable ? true : false, timeout_ms);

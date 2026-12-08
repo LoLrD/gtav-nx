@@ -102,6 +102,12 @@ Every change to upstream files is marked `SwitchWakerHD patch N`.
    other uses of `VERT_ATTRIB_MAX` size arrays); `RENUT_UAM_VERTEX_INPUTS=16` makes tools/deko3d_glsl.py refuse
    17 or more again (a package for an unpatched uam), and plume binds at most its 32 `attribs` whatever the vin map
    says. tools/tests/uam_vertex_inputs_test.py.
+13. **No dual-issue pairing on Maxwell, on request** (fnv-nx, 2026-12-06; base port 567;
+   `mesa-imported/codegen/nv50_ir_peephole.cpp` `Program::optimizePostRA`): banjo flag 268435456 skips `PostRADualIssue`
+   for GM107 and later. The emitter never dual-issues (patch 7), so the pairs it makes are not used, and FNV-NX found its
+   search still stalling on Fallout: New Vegas's largest pixel shaders after port 162. The pass also reorders (an
+   independent instruction moved between two others), so the flag changes the code's order, not its result: OFF by
+   default (key `banjo_deko3d_uam_dual_issue_pass`, true), its own DKSH cache file when set.
 
 Check: `uam_dksh_test` (`-DWWHD_UAM_TEST=ON`) compiles a directory of GLSL files in one process and
 compares the DKSH bytes with reference files written by the `uam` tool (target `uam_tool`), one

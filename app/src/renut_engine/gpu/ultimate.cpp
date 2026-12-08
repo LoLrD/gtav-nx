@@ -216,6 +216,14 @@ REXCVAR_DEFINE_BOOL(sasrt_renut_texture_int_format, true, "Banjo/Enhancements",
                     "reads a 16- or 8-bit normalized texture as its integers (0..65535, 0..255), as the hardware does "
                     "(Sonic Transformed's lighting volumes). Off: normalized")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 569 (2026-12-06; the exact form of fnv-nx's integer texture scale; render/texture_int_rule.h).
+REXCVAR_DEFINE_BOOL(renut_texture_int_exact, true, "Banjo/Enhancements",
+                    "A texture fetch whose fetch constant asks for the integer number format reads the stored integers "
+                    "exactly (0-255, 0-65535, -127..127), in every dimension, as the 360 does: formats whose components "
+                    "have one width, on the format's own UNORM / SNORM view (others read normalized). Needs a shader "
+                    "package made with port 569 for the exact 2^n - 1 (an older one reads 2^n). false: "
+                    "sasrt_renut_texture_int_format's form (3D, cube and stacked fetches times 2^n; 2D normalized)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // halo3-nx (2026-11-03, 094a0011).
 REXCVAR_DEFINE_BOOL(halo3_renut_target_gamma_bias, true, "Banjo/Enhancements",
@@ -433,7 +441,7 @@ REXCVAR_DEFINE_BOOL(dmc_renut_target_wide_alpha, false, "Banjo/Renut",
 
 namespace banjo::renut_gpu {
 int Deko3DUserClipEnable() { return REXCVAR_GET(banjo_deko3d_user_clip_enable); }
-bool ConstNanFlushOn() {
+bool ConstNanFlushOnRead() {
   static const bool on = REXCVAR_GET(banjo_renut_const_nan_flush);
   return on;
 }
@@ -449,7 +457,7 @@ bool FetchOwnerSameDataOn() {
   static const bool on = REXCVAR_GET(renut_fetch_owner_same_data);
   return on;
 }
-bool TextureScaleSizeCheckOn() {
+bool TextureScaleSizeCheckOnRead() {
   static const bool on = REXCVAR_GET(sasrt_texture_scale_size_check);
   return on;
 }
@@ -457,7 +465,7 @@ bool ResolveClearsBothOn() {
   static const bool on = REXCVAR_GET(banjo_renut_resolve_clears_both);
   return on;
 }
-bool Fetch3DOn2DOn() {
+bool Fetch3DOn2DOnRead() {
   static const bool on = REXCVAR_GET(banjo_renut_fetch3d_on_2d);
   return on;
 }
@@ -549,7 +557,11 @@ bool TextureIntFormatOn() {
   static const bool on = REXCVAR_GET(sasrt_renut_texture_int_format);
   return on;
 }
-bool TargetGammaBiasOn() {
+bool TextureIntExactOn() {
+  static const bool on = REXCVAR_GET(renut_texture_int_exact);
+  return on;
+}
+bool TargetGammaBiasOnRead() {
   static const bool on = REXCVAR_GET(halo3_renut_target_gamma_bias);
   return on;
 }
@@ -661,8 +673,19 @@ bool Clamp7e3On() {
   static const bool on = REXCVAR_GET(dishonored_renut_clamp_7e3);
   return on;
 }
-bool DmcWideAlphaOn() {  // dmc_devil-nx: only with the bias on the colour too (constant 927 is pushed only then)
+bool DmcWideAlphaOnRead() {  // dmc_devil-nx: only with the bias on the colour too (constant 927 is pushed only then)
   static const bool on = REXCVAR_GET(dmc_renut_target_wide_alpha) && TargetBiasRgbOn();
   return on;
+}
+
+// pgr4-nx (2026-12-05): ultimate.h's inline switches, latched once.
+UltLatched g_ult;
+void LatchUltimateSwitches() {
+  g_ult.const_nan_flush = ConstNanFlushOnRead();
+  g_ult.texture_scale_size_check = TextureScaleSizeCheckOnRead();
+  g_ult.fetch3d_on_2d = Fetch3DOn2DOnRead();
+  g_ult.target_gamma_bias = TargetGammaBiasOnRead();
+  g_ult.dmc_wide_alpha = DmcWideAlphaOnRead();
+  g_ult.ready = true;
 }
 }  // namespace banjo::renut_gpu

@@ -4,6 +4,7 @@
 
 #include <rex/cvar.h>
 #include <rex/platform.h>
+#include <rex/system/wait_registry.h>  // port 592: g_objects_on
 
 #include <array>
 #include <atomic>
@@ -40,6 +41,12 @@ REXCVAR_DEFINE_INT32(banjo_stall_watch_seconds, 1, "Nuts&Bolts/Profiler",
     .range(0, 60)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // blur-nx (2026-11-14, the boot black screen; profiler/switch_stall_watch.h).
+// Port 592 (Theft4-NX U45, ffaa3ac): rex/system/wait_registry.h g_objects_on.
+REXCVAR_DEFINE_BOOL(banjo_stall_watch_critsec_owner, true, "Nuts&Bolts/Profiler",
+    "[Switch] With banjo_stall_watch_waits: a dump shows, for a wait on an event inside a guest critical section "
+    "(RtlEnterCriticalSection's slow path), the section's lock count, recursion and owner by thread name (each blocking "
+    "wait also notes its object's address and the thread's KTHREAD).")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_stall_watch_waits, true, "Nuts&Bolts/Profiler",
     "[Switch] With the stall watchdog: each dump lists the guest threads blocked in a wait, on what and for how long, "
     "and whether that object was set after the wait began (each blocking wait and each set or release is noted).")
@@ -210,6 +217,8 @@ void Start() {
   os::switch_cpu_profiler::SetSlowFrameThreshold(
       static_cast<uint32_t>(REXCVAR_GET(banjo_slow_frame_profile_ms)));
   os::switch_cpu_profiler::Start(REXCVAR_GET(banjo_cpu_profiler));
+  rex::system::waitreg::g_objects_on.store(REXCVAR_GET(banjo_stall_watch_critsec_owner),
+                                           std::memory_order_relaxed);  // port 592 (before the waits are noted)
   os::switch_stall_watch::Start(static_cast<double>(REXCVAR_GET(banjo_stall_watch_seconds)),
                                 static_cast<double>(REXCVAR_GET(banjo_stall_watch_quiet_seconds)),
                                 REXCVAR_GET(banjo_stall_watch_waits));

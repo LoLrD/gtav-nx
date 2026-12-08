@@ -83,7 +83,11 @@ The work, in order
    (app/src/katamari_keys.cpp and the hook files), app/src/cpu/hot's lists, hand.txt and natives,
    app/indirect_promotions.txt, pgo/ and pgo-inplace/, its icon, its tomls and their generator
    (tools/make_katamari_tomls.py, app/katamari_switch*.toml, dist/switch/katamari-nx) and its DLC pack list (stale
-   addresses also block copies: see "Stale mentions" in optimising-functions.md). Run code generation for <GAME>
+   addresses also block copies: see "Stale mentions" in optimising-functions.md). The renderer's D3D natives hold two
+   of Katamari's data addresses as well, app/src/renut_engine/gpu/d3d/hooks/resource.cpp `kGameNoLargePagesVa` and
+   `kHiZOwnerVa` (pgr4-nx's note with ports 575-578): move them with the hooks (found from the game's XPhysicalAlloc and its
+   CreateSurface / D3DResource_Destroy), or the renderer stores the HiZ owner into a word of <GAME>'s own memory and
+   reads XPhysicalAlloc's no-large-pages flag from another. Run code generation for <GAME>
    (tools/codegen.ps1, then python tools/post_codegen.py in full), and get it booting to gameplay on the PC with Renut's
    renderer (the Vulkan back end). Fix what stops it (imports, kernel calls, file system, input). Record every
    game-specific fix in docs/<SHORT>-notes.md.
@@ -305,7 +309,10 @@ The work, in order
         above 0 with those calls, it confirms the case. Above 0 without them (Beautiful Katamari: 8-30 in 3 of 13
         windows) is the base handing a Set to a later waiter, usually the higher-priority one Horizon wakes first:
         harmless for a job queue, so it stays off unless a guest thread is seen stuck in a wait. With more than one
-        thread blocked a release wakes them all: the console A/B checks that costs nothing.
+        thread blocked a release wakes them all: the console A/B checks that costs nothing. Measured both ways
+        (2026-12-08): Kane & Lynch, which pulses, gained (its pulse 16.3 % -> 1.1 % of its main thread); Beautiful
+        Katamari, which does not, lost in Ryujinx (its 3D save screen 49-55 fps on against 60 off: its threads
+        waited more, its CPU lower). So no pulses in the census: leave it off.
       - CMake REX_THREADING_HORIZON_WAITS (port 400, sleeping-dogs-nx's whole threading file; a build option): no
         census line of its own. On when the profile shows the game's threads in waits (WaitMultiple, alertable sleeps)
         and a Ryujinx run of the build with it is clean; the console ABBA of the two builds confirms.
@@ -332,9 +339,10 @@ The work, in order
         - "[renut] renut_color_info_epoch: N surface epoch raises" (port 449): the game binds a target again with
           another format or exponent bias. Each raise drops every surface's kept answers on the fast path, so thousands
           a second cost the render thread: write it in the report with the scene.
-        - "[renut] ssasr_oob_triangles: ... kept whole, ... from the memo" (ports 394, 448): "kept whole" above 0 means
-          index lists with a triangle in range after one that reads past the vertex buffer: drawn whole, as before;
-          look at one in the draw log (it is not the particle batch the cut was made for).
+        - "[renut] ssasr_oob_triangles: ... kept whole, ... from the memo" (ports 394, 448; the key off by default since
+          port 600, so only with it on): "kept whole" above 0 means index lists with a triangle in range after one that
+          reads past the vertex buffer: drawn whole, as before; look at one in the draw log (it is not the particle
+          batch the cut was made for).
         - "[renut] renut_fetch_spec_hi_fallback: N lookups took the four-slot pipeline" (port 445): in Ryujinx or on the
           console with the DKSH cache, any count means the cache lacks the variants for draws with more than four
           vertex fetches (port 419's nine slots): make the DKSH cache again (tools/deko3d_variant_cache.py reads the
@@ -356,6 +364,41 @@ The work, in order
       - Only for a game that runs banjo_system_core 0 (a thread layout of its own): the command stage's start line
         reads "thread on no core" and the stage never runs. renut_stage_core3_fallback (port 440, off) puts it on core 3
         beside the game's threads there: a placement change, so only by a console A/B.
+   m. The checks of ports 591-610 (2026-12-08; Theft4-NX's, BigTheftNX-4's and kanelynch-nx's measurements). Write each line's
+      numbers and verdict in the table.
+      - "[renut] ssasr_renut_host50 #2: device chunk +N (0xN) changed with no mark ...: the marked compare is off for the
+        rest of the run" (port 594): from then on the game thread compares the whole device at every draw (Theft4-NX:
+        8.9 % of GTA IV's render thread). List the named offsets in ssasr_renut_host50_always_compare (GTA IV:
+        "0x3100,0x3140,0x3180") and run again until no such line comes; ssasr_renut_host50_learn_chunks (off) learns
+        them in the run instead, each a few deltas late once. My decision, with the lines.
+      - ssasr_oob_triangles is OFF in the base since port 600 (its test costs two guest-memory cache misses an indexed
+        draw: Theft4-NX's profile put its two loads as the hottest instructions of DrawStateLocked, ~3.3 % of the
+        render thread, with 0 cuts in GTA IV). A game with big flat coloured triangles that come and go (an index list
+        that reads past its vertex buffer: ssasr-nx's particle batch) turns it on in its toml, and its run shows
+        "[renut] ssasr_oob_triangles: N draws cut".
+      - With dynamic resolution on: sasrt_gpu_one_x makes a second variant of every pipeline at the range's 720 lines
+        (Theft4-NX: ~250 shader compiles in play, a generic variant at each crossing of 720). Either the DKSH cache made
+        with both (tools/deko3d_variant_cache.py's resolution copies) or sasrt_gpu_one_x = false in the toml. And when
+        the height never steps down while the GPU is over its budget, look at the game thread's waits: a game whose own
+        thread waits on its workers takes renut_dynamic_cpu_side = 1 (port 593; Theft4-NX: 540 lines, the frame 9.6 %
+        shorter).
+      - A thread layout of the game's own: Horizon's file-system services share core 3. BigTheftNX-4 measured an SD read
+        at 4-7 ms with its audio mixer (50-65 % of a core) on core 3 and 0.96 ms with the mixer on cores 0-2 (pop-in,
+        not fps). A streaming game keeps its heaviest threads off core 3, by a console A/B.
+      - "[readonly] MmSetAddressProtect: ..." warnings (port 604; the first 48 read-only requests) and, on the console,
+        switch_read_fault_census = true (rex_profile.log: the guest pages read through the fault handler most often and
+        the code reading them): a game that marks loaded data read-only pays a fault for every read of it on the Switch
+        (Kane & Lynch: ~95,000 a second in its audio). guest_readonly_as_readwrite (off) keeps those pages writable;
+        on, by a console run that shows the reads gone and nothing else changed. My decision, with the numbers.
+      - "[renut] marked compare: the device's own vertex declaration (SetFVF's) is in use" (port 601): the game uses the
+        XDK's SetFVF; its chunks are compared at every draw from then on, as designed (no line: it does not).
+      - DXC errors naming COLOR2-7 / BINORMAL1 vertex inputs ("partial explicit stage input location assignment";
+        XenosRecomp now prints "renut_vertex_input_without_location: COLOR3") or COLOR2-4 interpolators: the port
+        switches RENUT_VERTEX_INPUTS_COLORS and RENUT_INTERPOLATOR_COLOR2_4 (port 609, off), then the package and the
+        DKSH cache made again.
+      - A stall dump of the watchdog (banjo_stall_watch_seconds) now names a waited critical section's owner (port 592):
+        "a critical section: lock count, recursion, owner KTHREAD 0x... (name)". Theft4-NX's 1-8 s freezes were a
+        compile's priority lent by a thread that draws nothing (port 591 fixes that one).
    Run step 1's census run (CG-13, the float and delta lines) and these again after any large change to the code
    generation, and note in the report which forms are on.
 8. Smaller game files: the movies to H.265 and the audio to Opus (docs/media-compression.md, all of it, before any

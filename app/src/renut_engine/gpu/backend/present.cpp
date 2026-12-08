@@ -894,6 +894,7 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   // banjo-nx (2026-11-21, item 5): the stage's last present made first (the queue is one thread's at a time).
   banjo::renut_gpu::record::WaitStageCall(g_last_present_call);
   g_last_present_call = 0;
+  detail::WaitStagedKicksLocked();  // pgr4-nx (2026-12-05): and its kick submits (A/B 253: the queue is one thread's)
   auto acquire_image = [&] {
     render_thread::WaitScope wait;
     return s.swap_chain->acquireTexture(acquire, &image_index);

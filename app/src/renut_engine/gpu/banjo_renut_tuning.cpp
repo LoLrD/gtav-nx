@@ -700,6 +700,13 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_vtx_dedupe, true, "Banjo/Enhancements",
                     "deko3d renderer (2026-10-26, Unleashed-style step 2): a vertex buffer slot bound again with the "
                     "range it holds in the command list is not sent again (every draw bound each of its streams and the "
                     "zero stream). Same bindings. Read at start");
+// Port 587 (ds2-nx 4a53af4, its 2026-11-22 fix; exact: a missing wait): see TransitionSurfaceLocked (render/surfaces.cpp).
+REXCVAR_DEFINE_BOOL(ds2_depth_write_after_read_idle, true, "DS2/Renderer",
+                    "Port 587 (ds2-nx 4a53af4, exact): deko3d renderer: a depth target that is written (cleared, drawn) "
+                    "after a depth resolve or a draw read it from a read layout waits for the GPU's primitives first, "
+                    "not for the fragments only; without it the clear overtook the read and rows of a shadow atlas came "
+                    "out cleared (ds2-nx: a wall torch's light flickering). +0.07 ms GPU there. false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_deko3d_barrier_lean, true, "Banjo/Enhancements",
                     "deko3d renderer (2026-10-19, GPU): a transition into a layout that is only written next keeps "
                     "the texture cache (only a read after a write needs it invalidated, and that read's transition "
@@ -1328,6 +1335,18 @@ const char *AbName(int target) {
   case 238: return "runs and resolves wake the render thread as draws do (blur_renut_wake_batch_all, #28)";
   case 239: return "eight viewports kept, not one (blur_renut_viewport_memo, #32)";
   case 240: return "the mesh objects' generation raised only by a whole copy's drop (blur_renut_mesh_gen_whole_only, #36)";
+  // Ports 570-574 (pgr4-nx, 2026-12-05, its render-thread round): 244-254 (pgr4-nx's own numbers 460-473).
+  case 244: return "constants pushed without the compare while it rarely pays (renut_push_constants_skip_compare)";
+  case 245: return "captures' pool bytes measured on the game thread, kept on the draw's line (pgr4-nx CapturePool::Measure)";
+  case 246: return "mesh reproofs' copies and cards prefetched (renut_mesh_reprove_prefetch)";
+  case 247: return "fetch copies read inside a copy queued this kick (renut_fetch_copy_contained)";
+  case 248: return "the index buffer header prefetched as the fast path starts (renut_ib_header_prefetch)";
+  case 249: return "the render ring: the next-item test for its prefetch read relaxed, the slot after it prefetched (pgr4-nx)";
+  case 250: return "State().mutex kept across published locked draws, 8 at most (renut_render_hold_state_lock)";
+  case 251: return "the mesh objects in sets of two entries (renut_mesh_objects_2way)";
+  case 252: return "the bound fetches' stream sources from their slot's last source (renut_stream_source_memo)";
+  case 253: return "an eager kick's list ended and submitted by the command stage, no drain (banjo_deko3d_stage_kick_submit)";
+  case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
   default: {
     // sasrt-nx (2026-11-08): the GPU round's items (sasrt_gpu_round.h: 90 and up).
     const char *name = sasrt::gpu_round::AbName(target);
@@ -1986,6 +2005,7 @@ bool Deko3DStripRestartOn() { return REXCVAR_GET(banjo_deko3d_strip_restart); }
 bool Deko3DGpuRegionOn() { return REXCVAR_GET(banjo_deko3d_gpu_region); }
 bool Deko3DBarrierMergeOn() { return REXCVAR_GET(banjo_deko3d_barrier_merge); }
 bool Deko3DBarrierLeanOn() { return REXCVAR_GET(banjo_deko3d_barrier_lean); }
+bool DepthWriteAfterReadIdleOn() { return REXCVAR_GET(ds2_depth_write_after_read_idle); }  // port 587
 bool Deko3DVtxDedupeOn() { return REXCVAR_GET(banjo_deko3d_vtx_dedupe); }
 bool Deko3DTextureSkipOn() { return REXCVAR_GET(banjo_deko3d_texture_skip); }  // banjo-nx (2026-10-27)
 bool Deko3DProvisionalCountOn() { return REXCVAR_GET(banjo_deko3d_provisional_count); }  // banjo-nx (2026-10-28)
@@ -2099,6 +2119,11 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_uam_early_discards, true, "Banjo/Enhancements",
                     "From pgr3-nx (uam; off: flag 134217728): the alpha test's discard moved up to just after its "
                     "predicate is known. The same pixels. false: as before (another DKSH cache)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(banjo_deko3d_uam_dual_issue_pass, true, "Banjo/Enhancements",
+                    "Port 567 (fnv-nx; uam, false: flag 268435456): uam's dual-issue pairing pass runs on Maxwell. Its "
+                    "pairs are never dual-issued here (only reordered); false skips it, which cuts very large shaders' "
+                    "compile time and changes their instruction order (another DKSH cache). true: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 unsigned Deko3DUamFlags() {
   // PRMT (1), offsets in the load (2), the shift distribution (4), the input interpolation cache (8), the choice
   // per pixel shader (16), value numbering (32) keeping the interpolations (128), no reconvergence around uniform
@@ -2132,6 +2157,9 @@ unsigned Deko3DUamFlags() {
     flags |= 67108864u;
   if (!REXCVAR_GET(banjo_deko3d_uam_early_discards))
     flags |= 134217728u;
+  // Port 567 (fnv-nx): the dual-issue pairing pass skipped (off unless the key is false).
+  if (!REXCVAR_GET(banjo_deko3d_uam_dual_issue_pass))
+    flags |= 268435456u;
   return flags;
 }
 // banjo-nx (2026-10-27): the background threads' core: the system core when the process has it

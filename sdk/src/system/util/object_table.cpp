@@ -20,6 +20,7 @@
 #include <rex/logging.h>
 #include <rex/stream.h>
 #include <rex/sys_counters.h>
+#include <rex/system/util/object_slot_scan.h>  // port 588
 #include <rex/system/util/object_table.h>
 #include <rex/system/xobject.h>
 #include <rex/system/xthread.h>
@@ -39,6 +40,23 @@ REXCVAR_DEFINE_BOOL(kernel_handle_lookup_own_lock, true, "Kernel",
                     "11,700 lookups a second, 218 of them "
                     "finding the global region taken). false: the global "
                     "critical region, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// Port 588 (ds2-nx 4a53af4, its object table of 2026-12-03; exact: the same slot, so the same handle numbers).
+REXCVAR_DEFINE_BOOL(kernel_handle_scan_hint, true, "Kernel",
+                    "Port 588 (ds2-nx 4a53af4, exact): a new handle's free slot is searched from where the last one was "
+                    "found (a slot freed before it moves the start back), not from the table's start every time: with "
+                    "thousands of live handles each new one walked all of them (ds2-nx: 6-10 ms of a 107 ms frame "
+                    "while an area loads). The slot found is the same. false: the full walk, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// Port 589 (ds2-nx 4a53af4, its object table of 2026-11-27).
+REXCVAR_DEFINE_BOOL(kernel_handle_release_unlocked, true, "Kernel",
+                    "Port 589 (ds2-nx 4a53af4): a closed handle's object is released (its destructor run: a file's "
+                    "close and write-back, an event's teardown) after the kernel's global critical region is left, not "
+                    "inside it, where every other thread's kernel call waited for it (ds2-nx: a file's SD write-back "
+                    "held the region up to 30 ms). The handle leaves the table under the region as before. false: "
+                    "released inside the region, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(kernel_handle_lookup_spin, true, "Kernel",
@@ -128,6 +146,7 @@ void ObjectTable::Reset() {
     old_capacity = table_capacity_;
     table_capacity_ = 0;
     last_free_entry_ = 0;
+    scan_from_ = 0;  // port 588
     table_ = nullptr;
   }
 
@@ -143,11 +162,24 @@ void ObjectTable::Reset() {
 
 X_STATUS ObjectTable::FindFreeSlot(uint32_t *out_slot) {
   // Find a free slot.
+  // Port 588 (ds2-nx 4a53af4, kernel_handle_scan_hint): start at the hint (every slot before it, in this order, is
+  // taken), with the walk's count adjusted to match; a hint that is not usable starts from last_free_entry_ as before.
   uint32_t slot = last_free_entry_;
   uint32_t scan_count = 0;
+  const bool use_hint = REXCVAR_GET(kernel_handle_scan_hint);
+  if (use_hint) {
+    const uint32_t start = rex::system::util::ObjectSlotScanStart(scan_from_, last_free_entry_, table_capacity_);
+    const uint32_t rank = rex::system::util::ObjectSlotScanRank(start, last_free_entry_, table_capacity_);
+    if (rank != UINT32_MAX) {
+      slot = start;
+      scan_count = rank;
+    }
+  }
   while (scan_count < table_capacity_) {
     ObjectTableEntry &entry = table_[slot];
     if (!entry.object) {
+      if (use_hint)
+        scan_from_ = slot;  // port 588
       *out_slot = slot;
       return X_STATUS_SUCCESS;
     }
@@ -191,6 +223,7 @@ bool ObjectTable::Resize(uint32_t new_capacity) {
   }
 
   last_free_entry_ = table_capacity_;
+  scan_from_ = 0;  // port 588: the order changed
   table_capacity_ = new_capacity;
   table_ = new_table;
 
@@ -273,7 +306,17 @@ X_STATUS ObjectTable::ReleaseHandle(X_HANDLE handle) {
 
   if (--entry->handle_ref_count == 0) {
     // No more references. Remove it from the table.
-    return RemoveHandle(handle);
+    // Port 589 (kernel_handle_release_unlocked): removed under the region (the count can't be raised again between),
+    // the object released after it is left. A caller that holds the region itself still releases inside it.
+    static const bool release_unlocked = REXCVAR_GET(kernel_handle_release_unlocked);
+    if (!release_unlocked)
+      return RemoveHandle(handle);
+    XObject *released = nullptr;
+    const X_STATUS result = RemoveHandleLocked(handle, &released);
+    global_lock.unlock();
+    if (released)
+      released->Release();
+    return result;
   }
 
   // FIXME: Return a status code telling the caller it wasn't released
@@ -282,7 +325,27 @@ X_STATUS ObjectTable::ReleaseHandle(X_HANDLE handle) {
 }
 
 X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
+  // Port 589 (ds2-nx 4a53af4, kernel_handle_release_unlocked): the removal under the global region, the object released
+  // once it is left. false: released inside it, as before.
+  static const bool release_unlocked = REXCVAR_GET(kernel_handle_release_unlocked);
+  XObject *released = nullptr;
+  X_STATUS result;
+  {
+    auto global_lock = global_critical_region_.Acquire();
+    result = RemoveHandleLocked(handle, &released);
+    if (released && !release_unlocked) {
+      released->Release();
+      released = nullptr;
+    }
+  }
+  if (released)
+    released->Release();
+  return result;
+}
+
+X_STATUS ObjectTable::RemoveHandleLocked(X_HANDLE handle, XObject **out_release) {
   X_STATUS result = X_STATUS_SUCCESS;
+  *out_release = nullptr;
 
   handle = TranslateHandle(handle);
   if (!handle) {
@@ -290,8 +353,7 @@ X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
   }
 
   // blur-nx (2026-11-13, #56): the global region taken before the entry is
-  // found (a resize between moved it).
-  auto global_lock = global_critical_region_.Acquire();
+  // found (a resize between moved it). Port 589: taken by the caller (RemoveHandle / ReleaseHandle).
   ObjectTableEntry *entry = LookupTable(handle);
   if (!entry) {
     return X_STATUS_INVALID_HANDLE;
@@ -303,6 +365,9 @@ X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
       ScopedTableWriteLock table_lock(*this); // blur-nx (2026-11-13, #56)
       entry->object = nullptr;
     }
+    // Port 588 (ds2-nx 4a53af4): a slot freed before the hint moves it back (under the global region taken above).
+    scan_from_ = rex::system::util::ObjectSlotScanHintAfterFree(scan_from_, GetHandleSlot(handle), last_free_entry_,
+                                                                table_capacity_);
     assert_zero(entry->handle_ref_count);
     entry->handle_ref_count = 0;
 
@@ -320,11 +385,12 @@ X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
     if (!object->name().empty()) {
       RemoveNameMapping(object->name());
     }
-    // Release now that the object has been removed from the table.
-    object->Release();
+    // Release now that the object has been removed from the table: by the caller (port 589), inside the global
+    // region or after it.
+    *out_release = object;
   }
 
-  return X_STATUS_SUCCESS;
+  return result;
 }
 
 std::vector<object_ref<XObject>> ObjectTable::GetAllObjects() {
@@ -358,6 +424,7 @@ void ObjectTable::PurgeAllObjects() {
         entry.object = nullptr;
       }
     }
+    scan_from_ = 0;  // port 588: slots anywhere were freed
   }
   for (XObject *object : purged) {
     object->Release();

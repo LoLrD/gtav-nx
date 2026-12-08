@@ -1049,6 +1049,17 @@ void BuilderContext::emit_mid_asm_hook() {
     else if (midAsmHook->second.jumpAddress != 0)
       println("\tgoto loc_{:X};", midAsmHook->second.jumpAddress);
   }
+
+  // Port 583 (upstream ReXGlue SDK v0.13.0 43c2983, github.com/rexglue/rexglue-sdk, BSD-3-Clause): the hook may change the
+  // floating-point mode, so the mode the generator tracks is forgotten and the next FP or VMX instruction sets it again.
+  // Before, code after a hook kept the mode from before it. REXGLUE_CODEGEN_MIDASM_KEEP_CSR=1 in the environment: as
+  // before. A project with mid-function hooks runs code generation again (upstream's migration note).
+  static const bool keep_csr = [] {
+    const char *v = std::getenv("REXGLUE_CODEGEN_MIDASM_KEEP_CSR");
+    return v && v[0] == '1';
+  }();
+  if (!keep_csr)
+    csrState = CSRState::Unknown;
 }
 
 //=============================================================================

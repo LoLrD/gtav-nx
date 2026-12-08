@@ -6423,7 +6423,13 @@ Program::optimizePostRA(int level)
 {
    RUN_PASS(2, FlatteningPass, run);
    RUN_PASS(2, PostRaLoadPropagation, run);
-   RUN_PASS(2, PostRADualIssue, run);
+   // Port 567 (fnv-nx, CypherNoodle/FNV-NX at e9e53ce; banjo flag 268435456, OFF by default): on Maxwell the pass is
+   // skipped. Its pairs are for dual issue, which this uam's GM107 emitter never does (wwhd patch 7, kDualIssue false),
+   // and its search still stalled on Fallout: New Vegas's largest pixel shaders. Not exact: the pass also moves an
+   // independent instruction between two others, so the code's order (not its result) changes, and that order may
+   // have hidden some latency; a port with compile stalls tries it on the console.
+   if (!(banjoFlags & 268435456u) || getTarget()->getChipset() < NVISA_GM107_CHIPSET)
+      RUN_PASS(2, PostRADualIssue, run);
 
    return true;
 }

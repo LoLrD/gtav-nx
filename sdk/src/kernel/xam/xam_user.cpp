@@ -1183,7 +1183,10 @@ REX_EXPORT(__imp__XamUserCreateStatsEnumerator, rex::kernel::xam::XamUserCreateS
 REX_EXPORT_STUB(__imp__XamUserCreateTitlesPlayedEnumerator);
 REX_EXPORT_STUB(__imp__XamUserFlushLogonQueue);
 REX_EXPORT_STUB(__imp__XamUserGetAge);
-REX_EXPORT_STUB(__imp__XamUserGetAgeGroup);
+// Port 582 (xam_offline_answers, upstream v0.13.0 2f9f23e): an offline console's answer.
+REXCVAR_DECLARE(bool, xam_offline_answers);
+// 0x65B: X_ERROR_FUNCTION_FAILED (its macro names X_RESULT, in namespace rex, not here).
+REX_EXPORT_STUB_RETURN_IF(__imp__XamUserGetAgeGroup, REXCVAR_GET(xam_offline_answers), 0x0000065Bu);
 REX_EXPORT_STUB(__imp__XamUserGetCachedUserFlags);
 REX_EXPORT_STUB(__imp__XamUserGetDeviceId);
 REX_EXPORT_STUB(__imp__XamUserGetIndexFromXUID);

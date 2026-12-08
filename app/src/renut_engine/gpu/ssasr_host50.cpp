@@ -113,14 +113,17 @@ double TickUs() {
 }
 }  // namespace
 
-void MarksMissed(uint32_t chunk_offset, uint64_t marks) {
+void MarksMissed(uint32_t chunk_offset, uint64_t marks, bool learned) {
   Add(kMarkMisses);
   static std::atomic<uint32_t> logged{0};
   if (logged.fetch_add(1, std::memory_order_relaxed) < 24)
     REXLOG_WARN("[renut] ssasr_renut_host50 #2: device chunk +{} (0x{:X}) changed with no mark (marks {:016X}){}",
                 chunk_offset, chunk_offset, marks,
-                VerifyOn() ? "" : ": the marked compare is off for the rest of the run");
-  if (!VerifyOn())
+                learned      ? ": compared at every delta from now on (ssasr_renut_host50_learn_chunks; "
+                               "ssasr_renut_host50_always_compare takes it from the start)"
+                : VerifyOn() ? ""
+                             : ": the marked compare is off for the rest of the run");
+  if (!VerifyOn() && !learned)
     g_marks_failed.store(true, std::memory_order_relaxed);
 }
 

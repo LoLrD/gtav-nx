@@ -26,6 +26,7 @@
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
+#include "renut_engine/gpu/ultimate.h"  // port 571: LatchUltimateSwitches
 #include "renut_engine/display_sync.h"  // sa2-nx (2026-10-28): LateInputGuardUs
 
 #include <rex/cvar.h>
@@ -63,6 +64,12 @@ REXCVAR_DEFINE_BOOL(blur_renut_done_lockfree, true, "Banjo/Renut",
                     "blur-nx (the Renut audit's #12, exact): the lock-free ring's batch end counts its items and reads "
                     "the done waiters as atomics, taking g_mutex only to wake one (with banjo_renut_done_notify_waiters). "
                     "false: g_mutex at every batch end, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// pgr4-nx (2026-12-05, the user's 24 h render-thread task; A/B 250): see RunRing.
+REXCVAR_DEFINE_BOOL(renut_render_hold_state_lock, true, "Renut",
+                    "Renut's render thread keeps State().mutex from one queued draw to the next when the next is "
+                    "already published and takes it too (at most 8 in a row), instead of letting it go and taking it "
+                    "again between them. Never while it waits for an item. false: each item takes it alone, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_renut_prefetch_next, true, "Banjo/Enhancements",
                     "Renut's render thread asks for the next draw's capture (written on the game thread's core) to be "
@@ -311,6 +318,16 @@ std::atomic<bool> g_accepting{false};            // started and not stopping: pu
 inline bool RingReady(uint64_t pos) {
   return g_ring[pos & (kRingSlots - 1)].seq.load(std::memory_order_acquire) == pos + 1;
 }
+// pgr4-nx (2026-12-05, the user's 24 h render-thread task; A/B 249): the next slot's readiness for PrefetchItem only,
+// read relaxed. The acquire (an LDAR on the A57) held every later load until that slot's line came over from the game
+// thread's core, which had just written it: the current item's draw waited on the next one's slot, 1.3 % of the render
+// thread's console samples (batch 5) on that one load. A stale answer only prefetches the wrong lines (nothing reads
+// them); the test before an item runs (RingReady) stays an acquire, and finds the line here by then.
+inline bool RingReadyHint(uint64_t pos) {
+  if (banjo::renut_gpu::g_ab_off_plain == 249) [[unlikely]]  // A/B 249: the acquire, as before
+    return RingReady(pos);
+  return g_ring[pos & (kRingSlots - 1)].seq.load(std::memory_order_relaxed) == pos + 1;
+}
 // The same as the sleeping side's last look: sequentially consistent, so that it is ordered after its store of
 // g_waiting (an ldar after an stlr on AArch64, which needs no barrier between them; a push publishes the same way).
 inline bool RingReadySc(uint64_t pos) {
@@ -328,7 +345,9 @@ uint64_t g_items_queued = 0;
 std::atomic<uint64_t> g_items_done{0};  // blur-nx (2026-11-17, audit #12): see g_done_waiters
 uint64_t g_frames_queued = 0;
 uint64_t g_frames_done = 0;
-uint64_t g_fences_done = 0;  // fence completions written, plus callbacks reached
+// Fence completions written, plus callbacks reached. Written under g_mutex; port 563 (fnv-nx): atomic, so FenceProgress
+// reads it without the lock.
+std::atomic<uint64_t> g_fences_done{0};
 uint64_t g_callbacks_reached = 0;
 uint64_t g_callbacks_run = 0;
 // Fence completions waiting for their callbacks, in order.
@@ -343,7 +362,7 @@ std::vector<PendingFence> g_pending_fences;
 void WriteFence(u32 completion_va, u32 fence) {
   if (auto *word = GuestPtr<be_u32>(completion_va))
     *word = fence;
-  ++g_fences_done;
+  g_fences_done.fetch_add(1, std::memory_order_release);
 }
 
 // Render thread only: time spent running work since the last frame ended, and
@@ -452,13 +471,35 @@ void RunRing() {
       g_item_start = start;
     size_t n = 0;
     Clock::time_point item_start = start;
+    // pgr4-nx (2026-12-05, the user's 24 h render-thread task; renut_render_hold_state_lock, A/B 250): State().mutex
+    // kept from one locked plain item (a queued draw, clear or resolve) to the next when the next is already published
+    // and is one too, at most kHoldItems in a row: each item took and let go of it (mutexLock / mutexUnlock, their
+    // barriers between two draws' loads: ~1.5 % of the render thread in the batch 5 console profile). banjo-nx's try of
+    // a hold across items (2026-10-19, proposal 19) hung at the first loading screen: it held the lock while it waited
+    // for the next item, which a game thread's hook, waiting on the lock, was to queue. This one lets go before any
+    // wait (the next item is published, or the lock goes), and before any other item (an unlocked item takes the lock
+    // itself); a thread that wants the lock waits at most kHoldItems items.
+    static const bool hold_on = REXCVAR_GET(renut_render_hold_state_lock);
+    constexpr uint32_t kHoldItems = 8;
+    std::unique_lock<std::mutex> held;
+    uint32_t held_items = 0;
     do {
       RingSlot &slot = g_ring[pos & (kRingSlots - 1)];
-      if (prefetch && RingReady(pos + 1))
+      if (prefetch && RingReadyHint(pos + 1))
         PrefetchItem(g_ring[(pos + 1) & (kRingSlots - 1)].item);
+      // pgr4-nx (2026-12-05, A/B 249): the slot after the next asked for now, so that the next item's test finds it
+      // here (the item's draw is microseconds; the game thread has long published it while the render thread is behind).
+      if (prefetch && banjo::renut_gpu::g_ab_off_plain != 249)
+        __builtin_prefetch(&g_ring[(pos + 2) & (kRingSlots - 1)]);
       if (!batch_clock)
         g_item_start = item_start;
-      Execute(slot.item);
+      if (held.owns_lock()) {  // A/B 250: the lock kept from the item before (this one is a locked plain item)
+        ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kRunItem);
+        slot.item.plain(slot.item.arg);
+        ++held_items;
+      } else {
+        Execute(slot.item);
+      }
       if (slot.item.plain)  // ssasr-nx (2026-11-26, batch 4 #1): nothing to destroy
         slot.item.plain = nullptr;
       else
@@ -472,7 +513,25 @@ void RunRing() {
         g_busy += end - item_start;
         item_start = end;
       }
+      // A/B 250: keep the lock (or take it now, before the next item, which then runs under it) only for a published
+      // locked plain item next, within the run and the hold's limit; else let it go.
+      if (hold_on && banjo::renut_gpu::g_ab_off_plain != 250 && n < kRingRun && held_items < kHoldItems &&
+          RingReady(pos)) {
+        const Item &next = g_ring[pos & (kRingSlots - 1)].item;
+        if (next.plain && next.locked) {
+          if (!held.owns_lock()) {
+            held = std::unique_lock<std::mutex>(State().mutex);
+            held_items = 0;
+          }
+          continue;  // (the while's test: RingReady(pos), true)
+        }
+      }
+      if (held.owns_lock())
+        held.unlock();
+      held_items = 0;
     } while (n < kRingRun && RingReady(pos));
+    if (held.owns_lock())  // (never: the loop lets it go before a test that can end it)
+      held.unlock();
     if (batch_clock)
       g_busy += Clock::now() - start;
     bool wake;
@@ -586,6 +645,9 @@ void StartSubmitWorker();  // ssasr-nx (2026-11-27, the thread batch T1): below
 
 void Start() {
   std::call_once(g_start_once, [] {
+    // Port 571 (pgr4-nx's latched switches, ultimate.h Ult()): latched here, before the render thread is made, so it and
+    // every thread queuing to it read finished values (Ult()'s first read latches them too, as a fallback).
+    banjo::renut_gpu::LatchUltimateSwitches();
     InstallLateInput();  // banjo-nx (2026-10-19, banjo_late_input): the delay function (it reads the key per frame)
     std::lock_guard lock(g_mutex);
     g_running = true;
@@ -1333,7 +1395,7 @@ void QueueCallbackMarker(uint64_t seq) {
     {
       std::lock_guard lock(g_mutex);
       g_callbacks_reached = std::max(g_callbacks_reached, seq);
-      ++g_fences_done;  // wakes WaitForFenceProgress: there is a callback to run
+      g_fences_done.fetch_add(1, std::memory_order_release);  // wakes WaitForFenceProgress: a callback to run
       wake = g_done_waiters > 0 || DoneNotifyAll();  // banjo-nx (from sa2-nx)
     }
     if (wake)
@@ -1365,19 +1427,37 @@ void CallbacksRun(uint64_t seq) {
     g_done_cv.notify_all();
 }
 
-bool WaitForFenceProgress(std::chrono::milliseconds timeout) {
+namespace {
+// 'seen' null: the count as the lock is taken (the form before port 563).
+bool WaitForFenceProgressFrom(const uint64_t *seen_before, std::chrono::milliseconds timeout) {
   BeforePush();  // vivapinata-nx (2026-11-11): nothing waits on work still held back
   FlushRunIfOwner();  // ssasr-nx (the thread batch F3)
   std::unique_lock lock(g_mutex);
   if (!g_running || g_stopping)
     return false;
-  const uint64_t seen = g_fences_done;
+  const uint64_t seen = seen_before ? *seen_before : g_fences_done.load(std::memory_order_relaxed);
+  if (g_fences_done.load(std::memory_order_relaxed) != seen)
+    return true;  // port 563: completed since the caller's snapshot (the flushes above may have done it)
   WakeForWaitLocked();  // banjo-nx (from sa2-nx) (banjo_renut_wake_batch)
   ++g_done_waiters;  // banjo-nx (from sa2-nx) (banjo_renut_done_notify_waiters)
-  g_done_cv.wait_for(lock, timeout,
-                     [seen] { return g_fences_done != seen || !g_running || g_stopping; });
+  g_done_cv.wait_for(lock, timeout, [seen] {
+    return g_fences_done.load(std::memory_order_relaxed) != seen || !g_running || g_stopping;
+  });
   --g_done_waiters;
   return g_running && !g_stopping;
+}
+}  // namespace
+
+bool WaitForFenceProgress(std::chrono::milliseconds timeout) {
+  return WaitForFenceProgressFrom(nullptr, timeout);
+}
+
+uint64_t FenceProgress() {
+  return g_fences_done.load(std::memory_order_acquire);
+}
+
+bool WaitForFenceProgress(uint64_t seen, std::chrono::milliseconds timeout) {
+  return WaitForFenceProgressFrom(&seen, timeout);
 }
 
 // banjo-nx (2026-10-19, input latency, banjo_late_input): the game reads its controller at the start of a frame, and

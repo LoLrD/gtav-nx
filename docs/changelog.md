@@ -697,3 +697,50 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   indexed (the same code, 2.7x faster on Katamari); the XMA key's CRC through ACLE; a command buffer's first op
   copies its shadow; deko3d clears new targets, its warp scratch and an optional GLSL size limit as keys;
   default.xex found through the file system; L+R+D-pad menus can be turned off; zxcb_pack checked and --lz4.
+- Ports 562-568 (from fnv-nx): a bare relative path opens from game:\ as on the 360; a fence wait no longer sleeps
+  through a completion that came between its check and its wait; deko3d compiles a shader once when two jobs ask for it
+  at the same time; a game_data_root or update_data_root in the config file is used; d:\ opens as the disc's volume;
+  uam's dual-issue pass can be skipped on Maxwell (off); quieter AllocFixed and XamContentResolve lines, and the
+  package extractor reads raw dictionaries.
+- Port 569: a texture with the integer number format reads its stored integers exactly (255, not 256), in every
+  dimension (`renut_texture_int_exact`, on), with no cost to the fetches that have none (92 of Katamari's 94 shaders with
+  fetch conversions compile to the same code). Every port remakes its shader package and DKSH cache once.
+- Ports 570-574 (from pgr4-nx's render-thread round, measured on the console there: about -6.5 % a draw and ~2 ms a
+  frame of waits): fetch copies inside one queued this kick reused, constants pushed without the compare while it rarely
+  pays, latched switches, a relaxed ring test, the state lock held across published draws, two-way mesh objects, stream
+  sources memoised, eager kicks ended and submitted by the command stage (with the present's wait for them), SMAA's
+  blend framebuffers kept per target.
+- Ports 575-578 (pgr4-nx's general fixes): XamEnumerate's count no longer uninitialised (a DLC-check crash), POSITION5-6
+  and a TANGENT1 interpolator as port switches (off), XMA frames released at once with a big enough packet buffer, a
+  movie file's id kept across opens, an "update" folder as the title update's root, and nxvideo's NVDEC driver kept.
+- Ports 579-584 (upstream ReXGlue SDK v0.13.0, audited and hardened): a read/write lock's writer woken when the owner
+  leaves (it waited forever), NtRemoveIoCompletion's 64-bit timeout, NtCancelTimer's one-byte state (3 bytes past it
+  before), suspend and release counts as the console keeps them, wait-all duplicates refused, the memory queries and
+  64 KB placement as on the console, file attributes ignored on set, three offline XAM answers, the FP mode forgotten
+  after a mid-function hook, and a title update's header delta applied whole with every delta entry bounds-checked.
+  Each under a key, on.
+- Ports 585-589 (ds2-nx): shifted 16-bit jump tables read right by the code generator (on; Katamari's code unchanged),
+  a switch bound from straight-line value numbering (off: it changes a regenerated game's switches), a primitives wait
+  before a depth target read by a resolve is written again (deko3d, on: a shadow atlas's cleared rows), a new handle's
+  slot found from a hint instead of a walk over every live handle, and a closed handle's object released after the
+  kernel's global critical region. Each under a key.
+- Port 590 (upstream ReXGlue v0.13.0): the transcendental shader results (exp2, log2, reciprocal, reciprocal square
+  root, square root) rounded to fewer mantissa bits as the Xenos is thought to give them, as a translator switch
+  (RENUT_TRANSCENDENTAL_BITS=21), off: the Xenos' precision is not known, and on it remakes a port's shaders.
+- Ports 591-597 (Theft4-NX, U35-U45, audited and hardened): a shader compile borrows the waiting thread's priority only
+  when that thread draws (Theft4's 1-8 s freezes), the stall dumps name a waited critical section's owner, dynamic
+  resolution counts only GPU frames with a new game frame and keeps its heights' targets (a CPU-side choice as a key),
+  a list of device chunks the marked deltas always compare, the EDRAM depth restore left out before a clear that
+  overwrites all of it, the shader converter no longer binds a fixed texture through a temporary written again, and
+  libopus optional on the Switch for a port without Opus media. Each under a key; the marked-delta list empty.
+- Ports 594, 598, 599 (BigTheftNX-4): the marked deltas may learn unmarked chunks (off), a 4x view over a
+  post-processing buffer at that buffer's 1x so its sample-grid alias is found at any render scale (GTA IV's white-out
+  below 720 lines), and a full bindless table releases only its oldest idle textures down to five eighths. On.
+- Port 600: ssasr_oob_triangles off by default (two guest-memory reads an indexed draw, ~3.3 % of GTA IV's render
+  thread, no cut there or in Katamari); ssasr-nx turns it on in its toml.
+- Ports 601-610 (kanelynch-nx, audited and hardened): the marked device compare survives the XDK's SetFVF (and the own
+  declaration's address is one constant), the code generator's vsplt* read only their element bits, a longjmp hook for
+  ports whose games switch stacks, read-only guest memory kept writable on request (off) with its census, System Link
+  on offline sockets (overlapped receives and sends, getsockname, WSAWaitForMultipleEvents as Winsock has it), key
+  events from any controller, the .opcm resampler twice as fast with the same samples and 4-8 channel streams, a
+  split screen's clears kept to their viewport, and the translator's extra input sets as port switches (off).

@@ -24,6 +24,7 @@
 #include <rex/filesystem/device.h>
 #include <rex/filesystem/devices/host_path_device.h>
 #include <rex/filesystem/devices/host_path_file.h>
+#include <rex/filesystem/guest_path_rules.h>  // port 566
 #include <rex/filesystem/read_filter.h>
 #include <rex/kernel/xboxkrnl/io_hooks.h>
 #include <rex/kernel/xboxkrnl/private.h>
@@ -68,6 +69,14 @@ REXCVAR_DEFINE_INT32(masseffect_io_us_per_kb, 0, "Filesystem",
                      "emulate the Switch SD card (~100 = 13 ms per 128 KiB); 0 = off.");
 REXCVAR_DEFINE_INT32(masseffect_io_summary_s, 15, "Filesystem",
                      "How many seconds between [io] summaries (0 = never).");
+// Port 566 (fnv-nx, CypherNoodle/FNV-NX at e9e53ce): see NtCreateFile_entry and rex/filesystem/guest_path_rules.h.
+REXCVAR_DEFINE_BOOL(kernel_io_completion_timeout_64, true, "Kernel",
+                    "Port 579 (upstream ReXGlue v0.13.0): NtRemoveIoCompletion keeps all 64 bits of its timeout (a "
+                    "relative timeout is negative). false: the low 32 bits, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(io_disc_root_open_as_volume, true, "Kernel",
+                    "Port 566 (fnv-nx): \"d:\\\" opened with FILE_NON_DIRECTORY_FILE opens the disc's volume, as on "
+                    "the console (Fallout: New Vegas's disc check). false: refused as a directory (as before)");
 // deadpool-nx (v1.0.1, 25a2e309): NtOpenFile is (handle, access, attributes, io status, ShareAccess, OpenOptions).
 REXCVAR_DEFINE_BOOL(deadpool_ntopenfile_share_access, true, "Kernel",
                     "deadpool-nx: NtOpenFile reads its six arguments: the fifth is the share access, the sixth the open "
@@ -670,6 +679,21 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   }
   if (const BeforeOpenHook hook = g_before_open.load(std::memory_order_relaxed)) hook(target_path);
 
+  // Port 566 (fnv-nx; rex/filesystem/guest_path_rules.h): "d:\" opened as a file is the disc's volume, which the
+  // console opens (Fallout: New Vegas checks its disc so, and showed its dirty-disc error when the root directory
+  // refused FILE_NON_DIRECTORY_FILE). Only the disc's root, and only a path of its own (no root directory handle).
+  if ((create_options & CreateOptions::FILE_NON_DIRECTORY_FILE) &&
+      (object_attrs->root_directory == 0 || object_attrs->root_directory == 0xFFFFFFFD) &&
+      rex::filesystem::IsDiscVolumeRoot(target_path)) {
+    static const bool volume_on = REXCVAR_GET(io_disc_root_open_as_volume);
+    if (volume_on) {
+      static std::atomic<uint32_t> told{0};
+      if (told.fetch_add(1, std::memory_order_relaxed) < 4)
+        REXKRNL_INFO("NtCreateFile: '{}' opened as the disc's volume (io_disc_root_open_as_volume)", target_path);
+      create_options = uint32_t(create_options) & ~CreateOptions::FILE_NON_DIRECTORY_FILE;
+    }
+  }
+
   if (object_attrs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
       object_attrs->root_directory != 0) {
     auto root_file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(object_attrs->root_directory);
@@ -1119,7 +1143,10 @@ u32 NtRemoveIoCompletion_entry(u32 handle, mapped_u32 key_context, mapped_u32 ap
     return X_STATUS_INVALID_HANDLE;  // port 396 (Fable 2 NX): it went on to wait on the null port
   }
 
-  uint64_t timeout_ticks = timeout ? static_cast<uint32_t>(*timeout)
+  // Port 579 (kernel_io_completion_timeout_64, upstream v0.13.0 1266bae): a relative timeout is negative, so it needs
+  // all 64 bits; the base kept the low 32 (a relative wait read as an absolute time).
+  static const bool timeout_64 = REXCVAR_GET(kernel_io_completion_timeout_64);
+  uint64_t timeout_ticks = timeout ? (timeout_64 ? static_cast<uint64_t>(*timeout) : static_cast<uint32_t>(*timeout))
                                    : static_cast<uint64_t>(std::numeric_limits<int64_t>::min());
   XIOCompletion::IONotification notification;
   if (port->WaitForNotification(timeout_ticks, &notification)) {

@@ -1119,13 +1119,15 @@ std::atomic<uint64_t> g_image_tracks{0}, g_image_tracks_direct{0}, g_image_track
 
 #if defined(PLUME_DEKO3D)
 std::atomic<uint64_t> g_destroy_drains{0};
+// pgr4-nx (2026-12-05): those drains by the object's kind (plume_deko3d.h Deko3DBeforeDestroy: 1-8).
+std::atomic<uint64_t> g_destroy_drain_kinds[9]{};
 // banjo-nx (2026-11-21, batch 2): RetiredFreeScope's flag and the destructors it let go without a drain.
 bool g_retired_free = false;
 std::atomic<uint64_t> g_retired_free_skips{0};
 // plume's object destructors (g_deko3dBeforeDestroyHook): on the render thread with a stage list open and anything
 // recorded not played yet, the stage plays it all first (a command naming the object may be among it). The objects
 // retired with the frame go when the stream is empty (the frame's drain came first): a test, no wait.
-void BeforeDestroyHook() {
+void BeforeDestroyHook(int kind) {
   if (!g_stage_list || !t_recording_thread)
     return;
   if (g_retired_free) {
@@ -1140,6 +1142,7 @@ void BeforeDestroyHook() {
   if (busy) {
     g_recorder.Drain();
     g_destroy_drains.fetch_add(1, std::memory_order_relaxed);
+    g_destroy_drain_kinds[kind >= 1 && kind <= 8 ? kind : 0].fetch_add(1, std::memory_order_relaxed);
   }
 }
 
@@ -1357,19 +1360,25 @@ void Report(int seconds) {
 #if defined(PLUME_DEKO3D)
   const uint64_t destroy_drains = g_destroy_drains.exchange(0, std::memory_order_relaxed);
   const uint64_t retired_skips = g_retired_free_skips.exchange(0, std::memory_order_relaxed);
+  uint64_t kinds[9];
+  for (int i = 0; i < 9; ++i)
+    kinds[i] = g_destroy_drain_kinds[i].exchange(0, std::memory_order_relaxed);
 #else
   const uint64_t destroy_drains = 0;
   const uint64_t retired_skips = 0;
+  const uint64_t kinds[9] = {};
 #endif
   REXLOG_INFO("[renut] record worker (banjo_renut_record_worker{}): {} lists through it, {} direct; {} commands in {} "
               "chunks ({} wakes); worker playing {:.1f} ms; the render thread waited {:.1f} ms in {} drains; image "
               "tables' updates {} in the stream, {} direct, {} off the render thread with a stage list open; drains "
-              "before an object went {} ({} retired objects went without one); shared copies checked {}, differ {}",
+              "before an object went {} (buffers {}, textures {}, descriptor sets {}, query pools {}, pipelines {}, views {}, compute {}, framebuffers {}; {} retired "
+              "objects went without one); shared copies checked {}, differ {}",
               g_deko3d_stage ? ", banjo_deko3d_command_stage" : "", lists, direct, commands, chunks, wakes,
               double(busy_us) / 1000.0, double(wait_us) / 1000.0, drains,
               g_image_tracks.exchange(0, std::memory_order_relaxed),
               g_image_tracks_direct.exchange(0, std::memory_order_relaxed),
-              g_image_tracks_other_thread.exchange(0, std::memory_order_relaxed), destroy_drains, retired_skips,
+              g_image_tracks_other_thread.exchange(0, std::memory_order_relaxed), destroy_drains, kinds[1], kinds[2],
+              kinds[3], kinds[4], kinds[5], kinds[6], kinds[7], kinds[8], retired_skips,
               g_shared_checked.exchange(0, std::memory_order_relaxed), g_shared_differ.load(std::memory_order_relaxed));
 }
 

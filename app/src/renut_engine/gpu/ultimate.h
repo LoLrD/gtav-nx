@@ -4,14 +4,33 @@
 #include <cstdint>
 
 namespace banjo::renut_gpu {
+// pgr4-nx (2026-12-05, the user's 24 h render-thread task): the switches the draw path reads at every draw, latched once
+// (LatchUltimateSwitches, on the first read) and read inline: each was a call into this file and its static's guard (0.1-0.3 %
+// of the render thread each in the console profile). The values are the configuration's; the functions that read
+// them are ultimate.cpp's *Read.
+struct UltLatched {
+  bool ready = false;
+  bool const_nan_flush = false;
+  bool texture_scale_size_check = false;
+  bool fetch3d_on_2d = false;
+  bool target_gamma_bias = false;
+  bool dmc_wide_alpha = false;
+};
+extern UltLatched g_ult;
+[[gnu::cold, gnu::noinline]] void LatchUltimateSwitches();
+[[gnu::always_inline]] inline const UltLatched &Ult() {
+  if (!g_ult.ready) [[unlikely]]
+    LatchUltimateSwitches();
+  return g_ult;
+}
 int Deko3DUserClipEnable();  // banjo_deko3d_user_clip_enable (rr6-nx)
-bool ConstNanFlushOn();  // banjo_renut_const_nan_flush (kameo-nx)
+[[gnu::always_inline]] inline bool ConstNanFlushOn() { return Ult().const_nan_flush; }  // banjo_renut_const_nan_flush (kameo-nx)
 bool StripMarkersOn();  // rr6_strip_markers (rr6-nx)
 bool FetchOverPointerOn();  // rr6_fetch_over_pointer (rr6-nx)
 bool FetchOwnerSameDataOn();  // renut_fetch_owner_same_data (port 63, Viva Pinata's finding)
-bool TextureScaleSizeCheckOn();  // sasrt_texture_scale_size_check (port 64, sasrt-nx's GPU hang)
+[[gnu::always_inline]] inline bool TextureScaleSizeCheckOn() { return Ult().texture_scale_size_check; }  // sasrt_texture_scale_size_check (port 64, sasrt-nx's GPU hang)
 bool ResolveClearsBothOn();  // banjo_renut_resolve_clears_both (kameo-nx)
-bool Fetch3DOn2DOn();  // banjo_renut_fetch3d_on_2d (kameo-nx)
+[[gnu::always_inline]] inline bool Fetch3DOn2DOn() { return Ult().fetch3d_on_2d; }  // banjo_renut_fetch3d_on_2d (kameo-nx)
 bool CullBothOn();  // banjo_renut_cull_both (kameo-nx)
 bool DepthBiasOn();  // rr6_depth_bias (rr6-nx; kameo-nx's banjo_renut_poly_offset is the same registers)
 bool Deko3DDepthResolveOn();  // sasrt_deko3d_depth_resolve (sasrt-nx)
@@ -34,7 +53,8 @@ bool IlomiloGsNoClipOn();  // ilomilo_renut_gs_no_clip (ilomilo-nx): the geometr
 bool TextureSignsOn();     // sasrt_renut_texture_signs (sasrt-nx)
 bool TextureExpAdjustOn(); // sasrt_renut_texture_exp_adjust (sasrt-nx)
 bool TextureIntFormatOn(); // sasrt_renut_texture_int_format (sasrt-nx)
-bool TargetGammaBiasOn();  // halo3_renut_target_gamma_bias (halo3-nx)
+bool TextureIntExactOn(); // renut_texture_int_exact (port 569)
+[[gnu::always_inline]] inline bool TargetGammaBiasOn() { return Ult().target_gamma_bias; }  // halo3_renut_target_gamma_bias (halo3-nx)
 bool TargetBiasRgbOn();  // blur_renut_target_bias_rgb (blur-nx, 2026-11-17): the bias on the colour too
 bool Fixed16FloatOn();  // sasrt_renut_fixed16_float (sasrt-nx)
 bool Fixed16ClampOn();  // sasrt_renut_fixed16_clamp (sasrt-nx)
@@ -69,5 +89,5 @@ bool DiagFormatsOn();  // renut_diag_formats (sasrt-nx; the diagnostic, logging 
 bool ZeroLevelRecheckOn();  // dishonored_renut_zero_level_recheck (dishonored-nx; port 104)
 bool VertexReadableCheckOn();  // dishonored_renut_vertex_readable_check (dishonored-nx; port 101)
 bool Clamp7e3On();  // dishonored_renut_clamp_7e3 (dishonored-nx; port 106)
-bool DmcWideAlphaOn();  // dmc_renut_target_wide_alpha (dmc_devil-nx, DMC-11; with blur_renut_target_bias_rgb, off)
+[[gnu::always_inline]] inline bool DmcWideAlphaOn() { return Ult().dmc_wide_alpha; }  // dmc_renut_target_wide_alpha (dmc_devil-nx, DMC-11; with blur_renut_target_bias_rgb, off)
 }  // namespace banjo::renut_gpu

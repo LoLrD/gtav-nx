@@ -676,7 +676,7 @@ namespace plume {
     }
 
     Deko3DBuffer::~Deko3DBuffer() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(1);  // banjo-nx (2026-11-21, the core-3 command stage)
         if (block) {
             {
                 std::lock_guard<std::mutex> lock(device->bufferMutex);
@@ -830,7 +830,7 @@ namespace plume {
     }
 
     Deko3DTexture::~Deko3DTexture() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(2);  // banjo-nx (2026-11-21, the core-3 command stage)
         if (valid && ownsMemory) {
             g_deko3dStats.imageBytes -= alloc.size;
             if (g_imagePoolMb.load(std::memory_order_relaxed) && alloc.chunk >= 0 && poolKey[0])
@@ -1124,7 +1124,7 @@ namespace plume {
     }
 
     Deko3DDescriptorSet::~Deko3DDescriptorSet() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(3);  // banjo-nx (2026-11-21, the core-3 command stage)
         if (imageBlock)
             device->retire({}, imageBlock);
         if (samplerBlock)
@@ -1162,7 +1162,7 @@ namespace plume {
     // renut-ultimate (2026-11-10, port 59, from LostOdysseyRecomp ff013164; Deko3DOptions::relaxedDescriptorCounters): the
     // count and the epoch of a descriptor write. Relaxed, nothing waits for the uncached descriptor store to drain.
     static Deko3DImageTrackHook g_deko3dImageTrackHook = nullptr;  // banjo-nx (2026-11-21): Deko3DSetImageTrackHook
-    void (*g_deko3dBeforeDestroyHook)() = nullptr;  // banjo-nx (2026-11-21): plume_deko3d.h
+    void (*g_deko3dBeforeDestroyHook)(int) = nullptr;  // banjo-nx (2026-11-21): plume_deko3d.h
 
     static void noteDescriptorWrite(Deko3DDevice *device) {
         if (g_deko3dOptions.relaxedDescriptorCounters) {
@@ -1457,7 +1457,7 @@ namespace plume {
     }
 
     Deko3DQueryPool::~Deko3DQueryPool() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(4);  // banjo-nx (2026-11-21, the core-3 command stage)
         if (block)
             device->retire({}, block);
     }
@@ -2776,6 +2776,38 @@ namespace plume {
                 }
                 job->ownDksh.clear();  // gone from the file (a failed write): compiled as any other
             }
+            // Port 564 (fnv-nx, compileRecheck): a variant another job has stored meanwhile (the same cache miss queued
+            // twice before either was done: a draw and the prebuild, or a blocking and a background job) is read, not
+            // compiled again. A background job keeps its own flags (its cap's count); it is finished as a read.
+            if ((job->async ? !job->cached : job->keyed) && g_deko3dOptions.compileRecheck && g_cacheContains &&
+                g_cacheLookup && g_cacheContains(job->request.key)) {
+                std::vector<uint8_t> cached;
+                if (g_cacheLookup(job->request.key, cached) && !cached.empty()) {
+                    g_deko3dStats.shaderCacheHits++;
+                    g_deko3dStats.compileRecheckHits++;
+                    static std::atomic<uint32_t> told{0};
+                    if (told.fetch_add(1, std::memory_order_relaxed) < 8)
+                        logf("uam: %s variant %016" PRIx64 " was compiled for another job meanwhile: read from the cache, "
+                             "not compiled again (banjo_deko3d_compile_recheck)", job->async ? "background" : "blocking",
+                             job->request.key);
+                    if (job->async) {
+                        job->ok = true;
+                        job->ownDksh = std::move(cached);
+                        finishAsync(job);  // its store finds the key there and adds nothing
+                        delete job;
+                        continue;
+                    }
+                    {
+                        std::lock_guard<std::mutex> lock(compileMutex);
+                        *job->dksh = std::move(cached);
+                        job->log->clear();
+                        job->ok = true;
+                        job->done = true;
+                    }
+                    compileDone.notify_all();
+                    continue;
+                }
+            }
             // banjo-nx (2026-10-21): a background job's text, made now from the shared one (one at a time).
             if (job->async) {
                 // banjo-nx (2026-11-01): unpacked now (Deko3DGlslSource); none: an empty text, which fails to compile.
@@ -2891,6 +2923,10 @@ namespace plume {
                 // the rest: 86 compiles in 10 minutes took 26 % of core 3 on the console.
                 continue;
             }
+            // Port 564 (compileRecheck): stored before the waiting thread wakes, so the same miss queued again behind it
+            // finds it (above). loadVariant then stores nothing.
+            if (job->keyed && g_deko3dOptions.compileRecheck && r.ok && !r.dksh.empty() && g_cacheStore)
+                g_cacheStore(job->request.key, r.dksh);
             {
                 std::lock_guard<std::mutex> lock(compileMutex);
                 job->ok = r.ok;
@@ -2951,8 +2987,15 @@ namespace plume {
     }
 
     bool Deko3DDevice::compile(DkStage stage, const std::string &source, std::vector<uint8_t> &dksh, std::string &log) {
+        return compile(stage, 0, source, dksh, log);
+    }
+
+    bool Deko3DDevice::compile(DkStage stage, uint64_t key, const std::string &source, std::vector<uint8_t> &dksh,
+                               std::string &log) {
         CompileJob job;
         job.stage = stage;
+        job.request.key = key;  // port 564: 0 (the overload above): no recheck, no store on the uam thread
+        job.keyed = key != 0;
         job.source = &source;
         job.dksh = &dksh;
         job.log = &log;
@@ -2961,8 +3004,10 @@ namespace plume {
         job.urgent = t_urgentVariants;  // banjo-nx (2026-11-20): no compile rest (see the uam loop)
         // banjo-nx (2026-10-18): the waiting thread's priority, lent to the uam thread while it waits (the render
         // thread must not wait behind the game's threads for a low-priority compile).
+        // Port 591 (Theft4-NX U45): a background waiter (the prebuild worker) lends nothing (compileLendDrawOnly).
         s32 waiterPriority = 0;
-        bool lend = g_deko3dOptions.compilePriority > 0 && R_SUCCEEDED(svcGetThreadPriority(&waiterPriority, CUR_THREAD_HANDLE));
+        bool lend = (job.drawWaits || !g_deko3dOptions.compileLendDrawOnly) && g_deko3dOptions.compilePriority > 0 &&
+                    R_SUCCEEDED(svcGetThreadPriority(&waiterPriority, CUR_THREAD_HANDLE));
         const uint64_t waitStart = armTicksToNs(armGetSystemTick());
         {
             std::lock_guard<std::mutex> lock(compileMutex);
@@ -3141,7 +3186,7 @@ namespace plume {
     Deko3DGraphicsPipeline::Deko3DGraphicsPipeline() { g_graphicsPipelines.fetch_add(1, std::memory_order_relaxed); }
 
     Deko3DGraphicsPipeline::~Deko3DGraphicsPipeline() {
-        Deko3DBeforeDestroy();  // banjo-nx (2026-11-21, the core-3 command stage)
+        Deko3DBeforeDestroy(5);  // banjo-nx (2026-11-21, the core-3 command stage)
         g_graphicsPipelines.fetch_sub(1, std::memory_order_relaxed);
         if (provisional.load(std::memory_order_relaxed))
             g_deko3dProvisionalPipelines.fetch_sub(1, std::memory_order_relaxed);
@@ -3499,7 +3544,9 @@ namespace plume {
                 return nullptr;  // banjo-nx (2026-10-23): the caller does without it
             if (!have) {
                 std::string log;
-                if (!compile(shader->stage, source, dksh, log)) {
+                // Port 564 (compileRecheck): with its key; the uam thread stores it (or read it from the cache).
+                const bool recheck = g_deko3dOptions.compileRecheck && key != 0;
+                if (!compile(shader->stage, recheck ? key : 0, source, dksh, log)) {
                     g_deko3dStats.shaderCompileFailures++;
                     static std::atomic<uint32_t> logged{0};
                     if (logged.fetch_add(1) < 32)
@@ -3507,7 +3554,7 @@ namespace plume {
                 }
                 else {
                     have = true;
-                    if (g_cacheStore)
+                    if (g_cacheStore && !recheck)
                         g_cacheStore(key, dksh);
                 }
             }

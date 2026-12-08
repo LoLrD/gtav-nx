@@ -37,6 +37,13 @@
 // the zero stream's defaults (keflings_renut_missing_input_w1: w = 1) were meant (they never reach deko3d either way).
 // Port 558 (watchdogs-nx, itsv1eds/watchdogs-nx at 8b9573a9, 2026-12-03): plume's Deko3DOptions::discardClears,
 // warpScratchKB and uamMaxGlslKB (plume_deko3d.h says what each does).
+// Port 591 (Theft4-NX U45, ffaa3ac; plume's Deko3DOptions::compileLendDrawOnly says why).
+REXCVAR_DEFINE_BOOL(banjo_deko3d_compile_lend_draw_only, true, "Banjo/Renut",
+                    "deko3d: a blocking shader compile raises the uam thread to the waiting thread's priority only when "
+                    "that thread draws (the game stops for it); a background waiter (the pipeline prebuild worker) "
+                    "lends nothing (Theft4-NX: its 0x3B lent to 13 s compiles starved a game thread on the same core, "
+                    "freezes of 1-8 s). false: every blocking compile lends, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_deko3d_discard_clears, true, "Banjo/Renut",
                     "deko3d: a render target renut has just made is cleared (colour 0, depth 1) instead of keeping what "
                     "its memory held: a reused target's old tiles showed through Watch Dogs' and Far Cry 4's menus as "
@@ -53,6 +60,11 @@ REXCVAR_DEFINE_INT32(banjo_deko3d_uam_max_glsl_kb, 0, "Banjo/Renut",
                      "pipeline, as for a failed compile) instead of risking the memory uam needs for it (Watch Dogs' "
                      "600 KiB vertex shader ran the process out of memory). 0: no limit (the default)")
     .range(0, 1 << 20)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(banjo_deko3d_compile_recheck, true, "Banjo/Renut",
+                    "deko3d (port 564, fnv-nx): a shader compile a thread waits for is stored in the DKSH cache as the "
+                    "compiler finishes it, and the compiler looks there before each such compile, so the same cache "
+                    "miss asked twice at once (a draw and the prebuild) compiles once. The same code. false: as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(asura_deko3d_vtx_slot_bound, false, "Banjo/Enhancements",
                     "deko3d (from asura-nx): a vertex element on slot 16 or above (the zero stream) is made a constant "
@@ -1033,10 +1045,12 @@ void InstallShaderCache() {
   options.compileCore = Deko3DCompileCore();
   options.placeCompileThread = Deko3DCompileThreadPlacer();  // sasrt-nx (2026-11-22): sasrt_compile_threads_core -1
   options.compilePriority = Deko3DCompilePriority();
+  options.compileLendDrawOnly = REXCVAR_GET(banjo_deko3d_compile_lend_draw_only);  // port 591 (Theft4-NX U45)
   options.backgroundCompileShare = Deko3DBackgroundCompileShare();  // 2026-10-23
   options.compileWaitBoost = Deko3DCompileWaitBoostOn();  // 2026-10-23
   options.fastFirstCompile = Deko3DFastFirstCompileOn();  // port 56 (mk9-nx)
   options.discardClears = REXCVAR_GET(banjo_deko3d_discard_clears);  // port 558 (watchdogs-nx)
+  options.compileRecheck = REXCVAR_GET(banjo_deko3d_compile_recheck);  // port 564 (fnv-nx)
   options.warpScratchKB = uint32_t(std::clamp<int32_t>(REXCVAR_GET(banjo_deko3d_warp_scratch_kb), 32, 1024));
   options.uamMaxGlslKB = uint32_t(std::max<int32_t>(REXCVAR_GET(banjo_deko3d_uam_max_glsl_kb), 0));
   options.asyncCacheReads = Deko3DAsyncCacheReadsOn();     // 2026-10-23
@@ -1328,6 +1342,9 @@ std::string ReportBody(const plume::Deko3DStats &st, uint64_t compiles) {
   // sasrt-nx (2026-12-03): draws that bound a provisional pipeline, and those drawn with a generic variant still.
   r += fmt::format("; provisional pipeline binds {} ({} drawn with a generic variant still)", st.provisionalBinds.load(),
                    st.provisionalWaiting.load());
+  // Port 564 (fnv-nx): compiles another job had made meanwhile, read from the cache instead.
+  if (const uint64_t rechecks = st.compileRecheckHits.load())
+    r += fmt::format("; compiles read from the cache, another job's (banjo_deko3d_compile_recheck): {}", rechecks);
   return r;
 }
 

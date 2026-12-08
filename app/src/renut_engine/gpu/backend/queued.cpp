@@ -7,6 +7,8 @@
 #include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
 #include "renut_engine/gpu/backend/latched_switch.h"  // ssasr-nx (2026-11-27, loads batch L107)
 #include "renut_engine/gpu/backend/delta_layout_guard.h"  // port 391 (2026-11-28)
+#include "renut_engine/gpu/backend/marked_compare_rule.h"  // port 594
+#include "renut_engine/gpu/render/draw.h"  // port 601 (kanelynch-nx): kDeviceOwnDeclarationBegin / End
 
 #include <algorithm>
 #include <array>
@@ -160,6 +162,23 @@ REXCVAR_DEFINE_BOOL(banjo_renut_snapshot_deltas_verify, false, "Banjo/Enhancemen
                     "counts the draws whose rebuilt device differs from it in any byte (the 10 s \"[renut] device "
                     "snapshots\" line)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 594 (Theft4-NX U45): see ReadAlwaysCompareBits.
+REXCVAR_DEFINE_STRING(ssasr_renut_host50_always_compare, "", "Banjo/Enhancements",
+                      "ssasr_renut_host50 #2 (the marked deltas): device chunk offsets compared at every delta, as "
+                      "\"0x3140,0x3180\" (Theft4-NX's GTA IV): the chunks a game changes with no mark, which the sparse "
+                      "check would otherwise find and turn the marked compare off for the run. Empty: none")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 594 (BigTheftNX-4 beta 1, Theft4-NX's U45 session 1: its PGO training run lost the marked compare to a third
+// unmarked chunk, 0x3100, the texture words): see MarkMissed.
+REXCVAR_DEFINE_INT32(ssasr_renut_host50_learn_chunks, 0, "Banjo/Enhancements",
+                     "ssasr_renut_host50 #2 (the marked deltas): a chunk the sparse check finds changed with no mark "
+                     "joins the chunks compared at every delta, up to this many, instead of turning the marked compare "
+                     "off for the run (past that many: off, as before). Each new such chunk can be a delta behind for up "
+                     "to ssasr_renut_host50_mark_check deltas before it is found, so 0 (off) by default: a port that loses "
+                     "its marked compare to a few chunks (the warning names them) lists them in "
+                     "ssasr_renut_host50_always_compare first")
+    .range(0, 16)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // banjo-nx (2026-10-20, from futari-nx's futari_renut_deferred_chain): see QueueDeferredDraw.
 REXCVAR_DEFINE_BOOL(banjo_renut_deferred_chain, false, "Banjo/Enhancements",
                     "Renut's renderer (banjo_renut_snapshot_deltas): a Begin*Vertices draw joins the delta chain too "
@@ -207,6 +226,16 @@ struct DrawCapture {
   // rebase's device whose shadow copy is still to be made): the submit worker finishes it (FinishStagedCapture) before
   // the render thread sees it, and clears it. In the padding after 'narrowed', on the line the draw writes anyway.
   bool staged = false;
+  // pgr4-nx (2026-12-05, the user's 24 h render-thread task): 'held' and 'big' measured on the game thread when the
+  // capture is queued (CapturePool::Measure), its vectors' lines there still in that core's cache; the render thread's
+  // Give then reads these two instead of the four vectors' capacities (37 % of Give's console samples on that read,
+  // again in KeepLocked's IsBig 32 captures later). A capture queued another way is measured in Give as before.
+  // Here, on the line RunCaptureItem reads first ('binding', 'snapshot', 'narrowed'), not after the clear's and
+  // resolve's arguments: there the game thread's write in Measure left Give a line from the other core to wait for
+  // ('measured' was the render thread's most sampled line, 1.3 % of it, in the batch 5 console profile).
+  bool big = false;
+  bool measured = false;
+  u32 held = 0;  // bangaio-nx (2026-10-29): the bytes it holds, set when it goes back to the pool (CapturePool::Give)
   std::vector<u8> vertices, indices;
   // blur-nx (2026-11-10, port 76; its key 215: blur_renut_stack_surface_headers): the headers of the stack surfaces bound
   // as targets when this draw, clear or resolve was captured (render/surfaces.h); count 0 nearly always.
@@ -226,7 +255,6 @@ struct DrawCapture {
   d3d::TextureFetchConstant dest_format{};
   u32 resolve_targets[kResolveTargetWords] = {};  // blur-nx (2026-11-13, M-35): a resolve's device words (draw.h)
   float clear_viewport[4] = {};                    // blur-nx (2026-11-13, #55): a clear's viewport (draw.h)
-  u32 held = 0;  // bangaio-nx (2026-10-29): the bytes it holds, set when it goes back to the pool (CapturePool::Give)
   // blur-nx (2026-11-13, #13, banjo_renut_deferred_narrow): a narrowed whole capture's device (allocated once per
   // pooled capture, not initialised: a narrowed capture writes every byte the render thread reads).
   std::unique_ptr<u8[]> narrow;
@@ -258,6 +286,14 @@ bool DeltasVerifyOn();
 std::atomic<uint64_t> g_pool_new{0}, g_pool_deleted{0};
 class CapturePool {
 public:
+  // pgr4-nx (2026-12-05): see DrawCapture::measured.
+  static void Measure(DrawCapture &c) {
+    if (banjo::renut_gpu::g_ab_off_plain == 245) [[unlikely]]  // A/B 245: measured in Give, as before
+      return;
+    c.held = HeldBytes(c);
+    c.big = IsBig(c);
+    c.measured = true;
+  }
   // bangaio-nx (2026-10-29): room for the most the pool keeps, so that no push under the lock reallocates.
   CapturePool() {
     free_.reserve(kMaxFreeSmall);
@@ -389,24 +425,30 @@ public:
       const bool binding_reset = ::rex::LatchedFlag(binding_reset_latch, [&] { return bool(REXCVAR_GET(deadpool_capture_binding_reset)); });
       if (binding_reset)
         capture->binding = 0;  // deadpool-nx: an undrawn capture's LastBindingOf answer
-      capture->held = HeldBytes(*capture);  // its lines are this thread's now: not read again under the lock
+      if (!capture->measured) {  // pgr4-nx (2026-12-05): measured when queued, else here as before
+        capture->held = HeldBytes(*capture);  // its lines are this thread's now: not read again under the lock
+        capture->big = IsBig(*capture);
+      }
+      capture->measured = false;  // measured again when it is next queued
       if (CaptureBatchesOn() && render_thread) {
-        std::vector<DrawCapture *> &given = render_given_;
-        given.push_back(capture);
+        // pgr4-nx (2026-12-05): its size and kind kept beside it, read here on the line the draw read: KeepLocked, 32
+        // draws later, read them from each capture again (a line long gone from the cache by then).
+        std::vector<Given> &given = render_given_;
+        given.push_back({capture, capture->held, capture->big});
         if (given.size() < kBatch)
           return;
         const bool small = SmallCapturesOn();  // its guard and the A/B word read once, not under the lock a capture
         {
           std::lock_guard lock(mutex_);
-          for (DrawCapture *&c : given) {
-            if (KeepLocked(c, small))
-              c = nullptr;
+          for (Given &g : given) {
+            if (KeepLocked(g.capture, g.held, g.big, small))
+              g.capture = nullptr;
           }
         }
-        for (DrawCapture *c : given) {
-          if (c)
+        for (const Given &g : given) {
+          if (g.capture)
             g_pool_deleted.fetch_add(1, std::memory_order_relaxed);  // ssasr-nx (the malloc census)
-          delete c;
+          delete g.capture;
         }
         given.clear();
         return;
@@ -414,7 +456,7 @@ public:
       const bool small = SmallCapturesOn();
       {
         std::lock_guard lock(mutex_);
-        if (KeepLocked(capture, small))
+        if (KeepLocked(capture, capture->held, capture->big, small))
           return;
       }
     }
@@ -448,17 +490,18 @@ private:
                (DeltasVerifyOn() ? c.verify.capacity() : 0) + (c.narrow ? d3d::kDeviceSnapshotSize : 0));  // M7
   }
   // Under mutex_; 'small': SmallCapturesOn().
-  bool KeepLocked(DrawCapture *c, bool small) {
+  // pgr4-nx (2026-12-05): 'c_held' and 'c_big', its measured size and kind (Give), passed in, not read from it.
+  bool KeepLocked(DrawCapture *c, u32 c_held, bool c_big, bool small) {
     // ssasr-nx (2026-11-27, batch 5 N23): a capture holding a big buffer to big_ (its bytes count toward the same cap).
-    const bool big = ::ssasr::host50::On(::ssasr::host50::N(23)) && IsBig(*c);
+    const bool big = ::ssasr::host50::On(::ssasr::host50::N(23)) && c_big;  // pgr4-nx: measured (Give)
     std::vector<DrawCapture *> &list = big ? big_ : free_;
     std::vector<u32> &held = big ? big_held_ : free_held_;
     const size_t count = free_.size() + big_.size();
-    if (small ? count >= kMaxFreeSmall || held_ + c->held > MaxHeldBytes() : count >= kMaxFree)
+    if (small ? count >= kMaxFreeSmall || held_ + c_held > MaxHeldBytes() : count >= kMaxFree)
       return false;
     list.push_back(c);
-    held.push_back(c->held);
-    held_ += c->held;
+    held.push_back(c_held);
+    held_ += c_held;
     return true;
   }
   // ssasr-nx (2026-11-27, loads batch L93): a capture leaving the pool emptied of the last draw's vertices and narrowed
@@ -494,7 +537,12 @@ private:
   std::vector<u32> big_held_;       // their bytes, in the same order
   size_t held_ = 0;             // their sum
   std::vector<DrawCapture *> chain_taken_;   // banjo-nx (from sa2-nx): under g_delta.mutex
-  std::vector<DrawCapture *> render_given_;  // banjo-nx (from sa2-nx): the render thread's
+  struct Given {  // pgr4-nx (2026-12-05): a given-back capture with its measured size and kind (Give)
+    DrawCapture *capture;
+    u32 held;
+    bool big;
+  };
+  std::vector<Given> render_given_;  // banjo-nx (from sa2-nx): the render thread's
 };
 CapturePool g_capture_pool;
 
@@ -1221,6 +1269,7 @@ bool StagingOn();                    // (the same)
                                            &FinishStagedCapture);
     return;
   }
+  CapturePool::Measure(*capture);  // pgr4-nx (2026-12-05): its lines are this thread's now
   // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_prefetch_next): the capture and its device bytes, written on the game thread's core,
   // are fetched into the render thread's cache while it does the item before this one.
   render_thread::QueuePrefetchedPlain(capture, capture->narrowed ? capture->narrow.get() : capture->state.data(),
@@ -1236,6 +1285,7 @@ bool StagingOn();                    // (the same)
                                            &FinishStagedCapture);
     return;
   }
+  CapturePool::Measure(*capture);  // pgr4-nx (2026-12-05)
   render_thread::QueuePrefetchedPlain(capture, capture->state.data(), &RunCaptureItem, capture);
 }
 
@@ -1719,6 +1769,115 @@ constexpr TouchBitTable MakeTouchBitTable() {
 constexpr TouchBitTable kTouchBit = MakeTouchBitTable();
 static_assert(std::popcount(kTouchBit.short_bits & kReadTouchBits) <= 1);
 
+// Port 594 (Theft4-NX U45, ffaa3ac, its t4_marked_tail_compare; made general): the device chunks a port's game changes
+// with no setter mark or dirty tag, compared at every marked delta. Theft4's GTA IV writes its viewport chunk (0x3140)
+// inline and changes 0x3180 (scissor, shaders, predication) unmarked: every console run lost the marked deltas within
+// a minute to the sparse check's miss on one of the two, and compared the whole device at every draw after
+// (Lines64DifferMask 8.9 % of its game render thread). The check's warning ("device chunk +N (0xN) changed with no
+// mark") names the offsets to list here. Only read chunks are taken (another offset: a warning, left out).
+static_assert(kReadTouchBits != ~uint64_t(0), "UINT64_MAX marks the always-compare bits as not read yet");
+uint64_t ReadAlwaysCompareBits() {
+  const std::string text = REXCVAR_GET(ssasr_renut_host50_always_compare);
+  const uint64_t bits = marked_compare::ParseBits(text, kTouchBit.at, kReadTouchBits, [](const std::string &item) {
+    RGPU_WARN("[renut] ssasr_renut_host50_always_compare: \"{}\" is not a read chunk's device offset: left out", item);
+  });
+  if (bits)
+    RGPU_INFO("[renut] ssasr_renut_host50_always_compare: {} chunks compared at every marked delta (touch bits "
+                "{:016X})", std::popcount(bits), bits);
+  return bits;
+}
+std::atomic<uint64_t> g_always_compare_bits{UINT64_MAX};  // UINT64_MAX: not read yet
+std::atomic<uint64_t> g_learned_compare{0};  // ssasr_renut_host50_learn_chunks (MarkMissed)
+[[gnu::always_inline]] inline uint64_t AlwaysCompareBits() {
+  uint64_t v = g_always_compare_bits.load(std::memory_order_relaxed);
+  if (v == UINT64_MAX) [[unlikely]] {
+    v = ReadAlwaysCompareBits();  // (a late latch on two threads: the same value)
+    g_always_compare_bits.store(v, std::memory_order_relaxed);
+  }
+  return v | g_learned_compare.load(std::memory_order_relaxed);
+}
+// Port 601 (kanelynch-nx, 9d5186f, 2026-12-07, its base handoff; renut_marked_deltas_own_declaration): the XDK's
+// SetFVF is guest code (no hook, no setter mark). It builds its declaration inside the device (render/draw.h
+// kDeviceOwnDeclarationBegin / End, culdcept-nx's port 213), writes the FVF word next to it, and points the declaration
+// word at it with plain stores. The marked compare's check then found a chunk changed with no mark (Kane & Lynch: +0x2FC0,
+// about a minute into every run; a PC hardware watchpoint named the XDK's SetFVF) and turned the marked compare off for
+// the rest of the run. Now those chunks (the declaration's and the declaration word's) count as tagged once the
+// declaration word has pointed at the device's own declaration, for the rest of the run (a SetVertexDeclaration can
+// follow a SetFVF before any draw). A check that finds a change only in them before that turns this on instead of the
+// marks off. Exact: more chunks compared, never fewer. A game that never uses SetFVF pays one compare of a word a draw.
+REXCVAR_DEFINE_BOOL(renut_marked_deltas_own_declaration, true, "Renut",
+                    "The marked device compare (ssasr_renut_host50 #2) also compares the device's own vertex "
+                    "declaration (the XDK's SetFVF writes it with no setter mark) once a draw has used it, instead of "
+                    "turning the marked compare off at the first such change. false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+constexpr uint64_t MakeOwnDeclarationBits() {
+  uint64_t m = 0;
+  for (u32 b = 0; b < 64; ++b) {
+    const u32 i = TouchBitChunk(b);
+    if (i >= kDeltaChunks)
+      continue;
+    const u32 at = DeltaChunkOffset(i), end = at + DeltaChunkSize(i);
+    const bool declaration = at < kDeviceOwnDeclarationEnd && end > kDeviceOwnDeclarationBegin;
+    const bool word = at <= d3d::kDeviceOffsetVertexDeclaration && d3d::kDeviceOffsetVertexDeclaration + 4 <= end;
+    if (declaration || word)
+      m |= uint64_t(1) << b;
+  }
+  return m & kReadTouchBits;
+}
+constexpr uint64_t kOwnDeclarationBits = MakeOwnDeclarationBits();
+static_assert(std::popcount(kOwnDeclarationBits) >= 2 && std::popcount(kOwnDeclarationBits) <= 7,
+              "the own declaration's chunks and the declaration word's are read touch chunks");
+std::atomic<bool> g_own_declaration_seen{false};
+std::atomic<uint64_t> g_own_declaration_learned{0};
+std::atomic<int8_t> g_own_declaration_latch{0};
+[[gnu::always_inline]] inline bool OwnDeclarationOn() {
+  return ::rex::LatchedFlag(g_own_declaration_latch,
+                            [] { return bool(REXCVAR_GET(renut_marked_deltas_own_declaration)); });
+}
+// The chunks to count as tagged at this draw.
+[[gnu::always_inline]] inline uint64_t OwnDeclarationBits(const u8 *bytes, u32 device_va) {
+  if (!OwnDeclarationOn())
+    return 0;
+  if (g_own_declaration_seen.load(std::memory_order_relaxed))
+    return kOwnDeclarationBits;
+  u32 word;
+  std::memcpy(&word, bytes + d3d::kDeviceOffsetVertexDeclaration, 4);
+  if (__builtin_bswap32(word) != device_va + kDeviceOwnDeclarationBegin)
+    return 0;
+  g_own_declaration_seen.store(true, std::memory_order_relaxed);
+  RGPU_INFO("[renut] marked compare: the device's own vertex declaration (SetFVF's) is in use; its chunks are compared "
+            "at every draw from now on (renut_marked_deltas_own_declaration)");
+  return kOwnDeclarationBits;
+}
+// A check's miss in one of those chunks before a draw used it: learnt, not a failure of the marks.
+bool OwnDeclarationLearn(u32 b) {
+  if (!OwnDeclarationOn() || !((kOwnDeclarationBits >> b) & 1))
+    return false;
+  g_own_declaration_seen.store(true, std::memory_order_relaxed);
+  if (g_own_declaration_learned.fetch_add(1, std::memory_order_relaxed) == 0)
+    RGPU_INFO("[renut] marked compare: a change in the device's own vertex declaration found by a check; its chunks are "
+              "compared at every draw from now on (renut_marked_deltas_own_declaration)");
+  return true;
+}
+
+// Port 594 (BigTheftNX-4 beta 1): a chunk the sparse check found changed with no mark (touch bit 'bit'; the delta that
+// found it takes it already). With ssasr_renut_host50_learn_chunks N > 0 it is compared at every delta from now on while
+// at most N are learnt; otherwise (or past N) the marked compare goes off for the run, as before. Port 601's own
+// declaration chunks first: those are learnt whatever N is.
+void MarkMissed(u32 bit, uint64_t marked) {
+  if (OwnDeclarationLearn(bit))
+    return;
+  static const int32_t learn = REXCVAR_GET(ssasr_renut_host50_learn_chunks);  // (a miss is rare: the guard's cost too)
+  if (learn > 0) {
+    const uint64_t b = uint64_t(1) << bit;
+    if (marked_compare::LearnFits(g_learned_compare.fetch_or(b, std::memory_order_relaxed), b, learn)) {
+      ::ssasr::host50::MarksMissed(kTouchBit.at[bit], marked, true);
+      return;
+    }
+  }
+  ::ssasr::host50::MarksMissed(kTouchBit.at[bit], marked);
+}
+
 // The chunks of 'bits' that differ from the shadow, as touch bits: every line asked for first, then the compares.
 [[gnu::always_inline]] inline uint64_t DifferingChunks(uint64_t bits, const u8 *bytes, const u8 *shadow, bool neon) {
   for (uint64_t m = bits; m; m &= m - 1) {
@@ -1779,7 +1938,8 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
   marks = 0;
   const uint64_t tag_states = uint64_t(device->m_Pending[2]), tag_fetch = uint64_t(device->m_Pending[3]),
                  tag_misc = uint64_t(device->m_Pending[4]);
-  const uint64_t tagged = native::TagChunks(tag_states, tag_fetch, tag_misc) & kReadTouchBits;
+  const uint64_t tagged = (native::TagChunks(tag_states, tag_fetch, tag_misc) & kReadTouchBits) |
+                          OwnDeclarationBits(bytes, device_va);  // port 601
   const uint64_t vs = c.vs | uint64_t(device->m_Pending[0]);
   const uint64_t ps = c.ps | uint64_t(device->m_Pending[1]);
   c.vs = c.ps = 0;
@@ -1787,7 +1947,8 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
     mask = 0;
   const bool blind = h50::On(45);
   const uint64_t blind_take = blind ? touched : 0;
-  const uint64_t compare = (tagged | touched) & ~blind_take;
+  const uint64_t always = AlwaysCompareBits();  // port 594 (ssasr_renut_host50_always_compare)
+  const uint64_t compare = (tagged | touched | always) & ~blind_take;
   uint64_t take = blind_take | DifferingChunks(compare, bytes, c.shadow, neon);
   // The check: the chunks nothing named compared too (each a change the marks missed: taken, and counted).
   const int every = h50::MarkCheckEvery();
@@ -1796,9 +1957,9 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
     g_marked_deltas = 0;
     if (h50::CensusOn())
       h50::Add(h50::kMarkChecks);
-    const uint64_t missed = DifferingChunks(kReadTouchBits & ~(tagged | touched), bytes, c.shadow, neon);
+    const uint64_t missed = DifferingChunks(kReadTouchBits & ~(tagged | touched | always), bytes, c.shadow, neon);
     for (uint64_t m = missed; m; m &= m - 1)
-      h50::MarksMissed(kTouchBit.at[std::countr_zero(m)], tagged | touched);
+      MarkMissed(u32(std::countr_zero(m)), tagged | touched);  // port 594
     take |= missed;
   }
   if (h50::CensusOn())
@@ -2004,15 +2165,17 @@ bool StagingOn() {
   marks = 0;
   const uint64_t st = uint64_t(device->m_Pending[2]), ft = uint64_t(device->m_Pending[3]),
                  mt = uint64_t(device->m_Pending[4]);  // (N18's census reads them after the clear below)
-  const uint64_t tagged = native::TagChunks(st, ft, mt) & kReadTouchBits;
+  const uint64_t tagged =
+      (native::TagChunks(st, ft, mt) & kReadTouchBits) | OwnDeclarationBits(bytes, device_va);  // port 601
   const uint64_t vs = c.vs | uint64_t(device->m_Pending[0]);
   const uint64_t ps = c.ps | uint64_t(device->m_Pending[1]);
   c.vs = c.ps = 0;
   for (auto &mask : device->m_Pending)
     mask = 0;
   const uint64_t blind_take = h50::On(45) ? touched : 0;
+  const uint64_t always = AlwaysCompareBits();  // port 594 (ssasr_renut_host50_always_compare)
   StageHeader sh;
-  sh.compare = (tagged | touched) & ~blind_take;
+  sh.compare = (tagged | touched | always) & ~blind_take;
   sh.blind = blind_take;
   const int every = h50::MarkCheckEvery();
   bool check_draw = false;
@@ -2020,7 +2183,7 @@ bool StagingOn() {
     g_marked_deltas = 0;
     if (h50::CensusOn())
       h50::Add(h50::kMarkChecks);
-    sh.check = kReadTouchBits & ~(tagged | touched);
+    sh.check = kReadTouchBits & ~(tagged | touched | always);
     check_draw = true;
   }
   sh.vs = vs;
@@ -2182,7 +2345,7 @@ void FinishStagedWithLog(DrawCapture *capture, const StageHeader &sh) {
     if (differs) {
       take |= uint64_t(1) << b;
       if ((sh.check >> b) & 1)
-        h50::MarksMissed(at, sh.marked);
+        MarkMissed(b, sh.marked);  // port 594
     }
   }
   uint64_t taken_groups[2] = {0, 0};
@@ -2292,7 +2455,7 @@ void FinishStagedCapture(void *arg) {
       if (differs) {
         take |= uint64_t(1) << b;
         if ((sh.check >> b) & 1)
-          h50::MarksMissed(at, sh.marked);
+          MarkMissed(b, sh.marked);  // port 594
       }
     }
     in += csize;

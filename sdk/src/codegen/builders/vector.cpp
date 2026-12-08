@@ -1280,7 +1280,9 @@ bool build_vsrw(BuilderContext& ctx) {
 
 bool build_vspltb(BuilderContext& ctx) {
   // NOTE: accounting for full vector reversal here
-  uint32_t perm = 15 - ctx.insn.operands[2];
+  // kanelynch-nx (2026-12-04): only UIMM's low 4 bits select the byte (the field's other bits are reserved and the
+  // hardware ignores them), as for vsplth / vspltw below.
+  uint32_t perm = 15 - (ctx.insn.operands[2] & 15);
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
       "simde_mm_shuffle_epi8(simde_mm_load_si128((simde__m128i*){}.u8), "
@@ -1291,7 +1293,7 @@ bool build_vspltb(BuilderContext& ctx) {
 
 bool build_vsplth(BuilderContext& ctx) {
   // NOTE: accounting for full vector reversal here
-  uint32_t perm = 7 - ctx.insn.operands[2];
+  uint32_t perm = 7 - (ctx.insn.operands[2] & 7);  // kanelynch-nx: UIMM's low 3 bits
   perm = (perm * 2) | ((perm * 2 + 1) << 8);
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u16, "
@@ -1327,7 +1329,9 @@ bool build_vspltish(BuilderContext& ctx) {
 
 bool build_vspltw(BuilderContext& ctx) {
   // NOTE: accounting for full vector reversal here
-  uint32_t perm = 3 - ctx.insn.operands[2];
+  // kanelynch-nx (2026-12-04): UIMM's low 2 bits select the word; the field's upper bits are reserved and ignored by
+  // the VMX unit. Kane & Lynch has `vspltw v8,v8,15` (word 3); 3 - 15 gave pshufd an immediate of -12 (a build error).
+  uint32_t perm = 3 - (ctx.insn.operands[2] & 3);
   perm |= (perm << 2) | (perm << 4) | (perm << 6);
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u32, "

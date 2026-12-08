@@ -128,6 +128,16 @@ REXCVAR_DEFINE_STRING(renut_post_process_precision, "High", "Nuts&Bolts/Graphics
                       "uses 16 bits.")
     .allowed({"Game", "High"});
 
+// Port 598 (BigTheftNX-4 beta 2, its LU1, U51; console-proven there: the measured luminance 1.0-7.0 at 540/648 lines
+// where it was 0): see SurfaceRenderScale.
+REXCVAR_DEFINE_BOOL(renut_msaa_view_grid_scale, true, "Renut",
+                    "A 4x (2x) colour surface whose sample grid (2x2 / 1x2 pixels a pixel: port 76's sample-grid alias) "
+                    "is a post-processing buffer takes that buffer's scale (1x) instead of the scene's, so the alias is "
+                    "found at any render scale: below 720 lines (dynamic resolution) or at a docked internal height GTA "
+                    "IV's luminance views were resolved from images nothing draws, its measured luminance read 0 and the "
+                    "picture washed out white. false: the scene's scale, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace renut::gpu {
 
 namespace {
@@ -226,12 +236,20 @@ bool Fixed16IntegerTarget(u32 color_info) {
 }
 
 RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution) {
-  if ((u32(desc.SurfaceInfo) >> 16) & 3)
-    return resolution;  // multisampled: the scene's
-  if (!d3d::IsDepthFormat(desc.Format) && Fixed16IntegerTarget(u32(desc.ColorInfo)))
-    return {};
   const u32 width = d3d::SurfaceWidth(desc.Size);
   const u32 height = d3d::SurfaceHeight(desc.Size);
+  if (const u32 msaa = (u32(desc.SurfaceInfo) >> 16) & 3) {
+    // Port 598 (BigTheftNX-4's LU1): SampleGridAliasLocked keys the grid's single-sampled target on the scale code, and
+    // the post-processing buffers stay at 1x: a view over one (GTA IV's 160x90 and 20x20 luminance views over its
+    // 320x180 and 80x45 targets) at the scene's code (4 or 6 below / above 720 lines) never found it. The grid: 2x2
+    // pixels a pixel at 4x (msaa 2), 1x2 at 2x (msaa 1), as SampleGridAliasLocked reads the pitch. At code 0 a no-op.
+    static const bool grid_scale = REXCVAR_GET(renut_msaa_view_grid_scale);
+    if (grid_scale && msaa <= 2 && IsPostProcessBuffer(desc, msaa == 2 ? width * 2 : width, height * 2))
+      return {};
+    return resolution;  // multisampled: the scene's
+  }
+  if (!d3d::IsDepthFormat(desc.Format) && Fixed16IntegerTarget(u32(desc.ColorInfo)))
+    return {};
   if (IsShadowMap(desc, width, height))
     return g_latched.shadow_follows_resolution ? resolution : g_latched.shadow_scale;
   if (g_latched.full_ambient_occlusion && IsAmbientOcclusion(desc, width, height))

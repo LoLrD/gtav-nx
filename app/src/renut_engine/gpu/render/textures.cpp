@@ -2315,6 +2315,40 @@ void DropParkedTexturesLocked() {
   while (!g_parked.empty())
     UnparkAtLocked(g_parked.size() - 1, true);
 }
+
+// Port 599 (BigTheftNX-4 beta 1, Theft4-NX's U46 TX1): with the bindless table three quarters full (and memory fine)
+// every texture not bound for kColdFrames / kEvictIdleFrames went at once: Theft4's U45 console session released
+// 4,972 / 5,005 / 4,509 / 5,253 host textures in four bursts ~4 minutes apart, and those back in view were made again
+// from guest memory on the render thread (hitches). With the key only the least recently bound go, as many as bring the
+// table down to five eighths (the next check sees the slots given back); BigTheftNX-4's runs then released ~1,050 at a
+// time. Memory pressure keeps the old rule (every one): there memory, not the table, is short.
+REXCVAR_DEFINE_BOOL(renut_texture_evict_lru, true, "Renut",
+                    "With the bindless texture table three quarters full, release the least recently bound idle host "
+                    "textures only, down to five eighths of the table, instead of every idle one at once (Theft4-NX: "
+                    "~5,000 a time, made again on the render thread when back in view). false: all of them, as before");
+namespace {
+constexpr uint32_t kEvictTargetSlots = kTextureDescriptorCount * 5 / 8;
+// Keeps in 'list' only the least recently bound entries, as many as bring the table to kEvictTargetSlots (one at least).
+void KeepOldestForTable(std::vector<u32> &list) {
+  static const bool lru = REXCVAR_GET(renut_texture_evict_lru);
+  if (!lru || list.empty())
+    return;
+  const uint32_t in_use = Video::TextureSlotsInUseLocked();
+  const size_t need = in_use > kEvictTargetSlots ? size_t(in_use - kEvictTargetSlots) : 1;
+  if (list.size() <= need)
+    return;
+  std::vector<std::pair<uint64_t, u32>> aged;  // (the frame it was last bound in, its address): one lookup each
+  aged.reserve(list.size());
+  for (u32 va : list) {
+    const auto it = g_textures.find(va);
+    aged.emplace_back(it != g_textures.end() && it->second ? it->second->used_frame : 0, va);
+  }
+  std::nth_element(aged.begin(), aged.begin() + std::ptrdiff_t(need), aged.end());
+  list.resize(need);
+  for (size_t i = 0; i < need; ++i)
+    list[i] = aged[i].second;
+}
+}  // namespace
 void EvictIdleTexturesLocked() {
   const bool slots = Video::TextureSlotsInUseLocked() >= kEvictPressureSlots;
   GpuMemoryUsage memory;
@@ -2344,6 +2378,8 @@ void EvictIdleTexturesLocked() {
     if (!t || g_frame - t->used_frame >= limit)
       idle.push_back(va);
   }
+  if (slots)
+    KeepOldestForTable(idle);  // port 599 (renut_texture_evict_lru): the table only (memory: every one)
   for (u32 va : idle) {
     if (auto it = g_textures.find(va); it != g_textures.end())
       CountRtRelease(it->second.get(), g_rt_released_idle);  // blur-nx (2026-11-17, audit #5)
@@ -2428,6 +2464,8 @@ void EvictColdTexturesLocked(uint64_t reserve, bool force = false) {
     if (!t || g_frame - t->used_frame >= limit)
       cold.push_back(va);
   }
+  if (slots && !force)
+    KeepOldestForTable(cold);  // port 599: the table only (slots is false whenever memory decided; force: every one)
   for (u32 va : cold) {
     if (auto it = g_textures.find(va); it != g_textures.end())
       CountRtRelease(it->second.get(), g_rt_released_cold);  // blur-nx (2026-11-17, audit #5)
@@ -2699,6 +2737,40 @@ void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout la
   texture->layout = layout;
 }
 
+// Port 569 (textures.h).
+TextureIntHost TextureIntHostOf(plume::RenderFormat format) {
+  using F = plume::RenderFormat;
+  switch (format) {
+  case F::R8_UNORM:
+  case F::R8G8_UNORM:
+  case F::R8G8B8A8_UNORM:
+  case F::B8G8R8A8_UNORM:
+  case F::R4G4B4A4_UNORM:
+  case F::R16_UNORM:
+  case F::R16G16_UNORM:
+  case F::R16G16B16A16_UNORM:
+    return TextureIntHost::Unorm;
+  case F::R8_SNORM:
+  case F::R8G8_SNORM:
+  case F::R8G8B8A8_SNORM:
+  case F::R16_SNORM:
+  case F::R16G16_SNORM:
+  case F::R16G16B16A16_SNORM:
+    return TextureIntHost::Snorm;
+  default:
+    return TextureIntHost::Other;
+  }
+}
+uint32_t TextureDataSources(plume::RenderFormat format) {
+  if (SingleComponent(format))
+    return 0xFu;
+  if (TwoComponent(format)) {
+    static const bool repeated = REXCVAR_GET(renut_two_component_swizzle);
+    return repeated ? 0xFu : 0x3u;
+  }
+  return 0xFu;
+}
+
 TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetch, BindEffects *fx) {
   TextureBinding binding;
   binding.dimension = HostDimension(device_fetch);
@@ -2808,12 +2880,15 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     }
     binding.dimension = resolved->dimension;
     binding.slot = SlotForSwizzle(*resolved, swizzle);
+    binding.host_format = resolved->words ? plume::RenderFormat::UNKNOWN : resolved->host_format;  // port 569
     // banjo-nx (2026-10-19, banjo_deko3d_depth_handover): its content where it is.
     if (resolved->handed_from || resolved->held_current) {
       const uint32_t handed = DepthHandOverSlotLocked(
           *resolved, SwizzleMapping(swizzle, resolved->view_swap_red_blue, resolved->host_format), fx);
-      if (handed != UINT32_MAX)
+      if (handed != UINT32_MAX) {
         binding.slot = handed;
+        binding.host_format = plume::RenderFormat::UNKNOWN;  // port 569: another image's
+      }
     }
     if (resolved->stacked) {  // ssasr-nx (2026-12-01, ssasr_cascade_layers): its slices in the cascades' array
       const uint32_t layered = CascadeLayersSlotLocked(
@@ -3057,6 +3132,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
                           DmcWantHardwareSrgbRgba8(fetch, t, depth_source != nullptr, stacked_source != nullptr));
   binding.slot = SlotForSwizzle(t, swizzle, want_srgb);
   binding.hw_srgb = want_srgb && binding.slot != t.slot;
+  binding.host_format = t.words ? plume::RenderFormat::UNKNOWN : t.host_format;  // port 569
   // banjo-nx (2026-10-19, banjo_deko3d_depth_handover): its content where it is.
   if (t.handed_from || t.held_current) {
     const uint32_t handed = DepthHandOverSlotLocked(
@@ -3064,6 +3140,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     if (handed != UINT32_MAX) {
       binding.slot = handed;
       binding.hw_srgb = false;
+      binding.host_format = plume::RenderFormat::UNKNOWN;  // port 569: another image's
     }
   }
   if (t.stacked) {  // ssasr-nx (2026-12-01, ssasr_cascade_layers): its slices in the cascades' array

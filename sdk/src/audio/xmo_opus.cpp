@@ -8,7 +8,7 @@
 #include <rex/logging.h>
 #include <rex/platform.h>
 
-#if REX_PLATFORM_SWITCH
+#if defined(REX_OPUS_LINKED)  // port 597: the Switch with switch-libopus (REX_SWITCH_OPUS, the default)
 #include <opus.h>
 #else
 #include <rex/platform/dynlib.h>
@@ -16,7 +16,7 @@
 
 namespace rex::audio::xmo_opus {
 
-#if REX_PLATFORM_SWITCH
+#if defined(REX_OPUS_LINKED)  // port 597
 
 struct Decoder {
   OpusDecoder* d;
