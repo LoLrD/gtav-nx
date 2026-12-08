@@ -27,6 +27,7 @@
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/log.h"
+#include "gtav/menu/switch_controller.h"
 
 #include <atomic>
 #include <condition_variable>  // port 171
@@ -940,6 +941,11 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
     ::renut::gpu::host_batch::NoteUpload(t.guest_va, t.width, t.height, uint32_t(t.guest_format), bytes);
   }
   FlushResolveMipsLocked(t);  // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips): from the level 0 the resolves left
+  const bool controller_picture = fetch.Dimension() != TextureDimension::Tex3D && t.depth == 1 && !t.stacked &&
+                                  t.info.host == plume::RenderFormat::BC3_UNORM && !t.info.decoded_blocks &&
+                                  gtav::menu::SwitchControllerCandidate(t.width, t.height);
+  defer_read = defer_read && !controller_picture;
+  std::array<gtav::menu::PictureLevel, 16> picture_levels;
   // banjo-nx (2026-10-19, render-thread proposal 1): the interval the guest bytes are read in: now, or at the next
   // kick's flush (FlushTextureFillsLocked, right after FlushVertexFillsLocked starts a new interval; a later one is
   // only more cautious).
@@ -1005,6 +1011,8 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
         g_pending_fills.push_back({t.info, fetch, src, blocks_w, blocks_h, d, dst, row_pitch, slice_pitch});
       else
         ReadLevelParallel(t.info, fetch, src, blocks_w, blocks_h, d, dst, row_pitch, slice_pitch);  // port 171
+      if (controller_picture && level < picture_levels.size())
+        picture_levels[level] = {dst, row_pitch, blocks_w, blocks_h};
       if (zero_check && !any_zero)  // dishonored-nx (port 104): the level's storage (a packed tail's: the tail)
         any_zero = GuestLevelZero(src.base, size_t(src.pitch_blocks) * src.height_blocks * t.info.guest_block_bytes *
                                                 std::max(1u, layout.depth));
@@ -1051,6 +1059,9 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
       }
     }
   }
+  if (controller_picture)
+    gtav::menu::DrawSwitchController(picture_levels.data(),
+                                     std::min<uint32_t>(t.mip_levels, uint32_t(picture_levels.size())));
   // dishonored-nx (2026-10-31, dishonored_renut_zero_level_recheck; port 104): a tiled upload with an all-zero level: its
   // whole guest data is hashed now and watched (BindTextureLocked) until it changes.
   const bool was_zero = t.zero_levels;

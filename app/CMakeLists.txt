@@ -236,6 +236,7 @@ set(RENUT_SOURCES
     src/gtav/menu/read_patches.cpp
     src/gtav/menu/rpf.cpp
     src/gtav/menu/switch_buttons.cpp
+    src/gtav/menu/switch_controller.cpp
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)
     src/gamer_picture.cpp  # pokersmash-nx (2026-11-25): the gamer picture from a Switch user's icon (keys off here)
     src/shader_prep_screen.cpp  # S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
@@ -328,6 +329,12 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/gtav_defaults.h.in"
 target_include_directories(renut PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gtav_config")
 target_include_directories(renut PRIVATE "${REXSDK_DIR}/thirdparty")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gtav_defaults.toml")
+set(GTAV_SWITCH_CONTROLLER_PNG "${CMAKE_CURRENT_SOURCE_DIR}/art/switch_controller.png")
+file(READ "${GTAV_SWITCH_CONTROLLER_PNG}" _gtav_png_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _gtav_png_hex "${_gtav_png_hex}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gtav_config/switch_controller_png.h"
+     "#pragma once\nstatic const unsigned char kSwitchControllerPng[] = {${_gtav_png_hex}};\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GTAV_SWITCH_CONTROLLER_PNG}")
 
 # GPU_PLUGINS stages the emulated-GPU backend (rexgpu-xenos.dll) next to the exe.
 # It is only used when the gpu_plugin cvar is "xenos"; empty means no GPU at all
