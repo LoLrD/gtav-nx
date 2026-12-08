@@ -32,6 +32,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import leaf_dead_stores as lds  # noqa: E402
 
@@ -79,17 +81,19 @@ def hooked_names(names):
     found = set()
     roots = [os.path.join(lds.ROOT, 'app', 'src'), os.path.join(lds.ROOT, 'sdk', 'src'),
              os.path.join(lds.ROOT, 'sdk', 'include')]
-    for root in roots:
-        for d, _, fs in os.walk(root):
-            for f in fs:
-                if not f.endswith(('.cpp', '.h', '.hpp', '.inc', '.c')):
-                    continue
-                try:
-                    text = open(os.path.join(d, f), encoding='utf-8', errors='ignore').read()
-                except OSError:
-                    continue
-                found |= names & set(re.findall(r'\b[A-Za-z_]\w*\b', text))
+    paths = [os.path.join(d, f) for root in roots for d, _, fs in os.walk(root) for f in fs
+             if f.endswith(('.cpp', '.h', '.hpp', '.inc', '.c'))]
+    for mentioned in file_pool.pool_map(names_in, paths, names):
+        found |= mentioned
     return found
+
+
+def names_in(path, names):
+    try:
+        text = open(path, encoding='utf-8', errors='ignore').read()
+    except OSError:
+        return set()
+    return names & set(re.findall(r'\b[A-Za-z_]\w*\b', text))
 
 
 def all_functions(gen, named):
