@@ -327,7 +327,8 @@ int main(int argc, char** argv)
                 // banjo-nx (package 27): the first of the two runs around tools/renut_early_alpha.py only dumps the
                 // pixel shaders (BANJO_HLSL_DUMP_ONLY): no compile, and its cache file is thrown away.
                 const bool dumpOnly = std::getenv("BANJO_HLSL_DUMP_ONLY") != nullptr;
-                if (!hlslDumpDir.empty() && (recompiler.isPixelShader || !dumpOnly))
+                static const bool dumpVertex = std::getenv("GTAV_HLSL_DUMP_VERTEX") != nullptr;
+                if (!hlslDumpDir.empty() && (recompiler.isPixelShader || !dumpOnly || dumpVertex))
                 {
                     auto path = std::filesystem::path(hlslDumpDir) /
                         (shader.sourceName.empty()
