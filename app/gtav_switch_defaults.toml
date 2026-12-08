@@ -213,3 +213,5 @@ banjo_renut_stream_redeem = false
 switch_perf_count_calls = false
 kernel_handle_lookup_striped = true
 kernel_critsec_direct_futex = true
+gtav_audio_reverb = false
+gtav_audio_kill_reverb_buses = true
