@@ -279,10 +279,10 @@ bool ReXApp::SetupEnvironment() {
     REXLOG_ERROR("CONFIG NOT LOADED (every setting in it ignored): {}", rex::cvar::LastConfigError());
   else if (std::filesystem::exists(config_path_))
     REXLOG_INFO("Loaded config: {}", config_path_.string());
-  if (!toml_roots_said.empty())  // port 565
-    REXLOG_INFO("Data roots from the config file (config_toml_data_roots):{}", toml_roots_said);
   else
     REXLOG_INFO("No config file at {}: defaults", config_path_.string());
+  if (!toml_roots_said.empty())  // port 565
+    REXLOG_INFO("Data roots from the config file (config_toml_data_roots):{}", toml_roots_said);
 
   REXLOG_DEBUG("{} starting", GetName());
   if (!game_data_root_.empty()) {
