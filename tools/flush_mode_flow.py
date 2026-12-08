@@ -69,6 +69,8 @@ import re
 import struct
 import sys
 
+import file_pool
+
 ENABLE = 'ctx.fpscr.enableFlushMode();'
 DISABLE = 'ctx.fpscr.disableFlushMode();'
 KNOWN_ON = 'REX_FLUSH_KNOWN_ON();'
@@ -315,6 +317,14 @@ def addresses_in_text(folders, tomls):
     return found
 
 
+def undo_file(path, check):
+    text = open(path, encoding='utf-8').read()
+    new = text.replace(KNOWN_ON, ENABLE).replace(KNOWN_OFF, DISABLE)
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return new != text
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -333,37 +343,27 @@ def main():
     pchs = [f for f in os.listdir(a.gen) if f.endswith('_pch.h')]
     if not files or len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): flush_mode_flow: no *_recomp.N.cpp or no single *_pch.h in %s' % a.gen)
-    texts = {}
-    originals = {}
     if a.undo:
         changed_files = 0
-        for f in files:
-            path = os.path.join(a.gen, f)
-            text = open(path, encoding='utf-8').read()
-            new = text.replace(KNOWN_ON, ENABLE).replace(KNOWN_OFF, DISABLE)
-            if new != text:
-                changed_files += 1
-                if not a.check:
-                    open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        for differs in file_pool.pool_map(undo_file, [os.path.join(a.gen, f) for f in files], a.check):
+            changed_files += differs
         print('flush_mode_flow: undone in %d files' % changed_files)
         return
 
-    # Pass 1: every function. Those with flush-mode statements keep their body for the dataflow; the others only
-    # what a "keeps" summary needs: whether anything but direct calls could change the mode, and whom they call.
-    with_mode = {}   # name -> (file, first body line, Flow)
-    plain = {}       # name -> set of direct callees, for functions that may "keep"
-    callers = {}     # name -> Flow, for functions without flush-mode statements that call directly (entry modes)
-    all_callees = {} # name -> set of direct callees
-    built = set()    # addresses a function builds in code: a `lis` constant with an immediate of the same function
-    defined = set()
-    already = 0
-    for f in files:
+    texts = {}
+    originals = {}
+    state = {}
+
+    def parse_file(f):
         originals[f] = open(os.path.join(a.gen, f), encoding='utf-8').read()
         text = originals[f]
         if a.redo:
             text = text.replace(KNOWN_ON, ENABLE).replace(KNOWN_OFF, DISABLE)
         lines = text.split('\n')
         texts[f] = lines
+        already = 0
+        built = set()
+        records = []
         i = 0
         while i < len(lines):
             m = FUNC.match(lines[i])
@@ -400,20 +400,79 @@ def main():
                     elif RESET.search(s):
                         other_reset = True
                 j += 1
-            defined.add(name)
-            all_callees[name] = callees
             for h in highs:
                 for low in lows:
                     built.add((h + low) & 0xFFFFFFFF)
                     built.add((h | (low & 0xFFFF)) & 0xFFFFFFFF)
+            flow = None
+            if has_mode or (a.image and callees):
+                flow = Flow(lines[i + 1:j])
+                state[(f, name, has_mode)] = flow
+            records.append((name, i + 1, has_mode, other_reset, callees,
+                            flow and (flow.ok, [k[1] for k in flow.kind if isinstance(k, tuple)])))
+            i = j + 1
+        return already, built, records
+
+    def evaluate(item):
+        if item[1] is None:
+            return parse_file(item[0])
+        f, name, has_mode, what, entry_mode, values = item
+        if what == 'proven':
+            return prove_file(f, name)
+        flow = state[(f, name, has_mode)]
+        given = None if values is None else dict(zip((k[1] for k in flow.kind if isinstance(k, tuple)), values))
+        if what == 'exit':
+            return flow.run(ENTRY, given)[1]
+        return list(flow.call_states(entry_mode, given))
+
+    def prove_file(f, wanted):
+        lines = texts[f]
+        out = []
+        for name, first, entry_mode, values in wanted:
+            flow = state[(f, name, True)]
+            given = None if values is None else dict(zip((k[1] for k in flow.kind if isinstance(k, tuple)), values))
+            checks = sum(1 for s in flow.code if s in (ENABLE, DISABLE))
+            if not checks or not flow.ok:
+                out.append((checks, flow.ok, None))
+                continue
+            proven = flow.proven(given, entry_mode)
+            out.append((checks, True, len(proven)))
+            for k, macro in proven.items():
+                line = lines[first + k]
+                lines[first + k] = line[:len(line) - len(line.lstrip())] + macro
+        new = '\n'.join(lines)
+        if new != originals[f] and not a.check:
+            open(os.path.join(a.gen, f), 'w', encoding='utf-8', newline='\n').write(new)
+        return out, new != originals[f]
+
+    def values_of(calls):
+        return None if summaries is None else tuple(summaries.get(c, UNKNOWN) for c in calls)
+
+    file_index = {f: k for k, f in enumerate(files)}
+    shards = file_pool.Shards(evaluate, lambda item: file_index[item[0]]).__enter__()
+
+    # Pass 1: every function. Those with flush-mode statements keep their body for the dataflow; the others only
+    # what a "keeps" summary needs: whether anything but direct calls could change the mode, and whom they call.
+    with_mode = {}   # name -> (file, first body line, Flow)
+    plain = {}       # name -> set of direct callees, for functions that may "keep"
+    callers = {}     # name -> Flow, for functions without flush-mode statements that call directly (entry modes)
+    all_callees = {} # name -> set of direct callees
+    built = set()    # addresses a function builds in code: a `lis` constant with an immediate of the same function
+    defined = set()
+    already = 0
+    for f, (file_already, file_built, records) in zip(files, shards.map((f, None) for f in files)):
+        already += file_already
+        built |= file_built
+        for name, first, has_mode, other_reset, callees, flow in records:
+            defined.add(name)
+            all_callees[name] = callees
             if has_mode:
-                with_mode[name] = (f, i + 1, Flow(lines[i + 1:j]))
+                with_mode[name] = (f, first, flow)
             else:
                 if not other_reset:
                     plain[name] = callees
                 if a.image and callees:
-                    callers[name] = Flow(lines[i + 1:j])
-            i = j + 1
+                    callers[name] = (f, flow)
 
     summaries = None
     kept_functions = by_exit = 0
@@ -430,12 +489,21 @@ def main():
         kept_functions = len(keeps)
         summaries = {name: KEEP for name in keeps}
         # Exit modes of the functions with flush-mode statements, from "unknown" up to a fixed point.
+        exits = {}
+        order = [name for name, (_, _, flow) in with_mode.items() if flow[0]]
+
+        def exit_key(name):
+            f, _, flow = with_mode[name]
+            return f, name, True, 'exit', None, values_of(flow[1])
+
         for _ in range(12):
             changed = False
-            for name, (_, _, flow) in with_mode.items():
-                if not flow.ok:
-                    continue
-                _, exit_state = flow.run(ENTRY, summaries)
+            for k, name in enumerate(order):
+                key = exit_key(name)
+                if key not in exits:
+                    batch = [key] + [later for later in map(exit_key, order[k + 1:k + 512]) if later not in exits]
+                    exits.update(zip(batch, shards.map(batch)))
+                exit_state = exits[key]
                 if exit_state != summaries.get(name, UNKNOWN):
                     summaries[name] = exit_state
                     changed = True
@@ -452,17 +520,21 @@ def main():
         taken = addresses_in_image(a.image, wanted) | (built & wanted) | \
             (addresses_in_text(a.sources, a.tomls) & wanted)
         eligible = {address_of[x] for x in wanted - taken}
-        flows = {name: flow for name, (_, _, flow) in with_mode.items()}
-        flows.update(callers)
+        flows = {name: (f, True, flow) for name, (f, _, flow) in with_mode.items()}
+        flows.update({name: (f, False, flow) for name, (f, flow) in callers.items()})
         dirty = set(flows)
         sites_of = {}  # caller -> [(callee, mode)]
         for _ in range(40):
+            batch = []
             for name in dirty:
-                flow = flows[name]
-                if flow.ok:
-                    sites_of[name] = list(flow.call_states(entry.get(name, UNKNOWN), summaries))
+                f, has_mode, flow = flows[name]
+                if flow[0]:
+                    sites_of[name] = None
+                    batch.append((f, name, has_mode, 'sites', entry.get(name, UNKNOWN), values_of(flow[1])))
                 else:
                     sites_of[name] = [(c, UNKNOWN) for c in all_callees[name]]
+            for item, sites in zip(batch, shards.map(batch)):
+                sites_of[item[1]] = sites
             seen = {}
             for name, sites in sites_of.items():
                 for callee, mode in sites:
@@ -480,32 +552,26 @@ def main():
     proven_total = kept = skipped = functions = 0
     top = []
     touched = set()
+    wanted = {f: [] for f in files}
     for name, (f, first, flow) in with_mode.items():
-        lines = texts[f]
-        checks = sum(1 for s in flow.code if s in (ENABLE, DISABLE))
-        if not checks:
-            continue
-        if not flow.ok:
-            skipped += 1
-            kept += checks
-            continue
-        functions += 1
-        proven = flow.proven(summaries, entry.get(name, UNKNOWN))
-        kept += checks - len(proven)
-        proven_total += len(proven)
-        if proven:
-            top.append((len(proven), checks, name))
-            touched.add(f)
-        for k, macro in proven.items():
-            line = lines[first + k]
-            lines[first + k] = line[:len(line) - len(line.lstrip())] + macro
+        wanted[f].append((name, first, entry.get(name, UNKNOWN), values_of(flow[1])))
     written = 0
-    for f in files:
-        new = '\n'.join(texts[f])
-        if new != originals[f]:
-            written += 1
-            if not a.check:
-                open(os.path.join(a.gen, f), 'w', encoding='utf-8', newline='\n').write(new)
+    for f, (results, differs) in zip(files, shards.map((f, wanted[f], True, 'proven', None, None) for f in files)):
+        written += differs
+        for (name, _, _, _), (checks, ok, proven) in zip(wanted[f], results):
+            if not checks:
+                continue
+            if not ok:
+                skipped += 1
+                kept += checks
+                continue
+            functions += 1
+            kept += checks - proven
+            proven_total += proven
+            if proven:
+                top.append((proven, checks, name))
+                touched.add(f)
+    shards.__exit__(None, None, None)
     pch = os.path.join(a.gen, pchs[0])
     text = open(pch, encoding='utf-8').read()
     if MARKER not in text:
