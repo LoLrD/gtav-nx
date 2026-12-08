@@ -309,7 +309,10 @@ The work, in order
         above 0 with those calls, it confirms the case. Above 0 without them (Beautiful Katamari: 8-30 in 3 of 13
         windows) is the base handing a Set to a later waiter, usually the higher-priority one Horizon wakes first:
         harmless for a job queue, so it stays off unless a guest thread is seen stuck in a wait. With more than one
-        thread blocked a release wakes them all: the console A/B checks that costs nothing.
+        thread blocked a release wakes them all: the console A/B checks that costs nothing. Measured both ways
+        (2026-12-08): Kane & Lynch, which pulses, gained (its pulse 16.3 % -> 1.1 % of its main thread); Beautiful
+        Katamari, which does not, lost in Ryujinx (its 3D save screen 49-55 fps on against 60 off: its threads
+        waited more, its CPU lower). So no pulses in the census: leave it off.
       - CMake REX_THREADING_HORIZON_WAITS (port 400, sleeping-dogs-nx's whole threading file; a build option): no
         census line of its own. On when the profile shows the game's threads in waits (WaitMultiple, alertable sleeps)
         and a Ryujinx run of the build with it is clean; the console ABBA of the two builds confirms.
@@ -361,7 +364,7 @@ The work, in order
       - Only for a game that runs banjo_system_core 0 (a thread layout of its own): the command stage's start line
         reads "thread on no core" and the stage never runs. renut_stage_core3_fallback (port 440, off) puts it on core 3
         beside the game's threads there: a placement change, so only by a console A/B.
-   m. The checks of ports 591-599 (2026-12-08; Theft4-NX's and BigTheftNX-4's GTA IV measurements). Write each line's
+   m. The checks of ports 591-610 (2026-12-08; Theft4-NX's, BigTheftNX-4's and kanelynch-nx's measurements). Write each line's
       numbers and verdict in the table.
       - "[renut] ssasr_renut_host50 #2: device chunk +N (0xN) changed with no mark ...: the marked compare is off for the
         rest of the run" (port 594): from then on the game thread compares the whole device at every draw (Theft4-NX:
@@ -382,6 +385,17 @@ The work, in order
       - A thread layout of the game's own: Horizon's file-system services share core 3. BigTheftNX-4 measured an SD read
         at 4-7 ms with its audio mixer (50-65 % of a core) on core 3 and 0.96 ms with the mixer on cores 0-2 (pop-in,
         not fps). A streaming game keeps its heaviest threads off core 3, by a console A/B.
+      - "[readonly] MmSetAddressProtect: ..." warnings (port 604; the first 48 read-only requests) and, on the console,
+        switch_read_fault_census = true (rex_profile.log: the guest pages read through the fault handler most often and
+        the code reading them): a game that marks loaded data read-only pays a fault for every read of it on the Switch
+        (Kane & Lynch: ~95,000 a second in its audio). guest_readonly_as_readwrite (off) keeps those pages writable;
+        on, by a console run that shows the reads gone and nothing else changed. My decision, with the numbers.
+      - "[renut] marked compare: the device's own vertex declaration (SetFVF's) is in use" (port 601): the game uses the
+        XDK's SetFVF; its chunks are compared at every draw from then on, as designed (no line: it does not).
+      - DXC errors naming COLOR2-7 / BINORMAL1 vertex inputs ("partial explicit stage input location assignment";
+        XenosRecomp now prints "renut_vertex_input_without_location: COLOR3") or COLOR2-4 interpolators: the port
+        switches RENUT_VERTEX_INPUTS_COLORS and RENUT_INTERPOLATOR_COLOR2_4 (port 609, off), then the package and the
+        DKSH cache made again.
       - A stall dump of the watchdog (banjo_stall_watch_seconds) now names a waited critical section's owner (port 592):
         "a critical section: lock count, recursion, owner KTHREAD 0x... (name)". Theft4-NX's 1-8 s freezes were a
         compile's priority lent by a thread that draws nothing (port 591 fixes that one).

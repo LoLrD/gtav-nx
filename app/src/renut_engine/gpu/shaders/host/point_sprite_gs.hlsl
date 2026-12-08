@@ -24,6 +24,9 @@ struct Vertex
 #if RENUT_INTERPOLATOR_TANGENT1  // port 576 (pgr4-nx): XenosRecomp's TANGENT1 interpolator, after POSITION2: up one more
     float4 tangent1 : TANGENT1;
 #endif
+#if RENUT_INTERPOLATOR_COLOR2_4  // port 609 (kanelynch-nx): XenosRecomp's COLOR2-4, after TANGENT1
+    float4 color2_4[3] : COLOR2;
+#endif
     float2 pointCoord : POINTCOORD;
     float pointSize : POINTSIZE;
     // renut-ultimate (the user clip plane, every vertex shader writes it): passed through, so the GPU clips the sprite with it.
@@ -47,6 +50,9 @@ struct OutVertex
 #if RENUT_INTERPOLATOR_TANGENT1  // port 576
     float4 tangent1 : TANGENT1;
 #endif
+#if RENUT_INTERPOLATOR_COLOR2_4  // port 609 (kanelynch-nx): XenosRecomp's COLOR2-4, after TANGENT1
+    float4 color2_4[3] : COLOR2;
+#endif
     float2 pointCoord : POINTCOORD;
     float pointSize : POINTSIZE;
 };
@@ -64,6 +70,9 @@ OutVertex Out(Vertex v)
     o.position2 = v.position2;
 #if RENUT_INTERPOLATOR_TANGENT1  // port 576
     o.tangent1 = v.tangent1;
+#endif
+#if RENUT_INTERPOLATOR_COLOR2_4  // port 609
+    o.color2_4 = v.color2_4;
 #endif
     o.pointCoord = v.pointCoord;
     o.pointSize = v.pointSize;

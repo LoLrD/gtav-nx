@@ -109,6 +109,10 @@ u32 XamInputGetCapabilitiesEx_entry(u32 unk, u32 user_index, u32 flags,
 // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputgetstate(v=vs.85).aspx
 void SwitchKeyboardTestTick();  // xam_ui.cpp (banjo-nx, switch_software_keyboard_test)
 void SignInLateGuests();  // xam_user.cpp (culdcept-nx): pads that connect after the game's sign-in screen
+// kanelynch-nx (2026-12-06): xam_user.cpp's xam_guest_signin_on_connect, also from the controller polls. Kane & Lynch's
+// co-op asks for players 2-4 once (entering the campaign menu) and then waits for XN_SYS_SIGNINCHANGED, so a pad that
+// connects later was never signed in from the sign-in polls alone ("You need two signed in players").
+void AutoSignInGuests();
 
 // culdcept-nx (2026-11-19, the user's second controller could not join Culdcept Saga's Versus lobby): the console's
 // XamInputGetState clears the state of a controller that is not connected. Culdcept's poll (sub_82389E28) ignores the
@@ -161,6 +165,7 @@ void (*g_after_input_state)(uint32_t user, void* state) = nullptr;
 u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> input_state) {
   SwitchKeyboardTestTick();
   SignInLateGuests();
+  AutoSignInGuests();
   WatchWords();
   // Games call this with a NULL state ptr, probably as a query.
   static int call_count = 0;
@@ -242,6 +247,36 @@ u32 XamInputSetState_entry(u32 user_index, u32 unk, ppc_ptr_t<X_INPUT_VIBRATION>
 }
 
 // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputgetkeystroke(v=vs.85).aspx
+// kanelynch-nx (2026-12-06): a key event from any controller (XUSER_INDEX_ANY / XINPUT_FLAG_ANYUSER) is taken from
+// every user's controllers in turn, with its user in the event, as on the console. It was always user 0's: Kane &
+// Lynch's co-op screen ("press START on a 2nd controller ... whoever presses START becomes Lynch") never saw player 2.
+REXCVAR_DEFINE_BOOL(input_keystroke_any_user, true, "Input",
+                    "A key event asked of any controller comes from controllers 1 to 4 (the event says which). "
+                    "false: only controller 1's, as before");
+
+X_RESULT GetKeystrokeAnyUser(rex::input::InputSystem* is, uint32_t flags, X_INPUT_KEYSTROKE* keystroke) {
+  if (REXCVAR_GET(input_diag_users)) {  // which key-event calls a screen makes, once a second
+    static std::atomic<int64_t> next{0};
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t due = next.load(std::memory_order_relaxed);
+    if (now >= due && next.compare_exchange_strong(due, now + 1000)) {
+      REXKRNL_INFO("[input] key event asked of any controller (flags {:X})", flags);
+    }
+  }
+  if (!REXCVAR_GET(input_keystroke_any_user)) return is->GetKeystroke(0, flags, keystroke);
+  bool connected = false;
+  for (uint32_t user = 0; user < 4; ++user) {
+    const X_RESULT result = is->GetKeystroke(user, flags, keystroke);
+    if (result == X_ERROR_SUCCESS) {
+      keystroke->user_index = static_cast<uint8_t>(user);
+      return result;
+    }
+    connected = connected || result != X_ERROR_DEVICE_NOT_CONNECTED;
+  }
+  return connected ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
+}
+
 u32 XamInputGetKeystroke_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_KEYSTROKE> keystroke) {
   // https://github.com/CodeAsm/ffplay360/blob/master/Common/AtgXime.cpp
   // user index = index or XUSER_INDEX_ANY
@@ -256,14 +291,11 @@ u32 XamInputGetKeystroke_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_KEYS
     return X_ERROR_DEVICE_NOT_CONNECTED;
   }
 
-  uint32_t actual_user_index = user_index;
-  if ((actual_user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) {
-    // Always pin user to 0.
-    actual_user_index = 0;
-  }
-
   auto* is = input_system();
-  return is->GetKeystroke(actual_user_index, flags, keystroke);
+  if ((user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) {
+    return GetKeystrokeAnyUser(is, flags, keystroke);
+  }
+  return is->GetKeystroke(user_index, flags, keystroke);
 }
 
 // Same as non-ex, just takes a pointer to user index.
@@ -279,13 +311,10 @@ u32 XamInputGetKeystrokeEx_entry(mapped_u32 user_index_ptr, u32 flags,
   }
 
   uint32_t user_index = *user_index_ptr;
-  if ((user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) {
-    // Always pin user to 0.
-    user_index = 0;
-  }
-
   auto* is = input_system();
-  auto result = is->GetKeystroke(user_index, flags, keystroke);
+  auto result = ((user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER))
+                    ? GetKeystrokeAnyUser(is, flags, keystroke)
+                    : is->GetKeystroke(user_index, flags, keystroke);
   if (XSUCCEEDED(result)) {
     *user_index_ptr = keystroke->user_index;
   }

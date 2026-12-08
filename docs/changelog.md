@@ -738,3 +738,9 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   below 720 lines), and a full bindless table releases only its oldest idle textures down to five eighths. On.
 - Port 600: ssasr_oob_triangles off by default (two guest-memory reads an indexed draw, ~3.3 % of GTA IV's render
   thread, no cut there or in Katamari); ssasr-nx turns it on in its toml.
+- Ports 601-610 (kanelynch-nx, audited and hardened): the marked device compare survives the XDK's SetFVF (and the own
+  declaration's address is one constant), the code generator's vsplt* read only their element bits, a longjmp hook for
+  ports whose games switch stacks, read-only guest memory kept writable on request (off) with its census, System Link
+  on offline sockets (overlapped receives and sends, getsockname, WSAWaitForMultipleEvents as Winsock has it), key
+  events from any controller, the .opcm resampler twice as fast with the same samples and 4-8 channel streams, a
+  split screen's clears kept to their viewport, and the translator's extra input sets as port switches (off).

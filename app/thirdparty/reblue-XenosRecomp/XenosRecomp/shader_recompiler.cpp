@@ -452,6 +452,12 @@ static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
 #if RENUT_INTERPOLATOR_TANGENT1
     { DeclUsage::Tangent, 1 },
 #endif
+    // Port 609 (kanelynch-nx, 2026-12-05): COLOR2-4, last (renut_interpolators.h; the geometry shaders pass them too).
+#if RENUT_INTERPOLATOR_COLOR2_4
+    { DeclUsage::Color, 2 },
+    { DeclUsage::Color, 3 },
+    { DeclUsage::Color, 4 },
+#endif
 #endif
 };
 
@@ -2764,6 +2770,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 }
             }
             assert(locatedInput);
+            // Port 609 (kanelynch-nx, 2026-12-04): which element has no row (the assert is gone in a release build, and
+            // DXC only says "partial explicit stage input location assignment").
+            if (!locatedInput)
+                fprintf(stderr, "renut_vertex_input_without_location: %s%u\n",
+                    USAGE_SEMANTICS[uint32_t(vertexElement.usage)], uint32_t(vertexElement.usageIndex));
 
             println("in {0} i{1}{2} : {3}{2},", usageType, USAGE_VARIABLES[uint32_t(vertexElement.usage)],
                 uint32_t(vertexElement.usageIndex), USAGE_SEMANTICS[uint32_t(vertexElement.usage)]);

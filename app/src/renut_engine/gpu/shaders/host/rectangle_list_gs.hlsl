@@ -22,6 +22,12 @@
 #define RENUT_VARYINGS_TANGENT1(X)
 #endif
 
+#if RENUT_INTERPOLATOR_COLOR2_4
+#define RENUT_VARYINGS_COLOR2_4(X) X(float4, color2, COLOR2) X(float4, color3, COLOR3) X(float4, color4, COLOR4)
+#else
+#define RENUT_VARYINGS_COLOR2_4(X)
+#endif
+
 #define RENUT_VARYINGS(X) \
     X(float4, texcoord0, TEXCOORD0) \
     X(float4, texcoord1, TEXCOORD1) \
@@ -49,6 +55,7 @@
     X(float4, fog, FOG0) \
     X(float4, position2, POSITION2) \
     RENUT_VARYINGS_TANGENT1(X) \
+    RENUT_VARYINGS_COLOR2_4(X) \
     X(float2, pointCoord, POINTCOORD) \
     X(float, pointSize, POINTSIZE)
 

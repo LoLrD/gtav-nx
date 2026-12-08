@@ -28,6 +28,16 @@
 // renut-ultimate (2026-11-07): locations 23-27 hold one of two sets. The hardware takes 32 vertex inputs and the host binds
 // every row of the table below, and halo3-nx's set, vivapinata-nx's and rr6-nx's TANGENT1 together would be 34. halo3-nx's
 // by default; vivapinata-nx's morph inputs with RENUT_VERTEX_INPUTS_MORPH defined, for the translator and the host alike.
+// Port 609 (kanelynch-nx, 2026-12-05): a third set, RENUT_VERTEX_INPUTS_COLORS (0 by default; a port defines it 1): Kane
+// & Lynch's vertex shaders read COLOR0-7 and BINORMAL1 (a census of its 188 vertex containers: COLOR3 54, COLOR7 13,
+// BINORMAL1 9, COLOR6 4, COLOR4 2, COLOR5 2) and never BLENDWEIGHT1-3 or POSITION5-7. Without rows, 54 of its shaders
+// failed in DXC ("partial explicit stage input location assignment") and most of its first mission's draws had no host
+// shader. The set: COLOR3-5 at 23-25 (in place of halo3-nx's BLENDWEIGHT1-3), COLOR2 and NORMAL1 kept at 26 / 27, and
+// COLOR6, COLOR7 and BINORMAL1 at 29-31. Not with RENUT_VERTEX_INPUTS_MORPH, POSITION5_7, NORMAL2 or POSITION5_6 (the
+// same locations: a compile error below). Another shader interface: every shader package and DKSH cache made again.
+#ifndef RENUT_VERTEX_INPUTS_COLORS
+#define RENUT_VERTEX_INPUTS_COLORS 0
+#endif
 #if defined(RENUT_VERTEX_INPUTS_MORPH)
 #define RENUT_VERTEX_INPUTS_23_27(X) \
     /* vivapinata-nx (tools/viva_vertex_inputs.py): morph targets. */ \
@@ -36,6 +46,14 @@
     X(Position,  7, 25) \
     X(Position,  8, 26) \
     X(Position,  9, 27)
+#elif RENUT_VERTEX_INPUTS_COLORS
+#define RENUT_VERTEX_INPUTS_23_27(X) \
+    /* port 609 (kanelynch-nx): Kane & Lynch's colours. */ \
+    X(Color,     3, 23) \
+    X(Color,     4, 24) \
+    X(Color,     5, 25) \
+    X(Color,     2, 26) \
+    X(Normal,    1, 27)
 #else
 #define RENUT_VERTEX_INPUTS_23_27(X) \
     /* halo3-nx (tools/halo3_shader_usages.py): Halo 3's vertex elements beyond N&B's. */ \
@@ -59,6 +77,12 @@
     X(Position,  5, 29) \
     X(Position,  6, 30) \
     X(Position,  7, 31)
+#elif !defined(RENUT_VERTEX_INPUTS_MORPH) && RENUT_VERTEX_INPUTS_COLORS
+#define RENUT_VERTEX_INPUTS_29_31(X) \
+    /* port 609 (kanelynch-nx) */ \
+    X(Color,     6, 29) \
+    X(Color,     7, 30) \
+    X(Binormal,  1, 31)
 #else
 #define RENUT_VERTEX_INPUTS_29_31(X)
 #endif
@@ -91,6 +115,12 @@
 #define RENUT_VERTEX_INPUTS_POSITION5_6_ROWS(X) X(Position, 5, 30) X(Position, 6, 31)
 #else
 #define RENUT_VERTEX_INPUTS_POSITION5_6_ROWS(X)
+#endif
+
+// Port 609: RENUT_VERTEX_INPUTS_COLORS takes 23-27 and 29-31, which the other port sets take too.
+#if RENUT_VERTEX_INPUTS_COLORS && (defined(RENUT_VERTEX_INPUTS_MORPH) || RENUT_VERTEX_INPUTS_POSITION5_7 || \
+                                   RENUT_VERTEX_INPUT_NORMAL2 || RENUT_VERTEX_INPUTS_POSITION5_6)
+#error "RENUT_VERTEX_INPUTS_COLORS shares its locations with MORPH, POSITION5_7, NORMAL2 and POSITION5_6"
 #endif
 
 // SPIR-V vertex input locations for reNut, shared with its host input-layout

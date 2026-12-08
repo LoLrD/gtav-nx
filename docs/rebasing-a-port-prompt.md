@@ -277,7 +277,10 @@ The work, in order
         above 0 with those calls, it confirms the case. Above 0 without them (Beautiful Katamari: 8-30 in 3 of 13
         windows) is the base handing a Set to a later waiter, usually the higher-priority one Horizon wakes first:
         harmless for a job queue, so it stays off unless a guest thread is seen stuck in a wait. With more than one
-        thread blocked a release wakes them all: the console A/B checks that costs nothing.
+        thread blocked a release wakes them all: the console A/B checks that costs nothing. Measured both ways
+        (2026-12-08): Kane & Lynch, which pulses, gained (its pulse 16.3 % -> 1.1 % of its main thread); Beautiful
+        Katamari, which does not, lost in Ryujinx (its 3D save screen 49-55 fps on against 60 off: its threads
+        waited more, its CPU lower). So no pulses in the census: leave it off.
       - CMake REX_THREADING_HORIZON_WAITS (port 400, sleeping-dogs-nx's whole threading file; a build option): no
         census line of its own. On when the profile shows the game's threads in waits (WaitMultiple, alertable sleeps)
         and a Ryujinx run of the build with it is clean; the console ABBA of the two builds confirms.

@@ -21,7 +21,7 @@
  *                      u64 offset in NAME, u64 length, u32 kind (0: stored bytes, 1: PCM), u32 stream (kind 1),
  *                      u64 source (kind 0: offset in the stored bytes; kind 1: byte offset in the stream's PCM)
  *   streams, 48 bytes each:
- *                      u16 channels (1 or 2), u16 bits (16), u32 PCM sample rate, u32 flags (1: big-endian samples),
+ *                      u16 channels (1 or 2; kanelynch-nx: 4, 6 or 8 as stereo pairs, opus_pcm.cpp), u16 bits (16), u32 PCM sample rate, u32 flags (1: big-endian samples),
  *                      u32 Opus pre-skip, u64 PCM frames (samples a channel), u32 Opus packet count, u32 Opus frame
  *                      size (960: 20 ms at 48 kHz), u64 offset of the packet sizes (u16 each), u64 offset of the
  *                      packets (back to back)

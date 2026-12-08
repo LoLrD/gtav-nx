@@ -14,4 +14,13 @@
 #define RENUT_INTERPOLATOR_TANGENT1 0
 #endif
 
+// Port 609 (kanelynch-nx, 2026-12-05): COLOR2, COLOR3 and COLOR4 (one of Kane & Lynch's vertex shaders writes oColor2-4
+// and its pixel shader reads iColor2-4: the PC build's DXC errors, "use of undeclared identifier"). After TANGENT1, last,
+// so every interpolator before them keeps its location; the geometry shaders pass them on (an array at COLOR2). A port
+// switch, OFF by default: on, every game shader and the geometry shaders get three more interpolators (every shader
+// package and DKSH cache made again).
+#ifndef RENUT_INTERPOLATOR_COLOR2_4
+#define RENUT_INTERPOLATOR_COLOR2_4 0
+#endif
+
 #endif  // RENUT_INTERPOLATORS_H

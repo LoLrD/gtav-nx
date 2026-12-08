@@ -6065,6 +6065,7 @@ struct alignas(64) GeometryObject {
 };
 static_assert(sizeof(GeometryAnswer) == 64 && sizeof(GeometryObject) == 192);
 extern uint64_t g_evict_last_frame;  // sasrt-nx (2026-12-03): EvictForRoomLocked's last pass (WholeStreamCopy reads it)
+bool DrawLogFrameLocked(uint64_t frame);  // below (port 608: the draw log's sampled textures)
 namespace {
 // banjo-nx (2026-10-28, the heap): 32,768 (65,536): the d4 console run made 1,648 in twelve minutes of title and city,
 // and static tables come out of the heap a loader gives the NRO; the geometry objects below took the room.
@@ -6745,6 +6746,9 @@ u32 FetchByBaseHeader(const TextureFetch &fetch) {
       }
     }
     const TextureFetch &fetch = *fetch_in;
+    if (DrawLogFrameLocked(TextureFrameLocked())) [[unlikely]]  // port 608 (kanelynch-nx): what the next draw samples
+      RGPU_INFO("[drawlog] frame {} sample slot {} texture {:08X} (data at {:08X})", TextureFrameLocked(), r, texture_va,
+                u32(fetch.BasePage()) << 12);
     const auto *header = SlotHeader(texture_va);  // sasrt-nx (2026-10-29, sasrt_renut_texture_memo_fetch_only)
     const bool memo = banjo::renut_gpu::CpuMemosOn() && header;
     if (all_memo && !memo)
@@ -14111,7 +14115,7 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   RGPU_INFO("[drawlog] frame {} draw {}: vs {:016X} ps {:016X} prim {} count {} -> {} {} inst {}{} target {}x{} fmt {} "
             "x{} depth {} dc {:08X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {}; colour at {:08X}, depth at "
             "{:08X}, guest colour format {} key {:X}; viewport {} {} {} {} scissor {} {} {} {} screen space {}; sref "
-            "{:06X}/{:06X} pk {:016X}",  // port 437 (Theft4-NX's U22): the stencil words, front/back, and the key's hash
+            "{:06X}/{:06X} pk {:016X} edram {:X}/{:X}",  // port 437 (Theft4-NX's U22): the stencil words, front/back, and the key's hash; port 608 (kanelynch-nx): the colour / depth EDRAM bases
             frame, ordinal++, vs ? vs->hash : 0, ps ? ps->hash : 0, call.primitive, call.count,
             geometry.indexed ? "indices" : "vertices", geometry.indexed ? geometry.index_count : geometry.vertex_count,
             geometry.instance_count, call.tessellation ? " tess" : "", c0 ? c0->width : 0, c0 ? c0->height : 0,
@@ -14120,7 +14124,8 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
             export_count, c0 ? c0->guest_va : 0, targets.depth ? targets.depth->guest_va : 0,
             c0 ? int((c0->color_info_word >> 16) & 0xF) : -1, key.reserved,  // ssasr-nx (2026-11-28): 1 = 8_8_8_8_GAMMA
             g_bound.viewport_set ? hv.x : -1.0f, hv.y, hv.width, hv.height, hs.left, hs.top, hs.right, hs.bottom,
-            uint32_t(sc.screen_space), key.stencil_ref_mask, key.stencil_ref_mask_bf, XXH3_64bits(&key, sizeof(key)));
+            uint32_t(sc.screen_space), key.stencil_ref_mask, key.stencil_ref_mask_bf, XXH3_64bits(&key, sizeof(key)),
+            c0 ? c0->color_info_word & 0xFFF : 0xFFFFu, targets.depth ? targets.depth->color_info_word & 0xFFF : 0xFFFFu);
 }
 
 #if defined(PLUME_DEKO3D)
@@ -23833,6 +23838,13 @@ REXCVAR_DEFINE_BOOL(renut_restore_clear_skip, true, "Renut",
                     "is overwritten; the colour counts as restored from). false: drawn first, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 uint64_t g_restore_clear_skips = 0;  // port 595
+// Port 608 (2026-12-08; kanelynch-nx's kanelynch_clear_viewport_screen, 6e253a1): see ClearTargetsLocked.
+REXCVAR_DEFINE_BOOL(renut_clear_viewport_past_tile, true, "Renut",
+                    "A clear's viewport that ends past the edge of the target's tile-sized surface (wider than the "
+                    "tile: already in the target's coordinates, a split screen's view) is kept; only one ending at the "
+                    "tile's edge is taken as the whole target (Kane & Lynch's co-op: the right half black). false: any "
+                    "viewport reaching the tile's edge clears the whole target, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Port 428 (2026-11-30; Theft4-NX's 00683a5 / U5b): the half-tile swap in guest pixels.
 REXCVAR_DEFINE_BOOL(renut_restore_guest_tiles, true, "Renut",
                     "The EDRAM depth restore swaps the two halves of each 80-pixel tile column in guest pixels, at any "
@@ -24881,9 +24893,26 @@ void ClearTargetsLocked(const u32 *target_words, const float *viewport, u32 flag
     // A target grown for tiling: D3D bounds the viewport by the tile-sized
     // surface, which covers the whole target across the tiles (as for the
     // scissor in ComputeViewport).
-    if (targets.width > targets.guest_width && vx2 >= int32_t(targets.guest_width))
+    // Port 608 (kanelynch-nx, 6e253a1, renut_clear_viewport_past_tile): only a viewport ending at the tile's edge (or
+    // one past it) is bounded so; one ending further in (wider than the tile) is already in the target's coordinates and
+    // is kept. Kane & Lynch's co-op split screen draws into a 1280x720 target whose surface is a 320-wide tile (resolved
+    // in four strips): the left view's clears (viewport 0 0 638 720) cleared the whole target, the right view's picture
+    // with it, and the right half of the screen stayed black. A viewport reaching the target's end clears as before.
+    static const bool past_tile = REXCVAR_GET(renut_clear_viewport_past_tile);
+    const auto bounded = [&](int32_t end, uint32_t tile) {
+      return end >= int32_t(tile) && (!past_tile || end <= int32_t(tile) + 1);
+    };
+    if (targets.width > targets.guest_width && bounded(vx2, targets.guest_width)) {
       vx2 = int32_t(targets.width);
-    if (targets.height > targets.guest_height && vy2 >= int32_t(targets.guest_height))
+    } else if (past_tile && targets.width > targets.guest_width && vx2 > int32_t(targets.guest_width) + 1 &&
+               vx2 < int32_t(targets.width)) {
+      static uint32_t logged = 0;
+      if (LogLimited(logged, 4))
+        RGPU_INFO("[renut] clear kept to its viewport {} {} {} {} in a {}x{} target of {}-wide tiles "
+                  "(renut_clear_viewport_past_tile)", vx, vy, vw, vh, targets.width, targets.height,
+                  targets.guest_width);
+    }
+    if (targets.height > targets.guest_height && bounded(vy2, targets.guest_height))
       vy2 = int32_t(targets.height);
     r.x1 = std::max(r.x1, int32_t(vx));
     r.y1 = std::max(r.y1, int32_t(vy));
@@ -24891,6 +24920,11 @@ void ClearTargetsLocked(const u32 *target_words, const float *viewport, u32 flag
     r.y2 = std::min(r.y2, vy2);
   }
   const plume::RenderRect clear_rect = ClampRect(&r, targets.width, targets.height);
+  if (DrawLogFrameLocked(TextureFrameLocked())) [[unlikely]]  // port 608 (kanelynch-nx): the rect it clears
+    RGPU_INFO("[drawlog] frame {} clear's rect {} {} {} {} (viewport {} {} {} {}; targets {}x{}, guest {}x{})",
+              TextureFrameLocked(), clear_rect.left, clear_rect.top, clear_rect.right, clear_rect.bottom, viewport[0],
+              viewport[1], viewport[2], viewport[3], targets.width, targets.height, targets.guest_width,
+              targets.guest_height);
   if (restore_from) {  // port 595: what GatherTargetsWords would have drawn, unless the clear overwrites all of it
     if (clear_rect.left <= 0 && clear_rect.top <= 0 && clear_rect.right >= int32_t(held_depth->width) &&
         clear_rect.bottom >= int32_t(held_depth->height)) {
@@ -25768,9 +25802,12 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
         u32(surface->samples), dest_texture_va, dest_x, dest_y, dest_level, dest_slice, r.x1, r.y1, r.x2, r.y2, flags));
   }
   if (surface && DrawLogFrameLocked(TextureFrameLocked())) [[unlikely]] {  // culdcept-nx (2026-11-19): the draw log's window
-    RGPU_INFO("[drawlog] frame {} resolve {} at {:08X} ({}x{}) -> texture {:08X}, flags {:X}{}{}", TextureFrameLocked(),
+    const ClearRect r = source_rect ? *source_rect : ClearRect{0, 0, -1, -1};  // port 608 (kanelynch-nx): its rects
+    RGPU_INFO("[drawlog] frame {} resolve {} at {:08X} ({}x{}) -> texture {:08X}, flags {:X}{}{}; rect ({},{})-({},{}) "
+              "to ({},{})", TextureFrameLocked(),
               surface->depth ? "depth" : "colour", surface->guest_va, surface->width, surface->height, dest_texture_va,
-              flags, (flags & 0x100) ? ", clears the colour after" : "", (flags & 0x200) ? ", clears depth after" : "");
+              flags, (flags & 0x100) ? ", clears the colour after" : "", (flags & 0x200) ? ", clears depth after" : "",
+              r.x1, r.y1, r.x2, r.y2, dest_x, dest_y);
   }
   plume::RenderCommandList *cmd = s.command_list;
   static uint32_t depth_logged = 0;

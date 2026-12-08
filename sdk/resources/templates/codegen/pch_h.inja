@@ -318,7 +318,15 @@ inline std::unordered_map<u32, jmp_buf>& get_jmp_buf_map() {
 
 #define ppc_setjmp(guest_buf_addr) (setjmp(::get_jmp_buf_map()[(guest_buf_addr)]))
 
+// kanelynch-nx (2026-12-04): a port's hook of every longjmp. A game that switches stacks with setjmp/longjmp (Kane &
+// Lynch's Glacier coroutines copy their guest stack out and back in, then longjmp into the copy) runs those stacks on
+// host fibers: the hook may switch host fibers and change the target, and the longjmp below then runs on the fiber that
+// is current (src/kanelynch_coroutines.cpp). Null (every other game): as before.
+using ppc_longjmp_hook_t = void (*)(u32& guest_buf_addr, int& val);
+inline ppc_longjmp_hook_t g_ppc_longjmp_hook = nullptr;
+
 [[noreturn]] inline void ppc_longjmp(u32 guest_buf_addr, int val) {
+  if (g_ppc_longjmp_hook) g_ppc_longjmp_hook(guest_buf_addr, val);
   auto& map = get_jmp_buf_map();
   auto it = map.find(guest_buf_addr);
   if (it != map.end()) {

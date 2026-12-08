@@ -18,6 +18,7 @@
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 #include "renut_engine/display_sync.h"
 #include "renut_engine/gpu/render/pipeline.h"  // banjo-nx (2026-10-20): SyncPipelineListLocked
+#include "renut_engine/gpu/render/draw.h"  // port 601: kDeviceOwnDeclarationBegin
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -270,8 +271,10 @@ void InitializeApiState(native::Device d) {
   const u32 present_interval = d.W(0x36B0);  // katamari-nx: 0x351C->0x3504
   const u32 behavior_flags2 = d.W(0x5F48);  // katamari-nx: 0x5DAC->0x56F8
   native::InitializeStateTables(d);
-  d.SetW(0x3118, 5);  // katamari-nx: 0x2FA8->0x2F98
-  d.SetW(0x311C, 1);  // katamari-nx: 0x2FAC->0x2F9C
+  // Port 601 (kanelynch-nx's handoff): the device's own declaration at render/draw.h's kDeviceOwnDeclarationBegin, one
+  // constant for the field map, the declaration records and this (a port that moves the layout moves all three).
+  d.SetW(kDeviceOwnDeclarationBegin, 5);  // katamari-nx: 0x2FA8->0x2F98
+  d.SetW(kDeviceOwnDeclarationBegin + 4, 1);  // katamari-nx: 0x2FAC->0x2F9C (port 601: the declaration's second word)
   native::SetScreenExtentQueryMode(d, 2);  // D3DSEQM_PRECLIP
   d.SetW(0x3208, 2);  // katamari-nx: 0x3098->0x3088
   d.SetW(0x3150, 0x2A23B9);  // katamari-nx: 0x2FE0->0x2FD0
@@ -288,7 +291,7 @@ void InitializeApiState(native::Device d) {
   d.SetW(0x3134, 0);  // katamari-nx: 0x2FC4->0x2FB4
   d.SetW(0x3148, 0);  // katamari-nx: 0x2FD8->0x2FC8
   // The default vertex declaration is the device's own, at +0x2FA8.
-  d.SetW(d3d::kDeviceOffsetVertexDeclaration, d.va + 0x3118);  // katamari-nx: 0x2FA8->0x2F98
+  d.SetW(d3d::kDeviceOffsetVertexDeclaration, d.va + kDeviceOwnDeclarationBegin);  // katamari-nx: 0x2FA8->0x2F98
   d.Dirty(2, 0x80000);
   d.SetW(0x36B0, present_interval);  // katamari-nx: 0x351C->0x3504
   const u32 flags2 = d.W(0x5F48);  // katamari-nx: 0x5DAC->0x56F8
