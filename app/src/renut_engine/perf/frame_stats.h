@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>  // blur-nx (2026-11-13): WaitReport
 // Frame statistics for the FPS overlay. A game frame is one D3DDevice_Swap:
 // the frames the game actually finishes, whatever its update loop does.
@@ -31,6 +32,8 @@ struct Snapshot {
 
 // Called by the renderer at each guest D3DDevice_Swap.
 void OnGameFrame();
+// Port 593 (Theft4-NX U45): how many times OnGameFrame has run (any thread may read it).
+uint64_t GameFrames();
 
 // Called by the renderer when a frame's GPU time is known (a frame or two
 // after it was submitted).

@@ -12,6 +12,7 @@ namespace rex::system::waitreg {
 
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_reads_on{false};
+std::atomic<bool> g_objects_on{false};  // port 592
 
 namespace {
 
@@ -31,6 +32,9 @@ struct Slot {
   std::atomic<int64_t> timeout_ms{0};
   std::atomic<uint64_t> since_ns{0};  // 0: not blocked
   std::atomic<uint32_t> guest[5] = {};  // port 167: WaitGuestCallers
+  std::atomic<uint32_t> object_guest{0};  // port 592: NoteObject
+  std::atomic<const void*> object_host{nullptr};
+  std::atomic<uint32_t> kthread{0};  // port 592: the slot's thread's KTHREAD (while it owns the slot)
 };
 Slot g_slots[kSlots];
 
@@ -56,6 +60,7 @@ struct ThreadSlot {
       s.seq.store(q + 1, std::memory_order_relaxed);
       std::atomic_thread_fence(std::memory_order_release);
       s.since_ns.store(0, std::memory_order_relaxed);
+      s.kthread.store(0, std::memory_order_relaxed);  // port 592
       s.seq.store(q + 2, std::memory_order_release);
       s.owner.store(0, std::memory_order_release);
     }
@@ -124,6 +129,8 @@ void BeginSlow(uint32_t handle, uint32_t object_type, uint32_t count, uint32_t k
   WaitGuestCallers(guest);  // port 167
   for (int i = 0; i < 5; ++i)
     s->guest[i].store(guest[i], std::memory_order_relaxed);
+  s->object_guest.store(0, std::memory_order_relaxed);  // port 592: NoteObject sets them after
+  s->object_host.store(nullptr, std::memory_order_relaxed);
   const uint64_t now = NowNs();
   s->since_ns.store(now != 0 ? now : 1, std::memory_order_relaxed);
   s->seq.store(q + 2, std::memory_order_release);
@@ -152,6 +159,43 @@ void NoteSignalSlow(uint32_t handle, uint32_t kind) {
   }
 }
 
+// Port 592 (Theft4-NX U45): after BeginSlow on the same thread; nothing when Begin found no slot.
+void NoteObjectSlow(uint32_t object_guest, const void* object_host, uint32_t own_kthread) {
+  if (t_slot.index < 0) return;
+  Slot& s = g_slots[t_slot.index];
+  const uint32_t q = s.seq.load(std::memory_order_relaxed);
+  s.seq.store(q + 1, std::memory_order_relaxed);
+  std::atomic_thread_fence(std::memory_order_release);
+  s.object_guest.store(object_guest, std::memory_order_relaxed);
+  s.object_host.store(object_host, std::memory_order_relaxed);
+  if (own_kthread != 0) s.kthread.store(own_kthread, std::memory_order_relaxed);
+  s.seq.store(q + 2, std::memory_order_release);
+}
+
+uint32_t HostThreadOfKthread(uint32_t kthread) {
+  if (kthread == 0) return 0;
+  for (Slot& s : g_slots)
+    if (s.owner.load(std::memory_order_acquire) != 0 && s.kthread.load(std::memory_order_relaxed) == kthread)
+      return s.host_thread.load(std::memory_order_relaxed);
+  return 0;
+}
+
+CritSecView ReadCriticalSection(uint32_t object_guest, const void* object_host) {
+  CritSecView v;
+  // The words end 28 bytes past the header; the header's page is mapped (the wait read it), the next one may not be.
+  if (object_guest == 0 || object_host == nullptr || (object_guest & 0xFFFu) > 0x1000u - 28u) return v;
+  const auto* p = static_cast<const volatile uint8_t*>(object_host);
+  const auto be32 = [p](size_t at) {
+    return uint32_t(p[at]) << 24 | uint32_t(p[at + 1]) << 16 | uint32_t(p[at + 2]) << 8 | uint32_t(p[at + 3]);
+  };
+  v.read = true;
+  v.lock_count = int32_t(be32(16));
+  v.recursion = int32_t(be32(20));
+  v.owner = be32(24);
+  v.fits = v.lock_count >= 0 && v.recursion >= 1 && v.recursion < 0x10000 && v.owner != 0;
+  return v;
+}
+
 void NoteFileReadSlow(uint64_t bytes) {
   g_file_reads.fetch_add(1, std::memory_order_relaxed);
   g_file_read_bytes.fetch_add(bytes, std::memory_order_relaxed);
@@ -175,6 +219,8 @@ size_t CopyWaits(WaitView* out, size_t max) {
       v.since_ns = s.since_ns.load(std::memory_order_relaxed);
       for (int k = 0; k < 5; ++k)
         v.guest[k] = s.guest[k].load(std::memory_order_relaxed);  // port 167
+      v.object_guest = s.object_guest.load(std::memory_order_relaxed);  // port 592
+      v.object_host = s.object_host.load(std::memory_order_relaxed);
       std::atomic_thread_fence(std::memory_order_acquire);
       if (s.seq.load(std::memory_order_relaxed) != q1) continue;
       if (v.since_ns != 0) out[n++] = v;

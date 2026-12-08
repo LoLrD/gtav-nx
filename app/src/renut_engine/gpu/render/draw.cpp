@@ -18910,11 +18910,17 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
 // Port 394 (renut-ultimate, hardened on the way in): cut only when every triangle after that one reads past the range
 // too (the batch's dead quads, a suffix of the list). A list with a triangle wholly in range after one that is not (no
 // such list in ssasr-nx) is drawn whole, as before, and counted ("kept whole"): the 360 would draw that triangle.
-REXCVAR_DEFINE_BOOL(ssasr_oob_triangles, true, "SSASR/GPU",
-                    "An indexed triangle list whose indices run past its vertex buffer's fetch range (the particle "
-                    "batch: 41040 indices over the live particles' vertices) drawn up to its first triangle that does, "
-                    "as the 360's zero fetches leave it; false: drawn whole, the GPU reading past the converted "
-                    "vertices (the big coloured triangles)")
+// Port 600 (2026-12-08, the user: "turn this off in the base"): OFF by default. Theft4-NX's console profile of GTA IV:
+// the test's two guest-memory loads (the index buffer's header and the list's last triangle, a cache miss each on every
+// indexed draw) were the two hottest instructions of DrawStateLocked, ~3.3 % of the render thread, and it cut no draw
+// in a whole session; Beautiful Katamari never cuts one either. A game that needs it (ssasr-nx's particle batch: its
+// toml relied on this default) sets ssasr_oob_triangles = true in its own toml.
+REXCVAR_DEFINE_BOOL(ssasr_oob_triangles, false, "SSASR/GPU",
+                    "An indexed triangle list whose indices run past its vertex buffer's fetch range (ssasr-nx's "
+                    "particle batch: 41040 indices over the live particles' vertices) drawn up to its first triangle "
+                    "that does, as the 360's zero fetches leave it. Off by default (port 600): two guest-memory reads "
+                    "an indexed draw, ~3.3 % of GTA IV's render thread with no cut; a game whose draw log or picture "
+                    "shows such lists (big coloured triangles) turns it on in its toml")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 namespace {
 uint64_t g_oob_draws = 0, g_oob_dropped = 0, g_oob_empty = 0, g_oob_kept = 0;  // port 394: g_oob_kept
@@ -23820,6 +23826,13 @@ REXCVAR_DEFINE_BOOL(renut_restore_zcull_drop, true, "Renut",
                     "could cull the draws that test the restored depth (Theft4-NX: GTA IV's light volumes). false: kept, "
                     "as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 595 (2026-12-08; Theft4-NX's U35, 94d462b, its t4_restore_clear_skip): see ClearTargetsLocked.
+REXCVAR_DEFINE_BOOL(renut_restore_clear_skip, true, "Renut",
+                    "The EDRAM depth restore (sasrt_renut_depth_restore) is left out before a clear of the depth target's "
+                    "depth and stencil with no colour target that covers the whole target (every pixel it would write "
+                    "is overwritten; the colour counts as restored from). false: drawn first, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint64_t g_restore_clear_skips = 0;  // port 595
 // Port 428 (2026-11-30; Theft4-NX's 00683a5 / U5b): the half-tile swap in guest pixels.
 REXCVAR_DEFINE_BOOL(renut_restore_guest_tiles, true, "Renut",
                     "The EDRAM depth restore swaps the two halves of each 80-pixel tile column in guest pixels, at any "
@@ -24823,8 +24836,31 @@ void ClearTargetsLocked(const u32 *target_words, const float *viewport, u32 flag
   SyncBound(s);
   if (!target_words)  // blur-nx (2026-11-13, #55): was a null device state
     return;
+  // Port 595 (Theft4-NX U35, renut_restore_clear_skip): a clear of depth and stencil with no colour target gathers its
+  // depth target without the EDRAM depth restore (restored_from_seq held at its top meanwhile, so
+  // DepthRestoreSourceLocked finds no source), then draws the restore below unless the clear covers the whole target.
+  // Exact: the restore writes only the target's depth and stencil, every pixel of which the whole clear overwrites (and
+  // a repeat clear left unsent, banjo_renut_clear_repeat, means the image holds those values already).
+  static const bool restore_clear_skip = REXCVAR_GET(renut_restore_clear_skip);
+  HostSurface *held_depth = nullptr;
+  uint64_t held_restored = 0;
+  if ((flags & 0x3Fu) == 0x30u && !target_words[0] && restore_clear_skip && banjo::renut_gpu::DepthRestoreOn()) {
+    held_depth = GetHostSurfaceLocked(target_words[4]);  // GatherTargetsWords' depth (kDeviceOffsetDepthStencil)
+    if (held_depth && held_depth->depth) {
+      held_restored = held_depth->restored_from_seq;
+      held_depth->restored_from_seq = ~uint64_t(0);
+    } else {
+      held_depth = nullptr;
+    }
+  }
   Targets targets;
-  if (!GatherTargetsWords(target_words, targets))
+  const bool gathered = GatherTargetsWords(target_words, targets);
+  HostSurface *restore_from = nullptr;
+  if (held_depth) {
+    held_depth->restored_from_seq = held_restored;
+    restore_from = targets.depth == held_depth ? DepthRestoreSourceLocked(held_depth) : nullptr;
+  }
+  if (!gathered)
     return;
   if (DrawLogFrameLocked(TextureFrameLocked())) {  // culdcept-nx (2026-11-19): the draw log's window takes clears too
     const HostSurface *c0 = targets.color_count ? targets.colors[0] : nullptr;
@@ -24855,6 +24891,17 @@ void ClearTargetsLocked(const u32 *target_words, const float *viewport, u32 flag
     r.y2 = std::min(r.y2, vy2);
   }
   const plume::RenderRect clear_rect = ClampRect(&r, targets.width, targets.height);
+  if (restore_from) {  // port 595: what GatherTargetsWords would have drawn, unless the clear overwrites all of it
+    if (clear_rect.left <= 0 && clear_rect.top <= 0 && clear_rect.right >= int32_t(held_depth->width) &&
+        clear_rect.bottom >= int32_t(held_depth->height)) {
+      held_depth->restored_from_seq = restore_from->write_seq;  // as RestoreDepthFromColorLocked notes it
+      if (++g_restore_clear_skips % 1000 == 1)
+        RGPU_INFO("[renut] renut_restore_clear_skip: {} EDRAM depth restores left out before a whole depth and "
+                  "stencil clear", g_restore_clear_skips);
+    } else {
+      RestoreDepthFromColorLocked(held_depth, restore_from);
+    }
+  }
   if (clear_rect.right <= clear_rect.left || clear_rect.bottom <= clear_rect.top)
     return;
   static const bool uid_diag = REXCVAR_GET(ssasr_diag_ui_depth_rect);

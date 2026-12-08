@@ -151,6 +151,57 @@ def sampler_variant(expr, temps):
     return expr, 0
 
 
+# Port 596 (Theft4-NX u11-local bea2a0e, 2026-11-15): SPIRV-Cross temporaries that keep their declared value.
+# The declarations resolved, as before the port: `uint _N = expr;` (a const one or one without an initialiser is not).
+_TEMP_RESOLVED_RE = re.compile(r'^\s*uint (_\d+) = ([^;]+);', re.M)
+# Every declaration (counted: one declared twice is not a fixed value), with or without const or an initialiser.
+_TEMP_DECL_RE = re.compile(r'^[ \t]*(?:const )?uint (_\d+)(?: = ([^;]+))?;', re.M)
+# A write of a temporary after its declaration: `_N = x;`, a compound assignment, or an increment / decrement. The
+# lookbehind leaves out a member (`s._1 = ...`) and a longer name (`x_1`); `==`, `<=`, `>=` and `!=` are comparisons.
+_TEMP_WRITE_RE = re.compile(r'(?<![\w.])(_\d+)\s*(?:(?:<<|>>|[-+*/%&|^])?=(?!=)|\+\+|--)|(?:\+\+|--)\s*(_\d+)\b')
+# GLSL built-ins that write an argument (an out parameter), and the shader's own functions with out / inout parameters.
+_OUT_BUILTINS = ('modf', 'frexp', 'uaddCarry', 'usubBorrow', 'umulExtended', 'imulExtended')
+_OUT_FUNC_RE = re.compile(r'^[ \t]*\w+ (\w+)\(([^)]*\b(?:out|inout)\b[^)]*)\)\s*$', re.M)
+
+
+def immutable_uint_temps(src):
+    """Port 596: SPIRV-Cross's `uint _N = expr;` temporaries that hold that one value wherever they are read: {name: expr}.
+
+    A descriptor index resolved through a temporary (shared_word_offset, sampler_variant) decides that a fetch reads one
+    SharedConstants word and so gets a bound texture (the banjo-dk line's texb); that holds only while the temporary still
+    has its declared value at the fetch. SPIRV-Cross also writes variables it assigns again in this form: a phi whose
+    first value comes from the dominating block (`uint _N = A; if (c) { _N = B; }`), a loop's carried value. Resolving
+    those to their declaration bound word A's texture to a fetch that reads word B's (the wrong texture, silently; Theft4-NX
+    found it: 16 of its 17 test cases failed before). Left out here, so their fetches stay bindless (dkh) and read the
+    word the shader computed: a temporary written anywhere after its declaration (an assignment, a compound assignment,
+    ++ / --), named in a call of a function or built-in with an out parameter, or declared more than once.
+    RENUT_GLSL_TEMPS_DECL_ONLY=1 is the kill switch: every declaration resolved, as before."""
+    decls = {m.group(1): m.group(2).strip() for m in _TEMP_RESOLVED_RE.finditer(src)}
+    if os.environ.get('RENUT_GLSL_TEMPS_DECL_ONLY', '') == '1':
+        return decls
+    count = {}
+    decl_starts = set()
+    for m in _TEMP_DECL_RE.finditer(src):
+        count[m.group(1)] = count.get(m.group(1), 0) + 1
+        decl_starts.add(m.start(1))
+    mutable = {n for n, c in count.items() if c > 1}
+    for m in _TEMP_WRITE_RE.finditer(src):
+        if m.group(1) and m.start(1) in decl_starts:
+            continue  # the declaration's own initialiser
+        mutable.add(m.group(1) or m.group(2))
+    out_funcs = set(_OUT_BUILTINS) | {m.group(1) for m in _OUT_FUNC_RE.finditer(src)}
+    for m in re.finditer(r'\b(' + '|'.join(map(re.escape, sorted(out_funcs))) + r')\(', src):
+        try:
+            close = matching(src, m.end() - 1, '(', ')')
+        except Unsupported:
+            # an unbalanced call: every temporary after it is taken as written (a fetch through one stays bindless)
+            mutable.update(re.findall(r'(?<![\w.])(_\d+)\b', src[m.end():]))
+            continue
+        # every temporary named in the call: which parameter is the out one is not worked out
+        mutable.update(re.findall(r'(?<![\w.])(_\d+)\b', src[m.end():close]))
+    return {n: e for n, e in decls.items() if n not in mutable}
+
+
 def convert(src, stage, ubo_map, sampler_words='ids'):
     text = src.replace('\r\n', '\n')
     notes = []
@@ -166,7 +217,7 @@ def convert(src, stage, ubo_map, sampler_words='ids'):
     # type texture2DMS": the fetch became 0, the depth of field read depth 0 everywhere and blurred the whole scene);
     # bound, uam emits the multisampled TLDS.LZ form, which it decodes.
     ms_bound = {}  # index expression -> (binding, sampler type)
-    temps = {m.group(1): m.group(2).strip() for m in re.finditer(r'^\s*uint (_\d+) = ([^;]+);', src, re.M)}
+    temps = immutable_uint_temps(src)  # port 596: a temporary written again is not a fixed word
 
     def bind(stype, t_off, s_off, variant=0):
         key = (stype, t_off, s_off, variant)

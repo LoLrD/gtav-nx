@@ -1425,6 +1425,12 @@ namespace plume {
         // priority and core and before plume reads its priority back; null: unnamed. The app's (renut_name_host_threads).
         void (*nameThread)(const char *name) = nullptr;
         int compilePriority = 0;
+        // Port 591 (Theft4-NX U45, ffaa3ac): only a compile a drawing thread waits for (CompileJob::drawWaits) lends the
+        // waiter's priority to the uam thread. Theft4's console run: the pipeline prebuild worker (0x3B, a thread that
+        // draws nothing) lent its priority to 13 s compiles on core 3, where the game's path thread (0x3B, core 3 only:
+        // Horizon does not time-slice equal priorities) never ran while holding a critical section the audio update and
+        // then the main thread waited for: freezes of 1-8 s. false: every blocking compile lends, as before.
+        bool compileLendDrawOnly = true;
         // banjo-nx (2026-10-23): the share of its core (percent) background compiles may use: after each one the uam
         // thread rests in proportion (a compile a thread waits for ends the rest). An application's lowest priority
         // is the game threads' own (0x3B), so a lower one for the uam thread is refused and it shared the core half

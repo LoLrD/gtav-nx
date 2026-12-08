@@ -547,6 +547,17 @@ REXCVAR_DEFINE_INT32(sasrt_retire_current_idle_frames, 1800, "SASRT/Graphics",
                      "next use); 0 keeps them unless memory is low")
     .range(0, 1000000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 593 (Theft4-NX U44, fa808f3, its t4_drs_keep_sets): Theft4's console run had 46 height changes in ~5 minutes,
+// and each move to a height whose set was gone made its targets again on the render thread (deko3d memory blocks of 5-10
+// ms each, once 242 ms): a set that was neither the 3D's nor its previous one went sasrt_retire_stale_frames (8) frames
+// after the move. With this on, while dynamic resolution acts and memory is not low, the sets of the codes the range
+// uses (2, 4, 6) are kept as the 3D's own set is (sasrt_retire_current_idle_frames). A code given another height
+// releases its targets there and then (CodeForHeightLocked), so a kept set is always at its code's current height.
+REXCVAR_DEFINE_BOOL(renut_dynamic_keep_sets, true, "Renut",
+                    "banjo_renut_dynamic_resolution: keep the render targets of the range's heights (scale codes 2, 4, "
+                    "6) while memory is not low, as the 3D's own set is, instead of releasing a set 8 frames after the "
+                    "height moves on (each return then made it again on the render thread). false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // sasrt-nx 1.0.1 (2026-11-24): see the dynamic resolution's start in the latch below. Off in the base (on in SASRT,
 // where it does nothing now: SASRT 1.0.1's docked range ends at 720, where the climb starts anyway).
@@ -575,6 +586,10 @@ void RetireIdleTargetsLocked(bool emergency = false) {
   // while memory is low, targets of the 3D's or the HUD's own scale go too after 900 frames (30 s) unused (a menu's or a
   // cutscene's targets during a race); made again at their next use.
   const bool low = banjo::renut_gpu::MemoryLow();
+  // Port 593 (renut_dynamic_keep_sets): the range's sets kept while dynamic resolution acts (not when memory is low or in
+  // an emergency: those release them as before).
+  static const bool keep_drs = REXCVAR_GET(renut_dynamic_keep_sets);
+  const bool drs_keep_on = keep_drs && !low && !emergency && g_dynamic_active.load(std::memory_order_relaxed) > 0;
   for (auto &[key, surface] : g_targets) {
     if (!surface || !surface->texture)
       continue;
@@ -583,14 +598,17 @@ void RetireIdleTargetsLocked(bool emergency = false) {
     if (surface->scale == g_resolution_scale)
       current_bytes += target_bytes;  // sasrt_dynamic_up_memory's figure
     const bool current = surface->scale == g_resolution_scale || surface->scale == g_ui_scale;
+    const uint32_t code = surface->scale.code;  // port 593
+    const bool drs_set = drs_keep_on && !current &&
+                         (code == 2u || code == RenderScale::kHandheldCode || code == RenderScale::kDockedCode);
     // sasrt_retire_current_idle_frames: the 3D's and the HUD's own scale's targets too after that long unused whatever
-    // memory says (900 frames when low)
-    if (current && !low && current_idle <= 0)
+    // memory says (900 frames when low); port 593: the range's kept sets the same
+    if ((current || drs_set) && !low && current_idle <= 0)
       continue;
     // sasrt_retire_stale_sets: the 3D's previous set keeps 'idle' (not in an emergency, nor while memory is low); any
     // other set 'stale'
-    int32_t limit = current ? (low ? std::max(idle, 900) : current_idle) : idle;
-    if (!current && stale_sets && (emergency || low || !(surface->scale == g_prev_resolution_scale)))
+    int32_t limit = current ? (low ? std::max(idle, 900) : current_idle) : drs_set ? std::max(idle, current_idle) : idle;
+    if (!current && !drs_set && stale_sets && (emergency || low || !(surface->scale == g_prev_resolution_scale)))
       limit = emergency ? 4 : stale;
     if (g_sasrt_frames - surface->sasrt_used_frame < uint64_t(limit))
       continue;
@@ -1033,6 +1051,22 @@ REXCVAR_DEFINE_BOOL(sasrt_dynamic_up_one_step, true, "Nuts&Bolts/Graphics",
                     "from sasrt-nx)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Port 593 (Theft4-NX U45, 93e5710, its t4_drs_game_frames_only): see NoteGpuFrameForDynamicResolution.
+REXCVAR_DEFINE_BOOL(renut_dynamic_game_frames_only, true, "Renut",
+                    "banjo_renut_dynamic_resolution averages only the GPU frames that carry a new game frame (a "
+                    "D3DDevice_Swap since the last): while the game stalls, the renderer's repeated presents (~1 ms of "
+                    "GPU each) took the average down and the height to the range's top, where the GPU then cost 41-43 ms "
+                    "a frame for seconds after the stall (Theft4-NX's console). false: every GPU frame, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 593 (Theft4-NX U40, 06ef979, its t4_drs_cpu_mode): Theft4's GTA IV waits 37-40 % of its game-thread frame on
+// its own render thread and workers, and the game thread's time leaves out only its fence waits: the CPU-aware budget
+// became ~55 ms against a 49 ms GPU and the height never stepped down (with the render thread's time alone it went to
+// 540 lines, GPU 48.8 -> 43.2 ms, the frame 9.6 % shorter). Read once a frame (the game menu may change it).
+REXCVAR_DEFINE_INT32(renut_dynamic_cpu_side, -1, "Renut",
+                     "banjo_renut_dynamic_resolution's CPU side: -1 sasrt_dynamic_cpu_aware's (the larger of the render "
+                     "thread's busy time and the game thread's frame less its fence waits), 0 none (the GPU budget "
+                     "alone), 1 the render thread's busy time only (a game whose own thread waits on its workers)")
+    .range(-1, 1);
 // sasrt-nx (2026-11-09 night, SASRT's run mem12; port 58): see the step-up branch below.
 REXCVAR_DEFINE_BOOL(sasrt_dynamic_up_memory, true, "SASRT/Graphics",
                     "banjo_renut_dynamic_resolution: a step up only when the heap and the GPU region have its set of "
@@ -1044,6 +1078,17 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   const int count = g_dynamic_active.load(std::memory_order_relaxed);  // rr6-nx (2026-11-22): 0 while its switch is off
   if (count < 2 || gpu_ms <= 0.0)
     return;
+  // Port 593 (renut_dynamic_game_frames_only): a GPU frame with no game frame since the last one (a repeated present
+  // while the game is stopped) says nothing about the 3D's cost. A port whose game frames are not counted (0 so far:
+  // no D3DDevice_Swap) averages every GPU frame, as before.
+  static const bool game_frames_only = REXCVAR_GET(renut_dynamic_game_frames_only);
+  if (game_frames_only) {
+    static uint64_t last_game_frames = 0;
+    const uint64_t game_frames = frame_stats::GameFrames();
+    if (game_frames != 0 && game_frames == last_game_frames)
+      return;
+    last_game_frames = game_frames;
+  }
   // banjo-nx (2026-10-28): up after banjo_renut_dynamic_up_s in a row of fitting, 1 s by default (the user: "be
   // aggressive"). h9 had 20 s, after a loading screen's light frames took the city's 540 to 720 for 12 s (each change
   // makes a set of targets); the h10 GPU region is what keeps that memory in check now.
@@ -1065,10 +1110,12 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   double budget = DynamicGpuMs();
   // sasrt-nx (2026-11-09, sasrt_dynamic_cpu_aware; port 52): the CPU side's time a frame, when longer, as the budget.
   static const bool cpu_aware = REXCVAR_GET(sasrt_dynamic_cpu_aware);
-  if (cpu_aware) {
+  const int32_t cpu_mode = REXCVAR_GET(renut_dynamic_cpu_side);  // port 593 (Theft4-NX U40)
+  if (cpu_mode == 1 || (cpu_mode < 0 && cpu_aware)) {
     static double cpu_average = 0.0;
     const frame_stats::Snapshot fs = frame_stats::Get();
-    const double cpu_side = std::max(fs.render_thread_known ? fs.render_thread_ms : 0.0, fs.cpu_ms);
+    const double render_side = fs.render_thread_known ? fs.render_thread_ms : 0.0;
+    const double cpu_side = cpu_mode == 1 ? render_side : std::max(render_side, fs.cpu_ms);
     if (cpu_side > 0.0)
       cpu_average = cpu_average > 0.0 ? cpu_average * 0.94 + cpu_side * 0.06 : cpu_side;
     budget = std::max(budget, cpu_average);

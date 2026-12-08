@@ -727,3 +727,14 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
 - Port 590 (upstream ReXGlue v0.13.0): the transcendental shader results (exp2, log2, reciprocal, reciprocal square
   root, square root) rounded to fewer mantissa bits as the Xenos is thought to give them, as a translator switch
   (RENUT_TRANSCENDENTAL_BITS=21), off: the Xenos' precision is not known, and on it remakes a port's shaders.
+- Ports 591-597 (Theft4-NX, U35-U45, audited and hardened): a shader compile borrows the waiting thread's priority only
+  when that thread draws (Theft4's 1-8 s freezes), the stall dumps name a waited critical section's owner, dynamic
+  resolution counts only GPU frames with a new game frame and keeps its heights' targets (a CPU-side choice as a key),
+  a list of device chunks the marked deltas always compare, the EDRAM depth restore left out before a clear that
+  overwrites all of it, the shader converter no longer binds a fixed texture through a temporary written again, and
+  libopus optional on the Switch for a port without Opus media. Each under a key; the marked-delta list empty.
+- Ports 594, 598, 599 (BigTheftNX-4): the marked deltas may learn unmarked chunks (off), a 4x view over a
+  post-processing buffer at that buffer's 1x so its sample-grid alias is found at any render scale (GTA IV's white-out
+  below 720 lines), and a full bindless table releases only its oldest idle textures down to five eighths. On.
+- Port 600: ssasr_oob_triangles off by default (two guest-memory reads an indexed draw, ~3.3 % of GTA IV's render
+  thread, no cut there or in Katamari); ssasr-nx turns it on in its toml.

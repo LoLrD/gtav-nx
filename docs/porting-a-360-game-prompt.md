@@ -336,9 +336,10 @@ The work, in order
         - "[renut] renut_color_info_epoch: N surface epoch raises" (port 449): the game binds a target again with
           another format or exponent bias. Each raise drops every surface's kept answers on the fast path, so thousands
           a second cost the render thread: write it in the report with the scene.
-        - "[renut] ssasr_oob_triangles: ... kept whole, ... from the memo" (ports 394, 448): "kept whole" above 0 means
-          index lists with a triangle in range after one that reads past the vertex buffer: drawn whole, as before;
-          look at one in the draw log (it is not the particle batch the cut was made for).
+        - "[renut] ssasr_oob_triangles: ... kept whole, ... from the memo" (ports 394, 448; the key off by default since
+          port 600, so only with it on): "kept whole" above 0 means index lists with a triangle in range after one that
+          reads past the vertex buffer: drawn whole, as before; look at one in the draw log (it is not the particle
+          batch the cut was made for).
         - "[renut] renut_fetch_spec_hi_fallback: N lookups took the four-slot pipeline" (port 445): in Ryujinx or on the
           console with the DKSH cache, any count means the cache lacks the variants for draws with more than four
           vertex fetches (port 419's nine slots): make the DKSH cache again (tools/deko3d_variant_cache.py reads the
@@ -360,6 +361,30 @@ The work, in order
       - Only for a game that runs banjo_system_core 0 (a thread layout of its own): the command stage's start line
         reads "thread on no core" and the stage never runs. renut_stage_core3_fallback (port 440, off) puts it on core 3
         beside the game's threads there: a placement change, so only by a console A/B.
+   m. The checks of ports 591-599 (2026-12-08; Theft4-NX's and BigTheftNX-4's GTA IV measurements). Write each line's
+      numbers and verdict in the table.
+      - "[renut] ssasr_renut_host50 #2: device chunk +N (0xN) changed with no mark ...: the marked compare is off for the
+        rest of the run" (port 594): from then on the game thread compares the whole device at every draw (Theft4-NX:
+        8.9 % of GTA IV's render thread). List the named offsets in ssasr_renut_host50_always_compare (GTA IV:
+        "0x3100,0x3140,0x3180") and run again until no such line comes; ssasr_renut_host50_learn_chunks (off) learns
+        them in the run instead, each a few deltas late once. My decision, with the lines.
+      - ssasr_oob_triangles is OFF in the base since port 600 (its test costs two guest-memory cache misses an indexed
+        draw: Theft4-NX's profile put its two loads as the hottest instructions of DrawStateLocked, ~3.3 % of the
+        render thread, with 0 cuts in GTA IV). A game with big flat coloured triangles that come and go (an index list
+        that reads past its vertex buffer: ssasr-nx's particle batch) turns it on in its toml, and its run shows
+        "[renut] ssasr_oob_triangles: N draws cut".
+      - With dynamic resolution on: sasrt_gpu_one_x makes a second variant of every pipeline at the range's 720 lines
+        (Theft4-NX: ~250 shader compiles in play, a generic variant at each crossing of 720). Either the DKSH cache made
+        with both (tools/deko3d_variant_cache.py's resolution copies) or sasrt_gpu_one_x = false in the toml. And when
+        the height never steps down while the GPU is over its budget, look at the game thread's waits: a game whose own
+        thread waits on its workers takes renut_dynamic_cpu_side = 1 (port 593; Theft4-NX: 540 lines, the frame 9.6 %
+        shorter).
+      - A thread layout of the game's own: Horizon's file-system services share core 3. BigTheftNX-4 measured an SD read
+        at 4-7 ms with its audio mixer (50-65 % of a core) on core 3 and 0.96 ms with the mixer on cores 0-2 (pop-in,
+        not fps). A streaming game keeps its heaviest threads off core 3, by a console A/B.
+      - A stall dump of the watchdog (banjo_stall_watch_seconds) now names a waited critical section's owner (port 592):
+        "a critical section: lock count, recursion, owner KTHREAD 0x... (name)". Theft4-NX's 1-8 s freezes were a
+        compile's priority lent by a thread that draws nothing (port 591 fixes that one).
    Run step 1's census run (CG-13, the float and delta lines) and these again after any large change to the code
    generation, and note in the report which forms are on.
 8. Smaller game files: the movies to H.265 and the audio to Opus (docs/media-compression.md, all of it, before any

@@ -2315,6 +2315,40 @@ void DropParkedTexturesLocked() {
   while (!g_parked.empty())
     UnparkAtLocked(g_parked.size() - 1, true);
 }
+
+// Port 599 (BigTheftNX-4 beta 1, Theft4-NX's U46 TX1): with the bindless table three quarters full (and memory fine)
+// every texture not bound for kColdFrames / kEvictIdleFrames went at once: Theft4's U45 console session released
+// 4,972 / 5,005 / 4,509 / 5,253 host textures in four bursts ~4 minutes apart, and those back in view were made again
+// from guest memory on the render thread (hitches). With the key only the least recently bound go, as many as bring the
+// table down to five eighths (the next check sees the slots given back); BigTheftNX-4's runs then released ~1,050 at a
+// time. Memory pressure keeps the old rule (every one): there memory, not the table, is short.
+REXCVAR_DEFINE_BOOL(renut_texture_evict_lru, true, "Renut",
+                    "With the bindless texture table three quarters full, release the least recently bound idle host "
+                    "textures only, down to five eighths of the table, instead of every idle one at once (Theft4-NX: "
+                    "~5,000 a time, made again on the render thread when back in view). false: all of them, as before");
+namespace {
+constexpr uint32_t kEvictTargetSlots = kTextureDescriptorCount * 5 / 8;
+// Keeps in 'list' only the least recently bound entries, as many as bring the table to kEvictTargetSlots (one at least).
+void KeepOldestForTable(std::vector<u32> &list) {
+  static const bool lru = REXCVAR_GET(renut_texture_evict_lru);
+  if (!lru || list.empty())
+    return;
+  const uint32_t in_use = Video::TextureSlotsInUseLocked();
+  const size_t need = in_use > kEvictTargetSlots ? size_t(in_use - kEvictTargetSlots) : 1;
+  if (list.size() <= need)
+    return;
+  std::vector<std::pair<uint64_t, u32>> aged;  // (the frame it was last bound in, its address): one lookup each
+  aged.reserve(list.size());
+  for (u32 va : list) {
+    const auto it = g_textures.find(va);
+    aged.emplace_back(it != g_textures.end() && it->second ? it->second->used_frame : 0, va);
+  }
+  std::nth_element(aged.begin(), aged.begin() + std::ptrdiff_t(need), aged.end());
+  list.resize(need);
+  for (size_t i = 0; i < need; ++i)
+    list[i] = aged[i].second;
+}
+}  // namespace
 void EvictIdleTexturesLocked() {
   const bool slots = Video::TextureSlotsInUseLocked() >= kEvictPressureSlots;
   GpuMemoryUsage memory;
@@ -2344,6 +2378,8 @@ void EvictIdleTexturesLocked() {
     if (!t || g_frame - t->used_frame >= limit)
       idle.push_back(va);
   }
+  if (slots)
+    KeepOldestForTable(idle);  // port 599 (renut_texture_evict_lru): the table only (memory: every one)
   for (u32 va : idle) {
     if (auto it = g_textures.find(va); it != g_textures.end())
       CountRtRelease(it->second.get(), g_rt_released_idle);  // blur-nx (2026-11-17, audit #5)
@@ -2428,6 +2464,8 @@ void EvictColdTexturesLocked(uint64_t reserve, bool force = false) {
     if (!t || g_frame - t->used_frame >= limit)
       cold.push_back(va);
   }
+  if (slots && !force)
+    KeepOldestForTable(cold);  // port 599: the table only (slots is false whenever memory decided; force: every one)
   for (u32 va : cold) {
     if (auto it = g_textures.find(va); it != g_textures.end())
       CountRtRelease(it->second.get(), g_rt_released_cold);  // blur-nx (2026-11-17, audit #5)

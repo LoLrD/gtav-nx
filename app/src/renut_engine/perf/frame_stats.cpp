@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -167,9 +168,14 @@ State& S() {
   return s;
 }
 
+std::atomic<uint64_t> g_game_frames{0};  // port 593: GameFrames()
+
 }  // namespace
 
+uint64_t GameFrames() { return g_game_frames.load(std::memory_order_relaxed); }
+
 void OnGameFrame() {
+  g_game_frames.fetch_add(1, std::memory_order_relaxed);  // port 593
   banjo::renut_gpu::StatsGameFrame();
   banjo::profiler::FrameBoundaryAtSwap();  // blur-nx (2026-11-18): the profiler's frame marks, for a game without Present
   // culdcept-nx (2026-11-19): banjo_renderdoc_game_s's frame tick. Its only caller was N&B's appMainDraw hook

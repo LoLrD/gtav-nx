@@ -37,6 +37,13 @@
 // the zero stream's defaults (keflings_renut_missing_input_w1: w = 1) were meant (they never reach deko3d either way).
 // Port 558 (watchdogs-nx, itsv1eds/watchdogs-nx at 8b9573a9, 2026-12-03): plume's Deko3DOptions::discardClears,
 // warpScratchKB and uamMaxGlslKB (plume_deko3d.h says what each does).
+// Port 591 (Theft4-NX U45, ffaa3ac; plume's Deko3DOptions::compileLendDrawOnly says why).
+REXCVAR_DEFINE_BOOL(banjo_deko3d_compile_lend_draw_only, true, "Banjo/Renut",
+                    "deko3d: a blocking shader compile raises the uam thread to the waiting thread's priority only when "
+                    "that thread draws (the game stops for it); a background waiter (the pipeline prebuild worker) "
+                    "lends nothing (Theft4-NX: its 0x3B lent to 13 s compiles starved a game thread on the same core, "
+                    "freezes of 1-8 s). false: every blocking compile lends, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_deko3d_discard_clears, true, "Banjo/Renut",
                     "deko3d: a render target renut has just made is cleared (colour 0, depth 1) instead of keeping what "
                     "its memory held: a reused target's old tiles showed through Watch Dogs' and Far Cry 4's menus as "
@@ -1038,6 +1045,7 @@ void InstallShaderCache() {
   options.compileCore = Deko3DCompileCore();
   options.placeCompileThread = Deko3DCompileThreadPlacer();  // sasrt-nx (2026-11-22): sasrt_compile_threads_core -1
   options.compilePriority = Deko3DCompilePriority();
+  options.compileLendDrawOnly = REXCVAR_GET(banjo_deko3d_compile_lend_draw_only);  // port 591 (Theft4-NX U45)
   options.backgroundCompileShare = Deko3DBackgroundCompileShare();  // 2026-10-23
   options.compileWaitBoost = Deko3DCompileWaitBoostOn();  // 2026-10-23
   options.fastFirstCompile = Deko3DFastFirstCompileOn();  // port 56 (mk9-nx)
