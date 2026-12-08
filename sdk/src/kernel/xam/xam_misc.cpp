@@ -243,7 +243,6 @@ REX_EXPORT_STUB(__imp__XNetLogonGetServiceInfo);
 REX_EXPORT_STUB(__imp__XNetLogonGetServiceNetworkID);
 REX_EXPORT_STUB(__imp__XNetLogonGetState);
 REX_EXPORT_STUB(__imp__XNetLogonGetTicketOpt);
-REX_EXPORT_STUB(__imp__XNetLogonGetTitleID);
 REX_EXPORT_STUB(__imp__XNetLogonGetTitleVersion);
 REX_EXPORT_STUB(__imp__XNetLogonGetUserPrivileges);
 REX_EXPORT_STUB(__imp__XNetLogonInitOverrideInfo);
@@ -334,7 +333,6 @@ REX_EXPORT_STUB(__imp__XamBackgroundDownloadNetworkStorageOnContentChange);
 REX_EXPORT_STUB(__imp__XamBackgroundDownloadNetworkStorageRegisterChangeCallback);
 REX_EXPORT_STUB(__imp__XamBackgroundDownloadSelectDevice);
 REX_EXPORT_STUB(__imp__XamBackgroundDownloadSetForegroundPriority);
-REX_EXPORT_STUB(__imp__XamBackgroundDownloadSetMode);
 REX_EXPORT_STUB(__imp__XamBackgroundDownloadSetPollingActive);
 REX_EXPORT_STUB(__imp__XamBase64Decode);
 REX_EXPORT_STUB(__imp__XamBeginDemand);
@@ -1033,3 +1031,18 @@ REX_EXPORT_STUB(__imp__lstrlenA);
 REX_EXPORT_STUB(__imp__lstrlenW);
 REX_EXPORT_STUB(__imp__wsprintfA);
 REX_EXPORT_STUB(__imp__wsprintfW);
+
+namespace rex::kernel::xam {
+
+u32 XNetLogonGetTitleID_entry(u32 unknown) {
+  return REX_KERNEL_STATE()->title_id();
+}
+
+u32 XamBackgroundDownloadSetMode_entry(u32 mode) {
+  return X_ERROR_SUCCESS;
+}
+
+}  // namespace rex::kernel::xam
+
+REX_EXPORT(__imp__XNetLogonGetTitleID, rex::kernel::xam::XNetLogonGetTitleID_entry)
+REX_EXPORT(__imp__XamBackgroundDownloadSetMode, rex::kernel::xam::XamBackgroundDownloadSetMode_entry)
