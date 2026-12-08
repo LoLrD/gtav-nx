@@ -930,6 +930,11 @@ void banjoSampleMask(float2 pos)
 #endif
 }
 
+float2 banjoCheckerPos(float2 pos)
+{
+    return floor(pos - g_PixelOrigin * g_ResolutionScale);
+}
+
 // banjo-nx (banjo_gpu_output_trim, package 28; Unleashed / Marathon's trimmed pixel outputs): the colour channels the
 // pipeline never uses are 0 from the shader's exits on, so the driver, which specialises the constant, drops what
 // computed only them. Specialization constant 901, 4 bits a target (RGBA as the colour write mask), set by the renderer
