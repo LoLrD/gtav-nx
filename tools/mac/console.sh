@@ -33,16 +33,50 @@ check() {
   ftp --max-time 30 "$FTP_BASE/" -l > /dev/null \
     || { echo "no connection to $SWITCH_IP (console off, other IP, or sys-ftpd not running)" >&2; exit 1; }
 }
+nro_tag() { grep -a -o -m1 -E 'uam[0-9]+-sw[0-9]+-bnx[0-9]+' "$NRO" | head -1 || true; }
+tool_tag() { sed -n -E "s/^TAG = b'([^\\\\']+).*/\1/p" "$ROOT/tools/deko3d_variant_cache.py"; }
+shader_cache() {
+  local cache="$ROOT/out/deko3d_shaders" previous=()
+  rm -f "$cache/console.bin"
+  if names | grep -qx deko3d_shaders.bin; then
+    ftp --max-time 600 "$FTP_BASE$SD_DIR/deko3d_shaders.bin" -o "$cache/console.bin"
+  fi
+  [ -f "$cache/deko3d_shaders.bin" ] && previous=(--merge "$cache/deko3d_shaders.bin")
+  python3 "$ROOT/tools/deko3d_variant_cache.py" --list "$ROOT/app/out/mac/pipeline_list.bin" --shipped-only \
+    --res-copies --res-odd-heights --generic --merge "$cache/console.bin" ${previous[@]+"${previous[@]}"} \
+    --out "$cache/deko3d_shaders.new.bin"
+  mv "$cache/deko3d_shaders.new.bin" "$cache/deko3d_shaders.bin"
+  put "$cache/deko3d_shaders.bin" deko3d_shaders.bin
+  if names | grep -qx deko3d_shaders.bin.idx; then
+    ftp "$FTP_BASE/" -Q "DELE $SD_DIR/deko3d_shaders.bin.idx" -o /dev/null
+  fi
+  rm -f "$cache/console.bin"
+}
+record_deploy() {
+  mkdir -p "$ROOT/out/console_runs"
+  echo "$(date '+%Y-%m-%d %H:%M') $1: $(stat -f%z "$NRO") bytes, md5 $(md5 -q "$NRO"), built $(stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$NRO"), shaders $2, AB ${AB:-none}, checks $CHECKS" \
+    >> "$ROOT/out/console_runs/deploys.log"
+}
 
 case "${1:-}" in
   deploy)
+    : "${CHECKS:?CHECKS is not set: the file with what the player checks in this run}"
+    [ -s "$CHECKS" ] || { echo "$CHECKS is missing or empty" >&2; exit 1; }
+    tag="$(nro_tag)"
+    [ -n "$tag" ] && [ "$tag" = "$(tool_tag)" ] \
+      || { echo "the NRO's shader compiler is '$tag', tools/deko3d_variant_cache.py makes '$(tool_tag)'" >&2; exit 1; }
     check
     target=gtav-ultimate.nro
     if names | grep -qx gtav-nx-old.nro; then target=gtav-nx.nro; fi
     put "$NRO" "$target"
     player_config
     put "$ROOT/tools/mac/console/bench.txt" renut_bench.txt
-    echo "uploaded to $SD_DIR: $target, gtav.toml with the test keys, renut_bench.txt"
+    shader_cache
+    record_deploy "$target" "$tag"
+    echo "uploaded to $SD_DIR: $target, gtav.toml with the test keys, renut_bench.txt, deko3d_shaders.bin ($tag)"
+    echo
+    echo "what to check in this run ($CHECKS):"
+    cat "$CHECKS"
     ;;
   config)
     check
@@ -66,19 +100,8 @@ case "${1:-}" in
     ;;
   shaders)
     check
-    cache="$ROOT/out/deko3d_shaders"
-    rm -f "$cache/console.bin"
-    if names | grep -qx deko3d_shaders.bin; then
-      ftp --max-time 600 "$FTP_BASE$SD_DIR/deko3d_shaders.bin" -o "$cache/console.bin"
-    fi
-    python3 "$ROOT/tools/deko3d_variant_cache.py" --list "$ROOT/app/out/mac/pipeline_list.bin" --shipped-only \
-      --res-copies --res-odd-heights --generic --merge "$cache/console.bin" --out "$cache/deko3d_shaders.bin"
-    put "$cache/deko3d_shaders.bin" deko3d_shaders.bin
-    if names | grep -qx deko3d_shaders.bin.idx; then
-      ftp "$FTP_BASE/" -Q "DELE $SD_DIR/deko3d_shaders.bin.idx" -o /dev/null
-    fi
-    rm -f "$cache/console.bin"
-    echo "uploaded to $SD_DIR: deko3d_shaders.bin (the console's own variants and the Mac list's)"
+    shader_cache
+    echo "uploaded to $SD_DIR: deko3d_shaders.bin (the console's own variants, the last upload's and the Mac list's)"
     ;;
   sampler)
     check
@@ -108,7 +131,7 @@ case "${1:-}" in
     python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
     ;;
   *)
-    echo "usage: console.sh deploy | config [SCRIPT] | shaders | swap | restore | sampler [on] | collect NAME" >&2
+    echo "usage: CHECKS=FILE console.sh deploy | config [SCRIPT] | shaders | swap | restore | sampler [on] | collect NAME" >&2
     exit 1
     ;;
 esac
