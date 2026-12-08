@@ -702,3 +702,6 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   at the same time; a game_data_root or update_data_root in the config file is used; d:\ opens as the disc's volume;
   uam's dual-issue pass can be skipped on Maxwell (off); quieter AllocFixed and XamContentResolve lines, and the
   package extractor reads raw dictionaries.
+- Port 569: a texture with the integer number format reads its stored integers exactly (255, not 256), in every
+  dimension (`renut_texture_int_exact`, on), with no cost to the fetches that have none (92 of Katamari's 94 shaders with
+  fetch conversions compile to the same code). Every port remakes its shader package and DKSH cache once.

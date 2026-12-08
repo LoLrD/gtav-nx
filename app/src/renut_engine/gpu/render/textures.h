@@ -11,6 +11,8 @@
  */
 #pragma once
 
+#include "renut_engine/gpu/render/texture_int_rule.h"  // port 569: TextureIntHost
+
 #include <cstdint>
 #include <memory>
 #include <string>  // blur-nx (2026-11-17): ResolveRemakeReport
@@ -216,6 +218,9 @@ struct TextureBinding {
   // them; the sampler takes it (SamplerSlotLocked).
   RenderScale lod_scale;
   bool hw_srgb = false;  // asura-nx (asura_renut_hw_srgb): the slot is an sRGB view; never true with the key off
+  // Port 569: the bound view's own host format (an integer number format's range, render/texture_int_rule.h); UNKNOWN for
+  // a raw-words view, a depth hand-over and the null texture, which read no integer range.
+  plume::RenderFormat host_format = plume::RenderFormat::UNKNOWN;
 };
 
 // Flags on a stacked texture's 3D descriptor index (RENUT_STACKED_TEXTURE,
@@ -318,6 +323,12 @@ extern uint64_t g_layout_epoch;
 // texture uploads (content) or by resolves into the destination already there.
 extern uint64_t g_depth_epoch;
 TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetch, BindEffects *fx = nullptr);
+
+// Port 569 (render/texture_int_rule.h): a host format's number kind (UNORM / SNORM views of 8-, 16- and 4-bit components;
+// Other for the rest), and the stored components (bits 0-3) its view reads data in: all four for a one-component format
+// and, with renut_two_component_swizzle, a two-component one (SwizzleMapping repeats their last), else its own.
+TextureIntHost TextureIntHostOf(plume::RenderFormat format);
+uint32_t TextureDataSources(plume::RenderFormat format);
 
 // banjo-nx (2026-10-19, banjo_deko3d_depth_handover; render/draw.cpp): the slot a depth resolve destination is sampled
 // through while its content is a target's image ('mapping': the fetch swizzle as its own views take it), or UINT32_MAX

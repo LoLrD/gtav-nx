@@ -4,6 +4,7 @@
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/oob_triangles.h"  // ssasr-nx (ssasr_oob_triangles; port 394)
 #include "renut_engine/gpu/render/texture_layout.h"  // ssasr-nx (2026-11-28): TiledOffset2D (small readbacks)
+#include "renut_engine/gpu/render/texture_int_rule.h"  // port 569
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 #include "renut_engine/gpu/render/smaa.h"
@@ -6255,6 +6256,35 @@ std::string TextureAnswersReportLocal() {
   return out;
 }
 // A bind's slot words (dimension, texture index word, sampler word): FillTextures' bind path and Phase A's verify.
+// Port 569 (renut_texture_int_exact): the first integer-format fetch of each guest format, host format and outcome, said
+// once (24 at most): whether a game reads integer textures at all, and how. Integer-format fetches only.
+void NoteTextureIntFetch(const TextureFetch &fetch, plume::RenderFormat host, const TextureIntRange &range, bool applied,
+                         int exponent) {
+  const uint32_t key = u32(fetch.Format()) | u32(host) << 6 | range.mask << 20 | (applied ? 1u << 24 : 0u);
+  static thread_local uint32_t last = UINT32_MAX;
+  if (key == last)
+    return;
+  last = key;
+  static std::mutex m;
+  static uint32_t seen[24];
+  static uint32_t count = 0;
+  std::lock_guard lock(m);
+  for (uint32_t i = 0; i < count; ++i)
+    if (seen[i] == key)
+      return;
+  if (count == 24)
+    return;
+  seen[count++] = key;
+  if (applied)
+    RGPU_INFO("[renut] integer texture format {} ({}) on host format {}: read as integers, channels {:X}, 0..{} "
+              "(exponent {}; renut_texture_int_exact)", u32(fetch.Format()), GpuTextureFormatName(u32(fetch.Format())),
+              int(host), range.mask, (1u << range.bits) - 1u, exponent);
+  else
+    RGPU_INFO("[renut] integer texture format {} ({}) on host format {}: read normalized ({}; renut_texture_int_exact)",
+              u32(fetch.Format()), GpuTextureFormatName(u32(fetch.Format())), int(host),
+              range.why ? range.why : "the exponent does not fit");
+}
+
 void BindingWords(const TextureBinding &binding, const TextureFetch &fetch, u32 &dim, u32 &index, u32 &sampler) {
   dim = binding.dimension == TextureDimension::Tex3D  ? 1
         : binding.dimension == TextureDimension::Cube ? 2
@@ -6299,7 +6329,21 @@ void BindingWords(const TextureBinding &binding, const TextureFetch &fetch, u32 
   // dimension here: sasrt-nx copied a 2D texture scaled instead), plus, for a 3D, cube or stacked fetch, the range of an integer
   // number format (a 16- or 8-bit normalized format read as its integers).
   int exponent = banjo::renut_gpu::TextureExpAdjustOn() ? int(i32(fetch.dword[3] << 13) >> 26) : 0;
-  if ((dim != 0 || binding.stacked) && (fetch.dword[3] & 1u) && banjo::renut_gpu::TextureIntFormatOn()) {
+  // Port 569 (renut_texture_int_exact; render/texture_int_rule.h): an integer number format in every dimension, exactly:
+  // 2^n in the exponent, and the field (the channels, n) that makes it 2^n - 1 in the shaders (renutSigns).
+  u32 int_field = 0;
+  if ((fetch.dword[3] & 1u) && banjo::renut_gpu::TextureIntExactOn()) {
+    const TextureIntRange range =
+        TextureIntRangeOf(u32(fetch.Format()), fetch.Swizzle(), (fetch.dword[0] >> 2) & 0xFFu,
+                          TextureIntHostOf(binding.host_format), TextureDataSources(binding.host_format));
+    int32_t with_range = 0;
+    const bool applied = TextureIntExponent(exponent, range, with_range);
+    if (applied) {
+      exponent = with_range;
+      int_field = TextureIntField(range);
+    }
+    NoteTextureIntFetch(fetch, binding.host_format, range, applied, exponent);
+  } else if ((dim != 0 || binding.stacked) && (fetch.dword[3] & 1u) && banjo::renut_gpu::TextureIntFormatOn()) {
     const u32 format = fetch.dword[1] & 63u;
     const bool sign = ((fetch.dword[0] >> 2) & 3u) == 1u;  // the first component signed
     if (format == 24 || format == 25 || format == 26)  // k_16, k_16_16, k_16_16_16_16
@@ -6311,7 +6355,9 @@ void BindingWords(const TextureBinding &binding, const TextureFetch &fetch, u32 
   index |= u32(exponent & 63) << 20;
   sampler = SamplerWord(SamplerSlotLocked(fetch, binding.lod_scale));
   if (IsDeko3D())
-    sampler |= sign_flags;  // sasrt-nx: below the sampler id's bit 20
+    sampler |= sign_flags | int_field << 5;  // sasrt-nx: below the sampler id's bit 20; port 569: bits 5-12
+  else
+    sampler |= int_field << 24;  // port 569: above the PC's sampler index (shader_common.h RENUT_SAMPLER_INDEX)
 }
 // sasrt-nx (2026-10-29, sasrt_renut_texture_memo_fetch_only): a slot's guest header, or for a slot bound by its fetch
 // constant alone a zero header standing in for it: the memo, the slot's last answer, the recorded draw's and the chain's
@@ -10937,7 +10983,8 @@ namespace {
     for (u32 bits = ps_entry->textureFetchMask & 0xFFu; bits; bits &= bits - 1) {
       const u32 r = u32(std::countr_zero(bits));
       const u32 sampler = sc.sampler_indices[r], word = sc.texture_indices[0][r];
-      const u32 field = 0x8000u | ((sampler >> 16) & 15u) | ((sampler >> 13) & 7u) << 4 | ((word >> 20) & 63u) << 7;
+      const u32 field = 0x8000u | ((sampler >> 16) & 15u) | ((sampler >> 13) & 7u) << 4 | ((word >> 20) & 63u) << 7 |
+                        ((sampler & 0x1FE0u) ? 0x2000u : 0u);  // port 569: an integer range (bit 13)
       s.w[12 + r / 2] |= field << (16 * (r & 1));
     }
   }
@@ -10956,7 +11003,8 @@ namespace {
       for (u32 bits = hi; bits; bits &= bits - 1) {
         const u32 r = u32(std::countr_zero(bits)), k = r - 8;
         const u32 sampler = sc.sampler_indices[r], word = sc.texture_indices[0][r];
-        const u32 field = 0x8000u | ((sampler >> 16) & 15u) | ((sampler >> 13) & 7u) << 4 | ((word >> 20) & 63u) << 7;
+        const u32 field = 0x8000u | ((sampler >> 16) & 15u) | ((sampler >> 13) & 7u) << 4 | ((word >> 20) & 63u) << 7 |
+                          ((sampler & 0x1FE0u) ? 0x2000u : 0u);  // port 569: an integer range (bit 13)
         s.w[20 + k / 2] |= field << (16 * (k & 1));
       }
     }

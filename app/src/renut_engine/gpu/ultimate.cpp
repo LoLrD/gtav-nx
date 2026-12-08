@@ -216,6 +216,14 @@ REXCVAR_DEFINE_BOOL(sasrt_renut_texture_int_format, true, "Banjo/Enhancements",
                     "reads a 16- or 8-bit normalized texture as its integers (0..65535, 0..255), as the hardware does "
                     "(Sonic Transformed's lighting volumes). Off: normalized")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 569 (2026-12-06; the exact form of fnv-nx's integer texture scale; render/texture_int_rule.h).
+REXCVAR_DEFINE_BOOL(renut_texture_int_exact, true, "Banjo/Enhancements",
+                    "A texture fetch whose fetch constant asks for the integer number format reads the stored integers "
+                    "exactly (0-255, 0-65535, -127..127), in every dimension, as the 360 does: formats whose components "
+                    "have one width, on the format's own UNORM / SNORM view (others read normalized). Needs a shader "
+                    "package made with port 569 for the exact 2^n - 1 (an older one reads 2^n). false: "
+                    "sasrt_renut_texture_int_format's form (3D, cube and stacked fetches times 2^n; 2D normalized)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // halo3-nx (2026-11-03, 094a0011).
 REXCVAR_DEFINE_BOOL(halo3_renut_target_gamma_bias, true, "Banjo/Enhancements",
@@ -547,6 +555,10 @@ bool TextureExpAdjustOn() {
 }
 bool TextureIntFormatOn() {
   static const bool on = REXCVAR_GET(sasrt_renut_texture_int_format);
+  return on;
+}
+bool TextureIntExactOn() {
+  static const bool on = REXCVAR_GET(renut_texture_int_exact);
   return on;
 }
 bool TargetGammaBiasOn() {

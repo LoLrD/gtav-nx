@@ -34,6 +34,7 @@ bool IlomiloGsNoClipOn();  // ilomilo_renut_gs_no_clip (ilomilo-nx): the geometr
 bool TextureSignsOn();     // sasrt_renut_texture_signs (sasrt-nx)
 bool TextureExpAdjustOn(); // sasrt_renut_texture_exp_adjust (sasrt-nx)
 bool TextureIntFormatOn(); // sasrt_renut_texture_int_format (sasrt-nx)
+bool TextureIntExactOn(); // renut_texture_int_exact (port 569)
 bool TargetGammaBiasOn();  // halo3_renut_target_gamma_bias (halo3-nx)
 bool TargetBiasRgbOn();  // blur_renut_target_bias_rgb (blur-nx, 2026-11-17): the bias on the colour too
 bool Fixed16FloatOn();  // sasrt_renut_fixed16_float (sasrt-nx)

@@ -2699,6 +2699,40 @@ void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout la
   texture->layout = layout;
 }
 
+// Port 569 (textures.h).
+TextureIntHost TextureIntHostOf(plume::RenderFormat format) {
+  using F = plume::RenderFormat;
+  switch (format) {
+  case F::R8_UNORM:
+  case F::R8G8_UNORM:
+  case F::R8G8B8A8_UNORM:
+  case F::B8G8R8A8_UNORM:
+  case F::R4G4B4A4_UNORM:
+  case F::R16_UNORM:
+  case F::R16G16_UNORM:
+  case F::R16G16B16A16_UNORM:
+    return TextureIntHost::Unorm;
+  case F::R8_SNORM:
+  case F::R8G8_SNORM:
+  case F::R8G8B8A8_SNORM:
+  case F::R16_SNORM:
+  case F::R16G16_SNORM:
+  case F::R16G16B16A16_SNORM:
+    return TextureIntHost::Snorm;
+  default:
+    return TextureIntHost::Other;
+  }
+}
+uint32_t TextureDataSources(plume::RenderFormat format) {
+  if (SingleComponent(format))
+    return 0xFu;
+  if (TwoComponent(format)) {
+    static const bool repeated = REXCVAR_GET(renut_two_component_swizzle);
+    return repeated ? 0xFu : 0x3u;
+  }
+  return 0xFu;
+}
+
 TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetch, BindEffects *fx) {
   TextureBinding binding;
   binding.dimension = HostDimension(device_fetch);
@@ -2808,12 +2842,15 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     }
     binding.dimension = resolved->dimension;
     binding.slot = SlotForSwizzle(*resolved, swizzle);
+    binding.host_format = resolved->words ? plume::RenderFormat::UNKNOWN : resolved->host_format;  // port 569
     // banjo-nx (2026-10-19, banjo_deko3d_depth_handover): its content where it is.
     if (resolved->handed_from || resolved->held_current) {
       const uint32_t handed = DepthHandOverSlotLocked(
           *resolved, SwizzleMapping(swizzle, resolved->view_swap_red_blue, resolved->host_format), fx);
-      if (handed != UINT32_MAX)
+      if (handed != UINT32_MAX) {
         binding.slot = handed;
+        binding.host_format = plume::RenderFormat::UNKNOWN;  // port 569: another image's
+      }
     }
     if (resolved->stacked) {  // ssasr-nx (2026-12-01, ssasr_cascade_layers): its slices in the cascades' array
       const uint32_t layered = CascadeLayersSlotLocked(
@@ -3057,6 +3094,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
                           DmcWantHardwareSrgbRgba8(fetch, t, depth_source != nullptr, stacked_source != nullptr));
   binding.slot = SlotForSwizzle(t, swizzle, want_srgb);
   binding.hw_srgb = want_srgb && binding.slot != t.slot;
+  binding.host_format = t.words ? plume::RenderFormat::UNKNOWN : t.host_format;  // port 569
   // banjo-nx (2026-10-19, banjo_deko3d_depth_handover): its content where it is.
   if (t.handed_from || t.held_current) {
     const uint32_t handed = DepthHandOverSlotLocked(
@@ -3064,6 +3102,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     if (handed != UINT32_MAX) {
       binding.slot = handed;
       binding.hw_srgb = false;
+      binding.host_format = plume::RenderFormat::UNKNOWN;  // port 569: another image's
     }
   }
   if (t.stacked) {  // ssasr-nx (2026-12-01, ssasr_cascade_layers): its slices in the cascades' array

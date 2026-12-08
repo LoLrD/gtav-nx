@@ -310,6 +310,15 @@ uint2 getTexture2DDimensions(Texture2D<float4> texture)
     return dimensions;
 }
 
+// Port 569: see "Port 569" below (the sampler index without the integer field on the PC).
+#ifdef BANJO_DEKO3D
+#define RENUT_SAMPLER_INDEX(s) (s)
+#define RENUT_INT_FIELD(s) (((s) >> 5u) & 0xFFu)
+#else
+#define RENUT_SAMPLER_INDEX(s) ((s) & 0x00FFFFFFu)
+#define RENUT_INT_FIELD(s) ((s) >> 24u)
+#endif
+
 #ifdef RENUT_RECOMP
 // Descriptor indices carry flags above the slot: bits 29-31 the stacked texture flags (see
 // RENUT_STACKED_TEXTURE), bits 26-28 the resolution scale code of a texture a resolve wrote. The
@@ -352,6 +361,16 @@ float renutPWLGammaToLinear(float gamma)
     return value * (1.0 / 1023.0);
 }
 
+// Port 569 (2026-12-06; the exact form of fnv-nx's integer texture scale; render/texture_int_rule.h): a fetch whose fetch
+// constant asks for the integer number format reads the stored integers (0-255, 0-65535, -127..127) where the host view
+// reads them normalized. The texture word's exponent (below) carries 2^n of the range; the channels the field names are
+// first multiplied by 1 - 2^-n, which makes it the exact 2^n - 1, and the others (a constant of the swizzle, a gamma or
+// biased component) by 2^-n, so they keep the exponent adjust alone. The field: the channel mask in bits 0-3, n - 1 in
+// bits 4-7; in the sampler word's bits 5-12 on deko3d (dkh keeps its bits 20-31 only; bits 0-4 stay 0, so a fetch
+// through sampler index + k, k < 32, reads the same field, and tools/deko3d_glsl_opt.py's samplerk takes it from the
+// word itself for any k), its bits 24-31 on the PC (the sampler index below them). 0 (every fetch the renderer gives no
+// range, and every word before this port): nothing.
+
 // sasrt-nx (2026-10-20), renut-ultimate port 25: what the fetch constant asks beyond the host format, after filtering, as the
 // emulated GPU applies it: gamma (TextureSign 3, bits 16-19) and unsigned biased (TextureSign 2, 2x - 1, bits 13-15 for X-Z)
 // per result component, then the exponent (bits 20-25 of the texture word: times 2^e; the exponent adjust, and an integer
@@ -375,7 +394,17 @@ float4 renutSigns(float4 value, uint resourceDescriptorIndex, uint samplerDescri
             value[i] = select(((gamma >> i) & 1u) != 0u, renutPWLGammaToLinear(v),
                               select(((biased >> i) & 1u) != 0u, v * 2.0 - 1.0, v));
         }
+        // Port 569: an integer number format's exact range (see RENUT_INT_FIELD): a per-channel factor after the exponent's
+        // multiply (one rounding all the same: the power of two is exact), chosen by a select on the field, not a branch
+        // (a branch here made DXC copy the gamma code above into both arms). Field 0, which pass fetchconv makes a constant
+        // for a known fetch without a range: the select folds in the GLSL compiler and the code is the code before the port.
+        const uint intField = RENUT_INT_FIELD(samplerDescriptorIndex);
+        const float rangeLow = exp2(-float(((intField >> 4u) & 15u) + 1u));  // 2^-n
+        float4 intScale;
+        [unroll] for (uint c = 0u; c < 4u; ++c)
+            intScale[c] = select(((intField >> c) & 1u) != 0u, 1.0f - rangeLow, rangeLow);
         value *= exp2(float(exponent));
+        value = select(intField != 0u, value * intScale, value);
     }
     return value;
 }
@@ -414,7 +443,7 @@ uint2 getTexture2DSize(uint resourceDescriptorIndex)
 
 float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    return renutSigns(getTexture2D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return renutSigns(getTexture2D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         texCoord + offset / getTexture2DSize(resourceDescriptorIndex)), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
@@ -426,7 +455,7 @@ float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, f
 float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    return texture.Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord + offset / getTexture2DDimensions(texture));
+    return texture.Sample(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)], texCoord + offset / getTexture2DDimensions(texture));
 }
 
 float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
@@ -502,7 +531,7 @@ float4 tfetch2DBicubic(uint resourceDescriptorIndex, uint samplerDescriptorIndex
     resourceDescriptorIndex = renutDescriptor(resourceDescriptorIndex);  // renut-ultimate: the word carries flags above the slot
 #endif
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+    SamplerState samplerState = g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)];
     uint2 dimensions = getTexture2DDimensions(texture);
     
     float x = texCoord.x * dimensions.x + offset.x;
@@ -533,7 +562,7 @@ float4 tfetch2DBicubic(uint resourceDescriptorIndex, uint samplerDescriptorIndex
 
 float4 tfetch3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord)
 {
-    return g_Texture3DDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
+    return g_Texture3DDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)], texCoord);
 }
 
 #if defined(RENUT_RECOMP) && defined(RENUT_CUBE_SLOTS)
@@ -625,10 +654,10 @@ struct CubeMapData
 float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
 {
 #ifdef RENUT_RECOMP
-    return renutSigns(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return renutSigns(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].Sample(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         RENUT_CUBE_DIRECTION(cubeMapData, texCoord.z)), resourceDescriptorIndex, samplerDescriptorIndex);
 #else
-    return g_TextureCubeDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z]);
+    return g_TextureCubeDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)], cubeMapData.cubeMapDirections[texCoord.z]);
 #endif
 }
 
@@ -637,14 +666,14 @@ float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, flo
 // fetches in pixel shaders sample the register LOD.
 float4 tfetch2DLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float lod)
 {
-    return renutSigns(getTexture2D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return renutSigns(getTexture2D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         texCoord + offset / getTexture2DSize(resourceDescriptorIndex), lod), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
 // vivapinata-nx (2026-11-03): a fetch's own LOD bias, added to the computed LOD (and to the sampler's).
 float4 tfetch2DBias(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float bias)
 {
-    return renutSigns(getTexture2D(resourceDescriptorIndex).SampleBias(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return renutSigns(getTexture2D(resourceDescriptorIndex).SampleBias(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         texCoord + offset / getTexture2DSize(resourceDescriptorIndex), bias), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
@@ -735,7 +764,7 @@ StackedCoords getStackedCoords(uint resourceDescriptorIndex, float3 texCoord, fl
 float4 tfetchStacked(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset)
 {
     Texture2DArray<float4> texture = getStackedTexture(resourceDescriptorIndex);
-    SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+    SamplerState samplerState = g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)];
     StackedCoords coords = getStackedCoords(resourceDescriptorIndex, texCoord, offset);
     return lerp(texture.Sample(samplerState, coords.coord0), texture.Sample(samplerState, coords.coord1), coords.weight);
 }
@@ -743,7 +772,7 @@ float4 tfetchStacked(uint resourceDescriptorIndex, uint samplerDescriptorIndex, 
 float4 tfetchStackedLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset, float lod)
 {
     Texture2DArray<float4> texture = getStackedTexture(resourceDescriptorIndex);
-    SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+    SamplerState samplerState = g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)];
     StackedCoords coords = getStackedCoords(resourceDescriptorIndex, texCoord, offset);
     return lerp(texture.SampleLevel(samplerState, coords.coord0, lod), texture.SampleLevel(samplerState, coords.coord1, lod),
         coords.weight);
@@ -753,7 +782,7 @@ float4 tfetchStackedLevel(uint resourceDescriptorIndex, uint samplerDescriptorIn
 float4 tfetchStackedBias(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset, float bias)
 {
     Texture2DArray<float4> texture = getStackedTexture(resourceDescriptorIndex);
-    SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+    SamplerState samplerState = g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)];
     StackedCoords coords = getStackedCoords(resourceDescriptorIndex, texCoord, offset);
     return lerp(texture.SampleBias(samplerState, coords.coord0, bias), texture.SampleBias(samplerState, coords.coord1, bias),
         coords.weight);
@@ -765,7 +794,7 @@ float4 tfetch3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float
     if (isStackedTexture(resourceDescriptorIndex))
         return renutSigns(tfetchStacked(resourceDescriptorIndex, samplerDescriptorIndex, texCoord, offset), resourceDescriptorIndex,
             samplerDescriptorIndex);
-    return renutSigns(getTexture3D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return renutSigns(getTexture3D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         texCoord + offset / getTexture3DSize(resourceDescriptorIndex)), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
@@ -774,7 +803,7 @@ float4 tfetch3DLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, 
     if (isStackedTexture(resourceDescriptorIndex))
         return renutSigns(tfetchStackedLevel(resourceDescriptorIndex, samplerDescriptorIndex, texCoord, offset, lod),
             resourceDescriptorIndex, samplerDescriptorIndex);
-    return renutSigns(getTexture3D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return renutSigns(getTexture3D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         texCoord + offset / getTexture3DSize(resourceDescriptorIndex), lod), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
@@ -783,7 +812,7 @@ float4 tfetch3DBias(uint resourceDescriptorIndex, uint samplerDescriptorIndex, f
     if (isStackedTexture(resourceDescriptorIndex))
         return renutSigns(tfetchStackedBias(resourceDescriptorIndex, samplerDescriptorIndex, texCoord, offset, bias),
             resourceDescriptorIndex, samplerDescriptorIndex);
-    return renutSigns(getTexture3D(resourceDescriptorIndex).SampleBias(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return renutSigns(getTexture3D(resourceDescriptorIndex).SampleBias(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         texCoord + offset / getTexture3DSize(resourceDescriptorIndex), bias), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
@@ -809,7 +838,7 @@ float3 texelToUV3D(uint resourceDescriptorIndex, float3 texCoord)
 // getCompTexLOD: the LOD the hardware would select for a fetch at this coordinate (result in .x).
 float4 getCompTexLod2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    return float4(getTexture2D(resourceDescriptorIndex).CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return float4(getTexture2D(resourceDescriptorIndex).CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         texCoord + offset / getTexture2DSize(resourceDescriptorIndex)), 0.0, 0.0, 0.0);
 }
 
@@ -819,27 +848,27 @@ float4 getCompTexLod3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex
     {
         uint3 dimensions = getStackedTextureDimensions(resourceDescriptorIndex);
         return float4(getStackedTexture(resourceDescriptorIndex).CalculateLevelOfDetailUnclamped(
-            g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord.xy + offset.xy / float2(dimensions.xy)), 0.0, 0.0, 0.0);
+            g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)], texCoord.xy + offset.xy / float2(dimensions.xy)), 0.0, 0.0, 0.0);
     }
-    return float4(getTexture3D(resourceDescriptorIndex).CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return float4(getTexture3D(resourceDescriptorIndex).CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         texCoord + offset / getTexture3DSize(resourceDescriptorIndex)), 0.0, 0.0, 0.0);
 }
 
 float4 getCompTexLodCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
 {
     return float4(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].CalculateLevelOfDetailUnclamped(
-        g_SamplerDescriptorHeap[samplerDescriptorIndex], RENUT_CUBE_DIRECTION(cubeMapData, texCoord.z)), 0.0, 0.0, 0.0);
+        g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)], RENUT_CUBE_DIRECTION(cubeMapData, texCoord.z)), 0.0, 0.0, 0.0);
 }
 
 float4 tfetchCubeLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData, float lod)
 {
-    return renutSigns(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return renutSigns(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].SampleLevel(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         RENUT_CUBE_DIRECTION(cubeMapData, texCoord.z), lod), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
 float4 tfetchCubeBias(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData, float bias)
 {
-    return renutSigns(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].SampleBias(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+    return renutSigns(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].SampleBias(g_SamplerDescriptorHeap[RENUT_SAMPLER_INDEX(samplerDescriptorIndex)],
         RENUT_CUBE_DIRECTION(cubeMapData, texCoord.z), bias), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
