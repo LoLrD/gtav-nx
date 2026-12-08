@@ -20,6 +20,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 ARG = r'(simde_mm_load_si128\(\(simde__m128i\*\)[\w.]+\))'
 CONST = r'simde_mm_castsi128_ps\(simde_mm_set1_epi32\(int\((0x[0-9A-Fa-f]{8})\)\)\)'
 SIGNED = re.compile(r'simde_mm_mul_ps\(simde_mm_cvtepi32_ps\(' + ARG + r'\), ' + CONST + r'\)')
@@ -53,7 +55,7 @@ def main():
     counts = {'s': {}, 'u': {}}
     left = changed = 0
 
-    def repl(kind):
+    def repl(kind, counts):
         def f(m):
             n = scale_of(m.group(2))
             if n is None:
@@ -62,15 +64,22 @@ def main():
             return ('REX_VCFSX_N(%s, %d)' if kind == 's' else 'REX_VCFUX_N(%s, %d)') % (m.group(1), n)
         return f
 
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
+    def rewrite_file(path):
+        found = {'s': {}, 'u': {}}
         text = open(path, encoding='utf-8').read()
-        new = SIGNED.sub(repl('s'), text)
-        new = UNSIGNED.sub(repl('u'), new)
-        left += len(ANY.findall(new))
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        new = SIGNED.sub(repl('s', found), text)
+        new = UNSIGNED.sub(repl('u', found), new)
+        if new != text and not a.check:
+            open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        return found, len(ANY.findall(new)), new != text
+
+    paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp')))
+    for found, file_left, differs in file_pool.pool_map(rewrite_file, paths):
+        for kind, scales in found.items():
+            for n, c in scales.items():
+                counts[kind][n] = counts[kind].get(n, 0) + c
+        left += file_left
+        changed += differs
     pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
     if len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): vec_cvt_fixed: no single *_pch.h in %s' % a.gen)

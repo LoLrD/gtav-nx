@@ -40,6 +40,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 HEAD = 'simde_mm_shuffle_epi8('
 TAIL = ', simde_mm_load_si128((simde__m128i*)VectorMaskL))'
 NEW = 'REX_BSWAP128('
@@ -166,6 +168,26 @@ def undo(line):
         start = i + len(HEAD)
 
 
+def rewrite_file(path, undo_mode, check):
+    work = undo if undo_mode else rewrite
+    needle = NEW if undo_mode else TAIL
+    present = tables = n = 0
+    lines = open(path, encoding='utf-8').read().split('\n')
+    for k, line in enumerate(lines):
+        if not undo_mode:
+            present += line.count(NEW)
+        if needle in line:
+            lines[k], c = work(line)
+            n += c
+        if not undo_mode and '&VectorMask' in lines[k] and HEAD in lines[k]:
+            lines[k], c = rewrite_table(lines[k])
+            tables += c
+            n += c
+    if n and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+    return n, present, tables
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -177,27 +199,13 @@ def main():
     if not files or len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): vec_byteswap: no *_recomp.N.cpp or no single *_pch.h in %s' % a.gen)
     sites = present = changed = tables = 0
-    work = undo if a.undo else rewrite
-    needle = NEW if a.undo else TAIL
-    for f in files:
-        path = os.path.join(a.gen, f)
-        lines = open(path, encoding='utf-8').read().split('\n')
-        n = 0
-        for k, line in enumerate(lines):
-            if not a.undo:
-                present += line.count(NEW)
-            if needle in line:
-                lines[k], c = work(line)
-                n += c
-            if not a.undo and '&VectorMask' in lines[k] and HEAD in lines[k]:
-                lines[k], c = rewrite_table(lines[k])
-                tables += c
-                n += c
+    paths = [os.path.join(a.gen, f) for f in files]
+    for n, had, file_tables in file_pool.pool_map(rewrite_file, paths, a.undo, a.check):
+        present += had
+        tables += file_tables
         if n:
             sites += n
             changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
     pch = os.path.join(a.gen, pchs[0])
     text = open(pch, encoding='utf-8').read()
     if not a.undo and MARKER not in text:

@@ -21,6 +21,8 @@ import glob
 import os
 import sys
 
+import file_pool
+
 MARKER = '// ssasr-nx: the stale-read census of the frame elisions (tools/ssasr_stale_census.py)'
 END = '// (end of tools/ssasr_stale_census.py)\n'
 BLOCK = MARKER + '''
@@ -93,6 +95,22 @@ def restore_text(text):
     return text.replace('REX_LOAD_D_U64_R(', 'REX_LOAD_D_U64(').replace('REX_LOAD_D_U32_R(', 'REX_LOAD_D_U32(')
 
 
+def restore_file(path, check):
+    text = open(path, encoding='utf-8').read()
+    new = restore_text(text)
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return new != text
+
+
+def mark_file(path, check):
+    lines = open(path, encoding='utf-8').read().split('\n')
+    n = mark_restores(lines)
+    if n and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app',
@@ -104,24 +122,10 @@ def main():
     a = ap.parse_args()
     sources = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))) + sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))
     if a.restore:
-        back = 0
-        for path in sources:
-            text = open(path, encoding='utf-8').read()
-            new = restore_text(text)
-            if new != text:
-                back += 1
-                if not a.check:
-                    open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        back = sum(file_pool.pool_map(restore_file, sources, a.check))
         print(f'ssasr_stale_census --restore: {back} files back to the plain loads')
         return
-    marked = 0
-    for path in sources:
-        lines = open(path, encoding='utf-8').read().split('\n')
-        n = mark_restores(lines)
-        if n:
-            marked += n
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+    marked = sum(file_pool.pool_map(mark_file, sources, a.check))
     print(f'ssasr_stale_census: {marked} exit-block restores marked _R (not counted)')
     pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
     if not pchs:

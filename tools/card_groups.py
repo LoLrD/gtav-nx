@@ -31,6 +31,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 STORE = re.compile(r'^(\s*)BANJO_HOT_STORE_D_U(8|16|32|64)_C\(([A-Za-z_]\w*\.(?:u8|u16|u32|u64|s8|s16|s32|s64)), (-?\d+), (.*)\);\s*$')
 FUNC_START = re.compile(r'^(?:\[\[gnu::always_inline\]\] )?static (?:inline )?void ([fo])_sub_[0-9A-F]+\(.*\{\s*$')
 FUNC_END = re.compile(r'^\}\s*$')
@@ -172,6 +174,12 @@ def process_file(path, stats):
         stats['files'] += 1
 
 
+def file_stats(p):
+    stats = {'files': 0, 'groups': 0, 'stores': 0, 'cards': 0}
+    process_file(p, stats)
+    return stats
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--gen', required=True, help='the generated folder (its hot/ copies are rewritten)')
@@ -180,8 +188,9 @@ def main():
         print('card_groups: off (BLUR_CARD_GROUPS_OFF)')
         return 0
     stats = {'files': 0, 'groups': 0, 'stores': 0, 'cards': 0}
-    for p in sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h'))):
-        process_file(p, stats)
+    for counts in file_pool.pool_map(file_stats, sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))):
+        for key, value in counts.items():
+            stats[key] += value
     print('card_groups: %d groups of card stores (%d stores, %d card statements instead) in %d copies' %
           (stats['groups'], stats['stores'], stats['cards'], stats['files']))
     return 0

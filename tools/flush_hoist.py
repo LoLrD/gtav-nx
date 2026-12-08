@@ -39,6 +39,8 @@ import json
 import os
 import re
 
+import file_pool
+
 FUNC = re.compile(r'^DEFINE_REX_FUNC\((\w+)\) \{$')
 LABEL = re.compile(r'^(loc_[0-9A-Fa-f]+):$')
 GOTO_ANY = re.compile(r'\bgoto (loc_[0-9A-Fa-f]+);')
@@ -173,6 +175,17 @@ def process(body, stats):
     return lines if changed else None
 
 
+def restore_file(path):
+    t = open(path, encoding='utf-8').read()
+    if 'REX_FLUSH_HOIST_KNOWN_' not in t and HOIST_TAG not in t:
+        return False
+    lines = [l for l in t.split('\n') if not l.endswith(' ' + HOIST_TAG)]
+    t2 = '\n'.join(lines).replace('REX_FLUSH_HOIST_KNOWN_OFF();', DISABLE).replace(
+        'REX_FLUSH_HOIST_KNOWN_ON();', ENABLE)
+    open(path, 'w', encoding='utf-8', newline='\n').write(t2)
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -182,24 +195,14 @@ def main():
     a = ap.parse_args()
     files = sorted(f for f in os.listdir(a.gen) if re.match(r'\w+_recomp\.\d+\.cpp$', f))
     if a.restore:
-        n = 0
-        for f in files:
-            path = os.path.join(a.gen, f)
-            t = open(path, encoding='utf-8').read()
-            if 'REX_FLUSH_HOIST_KNOWN_' not in t and HOIST_TAG not in t:
-                continue
-            lines = [l for l in t.split('\n') if not l.endswith(' ' + HOIST_TAG)]
-            t2 = '\n'.join(lines).replace('REX_FLUSH_HOIST_KNOWN_OFF();', DISABLE).replace(
-                'REX_FLUSH_HOIST_KNOWN_ON();', ENABLE)
-            open(path, 'w', encoding='utf-8', newline='\n').write(t2)
-            n += 1
+        n = sum(file_pool.pool_map(restore_file, [os.path.join(a.gen, f) for f in files]))
         print('flush_hoist: restored %d files' % n)
         return
     pch = [f for f in os.listdir(a.gen) if f.endswith('_pch.h')][0]
-    stats = collections.Counter()
-    hoisted_in = collections.Counter()
-    for f in files:
+    def rewrite_file(f):
         path = os.path.join(a.gen, f)
+        stats = collections.Counter()
+        hoisted_in = collections.Counter()
         lines = open(path, encoding='utf-8').read().split('\n')
         out = []
         i = 0
@@ -228,6 +231,13 @@ def main():
             i = j
         if changed and not a.check:
             open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+        return stats, hoisted_in
+
+    stats = collections.Counter()
+    hoisted_in = collections.Counter()
+    for file_stats, file_hoisted in file_pool.pool_map(rewrite_file, files):
+        stats.update(file_stats)
+        hoisted_in.update(file_hoisted)
     if not a.check:
         p = os.path.join(a.gen, pch)
         t = open(p, encoding='utf-8').read()

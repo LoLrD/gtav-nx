@@ -29,6 +29,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 
 def gen_file(gen, suffix):
     """renut-ultimate (2026-11-19, port 186; found by sasrt-nx's sync): the generator names its files after the project
@@ -71,34 +73,56 @@ def restore_text(text):
     return INL_RE.sub(lambda m: f'__imp__{m.group(1)}(ctx, base);', text)
 
 
+def file_leaves(path, max_ins, hot, hot_max):
+    leaves = {}
+    lines = open(path, encoding='utf-8').read().split('\n')
+    i = 0
+    while i < len(lines):
+        m = FUNC_RE.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        name = m.group(1)
+        j = i + 1
+        while j < len(lines) and lines[j] != '}':
+            j += 1
+        body = lines[i + 1:j]
+        i = j + 1
+        text = '\n'.join(body)
+        instructions = sum(1 for l in body if l.startswith('\t// ') and not l.startswith('\t// REX'))
+        if instructions > (hot_max if hot and name in hot else max_ins):
+            continue
+        calls = [c for c in CALL_ANY_RE.findall(text)]
+        if calls:
+            continue
+        if 'static ' in text or 'thread_local' in text or 'REX_HOT_' in text or 'banjo_' in text:
+            continue
+        leaves[name] = (path, body)
+    return leaves
+
+
 def parse_functions(files, max_ins, hot=None, hot_max=0):
     """name -> (file, body lines) of the copyable tiny leaves (and of the hot callees up to hot_max instructions)."""
     leaves = {}
-    for path in files:
-        lines = open(path, encoding='utf-8').read().split('\n')
-        i = 0
-        while i < len(lines):
-            m = FUNC_RE.match(lines[i])
-            if not m:
-                i += 1
-                continue
-            name = m.group(1)
-            j = i + 1
-            while j < len(lines) and lines[j] != '}':
-                j += 1
-            body = lines[i + 1:j]
-            i = j + 1
-            text = '\n'.join(body)
-            instructions = sum(1 for l in body if l.startswith('\t// ') and not l.startswith('\t// REX'))
-            if instructions > (hot_max if hot and name in hot else max_ins):
-                continue
-            calls = [c for c in CALL_ANY_RE.findall(text)]
-            if calls:
-                continue
-            if 'static ' in text or 'thread_local' in text or 'REX_HOT_' in text or 'banjo_' in text:
-                continue
-            leaves[name] = (path, body)
+    for found in file_pool.pool_map(file_leaves, files, max_ins, hot, hot_max):
+        leaves.update(found)
     return leaves
+
+
+def restore_file(path):
+    text = open(path, encoding='utf-8').read()
+    new = restore_text(text)
+    if new != text:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+
+
+def defined_in(path, names):
+    found = []
+    for line in open(path, encoding='utf-8'):
+        m = FUNC_RE.match(line.rstrip('\n'))
+        if m and m.group(1) in names:
+            found.append(m.group(1))
+    return found
 
 
 def main():
@@ -114,11 +138,7 @@ def main():
                 hot.setdefault(parts[1], set()).add(parts[0])
     files = sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp')))
     # Restore every file first (the copies and the calls), then, unless --restore, add them again.
-    for path in files:
-        text = open(path, encoding='utf-8').read()
-        new = restore_text(text)
-        if new != text:
-            open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    file_pool.pool_map(restore_file, files)
     if '--restore' in args:
         return
     pch = gen_file(gen, 'pch.h')
@@ -131,13 +151,12 @@ def main():
     hot_files = {}
     if hot:
         callers = {c for cs in hot.values() for c in cs}
-        for path in files:
-            for line in open(path, encoding='utf-8'):
-                m = FUNC_RE.match(line.rstrip('\n'))
-                if m and m.group(1) in callers:
-                    hot_files.setdefault(m.group(1), path)
+        for path, names in zip(files, file_pool.pool_map(defined_in, files, callers)):
+            for name in names:
+                hot_files.setdefault(name, path)
     total_calls = total_copies = 0
-    for path in files:
+
+    def inline_file(path):
         text = open(path, encoding='utf-8').read()
         used = []
 
@@ -157,7 +176,7 @@ def main():
 
         new = DIRECT_RE.sub(redirect, text)
         if not used:
-            continue
+            return 0, 0
         copies = [BEGIN]
         for name in sorted(used):
             body = leaves[name][1]
@@ -170,8 +189,11 @@ def main():
         first = next(i for i, l in enumerate(lines) if FUNC_RE.match(l) or l.startswith('DEFINE_REX_FUNC('))
         lines[first:first] = copies + ['']
         open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
-        total_calls += len(DIRECT_RE.findall(text)) - len(DIRECT_RE.findall(new))
-        total_copies += len(used)
+        return len(DIRECT_RE.findall(text)) - len(DIRECT_RE.findall(new)), len(used)
+
+    for calls, copies in file_pool.pool_map(inline_file, files):
+        total_calls += calls
+        total_copies += copies
     print(f'inline_leaves: {len(leaves)} tiny leaf functions (<= {max_ins} guest instructions, no calls; '
           f'{sum(1 for h in hot if h in leaves)} of the {len(hot)} hot callees up to {hot_max}); '
           f'{total_calls} calls in other files go to {total_copies} inline copies')

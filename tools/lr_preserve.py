@@ -34,6 +34,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 # banjo-nx (2026-11-19, the rebase; a handoff): this folder's tools, not banjo-nx's (the line named
 # 'D:/Banjo kazooie port/banjo-nx/tools', which on this PC put banjo-nx's older leaf_dead_stores.py first).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -165,6 +167,14 @@ def flow(nodes, ins, chunks, pres, assume):
     return exits_ok, sorted(proven - unproven), sorted(unproven)
 
 
+def restore_file(p):
+    t = open(p, encoding='utf-8').read()
+    if 'REX_LR_WRITE_SAME(' not in t:
+        return False
+    open(p, 'w', encoding='utf-8', newline='\n').write(t.replace('REX_LR_WRITE_SAME(', 'REX_LR_WRITE('))
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -175,14 +185,8 @@ def main():
     ap.add_argument('--only-file', help='JSON list: rewrite only these functions (the per-function choice)')
     a = ap.parse_args()
     if a.restore:
-        n = 0
-        for f in os.listdir(a.gen):
-            if re.match(r'\w+_recomp\.\d+\.cpp$', f):
-                p = os.path.join(a.gen, f)
-                t = open(p, encoding='utf-8').read()
-                if 'REX_LR_WRITE_SAME(' in t:
-                    open(p, 'w', encoding='utf-8', newline='\n').write(t.replace('REX_LR_WRITE_SAME(', 'REX_LR_WRITE('))
-                    n += 1
+        n = sum(file_pool.pool_map(restore_file, [os.path.join(a.gen, f) for f in os.listdir(a.gen)
+                                                  if re.match(r'\w+_recomp\.\d+\.cpp$', f)]))
         print('lr_preserve: restored %d files' % n)
         return
     os.makedirs(a.out, exist_ok=True)

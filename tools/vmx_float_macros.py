@@ -38,6 +38,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 MARKER = '// rexglue ports: VMX float estimates and multiply-add as macros (tools/vmx_float_macros.py)'
 END = '// (end of tools/vmx_float_macros.py)\n'
 MACROS = MARKER + '''
@@ -235,6 +237,20 @@ RESTORE = [
 ]
 
 
+def rewrite_file(path, check):
+    counts = {'rsqrte': 0, 're': 0, 'madd': 0, 'nmsub': 0, 'loge': 0}
+    text = open(path, encoding='utf-8').read()
+    if ('simde_mm_set1_ps(1)' not in text and 'simde_mm_add_ps(simde_mm_mul_ps(' not in text and
+            'simde_mm_xor_ps(simde_mm_sub_ps(simde_mm_mul_ps(' not in text and 'log2f(' not in text):
+        return counts, False
+    lines = [rewrite(l, counts) if ('simde_mm_div_ps(' in l or 'simde_mm_add_ps(' in l or 'simde_mm_xor_ps(' in l)
+             else l for l in text.split('\n')]
+    new = '\n'.join(vlogefp_lines(lines, counts) if 'log2f(' in text else lines)
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return counts, new != text
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -249,18 +265,11 @@ def main():
                  'expressions themselves, so nothing needs restoring for a plain build')
     counts = {'rsqrte': 0, 're': 0, 'madd': 0, 'nmsub': 0, 'loge': 0}
     changed = 0
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))):
-        text = open(path, encoding='utf-8').read()
-        if ('simde_mm_set1_ps(1)' not in text and 'simde_mm_add_ps(simde_mm_mul_ps(' not in text and
-                'simde_mm_xor_ps(simde_mm_sub_ps(simde_mm_mul_ps(' not in text and 'log2f(' not in text):
-            continue
-        lines = [rewrite(l, counts) if ('simde_mm_div_ps(' in l or 'simde_mm_add_ps(' in l or 'simde_mm_xor_ps(' in l)
-                 else l for l in text.split('\n')]
-        new = '\n'.join(vlogefp_lines(lines, counts) if 'log2f(' in text else lines)
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp')))
+    for file_counts, differs in file_pool.pool_map(rewrite_file, paths, a.check):
+        for key, value in file_counts.items():
+            counts[key] += value
+        changed += differs
     pch = pchs[0]
     text = open(pch, encoding='utf-8').read()
     if MARKER in text:

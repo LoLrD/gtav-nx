@@ -25,6 +25,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 MARKER = '// rexglue ports: vector loads of stack slots just stored, forwarded (tools/stack_forward.py)'
 MACROS = MARKER + '''
 #ifndef REX_STACK_FWD4
@@ -199,6 +201,32 @@ def restore_text(text):
     return '\n'.join(out), n
 
 
+def rewrite_file(path, check):
+    stats = {'sites': 0, 'functions': 0, 'captures': 0}
+    lines = open(path, encoding='utf-8').read().split('\n')
+    out = []
+    i = 0
+    changed = False
+    while i < len(lines):
+        out.append(lines[i])
+        if HEAD.match(lines[i]):
+            j = i + 1
+            while j < len(lines) and lines[j] != '}':
+                j += 1
+            body = lines[i + 1:j]
+            if any(l.endswith(DECL_MARK) for l in body):
+                sys.exit('stack_forward: already applied in %s (run --restore first)' % path)
+            new = rewrite_function(body, stats)
+            out.extend(new if new is not None else body)
+            changed = changed or new is not None
+            i = j
+            continue
+        i += 1
+    if changed and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+    return stats
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -221,28 +249,9 @@ def main():
         print('stack_forward: restored %d forwarded loads' % total)
         return
     stats = {'sites': 0, 'functions': 0, 'captures': 0}
-    for path in files:
-        lines = open(path, encoding='utf-8').read().split('\n')
-        out = []
-        i = 0
-        changed = False
-        while i < len(lines):
-            out.append(lines[i])
-            if HEAD.match(lines[i]):
-                j = i + 1
-                while j < len(lines) and lines[j] != '}':
-                    j += 1
-                body = lines[i + 1:j]
-                if any(l.endswith(DECL_MARK) for l in body):
-                    sys.exit('stack_forward: already applied in %s (run --restore first)' % path)
-                new = rewrite_function(body, stats)
-                out.extend(new if new is not None else body)
-                changed = changed or new is not None
-                i = j
-                continue
-            i += 1
-        if changed and not a.check:
-            open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+    for counts in file_pool.pool_map(rewrite_file, files, a.check):
+        for key, value in counts.items():
+            stats[key] += value
     pch = pchs[0]
     text = open(pch, encoding='utf-8').read()
     if MARKER not in text and not a.check:

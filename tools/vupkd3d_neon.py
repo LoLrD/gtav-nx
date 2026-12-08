@@ -22,6 +22,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 LANES = re.compile(r'^(\t+)vTemp\.u32\[0\] = ([\w.]+)\.u8\[3\] \| 0x3F800000;\n'
                    r'\1vTemp\.u32\[1\] = \2\.u8\[0\] \| 0x3F800000;\n'
                    r'\1vTemp\.u32\[2\] = \2\.u8\[1\] \| 0x3F800000;\n'
@@ -103,8 +105,8 @@ def main():
     if len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): vupkd3d_neon: no single *_pch.h in %s' % a.gen)
     files = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp')))
-    found = changed = short2 = 0
-    for path in files:
+    def rewrite_file(path):
+        found = short2 = 0
         text = open(path, encoding='utf-8').read()
         if a.restore:
             new = MACRO_USE.sub(lambda m: ''.join('%svTemp.u32[%d] = %s.u8[%d] | 0x3F800000;\n' % (m.group(1), i, m.group(2), k)
@@ -115,10 +117,15 @@ def main():
             found += n
             new, n = SHORT2.subn(lambda m: '%sREX_VUPKD3D_SHORT2(vTemp, temp, %s);\n' % (m.group(1), m.group(2)), new)
             short2 += n  # port 144
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        if new != text and not a.check:
+            open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        return found, short2, new != text
+
+    found = changed = short2 = 0
+    for file_found, file_short2, differs in file_pool.pool_map(rewrite_file, files):
+        found += file_found
+        short2 += file_short2
+        changed += differs
     pch = pchs[0]
     text = open(pch, encoding='utf-8').read()
     if MARKER in text:

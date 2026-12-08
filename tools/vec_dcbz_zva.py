@@ -18,6 +18,8 @@ import glob
 import os
 import sys
 
+import file_pool
+
 OLD = 'memset((void*)REX_RAW_ADDR(ea), 0, 128);'
 NEW = 'REX_DCBZ128(ea);'
 MARKER = '// rexglue ports: a guest dcbzl as two DC ZVA (tools/vec_dcbz_zva.py)'
@@ -30,6 +32,14 @@ MACROS = MARKER + '''
 ''' + END
 
 
+def replace_in_file(path, old, new, check):
+    text = open(path, encoding='utf-8').read()
+    n = text.count(old)
+    if n and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(text.replace(old, new))
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -40,27 +50,20 @@ def main():
     a = ap.parse_args()
     total = changed = 0
     if a.restore:
-        for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))) + sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h'))):
-            text = open(path, encoding='utf-8').read()
-            n = text.count(NEW)
+        paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))) + sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))
+        for n in file_pool.pool_map(replace_in_file, paths, NEW, OLD, a.check):
             if n:
                 total += n
                 changed += 1
-                if not a.check:
-                    open(path, 'w', encoding='utf-8', newline='\n').write(text.replace(NEW, OLD))
         print('vec_dcbz_zva --restore: %d DC ZVA pairs back to memsets (%d files)' % (total, changed))
         return
     # After tools/store_cards.py (which finds the dcbz by this memset's text to put its card in front): the generated
     # functions and the machine copies (hot/n_*.h), the files store_cards.py reads.
     files = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))) + sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))
-    for path in files:
-        text = open(path, encoding='utf-8').read()
-        n = text.count(OLD)
+    for n in file_pool.pool_map(replace_in_file, files, OLD, NEW, a.check):
         if n:
             total += n
             changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(text.replace(OLD, NEW))
     pchs = glob.glob(os.path.join(a.gen, '*_pch.h'))
     if len(pchs) != 1:
         sys.exit('ERROR (post-codegen patch): vec_dcbz_zva: no single *_pch.h in %s' % a.gen)

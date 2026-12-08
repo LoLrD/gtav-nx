@@ -34,6 +34,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 FENCES = {
     'sync': ('std::atomic_thread_fence(std::memory_order_seq_cst);', 'REX_GUEST_SYNC();'),
     'lwsync': ('std::atomic_thread_fence(std::memory_order_acq_rel);', 'REX_GUEST_LWSYNC();'),
@@ -87,6 +89,16 @@ def rewrite(text, undo):
     return '\n'.join(lines), counts
 
 
+def rewrite_file(path, undo, check):
+    text = open(path, encoding='utf-8').read()
+    if 'atomic_thread_fence' not in text and 'REX_GUEST_' not in text:
+        return None
+    new, counts = rewrite(text, undo)
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return counts, new != text
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -99,16 +111,11 @@ def main():
         sys.exit('ERROR (post-codegen patch): guest_fences: no *_recomp.N.cpp or no single *_pch.h in %s' % a.gen)
     total = {'sync': 0, 'lwsync': 0, 'eieio': 0}
     changed = 0
-    for f in files:
-        path = os.path.join(a.gen, f)
-        text = open(path, encoding='utf-8').read()
-        if 'atomic_thread_fence' not in text and 'REX_GUEST_' not in text:
+    for result in file_pool.pool_map(rewrite_file, [os.path.join(a.gen, f) for f in files], a.undo, a.check):
+        if result is None:
             continue
-        new, counts = rewrite(text, a.undo)
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        counts, differs = result
+        changed += differs
         for k in total:
             total[k] += counts[k]
     pch = os.path.join(a.gen, pchs[0])

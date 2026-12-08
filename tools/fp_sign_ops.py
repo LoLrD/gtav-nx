@@ -22,6 +22,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 STMT = re.compile(r'^\t([A-Za-z_][\w.]*)\.u64 = ([A-Za-z_][\w.]*)\.u64 (\^|&|\|) (~?)0x8000000000000000;$', re.M)
 MACRO = {('^', ''): 'REX_FNEG', ('&', '~'): 'REX_FABS', ('|', ''): 'REX_FNABS'}
 MARKER = '// rexglue ports: fneg / fabs / fnabs as float operations (tools/fp_sign_ops.py)'
@@ -54,10 +56,12 @@ def main():
     counts = {name: 0 for name in GUEST}
     already = changed = unexpected = 0
 
-    for name in files:
+    def rewrite_file(name):
         path = os.path.join(a.gen, name)
+        counts = {name: 0 for name in GUEST}
+        unexpected = 0
         text = open(path, encoding='utf-8').read()
-        already += sum(text.count(m + '(') for m in GUEST)
+        already = sum(text.count(m + '(') for m in GUEST)
         lines = text.split('\n')
         out = []
         for i, line in enumerate(lines):
@@ -72,10 +76,16 @@ def main():
                 unexpected += 1
             out.append(line)
         new = '\n'.join(out)
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        if new != text and not a.check:
+            open(path, 'w', encoding='utf-8', newline='\n').write(new)
+        return counts, already, unexpected, new != text
+
+    for file_counts, file_already, file_unexpected, differs in file_pool.pool_map(rewrite_file, files):
+        for key, value in file_counts.items():
+            counts[key] += value
+        already += file_already
+        unexpected += file_unexpected
+        changed += differs
     pch = os.path.join(a.gen, pchs[0])
     text = open(pch, encoding='utf-8').read()
     if MACROS not in text:

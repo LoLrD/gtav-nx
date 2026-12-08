@@ -34,6 +34,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import leaf_dead_stores as ld  # noqa: E402
 import ro_constants as ro  # noqa: E402
@@ -205,10 +207,12 @@ def main():
             return False
         return any(st <= addr and addr + size <= en for st, en in ranges)
 
-    stats = dict(folded=0, already=0, skipped_functions=0, changed=0)
+    totals = dict(folded=0, already=0, skipped_functions=0, changed=0)
     by_kind = {}
-    for f in files:
+    def rewrite_file(f):
         path = os.path.join(a.gen, f)
+        stats = dict.fromkeys(totals, 0)
+        by_kind = {}
         lines = open(path, encoding='utf-8').read().split('\n')
         dirty = False
         i = 0
@@ -275,6 +279,14 @@ def main():
             stats['changed'] += 1
             if not a.check:
                 open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+        return stats, by_kind
+
+    for file_stats, file_kinds in file_pool.pool_map(rewrite_file, files):
+        for key, value in file_stats.items():
+            totals[key] += value
+        for key, value in file_kinds.items():
+            by_kind[key] = by_kind.get(key, 0) + value
+    stats = totals
     if MARKER not in pch:
         anchor = '#define REX_MEMORY_SIZE'
         if anchor not in pch:

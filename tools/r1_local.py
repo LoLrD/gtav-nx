@@ -29,6 +29,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 MARKER = '// cpu_aggressive: r1 as a local mirror (r1_local.py)'
 MACROS = MARKER + r'''
 #ifndef REX_R1_LOCAL
@@ -145,6 +147,16 @@ def rewrite(body, strict, assumed, stats):
     return out
 
 
+def restore_file(p):
+    t = open(p, encoding='utf-8').read()
+    if 'REX_R1_LOCAL()' not in t:
+        return
+    t = t.replace('\tREX_R1_LOCAL();\n', '')
+    t = re.sub(r' REX_R1_(?:SYNC|KEEP|ASSUMED|RELOAD)\(\);', '', t)
+    t = t.replace('r1l.', 'ctx.r1.').replace('r1l)', 'ctx.r1)').replace('r1l,', 'ctx.r1,')
+    open(p, 'w', encoding='utf-8', newline='\n').write(t)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -156,18 +168,10 @@ def main():
     a = ap.parse_args()
     files = sorted(f for f in os.listdir(a.gen) if re.match(r'\w+_recomp\.\d+\.cpp$', f))
     pch = [f for f in os.listdir(a.gen) if f.endswith('_pch.h')][0]
-    stats = {k: 0 for k in ('functions', 'keep', 'assumed', 'reload', 'sync', 'already', 'setjmp', 'no_call', 'odd',
-                            'no_prologue', 'files')}
+    totals = {k: 0 for k in ('functions', 'keep', 'assumed', 'reload', 'sync', 'already', 'setjmp', 'no_call', 'odd',
+                             'no_prologue', 'files')}
     if a.restore:
-        for f in files:
-            p = os.path.join(a.gen, f)
-            t = open(p, encoding='utf-8').read()
-            if 'REX_R1_LOCAL()' not in t:
-                continue
-            t = t.replace('\tREX_R1_LOCAL();\n', '')
-            t = re.sub(r' REX_R1_(?:SYNC|KEEP|ASSUMED|RELOAD)\(\);', '', t)
-            t = t.replace('r1l.', 'ctx.r1.').replace('r1l)', 'ctx.r1)').replace('r1l,', 'ctx.r1,')
-            open(p, 'w', encoding='utf-8', newline='\n').write(t)
+        file_pool.pool_map(restore_file, [os.path.join(a.gen, f) for f in files])
         return
     js = json.load(open(a.proof_strict))
     ja = json.load(open(a.proof_assumed))
@@ -184,8 +188,9 @@ def main():
         i = t.index(anchor)
         t = t[:i] + MACROS + t[i:]
         open(p, 'w', encoding='utf-8', newline='\n').write(t)
-    for f in files:
+    def rewrite_file(f):
         path = os.path.join(a.gen, f)
+        stats = dict.fromkeys(totals, 0)
         lines = open(path, encoding='utf-8').read().split('\n')
         new = []
         i = 0
@@ -208,6 +213,12 @@ def main():
         if changed:
             stats['files'] += 1
             open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(new))
+        return stats
+
+    for counts in file_pool.pool_map(rewrite_file, files):
+        for key, value in counts.items():
+            totals[key] += value
+    stats = totals
     print('r1_local: %s' % stats)
 
 

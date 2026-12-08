@@ -27,6 +27,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 OLD = '__sync_bool_compare_and_swap('
 NEW = 'REX_GUEST_CAS('
 MARKER = '// rexglue ports: guest compare-and-swap without the trailing barrier (tools/guest_cas.py)'
@@ -82,6 +84,16 @@ template <typename T, typename E, typename D>
 '''
 
 
+def rewrite_file(path, old, new, check):
+    text = open(path, encoding='utf-8').read()
+    n = text.count(old)
+    had = text.count(new)
+    if n and not check:
+        text = text.replace(old, new)
+        open(path, 'w', encoding='utf-8', newline='\n').write(text)
+    return n, had, len(re.findall(r'(?m)^\s*// isync\s*$', text))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--gen', required=True, help='generated folder (*_recomp.N.cpp and *_pch.h)')
@@ -94,20 +106,15 @@ def main():
         sys.exit('ERROR (post-codegen patch): guest_cas: no *_recomp.N.cpp or no single *_pch.h in %s' % a.gen)
     old, new = (NEW, OLD) if a.undo else (OLD, NEW)
     sites = present = changed = 0
-    for f in files:
-        path = os.path.join(a.gen, f)
-        text = open(path, encoding='utf-8').read()
-        n = text.count(old)
-        present += text.count(new)
+    results = file_pool.pool_map(rewrite_file, [os.path.join(a.gen, f) for f in files], old, new, a.check)
+    for n, had, _ in results:
+        present += had
         if n:
             sites += n
             changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(text.replace(old, new))
     # renut-ultimate (2026-11-17, port 150): the game's isync instructions (the generator's comment line before each
     # statement; isync's statement is nothing) decide the relaxed form's order (REX_GUEST_CAS_ORDER above).
-    isyncs = sum(len(re.findall(r'(?m)^\s*// isync\s*$', open(os.path.join(a.gen, f), encoding='utf-8').read()))
-                 for f in files)
+    isyncs = sum(found for _, _, found in results)
     block = MACROS.replace('@ORDER@', '__ATOMIC_ACQUIRE' if isyncs else '__ATOMIC_RELAXED')
     pch = os.path.join(a.gen, pchs[0])
     text = open(pch, encoding='utf-8').read()
