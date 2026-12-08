@@ -415,7 +415,7 @@ through vmaddfp / vnmsubfp): the two copies' own text has nothing from this sync
 copy or float rewrite), so the NaN-sign class already known, not a change of these ports; the guard turned them off.
 `ssasr_capture_pool_mb` 64 (port 385) is a default, not an off switch: 32 gives the old cap.
 
-## 14. pgr3-nx's, wwe2k14-nx's, fnxf_xiii-2's, vivapinata-nx's, watchdogs-nx's, fnv-nx's, pgr4-nx's and ds2-nx's switches (ports 538-586), off by the same rule
+## 14. pgr3-nx's, wwe2k14-nx's, fnxf_xiii-2's, vivapinata-nx's, watchdogs-nx's, fnv-nx's, pgr4-nx's, ds2-nx's and upstream ReXGlue's switches (ports 538-590), off by the same rule
 
 | Key | What it does | Why it is off |
 |---|---|---|
@@ -432,6 +432,7 @@ copy or float rewrite), so the NaN-sign class already known, not a change of the
 | `RENUT_VERTEX_INPUTS_POSITION5_6` (define, shader_common.h; port 576, from pgr4-nx; 0) | Vertex inputs POSITION5 and POSITION6 at locations 30-31 (with NORMAL2 on). | A game's own need (PGR4's 24 shaders); cannot be on with asura-nx's POSITION5-7. |
 | `RENUT_INTERPOLATOR_TANGENT1` (define, XenosRecomp/renut_interpolators.h; port 576, from pgr4-nx; 0) | A TANGENT1 interpolator, last, in XenosRecomp and the host geometry shaders alike. | Changes every game's shader interface (every package and DKSH cache made again); PGR4's shaders need it. |
 | `codegen_switch_bound_straight_line` (port 586, from ds2-nx; code generation) | A switch's number of cases from forward value numbering over the straight-line code before its bctr, not the first cmplwi / clrlwi naming the register up to 64 instructions back (sa2-nx's 68-case switch read as 8). | Changes a regenerated game's switches: Katamari gets 68 cases more in its 766 switches, not compared case by case. A port that meets "Switch case out of range" turns it on and compares its switches. |
+| `RENUT_TRANSCENDENTAL_BITS` (env, XenosRecomp; port 590, from upstream ReXGlue SDK v0.13.0; unset) | The results of EXP, LOG, LOGC, RCP*, RSQ* and SQRT rounded to N mantissa bits (upstream: 21), as the Xenos is thought to give them. | The Xenos' precision is not known; on, most shaders change (Katamari: 90 of 195), so a port's package and DKSH cache are made again. A port whose picture differs around such results makes its package with it and compares. |
 
 ## Keeping this page
 

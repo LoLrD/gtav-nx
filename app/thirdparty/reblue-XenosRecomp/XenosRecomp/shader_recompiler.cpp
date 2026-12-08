@@ -1103,6 +1103,28 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     }
 }
 
+// Port 590 (upstream ReXGlue SDK v0.13.0 189b0f1, after Xenia canary 3a44f20; off by default): RENUT_TRANSCENDENTAL_BITS=N
+// (1-22; upstream's 21) in the translator's environment rounds the results of the transcendental scalar ops (EXP, LOG,
+// LOGC, RCP*, RSQ*, SQRT; not SIN / COS, as upstream) to N mantissa bits (shader_common.h's renutRoundMantissa), defining
+// RENUT_TRANSCENDENTAL_TRUNCATE_BITS ahead of shader_common.h. The Xenos' own precision is not known, and it changes nearly
+// every shader (a package and DKSH cache made again): for a port whose picture differs from the 360's around such
+// results. Unset, empty, 0 or out of range: 0 (off), every shader's text as before.
+static uint32_t TranscendentalTruncateBits() {
+    static const uint32_t bits = [] {
+        const char* v = std::getenv("RENUT_TRANSCENDENTAL_BITS");
+        if (v == nullptr || v[0] == '\0')
+            return 0u;
+        char* end = nullptr;
+        const unsigned long n = std::strtoul(v, &end, 10);
+        if (end == v || *end != '\0' || n < 1 || n > 22)
+            return 0u;
+        return uint32_t(23 - n);
+    }();
+    return bits;
+}
+static std::string_view RoundOpen() { return TranscendentalTruncateBits() ? "renutRoundMantissa(" : ""; }
+static std::string_view RoundClose() { return TranscendentalTruncateBits() ? ")" : ""; }
+
 // asura-nx (v1.0.0): scalar LOG / LOGC and RSQ / RSQC of |x| ("avoid NaN on negative log2/inversesqrt inputs", "matching
 // D3D9 LOG/RSQ"; not checked against the Xenos). Off unless ASURA_LOG_RSQ_ABS=1 in the translator's environment: every
 // shader's text as before.
@@ -1958,25 +1980,27 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             print("floor({})", op(SCALAR_0));
             break;
 
+        // Port 590 (RENUT_TRANSCENDENTAL_BITS): RoundOpen / RoundClose wrap the result (inside the clamps, as upstream
+        // rounds before its infinity fix-ups); empty when off, so the text is as before.
         case AluScalarOpcode::Exp:
-            print("exp2({})", op(SCALAR_0));
+            print("{}exp2({}){}", RoundOpen(), op(SCALAR_0), RoundClose());
             break;
 
         case AluScalarOpcode::Logc:
         case AluScalarOpcode::Log:
             if (AsuraLogRsqAbs())  // asura-nx
-                print("clamp(log2(abs({})), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+                print("clamp({}log2(abs({})){}, FLT_MIN, FLT_MAX)", RoundOpen(), op(SCALAR_0), RoundClose());
             else
-                print("clamp(log2({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+                print("clamp({}log2({}){}, FLT_MIN, FLT_MAX)", RoundOpen(), op(SCALAR_0), RoundClose());
             break;
 
     #ifdef RENUT_RECOMP
         case AluScalarOpcode::Rcpf:
-            print("rcpf({})", op(SCALAR_0));
+            print("{}rcpf({}){}", RoundOpen(), op(SCALAR_0), RoundClose());
             break;
 
         case AluScalarOpcode::Rsqf:
-            print("rsqf({})", op(SCALAR_0));
+            print("{}rsqf({}){}", RoundOpen(), op(SCALAR_0), RoundClose());
             break;
     #endif
 
@@ -1985,7 +2009,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         case AluScalarOpcode::Rcpf:
     #endif
         case AluScalarOpcode::Rcp:
-            print("clamp(rcp({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            print("clamp({}rcp({}){}, FLT_MIN, FLT_MAX)", RoundOpen(), op(SCALAR_0), RoundClose());
             break;
 
         case AluScalarOpcode::Rsqc:
@@ -1994,9 +2018,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
     #endif
         case AluScalarOpcode::Rsq:
             if (AsuraLogRsqAbs())  // asura-nx
-                print("clamp(rsqrt(abs({})), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+                print("clamp({}rsqrt(abs({})){}, FLT_MIN, FLT_MAX)", RoundOpen(), op(SCALAR_0), RoundClose());
             else
-                print("clamp(rsqrt({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+                print("clamp({}rsqrt({}){}, FLT_MIN, FLT_MAX)", RoundOpen(), op(SCALAR_0), RoundClose());
             break;
 
         case AluScalarOpcode::Subs:
@@ -2056,7 +2080,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluScalarOpcode::Sqrt:
-            print("sqrt({})", op(SCALAR_0));
+            print("{}sqrt({}){}", RoundOpen(), op(SCALAR_0), RoundClose());  // port 590
             break;
 
         case AluScalarOpcode::Mulsc0:
@@ -2364,6 +2388,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     if (DmcTargetWideAlpha())
         out += "#define DMC_TARGET_WIDE_ALPHA 1\n";  // dmc_devil-nx: shader_common.h's banjoTrim
+    if (const uint32_t t = TranscendentalTruncateBits())  // port 590: shader_common.h's renutRoundMantissa
+        out += fmt::format("#define RENUT_TRANSCENDENTAL_TRUNCATE_BITS {}u\n", t);
     out += CUBE_SLOTS_PLACEHOLDER;  // pgr3-nx: RENUT_CUBE_SLOTS or nothing, decided at the end (see there)
     out += include;
     out += '\n';

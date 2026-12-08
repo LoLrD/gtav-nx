@@ -902,6 +902,27 @@ float rsqf(float value)
     return select(isinf(result), 0.0, result);
 }
 
+// Port 590 (upstream ReXGlue SDK v0.13.0 189b0f1, github.com/rexglue/rexglue-sdk, BSD-3-Clause; its rounding is Xenia
+// canary 3a44f20's): a result of EXP, LOG, LOGC, RCP, RCPC, RCPF, RSQ, RSQC, RSQF or SQRT rounded to fewer mantissa bits,
+// as the Xenos' transcendental unit is thought to give them (half up on the magnitude; infinities and NaN kept; a round
+// that would carry into the infinite exponent truncated instead). The Xenos' own precision is not known: upstream takes
+// 21 bits. Only in a package made with RENUT_TRANSCENDENTAL_BITS=N (1-22) in XenosRecomp's environment, which defines
+// RENUT_TRANSCENDENTAL_TRUNCATE_BITS (23 - N) ahead of this file and wraps those results; otherwise not compiled and
+// every shader as before. select(), not ?: (banjo-nx: no branches).
+#if defined(RENUT_TRANSCENDENTAL_TRUNCATE_BITS)
+float renutRoundMantissa(float value)
+{
+    const uint t = RENUT_TRANSCENDENTAL_TRUNCATE_BITS;
+    uint bits = asuint(value);
+    uint discarded = (1u << t) - 1u;
+    uint truncated = bits & ~discarded;
+    uint rounded = truncated + (1u << t);
+    rounded = select((rounded & 0x7F800000u) == 0x7F800000u, truncated, rounded);
+    uint result = select((bits & discarded) >= (1u << (t - 1u)), rounded, truncated);
+    return select((bits & 0x7F800000u) == 0x7F800000u, value, asfloat(result));
+}
+#endif
+
 // Xenos alpha test (fixed-function in the ROP): RB_COLORCONTROL ALPHA_FUNC, 0 NEVER, 1 LESS,
 // 2 EQUAL, 3 LEQUAL, 4 GREATER, 5 NOTEQUAL, 6 GEQUAL, 7 ALWAYS. The host passes 7 when the
 // test is disabled. Arguments rather than globals: the cbuffer is declared after this file.

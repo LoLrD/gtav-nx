@@ -724,3 +724,6 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   before a depth target read by a resolve is written again (deko3d, on: a shadow atlas's cleared rows), a new handle's
   slot found from a hint instead of a walk over every live handle, and a closed handle's object released after the
   kernel's global critical region. Each under a key.
+- Port 590 (upstream ReXGlue v0.13.0): the transcendental shader results (exp2, log2, reciprocal, reciprocal square
+  root, square root) rounded to fewer mantissa bits as the Xenos is thought to give them, as a translator switch
+  (RENUT_TRANSCENDENTAL_BITS=21), off: the Xenos' precision is not known, and on it remakes a port's shaders.
