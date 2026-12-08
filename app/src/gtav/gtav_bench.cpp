@@ -1,3 +1,5 @@
+#include "gtav_script_call.h"
+
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/hook.h>
@@ -17,7 +19,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <initializer_list>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -72,38 +73,10 @@ namespace {
 
 constexpr uint32_t kScriptThreads = 0x83DDD928;
 
-uint32_t Load32(uint8_t* base, uint32_t a) {
-  const uint8_t* p = base + a;
-  return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
-}
-
-void Store32(uint8_t* base, uint32_t a, uint32_t v) {
-  uint8_t* p = base + a;
-  p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v);
-}
-
-using Handler = void (*)(PPCContext&, uint8_t*);
-
-uint32_t Call(PPCContext& ctx, uint8_t* base, Handler fn, std::initializer_list<uint32_t> args,
-              uint32_t* vector_out = nullptr) {
-  const PPCContext saved = ctx;
-  const uint32_t sp = (ctx.r1.u32 - 512) & ~15u;
-  const uint32_t call = sp + 256, argv = sp + 288, result = sp + 352;
-  Store32(base, call + 0, result);
-  Store32(base, call + 4, uint32_t(args.size()));
-  Store32(base, call + 8, argv);
-  uint32_t i = 0;
-  for (uint32_t a : args) Store32(base, argv + 4 * i++, a);
-  Store32(base, result, 0);
-  ctx.r1.u32 = sp;
-  ctx.r3.u64 = call;
-  fn(ctx, base);
-  const uint32_t r = Load32(base, result);
-  if (vector_out)
-    for (int k = 0; k < 3; ++k) vector_out[k] = Load32(base, result + 4 * k);
-  ctx = saved;
-  return r;
-}
+using gtav::script::Call;
+using gtav::script::F;
+using gtav::script::Load32;
+using gtav::script::Store32;
 
 uint32_t ScratchString(PPCContext& ctx, uint8_t* base, const std::string& text) {
   const uint32_t at = ((ctx.r1.u32 - 512) & ~15u) + 400;
@@ -112,8 +85,6 @@ uint32_t ScratchString(PPCContext& ctx, uint8_t* base, const std::string& text) 
   base[at + n] = 0;
   return at;
 }
-
-uint32_t F(float v) { return std::bit_cast<uint32_t>(v); }
 
 constexpr uint32_t Joaat(std::string_view s) {
   uint32_t h = 0;
