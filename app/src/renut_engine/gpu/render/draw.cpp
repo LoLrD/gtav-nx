@@ -4274,6 +4274,24 @@ struct ViewportState {
   float pixel_origin[2] = {0.0f, 0.0f};
 };
 
+REXCVAR_DEFINE_BOOL(gtav_renut_lightvol_keep, true, "GTAV/Renut",
+                    "GTA V's deferred lights mark their volume with depth and stencil passes without a pixel shader "
+                    "that test only stencil bits 5-6 (reference and read mask within 0x60) but write all 8; over the "
+                    "sky they zero the stencil, and the cloud and distant hill layer drawn later with stencil equal 7 "
+                    "gets a hole in the light's shape. Such passes write bits 5-6 only: the lights get the same "
+                    "results, the low bits stay. false: the game's write mask. In-run A/B target 256")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+u32 LightVolumeStencilWords(const PipelineKey &key) {
+  static const bool on = REXCVAR_GET(gtav_renut_lightvol_keep);
+  const u32 s = key.stencil_ref_mask;
+  const u32 ref = s & 0xFFu, read = (s >> 8) & 0xFFu, write = (s >> 16) & 0xFFu;
+  if (!on || banjo::renut_gpu::g_ab_off_plain == 256 || key.pixel_shader || !(key.depth_control & 1) ||
+      write != 0xFFu || !ref || (ref & ~0x60u) || (read & ~0x60u))
+    return s;
+  return (s & 0xFFFFu) | 0x600000u;
+}
+
 // blur-nx (2026-11-13, MSAA lowered; banjo_renut_alpha_to_mask_test): alpha to coverage on a single-sample target covers
 // the pixel when alpha >= 0.5 (MakeKey leaves the pipeline's alpha to coverage off for it). Combined with the game's own
 // alpha test: off (7) -> alpha >= 0.5 as before; greater (4) or greater-or-equal (6) below 0.5 -> alpha >= 0.5 (both must
@@ -11454,6 +11472,7 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
   key.depth_control = depth_words ? u32(cp.DepthControl) : 0;
   key.stencil_ref_mask = depth_words ? u32(dev.m_ValuesPacket.StencilRefMask) & 0xFFFFFF : 0;
   key.stencil_ref_mask_bf = depth_words ? u32(dev.m_ValuesPacket.StencilRefMaskBF) & 0xFFFFFF : 0;
+  key.stencil_ref_mask = LightVolumeStencilWords(key);
   key.mode_control = u32(cp.ModeControl) & 0x7;
   // ilomilo-nx (2026-11-25, ilomilo_renut_clip_disable; renut-ultimate port 289): PA_CL_CLIP_CNTL's clip_disable (bit
   // 16), the guest's clipping off: the pipeline clamps depth instead of clipping it (pipeline.cpp; bit 3 of
