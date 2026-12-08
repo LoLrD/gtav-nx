@@ -18,8 +18,8 @@ import os
 import re
 import sys
 
-LANE32 = re.compile(r'([\w.]+)\.u32\[3 - \(\(ea & 0xF\) >> 2\)\]')
-LANE16 = re.compile(r'([\w.]+)\.u16\[7 - \(\(ea & 0xF\) >> 1\)\]')
+LANE32 = re.compile(r'(?<![\w.])([\w.]+)\.u32\[3 - \(\(ea & 0xF\) >> 2\)\]')
+LANE16 = re.compile(r'(?<![\w.])([\w.]+)\.u16\[7 - \(\(ea & 0xF\) >> 1\)\]')
 MARKER = '// rexglue ports: vector lanes by a run-time index without memory (tools/vec_lane_index.py)'
 END = '// (end of the macros of tools/vec_lane_index.py)\n'
 MACROS = MARKER + '''
