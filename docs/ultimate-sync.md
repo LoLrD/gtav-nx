@@ -1,6 +1,6 @@
 # Синхронизация с ultimate base
 
-База: `~/work/renut-ultimate-base`. Порт начат с коммита 4c76f1c (2026-12-05, «Ports 554-561: watchdogs-nx's and
+База: `~/work/gtav/ref/renut-base`. Порт начат с коммита 4c76f1c (2026-12-05, «Ports 554-561: watchdogs-nx's and
 me2a-nx's fixes and speed-ups, hardened», d3987a0a).
 
 Точка синхронизации: abdebe5b (2026-12-08, «Ports 601-610: kanelynch-nx's fixes and optimisations; exact PulseEvent
@@ -9,7 +9,7 @@ stays per game»), порты 562-610 взяты 2026-12-08.
 Следующие порты базы — по одному коммиту базы, от старого к новому. Для каждого коммита `<C>`:
 
 ```bash
-python3 tools/ult_port_sync.py --base ~/work/renut-ultimate-base --range <C>^..<C>
+python3 tools/ult_port_sync.py --base ~/work/gtav/ref/renut-base --range <C>^..<C>
 ```
 
 Затем:
