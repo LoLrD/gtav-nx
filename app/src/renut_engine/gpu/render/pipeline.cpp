@@ -449,6 +449,8 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // banjo-nx (banjo_gpu_blend_skip): the pixel shader's discard of pixels the blend would not change.
   if (key.blend_skip)
     spec[spec_count++] = plume::RenderSpecConstant(900, key.blend_skip);
+  if (key.sample_mask)
+    spec[spec_count++] = plume::RenderSpecConstant(915, key.sample_mask);
   // halo3-nx (2026-11-03): the targets the GPU would gamma-encode (draw.cpp, shader_common.h banjoTrim), constant 924, and
   // their colour exponent biases, 925 (920 / 921 in halo3-nx).
   if (key.pixel_shader && ((key.reserved >> 4) & 0xFu))
@@ -753,7 +755,7 @@ constexpr char kListMagic[4] = {'R', 'N', 'P', 'L'};
 // bound_fetch_words[16] and fetch_types_hi[12] (fetches 4-15; ssasr_gpu_vfetch_*). A version 8 list of port 419's (320
 // bytes) is kept with its fetch_types_hi moved to the new place, a version 7 one the same way as before (the new fields
 // generic until the draws record them again); ssasr-nx's own version 8 lists (472 bytes) have this layout already.
-constexpr u32 kListVersion = 9;
+constexpr u32 kListVersion = 10;
 constexpr u32 kListV3KeySize = 184;  // the key up to output_trim
 constexpr u32 kListV4KeySize = 192;  // the key up to reserved
 constexpr u32 kListV5KeySize = 216;  // the key up to fetch_pad
@@ -761,7 +763,8 @@ constexpr u32 kListV6KeySize = 264;  // twelve sasrt_words
 constexpr u32 kListV7KeySize = 296;  // twenty sasrt_words
 constexpr u32 kListV8KeySize = 320;  // port 419: fetch_types_hi[5] and a pad word after twenty sasrt_words
 constexpr u32 kListV8FetchTypesHi = kListV7KeySize;  // where port 419's version 8 key had fetch_types_hi
-static_assert(sizeof(PipelineKey) == kListV7KeySize + 176, "version 9 adds forty-four words at the key's end");
+constexpr u32 kListV9KeySize = kListV7KeySize + 176;
+static_assert(sizeof(PipelineKey) == kListV9KeySize + 8);
 
 struct ListHeader {
   char magic[4];
@@ -1161,7 +1164,8 @@ std::vector<std::unique_ptr<Job>> LoadList() {
                            : header.version == 7 && header.key_size == kListV7KeySize ? kListV7KeySize  // port 419
                            : header.version == 8 && header.key_size == kListV8KeySize ? kListV8KeySize  // port 461
                            // port 461: ssasr-nx's own version 8 (this key's layout already): kept whole
-                           : header.version == 8 && header.key_size == sizeof(PipelineKey) ? u32(sizeof(PipelineKey))
+                           : header.version == 8 && header.key_size == kListV9KeySize ? kListV9KeySize
+                           : header.version == 9 && header.key_size == kListV9KeySize ? kListV9KeySize
                                                                                      : 0;
   const bool v3 = old_key_size != 0;  // an older list to convert (version 3, 4, 5, 6, 7 or 8)
   const bool v8_419 = header_ok && header.version == 8 && header.key_size == kListV8KeySize;  // port 461

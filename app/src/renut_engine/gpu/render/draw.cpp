@@ -11035,6 +11035,17 @@ namespace {
   return s;
 }
 
+u32 SampleMaskSpec(const GuestDevice &device, const ShaderRecord *ps, const Targets &t) {
+  const HostSurface *first = t.color_count ? t.colors[0] : t.depth;
+  if (!ps || !first || first->samples != plume::RenderSampleCount::COUNT_1)
+    return 0;
+  const u32 aa = device.U32(0x2A00);
+  const u32 pixels = (aa & 1u) | ((aa >> 3) & 2u) | ((aa >> 6) & 4u) | ((aa >> 9) & 8u);
+  return pixels == 0xFu ? 0u : pixels | 0x10u;
+}
+
+constexpr u32 SampleMaskMisc(u32 spec) { return spec ? ((spec & 0xFu) ^ 0xFu) << 12 : 0u; }
+
 PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const ShaderRecord *ps,
                     const VertexDeclarationRecord *declaration, const Targets &t, u32 primitive,
                     bool per_instance, const u32 *booleans, u32 alpha_test_func, const FetchSpec &fetch_spec) {
@@ -11179,6 +11190,7 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
   if (vs && IsSkinOnceVs(vs->hash) && banjo::renut_gpu::SkinOnceOn() &&
       banjo::renut_gpu::g_ab_off_plain == 17)
     key.reserved |= 4u;
+  key.sample_mask = SampleMaskSpec(device, ps, t);
   return key;
 }
 
@@ -13584,6 +13596,8 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
   const ShaderCacheEntry &e = *ps.entry;
   if (e.shaderFlags & (kShaderFlagPixelKill | kShaderFlagPixelDepth))
     return false;
+  if (SampleMaskSpec(device, &ps, t))
+    return false;
   for (const u32 m : e.memExportConstants) {
     if (m)
       return false;
@@ -15787,7 +15801,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     }
   }
   const uint64_t prebuild_epoch = PrebuildEpochLocked();
-  const u32 misc = call.primitive | u32(geometry.per_instance) << 8 | alpha_test_func << 9 | u32(ab_off) << 16;
+  const u32 misc = call.primitive | u32(geometry.per_instance) << 8 | alpha_test_func << 9 | u32(ab_off) << 16 |
+                   SampleMaskMisc(SampleMaskSpec(device, ps, targets));
   const ShaderCacheEntry *const ps_entry = ps ? ps->entry : nullptr;
   // banjo-nx (2026-11-21, A/B 172): the spec answers kept (SpecKeep) or made.
   SpecKeep &sk = g_spec_keep;
@@ -16302,7 +16317,7 @@ void StoreFastStateLocked(const DrawCall &call, ShaderRecord *vs, ShaderRecord *
   f.rs_valid = false;  // taken again at the next fast draw (a new epoch, unless the words are the same)
   f.key_rs_epoch = 0;  // the next fast draw takes its key from the cache or makes it
   f.key_misc = call.primitive | u32(per_instance) << 8 | alpha_test_func << 9 |
-               u32(banjo::renut_gpu::g_ab_off_plain) << 16;
+               u32(banjo::renut_gpu::g_ab_off_plain) << 16 | SampleMaskMisc(key.sample_mask);
   f.pipeline = pipeline;
   f.pipeline_lookups = PipelineLookupsLocked();
   f.prebuild_epoch = PrebuildEpochLocked();

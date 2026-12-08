@@ -4033,6 +4033,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     // banjo-nx (banjo_gpu_blend_skip, package 27): shader_common.h, banjoBlendSkip.
                     indent();
                     out += "banjoBlendSkip(oC0);\n";
+                    indent();
+                    out += "banjoSampleMask(iPos.xy);\n";
                     // banjo-nx (banjo_gpu_output_trim, package 28): shader_common.h, banjoTrim; after the alpha test
                     // and the blend skip, which read the outputs as the shader made them.
                     for (uint32_t target = 0; target < 4; ++target)

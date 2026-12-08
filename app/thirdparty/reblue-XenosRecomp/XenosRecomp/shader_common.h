@@ -915,6 +915,21 @@ void banjoBlendSkip(float4 c)
 #endif
 }
 
+#ifdef __spirv__
+[[vk::constant_id(915)]] const uint g_banjoSampleMask = 0;
+#endif
+void banjoSampleMask(float2 pos)
+{
+#ifdef __spirv__
+    if (g_banjoSampleMask != 0u)
+    {
+        const uint2 p = uint2(pos) & 1u;
+        if (((g_banjoSampleMask >> (p.x | (p.y << 1u))) & 1u) == 0u)
+            discard;
+    }
+#endif
+}
+
 // banjo-nx (banjo_gpu_output_trim, package 28; Unleashed / Marathon's trimmed pixel outputs): the colour channels the
 // pipeline never uses are 0 from the shader's exits on, so the driver, which specialises the constant, drops what
 // computed only them. Specialization constant 901, 4 bits a target (RGBA as the colour write mask), set by the renderer

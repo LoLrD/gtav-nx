@@ -228,12 +228,13 @@ def write_cache(path, entries, dict_bytes=None, level=19, jobs=8):
 # Port 461 (2026-12-01, the ultimate base): version 9 is that layout (472 bytes), and fetch_types_hi[0]-[4] (fetches 4-8)
 # are port 419's constants 980-984, [5]-[11] (fetches 9-15) 1389-1395. A version 8 list is either port 419's (320 bytes:
 # fetch_types_hi[5] at 296 and a pad, after twenty sasrt_words) or ssasr-nx's own (472 bytes, version 9's layout).
-LIST_KEY_SIZES = {3: 184, 4: 192, 5: 216, 6: 264, 7: 296, 9: 472}
+LIST_KEY_SIZES = {3: 184, 4: 192, 5: 216, 6: 264, 7: 296, 9: 472, 10: 480}
 LIST_V8_SIZES = (320, 472)  # port 419's, ssasr-nx's
 OFF_V8_FETCH_TYPES_HI = 296  # port 419's version 8
 OFF_SASRT_WORDS = 212
 OFF_BOUND_WORDS = OFF_SASRT_WORDS + 36 * 4
 OFF_TYPES_HI = OFF_BOUND_WORDS + 16 * 4
+OFF_SAMPLE_MASK = OFF_TYPES_HI + 12 * 4
 LIST_KEY_SIZE = 184
 OFF_BOOL_MASK, OFF_BOOL_VALUES, OFF_BLEND_SKIP, OFF_OUTPUT_TRIM, OFF_ALPHA_FUNC = 108, 140, 172, 176, 180
 OFF_FETCH_TYPES, OFF_TESS_KIND, OFF_FETCH_PAD = 188, 204, 208
@@ -459,6 +460,7 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS, primary_only=False):
         depth_control, stencil_ref_mask = struct.unpack_from('<II', data, at + OFF_DEPTH_CONTROL)
         fetch_types = struct.unpack_from('<4I', data, at + OFF_FETCH_TYPES) if version >= 5 else (0, 0, 0, 0)
         tess_kind = struct.unpack_from('<I', data, at + OFF_TESS_KIND)[0] if version >= 5 else 0
+        sample_mask = struct.unpack_from('<I', data, at + OFF_SAMPLE_MASK)[0] if version >= 10 else 0
         at += size
         tail = {FLAG_TESS: per_instance, FLAG_GS: rect_list | point_sprite,
                 FLAG_DEPTH_WRITES: depth_writes(depth_control, stencil_ref_mask)}
@@ -504,6 +506,8 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS, primary_only=False):
                 spec[940 + k] = sw[8 + k]
         if plain and ps:
             spec[926] = plain
+        if sample_mask and ps:
+            spec[915] = sample_mask
         if ps:  # sasrt-nx (2026-11-09, sasrt_gpu_fetch_conversion_spec): constants 950-957
             for r in range(8):
                 field = (sw[12 + r // 2] >> (16 * (r & 1))) & 0xFFFF
