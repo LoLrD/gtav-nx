@@ -15,7 +15,7 @@
 REXCVAR_DEFINE_BOOL(gtav_settings_file, true, "GTAV",
                     "The pause menu's port settings are read from gtav_settings.ini next to the executable when the "
                     "game starts and saved there when the player changes one. false: the config's values only");
-REXCVAR_DEFINE_INT32(gtav_resolution, 576, "GTAV",
+REXCVAR_DEFINE_INT32(gtav_resolution, 432, "GTAV",
                      "Height of the 3D picture in handheld mode, in lines: 432 (768x432), 576 (1024x576) or 720 "
                      "(1280x720). Applied when the game starts: it sets banjo_renut_render_height_handheld")
     .range(432, 720);
