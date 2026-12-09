@@ -19213,7 +19213,11 @@ struct EsColour {
   uint64_t generation = 0, order = 0;
   u32 guest_va = 0;
 };
-std::unordered_map<u32, EsColour> g_es_colour;  // EDRAM base -> the colour target written there last
+// Port 638 (the audit of 2026-12-09): by EDRAM base (RB_COLOR_INFO's 12 bits: EsBase), an array, not a hash map. Every
+// draw that writes a colour target after a stencil write (EsNoteStencil moves the order) stored here, a hash and a
+// probe each (PGR4: port 550's notes about 1.4 % of its render thread while it never took a stencil); now a store at
+// the base's index. order 0: none written there (the orders start at 1). The same answers.
+EsColour g_es_colour[0x1000];  // EDRAM base -> the colour target written there last
 const HostSurface *g_es_last_colour = nullptr;  // the last colour noted, at g_es_last_order (a repeat skipped)
 uint64_t g_es_last_generation = 0, g_es_last_order = 0;
 uint64_t g_es_done = 0, g_es_skipped = 0;
@@ -19316,14 +19320,14 @@ void EdramStencilFromColourLocked(const Targets &t) {
   HostSurface *d = t.depth;
   if (!d || !d->texture)
     return;
-  const auto it = g_es_colour.find(EsBase(d));
-  if (it == g_es_colour.end())
+  const EsColour *const it = &g_es_colour[EsBase(d)];  // port 638: the array (order 0: none written there)
+  if (it->order == 0)
     return;
   const uint64_t depth_order = d->es_stencil_generation == d->generation ? d->es_stencil_order : 0;
-  if (!StencilFromColourDue(it->second.order, depth_order))
+  if (!StencilFromColourDue(it->order, depth_order))
     return;
   EsNoteStencil(d);  // taken now (or skipped: not again until the colour is written again)
-  HostSurface *c = SurfaceByGenerationLocked(it->second.generation);
+  HostSurface *c = SurfaceByGenerationLocked(it->generation);
   const bool fits =
       c && c->texture &&
       StencilFromColourFits({c != d, c->width == d->width, c->scale == d->scale,
@@ -19413,7 +19417,10 @@ void EdramStencilFromColourLocked(const Targets &t) {
   }
   native::OcclusionExcludeEndLocked();
   // The Zcull data of the bound depth target dropped: it last saw the clear, not the passes' one-bit writes.
-  plume::Deko3DInvalidateZcull(cmd);
+  // Port 638 (the audit of 2026-12-09; tools/tests/stage_routing_test.py): through the recorder, as port 426 made every
+  // such call. With the command stage on (the record worker, the default) 'cmd' is its proxy, and plume's deko3d call
+  // took it for a deko3d command list (Theft4-NX's U31 crash, the reason port 426 exists).
+  banjo::renut_gpu::record::InvalidateZcull(cmd);
   ++d->writes;
   d->stencil_used = true;
   ++g_es_done;

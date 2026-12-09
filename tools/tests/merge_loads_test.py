@@ -234,7 +234,12 @@ with contextlib.redirect_stdout(said):
     check(wanted('set(THEFT4_HOT_MERGED_LOADS OFF)\n', 'yes') is False, 'another value in the environment: the line')
 check('neither 0 nor 1' in said.getvalue(), 'another value in the environment is not named')
 saved_env = os.environ.pop('THEFT4_LOCALIZE_MERGED_LOADS', None)
-check(ln.merged_loads_wanted() is False, 'the tree\'s app/CMakeLists.txt does not set THEFT4_HOT_MERGED_LOADS OFF')
+# Port 638 (the audit of 2026-12-09): the tree's own line, whatever it says (ports 438-439 set it ON; this check was
+# written when it was OFF and failed since).
+tree_line = re.search(r'^[ \t]*set\(THEFT4_HOT_MERGED_LOADS[ \t]+(\w+)[ \t]*\)',
+                      open(os.path.join(ROOT, 'app', 'CMakeLists.txt'), encoding='utf-8').read(), re.M)
+check(ln.merged_loads_wanted() is (bool(tree_line) and tree_line.group(1).upper() == 'ON'),
+      'merged_loads_wanted() follows the tree\'s app/CMakeLists.txt line')
 if saved_env is not None:
     os.environ['THEFT4_LOCALIZE_MERGED_LOADS'] = saved_env
 check(merged('')[1] == 0 and merged('')[0] == F % '', 'a function without a triple changed')

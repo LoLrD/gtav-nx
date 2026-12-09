@@ -765,3 +765,7 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   file reads and controller state, achievement ID 0, the SaltyNX overlay's "inf", the SDK translator's LOD variable,
   the vertex kill pass by stage, the early-alpha tool's refused call and port 612's macros there, and the tools off
   Windows.
+- Port 638 (the audit of ports 366-637): a crash with the command stage on when the EDRAM stencil (port 550) dropped
+  Zcull outside the recorder, that feature's per-draw hash map made an array, a switch read at every handle made read
+  once, version 2 DKSH cache records unpacked by the unlocked reads (they were read twice and unpacked under the
+  cache's lock), and a test that expected an old setting.
