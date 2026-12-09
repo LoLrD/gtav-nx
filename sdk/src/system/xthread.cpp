@@ -141,39 +141,6 @@ const std::vector<EntryCores>& GuestEntryCores() {
   }();
   return table;
 }
-REXCVAR_DEFINE_STRING(guest_thread_handle_priorities, "", "Threading",
-                      "Host priorities for guest threads by their handle, taken as each starts: a comma-separated list "
-                      "of HANDLE=PRIORITY in hex (0x1C-0x3B; lower runs first; the guest threads are at 0x3B). A "
-                      "game's threads are created in the same order every run, so their handles stay the same where "
-                      "their names do not. Example: \"F8000924=0x3A\". Empty: no change")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-void PrioritizeGuestThreadByHandle(const std::string& name, uint32_t handle) {
-  static const std::vector<std::pair<uint32_t, int>> table = [] {
-    std::vector<std::pair<uint32_t, int>> t;
-    const std::string spec = REXCVAR_GET(guest_thread_handle_priorities);
-    size_t at = 0;
-    while (at < spec.size()) {
-      size_t end = spec.find(',', at);
-      if (end == std::string::npos) end = spec.size();
-      const std::string item = spec.substr(at, end - at);
-      const size_t eq = item.find('=');
-      if (eq != std::string::npos) {
-        const uint32_t h = uint32_t(std::strtoul(item.substr(0, eq).c_str(), nullptr, 16));
-        const int priority = int(std::strtol(item.substr(eq + 1).c_str(), nullptr, 16));
-        if (h && priority >= 0x1C && priority <= 0x3B) t.emplace_back(h, priority);
-      }
-      at = end + 1;
-    }
-    return t;
-  }();
-  for (const auto& [h, priority] : table) {
-    if (h != handle) continue;
-    const bool ok = RexSwitchSetCurrentThreadPriorityOk(priority);
-    REXLOG_INFO("[threads] guest thread {} at priority {:#x} {} (guest_thread_handle_priorities)", name, priority,
-                ok ? "taken" : "not taken");
-    return;
-  }
-}
 void PlaceGuestThreadByEntry(const std::string& name, uint32_t entry) {
   uint32_t mask = 0;
   for (const EntryCores& e : GuestEntryCores())
@@ -913,7 +880,6 @@ void XThread::Execute() {
 
 #if REX_PLATFORM_SWITCH
   if (guest_thread_) PlaceGuestThreadByEntry(thread_name_, creation_params_.start_address);  // gears-nx (2026-11-20)
-  if (guest_thread_) PrioritizeGuestThreadByHandle(thread_name_, handle());
 #endif
   auto* ctx = thread_state_->context();
   uint8_t* base = memory->virtual_membase();
