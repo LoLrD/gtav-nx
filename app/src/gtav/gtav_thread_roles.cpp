@@ -38,11 +38,6 @@ REXCVAR_DEFINE_INT32(gtav_thread_render_priority, 0x39, "GTAV",
                      "Switch priority of the game's render thread (the one running sub_83586920; the game puts it at "
                      "its main thread's real-time priority at times)")
     .range(0x1C, 0x3B);
-REXCVAR_DEFINE_BOOL(gtav_xma_inline, true, "GTAV",
-                    "XMA decoded on the kicking thread without waking the XMA Decoder worker (audio_xma_in_worker 3). "
-                    "false: audio_xma_in_worker as configured");
-
-REXCVAR_DECLARE(int32_t, audio_xma_in_worker);
 
 namespace {
 
@@ -158,8 +153,6 @@ namespace gtav {
 void TickThreadRoles() {
   using clock = std::chrono::steady_clock;
   static clock::time_point next_scan{};
-
-  if (REXCVAR_GET(gtav_xma_inline) && REXCVAR_GET(audio_xma_in_worker) != 3) REXCVAR_SET(audio_xma_in_worker, 3);
 
   const clock::time_point now = clock::now();
   const bool added = g_added.exchange(false, std::memory_order_acq_rel);
