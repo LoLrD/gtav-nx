@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/tools/mac/heavy_lock.sh"
+heavy_lock "run_app $(basename "$ROOT")"
 BUILD="${BUILD_DIR:-$ROOT/app/out/mac}"
 DATA="${GTAV_DATA:-$(cd "$ROOT/../data" && pwd)}"
 NAME="${1:-run}"
