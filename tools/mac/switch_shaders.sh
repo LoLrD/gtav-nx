@@ -13,6 +13,15 @@ EARLY="$WORK/early_alpha_hlsl"
 SPIRV="$WORK/spirv"
 
 [ -x "$EXE" ] || { echo "no $EXE: build the Mac app with Renut first" >&2; exit 1; }
+if [ "${SHADER_CACHE:-1}" != 0 ]; then
+  export BANJO_SHADER_CACHE="${BANJO_SHADER_CACHE:-$(cd "$ROOT/.." && pwd)/shader-cache}"
+  export BANJO_DXC_CACHE="$BANJO_SHADER_CACHE/dxc"
+  BANJO_DXC_CACHE_ID="$(cat "$EXE" "$(otool -l "$EXE" | awk '/LC_RPATH/ {getline; getline; print $2; exit}')/libdxcompiler.dylib" \
+    | shasum -a 256 | cut -c1-32)"
+  export BANJO_DXC_CACHE_ID
+  mkdir -p "$BANJO_SHADER_CACHE"
+  find "$BANJO_SHADER_CACHE" -type f -mtime +14 -delete
+fi
 rm -rf "$EARLY" "$SPIRV"
 mkdir -p "$EARLY" "$SPIRV"
 unset BANJO_CENTROID
