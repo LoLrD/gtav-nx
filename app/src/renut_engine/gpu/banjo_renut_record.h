@@ -109,8 +109,8 @@ extern EmitCursor g_emit;
   if (g_emit.due)
     EmitPublishDue();
 }
-constexpr uint16_t kEmitOpD3PushUniform = 34, kEmitOpD3SharedLines = 38, kEmitOpD3BindFetchData = 41,
-                   kEmitOpD3PushUniformRaw = 51;  // (static_assert in banjo_renut_record.cpp)
+constexpr uint16_t kEmitOpD3PushUniform = 36, kEmitOpD3SharedLines = 40, kEmitOpD3BindFetchData = 43,
+                   kEmitOpD3PushUniformRaw = 53;  // (static_assert in banjo_renut_record.cpp)
 
 #if defined(PLUME_DEKO3D)
 // The proxy (null until the first Wrap that returns it): the wrappers' test, inline.
