@@ -6,7 +6,7 @@
 #include <rex/logging.h>
 #include <rex/hook.h>
 
-REXCVAR_DEFINE_INT32(gtav_density, 80, "GTAV",
+REXCVAR_DEFINE_INT32(gtav_density, 50, "GTAV",
                      "Pedestrians and cars on the streets, in percent of the game's own number (50, 80 or 100). Below "
                      "100 the game's this-frame density multipliers are set every frame; a script's lower value wins")
     .range(10, 100);
