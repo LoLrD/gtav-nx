@@ -242,6 +242,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_pool_list_lock.cpp
     src/gtav/gtav_crash_guards.cpp
     src/gtav/gtav_settings.cpp
+    src/gtav/gtav_thread_roles.cpp
     src/gtav/menu/game_menu.cpp
     src/gtav/menu/gfx_movie.cpp
     src/gtav/menu/menu_xml.cpp

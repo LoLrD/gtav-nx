@@ -1,4 +1,5 @@
 #include "gtav_gyro.h"
+#include "gtav_thread_roles.h"
 #include "menu/game_menu.h"
 
 #include <rex/cvar.h>
@@ -21,6 +22,7 @@ REX_EXTERN(__imp__sub_827B5878);
 REX_HOOK_RAW(sub_827B5878) {
   if (REXCVAR_GET(gtav_audio_unsync_at_30)) base[kAudioSyncTimedOut] = 1;
   gtav::menu::SyncPreferences(base);
+  gtav::TickThreadRoles();
 #if REX_PLATFORM_SWITCH
   gtav::UpdateGyroPause(base);
 #endif

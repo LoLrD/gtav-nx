@@ -2188,6 +2188,10 @@ bool RexSwitchPerfAddOn(void) {
   return g_perf_add_on.load(std::memory_order_relaxed);
 }
 
+uint64_t RexSwitchPerfCounterRead(unsigned id) {
+  return id < kCounterCount ? CounterRead(id) : 0;
+}
+
 /* max counter (23 = audio mix peak in ten-thousandths; the report resets it to 0). */
 void RexSwitchPerfMax(unsigned id, u64 value) {
   if (id >= kCounterCount) {
