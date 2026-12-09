@@ -259,6 +259,12 @@ function(renut_xenos_shader_cache TARGET)
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_ssao_host_px.py" "${early_alpha_dir}")
         endif()
         list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_ssao_host_px.py")
+        option(GTAV_RENUT_PRECIP_HOST "GTA V: small rain and snow particles sized in host pixels (tools/gtav_precip_min_px.py)" ON)
+        if(GTAV_RENUT_PRECIP_HOST)
+            list(APPEND early_alpha_commands
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_precip_min_px.py" "${early_alpha_dir}")
+        endif()
+        list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_precip_min_px.py")
         option(GTAV_RENUT_SHADOW_DITHER_HOST "GTA V: the sun shadow's tap dither per host pixel (tools/gtav_shadow_dither_pos.py)" ON)
         if(GTAV_RENUT_SHADOW_DITHER_HOST)
             list(APPEND early_alpha_commands

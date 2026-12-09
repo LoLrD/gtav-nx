@@ -2,6 +2,7 @@
 import argparse
 import os
 
+from gtav_precip_min_px import SHADER as PRECIPITATION
 from gtav_ssao_host_px import VERTEX_SHADERS
 
 SHADER = 'vs_331009f785d2563b.hlsl'
@@ -14,7 +15,7 @@ def main():
     ap.add_argument('folder')
     folder = ap.parse_args().folder
     for name in os.listdir(folder):
-        if name.startswith('vs_') and name != SHADER and name not in VERTEX_SHADERS:
+        if name.startswith('vs_') and name not in (SHADER, PRECIPITATION) and name not in VERTEX_SHADERS:
             os.remove(os.path.join(folder, name))
     path = os.path.join(folder, SHADER)
     text = open(path, encoding='utf-8').read()
