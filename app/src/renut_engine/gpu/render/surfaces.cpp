@@ -1657,7 +1657,7 @@ REXCVAR_DEFINE_BOOL(gtav_renut_grid_view_memo, true, "GTAV/Renut",
                     "gtav_renut_sample_grid_inherit: the 4x views a single-sampled target may take its picture from "
                     "are listed once while the target table keeps its entries (no target added or dropped), "
                     "and the latest written of them is picked from that list at each surface epoch, as the scan of "
-                    "every target picked it. A/B 263. false: every target scanned at each surface epoch")
+                    "every target picked it. false: every target scanned at each surface epoch")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 static bool SampleGridViewCandidate(const HostSurface *view, const HostSurface *s, u32 pitch, u32 base) {
@@ -1688,7 +1688,7 @@ HostSurface *SampleGridViewLocked(HostSurface *s) {
     if ((listed + scanned + 1) % 65536 == 0)
       RGPU_INFO("[gtav] 4x view lookups: {} from the list, {} scans of every target (gtav_renut_grid_view_memo)",
                 listed, scanned);
-    if (memo && banjo::renut_gpu::g_ab_off_plain != 263 && s->gtav_grid_table_epoch == g_targets_membership_epoch &&
+    if (memo && s->gtav_grid_table_epoch == g_targets_membership_epoch &&
         s->gtav_grid_count <= 4) {
       ++listed;
       for (u32 i = 0; i < s->gtav_grid_count; ++i)

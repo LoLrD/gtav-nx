@@ -26,7 +26,14 @@ extern std::atomic<bool> g_reads_on;  // the file reads (the quiet trigger needs
 // the app (banjo_stall_watch_critsec_owner).
 extern std::atomic<bool> g_objects_on;
 
+extern std::atomic<bool> g_census_on;
+
 enum WaitKind : uint32_t { kWaitOne = 1, kWaitAny = 2, kWaitAll = 3, kSignalAndWait = 4 };
+constexpr uint32_t kCensusCriticalSection = 0x100;
+
+void CensusWaitSlow(uint32_t key, uint32_t object_type, uint64_t ns);
+void CensusSignalSlow(uint32_t key);
+inline bool CensusOn() { return g_census_on.load(std::memory_order_relaxed); }
 enum SignalKind : uint32_t { kSet = 1, kPulse = 2, kReset = 3, kRelease = 4 };
 
 void BeginSlow(uint32_t handle, uint32_t object_type, uint32_t count, uint32_t kind, int64_t timeout_ms);

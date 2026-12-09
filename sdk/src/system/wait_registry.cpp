@@ -2,7 +2,15 @@
 #include <rex/platform.h>
 #include <rex/system/wait_registry.h>
 
+#include <algorithm>
 #include <chrono>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <rex/logging.h>
+#include <rex/system/xthread.h>
 
 #if REX_PLATFORM_SWITCH
 #include <switch.h>
@@ -13,6 +21,7 @@ namespace rex::system::waitreg {
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_reads_on{false};
 std::atomic<bool> g_objects_on{false};  // port 592
+std::atomic<bool> g_census_on{false};
 
 namespace {
 
@@ -140,6 +149,9 @@ void EndSlow() {
   if (t_slot.index < 0) return;
   Slot& s = g_slots[t_slot.index];
   if (s.since_ns.load(std::memory_order_relaxed) == 0) return;
+  if (CensusOn())
+    CensusWaitSlow(s.handle.load(std::memory_order_relaxed), s.object_type.load(std::memory_order_relaxed),
+                   NowNs() - s.since_ns.load(std::memory_order_relaxed));
   const uint32_t q = s.seq.load(std::memory_order_relaxed);
   s.seq.store(q + 1, std::memory_order_relaxed);
   std::atomic_thread_fence(std::memory_order_release);
@@ -148,6 +160,8 @@ void EndSlow() {
 }
 
 void NoteSignalSlow(uint32_t handle, uint32_t kind) {
+  if (kind != kReset && CensusOn())
+    CensusSignalSlow(handle);
   Signal& e = SignalOf(handle);
   const uint64_t now = NowNs();
   if (kind == kReset) {
@@ -245,6 +259,140 @@ SignalView FindSignal(uint32_t handle) {
     break;
   }
   return v;
+}
+
+namespace {
+
+struct CensusThread {
+  uint32_t id = 0, host = 0;
+  std::string name;
+};
+CensusThread CurrentCensusThread() {
+  CensusThread t;
+  if (XThread::IsInThread()) {
+    XThread* self = XThread::GetCurrentThread();
+    t.id = self->thread_id();
+    t.name = self->thread_name();
+  }
+#if REX_PLATFORM_SWITCH
+  t.host = threadGetCurHandle();
+#endif
+  if (!t.id)
+    t.id = 0x80000000u | t.host;
+  return t;
+}
+struct CensusWait {
+  uint64_t n = 0, ns = 0, max_ns = 0;
+  uint32_t type = 0;
+};
+std::mutex g_census_mutex;
+std::unordered_map<uint64_t, CensusWait> g_census_waits;
+std::unordered_map<uint64_t, uint64_t> g_census_signals;
+std::unordered_map<uint32_t, CensusThread> g_census_threads;
+uint64_t g_census_since_ns = 0;
+thread_local CensusThread t_census_thread;
+
+const CensusThread& MyCensusThread() {
+  if (!t_census_thread.id)
+    t_census_thread = CurrentCensusThread();
+  return t_census_thread;
+}
+const char* CensusTypeName(uint32_t type) {
+  switch (type) {
+    case uint32_t(XObject::Type::Event): return "event";
+    case uint32_t(XObject::Type::Semaphore): return "semaphore";
+    case uint32_t(XObject::Type::Mutant): return "mutant";
+    case uint32_t(XObject::Type::Thread): return "thread";
+    case uint32_t(XObject::Type::Timer): return "timer";
+    case kCensusCriticalSection: return "critical section";
+    default: return "object";
+  }
+}
+std::string CensusThreadName(uint32_t id) {
+  const auto it = g_census_threads.find(id);
+  if (it == g_census_threads.end() || it->second.name.empty())
+    return fmt::format("{:08X}", id);
+  return it->second.host ? fmt::format("{} [host {}]", it->second.name, it->second.host) : it->second.name;
+}
+void CensusReportLocked(uint64_t now) {
+  const double seconds = double(now - g_census_since_ns) / 1e9;
+  std::unordered_map<uint32_t, uint64_t> by_waiter, waits_of;
+  for (const auto& [k, w] : g_census_waits) {
+    by_waiter[uint32_t(k >> 32)] += w.ns;
+    waits_of[uint32_t(k >> 32)] += w.n;
+  }
+  std::vector<std::pair<uint32_t, uint64_t>> waiters;
+  for (const auto& [id, ns] : by_waiter)
+    if (waits_of[id] >= uint64_t(seconds * 10.0))
+      waiters.emplace_back(id, ns);
+  const auto is_main = [](uint32_t id) {
+    const auto it = g_census_threads.find(id);
+    return it != g_census_threads.end() && it->second.name.rfind("Main XThread", 0) == 0;
+  };
+  std::sort(waiters.begin(), waiters.end(), [&](const auto& a, const auto& b) {
+    const bool ma = is_main(a.first), mb = is_main(b.first);
+    return ma != mb ? ma : a.second > b.second;
+  });
+  std::string out;
+  for (size_t i = 0; i < waiters.size() && i < 16; ++i) {
+    const uint32_t waiter = waiters[i].first;
+    std::vector<std::pair<uint32_t, CensusWait>> keys;
+    for (const auto& [k, w] : g_census_waits)
+      if (uint32_t(k >> 32) == waiter)
+        keys.emplace_back(uint32_t(k), w);
+    std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
+    out += fmt::format("\n  {}: {:.0f} ms waiting in {} waits", CensusThreadName(waiter), double(waiters[i].second) / 1e6,
+                       waits_of[waiter]);
+    for (size_t j = 0; j < keys.size() && j < 5; ++j) {
+      const auto& [key, w] = keys[j];
+      std::vector<std::pair<uint32_t, uint64_t>> by;
+      for (const auto& [sk, n] : g_census_signals)
+        if (uint32_t(sk >> 32) == key)
+          by.emplace_back(uint32_t(sk), n);
+      std::sort(by.begin(), by.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+      std::string from;
+      for (size_t m = 0; m < by.size() && m < 3; ++m)
+        from += fmt::format("{}{} x{}", m ? ", " : "", CensusThreadName(by[m].first), by[m].second);
+      out += fmt::format("\n    {} {:08X}: {:.1f} ms in {} waits (longest {:.1f}), signalled by {}", CensusTypeName(w.type),
+                         key, double(w.ns) / 1e6, w.n, double(w.max_ns) / 1e6, from.empty() ? "nobody noted" : from);
+    }
+  }
+  REXLOG_INFO("[waits] {:.1f} s, the threads that waited longest (10 waits a second or more) and on what "
+              "(rex_wait_census):{}", seconds,
+              out.empty() ? " none" : out);
+  g_census_waits.clear();
+  g_census_signals.clear();
+  g_census_since_ns = now;
+}
+void CensusTickLocked(uint64_t now) {
+  if (!g_census_since_ns) {
+    g_census_since_ns = now;
+    return;
+  }
+  if (now - g_census_since_ns >= 10'000'000'000ull)
+    CensusReportLocked(now);
+}
+
+}  // namespace
+
+void CensusWaitSlow(uint32_t key, uint32_t object_type, uint64_t ns) {
+  const CensusThread& me = MyCensusThread();
+  const uint64_t now = NowNs();
+  std::lock_guard lock(g_census_mutex);
+  g_census_threads.try_emplace(me.id, me);
+  CensusWait& w = g_census_waits[uint64_t(me.id) << 32 | key];
+  ++w.n;
+  w.ns += ns;
+  w.max_ns = std::max(w.max_ns, ns);
+  w.type = object_type;
+  CensusTickLocked(now);
+}
+
+void CensusSignalSlow(uint32_t key) {
+  const CensusThread& me = MyCensusThread();
+  std::lock_guard lock(g_census_mutex);
+  g_census_threads.try_emplace(me.id, me);
+  ++g_census_signals[uint64_t(key) << 32 | me.id];
 }
 
 uint64_t FileReads() { return g_file_reads.load(std::memory_order_relaxed); }

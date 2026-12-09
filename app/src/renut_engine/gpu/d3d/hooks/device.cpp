@@ -34,13 +34,13 @@
 #include <vector>
 
 #include <rex/hook.h>
-#include <rex/system/thread_state.h>  // sasrt-nx (2026-12-03): sasrt_diag_fence_callers
 
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // banjo-nx: CountFenceQuery
 #include "renut_engine/gpu/banjo_renut_checks.h"  // banjo-nx (package 27c): QueueKickFlush
 #include "renut_engine/gpu/banjo_renut_select.h"
 #if defined(__SWITCH__)
 #include "renut_engine/gpu/banjo_renut_deko3d.h"  // S4ep2-XBLA-nx: PrepareListedVariants (Switch builds only)
+extern "C" char _start;
 #endif
 #include <rex/kernel/xboxkrnl/video.h>
 #include <rex/ppc.h>
@@ -665,43 +665,52 @@ REXCVAR_DEFINE_BOOL(renut_fence_wait_snapshot, true, "Renut",
                     "checks the fence, so a fence completed between the check and the wait ends the wait at once "
                     "instead of after its 2 ms. false: counted as the wait starts (as before)");
 REXCVAR_DEFINE_BOOL(sasrt_diag_fence_callers, false, "SASRT/Diagnostics",
-                    "Every 10 s: the fence waits (CDevice::BlockOnFence) that waited, by blocker type and guest caller "
-                    "(return address and two callers above), with their count, time and how many fences were queued "
-                    "after the waited one")
+                    "Every 10 s: the fence waits (CDevice::BlockOnFence) that waited, by blocker type and the host "
+                    "return addresses along the x29 chain (image offsets, read with the build's map: the generated "
+                    "code keeps no guest LR), with their count, time and how many fences were queued after the waited "
+                    "one")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 struct FenceCallerStat {
   uint64_t n = 0;
   double ms = 0.0, worst = 0.0;
   int64_t behind = 0;
 };
+constexpr int kFenceCallerFrames = 8;
 std::mutex g_fence_callers_mutex;
-std::unordered_map<uint64_t, FenceCallerStat> g_fence_callers;  // key: type << 56 | lr1 hash ^ lr
-std::unordered_map<uint64_t, std::array<u32, 4>> g_fence_caller_names;
+std::unordered_map<uint64_t, FenceCallerStat> g_fence_callers;
+std::unordered_map<uint64_t, std::array<uint64_t, kFenceCallerFrames + 1>> g_fence_caller_names;
 std::chrono::steady_clock::time_point g_fence_callers_next{};
+uint64_t FenceCallerImageBase() {
+#if defined(__SWITCH__)
+  return reinterpret_cast<uint64_t>(&_start);
+#else
+  return 0;
+#endif
+}
+[[gnu::noinline]] void HostCallerFrames(std::array<uint64_t, kFenceCallerFrames> &out) {
+  uint64_t fp = reinterpret_cast<uint64_t>(__builtin_frame_address(0));
+  const uint64_t lo = fp, hi = lo + (8u << 20);
+  for (int k = 0; k < kFenceCallerFrames && fp >= lo && fp < hi && hi - fp >= 16 && (fp & 7) == 0; ++k) {
+    out[k] = reinterpret_cast<const uint64_t *>(fp)[1];
+    const uint64_t next = reinterpret_cast<const uint64_t *>(fp)[0];
+    if (next <= fp)
+      break;
+    fp = next;
+  }
+}
 void NoteFenceCaller(u32 type, u32 fence, double ms) {
   static const bool on = REXCVAR_GET(sasrt_diag_fence_callers);
   if (!on)
     return;
-  u32 lr = 0, c1 = 0, c2 = 0;
-  if (auto *ts = rex::runtime::ThreadState::Get()) {
-    const PPCContext &c = *ts->context();
-    lr = u32(c.lr);
-    u32 sp = c.r1.u32;
-    for (int i = 0; i < 2 && sp; ++i) {
-      const auto *back = GuestPtr<const be_u32>(sp);
-      if (!back)
-        break;
-      const u32 b = *back;
-      // Port 517: the back chain only upwards and within 1 MB (one thread's stack): a garbage link is not followed into
-      // memory that may not be mapped.
-      if (!b || b <= sp || b - sp > (1u << 20))
-        break;
-      const auto *saved = GuestPtr<const be_u32>(b - 8);
-      (i == 0 ? c1 : c2) = saved ? u32(*saved) : 0;
-      sp = b;
-    }
+  std::array<uint64_t, kFenceCallerFrames> frames{};
+  HostCallerFrames(frames);
+  const uint64_t base = FenceCallerImageBase();
+  uint64_t key = uint64_t(type & 0xFF) << 56;
+  for (uint64_t &f : frames) {
+    if (f && f >= base)
+      f -= base;
+    key = key * 0x9E3779B97F4A7C15ull ^ f;
   }
-  const uint64_t key = (uint64_t(type & 0xFF) << 56) ^ (uint64_t(lr) << 24) ^ (uint64_t(c1) * 0x9E3779B1u) ^ c2;
   const int64_t behind = int64_t(int32_t(g_queued_fence.load(std::memory_order_relaxed) - fence));
   std::lock_guard lock(g_fence_callers_mutex);
   FenceCallerStat &s = g_fence_callers[key];
@@ -709,7 +718,9 @@ void NoteFenceCaller(u32 type, u32 fence, double ms) {
   s.ms += ms;
   s.worst = std::max(s.worst, ms);
   s.behind = std::max<int64_t>(s.behind, behind);
-  g_fence_caller_names[key] = {type, lr, c1, c2};
+  auto &names = g_fence_caller_names[key];
+  names[0] = type;
+  std::copy(frames.begin(), frames.end(), names.begin() + 1);
   const auto now = std::chrono::steady_clock::now();
   if (now < g_fence_callers_next)
     return;
@@ -719,8 +730,11 @@ void NoteFenceCaller(u32 type, u32 fence, double ms) {
   std::string out;
   for (size_t i = 0; i < v.size() && i < 8; ++i) {
     const auto &nm = g_fence_caller_names[v[i].first];
-    out += fmt::format("{}type {} lr {:08X} < {:08X} < {:08X}: {} waits {:.1f} ms (worst {:.1f}), up to {} fences behind",
-                       i ? "; " : "", nm[0], nm[1], nm[2], nm[3], v[i].second.n, v[i].second.ms, v[i].second.worst,
+    std::string chain;
+    for (int k = 1; k <= kFenceCallerFrames && nm[k]; ++k)
+      chain += fmt::format("{}image+0x{:x}", k > 1 ? " <- " : "", nm[k]);
+    out += fmt::format("{}type {} host {}: {} waits {:.1f} ms (worst {:.1f}), up to {} fences behind", i ? "; " : "",
+                       nm[0], chain.empty() ? "?" : chain, v[i].second.n, v[i].second.ms, v[i].second.worst,
                        v[i].second.behind);
   }
   RGPU_INFO("[sasrt] fence waits by caller, 10 s (sasrt_diag_fence_callers): {}", out.empty() ? "none" : out);

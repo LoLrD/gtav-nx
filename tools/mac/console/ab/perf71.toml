@@ -1,5 +1,1 @@
-banjo_renut_deferred_chain = true
-banjo_renut_ab_targets = "543,530,544,263"
-banjo_renut_ab_s = 10
 sasrt_diag_fence_callers = true
-banjo_renut_kept_targets = 48
