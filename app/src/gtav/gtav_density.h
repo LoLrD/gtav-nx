@@ -7,5 +7,6 @@
 namespace gtav {
 
 void ApplyDensity(PPCContext& ctx, uint8_t* base);
+void ApplyAmbientTraffic(PPCContext& ctx, uint8_t* base);
 
 }  // namespace gtav
