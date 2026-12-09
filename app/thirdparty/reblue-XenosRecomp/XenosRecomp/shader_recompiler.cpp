@@ -1191,7 +1191,7 @@ enum class XenosMulMode { kOff, kMacros, kSelect };
 static XenosMulMode XenosMul_Mode() {
     static const XenosMulMode mode = [] {
         const char* v = std::getenv("RENUT_RECOMP_XENOS_MUL");
-        if (v != nullptr && v[0] == '0')
+        if (v == nullptr || v[0] == '0')
             return XenosMulMode::kOff;
         if (v != nullptr && std::string_view(v) == "select")
             return XenosMulMode::kSelect;
