@@ -52,7 +52,11 @@ REXCVAR_DEFINE_INT32(gtav_thread_render_priority, 0x39, "GTAV",
                      "Switch priority of the game's render thread (the one running sub_83586920; the game puts it at "
                      "its main thread's real-time priority at times)")
     .range(0x1C, 0x3B);
+REXCVAR_DEFINE_BOOL(gtav_xma_inline, true, "GTAV",
+                    "XMA decoded on the kicking thread without waking the XMA Decoder worker (audio_xma_in_worker 3); "
+                    "in-run A/B 272. false: audio_xma_in_worker as configured");
 
+REXCVAR_DECLARE(int32_t, audio_xma_in_worker);
 REXCVAR_DECLARE(std::string, banjo_renut_ab_targets);
 
 namespace {
@@ -60,6 +64,7 @@ namespace {
 constexpr int kBasePriority = 0x3B;
 constexpr int kAbChain = 270;
 constexpr int kAbAudio = 271;
+constexpr int kAbXma = 272;
 constexpr int kAbRender = 273;
 constexpr int32_t kTimeCritical = 16;
 constexpr uint32_t kRenderFunction = 0x83586920;
@@ -170,13 +175,14 @@ int HalfIndex(int off) {
   switch (off) {
     case kAbChain: return 1;
     case kAbAudio: return 2;
-    case kAbRender: return 3;
+    case kAbXma: return 3;
+    case kAbRender: return 4;
     default: return 0;
   }
 }
 
-void Report(const std::array<Half, 4>& halves) {
-  static const char* const kNames[4] = {"all on", "270 off", "271 off", "273 off"};
+void Report(const std::array<Half, 5>& halves) {
+  static const char* const kNames[5] = {"all on", "270 off", "271 off", "272 off", "273 off"};
   std::string line;
   for (size_t i = 0; i < halves.size(); ++i) {
     const Half& h = halves[i];
@@ -219,9 +225,10 @@ void TickThreadRoles() {
   static clock::time_point last = clock::now();
   static clock::time_point next_report = clock::now() + std::chrono::seconds(10);
   static int last_off = -1;
+  static const int32_t configured_xma = REXCVAR_GET(audio_xma_in_worker);
   static const bool measured =
-      REX_PLATFORM_SWITCH && (InAbList(kAbChain) || InAbList(kAbAudio) || InAbList(kAbRender));
-  static std::array<Half, 4> halves{};
+      REX_PLATFORM_SWITCH && (InAbList(kAbChain) || InAbList(kAbAudio) || InAbList(kAbXma) || InAbList(kAbRender));
+  static std::array<Half, 5> halves{};
 #if REX_PLATFORM_SWITCH
   static uint64_t starved_at = RexSwitchPerfCounterRead(25);
   static uint64_t mixed_at = RexSwitchPerfCounterRead(24);
@@ -247,6 +254,11 @@ void TickThreadRoles() {
     }
   }
   last = now;
+
+  if (REXCVAR_GET(gtav_xma_inline)) {
+    const int32_t mode = off == kAbXma ? configured_xma : 3;
+    if (REXCVAR_GET(audio_xma_in_worker) != mode) REXCVAR_SET(audio_xma_in_worker, mode);
+  }
 
   if (off == last_off && now < next_scan && !g_added.exchange(false, std::memory_order_acq_rel)) return;
   last_off = off;

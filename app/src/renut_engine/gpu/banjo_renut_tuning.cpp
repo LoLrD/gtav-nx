@@ -1375,6 +1375,7 @@ const char *AbName(int target) {
   case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
   case 270: return "the game's main thread and jobs above its other threads (gtav_thread_main_priority, gtav_thread_job_priority)";
   case 271: return "the game's time-critical (audio) threads above its others (gtav_thread_audio_priority)";
+  case 272: return "XMA decoded on the kicking thread, the worker not woken (gtav_xma_inline)";
   case 273: return "the game's render thread at its main thread's level (gtav_thread_render_priority)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
