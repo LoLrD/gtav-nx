@@ -220,3 +220,4 @@ gtav_audio_kill_reverb_buses = true
 audio_switch_pump_pairs = true
 
 input_xbox_layout = false
+input_menu_combo = "L+R+MINUS"

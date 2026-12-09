@@ -1,3 +1,4 @@
+#include "gtav_debug_menu.h"
 #include "gtav_density.h"
 #include "gtav_gyro.h"
 #include "gtav_script_call.h"
@@ -88,6 +89,8 @@ REX_EXTERN(sub_83527850);
 REX_EXTERN(sub_82D28BC8);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
+
+REXCVAR_DECLARE(bool, gtav_debug_menu);
 
 REXCVAR_DEFINE_BOOL(gtav_debug_commands, false, "GTAV",
                     "Test hook: <exe>/logs/native_cmd is run on the script thread and deleted");
@@ -698,9 +701,11 @@ REX_HOOK_RAW(sub_82CE9CA8) {
 #if REX_PLATFORM_SWITCH
   if (ped) gtav::UpdateGyroAim(ctx, base);
 #endif
-  if (ped && REXCVAR_GET(gtav_debug_commands)) {
-    std::string line = TakeDebugCommand(now);
-    if (line.empty() && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
+  const bool commands = REXCVAR_GET(gtav_debug_commands);
+  if (ped && (commands || REXCVAR_GET(gtav_debug_menu))) {
+    std::string line = GtavTakeMenuCommand();
+    if (line.empty() && commands) line = TakeDebugCommand(now);
+    if (line.empty() && commands && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
     if (!line.empty()) RunCommand(ctx, base, ped, line);
     SpawnPendingVehicle(ctx, base, ped, now);
     RunPendingLoads(ctx, base, now);

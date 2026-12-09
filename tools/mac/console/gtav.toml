@@ -12,3 +12,4 @@ gtav_settings_file = false
 gtav_resolution = 432
 gtav_density = 50
 s4ep2_deko3d_log_every_compile = true
+gtav_debug_menu = true

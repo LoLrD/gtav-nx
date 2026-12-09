@@ -73,6 +73,8 @@ namespace blur {
 // banjo-nx (2026-11-19): a game's own Settings rows (game_menu.h, SetGameMenuRows).
 static GameMenuRowsHook g_game_rows = nullptr;
 void SetGameMenuRows(GameMenuRowsHook hook) { g_game_rows = hook; }
+static GameMenuCommandHook g_game_command = nullptr;
+void SetGameMenuCommand(GameMenuCommandHook hook) { g_game_command = hook; }
 
 namespace {
 
@@ -849,6 +851,11 @@ void GameMenuDialog::LoadValues() {
   auto load = [&](Setting& s) {
     if (s.key == kResetKey)
       return;
+    if (s.action) {
+      s.value = s.default_choice;
+      s.dirty = false;
+      return;
+    }
     // A * setting keeps what was chosen for the next start; the others show what the game runs with now.
     if (loaded_ && (s.restart || s.dirty))
       return;
@@ -889,6 +896,11 @@ void GameMenuDialog::Change(Setting& s, int step) {
 }
 
 void GameMenuDialog::Apply(Setting& s) {
+  if (s.action) {
+    if (g_game_command && s.value >= 0 && s.value != s.default_choice)
+      g_game_command(s.choices[size_t(s.value)].raw);
+    return;
+  }
   if (s.restart || s.value < 0)
     return;  // read at start: written for the next one
   const Choice& c = s.choices[size_t(s.value)];
@@ -919,6 +931,10 @@ void GameMenuDialog::Apply(Setting& s) {
 void GameMenuDialog::Save() {
   std::vector<FileEdit> edits;
   auto collect = [&](Setting& s) {
+    if (s.action) {
+      s.dirty = false;
+      return;
+    }
     if (!s.dirty || s.key == kResetKey || s.value < 0)
       return;
     s.dirty = false;

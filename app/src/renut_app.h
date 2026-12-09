@@ -38,6 +38,7 @@
 #include "gtav_defaults.h"
 #include "gtav/gtav_settings.h"
 #include "gtav/menu/game_menu.h"
+#include "gtav/gtav_debug_menu.h"
 #include "gtav/menu/switch_buttons.h"
 namespace blur::small_alloc {
 void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur_small_alloc.cpp, after setup
@@ -178,6 +179,7 @@ public:
         // asks for no ImGui frame while closed (WantsFrame), so the drawer builds none for it then.
         game_menu_ = std::make_unique<blur::GameMenuDialog>(drawer, config_path(), [this] { return runtime(); },
                                                             [this] { return immediate_drawer(); });
+        GtavInstallDebugMenu();
 #if !REX_PLATFORM_SWITCH
         path_wizard_ = new PathSetupWizard(drawer);
         drawer->AddDialog(path_wizard_);

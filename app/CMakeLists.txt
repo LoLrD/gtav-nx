@@ -228,6 +228,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_audio_dsp.cpp
     src/gtav/gtav_audio_unsync.cpp
     src/gtav/gtav_bench.cpp
+    src/gtav/gtav_debug_menu.cpp
     src/gtav/gtav_cutscene_audio_watch.cpp
     src/gtav/gtav_density.cpp
     src/gtav/gtav_native_rewrites.cpp
