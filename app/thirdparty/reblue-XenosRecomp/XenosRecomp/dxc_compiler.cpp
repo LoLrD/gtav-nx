@@ -1,18 +1,84 @@
 #include "dxc_compiler.h"
 
+#include <fstream>
+#include <iterator>
+#include <thread>
+
+static const std::filesystem::path& cacheDir()
+{
+    static const std::filesystem::path dir = [] {
+        const char* value = std::getenv("BANJO_DXC_CACHE");
+        return std::filesystem::path(value && *value ? value : "");
+    }();
+    return dir;
+}
+
+static std::filesystem::path cachePath(const std::string& shaderSource, bool compilePixelShader, bool compileLibrary,
+                                       bool compileSpirv, bool deko3d)
+{
+    static const std::string id = [] {
+        const char* value = std::getenv("BANJO_DXC_CACHE_ID");
+        return std::string(value ? value : "");
+    }();
+    std::string key = fmt::format("{}\n{}{}{}{}\n", id, int(compilePixelShader), int(compileLibrary), int(compileSpirv),
+                                  int(deko3d));
+    key += shaderSource;
+    const XXH128_hash_t hash = XXH3_128bits(key.data(), key.size());
+    return cacheDir() / fmt::format("{:016x}{:016x}.bin", hash.high64, hash.low64);
+}
+
 DxcCompiler::DxcCompiler()
 {
     HRESULT hr = DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&dxcCompiler));
+    assert(SUCCEEDED(hr));
+    hr = DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&dxcUtils));
     assert(SUCCEEDED(hr));
 }
 
 DxcCompiler::~DxcCompiler()
 {
+    dxcUtils->Release();
     dxcCompiler->Release();
 }
 
 IDxcBlob* DxcCompiler::compile(const std::string& shaderSource, bool compilePixelShader, bool compileLibrary, bool compileSpirv,
                                bool deko3d)
+{
+    if (cacheDir().empty())
+        return compileUncached(shaderSource, compilePixelShader, compileLibrary, compileSpirv, deko3d);
+
+    const std::filesystem::path path = cachePath(shaderSource, compilePixelShader, compileLibrary, compileSpirv, deko3d);
+    if (std::ifstream in{path, std::ios::binary})
+    {
+        const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        IDxcBlobEncoding* blob = nullptr;
+        if (!bytes.empty() &&
+            SUCCEEDED(dxcUtils->CreateBlob(bytes.data(), uint32_t(bytes.size()), DXC_CP_ACP, &blob)))
+        {
+            std::error_code ec;
+            std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), ec);
+            return blob;
+        }
+    }
+
+    IDxcBlob* object = compileUncached(shaderSource, compilePixelShader, compileLibrary, compileSpirv, deko3d);
+    if (object != nullptr)
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(cacheDir(), ec);
+        std::filesystem::path temp = path;
+        temp += fmt::format(".{}", std::hash<std::thread::id>{}(std::this_thread::get_id()));
+        {
+            std::ofstream out{temp, std::ios::binary | std::ios::trunc};
+            out.write(static_cast<const char*>(object->GetBufferPointer()), std::streamsize(object->GetBufferSize()));
+        }
+        std::filesystem::rename(temp, path, ec);
+    }
+    return object;
+}
+
+IDxcBlob* DxcCompiler::compileUncached(const std::string& shaderSource, bool compilePixelShader, bool compileLibrary,
+                                       bool compileSpirv, bool deko3d)
 {
     DxcBuffer source{};
     source.Ptr = shaderSource.c_str();

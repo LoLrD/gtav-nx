@@ -11,6 +11,7 @@ only.
 import argparse
 import collections
 import concurrent.futures
+import json
 import os
 import re
 import subprocess
@@ -18,20 +19,33 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deko3d_glsl  # noqa: E402
+import shader_cache  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPIRV_CROSS = os.path.join(ROOT, 'out', 'deko3d_tools', 'spirv-cross-build', 'spirv-cross' + ('.exe' if os.name == 'nt' else ''))
 UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam' + ('.exe' if os.name == 'nt' else ''))
 NO_UAM = False
 UAM_TIMEOUT = 0  # renut-ultimate: none unless --uam-timeout (ssasr-nx used 120)
+TOOL_ID = ''
 
 
 def one(spv, out):
     stem = os.path.splitext(os.path.basename(spv))[0]
-    stage = 'frag' if stem.startswith('ps_') else 'vert'
     vk = os.path.join(out, 'vk', stem + '.vk.glsl')
     glsl = os.path.join(out, 'glsl', stem + '.glsl')
     dksh = os.path.join(out, 'dksh', stem + '.dksh')
+    key = shader_cache.digest(TOOL_ID, stem, open(spv, 'rb').read())
+    files = {'.vk.glsl': vk, '.glsl': glsl, '.dksh': dksh}
+    result = os.path.join(shader_cache.folder('spirv_glsl'), key + '.json') if shader_cache.ROOT_DIR else ''
+    if result and shader_cache.fetch('spirv_glsl', key, files):
+        return tuple(json.load(open(result, encoding='utf-8')))
+    value = convert_one(spv, out, stem, vk, glsl, dksh)
+    shader_cache.store('spirv_glsl', key, {**files, '.json': json.dumps(value).encode()})
+    return value
+
+
+def convert_one(spv, out, stem, vk, glsl, dksh):
+    stage = 'frag' if stem.startswith('ps_') else 'vert'
     r = subprocess.run([SPIRV_CROSS, spv, '--version', '460', '--vulkan-semantics', '--relax-nan-checks',
                         '--output', vk], capture_output=True, text=True)
     if r.returncode != 0:
@@ -71,6 +85,9 @@ def main():
     global NO_UAM, UAM_TIMEOUT
     NO_UAM = a.no_uam
     UAM_TIMEOUT = a.uam_timeout
+    global TOOL_ID
+    TOOL_ID = shader_cache.identity(['deko3d_shaders.py', 'deko3d_glsl.py'], [SPIRV_CROSS] + ([] if NO_UAM else [UAM]),
+                                    [NO_UAM, UAM_TIMEOUT])
     for d in ('vk', 'glsl', 'dksh'):
         os.makedirs(os.path.join(a.out, d), exist_ok=True)
     spvs = sorted(os.path.join(a.spirv, f) for f in os.listdir(a.spirv) if f.endswith('.spv'))

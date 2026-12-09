@@ -19,6 +19,9 @@ import re
 import types
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import shader_cache  # noqa: E402
+
 # ---------------------------------------------------------------------------------------------------------------------
 # helpers
 
@@ -5275,12 +5278,17 @@ PROCESSES = os.environ.get('DMC_GLSL_OPT_PROCESSES', '1') != '0'
 
 
 def _opt_file(item):
-    src_dir, out_dir, name, passes = item
+    src_dir, out_dir, name, passes, tool_id = item
     with open(os.path.join(src_dir, name), encoding='utf-8') as f:
         text = f.read()
+    target = os.path.join(out_dir, name)
+    key = shader_cache.digest(tool_id, name, passes, text)
+    if shader_cache.fetch('glsl_opt', key, {'.glsl': target}):
+        return 1
     out = optimise(text, passes, 'frag' if name.startswith('ps_') else 'vert', name[3:19])
-    with open(os.path.join(out_dir, name), 'w', encoding='utf-8', newline='\n') as f:
+    with open(target, 'w', encoding='utf-8', newline='\n') as f:
         f.write(out)
+    shader_cache.store('glsl_opt', key, {'.glsl': target})
     return 1
 def _optimise_one(item):
     name, text, passes = item
@@ -5306,7 +5314,8 @@ def main():
         import concurrent.futures
         names = [n for n in sorted(os.listdir(a.src)) if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}\.glsl', n)]
         with concurrent.futures.ProcessPoolExecutor(max_workers=a.jobs) as ex:
-            done = sum(ex.map(_opt_file, ((a.src, a.out, n, a.passes) for n in names), chunksize=64))
+            tool_id = shader_cache.identity(['deko3d_glsl_opt.py'])
+            done = sum(ex.map(_opt_file, ((a.src, a.out, n, a.passes, tool_id) for n in names), chunksize=64))
         if done != len(names):
             print(f'deko3d_glsl_opt: {done} of {len(names)} shaders written')
             return 1
