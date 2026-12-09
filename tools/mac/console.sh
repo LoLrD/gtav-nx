@@ -60,14 +60,22 @@ build_config() {
   done
 }
 build_cache() {
-  local previous=() lists=(--list "$ROOT/app/out/mac/pipeline_list.bin") packed=()
-  [ -f "$CACHE/deko3d_shaders.bin" ] && previous=(--merge "$CACHE/deko3d_shaders.bin")
-  [ -f "$CACHE/deko3d_shaders.dict" ] && packed=(--dksh-dict "$CACHE/deko3d_shaders.dict")
+  local lists=() samples=() merged=() packed=() list cache
   [ -s "$CACHE/console_list.new.bin" ] && mv "$CACHE/console_list.new.bin" "$CACHE/console_list.bin"
-  [ -f "$CACHE/console_list.bin" ] && lists+=(--list "$CACHE/console_list.bin")
-  python3 "$ROOT/tools/deko3d_variant_cache.py" "${lists[@]}" --shipped-only \
-    --res-copies --res-odd-heights --generic --merge "$CACHE/console.bin" ${previous[@]+"${previous[@]}"} \
-    ${packed[@]+"${packed[@]}"} --out "$CACHE/deko3d_shaders.new.bin"
+  for list in "$ROOT/app/out/mac/pipeline_list.bin" "$CACHE/console_list.bin" "$ROOT"/out/console_lists/*.bin; do
+    [ -f "$list" ] || continue
+    lists+=(--list "$list")
+    samples+=(--sample "$list")
+  done
+  for cache in "$CACHE/console.bin" "$CACHE/deko3d_shaders.bin"; do
+    [ -f "$cache" ] && merged+=(--merge "$cache")
+  done
+  [ -f "$CACHE/deko3d_shaders.dict" ] && packed=(--dksh-dict "$CACHE/deko3d_shaders.dict")
+  python3 "$ROOT/tools/deko3d_variant_predict.py" "${samples[@]}" --table "$CACHE/shader_cache_deko3d.cpp" \
+    --glsl "$CACHE/glsl_opt" --out "$CACHE/predicted.txt"
+  python3 "$ROOT/tools/deko3d_variant_cache.py" "${lists[@]}" --predicted "$CACHE/predicted.txt" \
+    --predicted-min-score 0 --shipped-only --generic --code-copy 4:6 --res-copies --res-odd-heights --prune \
+    ${merged[@]+"${merged[@]}"} ${packed[@]+"${packed[@]}"} --out "$CACHE/deko3d_shaders.new.bin"
   mv "$CACHE/deko3d_shaders.new.bin" "$CACHE/deko3d_shaders.bin"
 }
 cache_part() {
@@ -128,6 +136,10 @@ case "${1:-}" in
     rename gtav-nx.nro gtav-ultimate.nro
     rename gtav-nx-old.nro gtav-nx.nro
     echo "the forwarder starts the old port again"
+    ;;
+  cache)
+    build_cache
+    echo "built $CACHE/deko3d_shaders.bin: not uploaded"
     ;;
   shaders)
     listing
