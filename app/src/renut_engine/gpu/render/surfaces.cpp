@@ -72,7 +72,9 @@ REXCVAR_DEFINE_STRING(renut_resolution, "720p", "Nuts&Bolts/Graphics",
 REXCVAR_DEFINE_BOOL(gtav_renut_mac_432, false, "GTAV/Renut",
                     "PC back ends (Vulkan on the Mac): renut_resolution 480p draws at 3/5 of the game's size, 768x432, "
                     "the Switch's 432 lines, so the Mac shows what the console's scale does to the picture (the "
-                    "pipelines get it as specialization constant 917). false: 480p is 2/3, 853x480. Read at start")
+                    "pipelines get it as specialization constant 917) and the HUD, menus and frames without the game's "
+                    "composite at 1280x720 over it, as the console's handheld mode. false: 480p is 2/3, 853x480, "
+                    "HUD included. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // ssasr-nx (2026-11-26, batch 4 #17): CaptureStackHeaders latches it (banjo_renut_tuning.cpp defines it).
@@ -672,7 +674,6 @@ void LatchResolutionScaleLocked() {
       RenderScale::SetRatio(1, 3, 5);
     return on;
   }();
-  (void)mac_432;
 #endif
   const std::string resolution = REXCVAR_GET(renut_resolution);
   // Codes of RenderScale.
@@ -874,6 +875,15 @@ void LatchResolutionScaleLocked() {
     }
 #endif
   }
+#if !defined(PLUME_DEKO3D)
+  else if (mac_432 && scale != RenderScale{}) {
+    g_frames_without_composite = g_composite_seen ? 0 : std::min(g_frames_without_composite + 1, kMenuFrames);
+    g_composite_seen = false;
+    ui = RenderScale{};
+    if (g_frames_without_composite >= kMenuFrames)
+      scale = ui;
+  }
+#endif
   // The frame's redirect to the UI target ends with it.
   for (UiTarget *u : {&g_ui, &g_ui_depth}) {
     if (u->redirect) {
