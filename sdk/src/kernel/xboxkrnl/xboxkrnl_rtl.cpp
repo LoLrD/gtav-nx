@@ -32,6 +32,7 @@
 #include <rex/system/user_module.h>
 #include <rex/system/util/string_utils.h>
 #include <rex/system/xevent.h>
+#include <rex/system/wait_registry.h>
 #include <rex/system/xthread.h>
 #include <rex/thread.h>
 #include <rex/sys_counters.h>
@@ -460,7 +461,12 @@ std::atomic<uint64_t> g_critical_section_config{0};
     word = LatchCriticalSectionConfig();
   return GuestCriticalSectionConfig{(word & 2u) != 0, uint32_t(word >> 32), (word & 4u) != 0};
 }
+uint32_t CriticalSectionCensusKey(const X_RTL_CRITICAL_SECTION* cs) {
+  return REX_KERNEL_MEMORY()->HostToGuestVirtual(cs);
+}
 inline void WakeCriticalSectionWaiter(X_RTL_CRITICAL_SECTION* cs) {
+  if (rex::system::waitreg::CensusOn()) [[unlikely]]
+    rex::system::waitreg::CensusSignalSlow(CriticalSectionCensusKey(cs));
 #if defined(__SWITCH__)
   auto* signal_word = reinterpret_cast<volatile uint32_t*>(&cs->header.signal_state);
   if (GuestCriticalSection().direct_futex &&
@@ -527,6 +533,7 @@ static void xeEnterCriticalSection(X_RTL_CRITICAL_SECTION* cs, uint32_t cur_thre
   if (rex::thread::atomic_inc(&cs->lock_count) != 0) {
     // Create a full waiter.
     REX_SYS_COUNT(rex::syscount::kCritSecWait, 1);
+    const uint64_t census_since = rex::system::waitreg::CensusOn() ? rex::system::waitreg::NowNs() : 0;
 #if defined(__SWITCH__)
     auto* signal_word = reinterpret_cast<volatile uint32_t*>(&cs->header.signal_state);
     if (GuestCriticalSection().direct_futex &&
@@ -550,6 +557,9 @@ static void xeEnterCriticalSection(X_RTL_CRITICAL_SECTION* cs, uint32_t cur_thre
 #else
     xeKeWaitForSingleObject(reinterpret_cast<void*>(cs), 8, 0, 0, nullptr);
 #endif
+    if (census_since) [[unlikely]]
+      rex::system::waitreg::CensusWaitSlow(CriticalSectionCensusKey(cs), rex::system::waitreg::kCensusCriticalSection,
+                                           rex::system::waitreg::NowNs() - census_since);
   }
 
   assert_true(cs->owning_thread == 0);

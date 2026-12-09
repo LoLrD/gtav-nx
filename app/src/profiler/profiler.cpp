@@ -60,6 +60,11 @@ REXCVAR_DEFINE_INT32(banjo_stall_watch_quiet_seconds, 0, "Nuts&Bolts/Profiler",
     .range(0, 3600)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(rex_wait_census, false, "Diagnostics",
+                    "Every 10 s: the threads that waited longest on events, semaphores, mutants and critical sections, "
+                    "on which objects, for how long, and which threads signalled those objects. false: off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace banjo::profiler {
 namespace {
 
@@ -223,6 +228,10 @@ void Start() {
                                 static_cast<double>(REXCVAR_GET(banjo_stall_watch_quiet_seconds)),
                                 REXCVAR_GET(banjo_stall_watch_waits));
 #endif
+  if (REXCVAR_GET(rex_wait_census)) {
+    rex::system::waitreg::g_census_on.store(true, std::memory_order_relaxed);
+    rex::system::waitreg::g_on.store(true, std::memory_order_relaxed);
+  }
 }
 
 }  // namespace banjo::profiler
