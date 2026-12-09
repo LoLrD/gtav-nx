@@ -1,0 +1,4 @@
+banjo_renut_ab_targets = "264,270,271,272,273"
+banjo_renut_ab_s = 10
+rex_wait_census = true
+sasrt_diag_fence_callers = true
