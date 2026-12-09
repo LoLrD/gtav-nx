@@ -8,7 +8,11 @@ VERTEX_SHADERS = {
     'vs_cd16c0b6a2b2fdfd.hlsl': (1, 1),
     'vs_7ff6b6b9e07e51be.hlsl': (3, 0),
     'vs_965464902974f24b.hlsl': (3, 0),
+    'vs_4fbdba3ecf2338f3.hlsl': (0, 1),
+    'vs_af830ddd4749bfe3.hlsl': (0, 1),
 }
+OFFSET_PIXEL_SHADERS = ('ps_831178c6774a73f5.hlsl', 'ps_f80c83a54714be22.hlsl')
+AXIS_RE = re.compile(r'rcp\(globalScreenSize\.([xy])\)')
 PIXEL_SHADER = 'ps_680e20a08e97cacb.hlsl'
 NORMAL_FIND = 'r4.z = ps;\n\tr0.x = dot(r4.zxy, r4.zxy);'
 NORMAL_REPLACE = f'r4.z = ps / {SCALE};\n\tr0.x = dot(r4.zxy, r4.zxy);'
@@ -33,7 +37,9 @@ def main():
         rewrite(folder, name, TEXEL_RE, rf'(globalScreenSize / {SCALE}).\1', texels)
         rewrite(folder, name, SIZE_RE, f'(globalScreenSize * {SCALE}).xy', sizes)
     rewrite(folder, PIXEL_SHADER, NORMAL_FIND, NORMAL_REPLACE, 1)
-    print(f'gtav_ssao_host_px: {len(VERTEX_SHADERS) + 1} shaders rewritten')
+    for name in OFFSET_PIXEL_SHADERS:
+        rewrite(folder, name, AXIS_RE, rf'rcp((globalScreenSize * {SCALE}).\1)', 2)
+    print(f'gtav_ssao_host_px: {len(VERTEX_SHADERS) + 1 + len(OFFSET_PIXEL_SHADERS)} shaders rewritten')
 
 
 if __name__ == '__main__':
