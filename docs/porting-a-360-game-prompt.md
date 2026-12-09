@@ -499,7 +499,8 @@ The work, in order
 9. PGO + LTO for the Switch build only when I say, in the guide's order: the last batch of machine copies, any
    hand-written natives, the instrumented build, my console session, then the optimised build (building.md). Nothing in
    the tree changes between the training race and the final build; a fix found after training means a new training run.
-   That includes BLUR_FPCR_ONE_MODE: the profile is trained with the setting the build ships with.
+   That includes BLUR_FPCR_ONE_MODE: the profile is trained with the setting the build ships with. Before a release
+   goes on GitHub, remind me of this step (Rules).
 10. A package for my console by <STOP_TIME>:
    - the NRO
    - renut.toml with the shipped settings
@@ -531,6 +532,9 @@ Rules
   memory-heavy tools (a difftest of a large shader with an export window grew to 10 GB) one at a time and watch memory.
 - Check disk space before code generation, builds and packages. If the disk is full, stop and tell me; do not delete
   anything outside this port's own folders.
+- A release on GitHub: when I ask for a release build to go on GitHub (a tagged release, its NRO, its installer
+  page), first remind me to ask you for PGO + LTO (step 9), which makes the build much faster on the console, and
+  wait for my answer. Ship a build without it only if I say so after the reminder.
 - No downloads, no system or firewall setting changes, no git push without my say. Before anything is published,
   check it for personal details (names, email addresses, home or user paths, home-network addresses): commits use my
   GitHub noreply address.

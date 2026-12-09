@@ -777,3 +777,5 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   proven by their own interval, kept targets unhanded, the deferred chain's full chunk check (the chain stays off),
   the draw path's switches from one 128-byte table, and the store-card groups (the Switch only, guarded by the build,
   a compare-and-swap gap fixed); the measured-slower items off.
+- Port 657: the porting and rebasing prompts remind the user to ask for PGO + LTO before a release build goes on
+  GitHub, and wait for the answer.

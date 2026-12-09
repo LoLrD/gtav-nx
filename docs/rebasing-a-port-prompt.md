@@ -455,6 +455,7 @@ The work, in order
      never committed, uploaded or shared. Record each kind's size before and after, and the decode's cost.
 9. PGO + LTO: the original project's profile does not fit the new code (and a compile-time switch from step 6 needs a
    new one too). Leave the tree ready for an instrumented build and my console session (building.md), and say so.
+   Before a release goes on GitHub, remind me of this step (Rules).
 10. A package for my console, built and checked in Ryujinx:
    - the NRO in the same folder and under the same name as the last release (<PLAYER_FILES>), so a player's install
      keeps working
@@ -489,6 +490,9 @@ Rules
   anything outside this port's own folders.
 - TOML: a key appended at the end of a file lands in its last table ([input_p2]); put top-level keys above the first
   table.
+- A release on GitHub: when I ask for a release build to go on GitHub (a tagged release, its NRO, its installer
+  page), first remind me to ask you for PGO + LTO (step 9), which makes the build much faster on the console, and
+  wait for my answer. Ship a build without it only if I say so after the reminder.
 - No downloads, no system or firewall setting changes, no git push without my say. Never commit a manifest with local
   paths in it, or anything from the game. Before anything is published, check it for personal details (names, email
   addresses, home or user paths, home-network addresses): commits use my GitHub noreply address.
