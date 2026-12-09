@@ -291,6 +291,18 @@ bool ValidBlock(const BlockFps* block) { return block != nullptr && block->magic
  * row until the corresponding field has something, so seeding it as soon as the block exists is
  * what makes the data appear without restarting the game.
  */
+// Port 633 (nier-nx 08bd4c53, from its main 131b5fdd, 2026-12-08): the overlay averages ticks[], and one empty entry (0)
+// made it show "inf" (a fresh block, or a beat before ten presents). Every empty entry gets the value at hand: the
+// measured rate's (1 FPS before one is measured) when the block is seeded, the last frame's at each beat; a zero interval
+// counts as one tick.
+void FillEmptyTicks(BlockFps* block, uint32_t value) {
+  for (unsigned i = 0; i < 10; ++i) {
+    if (block->ticks[i] == 0) {
+      block->ticks[i] = value;
+    }
+  }
+}
+
 void SeedBlock(BlockFps* block) {
   block->plugin_active = true;  // the overlay sets it to false to check that we are still alive
   block->api = kApiVulkan;
@@ -307,14 +319,9 @@ void SeedBlock(BlockFps* block) {
   // The overlay computes its average from ticks[], not from fps_average: with the array at zero it shows
   // "inf". A freshly created block has it at zero, so if a rate has already been measured it is
   // filled in by hand. Beat corrects it with real times as soon as there are two presents.
-  if (g_last_fps != 0 && block->ticks[0] == 0) {
-    // By index, not by reference: the block is packed and ticks[] sits at an odd offset; taking the
-    // address of an element would give an unaligned pointer (-Waddress-of-packed-member).
-    const uint32_t per_frame = uint32_t(armGetSystemTickFreq() / g_last_fps);
-    for (unsigned i = 0; i < 10; ++i) {
-      block->ticks[i] = per_frame;
-    }
-  }
+  // Port 633: every empty entry (by index, not by reference: the block is packed and ticks[] sits at an odd offset), 1
+  // FPS until a rate is measured.
+  FillEmptyTicks(block, uint32_t(armGetSystemTickFreq() / (g_last_fps ? g_last_fps : 1)));
 }
 
 /*
@@ -861,7 +868,9 @@ void Beat(uint32_t width, uint32_t height) {
   const uint64_t now = armGetSystemTick();
   if (g_tick_previous != 0) {
     const uint64_t jump = now - g_tick_previous;
-    block->ticks[g_tick_pos] = uint32_t(jump > 0xFFFFFFFFull ? 0xFFFFFFFFull : jump);
+    const uint32_t ticks = uint32_t(jump > 0xFFFFFFFFull ? 0xFFFFFFFFull : (jump ? jump : 1));  // port 633: never 0
+    block->ticks[g_tick_pos] = ticks;
+    FillEmptyTicks(block, ticks);
     g_tick_pos = (g_tick_pos + 1) % 10;
     ++g_frames;
     block->frame_number = g_frames;

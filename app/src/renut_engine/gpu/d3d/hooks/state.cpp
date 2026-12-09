@@ -944,6 +944,60 @@ bool AnswerOcclusionQuery(u32 query) {
   }                                                                                                               \
   BANJO_RENUT_HOOK(subroutine, renut_query_issue_##subroutine)
 
+// Port 629 (nier-nx dc28b744, 2026-12-08; LoLrD/nier-nx): the XDK's D3DDevice_GpuLoadShaderConstantF4Pointer(device,
+// pixel, start, count, constant buffer, offset in vectors) loads a shader's float constants from a constant buffer by a
+// LOAD_ALU_CONSTANT packet the game's own code writes into its ring, past every SetShaderConstantF: Renut never saw them
+// (NieR's sky, many of its materials and every effect pass drew with the constants before). At the game's own address the
+// constants are copied from the buffer (its data address at +24, as a vertex buffer's) into the device's m_Constants and
+// their groups marked in m_Pending, as SetVertexShaderConstantF / SetPixelShaderConstantF do. Hardened: at most 256
+// registers, the device, the buffer and its data checked. renut_gpu_load_shader_constants = false: the game's own
+// function, as before. One line in the hook list: RENUT_GPU_LOAD_SHADER_CONSTANTS_HOOK(sub_8260C7D0); (NieR's address;
+// the base registers none: Katamari does not call it).
+REXCVAR_DEFINE_BOOL(renut_gpu_load_shader_constants, true, "Renut",
+                    "A port's D3DDevice_GpuLoadShaderConstantF4Pointer (RENUT_GPU_LOAD_SHADER_CONSTANTS_HOOK) copies "
+                    "the constants into the device as SetShaderConstantF does (nier-nx). false: the game's own "
+                    "function, whose ring packet Renut does not read")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace renut::gpu::native {
+bool GpuLoadShaderConstantsOn() {
+  static const bool on = REXCVAR_GET(renut_gpu_load_shader_constants);
+  return on;
+}
+void GpuLoadShaderConstantF4Pointer(u32 device_va, u32 pixel, u32 start, u32 count, u32 buffer_va, u32 offset) {
+  auto *device = GuestPtr<d3d::Device>(device_va);
+  const auto *buffer = GuestPtr<const be_u32>(buffer_va);
+  if (!device || !buffer || !count || start >= 256)
+    return;
+  count = std::min(count, 256u - start);
+  const u32 data_va = u32(buffer[6]) + offset * 16;
+  const auto *data = GuestPtr<const u8>(data_va);
+  if (!data)
+    return;
+  auto *registers = pixel ? device->m_Constants.PixelShaderF : device->m_Constants.VertexShaderF;
+  std::memcpy(registers[start], data, size_t(count) * 16);
+  uint64_t mask = 0;
+  for (u32 group = start >> 2; group <= (start + count - 1) >> 2; ++group)
+    mask |= uint64_t(1) << (63 - group);
+  device->m_Pending[pixel ? 1 : 0] = uint64_t(device->m_Pending[pixel ? 1 : 0]) | mask;
+  static uint32_t logged = 0;
+  if (logged++ < 4)
+    RGPU_INFO("[renut] GpuLoadShaderConstantF4Pointer: {} constants {}-{} from {:08X} (renut_gpu_load_shader_constants)",
+              pixel ? "pixel" : "vertex", start, start + count - 1, data_va);
+}
+}  // namespace renut::gpu::native
+#define RENUT_GPU_LOAD_SHADER_CONSTANTS_HOOK(subroutine)                                                           \
+  REX_IMPORT(__imp__##subroutine, renut_gpu_load_constants_original_##subroutine,                                 \
+             void(u32, u32, u32, u32, u32, u32));                                                                \
+  static void renut_gpu_load_constants_##subroutine(u32 device, u32 pixel, u32 start, u32 count, u32 buffer,        \
+                                                    u32 offset) {                                                   \
+    if (::renut::gpu::native::GpuLoadShaderConstantsOn()) {                                                         \
+      ::renut::gpu::native::GpuLoadShaderConstantF4Pointer(device, pixel, start, count, buffer, offset);            \
+      return;                                                                                                       \
+    }                                                                                                               \
+    renut_gpu_load_constants_original_##subroutine(device, pixel, start, count, buffer, offset);                    \
+  }                                                                                                                 \
+  BANJO_RENUT_HOOK(subroutine, renut_gpu_load_constants_##subroutine)
+
 // Render states, by their index in N&B's table (off_82E506F0).
 BANJO_RENUT_HOOK(sub_83805040, SetRenderStateHook<10>);  // D3DDevice_SetRenderState_ZEnable  // katamari-nx: N&B sub_82635740, render state 10 setter (state tables, this game index 10)
 BANJO_RENUT_HOOK(sub_838050B0, SetRenderStateHook<11>);  // D3DDevice_SetRenderState_ZFunc  // katamari-nx: N&B sub_821CB040, render state 11 setter (state tables, this game index 11)

@@ -402,6 +402,18 @@ The work, in order
         disc's into it at load (F3NX's f3_tu3_convert.cpp is an example; the patch made from the player's own files).
       - The original project's own forms of these (FNV-NX's split, Bink read-ahead and scene-depth handoff, F3NX's):
         keep its choices where the base's keys agree, and tell me where its form differs from the base's.
+   p. The checks of ports 624-637 (2026-12-09; nier-nx's, NieR). Write each line's numbers and verdict in the table.
+      - "Draw dropped: vertex declaration ... is not one the renderer knows" in a log: port 624 reads the game's own
+        declarations (renut_guest_declaration_read, on); "[declaration] the game's own declaration" lines say it did.
+        Lines still there: the declaration is not a D3D one; tell me with its words.
+      - A scene too bright or too dark, or an exposure that jumps, where the game measures it on the CPU: the
+        "[renut] level resolve readback" / "small resolve into ... not read back" lines (port 626) and the "resolve into
+        level" lines (ports 627-628, nier_resolve_dest_levels with banjo_renut_host_mips off).
+      - Materials, skies or effects with stale or zero constants, and the game calls the XDK's
+        D3DDevice_GpuLoadShaderConstantF4Pointer (find it in the code: a LOAD_ALU_CONSTANT packet, 0xC0022F00, built
+        from a constant buffer): one line in the hook list, RENUT_GPU_LOAD_SHADER_CONSTANTS_HOOK(sub_<address>);
+        (port 629).
+      - An achievement with ID 0 in the title data: listed and unlocked now (port 632).
    Run a's census run (CG-13 and the rest) again after any large change to the code generation, and note in the report
    which forms are on.
 7. Hot functions, by the base's optimising-functions.md: machine-optimise every function the game's profiles sample (the

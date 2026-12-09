@@ -66,6 +66,17 @@ REXCVAR_DEFINE_BOOL(f3_depth_resolve_own_address_read, true, "Renut",
                     "the read made from guest memory, which the resolve never wrote")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Port 628 (nier-nx 5b4f501f, 2026-12-08): a 2D colour resolve destination whose texture has mipmaps gets the texture's
+// levels, and a resolve into a level lands in that level (render/draw.cpp CopyResolveIntoLevelLocked). NieR's
+// luminance pyramid (512x512, levels 0-8, each drawn from the level above and resolved into its own) had one level: the
+// resolves into the others were dropped and each small level's draw read level 0's whole image (the exposure jumped,
+// the scene flickered). Only with banjo_renut_host_mips off (that key gives a destination host levels of its own, at
+// scales above 1x, rebuilt after every resolve). false: one level, as before.
+REXCVAR_DEFINE_BOOL(nier_resolve_dest_levels, true, "Renut",
+                    "A 2D colour resolve destination whose texture has mipmaps gets the texture's levels, so a resolve "
+                    "into a level lands in it (with banjo_renut_host_mips off; nier-nx). false: one level, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_BOOL(renut_static_linear_textures, true, "Renut",
                     "A linear (CPU-written) texture whose whole guest data hashed the same at 60 checks in a row is "
                     "checked by its sampled hash (its ends and eight spans) each frame and by its whole hash every "
@@ -1190,6 +1201,12 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   const uint32_t w = scale.Size((t.width + bs - 1) / bs * bs);
   const uint32_t h = scale.Size((t.height + bs - 1) / bs * bs);
   t.extra_levels = 0;
+  // Port 628 (nier_resolve_dest_levels): the guest's levels for a resolve destination, with host mips off.
+  static const bool dest_levels = REXCVAR_GET(nier_resolve_dest_levels);
+  if (dest_levels && render_target && host_levels && t.dimension == TextureDimension::Tex2D && !fetch.Stacked() &&
+      !banjo::renut_gpu::HostMipsOn())
+    t.mip_levels = std::max(1u, std::min({fetch.MaxMipLevel() + 1, size_levels,
+                                          32 - u32(std::countl_zero(std::max(w, h)))}));
   // banjo-nx (2026-10-21, banjo_renut_host_mips): off, no host levels at all (as at 1x and below).
   if (render_target && host_levels && t.dimension == TextureDimension::Tex2D && t.mip_levels == 1 &&
       State().texture_mip_ps && banjo::renut_gpu::HostMipsOn()) {

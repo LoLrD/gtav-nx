@@ -758,3 +758,10 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   lock (off; its note table's duplicate notes and weak hash fixed), FNV-NX's draws per command list (0: off), a 512 KB
   read-ahead for Bink movies, L+R+ZL and a ZL+ZR+Right achievements combination as player-build keys, a port's hook to
   convert another build's XEX at load, and hot copies of functions with tail calls.
+- Ports 624-637 (nier-nx, NieR, audited and hardened): vertex declarations a game builds in its own memory read from
+  there (the draws were dropped), every dropped draw counted, small resolves read back to guest memory at any level
+  (an exposure's luminance pyramid), resolves into a level above 0 no longer written over level 0 and, with host mips
+  off, written into their own level, a port's hook for the XDK's GpuLoadShaderConstantF4Pointer, the app's filters of
+  file reads and controller state, achievement ID 0, the SaltyNX overlay's "inf", the SDK translator's LOD variable,
+  the vertex kill pass by stage, the early-alpha tool's refused call and port 612's macros there, and the tools off
+  Windows.
