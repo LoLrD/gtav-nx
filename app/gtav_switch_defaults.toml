@@ -220,6 +220,7 @@ kernel_critsec_direct_futex = true
 gtav_audio_reverb = false
 gtav_audio_kill_reverb_buses = true
 audio_switch_pump_pairs = true
+audio_xma_in_worker = 3
 
 input_xbox_layout = false
 input_menu_combo = "L+R+MINUS"
