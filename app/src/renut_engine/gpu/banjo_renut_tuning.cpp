@@ -1373,6 +1373,9 @@ const char *AbName(int target) {
   case 252: return "the bound fetches' stream sources from their slot's last source (renut_stream_source_memo)";
   case 253: return "an eager kick's list ended and submitted by the command stage, no drain (banjo_deko3d_stage_kick_submit)";
   case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
+  case 270: return "the game's main thread and jobs above its other threads (gtav_thread_main_priority, gtav_thread_job_priority)";
+  case 271: return "the game's time-critical (audio) threads above its others (gtav_thread_audio_priority)";
+  case 273: return "the game's render thread at its main thread's level (gtav_thread_render_priority)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
   case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";
