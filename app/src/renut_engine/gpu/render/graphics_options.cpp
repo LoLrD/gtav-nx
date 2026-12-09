@@ -23,6 +23,12 @@ REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_1x, true, "GTAV/Renut",
                     "image's height. false: they follow the 3D image's height (at 432 lines 384x1536, coarse "
                     "self-shadowing on characters and shadows that jump as the camera moves)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_local_shadow_atlas_1x, true, "GTAV/Renut",
+                    "GTA V's local light shadow atlas (a 512x768 16_16_FLOAT colour target and its 512x768 depth) is a "
+                    "shadow map: it keeps the console's size, whatever the 3D image's height. Its readers step one "
+                    "texel of the console's size between their nine taps. false: it follows the 3D image's height "
+                    "(307x461 at 432 lines: broken shadow edges under street lights, by doors, on wet ground)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_minimap_1x, true, "GTAV/Renut",
                     "GTA V's minimap (a 512x512 8_8_8_8 colour target and its 512x512 D24FS8 depth) keeps the "
                     "console's size: it is part of the HUD, which is drawn at the display's resolution after the "
@@ -166,6 +172,11 @@ constexpr u32 kGuestScreenHeight = 720;
 bool IsShadowMap(const d3d::SurfaceDesc &desc, u32 width, u32 height) {
   static const bool sun_cascades = REXCVAR_GET(gtav_renut_sun_cascades_1x);
   if (sun_cascades && (u32(desc.Format) & 0x3F) == kFormatD24FS8 && width == 640 && height == 2560)
+    return true;
+  static const bool local_atlas = REXCVAR_GET(gtav_renut_local_shadow_atlas_1x);
+  if (local_atlas && width == 512 && height == 768 &&
+      (d3d::IsDepthFormat(desc.Format) ||
+       GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt16_16_Float))
     return true;
   if (width != height)
     return false;
