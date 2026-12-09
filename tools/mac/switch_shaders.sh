@@ -32,6 +32,7 @@ GTAV_HLSL_DUMP_VERTEX=1 BANJO_HLSL_DUMP_ONLY=1 "$EXE" "$DUMP" "$WORK/early_alpha
 [ "${GTAV_FXAA_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_fxaa_host_px.py" "$EARLY"
 [ "${GTAV_DEPTH_DOWN_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_depth_down_host.py" "$EARLY"
 [ "${GTAV_BILINEAR_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_bilinear_host.py" "$EARLY"
+[ "${GTAV_LIGHT_RAYS_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_light_rays_dither_pos.py" "$EARLY"
 BANJO_HLSL_OVERRIDE="$EARLY" BANJO_DEKO3D_SPIRV_DIR="$SPIRV" "$EXE" "$DUMP" "$WORK/shader_cache_deko3d.cpp" "$COMMON"
 cd "$ROOT"
 "$PY" tools/deko3d_shaders.py --spirv "$SPIRV" --out "$WORK"
