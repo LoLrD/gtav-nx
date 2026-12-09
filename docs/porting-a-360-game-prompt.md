@@ -423,6 +423,25 @@ The work, in order
       EDRAM stencil printed "[estencil]" lines only when it acted, so a deko3d log without one is taken as 0 with its
       key assumed on. Run it again after the DLC, a new mode, or a base sync that adds a key to the line. Beautiful
       Katamari (160 PC and Ryujinx logs, 63 of them deko3d, 2026-12-08): neither acted.
+   o. The checks of ports 612-623 (2026-12-09; f3-nx's, Fallout 3). Write each line's numbers and verdict in the
+      table.
+      - Shaders multiply as the Xenos does (port 612, uam patch 14, renut_deko3d_uam_mul_zero_wins on): 0 times
+        anything is 0, infinity and NaN too, by Maxwell's own FMZ mode (no instruction more; the GLSL package as
+        before). The DKSH cache tag is uam110-sw8-bnx7: make the cache again, and the web installer needs its wasm uam
+        and lib/variants.js from this base. Whether the picture differs from the port's last build (black or
+        NaN-spotted surfaces, a blur that spreads dark blobs: fixed by it); a picture worse than before: the same
+        scene with renut_deko3d_uam_mul_zero_wins = false, and tell me.
+      - A save thumbnail, photo or any picture the game reads from a resolve on the CPU shows noise:
+        f3_resolve_lock_readback (port 618, off), then the picture and the game around the save (objects that move
+        after an autosave: off again).
+      - The render thread and the GPU taking turns in heavy frames on the console: fnv_deko3d_split_draws (port 619,
+        0), by an A/B of render-thread ms and fps.
+      - Dynamic resolution slow to follow a change of scene: banjo_renut_dynamic_down_s,
+        banjo_renut_dynamic_down_to_room and banjo_renut_dynamic_average_weight (port 617; F3NX: 0.5, true, 0.15).
+      - A player build: input_lr_dpad_menus = false, input_lr_zl_ab_lap = false, and input_achievements_zl_zr_right =
+        true when the game has achievements (port 621).
+      - A game whose disc dump needs its title update's executable: UserModule::SetXexConverter (port 622) can turn the
+        disc's into it at load (F3NX's f3_tu3_convert.cpp is an example; the patch made from the player's own files).
    Run step 1's census run (CG-13, the float and delta lines) and these again after any large change to the code
    generation, and note in the report which forms are on.
 8. Smaller game files: the movies to H.265 and the audio to Opus (docs/media-compression.md, all of it, before any

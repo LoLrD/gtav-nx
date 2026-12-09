@@ -2,6 +2,7 @@
  * @file    gpu/render/textures.cpp
  */
 #include "renut_engine/gpu/render/textures.h"
+#include "renut_engine/gpu/render/resolved_va_table.h"  // port 618
 #include "renut_engine/gpu/render/untile_row.h"  // port 530
 #include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
@@ -50,6 +51,21 @@
 // docs/deko3d-renderer-usf4.md section 6, measured on the console: 11.3 GB hashed every 10 s down to 0.7 GB, the render
 // thread 6.4 -> 2.8 ms a frame). On by default at the user's word (2026-12-01: "try and make most of them on by
 // default please"). See RefreshLinearLocked.
+// Port 614 (f3-nx v1.0.2, YottaImoto/F3NX 5c276b60, its textures.cpp of 2026-12-07): a depth resolve destination read
+// as 8_8_8_8 through its own address (the device's fetch constant giving another format than its header: Fallout 3
+// resolves its depth into a D24FS8 texture and its blur and depth of field read it as 8_8_8_8). Its words are what the
+// read wants (DepthWordsSource), as for another header over that memory; but at the same address the resolve destination
+// was dropped for "a fetch of other data" with its words, and the read got guest memory the resolve never wrote (the birth
+// scene's people blurred like the background, see-through). Now the read takes a slot of its own (address | 2), made
+// from the words by a copy (not the words' view: FNV-NX's console GPU stalled right after the first such read through
+// it, its 456df7cd), and the resolve destination stays. Exact: the 360 reads the memory the resolve wrote. false: the
+// destination dropped and the read made from guest memory, as before.
+REXCVAR_DEFINE_BOOL(f3_depth_resolve_own_address_read, true, "Renut",
+                    "A depth resolve destination read as 8_8_8_8 through its own address gets a texture of its own made "
+                    "from the resolve's words, and the destination stays (f3-nx). false: the destination dropped and "
+                    "the read made from guest memory, which the resolve never wrote")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_BOOL(renut_static_linear_textures, true, "Renut",
                     "A linear (CPU-written) texture whose whole guest data hashed the same at 60 checks in a row is "
                     "checked by its sampled hash (its ends and eight spans) each frame and by its whole hash every "
@@ -1970,6 +1986,7 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
     }
   }
   slot->gpu_written = true;
+  NoteResolvedTextureVa(texture_va);  // port 618 (f3_resolve_lock_readback; nothing while it is off)
   slot->uploaded = true;
   slot->used_frame = g_frame;
   HostTexture *&entry = g_resolve_targets[fetch.BasePage()];
@@ -2640,6 +2657,28 @@ void FlushTextureFillsLocked() {
   g_pending_fills.clear();
 }
 
+// Port 618 (f3-nx v1.0.1, YottaImoto/F3NX 5c276b60, its textures.cpp; f3_resolve_lock_readback, off): the header
+// addresses of the textures a resolve has written, for the game thread's lock check without the renderer's lock
+// (d3d/hooks/resource.cpp: a lock of one reads its texels back first): resolved_va_table.h's lock-free table.
+REXCVAR_DEFINE_BOOL(f3_resolve_lock_readback, false, "Renut",
+                    "A CPU lock of a texture a resolve has written reads the resolved image back into guest memory "
+                    "first, where the game reads it (Fallout 3's save thumbnails; f3-nx). Off: an early form was seen "
+                    "with objects floating after autosaves in Fallout 3, and the read waits for the GPU")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace {
+thumbnail::ResolvedVaTable<1024> g_resolved_vas;
+}  // namespace
+bool ResolveLockReadbackOn() {
+  static const bool on = REXCVAR_GET(f3_resolve_lock_readback);
+  return on;
+}
+void NoteResolvedTextureVa(u32 texture_va) {
+  if (ResolveLockReadbackOn())
+    g_resolved_vas.Note(texture_va);
+}
+bool MaybeResolvedTextureVa(u32 texture_va) { return ResolveLockReadbackOn() && g_resolved_vas.Maybe(texture_va); }
+void ForgetResolvedTextureVa(u32 texture_va) { g_resolved_vas.Forget(texture_va); }
+
 HostTexture *FindHostTextureLocked(u32 texture_va) {
   auto it = g_textures.find(texture_va);
   return it != g_textures.end() ? it->second.get() : nullptr;
@@ -2677,6 +2716,9 @@ uint32_t RawViewSlotLocked(HostTexture &t) {
 }
 
 void ReleaseHostTextureLocked(u32 texture_va) {
+  // Port 614: a texture's own-address depth read (its slot | 2) goes with it.
+  if (!(texture_va & 3))
+    ReleaseHostTextureLocked(texture_va | 2);
   auto it = g_textures.find(texture_va);
   if (it == g_textures.end())
     return;
@@ -2920,12 +2962,30 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     binding.lod_scale = resolved->extra_levels ? resolved->scale : RenderScale{};
     return binding;
   }
-  auto &slot = TextureSlot(as_stacked ? texture_va | 1 : texture_va);  // kameo-nx (2026-11-03)
   // A resolve destination sampled through a fetch constant that differs from
   // its header only in fields that leave the data alone (the mip range, say)
   // keeps what the resolve wrote.
-  if (slot && std::memcmp(slot->desc, desc, sizeof(desc)) != 0 &&
-      !(slot->gpu_written && SameDataOrTwin(slot->desc, desc)) && !SignsOnly(slot->desc, desc)) {  // sasrt-nx: SignsOnly
+  const auto other_data = [&](const HostTexture &t) {
+    return std::memcmp(t.desc, desc, sizeof(desc)) != 0 && !(t.gpu_written && SameDataOrTwin(t.desc, desc)) &&
+           !SignsOnly(t.desc, desc);  // sasrt-nx: SignsOnly
+  };
+  u32 slot_key = as_stacked ? texture_va | 1 : texture_va;  // kameo-nx (2026-11-03)
+  // Port 614 (f3_depth_resolve_own_address_read): the depth resolve destination at this address read as 8_8_8_8 through
+  // its words: a slot of its own (| 2), the destination kept. Texture headers are 4-byte aligned: bits 0 and 1 are free.
+  static const bool own_address_read = REXCVAR_GET(f3_depth_resolve_own_address_read);
+  if (own_address_read && !as_stacked && !(texture_va & 3)) {
+    const std::unique_ptr<HostTexture> &own = TextureSlot(texture_va);
+    if (own && own->gpu_written && own->words && other_data(*own) && DepthWordsSource(fetch) == own.get()) {
+      slot_key = texture_va | 2;
+      static uint32_t logged = 0;
+      if (logged++ < 8)
+        RGPU_INFO("[depth read] texture {:08X}: its depth resolve ({}x{}) read as 8_8_8_8 through its own address: the "
+                  "depth words, the resolve destination kept (f3_depth_resolve_own_address_read)", texture_va,
+                  own->width, own->height);
+    }
+  }
+  auto &slot = TextureSlot(slot_key);
+  if (slot && other_data(*slot)) {
     // banjo-nx (2026-10-18, the one-frame colour flashes): a texture only the GPU has the content of, thrown away for a
     // fetch constant that reads the memory otherwise; the new one is filled from guest memory, which the resolve never
     // wrote (zero: green through the game's colour encoding on deko3d; stale on Vulkan).
@@ -2940,7 +3000,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     }
     // port 168 (banjo_renut_texture_park): kept a while for its content's return
     if (Parkable(*slot)) {
-      ParkLocked(as_stacked ? texture_va | 1 : texture_va, slot);
+      ParkLocked(slot_key, slot);
     } else {
       Retire(*slot);
       slot.reset();
@@ -3050,8 +3110,11 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
   t.used_frame = g_frame;
 
   if (depth_source && !t.gpu_written) {
-    // banjo-nx (banjo_gpu_depth_words_view, package 28): the resolve's words themselves, not a copy.
-    if (const uint32_t words_slot = WordsViewSlot(t, *depth_source, swizzle); words_slot != UINT32_MAX) {
+    // banjo-nx (banjo_gpu_depth_words_view, package 28): the resolve's words themselves, not a copy. Port 614: a copy for
+    // the read through the resolve's own address (slot_key | 2; FNV-NX 456df7cd: its console's GPU stalled right after
+    // the first such read through the words' view).
+    if (const uint32_t words_slot = (slot_key & 2) ? UINT32_MAX : WordsViewSlot(t, *depth_source, swizzle);
+        words_slot != UINT32_MAX) {
       t.copied_resolve = 0;  // its own texture has not got them: copied in full if the view is not used later
       TransitionTextureLocked(depth_source->words.get(), plume::RenderTextureLayout::SHADER_READ);
       banjo::renut_gpu::CountDepthWords(true);
@@ -3092,7 +3155,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       // port 168 (banjo_renut_texture_park): a parked texture of this address with this content goes back in place of
       // an upload (the slot then holds it; bound again from the top, where its check of this frame is already done)
       if ((!t.uploaded || hash != t.content_hash) && hash &&
-          TakeParkedLocked(as_stacked ? texture_va | 1 : texture_va, slot, desc, hash))
+          TakeParkedLocked(slot_key, slot, desc, hash))
         return BindTextureLocked(texture_va, device_fetch, fx);
       if (!t.uploaded || hash != t.content_hash) {
         t.content_hash = hash;

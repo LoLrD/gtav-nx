@@ -1,6 +1,7 @@
 // Port 474 (2026-12-01): rex/system/page_bits.h's FindFreeRun against BaseHeap::AllocRange's page-table scan (copied
 // below from sdk/src/system/xmemory.cpp, with port 56's region skips), on random allocations and releases of a page
 // table with regions, both directions, strides 1-256, counts 1-600, low pages on and off the stride.
+// Port 616: both forms (heap_used_bitmap_skip_runs on and off), and strides that are not powers of two (3, 5, 48).
 //
 //   clang++ -O2 -std=c++20 -I sdk/include tools/tests/heap_used_bitmap_test.cpp -o heap_used_bitmap_test && ./heap_used_bitmap_test
 #include <rex/system/page_bits.h>
@@ -100,12 +101,18 @@ int main() {
       // A query, checked against the scan.
       const uint32_t low = rng() % pages;
       const uint32_t high = low + rng() % (pages - low);
-      const uint32_t strides[] = {1, 2, 4, 16, 64, 256};
-      const uint32_t stride = strides[rng() % 6];
+      const uint32_t strides[] = {1, 2, 3, 4, 5, 16, 48, 64, 256};  // port 616: 3, 5 and 48 too
+      const uint32_t stride = strides[rng() % 9];
       const uint32_t count = 1 + rng() % std::min<uint32_t>(600, high - low + 1);
       const bool top_down = rng() & 1;
       const uint32_t want = Scan(t, low, high, count, stride, top_down);
       const uint32_t got = pb::FindFreeRun(bits, low, high, count, stride, top_down);
+      // Port 616: the form without the run skips gives the same answer.
+      if (const uint32_t steps = pb::FindFreeRun(bits, low, high, count, stride, top_down, false); steps != got) {
+        if (bad++ < 10)
+          std::printf("FAIL: pages %u, low %u high %u count %u stride %u %s: skip_used_runs %u, steps %u\n", pages, low,
+                      high, count, stride, top_down ? "down" : "up", got, steps);
+      }
       ++checks;
       if (got == pb::kScan) {
         ++scans;

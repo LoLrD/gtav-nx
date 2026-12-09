@@ -27,6 +27,7 @@
 // ilomilo-nx (2026-11-25): ilomilo_physical_census
 #include <chrono>
 #include <map>
+#include <memory>  // port 618: std::make_shared
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -47,9 +48,12 @@
 #include "renut_engine/gpu/guest/guest_records.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/render_thread.h"
+#include "renut_engine/gpu/backend/queued.h"  // port 618: FlushDeferredVertices (f3_resolve_lock_readback)
+#include "renut_engine/gpu/guest/callbacks.h"  // port 618: RunReadyCallbacks
 #include "renut_engine/gpu/guest/resources.h"
 #include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
+#include "renut_engine/gpu/render/resolved_va_table.h"  // port 618: GuestPixelWord
 #include "renut_engine/gpu/backend/video.h"
 
 using namespace renut::gpu;
@@ -771,12 +775,101 @@ u32 D3DIndexBuffer_Lock_hook(u32 buffer, u32 /*offset*/, u32 /*size*/, u32 flags
   return LockResource(buffer, 0, base, 0, base, LoadU32(buffer + 0x1C), flags | 2);
 }
 
+// Port 618 (f3-nx v1.0.0 / v1.0.1, YottaImoto/F3NX 5c276b60, its resource.cpp; the save thumbnails; f3_resolve_lock_readback,
+// textures.cpp, off): Fallout 3 resolves the frame into its "Screenshot RT" texture and locks the texture's surface
+// (D3DSurface_LockRect) to read the pixels on the CPU: the save's thumbnail. Renut keeps a resolve on the host, so the CPU
+// read what the memory held before (noise). A lock of the base level of a 32-bit 2D texture a resolve has written now
+// reads its texels back into guest memory first (ReadResolvedTextureLocked, after the work queued before the lock), in the
+// texture's layout (tiled or linear) and byte order, as the 360's resolve would have written them. Only the addresses
+// resolves wrote are looked at (MaybeResolvedTextureVa); each resolve is read back once. Hardened: no write outside the
+// level's bytes (GetTextureDataSizes) or past the guest's physical memory; a lock while a command buffer is recorded or the
+// renderer is not up reads nothing back.
+void ReadBackResolvedForLock(u32 texture) {
+  if (!ResolveLockReadbackOn() || !MaybeResolvedTextureVa(texture))
+    return;
+  const auto *header = GuestPtr<const d3d::BaseTexture>(texture);
+  if (!header || FormatBitsPerPixel(LoadU32(texture + 0x20)) != 32)
+    return;
+  const TextureFetch fetch = TextureFetch::FromHeader(header->Format);
+  if (fetch.Dimension() != TextureDimension::Tex2D)
+    return;
+  u32 width = 0, height = 0, depth = 0;
+  fetch.Size(width, height, depth);
+  if (!width || !height || width > 2048 || height > 2048)
+    return;
+  const TextureLevelLayout layout = GetTextureLevelLayout(fetch, 0);
+  if (layout.in_tail || !layout.pitch_texels || layout.pitch_texels < width)
+    return;
+  u32 base_bytes = 0, mip_bytes = 0;
+  GetTextureDataSizes(fetch, base_bytes, mip_bytes);
+  const u32 physical = (layout.page << 12) + layout.offset;
+  if (layout.offset >= base_bytes || uint64_t(physical) + (base_bytes - layout.offset) > 0x20000000ull)
+    return;
+  const u32 level_bytes = base_bytes - layout.offset;
+  auto *dest = GuestPhysicalPtr<u8>(physical);
+  auto &s = State();
+  const u32 device = native::GlobalDevice();
+  if (!dest || !s.host_ready || s.shutting_down.load(std::memory_order_acquire) ||
+      (device && IsRecordingCommandBuffer(device)))
+    return;
+  // After the draws and the resolve queued before the lock.
+  if (device)
+    FlushDeferredVertices(device);
+  RunReadyCallbacks();
+  struct Readback {
+    u32 texture = 0, width = 0, height = 0;
+    std::vector<u32> words;
+    bool done = false;
+  };
+  auto readback = std::make_shared<Readback>();
+  readback->texture = texture;
+  readback->width = width;
+  readback->height = height;
+  render_thread::Queue([readback] {
+    readback->done = ReadResolvedTextureLocked(readback->texture, readback->width, readback->height, readback->words);
+  });
+  render_thread::Drain();
+  // Once per resolve: its next resolve notes it again (a texture freed and its address reused is not read back for a
+  // resolve of the old one).
+  ForgetResolvedTextureVa(texture);
+  if (!readback->done || readback->words.size() < size_t(readback->width) * readback->height) {
+    static std::atomic<uint32_t> failed{0};
+    if (failed.fetch_add(1, std::memory_order_relaxed) < 8)
+      RGPU_INFO("[thumbnail] resolved texture {:08X} ({}x{}) not read back: no readable host texture for it "
+                "(f3_resolve_lock_readback)", texture, width, height);
+    return;
+  }
+  // The words are the bytes FF RR GG BB: the guest pixel as an 8in32 texture holds it; stored in the texture's own byte
+  // order (resolved_va_table.h GuestPixelWord).
+  const u32 endian = fetch.Endian();
+  const bool tiled = fetch.Tiled();
+  uint32_t outside = 0;
+  for (u32 y = 0; y < readback->height; ++y) {
+    for (u32 x = 0; x < readback->width; ++x) {
+      const u32 v = thumbnail::GuestPixelWord(readback->words[size_t(y) * readback->width + x], endian);
+      const u32 at = tiled ? TiledOffset2D(x, y, layout.pitch_texels, 2) : (y * layout.pitch_texels + x) * 4u;
+      if (uint64_t(at) + 4 > level_bytes) {
+        ++outside;
+        continue;
+      }
+      std::memcpy(dest + at, &v, 4);
+    }
+  }
+  static std::atomic<uint32_t> logged{0};
+  if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+    RGPU_INFO("[thumbnail] resolved texture {:08X} read back for a CPU lock: {}x{} ({}, pitch {}, endian {}), first "
+              "pixel {:08X}, {} pixels outside the level skipped (f3_resolve_lock_readback)", texture, readback->width,
+              readback->height, tiled ? "tiled" : "linear", layout.pitch_texels, endian, readback->words[0], outside);
+}
+
 // D3D::LockSurface(D3DBaseTexture*, ArrayIndex, Level, Flags, DWORD *pAddress,
 //     DWORD *pRowPitch, DWORD *pSliceBytes, DWORD *pTailOffset) [0x8263E420]:
 // the row pitch reported is per row of blocks. (The first release had an
 // unused 0 second argument, which TU3's build dropped.)
 void LockSurface(u32 texture, u32 slice, u32 level, u32 flags, u32 &address, u32 &row_pitch,
                  u32 &slice_bytes, u32 &tail_offset) {
+  if (level == 0 && slice == 0)
+    ReadBackResolvedForLock(texture);  // port 618 (f3_resolve_lock_readback, off: nothing)
   const Subresource sub = SubresourceLayout(texture, slice, level);
   const u32 dword1 = LoadU32(texture + 0x20);
   u32 block_width, block_height;

@@ -68,6 +68,11 @@ REXCVAR_DEFINE_BOOL(heap_used_bitmap, true, "Memory",
 REXCVAR_DEFINE_BOOL(heap_used_bitmap_verify, false, "Memory",
                     "Diagnostic: every range allocation also scans the page table and logs a difference from the "
                     "bit search (the scan's pages are used then)");
+// Port 616 (f3-nx v1.0.2, YottaImoto/F3NX 5c276b60): the bit search steps past a whole run of used pages at a time
+// (page_bits.h FindFreeRun's skip_used_runs): the same pages, fewer steps through a packed heap.
+REXCVAR_DEFINE_BOOL(heap_used_bitmap_skip_runs, true, "Memory",
+                    "heap_used_bitmap: past a used page the search skips the whole run of used pages after it (the "
+                    "same pages, fewer steps; f3-nx). false = one step a used page, as before");
 
 // blur-nx (2026-11-17, CG-08): the indirect call sites' caches (tools/indirect_calls.py). The section's bounds come from
 // the linker (weak: a build without generated code has no such section); the flag says a word was filled since.
@@ -1838,12 +1843,13 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
   uint32_t max_base_page_number = high_page_number + 1 - page_count;
   // Port 474 (heap_used_bitmap): the bit search, the same pages as the scan below, which stays for a low page off the
   // stride (page_bits::kScan), a stride of 0, bits that do not cover the table, the key off, and the verify key.
-  static std::atomic<int8_t> bits_latch{0}, bits_verify_latch{0};
+  static std::atomic<int8_t> bits_latch{0}, bits_verify_latch{0}, skip_runs_latch{0};
   const bool by_bits = page_scan_stride != 0 && uint64_t(used_bits_.size()) * 64 >= page_table_.size() &&
                        ::rex::LatchedFlag(bits_latch, [] { return bool(REXCVAR_GET(heap_used_bitmap)); });
   const uint32_t bits_start =
-      by_bits ? rex::memory::page_bits::FindFreeRun(used_bits_, low_page_number, high_page_number, page_count,
-                                                    page_scan_stride, top_down)
+      by_bits ? rex::memory::page_bits::FindFreeRun(
+                    used_bits_, low_page_number, high_page_number, page_count, page_scan_stride, top_down,
+                    ::rex::LatchedFlag(skip_runs_latch, [] { return bool(REXCVAR_GET(heap_used_bitmap_skip_runs)); }))
               : rex::memory::page_bits::kScan;
   const bool bits_verify = bits_start != rex::memory::page_bits::kScan &&
                            ::rex::LatchedFlag(bits_verify_latch, [] { return bool(REXCVAR_GET(heap_used_bitmap_verify)); });

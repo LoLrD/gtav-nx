@@ -373,6 +373,13 @@ HostTexture *GetDepthSliceScratchLocked(const HostTexture &like);
 
 // Existing host texture for a guest texture VA, or nullptr.
 HostTexture *FindHostTextureLocked(u32 texture_va);
+// Port 618 (f3-nx, f3_resolve_lock_readback, off): the header addresses of textures a resolve has written, for the game
+// thread's lock check without the renderer's lock (d3d/hooks/resource.cpp: a lock of one reads its texels back first).
+// Lock-free; nothing is noted while the key is off.
+bool ResolveLockReadbackOn();
+void NoteResolvedTextureVa(u32 texture_va);
+bool MaybeResolvedTextureVa(u32 texture_va);
+void ForgetResolvedTextureVa(u32 texture_va);
 // vivapinata-nx (2026-11-11): 't''s texels as stored (no swizzle, no red-blue swap), or kInvalidDescriptor.
 uint32_t RawViewSlotLocked(HostTexture &t);
 

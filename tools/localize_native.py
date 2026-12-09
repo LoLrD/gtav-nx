@@ -424,6 +424,23 @@ def loop_info(lines):
 CARD_FLUSH = 'REX_CARD_FLUSH(); ' if CARD_RUNS else ''
 
 
+# Port 623 (f3-nx v1.0.2, YottaImoto/F3NX 5c276b60, its localize_native.py): the generator writes a tail call as
+# `REX_MUSTTAIL return sub_X(ctx, base);` (port 579's upstream code generator), and a copy rewrote the call inside it
+# (CALL: a call with its write-backs and reloads, not an expression) and kept no write-back for the return (RETURN: only
+# `return;`), so a hot function with a tail call did not build or returned with its registers in locals. Now the call
+# and the return are two statements, `{ sub_X(ctx, base); return; }`, which the two rules handle (a copy's tail call is
+# then an ordinary call and return: one frame more for that call). RENUT_LOCALIZE_MUSTTAIL=0: the line as it is.
+MUSTTAIL = os.environ.get('RENUT_LOCALIZE_MUSTTAIL', '1') != '0'
+MUSTTAIL_RETURN = re.compile(r'\bREX_MUSTTAIL return ([^;]+;)')
+
+
+def untail(l):
+    """Port 623: `REX_MUSTTAIL return f(ctx, base);` as `{ f(ctx, base); return; }` (the rest of the line kept)."""
+    if not MUSTTAIL or 'REX_MUSTTAIL return ' not in l:
+        return l
+    return MUSTTAIL_RETURN.sub(r'{ \1 return; }', l)
+
+
 def atomic_stop(l):
     """A reservation load, compare-and-swap or fence, with the guard's stop in front (see ATOMICS)."""
     if not ATOMICS or not (ATOMIC_LOAD.match(l) or ATOMIC_CAS.match(l) or ATOMIC_FENCE.match(l)):
@@ -1936,6 +1953,7 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                 l, stores = store_line(l)
                 l = atomic_stop(l)  # sasrt-nx (2026-11-10): see ATOMICS
                 site = node_at[number - 1 - a0] if 0 <= number - 1 - a0 < len(node_at) else None  # port 121
+                l = untail(l)  # port 623: a tail call as a call and a return
                 l = CALL.sub(lambda m: call_text(m, name, regs, here, localized, site), l)
                 if localized and (sync_ret or CARD_FLUSH):
                     # Braces: the generated code also writes a return as the body of a one-line `if`. (Port 74: only

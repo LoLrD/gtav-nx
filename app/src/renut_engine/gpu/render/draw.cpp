@@ -17189,11 +17189,24 @@ void FastCensusDraw(const DrawCall &call, const ShaderRecord &vs, const ShaderRe
 // (SubmitAndAdvance): the wait for the next slot holds this thread back while the GPU catches up, and that slot's ring is
 // free. Commands still run in order, on the same targets. What the fast path kept from the draw before can name the ring, so
 // it starts again; the bound state goes with the list's generation.
+// Port 619 (FNV-NX f3b177e1 by way of f3-nx v1.0.2, YottaImoto/F3NX 5c276b60; deko3d only; 0, as F3NX ships it: "no
+// extra GPU kicks and fence waits"): a command list with this many draws is split as a long frame is (the same pixels),
+// so the GPU starts on a heavy frame's first part while the CPU records the rest. For a port whose render thread and GPU
+// take turns in a heavy frame; each split costs a submission and the next slot's wait. The count is the list's since its
+// last kick: with banjo_deko3d_kick_submit on (every 200 draws; 100 with the eager kicks) a limit above that is never
+// reached (F3NX turns both kicks off). 0: no draw limit, as before.
+REXCVAR_DEFINE_INT32(fnv_deko3d_split_draws, 0, "FNV/Diagnostics",
+                     "deko3d: a command list with this many draws is split mid-frame as a long frame is (0 = no "
+                     "limit, 64 to 4096)")
+    .range(0, 4096)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 uint64_t g_frame_splits = 0;
-[[gnu::cold, gnu::noinline]] void SplitLongFrameLocked() {
+[[gnu::cold, gnu::noinline]] void SplitLongFrameLocked(bool draw_limit = false) {
   auto &s = State();
   if (!s.list_open)
     return;
+  const uint32_t draws = s.list_draws;
   detail::SubmitAndAdvance(s, nullptr, nullptr);
   if (!Video::EnsureCommandListLocked())
     return;
@@ -17201,7 +17214,8 @@ uint64_t g_frame_splits = 0;
   InvalidateFastDrawLocked();
   ++g_frame_splits;
   if (g_frame_splits <= 4 || g_frame_splits % 256 == 0)
-    RGPU_INFO("[renut] long frame split (banjo_renut_split_frame_mb): {} so far", g_frame_splits);
+    RGPU_INFO("[renut] long frame split ({}): {} draws in the list submitted, {} splits so far",
+              draw_limit ? "fnv_deko3d_split_draws" : "banjo_renut_split_frame_mb", draws, g_frame_splits);
 }
 
 // sasrt-nx (2026-11-08, sasrt_gpu_skip_inert_draws; the GPU round, sasrt_gpu_round.h): whether a draw can write nothing
@@ -19377,9 +19391,17 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   }();
   // sasrt-nx (2026-11-09 night, sasrt_memory_governor; port 58): at 48 MB (3 chunks) while memory is low (SASRT's
   // load frames grew the rings to 160-240 MB in its docked crashes); a frame split is submitted, the same pixels.
+  // Port 619 (fnv_deko3d_split_draws): a list of that many draws split too; at least 64 (a smaller limit splits every few
+  // draws: a submission and a slot wait each).
+  static const uint32_t split_draws = [] {
+    const int32_t n = REXCVAR_GET(fnv_deko3d_split_draws);
+    return n > 0 && IsDeko3D() ? uint32_t(std::max<int32_t>(n, 64)) : 0u;
+  }();
+  const bool draw_limit = split_draws && State().list_draws >= split_draws;
   if (const size_t chunk = Video::UploadsLocked().CurrentChunk();
-      chunk >= split_chunks || (chunk >= 3 && split_chunks != ~size_t(0) && banjo::renut_gpu::MemoryLow())) [[unlikely]]
-    SplitLongFrameLocked();  // kameo-nx (2026-11-04)
+      draw_limit || chunk >= split_chunks ||
+      (chunk >= 3 && split_chunks != ~size_t(0) && banjo::renut_gpu::MemoryLow())) [[unlikely]]
+    SplitLongFrameLocked(draw_limit);  // kameo-nx (2026-11-04)
   // banjo-nx (2026-10-26, the record-time draw path): the lean executor first; 0: this draw is DrawStateLocked's.
   if (const int fast = FastDrawLocked(device_state, call, replay))
     return fast > 0;
@@ -26616,6 +26638,75 @@ bool ReadRenderTargetLocked(const u8 *device_state, u32 source, u32 &width, u32 
   Video::FreeTextureSlotLocked(slot);
   Video::RetireLocked(std::move(view));
   Video::RetireLocked(std::move(copy));
+  Video::RetireLocked(std::move(set));
+  Video::RetireLocked(std::move(output));
+  Video::RetireLocked(std::move(readback));
+  return read_back;
+}
+
+// Port 618 (f3-nx v1.0.0 / v1.0.1, YottaImoto/F3NX 5c276b60, its draw.cpp; f3_resolve_lock_readback, off): Fallout 3
+// resolves the frame into its "Screenshot RT" texture and locks the texture's surface to read the pixels on the CPU (the
+// save's thumbnail). Renut keeps a resolve on the host, so the CPU read what the memory held before (noise). Here a 2D
+// 32-bit colour resolve destination's texels come back as the guest's pixels, ReadRenderTargetLocked's way
+// (target_readback_cs through the texture's raw view, RawViewSlotLocked: the stored bytes, a guest pixel the average of
+// the host texels it covers at the texture's render scale), each the big-endian word 0xFFRRGGBB, row after row;
+// 'width' and 'height' clamped to it. False when 'texture_va' is no such texture. Submits and waits for the GPU.
+bool ReadResolvedTextureLocked(u32 texture_va, u32 &width, u32 &height, std::vector<u32> &words) {
+  auto &s = State();
+  HostTexture *t = FindHostTextureLocked(texture_va);
+  if (!t || !t->texture || !t->gpu_written || t->dimension != TextureDimension::Tex2D || t->stacked || t->words)
+    return false;
+  if (t->host_format != plume::RenderFormat::R8G8B8A8_UNORM && t->host_format != plume::RenderFormat::B8G8R8A8_UNORM)
+    return false;
+  if (!s.target_readback_pipeline || !Video::EnsureCommandListLocked())
+    return false;
+  SyncBound(s);
+  width = std::min(width, t->width);
+  height = std::min(height, t->height);
+  if (!width || !height)
+    return false;
+  const uint32_t slot = RawViewSlotLocked(*t);
+  if (slot == kInvalidDescriptor)
+    return false;
+  const uint64_t bytes = uint64_t(width) * height * 4;
+  std::unique_ptr<plume::RenderBuffer> output =
+      s.device->createBuffer(plume::RenderBufferDesc::DefaultBuffer(bytes, StorageBufferFlags()));
+  std::unique_ptr<plume::RenderBuffer> readback = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(bytes));
+  std::unique_ptr<plume::RenderDescriptorSet> set = detail::CreateTargetReadbackSet(s);
+  if (!output || !readback || !set)
+    return false;
+  set->setBuffer(0, output.get());
+  TransitionTextureLocked(t, plume::RenderTextureLayout::SHADER_READ);
+  plume::RenderCommandList *cmd = s.command_list;
+  g_bound.framebuffer = nullptr;
+  cmd->barriers(plume::RenderBarrierStage::COMPUTE,
+                plume::RenderBufferBarrier(output.get(), plume::RenderBufferAccess::WRITE));
+  cmd->setComputePipelineLayout(s.target_readback_layout.get());
+  cmd->setPipeline(s.target_readback_pipeline.get());
+  cmd->setComputeDescriptorSet(s.texture_set.get(), 0);
+  cmd->setComputeDescriptorSet(set.get(), 1);
+  TargetReadbackPush push{};
+  push.texture_index = slot;
+  push.width = width;
+  push.height = height;
+  push.scale_numerator = RenderScale::kNumerators[t->scale.code];
+  push.scale_denominator = RenderScale::kDenominators[t->scale.code];
+  cmd->setComputePushConstants(0, &push, 0, sizeof(push));
+  cmd->dispatch((width + 7) / 8, (height + 7) / 8, 1);
+  cmd->barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderBufferBarrier(output.get(), plume::RenderBufferAccess::READ));
+  cmd->copyBufferRegion(plume::RenderBufferReference(readback.get()), plume::RenderBufferReference(output.get()),
+                        bytes);
+  g_bound.pipeline = nullptr;
+  g_bound.layout = false;
+
+  detail::SubmitAndWaitLocked(s);
+  bool read_back = false;
+  if (const auto *data = static_cast<const u32 *>(readback->map())) {
+    words.assign(data, data + size_t(width) * height);
+    readback->unmap();
+    read_back = true;
+  }
   Video::RetireLocked(std::move(set));
   Video::RetireLocked(std::move(output));
   Video::RetireLocked(std::move(readback));

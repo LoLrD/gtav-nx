@@ -749,3 +749,12 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   tools/acted_census.py, which reads every log of a game and says which never acted. The porting and rebasing prompts
   turn those off in the game's toml (in ~140 of PGR4's console logs neither acted; off, they gave back ~1.4 % and
   ~0.4 % of its render thread). Both stay on in the base.
+- Ports 612-623 (f3-nx, Fallout 3, audited and hardened): shaders multiply as the Xenos does (0 times anything is 0,
+  infinity and NaN too), on the Switch by the GPU's own FMZ mode at no cost (uam patch 14: the GLSL package as before,
+  the DKSH cache tag bnx7; F3NX's selects grew the package 8.2 % and the GPU code 6.4 %), an XMA loop's exit made by
+  the game during a decode kept, a depth resolve read in another format through its own address given its own texture
+  instead of guest memory, KeTlsGetValue straight from guest memory, the free-page search past whole runs of used
+  pages, three dynamic-resolution settings (defaults as before), save thumbnails read back from the GPU at the game's
+  lock (off; its note table's duplicate notes and weak hash fixed), FNV-NX's draws per command list (0: off), a 512 KB
+  read-ahead for Bink movies, L+R+ZL and a ZL+ZR+Right achievements combination as player-build keys, a port's hook to
+  convert another build's XEX at load, and hot copies of functions with tail calls.

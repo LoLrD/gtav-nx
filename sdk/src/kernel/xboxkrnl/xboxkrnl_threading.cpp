@@ -46,6 +46,15 @@
 
 // Ports 579 (upstream ReXGlue SDK v0.13.0's kernel fixes, github.com/rexglue/rexglue-sdk, BSD-3-Clause; the user's "see
 // what you can port over from latest rexglue ... audit and harden"): each on, as the console does; false: as before.
+// Port 615 (f3-nx v1.0.2, YottaImoto/F3NX 5c276b60, its xboxkrnl_threading.cpp; Gamebryo reads its TLS slots all the time):
+// KeTlsGetValue as a raw export that reads the slot from the guest memory base it is given (XThread::GetTLSValueFast),
+// without the marshalling wrapper and the memory() lookup. The same value (GetTLSValue's bound and read); a call from a
+// thread with no XThread answers 0. false: the wrapped KeTlsGetValue_entry, as before.
+REXCVAR_DEFINE_BOOL(kernel_tls_get_value_fast, true, "Kernel",
+                    "KeTlsGetValue read straight from the guest memory base (the same value, less work a call; "
+                    "f3-nx). false: the marshalled export, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_BOOL(kernel_rwlock_writer_wake, true, "Kernel",
                     "Port 579 (upstream v0.13.0 a22bd97): the exclusive owner releasing a read/write lock with no reader "
                     "waiting wakes the waiting writer (the base drove the readers' count to -1 and woke nobody: the "
@@ -1739,7 +1748,19 @@ REX_EXPORT(__imp__NtYieldExecution, rex::kernel::xboxkrnl::NtYieldExecution_entr
 REX_EXPORT(__imp__KeQuerySystemTime, rex::kernel::xboxkrnl::KeQuerySystemTime_entry)
 REX_EXPORT(__imp__KeTlsAlloc, rex::kernel::xboxkrnl::KeTlsAlloc_entry)
 REX_EXPORT(__imp__KeTlsFree, rex::kernel::xboxkrnl::KeTlsFree_entry)
-REX_EXPORT(__imp__KeTlsGetValue, rex::kernel::xboxkrnl::KeTlsGetValue_entry)
+// Port 615 (kernel_tls_get_value_fast): raw, the slot read straight from the guest memory base.
+REX_HOOK_RAW(__imp__KeTlsGetValue) {
+  REX_EXPORT_CENSUS("__imp__KeTlsGetValue");
+  static const bool fast = REXCVAR_GET(kernel_tls_get_value_fast);
+  if (!fast) {
+    ctx.r3.u64 = rex::kernel::xboxkrnl::KeTlsGetValue_entry(ctx.r3.u32);
+    return;
+  }
+  const rex::system::XThread* const thread = rex::system::XThread::GetCurrentThread();
+  ctx.r3.u64 = thread ? thread->GetTLSValueFast(ctx.r3.u32, base) : 0u;
+}
+static rex::ppc::detail::PPCFuncRegistrar _ppc_reg___imp__KeTlsGetValue("__imp__KeTlsGetValue",
+                                                                         &__imp__KeTlsGetValue);
 REX_EXPORT(__imp__KeTlsSetValue, rex::kernel::xboxkrnl::KeTlsSetValue_entry)
 REX_EXPORT(__imp__KeInitializeEvent, rex::kernel::xboxkrnl::KeInitializeEvent_entry)
 REX_EXPORT(__imp__KeSetEvent, rex::kernel::xboxkrnl::KeSetEvent_entry)
