@@ -2,6 +2,7 @@
 #include "gtav_density.h"
 #include "gtav_gyro.h"
 #include "gtav_script_call.h"
+#include "native/nfsmw_nativo_captura.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -464,6 +465,12 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     std::string name, value;
     in >> name >> value;
     REXLOG_INFO("[controls] set {} {}: {}", name, value, rex::cvar::SetFlagByName(name, value));
+  } else if (cmd == "clip") {
+    std::string name;
+    int frames = 0;
+    in >> name >> frames;
+    nfsmw::captura::PedirClip(name, frames);
+    REXLOG_INFO("[controls] clip {} {}", name, frames);
   } else if (cmd == "kill") {
     Call(ctx, base, sub_82C9C078, {ped, 0});
     REXLOG_INFO("[controls] kill");

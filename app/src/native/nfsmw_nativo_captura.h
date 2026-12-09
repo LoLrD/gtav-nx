@@ -6,6 +6,7 @@
 #pragma once
 
 #include <functional>
+#include <string>
 
 namespace rex::ui {
 class Presenter;
@@ -22,6 +23,9 @@ void Arrancar(std::function<rex::ui::Presenter*()> obtener_presentador);
 // renut::gpu::CaptureFrame). Returns false when there is no image.
 using Capturador = std::function<bool(rex::ui::RawImage&)>;
 void Arrancar(Capturador capturar);
+
+// banjo_video_clips: records the next 'fotogramas' presented frames as capturas/clip_<nombre>.rgba.
+void PedirClip(std::string nombre, int fotogramas);
 
 // Stops the thread (idempotent).
 void Parar();
