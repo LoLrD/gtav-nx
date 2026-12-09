@@ -915,7 +915,7 @@ if(REXGLUE_PLATFORM_SWITCH)
     set(BANJO_SWITCH_LTO_JOBS "4" CACHE STRING "Parallel LTRANS jobs of the Switch LTO link")
     option(BANJO_SWITCH_LTO_INCREMENTAL
            "Incremental LTO (GCC 15): partitions kept stable and their LTRANS objects cached in the build folder" OFF)
-    set(BANJO_SWITCH_LTO_CACHE_SIZE "4096" CACHE STRING "Entries kept in the incremental LTO cache")
+    set(BANJO_SWITCH_LTO_CACHE_SIZE "1200" CACHE STRING "Entries kept in the incremental LTO cache (about 400 a link)")
     option(BANJO_SWITCH_IPA_PTA "-fipa-pta at the Switch LTO link (sa2-nx and UnleashedRecomp-NX use it)" OFF)
     set(BANJO_SWITCH_INLINE_AUTO "64" CACHE STRING
         "max-inline-insns-auto of the game code with a profile (empty: the compiler's)")
