@@ -45,10 +45,14 @@ Every step is idempotent, and so is the sequence (a second run on a processed tr
   python tools/post_codegen.py [--gen <generated folder>]
 """
 import glob
+import hashlib
+import json
 import os
 import re
 import subprocess
 import sys
+
+import codegen_signature
 
 
 def gen_file(gen, suffix):
@@ -65,6 +69,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, 'app')
 GEN = os.path.join(APP, 'generated')
 IMAGE = os.path.join(ROOT, 'out', 'renut_image.bin')
+STAMP = os.path.join(GEN, 'post_codegen.stamp')
+BUILD_STAMP = os.path.join(GEN, 'codegen.build.stamp')
 PROMOTIONS = os.path.join(APP, 'indirect_promotions.txt')
 # Where a function's address can be written down outside the generated code (a hook, a host call of the original, a
 # named function): the app's and the SDK's sources, and the tomls. NOT config/renut_funcs.toml: it lists every
@@ -135,6 +141,17 @@ def tool(name):
 def main():
     gen = sys.argv[sys.argv.index('--gen') + 1] if '--gen' in sys.argv else GEN
     scratch = os.path.abspath(gen) != os.path.abspath(GEN)  # a copy for measurements: no flavour file
+    inputs = None
+    if not scratch:
+        inputs = codegen_signature.parts(ROOT)
+        reason = stale(gen, inputs)
+        if not reason:
+            print('post_codegen: the tree is already processed for these inputs (app/generated/post_codegen.stamp)')
+            return
+        print(f'post_codegen: {reason}: a fresh codegen, then every step')
+        if os.path.exists(STAMP):
+            os.remove(STAMP)
+        fresh_codegen()
     pch = gen_file(gen, 'pch.h')
     if not os.path.isfile(IMAGE):
         sys.exit('post_codegen: out/renut_image.bin is missing (the image dump of the code generator): run the PC '
@@ -387,7 +404,40 @@ def main():
         with open(path, 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)
     keep_unchanged_times(gen)
+    with open(STAMP, 'w', encoding='utf-8') as f:
+        json.dump({'fingerprint': open(BUILD_STAMP, encoding='utf-8').read(), 'inputs': inputs}, f, indent=0)
     print('post_codegen: optimised codegen steps done')
+
+
+def fresh_codegen():
+    rexglue = os.environ.get('REXGLUE') or os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out',
+                                                       'mac-arm64', 'rexglue')
+    result = subprocess.run([rexglue, 'codegen', '--ignore-stamp', os.path.join(APP, 'renut_manifest.toml')], cwd=APP,
+                            env=dict(os.environ, REXGLUE_DUMP_IMAGE=IMAGE))
+    if result.returncode != 0:
+        sys.exit(f'post_codegen: the fresh codegen failed ({result.returncode})')
+
+
+def stale(gen, inputs):
+    try:
+        stamp = json.load(open(STAMP, encoding='utf-8'))
+        record = json.load(open(os.path.join(gen, 'codegen.times.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        return 'no stamp of a finished run'
+    if stamp['fingerprint'] != open(BUILD_STAMP, encoding='utf-8').read():
+        return 'the codegen inputs changed'
+    if stamp['inputs'] != inputs:
+        changed = sorted(k for k in set(inputs) | set(stamp['inputs']) if inputs.get(k) != stamp['inputs'].get(k))
+        return f'{len(changed)} post-codegen inputs changed ({", ".join(changed[:6])})'
+    paths = [os.path.join(folder, name) for folder in (gen, os.path.join(gen, 'hot')) if os.path.isdir(folder)
+             for name in sorted(os.listdir(folder)) if name.endswith(('.cpp', '.h', '.inc'))]
+    if len(paths) != len(record):
+        return 'the generated files are not the ones of the last run'
+    for path in paths:
+        entry = record.get(os.path.relpath(path, gen).replace(os.sep, '/'))
+        if not entry or entry[0] != hashlib.blake2b(open(path, 'rb').read(), digest_size=16).hexdigest():
+            return f'{os.path.relpath(path, gen)} is not the one of the last run'
+    return ''
 
 
 def keep_unchanged_times(gen):

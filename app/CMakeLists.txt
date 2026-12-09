@@ -173,9 +173,16 @@ endif()
 # appended to the same command (docs/enhancements.md, "Build-time"). The Switch cross build has no generator target.
 if(TARGET renut_codegen)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(_banjo_codegen_inputs "${CMAKE_CURRENT_BINARY_DIR}/post_codegen_inputs.sig")
+    add_custom_target(renut_post_codegen_inputs
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/codegen_signature.py"
+                --write "${_banjo_codegen_inputs}"
+        BYPRODUCTS "${_banjo_codegen_inputs}"
+        VERBATIM)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/codegen.build.stamp" APPEND
-        COMMAND "${CMAKE_COMMAND}" -E env "REXSDK_DIR=${REXSDK_DIR}"
-                "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/post_codegen.py")
+        COMMAND "${CMAKE_COMMAND}" -E env "REXSDK_DIR=${REXSDK_DIR}" "REXGLUE=$<TARGET_FILE:rex::rexglue>"
+                "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/post_codegen.py"
+        DEPENDS "${_banjo_codegen_inputs}")
 endif()
 # The codegen flavour (written by tools/post_codegen.py) names the build in the "[enhancements]" log line.
 set(BANJO_FLAVOR_FILE "${CMAKE_CURRENT_SOURCE_DIR}/generated/codegen_flavor.txt")
@@ -906,6 +913,9 @@ endif()
 if(REXGLUE_PLATFORM_SWITCH)
     option(BANJO_SWITCH_LTO "Link-time optimisation of the game code, the app and Renut's renderer (Switch)" OFF)
     set(BANJO_SWITCH_LTO_JOBS "4" CACHE STRING "Parallel LTRANS jobs of the Switch LTO link")
+    option(BANJO_SWITCH_LTO_INCREMENTAL
+           "Incremental LTO (GCC 15): partitions kept stable and their LTRANS objects cached in the build folder" OFF)
+    set(BANJO_SWITCH_LTO_CACHE_SIZE "4096" CACHE STRING "Entries kept in the incremental LTO cache")
     option(BANJO_SWITCH_IPA_PTA "-fipa-pta at the Switch LTO link (sa2-nx and UnleashedRecomp-NX use it)" OFF)
     set(BANJO_SWITCH_INLINE_AUTO "64" CACHE STRING
         "max-inline-insns-auto of the game code with a profile (empty: the compiler's)")
@@ -951,6 +961,14 @@ if(REXGLUE_PLATFORM_SWITCH)
         set(_banjo_lto_compile -flto -fno-fat-lto-objects)
         set(_banjo_lto_link -flto=${BANJO_SWITCH_LTO_JOBS} -flto-partition=balanced -ffp-contract=off
                             -fno-strict-aliasing)
+        if(BANJO_SWITCH_LTO_INCREMENTAL)
+            set(_banjo_lto_cache "${CMAKE_BINARY_DIR}/lto-cache")
+            file(MAKE_DIRECTORY "${_banjo_lto_cache}")
+            list(TRANSFORM _banjo_lto_link REPLACE "^-flto-partition=balanced$" "-flto-partition=cache")
+            list(APPEND _banjo_lto_link "-flto-incremental=${_banjo_lto_cache}"
+                        "-flto-incremental-cache-size=${BANJO_SWITCH_LTO_CACHE_SIZE}")
+            message(STATUS "banjo: incremental Switch LTO, cache ${_banjo_lto_cache}")
+        endif()
         if(BANJO_SWITCH_IPA_PTA)
             list(APPEND _banjo_lto_compile -fipa-pta)
             list(APPEND _banjo_lto_link -fipa-pta)
