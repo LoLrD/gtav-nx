@@ -1189,6 +1189,13 @@ bool Source::scanSource()
    }
    tgsi_parse_free(&parse);
 
+   // Base port 612 (uam patch 14, 2026-12-09): every float multiply of the shader in the Xenos' rule, 0 times anything is
+   // 0 (infinity and NaN too): MUL, MAD, FMA, DP2-4, LRP and DST get dnz, which Maxwell's FMUL / FFMA carry as their FMZ
+   // mode at no cost (Gallium Nine's TGSI_PROPERTY_MUL_ZERO_WINS). XenosRecomp then writes plain products for deko3d. A
+   // shader without inf or NaN operands is unchanged. Banjo flag 536870912: IEEE products, as before.
+   if (!(nv50_ir_get_banjo_flags() & 536870912u))
+      info->io.mul_zero_wins = true;
+
    if (indirectTempArrays.size()) {
       int tempBase = 0;
       for (std::set<int>::const_iterator it = indirectTempArrays.begin();

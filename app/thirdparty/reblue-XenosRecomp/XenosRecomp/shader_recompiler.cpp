@@ -1173,6 +1173,48 @@ static bool SdExportSplitLanes() {
     return on;
 }
 
+// Port 612 (f3-nx v1.0.2, YottaImoto/F3NX 5c276b60, its shader_recompiler.cpp of 2026-12-07; Xenia's translators,
+// spirv_shader_translator_alu.cpp / dxbc_shader_translator_alu.cpp): the Xenos multiplies as Shader Model 3 does, 0 times
+// anything is 0, infinity and NaN included, in MUL, MAD, DP2ADD / DP3 / DP4 (each product), MULs, MUL_PREV, MULsc and
+// MUL_PREV2. The plain IEEE products gave NaN where the console gives 0: a zero vector normalised (0 * rsq(0) = 0 * inf)
+// drew Fallout 3's faces black and its blur spread them. MUL_PREV2 (pow's middle step, log -> mul -> exp) also gives
+// -FLT_MAX as the Xenos does when the previous result is -FLT_MAX or not finite, or src.b is not finite or <= 0. An operand
+// times itself keeps its plain form (0 * 0 = 0, inf * inf = inf).
+// The translator writes renutXMul(a, b) and renutXDot(a, b) (shader_common.h). For deko3d they are the plain product and
+// dot, and uam compiles every float multiply with Maxwell's own form of the rule (FMUL.FMZ / FFMA.FMZ, uam patch 14,
+// renut_deko3d_uam_mul_zero_wins): no instruction more and the GLSL as before (F3NX's selects grew Katamari's package
+// 8.2 % and cost a compare and a select a product). Elsewhere (Vulkan's SPIR-V, D3D12's DXIL: no such mode) the compare
+// and select. RENUT_RECOMP_XENOS_MUL in the translator's environment: unset (or anything else) that; "select" the compare
+// and select for deko3d too (RENUT_XENOS_MUL_SELECT ahead of shader_common.h: for a uam without patch 14); "0" the plain
+// IEEE products everywhere, every shader's text as before.
+enum class XenosMulMode { kOff, kMacros, kSelect };
+static XenosMulMode XenosMul_Mode() {
+    static const XenosMulMode mode = [] {
+        const char* v = std::getenv("RENUT_RECOMP_XENOS_MUL");
+        if (v != nullptr && v[0] == '0')
+            return XenosMulMode::kOff;
+        if (v != nullptr && std::string_view(v) == "select")
+            return XenosMulMode::kSelect;
+        return XenosMulMode::kMacros;
+    }();
+    return mode;
+}
+static bool XenosMulOn() { return XenosMul_Mode() != XenosMulMode::kOff; }
+
+// The product a * b in the Xenos' rule (a plain product for a == b or with the switch off).
+static std::string XenosMul(const std::string& a, const std::string& b) {
+    if (!XenosMulOn() || a == b)
+        return fmt::format("{} * {}", a, b);
+    return fmt::format("renutXMul({}, {})", a, b);
+}
+
+// dot(a, b) in the Xenos' rule, each product's (a plain dot for a == b).
+static std::string XenosDot(const std::string& a, const std::string& b) {
+    if (!XenosMulOn() || a == b)
+        return fmt::format("dot({}, {})", a, b);
+    return fmt::format("renutXDot({}, {})", a, b);
+}
+
 void ShaderRecompiler::recompile(const AluInstruction& instr)
 {
 #ifdef RENUT_RECOMP
@@ -1718,8 +1760,8 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             print("{} + {}", op(VECTOR_0), op(VECTOR_1));
             break;
 
-        case AluVectorOpcode::Mul:
-            print("{} * {}", op(VECTOR_0), op(VECTOR_1));
+        case AluVectorOpcode::Mul:  // port 612: 0 * anything = 0 (XenosMul)
+            out += XenosMul(op(VECTOR_0), op(VECTOR_1));
             break;
 
         // banjo-nx (2026-10-17, from banjo-nx's translator): the Xenos has no move; the assembler writes MAX dst, src,
@@ -1766,8 +1808,8 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             print("floor({})", op(VECTOR_0));
             break;
 
-        case AluVectorOpcode::Mad:
-            print("{} * {} + {}", op(VECTOR_0), op(VECTOR_1), op(VECTOR_2));
+        case AluVectorOpcode::Mad:  // port 612: as Mul
+            print("{} + {}", XenosMul(op(VECTOR_0), op(VECTOR_1)), op(VECTOR_2));
             break;
 
         case AluVectorOpcode::CndEq:
@@ -1782,13 +1824,13 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             print("select({} > 0.0, {}, {})", op(VECTOR_0), op(VECTOR_1), op(VECTOR_2));
             break;
 
-        case AluVectorOpcode::Dp4:
+        case AluVectorOpcode::Dp4:  // port 612: each product as Mul's (XenosDot)
         case AluVectorOpcode::Dp3:
-            print("dot({}, {})", op(VECTOR_0), op(VECTOR_1));
+            out += XenosDot(op(VECTOR_0), op(VECTOR_1));
             break;
 
         case AluVectorOpcode::Dp2Add:
-            print("dot({}, {}) + {}", op(VECTOR_0), op(VECTOR_1), op(VECTOR_2));
+            print("{} + {}", XenosDot(op(VECTOR_0), op(VECTOR_1)), op(VECTOR_2));
             break;
 
         case AluVectorOpcode::Cube:
@@ -1935,13 +1977,22 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             print("{} + ps", op(SCALAR_0));
             break;
 
-        case AluScalarOpcode::Muls:
-            print("{} * {}", op(SCALAR_0), op(SCALAR_1));
+        case AluScalarOpcode::Muls:  // port 612: 0 * anything = 0 (XenosMul)
+            out += XenosMul(op(SCALAR_0), op(SCALAR_1));
             break;
 
         case AluScalarOpcode::MulsPrev:
+            out += XenosMul(op(SCALAR_0), "ps");
+            break;
+
+        // Port 612: MUL_PREV2 as the Xenos has it: -FLT_MAX when the previous result is -FLT_MAX or not finite, or src.b is
+        // not finite or <= 0; else src.a * ps (0 * anything = 0).
         case AluScalarOpcode::MulsPrev2:
-            print("{} * ps", op(SCALAR_0));
+            if (XenosMulOn())
+                print("select(or(or(ps == -FLT_MAX, !isfinite(ps)), or(!isfinite({0}), ({0}) <= 0.0)), -FLT_MAX, {1})",
+                      op(SCALAR_1), XenosMul(op(SCALAR_0), "ps"));
+            else
+                print("{} * ps", op(SCALAR_0));
             break;
 
         // banjo-nx: the scalar move, as above.
@@ -2089,9 +2140,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             print("{}sqrt({}){}", RoundOpen(), op(SCALAR_0), RoundClose());  // port 590
             break;
 
-        case AluScalarOpcode::Mulsc0:
+        case AluScalarOpcode::Mulsc0:  // port 612: 0 * anything = 0 (XenosMul)
         case AluScalarOpcode::Mulsc1:
-            print("{} * {}", op(SCALAR_CONSTANT_0), op(SCALAR_CONSTANT_1));
+            out += XenosMul(op(SCALAR_CONSTANT_0), op(SCALAR_CONSTANT_1));
             break;
 
         case AluScalarOpcode::Addsc0:
@@ -2396,6 +2447,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "#define DMC_TARGET_WIDE_ALPHA 1\n";  // dmc_devil-nx: shader_common.h's banjoTrim
     if (const uint32_t t = TranscendentalTruncateBits())  // port 590: shader_common.h's renutRoundMantissa
         out += fmt::format("#define RENUT_TRANSCENDENTAL_TRUNCATE_BITS {}u\n", t);
+    if (XenosMul_Mode() == XenosMulMode::kSelect)  // port 612: shader_common.h's renutXMul / renutXDot as selects
+        out += "#define RENUT_XENOS_MUL_SELECT 1\n";
     out += CUBE_SLOTS_PLACEHOLDER;  // pgr3-nx: RENUT_CUBE_SLOTS or nothing, decided at the end (see there)
     out += include;
     out += '\n';

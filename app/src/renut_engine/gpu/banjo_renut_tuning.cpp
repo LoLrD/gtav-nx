@@ -2251,6 +2251,14 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_uam_dual_issue_pass, true, "Banjo/Enhancements"
                     "pairs are never dual-issued here (only reordered); false skips it, which cuts very large shaders' "
                     "compile time and changes their instruction order (another DKSH cache). true: as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 612 (f3-nx's shader multiply, uam patch 14): uam compiles every float multiply in the Xenos' rule (0 times
+// anything is 0, infinity and NaN too) with Maxwell's FMZ mode, at no cost, and XenosRecomp writes plain products for
+// deko3d (RENUT_RECOMP_XENOS_MUL). false (flag 536870912): IEEE products, its own DKSH cache file; a package made with
+// RENUT_RECOMP_XENOS_MUL=select keeps the rule in its text either way.
+REXCVAR_DEFINE_BOOL(renut_deko3d_uam_mul_zero_wins, true, "Renut",
+                    "Port 612 (uam patch 14; false: flag 536870912): the GPU's multiplies follow the Xenos' rule, 0 "
+                    "times anything is 0 (FMUL.FMZ / FFMA.FMZ, no cost). false: IEEE products (another DKSH cache)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 unsigned Deko3DUamFlags() {
   // PRMT (1), offsets in the load (2), the shift distribution (4), the input interpolation cache (8), the choice
   // per pixel shader (16), value numbering (32) keeping the interpolations (128), no reconvergence around uniform
@@ -2287,6 +2295,9 @@ unsigned Deko3DUamFlags() {
   // Port 567 (fnv-nx): the dual-issue pairing pass skipped (off unless the key is false).
   if (!REXCVAR_GET(banjo_deko3d_uam_dual_issue_pass))
     flags |= 268435456u;
+  // Port 612 (uam patch 14): IEEE products only when the key is false.
+  if (!REXCVAR_GET(renut_deko3d_uam_mul_zero_wins))
+    flags |= 536870912u;
   return flags;
 }
 // banjo-nx (2026-10-27): the background threads' core: the system core when the process has it

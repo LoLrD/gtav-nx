@@ -960,6 +960,20 @@ float renutRoundMantissa(float value)
 }
 #endif
 
+// Port 612 (f3-nx v1.0.2, YottaImoto/F3NX; Xenia's translators): the Xenos multiplies as Shader Model 3 does, 0 times
+// anything is 0, infinity and NaN too. The translator writes renutXMul(a, b) for MUL, MAD, MULs, MUL_PREV(2) and MULsc
+// and renutXDot(a, b) for DP2ADD / DP3 / DP4 (an operand times itself stays a plain product). For deko3d they are the plain
+// product and dot: uam compiles every float multiply with Maxwell's FMZ mode (uam patch 14), the rule at no cost.
+// Elsewhere (Vulkan's SPIR-V, D3D12's DXIL: no such mode), and with RENUT_XENOS_MUL_SELECT (RENUT_RECOMP_XENOS_MUL=select),
+// a compare and a select: each product's lanes where either operand is 0 are 0.
+#if defined(BANJO_DEKO3D) && !defined(RENUT_XENOS_MUL_SELECT)
+#define renutXMul(a, b) ((a) * (b))
+#define renutXDot(a, b) dot(a, b)
+#else
+#define renutXMul(a, b) select(or((a) == 0.0, (b) == 0.0), 0.0, (a) * (b))
+#define renutXDot(a, b) dot(select(or((a) == 0.0, (b) == 0.0), 0.0, (a)), select(or((a) == 0.0, (b) == 0.0), 0.0, (b)))
+#endif
+
 // Xenos alpha test (fixed-function in the ROP): RB_COLORCONTROL ALPHA_FUNC, 0 NEVER, 1 LESS,
 // 2 EQUAL, 3 LEQUAL, 4 GREATER, 5 NOTEQUAL, 6 GEQUAL, 7 ALWAYS. The host passes 7 when the
 // test is disabled. Arguments rather than globals: the cbuffer is declared after this file.

@@ -474,7 +474,9 @@ CodeEmitterGM107::emitNEG2(int pos, const ValueRef &a, const ValueRef &b)
 void
 CodeEmitterGM107::emitFMZ(int pos, int len)
 {
-   emitField(pos, len, insn->dnz << 1 | insn->ftz);
+   // Base port 612 (uam patch 14): FMZ (2) when dnz, else FTZ (1): both set was 3, no mode of the field (FMZ flushes
+   // denormals too). A one-bit field (FADD, F2F, FMNMX) has FTZ only.
+   emitField(pos, len, len >= 2 && insn->dnz ? 2 : (insn->dnz << 1 | insn->ftz));
 }
 
 void
