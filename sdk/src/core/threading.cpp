@@ -37,4 +37,6 @@ void set_current_thread_id(uint32_t id) {
   current_thread_id_ = id;
 }
 
+std::atomic<bool> g_semaphore_address_wait_off{false};
+
 }  // namespace rex::thread
