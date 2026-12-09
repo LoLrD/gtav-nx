@@ -29,6 +29,12 @@ REXCVAR_DEFINE_BOOL(gtav_renut_local_shadow_atlas_1x, true, "GTAV/Renut",
                     "texel of the console's size between their nine taps. false: it follows the 3D image's height "
                     "(307x461 at 432 lines: broken shadow edges under street lights, by doors, on wet ground)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_reflection_1x, true, "GTAV/Renut",
+                    "GTA V's reflection targets (the 128x128 views the scene around the camera is drawn into, colour "
+                    "and depth, and the 512x256 map made from them) keep the console's size, whatever the 3D image's "
+                    "height: they are maps of directions, not of the screen. false: they follow the 3D image's height "
+                    "(77x77 and 307x154 at 432 lines: reflections in windows and on cars shimmer as the camera moves)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_minimap_1x, true, "GTAV/Renut",
                     "GTA V's minimap (a 512x512 8_8_8_8 colour target and its 512x512 D24FS8 depth) keeps the "
                     "console's size: it is part of the HUD, which is drawn at the display's resolution after the "
@@ -265,6 +271,10 @@ bool Fixed16IntegerTarget(u32 color_info) {
 RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution) {
   const u32 width = d3d::SurfaceWidth(desc.Size);
   const u32 height = d3d::SurfaceHeight(desc.Size);
+  static const bool reflection_1x = REXCVAR_GET(gtav_renut_reflection_1x);
+  if (reflection_1x && ((width == 128 && height == 128) ||
+                        (width == 512 && height == 256 && !d3d::IsDepthFormat(desc.Format))))
+    return {};
   if (const u32 msaa = (u32(desc.SurfaceInfo) >> 16) & 3) {
     // Port 598 (BigTheftNX-4's LU1): SampleGridAliasLocked keys the grid's single-sampled target on the scale code, and
     // the post-processing buffers stay at 1x: a view over one (GTA IV's 160x90 and 20x20 luminance views over its
