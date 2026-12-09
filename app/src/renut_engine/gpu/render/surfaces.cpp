@@ -209,6 +209,7 @@ uint64_t TargetKey(const d3d::SurfaceDesc &desc, bool depth, plume::RenderFormat
 }
 
 std::unordered_map<uint64_t, std::unique_ptr<HostSurface>> g_targets;
+uint64_t g_targets_membership_epoch = 1;
 // Surface VA -> its target's key, and how many surfaces use each target.
 std::unordered_map<u32, uint64_t> g_surface_keys;
 std::unordered_map<uint64_t, uint32_t> g_target_users;
@@ -1239,6 +1240,7 @@ void DropTarget(uint64_t key) {
   if (auto it = g_targets.find(key); it != g_targets.end()) {
     RetireTarget(*it->second);
     g_targets.erase(it);
+    ++g_targets_membership_epoch;
   }
 }
 
@@ -1651,6 +1653,18 @@ HostSurface *SampleGridAliasLocked(const HostSurface *s) {
   return it->second.get();
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_grid_view_memo, true, "GTAV/Renut",
+                    "gtav_renut_sample_grid_inherit: the 4x views a single-sampled target may take its picture from "
+                    "are listed once while the target table keeps its entries (no target added or dropped), "
+                    "and the latest written of them is picked from that list at each surface epoch, as the scan of "
+                    "every target picked it. A/B 263. false: every target scanned at each surface epoch")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+static bool SampleGridViewCandidate(const HostSurface *view, const HostSurface *s, u32 pitch, u32 base) {
+  return view && view->depth == s->depth && ((u32(view->info_word) >> 16) & 3) == 2 &&
+         (u32(view->info_word) & 0x3FFF) * 2 == pitch && (u32(view->color_info_word) & 0xFFF) == base;
+}
+
 HostSurface *SampleGridViewLocked(HostSurface *s) {
   if (s->gtav_grid_epoch != g_surface_epoch) {
     s->gtav_grid_epoch = g_surface_epoch;
@@ -1659,15 +1673,40 @@ HostSurface *SampleGridViewLocked(HostSurface *s) {
       return nullptr;
     const u32 pitch = u32(s->info_word) & 0x3FFF;
     const u32 base_and_format = u32(s->color_info_word) & 0xF0FFF;
+    const u32 format = base_and_format & 0xF0000u;
     uint64_t latest = 0;
-    for (const auto &[key, target] : g_targets) {
-      const HostSurface *view = target.get();
-      if (!view || view->depth != s->depth || ((u32(view->info_word) >> 16) & 3) != 2 ||
-          (u32(view->info_word) & 0x3FFF) * 2 != pitch || (u32(view->color_info_word) & 0xF0FFF) != base_and_format)
-        continue;
+    const auto pick = [&](uint64_t key, const HostSurface *view) {
+      if ((u32(view->color_info_word) & 0xF0000u) != format)
+        return;
       if (s->gtav_grid_key == UINT64_MAX || view->write_seq > latest) {
         s->gtav_grid_key = key;
         latest = view->write_seq;
+      }
+    };
+    static const bool memo = REXCVAR_GET(gtav_renut_grid_view_memo);
+    static uint64_t listed = 0, scanned = 0;
+    if ((listed + scanned + 1) % 65536 == 0)
+      RGPU_INFO("[gtav] 4x view lookups: {} from the list, {} scans of every target (gtav_renut_grid_view_memo)",
+                listed, scanned);
+    if (memo && banjo::renut_gpu::g_ab_off_plain != 263 && s->gtav_grid_table_epoch == g_targets_membership_epoch &&
+        s->gtav_grid_count <= 4) {
+      ++listed;
+      for (u32 i = 0; i < s->gtav_grid_count; ++i)
+        if (const HostSurface *view = TargetByKeyLocked(s->gtav_grid_keys[i]))
+          pick(s->gtav_grid_keys[i], view);
+    } else {
+      ++scanned;
+      s->gtav_grid_table_epoch = g_targets_membership_epoch;
+      s->gtav_grid_count = 0;
+      for (const auto &[key, target] : g_targets) {
+        const HostSurface *view = target.get();
+        if (!SampleGridViewCandidate(view, s, pitch, base_and_format & 0xFFFu))
+          continue;
+        if (s->gtav_grid_count < 4)
+          s->gtav_grid_keys[s->gtav_grid_count] = key;
+        if (s->gtav_grid_count != 0xFF)
+          s->gtav_grid_count = s->gtav_grid_count < 4 ? s->gtav_grid_count + 1 : 0xFF;
+        pick(key, view);
       }
     }
   }
@@ -2033,7 +2072,10 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
     UseTarget(key);  // port 145
   }
 
-  auto &slot = g_targets[key];
+  auto [slot_it, slot_new] = g_targets.try_emplace(key);
+  if (slot_new)
+    ++g_targets_membership_epoch;
+  auto &slot = slot_it->second;
   // The view's target covers every surface over it, and every tile while
   // tiling (SetTilingExtentLocked).
   uint32_t min_width = std::max(g_tiling_width, d3d::SurfaceWidth(desc->Size));
@@ -2058,6 +2100,7 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
   } else if (!slot) {
     slot = std::make_unique<HostSurface>();
     slot->guest_va = surface_va;
+    ++g_targets_membership_epoch;
   }
   ++g_surface_epoch;
   ++g_sasrt_table_epoch;  // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54): a target built
@@ -2086,8 +2129,10 @@ HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_
   if (!desc || FindHostSurfaceLocked(surface_va) != depth)
     return depth;
   const uint32_t min_width = std::max(width, depth->width), min_height = std::max(height, depth->height);
-  RGPU_INFO("Depth target {:08X}: {}x{} grown to {}x{}, the colour target over it (rr6_depth_covers_colour)", surface_va,
-            depth->width, depth->height, min_width, min_height);
+  const auto bound_key = g_surface_keys.find(surface_va);
+  RGPU_INFO("Depth target {:08X}: {}x{} grown to {}x{}, the colour target over it (rr6_depth_covers_colour; key {:016X}, "
+            "{} targets, {} kept unused)", surface_va, depth->width, depth->height, min_width, min_height,
+            bound_key != g_surface_keys.end() ? bound_key->second : 0, g_targets.size(), g_unused_targets.size());
   RetireTarget(*depth);
   ++g_surface_epoch;
   ++g_sasrt_table_epoch;  // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54)

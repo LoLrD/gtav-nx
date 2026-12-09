@@ -198,6 +198,9 @@ struct HostSurface {
   uint64_t gtav_last_tile_checked = 0;
   uint64_t gtav_grid_key = UINT64_MAX;
   uint64_t gtav_grid_epoch = 0;
+  uint64_t gtav_grid_table_epoch = 0;
+  uint64_t gtav_grid_keys[4] = {};
+  uint8_t gtav_grid_count = 0xFF;
 
   // gpu_profile labels of draws with it as the first target: color only,
   // color with depth, depth only. Made on first use.
