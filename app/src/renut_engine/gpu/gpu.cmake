@@ -271,6 +271,12 @@ function(renut_xenos_shader_cache TARGET)
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_cable_min_px.py" "${early_alpha_dir}")
         endif()
         list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_cable_min_px.py")
+        option(GTAV_RENUT_SKIN_NOISE_HOST "GTA V: the skin passes' per-pixel kernel rotation by host pixels (tools/gtav_skin_noise_host.py)" ON)
+        if(GTAV_RENUT_SKIN_NOISE_HOST)
+            list(APPEND early_alpha_commands
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_skin_noise_host.py" "${early_alpha_dir}")
+        endif()
+        list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_skin_noise_host.py")
         option(GTAV_RENUT_SHADOW_DITHER_HOST "GTA V: the sun shadow's tap dither per host pixel (tools/gtav_shadow_dither_pos.py)" ON)
         if(GTAV_RENUT_SHADOW_DITHER_HOST)
             list(APPEND early_alpha_commands
