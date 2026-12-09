@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/tools/mac/heavy_lock.sh"
+heavy_lock "codegen $(basename "$ROOT")"
 REXGLUE="${REXGLUE:-$ROOT/sdk/out/mac-arm64/rexglue}"
 LOG="${LOG:-$ROOT/out/codegen.log}"
 

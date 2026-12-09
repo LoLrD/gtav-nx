@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/tools/mac/heavy_lock.sh"
+heavy_lock "build_switch $(basename "$ROOT")"
 IMAGE="${DEVKITA64_IMAGE:-gtav-ultimate-build}"
 BUILD="${BUILD_DIR:-$ROOT/app/out/switch}"
 JOBS="${JOBS:-6}"
