@@ -1,0 +1,7 @@
+banjo_renut_fast_draw_verify = true
+banjo_renut_snapshot_deltas_verify = true
+banjo_renut_whole_buffers_verify = true
+banjo_renut_fetch_cache_verify = true
+banjo_renut_persistent_shared_verify = true
+banjo_renut_texture_slot_skip_verify = true
+renut_fetch_upload_memo_verify = true
