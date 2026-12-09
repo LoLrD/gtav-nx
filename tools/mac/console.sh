@@ -11,7 +11,10 @@ NRO="${NRO:-$ROOT/app/out/switch/renut.nro}"
 TOML="$ROOT/out/console_toml"
 CACHE="$ROOT/out/deko3d_shaders"
 
-ftp() { curl -sS --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$@"; }
+MODE=()
+[ "${FTP_ACTIVE:-0}" = 1 ] && MODE=(--ftp-port -)
+UPLOADED="$ROOT/out/console_runs/uploaded.txt"
+ftp() { curl -sS ${MODE[@]+"${MODE[@]}"} --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$@"; }
 batch() {
   local args=(--fail-early) part=() a
   for a in "$@" ::; do
@@ -21,7 +24,7 @@ batch() {
     fi
     [ ${#part[@]} -gt 0 ] || continue
     if [ ${#args[@]} -gt 1 ]; then args+=(--next); fi
-    args+=(--retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "${part[@]}")
+    args+=(${MODE[@]+"${MODE[@]}"} --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "${part[@]}")
     part=()
   done
   if [ ${#args[@]} -gt 1 ]; then curl -sS "${args[@]}"; fi
@@ -30,21 +33,31 @@ put() { ftp --ftp-create-dirs -T "$1" "$FTP_BASE$SD_DIR/$2"; }
 names() { ftp --max-time 30 "$FTP_BASE$SD_DIR/${1:+$1/}" -l | tr -d '\r' | sed 's#.*/##'; }
 listing() {
   mkdir -p "$TOML"
-  names "${1:-}" > "$TOML/names.txt" \
+  ftp --max-time 30 "$FTP_BASE$SD_DIR/${1:+$1/}" | tr -d '\r' > "$TOML/sizes.raw" \
     || { echo "no connection to $SWITCH_IP (console off, other IP, or sys-ftpd not running)" >&2; exit 1; }
+  awk 'NF >= 9 { print $NF }' "$TOML/sizes.raw" > "$TOML/names.txt"
+  awk 'NF >= 9 { print $NF, $5 }' "$TOML/sizes.raw" > "$TOML/sizes.txt"
+}
+on_console() {
+  local name="$1" file="$2"
+  [ -f "$UPLOADED" ] || return 1
+  grep -qx "$name $(stat -f%z "$file")" "$TOML/sizes.txt" && grep -qx "$name $(md5 -q "$file")" "$UPLOADED"
+}
+note_uploaded() {
+  local name="$1" file="$2"
+  mkdir -p "$(dirname "$UPLOADED")"
+  { grep -v "^$name " "$UPLOADED" 2> /dev/null || true; echo "$name $(md5 -q "$file")"; } > "$UPLOADED.new"
+  mv "$UPLOADED.new" "$UPLOADED"
 }
 listed() { grep -qx "$1" "$TOML/names.txt"; }
 rename() {
-  curl -sS --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$FTP_BASE$SD_DIR/" -Q "RNFR $SD_DIR/$1" -Q "RNTO $SD_DIR/$2" -l -o /dev/null || true
+  curl -sS ${MODE[@]+"${MODE[@]}"} --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$FTP_BASE$SD_DIR/" -Q "RNFR $SD_DIR/$1" -Q "RNTO $SD_DIR/$2" -l -o /dev/null || true
   names | grep -qx "$2" || { echo "rename of $1 to $2 failed" >&2; exit 1; }
 }
 fetch_inputs() {
   local get=()
   rm -f "$TOML/player.toml" "$CACHE/console.bin"
   if listed gtav.toml; then get+=("$FTP_BASE$SD_DIR/gtav.toml" -o "$TOML/player.toml" ::); fi
-  if [ "$1" = cache ] && listed deko3d_shaders.bin; then
-    get+=(--max-time 600 "$FTP_BASE$SD_DIR/deko3d_shaders.bin" -o "$CACHE/console.bin" ::)
-  fi
   rm -f "$CACHE/console_list.new.bin"
   if [ "$1" = cache ] && listed pipeline_list.bin; then
     get+=(--max-time 600 "$FTP_BASE$SD_DIR/pipeline_list.bin" -o "$CACHE/console_list.new.bin" ::)
@@ -83,6 +96,8 @@ build_cache() {
   mv "$CACHE/deko3d_shaders.new.bin" "$CACHE/deko3d_shaders.bin"
 }
 cache_part() {
+  CACHE_PART=()
+  on_console deko3d_shaders.bin "$CACHE/deko3d_shaders.bin" && return 0
   CACHE_PART=(-T "$CACHE/deko3d_shaders.bin" "$FTP_BASE$SD_DIR/deko3d_shaders.bin")
   if listed deko3d_shaders.bin.idx; then CACHE_PART+=(-Q "-DELE $SD_DIR/deko3d_shaders.bin.idx"); fi
 }
@@ -108,13 +123,15 @@ case "${1:-}" in
     build_config
     build_cache
     cache_part
-    batch --ftp-create-dirs -T "$NRO" "$FTP_BASE$SD_DIR/$target" :: \
-      -T "$TOML/gtav.toml" "$FTP_BASE$SD_DIR/gtav.toml" :: \
+    nro_part=(--ftp-create-dirs -T "$NRO" "$FTP_BASE$SD_DIR/$target" ::)
+    on_console "$target" "$NRO" && nro_part=()
+    batch ${nro_part[@]+"${nro_part[@]}"} -T "$TOML/gtav.toml" "$FTP_BASE$SD_DIR/gtav.toml" :: \
       -T "$ROOT/tools/mac/console/bench.txt" "$FTP_BASE$SD_DIR/renut_bench.txt" :: \
-      "${CACHE_PART[@]}"
-    rm -f "$CACHE/console.bin"
+      ${CACHE_PART[@]+"${CACHE_PART[@]}"}
+    note_uploaded "$target" "$NRO"
+    note_uploaded deko3d_shaders.bin "$CACHE/deko3d_shaders.bin"
     record_deploy "$target" "$tag"
-    echo "uploaded to $SD_DIR: $target, gtav.toml with the test keys, renut_bench.txt, deko3d_shaders.bin ($tag)"
+    echo "uploaded to $SD_DIR: $([ ${#nro_part[@]} -gt 0 ] && echo "$target, " || echo "($target unchanged) ")gtav.toml with the test keys, renut_bench.txt, $([ ${#CACHE_PART[@]} -gt 0 ] && echo "deko3d_shaders.bin ($tag)" || echo "(deko3d_shaders.bin unchanged)")"
     echo
     echo "what to check in this run ($CHECKS):"
     cat "$CHECKS"
@@ -150,9 +167,9 @@ case "${1:-}" in
     fetch_inputs cache
     build_cache
     cache_part
-    batch "${CACHE_PART[@]}"
-    rm -f "$CACHE/console.bin"
-    echo "uploaded to $SD_DIR: deko3d_shaders.bin (the console's own variants, the last upload's and the Mac list's)"
+    batch ${CACHE_PART[@]+"${CACHE_PART[@]}"}
+    note_uploaded deko3d_shaders.bin "$CACHE/deko3d_shaders.bin"
+    echo "deko3d_shaders.bin: $([ ${#CACHE_PART[@]} -gt 0 ] && echo uploaded || echo "unchanged, not uploaded")"
     ;;
   sampler)
     flag=logs/rex/stacks_profile.flag
