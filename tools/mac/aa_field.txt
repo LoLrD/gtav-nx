@@ -1,0 +1,265 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 1747 3273 41.3 180
+wait 5
+cam 0 0
+wait 20
+settle 30
+120 mark walk
+walk 1747 3223 41.3 1.0
+wait 8
+mark sweep
+cam -60 0
+wait 0.05
+cam -58 0
+wait 0.05
+cam -56 0
+wait 0.05
+cam -54 0
+wait 0.05
+cam -52 0
+wait 0.05
+cam -50 0
+wait 0.05
+cam -48 0
+wait 0.05
+cam -46 0
+wait 0.05
+cam -44 0
+wait 0.05
+cam -42 0
+wait 0.05
+cam -40 0
+wait 0.05
+cam -38 0
+wait 0.05
+cam -36 0
+wait 0.05
+cam -34 0
+wait 0.05
+cam -32 0
+wait 0.05
+cam -30 0
+wait 0.05
+cam -28 0
+wait 0.05
+cam -26 0
+wait 0.05
+cam -24 0
+wait 0.05
+cam -22 0
+wait 0.05
+cam -20 0
+wait 0.05
+cam -18 0
+wait 0.05
+cam -16 0
+wait 0.05
+cam -14 0
+wait 0.05
+cam -12 0
+wait 0.05
+cam -10 0
+wait 0.05
+cam -8 0
+wait 0.05
+cam -6 0
+wait 0.05
+cam -4 0
+wait 0.05
+cam -2 0
+wait 0.05
+cam 0 0
+wait 0.05
+cam 2 0
+wait 0.05
+cam 4 0
+wait 0.05
+cam 6 0
+wait 0.05
+cam 8 0
+wait 0.05
+cam 10 0
+wait 0.05
+cam 12 0
+wait 0.05
+cam 14 0
+wait 0.05
+cam 16 0
+wait 0.05
+cam 18 0
+wait 0.05
+cam 20 0
+wait 0.05
+cam 22 0
+wait 0.05
+cam 24 0
+wait 0.05
+cam 26 0
+wait 0.05
+cam 28 0
+wait 0.05
+cam 30 0
+wait 0.05
+cam 32 0
+wait 0.05
+cam 34 0
+wait 0.05
+cam 36 0
+wait 0.05
+cam 38 0
+wait 0.05
+cam 40 0
+wait 0.05
+cam 42 0
+wait 0.05
+cam 44 0
+wait 0.05
+cam 46 0
+wait 0.05
+cam 48 0
+wait 0.05
+cam 50 0
+wait 0.05
+cam 52 0
+wait 0.05
+cam 54 0
+wait 0.05
+cam 56 0
+wait 0.05
+cam 58 0
+wait 0.05
+cam 60 0
+wait 0.05
+cam 60 0
+wait 0.05
+cam 58 0
+wait 0.05
+cam 56 0
+wait 0.05
+cam 54 0
+wait 0.05
+cam 52 0
+wait 0.05
+cam 50 0
+wait 0.05
+cam 48 0
+wait 0.05
+cam 46 0
+wait 0.05
+cam 44 0
+wait 0.05
+cam 42 0
+wait 0.05
+cam 40 0
+wait 0.05
+cam 38 0
+wait 0.05
+cam 36 0
+wait 0.05
+cam 34 0
+wait 0.05
+cam 32 0
+wait 0.05
+cam 30 0
+wait 0.05
+cam 28 0
+wait 0.05
+cam 26 0
+wait 0.05
+cam 24 0
+wait 0.05
+cam 22 0
+wait 0.05
+cam 20 0
+wait 0.05
+cam 18 0
+wait 0.05
+cam 16 0
+wait 0.05
+cam 14 0
+wait 0.05
+cam 12 0
+wait 0.05
+cam 10 0
+wait 0.05
+cam 8 0
+wait 0.05
+cam 6 0
+wait 0.05
+cam 4 0
+wait 0.05
+cam 2 0
+wait 0.05
+cam 0 0
+wait 0.05
+cam -2 0
+wait 0.05
+cam -4 0
+wait 0.05
+cam -6 0
+wait 0.05
+cam -8 0
+wait 0.05
+cam -10 0
+wait 0.05
+cam -12 0
+wait 0.05
+cam -14 0
+wait 0.05
+cam -16 0
+wait 0.05
+cam -18 0
+wait 0.05
+cam -20 0
+wait 0.05
+cam -22 0
+wait 0.05
+cam -24 0
+wait 0.05
+cam -26 0
+wait 0.05
+cam -28 0
+wait 0.05
+cam -30 0
+wait 0.05
+cam -32 0
+wait 0.05
+cam -34 0
+wait 0.05
+cam -36 0
+wait 0.05
+cam -38 0
+wait 0.05
+cam -40 0
+wait 0.05
+cam -42 0
+wait 0.05
+cam -44 0
+wait 0.05
+cam -46 0
+wait 0.05
+cam -48 0
+wait 0.05
+cam -50 0
+wait 0.05
+cam -52 0
+wait 0.05
+cam -54 0
+wait 0.05
+cam -56 0
+wait 0.05
+cam -58 0
+wait 0.05
+cam -60 0
+wait 0.05
+mark sweep_end
+wait 10
+quit
