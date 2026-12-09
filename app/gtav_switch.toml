@@ -4,8 +4,8 @@
 # Frame rate cap: "Game" (the game's own, 30 as on the Xbox 360), "Off" or a number of frames a second.
 frame_cap = "Game"
 
-# Face buttons by position, as on an Xbox pad (bottom = A). false = by letter.
-input_xbox_layout = true
+# Face buttons by letter, as in other Switch games (the Switch's A acts as A). true = by position, as on an Xbox pad.
+input_xbox_layout = false
 
 # Single Joy-Cons are held sideways, one per player.
 input_joycon_sideways = true
