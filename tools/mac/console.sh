@@ -101,7 +101,7 @@ cache_part() {
   CACHE_PART=(-T "$CACHE/deko3d_shaders.bin" "$FTP_BASE$SD_DIR/deko3d_shaders.bin")
   if listed deko3d_shaders.bin.idx; then CACHE_PART+=(-Q "-DELE $SD_DIR/deko3d_shaders.bin.idx"); fi
 }
-nro_tag() { grep -a -o -m1 -E 'uam[0-9]+-sw[0-9]+-bnx[0-9]+' "$NRO" | head -1 || true; }
+nro_tag() { grep -a -o -m1 -E 'uam[0-9]+-sw[0-9]+-[a-z]+[0-9]+' "$NRO" | head -1 || true; }
 tool_tag() { sed -n -E "s/^TAG = b'([^\\\\']+).*/\1/p" "$ROOT/tools/deko3d_variant_cache.py"; }
 record_deploy() {
   mkdir -p "$ROOT/out/console_runs"
