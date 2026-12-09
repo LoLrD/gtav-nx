@@ -3,6 +3,7 @@ import argparse
 import os
 
 from gtav_cable_min_px import SHADER as CABLE
+from gtav_depth_down_host import VERTEX_SHADER as DEPTH_DOWN
 from gtav_precip_min_px import SHADER as PRECIPITATION
 from gtav_ssao_host_px import VERTEX_SHADERS
 
@@ -15,7 +16,7 @@ def main():
     ap = argparse.ArgumentParser(description="GTA V: the distant lights' smallest sprite size in host pixels")
     ap.add_argument('folder')
     folder = ap.parse_args().folder
-    keep = set(SHADERS) | {PRECIPITATION, CABLE} | set(VERTEX_SHADERS)
+    keep = set(SHADERS) | {PRECIPITATION, CABLE, DEPTH_DOWN} | set(VERTEX_SHADERS)
     for name in os.listdir(folder):
         if name.startswith('vs_') and name not in keep:
             os.remove(os.path.join(folder, name))

@@ -18,6 +18,9 @@ NORMAL_FIND = 'r4.z = ps;\n\tr0.x = dot(r4.zxy, r4.zxy);'
 NORMAL_REPLACE = f'r4.z = ps / {SCALE};\n\tr0.x = dot(r4.zxy, r4.zxy);'
 TEXEL_RE = re.compile(r'globalScreenSize\.([zw]+)\b')
 SIZE_RE = re.compile(r'globalScreenSize\.xy\b')
+DOWNSCALE_SHADERS = ('ps_53cd33d980dd0fc4.hlsl', 'ps_5bd26cf1278c15e2.hlsl')
+DOWNSCALE_RE = re.compile(r'(tfetch2D\(GBufferTextureSamplerDepth_Texture2DDescriptorIndex, [^,]+, [^,]+, )'
+                          r'(float2\([01]\.5, [01]\.5\))')
 
 
 def rewrite(folder, name, find, replace, expected):
@@ -39,7 +42,10 @@ def main():
     rewrite(folder, PIXEL_SHADER, NORMAL_FIND, NORMAL_REPLACE, 1)
     for name in OFFSET_PIXEL_SHADERS:
         rewrite(folder, name, AXIS_RE, rf'rcp((globalScreenSize * {SCALE}).\1)', 2)
-    print(f'gtav_ssao_host_px: {len(VERTEX_SHADERS) + 1 + len(OFFSET_PIXEL_SHADERS)} shaders rewritten')
+    for name in DOWNSCALE_SHADERS:
+        rewrite(folder, name, DOWNSCALE_RE, rf'\1\2 / {SCALE}', 4)
+    print(f'gtav_ssao_host_px: {len(VERTEX_SHADERS) + 1 + len(OFFSET_PIXEL_SHADERS) + len(DOWNSCALE_SHADERS)} '
+          'shaders rewritten')
 
 
 if __name__ == '__main__':
