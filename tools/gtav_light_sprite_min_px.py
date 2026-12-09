@@ -2,6 +2,8 @@
 import argparse
 import os
 
+from gtav_ssao_host_px import VERTEX_SHADERS
+
 SHADER = 'vs_331009f785d2563b.hlsl'
 FIND = 'ps = GeneralParams1.x * r0.y;'
 REPLACE = 'ps = GeneralParams1.x / min(g_ResolutionScale, 1.0) * r0.y;'
@@ -12,7 +14,7 @@ def main():
     ap.add_argument('folder')
     folder = ap.parse_args().folder
     for name in os.listdir(folder):
-        if name.startswith('vs_') and name != SHADER:
+        if name.startswith('vs_') and name != SHADER and name not in VERTEX_SHADERS:
             os.remove(os.path.join(folder, name))
     path = os.path.join(folder, SHADER)
     text = open(path, encoding='utf-8').read()
