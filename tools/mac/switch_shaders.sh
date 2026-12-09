@@ -23,6 +23,7 @@ GTAV_HLSL_DUMP_VERTEX=1 BANJO_HLSL_DUMP_ONLY=1 "$EXE" "$DUMP" "$WORK/early_alpha
 "$PY" "$ROOT/tools/gtav_light_sprite_min_px.py" "$EARLY"
 [ "${GTAV_SSAO_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_ssao_host_px.py" "$EARLY"
 [ "${GTAV_PRECIP_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_precip_min_px.py" "$EARLY"
+[ "${GTAV_CABLE_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_cable_min_px.py" "$EARLY"
 "$PY" "$ROOT/tools/gtav_checker_pos.py" "$EARLY"
 [ "${GTAV_SHADOW_DITHER_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_shadow_blur_host.py" "$EARLY"
 [ "${GTAV_SHADOW_DITHER_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_shadow_dither_pos.py" "$EARLY"
