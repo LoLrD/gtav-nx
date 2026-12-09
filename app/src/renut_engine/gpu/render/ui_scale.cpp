@@ -14,6 +14,7 @@
 #include "renut_engine/gpu/render/ui_scale.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <unordered_map>
 
@@ -29,18 +30,24 @@
 #include "host_shaders/smaa_vs.spirv.h"
 #include "host_shaders/ui_depth_upscale_ps.spirv.h"
 #include "host_shaders/ui_upscale_bicubic_ps.spirv.h"
+#include "host_shaders/ui_upscale_easu_ps.spirv.h"
 #include "host_shaders/ui_upscale_ps.spirv.h"
+#include "host_shaders/ui_upscale_rcas_ps.spirv.h"
 #if defined(PLUME_DEKO3D)
 #include "host_shaders/smaa_vs.deko3d.h"
 #include "host_shaders/ui_depth_upscale_ps.deko3d.h"
 #include "host_shaders/ui_upscale_bicubic_ps.deko3d.h"
+#include "host_shaders/ui_upscale_easu_ps.deko3d.h"
 #include "host_shaders/ui_upscale_ps.deko3d.h"
+#include "host_shaders/ui_upscale_rcas_ps.deko3d.h"
 #endif
 #if defined(_WIN32)
 #include "host_shaders/smaa_vs.dxil.h"
 #include "host_shaders/ui_depth_upscale_ps.dxil.h"
 #include "host_shaders/ui_upscale_bicubic_ps.dxil.h"
+#include "host_shaders/ui_upscale_easu_ps.dxil.h"
 #include "host_shaders/ui_upscale_ps.dxil.h"
+#include "host_shaders/ui_upscale_rcas_ps.dxil.h"
 #endif
 
 namespace renut::gpu {
@@ -48,9 +55,34 @@ namespace renut::gpu {
 void HandOverBeforeWholeWriteLocked(HostSurface *surface);
 namespace {
 
+enum UpscaleShader : uint32_t { kBilinear, kBicubic, kEasu, kRcas, kUpscaleShaders };
+
+struct SharpenTarget {
+  std::unique_ptr<plume::RenderTexture> texture;
+  std::unique_ptr<plume::RenderTextureView> view;
+  std::unique_ptr<plume::RenderFramebuffer> framebuffer;
+  uint32_t slot = kInvalidDescriptor;
+  uint32_t width = 0, height = 0;
+  plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
+  plume::RenderTextureLayout layout = plume::RenderTextureLayout::UNKNOWN;
+
+  void Release() {
+    if (slot != kInvalidDescriptor)
+      Video::FreeTextureSlotLocked(slot);
+    slot = kInvalidDescriptor;
+    Video::RetireLocked(std::move(framebuffer));
+    Video::RetireLocked(std::move(view));
+    Video::RetireLocked(std::move(texture));
+    width = height = 0;
+    format = plume::RenderFormat::UNKNOWN;
+    layout = plume::RenderTextureLayout::UNKNOWN;
+  }
+};
+
 struct UiScalePass {
   bool failed = false;  // a shader could not be made: the HUD stays at the internal resolution
-  std::unique_ptr<plume::RenderShader> vs, ps[2];  // bilinear, bicubic (banjo_renut_upscale_filter)
+  std::unique_ptr<plume::RenderShader> vs, ps[kUpscaleShaders];
+  SharpenTarget sharpen;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines;  // by the target's format and filter
   // The UI target's framebuffer, for the surface and generation it was made for.
   const HostSurface *target = nullptr;
@@ -68,18 +100,20 @@ UiScalePass g_pass;
 
 plume::RenderPipeline *Pipeline(VideoState &s, plume::RenderFormat format, uint32_t filter) {
   UiScalePass &p = g_pass;
-  if (!p.ps[0]) {
+  if (!p.ps[kBilinear]) {
     if (!p.vs)
       p.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
-    p.ps[0] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_ps), "ui_upscale_ps");
-    p.ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_bicubic_ps), "ui_upscale_bicubic_ps");
-    if (!p.vs || !p.ps[0] || !p.ps[1]) {
+    p.ps[kBilinear] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_ps), "ui_upscale_ps");
+    p.ps[kBicubic] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_bicubic_ps), "ui_upscale_bicubic_ps");
+    p.ps[kEasu] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_easu_ps), "ui_upscale_easu_ps");
+    p.ps[kRcas] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_rcas_ps), "ui_upscale_rcas_ps");
+    if (!p.vs || !p.ps[kBilinear] || !p.ps[kBicubic] || !p.ps[kEasu] || !p.ps[kRcas]) {
       p.failed = true;
       RGPU_WARN("[renut] the upscale's shaders could not be made: the HUD stays at the internal resolution");
       return nullptr;
     }
   }
-  auto &pipeline = p.pipelines[uint32_t(format) << 1 | filter];
+  auto &pipeline = p.pipelines[uint32_t(format) << 2 | filter];
   if (!pipeline) {
     plume::RenderGraphicsPipelineDesc desc;
     desc.pipelineLayout = s.utility_layout.get();
@@ -136,6 +170,36 @@ plume::RenderPipeline *DepthPipeline(VideoState &s, plume::RenderFormat format) 
     pipeline->setName("renut UI depth upscale");
   }
   return pipeline.get();
+}
+
+bool MakeSharpenTarget(VideoState &s, SharpenTarget &t, uint32_t width, uint32_t height, plume::RenderFormat format) {
+  if (t.framebuffer && t.width == width && t.height == height && t.format == format)
+    return true;
+  t.Release();
+  t.texture = s.device->createTexture(plume::RenderTextureDesc::ColorTarget(width, height, format));
+  if (t.texture) {
+    t.texture->setName("renut UI upscale sharpen");
+    t.view = t.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(format));
+  }
+  if (t.view)
+    t.slot = Video::AllocateTextureSlotLocked();
+  if (t.slot != kInvalidDescriptor) {
+    Video::SetTextureSlotLocked(t.slot, t.texture.get(), t.view.get());
+    const plume::RenderTexture *colors[1] = {t.texture.get()};
+    t.framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(colors, 1, nullptr));
+  }
+  if (!t.framebuffer) {
+    t.Release();
+    static uint32_t logged = 0;
+    if (logged++ < 16)
+      RGPU_WARN("[renut] the upscale's sharpening target could not be made ({}x{}): FSR 1 without RCAS this frame",
+                width, height);
+    return false;
+  }
+  t.width = width;
+  t.height = height;
+  t.format = format;
+  return true;
 }
 
 }  // namespace
@@ -300,7 +364,8 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
       banjo::renut_gpu::CountUiUpscale(false);
     return false;
   }
-  const uint32_t filter = banjo::renut_gpu::UpscaleFilter() ? 1u : 0u;
+  const int32_t chosen = banjo::renut_gpu::UpscaleFilter();
+  const uint32_t filter = chosen == 2 ? kEasu : chosen == 1 ? kBicubic : kBilinear;
   plume::RenderPipeline *pipeline = Pipeline(s, surface->format, filter);
   if (!pipeline)
     return false;
@@ -321,12 +386,19 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
     if (!p.framebuffer)
       return false;
   }
+  const uint32_t source_width = surface->scale.Size(surface->width);
+  const uint32_t source_height = surface->scale.Size(surface->height);
+  const uint32_t width = ui->scale.Size(ui->width);
+  const uint32_t height = ui->scale.Size(ui->height);
+  const double stops = banjo::renut_gpu::UpscaleSharpness();
+  plume::RenderPipeline *rcas = filter == kEasu && stops >= 0.0 ? Pipeline(s, surface->format, kRcas) : nullptr;
+  const bool sharpen = rcas && MakeSharpenTarget(s, p.sharpen, width, height, surface->format);
   static const uint32_t kLabel = gpu_profile::Label("UI upscale");
   gpu_profile::Mark(s, kLabel);
   plume::RenderCommandList *cmd = s.command_list;
   // One barrier for both (plume's deko3d back end merges a call's transitions). The UI target is not cleared: the pass
   // writes every pixel, without blending and with the whole write mask (a partial one would read the target back).
-  plume::RenderTextureBarrier barriers[2];
+  plume::RenderTextureBarrier barriers[3];
   uint32_t count = 0;
   if (surface->layout != plume::RenderTextureLayout::SHADER_READ) {
     barriers[count++] = plume::RenderTextureBarrier(surface->texture.get(), plume::RenderTextureLayout::SHADER_READ);
@@ -336,13 +408,13 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
     barriers[count++] = plume::RenderTextureBarrier(ui->texture.get(), plume::RenderTextureLayout::COLOR_WRITE);
     ui->layout = plume::RenderTextureLayout::COLOR_WRITE;
   }
+  if (sharpen && p.sharpen.layout != plume::RenderTextureLayout::COLOR_WRITE) {
+    barriers[count++] = plume::RenderTextureBarrier(p.sharpen.texture.get(), plume::RenderTextureLayout::COLOR_WRITE);
+    p.sharpen.layout = plume::RenderTextureLayout::COLOR_WRITE;
+  }
   if (count)
     cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, barriers, count);
 
-  const uint32_t source_width = surface->scale.Size(surface->width);
-  const uint32_t source_height = surface->scale.Size(surface->height);
-  const uint32_t width = ui->scale.Size(ui->width);
-  const uint32_t height = ui->scale.Size(ui->height);
   UtilityPush push{};
   push.scale[0] = 1.0f / float(source_width);
   push.scale[1] = 1.0f / float(source_height);
@@ -353,12 +425,30 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
   cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
   cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
-  cmd->setFramebuffer(p.framebuffer.get());
+  cmd->setFramebuffer(sharpen ? p.sharpen.framebuffer.get() : p.framebuffer.get());
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
   cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
   cmd->setPipeline(pipeline);
   cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
   cmd->drawInstanced(3, 1, 0, 0);
+  if (sharpen) {
+    static const uint32_t kSharpenLabel = gpu_profile::Label("UI sharpen");
+    gpu_profile::Mark(s, kSharpenLabel);
+    const plume::RenderTextureBarrier read(p.sharpen.texture.get(), plume::RenderTextureLayout::SHADER_READ);
+    cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, &read, 1);
+    p.sharpen.layout = plume::RenderTextureLayout::SHADER_READ;
+    push.scale[0] = 1.0f / float(width);
+    push.scale[1] = 1.0f / float(height);
+    push.translate[0] = float(width);
+    push.translate[1] = float(height);
+    push.texture_index = p.sharpen.slot;
+    push.sampler_index = kPointClampSamplerSlot;
+    push.param0 = float(std::exp2(-stops));
+    cmd->setFramebuffer(p.framebuffer.get());
+    cmd->setPipeline(rcas);
+    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    cmd->drawInstanced(3, 1, 0, 0);
+  }
 
   ++ui->writes;  // banjo_renut_resolve_skip: the target changed
   // blur-nx (2026-11-18, the band at the top of the race at any internal height but the display's): the pass writes the
