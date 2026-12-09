@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/tools/mac/heavy_lock.sh"
+heavy_lock "console_build $(basename "$ROOT")"
 LOGS="$ROOT/out/console_build"
 cd "$ROOT"
 mkdir -p "$LOGS"

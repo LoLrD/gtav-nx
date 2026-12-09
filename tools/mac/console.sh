@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/tools/mac/heavy_lock.sh"
 CONSOLE_ENV="${CONSOLE_ENV:-$ROOT/tools/mac/console.env}"
 [ -f "$CONSOLE_ENV" ] && source "$CONSOLE_ENV"
 : "${SWITCH_IP:?SWITCH_IP is not set: write it to tools/mac/console.env}"
@@ -82,6 +83,7 @@ build_config() {
   done
 }
 build_cache() {
+  heavy_lock "console cache $(basename "$ROOT")"
   local lists=() samples=() merged=() packed=() recipes=() list
   [ -s "$CACHE/console_list.new.bin" ] && mv "$CACHE/console_list.new.bin" "$CACHE/console_list.bin"
   for list in "$ROOT/app/out/mac/pipeline_list.bin" "$CACHE/console_list.bin" "$ROOT"/out/console_lists/*.bin; do
