@@ -132,6 +132,13 @@ REXCVAR_DEFINE_BOOL(banjo_renut_vertex_finite, true, "Banjo/Enhancements",
                     "finite value: on the Xenos 0 times anything is 0, so they make no NaN there. Off, as Renut had it "
                     "(Viva Pinata's distant creatures draw dark)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// pgr4-nx (2026-12-07): see VertexHalvesOnePassOn.
+REXCVAR_DEFINE_BOOL(renut_vertex_halves_one_pass, true, "Renut",
+                    "Renut's renderer: a vertex stream whose elements are all copied with their 16-bit halves swapped "
+                    "back (and laid out as the guest's) converts in one pass straight into upload memory, as a stream "
+                    "of plain copies does, instead of element by element through a chunk and a copy out. The same "
+                    "bytes (the endian mode ^ 3). false: the chunked pass")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // vivapinata-nx (2026-11-04, e242c74b).
 REXCVAR_DEFINE_BOOL(vivapinata_edram_clear_overlap, true, "Banjo/Enhancements",
@@ -509,6 +516,14 @@ bool VertexFiniteOn() {
   static const bool on = REXCVAR_GET(banjo_renut_vertex_finite);
   return on;
 }
+extern int g_ab_off_plain;  // banjo_renut_tuning.h's (the in-run A/B's word)
+// pgr4-nx (2026-12-07, the census for phase 7: Ryujinx's menus convert ~80 % of their dynamic vertex bytes through one
+// layout whose every element swaps its 16-bit halves): ConvertVertices' one pass for a stream whose elements all swap
+// their halves (render/vertex_format.cpp). In-run A/B target 487.
+bool VertexHalvesOnePassOn() {
+  static const bool on = REXCVAR_GET(renut_vertex_halves_one_pass);
+  return on && g_ab_off_plain != 487;  // A/B 487
+}
 bool EdramClearOverlapOn() {
   static const bool on = REXCVAR_GET(vivapinata_edram_clear_overlap);
   return on;
@@ -521,21 +536,21 @@ bool MissingInputW1On() {
   static const bool on = REXCVAR_GET(keflings_renut_missing_input_w1);
   return on;
 }
-bool LoopConstantsOn() {
+bool LoopConstantsOn_slow_() {  // pgr4-nx (2026-12-09, the inlining pass): LoopConstantsOn inline in ultimate.h
   static const bool on = REXCVAR_GET(halo3_renut_loop_constants);
-  return on;
+  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsLoopConstantsOn, on);
 }
-bool UserClipPlaneOn() {
+bool UserClipPlaneOn_slow_() {  // pgr4-nx (2026-12-09): the hot part in ultimate.h
   static const bool on = REXCVAR_GET(rr6_user_clip_plane);
-  return on;
+  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsUserClipPlane, on);
 }
 bool XmaCacheGovernorOn() {
   static const bool on = REXCVAR_GET(blur_xma_cache_governor);
   return on;
 }
-bool IlomiloClipDisableOn() {
+bool IlomiloClipDisableOn_slow_() {  // pgr4-nx (2026-12-09, the inlining pass): the hot part in ultimate.h
   static const bool on = REXCVAR_GET(ilomilo_renut_clip_disable);
-  return on;
+  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsIlomiloClipDisable, on);
 }
 bool IlomiloRectDepthClampOn() {
   static const bool on = REXCVAR_GET(ilomilo_renut_rect_depth_clamp);
@@ -669,9 +684,9 @@ bool VertexReadableCheckOn() {
   static const bool on = REXCVAR_GET(dishonored_renut_vertex_readable_check);
   return on;
 }
-bool Clamp7e3On() {
+bool Clamp7e3On_slow_() {  // pgr4-nx (2026-12-09, the inlining pass): the hot part in ultimate.h
   static const bool on = REXCVAR_GET(dishonored_renut_clamp_7e3);
-  return on;
+  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsClamp7e3, on);
 }
 bool DmcWideAlphaOnRead() {  // dmc_devil-nx: only with the bias on the colour too (constant 927 is pushed only then)
   static const bool on = REXCVAR_GET(dmc_renut_target_wide_alpha) && TargetBiasRgbOn();

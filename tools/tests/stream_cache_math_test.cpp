@@ -92,6 +92,23 @@ int main() {
   Check(!RefusedRecently(1000, 999, 300), "memo: the frame count went back");
   Check(!RefusedRecently(1000, 1000, 0), "memo: no window");
 
+  // pgr4-nx (2026-12-07, renut_whole_written_backoff): the written streams' backoff. From 4 refusals: 8, 16, ... 128.
+  Check(renut::gpu::WrittenBackoffFrames(0, 4, 8, 128) == 0 && renut::gpu::WrittenBackoffFrames(3, 4, 8, 128) == 0,
+        "backoff: none under the streak");
+  Check(renut::gpu::WrittenBackoffFrames(4, 4, 8, 128) == 8, "backoff: the first wait at the streak");
+  Check(renut::gpu::WrittenBackoffFrames(5, 4, 8, 128) == 16 && renut::gpu::WrittenBackoffFrames(8, 4, 8, 128) == 128,
+        "backoff: doubling to the cap");
+  Check(renut::gpu::WrittenBackoffFrames(9, 4, 8, 128) == 128 &&
+            renut::gpu::WrittenBackoffFrames(0xFFFFFFFFu, 4, 8, 128) == 128,
+        "backoff: the cap holds (no overflow, a bounded loop)");
+  Check(renut::gpu::WrittenBackoffFrames(10, 4, 0, 128) == 0 && renut::gpu::WrittenBackoffFrames(10, 4, 8, 0) == 0,
+        "backoff: off with no first wait or no cap");
+  Check(renut::gpu::WrittenBackoffFrames(4, 4, 200, 128) == 128, "backoff: a first wait over the cap is the cap");
+  // RefusedRecently's window then: a 128-frame wait from frame 1000 ends at 1128.
+  Check(RefusedRecently(1000, 1127, renut::gpu::WrittenBackoffFrames(8, 4, 8, 128)) &&
+            !RefusedRecently(1000, 1128, renut::gpu::WrittenBackoffFrames(8, 4, 8, 128)),
+        "backoff: the wait as RefusedRecently's window");
+
   // Port 520: when the overlap check runs. 1 MB minimum, a 256 MB cap, 75 %, two minutes of pressure.
   const uint64_t KB = 1024, min = 1 * MB, pct = 75;
   const int64_t two_min = 3600;

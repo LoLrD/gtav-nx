@@ -2,6 +2,7 @@
  * @file    gpu/render/textures.cpp
  */
 #include "renut_engine/gpu/render/textures.h"
+#include "renut_engine/gpu/render/resolved_va_table.h"  // port 618
 #include "renut_engine/gpu/render/untile_row.h"  // port 530
 #include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
@@ -50,6 +51,32 @@
 // docs/deko3d-renderer-usf4.md section 6, measured on the console: 11.3 GB hashed every 10 s down to 0.7 GB, the render
 // thread 6.4 -> 2.8 ms a frame). On by default at the user's word (2026-12-01: "try and make most of them on by
 // default please"). See RefreshLinearLocked.
+// Port 614 (f3-nx v1.0.2, YottaImoto/F3NX 5c276b60, its textures.cpp of 2026-12-07): a depth resolve destination read
+// as 8_8_8_8 through its own address (the device's fetch constant giving another format than its header: Fallout 3
+// resolves its depth into a D24FS8 texture and its blur and depth of field read it as 8_8_8_8). Its words are what the
+// read wants (DepthWordsSource), as for another header over that memory; but at the same address the resolve destination
+// was dropped for "a fetch of other data" with its words, and the read got guest memory the resolve never wrote (the birth
+// scene's people blurred like the background, see-through). Now the read takes a slot of its own (address | 2), made
+// from the words by a copy (not the words' view: FNV-NX's console GPU stalled right after the first such read through
+// it, its 456df7cd), and the resolve destination stays. Exact: the 360 reads the memory the resolve wrote. false: the
+// destination dropped and the read made from guest memory, as before.
+REXCVAR_DEFINE_BOOL(f3_depth_resolve_own_address_read, true, "Renut",
+                    "A depth resolve destination read as 8_8_8_8 through its own address gets a texture of its own made "
+                    "from the resolve's words, and the destination stays (f3-nx). false: the destination dropped and "
+                    "the read made from guest memory, which the resolve never wrote")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// Port 628 (nier-nx 5b4f501f, 2026-12-08): a 2D colour resolve destination whose texture has mipmaps gets the texture's
+// levels, and a resolve into a level lands in that level (render/draw.cpp CopyResolveIntoLevelLocked). NieR's
+// luminance pyramid (512x512, levels 0-8, each drawn from the level above and resolved into its own) had one level: the
+// resolves into the others were dropped and each small level's draw read level 0's whole image (the exposure jumped,
+// the scene flickered). Only with banjo_renut_host_mips off (that key gives a destination host levels of its own, at
+// scales above 1x, rebuilt after every resolve). false: one level, as before.
+REXCVAR_DEFINE_BOOL(nier_resolve_dest_levels, true, "Renut",
+                    "A 2D colour resolve destination whose texture has mipmaps gets the texture's levels, so a resolve "
+                    "into a level lands in it (with banjo_renut_host_mips off; nier-nx). false: one level, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_BOOL(renut_static_linear_textures, true, "Renut",
                     "A linear (CPU-written) texture whose whole guest data hashed the same at 60 checks in a row is "
                     "checked by its sampled hash (its ends and eight spans) each frame and by its whole hash every "
@@ -596,6 +623,15 @@ struct LockRange {
 };
 LockRange g_lock_ranges[64];
 std::atomic<uint64_t> g_lock_serial{0};
+// pgr4-nx (2026-12-08): see LockedSinceCheck.
+REXCVAR_DEFINE_BOOL(renut_lock_scan_since, true, "Renut",
+                    "Renut's renderer: a texture's content check looks only at the lock ring's slots of the locks made "
+                    "since its last check, not all 64. Exact. In-run A/B 512")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool LockScanSinceOn() {
+  static const bool on = REXCVAR_GET(renut_lock_scan_since);
+  return on && banjo::renut_gpu::g_ab_off_plain != 512;
+}
 
 // Port 407: whether a lock since the texture's last check overlapped its guest extent; takes the current serial. A
 // lock more than 64 locks old is not seen (the ring is that long): its texture was checked since, or the sampled hash
@@ -606,6 +642,24 @@ bool LockedSinceCheck(HostTexture &t) {
     return false;
   const uint64_t seen = t.lock_seen;
   t.lock_seen = now;
+  // pgr4-nx (2026-12-08, the 16.5 ms goal; renut_lock_scan_since, A/B 512): only the slots of the serials since 'seen'
+  // (serial s is in slot s & 63; a slot holding another serial, or 0 while it is written, is one the whole scan skips
+  // too): a texture's first check after any lock read all 64 slots' atomics, at every texture's first check of a frame
+  // the game locked anything in. The same ranges are tested.
+  if (LockScanSinceOn()) {
+    for (uint64_t s = std::max<uint64_t>(seen, now >= 64 ? now - 64 : 0) + 1; s <= now; ++s) {
+      const LockRange &r = g_lock_ranges[s & 63];
+      if (r.serial.load(std::memory_order_acquire) != s)
+        continue;
+      const uint32_t first = r.first.load(std::memory_order_relaxed), end = r.end.load(std::memory_order_relaxed);
+      for (u32 i = 0; i < 2; ++i) {
+        const uint32_t a = t.sample_pages[i] << 12, n = t.sample_sizes[i];
+        if (n && a < end && first < a + n)
+          return true;
+      }
+    }
+    return false;
+  }
   for (const LockRange &r : g_lock_ranges) {
     const uint64_t serial = r.serial.load(std::memory_order_acquire);
     if (serial <= seen || serial > now)
@@ -708,6 +762,7 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
       }
     }
     banjo::renut_gpu::CountTextureCards(bytes, 0);
+    g_refresh_kind = 2;  // pgr4-nx (renut_steady_census): proven by the cards
     return t.last_hash;
   }
   const uint64_t hash = sampled ? SampleHash(fetch, t) : ContentHash(fetch, t);
@@ -1174,6 +1229,12 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   const uint32_t w = scale.Size((t.width + bs - 1) / bs * bs);
   const uint32_t h = scale.Size((t.height + bs - 1) / bs * bs);
   t.extra_levels = 0;
+  // Port 628 (nier_resolve_dest_levels): the guest's levels for a resolve destination, with host mips off.
+  static const bool dest_levels = REXCVAR_GET(nier_resolve_dest_levels);
+  if (dest_levels && render_target && host_levels && t.dimension == TextureDimension::Tex2D && !fetch.Stacked() &&
+      !banjo::renut_gpu::HostMipsOn())
+    t.mip_levels = std::max(1u, std::min({fetch.MaxMipLevel() + 1, size_levels,
+                                          32 - u32(std::countl_zero(std::max(w, h)))}));
   // banjo-nx (2026-10-21, banjo_renut_host_mips): off, no host levels at all (as at 1x and below).
   if (render_target && host_levels && t.dimension == TextureDimension::Tex2D && t.mip_levels == 1 &&
       State().texture_mip_ps && banjo::renut_gpu::HostMipsOn()) {
@@ -1970,6 +2031,7 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
     }
   }
   slot->gpu_written = true;
+  NoteResolvedTextureVa(texture_va);  // port 618 (f3_resolve_lock_readback; nothing while it is off)
   slot->uploaded = true;
   slot->used_frame = g_frame;
   HostTexture *&entry = g_resolve_targets[fetch.BasePage()];
@@ -2640,6 +2702,28 @@ void FlushTextureFillsLocked() {
   g_pending_fills.clear();
 }
 
+// Port 618 (f3-nx v1.0.1, YottaImoto/F3NX 5c276b60, its textures.cpp; f3_resolve_lock_readback, off): the header
+// addresses of the textures a resolve has written, for the game thread's lock check without the renderer's lock
+// (d3d/hooks/resource.cpp: a lock of one reads its texels back first): resolved_va_table.h's lock-free table.
+REXCVAR_DEFINE_BOOL(f3_resolve_lock_readback, false, "Renut",
+                    "A CPU lock of a texture a resolve has written reads the resolved image back into guest memory "
+                    "first, where the game reads it (Fallout 3's save thumbnails; f3-nx). Off: an early form was seen "
+                    "with objects floating after autosaves in Fallout 3, and the read waits for the GPU")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace {
+thumbnail::ResolvedVaTable<1024> g_resolved_vas;
+}  // namespace
+bool ResolveLockReadbackOn() {
+  static const bool on = REXCVAR_GET(f3_resolve_lock_readback);
+  return on;
+}
+void NoteResolvedTextureVa(u32 texture_va) {
+  if (ResolveLockReadbackOn())
+    g_resolved_vas.Note(texture_va);
+}
+bool MaybeResolvedTextureVa(u32 texture_va) { return ResolveLockReadbackOn() && g_resolved_vas.Maybe(texture_va); }
+void ForgetResolvedTextureVa(u32 texture_va) { g_resolved_vas.Forget(texture_va); }
+
 HostTexture *FindHostTextureLocked(u32 texture_va) {
   auto it = g_textures.find(texture_va);
   return it != g_textures.end() ? it->second.get() : nullptr;
@@ -2677,6 +2761,9 @@ uint32_t RawViewSlotLocked(HostTexture &t) {
 }
 
 void ReleaseHostTextureLocked(u32 texture_va) {
+  // Port 614: a texture's own-address depth read (its slot | 2) goes with it.
+  if (!(texture_va & 3))
+    ReleaseHostTextureLocked(texture_va | 2);
   auto it = g_textures.find(texture_va);
   if (it == g_textures.end())
     return;
@@ -2727,9 +2814,7 @@ void VertexTextureBarrierLocked() {
   g_gpu_writes_since_vertex_barrier = 0;
 }
 
-void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout layout) {
-  if (!texture || !texture->texture || texture->layout == layout)
-    return;
+void TransitionTextureSlowLocked(HostTexture *texture, plume::RenderTextureLayout layout) {  // (textures.h)
   ++g_layout_epoch;  // banjo-nx (2026-10-26)
   NoteGpuWriteLayoutLocked(layout);  // port 161 (banjo_deko3d_vertex_texture_barrier)
   if (IsDeko3D() && banjo::renut_gpu::Deko3DBarrierLeanOn() && ReadOnlyLayout(texture->layout) &&
@@ -2920,12 +3005,30 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     binding.lod_scale = resolved->extra_levels ? resolved->scale : RenderScale{};
     return binding;
   }
-  auto &slot = TextureSlot(as_stacked ? texture_va | 1 : texture_va);  // kameo-nx (2026-11-03)
   // A resolve destination sampled through a fetch constant that differs from
   // its header only in fields that leave the data alone (the mip range, say)
   // keeps what the resolve wrote.
-  if (slot && std::memcmp(slot->desc, desc, sizeof(desc)) != 0 &&
-      !(slot->gpu_written && SameDataOrTwin(slot->desc, desc)) && !SignsOnly(slot->desc, desc)) {  // sasrt-nx: SignsOnly
+  const auto other_data = [&](const HostTexture &t) {
+    return std::memcmp(t.desc, desc, sizeof(desc)) != 0 && !(t.gpu_written && SameDataOrTwin(t.desc, desc)) &&
+           !SignsOnly(t.desc, desc);  // sasrt-nx: SignsOnly
+  };
+  u32 slot_key = as_stacked ? texture_va | 1 : texture_va;  // kameo-nx (2026-11-03)
+  // Port 614 (f3_depth_resolve_own_address_read): the depth resolve destination at this address read as 8_8_8_8 through
+  // its words: a slot of its own (| 2), the destination kept. Texture headers are 4-byte aligned: bits 0 and 1 are free.
+  static const bool own_address_read = REXCVAR_GET(f3_depth_resolve_own_address_read);
+  if (own_address_read && !as_stacked && !(texture_va & 3)) {
+    const std::unique_ptr<HostTexture> &own = TextureSlot(texture_va);
+    if (own && own->gpu_written && own->words && other_data(*own) && DepthWordsSource(fetch) == own.get()) {
+      slot_key = texture_va | 2;
+      static uint32_t logged = 0;
+      if (logged++ < 8)
+        RGPU_INFO("[depth read] texture {:08X}: its depth resolve ({}x{}) read as 8_8_8_8 through its own address: the "
+                  "depth words, the resolve destination kept (f3_depth_resolve_own_address_read)", texture_va,
+                  own->width, own->height);
+    }
+  }
+  auto &slot = TextureSlot(slot_key);
+  if (slot && other_data(*slot)) {
     // banjo-nx (2026-10-18, the one-frame colour flashes): a texture only the GPU has the content of, thrown away for a
     // fetch constant that reads the memory otherwise; the new one is filled from guest memory, which the resolve never
     // wrote (zero: green through the game's colour encoding on deko3d; stale on Vulkan).
@@ -2940,7 +3043,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     }
     // port 168 (banjo_renut_texture_park): kept a while for its content's return
     if (Parkable(*slot)) {
-      ParkLocked(as_stacked ? texture_va | 1 : texture_va, slot);
+      ParkLocked(slot_key, slot);
     } else {
       Retire(*slot);
       slot.reset();
@@ -3050,8 +3153,11 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
   t.used_frame = g_frame;
 
   if (depth_source && !t.gpu_written) {
-    // banjo-nx (banjo_gpu_depth_words_view, package 28): the resolve's words themselves, not a copy.
-    if (const uint32_t words_slot = WordsViewSlot(t, *depth_source, swizzle); words_slot != UINT32_MAX) {
+    // banjo-nx (banjo_gpu_depth_words_view, package 28): the resolve's words themselves, not a copy. Port 614: a copy for
+    // the read through the resolve's own address (slot_key | 2; FNV-NX 456df7cd: its console's GPU stalled right after
+    // the first such read through the words' view).
+    if (const uint32_t words_slot = (slot_key & 2) ? UINT32_MAX : WordsViewSlot(t, *depth_source, swizzle);
+        words_slot != UINT32_MAX) {
       t.copied_resolve = 0;  // its own texture has not got them: copied in full if the view is not used later
       TransitionTextureLocked(depth_source->words.get(), plume::RenderTextureLayout::SHADER_READ);
       banjo::renut_gpu::CountDepthWords(true);
@@ -3092,7 +3198,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       // port 168 (banjo_renut_texture_park): a parked texture of this address with this content goes back in place of
       // an upload (the slot then holds it; bound again from the top, where its check of this frame is already done)
       if ((!t.uploaded || hash != t.content_hash) && hash &&
-          TakeParkedLocked(as_stacked ? texture_va | 1 : texture_va, slot, desc, hash))
+          TakeParkedLocked(slot_key, slot, desc, hash))
         return BindTextureLocked(texture_va, device_fetch, fx);
       if (!t.uploaded || hash != t.content_hash) {
         t.content_hash = hash;
@@ -3178,8 +3284,80 @@ uint32_t g_texture_page_epochs[kTextureEpochBuckets] = {};  // banjo-nx (2026-10
 uint64_t g_texture_bind_gen = 1;  // banjo-nx (2026-10-27, Phase A): textures.h
 uint32_t g_texture_va_epochs[kTextureEpochBuckets] = {};
 
+u32 g_refresh_kind = 0;  // pgr4-nx (2026-12-08): textures.h
+
+// pgr4-nx (2026-12-08, the 16.5 ms goal; renut_texture_check_ahead, A/B 513): a texture's content check (once a frame,
+// at its first use) read the texture's record and its guest extent's store cards and serial groups cold: 2.79 us a
+// slot against 0.59 for a memo answer, ~148k a 10 s in the console's Tokyo race (run e35_steady), ~4 % of the render
+// thread. A frame checks its textures in nearly the last frame's order, a few draws apart: each check is kept in this
+// frame's list (the record and its extent), and the check asks for the lines of the one that came after it in the
+// last frame's list (found by its place there, kept in the record: an order that shifts finds its place again at the
+// next check). Dense lists, read in order: no line is read to find what to ask for. Prefetches only.
+// Off by default: console e38 +0.6 % a draw (75 cycles, half a standard error), no gain shown, though 99.6 % of the
+// checks asked for ahead came next.
+REXCVAR_DEFINE_BOOL(renut_texture_check_ahead, false, "Renut",
+                    "Renut's renderer: the textures' content checks kept in their order a frame, and each check "
+                    "prefetches the record and store cards of the texture checked after it in the last frame. "
+                    "Prefetches only. In-run A/B 513 (off by default: no gain on the console)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace {
+struct CheckAhead {
+  HostTexture *t;
+  u32 pages[2], counts[2];
+};
+std::vector<CheckAhead> g_checks_now, g_checks_last;
+uint64_t g_checks_frame = 0;
+uint64_t g_check_ahead_asked = 0, g_check_ahead_met = 0;  // the 10 s line's: asked for, and the asked one checked next
+uint64_t g_checks_last_count = 0;  // the 10 s line's (read on another thread: not the vector's size)
+HostTexture *g_check_ahead_expect = nullptr;
+bool CheckAheadOn() {
+  static const bool on = REXCVAR_GET(renut_texture_check_ahead);
+  return on && banjo::renut_gpu::g_ab_off_plain != 513;
+}
+// After texture 't' was checked (its extent known): kept in this frame's list; the next one's lines asked for.
+void CheckAheadStep(HostTexture &t) {
+  if (g_checks_frame != g_frame) {
+    std::swap(g_checks_now, g_checks_last);
+    g_checks_now.clear();
+    g_checks_frame = g_frame;
+    g_checks_last_count = g_checks_last.size();
+  }
+  g_check_ahead_met += g_check_ahead_expect == &t;
+  const bool placed = t.check_order_frame + 1 == g_frame && t.check_order < g_checks_last.size() &&
+                      g_checks_last[t.check_order].t == &t;
+  const u32 next = placed ? t.check_order + 1 : UINT32_MAX;
+  t.check_order = u32(g_checks_now.size());
+  t.check_order_frame = g_frame;
+  const u32 pages0 = t.sample_sizes[0] ? (t.sample_sizes[0] + 4095u) >> 12 : 0u;
+  const u32 pages1 = t.sample_sizes[1] ? (t.sample_sizes[1] + 4095u) >> 12 : 0u;
+  g_checks_now.push_back({&t, {t.sample_pages[0], t.sample_pages[1]}, {pages0, pages1}});
+  g_check_ahead_expect = nullptr;
+  if (next < g_checks_last.size()) {
+    const CheckAhead &n = g_checks_last[next];
+    // (Addresses only: the record may be gone since; a prefetch of any address reads nothing.)
+    __builtin_prefetch(&n.t->gpu_written);
+    __builtin_prefetch(&n.t->hash_interval);
+    __builtin_prefetch(&n.t->checked_frame);
+    __builtin_prefetch(&n.t->sample_known);
+    for (u32 i = 0; i < 2; ++i)
+      if (n.pages[i] && n.counts[i])
+        PrefetchCardRange(n.pages[i], n.counts[i]);
+    g_check_ahead_expect = n.t;
+    ++g_check_ahead_asked;
+  }
+}
+}  // namespace
+std::string CheckAheadReport() {
+  const std::string out = fmt::format("texture checks asked for ahead (renut_texture_check_ahead, A/B 513): {}, {} of them "
+                                      "checked next; {} checks last frame",
+                                      g_check_ahead_asked, g_check_ahead_met, g_checks_last_count);
+  g_check_ahead_asked = g_check_ahead_met = 0;
+  return out;
+}
+
 bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, const BindEffects &fx) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kRefreshBinding);  // blur-nx (2026-11-17)
+  g_refresh_kind = 0;
   HostTexture *t = fx.transition[0];
   if (!t || fx.depth_source || fx.words_viewed || fx.handover_surface || fx.handover_image || fx.transition[1])
     return false;
@@ -3215,14 +3393,19 @@ bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, cons
   }
   t->checked_frame = g_frame;
   if (!fetch.Tiled()) {
+    g_refresh_kind = 1;
     RefreshLinearLocked(*t, fetch);
   } else {
+    g_refresh_kind = 3;  // (CheckedHash makes it 2 when the cards prove the bytes)
     const uint64_t hash = CheckedHash(fetch, *t, true);
     if (!t->uploaded || hash != t->content_hash) {
       t->content_hash = hash;
       t->uploaded = Upload(*t, fetch, false);
+      g_refresh_kind = 4;
     }
   }
+  if (CheckAheadOn())
+    CheckAheadStep(*t);  // pgr4-nx (A/B 513)
   return true;
 }
 

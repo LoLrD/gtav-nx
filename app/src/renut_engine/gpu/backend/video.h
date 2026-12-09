@@ -181,7 +181,10 @@ struct VideoState {
   // has for it: width, height, depth or layers; deko3d only, zeros elsewhere), and a count of the changes to it
   // (TextureSlotDimsLocked, render/draw.cpp's stacked layer counts and texel step sizes).
   std::vector<std::array<uint32_t, 3>> texture_slot_dims;
-  uint64_t texture_slot_dims_epoch = 0;
+  // (texture_slot_dims_epoch: g_texture_slot_dims_epoch since 2026-12-09)
+  // pgr4-nx (2026-12-08, A/B 503): per slot, whether its width and height are known and at most 16384 (the texel step
+  // words' test at scale code 0), kept with the sizes (TextureSlotDimsOk: one byte read instead of a call a word).
+  std::vector<uint8_t> texture_slot_dims_ok;
   std::vector<bool> sampler_slot_used;
   std::unique_ptr<plume::RenderTexture> null_texture;
   std::unique_ptr<plume::RenderTextureView> null_texture_view;
@@ -401,6 +404,9 @@ inline VideoState &State() {
   return s ? *s : StateSlow();
 }
 
+// pgr4-nx (2026-12-09): the slots' dims epoch (Video::TextureSlotDimsEpochLocked): moved by any slot's size change;
+// never reset (a new VideoState keeps counting), so a kept answer never meets an old number again.
+extern uint64_t g_texture_slot_dims_epoch;
 class Video {
 public:
   // UI thread. Creates the plume device, swapchain and renderer pipelines.
@@ -429,6 +435,9 @@ public:
   // and banjo_deko3d_latency_trim's 10 s report line (empty when off).
   static void NotePresentingSwap(uint64_t swap);
   static std::string LatencyTrimReport();
+  // pgr4-nx (2026-12-07, renut_present_cpu_acquire; backend/present.cpp): the render thread's waits at its presents, the
+  // 10 s line (atomics: any thread; empty with no present).
+  static std::string PresentWaitReport();
   // banjo-nx (2026-10-19, latency batch 3, renut_engine/display_sync.cpp): the guest presents so far, and whether the
   // GPU has finished the frame of the 'index'-th (1-based): 1 yes, 0 not yet, -1 unknown (no such present, or a back
   // end without fence copies). Any thread; PresentDone never waits.
@@ -454,8 +463,12 @@ public:
   // kick to the GPU, and the open list ends here when it holds enough draws. And a draw recorded into the open list.
   static void KickLocked();
   static void NoteDrawLocked();
-  static plume::RenderCommandList *CommandListLocked();
-  static UploadRing &UploadsLocked();
+  // pgr4-nx (2026-12-09, the inlining pass): both inline (State() is; they were calls into video.cpp).
+  static plume::RenderCommandList *CommandListLocked() { return State().command_list; }
+  static UploadRing &UploadsLocked() {
+    auto &s = State();
+    return s.uploads[s.frame];
+  }
 
   // blur-nx (2026-11-17, audit #4, blur_renut_texture_pool): a render-target image given back (reused once the in-flight
   // frames are done with it), and one of the same description taken from the pool (null: none there; make one).
@@ -473,7 +486,13 @@ public:
   // ssasr-nx (2026-12-01): slot's level-0 query size as the shaders' texture size buffer has it (3 words; zeros for a
   // slot out of range or off deko3d), and a count that changes whenever any slot's size does.
   static const uint32_t *TextureSlotDimsLocked(uint32_t slot);
-  static uint64_t TextureSlotDimsEpochLocked();
+  // pgr4-nx (2026-12-08, A/B 503): the slots' TextureSlotDimsOk bytes and their count (render thread; valid once the
+  // null textures are made).
+  static const uint8_t *TextureSlotDimsOkLocked(uint32_t &count);
+  // pgr4-nx (2026-12-09, the inlining pass): inline, g_texture_slot_dims_epoch (above the class): the fast draw's
+  // spec test called into video.cpp for it at every draw (152 bytes with State()'s guard; 563 measured
+  // -0.77 % for the call left out by another route).
+  static uint64_t TextureSlotDimsEpochLocked() { return g_texture_slot_dims_epoch; }
   // The bindless texture slots taken (freed ones count until the in-flight
   // frames are done with them).
   static uint32_t TextureSlotsInUseLocked();

@@ -744,3 +744,45 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   on offline sockets (overlapped receives and sends, getsockname, WSAWaitForMultipleEvents as Winsock has it), key
   events from any controller, the .opcm resampler twice as fast with the same samples and 4-8 channel streams, a
   split screen's clears kept to their viewport, and the translator's extra input sets as port switches (off).
+- Port 611 (pgr4-nx's finding) adds a census of the features that cost every draw and act on few games: a 10 s line
+  with what renut_edram_stencil and sasrt_gpu_skip_cull_both did since the start, zeros included, and
+  tools/acted_census.py, which reads every log of a game and says which never acted. The porting and rebasing prompts
+  turn those off in the game's toml (in ~140 of PGR4's console logs neither acted; off, they gave back ~1.4 % and
+  ~0.4 % of its render thread). Both stay on in the base.
+- Ports 612-623 (f3-nx, Fallout 3, audited and hardened): shaders multiply as the Xenos does (0 times anything is 0,
+  infinity and NaN too), on the Switch by the GPU's own FMZ mode at no cost (uam patch 14: the GLSL package as before,
+  the DKSH cache tag bnx7; F3NX's selects grew the package 8.2 % and the GPU code 6.4 %), an XMA loop's exit made by
+  the game during a decode kept, a depth resolve read in another format through its own address given its own texture
+  instead of guest memory, KeTlsGetValue straight from guest memory, the free-page search past whole runs of used
+  pages, three dynamic-resolution settings (defaults as before), save thumbnails read back from the GPU at the game's
+  lock (off; its note table's duplicate notes and weak hash fixed), FNV-NX's draws per command list (0: off), a 512 KB
+  read-ahead for Bink movies, L+R+ZL and a ZL+ZR+Right achievements combination as player-build keys, a port's hook to
+  convert another build's XEX at load, and hot copies of functions with tail calls.
+- Ports 624-637 (nier-nx, NieR, audited and hardened): vertex declarations a game builds in its own memory read from
+  there (the draws were dropped), every dropped draw counted, small resolves read back to guest memory at any level
+  (an exposure's luminance pyramid), resolves into a level above 0 no longer written over level 0 and, with host mips
+  off, written into their own level, a port's hook for the XDK's GpuLoadShaderConstantF4Pointer, the app's filters of
+  file reads and controller state, achievement ID 0, the SaltyNX overlay's "inf", the SDK translator's LOD variable,
+  the vertex kill pass by stage, the early-alpha tool's refused call and port 612's macros there, and the tools off
+  Windows.
+- Port 638 (the audit of ports 366-637): a crash with the command stage on when the EDRAM stencil (port 550) dropped
+  Zcull outside the recorder, that feature's per-draw hash map made an array, a switch read at every handle made read
+  once, version 2 DKSH cache records unpacked by the unlocked reads (they were read twice and unpacked under the
+  cache's lock), and a test that expected an old setting.
+- Ports 639-656 (pgr4-nx's second render-thread round, every change exact and measured on the console by in-run A/B,
+  audited and hardened): the whole-buffer bookkeeping of dynamic data, changed fields by word (NEON compares), the
+  pushed float constants by groups, one-pass half swaps, the present's CPU acquire, narrower spec answers, texture
+  fills by slot and a 4-way texture memo, fetch sections skipped when nothing changed, five small keeps under one key,
+  fetch cache families and contained copies first, tracked resolves skipped once covered, ring draw runs, mesh objects
+  proven by their own interval, kept targets unhanded, the deferred chain's full chunk check (the chain stays off),
+  the draw path's switches from one 128-byte table, and the store-card groups (the Switch only, guarded by the build,
+  a compare-and-swap gap fixed); the measured-slower items off.
+- Port 657: the porting and rebasing prompts remind the user to ask for PGO + LTO before a release build goes on
+  GitHub, and wait for the answer.
+- Ports 658-662 (pgr4-nx's third render-thread round, every change exact, measured on the console by in-run A/B,
+  audited and hardened): the inlining pass (hot table switches with their fills out of line, the draw path's small
+  helpers inline again, the record stream's cursor inline, the census scope empty when off), the switch table's
+  later batches, the spec keeps, the texture memo's match-first and second lines, the page serials' 256-page newest,
+  a delta chunk's one field from a table, the GPU profile's kept targets, the give-back list on its own line; one key
+  for the seven keeps that came without one (renut_draw_round3_keeps); the measured-slower items off; pgr4-nx's own
+  compare-and-swap card fix not taken (the base's port 655 already fixes it, for the Switch only).

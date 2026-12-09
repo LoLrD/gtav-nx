@@ -71,10 +71,25 @@ MACROS = MARKER + '''
 // 2026-11-11) for the generated tree too: only the pages whose cards Renut reads (its views 0xA0000000 and up and
 // 0x7F000000-0x7FFFFFFF, and the page in front of each), and the card byte written only when it is not zero yet (a
 // zero card is the result either way; the card lines stay shared between the cores).
+// pgr4-nx (2026-12-08, the card groups; rex/system/xmemory.h): a card written zeroes its line's group after it, behind
+// a store barrier (only when the card was not zero yet: the first store to the page since Renut set it). The asm reads
+// the card ("m") so that its zero is stored first, and clobbers no other memory.
+// Port 655 (the base): on the Switch only (on Windows the runtime, which holds the groups, is a DLL). REX_CARD_GROUPS
+// tells app/src/cpu/banjo_hot_guest.cpp that this tree's card marks write the groups: renut_card_groups acts only then
+// (a tree whose macros are older zeroes cards without their groups, which would then read as clean).
+#if defined(__SWITCH__)
+extern "C" unsigned char rex_card_groups[];
+#define REX_CARD_GROUPS 1
+#endif
 [[gnu::always_inline]] static inline void rex_card_gen_(uint8_t* base_, u32 page) {
   if (page - 0x9FFFFu <= 0x60000u || page - 0x7EFFFu <= 0x1000u) {
     u8* const card = (u8*)(base_ + page);
-    if (*card) *card = 0;
+    if (*card) {
+      *card = 0;
+#if defined(__SWITCH__)
+      __asm__ volatile("dmb ishst\\n\\tstrb wzr, [%1]" : : "m"(*card), "r"(rex_card_groups + (page >> 6)));
+#endif
+    }
   }
 }
 #define REX_CARD(ea) rex_card_gen_(base, ((u32)(ea)) >> 12)

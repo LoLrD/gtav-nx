@@ -1883,8 +1883,11 @@ AlgebraicOpt::tryADDToMADOrSAD(Instruction *add, operation toOp)
    if (src->getUniqueInsn() && src->getUniqueInsn()->bb != add->bb)
       return false;
 
+   // Base port 612 (uam patch 14): a zero-wins (dnz) MUL fuses too on Maxwell, whose FFMA has the same FMZ mode (the MAD
+   // keeps dnz, and drops the ADD's ftz: FMZ flushes denormals as well, and the two in one field is no encoding). Older
+   // chips keep the MUL and the ADD apart, as before.
    if (src->getInsn()->saturate || src->getInsn()->postFactor ||
-       src->getInsn()->dnz || src->getInsn()->precise)
+       (src->getInsn()->dnz && prog->getTarget()->getChipset() < NVISA_GM107_CHIPSET) || src->getInsn()->precise)
       return false;
 
    if (toOp == OP_SAD) {
@@ -1910,6 +1913,8 @@ AlgebraicOpt::tryADDToMADOrSAD(Instruction *add, operation toOp)
    add->op = toOp;
    add->subOp = src->getInsn()->subOp; // potentially mul-high
    add->dnz = src->getInsn()->dnz;
+   if (add->dnz)
+      add->ftz = 0;  // base port 612 (uam patch 14): FMZ in its place
    add->dType = src->getInsn()->dType; // sign matters for imad hi
    add->sType = src->getInsn()->sType;
 

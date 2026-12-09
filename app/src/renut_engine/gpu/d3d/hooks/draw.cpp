@@ -37,6 +37,7 @@
 #include "renut_engine/gpu/backend/queued.h"
 #include "renut_engine/gpu/backend/render_thread.h"
 #include "renut_engine/gpu/render/surfaces.h"
+#include "renut_engine/gpu/render/textures.h"  // port 618: NoteResolvedTextureVa
 #include "renut_engine/gpu/backend/video.h"
 #include "profiler/profiler.h"  // katamari-nx: the frame boundary at Present
 #include <atomic>
@@ -296,6 +297,11 @@ void Resolve(u32 device, u32 flags, const ClearRect *rect, u32 dest_texture, i32
              u32 clear_stencil, u32 parameters) {
   float color[4] = {0, 0, 0, 0};
   const bool has_color = color_va && ReadVector4(color_va, color);
+  // Port 618 (f3-nx v1.0.1, f3_resolve_lock_readback): the destination noted here, on the game's thread, when the resolve
+  // is issued: the render thread's note comes after the work queued before it, so a lock right after the resolve found
+  // the texture not noted yet (three saves of four in F3NX's logs). Nothing while the key is off.
+  if (dest_texture && dest_level == 0 && dest_slice == 0)
+    NoteResolvedTextureVa(dest_texture);
   if (IsRecordingCommandBuffer(device)) {
     RecordResolve(device, flags, rect, dest_texture, dest_x, dest_y, dest_level, dest_slice,
                   has_color ? color : nullptr, clear_z, clear_stencil);

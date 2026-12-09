@@ -15,7 +15,7 @@ import argparse
 import struct
 import sys
 
-TAG = b'uam110-sw8-bnx7\0'  # banjo_renut_deko3d.cpp kCacheTag (bnx5: port 521, uam patch 9; bnx6: port 535, uam patch 10)
+TAG = b'uam110-sw8-gta1\0'  # banjo_renut_deko3d.cpp kCacheTag (bnx5: port 521, uam patch 9; bnx6: port 535, uam patch 10)
 HEAD = struct.Struct('<4sI16sQQQQQQII')
 REC = struct.Struct('<QQ')
 AT_MASK = (1 << 40) - 1

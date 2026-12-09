@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <rex/memory/utils.h>
+#include <rex/platform.h>  // port 655: REX_PLATFORM_SWITCH (the card groups)
 #include <rex/ppc/func.h>  // PPCFunc type
 #include <rex/system/mmio_handler.h>
 #include <rex/thread/mutex.h>
@@ -70,11 +71,47 @@ class Memory;
 // DLL) passes the guest window's base (Memory::virtual_membase) to MarkStoreCardsAt instead.
 extern u8* g_store_cards;
 
+// pgr4-nx (2026-12-08, the user's 24.4 ms goal; the card groups): a byte for each 64 cards (one 64-byte card line),
+// indexed by the card's offset >> 6 (the cards end at 0xFFFFF: 0x4000 groups). A writer that zeroes a card zeroes its
+// group after it, behind a store barrier (the card's zero is visible before the group's); Renut reads a group instead of
+// its line's cards (render/draw.cpp, renut_card_groups): non-zero, no card of the line was written since Renut set the
+// group back to 1, which it does before it reads and sets the line's cards (a full barrier in between). Zero (written)
+// at start: Renut sets a group only after reading its cards.
+// Port 655 (the base): the Switch's only. On Windows the runtime is a DLL, whose data the app's code (the generated
+// tree's card marks, the hot copies, Renut) cannot name; there every writer marks its card as before and
+// renut_card_groups stays off (app/src/cpu/banjo_hot_guest.cpp: g_banjo_card_groups).
+#if REX_PLATFORM_SWITCH
+extern "C" u8 rex_card_groups[0x4000];
+
+// The groups of cards first..last (card offsets), after the cards' zeros: the barrier, then each group's zero.
+inline void MarkCardGroupsAfterCards(u32 first, u32 last) noexcept {
+#if defined(__aarch64__)
+  __asm__ volatile("dmb ishst" ::: "memory");
+#else
+  std::atomic_thread_fence(std::memory_order_release);
+#endif
+  for (u32 g = first >> 6; g <= (last >> 6); ++g) rex_card_groups[g] = 0;
+}
+#endif  // REX_PLATFORM_SWITCH
+
 inline void MarkStoreCardsAt(u8* cards, u32 guest_address, u32 length) noexcept {
   if (!cards || !length) return;
   const uint64_t end = uint64_t(guest_address) + length - 1;
   const u32 last = end > 0xFFFFFFFFull ? 0xFFFFFu : u32(end >> 12);
-  for (u32 page = guest_address >> 12; page <= last; ++page) cards[page] = 0;
+  // pgr4-nx (the card groups): a card written only when it is not zero yet (the result is the same zero), and the
+  // groups only when one was (a page Renut set back to 1 since): most calls write pages whose cards are zero already.
+  bool any = false;
+  for (u32 page = guest_address >> 12; page <= last; ++page) {
+    if (cards[page]) {
+      cards[page] = 0;
+      any = true;
+    }
+  }
+#if REX_PLATFORM_SWITCH
+  if (any) MarkCardGroupsAfterCards(guest_address >> 12, last);
+#else
+  (void)any;
+#endif
 }
 
 #if !REX_PLATFORM_SWITCH

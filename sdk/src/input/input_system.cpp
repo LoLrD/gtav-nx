@@ -15,7 +15,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>  // port 631
 #include <string>
+#include <utility>  // port 631: std::move
 #include <vector>
 
 #include <rex/dbg.h>
@@ -665,7 +667,28 @@ bool InputSystem::IsUserConnected(uint32_t user_index) {
   return !ids.empty();
 }
 
+// Port 631 (nier-nx c9c10752, 2026-12-08; LoLrD/nier-nx): an app's filter of the controller state the game reads (nier-nx
+// moves its options into the game's own Options menu and takes the buttons there). Called after every successful
+// GetState with the user index and the state, which it may change. None set (the default): nothing, as before.
+namespace {
+std::function<void(uint32_t, X_INPUT_STATE*)>& StateFilter() {
+  static std::function<void(uint32_t, X_INPUT_STATE*)> filter;
+  return filter;
+}
+}  // namespace
+
+void SetStateFilter(std::function<void(uint32_t user_index, X_INPUT_STATE* state)> filter) {
+  StateFilter() = std::move(filter);
+}
+
 X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+  const X_RESULT result = ReadState(user_index, out_state);
+  if (result == X_ERROR_SUCCESS && out_state && StateFilter())  // port 631
+    StateFilter()(user_index, out_state);
+  return result;
+}
+
+X_RESULT InputSystem::ReadState(uint32_t user_index, X_INPUT_STATE* out_state) {
   SCOPE_profile_cpu_f("hid");
   // banjo-nx (2026-10-19, input latency): the late input delay (first read after a Swap) and the latency probe.
   rex::latency::BeforeInputRead();

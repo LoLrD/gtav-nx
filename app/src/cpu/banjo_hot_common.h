@@ -121,7 +121,14 @@ struct WriteLog {
 [[gnu::always_inline]] inline void CardPage(uint8_t* base, uint32_t page) {
   if (page - 0x9FFFFu <= 0x60000u || page - 0x7EFFFu <= 0x1000u) {
     uint8_t* const card = base + page;
-    if (*card) *card = 0;
+    if (*card) {
+      *card = 0;
+      // pgr4-nx (2026-12-08, the card groups; rex/system/xmemory.h): the line's group zeroed after the card, behind a
+      // store barrier (renut_pch.h's rex_card_gen_).
+#if defined(__SWITCH__)  // port 655: the Switch's only (rex/system/xmemory.h)
+      __asm__ volatile("dmb ishst\n\tstrb wzr, [%1]" : : "m"(*card), "r"(rex::memory::rex_card_groups + (page >> 6)));
+#endif
+    }
   }
 }
 [[gnu::always_inline]] inline void Card(uint8_t* base, uint32_t addr, uint32_t len) {

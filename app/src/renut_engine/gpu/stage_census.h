@@ -71,6 +71,17 @@ inline uint64_t Now() {
 #endif
 }
 
+#if defined(RENUT_DIAG_CENSUS_OFF)
+// pgr4-nx (2026-12-09, the inlining pass): with the census compiled out, an empty Scope. The one below kept its on_
+// member (false), and GCC called its destructor out of line from FastDrawLocked and the texture path (92 bytes, 0.16 %
+// of PGR4's line-bench render thread on the console in e95) only to test it.
+class Scope {
+ public:
+  explicit Scope(Stage) {}
+  Scope(const Scope &) = delete;
+  Scope &operator=(const Scope &) = delete;
+};
+#else
 class Scope {
  public:
   explicit Scope(Stage s) : stage_(s), on_(On()) {
@@ -91,6 +102,7 @@ class Scope {
   bool on_;
   uint64_t start_ = 0;
 };
+#endif
 
 // The 10 s line ("stages: ..."), empty with the key off; resets the sums.
 std::string Report(double seconds);

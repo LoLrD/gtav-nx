@@ -111,45 +111,137 @@ inline uint32_t LastUsed(const std::vector<uint64_t>& bits, uint32_t first, uint
   }
 }
 
+// Port 616 (f3-nx v1.0.2, YottaImoto/F3NX 5c276b60, its page_bits.h): the first free (0) page in [first, last], or
+// kNone (past the words counts as used).
+inline uint32_t FirstFree(const std::vector<uint64_t>& bits, uint32_t first, uint32_t last) {
+  if (first > last) {
+    return kNone;
+  }
+  size_t word = first >> 6;
+  const size_t last_word = last >> 6;
+  if (word >= bits.size()) {
+    return kNone;  // past the end: used
+  }
+  const size_t max_word = std::min(last_word, bits.size() - 1);
+  uint64_t w = (~bits[word]) & (~0ull << (first & 63));
+  while (true) {
+    if (word == last_word) {
+      const uint32_t hi = last & 63;
+      w &= hi == 63 ? ~0ull : ((1ull << (hi + 1)) - 1);
+    }
+    if (w) {
+      return uint32_t(word * 64 + uint32_t(std::countr_zero(w)));
+    }
+    if (word == max_word) {
+      return kNone;
+    }
+    ++word;
+    w = ~bits[word];
+  }
+}
+
+// Port 616: the last free (0) page in [first, last], or kNone (past the words counts as used).
+inline uint32_t LastFree(const std::vector<uint64_t>& bits, uint32_t first, uint32_t last) {
+  if (first > last || bits.empty()) {
+    return kNone;
+  }
+  const uint32_t limit = uint32_t(std::min<uint64_t>(uint64_t(bits.size()) * 64 - 1, UINT32_MAX));
+  if (last > limit) {
+    last = limit;
+    if (first > last) {
+      return kNone;
+    }
+  }
+  size_t word = last >> 6;
+  const size_t first_word = first >> 6;
+  const uint32_t hi = last & 63;
+  uint64_t w = (~bits[word]) & (hi == 63 ? ~0ull : ((1ull << (hi + 1)) - 1));
+  while (true) {
+    if (word == first_word) {
+      w &= ~0ull << (first & 63);
+    }
+    if (w) {
+      return uint32_t(word * 64 + 63 - uint32_t(std::countl_zero(w)));
+    }
+    if (word == first_word) {
+      return kNone;
+    }
+    --word;
+    w = ~bits[word];
+  }
+}
+
 // The base page of `count` free pages in [low, high] (the run inside it), on the scan's alignment `stride` (pages),
 // as BaseHeap::AllocRange's linear scan finds it, or kNone. low <= high, count >= 1, stride >= 1.
+// Port 616 (f3-nx v1.0.2; heap_used_bitmap_skip_runs): `skip_used_runs` steps past a whole run of used pages at a used
+// page (FirstFree / LastFree, 64 pages a word) instead of to the next base after that page: a packed heap (top-down
+// physical memory, Fallout 3's loads) is crossed a word at a time. Every base it skips holds a used page, so the answer is
+// the same (tools/tests/heap_used_bitmap_test.cpp checks both forms against the scan). The stride's rounding is a mask
+// when it is a power of two. false: the steps as before.
 inline uint32_t FindFreeRun(const std::vector<uint64_t>& bits, uint32_t low, uint32_t high, uint32_t count,
-                            uint32_t stride, bool top_down) {
+                            uint32_t stride, bool top_down, bool skip_used_runs = true) {
   if (!count || !stride || high < low || uint64_t(count) > uint64_t(high) - low + 1) {
     return kNone;
   }
   const uint32_t max_base = high + 1 - count;
+  const bool pow2 = skip_used_runs && (stride & (stride - 1)) == 0;
+  const uint64_t mask = uint64_t(stride) - 1;
   if (top_down) {
     // The scan: from max_base rounded down to the stride, down to low; at a used page p of the range, on to the
-    // highest base whose range ends before p.
-    int64_t base = int64_t(max_base) - int64_t(max_base % stride);
+    // highest base whose range ends before p (port 616: before the run of used pages that ends at p, LastFree).
+    int64_t base = pow2 ? int64_t(max_base & ~uint32_t(mask)) : int64_t(max_base) - int64_t(max_base % stride);
+    const uint32_t min_end = low + count - 1;  // the end page of the lowest base
     while (base >= int64_t(low)) {
       const uint32_t p = FirstUsed(bits, uint32_t(base), uint32_t(base) + count - 1);
       if (p == kNone) {
         return uint32_t(base);
       }
-      if (p < count) {
-        return kNone;  // no base below p fits
+      if (!skip_used_runs) {
+        if (p < count) {
+          return kNone;  // no base below p fits
+        }
+        int64_t next = int64_t(p) - int64_t(count);
+        next -= next % stride;
+        base = next;
+        continue;
       }
-      int64_t next = int64_t(p) - int64_t(count);
-      next -= next % stride;
+      if (p <= min_end) {
+        return kNone;  // no base from low on ends before p
+      }
+      const uint32_t free_end = LastFree(bits, min_end, p - 1);
+      if (free_end == kNone) {
+        return kNone;  // every page from min_end to p is used: no base's last page is free
+      }
+      int64_t next = int64_t(free_end) + 1 - int64_t(count);  // >= low: free_end >= min_end
+      next = pow2 ? (next & ~int64_t(mask)) : (next - next % stride);
       base = next;
     }
     return kNone;
   }
-  if (low % stride) {
+  if (pow2 ? (low & mask) != 0 : (low % stride) != 0) {
     return kScan;
   }
   // The scan: from low up; at a used page p of the range, on to the next aligned base after it. The last used page of
-  // the range is the same answer sooner (every base up to it holds it).
+  // the range is the same answer sooner (every base up to it holds it); port 616: then past the run of used pages after
+  // it (FirstFree), whose pages no base can start on.
   uint64_t base = low;
   while (base <= max_base) {
     const uint32_t p = LastUsed(bits, uint32_t(base), uint32_t(base) + count - 1);
     if (p == kNone) {
       return uint32_t(base);
     }
-    const uint64_t next = (uint64_t(p) + 1 + stride - 1) / stride * stride;
-    base = next;
+    if (!skip_used_runs) {
+      base = (uint64_t(p) + 1 + stride - 1) / stride * stride;
+      continue;
+    }
+    if (uint64_t(p) + 1 > max_base) {
+      return kNone;
+    }
+    const uint32_t free_start = FirstFree(bits, p + 1, max_base);
+    if (free_start == kNone) {
+      return kNone;
+    }
+    base = pow2 ? ((uint64_t(free_start) + mask) & ~mask) : ((uint64_t(free_start) + stride - 1) / stride * stride);
   }
   return kNone;
 }

@@ -166,7 +166,7 @@ X_STATUS ObjectTable::FindFreeSlot(uint32_t *out_slot) {
   // taken), with the walk's count adjusted to match; a hint that is not usable starts from last_free_entry_ as before.
   uint32_t slot = last_free_entry_;
   uint32_t scan_count = 0;
-  const bool use_hint = REXCVAR_GET(kernel_handle_scan_hint);
+  static const bool use_hint = REXCVAR_GET(kernel_handle_scan_hint);  // port 638: read once (InitOnly), not per handle
   if (use_hint) {
     const uint32_t start = rex::system::util::ObjectSlotScanStart(scan_from_, last_free_entry_, table_capacity_);
     const uint32_t rank = rex::system::util::ObjectSlotScanRank(start, last_free_entry_, table_capacity_);

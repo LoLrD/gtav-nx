@@ -355,6 +355,87 @@ The work, in order
    Also the measurement tools for where the generated code's time goes: tools\codegen_census.py and
    tools\generated_code_census.py (they want a console profile: list them for the console step) and
    tools\loop_body_census.py, tools\arm_cost_census.py on the build.
+   n. The census of the features that cost every draw and act on few games (port 611; pgr4-nx's finding, 2026-12-08:
+      in ~140 of its console logs, menus, loads, races, the DLC and my own runs, neither acted, and off they gave back
+      ~1.4 % and ~0.4 % of its render thread). Every log says, every 10 s, what each did since the start: "[census]
+      acted since the start (tools/acted_census.py): renut_edram_stencil N (M skipped, K depth-only stencil draws);
+      sasrt_gpu_skip_cull_both N (P cull-both pipelines)", or "KEY off (why)" when it was not live in that run. Once
+      <CENSUS_SCENES> and the rest of the game's scenes have run in Ryujinx and on the console (the original
+      project's own console logs count: add their folders), run `python tools\acted_census.py <every
+      folder of this game's logs>` and write its lines in the table:
+      - NEVER ACTED: false in this game's toml (above its first table), with the log count in a comment.
+        - sasrt_gpu_skip_cull_both (port 82: a draw that culls both faces left out): off changes no pixel, as the draw
+          culls every face either way. banjo_renut_cull_both, which culls them as the 360 does, stays on.
+        - renut_edram_stencil (port 550: a depth target's stencil taken from the colour over the same EDRAM, FF
+          XIII-2's brightness histogram): the deko3d back end's only, so PC logs say "off (not deko3d)" and only
+          Ryujinx and console logs count. Off changes the picture of a scene that needs it (FF XIII-2's washed out
+          white over a few seconds of play), so a scene no log covers is the risk: name the scenes in the report. "the
+          case came up N times and did not fit its rule": off changes nothing in those logs, but tell me (this game
+          may need the rule widened).
+      - ACTED, even in one log: keep it on.
+      - NO EVIDENCE: not live in any log (only PC logs, or the key off): run <CENSUS_SCENES> in Ryujinx or on the
+        console first.
+      Logs from before port 611 count too: the cull-both total is in the old "[renut] untested GPU rows" line, and the
+      EDRAM stencil printed "[estencil]" lines only when it acted, so a deko3d log without one is taken as 0 with its
+      key assumed on. Run it again after the DLC, a new mode, or a base sync that adds a key to the line. Beautiful
+      Katamari (160 PC and Ryujinx logs, 63 of them deko3d, 2026-12-08): neither acted.
+      The original project may have turned either off already (pgr4-nx did, in its built-in settings): keep its choice
+      when this census agrees, and tell me when it does not.
+   o. The checks of ports 612-623 (2026-12-09; f3-nx's, Fallout 3). Write each line's numbers and verdict in the
+      table.
+      - Shaders multiply as the Xenos does (port 612, uam patch 14, renut_deko3d_uam_mul_zero_wins on): 0 times
+        anything is 0, infinity and NaN too, by Maxwell's own FMZ mode (no instruction more; the GLSL package as
+        before). The DKSH cache tag is uam110-sw8-bnx7: make the cache again, and the web installer needs its wasm uam
+        and lib/variants.js from this base. Whether the picture differs from the port's last build (black or
+        NaN-spotted surfaces, a blur that spreads dark blobs: fixed by it); a picture worse than before: the same
+        scene with renut_deko3d_uam_mul_zero_wins = false, and tell me.
+      - A save thumbnail, photo or any picture the game reads from a resolve on the CPU shows noise:
+        f3_resolve_lock_readback (port 618, off), then the picture and the game around the save (objects that move
+        after an autosave: off again).
+      - The render thread and the GPU taking turns in heavy frames on the console: fnv_deko3d_split_draws (port 619,
+        0), by an A/B of render-thread ms and fps.
+      - Dynamic resolution slow to follow a change of scene: banjo_renut_dynamic_down_s,
+        banjo_renut_dynamic_down_to_room and banjo_renut_dynamic_average_weight (port 617; F3NX: 0.5, true, 0.15).
+      - A player build: input_lr_dpad_menus = false, input_lr_zl_ab_lap = false, and input_achievements_zl_zr_right =
+        true when the game has achievements (port 621).
+      - A game whose disc dump needs its title update's executable: UserModule::SetXexConverter (port 622) can turn the
+        disc's into it at load (F3NX's f3_tu3_convert.cpp is an example; the patch made from the player's own files).
+      - The original project's own forms of these (FNV-NX's split, Bink read-ahead and scene-depth handoff, F3NX's):
+        keep its choices where the base's keys agree, and tell me where its form differs from the base's.
+   p. The checks of ports 624-637 (2026-12-09; nier-nx's, NieR). Write each line's numbers and verdict in the table.
+      - "Draw dropped: vertex declaration ... is not one the renderer knows" in a log: port 624 reads the game's own
+        declarations (renut_guest_declaration_read, on); "[declaration] the game's own declaration" lines say it did.
+        Lines still there: the declaration is not a D3D one; tell me with its words.
+      - A scene too bright or too dark, or an exposure that jumps, where the game measures it on the CPU: the
+        "[renut] level resolve readback" / "small resolve into ... not read back" lines (port 626) and the "resolve into
+        level" lines (ports 627-628, nier_resolve_dest_levels with banjo_renut_host_mips off).
+      - Materials, skies or effects with stale or zero constants, and the game calls the XDK's
+        D3DDevice_GpuLoadShaderConstantF4Pointer (find it in the code: a LOAD_ALU_CONSTANT packet, 0xC0022F00, built
+        from a constant buffer): one line in the hook list, RENUT_GPU_LOAD_SHADER_CONSTANTS_HOOK(sub_<address>);
+        (port 629).
+      - An achievement with ID 0 in the title data: listed and unlocked now (port 632).
+   q. The checks of ports 639-656 (2026-12-09; pgr4-nx's second render-thread round, PGR4). Write each line's numbers
+      and verdict in the table.
+      - After syncing, make the game's generated tree again (its codegen, then tools/post_codegen.py): its renut_pch.h
+        then defines REX_CARD_GROUPS and the store-card groups act (renut_card_groups, port 655; the Switch only). A
+        start-up line "renut_card_groups: off in this build" says the tree is older, or the build's card forms do not
+        zero the groups (BLUR_CARD_RUN_ALL_PAGES, REX_NX_CENSUS_ON). The 10 s line's "card checks by their groups N"
+        counts what they answered.
+      - The game draws from one device on one thread (the deltas line's "drawing since the start: 1 devices ..., 1
+        threads"): try banjo_renut_deferred_chain = true in its toml with the verifies on in the emulator (port 653's
+        full chunk check comes with it); keep it only with 0 differences.
+      - Any picture change against the build before: turn the round's keys off one at a time (ports 639-656 name them;
+        renut_draw_switch_table and renut_draw_small_keeps first) and tell me which one.
+   r. The checks of ports 658-662 (2026-12-09; pgr4-nx's third render-thread round and its inlining pass). Write each
+      line's numbers and verdict in the table.
+      - Any picture change against the build before: turn the round's keys off one at a time (ports 658-662 name them;
+        renut_draw_round3_keeps first, then renut_spec_held, renut_spec_table, renut_spec_stamps,
+        renut_key_spec_by_keep, the texture memo's and renut_page_serial_supers) and tell me which one.
+      - After adding anything to the draw path (FastDrawLocked and what it calls), list its out-of-line callees
+        (objdump -d over its range in the Switch ELF, the `bl` targets) against a console profile's samples: a table
+        switch or a small helper that became a call is paid by both halves of every A/B, so no A/B sees it. Make it
+        inline (RENUT_SWITCH_HOT for a table switch: the answer inline, the fill cold), as port 658 did.
+      - A game whose shipped toml has renut_gpu_profile on: renut_profile_mark_kept (port 662) matters there.
    Run a's census run (CG-13 and the rest) again after any large change to the code generation, and note in the report
    which forms are on.
 7. Hot functions, by the base's optimising-functions.md: machine-optimise every function the game's profiles sample (the
@@ -384,6 +465,7 @@ The work, in order
      never committed, uploaded or shared. Record each kind's size before and after, and the decode's cost.
 9. PGO + LTO: the original project's profile does not fit the new code (and a compile-time switch from step 6 needs a
    new one too). Leave the tree ready for an instrumented build and my console session (building.md), and say so.
+   Before a release goes on GitHub, remind me of this step (Rules).
 10. A package for my console, built and checked in Ryujinx:
    - the NRO in the same folder and under the same name as the last release (<PLAYER_FILES>), so a player's install
      keeps working
@@ -418,6 +500,9 @@ Rules
   anything outside this port's own folders.
 - TOML: a key appended at the end of a file lands in its last table ([input_p2]); put top-level keys above the first
   table.
+- A release on GitHub: when I ask for a release build to go on GitHub (a tagged release, its NRO, its installer
+  page), first remind me to ask you for PGO + LTO (step 9), which makes the build much faster on the console, and
+  wait for my answer. Ship a build without it only if I say so after the reminder.
 - No downloads, no system or firewall setting changes, no git push without my say. Never commit a manifest with local
   paths in it, or anything from the game. Before anything is published, check it for personal details (names, email
   addresses, home or user paths, home-network addresses): commits use my GitHub noreply address.

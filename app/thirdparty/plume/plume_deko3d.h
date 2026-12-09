@@ -475,6 +475,10 @@ namespace plume {
     };
 
     struct Deko3DCommandSemaphore : RenderCommandSemaphore {
+        // pgr4-nx (2026-12-07, Deko3DAcquireImageOnCpu): a swap chain image taken on the CPU; the queue waits for its
+        // fence at the next submission that waits on this semaphore (executeCommandLists), whichever thread makes it.
+        DkFence fence{};
+        bool pending = false;
     };
 
     struct Deko3DFramebuffer : RenderFramebuffer {
@@ -1078,6 +1082,11 @@ namespace plume {
     void Deko3DSetStorageImage(RenderDescriptorSet *set, uint32_t descriptorIndex, const RenderTexture *texture);
     void Deko3DBindComputeImage(RenderCommandList *commandList, uint32_t binding, const RenderDescriptorSet *set,
                                 uint32_t descriptorIndex);
+    // pgr4-nx (2026-12-07, pgr4_present_cpu_acquire): the swap chain's next image taken without the queue
+    // (dkSwapchainAcquireImage, the CPU half of dkQueueAcquireImage), so the calling thread need not own the queue; the
+    // queue waits for the image's fence at the next submission that waits on 'semaphore' (executeCommandLists), in the
+    // queue order dkQueueAcquireImage's wait had when made just before that submission. False when no image was given.
+    bool Deko3DAcquireImageOnCpu(RenderSwapChain *swapChain, RenderCommandSemaphore *semaphore, uint32_t *textureIndex);
     // ssasr-nx (2026-12-01, the Sunshine Tour shader work): a pixel shader's preshader program (Deko3DShaderUsage::
     // preProgram; null when it has none). Its words: Deko3DPreSlot (a slot's start: arg 0 a float result, 1 a 32-bit
     // integer or bool) or an operation, the opcode in bits 0-7 and its argument in bits 8-31 (P: register << 2 | the
@@ -1331,7 +1340,9 @@ namespace plume {
     extern std::atomic<int> g_deko3dProvisionalPipelines;
     extern bool g_deko3dProvisionalCount;
     void Deko3DSetProvisionalCount(bool on);
-    inline bool Deko3DRefreshPipeline(RenderPipeline *pipeline) {
+    // pgr4-nx (2026-12-09, the inlining pass): always inline (GCC called it out of line from FastDrawLocked: 76
+    // bytes, 0.44 % of PGR4's line-bench render thread in e95).
+    [[gnu::always_inline]] inline bool Deko3DRefreshPipeline(RenderPipeline *pipeline) {
         if (g_deko3dProvisionalCount && g_deko3dProvisionalPipelines.load(std::memory_order_relaxed) == 0)
             return false;  // none is provisional: the answer the pipeline's flag would give
         auto *p = static_cast<Deko3DPipeline *>(pipeline);

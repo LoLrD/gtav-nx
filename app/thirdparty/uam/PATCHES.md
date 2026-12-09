@@ -109,6 +109,22 @@ Every change to upstream files is marked `SwitchWakerHD patch N`.
    independent instruction moved between two others), so the flag changes the code's order, not its result: OFF by
    default (key `banjo_deko3d_uam_dual_issue_pass`, true), its own DKSH cache file when set.
 
+14. **Every float multiply in the Xenos' rule** (base port 612, 2026-12-09, from f3-nx's shader multiply;
+   `mesa-imported/codegen/nv50_ir_from_tgsi.cpp` `Source::scanSource`, `nv50_ir_peephole.cpp`
+   `AlgebraicOpt::tryADDToMADOrSAD`, `nv50_ir_emit_gm107.cpp` `emitFMZ`): the Xenos multiplies as Shader Model 3 does, 0
+   times anything is 0 (infinity and NaN too). Gallium Nine's TGSI_PROPERTY_MUL_ZERO_WINS path was already here: with
+   `mul_zero_wins` every f32 MUL, MAD, FMA, DP2-4, LRP and DST gets `dnz`, which Maxwell's FMUL and FFMA carry as their
+   FMZ mode at no cost. It is now set for every shader unless banjo flag 536870912 asks for IEEE products (key
+   `renut_deko3d_uam_mul_zero_wins`, true), and XenosRecomp writes plain products for deko3d (F3NX's compare and select a
+   product grew Katamari's GLSL package 8.2 % and its compiled code 6.4 %: 4,957,440 -> 5,272,320 DKSH bytes; with this,
+   4,957,440 both ways, 188 of 195 shaders differing only in FMZ bits). Two fixes with it: a dnz MUL now fuses with its
+   ADD into a MAD on GM107 and later (the old guard is for chips whose MAD has no such mode; without it a shader could
+   have more instructions than with IEEE products), the MAD dropping the ADD's ftz; and `emitFMZ` writes FMZ (2) when
+   dnz is set, not dnz << 1 | ftz (3 is no mode of the field). The DKSH cache tag becomes `uam110-sw8-bnx7`: the deko3d
+   GLSL is the same text as before, so a cache compiled with IEEE products would otherwise still be loaded. Test:
+   `tools/tests/uam_mul_zero_wins_test.py <uam.exe>` compiles five shaders both ways and reads the final IR
+   (`UAM_IR_DEBUG=1`): every product dnz by default, none with the flag, the same instruction count, other DKSH bytes.
+
 Check: `uam_dksh_test` (`-DWWHD_UAM_TEST=ON`) compiles a directory of GLSL files in one process and
 compares the DKSH bytes with reference files written by the `uam` tool (target `uam_tool`), one
 process per shader.

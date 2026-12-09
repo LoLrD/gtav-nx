@@ -3,8 +3,14 @@
 База: `~/work/gtav/ref/renut-base`. Порт начат с коммита 4c76f1c (2026-12-05, «Ports 554-561: watchdogs-nx's and
 me2a-nx's fixes and speed-ups, hardened», d3987a0a).
 
-Точка синхронизации: abdebe5b (2026-12-08, «Ports 601-610: kanelynch-nx's fixes and optimisations; exact PulseEvent
-stays per game»), порты 562-610 взяты 2026-12-08.
+Точка синхронизации: 4e6a2970 (2026-12-09, «Ports 658-662: pgr4-nx's third render-thread round»), порты 611-662 взяты
+2026-12-09 (порты 562-610 — 2026-12-08). Метка кэша DKSH у нас своя, `uam110-sw8-gta1` (`banjo_renut_deko3d.cpp`
+`kCacheTag`, `tools/deko3d_cache_index.py`, `tools/deko3d_variant_cache.py`): у базы с порта 612 `bnx7`, у нас `bnx7`
+уже значила свою правку uam (dFdy без переворота окна, `a573735f`), а теперь в нашем uam и она, и патч 14. Новая
+метка базы при следующей синхронизации — снова своя, не базы. Транслятор у нас по умолчанию пишет обычные умножения
+(`RENUT_RECOMP_XENOS_MUL` не задан — как `0`; у базы по умолчанию макросы `renutXMul`/`renutXDot`): наши правки HLSL для
+GTA V (`tools/gtav_*.py`) ищут текст обычных умножений. Правило Xenos на Switch всё равно действует — его даёт uam с
+патчем 14 (FMZ на каждом умножении, `renut_deko3d_uam_mul_zero_wins`); на Маке умножения IEEE, как до 612.
 
 Следующие порты базы — по одному коммиту базы, от старого к новому. Для каждого коммита `<C>`:
 
