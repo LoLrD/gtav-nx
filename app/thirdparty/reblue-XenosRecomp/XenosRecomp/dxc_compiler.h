@@ -3,6 +3,7 @@
 struct DxcCompiler
 {
     IDxcCompiler3* dxcCompiler = nullptr;
+    IDxcUtils* dxcUtils = nullptr;
 
     DxcCompiler();
     ~DxcCompiler();
@@ -11,4 +12,8 @@ struct DxcCompiler
     // (no -fvk-invert-y).
     IDxcBlob* compile(const std::string& shaderSource, bool compilePixelShader, bool compileLibrary, bool compileSpirv,
                       bool deko3d = false);
+
+private:
+    IDxcBlob* compileUncached(const std::string& shaderSource, bool compilePixelShader, bool compileLibrary,
+                              bool compileSpirv, bool deko3d);
 };
