@@ -21,6 +21,11 @@ TEXEL_DEFINE_REPLACE = rf'#define TexelSize (g_C(\1) * float4(1.0 / {BLIT_SCALE}
 SCREEN_TEXEL_RE = re.compile(r'globalScreenSize\.([zw]+)\b')
 SCREEN_SIZE_RE = re.compile(r'globalScreenSize\.[xyzw]*[xy]')
 SCREEN_SCALE = 'min(g_ResolutionScale, 1.0)'
+WATER_SHADER = 'ps_5a4e1488e8b6fb6a.hlsl'
+WATER_SCALE = 'min(renutTextureScale(LinearSampler_Texture2DDescriptorIndex), 1.0)'
+WATER_TAP_RE = re.compile(r'(tfetch2D\(LinearSampler_Texture2DDescriptorIndex, \(LinearSampler_SamplerDescriptorIndex \+ 2\), '
+                          r'r\d+\.xy, )(float2\(-?0\.5, -?0\.5\))')
+WATER_TAPS = 2
 
 
 def rewrite(folder, name, edit):
@@ -48,6 +53,13 @@ def blit(name, text):
     return text
 
 
+def water(name, text):
+    text, taps = WATER_TAP_RE.subn(rf'\1\2 / {WATER_SCALE}', text)
+    if taps != WATER_TAPS:
+        raise SystemExit(f'gtav_bilinear_host: {name}: {taps} taps, {WATER_TAPS} expected')
+    return text
+
+
 def main():
     ap = argparse.ArgumentParser(description="GTA V: hand-made bilinear filters on the host's texel grid")
     ap.add_argument('folder')
@@ -56,7 +68,8 @@ def main():
         rewrite(folder, name, hdr)
     for name in BLIT_SHADERS:
         rewrite(folder, name, blit)
-    print(f'gtav_bilinear_host: {len(HDR_SHADERS) + len(BLIT_SHADERS)} shaders rewritten')
+    rewrite(folder, WATER_SHADER, water)
+    print(f'gtav_bilinear_host: {len(HDR_SHADERS) + len(BLIT_SHADERS) + 1} shaders rewritten')
 
 
 if __name__ == '__main__':
