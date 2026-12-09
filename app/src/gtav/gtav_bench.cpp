@@ -52,6 +52,7 @@ REX_EXTERN(sub_82CEBDE8);
 REX_EXTERN(sub_82C871C0);
 REX_EXTERN(sub_82C76970);
 REX_EXTERN(sub_82C76A08);
+REX_EXTERN(sub_82C76EB0);
 REX_EXTERN(sub_82CF0ED8);
 REX_EXTERN(sub_82C77D10);
 REX_EXTERN(sub_82C77D60);
@@ -393,6 +394,11 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     Call(ctx, base, sub_82C76970, {F(heading)});
     Call(ctx, base, sub_82C76A08, {F(pitch), F(1.0f)});
     REXLOG_INFO("[controls] cam heading {:.1f} pitch {:.1f}", heading, pitch);
+  } else if (cmd == "camview") {
+    uint32_t mode = 1;
+    in >> mode;
+    Call(ctx, base, sub_82C76EB0, {mode});
+    REXLOG_INFO("[controls] camview {}", mode);
   } else if (cmd == "tp") {
     float x = 0, y = 0, z = 0, heading = 0;
     in >> x >> y >> z;
