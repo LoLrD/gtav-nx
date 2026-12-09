@@ -2123,8 +2123,10 @@ HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_
   if (!desc || FindHostSurfaceLocked(surface_va) != depth)
     return depth;
   const uint32_t min_width = std::max(width, depth->width), min_height = std::max(height, depth->height);
-  RGPU_INFO("Depth target {:08X}: {}x{} grown to {}x{}, the colour target over it (rr6_depth_covers_colour)", surface_va,
-            depth->width, depth->height, min_width, min_height);
+  const auto bound_key = g_surface_keys.find(surface_va);
+  RGPU_INFO("Depth target {:08X}: {}x{} grown to {}x{}, the colour target over it (rr6_depth_covers_colour; key {:016X}, "
+            "{} targets, {} kept unused)", surface_va, depth->width, depth->height, min_width, min_height,
+            bound_key != g_surface_keys.end() ? bound_key->second : 0, g_targets.size(), g_unused_targets.size());
   RetireTarget(*depth);
   ++g_surface_epoch;
   ++g_sasrt_table_epoch;  // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54)
