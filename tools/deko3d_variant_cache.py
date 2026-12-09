@@ -853,6 +853,12 @@ def main():
     ap.add_argument('--sasrt-guess', action='store_true',
                     help='sasrt-nx (2026-11-08): each listed pipeline also with the third round\'s guessable key words '
                          '(constant 932 = 5, the register cap of the listed pixel shaders): lists made before them')
+    ap.add_argument('--keep', action='append', default=[],
+                    help="a cache (the console's own) whose variants that no --merge cache has are merged and survive "
+                         "--prune: what the console compiled because the lists did not predict it")
+    ap.add_argument('--keep-list', default=None,
+                    help='a file of the variant keys kept so far (hex, one a line): they survive --prune while the '
+                         'cache has them; rewritten with the keys kept now')
     ap.add_argument('--prune', action='store_true',
                     help='keep only the variants of these lists (a merged cache gives its compiled code, not its other '
                          'entries): for a package')
@@ -1154,6 +1160,14 @@ def main():
     entries = {}
     for path in a.merge:
         entries.update(read_cache(path))
+    kept = set()
+    if a.keep_list and os.path.isfile(a.keep_list):
+        kept = {int(line, 16) for line in open(a.keep_list) if line.strip()}
+    for path in a.keep:
+        fresh = {k: v for k, v in read_cache(path).items() if k not in entries}
+        entries.update(fresh)
+        kept |= set(fresh)
+        print(f"deko3d_variant_cache: {path}: {len(fresh)} variants the merged caches did not have, kept")
     if a.dry_run:
         known = sum(1 for key in entries if key in todo)
         print(f'deko3d_variant_cache: {lines} pipelines, {len(todo)} stage variants, {missing} stages without GLSL; '
@@ -1177,7 +1191,12 @@ def main():
             if (i + 1) % 200 == 0:
                 print(f'  {i + 1}/{len(work)}', flush=True)
     if a.prune:
-        entries = {k: v for k, v in entries.items() if k in todo}
+        entries = {k: v for k, v in entries.items() if k in todo or k in kept}
+    if a.keep_list:
+        kept &= set(entries)
+        with open(a.keep_list, 'w') as f:
+            f.writelines(f'{k:016X}\n' for k in sorted(kept))
+        print(f'deko3d_variant_cache: {len(kept)} kept variants -> {a.keep_list}')
     dict_bytes = open(a.dksh_dict, 'rb').read() if a.dksh_dict else None
     size = write_cache(a.out, entries, dict_bytes, a.dksh_level, a.jobs)
     print(f'deko3d_variant_cache: {len(entries)} variants, {size >> 10} KB -> {a.out} ({failed} failed'

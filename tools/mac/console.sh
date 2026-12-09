@@ -50,6 +50,7 @@ note_uploaded() {
   mv "$UPLOADED.new" "$UPLOADED"
 }
 listed() { grep -qx "$1" "$TOML/names.txt"; }
+console_size() { awk -v name="$1" '$1 == name { print $2 }' "$TOML/sizes.txt"; }
 rename() {
   curl -sS ${MODE[@]+"${MODE[@]}"} --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$FTP_BASE$SD_DIR/" -Q "RNFR $SD_DIR/$1" -Q "RNTO $SD_DIR/$2" -l -o /dev/null || true
   names | grep -qx "$2" || { echo "rename of $1 to $2 failed" >&2; exit 1; }
@@ -61,6 +62,10 @@ fetch_inputs() {
   rm -f "$CACHE/console_list.new.bin"
   if [ "$1" = cache ] && listed pipeline_list.bin; then
     get+=(--max-time 600 "$FTP_BASE$SD_DIR/pipeline_list.bin" -o "$CACHE/console_list.new.bin" ::)
+  fi
+  if [ "$1" = cache ] && listed deko3d_shaders.bin &&
+    [ "$(console_size deko3d_shaders.bin)" != "$(stat -f%z "$CACHE/deko3d_shaders.bin" 2> /dev/null || echo 0)" ]; then
+    get+=(--max-time 900 "$FTP_BASE$SD_DIR/deko3d_shaders.bin" -o "$CACHE/console.bin" ::)
   fi
   batch ${get[@]+"${get[@]}"}
 }
@@ -77,22 +82,21 @@ build_config() {
   done
 }
 build_cache() {
-  local lists=() samples=() merged=() packed=() list cache
+  local lists=() samples=() merged=() packed=() keep=(--keep-list "$CACHE/console_kept.txt") list
   [ -s "$CACHE/console_list.new.bin" ] && mv "$CACHE/console_list.new.bin" "$CACHE/console_list.bin"
   for list in "$ROOT/app/out/mac/pipeline_list.bin" "$CACHE/console_list.bin" "$ROOT"/out/console_lists/*.bin; do
     [ -f "$list" ] || continue
     lists+=(--list "$list")
     samples+=(--sample "$list")
   done
-  for cache in "$CACHE/console.bin" "$CACHE/deko3d_shaders.bin"; do
-    [ -f "$cache" ] && merged+=(--merge "$cache")
-  done
+  [ -f "$CACHE/deko3d_shaders.bin" ] && merged+=(--merge "$CACHE/deko3d_shaders.bin")
+  [ -f "$CACHE/console.bin" ] && keep+=(--keep "$CACHE/console.bin")
   [ -f "$CACHE/deko3d_shaders.dict" ] && packed=(--dksh-dict "$CACHE/deko3d_shaders.dict")
   python3 "$ROOT/tools/deko3d_variant_predict.py" "${samples[@]}" --table "$CACHE/shader_cache_deko3d.cpp" \
     --glsl "$CACHE/glsl_opt" --out "$CACHE/predicted.txt"
   python3 "$ROOT/tools/deko3d_variant_cache.py" "${lists[@]}" --predicted "$CACHE/predicted.txt" \
     --predicted-min-score 0 --shipped-only --generic --code-copy 4:6 --res-copies --res-odd-heights --prune \
-    ${merged[@]+"${merged[@]}"} ${packed[@]+"${packed[@]}"} --out "$CACHE/deko3d_shaders.new.bin"
+    ${merged[@]+"${merged[@]}"} "${keep[@]}" ${packed[@]+"${packed[@]}"} --out "$CACHE/deko3d_shaders.new.bin"
   mv "$CACHE/deko3d_shaders.new.bin" "$CACHE/deko3d_shaders.bin"
 }
 cache_part() {
