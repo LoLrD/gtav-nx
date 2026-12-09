@@ -18,4 +18,4 @@ if [ ! -f "$BUILD/CMakeCache.txt" ]; then
     "-DBANJO_GLSLANG_VALIDATOR=$ROOT/out/glslang/StandAlone/glslangValidator" -DBANJO_DEKO3D_HOST_SHADERS_HOST=ON \
     -DCMAKE_CXX_FLAGS=-DREX_FLOAT_LOADS_INTEGER "-DPython3_EXECUTABLE=$ROOT/out/venv/bin/python" ${CACHE[@]+"${CACHE[@]}"}
 fi
-cmake --build "$BUILD" -j "$(sysctl -n hw.ncpu)" "$@"
+cmake --build "$BUILD" -j "${JOBS:-6}" "$@"
