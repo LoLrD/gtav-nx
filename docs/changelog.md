@@ -744,3 +744,8 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   on offline sockets (overlapped receives and sends, getsockname, WSAWaitForMultipleEvents as Winsock has it), key
   events from any controller, the .opcm resampler twice as fast with the same samples and 4-8 channel streams, a
   split screen's clears kept to their viewport, and the translator's extra input sets as port switches (off).
+- Port 611 (pgr4-nx's finding) adds a census of the features that cost every draw and act on few games: a 10 s line
+  with what renut_edram_stencil and sasrt_gpu_skip_cull_both did since the start, zeros included, and
+  tools/acted_census.py, which reads every log of a game and says which never acted. The porting and rebasing prompts
+  turn those off in the game's toml (in ~140 of PGR4's console logs neither acted; off, they gave back ~1.4 % and
+  ~0.4 % of its render thread). Both stay on in the base.

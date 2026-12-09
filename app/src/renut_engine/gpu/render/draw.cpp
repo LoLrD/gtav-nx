@@ -174,6 +174,15 @@ REXCVAR_DEFINE_BOOL(renut_edram_stencil, true, "Renut",
                     "XIII-2's brightness histogram). Same width, scale and size, single-sampled 8-bit RGBA colour only. "
                     "false: that stencil left as the host has it (0 unless the game wrote it)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 611 (pgr4-nx, 2026-12-08): the census of the features that cost every draw and act on few games
+// (ActedCensusReport, below; tools/acted_census.py reads the lines).
+REXCVAR_DEFINE_BOOL(renut_acted_census, true, "Renut",
+                    "Every 10 s, a '[census] acted since the start' line: how often renut_edram_stencil and "
+                    "sasrt_gpu_skip_cull_both acted in this run, 0 included ('off' when not live here). "
+                    "tools/acted_census.py reads every log of a game: a key that never acted in any goes off in its "
+                    "toml (each costs every draw: pgr4-nx measured ~1.4 % and ~0.4 % of its render thread). false: "
+                    "no line")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // katamari-nx (2026-11-24, the collection screen's columns 2 and 4): the tiles set and the draws taken as one tile's.
 REXCVAR_DEFINE_INT32(katamari_diag_tiles, 0, "Katamari/Debug",
                      "Diagnostic: log this many tile sets (BeginTiling's rects) and draws PredicatedTile takes as one "
@@ -19124,6 +19133,12 @@ std::unordered_map<u32, EsColour> g_es_colour;  // EDRAM base -> the colour targ
 const HostSurface *g_es_last_colour = nullptr;  // the last colour noted, at g_es_last_order (a repeat skipped)
 uint64_t g_es_last_generation = 0, g_es_last_order = 0;
 uint64_t g_es_done = 0, g_es_skipped = 0;
+// Port 611 (renut_acted_census): the totals since the start, for the game thread's 10 s line. One writer (the render
+// thread): a load and a store, no locked add.
+std::atomic<uint64_t> g_es_done_total{0}, g_es_skipped_total{0}, g_es_asked_total{0};
+void EsCount(std::atomic<uint64_t> &total) {
+  total.store(total.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
 bool g_es_failed = false;
 std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> g_es_pipelines;  // format | samples | bit
 
@@ -19162,6 +19177,32 @@ void EsReport() {
 }
 }  // namespace
 
+// Port 611 (pgr4-nx, 2026-12-08: in ~140 of its console logs, menus, loads, races and the DLC, neither acted, and off
+// they gave back ~1.4 % and ~0.4 % of its render thread): the features that cost every draw and act on few games, with
+// their totals since the start, 0 included, every 10 s (the game thread's stats report). "KEY N (details)" when live
+// in this run, "KEY off (why)" when not: tools/acted_census.py reads them from every log of a game, and the porting
+// and rebasing prompts turn off in the game's toml a key that never acted in any. The EDRAM stencil is the deko3d
+// back end's only: a PC (Vulkan) log says "off (not deko3d)". sasrt_gpu_skip_cull_both off changes no pixel (the
+// draw culls every face either way); renut_edram_stencil off does when the game reaches it (FF XIII-2's picture
+// washing out white), so its census has to cover every scene.
+std::string ActedCensusReport() {
+  static const bool on = REXCVAR_GET(renut_acted_census);
+  if (!on)
+    return {};
+  const auto load = [](const std::atomic<uint64_t> &a) { return a.load(std::memory_order_relaxed); };
+  const std::string es =
+      EsOn() ? fmt::format("renut_edram_stencil {} ({} skipped, {} depth-only stencil draws)", load(g_es_done_total),
+                           load(g_es_skipped_total), load(g_es_asked_total))
+             : fmt::format("renut_edram_stencil off ({})", REXCVAR_GET(renut_edram_stencil) ? "not deko3d" : "key off");
+  const std::string cb =
+      sasrt::gpu_round::SkipCullBothOn()
+          ? fmt::format("sasrt_gpu_skip_cull_both {} ({} cull-both pipelines)",
+                        load(sasrt::gpu_round::g_census_cull_both_skipped), load(sasrt::gpu_round::g_census_cull_both))
+          : fmt::format("sasrt_gpu_skip_cull_both off ({})",
+                        banjo::renut_gpu::CullBothOn() ? "key off" : "banjo_renut_cull_both off");
+  return fmt::format("[census] acted since the start (tools/acted_census.py): {}; {}", es, cb);
+}
+
 void EdramStencilNoteDrawLocked(const Targets &t, const PipelineKey &key) {
   if (!EsOn())
     return;
@@ -19186,6 +19227,7 @@ void EdramStencilFromColourLocked(const Targets &t) {
 #if defined(PLUME_DEKO3D)
   if (!EsOn() || g_es_failed)
     return;
+  EsCount(g_es_asked_total);  // port 611: a stencil-tested draw on a depth target alone
   EsReport();
   HostSurface *d = t.depth;
   if (!d || !d->texture)
@@ -19211,6 +19253,7 @@ void EdramStencilFromColourLocked(const Targets &t) {
   static uint32_t logged = 0;
   if (!fits) {
     ++g_es_skipped;
+    EsCount(g_es_skipped_total);
     if (logged++ < 8)
       RGPU_INFO("[estencil] depth {:08X} ({}x{}) at EDRAM {:03X}: the colour there ({:08X}) does not fit: stencil left",
                 d->guest_va, d->width, d->height, EsBase(d), c ? c->guest_va : 0u);
@@ -19225,6 +19268,7 @@ void EdramStencilFromColourLocked(const Targets &t) {
   const uint32_t source_slot = SurfaceSampleSlotLocked(c);
   if (source_slot == kInvalidDescriptor) {
     ++g_es_skipped;
+    EsCount(g_es_skipped_total);
     return;
   }
   plume::RenderPipeline *pipes[8] = {};
@@ -19289,6 +19333,7 @@ void EdramStencilFromColourLocked(const Targets &t) {
   ++d->writes;
   d->stencil_used = true;
   ++g_es_done;
+  EsCount(g_es_done_total);
   if (logged++ < 8)
     RGPU_INFO("[estencil] depth {:08X} ({}x{}) at EDRAM {:03X}: stencil taken from colour {:08X}'s red",
               d->guest_va, d->width, d->height, EsBase(d), c->guest_va);

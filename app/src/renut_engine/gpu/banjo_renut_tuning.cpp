@@ -1732,6 +1732,9 @@ void StatsGameFrame() {
   REXLOG_INFO("{}", sasrt::gpu_round::Report());  // sasrt-nx (2026-11-08): the GPU round's counts
   // sasrt-nx (2026-11-11, port 82; its GPU list's rows 1, 2 and 4; UNTESTED): whether this game hits them at all.
   REXLOG_INFO("{}", sasrt::gpu_round::UntestedReport());
+  // Port 611 (pgr4-nx, 2026-12-08): the features that cost every draw, their totals (tools/acted_census.py).
+  if (const std::string ac = ::renut::gpu::ActedCensusReport(); !ac.empty())
+    REXLOG_INFO("{}", ac);
   REXLOG_INFO("[renut] depth resolve words: {} binds through the resolve's own texture (banjo_gpu_depth_words_view), "
               "{} with the copy (made only when resolved since); {} binds of a depth resolve's float target; {} colour "
               "resolves drawn (banjo_deko3d_draw_resolves); resolves of an unchanged source not done again "

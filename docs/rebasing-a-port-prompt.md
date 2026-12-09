@@ -355,6 +355,32 @@ The work, in order
    Also the measurement tools for where the generated code's time goes: tools\codegen_census.py and
    tools\generated_code_census.py (they want a console profile: list them for the console step) and
    tools\loop_body_census.py, tools\arm_cost_census.py on the build.
+   n. The census of the features that cost every draw and act on few games (port 611; pgr4-nx's finding, 2026-12-08:
+      in ~140 of its console logs, menus, loads, races, the DLC and my own runs, neither acted, and off they gave back
+      ~1.4 % and ~0.4 % of its render thread). Every log says, every 10 s, what each did since the start: "[census]
+      acted since the start (tools/acted_census.py): renut_edram_stencil N (M skipped, K depth-only stencil draws);
+      sasrt_gpu_skip_cull_both N (P cull-both pipelines)", or "KEY off (why)" when it was not live in that run. Once
+      <CENSUS_SCENES> and the rest of the game's scenes have run in Ryujinx and on the console (the original
+      project's own console logs count: add their folders), run `python tools\acted_census.py <every
+      folder of this game's logs>` and write its lines in the table:
+      - NEVER ACTED: false in this game's toml (above its first table), with the log count in a comment.
+        - sasrt_gpu_skip_cull_both (port 82: a draw that culls both faces left out): off changes no pixel, as the draw
+          culls every face either way. banjo_renut_cull_both, which culls them as the 360 does, stays on.
+        - renut_edram_stencil (port 550: a depth target's stencil taken from the colour over the same EDRAM, FF
+          XIII-2's brightness histogram): the deko3d back end's only, so PC logs say "off (not deko3d)" and only
+          Ryujinx and console logs count. Off changes the picture of a scene that needs it (FF XIII-2's washed out
+          white over a few seconds of play), so a scene no log covers is the risk: name the scenes in the report. "the
+          case came up N times and did not fit its rule": off changes nothing in those logs, but tell me (this game
+          may need the rule widened).
+      - ACTED, even in one log: keep it on.
+      - NO EVIDENCE: not live in any log (only PC logs, or the key off): run <CENSUS_SCENES> in Ryujinx or on the
+        console first.
+      Logs from before port 611 count too: the cull-both total is in the old "[renut] untested GPU rows" line, and the
+      EDRAM stencil printed "[estencil]" lines only when it acted, so a deko3d log without one is taken as 0 with its
+      key assumed on. Run it again after the DLC, a new mode, or a base sync that adds a key to the line. Beautiful
+      Katamari (160 PC and Ryujinx logs, 63 of them deko3d, 2026-12-08): neither acted.
+      The original project may have turned either off already (pgr4-nx did, in its built-in settings): keep its choice
+      when this census agrees, and tell me when it does not.
    Run a's census run (CG-13 and the rest) again after any large change to the code generation, and note in the report
    which forms are on.
 7. Hot functions, by the base's optimising-functions.md: machine-optimise every function the game's profiles sample (the

@@ -517,6 +517,8 @@ bool ShaderSortableByHash(uint64_t hash, const ShaderCacheEntry *entry, bool pix
 void CountMergedDraws(uint64_t draws, uint64_t ops);
 std::string DrawKindsReport();
 std::string DroppedDrawsReport();  // halo3-nx (2026-11-03): draws that never reached the GPU, by why
+// Port 611 (pgr4-nx, renut_acted_census): the "[census] acted since the start" line (empty with the key off).
+std::string ActedCensusReport();
 inline uint64_t RenderTicks() {
 #if defined(__aarch64__)
   uint64_t t;
