@@ -60,13 +60,14 @@ build_config() {
   done
 }
 build_cache() {
-  local previous=() lists=(--list "$ROOT/app/out/mac/pipeline_list.bin")
+  local previous=() lists=(--list "$ROOT/app/out/mac/pipeline_list.bin") packed=()
   [ -f "$CACHE/deko3d_shaders.bin" ] && previous=(--merge "$CACHE/deko3d_shaders.bin")
+  [ -f "$CACHE/deko3d_shaders.dict" ] && packed=(--dksh-dict "$CACHE/deko3d_shaders.dict")
   [ -s "$CACHE/console_list.new.bin" ] && mv "$CACHE/console_list.new.bin" "$CACHE/console_list.bin"
   [ -f "$CACHE/console_list.bin" ] && lists+=(--list "$CACHE/console_list.bin")
   python3 "$ROOT/tools/deko3d_variant_cache.py" "${lists[@]}" --shipped-only \
     --res-copies --res-odd-heights --generic --merge "$CACHE/console.bin" ${previous[@]+"${previous[@]}"} \
-    --out "$CACHE/deko3d_shaders.new.bin"
+    ${packed[@]+"${packed[@]}"} --out "$CACHE/deko3d_shaders.new.bin"
   mv "$CACHE/deko3d_shaders.new.bin" "$CACHE/deko3d_shaders.bin"
 }
 cache_part() {
