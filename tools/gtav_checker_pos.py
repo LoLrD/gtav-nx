@@ -39,6 +39,37 @@ def rewrite(text):
         at = c.end()
         count += 1
     out.append(body[at:])
+    body = ''.join(out)
+    scaled = re.compile(r'abs\(' + reg + r'\.(xy|yx)\) \* (c\d+)\.([xyzw])\3;')
+    out, at = [], 0
+    for c in scaled.finditer(body):
+        if written.search(body[:body.rfind('\n', 0, c.start()) + 1]):
+            break
+        if constant_lane(text, c.group(2), 'xyzw'.index(c.group(3))) != HALF:
+            continue
+        out.append(body[at:c.start()])
+        swizzle = '' if c.group(1) == 'xy' else '.yx'
+        out.append(f'abs(banjoCheckerPos(iPos.xy){swizzle}) * {c.group(2)}.{c.group(3) * 2};')
+        at = c.end()
+        count += 1
+    out.append(body[at:])
+    body = ''.join(out)
+    whole = re.compile(r'trunc\(abs\(' + reg + r'\.xy\)\)')
+    lane = re.compile(r'ps = abs\(' + reg + r'\.([xy])\);(?=(?:\n[^\n]*){1,3}\n\s*ps = (c\d+)\.([xyzw]) \* ps;)')
+    out, at = [], 0
+    for c in sorted(list(whole.finditer(body)) + list(lane.finditer(body)), key=lambda found: found.start()):
+        if written.search(body[:body.rfind('\n', 0, c.start()) + 1]):
+            break
+        if c.re is lane and constant_lane(text, c.group(2), 'xyzw'.index(c.group(3))) != HALF:
+            continue
+        out.append(body[at:c.start()])
+        if c.re is whole:
+            out.append('trunc(abs(banjoCheckerPos(iPos.xy)))')
+        else:
+            out.append(f'ps = abs(banjoCheckerPos(iPos.xy).{c.group(1)});')
+        at = c.end()
+        count += 1
+    out.append(body[at:])
     return head + ''.join(out), count
 
 
