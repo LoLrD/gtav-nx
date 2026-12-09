@@ -132,8 +132,8 @@ struct PassTexture {
     if (slot != kInvalidDescriptor)
       Video::FreeTextureSlotLocked(slot);
     slot = kInvalidDescriptor;
-    view.reset();
-    texture.reset();
+    Video::RetireLocked(std::move(view));
+    Video::RetireLocked(std::move(texture));
     layout = plume::RenderTextureLayout::UNKNOWN;
   }
 };
