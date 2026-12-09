@@ -853,12 +853,9 @@ def main():
     ap.add_argument('--sasrt-guess', action='store_true',
                     help='sasrt-nx (2026-11-08): each listed pipeline also with the third round\'s guessable key words '
                          '(constant 932 = 5, the register cap of the listed pixel shaders): lists made before them')
-    ap.add_argument('--keep', action='append', default=[],
-                    help="a cache (the console's own) whose variants that no --merge cache has are merged and survive "
-                         "--prune: what the console compiled because the lists did not predict it")
-    ap.add_argument('--keep-list', default=None,
-                    help='a file of the variant keys kept so far (hex, one a line): they survive --prune while the '
-                         'cache has them; rewritten with the keys kept now')
+    ap.add_argument('--recipes', default=None,
+                    help="the console's run-time variant lines gathered from its logs (tools/mac/console.sh): added as "
+                         "--runtime-log's, then the file is rewritten with the lines whose GLSL the package still has")
     ap.add_argument('--prune', action='store_true',
                     help='keep only the variants of these lists (a merged cache gives its compiled code, not its other '
                          'entries): for a package')
@@ -1008,8 +1005,8 @@ def main():
         pipelines = [(h, {k: v for k, v in sp.items() if k not in ids}) for h, sp in pipelines]
         print(f'deko3d_variant_cache: --drop {a.drop}: {dropped} of {len(pipelines)} pipelines had one of them')
     # banjo-nx (2026-11-22): --runtime-log alone is enough (a small cache of a level's misses, appended to the card's).
-    if not pipelines and not a.generic and not a.runtime_log:
-        sys.exit('deko3d_variant_cache: no pipelines (--list, --variants or --runtime-log)')
+    if not pipelines and not a.generic and not a.runtime_log and not a.recipes:
+        sys.exit('deko3d_variant_cache: no pipelines (--list, --variants, --runtime-log or --recipes)')
 
     todo = {}
 
@@ -1088,14 +1085,16 @@ def main():
     # base M bytes HASH): defines"): the shader is the GLSL file of M bytes whose FNV-1a 64 is HASH, the variant's
     # defines the first ascending run of the line's constants (as plume inserted them after the first line).
     rt_added = rt_unmatched = rt_known = 0
-    if a.runtime_log:
+    recipes = a.recipes if a.recipes and os.path.isfile(a.recipes) else None
+    live = set()
+    if a.runtime_log or recipes:
         by_size = {}
         for name in os.listdir(a.glsl):
             if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}\.glsl', name):
                 by_size.setdefault(os.path.getsize(os.path.join(a.glsl, name)), []).append(name)
         fnv_of = {}
         rt_re = re.compile(r'run-time variant \(stage (\d+), \d+ bytes, base (\d+) bytes ([0-9a-f]{16})\): (.*)$')
-        for path in a.runtime_log:
+        for path in a.runtime_log + ([recipes] if recipes else []):
             for line in open(path, encoding='utf-8', errors='replace'):
                 m = rt_re.search(line)
                 if not m:
@@ -1111,6 +1110,8 @@ def main():
                 if match is None:
                     rt_unmatched += 1
                     continue
+                if path == recipes:
+                    live.add(m.group(0))
                 defines, last = '', -1
                 for item in [x.strip() for x in m.group(4).split(';') if x.strip()]:
                     parts = item.split()
@@ -1131,6 +1132,10 @@ def main():
                 rt_added += 1
         print(f'deko3d_variant_cache: run-time log variants: {rt_added} added, {rt_known} the lists had already, '
               f'{rt_unmatched} without their GLSL (another shader package)')
+    if recipes and not a.dry_run:
+        with open(recipes, 'w', encoding='utf-8') as f:
+            f.writelines(f'{line}\n' for line in sorted(live))
+        print(f'deko3d_variant_cache: {len(live)} recipes whose GLSL the package has -> {recipes}')
     os.makedirs(os.path.dirname(memo_path), exist_ok=True)
     json.dump(dict(memo, **memo_new), open(memo_path + '.tmp', 'w', encoding='utf-8'))
     os.replace(memo_path + '.tmp', memo_path)
@@ -1160,14 +1165,6 @@ def main():
     entries = {}
     for path in a.merge:
         entries.update(read_cache(path))
-    kept = set()
-    if a.keep_list and os.path.isfile(a.keep_list):
-        kept = {int(line, 16) for line in open(a.keep_list) if line.strip()}
-    for path in a.keep:
-        fresh = {k: v for k, v in read_cache(path).items() if k not in entries}
-        entries.update(fresh)
-        kept |= set(fresh)
-        print(f"deko3d_variant_cache: {path}: {len(fresh)} variants the merged caches did not have, kept")
     if a.dry_run:
         known = sum(1 for key in entries if key in todo)
         print(f'deko3d_variant_cache: {lines} pipelines, {len(todo)} stage variants, {missing} stages without GLSL; '
@@ -1191,12 +1188,7 @@ def main():
             if (i + 1) % 200 == 0:
                 print(f'  {i + 1}/{len(work)}', flush=True)
     if a.prune:
-        entries = {k: v for k, v in entries.items() if k in todo or k in kept}
-    if a.keep_list:
-        kept &= set(entries)
-        with open(a.keep_list, 'w') as f:
-            f.writelines(f'{k:016X}\n' for k in sorted(kept))
-        print(f'deko3d_variant_cache: {len(kept)} kept variants -> {a.keep_list}')
+        entries = {k: v for k, v in entries.items() if k in todo}
     dict_bytes = open(a.dksh_dict, 'rb').read() if a.dksh_dict else None
     size = write_cache(a.out, entries, dict_bytes, a.dksh_level, a.jobs)
     print(f'deko3d_variant_cache: {len(entries)} variants, {size >> 10} KB -> {a.out} ({failed} failed'
