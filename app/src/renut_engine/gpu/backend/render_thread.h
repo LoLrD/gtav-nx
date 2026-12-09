@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include <rex/types.h>
 
@@ -47,7 +48,10 @@ void QueueUnlocked(std::function<void()> work);
 // are prefetched while the item before it runs.
 void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function<void()> work);
 // ssasr-nx (2026-11-26, batch 4 #1): the same with a plain function and its argument (no std::function).
-void QueuePrefetchedPlain(const void *prefetch0, const void *prefetch1, void (*fn)(void *), void *arg);
+// pgr4-nx (2026-12-08, A/B 519): 'prefetch1_bytes', the bytes from prefetch1 the item reads (a capture's delta): the
+// render thread fetches that many (up to 24 lines) while the item before runs; 0: its first lines only, as before.
+void QueuePrefetchedPlain(const void *prefetch0, const void *prefetch1, void (*fn)(void *), void *arg,
+                          uint32_t prefetch1_bytes = 0);
 
 // Writes 'fence' to the guest word at 'completion_va' (the device's fence
 // completion, which IsFencePending and BlockOnFence read) once the work queued
@@ -95,9 +99,31 @@ uint64_t QueueFrame(std::function<void()> work);
 void InstallLateInput();
 std::string LateInputReport();
 uint64_t FramesDone();
+// pgr4-nx (2026-12-08, A/B 518): the items queued and not yet taken by the render thread (relaxed reads: a hint).
+uint64_t Backlog();
+// The game thread's waits for the backlog to fall (backend/queued.cpp QueueDraw): counted for the 10 s line.
+void NoteBacklogWait(uint64_t us);
 
 // Waits until everything queued so far has run.
 void Drain();
+
+// pgr4-nx (2026-12-08, renut_kick_copies_off_thread, A/B 526): a kick's vertex fetch copies made on a helper thread on
+// the command stage's core instead of the render thread. 'readable' bytes of 'src' are copied, the rest of 'size' zeroed,
+// and the lines cleaned for the GPU. Enqueue returns the job's ticket (0 for none); Wait(ticket) returns once every job
+// up to it is made (UINT64_MAX: every job so far), making the queued ones on the calling thread. The kick's submit waits
+// for its ticket; the render thread waits for every job before anything that tells the game the GPU has moved on (its
+// fence words, the callbacks' fences, a drain, a frame done).
+struct KickCopy {
+  const uint8_t *src;
+  uint8_t *dst;
+  uint32_t size;
+  uint32_t readable;
+};
+bool KickCopierOn();
+uint64_t KickCopiesEnqueue(std::vector<KickCopy> &&copies);
+void KickCopiesWait(uint64_t ticket);
+uint64_t KickCopiesLastTicket();
+uint64_t KickCopiesTakenOver();  // jobs made by a waiting thread since the last call (the 10 s line)
 
 // The render thread blocked (on a GPU fence, for a back buffer, in a present
 // held to the display's refresh) for the scope: not work, so not counted in

@@ -50,6 +50,16 @@ extern "C" const bool g_banjo_store_cards = true;
 #else
 extern "C" const bool g_banjo_store_cards = false;
 #endif
+// Port 655 (pgr4-nx's card groups, renut_card_groups): whether every card mark also zeroes its line's group, which the
+// groups need (a card zeroed alone would read as clean): the generated tree's macros say so (REX_CARD_GROUPS:
+// tools/store_cards.py of 2026-12-09 on, the views-only cards), and the hot copies' forms do unless
+// BLUR_CARD_RUN_ALL_PAGES. The Switch's only (rex/system/xmemory.h). A tree made before, or other card forms: off.
+#if defined(REX_CARD) && !defined(REX_STORE_CARDS_OFF) && defined(REX_CARD_GROUPS) && defined(REX_CARD_VIEWS_ONLY) && \
+    !defined(REX_NX_CENSUS_ON) && !defined(BLUR_CARD_RUN_ALL_PAGES) && defined(__SWITCH__)
+extern "C" const bool g_banjo_card_groups = true;
+#else
+extern "C" const bool g_banjo_card_groups = false;
+#endif
 
 #include "banjo_hot_guest.h"
 

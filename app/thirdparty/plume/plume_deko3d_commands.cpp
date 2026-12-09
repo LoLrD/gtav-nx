@@ -2592,10 +2592,19 @@ namespace plume {
         return swapchain;
     }
 
-    void Deko3DCommandQueue::executeCommandLists(const RenderCommandList **commandLists, uint32_t count, RenderCommandSemaphore **, uint32_t, RenderCommandSemaphore **, uint32_t, RenderCommandFence *signalFence) {
+    void Deko3DCommandQueue::executeCommandLists(const RenderCommandList **commandLists, uint32_t count, RenderCommandSemaphore **waitSemaphores, uint32_t waitSemaphoreCount, RenderCommandSemaphore **, uint32_t, RenderCommandFence *signalFence) {
         // One queue: its order already serialises what semaphores order in Vulkan (acquires and presents are queue
         // operations in deko3d).
         checkQueue(device, "before a submission");  // port 167
+        // pgr4-nx (2026-12-07, Deko3DAcquireImageOnCpu): a swap chain image taken on the CPU, waited for here, before
+        // the lists that draw into it (where dkQueueAcquireImage's wait stood when made right before the submission).
+        for (uint32_t i = 0; waitSemaphores && i < waitSemaphoreCount; i++) {
+            Deko3DCommandSemaphore *sem = static_cast<Deko3DCommandSemaphore *>(waitSemaphores[i]);
+            if (sem && sem->pending) {
+                dkQueueWaitFence(device->queue, &sem->fence);
+                sem->pending = false;
+            }
+        }
         for (uint32_t i = 0; i < count; i++) {
             const Deko3DCommandList *cl = static_cast<const Deko3DCommandList *>(commandLists[i]);
             if (cl && cl->list) {
@@ -2792,6 +2801,25 @@ namespace plume {
         if (!swapchain)
             return false;
         dkQueuePresentImage(device->queue, swapchain, int(textureIndex));
+        return true;
+    }
+
+    // pgr4-nx (2026-12-07, pgr4_present_cpu_acquire): plume_deko3d.h. dkSwapchainAcquireImage touches only the swap
+    // chain's window (NWindow, under its own mutex), not the queue: the render thread takes the image while the command
+    // stage submits, and the stage (or whichever thread submits) puts the queue's wait in at the submission.
+    bool Deko3DAcquireImageOnCpu(RenderSwapChain *swapChain, RenderCommandSemaphore *semaphore, uint32_t *textureIndex) {
+        Deko3DSwapChain *sc = static_cast<Deko3DSwapChain *>(swapChain);
+        Deko3DCommandSemaphore *sem = static_cast<Deko3DCommandSemaphore *>(semaphore);
+        if (!sc || !sc->swapchain || !sem || !textureIndex)
+            return false;
+        int slot = -1;
+        DkFence fence{};
+        dkSwapchainAcquireImage(sc->swapchain, &slot, &fence);
+        if (slot < 0)
+            return false;
+        sem->fence = fence;
+        sem->pending = true;
+        *textureIndex = uint32_t(slot);
         return true;
     }
 

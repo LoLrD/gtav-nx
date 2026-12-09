@@ -8,6 +8,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <algorithm>  // pgr4-nx (std::sort: the op census)
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -189,6 +190,42 @@ uint64_t g_played = 0;     // chunks played (worker, under g_mutex)
 // Statistics.
 std::atomic<uint64_t> g_commands{0}, g_chunks{0}, g_drains{0}, g_drain_wait_us{0}, g_worker_busy_us{0}, g_lists{0},
     g_direct_lists{0}, g_wakes{0};
+
+// pgr4-nx (2026-12-08, renut_proxy_op_census, diagnostics): the commands the stage played, by kind (the 10 s line's most
+// frequent), to find commands recorded at every draw that change nothing. Counted on the stage's thread.
+REXCVAR_DEFINE_BOOL(renut_proxy_op_census, false, "Renut/Diagnostics",
+                    "Renut's deko3d command stage: a 10 s count of the commands it played by kind (the record worker's "
+                    "line). Diagnostics")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool OpCensusOn() {
+  static const bool on = REXCVAR_GET(renut_proxy_op_census);
+  return on;
+}
+std::atomic<uint64_t> g_op_counts[kOpCount] = {};
+constexpr const char *kOpNames[kOpCount] = {
+    "Begin", "End", "Barriers", "Dispatch", "Draw", "DrawIndexed", "SetPipeline", "SetComputeLayout", "SetComputePush",
+    "SetComputeSet", "SetGraphicsLayout", "SetGraphicsPush", "SetGraphicsSet", "SetGraphicsSetDynamic",
+    "SetRootDescriptor", "SetIndexBuffer", "SetVertexBuffers", "SetViewports", "SetScissors", "SetFramebuffer",
+    "SetDepthBias", "SetStencilReference", "ClearColor", "ClearDepthStencil", "CopyBufferRegion", "CopyTextureRegion",
+    "CopyBuffer", "CopyTexture", "ResolveTexture", "ResolveTextureRegion", "DiscardTexture", "ResetQueryPool",
+    "WriteTimestamp", "BlendConstants", "D3PushUniform", "D3BindUniform", "D3BindStorage", "D3SetSharedWords",
+    "D3SharedLines", "D3BindFragTextures", "D3BindMemExport", "D3BindFetchData", "D3FlushL2", "D3DiscardNextDraw",
+    "D3SampleMask", "D3NextPrimitive", "D3BufferWait", "D3ReportCounter", "D3ImageTrack", "D3VerifyShared",
+    "StageCall", "D3PushUniformRaw", "D3InvalidateZcull", "D3BindComputeImage"};
+static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == kOpCount);
+std::string OpCensusReport() {
+  if (!OpCensusOn())
+    return {};
+  std::vector<std::pair<uint64_t, int>> ops;
+  for (int i = 0; i < kOpCount; ++i)
+    if (const uint64_t n = g_op_counts[i].exchange(0, std::memory_order_relaxed))
+      ops.emplace_back(n, i);
+  std::sort(ops.begin(), ops.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+  std::string out = "; commands played by kind (renut_proxy_op_census):";
+  for (size_t k = 0; k < ops.size() && k < 16; ++k)
+    out += fmt::format(" {} {},", kOpNames[ops[k].second], ops[k].first);
+  return out;
+}
 
 bool On() {
   static const bool on = EnhancementActive(EnhancementGroup::kCpu, REXCVAR_GET(banjo_renut_record_worker));
@@ -451,6 +488,8 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
     const Header &h = *reinterpret_cast<const Header *>(p);
     const uint8_t *next = p + h.size;
     p += sizeof(Header);
+    if (OpCensusOn() && h.op < kOpCount) [[unlikely]]  // pgr4-nx (2026-12-08, renut_proxy_op_census): the stage's count
+      g_op_counts[h.op].store(g_op_counts[h.op].load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     switch (Op(h.op)) {
     case kBegin: cmd->begin(); break;
     case kEnd: cmd->end(); break;
@@ -1256,6 +1295,22 @@ uint64_t StageCall(void (*fn)(const void *args), const void *args, uint32_t size
   return g_recorder.Call(fn, args, size);
 }
 
+// pgr4-nx (2026-12-08, A/B 526): the kick copier's thread on the stage's core, one priority step below the stage, so it
+// takes the time the stage leaves (the core was ~55 % idle in PGR4's race).
+void OnKickCopierStart() {
+#if REX_PLATFORM_SWITCH
+  const int priority = std::min(int(REXCVAR_GET(banjo_deko3d_command_stage_priority)) + 1, 0x3F);
+  const bool system = RexSwitchSystemCore() >= 0;
+  const int core = StageCore();
+  const bool moved = system || core < 0 ? RexSwitchMoveCurrentThreadToSystemCore(priority)
+                                        : RexSwitchSetCurrentThreadCoresWithSystem(core, 1u << core) &&
+                                              RexSwitchSetCurrentThreadPriorityOk(priority);
+  NameHostThread("renut kick copies");
+  REXLOG_INFO("[renut] kick copier (renut_kick_copies_off_thread): thread on {} core {}{} at priority 0x{:X}",
+              system ? "the system" : core >= 0 ? "the fallback" : "no", core, moved ? "" : " (NOT accepted)", priority);
+#endif
+}
+
 void Hand() {
   if (g_started && g_recorder.Pending())
     g_recorder.HandNow();
@@ -1372,14 +1427,15 @@ void Report(int seconds) {
               "chunks ({} wakes); worker playing {:.1f} ms; the render thread waited {:.1f} ms in {} drains; image "
               "tables' updates {} in the stream, {} direct, {} off the render thread with a stage list open; drains "
               "before an object went {} (buffers {}, textures {}, descriptor sets {}, query pools {}, pipelines {}, views {}, compute {}, framebuffers {}; {} retired "
-              "objects went without one); shared copies checked {}, differ {}",
+              "objects went without one); shared copies checked {}, differ {}{}",
               g_deko3d_stage ? ", banjo_deko3d_command_stage" : "", lists, direct, commands, chunks, wakes,
               double(busy_us) / 1000.0, double(wait_us) / 1000.0, drains,
               g_image_tracks.exchange(0, std::memory_order_relaxed),
               g_image_tracks_direct.exchange(0, std::memory_order_relaxed),
               g_image_tracks_other_thread.exchange(0, std::memory_order_relaxed), destroy_drains, kinds[1], kinds[2],
               kinds[3], kinds[4], kinds[5], kinds[6], kinds[7], kinds[8], retired_skips,
-              g_shared_checked.exchange(0, std::memory_order_relaxed), g_shared_differ.load(std::memory_order_relaxed));
+              g_shared_checked.exchange(0, std::memory_order_relaxed), g_shared_differ.load(std::memory_order_relaxed),
+              OpCensusReport());
 }
 
 }  // namespace banjo::renut_gpu::record

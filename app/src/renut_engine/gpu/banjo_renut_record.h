@@ -54,6 +54,9 @@ void Report(int seconds);  // the "[renut] record worker" line
 // (the list's end and its submit, the present): 'fn' gets a copy of the 'size' bytes at 'args' (at most 256), on the
 // stage's thread. Returns the call's serial (1, 2, ...). Render thread, on the proxy (IsProxy).
 uint64_t StageCall(void (*fn)(const void *args), const void *args, uint32_t size);
+// pgr4-nx (2026-12-08, A/B 526): the calling thread (render_thread.cpp's kick copier) placed on the stage's core, one
+// priority step below the stage.
+void OnKickCopierStart();
 // Render thread: what is recorded so far handed to the stage now, without waiting for it.
 void Hand();
 // Render thread: until the stage has made call 'serial' (StageCall's answer; 0: none).

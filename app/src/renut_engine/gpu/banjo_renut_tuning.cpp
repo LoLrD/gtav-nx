@@ -822,7 +822,8 @@ REXCVAR_DEFINE_INT32(banjo_renut_ab_target, 0, "Banjo",
                      "banjo_renut_smaa (2026-10-21; was banjo_late_input_gpu until 36s); 256-511 a port's own targets (the base's are 1-255). The part is "
                      "switched off and on every banjo_renut_ab_s seconds; the \"[renut A/B]\" line every 10 s gives "
                      "both halves' frame rate, render thread and GPU time")
-    .range(0, 511);  // banjo-nx (2026-10-27): was 19, which refused every target from 20 on; 2026-10-28: 127 (64, 65);
+    .range(0, 1023);  // banjo-nx (2026-10-27): was 19, which refused every target from 20 on; 2026-10-28: 127 (64, 65);
+                      // pgr4-nx (2026-12-08): 1023 (its own targets passed 511);
                      // sasrt-nx (2026-11-08): 255 (the third GPU round's targets, 120 and up)
                      // renut-ultimate (2026-11-19, port 188; sasrt-nx's sync: its own 240 met the base's 240, Blur's
                      // #36): 511. The base's targets are 1-255; 256-511 are a port's own, and the base never takes a
@@ -1104,6 +1105,16 @@ void NotePipelineBuilt() {
 std::atomic<int> g_ab_off{0};
 int g_ab_off_plain = 0;  // banjo-nx (2026-11-20, batch #3): see the header
 #endif
+// pgr4-nx (2026-12-09, renut_draw_switch_table, A/B 544): see the header.
+REXCVAR_DEFINE_BOOL(renut_draw_switch_table, true, "Renut",
+                    "Renut's renderer: the draw path's fixed switches answered from one 128-byte table (a byte each, "
+                    "filled at their first call in an A/B half), not each from a static of its own. The same answers. "
+                    "In-run A/B 544")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+DrawSwitchTable g_draw_switches;
+void ResetDrawSwitches() {
+  std::memset(g_draw_switches.v, 0, kDsCount);  // (kDsTableOn stays)
+}
 
 namespace {
 
@@ -1172,7 +1183,8 @@ struct Stats {
   // banjo-nx (2026-10-20, banjo_renut_ab_targets): the list's halves by target, and the place in it.
   // banjo-nx (2026-10-27): 64 (targets 32-40 exist; AbTargets dropped them at 32). 2026-10-28: 128 (target 64, A/B of the
   // night_gpu packages' renut_ab.toml, was dropped silently at 64: the same trap again; 65 the host packets).
-  Half by_target[512][2];  // sasrt-nx (2026-11-08): 256 (targets up to 255); port 188: 512 (256-511 a port's own)
+  // pgr4-nx (2026-12-08): 1024 (its own targets passed 511: 512 and 513 were left out of a console run).
+  Half by_target[1024][2];  // sasrt-nx (2026-11-08): 256 (targets up to 255); port 188: 512 (256-511 a port's own)
   uint32_t cycle = 0;
   std::chrono::steady_clock::time_point half_start{};
   uint64_t cpu_mark = 0;  // banjo-nx (2026-10-28): TotalThreadTicks at the half's start
@@ -1347,6 +1359,72 @@ const char *AbName(int target) {
   case 252: return "the bound fetches' stream sources from their slot's last source (renut_stream_source_memo)";
   case 253: return "an eager kick's list ended and submitted by the command stage, no drain (banjo_deko3d_stage_kick_submit)";
   case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
+  // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
+  // kept (the keys renamed pgr4_* -> renut_*).
+  case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";
+  case 479: return "a whole range found written in its interval not read again in it (renut_whole_recheck_once)";
+  case 480: return "a whole stream written at every look not read again for its wait (renut_whole_written_backoff)";
+  case 481: return "a range marked changing drawn without looking for its entry (renut_range_changing_first)";
+  case 482: return "draws of a buffer whose streams wait not tried whole (renut_whole_dynamic_buffers)";
+  case 483: return "textures filled again only for a change in a sampled slot's chunks (renut_texture_slot_chunks)";
+  case 484: return "the fast draw's targets taken again only when the target words changed (renut_fast_target_words)";
+  case 485: return "the chain's changed fields from the changed words, not chunks (renut_chain_word_fields)";
+  case 486: return "the pushed float constants modelled by groups, no compares (renut_constants_by_group)";
+  case 487: return "a stream whose elements all swap their halves converted in one pass (renut_vertex_halves_one_pass)";
+  case 488: return "the present's swap chain image taken on the CPU, the queue's wait at the stage's submit (renut_present_cpu_acquire)";
+  case 489: return "the kept key's spec compares only after the spec answers were made again (renut_key_spec_kept)";
+  case 491: return "the spec answers of the last 9 states, each in a keep of its own, taken again (renut_spec_keeps)";
+  case 492: return "a texture fill's slots with the last fill's inputs kept, the others filled (renut_texture_slots_kept)";
+  case 493: return "the page serials read by 16-page groups' newest where older than the proof (renut_page_serial_groups)";
+  case 494: return "the texture slot memo with 8,192 entries, 4,096 sets of two (renut_texture_memo_8k)";
+  case 495: return "only the fetch spec answers made again when only the bound fetch words moved (renut_spec_bound_only)";
+  case 496: return "the texture slot memo as 2,048 sets of four (renut_texture_memo_4way)";
+  case 497: return "(retired: renut_material_states, slower; docs/render-thread-emulation-plan.md)";
+  case 498: return "the spec answers compared only in the lines written, fetch offsets not counted (renut_spec_lines_narrow)";
+  case 499: return "a shader's literal groups made once with its runs (renut_literal_groups_kept)";
+  case 500: return "the fetch data section skipped when nothing is fetched by address (renut_fetch_none_kept)";
+  case 501: return "the texture memo sets prefetched only for slots their last answer does not hold";
+  case 502: return "the sample mask recorded only when it changes on the list";
+  case 503: return "the texel step words' size test at scale code 0 kept with the slots' sizes";
+  case 504: return "the memexport buffer's binding recorded only when it changes on the list";
+  case 505: return "the fetch cache not tried for a range inside a copy queued this kick (renut_fetch_pool_skip_contained)";
+  case 506: return "FillTextures' first pass prefetches the memo sets instead of looking the entries up";
+  case 507: return "the mesh objects linked to the next two mesh draws' and fetched ahead (renut_mesh_next_prefetch)";
+  case 508: return "FillTextures' first pass prefetches the texture epoch buckets (renut_texture_epoch_prefetch)";
+  case 509: return "a draw's rect noted only into tracked resolves not yet whole (renut_rr_covered_skip)";
+  case 512: return "the lock ring scanned only for the locks since a texture's last check (renut_lock_scan_since)";
+  case 513: return "the texture content checks' order kept, the next one's lines prefetched (renut_texture_check_ahead)";
+  case 514: return "the user clip plane kept while its words are (renut_clip_plane_kept)";
+  case 515: return "a fetch copy inside a queued one read there before the copies' table (renut_fetch_contained_first)";
+  case 516: return "FillTextures' prefetch pass left out after the fast path's own (renut_fill_first_pass_skip)";
+  case 517: return "a changed chunk's 16 words compared in vectors (renut_chunk_words_neon)";
+  case 518: return "the game thread kept within 512 items of the render thread (renut_ring_backlog_cap)";
+  case 519: return "the next draw's whole capture delta prefetched (renut_ring_prefetch_whole_delta)";
+  case 520: return "the render thread's capture give-back writes nothing into it (renut_capture_give_readonly)";
+  case 521: return "the published upload lines dropped from the caches (renut_upload_clean_evict)";
+  case 522: return "fetch ranges over 512 KB not tried in the fetch cache (renut_fetch_cache_small_only)";
+  case 523: return "the fetch data section skipped when its inputs are the draw before's (renut_fetch_same_kept)";
+  case 524: return "a colour target's EDRAM stencil note by its kept map entry (renut_es_last_entry)";
+  case 525: return "a big fetch range read in its family's widest kept copy (renut_fetch_pool_family)";
+  case 526: return "a kick's fetch copies made by a helper on the stage's core (renut_kick_copies_off_thread)";
+  case 527: return "a base-vertex draw's whole copies bound at their chunk, their place in the base vertex (renut_chunk_vertex_streams)";
+  case 528: return "a range draw's stream sources from the slot's last source (renut_range_source_memo)";
+  case 529: return "the shaders' tfetch3D mask kept from the draw before (renut_fetch3d_mask_kept)";
+  case 530: return "the drawing thread's draws in runs of up to six a ring slot (renut_ring_draw_runs)";
+  case 531: return "the ring's draw runs up to twelve draws, not six (renut_ring_draw_runs_12)";
+  case 532: return "the store cards checked by their 64-card groups (renut_card_groups)";
+  case 533: return "the kept targets' hand-over tests skipped while none is handed (renut_kept_targets_unhanded)";
+  case 534: return "mesh objects proven again by their own interval (renut_mesh_reprove_by_object)";
+  case 535: return "a float constants push with nothing to push returns at once (renut_const_push_empty_exit)";
+  case 536: return "fetch data uploads reused from an earlier one of their interval (renut_fetch_upload_memo)";
+  case 537: return "mesh parts' ranges proven this interval not proven again (renut_range_proof_memo)";
+  case 538: return "mesh hits bound by their objects' kept spans (renut_mesh_bind_words)";
+  case 540: return "the night's small exact skips together (533, 536, 537, 538)";
+  case 541: return "the delta chain resumed after whole copies (renut_chain_resume)";
+  case 543: return "Begin*Vertices draws as chain deltas (banjo_renut_deferred_chain)";
+  case 544: return "the draw path's switches from one table (renut_draw_switch_table)";
+  case 546: return "the switch table's second batch (59 more switches)";
+  case 547: return "the switch table's third batch (the hot functions' local switches)";
   default: {
     // sasrt-nx (2026-11-08): the GPU round's items (sasrt_gpu_round.h: 90 and up).
     const char *name = sasrt::gpu_round::AbName(target);
@@ -1379,11 +1457,11 @@ const std::vector<int> &AbTargets() {
         n = n * 10 + (c - '0');
         digit = true;
       } else {
-        if (digit && n > 0 && n < 512)  // banjo-nx (2026-10-27): was 32, which dropped targets 32-40 silently; sasrt-nx: 256;
-                                        // port 188: 512 (256-511 a port's own)
+        if (digit && n > 0 && n < 1024)  // banjo-nx (2026-10-27): was 32, which dropped targets 32-40 silently; sasrt-nx: 256;
+                                         // port 188: 512 (256-511 a port's own); pgr4-nx (2026-12-08): 1024
           v.push_back(n);
-        else if (digit && n >= 512)
-          REXLOG_WARN("[renut] banjo_renut_ab_targets: target {} is past the last one (511): left out", n);
+        else if (digit && n >= 1024)
+          REXLOG_WARN("[renut] banjo_renut_ab_targets: target {} is past the last one (1023): left out", n);
         n = 0;
         digit = false;
       }
@@ -1413,6 +1491,7 @@ void AbApply(int target, bool on) {
   if (sasrt::gpu_round::g_latched_ready.load(std::memory_order_acquire))
     sasrt::gpu_round::RefreshEffective();
   sasrt::gpu_round::ApplyPlume();  // sasrt-nx (2026-11-08): the GPU round's plume items follow the half
+  ResetDrawSwitches();  // pgr4-nx (A/B 544): every switch asked again in this half
   if (target == 26)  // banjo-nx (2026-10-26): read by every setter, so a plain flag (d3d_native.h)
     renut::gpu::native::g_touch_compare = on && REXCVAR_GET(banjo_renut_touch_compare);
   if (target == 27)
@@ -1602,6 +1681,7 @@ void StatsGameFrame() {
     REXLOG_INFO("[renut] {}", fd);
   if (const std::string ta = ::renut::gpu::TextureAnswersReport(); !ta.empty())  // banjo-nx (2026-10-27)
     REXLOG_INFO("[renut] {}", ta);
+  REXLOG_INFO("[renut] {}", ::renut::gpu::CheckAheadReport());  // pgr4-nx (2026-12-08, A/B 513)
   if (const std::string dd = ::renut::gpu::DroppedDrawsReport(); !dd.empty())  // halo3-nx (2026-11-03)
     REXLOG_WARN("[renut] {}", dd);
   if (const std::string dk = ::renut::gpu::DrawKindsReport(); !dk.empty())  // banjo-nx (2026-10-27)
@@ -1811,6 +1891,8 @@ void StatsGameFrame() {
                 ::renut::gpu::render_thread::LateInputReport());
     if (const std::string trim = ::renut::gpu::Video::LatencyTrimReport(); !trim.empty())
       REXLOG_INFO("[latency] {}", trim);  // banjo-nx (2026-10-20, banjo_deko3d_latency_trim)
+    if (const std::string waits = ::renut::gpu::Video::PresentWaitReport(); !waits.empty())
+      REXLOG_INFO("[latency] {}", waits);  // pgr4-nx (2026-12-07, renut_present_cpu_acquire)
     // banjo-nx (2026-10-19, latency batch 3): the display's refresh, the phase and input -> display.
     if (const std::string display = banjo::display_sync::Report(); !display.empty())
       REXLOG_INFO("[display] {}", display);
@@ -3128,6 +3210,7 @@ void LatchTuning() {
     }
     g_latched.counts = logged && REXCVAR_GET(banjo_renut_draw_counts);
   }
+  g_draw_switches.v[kDsTableOn] = REXCVAR_GET(renut_draw_switch_table) ? 1 : 0;  // pgr4-nx (A/B 544)
   g_latched.ready = true;  // banjo-nx (2026-11-20, batch #3): Latch() reads this one
   g_latched_ready.store(true, std::memory_order_release);
   });

@@ -414,6 +414,18 @@ The work, in order
         from a constant buffer): one line in the hook list, RENUT_GPU_LOAD_SHADER_CONSTANTS_HOOK(sub_<address>);
         (port 629).
       - An achievement with ID 0 in the title data: listed and unlocked now (port 632).
+   q. The checks of ports 639-656 (2026-12-09; pgr4-nx's second render-thread round, PGR4). Write each line's numbers
+      and verdict in the table.
+      - After syncing, make the game's generated tree again (its codegen, then tools/post_codegen.py): its renut_pch.h
+        then defines REX_CARD_GROUPS and the store-card groups act (renut_card_groups, port 655; the Switch only). A
+        start-up line "renut_card_groups: off in this build" says the tree is older, or the build's card forms do not
+        zero the groups (BLUR_CARD_RUN_ALL_PAGES, REX_NX_CENSUS_ON). The 10 s line's "card checks by their groups N"
+        counts what they answered.
+      - The game draws from one device on one thread (the deltas line's "drawing since the start: 1 devices ..., 1
+        threads"): try banjo_renut_deferred_chain = true in its toml with the verifies on in the emulator (port 653's
+        full chunk check comes with it); keep it only with 0 differences.
+      - Any picture change against the build before: turn the round's keys off one at a time (ports 639-656 name them;
+        renut_draw_switch_table and renut_draw_small_keeps first) and tell me which one.
    Run a's census run (CG-13 and the rest) again after any large change to the code generation, and note in the report
    which forms are on.
 7. Hot functions, by the base's optimising-functions.md: machine-optimise every function the game's profiles sample (the

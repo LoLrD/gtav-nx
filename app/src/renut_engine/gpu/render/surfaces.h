@@ -102,6 +102,13 @@ struct HostSurface {
   // blur-nx (2026-11-10, port 76; its key 216: blur_renut_sample_grid_resolve): g_surface_write_seq at the last draw into
   // it (not its clears).
   uint64_t blur_draw_seq = 0;
+  // pgr4-nx (2026-12-08, the 16.5 ms goal; renut_rr_covered_skip, A/B 509): beside 'writes', for the tracked resolves
+  // (rr below): the draws whose rect was noted (each entry's count of them is this less its notes_base), the entries
+  // with a destination (bit i: rr[i].dest_va != 0), and of those the ones whose union is not yet the whole target
+  // (a draw's rect, cut to the target, changes nothing in a whole one). Set where rr is written, and every entry made
+  // open again where the target's size or scale is set (render/surfaces.cpp).
+  uint64_t rr_notes = 0;
+  uint8_t rr_live = 0, rr_open = 0;
   // Port 179 (from fnxf_xiii, 2026-10-31; banjo_renut_edram_carry, off): the frame a colour target was first drawn in and
   // the frame it was last cleared in, and the order of those writes (render/draw.cpp CarryEdramBeforeDrawLocked).
   uint64_t carry_drawn_frame = UINT64_MAX, carry_cleared_frame = UINT64_MAX;
@@ -131,7 +138,9 @@ struct HostSurface {
     uint32_t dest_va = 0;
     uint64_t sig = 0;
     int32_t x1 = 0, y1 = 0, x2 = 0, y2 = 0, dest_x = 0, dest_y = 0;
-    uint64_t generation = 0, writes = 0, tracked = 0;
+    // notes_base: the target's rr_notes when it was made (the writes since whose rect is known: rr_notes - notes_base;
+    // a count of its own, 'tracked', before A/B 509).
+    uint64_t generation = 0, writes = 0, notes_base = 0;
     int32_t left = 0, top = 0, right = 0, bottom = 0;  // empty while right <= left
   } rr[4];
   uint32_t rr_next = 0;

@@ -342,6 +342,7 @@ bool BuildTarget(HostSurface &surface, const d3d::SurfaceDesc &desc, uint32_t mi
   surface.width = std::max(d3d::SurfaceWidth(surface.size_word), min_width);
   surface.height = std::max(d3d::SurfaceHeight(surface.size_word), min_height);
   surface.scale = scale;
+  surface.rr_open = surface.rr_live;  // pgr4-nx (A/B 509): a whole union of the old size is not one of this size
   std::fill(std::begin(surface.profile_labels), std::end(surface.profile_labels), UINT32_MAX);
   const uint32_t host_width = surface.scale.Size(surface.width);
   const uint32_t host_height = surface.scale.Size(surface.height);
@@ -1495,8 +1496,9 @@ inline bool StackVa(u32 va) { return va >= 0x70000000u && va < 0x80000000u; }
 // With the key on, every bound surface's header is kept as it was at its bind (NoteSurfaceHeader) and captured with each
 // operation (CaptureStackHeaders), not only the stack's (blur_renut_stack_surface_headers). Off: as before.
 bool AllSurfaceHeadersOn() {
+  RENUT_DRAW_SWITCH_KNOWN(::banjo::renut_gpu::kDsAllSurfaceHeaders);  // pgr4-nx (A/B 544)
   static const bool on = REXCVAR_GET(banjo_renut_all_surface_headers);
-  return on;
+  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsAllSurfaceHeaders, on);
 }
 inline bool CapturedHeaderVa(u32 va) { return AllSurfaceHeadersOn() || StackVa(va); }
 
@@ -1949,6 +1951,7 @@ HostSurface *MakeUiTarget(UiTarget &u, HostSurface *scene) {
   ui->format = scene->format;
   ui->samples = scene->samples;
   ui->writes = 0;
+  ui->rr_open = ui->rr_live;  // pgr4-nx (A/B 509): a whole union of the old size is not one of this size
   std::fill(std::begin(ui->profile_labels), std::end(ui->profile_labels), UINT32_MAX);
   const uint32_t host_width = ui->scale.Size(ui->width), host_height = ui->scale.Size(ui->height);
   plume::RenderDevice *device = Video::Device();

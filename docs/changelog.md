@@ -769,3 +769,11 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   Zcull outside the recorder, that feature's per-draw hash map made an array, a switch read at every handle made read
   once, version 2 DKSH cache records unpacked by the unlocked reads (they were read twice and unpacked under the
   cache's lock), and a test that expected an old setting.
+- Ports 639-656 (pgr4-nx's second render-thread round, every change exact and measured on the console by in-run A/B,
+  audited and hardened): the whole-buffer bookkeeping of dynamic data, changed fields by word (NEON compares), the
+  pushed float constants by groups, one-pass half swaps, the present's CPU acquire, narrower spec answers, texture
+  fills by slot and a 4-way texture memo, fetch sections skipped when nothing changed, five small keeps under one key,
+  fetch cache families and contained copies first, tracked resolves skipped once covered, ring draw runs, mesh objects
+  proven by their own interval, kept targets unhanded, the deferred chain's full chunk check (the chain stays off),
+  the draw path's switches from one 128-byte table, and the store-card groups (the Switch only, guarded by the build,
+  a compare-and-swap gap fixed); the measured-slower items off.

@@ -19,6 +19,9 @@
 #include "hot/banjo_hot_options.h"
 #endif
 #if defined(SASRT_HOT_CARD_RUNS) && defined(REX_CARD_RUNS_GENERATED) && !defined(REX_STORE_CARDS_OFF)
+#if defined(__SWITCH__)
+extern "C" unsigned char rex_card_groups[];  // port 655: the card groups (rex/system/xmemory.h), the Switch's only
+#endif
 #undef REX_CARD
 #undef REX_CARD_RUN_DECL
 #undef REX_CARD_FLUSH
@@ -49,9 +52,22 @@
     // is a char store the compiler must take as changing any guest word, so every guest value it held in a register
     // was loaded again after each one (a function's first store to a new page). The store is the same instruction
     // (strb wzr); only what the compiler assumes about the other memory changes.
-    if (*(volatile const u8*)card) __asm__ volatile("strb wzr, [%0]" : : "r"(card));
+    // pgr4-nx (2026-12-08, the card groups; rex/system/xmemory.h): the line's group zeroed after the card, behind a
+    // store barrier.
+#if defined(__SWITCH__)
+    if (*(volatile const u8*)card)
+      __asm__ volatile("strb wzr, [%0]\n\tdmb ishst\n\tstrb wzr, [%1]" : : "r"(card), "r"(rex_card_groups + (page >> 6)));
 #else
-    if (*card) *card = 0;
+    if (*(volatile const u8*)card) __asm__ volatile("strb wzr, [%0]" : : "r"(card));
+#endif
+#else
+    if (*card) {
+      *card = 0;
+#if defined(__SWITCH__)  // port 655: the Switch's only
+      // pgr4-nx (the card groups): see renut_pch.h's rex_card_gen_.
+      __asm__ volatile("dmb ishst\n\tstrb wzr, [%1]" : : "m"(*card), "r"(rex_card_groups + (page >> 6)));
+#endif
+    }
 #endif
   }
 }
@@ -61,6 +77,12 @@
               ? (rex_card_mark_(base, rex_card_run), rex_card_run = ((u32)(ea)) >> 12, 0)                 \
               : 0))
 #define REX_CARD_FLUSH() ((void)(rex_card_mark_(base, rex_card_run), rex_card_run = 0x100000u))
+// Port 655 (the base's audit of pgr4-nx's card groups): a compare-and-swap's own page through rex_card_mark_ too, which
+// zeroes its group with the card. It wrote the card alone (the form below), so with renut_card_groups a page a guest
+// compare-and-swap of the bulk copies wrote kept its group set and read as clean. rex_card_mark_ marks only the pages
+// whose cards Renut reads, as every other card of these copies: exact for those, the others are never read.
+#define REX_GUEST_CAS_C(ea, p, e, d) \
+  (REX_CARD_FLUSH(), rex_card_mark_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
 #else
 #define REX_CARD_RUN_DECL [[maybe_unused]] u32 rex_card_run = 0xFFFFFu;
 #define REX_CARD(ea)                                                                                      \
@@ -70,7 +92,8 @@
               : 0))
 #define REX_CARD_FLUSH() \
   ((void)(rex_card_run != 0xFFFFFu ? (*(u8*)(base + rex_card_run) = 0, rex_card_run = 0xFFFFFu, 0) : 0))
-#endif
+// BLUR_CARD_RUN_ALL_PAGES (port 74's forms): every card alone, no group (renut_card_groups stays off: banjo_hot_guest.cpp).
 #define REX_GUEST_CAS_C(ea, p, e, d) \
   (REX_CARD_FLUSH(), (void)(*(u8*)(base + (((u32)(ea)) >> 12)) = 0), REX_GUEST_CAS(p, e, d))
+#endif
 #endif

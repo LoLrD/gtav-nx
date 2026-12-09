@@ -200,6 +200,13 @@ bool UnwatchHotReadPage(uint64_t host_address) {
 #endif
 
 u8* g_store_cards = nullptr;  // banjo-nx (2026-10-19): the store cards (xmemory.h)
+// pgr4-nx (2026-12-08): the card groups (xmemory.h), all written (zero) at start. C linkage: the generated code's card
+// marks (renut_pch.h) name it at global scope.
+#if REX_PLATFORM_SWITCH  // port 655: the Switch's only (xmemory.h)
+extern "C" {
+alignas(64) u8 rex_card_groups[0x4000] = {};
+}
+#endif
 
 #if !REX_PLATFORM_SWITCH
 namespace {

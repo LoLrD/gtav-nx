@@ -623,6 +623,15 @@ struct LockRange {
 };
 LockRange g_lock_ranges[64];
 std::atomic<uint64_t> g_lock_serial{0};
+// pgr4-nx (2026-12-08): see LockedSinceCheck.
+REXCVAR_DEFINE_BOOL(renut_lock_scan_since, true, "Renut",
+                    "Renut's renderer: a texture's content check looks only at the lock ring's slots of the locks made "
+                    "since its last check, not all 64. Exact. In-run A/B 512")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool LockScanSinceOn() {
+  static const bool on = REXCVAR_GET(renut_lock_scan_since);
+  return on && banjo::renut_gpu::g_ab_off_plain != 512;
+}
 
 // Port 407: whether a lock since the texture's last check overlapped its guest extent; takes the current serial. A
 // lock more than 64 locks old is not seen (the ring is that long): its texture was checked since, or the sampled hash
@@ -633,6 +642,24 @@ bool LockedSinceCheck(HostTexture &t) {
     return false;
   const uint64_t seen = t.lock_seen;
   t.lock_seen = now;
+  // pgr4-nx (2026-12-08, the 16.5 ms goal; renut_lock_scan_since, A/B 512): only the slots of the serials since 'seen'
+  // (serial s is in slot s & 63; a slot holding another serial, or 0 while it is written, is one the whole scan skips
+  // too): a texture's first check after any lock read all 64 slots' atomics, at every texture's first check of a frame
+  // the game locked anything in. The same ranges are tested.
+  if (LockScanSinceOn()) {
+    for (uint64_t s = std::max<uint64_t>(seen, now >= 64 ? now - 64 : 0) + 1; s <= now; ++s) {
+      const LockRange &r = g_lock_ranges[s & 63];
+      if (r.serial.load(std::memory_order_acquire) != s)
+        continue;
+      const uint32_t first = r.first.load(std::memory_order_relaxed), end = r.end.load(std::memory_order_relaxed);
+      for (u32 i = 0; i < 2; ++i) {
+        const uint32_t a = t.sample_pages[i] << 12, n = t.sample_sizes[i];
+        if (n && a < end && first < a + n)
+          return true;
+      }
+    }
+    return false;
+  }
   for (const LockRange &r : g_lock_ranges) {
     const uint64_t serial = r.serial.load(std::memory_order_acquire);
     if (serial <= seen || serial > now)
@@ -735,6 +762,7 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
       }
     }
     banjo::renut_gpu::CountTextureCards(bytes, 0);
+    g_refresh_kind = 2;  // pgr4-nx (renut_steady_census): proven by the cards
     return t.last_hash;
   }
   const uint64_t hash = sampled ? SampleHash(fetch, t) : ContentHash(fetch, t);
@@ -3258,8 +3286,80 @@ uint32_t g_texture_page_epochs[kTextureEpochBuckets] = {};  // banjo-nx (2026-10
 uint64_t g_texture_bind_gen = 1;  // banjo-nx (2026-10-27, Phase A): textures.h
 uint32_t g_texture_va_epochs[kTextureEpochBuckets] = {};
 
+u32 g_refresh_kind = 0;  // pgr4-nx (2026-12-08): textures.h
+
+// pgr4-nx (2026-12-08, the 16.5 ms goal; renut_texture_check_ahead, A/B 513): a texture's content check (once a frame,
+// at its first use) read the texture's record and its guest extent's store cards and serial groups cold: 2.79 us a
+// slot against 0.59 for a memo answer, ~148k a 10 s in the console's Tokyo race (run e35_steady), ~4 % of the render
+// thread. A frame checks its textures in nearly the last frame's order, a few draws apart: each check is kept in this
+// frame's list (the record and its extent), and the check asks for the lines of the one that came after it in the
+// last frame's list (found by its place there, kept in the record: an order that shifts finds its place again at the
+// next check). Dense lists, read in order: no line is read to find what to ask for. Prefetches only.
+// Off by default: console e38 +0.6 % a draw (75 cycles, half a standard error), no gain shown, though 99.6 % of the
+// checks asked for ahead came next.
+REXCVAR_DEFINE_BOOL(renut_texture_check_ahead, false, "Renut",
+                    "Renut's renderer: the textures' content checks kept in their order a frame, and each check "
+                    "prefetches the record and store cards of the texture checked after it in the last frame. "
+                    "Prefetches only. In-run A/B 513 (off by default: no gain on the console)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace {
+struct CheckAhead {
+  HostTexture *t;
+  u32 pages[2], counts[2];
+};
+std::vector<CheckAhead> g_checks_now, g_checks_last;
+uint64_t g_checks_frame = 0;
+uint64_t g_check_ahead_asked = 0, g_check_ahead_met = 0;  // the 10 s line's: asked for, and the asked one checked next
+uint64_t g_checks_last_count = 0;  // the 10 s line's (read on another thread: not the vector's size)
+HostTexture *g_check_ahead_expect = nullptr;
+bool CheckAheadOn() {
+  static const bool on = REXCVAR_GET(renut_texture_check_ahead);
+  return on && banjo::renut_gpu::g_ab_off_plain != 513;
+}
+// After texture 't' was checked (its extent known): kept in this frame's list; the next one's lines asked for.
+void CheckAheadStep(HostTexture &t) {
+  if (g_checks_frame != g_frame) {
+    std::swap(g_checks_now, g_checks_last);
+    g_checks_now.clear();
+    g_checks_frame = g_frame;
+    g_checks_last_count = g_checks_last.size();
+  }
+  g_check_ahead_met += g_check_ahead_expect == &t;
+  const bool placed = t.check_order_frame + 1 == g_frame && t.check_order < g_checks_last.size() &&
+                      g_checks_last[t.check_order].t == &t;
+  const u32 next = placed ? t.check_order + 1 : UINT32_MAX;
+  t.check_order = u32(g_checks_now.size());
+  t.check_order_frame = g_frame;
+  const u32 pages0 = t.sample_sizes[0] ? (t.sample_sizes[0] + 4095u) >> 12 : 0u;
+  const u32 pages1 = t.sample_sizes[1] ? (t.sample_sizes[1] + 4095u) >> 12 : 0u;
+  g_checks_now.push_back({&t, {t.sample_pages[0], t.sample_pages[1]}, {pages0, pages1}});
+  g_check_ahead_expect = nullptr;
+  if (next < g_checks_last.size()) {
+    const CheckAhead &n = g_checks_last[next];
+    // (Addresses only: the record may be gone since; a prefetch of any address reads nothing.)
+    __builtin_prefetch(&n.t->gpu_written);
+    __builtin_prefetch(&n.t->hash_interval);
+    __builtin_prefetch(&n.t->checked_frame);
+    __builtin_prefetch(&n.t->sample_known);
+    for (u32 i = 0; i < 2; ++i)
+      if (n.pages[i] && n.counts[i])
+        PrefetchCardRange(n.pages[i], n.counts[i]);
+    g_check_ahead_expect = n.t;
+    ++g_check_ahead_asked;
+  }
+}
+}  // namespace
+std::string CheckAheadReport() {
+  const std::string out = fmt::format("texture checks asked for ahead (renut_texture_check_ahead, A/B 513): {}, {} of them "
+                                      "checked next; {} checks last frame",
+                                      g_check_ahead_asked, g_check_ahead_met, g_checks_last_count);
+  g_check_ahead_asked = g_check_ahead_met = 0;
+  return out;
+}
+
 bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, const BindEffects &fx) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kRefreshBinding);  // blur-nx (2026-11-17)
+  g_refresh_kind = 0;
   HostTexture *t = fx.transition[0];
   if (!t || fx.depth_source || fx.words_viewed || fx.handover_surface || fx.handover_image || fx.transition[1])
     return false;
@@ -3295,14 +3395,19 @@ bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, cons
   }
   t->checked_frame = g_frame;
   if (!fetch.Tiled()) {
+    g_refresh_kind = 1;
     RefreshLinearLocked(*t, fetch);
   } else {
+    g_refresh_kind = 3;  // (CheckedHash makes it 2 when the cards prove the bytes)
     const uint64_t hash = CheckedHash(fetch, *t, true);
     if (!t->uploaded || hash != t->content_hash) {
       t->content_hash = hash;
       t->uploaded = Upload(*t, fetch, false);
+      g_refresh_kind = 4;
     }
   }
+  if (CheckAheadOn())
+    CheckAheadStep(*t);  // pgr4-nx (A/B 513)
   return true;
 }
 

@@ -182,6 +182,9 @@ struct VideoState {
   // (TextureSlotDimsLocked, render/draw.cpp's stacked layer counts and texel step sizes).
   std::vector<std::array<uint32_t, 3>> texture_slot_dims;
   uint64_t texture_slot_dims_epoch = 0;
+  // pgr4-nx (2026-12-08, A/B 503): per slot, whether its width and height are known and at most 16384 (the texel step
+  // words' test at scale code 0), kept with the sizes (TextureSlotDimsOk: one byte read instead of a call a word).
+  std::vector<uint8_t> texture_slot_dims_ok;
   std::vector<bool> sampler_slot_used;
   std::unique_ptr<plume::RenderTexture> null_texture;
   std::unique_ptr<plume::RenderTextureView> null_texture_view;
@@ -429,6 +432,9 @@ public:
   // and banjo_deko3d_latency_trim's 10 s report line (empty when off).
   static void NotePresentingSwap(uint64_t swap);
   static std::string LatencyTrimReport();
+  // pgr4-nx (2026-12-07, renut_present_cpu_acquire; backend/present.cpp): the render thread's waits at its presents, the
+  // 10 s line (atomics: any thread; empty with no present).
+  static std::string PresentWaitReport();
   // banjo-nx (2026-10-19, latency batch 3, renut_engine/display_sync.cpp): the guest presents so far, and whether the
   // GPU has finished the frame of the 'index'-th (1-based): 1 yes, 0 not yet, -1 unknown (no such present, or a back
   // end without fence copies). Any thread; PresentDone never waits.
@@ -473,6 +479,9 @@ public:
   // ssasr-nx (2026-12-01): slot's level-0 query size as the shaders' texture size buffer has it (3 words; zeros for a
   // slot out of range or off deko3d), and a count that changes whenever any slot's size does.
   static const uint32_t *TextureSlotDimsLocked(uint32_t slot);
+  // pgr4-nx (2026-12-08, A/B 503): the slots' TextureSlotDimsOk bytes and their count (render thread; valid once the
+  // null textures are made).
+  static const uint8_t *TextureSlotDimsOkLocked(uint32_t &count);
   static uint64_t TextureSlotDimsEpochLocked();
   // The bindless texture slots taken (freed ones count until the in-flight
   // frames are done with them).

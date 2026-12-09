@@ -34,6 +34,8 @@ struct RenderPipeline;
 
 // banjo-nx (2026-10-19): whether the generated code marks the store cards (app/src/cpu/banjo_hot_guest.cpp).
 extern "C" const bool g_banjo_store_cards;
+// Port 655: whether every card mark also zeroes its group (banjo_hot_guest.cpp; renut_card_groups acts only then).
+extern "C" const bool g_banjo_card_groups;
 
 namespace banjo::renut_gpu {
 
@@ -126,6 +128,165 @@ extern std::atomic<int> g_ab_off;
 // the render thread): the draw path's checks read this one, which the compiler can keep in a register between them.
 extern int g_ab_off_plain;
 #endif
+// pgr4-nx (2026-12-09, the 20 ms goal; renut_draw_switch_table, A/B 544): the draw path's fixed switches (a key read once,
+// with the A/B half) as a byte each in one 128-byte table: 0 not asked yet in this half, 1 off, 2 on. Each kept its own
+// function-local static (its value and its guard), ~40 of them over ~11 MB of the data segment: a line apiece that a
+// draw read at every draw, gone from the cache again by the next (the line bench's profile, e74: 6.1 % of the render
+// thread's samples on switch reads). Filled by each switch's own function at its first call in an A/B half
+// (DrawSwitchFill), cleared at each A/B switch (AbApply, after the GPU round's answers). A/B 544's off half stores
+// nothing: every read is the switch's own function, as before. The same answers. Render-thread switches only (a game
+// thread's fill could land after the render thread's clear and outlive its half).
+enum DrawSwitchId : uint8_t {
+  kDsRsKeyWords,
+  kDsSparseStreams,
+  kDsDropUnusedDepth,
+  kDsRsIdWays,
+  kDsEdramInheritViewSync,
+  kDsTileTwins,
+  kDsSpecCensus,
+  kDsCardGroups,
+  kDsPageSerialGroups,
+  kDsConstGroups,
+  kDsKeptTargetsUnhanded,
+  kDsChunkStreams,
+  kDsDynamicBuffers,
+  kDsMeshNext,
+  kDsDiagPush,
+  kDsFetchNoneKept,
+  kDsSpecLinesNarrow,
+  kDsHostPackets,
+  kDsTexSlotsKept,
+  kDsAsuraViewSync32bpp,
+  kDsClearRepeat,
+  kDsTextureMemo4Way,
+  kDsSasrtProfileVs,
+  kDsMeshObjects,
+  kDsIbHeaderPrefetch,
+  kDsStageSwap,
+  kDsSasrtExpShadowNofill,
+  kDsFetchUploadMemo,
+  kDsRangeProofMemo,
+  kDsMeshBindWords,
+  kDsChunkWordsNeon,
+  kDsChainWordFields,
+  kDsGiveReadonly,
+  kDsChainResume,
+  kDsAllSurfaceHeaders,
+  kDsIlomiloClipDisable,
+  kDsClamp7e3,
+  kDsAsuraShadowDirtyRectOn,
+  kDsChainReuseOn,
+  kDsSasrtExpNoExports,
+  kDsSecondSightingOn,
+  kDsChangingFirstOn,
+  kDsRangeCensusOn,
+  kDsDmcColorHandOverReadonlyOn,
+  kDsClipPlaneKeptOn,
+  kDsPersistentSharedVerifyOn,
+  kDsPointFastStateOn,
+  kDsPointFastDrawOn,
+  kDsFetch3DKeptOn,
+  kDsFetchFiltersOn,
+  kDsReuseCensusOn,
+  kDsQuadIndicesOn,
+  kDsWholeCensusOn,
+  kDsWholeNoOverlapOn,
+  kDsWrittenBackoffOn,
+  kDsFetchCensusOn,
+  kDsFetchSameKeptOn,
+  kDsAsuraSpecWrittenTargetsOn,
+  kDsSpecKeepsOn,
+  kDsSpecBoundOnlyOn,
+  kDsTexSlotChunksOn,
+  kDsFastTargetWordsOn,
+  kDsSteadyCensusOn,
+  kDsKeySpecKeptOn,
+  kDsTerrainDiagOn,
+  kDsRttStaticDiagOn,
+  kDsUnleashedCensusOn,
+  kDsLiteralGroupsKeptOn,
+  kDsConstEmptyExitOn,
+  kDsConstSkipCompareOn,
+  kDsMeshTwoWayOn,
+  kDsMeshReproveByObjectOn,
+  kDsMeshReprovePrefetchOn,
+  kDsFillFirstPassSkipOn,
+  kDsStreamSourceMemoOn,
+  kDsGeometryObjectsOn,
+  kDsRangeSourceMemoOn,
+  kDsBoundFetchEndianOn,
+  kDsFetchCacheOn,
+  kDsFetchFamilyOn,
+  kDsTextureEpochPrefetchOn,
+  kDsTextureMemo8kOn,
+  kDsFetchByBaseOn,
+  kDsFetchByBaseCensusOn,
+  kDsFetchContainedOn,
+  kDsFetchContainedFirstOn,
+  kDsFetchPoolSkipContainedOn,
+  kDsFetchCacheSmallOnlyOn,
+  kDsTextureSlotSkipOn,
+  kDsBindCensusOn,
+  kDsSsasrFetchConvHiOn,
+  kDsSsasrScaleSpecOn,
+  kDsSsasrSizeRoundTripOn,
+  kDsAsuraFixed16BiasOn,
+  kDsDrawKindsCensusOn,
+  kDsDepthWordsCensusOn,
+  // The third batch (A/B 547): the hot functions' own local switch statics, and two more switch functions.
+  kDsBatch3First,
+  kDsFdlConfig = kDsBatch3First,  // FastDrawLocked's cfg: 1 | on << 1 | draw_log << 2 | census << 3 | verify << 4
+  kDsFdlWholeVerify,
+  kDsFdlShadowCensus,
+  kDsMohWholeVerify,
+  kDsWgtWholeBuffers,
+  kDsFtDefaultsCopy,
+  kDsFtObjectsVerify,
+  kDsFtSkipVerify,
+  kDsPfcLiteralsResident,
+  kDsBsStreamMask,
+  kDsUvfFetchLead,
+  kDsUvfVerify,
+  kDsSampleMask,
+  kDsEdramCarry,
+  kDsDepthRestore,
+  kDsSmallKeeps,  // port 647 (renut_draw_small_keeps)
+  kDsCount,
+  kDsTableOn = 127  // renut_draw_switch_table, set once as the render thread starts (LatchTuning); kept by the reset
+};
+struct alignas(64) DrawSwitchTable {
+  uint8_t v[128];
+};
+static_assert(kDsCount <= 128);
+extern DrawSwitchTable g_draw_switches;
+void ResetDrawSwitches();  // AbApply: every switch asked again in the new half
+// Stores the answer (A/B 544's on half) and returns it. Inline: A/B 544's off half then reads each switch as before,
+// with one load of the table's own line more (the first form called out here at every read: an off half 4 ms slower
+// than the code before it, so that half was no baseline).
+// Whether this half may keep answer 'id' in the table: the table on, not A/B 544's off half, nor 546's for the second
+// batch, nor 547's for the third.
+[[gnu::always_inline]] inline bool DrawSwitchAllowed(unsigned id) {
+  return g_draw_switches.v[kDsTableOn] && g_ab_off_plain != 544 &&
+         (g_ab_off_plain != 546 || id < kDsAsuraShadowDirtyRectOn || id >= kDsBatch3First) &&
+         (g_ab_off_plain != 547 || id < kDsBatch3First);
+}
+[[gnu::always_inline]] inline bool DrawSwitchFill(unsigned id, bool value) {
+  if (DrawSwitchAllowed(id))
+    g_draw_switches.v[id] = value ? 2 : 1;
+  return value;
+}
+// A local switch static of a hot function from the table (A/B 547): NAME = RENUT_DRAW_SWITCH_LOCAL(id, expression).
+#define RENUT_DRAW_SWITCH_LOCAL(id, expr)                                             \
+  [] {                                                                                \
+    if (const uint8_t renut_ds_ = ::banjo::renut_gpu::g_draw_switches.v[id])          \
+      return renut_ds_ == 2;                                                          \
+    static const bool renut_ds_v_ = (expr);                                           \
+    return ::banjo::renut_gpu::DrawSwitchFill(id, renut_ds_v_);                       \
+  }()
+// A switch function's first line: its answer from the table when this half has one.
+#define RENUT_DRAW_SWITCH_KNOWN(id)                                                     \
+  if (const uint8_t renut_ds_ = ::banjo::renut_gpu::g_draw_switches.v[id])            \
+  return renut_ds_ == 2
 [[gnu::cold, gnu::noinline]] void LatchTuning();
 // banjo-nx (2026-10-19, render-thread proposal 11): always inline (it was emitted out of line and called 7 times a draw).
 // banjo-nx (2026-10-27, render thread night): a plain load of the flag, not a load-acquire: an LDAR at each of the
