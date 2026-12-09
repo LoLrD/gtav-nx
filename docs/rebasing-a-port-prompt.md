@@ -426,6 +426,16 @@ The work, in order
         full chunk check comes with it); keep it only with 0 differences.
       - Any picture change against the build before: turn the round's keys off one at a time (ports 639-656 name them;
         renut_draw_switch_table and renut_draw_small_keeps first) and tell me which one.
+   r. The checks of ports 658-662 (2026-12-09; pgr4-nx's third render-thread round and its inlining pass). Write each
+      line's numbers and verdict in the table.
+      - Any picture change against the build before: turn the round's keys off one at a time (ports 658-662 name them;
+        renut_draw_round3_keeps first, then renut_spec_held, renut_spec_table, renut_spec_stamps,
+        renut_key_spec_by_keep, the texture memo's and renut_page_serial_supers) and tell me which one.
+      - After adding anything to the draw path (FastDrawLocked and what it calls), list its out-of-line callees
+        (objdump -d over its range in the Switch ELF, the `bl` targets) against a console profile's samples: a table
+        switch or a small helper that became a call is paid by both halves of every A/B, so no A/B sees it. Make it
+        inline (RENUT_SWITCH_HOT for a table switch: the answer inline, the fill cold), as port 658 did.
+      - A game whose shipped toml has renut_gpu_profile on: renut_profile_mark_kept (port 662) matters there.
    Run a's census run (CG-13 and the rest) again after any large change to the code generation, and note in the report
    which forms are on.
 7. Hot functions, by the base's optimising-functions.md: machine-optimise every function the game's profiles sample (the

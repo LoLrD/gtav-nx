@@ -291,7 +291,9 @@ bool CapturedSurfaceDescLocked(u32 surface_va, d3d::SurfaceDesc &out);
 // ssasr-nx (2026-11-28): the latched mode (1: off, blur_renut_stack_surface_headers false; 2: the stack's; 3: every
 // surface's), for a caller that skips the call when it is off.
 int StackHeaderModeNow();
-void SetReplayStackHeaders(const StackHeaderSet *set);
+// pgr4-nx (2026-12-09, the inlining pass): inline (a 12-byte call, 0.20 % of PGR4's line-bench render thread in e95).
+extern const StackHeaderSet *g_replay_stack_headers;
+inline void SetReplayStackHeaders(const StackHeaderSet *set) { g_replay_stack_headers = set; }
 // blur-nx (2026-11-10, port 76; its key 216: blur_renut_sample_grid_resolve): for a 4x or 2x colour surface, the
 // single-sampled target over the same EDRAM base with the same host format and scale whose pixels are its samples (4x:
 // twice the pitch; 2x: the same pitch, twice the rows), or nullptr.
@@ -350,7 +352,13 @@ uint32_t SurfaceSampleSlotLocked(HostSurface *surface);
 uint32_t SurfaceStencilSlotLocked(HostSurface *surface);
 
 // Moves 'surface' into 'layout' with a barrier on the open command list.
-void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout layout);
+// pgr4-nx (2026-12-09, the inlining pass): the already-there test inline (most calls, from the draws' texture memo
+// hits, return at it), the transition out of line.
+void TransitionSurfaceSlowLocked(HostSurface *surface, plume::RenderTextureLayout layout);
+[[gnu::always_inline]] inline void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout layout) {
+  if (surface && surface->texture && surface->layout != layout)
+    TransitionSurfaceSlowLocked(surface, layout);
+}
 
 // For the memory report: host render targets and the video memory they take
 // (estimated from format, size and samples).

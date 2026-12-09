@@ -25,6 +25,7 @@
 
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/backend/video.h"
+#include "renut_engine/gpu/banjo_renut_tuning.h"  // pgr4-nx (2026-12-09): RENUT_SWITCH_HOT
 
 struct ShaderCacheEntry;  // banjo-nx (2026-10-27): ShaderSortableByHash
 
@@ -496,7 +497,7 @@ std::string RepeatCensusReport();
 // translation would find in N&B. Resources: the headers our Create hooks made (kind 1 vertex buffer, 2 index buffer,
 // 3 texture, 4 a texture header the game had D3D_SetTextureHeader write), and the Lock calls by kind. Runs: each
 // RunCommandBuffer's recordings, counted as run before (the same recording again) or not.
-bool UnleashedCensusOn();
+RENUT_SWITCH_HOT(UnleashedCensusOn, ::banjo::renut_gpu::kDsUnleashedCensusOn)  // pgr4-nx (2026-12-09, the inlining pass)
 void NoteHookResource(u32 header, u8 kind);
 void ForgetHookResource(u32 header);
 void NoteResourceLock(u32 resource, u32 bytes);
@@ -511,7 +512,7 @@ std::string CheckAheadReport();  // pgr4-nx (2026-12-08, A/B 513; render/texture
 // banjo-nx (2026-10-27, banjo_renut_diag_draw_kinds): the replay's draws by kind (shadow: a depth target and no pixel
 // shader; other draws without one; colour draws), with the render thread's time from the op's state to the draw's end,
 // the fields that changed, and the runs of one kind. Replay times each draw op when DrawKindsCensusOn().
-bool DrawKindsCensusOn();
+RENUT_SWITCH_HOT(DrawKindsCensusOn, ::banjo::renut_gpu::kDsDrawKindsCensusOn)  // pgr4-nx (2026-12-09, the inlining pass)
 void NoteDrawKind(uint64_t ticks);
 // banjo-nx (2026-10-27): a replayed draw that changed no field and wrote no constant since the draw before, drawing the
 // indices right after its range with the same primitive and base vertex ('same_state' without the range test).

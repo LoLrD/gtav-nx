@@ -1340,7 +1340,9 @@ namespace plume {
     extern std::atomic<int> g_deko3dProvisionalPipelines;
     extern bool g_deko3dProvisionalCount;
     void Deko3DSetProvisionalCount(bool on);
-    inline bool Deko3DRefreshPipeline(RenderPipeline *pipeline) {
+    // pgr4-nx (2026-12-09, the inlining pass): always inline (GCC called it out of line from FastDrawLocked: 76
+    // bytes, 0.44 % of PGR4's line-bench render thread in e95).
+    [[gnu::always_inline]] inline bool Deko3DRefreshPipeline(RenderPipeline *pipeline) {
         if (g_deko3dProvisionalCount && g_deko3dProvisionalPipelines.load(std::memory_order_relaxed) == 0)
             return false;  // none is provisional: the answer the pipeline's flag would give
         auto *p = static_cast<Deko3DPipeline *>(pipeline);

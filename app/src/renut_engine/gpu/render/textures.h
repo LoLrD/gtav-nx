@@ -411,7 +411,12 @@ void ReclaimUploadMemoryLocked();
 std::string ResolveRemakeReport();
 void ReleaseHostTexturesInMemoryLocked(u32 physical, u32 size);
 
-void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout layout);
+// pgr4-nx (2026-12-09, the inlining pass): the already-there test inline, the transition out of line.
+void TransitionTextureSlowLocked(HostTexture *texture, plume::RenderTextureLayout layout);
+[[gnu::always_inline]] inline void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout layout) {
+  if (texture && texture->texture && texture->layout != layout)
+    TransitionTextureSlowLocked(texture, layout);
+}
 // banjo-nx (2026-10-19): a layout a texture is only read in (banjo_deko3d_barrier_lean).
 bool ReadOnlyLayout(plume::RenderTextureLayout layout);
 // Port 161 (banjo_deko3d_vertex_texture_barrier): every layout move notes a GPU write; a draw whose vertex shader

@@ -2814,9 +2814,7 @@ void VertexTextureBarrierLocked() {
   g_gpu_writes_since_vertex_barrier = 0;
 }
 
-void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout layout) {
-  if (!texture || !texture->texture || texture->layout == layout)
-    return;
+void TransitionTextureSlowLocked(HostTexture *texture, plume::RenderTextureLayout layout) {  // (textures.h)
   ++g_layout_epoch;  // banjo-nx (2026-10-26)
   NoteGpuWriteLayoutLocked(layout);  // port 161 (banjo_deko3d_vertex_texture_barrier)
   if (IsDeko3D() && banjo::renut_gpu::Deko3DBarrierLeanOn() && ReadOnlyLayout(texture->layout) &&

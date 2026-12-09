@@ -1975,14 +1975,7 @@ void Video::KickLocked() {
 #endif
 }
 
-plume::RenderCommandList *Video::CommandListLocked() {
-  return State().command_list;
-}
-
-UploadRing &Video::UploadsLocked() {
-  auto &s = State();
-  return s.uploads[s.frame];
-}
+// (Video::CommandListLocked, Video::UploadsLocked: inline in video.h since 2026-12-09)
 
 // ssasr-nx (2026-12-01, the Sunshine Tour shader work): a slot's query size noted as its descriptor is written.
 namespace {
@@ -2000,7 +1993,7 @@ void NoteTextureSlotDims(VideoState &s, uint32_t slot, plume::RenderTexture *tex
     s.texture_slot_dims[slot] = dims;
     if (slot < s.texture_slot_dims_ok.size())  // pgr4-nx (A/B 503)
       s.texture_slot_dims_ok[slot] = uint8_t(dims[0] && dims[1] && dims[0] <= 16384 && dims[1] <= 16384);
-    ++s.texture_slot_dims_epoch;
+    ++g_texture_slot_dims_epoch;  // pgr4-nx (2026-12-09): the global (video.h), inline for the draws
   }
 }
 }  // namespace
@@ -2011,7 +2004,7 @@ const uint32_t *Video::TextureSlotDimsLocked(uint32_t slot) {
   return slot < s.texture_slot_dims.size() ? s.texture_slot_dims[slot].data() : kNone;
 }
 
-uint64_t Video::TextureSlotDimsEpochLocked() { return State().texture_slot_dims_epoch; }
+uint64_t g_texture_slot_dims_epoch = 0;  // pgr4-nx (2026-12-09): see video.h
 const uint8_t *Video::TextureSlotDimsOkLocked(uint32_t &count) {  // pgr4-nx (A/B 503)
   auto &s = State();
   count = uint32_t(s.texture_slot_dims_ok.size());

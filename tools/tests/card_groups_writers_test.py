@@ -104,9 +104,12 @@ if cond:
 
 # --- render/draw.cpp
 d = read('app/src/renut_engine/gpu/render/draw.cpp')
-on = d[d.index('inline bool CardGroupsOn()'):]
+# (Port 658, pgr4-nx's inlining pass: a hot table switch, its answer filled by CardGroupsOn_slow_.)
+check(re.search(r'RENUT_SWITCH_HOT\(CardGroupsOn, ::banjo::renut_gpu::kDsCardGroups\)', d) is not None,
+      'draw.cpp: CardGroupsOn is the table switch kDsCardGroups')
+on = d[d.index('bool CardGroupsOn_slow_()'):]
 on = on[:on.index('\n}\n')]
-check('g_banjo_card_groups' in on, 'draw.cpp: CardGroupsOn needs g_banjo_card_groups')
+check('g_banjo_card_groups' in on, 'draw.cpp: CardGroupsOn (its fill) needs g_banjo_card_groups')
 
 # --- no other card writer
 known = {

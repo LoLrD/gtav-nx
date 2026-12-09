@@ -1495,8 +1495,8 @@ inline bool StackVa(u32 va) { return va >= 0x70000000u && va < 0x80000000u; }
 // surface's layout when it is bound (SetRenderTarget / SetDepthStencilSurface write RB_SURFACE_INFO and RB_COLOR_INFO).
 // With the key on, every bound surface's header is kept as it was at its bind (NoteSurfaceHeader) and captured with each
 // operation (CaptureStackHeaders), not only the stack's (blur_renut_stack_surface_headers). Off: as before.
-bool AllSurfaceHeadersOn() {
-  RENUT_DRAW_SWITCH_KNOWN(::banjo::renut_gpu::kDsAllSurfaceHeaders);  // pgr4-nx (A/B 544)
+RENUT_SWITCH_HOT(AllSurfaceHeadersOn, ::banjo::renut_gpu::kDsAllSurfaceHeaders)  // pgr4-nx (2026-12-09, the inlining pass)
+bool AllSurfaceHeadersOn_slow_() {
   static const bool on = REXCVAR_GET(banjo_renut_all_surface_headers);
   return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsAllSurfaceHeaders, on);
 }
@@ -1744,7 +1744,7 @@ void CaptureStackHeaders(const u8 *device, StackHeaderSet &out) {
   }
 }
 
-void SetReplayStackHeaders(const StackHeaderSet *set) { g_replay_stack_headers = set; }
+// (SetReplayStackHeaders: inline in surfaces.h since 2026-12-09)
 
 // Port 458 (2026-11-30): see surfaces.h.
 bool CapturedSurfaceDescLocked(u32 surface_va, d3d::SurfaceDesc &out) {
@@ -2274,9 +2274,7 @@ uint32_t SurfaceStencilSlotLocked(HostSurface *surface) {
   return slot;
 }
 
-void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout layout) {
-  if (!surface || !surface->texture || surface->layout == layout)
-    return;
+void TransitionSurfaceSlowLocked(HostSurface *surface, plume::RenderTextureLayout layout) {  // (surfaces.h)
   if (surface->depth) [[unlikely]]
     UiDepthPartialBeforeTransitionLocked(surface, layout);  // ssasr-nx (2026-12-01, ssasr_ui_depth_partial)
   ++g_layout_epoch;  // banjo-nx (2026-10-26, render/textures.h)

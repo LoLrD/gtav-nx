@@ -98,6 +98,7 @@ REXCVAR_DEFINE_STRING(renut_pipeline_list, "pipeline_list.bin", "Nuts&Bolts/Grap
 
 namespace renut::gpu {
 
+std::atomic<uint64_t> g_prebuild_epoch{0};  // pgr4-nx (2026-12-09): see PrebuildEpochLocked (pipeline.h)
 namespace {
 
 struct CachedPipeline {
@@ -144,8 +145,8 @@ inline uint64_t PipelineMemoHash(const PipelineKey &key) {
 }
 
 inline uint32_t PipelineMemoSet(uint64_t h) { return uint32_t((h ^ (h >> 31) ^ (h >> 47)) & (kPipelineMemoSets - 1)); }
-// banjo-nx (2026-10-18): bumped each time a prebuild job is done (any thread).
-std::atomic<uint64_t> g_prebuild_epoch{0};
+// banjo-nx (2026-10-18): bumped each time a prebuild job is done (any thread). pgr4-nx (2026-12-09): renut::gpu's
+// g_prebuild_epoch (pipeline.h), out of this namespace, so PrebuildEpochLocked inlines.
 // banjo-nx (2026-10-18), render thread: specialised keys a worker is building, with the generic pipeline their draws
 // take and the g_prebuild_epoch they were last asked at. Until a job is done, a draw of such a key takes the generic
 // pipeline here instead of locking the prebuild queue and searching it again (package 33's first run: hundreds of
@@ -1752,7 +1753,6 @@ uint64_t PipelineLookupsLocked() { return g_pipeline_lookups; }
 // banjo-nx (2026-10-27, render thread night): relaxed, not acquire: read at every fast draw (an LDAR each), and a late
 // view of a new epoch only keeps a draw on the pipeline it had (the generic one) a little longer; GetPipelineLocked's own
 // lock orders the cache it reads once the epoch is seen.
-uint64_t PrebuildEpochLocked() { return g_prebuild_epoch.load(std::memory_order_relaxed); }
 
 // banjo-nx (2026-10-28, per-draw night): see render/pipeline.h.
 bool g_last_lookup_provisional = false;

@@ -169,6 +169,8 @@ different may measure them again.
 | `renut_capture_give_readonly` (port 650, pgr4-nx) | The render thread's capture give-back writes nothing into it. | No gain: +1.0 % (pgr4-nx, A/B 520) |
 | `renut_chunk_vertex_streams` (port 651, pgr4-nx) | A base-vertex draw's whole copies bound at their chunk. | No gain: +0.5 % (pgr4-nx, A/B 527) |
 | `renut_chain_resume` (port 653, pgr4-nx) | The delta chain resumed after whole copies. | No gain: +0.84 % (pgr4-nx, A/B 541) |
+| `renut_step_inputs_kept` (port 662, pgr4-nx) | The texel step words kept by their inputs. | No gain: +0.17 % (pgr4-nx, A/B 551) |
+| `renut_memo_bind_gen` (port 661, pgr4-nx) | The texture memo's epochs by the binding generation. | No gain: +0.12 % (pgr4-nx, A/B 552) |
 
 ## 4. Trials: off until tried on the console, or because the emulator stalls with them
 

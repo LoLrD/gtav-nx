@@ -251,29 +251,100 @@ enum DrawSwitchId : uint8_t {
   kDsEdramCarry,
   kDsDepthRestore,
   kDsSmallKeeps,  // port 647 (renut_draw_small_keeps)
+  kDsSpecHeld,  // renut_spec_held (A/B 549): its own A/B, kept with the third batch
+  kDsStepMemo,  // renut_step_inputs_kept (A/B 551): the same
+  kDsMemoBindGen,  // renut_memo_bind_gen (A/B 552): the same
+  kDsFastForceAny,  // banjo_renut_diag_fast_force given (A/B 553)
+  kDsSpecTable,  // renut_spec_table (A/B 558)
+  kDsSpecStamp,  // renut_spec_stamps (A/B 559)
+  kDsKeySpecByKeep,  // renut_key_spec_by_keep (A/B 560)
+  kDsHandOverCensus,  // A/B 564: DeviceForDraw's three census switches, one byte (1 | word << 1 | key << 2 | classes << 3)
+  kDsImmediateKeys,  // A/B 564: ImmediatePacketKeysOn (renut_immediate_packet_keys and the host packets)
+  kDsMemoMatchFirst,  // renut_memo_match_first (A/B 565)
+  // The fourth batch (A/B 548): the latched structs' switches the draw path reads at every draw (Latch()'s, Ult()'s,
+  // the GPU round's and the host batch's answers, the back end, queued.cpp's latched flags), each its own line and GOT
+  // entry before.
+  kDsBatch4First,
+  kDsIsDeko3D = kDsBatch4First,
+  kDsRt3DepthBiasFields,
+  kDsHbWholeRepeat,
+  kDsHbPipelineTwoWay,
+  kDsDeltasVerify,
+  kDsBindingReset,
+  kDsChainConstants,
+  kDsCpuMemos,
+  kDsPushConstantsVerify,
+  kDsStoreCardsVerify,
+  kDsStoreCards,
+  kDsPushConstants,
+  kDsDiagGpuShaders,
+  kDsConstNanFlush,
+  kDsDmcWideAlpha,
+  // (The fifth batch, A/B 554 -- the counts switch, the GPU profile's timed flag mirrored at each list's start, the
+  // repeat ring's answer, three A/B switches at the render thread's sites -- measured +0.31 % on the line: taken out.)
+  // The sixth batch (A/B 555): the draw's last fixed reads: whether any per-draw diagnostic that FastDrawLocked's entry
+  // test reads (the resolve trace, the S4 frame capture, the stream dump) is configured, the workload counters' switch
+  // (deadpool_switch_profiler_counters) and renut_rr_covered_skip (RrNoteDraw).
+  kDsBatch6First,
+  kDsFdlDiagAny = kDsBatch6First,
+  kDsWorkload,
+  kDsRrCoveredSkip,
+  // The seventh batch (A/B 557): the capture pool's switches at the render thread's give-back (Give(render_thread)),
+  // filled only there (CapturePoolOn takes the A/B half), and the steady census' switch for PagesClean's timer.
+  kDsBatch7First,
+  kDsCapturePoolRt = kDsBatch7First,
+  kDsCaptureBatchesRt,
+  // The eighth batch (2026-12-09, the inlining pass, no A/B of its own): switches that stayed calls with a function-local
+  // static: renut_edram_stencil's EsOn (draw.cpp, 0.48 % of the line bench's render thread in e95), halo3's
+  // LoopConstantsOn (ultimate.cpp).
+  kDsBatch8First,
+  kDsEdramStencilOn = kDsBatch8First,
+  kDsLoopConstantsOn,
+  kDsPageSerialSupers,  // pgr4-nx (A/B 568)
+  kDsMemoSetSecondLines,  // pgr4-nx (A/B 569)
+  kDsProfileMarkKept,  // pgr4-nx (A/B 571)
+  kDsChunkFieldOne,  // pgr4-nx (A/B 573)
+  kDsUserClipPlane,  // pgr4-nx (2026-12-09): rr6_user_clip_plane
+  kDsClipPlaneSkip,  // pgr4-nx (2026-12-09): deadpool_clip_plane_skip
+  kDsRound3Keeps,  // port 659 (renut_draw_round3_keeps)
   kDsCount,
-  kDsTableOn = 127  // renut_draw_switch_table, set once as the render thread starts (LatchTuning); kept by the reset
+  // renut_draw_switch_table, set once as the render thread starts (LatchTuning); kept by the reset. pgr4-nx (A/B 551):
+  // the table's last byte (192 bytes now: 127 entries filled its first two lines).
+  kDsTableOn = 191
 };
 struct alignas(64) DrawSwitchTable {
-  uint8_t v[128];
+  uint8_t v[192];
 };
-static_assert(kDsCount <= 128);
+static_assert(kDsCount <= kDsTableOn);
 extern DrawSwitchTable g_draw_switches;
 void ResetDrawSwitches();  // AbApply: every switch asked again in the new half
 // Stores the answer (A/B 544's on half) and returns it. Inline: A/B 544's off half then reads each switch as before,
 // with one load of the table's own line more (the first form called out here at every read: an off half 4 ms slower
 // than the code before it, so that half was no baseline).
 // Whether this half may keep answer 'id' in the table: the table on, not A/B 544's off half, nor 546's for the second
-// batch, nor 547's for the third.
+// batch, nor 547's for the third, nor 548's for the fourth, nor 555's for the sixth, nor 557's for the seventh.
 [[gnu::always_inline]] inline bool DrawSwitchAllowed(unsigned id) {
   return g_draw_switches.v[kDsTableOn] && g_ab_off_plain != 544 &&
          (g_ab_off_plain != 546 || id < kDsAsuraShadowDirtyRectOn || id >= kDsBatch3First) &&
-         (g_ab_off_plain != 547 || id < kDsBatch3First);
+         (g_ab_off_plain != 547 || id < kDsBatch3First || id >= kDsBatch4First) &&
+         (g_ab_off_plain != 548 || id < kDsBatch4First || id >= kDsBatch6First) &&
+         (g_ab_off_plain != 555 || id < kDsBatch6First || id >= kDsBatch7First) &&
+         (g_ab_off_plain != 557 || id < kDsBatch7First || id >= kDsBatch8First);
 }
 [[gnu::always_inline]] inline bool DrawSwitchFill(unsigned id, bool value) {
   if (DrawSwitchAllowed(id))
     g_draw_switches.v[id] = value ? 2 : 1;
   return value;
+}
+// pgr4-nx (2026-12-09, A/B 548): a latched switch read through the table at its hot sites: the table's answer, else
+// value() (read as before) kept for the half. Only for answers fixed within an A/B half (a key, a latched struct's field,
+// the GPU round's or the host batch's answer, which AbApply makes again before it clears the table); one with an A/B
+// dependence only where the render thread reads it.
+template <typename F>
+[[gnu::always_inline]] inline bool DrawSwitchValue(unsigned id, F &&value) {
+  if (const uint8_t v = g_draw_switches.v[id])
+    return v == 2;
+  return DrawSwitchFill(id, value());
 }
 // A local switch static of a hot function from the table (A/B 547): NAME = RENUT_DRAW_SWITCH_LOCAL(id, expression).
 #define RENUT_DRAW_SWITCH_LOCAL(id, expr)                                             \
@@ -287,6 +358,26 @@ void ResetDrawSwitches();  // AbApply: every switch asked again in the new half
 #define RENUT_DRAW_SWITCH_KNOWN(id)                                                     \
   if (const uint8_t renut_ds_ = ::banjo::renut_gpu::g_draw_switches.v[id])            \
   return renut_ds_ == 2
+// pgr4-nx (2026-12-09, the inlining pass; the user: inlining on purpose is allowed): a switch function as two parts:
+// NAME, always inline, the table's answer (a byte load and a compare); NAME##_slow_, cold and out of line, the
+// function's old body (its static, its fill). Whole switch functions grew past GCC's inlining limits in draw.cpp (17
+// of its 96 were calls in e98 that e82 had inlined, EdramCarryOn and KeySpecKeptOn among them at every draw), and the
+// inlined ones carried their static's guard code into FastDrawLocked.
+#define RENUT_SWITCH_HOT(NAME, ID)                                                      \
+  [[gnu::cold, gnu::noinline]] bool NAME##_slow_();                                   \
+  [[gnu::always_inline]] inline bool NAME() {                                         \
+    if (const uint8_t renut_ds_ = ::banjo::renut_gpu::g_draw_switches.v[ID])           \
+      return renut_ds_ == 2;                                                           \
+    return NAME##_slow_();                                                            \
+  }
+// Port 659 (the base's hardening of pgr4-nx's third round): one key for its seven exact keeps that came with an in-run
+// A/B but no key: the aliased-colour call only with the depth restore (550), FastForceFields only with a window given
+// (553), the entry test's diagnostics flags only when one is configured (555), the ring run's later lines prefetched
+// (556), the fetch section's spec-line snapshot only when the section runs (561), the vertex shader's texture sampling
+// kept with the fast state (567), the give-back's sizes read before the draw (570). renut_draw_round3_keeps = false:
+// each as before (each still has its own A/B too). The switch table's batches, 564, 566 and 572 change only where an
+// answer is kept (the same answers), as the table of port 654 does: no key.
+RENUT_SWITCH_HOT(DrawRound3KeepsOn, kDsRound3Keeps)
 [[gnu::cold, gnu::noinline]] void LatchTuning();
 // banjo-nx (2026-10-19, render-thread proposal 11): always inline (it was emitted out of line and called 7 times a draw).
 // banjo-nx (2026-10-27, render thread night): a plain load of the flag, not a load-acquire: an LDAR at each of the
@@ -336,13 +427,19 @@ bool UploadCached();
 // banjo_renut_pipeline_memo (2026-10-19, CPU proposal 6): the GetPipelineLocked memo.
 [[gnu::always_inline]] inline bool PipelineMemoOn() { return Latch().pipeline_memo; }
 // banjo_renut_cpu_memos (2026-10-19, CPU proposals 2, 4, 8, 11): the render thread's per-draw lookups memoised.
-[[gnu::always_inline]] inline bool CpuMemosOn() { return Latch().cpu_memos; }
+[[gnu::always_inline]] inline bool CpuMemosOn() {  // pgr4-nx (A/B 548): through the switch table
+  return DrawSwitchValue(kDsCpuMemos, [] { return Latch().cpu_memos; });
+}
 // banjo_renut_store_cards (2026-10-19, CPU proposal 1): cached vertex and index copies proven by the store cards
 // (tools/store_cards.py) instead of a hash at every kick; on only when the generated code marks them.
-[[gnu::always_inline]] inline bool StoreCardsOn() { return Latch().store_cards; }
+[[gnu::always_inline]] inline bool StoreCardsOn() {  // pgr4-nx (A/B 548)
+  return DrawSwitchValue(kDsStoreCards, [] { return Latch().store_cards; });
+}
 // banjo_renut_store_cards_verify (PC test): every copy the cards prove is hashed as well; a difference names a writer of
 // guest memory that marks no card.
-[[gnu::always_inline]] inline bool StoreCardsVerifyOn() { return Latch().store_cards_verify; }
+[[gnu::always_inline]] inline bool StoreCardsVerifyOn() {  // pgr4-nx (A/B 548)
+  return DrawSwitchValue(kDsStoreCardsVerify, [] { return Latch().store_cards_verify; });
+}
 void CountCards(uint64_t bytes, bool clean);
 void CountCardsMissed(uint64_t bytes);
 // banjo-nx (2026-10-23, batch 6, banjo_renut_kick_reuse): an earlier kick's fetch copy (kind 0) or converted stream (1)
@@ -470,7 +567,9 @@ void CountDepthOnly();
 // from the pixel shader's exits on (OutputTrimMask in render/pipeline.cpp, banjoTrim in shader_common.h). A/B 12.
 [[gnu::always_inline]] inline bool OutputTrimOn() { return Latch().output_trim && g_ab_off_plain != 12; }
 [[gnu::always_inline]] inline bool DiagTrimPoison() { return Latch().diag_trim_poison; }  // banjo_renut_diag_trim_poison: its test
-[[gnu::always_inline]] inline bool DiagGpuShadersOn() { return Latch().diag_gpu_shaders; }  // banjo_renut_diag_gpu_shaders (package 28b): the GPU profile split by pixel shader
+[[gnu::always_inline]] inline bool DiagGpuShadersOn() {  // pgr4-nx (A/B 548)
+  return DrawSwitchValue(kDsDiagGpuShaders, [] { return Latch().diag_gpu_shaders; });
+}  // banjo_renut_diag_gpu_shaders (package 28b): the GPU profile split by pixel shader
 // banjo_gpu_depth_words_view under Renut's renderer (package 28): textures over a depth resolve's memory sample its
 // words texture through a view instead of a copy (WordsViewSlot in render/textures.cpp). In-run A/B target 13. Counted:
 // binds of such a texture through the view or with the copy path.
@@ -630,7 +729,11 @@ void CountUiUpscale(bool scaled);
 void CountUiDepth(bool filled);
 // 2026-10-20 (the Renut CPU port from sa2-nx): where the render thread's draws come from: 0 immediate (a whole device
 // copy queued by the game thread), 1 replayed from a recorded command buffer (device deltas).
-void CountDrawSource(int source, uint64_t draws = 1);
+// pgr4-nx (2026-12-09, the inlining pass): inline (a 28-byte call, 0.19 % of PGR4's line-bench render thread in e95).
+extern std::atomic<uint64_t> g_draw_source[2];
+inline void CountDrawSource(int source, uint64_t draws = 1) {
+  g_draw_source[source].store(g_draw_source[source].load(std::memory_order_relaxed) + draws, std::memory_order_relaxed);
+}
 // banjo_renut_resolve_skip (2026-10-19): a resolve whose source and destination are as at the same resolve before is
 // not done again (render/draw.cpp ResolveStateLocked); counted per kind.
 [[gnu::always_inline]] inline bool ResolveSkipOn() { return Latch().resolve_skip; }
@@ -680,7 +783,9 @@ void CountColorNotLeft(int why);
 [[gnu::always_inline]] inline bool Depth24On() { return Latch().depth24; }
 // banjo_deko3d_push_constants (2026-10-19, render-thread proposals 2 and 5): the float constants and SharedConstants
 // pushed into fixed uniform buffers by what changed (render/draw.cpp, "Pushed constants"); _verify checks the model.
-[[gnu::always_inline]] inline bool PushConstantsOn() { return Latch().push_constants; }
+[[gnu::always_inline]] inline bool PushConstantsOn() {  // pgr4-nx (A/B 548)
+  return DrawSwitchValue(kDsPushConstants, [] { return Latch().push_constants; });
+}
 // banjo_deko3d_kick_submit (2026-10-19, input latency): a frame's command lists are submitted at the game's kicks, not
 // only at the present; banjo_deko3d_ring_cleaner (render-thread proposal 23): the upload ring cleaned by another core.
 [[gnu::always_inline]] inline bool KickSubmitOn() { return Latch().kick_submit; }
@@ -688,7 +793,9 @@ void CountColorNotLeft(int why);
 [[gnu::always_inline]] inline bool LateInputOn() { return Latch().late_input; }
 [[gnu::always_inline]] inline bool RingCleanerOn() { return Latch().ring_cleaner; }
 void CountKickSubmit(int what);
-[[gnu::always_inline]] inline bool PushConstantsVerifyOn() { return Latch().push_constants_verify; }
+[[gnu::always_inline]] inline bool PushConstantsVerifyOn() {  // pgr4-nx (A/B 548)
+  return DrawSwitchValue(kDsPushConstantsVerify, [] { return Latch().push_constants_verify; });
+}
 // sasrt-nx (2026-11-09, RT4; port 54): inline, as CountSharedConstants.
 extern std::atomic<uint64_t> g_pushed[4];
 [[gnu::always_inline]] inline void CountPushedConstants(uint64_t bytes, int what) {
@@ -748,23 +855,23 @@ struct WorkloadFrame {
 extern WorkloadFrame g_workload_frame;
 extern bool g_workload_on;  // deadpool_switch_profiler_counters, latched once (BeforeDeviceCreated)
 [[gnu::always_inline]] inline void NoteWorkloadDraw() {
-  if (g_workload_on)
+  if (DrawSwitchValue(kDsWorkload, [] { return g_workload_on; }))  // pgr4-nx (A/B 555)
     ++g_workload_frame.draws;
 }
 [[gnu::always_inline]] inline void NoteWorkloadStreamConvert(uint64_t bytes) {
-  if (g_workload_on)
+  if (DrawSwitchValue(kDsWorkload, [] { return g_workload_on; }))  // pgr4-nx (A/B 555)
     g_workload_frame.upload_bytes += bytes;
 }
 [[gnu::always_inline]] inline void NoteWorkloadSubmit() {
-  if (g_workload_on)
+  if (DrawSwitchValue(kDsWorkload, [] { return g_workload_on; }))  // pgr4-nx (A/B 555)
     ++g_workload_frame.submits;
 }
 [[gnu::always_inline]] inline void NoteWorkloadResolve() {
-  if (g_workload_on)
+  if (DrawSwitchValue(kDsWorkload, [] { return g_workload_on; }))  // pgr4-nx (A/B 555)
     ++g_workload_frame.resolves;
 }
 [[gnu::always_inline]] inline void NoteWorkloadTexUpload(uint64_t bytes) {
-  if (g_workload_on) {
+  if (DrawSwitchValue(kDsWorkload, [] { return g_workload_on; })) {  // pgr4-nx (A/B 555)
     ++g_workload_frame.tex_uploads;
     g_workload_frame.upload_bytes += bytes;
   }

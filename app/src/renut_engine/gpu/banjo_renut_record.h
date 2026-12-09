@@ -19,6 +19,10 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>  // pgr4-nx (2026-12-09): the inline emits
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>
@@ -73,20 +77,81 @@ struct RetiredFreeScope {
   bool on;
 };
 
+// pgr4-nx (2026-12-09, the inlining pass): the record stream's write cursor (render thread only; the recorder's in
+// banjo_renut_record.cpp, which was its members), so the hot pushes below emit inline: a command is an 8-byte
+// header (op, 0, its whole size) and its payload, 8-byte aligned; the chunk goes to the worker once 'due'.
+struct EmitCursor {
+  uint8_t *wp = nullptr;
+  uint8_t *end = nullptr;  // (no chunk yet: both null)
+  uint8_t *publish_at = nullptr;
+  uint32_t commands = 0;
+  uint32_t publish_commands = 384;  // kPublishCommands (banjo_deko3d_command_stage_batch sets it)
+  bool due = false;
+};
+constexpr uint32_t kEmitChunkPublishCommands = 384;
+extern EmitCursor g_emit;
+[[gnu::cold, gnu::noinline]] uint8_t *EmitSlow(uint16_t op, size_t size);  // the chunk full: published first
+[[gnu::noinline]] void EmitPublishDue();
+[[gnu::always_inline]] inline uint8_t *EmitInline(uint16_t op, size_t payload) {
+  const size_t size = 8 + ((payload + 7) & ~size_t(7));
+  uint8_t *const p = g_emit.wp;
+  if (__builtin_expect(size_t(g_emit.end - p) < size, 0))
+    return EmitSlow(op, size);
+  uint8_t *const next = p + size;
+  g_emit.wp = next;
+  const uint32_t n = ++g_emit.commands;
+  g_emit.due = next >= g_emit.publish_at || n >= g_emit.publish_commands;
+  const uint64_t head = uint64_t(op) | uint64_t(uint32_t(size)) << 32;
+  std::memcpy(p, &head, sizeof(head));
+  return p + sizeof(head);
+}
+[[gnu::always_inline]] inline void EmitDone() {
+  if (g_emit.due)
+    EmitPublishDue();
+}
+constexpr uint16_t kEmitOpD3PushUniform = 34, kEmitOpD3SharedLines = 38, kEmitOpD3BindFetchData = 41,
+                   kEmitOpD3PushUniformRaw = 51;  // (static_assert in banjo_renut_record.cpp)
+
 #if defined(PLUME_DEKO3D)
 // The proxy (null until the first Wrap that returns it): the wrappers' test, inline.
 extern plume::RenderCommandList *g_proxy;
 
 namespace detail {
-void PushUniform(uint64_t address, uint32_t uboSize, uint32_t offset, const void *data, uint32_t size);
+// pgr4-nx (2026-12-09, the inlining pass): inline (the recorder's D3PushUniform: the head, the payload, done).
+[[gnu::always_inline]] inline void PushUniform(uint64_t address, uint32_t uboSize, uint32_t offset, const void *data,
+                                              uint32_t size) {
+  uint8_t *const p = EmitInline(kEmitOpD3PushUniform, 24 + ((size_t(size) + 7) & ~size_t(7)));
+  const uint32_t words[4] = {uboSize, offset, size, 0};
+  std::memcpy(p, &address, 8);
+  std::memcpy(p + 8, words, 16);
+  const uint8_t *const from = static_cast<const uint8_t *>(data);
+#if defined(__aarch64__)
+  if ((size & 15u) == 0 && size <= 1024u) {  // (the renderer's pushes: 16-byte multiples, a few hundred bytes)
+    for (uint32_t at = 0; at < size; at += 16)
+      vst1q_u8(p + 24 + at, vld1q_u8(from + at));
+  } else
+#endif
+    if (size)
+      std::memcpy(p + 24, from, size);
+  EmitDone();
+}
 void BindUniform(uint32_t slot, uint64_t address, uint32_t size);
 void BindStorage(uint32_t slot, uint64_t address, uint32_t size);
 void BindComputeImage(uint32_t binding, const plume::RenderDescriptorSet *set, uint32_t descriptorIndex);  // ssasr-nx
 void SetSharedWords(const void *cpu, uint32_t size);
-void SharedLinesWritten(uint32_t lines);
+[[gnu::always_inline]] inline void SharedLinesWritten(uint32_t lines) {  // pgr4-nx (2026-12-09): inline
+  std::memcpy(EmitInline(kEmitOpD3SharedLines, 8), &lines, 4);
+  EmitDone();
+}
 void BindFragmentTextures(uint32_t first, const uint32_t *slots, uint32_t count);
 void BindMemExport(const plume::RenderBuffer *buffer);
-void BindFetchData(uint64_t address, uint32_t size);
+[[gnu::always_inline]] inline void BindFetchData(uint64_t address, uint32_t size) {  // pgr4-nx (2026-12-09): inline
+  uint8_t *const p = EmitInline(kEmitOpD3BindFetchData, 16);
+  const uint32_t words[2] = {size, 0};
+  std::memcpy(p, &address, 8);
+  std::memcpy(p + 8, words, 8);
+  EmitDone();
+}
 void FlushL2();
 void DiscardNextDraw();
 void InvalidateZcull();  // port 426
@@ -99,8 +164,16 @@ void ReportCounter(const plume::RenderQueryPool *pool, uint32_t index, uint32_t 
 // caller writes at the answer as the guest has them (big-endian words); the stage swaps them (and with 'nanFlush'
 // zeroes a word whose exponent is all ones, as CopyAndSwapGroup does) and pushes them. The caller writes the bytes,
 // then calls PushUniformRawEnd, with no other call on the proxy between. Render thread, on the proxy.
-uint8_t *PushUniformRawBegin(uint64_t address, uint32_t uboSize, uint32_t offset, uint32_t size, bool nanFlush);
-void PushUniformRawEnd();
+// pgr4-nx (2026-12-09, the inlining pass): both inline.
+[[gnu::always_inline]] inline uint8_t *PushUniformRawBegin(uint64_t address, uint32_t uboSize, uint32_t offset,
+                                                         uint32_t size, bool nanFlush) {
+  uint8_t *const p = EmitInline(kEmitOpD3PushUniformRaw, 24 + ((size_t(size) + 7) & ~size_t(7)));
+  const uint32_t words[4] = {uboSize, offset, size, nanFlush ? 1u : 0u};
+  std::memcpy(p, &address, 8);
+  std::memcpy(p + 8, words, 16);
+  return p + 24;
+}
+[[gnu::always_inline]] inline void PushUniformRawEnd() { EmitDone(); }
 }  // namespace detail
 
 // plume's deko3d calls that take a command list, recorded when 'cmd' is the proxy (the bool ones then answer true: no

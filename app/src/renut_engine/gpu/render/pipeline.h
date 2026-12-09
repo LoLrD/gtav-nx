@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 #include <plume_render_interface.h>
@@ -168,7 +169,9 @@ struct PipelineInputs {
 plume::RenderPipeline *GetPipelineLocked(const PipelineKey &key, const PipelineInputs &inputs);
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_chain_reuse): GetPipelineLocked's calls so far, and the prebuild epoch.
 uint64_t PipelineLookupsLocked();
-uint64_t PrebuildEpochLocked();
+// pgr4-nx (2026-12-09, the inlining pass): inline (a 16-byte call, 0.25 % of PGR4's line-bench render thread in e95).
+extern std::atomic<uint64_t> g_prebuild_epoch;
+inline uint64_t PrebuildEpochLocked() { return g_prebuild_epoch.load(std::memory_order_relaxed); }
 
 // banjo-nx (2026-10-20): the pipeline list's last records synced to the card once they are a second old (the render
 // thread, once a frame: a game closed with HOME keeps them).

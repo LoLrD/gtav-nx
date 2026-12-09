@@ -1161,6 +1161,18 @@ inline bool RingRunOwnerIsMe() {
 void RunRingDraws(void *arg) {
   const RingDrawRun &run = *static_cast<const RingDrawRun *>(arg);
   const uint32_t n = uint32_t(run.state.load(std::memory_order_relaxed) & kRunCount);
+  // pgr4-nx (2026-12-09, A/B 556): the run's later lines (draws 3-6, 7-10, 11: the drawing thread wrote them, so
+  // each was a cross-core miss when the loop below first read an entry there, ~0.4 % of the line bench's render thread
+  // in e86) asked for at once. The run is closed: its first n entries are final.
+  if (banjo::renut_gpu::g_ab_off_plain != 556 && ::banjo::renut_gpu::DrawRound3KeepsOn()) {  // (port 659)
+    const char *const lines = reinterpret_cast<const char *>(&run);
+    if (n > 3)
+      __builtin_prefetch(lines + 64);
+    if (n > 7)
+      __builtin_prefetch(lines + 128);
+    if (n > 11)
+      __builtin_prefetch(lines + 192);
+  }
   for (uint32_t i = 0; i < n; ++i) {
     if (i + 1 < n) {
       if (const auto *a = static_cast<const char *>(run.draw[i + 1].arg)) {

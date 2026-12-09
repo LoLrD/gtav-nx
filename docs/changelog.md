@@ -779,3 +779,10 @@ Ports 1-43 are the first round: the universal fixes of the other ports' renderer
   a compare-and-swap gap fixed); the measured-slower items off.
 - Port 657: the porting and rebasing prompts remind the user to ask for PGO + LTO before a release build goes on
   GitHub, and wait for the answer.
+- Ports 658-662 (pgr4-nx's third render-thread round, every change exact, measured on the console by in-run A/B,
+  audited and hardened): the inlining pass (hot table switches with their fills out of line, the draw path's small
+  helpers inline again, the record stream's cursor inline, the census scope empty when off), the switch table's
+  later batches, the spec keeps, the texture memo's match-first and second lines, the page serials' 256-page newest,
+  a delta chunk's one field from a table, the GPU profile's kept targets, the give-back list on its own line; one key
+  for the seven keeps that came without one (renut_draw_round3_keeps); the measured-slower items off; pgr4-nx's own
+  compare-and-swap card fix not taken (the base's port 655 already fixes it, for the Switch only).

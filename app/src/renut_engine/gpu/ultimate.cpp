@@ -536,20 +536,19 @@ bool MissingInputW1On() {
   static const bool on = REXCVAR_GET(keflings_renut_missing_input_w1);
   return on;
 }
-bool LoopConstantsOn() {
+bool LoopConstantsOn_slow_() {  // pgr4-nx (2026-12-09, the inlining pass): LoopConstantsOn inline in ultimate.h
   static const bool on = REXCVAR_GET(halo3_renut_loop_constants);
-  return on;
+  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsLoopConstantsOn, on);
 }
-bool UserClipPlaneOn() {
+bool UserClipPlaneOn_slow_() {  // pgr4-nx (2026-12-09): the hot part in ultimate.h
   static const bool on = REXCVAR_GET(rr6_user_clip_plane);
-  return on;
+  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsUserClipPlane, on);
 }
 bool XmaCacheGovernorOn() {
   static const bool on = REXCVAR_GET(blur_xma_cache_governor);
   return on;
 }
-bool IlomiloClipDisableOn() {
-  RENUT_DRAW_SWITCH_KNOWN(::banjo::renut_gpu::kDsIlomiloClipDisable);  // pgr4-nx (A/B 544)
+bool IlomiloClipDisableOn_slow_() {  // pgr4-nx (2026-12-09, the inlining pass): the hot part in ultimate.h
   static const bool on = REXCVAR_GET(ilomilo_renut_clip_disable);
   return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsIlomiloClipDisable, on);
 }
@@ -685,8 +684,7 @@ bool VertexReadableCheckOn() {
   static const bool on = REXCVAR_GET(dishonored_renut_vertex_readable_check);
   return on;
 }
-bool Clamp7e3On() {
-  RENUT_DRAW_SWITCH_KNOWN(::banjo::renut_gpu::kDsClamp7e3);  // pgr4-nx (A/B 544)
+bool Clamp7e3On_slow_() {  // pgr4-nx (2026-12-09, the inlining pass): the hot part in ultimate.h
   static const bool on = REXCVAR_GET(dishonored_renut_clamp_7e3);
   return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsClamp7e3, on);
 }

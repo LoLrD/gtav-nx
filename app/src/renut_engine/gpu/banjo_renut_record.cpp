@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>  // pgr4-nx (2026-12-09): offsetof in the cursor's checks
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -748,23 +749,9 @@ public:
   // recorder's (the chunk's 'used' is written at Publish), and whether this command reaches the hand-over is decided
   // here, before the payload's stores (after them Done loaded the chunk, its 'used' and the counts again: a byte store
   // may alias them).
-  uint8_t *Emit(Op op, size_t payload) {
-    const size_t size = sizeof(Header) + ((payload + 7) & ~size_t(7));
-    uint8_t *p = wp_;
-    if (__builtin_expect(size_t(end_ - p) < size, 0)) {  // (no chunk yet: both null)
-      Publish(true);
-      p = wp_;
-    }
-    uint8_t *const next = p + size;
-    wp_ = next;
-    const uint32_t n = ++commands_;
-    due_ = next >= publish_at_ || n >= publish_commands_;
-    Header &h = *reinterpret_cast<Header *>(p);
-    h.op = op;
-    h.pad = 0;
-    h.size = uint32_t(size);
-    return p + sizeof(Header);
-  }
+  // pgr4-nx (2026-12-09, the inlining pass): the cursor is g_emit (banjo_renut_record.h), and the emit its
+  // EmitInline, so the hot pushes there emit inline too; a full chunk goes through EmitSlow (below).
+  uint8_t *Emit(Op op, size_t payload) { return EmitInline(op, payload); }
 
   template <typename T>
   static uint8_t *Put(uint8_t *p, const T &v) {
@@ -785,8 +772,8 @@ public:
   // Hands the recorded chunk to the worker (always when 'full'; else once enough is recorded).
   void Publish(bool full) {
     if (cur_)
-      cur_->used = size_t(wp_ - cur_->bytes.get());  // (batch 3: the write pointer is the recorder's)
-    if (cur_ && cur_->used && (full || cur_->used >= kPublishBytes || commands_ >= publish_commands_)) {
+      cur_->used = size_t(g_emit.wp - cur_->bytes.get());  // (batch 3: the write pointer is the recorder's)
+    if (cur_ && cur_->used && (full || cur_->used >= kPublishBytes || g_emit.commands >= g_emit.publish_commands)) {
       Chunk *c = cur_;
       cur_ = nullptr;
       c->target = real;  // every command since the last hand-over is for the list open now (Wrap)
@@ -802,8 +789,8 @@ public:
         g_wakes.fetch_add(1, std::memory_order_relaxed);
       }
       g_chunks.fetch_add(1, std::memory_order_relaxed);
-      g_commands.fetch_add(commands_, std::memory_order_relaxed);
-      commands_ = 0;
+      g_commands.fetch_add(g_emit.commands, std::memory_order_relaxed);
+      g_emit.commands = 0;
     }
     if (!cur_) {
       std::lock_guard lock(g_mutex);
@@ -815,10 +802,10 @@ public:
     if (!cur_)
       cur_ = new Chunk();
     uint8_t *const base = cur_->bytes.get();
-    wp_ = base + cur_->used;
-    end_ = base + kChunkBytes;
-    publish_at_ = base + kPublishBytes;
-    due_ = false;
+    g_emit.wp = base + cur_->used;
+    g_emit.end = base + kChunkBytes;
+    g_emit.publish_at = base + kPublishBytes;
+    g_emit.due = false;
   }
 
   void Drain() {
@@ -841,7 +828,7 @@ public:
 
   // A command ends; it goes out once the chunk has enough (the worker starts early in a list).
   void Done() {
-    if (due_)
+    if (g_emit.due)
       Publish(false);
   }
 
@@ -1027,7 +1014,6 @@ public:
   }
 
   // banjo-nx (2026-11-21, the deko3d command stage): banjo_renut_record.h's wrappers.
-  uint32_t publish_commands_ = kPublishCommands;
   uint64_t buffer_waits_ = 0;
   void D3PushUniform(uint64_t address, uint32_t ubo_size, uint32_t offset, const void *data, uint32_t size) {
     uint8_t *p = Emit(kD3PushUniform, Size<PushUniformHead>() + Size<uint8_t>(size));
@@ -1101,7 +1087,7 @@ public:
     Done();
   }
 #endif
-  bool Pending() const { return cur_ && wp_ != cur_->bytes.get(); }
+  bool Pending() const { return cur_ && g_emit.wp != cur_->bytes.get(); }
   uint64_t calls_ = 0;  // StageCall's serials (render thread)
   uint64_t Call(void (*fn)(const void *), const void *args, uint32_t size) {
     const uint64_t serial = ++calls_;
@@ -1116,12 +1102,7 @@ public:
 
 private:
   Chunk *cur_ = nullptr;
-  uint32_t commands_ = 0;
-  // banjo-nx (2026-11-21, batch 3): see Emit.
-  uint8_t *wp_ = nullptr;
-  uint8_t *end_ = nullptr;
-  uint8_t *publish_at_ = nullptr;
-  bool due_ = false;
+  // (the write cursor, which was members here: g_emit since 2026-12-09, banjo_renut_record.h)
 
   void PutPtr(Op op, const void *ptr) {
     Put(Emit(op, Size<Ptr>()), Ptr{ptr});
@@ -1151,6 +1132,26 @@ private:
 };
 
 Recorder g_recorder;
+static_assert(sizeof(Header) == 8 && offsetof(Header, op) == 0 && offsetof(Header, size) == 4);
+static_assert(sizeof(PushUniformHead) == 24 && sizeof(CountHead) == 4 && sizeof(FetchHead) == 16);
+static_assert(kEmitOpD3PushUniform == kD3PushUniform && kEmitOpD3SharedLines == kD3SharedLines &&
+              kEmitOpD3BindFetchData == kD3BindFetchData && kEmitOpD3PushUniformRaw == kD3PushUniformRaw);
+static_assert(kEmitChunkPublishCommands == kPublishCommands);
+}  // namespace
+EmitCursor g_emit;  // pgr4-nx (2026-12-09): see banjo_renut_record.h
+uint8_t *EmitSlow(uint16_t op, size_t size) {
+  g_recorder.HandNow();  // the chunk out, a new one in (Publish(true))
+  uint8_t *const p = g_emit.wp;
+  uint8_t *const next = p + size;
+  g_emit.wp = next;
+  const uint32_t n = ++g_emit.commands;
+  g_emit.due = next >= g_emit.publish_at || n >= g_emit.publish_commands;
+  const uint64_t head = uint64_t(op) | uint64_t(uint32_t(size)) << 32;
+  std::memcpy(p, &head, sizeof(head));
+  return p + sizeof(head);
+}
+void EmitPublishDue() { g_recorder.DonePublic(); }
+namespace {
 // banjo-nx (2026-11-21, the deko3d command stage): a list is open on the proxy (between the Wrap that gave it and the
 // next Wrap); the image tables' updates then go into the stream (render thread only).
 bool g_stage_list = false;
@@ -1231,7 +1232,7 @@ plume::RenderCommandList *Wrap(plume::RenderCommandList *real) {
 #if defined(PLUME_DEKO3D)
       if (deko3d) {
         g_deko3d_stage = true;  // before the worker starts (it reads it once)
-        g_recorder.publish_commands_ = uint32_t(REXCVAR_GET(banjo_deko3d_command_stage_batch));
+        g_emit.publish_commands = uint32_t(REXCVAR_GET(banjo_deko3d_command_stage_batch));
         g_recorder.verify_ = REXCVAR_GET(banjo_deko3d_command_stage_verify);
         g_proxy = &g_recorder;
         plume::Deko3DSetImageTrackHook(&ImageTrackHook);
@@ -1251,21 +1252,17 @@ plume::RenderCommandList *Wrap(plume::RenderCommandList *real) {
 
 #if defined(PLUME_DEKO3D)
 namespace detail {
-void PushUniform(uint64_t address, uint32_t uboSize, uint32_t offset, const void *data, uint32_t size) {
-  g_recorder.D3PushUniform(address, uboSize, offset, data, size);
-}
+// (PushUniform, SharedLinesWritten, BindFetchData, PushUniformRawBegin/End: inline in the header since 2026-12-09)
 void BindUniform(uint32_t slot, uint64_t address, uint32_t size) { g_recorder.D3BindBuf(kD3BindUniform, slot, address, size); }
 void BindStorage(uint32_t slot, uint64_t address, uint32_t size) { g_recorder.D3BindBuf(kD3BindStorage, slot, address, size); }
 void BindComputeImage(uint32_t binding, const plume::RenderDescriptorSet *set, uint32_t descriptorIndex) {
   g_recorder.D3BindBuf(kD3BindComputeImage, binding, uint64_t(uintptr_t(set)), descriptorIndex);  // ssasr-nx (2026-12-01)
 }
 void SetSharedWords(const void *cpu, uint32_t size) { g_recorder.D3SetSharedWords(cpu, size); }
-void SharedLinesWritten(uint32_t lines) { g_recorder.D3Word(kD3SharedLines, lines); }
 void BindFragmentTextures(uint32_t first, const uint32_t *slots, uint32_t count) {
   g_recorder.D3FragTextures(first, slots, count);
 }
 void BindMemExport(const plume::RenderBuffer *buffer) { g_recorder.D3Ptr(kD3BindMemExport, buffer); }
-void BindFetchData(uint64_t address, uint32_t size) { g_recorder.D3FetchData(address, size); }
 void FlushL2() { g_recorder.D3Bare(kD3FlushL2); }
 void DiscardNextDraw() { g_recorder.D3Bare(kD3DiscardNextDraw); }
 void InvalidateZcull() { g_recorder.D3Bare(kD3InvalidateZcull); }  // port 426
@@ -1276,13 +1273,6 @@ uint64_t BufferWaits() { return g_recorder.buffer_waits_; }
 void ReportCounter(const plume::RenderQueryPool *pool, uint32_t index, uint32_t counter) {
   g_recorder.D3ReportCounter(pool, index, counter);
 }
-uint8_t *PushUniformRawBegin(uint64_t address, uint32_t uboSize, uint32_t offset, uint32_t size, bool nanFlush) {
-  uint8_t *p = g_recorder.EmitPublic(kD3PushUniformRaw, (sizeof(PushUniformHead) + 7) / 8 * 8 + (size + 7u) / 8 * 8);
-  const PushUniformHead head{address, uboSize, offset, size, nanFlush ? 1u : 0u};
-  std::memcpy(p, &head, sizeof(head));
-  return p + (sizeof(PushUniformHead) + 7) / 8 * 8;
-}
-void PushUniformRawEnd() { g_recorder.DonePublic(); }
 }  // namespace detail
 #endif
 

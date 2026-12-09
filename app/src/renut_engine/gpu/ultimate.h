@@ -3,6 +3,8 @@
 // keeps its own switch, on by default, and says where it came from and how it was proven.
 #include <cstdint>
 
+#include "renut_engine/gpu/banjo_renut_tuning.h"  // pgr4-nx (A/B 548): the switch table
+
 namespace banjo::renut_gpu {
 // pgr4-nx (2026-12-05, the user's 24 h render-thread task): the switches the draw path reads at every draw, latched once
 // (LatchUltimateSwitches, on the first read) and read inline: each was a call into this file and its static's guard (0.1-0.3 %
@@ -24,7 +26,9 @@ extern UltLatched g_ult;
   return g_ult;
 }
 int Deko3DUserClipEnable();  // banjo_deko3d_user_clip_enable (rr6-nx)
-[[gnu::always_inline]] inline bool ConstNanFlushOn() { return Ult().const_nan_flush; }  // banjo_renut_const_nan_flush (kameo-nx)
+[[gnu::always_inline]] inline bool ConstNanFlushOn() {  // pgr4-nx (A/B 548): through the switch table
+  return DrawSwitchValue(kDsConstNanFlush, [] { return Ult().const_nan_flush; });
+}  // banjo_renut_const_nan_flush (kameo-nx)
 bool StripMarkersOn();  // rr6_strip_markers (rr6-nx)
 bool FetchOverPointerOn();  // rr6_fetch_over_pointer (rr6-nx)
 bool FetchOwnerSameDataOn();  // renut_fetch_owner_same_data (port 63, Viva Pinata's finding)
@@ -45,10 +49,13 @@ bool VertexHalvesOnePassOn();  // renut_vertex_halves_one_pass (pgr4-nx, A/B 487
 bool EdramClearOverlapOn();  // vivapinata_edram_clear_overlap (vivapinata-nx)
 bool DepthCoversColourOn();  // rr6_depth_covers_colour (rr6-nx)
 bool MissingInputW1On();  // keflings_renut_missing_input_w1 (keflings-nx)
-bool LoopConstantsOn();  // halo3_renut_loop_constants (halo3-nx)
-bool UserClipPlaneOn();  // rr6_user_clip_plane (rr6-nx, vivapinata-nx)
+RENUT_SWITCH_HOT(LoopConstantsOn, ::banjo::renut_gpu::kDsLoopConstantsOn)  // pgr4-nx (2026-12-09, the inlining pass)
+//  // halo3_renut_loop_constants (halo3-nx)
+RENUT_SWITCH_HOT(UserClipPlaneOn, ::banjo::renut_gpu::kDsUserClipPlane)  // pgr4-nx (2026-12-09)
+//  // rr6_user_clip_plane (rr6-nx, vivapinata-nx)
 bool XmaCacheGovernorOn();  // blur_xma_cache_governor (blur-nx): the XMA frame cache under the memory governor
-bool IlomiloClipDisableOn();  // ilomilo_renut_clip_disable (ilomilo-nx): PA_CL_CLIP_CNTL clip_disable -> depth clamp
+RENUT_SWITCH_HOT(IlomiloClipDisableOn, ::banjo::renut_gpu::kDsIlomiloClipDisable)  // pgr4-nx (2026-12-09)
+//  // ilomilo_renut_clip_disable (ilomilo-nx): PA_CL_CLIP_CNTL clip_disable -> depth clamp
 bool IlomiloRectDepthClampOn();  // ilomilo_renut_rect_depth_clamp (ilomilo-nx): rectangle lists clamp depth
 bool IlomiloGsNoClipOn();  // ilomilo_renut_gs_no_clip (ilomilo-nx): the geometry shaders without the clip distance
 bool TextureSignsOn();     // sasrt_renut_texture_signs (sasrt-nx)
@@ -89,6 +96,9 @@ bool Float32PointFilterOn();  // renut_float32_point_filter (sasrt-nx; row 38)
 bool DiagFormatsOn();  // renut_diag_formats (sasrt-nx; the diagnostic, logging only)
 bool ZeroLevelRecheckOn();  // dishonored_renut_zero_level_recheck (dishonored-nx; port 104)
 bool VertexReadableCheckOn();  // dishonored_renut_vertex_readable_check (dishonored-nx; port 101)
-bool Clamp7e3On();  // dishonored_renut_clamp_7e3 (dishonored-nx; port 106)
-[[gnu::always_inline]] inline bool DmcWideAlphaOn() { return Ult().dmc_wide_alpha; }  // dmc_renut_target_wide_alpha (dmc_devil-nx, DMC-11; with blur_renut_target_bias_rgb, off)
+RENUT_SWITCH_HOT(Clamp7e3On, ::banjo::renut_gpu::kDsClamp7e3)  // pgr4-nx (2026-12-09)
+//  // dishonored_renut_clamp_7e3 (dishonored-nx; port 106)
+[[gnu::always_inline]] inline bool DmcWideAlphaOn() {  // pgr4-nx (A/B 548)
+  return DrawSwitchValue(kDsDmcWideAlpha, [] { return Ult().dmc_wide_alpha; });
+}  // dmc_renut_target_wide_alpha (dmc_devil-nx, DMC-11; with blur_renut_target_bias_rgb, off)
 }  // namespace banjo::renut_gpu
