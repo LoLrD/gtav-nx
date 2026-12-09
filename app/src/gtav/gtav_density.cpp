@@ -6,7 +6,6 @@
 #include <rex/logging.h>
 #include <rex/hook.h>
 
-#include <atomic>
 #include <chrono>
 
 REXCVAR_DEFINE_INT32(gtav_density, 50, "GTAV",
@@ -18,7 +17,7 @@ REXCVAR_DEFINE_INT32(gtav_ambient_traffic, -1, "GTAV",
                      "Random trains, boats, garbage trucks and low-priority parked cars (SET_RANDOM_TRAINS, "
                      "SET_RANDOM_BOATS, SET_GARBAGE_TRUCKS, SET_ALL_LOW_PRIORITY_VEHICLE_GENERATORS_ACTIVE): -1 off at "
                      "50 % density and below (the release preset) and on above, 0 off, 1 on as the game. Off is set "
-                     "again every 2 s (a script may turn them back on). A/B 264: its off half has them on")
+                     "again every 2 s (a script may turn them back on)")
     .range(-1, 1);
 
 REX_EXTERN(sub_82CE6270);
@@ -30,10 +29,6 @@ REX_EXTERN(sub_82D31768);
 REX_EXTERN(sub_82D318F8);
 REX_EXTERN(sub_82D31918);
 REX_EXTERN(sub_82D314C8);
-
-namespace banjo::renut_gpu {
-extern std::atomic<int> g_ab_off;
-}
 
 namespace gtav {
 
@@ -55,8 +50,7 @@ void ApplyDensity(PPCContext& ctx, uint8_t* base) {
 
 void ApplyAmbientTraffic(PPCContext& ctx, uint8_t* base) {
   const int32_t key = REXCVAR_GET(gtav_ambient_traffic);
-  const bool wanted = key < 0 ? REXCVAR_GET(gtav_density) > 50 : key != 0;
-  const bool on = wanted || banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) == 264;
+  const bool on = key < 0 ? REXCVAR_GET(gtav_density) > 50 : key != 0;
   static int applied = -1;
   static std::chrono::steady_clock::time_point next{};
   const auto now = std::chrono::steady_clock::now();
