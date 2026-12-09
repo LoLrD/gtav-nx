@@ -247,6 +247,12 @@ function(renut_xenos_shader_cache TARGET)
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_tile_penumbra_all.py" "${early_alpha_dir}")
             list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_tile_penumbra_all.py")
         endif()
+        option(GTAV_RENUT_TILE_SKY_ALL "GTA V: no lighting tile taken for sky by its four depth samples (tools/gtav_tile_sky_all.py)" ON)
+        if(GTAV_RENUT_TILE_SKY_ALL)
+            list(APPEND early_alpha_commands
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_tile_sky_all.py" "${early_alpha_dir}")
+            list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_tile_sky_all.py")
+        endif()
         list(APPEND early_alpha_commands
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_checker_pos.py" "${early_alpha_dir}")
         list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_checker_pos.py")

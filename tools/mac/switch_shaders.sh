@@ -20,6 +20,7 @@ GTAV_HLSL_DUMP_VERTEX=1 BANJO_HLSL_DUMP_ONLY=1 "$EXE" "$DUMP" "$WORK/early_alpha
 "$PY" "$ROOT/tools/renut_early_alpha.py" "$EARLY"
 "$PY" "$ROOT/tools/pgr3_no_fallthrough.py" "$EARLY" --hash-file "$ROOT/tools/pgr3_no_fallthrough_hashes.txt"
 [ "${GTAV_TILE_PENUMBRA_ALL:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_tile_penumbra_all.py" "$EARLY"
+[ "${GTAV_TILE_SKY_ALL:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_tile_sky_all.py" "$EARLY"
 "$PY" "$ROOT/tools/gtav_light_sprite_min_px.py" "$EARLY"
 [ "${GTAV_SSAO_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_ssao_host_px.py" "$EARLY"
 [ "${GTAV_PRECIP_HOST:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_precip_min_px.py" "$EARLY"
