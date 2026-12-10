@@ -241,6 +241,12 @@ public:
                 RexSwitchApmApply();
         }
 #endif
+#if REX_PLATFORM_MAC
+        const char* fast_math = std::getenv("MVK_CONFIG_FAST_MATH_ENABLED");
+        if (!fast_math || !fast_math[0]) {
+            setenv("MVK_CONFIG_FAST_MATH_ENABLED", "0", 1);
+        }
+#endif
 #if BANJO_RENUT_RENDERER
         if (banjo::renut_gpu::Active()) {
             // No SDK graphics system and no GPU plugin: the renderer is the app's (detached mode).
