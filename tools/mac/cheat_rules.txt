@@ -1,0 +1,43 @@
+40 settle 60
+global 20179
+global 30322
+global 79808
+global 81551
+global 10435
+global 94706
+mark allowed
+key F8
+wait 1
+key DOWN
+wait 0.3
+key RIGHT
+wait 1.5
+state
+mark blocked
+global 20179 8388608
+wait 1
+state
+key LEFT
+wait 0.3
+key RIGHT
+wait 1
+state
+key UP
+wait 0.3
+key RIGHT
+wait 0.3
+key ENTER
+wait 1
+clip rules_feed 1
+mark mission
+global 20179 0
+global 30322 0
+key ENTER
+wait 1
+key ESCAPE
+wait 1
+key F8
+wait 1
+key ESCAPE
+wait 1
+quit

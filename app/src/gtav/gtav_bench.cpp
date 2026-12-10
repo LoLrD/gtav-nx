@@ -720,6 +720,16 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     in >> x >> y;
     Call(ctx, base, sub_82C82560, {F(x), F(y)});
     REXLOG_INFO("[controls] waypoint set at {:.1f} {:.1f}", x, y);
+  } else if (cmd == "global") {
+    uint32_t index = 0;
+    in >> index;
+    auto* at = rex::system::kernel_memory()->TranslateVirtual<uint8_t*>(gtav::cheats::GlobalAddress(index));
+    if (int64_t value = 0; in >> value) {
+      const uint32_t v = uint32_t(value);
+      at[0] = uint8_t(v >> 24), at[1] = uint8_t(v >> 16), at[2] = uint8_t(v >> 8), at[3] = uint8_t(v);
+    }
+    REXLOG_INFO("[controls] global {} = {}", index,
+                int32_t(uint32_t(at[0]) << 24 | uint32_t(at[1]) << 16 | uint32_t(at[2]) << 8 | at[3]));
   } else if (cmd == "state") {
     const uint32_t player = Call(ctx, base, sub_82CE9A20, {});
     REXLOG_INFO("[controls] state: mission {}, invincible {}, wanted {}, rpg {}, in vehicle {}",
