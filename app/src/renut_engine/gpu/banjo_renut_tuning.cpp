@@ -1383,7 +1383,6 @@ const char *AbName(int target) {
   case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
   case 274: return "semaphore waits on an address, units handed to the blocked thread (thread_semaphore_address_wait)";
   case 275: return "GTA V's shader constant writes that change nothing not written, their groups not marked (gtav_nr_d3d_consts)";
-  case 276: return "a polling thread's backoff sleep ends when a job finishes (switch_yield_wake_on_progress)";
   case 278: return "the backoff sleep of polling loops at its set length instead of 100 us (switch_yield_backoff_us)";
   case 279: return "a semaphore release wakes every blocked thread (thread_semaphore_wake_one = false)";
   case 282: return "a pushed job wakes every idle worker of the game's four (gtav_job_wake_all)";

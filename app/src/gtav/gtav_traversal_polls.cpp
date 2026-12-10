@@ -28,20 +28,11 @@ REXCVAR_DEFINE_BOOL(gtav_diag_traversal_polls, false, "GTAV",
                     "how long after their push and who brought the pending count to 0; logged every 10 s as [polls] "
                     "and [jobs]")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(gtav_job_progress_wake, true, "GTAV",
-                    "A finished scene job (sub_835A20E0) or scene traversal job (sub_835A0950) and a published "
-                    "traversal result (sub_83587E50, which the main thread's sub_8271E6C8 polls for) report progress "
-                    "(RexProgressBump): a thread asleep in switch_yield_backoff with switch_yield_wake_on_progress "
-                    "wakes then instead of after its whole sleep")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-
 REXCVAR_DEFINE_BOOL(gtav_job_wake_all, false, "GTAV",
                     "A job pushed to the game's worker pool (sub_8321D180) wakes idle workers of the four for every "
                     "queued job past the awake ones, not only the idle ones among the first (queued + 2) / 3 counted "
                     "from worker 0; in-run A/B 282")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-
-extern "C" void RexProgressBump();
 
 namespace banjo::renut_gpu {
 extern std::atomic<int> g_ab_off;
@@ -124,11 +115,6 @@ bool On() {
 bool WakeAllNow() {
   static const bool on = REXCVAR_GET(gtav_job_wake_all);
   return on && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != kAbJobWakeAll;
-}
-
-bool WakeOn() {
-  static const bool on = REXCVAR_GET(gtav_job_progress_wake);
-  return on;
 }
 
 int Who() {
@@ -416,8 +402,6 @@ REX_HOOK_RAW(sub_835A20E0) {
     RunJob(ctx, base);
   else
     __imp__sub_835A20E0(ctx, base);
-  if (WakeOn())
-    RexProgressBump();
 }
 
 REX_HOOK_RAW(sub_8321D180) {
@@ -450,6 +434,4 @@ REX_HOOK_RAW(sub_835A0950) {
   __imp__sub_835A0950(ctx, base);
   if (On())
     CountOnThread(&Worker::traversal);
-  if (WakeOn())
-    RexProgressBump();
 }

@@ -1,6 +1,5 @@
-banjo_renut_ab_targets = "276,278,282"
+banjo_renut_ab_targets = "278,282"
 banjo_renut_ab_s = 10
 gtav_diag_traversal_polls = true
-switch_yield_wake_on_progress = true
 switch_yield_backoff_us = 50
 gtav_job_wake_all = true

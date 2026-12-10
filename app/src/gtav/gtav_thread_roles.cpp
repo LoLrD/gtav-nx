@@ -27,13 +27,11 @@ extern std::atomic<int> g_ab_off;
 
 REXCVAR_DECLARE(bool, thread_semaphore_wake_one);
 #if REX_PLATFORM_SWITCH
-REXCVAR_DECLARE(bool, switch_yield_wake_on_progress);
 REXCVAR_DECLARE(int32_t, switch_yield_backoff_us);
 #endif
 
 namespace {
 constexpr int kAbSemaphoreAddress = 274;
-constexpr int kAbWakeOnProgress = 276;
 constexpr int kAbBackoff = 278;
 constexpr int kAbWakeOne = 279;
 
@@ -45,9 +43,7 @@ void ApplyWaitHalves(int off) {
   static const bool wake_one = REXCVAR_GET(thread_semaphore_wake_one);
   REXCVAR_SET(thread_semaphore_wake_one, off == kAbWakeOne ? true : wake_one);
 #if REX_PLATFORM_SWITCH
-  static const bool wake_on_progress = REXCVAR_GET(switch_yield_wake_on_progress);
   static const int32_t backoff_us = REXCVAR_GET(switch_yield_backoff_us);
-  REXCVAR_SET(switch_yield_wake_on_progress, off == kAbWakeOnProgress ? false : wake_on_progress);
   REXCVAR_SET(switch_yield_backoff_us, off == kAbBackoff ? 100 : backoff_us);
 #endif
 }
