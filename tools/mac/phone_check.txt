@@ -1,0 +1,61 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+tp -50 -1780 31 135
+settle 30
+wait 3
+set banjo_renut_upscale_filter 2
+set banjo_renut_upscale_sharpness 0.5
+wait 1
+clip hud_on 2
+set gtav_renut_ui_depth_scene false
+wait 1
+clip hud_off 2
+set gtav_renut_ui_depth_scene true
+wait 1
+press 27 150
+wait 3
+mark phone_after
+clip phone_after 2
+wait 1
+mark phone_before
+set gtav_renut_ui_depth_scene false
+wait 1
+clip phone_before 2
+wait 1
+set gtav_renut_ui_depth_scene true
+wait 1
+clip phone_after2 2
+wait 1
+set banjo_renut_diag_draw_log_take 1
+wait 1
+mark res720
+set renut_resolution 720p
+wait 3
+clip phone_720 2
+wait 1
+set renut_resolution 480p
+wait 3
+press 177 150
+wait 2
+clip phone_cancel 2
+wait 1
+mark pause
+menu FE_MENU_VERSION_SP_PAUSE
+wait 3
+clip pause_on 2
+set gtav_renut_ui_depth_scene false
+wait 1
+clip pause_off 2
+set gtav_renut_ui_depth_scene true
+wait 1
+menu off
+wait 2
+clip after_menu 2
+wait 1
+quit

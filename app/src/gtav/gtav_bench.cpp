@@ -41,6 +41,10 @@ NX_NORETURN void __libnx_exit(int rc);
 #endif
 
 REX_EXTERN(__imp__sub_82CE9CA8);
+REX_EXTERN(__imp__sub_82CE3F60);
+REX_EXTERN(__imp__sub_82CE3FF0);
+REX_EXTERN(__imp__sub_82CE41B0);
+REX_EXTERN(__imp__sub_82CE41F8);
 REX_EXTERN(sub_82C9C000);
 REX_EXTERN(sub_82C9C068);
 REX_EXTERN(sub_82C9ADD8);
@@ -98,6 +102,14 @@ REX_EXTERN(sub_82D50D58);
 REX_EXTERN(sub_82CAD958);
 REX_EXTERN(sub_82D1CD90);
 REX_EXTERN(sub_82D3D3C0);
+REX_EXTERN(sub_82D21338);
+REX_EXTERN(sub_82CD7868);
+REX_EXTERN(sub_82CF18E0);
+REX_EXTERN(sub_82CF1830);
+REX_EXTERN(sub_82CF1818);
+REX_EXTERN(sub_82CF1930);
+REX_EXTERN(sub_82C83480);
+REX_EXTERN(sub_82C835D8);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
@@ -157,6 +169,20 @@ struct PendingLoads {
 PendingLoads g_pending;
 float g_timescale = 0.0f;
 std::vector<uint32_t> g_headshots;
+
+struct PendingPress {
+  uint32_t control = 0;
+  std::chrono::steady_clock::time_point until{};
+};
+PendingPress g_press;
+
+void ForcePress(PPCContext& ctx, uint8_t* base, gtav::script::Handler original) {
+  const uint32_t call = ctx.r3.u32;
+  const uint32_t control = Load32(base, Load32(base, call + 8) + 4);
+  original(ctx, base);
+  if (control == g_press.control && std::chrono::steady_clock::now() < g_press.until)
+    Store32(base, Load32(base, call), 1);
+}
 
 std::filesystem::path LogsPath(const std::string& name) { return rex::filesystem::GetExecutableFolder() / "logs" / name; }
 
@@ -641,6 +667,35 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     std::string ids;
     for (uint32_t id : g_headshots) ids += fmt::format(" {}", id);
     REXLOG_INFO("[controls] headshots:{}", ids);
+  } else if (cmd == "press") {
+    uint32_t ms = 100;
+    in >> g_press.control >> ms;
+    g_press.until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    REXLOG_INFO("[controls] press {} for {} ms", g_press.control, ms);
+  } else if (cmd == "phone") {
+    std::string what;
+    in >> what;
+    if (what == "off") {
+      Call(ctx, base, sub_82CD7868, {});
+    } else {
+      Call(ctx, base, sub_82D21338, {uint32_t(std::atoi(what.c_str()))});
+      float x = 0, y = 0, z = 0, scale = 0, rx = 0, ry = 0, rz = 0;
+      if (in >> x >> y >> z) Call(ctx, base, sub_82CF18E0, {F(x), F(y), F(z)});
+      if (in >> scale) Call(ctx, base, sub_82CF1818, {F(scale)});
+      if (in >> rx >> ry >> rz) Call(ctx, base, sub_82CF1830, {F(rx), F(ry), F(rz), 0});
+    }
+    const uint32_t at = ((ctx.r1.u32 - 512) & ~15u) + 400;
+    Call(ctx, base, sub_82CF1930, {at});
+    REXLOG_INFO("[controls] phone {}: at {:.2f} {:.2f} {:.2f}", what, std::bit_cast<float>(Load32(base, at)),
+                std::bit_cast<float>(Load32(base, at + 4)), std::bit_cast<float>(Load32(base, at + 8)));
+  } else if (cmd == "menu") {
+    std::string name;
+    in >> name;
+    if (name == "off")
+      Call(ctx, base, sub_82C835D8, {0});
+    else
+      Call(ctx, base, sub_82C83480, {Joaat(name), 0, uint32_t(-1)});
+    REXLOG_INFO("[controls] menu {}", name);
   } else if (cmd == "model") {
     in >> g_pending.model;
   } else if (cmd == "mission") {
@@ -760,6 +815,14 @@ std::chrono::steady_clock::time_point g_next_step{};
 std::chrono::steady_clock::time_point g_next_check{};
 
 }  // namespace
+
+REX_HOOK_RAW(sub_82CE3F60) { ForcePress(ctx, base, __imp__sub_82CE3F60); }
+
+REX_HOOK_RAW(sub_82CE3FF0) { ForcePress(ctx, base, __imp__sub_82CE3FF0); }
+
+REX_HOOK_RAW(sub_82CE41B0) { ForcePress(ctx, base, __imp__sub_82CE41B0); }
+
+REX_HOOK_RAW(sub_82CE41F8) { ForcePress(ctx, base, __imp__sub_82CE41F8); }
 
 REX_HOOK_RAW(sub_82CE9CA8) {
   const uint32_t call = ctx.r3.u32;
