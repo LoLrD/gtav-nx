@@ -306,11 +306,14 @@ bool HasWeapon(PPCContext& ctx, uint8_t* base, uint32_t ped, uint32_t hash) {
   return Call(ctx, base, sub_82D5C080, {ped, hash, 0}) & 0xFF;
 }
 
-void SaveGuestMemory(const uint8_t* base, uint32_t at, uint32_t size) {
+void SaveGuestMemory(uint32_t at, uint32_t size) {
   size = std::min<uint32_t>(size, 64u << 20);
   const bool ok = size && GuestReadable(at, size);
-  const auto file = LogsPath(fmt::format("mem_{:08X}.bin", at));
-  if (ok) std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(base + at), size);
+  static int dumps = 0;
+  const auto file = LogsPath(fmt::format("mem_{:08X}_{}.bin", at, ++dumps));
+  if (ok)
+    std::ofstream(file, std::ios::binary)
+        .write(rex::system::kernel_memory()->TranslateVirtual<const char*>(at), size);
   REXLOG_INFO("[controls] savemem {:08X} {:X}: {}", at, size, ok ? file.string() : "unreadable");
 }
 
@@ -581,7 +584,7 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
   } else if (cmd == "savemem" || cmd == "dump") {
     std::string at, size;
     in >> at >> size;
-    SaveGuestMemory(base, ParseHex(at), ParseHex(size));
+    SaveGuestMemory(at.starts_with('@') ? Load32(base, ParseHex(at.substr(1))) : ParseHex(at), ParseHex(size));
   } else if (cmd == "find") {
     std::string word;
     in >> word;
