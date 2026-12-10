@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -26,14 +27,16 @@ REXCVAR_DEFINE_BOOL(gtav_diag_traversal_polls, false, "GTAV",
                     "and [jobs]")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_job_progress_wake, true, "GTAV",
-                    "A finished scene job (sub_835A20E0) or scene traversal job (sub_835A0950) reports progress "
+                    "A finished scene job (sub_835A20E0) or scene traversal job (sub_835A0950) and a published "
+                    "traversal result (sub_83587E50, which the main thread's sub_8271E6C8 polls for) report progress "
                     "(RexProgressBump): a thread asleep in switch_yield_backoff with switch_yield_wake_on_progress "
                     "wakes then instead of after its whole sleep")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(gtav_job_wake_all, false, "GTAV",
-                    "A job pushed to the game's worker pool (sub_8321D180) wakes every idle worker of the four, not "
-                    "only the idle ones among the first (queued + 2) / 3 counted from worker 0; in-run A/B 282")
+                    "A job pushed to the game's worker pool (sub_8321D180) wakes idle workers of the four for every "
+                    "queued job past the awake ones, not only the idle ones among the first (queued + 2) / 3 counted "
+                    "from worker 0; in-run A/B 282")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 extern "C" void RexProgressBump();
@@ -100,6 +103,7 @@ std::array<Push, kPushes> g_pushes{};
 
 constexpr uint32_t kWorkerPools = 0x83D27D60;
 constexpr uint32_t kWorkerPoolSize = 0x8028;
+constexpr uint32_t kWorkerPoolQueued = 0x8020;
 constexpr uint32_t kWorkerPoolAwake = 0x8024;
 constexpr uint32_t kWorkerEvents = 0x83D2FD8C;
 constexpr uint32_t kWorkerCount = 4;
@@ -400,14 +404,19 @@ REX_HOOK_RAW(sub_8321D180) {
   __imp__sub_8321D180(ctx, base);
   if (!WakeAllNow())
     return;
-  const uint32_t awake = GuestWord(base, kWorkerPools + pool * kWorkerPoolSize + kWorkerPoolAwake);
+  const uint32_t at = kWorkerPools + pool * kWorkerPoolSize;
+  const uint32_t awake = GuestWord(base, at + kWorkerPoolAwake) & ((1u << kWorkerCount) - 1);
+  const uint32_t queued = GuestWord(base, at + kWorkerPoolQueued);
   g_pushes_seen.fetch_add(1, std::memory_order_relaxed);
-  if ((awake & ((1u << kWorkerCount) - 1)) == (1u << kWorkerCount) - 1)
+  const uint32_t awake_count = uint32_t(std::popcount(awake));
+  if (queued <= awake_count || awake == (1u << kWorkerCount) - 1)
     return;
+  uint32_t wanted = queued - awake_count;
   const PPCContext saved = ctx;
-  for (uint32_t i = 0; i < kWorkerCount; ++i) {
+  for (uint32_t i = 0; i < kWorkerCount && wanted; ++i) {
     if (awake & (1u << i))
       continue;
+    --wanted;
     ctx.r3.u64 = GuestWord(base, kWorkerEvents + 4 * i);
     __imp__sub_8378F988(ctx, base);
     g_extra_wakes.fetch_add(1, std::memory_order_relaxed);
