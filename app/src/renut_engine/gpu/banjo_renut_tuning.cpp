@@ -1381,6 +1381,7 @@ const char *AbName(int target) {
   case 279: return "a semaphore release wakes every blocked thread (thread_semaphore_wake_one = false)";
   case 280: return "the chain's deltas compare every read chunk instead of the setters' marks (renut_whole_device_compare)";
   case 281: return "a contended critical section spins its set count before it waits (kernel_critsec_spin)";
+  case 282: return "a pushed job wakes every idle worker of the game's four (gtav_job_wake_all)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
   case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";
