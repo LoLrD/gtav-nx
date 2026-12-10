@@ -1914,6 +1914,10 @@ RenderScale UiScale() { return g_ui_scale; }
 
 bool UiRedirectedLocked() { return g_ui.redirect; }
 
+HostSurface *UiDepthSceneLocked(const HostSurface *depth) {
+  return g_ui_depth.redirect && depth && depth == g_ui_depth.surface.get() ? g_ui_depth.scene : nullptr;
+}
+
 void NoteCompositeLocked() { g_composite_seen = true; }
 
 void RedirectToUiSurfaceLocked() {
