@@ -18,6 +18,7 @@ heavy_lock() {
   local pid ticket announced=""
   mkdir -p "$HEAVY_QUEUE_DIR"
   ticket="$(perl -MTime::HiRes=time -e 'printf "%019.0f", time * 1e9')-$$"
+  case " $1 " in *" port "*) ticket="0$ticket" ;; *) ticket="1$ticket" ;; esac
   printf '%s\n' "$1" > "$HEAVY_QUEUE_DIR/$ticket"
   until heavy_first_in_queue "$ticket" && mkdir "$HEAVY_LOCK_DIR" 2> /dev/null; do
     pid="$(sed -n 's/^pid //p' "$HEAVY_LOCK_DIR/owner" 2> /dev/null || true)"
