@@ -28,11 +28,15 @@ held a stream from another build: both were merged, gcov-tool skipped 383 functi
 should have no "mismatch" line.
 """
 import os
+import shutil
 import subprocess
 import sys
 import time
 
-TOOL = 'C:/devkitPro/devkitA64/bin/aarch64-none-elf-gcov-tool.exe'
+TOOL = os.environ.get('GCOV_TOOL') or next(
+    (p for p in ('/opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcov-tool',
+               'C:/devkitPro/devkitA64/bin/aarch64-none-elf-gcov-tool.exe') if os.path.exists(p)),
+    shutil.which('aarch64-none-elf-gcov-tool') or 'aarch64-none-elf-gcov-tool')
 
 
 def main():
