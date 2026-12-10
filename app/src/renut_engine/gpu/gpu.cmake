@@ -74,7 +74,12 @@ elseif(CMAKE_HOST_APPLE)
         "${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/${CMAKE_HOST_SYSTEM_PROCESSOR}/dxc-macos")
 else()
     # The Linux binary finds libdxcompiler next to it.
-    set(RENUT_DXC env "LD_LIBRARY_PATH=${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/lib/x64" "${RENUT_DXC_BIN_DIR}/dxc-linux")
+    set(_renut_dxc_arch x64)
+    if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+        set(_renut_dxc_arch arm64)
+    endif()
+    set(RENUT_DXC env "LD_LIBRARY_PATH=${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/lib/${_renut_dxc_arch}"
+        "${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/${_renut_dxc_arch}/dxc-linux")
 endif()
 
 # renut_host_shader(<target> <stem> <profile>) compiles gpu/shaders/host/<stem>.hlsl
