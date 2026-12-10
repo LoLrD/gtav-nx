@@ -18,6 +18,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -90,6 +91,13 @@ REX_EXTERN(sub_82D28BB8);
 REX_EXTERN(sub_82D28BD8);
 REX_EXTERN(sub_83527850);
 REX_EXTERN(sub_82D28BC8);
+REX_EXTERN(sub_82D117C0);
+REX_EXTERN(sub_82CE6F58);
+REX_EXTERN(sub_82C71F80);
+REX_EXTERN(sub_82D50D58);
+REX_EXTERN(sub_82CAD958);
+REX_EXTERN(sub_82D1CD90);
+REX_EXTERN(sub_82D3D3C0);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
@@ -148,6 +156,7 @@ struct PendingLoads {
 };
 PendingLoads g_pending;
 float g_timescale = 0.0f;
+std::vector<uint32_t> g_headshots;
 
 std::filesystem::path LogsPath(const std::string& name) { return rex::filesystem::GetExecutableFolder() / "logs" / name; }
 
@@ -590,6 +599,48 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     in >> g_pending.stream >> g_pending.chain_next;
     g_pending.stream_tries = 0;
     g_pending.stream_stop = {};
+  } else if (cmd == "radio") {
+    uint32_t station = 0;
+    in >> station;
+    Call(ctx, base, sub_82C71F80, {station});
+    REXLOG_INFO("[controls] radio {}", station);
+  } else if (cmd == "horn") {
+    uint32_t ms = 1000;
+    in >> ms;
+    const uint32_t vehicle = Call(ctx, base, sub_82D0C510, {ped, 0});
+    if (vehicle) Call(ctx, base, sub_82D50D58, {vehicle, ms, Joaat("HELDDOWN"), 0});
+    REXLOG_INFO("[controls] horn {:08X} {} ms", vehicle, ms);
+  } else if (cmd == "boom") {
+    float distance = 25.0f;
+    uint32_t type = 0;
+    in >> distance >> type;
+    uint32_t xyz[3];
+    Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
+    const float heading = std::bit_cast<float>(Call(ctx, base, sub_82C9AF18, {ped})) * 0.0174532925f;
+    const float x = std::bit_cast<float>(xyz[0]) - std::sin(heading) * distance;
+    const float y = std::bit_cast<float>(xyz[1]) + std::cos(heading) * distance;
+    Call(ctx, base, sub_82CAD958, {F(x), F(y), xyz[2], type, F(0.0f), 1, 0, F(0.0f)});
+    REXLOG_INFO("[controls] boom {} at {:.1f} {:.1f}", type, x, y);
+  } else if (cmd == "shoot") {
+    uint32_t xyz[3];
+    Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
+    const float heading = std::bit_cast<float>(Call(ctx, base, sub_82C9AF18, {ped})) * 0.0174532925f;
+    const float x = std::bit_cast<float>(xyz[0]) - std::sin(heading) * 30.0f;
+    const float y = std::bit_cast<float>(xyz[1]) + std::cos(heading) * 30.0f;
+    Call(ctx, base, sub_82D1CD90, {ped, F(x), F(y), xyz[2], 1});
+    REXLOG_INFO("[controls] shoot at {:.1f} {:.1f}", x, y);
+  } else if (cmd == "leave") {
+    Call(ctx, base, sub_82D3D3C0, {ped, 0, 0});
+    REXLOG_INFO("[controls] leave");
+  } else if (cmd == "headshots") {
+    uint32_t count = 0;
+    in >> count;
+    for (uint32_t id : g_headshots) Call(ctx, base, sub_82CE6F58, {id});
+    g_headshots.clear();
+    for (uint32_t i = 0; i < count; ++i) g_headshots.push_back(Call(ctx, base, sub_82D117C0, {ped}));
+    std::string ids;
+    for (uint32_t id : g_headshots) ids += fmt::format(" {}", id);
+    REXLOG_INFO("[controls] headshots:{}", ids);
   } else if (cmd == "model") {
     in >> g_pending.model;
   } else if (cmd == "mission") {
