@@ -539,14 +539,15 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
       if (Load32(base, t + 4) == id) REXLOG_INFO("[controls] thread {} at {:08X}:{}", id, t, Words(base, t));
     });
   } else if (cmd == "static") {
-    uint32_t id = 0, index = 0;
-    std::string value;
-    in >> id >> index >> value;
+    std::string who, value;
+    uint32_t index = 0;
+    in >> who >> index >> value;
     ForEachScriptThreadObject(base, [&](uint32_t t) {
-      if (Load32(base, t + 4) != id) return;
+      const uint32_t id = Load32(base, t + 4);
+      if (std::to_string(id) != who && ThreadName(base, t) != who) return;
       const uint32_t at = Load32(base, t + 84) + 4 * index;
       if (!value.empty()) Store32(base, at, uint32_t(std::stoll(value)));
-      REXLOG_INFO("[controls] static {}[{}] = {}", id, index, int32_t(Load32(base, at)));
+      REXLOG_INFO("[controls] static {} {}[{}] = {}", ThreadName(base, t), id, index, int32_t(Load32(base, at)));
     });
   } else if (cmd == "stacks") {
     LogScriptStacks(base);
