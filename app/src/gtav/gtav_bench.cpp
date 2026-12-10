@@ -859,6 +859,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   const bool commands = REXCVAR_GET(gtav_debug_commands);
   if (ped) {
     std::string line = GtavTakeMenuCommand();
+    if (!line.empty() && gtav::cheats::Refused(ctx, base, ped, line)) line.clear();
     if (line.empty() && commands) line = TakeDebugCommand(now);
     if (line.empty() && commands && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
     if (!line.empty()) RunCommand(ctx, base, ped, line);

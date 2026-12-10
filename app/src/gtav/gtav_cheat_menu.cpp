@@ -1,6 +1,7 @@
 #include "gtav_cheat_menu.h"
 
 #include "game_menu.h"
+#include "gtav_cheats.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -43,10 +44,10 @@ const Text kCodeHelp = {
     "The game's own Xbox 360 cheat code, entered for you: the game applies it by its own rules, as when typed on "
     "the pad",
     "Код игры с Xbox 360, введённый за вас: игра включает его по своим правилам, как при вводе с пульта"};
-const Text kTrainerHelp = {"As in the PC trainers; the game marks it as a cheat",
-                           "Как в трейнерах для ПК; игра отмечает это как чит"};
-const Text kToggleHelp = {"Holds until turned off or the game restarts; the game marks it as a cheat",
-                          "Действует, пока не выключить или не перезапустить игру; игра отмечает это как чит"};
+const Text kTrainerHelp = {"As in the PC trainers, by the rules of the game's codes: refused when they would be",
+                           "Как в трейнерах для ПК, по правилам кодов игры: нельзя там, где нельзя коды"};
+const Text kToggleHelp = {"Holds until turned off, the game restarts or the rules of the game's codes end it (missions)",
+                          "Действует, пока не выключить, не перезапустить игру или правила кодов игры не снимут (миссии)"};
 
 Setting Row(bool ru, Text label, std::string key, Text help, const std::vector<Item>& items, bool instant = false) {
   Setting s;
@@ -83,8 +84,10 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
   const bool ru = language_row == kRussian;
   rows.clear();
   rows.push_back(Row(ru, {"Teleport", "Телепорт"}, "gtav_cheat_teleport",
-                     {"To the marker: set a waypoint on the pause map first; in a vehicle, the vehicle goes too",
-                      "К метке: сначала поставьте метку на карте паузы; в машине переносит вместе с ней"},
+                     {"To the marker: set a waypoint on the pause map first; in a vehicle, the vehicle goes too; by the "
+                      "rules of the game's codes",
+                      "К метке: сначала поставьте метку на карте паузы; в машине переносит вместе с ней; по правилам "
+                      "кодов игры"},
                      {{{"To the map marker", "К метке на карте"}, "waypoint"},
                       {{"Michael's house", "Дом Майкла"}, "go -852.4 160.0 65.6"},
                       {{"Franklin's house", "Дом Франклина"}, "go 7.9 548.1 175.5"},
@@ -191,8 +194,8 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
                       {{"Moon gravity", "Лунная гравитация"}, "code MOON_GRAVITY"},
                       {{"Slidey cars", "Скользкие машины"}, "code SLIDEY_CARS"}}));
   rows.push_back(Row(ru, {"Money", "Деньги"}, "gtav_cheat_money",
-                     {"Added to the current character's money, saved with the game; the game marks it as a cheat",
-                      "Добавляет деньги текущему герою, они сохраняются с игрой; игра отмечает это как чит"},
+                     {"Added to the current character's money, saved with the game; by the rules of the game's codes",
+                      "Добавляет деньги текущему герою, они сохраняются с игрой; по правилам кодов игры"},
                      {{{"+$100,000", "+$100 000"}, "money 100000"}, {{"+$1,000,000", "+$1 000 000"}, "money 1000000"}}));
   if (REXCVAR_GET(gtav_debug_menu))
     AddTestRows(rows, ru);
@@ -202,6 +205,12 @@ blur::GameMenuTab Tab(int language_row) {
   if (language_row == kRussian)
     return {"Чит-меню", "Вверх/вниз: выбор   Влево/вправо: вариант   A: выполнить   L/R: вкладки   +: закрыть"};
   return {"Cheats", "Up/Down: choose   Left/Right: option   A: do it   L/R: tabs   +: close"};
+}
+
+std::string Value(const Setting& row) {
+  const std::string& raw = row.choices.front().raw;
+  const std::string command = raw.substr(0, raw.find(' '));
+  return command + (gtav::cheats::ToggleOn(command) ? " 1" : " 0");
 }
 
 void Queue(const std::string& command) {
@@ -230,6 +239,7 @@ void GtavInstallCheatMenu(rex::ui::ImGuiDrawer* drawer) {
   g_input = drawer;
   blur::SetGameMenuRows(Rows);
   blur::SetGameMenuTab(Tab);
+  blur::SetGameMenuValue(Value);
   blur::SetGameMenuCommand(Queue);
 }
 
