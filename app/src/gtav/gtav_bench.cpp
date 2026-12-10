@@ -140,6 +140,7 @@ PendingVehicle g_vehicle;
 
 struct PendingLoads {
   std::string stream, chain_next, model, mission;
+  std::vector<std::pair<uint32_t, uint32_t>> mission_statics;
   int stream_tries = 0, mission_tries = 0;
   std::chrono::steady_clock::time_point stream_next{}, stream_stop{}, mission_next{};
 };
@@ -580,6 +581,12 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     in >> g_pending.model;
   } else if (cmd == "mission") {
     in >> g_pending.mission;
+    g_pending.mission_statics.clear();
+    for (std::string set; in >> set;) {
+      const size_t eq = set.find('=');
+      g_pending.mission_statics.emplace_back(uint32_t(std::stoul(set.substr(0, eq))),
+                                             uint32_t(std::stoll(set.substr(eq + 1))));
+    }
     g_pending.mission_tries = 0;
   } else {
     REXLOG_WARN("[controls] unknown command: {}", line);
@@ -641,7 +648,12 @@ void RunPendingMission(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock
       }
     }
     Call(ctx, base, sub_82D28BC8, {ScratchString(ctx, base, name)});
-    REXLOG_INFO("[controls] mission '{}': thread {} (stack {})", name, id, used);
+    ForEachScriptThreadObject(base, [&](uint32_t t) {
+      if (!id || Load32(base, t + 4) != id) return;
+      for (const auto& [index, value] : p.mission_statics) Store32(base, Load32(base, t + 84) + 4 * index, value);
+    });
+    REXLOG_INFO("[controls] mission '{}': thread {} (stack {}), {} statics set", name, id, used,
+                id ? p.mission_statics.size() : 0);
     p.mission.clear();
   } else if (++p.mission_tries > 60) {
     REXLOG_INFO("[controls] mission '{}': script never loaded", name);
