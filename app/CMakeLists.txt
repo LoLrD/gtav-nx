@@ -241,6 +241,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_native_rewrites.cpp
     src/gtav/gtav_pool_list_lock.cpp
     src/gtav/gtav_traversal_polls.cpp
+    src/gtav/gtav_sound_pool_watch.cpp
     src/gtav/gtav_crash_guards.cpp
     src/gtav/gtav_settings.cpp
     src/gtav/gtav_thread_roles.cpp
