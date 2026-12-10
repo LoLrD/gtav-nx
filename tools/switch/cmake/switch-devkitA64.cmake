@@ -72,10 +72,23 @@ set(_SWITCH_SPECS_SOURCE "${DEVKITPRO}/libnx/switch.specs")
 if(NOT EXISTS "${_SWITCH_SPECS_SOURCE}")
     message(FATAL_ERROR "libnx linker specs not found: ${_SWITCH_SPECS_SOURCE}")
 endif()
+set(_SWITCH_LD_SOURCE "${DEVKITPRO}/libnx/switch.ld")
+file(READ "${_SWITCH_LD_SOURCE}" _SWITCH_LD_STOCK)
+string(REPLACE
+    "KEEP (*(.crt0))"
+    "KEEP (*(.crt0))\n\t\tKEEP (*(.text.rex_exception_entry))"
+    _SWITCH_LD_CONTENT
+    "${_SWITCH_LD_STOCK}")
+if(_SWITCH_LD_CONTENT STREQUAL _SWITCH_LD_STOCK)
+    message(FATAL_ERROR "no KEEP (*(.crt0)) to place the exception entry after in ${_SWITCH_LD_SOURCE}")
+endif()
+set(_SWITCH_LD_CONFIGURED "${CMAKE_BINARY_DIR}/switch.ld")
+file(WRITE "${_SWITCH_LD_CONFIGURED}" "${_SWITCH_LD_CONTENT}")
+string(REPLACE " " "\\ " _SWITCH_LD_SPEC_PATH "${_SWITCH_LD_CONFIGURED}")
 file(READ "${_SWITCH_SPECS_SOURCE}" _SWITCH_SPECS_CONTENT)
 string(REPLACE
     "%:getenv(DEVKITPRO /libnx/switch.ld)"
-    "${DEVKITPRO}/libnx/switch.ld"
+    "${_SWITCH_LD_SPEC_PATH}"
     _SWITCH_SPECS_CONTENT
     "${_SWITCH_SPECS_CONTENT}")
 set(_SWITCH_SPECS_CONFIGURED "${CMAKE_BINARY_DIR}/switch.specs")
