@@ -214,6 +214,8 @@ function(rexglue_switch_add_nro target_name)
             "${_dir}/${target_name}.nacp")
     endif()
     add_custom_command(TARGET ${target_name} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DELF=$<TARGET_FILE:${target_name}>"
+            -P "${_REXGLUE_SWITCH_CMAKE_DIR}/rexglue_exception_veneers.cmake"
         ${_nacp_create_cmd}
         ${_nacp_patch_cmd}
         COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${target_name}>"
