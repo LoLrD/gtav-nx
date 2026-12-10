@@ -5,12 +5,12 @@
 #include "guest_memory_switch.h"
 
 #include <malloc.h>
+#include <stdio.h>
 #include <string.h>
-#include <cstdio>
-#include <cstring>
 #include <switch.h>
 
 #include <algorithm>
+#include <memory>  // ssasr-nx (2026-11-27): the TLB test's heap line
 #include <map>
 #include <set>
 #include <atomic>
@@ -26,52 +26,14 @@ constexpr size_t kPageSize  = 0x1000;
  */
 constexpr size_t kBlockSize = 0x200000;
 
+/* kameo-nx (2026-11-05): banjo_window_blocks, see RexGmInit. */
+bool g_window_blocks = true;
+
+/* port 56 (mk9-nx 1.0.5): waits of 100 ms for the kernel's memory blocks (RexGmCommit), for RexGmFallbacks. */
+std::atomic<uint64_t> g_block_retries{0};
+
 constexpr size_t AlignDown(size_t v, size_t a) { return v & ~(a - 1); }
 constexpr size_t AlignUp(size_t v, size_t a) { return (v + a - 1) & ~(a - 1); }
-
-/*
- * Large pages (guest_memory_large_pages, see docs/platform-notes.md, "Guest memory page size")
- *
- * The kernel maps with a 2 MB block descriptor only where the virtual address and the physical
- * address are congruent modulo 2 MB (KPageTable::MapContiguous walks up the block sizes while
- * (virt & (size - 1)) == (phys & (size - 1))). The backing of a chunk is memalign'd to 2 MB from
- * the heap, whose 2 MB-aligned virtual addresses sit on 2 MB-aligned physical blocks, so what decides
- * the page size of the window is the window's own alignment. Before this, the window base came from
- * virtmemFindAslr(size, kBlockSize), whose second argument is a guard size, not an alignment: the
- * base was only 4 KB aligned (0x...238000 in a console log) and every view was mapped with 4 KB pages.
- *
- * Modes (init only, set with RexGmConfigure before RexGmInit):
- *   0  as before: window and shadows at whatever address virtmem returns.
- *   1  window base aligned to kWindowAlign and shadows aligned to their chunk alignment. Every view
- *      except 0xE0000000 becomes 2 MB-congruent (that view mirrors mapping offset 0x100001000, so it
- *      is 4 KB out of phase with the others).
- *   2  as 1, and the chunk grid of the physical range (mapping offsets >= 0x100000000) is shifted by
- *      4 KB so that 0xE0000000 is the congruent view, and 0xA0000000, 0xC0000000, 0x7F000000 and the
- *      raw physical view are not. Which of the two pays off depends on which view the game touches.
- */
-constexpr size_t kWindowAlign  = 0x2000000;  /* 32 MB: also allows the 32 MB contiguous hint */
-constexpr size_t kPhysStart    = 0x100000000ull;
-constexpr size_t kE0Phase      = 0x1000;
-int    g_large_pages_mode = 0;
-size_t g_phys_phase       = 0;
-
-/* Chunk grid: 2 MB granules, shifted by g_phys_phase in the physical range. */
-size_t GridDown(size_t off) {
-    if (g_phys_phase && off >= kPhysStart) {
-        if (off < kPhysStart + g_phys_phase) return kPhysStart;
-        return kPhysStart + g_phys_phase +
-               AlignDown(off - kPhysStart - g_phys_phase, kBlockSize);
-    }
-    return AlignDown(off, kBlockSize);
-}
-
-size_t GridUp(size_t off) {
-    if (g_phys_phase && off > kPhysStart) {
-        if (off <= kPhysStart + g_phys_phase) return kPhysStart + g_phys_phase;
-        return kPhysStart + g_phys_phase + AlignUp(off - kPhysStart - g_phys_phase, kBlockSize);
-    }
-    return AlignUp(off, kBlockSize);
-}
 
 /* A committed chunk: heap backing, its code alias (the shadow), and the span of the mapping it covers. */
 struct Chunk {
@@ -157,6 +119,8 @@ struct State {
     std::set<std::pair<size_t, size_t>> view_mapped;
 
     size_t   committed = 0;
+    /* sasrt-nx (2026-11-09 night, RexGmDecommitFigures): bytes decommits asked for, and those they freed. */
+    size_t   decommit_asked = 0, decommit_freed = 0;
     size_t   mapped = 0;
     uint32_t last_result = 0;
 };
@@ -166,64 +130,23 @@ State& S() {
     return s;
 }
 
-/*
- * Our own process handle for the svc*Process* calls. Under hbloader (NRO) libnx has the real one hbloader passes.
- * Started as the NSO of an installed NSP (docs/full-nsp.md) libnx has none (INVALID_HANDLE), so a real handle is made
- * the way nx-hbloader makes its own (getOwnProcessHandle): the current-process pseudo-handle is sent to ourselves as
- * a copy handle over a private session, and the kernel hands the receiver a real handle to this process. If that
- * fails, the pseudo-handle itself is used.
- */
-struct OwnHandleExchange {
-    Handle server = INVALID_HANDLE;
-    Handle received = INVALID_HANDLE;
-};
-
-void ReceiveOwnProcessHandle(void* arg) {
-    auto* x = static_cast<OwnHandleExchange*>(arg);
-    void* base = armGetTls();
-    hipcMakeRequest(base, HipcMetadata{});
-    s32 index = 0;
-    if (R_SUCCEEDED(svcReplyAndReceive(&index, &x->server, 1, INVALID_HANDLE, UINT64_MAX))) {
-        const HipcParsedRequest r = hipcParseRequest(base);
-        if (r.meta.num_copy_handles == 1) x->received = r.data.copy_handles[0];
-    }
-    // Closing the session without a reply releases the sender (its request then fails, as in hbloader).
-    svcCloseHandle(x->server);
-}
-
-Handle AcquireOwnProcessHandle() {
-    OwnHandleExchange x;
-    Handle client = INVALID_HANDLE;
-    if (R_FAILED(svcCreateSession(&x.server, &client, 0, 0))) return CUR_PROCESS_HANDLE;
-    Thread t;
-    if (R_SUCCEEDED(threadCreate(&t, ReceiveOwnProcessHandle, &x, nullptr, 0x4000, 0x20, -2))) {
-        if (R_SUCCEEDED(threadStart(&t))) {
-            HipcMetadata meta{};
-            meta.num_copy_handles = 1;
-            hipcMakeRequest(armGetTls(), meta).copy_handles[0] = CUR_PROCESS_HANDLE;
-            svcSendSyncRequest(client);
-            threadWaitForExit(&t);
-        } else {
-            svcCloseHandle(x.server);
-        }
-        threadClose(&t);
-    } else {
-        svcCloseHandle(x.server);
-    }
-    svcCloseHandle(client);
-    return x.received != INVALID_HANDLE ? x.received : CUR_PROCESS_HANDLE;
-}
-
+// banjo-nx (2026-10-17): hbloader passes the process handle; an emulator (Ryujinx) runs NROs without a loader, so
+// there is none, and the current-process pseudo-handle stands in for it.
 Handle Proc() {
-    static const Handle own = [] {
-        const Handle hbl = envGetOwnProcessHandle();
-        return hbl != INVALID_HANDLE ? hbl : AcquireOwnProcessHandle();
-    }();
-    return own;
+  const Handle h = envGetOwnProcessHandle();
+  return h != INVALID_HANDLE ? h : CUR_PROCESS_HANDLE;
 }
 
-// Made at load time, in an ordinary context: the first Proc() call may otherwise come from the fault handler.
-[[maybe_unused]] const Handle g_own_process_at_startup = Proc();
+/*
+ * banjo-nx (2026-10-17): without a loader (the same test) the views are mapped when a chunk is committed, not on the
+ * first access: an emulator (Ryujinx) does not deliver data aborts to the homebrew's exception handler, so the fault
+ * that RexGmFaultIn answers on a console ends the process there. A console always has the loader's handle and keeps
+ * the lazy views (the process limit on mappable memory, see RexGmCommit).
+ */
+bool EagerViews() {
+  static const bool eager = envGetOwnProcessHandle() == INVALID_HANDLE;
+  return eager;
+}
 
 bool Intersect(size_t a, size_t al, size_t b, size_t bl, size_t* lo, size_t* hi) {
     const size_t l = a > b ? a : b;
@@ -315,13 +238,31 @@ bool ProtectWithPermissions(uint8_t* page, bool read_only) {
     g_read_only = ReadOnly::kSi;
     return true;
 }
+/*
+ * mk9-nx (2026-10-25; port 56): one unmap call for the range; if it fails (one page of it not mapped as the call
+ * expects), the pages go one by one so the rest are not left mapped. A page left behind made a later chunk's map at
+ * that place fail (0xD401), the suspected start of mk9-nx's rare boot hang. Counted for RexGmFallbacks.
+ */
+std::atomic<uint64_t> g_unmap_page_fallbacks{0}, g_unmap_page_failures{0};
+
+void UnmapRangeOrPages(State& s, size_t win_off, uint8_t* src, size_t len) {
+    if (R_SUCCEEDED(svcUnmapProcessMemory(s.base + win_off, Proc(), reinterpret_cast<u64>(src), len))) {
+        s.mapped -= len;
+        return;
+    }
+    g_unmap_page_fallbacks.fetch_add(1, std::memory_order_relaxed);
+    for (size_t p = 0; p < len; p += kPageSize) {
+        if (R_SUCCEEDED(svcUnmapProcessMemory(s.base + win_off + p, Proc(), reinterpret_cast<u64>(src + p), kPageSize)))
+            s.mapped -= kPageSize;
+        else
+            g_unmap_page_failures.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 void UnmapWindowRange(State& s, size_t win_off, uint8_t* src, size_t len) {
     if (g_read_only == ReadOnly::kSi) {
         /* No holes here: everything was mapped, watched or not. */
-        if (R_SUCCEEDED(svcUnmapProcessMemory(s.base + win_off, Proc(),
-                                              reinterpret_cast<u64>(src), len))) {
-            s.mapped -= len;
-        }
+        UnmapRangeOrPages(s, win_off, src, len);
         return;
     }
     const size_t end = win_off + len;
@@ -334,11 +275,7 @@ void UnmapWindowRange(State& s, size_t win_off, uint8_t* src, size_t len) {
             continue;
         }
         const size_t stop = (it != s.protection.end() && it->first < end) ? it->first : end;
-        if (R_SUCCEEDED(svcUnmapProcessMemory(s.base + cur, Proc(),
-                                              reinterpret_cast<u64>(src + (cur - win_off)),
-                                              stop - cur))) {
-            s.mapped -= stop - cur;
-        }
+        UnmapRangeOrPages(s, cur, src + (cur - win_off), stop - cur);  /* port 56 */
         cur = stop;
     }
 }
@@ -387,8 +324,6 @@ bool MapWindowRange(State& s, size_t win_off, uint8_t* src, size_t len) {
                                               stop - cur);
         if (R_FAILED(rc)) {
             s.last_result = rc;
-            std::fprintf(stderr, "[gm] svcMapProcessMemory(%p, proc %x, %p, %zx) = %x\n", (void*)(s.base + cur), Proc(),
-                         (void*)(src + (cur - win_off)), stop - cur, rc);
             /*
              * The unmap walks the same way as this loop, so it removes exactly what was
              * mapped, no more and no less.
@@ -432,6 +367,42 @@ bool MapChunkIntoView(State& s, size_t view_index, const Chunk& c) {
     return true;
 }
 
+/*
+ * mk9-nx (2026-10-25; port 56): its rare boot hang (1 boot in ~25). A chunk's map into a view failed with 0xD401
+ * (InvalidCurrentMemory: part of the destination already mapped), so FaultIn answered no and the handler emulated the
+ * access through the shadow; every following access to the chunk faulted again (1,200 failed maps a second, the game
+ * frozen at boot). Here the chunk goes in page by page, the pages already mapped skipped, and is then counted as in the
+ * view. Protected pages as MapWindowRange treats them: skipped (unmapped on purpose), or, where watched pages are
+ * read-only (g_read_only kSi), mapped and made read-only. Counted, with the first failure, for RexGmFallbacks.
+ */
+std::atomic<uint64_t> g_pagewise_runs{0};
+std::atomic<uint32_t> g_pagewise_first_rc{0};
+
+bool MapChunkIntoViewPagewise(State& s, size_t view_index, const Chunk& c) {
+    const View& v = s.views[view_index];
+    size_t lo, hi;
+    if (!Intersect(c.offset, c.length, v.offset, v.length, &lo, &hi)) return false;
+    const size_t win_off = static_cast<size_t>(v.base - s.base) + (lo - v.offset);
+    uint8_t* src = static_cast<uint8_t*>(c.shadow) + (lo - c.offset);
+    uint32_t expected = 0;
+    g_pagewise_first_rc.compare_exchange_strong(expected, s.last_result ? s.last_result : 1u);
+    size_t mapped = 0, skipped = 0;
+    for (size_t p = 0; p < hi - lo; p += kPageSize) {
+        const bool protected_page = s.protection.count(win_off + p) != 0;
+        if (protected_page && g_read_only != ReadOnly::kSi) continue;
+        if (R_SUCCEEDED(svcMapProcessMemory(s.base + win_off + p, Proc(), reinterpret_cast<u64>(src + p), kPageSize))) {
+            s.mapped += kPageSize;
+            mapped++;
+            if (protected_page) ProtectWithPermissions(s.base + win_off + p, true);
+        } else {
+            skipped++;  /* already mapped (the overlap) */
+        }
+    }
+    g_pagewise_runs.fetch_add(1, std::memory_order_relaxed);
+    s.view_mapped.insert({view_index, c.offset});
+    return mapped > 0 || skipped > 0;
+}
+
 void UnmapChunkFromViews(State& s, const Chunk& c) {
     for (size_t i = 0; i < s.views.size(); i++) {
         auto it = s.view_mapped.find({i, c.offset});
@@ -461,18 +432,17 @@ uint8_t* RexGmInit(size_t size) {
     std::lock_guard<std::mutex> lock(s.mutex);
     if (s.base) return s.base;
 
+    /*
+     * kameo-nx (2026-11-05, found by the Torchlight port): the second argument of virtmemFindAslr is a guard, not an
+     * alignment. So the window was never on a 2 MB boundary, its 2 MB chunks never lined up with their physical
+     * addresses, and the kernel used 4 KB pages for all of the game's memory. 2 MB more is asked for and the base rounded
+     * up. The view at 0xE0000000 maps 0x1000 further on (xmemory.cpp), so it can never line up and stays on 4 KB pages.
+     */
     virtmemLock();
-    if (g_large_pages_mode != 0) {
-        /*
-         * virtmemFindAslr only page-aligns. Ask for a slice kWindowAlign larger and reserve the
-         * aligned part of it; the slack in front stays free address space.
-         */
-        uint8_t* slice = static_cast<uint8_t*>(virtmemFindAslr(size + kWindowAlign, kBlockSize));
-        s.base = slice ? reinterpret_cast<uint8_t*>(
-                             AlignUp(reinterpret_cast<size_t>(slice), kWindowAlign))
-                       : nullptr;
-    } else {
-        s.base = static_cast<uint8_t*>(virtmemFindAslr(size, kBlockSize));
+    {
+        const size_t extra = g_window_blocks ? kBlockSize : 0;
+        const uintptr_t found = reinterpret_cast<uintptr_t>(virtmemFindAslr(size + extra, kBlockSize));
+        if (found) s.base = reinterpret_cast<uint8_t*>(g_window_blocks ? AlignUp(found, kBlockSize) : found);
     }
     if (s.base) s.reservation = virtmemAddReservation(s.base, size);
     virtmemUnlock();
@@ -566,6 +536,15 @@ uint32_t RexGmLastResult(void) {
     return s.last_result;
 }
 
+void RexGmFallbacks(uint64_t* block_retries, uint64_t* pagewise_maps, uint64_t* unmap_fallbacks,
+                    uint64_t* unmap_page_failures, uint32_t* first_map_failure) {
+    *block_retries = g_block_retries.load(std::memory_order_relaxed);
+    *pagewise_maps = g_pagewise_runs.load(std::memory_order_relaxed);
+    *unmap_fallbacks = g_unmap_page_fallbacks.load(std::memory_order_relaxed);
+    *unmap_page_failures = g_unmap_page_failures.load(std::memory_order_relaxed);
+    *first_map_failure = g_pagewise_first_rc.load(std::memory_order_relaxed);
+}
+
 bool RexGmAddView(uint8_t* base, size_t offset, size_t length) {
     State& s = S();
     std::lock_guard<std::mutex> lock(s.mutex);
@@ -580,6 +559,15 @@ bool RexGmAddView(uint8_t* base, size_t offset, size_t length) {
      * time it is touched.
      */
     s.views.push_back(v);
+    if (EagerViews()) {
+        /* banjo-nx: no faults to map it later (EagerViews): every committed chunk this view covers, now. */
+        const size_t vi = s.views.size() - 1;
+        for (const auto& [off, c] : s.chunks) {
+            size_t lo, hi;
+            if (Intersect(c.offset, c.length, v.offset, v.length, &lo, &hi))
+                MapChunkIntoView(s, vi, c);
+        }
+    }
     return true;
 }
 
@@ -609,8 +597,8 @@ bool RexGmCommit(size_t offset, size_t length, RexGmAccess access) {
      * 64 KB commit with only 329 MB of backing. The extra pages are backing only;
      * guest-level commit state is still kept by the heaps in xmemory.cpp.
      */
-    const size_t begin = GridDown(offset);
-    const size_t end   = std::min(GridUp(offset + length), s.size);
+    const size_t begin = AlignDown(offset, kBlockSize);
+    const size_t end   = std::min(AlignUp(offset + length, kBlockSize), s.size);
 
     size_t cur = begin;
     while (cur < end) {
@@ -626,7 +614,8 @@ bool RexGmCommit(size_t offset, size_t length, RexGmAccess access) {
             gap_end = sig->second.offset;
 
         const size_t sz = gap_end - cur;
-        const size_t align = (sz >= kBlockSize && GridDown(cur) == cur) ? kBlockSize : kPageSize;
+        const size_t align = (sz >= kBlockSize && (cur & (kBlockSize - 1)) == 0)
+                                 ? kBlockSize : kPageSize;
 
         void* backing = memalign(align, sz);
         if (!backing) {
@@ -635,19 +624,25 @@ bool RexGmCommit(size_t offset, size_t length, RexGmAccess access) {
         }
         memset(backing, 0, sz);
 
-        virtmemLock();
-        /* The second argument is a guard size; with large pages the alias is aligned by hand. */
+        /*
+         * mk9-nx 1.0.5 (port 56): 0xCE01 (2001-0103, out of the kernel's memory blocks) at start, with next to nothing
+         * mapped, ended a game started seconds after the last one closed: the blocks are the whole console's, and a
+         * process being torn down may still hold them. So a moment later, up to 5 s, before this counts as a failure.
+         */
+        constexpr Result kOutOfBlocks = 0xCE01;
         void* shadow = nullptr;
-        if (g_large_pages_mode != 0 && align > kPageSize) {
-            void* slice = virtmemFindCodeMemory(sz + align, align);
-            if (slice) shadow = reinterpret_cast<void*>(AlignUp(reinterpret_cast<size_t>(slice), align));
-        } else {
+        Result rc = 0;
+        for (int attempt = 0;; ++attempt) {
+            virtmemLock();
             shadow = virtmemFindCodeMemory(sz, align);
+            rc = shadow ? svcMapProcessCodeMemory(Proc(), reinterpret_cast<u64>(shadow),
+                                                  reinterpret_cast<u64>(backing), sz)
+                        : 0;
+            virtmemUnlock();
+            if (!shadow || rc != kOutOfBlocks || attempt >= 50) break;
+            g_block_retries.fetch_add(1, std::memory_order_relaxed);
+            svcSleepThread(100000000);
         }
-        Result rc = shadow ? svcMapProcessCodeMemory(Proc(), reinterpret_cast<u64>(shadow),
-                                                     reinterpret_cast<u64>(backing), sz)
-                           : 0;
-        virtmemUnlock();
 
         if (!shadow) {
             free(backing);
@@ -655,16 +650,19 @@ bool RexGmCommit(size_t offset, size_t length, RexGmAccess access) {
             return false;
         }
         if (R_FAILED(rc)) {
-            std::fprintf(stderr, "[gm] svcMapProcessCodeMemory(%p, %p, %zx) = %x\n", shadow, (void*)backing, sz, rc);
             free(backing);
             s.last_result = rc;
             return false;
         }
 
         /* The code alias starts without write access; it has to be opened. */
-        rc = svcSetProcessMemoryPermission(Proc(), reinterpret_cast<u64>(shadow), sz, Perm_Rw);
+        for (int attempt = 0;; ++attempt) {
+            rc = svcSetProcessMemoryPermission(Proc(), reinterpret_cast<u64>(shadow), sz, Perm_Rw);
+            if (rc != kOutOfBlocks || attempt >= 50) break;  /* port 56: the blocks, as above */
+            g_block_retries.fetch_add(1, std::memory_order_relaxed);
+            svcSleepThread(100000000);
+        }
         if (R_FAILED(rc)) {
-            std::fprintf(stderr, "[gm] svcSetProcessMemoryPermission(%p, %zx) = %x\n", shadow, sz, rc);
             svcUnmapProcessCodeMemory(Proc(), reinterpret_cast<u64>(shadow),
                                       reinterpret_cast<u64>(backing), sz);
             free(backing);
@@ -680,6 +678,14 @@ bool RexGmCommit(size_t offset, size_t length, RexGmAccess access) {
         const Chunk c{cur, sz, backing, shadow};
         s.chunks[cur] = c;
         s.committed += sz;
+        if (EagerViews()) {
+            /* banjo-nx: no faults to map it later (EagerViews): into every view that covers it, now. */
+            for (size_t vi = 0; vi < s.views.size(); vi++) {
+                size_t lo, hi;
+                if (Intersect(c.offset, c.length, s.views[vi].offset, s.views[vi].length, &lo, &hi))
+                    MapChunkIntoView(s, vi, c);
+            }
+        }
 
         cur = gap_end;
     }
@@ -710,7 +716,17 @@ bool RexGmFaultIn(uint64_t window_address) {
     Chunk* c = ChunkAt(s, off);
     if (!c) return false;                                       /* not committed */
     if (s.view_mapped.count({vi, c->offset}) != 0) return false; /* already there */
-    return MapChunkIntoView(s, vi, *c);
+    if (MapChunkIntoView(s, vi, *c)) return true;
+    return MapChunkIntoViewPagewise(s, vi, *c);  /* port 56: mk9-nx's fallback */
+}
+
+void RexGmDecommitFigures(size_t* committed, size_t* chunks, size_t* asked, size_t* freed) {
+    State& s = S();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    *committed = s.committed;
+    *chunks = s.chunks.size();
+    *asked = s.decommit_asked;
+    *freed = s.decommit_freed;
 }
 
 bool RexGmDecommit(size_t offset, size_t length) {
@@ -720,6 +736,7 @@ bool RexGmDecommit(size_t offset, size_t length) {
 
     const size_t begin = AlignDown(offset, kPageSize);
     const size_t end   = AlignUp(offset + length, kPageSize);
+    s.decommit_asked += end - begin;  /* sasrt-nx (2026-11-09 night) */
 
     for (auto it = s.chunks.begin(); it != s.chunks.end();) {
         const Chunk c = it->second;
@@ -732,9 +749,33 @@ bool RexGmDecommit(size_t offset, size_t length) {
             UnmapChunkFromViews(s, c);
             ReleaseChunk(c);
             s.committed -= c.length;
+            s.decommit_freed += c.length;  /* sasrt-nx (2026-11-09 night) */
             it = s.chunks.erase(it);
         } else {
             ++it;
+        }
+    }
+    return true;
+}
+
+/*
+ * peggle2-nx: zero a range of the mapping through each committed chunk's always-RW alias (shadow), whatever the
+ * protection of its views. memory_switch.cpp calls it when the guest decommits or releases memory: the backing
+ * stays committed there (see that file's header), and the Xbox 360, like VirtualAlloc on the PC, hands out
+ * zero-filled pages when the range is committed again. Without this the next commit found the old contents.
+ * Chunks never committed are left alone (they are zero-filled when created).
+ */
+bool RexGmZero(size_t offset, size_t length) {
+    State& s = S();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.base || !length) return false;
+    const size_t begin = offset, end = offset + length;
+    for (auto& entry : s.chunks) {
+        const Chunk& c = entry.second;
+        const size_t lo = std::max(begin, c.offset);
+        const size_t hi = std::min(end, c.offset + c.length);
+        if (lo < hi && c.shadow) {
+            memset(static_cast<uint8_t*>(c.shadow) + (lo - c.offset), 0, hi - lo);
         }
     }
     return true;
@@ -753,6 +794,14 @@ bool RexGmProtect(uint8_t* address, size_t length, RexGmAccess access, RexGmAcce
     const size_t end   = AlignUp(static_cast<size_t>(addr - wbase) + length, kPageSize);
 
     if (out_old) *out_old = AccessOf(s, begin);
+
+    /*
+     * banjo-nx (2026-10-17): without a loader (EagerViews: an emulator) the pages keep full access. Ryujinx delivers no
+     * data abort, so a protected page ends the process at its next access instead of being watched; and its
+     * svcSetProcessMemoryPermission throws on the views rather than refusing (the deko3d renderer's first emulator
+     * runs). A console takes the path below.
+     */
+    if (EagerViews()) return true;
 
     const bool must_be = (access == REX_GM_WRITE);
 
@@ -880,320 +929,240 @@ void* RexGmShadowFor(uint64_t window_address) {
     return static_cast<uint8_t*>(c->shadow) + (off_mapping - c->offset);
 }
 
-void RexGmConfigure(int large_pages_mode) {
-    State& s = S();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    if (s.base) return;  /* init only: the window and its chunk grid are fixed once reserved */
-    if (large_pages_mode < 0 || large_pages_mode > 2) large_pages_mode = 0;
-    g_large_pages_mode = large_pages_mode;
-    g_phys_phase = large_pages_mode == 2 ? kE0Phase : 0;
-}
-
-int RexGmLargePagesMode(void) { return g_large_pages_mode; }
+}  // extern "C"
 
 /*
- * One line describing how the window is mapped. Two independent sources:
- *
- * - svcQueryMemory over the window: the kernel's memory blocks (state/permission runs). It does not
- *   show page-table block sizes, but it shows how many separate mapped runs there are and whether
- *   they start 2 MB aligned.
- * - per mapped 2 MB window granule: whether the window address is congruent modulo 2 MB with the
- *   heap address of its backing ("va"), and, when svcQueryPhysicalAddress (0x54) is allowed, with
- *   its physical address over a physically contiguous 2 MB ("pa"). A granule that passes "pa" and
- *   holds no watched page is mapped with a 2 MB block by the kernel's mapping rule.
- *
- * The lock is held only to copy the bookkeeping; the system calls run without it.
+ * kameo-nx (2026-11-05): how much the TLB costs, on the console (banjo_tlb_test_s). From the Torchlight port's method: the
+ * same number of cache lines in random order, first one to a page over thousands of pages, then packed into a few pages.
+ * Both come mostly from the L2 cache, so the difference is the cost of finding the page. A regular order would measure
+ * the prefetcher and the L2 instead. svcQueryPhysicalAddress refuses these mappings, so this is the evidence there is. An
+ * emulator's numbers mean nothing here: it only shows that the test runs.
  */
-size_t RexGmLayoutSummary(char* buf, size_t cap) {
-    if (!buf || cap == 0) return 0;
-    buf[0] = '\0';
-    const u64 t0 = armGetSystemTick();
+extern "C" char _start;  /* the executable's first instruction; __start__ is never relocated */
 
-    struct Granule {
-        uint64_t win;      /* window address, 2 MB aligned */
-        uint64_t backing;  /* heap address of its backing */
-        uint8_t  view;
-        bool     watched;  /* holds a page with logical protection */
-    };
-    struct ViewInfo {
-        uint64_t base;
-        size_t   mapped = 0;
-    };
-    std::vector<Granule> granules;
-    std::vector<ViewInfo> views;
-    uint64_t wbase = 0;
-    size_t wsize = 0, nchunks = 0, shadow_congruent = 0, big_chunks = 0, nprotected = 0;
-    {
-        State& s = S();
-        std::lock_guard<std::mutex> lock(s.mutex);
-        if (!s.base) return 0;
-        wbase = reinterpret_cast<uint64_t>(s.base);
-        wsize = s.size;
-        nchunks = s.chunks.size();
-        nprotected = s.protection.size();
-        for (const View& v : s.views) views.push_back({reinterpret_cast<uint64_t>(v.base), 0});
-        for (const auto& kv : s.chunks) {
-            const Chunk& c = kv.second;
-            if (c.length >= kBlockSize) {
-                big_chunks++;
-                if (((reinterpret_cast<size_t>(c.shadow) - reinterpret_cast<size_t>(c.backing)) &
-                     (kBlockSize - 1)) == 0)
-                    shadow_congruent++;
-            }
-        }
-        for (const auto& vm : s.view_mapped) {
-            const size_t vi = vm.first;
-            const Chunk* c = ChunkAt(s, vm.second);
-            if (!c || vi >= s.views.size()) continue;
-            const View& v = s.views[vi];
-            size_t lo, hi;
-            if (!Intersect(c->offset, c->length, v.offset, v.length, &lo, &hi)) continue;
-            const uint64_t win_lo = reinterpret_cast<uint64_t>(v.base) + (lo - v.offset);
-            const uint64_t win_hi = win_lo + (hi - lo);
-            views[vi].mapped += hi - lo;
-            for (uint64_t g = AlignUp(win_lo, kBlockSize); g + kBlockSize <= win_hi; g += kBlockSize) {
-                const size_t goff = lo + static_cast<size_t>(g - win_lo);
-                Granule gr;
-                gr.win = g;
-                gr.backing = reinterpret_cast<uint64_t>(c->backing) + (goff - c->offset);
-                gr.view = static_cast<uint8_t>(vi);
-                auto it = s.protection.lower_bound(static_cast<size_t>(g - wbase));
-                gr.watched = it != s.protection.end() && it->first < static_cast<size_t>(g - wbase) + kBlockSize;
-                granules.push_back(gr);
-            }
-        }
-    }
-
-    /* Kernel memory blocks inside the window. */
-    size_t regions = 0, region_bytes = 0, aligned_starts = 0, r_small = 0, r_mid = 0, r_big = 0;
-    for (uint64_t a = wbase; a < wbase + wsize;) {
-        MemoryInfo mi{};
-        u32 pi = 0;
-        if (R_FAILED(svcQueryMemory(&mi, &pi, a)) || mi.size == 0) break;
-        const uint64_t lo = std::max<uint64_t>(mi.addr, wbase);
-        const uint64_t hi = std::min<uint64_t>(mi.addr + mi.size, wbase + wsize);
-        if ((mi.type & 0xFF) != MemType_Unmapped && hi > lo) {
-            regions++;
-            region_bytes += hi - lo;
-            if ((lo & (kBlockSize - 1)) == 0) aligned_starts++;
-            const uint64_t len = hi - lo;
-            if (len < 0x10000) r_small++;
-            else if (len < kBlockSize) r_mid++;
-            else r_big++;
-        }
-        a = mi.addr + mi.size;
-    }
-
-    /* Per view: granules, va-congruent, pa-eligible. */
-    const bool can_pa = envIsSyscallHinted(0x54);
-    Result pa_rc = 0;
-    std::vector<size_t> g_total(views.size()), g_va(views.size()), g_pa(views.size()),
-        g_watched(views.size());
-    size_t pa_tested = 0;
-    for (const Granule& g : granules) {
-        g_total[g.view]++;
-        if (g.watched) g_watched[g.view]++;
-        if (((g.win - g.backing) & (kBlockSize - 1)) == 0) g_va[g.view]++;
-        if (!can_pa || g.watched) continue;
-        PhysicalMemoryInfo pmi{};
-        const Result rc = svcQueryPhysicalAddress(&pmi, g.win);
-        if (R_FAILED(rc)) {
-            if (!pa_rc) pa_rc = rc;
-            continue;
-        }
-        pa_tested++;
-        const uint64_t phys = pmi.physical_address + (g.win - pmi.virtual_address);
-        const bool covers = pmi.virtual_address <= g.win &&
-                            pmi.virtual_address + pmi.size >= g.win + kBlockSize;
-        if (covers && ((phys - g.win) & (kBlockSize - 1)) == 0) g_pa[g.view]++;
-    }
-
-    size_t n = static_cast<size_t>(std::snprintf(
-        buf, cap,
-        "mode %d, window base mod 2MB 0x%llx | kernel blocks in window: %zu (%zu MB), "
-        "<64K %zu, 64K-2M %zu, >=2M %zu, 2MB-aligned starts %zu | chunks %zu, shadows 2MB-congruent "
-        "%zu/%zu, watched pages %zu | per view MB, 2MB granules va-congruent/pa-eligible/total "
-        "(watched):",
-        g_large_pages_mode, (unsigned long long)(wbase & (kBlockSize - 1)), regions,
-        region_bytes >> 20, r_small, r_mid, r_big, aligned_starts, nchunks, shadow_congruent,
-        big_chunks, nprotected));
-    for (size_t i = 0; i < views.size() && n < cap; i++) {
-        if (views[i].mapped == 0) continue;
-        n += static_cast<size_t>(std::snprintf(
-            buf + n, cap - n, " %08llx %zu MB %zu/%s%zu/%zu (%zu)",
-            (unsigned long long)(views[i].base - wbase), views[i].mapped >> 20, g_va[i],
-            can_pa ? "" : "-", can_pa ? g_pa[i] : 0, g_total[i], g_watched[i]));
-    }
-    if (n < cap) {
-        const u64 us = armTicksToNs(armGetSystemTick() - t0) / 1000;
-        if (can_pa) {
-            n += static_cast<size_t>(std::snprintf(buf + n, cap - n,
-                                                   " | svcQueryPhysicalAddress: %zu granules, first "
-                                                   "failure 0x%x | %llu us",
-                                                   pa_tested, pa_rc, (unsigned long long)us));
-        } else {
-            n += static_cast<size_t>(std::snprintf(
-                buf + n, cap - n, " | svcQueryPhysicalAddress not allowed (pa column is '-') | %llu us",
-                (unsigned long long)us));
-        }
-    }
-    return n < cap ? n : cap - 1;
-}
-
-/*
- * TLB micro-benchmark (guest_memory_tlb_benchmark)
- *
- * A random cyclic chain over the 64-byte lines of a buffer: each load gives the offset of the next,
- * so loads are dependent and almost every one misses the caches. The same physical memory is read
- * through mappings that differ only in how the kernel can map them:
- *
- *   heap          the newlib heap itself (mapped by svcSetHeapSize)
- *   shadow        a code alias of it (svcMapProcessCodeMemory), 2 MB aligned
- *   pm+0          svcMapProcessMemory at a 2 MB-congruent address: 2 MB blocks if the physical
- *                 memory allows them (the window with large pages)
- *   pm+64K        congruent only modulo 64 KB: 64 KB contiguous-hint pages at best
- *   pm+4K         congruent only modulo 4 KB: 4 KB pages (the window without large pages)
- *
- * The difference between pm+0 and pm+4K is the TLB cost per cold load. Run twice, over the whole
- * buffer and over its first 8 MB (a working set that fits the A57 L2 TLB reach only with large pages).
- */
 namespace {
 
-uint32_t ChaseLoads(const uint8_t* base, uint32_t start, size_t loads) {
-    uint32_t off = start;
-    for (size_t i = 0; i < loads; i++) off = *reinterpret_cast<const volatile uint32_t*>(base + off);
-    return off;
+constexpr size_t kChaseLines = 2048;
+
+/*
+ * Which line of a page the i-th page uses. It has to look random: physically contiguous memory (which blocks need) indexes
+ * the 2 MB, 16-way L2 by address bits 6 to 16, and the first version's (i % 64) made bits 12 to 16 follow from bits 6 to 11.
+ * That put 2048 lines in 64 sets, 32 to a set: every load missed the L2, and the test measured RAM instead of the TLB
+ * (+112 to +153 ns on the console, in all but the ret test and a view of 1024 lines).
+ */
+size_t LineOfPage(size_t i) { return static_cast<size_t>((u64(i + 1) * 0x9E3779B97F4A7C15ull) >> 58); }
+
+/* ns per load, the best of 8 passes after a warm-up. Each load's address depends on the last load, so they can't overlap. */
+double ChaseNs(const uintptr_t* addrs, size_t n) {
+    u64 best = ~u64(0);
+    u64 dep = 0;
+    for (int pass = 0; pass < 9; pass++) {
+        const u64 start = armGetSystemTick();
+        for (size_t i = 0; i < n; i++) {
+            u64 value;
+            __asm__ volatile(
+                "ldr %[v], [%[a], %[d]]\n"
+                "and %[d], %[v], xzr\n"
+                : [v] "=&r"(value), [d] "+r"(dep)
+                : [a] "r"(addrs[i])
+                : "memory");
+        }
+        const u64 ticks = armGetSystemTick() - start;
+        if (pass > 0 && ticks < best) best = ticks;
+    }
+    return double(armTicksToNs(best)) / double(n);
 }
 
-void BuildChain(uint8_t* buf, size_t bytes, uint64_t seed) {
-    const size_t lines = bytes / 64;
-    std::vector<uint32_t> order(lines);
-    for (size_t i = 0; i < lines; i++) order[i] = static_cast<uint32_t>(i);
-    uint64_t x = seed | 1;
-    for (size_t i = lines - 1; i > 0; i--) {
+/* The same for instruction fetches: every address holds a ret, so a call does nothing but fetch it. */
+double FetchNs(const uintptr_t* addrs, size_t n) {
+    u64 best = ~u64(0);
+    for (int pass = 0; pass < 9; pass++) {
+        const u64 start = armGetSystemTick();
+        for (size_t i = 0; i < n; i++) reinterpret_cast<void (*)()>(addrs[i])();
+        const u64 ticks = armGetSystemTick() - start;
+        if (pass > 0 && ticks < best) best = ticks;
+    }
+    return double(armTicksToNs(best)) / double(n);
+}
+
+void Shuffle(std::vector<uintptr_t>& a) {
+    u64 x = 0x9E3779B97F4A7C15ull;
+    for (size_t i = a.size(); i > 1; i--) {
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        const size_t j = static_cast<size_t>(x % (i + 1));
-        std::swap(order[i], order[j]);
-    }
-    for (size_t i = 0; i < lines; i++) {
-        const uint32_t next = order[(i + 1) % lines];
-        *reinterpret_cast<uint32_t*>(buf + size_t(order[i]) * 64) = next * 64u;
+        std::swap(a[i - 1], a[x % i]);
     }
 }
 
-double MeasureNsPerLoad(const uint8_t* base, size_t loads, uint32_t* sink) {
-    *sink += ChaseLoads(base, 0, loads / 4);  /* warm the caches that can be warmed */
-    const u64 t0 = armGetSystemTick();
-    *sink += ChaseLoads(base, 0, loads);
-    const u64 t1 = armGetSystemTick();
-    return double(armTicksToNs(t1 - t0)) / double(loads);
+void EmitPair(void (*emit)(const char*), const char* what, double scattered, double grouped, size_t ns, size_t ng) {
+    char line[160];
+    snprintf(line, sizeof(line), "[tlb] %s: scattered %.1f ns, grouped %.1f ns, +%.1f ns (%zu and %zu lines)", what, scattered,
+             grouped, scattered - grouped, ns, ng);
+    emit(line);
+}
+
+void CodeAddresses(u64 va, u64 size, bool rets, std::vector<uintptr_t>& scattered, std::vector<uintptr_t>& grouped) {
+    const size_t pages = size / kPageSize;
+    const size_t stride = std::max<size_t>(1, pages / kChaseLines);
+    constexpr u32 kRet = 0xD65F03C0;
+    for (size_t i = 0; i < kChaseLines && i * stride < pages; i++) {
+        const u64 page = va + i * stride * kPageSize;
+        const u64 line = page + LineOfPage(i) * 64;
+        if (!rets) {
+            scattered.push_back(line);
+            continue;
+        }
+        for (u64 at = line; at < page + kPageSize; at += 4) {
+            if (*reinterpret_cast<const u32*>(at) == kRet) {
+                scattered.push_back(at);
+                break;
+            }
+        }
+    }
+    const u64 middle = va + (pages / 2) * kPageSize;
+    const u64 end = va + size;
+    if (!rets) {
+        for (u64 at = middle; at + 64 <= end && grouped.size() < kChaseLines; at += 64) grouped.push_back(at);
+        return;
+    }
+    /* At most one to a line, so that they don't share a fetch. */
+    for (u64 line = middle; line + 64 <= end && line < middle + 512 * kPageSize && grouped.size() < kChaseLines; line += 64) {
+        for (u64 at = line; at < line + 64; at += 4) {
+            if (*reinterpret_cast<const u32*>(at) == kRet) {
+                grouped.push_back(at);
+                break;
+            }
+        }
+    }
 }
 
 }  // namespace
 
-void RexGmTlbBenchmark(size_t bytes, size_t loads, RexGmEmitFn emit) {
-    if (!emit) return;
-    char line[512];
-    bytes = AlignUp(std::max<size_t>(bytes, 16 * kBlockSize), kBlockSize);
-    if (bytes > 0x40000000) bytes = 0x40000000;
-    if (loads < 100000) loads = 100000;
+extern "C" void RexGmSetWindowBlocks(bool on) { g_window_blocks = on; }
 
-    uint8_t* backing = static_cast<uint8_t*>(memalign(kBlockSize, bytes));
-    if (!backing) {
-        emit("TLB benchmark: memalign failed");
-        return;
-    }
-    std::memset(backing, 0, bytes);
+extern "C" void RexGmLatencyTest(void (*emit)(const char*)) {
+    State& s = S();
+    std::vector<uintptr_t> scattered, grouped;
+    scattered.reserve(kChaseLines);
+    grouped.reserve(kChaseLines);
+    char line[160];
+    snprintf(line, sizeof(line), "[tlb] window at 0x%llX: %s a 2 MB boundary", (unsigned long long)RexGmBase(),
+             (reinterpret_cast<uintptr_t>(RexGmBase()) & (kBlockSize - 1)) ? "NOT on" : "on");
+    emit(line);
 
-    const size_t small = std::min<size_t>(bytes, 4 * kBlockSize);
-    const size_t sizes[2] = {bytes, small};
-    double ns[2][5] = {};
-    uint32_t sink = 0;
-
-    /* heap: measured before the alias, which takes the heap pages away. */
-    for (int k = 0; k < 2; k++) {
-        BuildChain(backing, sizes[k], 0x9E3779B97F4A7C15ull + k);
-        ns[k][0] = MeasureNsPerLoad(backing, loads, &sink);
-    }
-
-    PhysicalMemoryInfo pmi{};
-    Result pa_rc = 0xFFFFFFFF;
-    if (envIsSyscallHinted(0x54)) pa_rc = svcQueryPhysicalAddress(&pmi, reinterpret_cast<u64>(backing));
-
-    virtmemLock();
-    uint8_t* shadow = nullptr;
-    if (void* slice = virtmemFindCodeMemory(bytes + kBlockSize, kBlockSize))
-        shadow = reinterpret_cast<uint8_t*>(AlignUp(reinterpret_cast<size_t>(slice), kBlockSize));
-    Result rc = shadow ? svcMapProcessCodeMemory(Proc(), reinterpret_cast<u64>(shadow),
-                                                 reinterpret_cast<u64>(backing), bytes)
-                       : MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
-    virtmemUnlock();
-    if (R_FAILED(rc)) {
-        std::snprintf(line, sizeof(line), "TLB benchmark: code alias failed 0x%x", rc);
-        emit(line);
-        free(backing);
-        return;
-    }
-    rc = svcSetProcessMemoryPermission(Proc(), reinterpret_cast<u64>(shadow), bytes, Perm_Rw);
-
-    /* Address space for the process-memory mappings: 2 MB aligned plus room for the offsets. */
-    virtmemLock();
-    uint8_t* dst = nullptr;
-    VirtmemReservation* resv = nullptr;
-    const size_t span = bytes + 2 * kBlockSize;
-    if (void* slice = virtmemFindAslr(span + kBlockSize, kBlockSize)) {
-        dst = reinterpret_cast<uint8_t*>(AlignUp(reinterpret_cast<size_t>(slice), kBlockSize));
-        resv = virtmemAddReservation(dst, span);
-    }
-    virtmemUnlock();
-
-    Result map_rc = 0;
-    if (R_SUCCEEDED(rc)) {
-        const size_t deltas[3] = {0, 0x10000, 0x1000};
-        for (int k = 0; k < 2; k++) {
-            BuildChain(shadow, sizes[k], 0x9E3779B97F4A7C15ull + k);
-            ns[k][1] = MeasureNsPerLoad(shadow, loads, &sink);
-            for (int d = 0; d < 3 && resv; d++) {
-                uint8_t* at = dst + deltas[d];
-                const Result r = svcMapProcessMemory(at, Proc(), reinterpret_cast<u64>(shadow), bytes);
-                if (R_FAILED(r)) {
-                    if (!map_rc) map_rc = r;
-                    continue;
+    const size_t view_count = [&] {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        return s.views.size();
+    }();
+    for (size_t vi = 0; vi < view_count; vi++) {
+        scattered.clear();
+        grouped.clear();
+        double far = 0, near = 0;
+        size_t view_start = 0;
+        {
+            /* The lock keeps every page of the lists mapped while they are read, so none of this can fault. */
+            std::lock_guard<std::mutex> lock(s.mutex);
+            if (vi >= s.views.size()) break;
+            const View& v = s.views[vi];
+            view_start = static_cast<size_t>(v.base - s.base);
+            for (const auto& kv : s.chunks) {
+                const Chunk& c = kv.second;
+                if (scattered.size() >= kChaseLines) break;
+                if (!s.view_mapped.count({vi, c.offset})) continue;
+                size_t lo, hi;
+                if (!Intersect(c.offset, c.length, v.offset, v.length, &lo, &hi)) continue;
+                const size_t win = view_start + (lo - v.offset);
+                for (size_t off = 0; off + kPageSize <= hi - lo && scattered.size() < kChaseLines; off += kPageSize) {
+                    if (s.protection.count(win + off)) continue;
+                    const uintptr_t page = reinterpret_cast<uintptr_t>(s.base) + win + off;
+                    scattered.push_back(page + LineOfPage(scattered.size()) * 64);
+                    for (size_t l = 0; l < 64 && grouped.size() < kChaseLines; l++) grouped.push_back(page + l * 64);
                 }
-                ns[k][2 + d] = MeasureNsPerLoad(at, loads, &sink);
-                svcUnmapProcessMemory(at, Proc(), reinterpret_cast<u64>(shadow), bytes);
             }
+            if (scattered.size() < kChaseLines / 2) continue;  /* too little of this view is in use */
+            Shuffle(scattered);
+            Shuffle(grouped);
+            far = ChaseNs(scattered.data(), scattered.size());
+            near = ChaseNs(grouped.data(), grouped.size());
+        }
+        char what[48];
+        snprintf(what, sizeof(what), "game memory, view at +0x%zX", view_start);
+        EmitPair(emit, what, far, near, scattered.size(), grouped.size());
+    }
+
+    MemoryInfo text = {}, ro = {};
+    u32 page_info = 0;
+    if (R_FAILED(svcQueryMemory(&text, &page_info, reinterpret_cast<u64>(&_start)))) return;
+    scattered.clear();
+    grouped.clear();
+    CodeAddresses(text.addr, text.size, false, scattered, grouped);
+    Shuffle(scattered);
+    Shuffle(grouped);
+    { const double f = ChaseNs(scattered.data(), scattered.size()), n = ChaseNs(grouped.data(), grouped.size());
+      EmitPair(emit, "text, read", f, n, scattered.size(), grouped.size()); }
+    scattered.clear();
+    grouped.clear();
+    CodeAddresses(text.addr, text.size, true, scattered, grouped);
+    Shuffle(scattered);
+    Shuffle(grouped);
+    { const double f = FetchNs(scattered.data(), scattered.size()), n = FetchNs(grouped.data(), grouped.size());
+      EmitPair(emit, "text, run", f, n, scattered.size(), grouped.size()); }
+    if (R_SUCCEEDED(svcQueryMemory(&ro, &page_info, text.addr + text.size)) && ro.size >= 64 * kPageSize) {
+        scattered.clear();
+        grouped.clear();
+        CodeAddresses(ro.addr, ro.size, false, scattered, grouped);
+        Shuffle(scattered);
+        Shuffle(grouped);
+        const double f = ChaseNs(scattered.data(), scattered.size()), n = ChaseNs(grouped.data(), grouped.size());
+        EmitPair(emit, "read-only data", f, n, scattered.size(), grouped.size());
+        // ssasr-nx (2026-11-27, loads batch L24): the data and bss after it (on blocks with ssasr_code_blocks_data).
+        // The first writable region after the read-only data: the relocation part (.init_array, .data.rel.ro, .got,
+        // read-only after start) can lie between them (loadsE's census race printed no line: it took that part).
+        MemoryInfo rw = {};
+        u64 at = ro.addr + ro.size;
+        for (int k = 0; k < 3 && R_SUCCEEDED(svcQueryMemory(&rw, &page_info, at)) && rw.size &&
+                        (rw.perm & Perm_Rw) != Perm_Rw;
+             ++k)
+            at = rw.addr + rw.size;
+        if ((rw.perm & Perm_Rw) == Perm_Rw && rw.size >= 64 * kPageSize) {
+            scattered.clear();
+            grouped.clear();
+            CodeAddresses(rw.addr, rw.size, false, scattered, grouped);
+            Shuffle(scattered);
+            Shuffle(grouped);
+            const double f2 = ChaseNs(scattered.data(), scattered.size()), n2 = ChaseNs(grouped.data(), grouped.size());
+            EmitPair(emit, "data and bss", f2, n2, scattered.size(), grouped.size());
         }
     }
-
-    if (resv) {
-        virtmemLock();
-        virtmemRemoveReservation(resv);
-        virtmemUnlock();
-    }
-    svcUnmapProcessCodeMemory(Proc(), reinterpret_cast<u64>(shadow), reinterpret_cast<u64>(backing),
-                              bytes);
-    free(backing);
-
-    std::snprintf(line, sizeof(line),
-                  "TLB benchmark: %zu loads per run, random 64-byte lines; heap buffer 0x%llx, "
-                  "physical 0x%llx (contiguous %llu KB from 0x%llx, query 0x%x), alias permission 0x%x, "
-                  "map 0x%x, sink %u",
-                  loads, (unsigned long long)reinterpret_cast<uintptr_t>(backing),
-                  (unsigned long long)pmi.physical_address, (unsigned long long)(pmi.size >> 10),
-                  (unsigned long long)pmi.virtual_address, pa_rc, rc, map_rc, sink);
-    emit(line);
-    for (int k = 0; k < 2; k++) {
-        std::snprintf(line, sizeof(line),
-                      "TLB benchmark over %zu MB: ns/load heap %.1f | shadow %.1f | pm+0 (2MB blocks) %.1f "
-                      "| pm+64K %.1f | pm+4K (4KB pages) %.1f",
-                      sizes[k] >> 20, ns[k][0], ns[k][1], ns[k][2], ns[k][3], ns[k][4]);
-        emit(line);
+    // ssasr-nx (2026-11-27, the 2 MB follow-up; loads batch L80: 72 % of the game thread's heap samples in one 2.2 MB
+    // region, the guest register context and the hot host structures): the host heap's own mapping, from the region
+    // a fresh allocation lands in. 2048 pages over a 64 MB window around it: on 4 KB pages that is a TLB miss a
+    // load, on 2 MB blocks 32 blocks (no miss). Only loads; the heap is committed whole (svcSetHeapSize).
+    {
+        const std::unique_ptr<u8[]> probe(new u8[64]);
+        MemoryInfo heap = {};
+        if (R_SUCCEEDED(svcQueryMemory(&heap, &page_info, reinterpret_cast<u64>(probe.get()))) &&
+            (heap.perm & Perm_Rw) == Perm_Rw && heap.size >= 64 * kPageSize) {
+            constexpr u64 kWindow = 64ull << 20;
+            const u64 at = reinterpret_cast<u64>(probe.get());
+            u64 lo = heap.addr, size = heap.size;
+            if (size > kWindow) {
+                lo = std::max<u64>(heap.addr, (at - std::min<u64>(at - heap.addr, kWindow / 2)) & ~u64(kPageSize - 1));
+                size = std::min<u64>(kWindow, heap.addr + heap.size - lo);
+            }
+            scattered.clear();
+            grouped.clear();
+            CodeAddresses(lo, size, false, scattered, grouped);
+            Shuffle(scattered);
+            Shuffle(grouped);
+            const double f3 = ChaseNs(scattered.data(), scattered.size()), n3 = ChaseNs(grouped.data(), grouped.size());
+            char what[96];
+            snprintf(what, sizeof(what), "host heap (type %u, %llu MB region, %llu MB of it)", unsigned(heap.type),
+                     static_cast<unsigned long long>(heap.size >> 20), static_cast<unsigned long long>(size >> 20));
+            EmitPair(emit, what, f3, n3, scattered.size(), grouped.size());
+        }
     }
 }
-
-}  // extern "C"
 
 #endif /* __SWITCH__ */

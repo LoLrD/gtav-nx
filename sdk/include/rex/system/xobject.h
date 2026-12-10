@@ -14,11 +14,13 @@
 #include <atomic>
 #include <concepts>
 #include <cstddef>
+#include <mutex>
 #include <string>
 #include <vector>
 
 #include <fmt/format.h>
 
+#include <rex/sys_counters.h>
 #include <rex/system/xmemory.h>
 #include <rex/system/xtypes.h>
 #include <rex/thread.h>
@@ -31,6 +33,13 @@ class ByteStream;
 }  // namespace rex
 
 namespace rex::system {
+
+// Port 472 (2026-12-01, audio_client_workers): a mutex the calling thread holds and gives up while one of its guest
+// kernel waits blocks (XObject::Wait, SignalAndWait, WaitMultiple; not a poll), taken again before the wait returns
+// to the guest; nullptr (the default) = none. The Audio Workers run the guest render callbacks under one such mutex,
+// so their guest code never overlaps (as on the 360, where the callbacks run one after another) while their waits
+// for the guest mixer threads do.
+void SetMutexReleasedDuringGuestWaits(std::mutex* mutex);
 
 constexpr memory::fourcc_t kXObjSignature = memory::make_fourcc('R', 'E', 'X', '\0');
 
@@ -173,8 +182,18 @@ class XObject {
 
   void RetainHandle();
   bool ReleaseHandle();
-  void Retain();
-  void Release();
+  // Inline (sa2-nx, 2026-10-12): two atomic operations, called around every handle lookup (577 call sites in the
+  // runtime were out-of-line calls). The PC build counts them (rex/sys_counters.h, kCensusRetainRelease).
+  void Retain() {
+    REX_SYS_CENSUS(rex::syscount::kCensusRetainRelease, 1);
+    ++pointer_ref_count_;
+  }
+  void Release() {
+    REX_SYS_CENSUS(rex::syscount::kCensusRetainRelease, 1);
+    if (--pointer_ref_count_ == 0) {
+      delete this;
+    }
+  }
   X_STATUS Delete();
 
   virtual bool Save(stream::ByteStream* stream) {
@@ -189,8 +208,6 @@ class XObject {
 
   void SetAttributes(uint32_t obj_attributes_ptr);
 
-  void ReportLongWait();
-  void TraceHandleOp(const char* op);
   X_STATUS Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t alertable,
                 uint64_t* opt_timeout);
   static X_STATUS SignalAndWait(XObject* signal_object, XObject* wait_object, uint32_t wait_reason,
@@ -224,10 +241,20 @@ class XObject {
 
   // Stash native pointer into X_DISPATCH_HEADER
   static void StashHandle(X_DISPATCH_HEADER* header, uint32_t handle) {
-    // Handle first, then the signature: GetNativeObject reads them without the global lock.
     header->wait_list_blink = handle;
-    std::atomic_thread_fence(std::memory_order_release);
-    header->wait_list_flink = kXObjSignature;
+    // Publish wait_list_blink before readers observe kXObjSignature without global lock.
+    constexpr uint32_t kSigBe = rex::byte_swap(static_cast<uint32_t>(kXObjSignature));
+    if ((reinterpret_cast<uintptr_t>(header) & 3u) == 0u) {
+#if defined(__GNUC__) || defined(__clang__)
+      __atomic_store_n(reinterpret_cast<uint32_t*>(&header->wait_list_flink), kSigBe,
+                       __ATOMIC_RELEASE);
+#else
+      std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(&header->wait_list_flink))
+          .store(kSigBe, std::memory_order_release);
+#endif
+    } else {
+      header->wait_list_flink = kXObjSignature;
+    }
   }
 
   static uint32_t TimeoutTicksToMs(int64_t timeout_ticks);

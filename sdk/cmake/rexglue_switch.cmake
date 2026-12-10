@@ -6,18 +6,66 @@
 #   rexglue_switch_add_nro(<target> [NAME ..] [AUTHOR ..] [VERSION ..] [ICON ..])
 #       packages <target>.nro next to the executable
 #
-# Requires the switch-devkitA64.cmake toolchain (DEVKITPRO, compiler, specs).
+# Requires the switch-devkitA64.cmake toolchain (DEVKITPRO, compiler, specs) and
+# REXGLUE_SWITCH_NVK_SDK pointing at the Mesa Horizon SDK.
 #==========================================================
 include_guard(GLOBAL)
+# dmc_devil-nx (4858b474): this folder, for patch_nacp_utf8.py (rexglue_switch_add_nro).
+set(_REXGLUE_SWITCH_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "rexglue switch cmake dir")
+# ssasr-nx (2026-11-25; renut-ultimate): nacptool through rexglue_nacp.cmake, with no shell between (a title with "&").
+option(REXGLUE_NACP_SCRIPT "nacptool through rexglue_nacp.cmake, no shell (a title with an &)" ON)
+option(DMC_NACP_UTF8 "The NRO's title, author and version in UTF-8 (patch_nacp_utf8.py after nacptool)" ON)
 
-if(NOT TARGET rex::switch_libs)
-    add_library(rexglue_switch_libs INTERFACE)
-    add_library(rex::switch_libs ALIAS rexglue_switch_libs)
-    target_link_directories(rexglue_switch_libs INTERFACE
+set(REXGLUE_SWITCH_NVK_SDK "" CACHE PATH
+    "portlibs/switch directory of the Mesa Horizon SDK (static NVK driver)")
+# banjo-nx (2026-10-20): the Switch build without the Vulkan driver (the user's request: deko3d only). OFF links
+# switch_vulkan_stubs.c instead of NVK: every Vulkan entry point the code references returns "not available"
+# (VK_ERROR_INITIALIZATION_FAILED, NULL), so the Vulkan renderers (banjo-nx's native one, Renut on Vulkan, the
+# emulated Xenos GPU) cannot start and the deko3d path is the only one. ON links NVK as before.
+option(REXGLUE_SWITCH_NVK "Link the static NVK Vulkan driver into Switch builds" OFF)
+if(REXGLUE_SWITCH_NVK AND NOT EXISTS "${REXGLUE_SWITCH_NVK_SDK}/lib/libvulkan.a")
+    message(FATAL_ERROR
+        "REXGLUE_SWITCH_NVK_SDK must point at <mesa-...-horizon-sdk>/opt/devkitpro/portlibs/switch "
+        "(no lib/libvulkan.a under '${REXGLUE_SWITCH_NVK_SDK}')")
+endif()
+
+# Static NVK. Not find_package(Vulkan): the Mesa SDK's config requires libelf,
+# which devkitPro does not package. switch_elf_stubs.c satisfies the linker
+# instead; the NVIDIA CUBIN parser that uses libelf never runs on Switch.
+# Listed twice for archive rescanning, as the Mesa config does without
+# LINK_GROUP support.
+if(NOT REXGLUE_SWITCH_NVK AND NOT TARGET rex::nvk)
+    # The stubs go into rexglue_switch_startup below (an OBJECT library linked directly: its objects reach the
+    # executable); here the other libraries NVK's line had.
+    add_library(rexglue_switch_nvk INTERFACE)
+    add_library(rex::nvk ALIAS rexglue_switch_nvk)
+    target_link_directories(rexglue_switch_nvk INTERFACE
         "${DEVKITPRO}/portlibs/switch/lib"
         "${DEVKITPRO}/libnx/lib")
-    target_link_libraries(rexglue_switch_libs INTERFACE zstd z nx stdc++ m)
-    target_link_options(rexglue_switch_libs INTERFACE -pthread)
+    # renut-ultimate (2026-11-20, port 194; TFU-nx's of 2026-11-12, via S4ep1-nx): libzstd only when the switch-zstd
+    # portlib is installed. Without NVK nothing here needs it (Renut decompresses with its own copy, renut_zstd), and
+    # -lzstd with no library stops the link.
+    if(EXISTS "${DEVKITPRO}/portlibs/switch/lib/libzstd.a")
+        target_link_libraries(rexglue_switch_nvk INTERFACE zstd)
+    endif()
+    target_link_libraries(rexglue_switch_nvk INTERFACE z nx stdc++ m)
+    target_link_options(rexglue_switch_nvk INTERFACE -pthread)
+endif()
+if(NOT TARGET rex::nvk)
+    add_library(rexglue_switch_nvk INTERFACE)
+    add_library(rex::nvk ALIAS rexglue_switch_nvk)
+    target_link_directories(rexglue_switch_nvk INTERFACE
+        "${REXGLUE_SWITCH_NVK_SDK}/lib"
+        "${DEVKITPRO}/portlibs/switch/lib"
+        "${DEVKITPRO}/libnx/lib")
+    # The driver by full path: with -lvulkan the devkitPro toolchain's own -L order put
+    # ${DEVKITPRO}/portlibs/switch/lib (which may hold another, older libvulkan.a) ahead of
+    # REXGLUE_SWITCH_NVK_SDK, and that one was linked instead of the configured SDK's.
+    target_link_libraries(rexglue_switch_nvk INTERFACE
+        "${REXGLUE_SWITCH_NVK_SDK}/lib/libvulkan.a" expat zstd z nx
+        "${REXGLUE_SWITCH_NVK_SDK}/lib/libvulkan.a" expat zstd z nx
+        stdc++ m)
+    target_link_options(rexglue_switch_nvk INTERFACE -pthread)
 endif()
 
 # Startup objects every title needs, built here, in the SDK's scope, where C is
@@ -26,48 +74,42 @@ endif()
 # objects reach the executable directly, never through an archive:
 #   runtime_switch.cpp  libnx startup constants (applet type, heap, exception
 #                       stack); they override weak libnx symbols
+#   switch_elf_stubs.c  libelf stubs for Mesa's NVK
 #   switch_crash_hooks.c  abort()/exit() reports and stderr to the SD; abort
 #                       must be defined before libc.a is searched
 if(NOT TARGET rexglue_switch_startup)
     add_library(rexglue_switch_startup OBJECT
         "${CMAKE_CURRENT_LIST_DIR}/../src/ui/runtime_switch.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_elf_stubs.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_crash_hooks.c"
-        "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_libc.c"
+        # kameo-nx (2026-11-05): the NRO's code on 2 MB blocks.
+        "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_code_blocks.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_perf.cpp"
         # FPS and resolution for the console overlays (SaltyNX) and Reverse-NX reading.
         "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_saltynx.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_sysclk.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_apm.cpp")
+    if(NOT REXGLUE_SWITCH_NVK)
+        target_sources(rexglue_switch_startup PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_vulkan_stubs.c")
+    endif()
     # switch_perf.cpp registers every thread (the profiler needs their handles)
     # by wrapping libnx's threadCreate/threadClose, which pthread goes through.
     # It also counts the libnx calls that cost IPC or walk memory (fences,
     # submissions, NvMap, GPU addresses and mappings, armDCacheClean, the window
     # queue and svcSleepThread) and the time the calling threads spend inside.
+    # banjo-nx (2026-10-27): svcSetThreadCoreMask, to keep the game threads off the system core when the process
+    # is granted four cores (threading_switch.cpp, banjo_system_core).
     target_link_options(rexglue_switch_startup INTERFACE
         "LINKER:--wrap=threadCreate,--wrap=threadClose"
-        "LINKER:--wrap=nvFenceWait,--wrap=nvGpuChannelKickoff,--wrap=nvMapCreate,--wrap=nvMapClose"
+        "LINKER:--wrap=nvFenceWait,--wrap=nvGpuChannelKickoff,--wrap=nvMapCreate"
         "LINKER:--wrap=nvAddressSpaceAllocFixed,--wrap=nvioctlNvhostAsGpu_MapBufferEx"
         "LINKER:--wrap=armDCacheClean,--wrap=nwindowQueueBuffer,--wrap=bqDequeueBuffer"
-        # Failures of the window calls, for the presenter's log (RexSwitchWindowFailures).
-        "LINKER:--wrap=nwindowCancelBuffer,--wrap=nwindowReleaseBuffers,--wrap=nwindowConfigureBuffer"
-        "LINKER:--wrap=bqRequestBuffer,--wrap=bqCancelBuffer"
-        "LINKER:--wrap=svcSleepThread")
-endif()
-
-option(REXGLUE_SWITCH_CODE_BLOCKS
-    "Move the NRO's hot .text (or all text and rodata, switch_code_blocks in the toml) onto 2 MB blocks at startup" OFF)
-if(REXGLUE_SWITCH_CODE_BLOCKS)
-    target_sources(rexglue_switch_startup PRIVATE
-        "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_code_blocks.cpp")
-endif()
-
-option(REXGLUE_SWITCH_MALLOC_CACHE
-    "Per-thread cache of small newlib heap blocks (wraps _malloc_r, _free_r, _memalign_r, _realloc_r)" OFF)
-if(REXGLUE_SWITCH_MALLOC_CACHE)
-    target_sources(rexglue_switch_startup PRIVATE
-        "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_malloc_cache.cpp")
-    target_link_options(rexglue_switch_startup INTERFACE
-        "LINKER:--wrap=_malloc_r,--wrap=_free_r,--wrap=_memalign_r,--wrap=_realloc_r")
+        # renut-ultimate (2026-11-16, port 145): async present (switch_perf.cpp, banjo_async_present).
+        "LINKER:--wrap=nwindowDequeueBuffer"
+        "LINKER:--wrap=svcSleepThread,--wrap=svcSetThreadCoreMask"
+        # blur-nx (2026-11-23, the boot crash): deko3d's aborts write rex_crash.log and leave a record on the stack
+        # (switch_perf.cpp, __wrap_diagAbortWithResult).
+        "LINKER:--wrap=diagAbortWithResult")
 endif()
 
 function(rexglue_switch_configure_target target_name)
@@ -106,7 +148,8 @@ function(rexglue_switch_configure_target target_name)
     set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS ${_whole})
     # Still linked normally, for the build order and their own dependencies
     # (glslang, FFmpeg, ...), which stay regular archives.
-    target_link_libraries(${target_name} PRIVATE ${_libs} rex::switch_libs)
+    target_link_libraries(${target_name} PRIVATE ${_libs} rex::nvk)
+
     # rex_app.cpp includes imgui.h. rexruntime links imgui privately, so its
     # include path does not reach the title; take the path alone, since imgui's
     # objects are already inside rexruntime.
@@ -138,9 +181,43 @@ function(rexglue_switch_add_nro target_name)
     # Changing the icon must re-run packaging even when executable sources are unchanged.
     set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS "${ARG_ICON}")
     set(_dir "$<TARGET_FILE_DIR:${target_name}>")
+    # dmc_devil-nx (4858b474): nacptool.exe gets its arguments in the Windows ANSI code page, so a title or author
+    # outside ASCII (the port's author name) reached the NACP as other bytes. The three strings go to a UTF-8 file here and
+    # patch_nacp_utf8.py writes them after nacptool; ASCII strings leave nacptool's file as it is. DMC_NACP_UTF8 OFF, or
+    # no Python: nacptool's bytes alone, as before.
+    set(_nacp_patch_cmd)
+    if(DMC_NACP_UTF8)
+        set(_nacp_meta "${CMAKE_CURRENT_BINARY_DIR}/${target_name}_nacp_meta.txt")
+        file(WRITE "${_nacp_meta}" "${ARG_NAME}\n${ARG_AUTHOR}\n${ARG_VERSION}\n")
+        set(_nacp_py "${Python3_EXECUTABLE}")
+        if(NOT _nacp_py)
+            find_package(Python3 COMPONENTS Interpreter QUIET)
+            set(_nacp_py "${Python3_EXECUTABLE}")
+        endif()
+        if(_nacp_py)
+            set(_nacp_patch_cmd COMMAND "${_nacp_py}" -I "${_REXGLUE_SWITCH_CMAKE_DIR}/patch_nacp_utf8.py"
+                "${_dir}/${target_name}.nacp" "${_nacp_meta}")
+        else()
+            message(STATUS "rexglue: no Python found: ${target_name}.nacp keeps nacptool's bytes (DMC_NACP_UTF8)")
+        endif()
+    endif()
+    # ssasr-nx (2026-11-25): nacptool through rexglue_nacp.cmake (no shell), the title's "&" as __AMP__: cmd.exe split
+    # "Sonic & SEGA All-Stars Racing" at the "&" in the POST_BUILD line. renut-ultimate: REXGLUE_NACP_SCRIPT OFF, the
+    # direct call as before (the same nacptool arguments for a title without "&").
+    if(REXGLUE_NACP_SCRIPT)
+        string(REPLACE "&" "__AMP__" _nacp_name "${ARG_NAME}")
+        set(_nacp_create_cmd COMMAND "${CMAKE_COMMAND}" "-DNACPTOOL=${REXGLUE_NACPTOOL}" "-DNAME=${_nacp_name}"
+            "-DAUTHOR=${ARG_AUTHOR}" "-DVERSION=${ARG_VERSION}" "-DOUT=${_dir}/${target_name}.nacp"
+            -P "${_REXGLUE_SWITCH_CMAKE_DIR}/rexglue_nacp.cmake")
+    else()
+        set(_nacp_create_cmd COMMAND "${REXGLUE_NACPTOOL}" --create "${ARG_NAME}" "${ARG_AUTHOR}" "${ARG_VERSION}"
+            "${_dir}/${target_name}.nacp")
+    endif()
     add_custom_command(TARGET ${target_name} POST_BUILD
-        COMMAND "${REXGLUE_NACPTOOL}" --create "${ARG_NAME}" "${ARG_AUTHOR}" "${ARG_VERSION}"
-            "${_dir}/${target_name}.nacp"
+        COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DELF=$<TARGET_FILE:${target_name}>"
+            -P "${_REXGLUE_SWITCH_CMAKE_DIR}/rexglue_exception_veneers.cmake"
+        ${_nacp_create_cmd}
+        ${_nacp_patch_cmd}
         COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${target_name}>"
             "${_dir}/${target_name}.stripped.elf"
         COMMAND "${CMAKE_STRIP}" --strip-all "${_dir}/${target_name}.stripped.elf"

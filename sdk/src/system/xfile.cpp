@@ -9,6 +9,8 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <algorithm>  // port 630: std::min
+#include <rex/cvar.h>
 #include <rex/filesystem/read_filter.h>
 #include <rex/filesystem/vfs.h>
 #include <rex/logging.h>
@@ -21,6 +23,17 @@
 #include <rex/thread/mutex.h>
 
 #include <span>
+
+// renut-ultimate (2026-11-16, port 143; tw2de_nx's, from nx-mod/rexglue-sdk-nx; off by default).
+REXCVAR_DEFINE_BOOL(kernel_scatter_read_offset_zero, false, "Kernel",
+                    "tw2de_nx (exact): NtReadFileScatter at byte offset 0 reads from offset 0: only -1 and -2 mean the "
+                    "file's own position. false: offset 0 read from wherever the file's position was, as before");
+
+// deadpool-nx (v1.0.1, 25a2e309).
+REXCVAR_DEFINE_BOOL(deadpool_xfile_read_position, true, "Kernel",
+                    "deadpool-nx: after a read the file's position is the read's offset plus the bytes read, also for "
+                    "a read at offset 0. false: a read at offset 0 added to the old position, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex::system {
 
@@ -180,22 +193,31 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
             }
           }
           if (XSUCCEEDED(result)) {
-            if (const auto filter = rex::filesystem::GetReadFilter(); filter && bytes_read) {
+            // Port 630 (nier-nx, rex/filesystem/read_filter.h): the app's filter sees the bytes read, before the watches.
+            if (const auto filter = rex::filesystem::GetReadFilter(); filter && bytes_read && file_->entry()) {
               filter(*file_->entry(), byte_offset,
                      std::span<uint8_t>(buffer_physical_heap
                                             ? memory()->TranslatePhysical(
                                                   buffer_physical_heap->GetPhysicalAddress(buffer_guest_address))
                                             : memory()->TranslateVirtual(buffer_guest_address),
-                                        bytes_read));
+                                        std::min<size_t>(bytes_read, buffer_length)));
             }
-            memory()->MarkStoreCards(buffer_guest_address, uint32_t(bytes_read));
             if (buffer_physical_heap) {
               buffer_physical_heap->TriggerCallbacks(
                   rex::thread::global_critical_region::AcquireDirect(), buffer_guest_address,
                   buffer_length, true, true);
             }
 
-            position_ = byte_offset + bytes_read;
+            static const bool read_position = REXCVAR_GET(deadpool_xfile_read_position);
+            if (read_position) {
+              // byte_offset is already the position when the game passed -1 (above).
+              position_ = byte_offset + bytes_read;
+            } else {
+              if (byte_offset) {
+                position_ = byte_offset;
+              }
+              position_ += bytes_read;
+            }
           }
         }
       }
@@ -245,9 +267,16 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, ui
     }
 
     uint32_t bytes_read = 0;
+    // Port 143 (tw2de_nx, kernel_scatter_read_offset_zero): -1 and -2 mean the file's own position; any other value,
+    // 0 included, is an offset. `byte_offset ? ... : -1` read a scatter request at offset 0 from the position.
+    static const bool offset_zero = REXCVAR_GET(kernel_scatter_read_offset_zero);
+    const bool own_position = byte_offset == uint64_t(-1) || byte_offset == uint64_t(-2);
     result = ReadInternal(
         read_buffer, read_length,
-        (byte_offset != uint64_t(-1) && byte_offset != uint64_t(-2)) ? byte_offset + read_total : byte_offset,
+        offset_zero ? (own_position ? byte_offset : byte_offset + read_total)
+                    : (byte_offset ? ((byte_offset != -1 && byte_offset != -2) ? byte_offset + read_total
+                                                                               : byte_offset)
+                                   : -1),
         &bytes_read, apc_context, false);
 
     if (result != X_STATUS_SUCCESS) {

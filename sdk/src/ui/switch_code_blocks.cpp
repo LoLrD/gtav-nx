@@ -1,377 +1,410 @@
+/*
+ * kameo-nx (2026-11-05): the NRO's code and read-only data on 2 MB blocks.
+ *
+ * The idea and its measurements come from the Torchlight port (src/torchlight_code_blocs.cpp there, which was not
+ * available here: this is written from its description). There, instruction fetches away from the TLB cost +115 ns
+ * with 4 KB pages and +7 ns with blocks, reads +81 ns and +5 ns, and combat ran 2 to 4 % faster.
+ *
+ * hbloader reads the NRO to the start of its heap and maps it with svcMapProcessCodeMemory at an arbitrary address, so
+ * the virtual and physical addresses don't line up modulo 2 MB and the kernel has to use 4 KB pages. Here the same
+ * bytes are copied to a part of the heap that does line up, and mapped at the same virtual address. Nothing else
+ * changes: no pointer moves, and the code doesn't know.
+ *
+ * What makes this safe, or would make it unsafe:
+ *  - The code can't unmap itself, so the swap runs from a page of its own (kStub), and only uses registers and the
+ *    stack: the data segment and the stack stay mapped.
+ *  - Nothing else may run the code during the swap. Priority 101 is the first constructor: no thread of ours exists yet,
+ *    and libnx's startup (__appInit, before the constructors) starts none.
+ *  - Text and read-only data have no relocations, so a copy made now is the same as the original.
+ *  - svcUnmapProcessCodeMemory fails, and changes nothing, unless it is given the pages that are mapped there: the kernel
+ *    compares them. A wrong guess at the loader's copy costs nothing and the game runs as before.
+ *  - hbloader would abort if the NRO returned to it, because its own unmap would fail. The game never returns to it: every
+ *    exit is __nx_applet_exit_mode 1 and __libnx_exit (windowed_app_main_switch.cpp, rex_app.cpp).
+ *
+ * The cost: the loader's copy can't be given back (it's in the middle of the heap, with .data after it), so the text and
+ * read-only data take their size again in memory, about 60 MB.
+ *
+ * An emulator runs NROs without a loader, as CodeStatic memory, which can't be unmapped. There the code stays where it is
+ * and the swap is tested on pages of its own instead.
+ *
+ * banjo_code_blocks = false in katamari.toml turns it off. The cvars aren't read yet, so this looks at the file itself; the
+ * cvar is in guest_memory_switch.cpp, so the key is known. The built-in defaults can't turn it off.
+ */
 #if defined(__SWITCH__)
 
-#include <dirent.h>
 #include <malloc.h>
-
-#include <algorithm>
-#include <cinttypes>
-#include <cstdarg>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <utility>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include <switch.h>
 
-extern "C" {
-extern char _start[];
-extern char rex_code_blocks_swap_end[];
-extern char rex_code_blocks_pad_end[];
-extern char rex_code_blocks_hot_end[];
-extern char** __system_argv;
-extern "C" const char* RexSwitchNroPath(void);
-extern int __system_argc;
-u64 RexCodeBlocksSwap(void* ops, u64 count, u64 process);
-const char* RexSwitchCodeBlocksReport(void);
-}
+// ssasr-nx (2026-11-25): the player's toml next to the NRO (app/CMakeLists.txt sets it per port).
+#ifndef REX_SWITCH_TOML_NAME
+#define REX_SWITCH_TOML_NAME "katamari.toml"
+#endif
 
-asm(R"(
-  .pushsection .text.rex_code_blocks_head,"ax",%progbits
-  .balign 16
-  .global RexCodeBlocksSwap
-  .type RexCodeBlocksSwap, %function
-RexCodeBlocksSwap:
-  stp x19, x20, [sp, #-32]!
-  stp x21, x30, [sp, #16]
-  mov x19, x0
-  mov x20, x1
-  mov x21, x2
-1:
-  cbz x20, 9f
-  mov x0, x21
-  ldr x1, [x19, #0]
-  ldr x2, [x19, #8]
-  ldr x3, [x19, #24]
-  svc #0x78
-  cbnz w0, 8f
-  mov x0, x21
-  ldr x1, [x19, #0]
-  ldr x2, [x19, #16]
-  ldr x3, [x19, #24]
-  svc #0x77
-  cbnz w0, 6f
-  mov x0, x21
-  ldr x1, [x19, #0]
-  ldr x2, [x19, #24]
-  ldr x3, [x19, #32]
-  svc #0x73
-  cbnz w0, 5f
-  str xzr, [x19, #40]
-  add x19, x19, #48
-  sub x20, x20, #1
-  b 1b
-5:
-  str x0, [x19, #40]
-  mov x0, x21
-  ldr x1, [x19, #0]
-  ldr x2, [x19, #16]
-  ldr x3, [x19, #24]
-  svc #0x78
-  cbnz w0, 7f
-  b 4f
-6:
-  str x0, [x19, #40]
-4:
-  mov x0, x21
-  ldr x1, [x19, #0]
-  ldr x2, [x19, #8]
-  ldr x3, [x19, #24]
-  svc #0x77
-  cbnz w0, 7f
-  mov x0, x21
-  ldr x1, [x19, #0]
-  ldr x2, [x19, #24]
-  ldr x3, [x19, #32]
-  svc #0x73
-  cbnz w0, 7f
-  b 9f
-7:
-  mov x0, #0
-  mov x1, #0
-  mov x2, #0
-  svc #0x26
-  b 7b
-8:
-  str x0, [x19, #40]
-9:
-  dsb ish
-  isb
-  mov x0, x20
-  ldp x21, x30, [sp, #16]
-  ldp x19, x20, [sp], #32
-  ret
-  .size RexCodeBlocksSwap, . - RexCodeBlocksSwap
-  .global rex_code_blocks_swap_end
-rex_code_blocks_swap_end:
-  .space 0x200000
-  .global rex_code_blocks_pad_end
-rex_code_blocks_pad_end:
-  .popsection
-  .pushsection .text.rex_code_blocks_hot_end,"ax",%progbits
-  .global rex_code_blocks_hot_end
-rex_code_blocks_hot_end:
-  ret
-  .popsection
-)");
+extern "C" {
+// The executable's first instruction. Not __start__, an absolute linker symbol that is never relocated (the first build of
+// 1.0.1 used it, and the swap left the code where it was).
+extern char _start;
+extern int __system_argc;
+extern char** __system_argv;
+}
 
 namespace {
 
 constexpr u64 kBlock = 0x200000;
 constexpr u64 kPage = 0x1000;
-constexpr u32 kRetInsn = 0xd65f03c0;
-constexpr size_t kMaxRetPages = 2048;
 
-enum class Mode { kOff, kHot, kAll };
-
-struct SwapOp {
-  u64 dst;
+/* The layout kStub reads. */
+struct Segment {
+  u64 va;
   u64 old_src;
   u64 new_src;
   u64 size;
   u64 perm;
-  u64 result;
 };
-static_assert(sizeof(SwapOp) == 48);
+struct Args {
+  u32 process;
+  u32 count;
+  Segment seg[4];  // ssasr-nx (2026-11-27, loads batch L24): the relocated read-only part and the data and bss too
+};
+static_assert(sizeof(Segment) == 40 && __builtin_offsetof(Args, seg) == 8, "kStub reads this layout");
 
-struct Range {
-  u64 lo;
-  u64 hi;
+/*
+ * u32 stub(Args*): for each segment, unmap the old copy, map the new one and set its permission. Returns 0, or the
+ * kernel's result. If the new copy is refused the old one goes back, so a segment is always mapped when it returns. If
+ * that fails too, nothing can run: brk. Assembled by devkitA64's as (data rather than a function, so that no
+ * compiler option can add a call to it). 0x78 svcUnmapProcessCodeMemory, 0x77 svcMapProcessCodeMemory,
+ * 0x73 svcSetProcessMemoryPermission.
+ */
+const u32 kStub[] = {
+    // stub
+    0xa9bd53f3,  //   0: stp x19, x20, [sp, #-48]!
+    0xa9015bf5,  //   4: stp x21, x22, [sp, #16]
+    0xf90013f7,  //   8: str x23, [sp, #32]
+    0xaa0003f3,  //   c: mov x19, x0
+    0xb9400274,  //  10: ldr w20, [x19]
+    0xb9400675,  //  14: ldr w21, [x19, #4]
+    0x91002276,  //  18: add x22, x19, #0x8
+    // next
+    0x34000595,  //  1c: cbz w21, cc <ok>
+    0x2a1403e0,  //  20: mov w0, w20
+    0xf94002c1,  //  24: ldr x1, [x22]
+    0xf94006c2,  //  28: ldr x2, [x22, #8]
+    0xf9400ec3,  //  2c: ldr x3, [x22, #24]
+    0xd4000f01,  //  30: svc #0x78
+    0x350004e0,  //  34: cbnz w0, d0 <out>
+    0x2a1403e0,  //  38: mov w0, w20
+    0xf94002c1,  //  3c: ldr x1, [x22]
+    0xf9400ac2,  //  40: ldr x2, [x22, #16]
+    0xf9400ec3,  //  44: ldr x3, [x22, #24]
+    0xd4000ee1,  //  48: svc #0x77
+    0x2a0003f7,  //  4c: mov w23, w0
+    0x350001c0,  //  50: cbnz w0, 88 <put_back>
+    0x2a1403e0,  //  54: mov w0, w20
+    0xf94002c1,  //  58: ldr x1, [x22]
+    0xf9400ec2,  //  5c: ldr x2, [x22, #24]
+    0xf94012c3,  //  60: ldr x3, [x22, #32]
+    0xd4000e61,  //  64: svc #0x73
+    0x2a0003f7,  //  68: mov w23, w0
+    0x340002a0,  //  6c: cbz w0, c0 <done_one>
+    0x2a1403e0,  //  70: mov w0, w20
+    0xf94002c1,  //  74: ldr x1, [x22]
+    0xf9400ac2,  //  78: ldr x2, [x22, #16]
+    0xf9400ec3,  //  7c: ldr x3, [x22, #24]
+    0xd4000f01,  //  80: svc #0x78
+    0x350002e0,  //  84: cbnz w0, e0 <dead>
+    // put_back
+    0x2a1403e0,  //  88: mov w0, w20
+    0xf94002c1,  //  8c: ldr x1, [x22]
+    0xf94006c2,  //  90: ldr x2, [x22, #8]
+    0xf9400ec3,  //  94: ldr x3, [x22, #24]
+    0xd4000ee1,  //  98: svc #0x77
+    0x35000220,  //  9c: cbnz w0, e0 <dead>
+    0x2a1403e0,  //  a0: mov w0, w20
+    0xf94002c1,  //  a4: ldr x1, [x22]
+    0xf9400ec2,  //  a8: ldr x2, [x22, #24]
+    0xf94012c3,  //  ac: ldr x3, [x22, #32]
+    0xd4000e61,  //  b0: svc #0x73
+    0x35000160,  //  b4: cbnz w0, e0 <dead>
+    0x2a1703e0,  //  b8: mov w0, w23
+    0x14000005,  //  bc: b d0 <out>
+    // done_one
+    0x9100a2d6,  //  c0: add x22, x22, #0x28
+    0x510006b5,  //  c4: sub w21, w21, #0x1
+    0x17ffffd5,  //  c8: b 1c <next>
+    // ok
+    0x52800000,  //  cc: mov w0, #0x0
+    // out
+    0xf94013f7,  //  d0: ldr x23, [sp, #32]
+    0xa9415bf5,  //  d4: ldp x21, x22, [sp, #16]
+    0xa8c353f3,  //  d8: ldp x19, x20, [sp], #48
+    0xd65f03c0,  //  dc: ret
+    // dead
+    0xd4200000,  //  e0: brk #0x0
 };
 
-char g_report[1024] = "code blocks: not run";
-size_t g_report_len = 0;
+char g_status[320] = "[code blocks] did not run";  // (ssasr-nx L24: 220 -> 320, the data's part)
 
-u64 AlignUp(u64 v, u64 a) { return (v + a - 1) & ~(a - 1); }
-u64 AlignDown(u64 v, u64 a) { return v & ~(a - 1); }
+struct CodePage {
+  void* heap;
+  void* va;
+};
 
-void Say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
-void Say(const char* fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  const int n = std::vsnprintf(g_report + g_report_len, sizeof(g_report) - g_report_len, fmt, ap);
-  va_end(ap);
-  if (n > 0) {
-    g_report_len = std::min(sizeof(g_report) - 1, g_report_len + static_cast<size_t>(n));
+/* A page of code from the heap, at a free address of the code region. */
+bool MapCodePage(Handle proc, const void* code, size_t size, CodePage* out) {
+  void* page = memalign(kPage, kPage);
+  if (!page) return false;
+  memset(page, 0, kPage);
+  memcpy(page, code, size);
+  armDCacheFlush(page, kPage);
+  virtmemLock();
+  void* va = virtmemFindCodeMemory(kPage, kPage);
+  Result rc = va ? svcMapProcessCodeMemory(proc, reinterpret_cast<u64>(va), reinterpret_cast<u64>(page), kPage) : 1;
+  virtmemUnlock();
+  if (R_FAILED(rc)) {
+    free(page);
+    return false;
   }
-}
-
-Mode ParseValue(const char* v) {
-  while (*v == ' ' || *v == '\t' || *v == '"' || *v == '\'') ++v;
-  if (!std::strncmp(v, "off", 3) || !std::strncmp(v, "false", 5) || *v == '0') return Mode::kOff;
-  if (!std::strncmp(v, "all", 3) || !std::strncmp(v, "true", 4)) return Mode::kAll;
-  return Mode::kHot;
-}
-
-bool FindKey(const char* path, Mode* mode) {
-  FILE* f = std::fopen(path, "r");
-  if (!f) return false;
-  char line[256];
-  bool found = false;
-  while (!found && std::fgets(line, sizeof(line), f)) {
-    const char* p = line;
-    while (*p == ' ' || *p == '\t') ++p;
-    constexpr char kKey[] = "switch_code_blocks";
-    if (std::strncmp(p, kKey, sizeof(kKey) - 1)) continue;
-    p += sizeof(kKey) - 1;
-    while (*p == ' ' || *p == '\t') ++p;
-    if (*p != '=') continue;
-    *mode = ParseValue(p + 1);
-    found = true;
+  rc = svcSetProcessMemoryPermission(proc, reinterpret_cast<u64>(va), kPage, Perm_Rx);
+  if (R_FAILED(rc)) {
+    svcUnmapProcessCodeMemory(proc, reinterpret_cast<u64>(va), reinterpret_cast<u64>(page), kPage);
+    free(page);
+    return false;
   }
-  std::fclose(f);
-  return found;
-}
-
-Mode ReadMode() {
-  Mode mode = Mode::kHot;
-  char dir[512];
-  std::snprintf(dir, sizeof(dir), "%s", RexSwitchNroPath());
-  char* slash = std::strrchr(dir, '/');
-  if (!slash) return mode;
-  *slash = '\0';
-  DIR* d = opendir(dir);
-  if (!d) return mode;
-  while (dirent* e = readdir(d)) {
-    const size_t len = std::strlen(e->d_name);
-    if (len < 6 || std::strcmp(e->d_name + len - 5, ".toml")) continue;
-    char path[768];
-    std::snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
-    if (FindKey(path, &mode)) break;
-  }
-  closedir(d);
-  return mode;
-}
-
-bool Query(u64 addr, MemoryInfo* mi) {
-  u32 page_info = 0;
-  return R_SUCCEEDED(svcQueryMemory(mi, &page_info, addr));
-}
-
-bool IsAliasCode(u64 addr, u64 size, u32 perm) {
-  MemoryInfo mi{};
-  return Query(addr, &mi) && (mi.type & 0xFF) == MemType_ModuleCodeStatic && mi.perm == perm &&
-         mi.addr <= addr && addr + size <= mi.addr + mi.size;
-}
-
-bool IsLoaderCopy(u64 addr, u64 size) {
-  MemoryInfo mi{};
-  return Query(addr, &mi) && (mi.type & 0xFF) == MemType_Heap && (mi.attr & MemAttr_IsBorrowed) &&
-         mi.perm == Perm_None && mi.addr <= addr && addr + size <= mi.addr + mi.size;
-}
-
-void CleanForExecution(u64 addr, u64 size) {
-  u64 ctr = 0;
-  asm volatile("mrs %0, ctr_el0" : "=r"(ctr));
-  const u64 dline = 4ull << ((ctr >> 16) & 0xF);
-  const u64 iline = 4ull << (ctr & 0xF);
-  for (u64 p = AlignDown(addr, dline); p < addr + size; p += dline) {
-    asm volatile("dc cvau, %0" ::"r"(p) : "memory");
-  }
-  asm volatile("dsb ish" ::: "memory");
-  for (u64 p = AlignDown(addr, iline); p < addr + size; p += iline) {
-    asm volatile("ic ivau, %0" ::"r"(p) : "memory");
-  }
-  asm volatile("dsb ish\n\tisb" ::: "memory");
-}
-
-size_t CollectRets(Range r, u64* out) {
-  size_t n = 0;
-  for (u64 page = r.lo; page < r.hi && n < kMaxRetPages; page += kPage) {
-    const u32* w = reinterpret_cast<const u32*>(page);
-    for (size_t i = 0; i < kPage / 4; ++i) {
-      if (w[i] == kRetInsn) {
-        out[n++] = page + i * 4;
-        break;
-      }
-    }
-  }
-  u64 seed = 0x9E3779B97F4A7C15ull;
-  for (size_t i = n; i > 1; --i) {
-    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-    std::swap(out[i - 1], out[(seed >> 33) % i]);
-  }
-  return n;
-}
-
-double TimeRets(const u64* rets, size_t n) {
-  using Fn = void (*)();
-  for (size_t i = 0; i < n; ++i) reinterpret_cast<Fn>(rets[i])();
-  constexpr int kRounds = 8;
-  const u64 t0 = armGetSystemTick();
-  for (int r = 0; r < kRounds; ++r) {
-    for (size_t i = 0; i < n; ++i) reinterpret_cast<Fn>(rets[i])();
-  }
-  const u64 t1 = armGetSystemTick();
-  return static_cast<double>(armTicksToNs(t1 - t0)) / static_cast<double>(kRounds * n);
-}
-
-void AddOp(SwapOp* ops, size_t* n, Range r, u64 base, u64 src_base, u32 perm) {
-  if (r.hi <= r.lo) return;
-  ops[*n] = SwapOp{r.lo, src_base + (r.lo - base), 0, r.hi - r.lo, perm, 0};
-  ++*n;
-}
-
-bool Allocate(SwapOp* ops, size_t n) {
-  for (size_t i = 0; i < n; ++i) {
-    void* copy = memalign(kBlock, ops[i].size);
-    if (!copy) {
-      Say(" | memalign of %" PRIu64 " MB failed", ops[i].size >> 20);
-      for (size_t j = 0; j < i; ++j) std::free(reinterpret_cast<void*>(ops[j].new_src));
-      return false;
-    }
-    std::memcpy(copy, reinterpret_cast<const void*>(ops[i].dst), ops[i].size);
-    CleanForExecution(reinterpret_cast<u64>(copy), ops[i].size);
-    ops[i].new_src = reinterpret_cast<u64>(copy);
-  }
+  out->heap = page;
+  out->va = va;
   return true;
 }
 
-void Run() {
-  const Mode mode = ReadMode();
-  if (mode == Mode::kOff) {
-    Say("code blocks: off");
-    return;
+void UnmapCodePage(Handle proc, const CodePage& p) {
+  svcUnmapProcessCodeMemory(proc, reinterpret_cast<u64>(p.va), reinterpret_cast<u64>(p.heap), kPage);
+  free(p.heap);
+}
+
+u64 Blocks(u64 va, u64 size) {
+  const u64 lo = (va + kBlock - 1) & ~(kBlock - 1);
+  const u64 hi = (va + size) & ~(kBlock - 1);
+  return hi > lo ? (hi - lo) / kBlock : 0;
+}
+
+// renut-ultimate: the key's line holds the word ("false" or "true").
+bool TomlSays(const char* key, const char* word) {
+  if (__system_argc < 1 || !__system_argv || !__system_argv[0]) return false;
+  const char* nro = __system_argv[0];
+  const char* bar = strrchr(nro, '/');
+  if (!bar) return false;
+  char path[FS_MAX_PATH];
+  // ssasr-nx (2026-11-25): the port's toml name (app/CMakeLists.txt REX_SWITCH_TOML_NAME); katamari-nx's by default.
+  const int n = snprintf(path, sizeof(path), "%s%.*s" REX_SWITCH_TOML_NAME, strchr(nro, ':') ? "" : "sdmc:",
+                         static_cast<int>(bar - nro + 1), nro);
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof(path)) return false;
+  FILE* f = fopen(path, "r");
+  if (!f) return false;
+  bool off = false;
+  char line[256];
+  const size_t key_len = strlen(key);
+  while (fgets(line, sizeof(line), f)) {
+    const char* p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    // ssasr-nx (2026-11-27): the key itself, not a longer one it begins (a space or '=' after it)
+    if (strncmp(p, key, key_len) == 0 && (p[key_len] == ' ' || p[key_len] == '=' || p[key_len] == '\t') &&
+        strstr(p, word))
+      off = true;
   }
-  Say("code blocks (%s):", mode == Mode::kAll ? "all" : "hot");
-  const u64 base = reinterpret_cast<u64>(_start);
-  const auto* hdr = reinterpret_cast<const NroHeader*>(base + sizeof(NroStart));
-  if (hdr->magic != NROHEADER_MAGIC) {
-    Say(" no NRO header at 0x%" PRIx64, base);
-    return;
+  fclose(f);
+  return off;
+}
+
+/*
+ * No loader: the swap on two pages of its own, the normal path only. The refusals can't be tested here: Ryujinx accepted a
+ * wrong old copy and a new copy that isn't heap, then ran the wrong page, although its source says it refuses both
+ * (not explained). What the put-back path does has only been read, never run.
+ */
+void SelfTest(Handle proc) {
+  static const u32 kReturns1[] = {0x52800020, 0xd65f03c0};  // mov w0, #1; ret
+  static const u32 kReturns2[] = {0x52800040, 0xd65f03c0};  // mov w0, #2; ret
+  CodePage stub, code;
+  const auto say = [](const char* what) {
+    snprintf(g_status, sizeof(g_status), "[code blocks] no loader (an emulator), left where it is; swap self-test: %s", what);
+  };
+  if (!MapCodePage(proc, kStub, sizeof(kStub), &stub)) return say("FAILED, no page for the swap");
+  if (!MapCodePage(proc, kReturns1, sizeof(kReturns1), &code)) return say("FAILED, no page to swap");
+  const auto swap = reinterpret_cast<u32 (*)(Args*)>(stub.va);
+  const auto run = reinterpret_cast<int (*)()>(code.va);
+  if (run() != 1) return say("FAILED, the first page does not run");
+  void* second = memalign(kPage, kPage);
+  if (!second) return say("FAILED, no second page");
+  memset(second, 0, kPage);
+  memcpy(second, kReturns2, sizeof(kReturns2));
+  armDCacheFlush(second, kPage);
+  Args a = {};
+  a.process = proc;
+  a.count = 1;
+  a.seg[0] = {reinterpret_cast<u64>(code.va), reinterpret_cast<u64>(code.heap), reinterpret_cast<u64>(second), kPage,
+              Perm_Rx};
+  const u32 good = swap(&a);
+  const int after_good = run();
+  char what[64];
+  snprintf(what, sizeof(what), "%s (0x%X, runs %d)", good == 0 && after_good == 2 ? "passed" : "FAILED", good, after_good);
+  say(what);
+  svcUnmapProcessCodeMemory(proc, reinterpret_cast<u64>(code.va), reinterpret_cast<u64>(second), kPage);
+  free(second);
+  free(code.heap);
+  UnmapCodePage(proc, stub);
+}
+
+bool TurnedOffInToml(const char* key) { return TomlSays(key, "false"); }
+
+void Apply(Handle proc, bool with_data) {
+  const u64 text_va = reinterpret_cast<u64>(&_start);
+  MemoryInfo text = {}, ro = {}, old = {}, rw = {};
+  u32 page_info = 0;
+  const auto skip = [](const char* why, u64 value) {
+    snprintf(g_status, sizeof(g_status), "[code blocks] left where it is: %s (0x%llX)", why,
+             static_cast<unsigned long long>(value));
+  };
+  if (R_FAILED(svcQueryMemory(&text, &page_info, text_va)) || text.addr != text_va || (text.perm & Perm_Rx) != Perm_Rx) {
+    return skip("the text is not what was expected", text.addr);
   }
-  if (!envHasHeapOverride()) {
-    Say(" not loaded by hbloader");
-    return;
+  const u32 text_type = text.type & 0xFF;
+  if (text_type != MemType_ModuleCodeStatic && text_type != MemType_ModuleCodeMutable) {
+    return skip("the text is not mapped by a loader", text_type);
   }
-  const u64 text_end = base + hdr->segments[0].file_off + hdr->segments[0].size;
-  const u64 ro_start = base + hdr->segments[1].file_off;
-  const u64 ro_end = ro_start + hdr->segments[1].size;
-  const u64 nro_size =
-      hdr->segments[2].file_off + AlignUp(u64(hdr->segments[2].size) + hdr->bss_size, kPage);
-  const u64 src_base = reinterpret_cast<u64>(envGetHeapOverrideAddr()) - nro_size;
-  u64 heap_region = 0;
-  svcGetInfo(&heap_region, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0);
-  Say(" image 0x%" PRIx64 " loader copy 0x%" PRIx64 " heap region 0x%" PRIx64, base, src_base,
-      heap_region);
-  if (hdr->segments[0].file_off != 0 || src_base != heap_region ||
-      !IsAliasCode(base, text_end - base, Perm_Rx) ||
-      !IsAliasCode(ro_start, ro_end - ro_start, Perm_R) || !IsLoaderCopy(src_base, ro_end - base)) {
-    Say(" | layout not as expected, left alone");
-    return;
+  if (R_FAILED(svcQueryMemory(&ro, &page_info, text_va + text.size)) || (ro.perm & Perm_Rw) != Perm_R) {
+    return skip("the read-only data is not what was expected", ro.perm);
   }
-  const u64 swap_end = reinterpret_cast<u64>(rex_code_blocks_swap_end);
-  const u64 pad_end = reinterpret_cast<u64>(rex_code_blocks_pad_end);
-  const u64 hot_end = reinterpret_cast<u64>(rex_code_blocks_hot_end);
-  Range text{AlignUp(swap_end, kBlock), AlignDown(text_end, kBlock)};
-  Range ro{AlignUp(ro_start, kBlock), AlignDown(ro_end, kBlock)};
-  Say(" | head +0x%" PRIx64 " hot +0x%" PRIx64 "..+0x%" PRIx64, swap_end - base, pad_end - base,
-      hot_end - base);
-  if (mode == Mode::kHot) {
-    if (hot_end <= pad_end) {
-      Say(" | no hot section after the pad (ordering file missing?), left alone");
-      return;
+  /*
+   * ssasr-nx (2026-11-27, loads batch L24; the user: "Definetely try and get the host code 2mb pages"): the data and bss
+   * after the read-only data (the host's globals: the capture pool, the delta shadow, the switches; 35 MB here), one
+   * mapping with the rest in the loader's copy. They change, so they are copied last, after every allocation of this
+   * function (malloc's own state is in .data and .bss) and right before the swap, with nothing written in between but the
+   * stack: the copy is then what the code had. ssasr_code_blocks_data = false: as before (text and read-only data only).
+   */
+  // (ssasr-nx, L24, the second console race: between the read-only data and the data, libnx's relocations leave a
+  // read-only part of the writable segment, .init_array / .data.rel.ro / .got, 0.5 MB here: its own mapping, made read-only
+  // after the relocations, so a copy now is what it holds. It goes with the text and the read-only data.)
+  const u64 after_ro = text_va + text.size + ro.size;
+  MemoryInfo relro = {};
+  bool have_relro = false;
+  if (with_data && R_SUCCEEDED(svcQueryMemory(&relro, &page_info, after_ro)) && relro.addr == after_ro &&
+      (relro.perm & Perm_Rw) == Perm_R &&
+      ((relro.type & 0xFF) == MemType_ModuleCodeMutable || (relro.type & 0xFF) == MemType_ModuleCodeStatic)) {
+    have_relro = true;
+  }
+  const u64 rw_at = after_ro + (have_relro ? relro.size : 0);
+  const u32 rw_type = (R_SUCCEEDED(svcQueryMemory(&rw, &page_info, rw_at)) ? rw.type : 0) & 0xFF;
+  // (ssasr-nx, L24: why the data stays where it is, for the status line: the first console race of loads batch B left it
+  // without saying which check refused it)
+  char data_note[96] = "";
+  // (either loader type, as for the text: the kernel refuses an unmap of pages that are not mapped there, and the stub
+  // then maps the old ones back)
+  if (with_data && (rw.addr != rw_at || (rw.perm & Perm_Rw) != Perm_Rw ||
+                    (rw_type != MemType_ModuleCodeMutable && rw_type != MemType_ModuleCodeStatic))) {
+    snprintf(data_note, sizeof(data_note), "; data left: at 0x%llX (expected 0x%llX), perm %u, type 0x%X",
+             static_cast<unsigned long long>(rw.addr), static_cast<unsigned long long>(rw_at),
+             static_cast<unsigned>(rw.perm), static_cast<unsigned>(rw.type));
+    with_data = false;  // not the loader's writable mapping of the module: left alone
+    have_relro = false;
+  }
+  u64 total = text.size + ro.size + (have_relro ? relro.size : 0);  // what is copied before the allocations
+  const u64 total_all = total + (with_data ? rw.size : 0);
+
+  /* The loader's copy: the start of the heap, with the permissions svcMapProcessCodeMemory leaves. */
+  u64 heap_base = 0;
+  if (R_FAILED(svcGetInfo(&heap_base, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0)) ||
+      R_FAILED(svcQueryMemory(&old, &page_info, heap_base)) || !(old.attr & MemAttr_IsBorrowed)) {
+    return skip("the loader's copy is not at the start of the heap", old.attr);
+  }
+
+  /*
+   * The copy lines up with the code modulo 2 MB. Whole pages are lent to the kernel: the slack keeps the last one clear of
+   * the next allocation's header, and the alignment keeps the first clear of this one's. Never freed.
+   */
+  // (ssasr-nx, L24: the stack must not be in the data being swapped: it is the loader's thread's, but check)
+  const u64 sp = reinterpret_cast<u64>(__builtin_frame_address(0));
+  if (with_data && sp >= rw.addr && sp < rw.addr + rw.size) {
+    snprintf(data_note, sizeof(data_note), "; data left: the stack is in it (0x%llX)", static_cast<unsigned long long>(sp));
+    with_data = false;
+  }
+  u64 size_all = with_data ? total_all : total;
+  void* raw = memalign(kBlock, size_all + kBlock + kPage);
+  if (!raw && with_data) {
+    // (2026-11-27, the data on by default) no room for the data's copy as well: the text and read-only data alone, as
+    // with ssasr_code_blocks_data = false (the relocation part goes with them only when the data moves)
+    snprintf(data_note, sizeof(data_note), "; data left: no memory for its copy (%llu KB)",
+             static_cast<unsigned long long>(rw.size >> 10));
+    with_data = false;
+    if (have_relro) {
+      total -= relro.size;
+      have_relro = false;
     }
-    text.lo = std::max(text.lo, AlignDown(pad_end, kBlock));
-    text.hi = std::min(text.hi, AlignUp(hot_end, kBlock));
-    ro.hi = ro.lo;
+    size_all = total;
+    raw = memalign(kBlock, size_all + kBlock + kPage);
   }
-  SwapOp ops[2]{};
-  size_t n = 0;
-  AddOp(ops, &n, text, base, src_base, Perm_Rx);
-  AddOp(ops, &n, ro, base, src_base, Perm_R);
-  if (!n) {
-    Say(" | no whole 2 MB block to move");
-    return;
+  if (!raw) return skip("no memory for the copy", size_all);
+  const u64 copy = reinterpret_cast<u64>(raw) + ((text_va - reinterpret_cast<u64>(raw)) & (kBlock - 1));
+  memcpy(reinterpret_cast<void*>(copy), reinterpret_cast<const void*>(text_va), total);
+  armDCacheFlush(reinterpret_cast<void*>(copy), total);
+
+  CodePage stub;
+  if (!MapCodePage(proc, kStub, sizeof(kStub), &stub)) {
+    free(raw);
+    return skip("the swap's page could not be mapped", 0);
   }
-  static u64 rets[kMaxRetPages];
-  const size_t ret_count = text.hi > text.lo ? CollectRets(text, rets) : 0;
-  const double before_ns = ret_count ? TimeRets(rets, ret_count) : 0.0;
-  if (!Allocate(ops, n)) return;
-  const Handle own = envGetOwnProcessHandle();
-  const u64 t0 = armGetSystemTick();
-  const u64 left = RexCodeBlocksSwap(ops, n, own != INVALID_HANDLE ? own : CUR_PROCESS_HANDLE);
-  const u64 t1 = armGetSystemTick();
-  const size_t done = n - left;
-  for (size_t i = 0; i < n; ++i) {
-    Say(" | %s 0x%" PRIx64 " %" PRIu64 " MB %s", ops[i].perm == Perm_Rx ? "text" : "rodata",
-        ops[i].dst - base, ops[i].size >> 20, i < done ? "moved" : "kept");
-    if (i >= done) {
-      if (ops[i].result) Say(" (0x%" PRIx64 ")", ops[i].result);
-      std::free(reinterpret_cast<void*>(ops[i].new_src));
-    }
+  Args a = {};
+  a.process = proc;
+  a.count = 2;
+  a.seg[0] = {text_va, heap_base, copy, text.size, Perm_Rx};
+  a.seg[1] = {text_va + text.size, heap_base + text.size, copy + text.size, ro.size, Perm_R};
+  if (have_relro) {
+    const u64 off = text.size + ro.size;
+    a.seg[a.count++] = {relro.addr, heap_base + off, copy + off, relro.size, Perm_R};
   }
-  Say(" | swap %" PRIu64 " us", armTicksToNs(t1 - t0) / 1000);
-  if (ret_count && done && ops[0].perm == Perm_Rx) {
-    Say(" | ret test %zu pages: %.1f ns before, %.1f ns after", ret_count, before_ns,
-        TimeRets(rets, ret_count));
+  if (with_data) {
+    a.seg[a.count++] = {rw.addr, heap_base + total, copy + total, rw.size, Perm_Rw};
+    // The last thing before the swap (L24): no allocation, no global written after this copy until the swap is done.
+    memcpy(reinterpret_cast<void*>(copy + total), reinterpret_cast<const void*>(rw.addr), rw.size);
+  }
+  const u32 rc = reinterpret_cast<u32 (*)(Args*)>(stub.va)(&a);
+  UnmapCodePage(proc, stub);
+  if (rc != 0) return skip("the kernel refused the swap", rc);
+  snprintf(g_status, sizeof(g_status),
+           "[code blocks] text %llu KB and read-only data %llu KB%s now on a copy in line with 2 MB blocks: room for %llu and "
+           "%llu blocks%s (0x%llX, copy 0x%llX)",
+           static_cast<unsigned long long>(text.size >> 10), static_cast<unsigned long long>(ro.size >> 10),
+           with_data ? " and data" : "", static_cast<unsigned long long>(Blocks(text_va, text.size)),
+           static_cast<unsigned long long>(Blocks(text_va + text.size, ro.size)),
+           with_data ? " (and the data's)" : "", static_cast<unsigned long long>(text_va),
+           static_cast<unsigned long long>(copy));
+  // ssasr-nx (L24): the data's size and blocks on a line of their own (g_status is one line)
+  const size_t used = strlen(g_status);
+  if (with_data) {
+    snprintf(g_status + used, sizeof(g_status) - used, "; data %llu KB, %llu blocks",
+             static_cast<unsigned long long>(rw.size >> 10),
+             static_cast<unsigned long long>(Blocks(rw.addr, rw.size)));
+  } else {
+    snprintf(g_status + used, sizeof(g_status) - used, "%s", data_note[0] ? data_note : "; data left: switched off");
   }
 }
 
-__attribute__((constructor(101))) void RexSwitchCodeBlocks() { Run(); }
+__attribute__((constructor(101))) void RexCodeBlocksInit() {
+  const Handle proc = envGetOwnProcessHandle();
+  if (proc == INVALID_HANDLE) {
+    SelfTest(CUR_PROCESS_HANDLE);
+    return;
+  }
+  if (TurnedOffInToml("banjo_code_blocks")) {
+    snprintf(g_status, sizeof(g_status), "[code blocks] off (banjo_code_blocks = false)");
+    return;
+  }
+  Apply(proc, !TurnedOffInToml("ssasr_code_blocks_data"));  // on unless the toml says false (the user, 2026-11-27)
+}
 
 }  // namespace
 
-extern "C" const char* RexSwitchCodeBlocksReport(void) { return g_report; }
+extern "C" const char* RexCodeBlocksStatus(void) { return g_status; }
 
-#endif
+#endif  // __SWITCH__

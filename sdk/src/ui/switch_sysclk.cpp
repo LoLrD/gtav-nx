@@ -404,16 +404,6 @@ void Enable(bool enabled) {
   }
 }
 
-bool OverrideMemory(uint32_t hz) {
-  constexpr unsigned kMemory = 2;
-  if (!Open() || R_FAILED(PutOverride(kMemory, hz))) {
-    return false;
-  }
-  g_set[kMemory] = hz != 0;
-  std::fprintf(stderr, "[clocks] memory override %u kHz (0 = released)\n", hz / 1000u);
-  return true;
-}
-
 }  // namespace rex::ui::switch_sysclk
 
 extern "C" void RexSwitchClocksReverseEnable(int enabled) {

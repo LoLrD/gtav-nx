@@ -1,0 +1,40 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+tp -50 -1780 31 135
+settle 30
+wait 3
+set banjo_renut_upscale_filter 2
+set banjo_renut_upscale_sharpness 0.5
+wait 1
+clip hud_on 2
+wait 1
+press 27 150
+wait 3
+mark phone
+clip phone 2
+wait 1
+set banjo_renut_diag_draw_log_take 1
+wait 1
+mark res720
+set renut_resolution 720p
+wait 3
+clip phone_720 2
+wait 1
+set renut_resolution 480p
+wait 3
+mark pause
+menu FE_MENU_VERSION_SP_PAUSE
+wait 3
+clip pause_on 2
+wait 1
+menu off
+wait 2
+clip after_menu 2
+wait 1
+quit

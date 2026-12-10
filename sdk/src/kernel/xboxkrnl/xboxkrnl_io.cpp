@@ -14,14 +14,19 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>  // pgr3-nx (2026-12-02): the async reads
+#include <deque>
+#include <span>
+#include <memory>
 #include <thread>
 
 #include <rex/cvar.h>
-#include <rex/filesystem/block_cache.h>
 #include <rex/filesystem/device.h>
-#include <rex/filesystem/read_filter.h>
 #include <rex/filesystem/devices/host_path_device.h>
 #include <rex/filesystem/devices/host_path_file.h>
+#include <rex/filesystem/guest_path_rules.h>  // port 566
+#include <rex/filesystem/read_filter.h>
+#include <rex/kernel/xboxkrnl/io_hooks.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
@@ -29,7 +34,10 @@
 #include <rex/types.h>
 #include <rex/system/info/file.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/thread_state.h>  // pgr3-nx (2026-12-02): pgr3_io_async_trace's guest stack
 #include <rex/system/util/string_utils.h>
+#include <rex/thread.h>
+#include <rex/system/wait_registry.h>
 #include <rex/system/xevent.h>
 #include <rex/system/xfile.h>
 #include <rex/system/xiocompletion.h>
@@ -61,24 +69,40 @@ REXCVAR_DEFINE_INT32(masseffect_io_us_per_kb, 0, "Filesystem",
                      "emulate the Switch SD card (~100 = 13 ms per 128 KiB); 0 = off.");
 REXCVAR_DEFINE_INT32(masseffect_io_summary_s, 15, "Filesystem",
                      "How many seconds between [io] summaries (0 = never).");
-
-/*
- * Disc swap (docs/disc-swap.md). The executable has no disc-swap logic (its execution id says disc 1 of 1 and
- * XamGetExecutionId already reports that); the two-disc Russian repack only fills the other disc's files with
- * placeholders. A movie the game opens (`...\Movies\<name>.bik`) that exists but is not a Bink file (such a
- * placeholder), or whose name is listed in masseffect_disc_swap_movies, is opened as `Layer0\Movies\BWLogo.bik`
- * instead, so the BioWare logo plays and loading goes on. A movie that does not exist is left alone: the game
- * probes `<name>_RUS.bik` before `<name>.bik` and must keep seeing that probe fail.
- */
-REXCVAR_DEFINE_BOOL(masseffect_skip_disc_swap, true, "Filesystem",
-                    "Movies (Movies\\*.bik) that are other-disc placeholders (not Bink) or listed in "
-                    "masseffect_disc_swap_movies are opened as Layer0\\Movies\\BWLogo.bik (docs/disc-swap.md).");
-REXCVAR_DEFINE_STRING(masseffect_disc_swap_movies, "", "Filesystem",
-                      "Comma-separated movie names (no path, no .bik, any case) that are always replaced by "
-                      "BWLogo.bik while masseffect_skip_disc_swap is on, e.g. a valid Bink 'insert disc' movie.");
+// Port 566 (fnv-nx, CypherNoodle/FNV-NX at e9e53ce): see NtCreateFile_entry and rex/filesystem/guest_path_rules.h.
+REXCVAR_DEFINE_BOOL(kernel_io_completion_timeout_64, true, "Kernel",
+                    "Port 579 (upstream ReXGlue v0.13.0): NtRemoveIoCompletion keeps all 64 bits of its timeout (a "
+                    "relative timeout is negative). false: the low 32 bits, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(io_disc_root_open_as_volume, true, "Kernel",
+                    "Port 566 (fnv-nx): \"d:\\\" opened with FILE_NON_DIRECTORY_FILE opens the disc's volume, as on "
+                    "the console (Fallout: New Vegas's disc check). false: refused as a directory (as before)");
+// deadpool-nx (v1.0.1, 25a2e309): NtOpenFile is (handle, access, attributes, io status, ShareAccess, OpenOptions).
+REXCVAR_DEFINE_BOOL(deadpool_ntopenfile_share_access, true, "Kernel",
+                    "deadpool-nx: NtOpenFile reads its six arguments: the fifth is the share access, the sixth the open "
+                    "options. false: the fifth taken as the open options and the sixth not read, as before (a "
+                    "FILE_SHARE_READ of 1 then reads as FILE_DIRECTORY_FILE)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// pgr3-nx (2026-12-02): overlapped reads completed in the background (AsyncReadMain below).
+REXCVAR_DEFINE_INT32(pgr3_io_async_min_kb, 0, "Filesystem",
+                     "pgr3-nx: an overlapped NtReadFile (a file opened without FILE_SYNCHRONOUS_IO_*, no APC routine, "
+                     "an explicit offset) of at least this many KB returns STATUS_PENDING and is read by a background "
+                     "thread, which then writes the I/O status block and sets the event, as the Xbox 360's kernel "
+                     "does. 0: every read completes before NtReadFile returns (as before)")
+    .range(0, 1048576)  // port 500 (hardened): up to 1 GB
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_io_async_trace, false, "Filesystem",
+                    "pgr3-nx (diagnostic): logs the first 64 overlapped reads of 64 KB or more (the file, the event, "
+                    "the status block, the thread and the guest callers)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
+
+// Port 549 (fnxf_xiii-2, 2026-11-10): told of every synchronous NtReadFile before it writes guest memory (the buffer and
+// its length), when the renderer sets it (io_hooks.h SetBeforeReadHook; render/draw.cpp, renut_read_waits_exports: its
+// memexports into that memory finish first). Null: nothing is called.
+std::atomic<BeforeReadHook> g_read_pre_observer{nullptr};
 
 namespace {
 
@@ -208,6 +232,8 @@ inline void MaxAtomic(std::atomic<uint64_t>& target, uint64_t value) {
   }
 }
 
+std::string AsyncReadsSummary();  // pgr3-nx (2026-12-02): below, with the async reads
+
 // A single thread writes the summary: whichever wins the exchange of the next deadline.
 void MaybeSummaryIo(uint64_t now_us) {
   const int32_t period_s = REXCVAR_GET(masseffect_io_summary_s);
@@ -298,6 +324,12 @@ void MaybeSummaryIo(uint64_t now_us) {
       "files with a window",
       d.misses_in_dry, d.stats_in_sd, d.swept_in_sd, paths.inputs_in_tree, d.hits,
       d.filled, d.direct, d.bytes_ram / (1024.0 * 1024.0), window.live_windows);
+  // culdcept-nx (2026-11-20): since startup.
+  const auto keep = rex::filesystem::ReadStatsKeepOpen();
+  REXKRNL_INFO(
+      "[io] keep-open: {} opens reused a parked handle, {} closes parked theirs, {} closed beyond the cap, {} parked "
+      "now; {} size queries answered without a stat",
+      keep.reused, keep.parked, keep.evicted, keep.live, keep.restats_skipped);
 
   /*
    * The line that tells whether a block cache is worth it and whether the window has anything to do.
@@ -349,16 +381,8 @@ void MaybeSummaryIo(uint64_t now_us) {
       ranges.bytes_live / (1024.0 * 1024.0), ranges.cap_mb, ranges.cap_drops, ranges.low_floor,
       ranges.floor_kb, ranges.over_ceiling, ranges.sequential,
       ranges.sequential_bytes / (1024.0 * 1024.0), ranges.no_memory ? " [OFF: out of memory]" : "");
-
-  // Block cache and its ghost simulation (masseffect_io_bcache_*, docs/streaming-io.md). Nothing is
-  // printed while both are off.
-  const std::string bc_lines = rex::filesystem::block_cache::SummaryLine(period_s);
-  size_t from = 0;
-  while (from < bc_lines.size()) {
-    size_t end = bc_lines.find('\n', from);
-    if (end == std::string::npos) end = bc_lines.size();
-    REXKRNL_INFO("{}", std::string_view(bc_lines).substr(from, end - from));
-    from = end + 1;
+  if (const std::string async = AsyncReadsSummary(); !async.empty()) {
+    REXKRNL_INFO("[io] {}", async);
   }
 }
 
@@ -374,76 +398,14 @@ inline void NoteOpening(uint64_t us, bool ok, const std::string_view path) {
 
   const int32_t warning_ms = REXCVAR_GET(masseffect_io_warning_ms);
   if (warning_ms > 0 && us >= static_cast<uint64_t>(warning_ms) * 1000ull &&
-      g_io_warnings.fetch_add(1, std::memory_order_relaxed) < 5000) {
+      g_io_warnings.fetch_add(1, std::memory_order_relaxed) < 300) {
     REXKRNL_WARN("[io] SLOW: open '{}' took {:.1f} ms ({})", path, us / 1000.0,
                  ok ? "opened" : "does not exist");
   }
 }
 
-std::string LowerAscii(std::string_view s) {
-  std::string out(s);
-  for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return out;
-}
-
-// True when `name` (lower case) is in the comma-separated cvar list (spaces and quotes ignored).
-bool DiscSwapListed(const std::string_view name) {
-  const std::string list = LowerAscii(REXCVAR_GET(masseffect_disc_swap_movies));
-  size_t from = 0;
-  while (from <= list.size()) {
-    size_t end = list.find(',', from);
-    if (end == std::string::npos) end = list.size();
-    std::string_view item = std::string_view(list).substr(from, end - from);
-    while (!item.empty() && (item.front() == ' ' || item.front() == '"')) item.remove_prefix(1);
-    while (!item.empty() && (item.back() == ' ' || item.back() == '"')) item.remove_suffix(1);
-    if (item.size() > 4 && item.substr(item.size() - 4) == ".bik") item.remove_suffix(4);
-    if (!item.empty() && item == name) return true;
-    from = end + 1;
-  }
-  return false;
-}
-
-// Disc swap: the path to open instead of `path` (a movie the game just opened as `file`), or "" to keep it.
-// Only `...\Movies\<name>.bik` is considered; BWLogo itself is never replaced.
-std::string DiscSwapMovieReplacement(const std::string_view path, rex::filesystem::File* file) {
-  const std::string lower = LowerAscii(path);
-  if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".bik") != 0) return {};
-  const size_t movies = lower.rfind("movies\\");
-  if (movies == std::string::npos || (movies != 0 && lower[movies - 1] != '\\' && lower[movies - 1] != ':')) {
-    return {};
-  }
-  const size_t name_at = movies + 7;
-  const std::string name = lower.substr(name_at, lower.size() - 4 - name_at);
-  if (name.empty() || name.find('\\') != std::string::npos || name == "bwlogo") return {};
-
-  bool replace = DiscSwapListed(name);
-  if (!replace) {
-    // Bink 1 files start with "BIK", Bink 2 with "KB2". A placeholder (junk from the other disc) does not.
-    uint8_t head[4] = {};
-    size_t got = 0;
-    if (XFAILED(file->ReadSync(std::span<uint8_t>(head, sizeof(head)), 0, &got))) return {};
-    const bool bink = got >= 3 && ((head[0] == 'B' && head[1] == 'I' && head[2] == 'K') ||
-                                   (head[0] == 'K' && head[1] == 'B' && head[2] == '2'));
-    replace = !bink;
-  }
-  if (!replace) return {};
-
-  // "D:\Layer1\Movies\X.bik" -> "D:\Layer0\Movies\BWLogo.bik" (BWLogo is a Layer0 file);
-  // "<prefix>Movies\X.bik" -> "<prefix>Movies\BWLogo.bik" when there is no LayerN component.
-  const size_t component = movies >= 2 ? lower.rfind('\\', movies - 2) : std::string::npos;
-  const size_t component_at = component == std::string::npos ? 0 : component + 1;
-  if (lower.compare(component_at, 5, "layer") == 0 && component_at + 5 < movies) {
-    return std::string(path.substr(0, component_at)) + "Layer0\\Movies\\BWLogo.bik";
-  }
-  return std::string(path.substr(0, name_at)) + "BWLogo.bik";
-}
-
-REXCVAR_DEFINE_INT32(io_read_delay_us, 0, "IO", "Diagnostic: sleep this long after every guest file read");
-
 inline void NoteRead(uint64_t us, uint32_t bytes, const std::string_view path,
                           uint64_t displacement) {
-  if (const int32_t delay = REXCVAR_GET(io_read_delay_us); delay > 0)
-    std::this_thread::sleep_for(std::chrono::microseconds(delay + int64_t(bytes) / 10));
   g_io.reads.fetch_add(1, std::memory_order_relaxed);
   g_io.bytes_read.fetch_add(bytes, std::memory_order_relaxed);
   g_io.us_reads.fetch_add(us, std::memory_order_relaxed);
@@ -453,11 +415,159 @@ inline void NoteRead(uint64_t us, uint32_t bytes, const std::string_view path,
 
   const int32_t warning_ms = REXCVAR_GET(masseffect_io_warning_ms);
   if (warning_ms > 0 && us >= static_cast<uint64_t>(warning_ms) * 1000ull &&
-      g_io_warnings.fetch_add(1, std::memory_order_relaxed) < 5000) {
+      g_io_warnings.fetch_add(1, std::memory_order_relaxed) < 300) {
     // The offset is included. Without it a sequential sweep cannot be told apart from a reread.
     REXKRNL_WARN("[io] SLOW: read {} bytes of '{}' at {} took {:.1f} ms{}", bytes, path,
                  displacement, us / 1000.0, reread ? " (REREAD)" : "");
   }
+}
+
+/*
+ * pgr3-nx (2026-12-02, pgr3_io_async_min_kb): overlapped reads completed by a background thread.
+ *
+ * Every NtReadFile completes before it returns (the "true ||" in NtReadFile_entry). PGR3 streams its tracks from
+ * NAME.stream2 on the Main XThread through XAPI's ReadFile with an OVERLAPPED (sub_823C1AD8: the OVERLAPPED's event,
+ * no APC routine, its Internal set to STATUS_PENDING before the call), 0.5-5 MB a read, 30-90 ms each from the SD while
+ * driving (con23): the game's logic thread stood still for each of them, the race's long frames. The Xbox 360's kernel
+ * returns STATUS_PENDING for such a read and completes it later: the status block written, the event set, the file
+ * object signalled and its completion ports told. This does that for a read the switch accepts: a file opened without
+ * FILE_SYNCHRONOUS_IO_*, no APC routine (an APC queued from a host thread is not safe here, see
+ * XThread::EnqueueApc), an explicit offset, and at least pgr3_io_async_min_kb KB. One thread reads them in issue order
+ * (XFile::Read, the same call as the synchronous path; the file's lock as before). The event is reset when the read is
+ * issued (NT's rule: a waiter must not see an earlier completion's signal). The bytes are the file's own: what changes
+ * is when the game sees them, as on the console.
+ */
+struct AsyncRead {
+  object_ref<XFile> file;
+  object_ref<XEvent> event;
+  object_ref<XThread> thread;  // the issuing thread (its APC)
+  rex::memory::Memory* memory = nullptr;
+  uint32_t iosb = 0;  // the I/O status block's guest address (0: none)
+  uint32_t buffer = 0;
+  uint32_t length = 0;
+  uint64_t offset = 0;
+  uint32_t apc_routine = 0;  // 0: none
+  uint32_t apc_context = 0;
+  uint64_t issued_us = 0;
+};
+
+struct AsyncReads {
+  std::mutex mutex;
+  std::condition_variable wake;
+  std::deque<AsyncRead> queue;
+  // A host thread with a guest context of its own (XHostThread, as the XMA decoder's): XThread::EnqueueApc from it
+  // takes the target's APC lock with this thread's context (NtQueueApcThread's path), and wakes the target's
+  // alertable wait (QueueUserCallback).
+  object_ref<XHostThread> thread;
+  std::atomic<uint64_t> issued{0}, completed{0}, bytes{0}, us_waiting{0}, us_waiting_worst{0}, apcs{0};
+};
+AsyncReads& Async() {
+  static AsyncReads a;
+  return a;
+}
+
+void AsyncReadMain() {
+  AsyncReads& a = Async();
+  for (;;) {
+    AsyncRead r;
+    {
+      std::unique_lock lock(a.mutex);
+      a.wake.wait(lock, [&] { return !a.queue.empty(); });
+      r = std::move(a.queue.front());
+      a.queue.pop_front();
+    }
+    uint32_t bytes_read = 0;
+    const uint64_t t0 = NowUs();
+    const X_STATUS result = r.file->Read(r.buffer, r.length, r.offset, &bytes_read, r.apc_context);
+    const uint64_t t1 = NowUs();
+    NoteRead(t1 - t0, bytes_read, r.file->path(), r.offset);
+    MaybeSummaryIo(t1);
+    if (r.iosb) {
+      auto* iosb = r.memory->TranslateVirtual<X_IO_STATUS_BLOCK*>(r.iosb);
+      iosb->information = bytes_read;
+      std::atomic_thread_fence(std::memory_order_release);  // the bytes and the count before the status
+      iosb->status = result;
+    }
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    if (r.event) {
+      r.event->Set(0, false);
+    }
+    // The APC as the synchronous path queues it (only with a context and a success; arg1 the status block).
+    if (r.apc_routine && r.apc_context && result == X_STATUS_SUCCESS && r.thread) {
+      r.thread->EnqueueApc(r.apc_routine, r.apc_context, r.iosb, 0);
+      a.apcs.fetch_add(1, std::memory_order_relaxed);
+    }
+    a.completed.fetch_add(1, std::memory_order_relaxed);
+    a.bytes.fetch_add(bytes_read, std::memory_order_relaxed);
+    const uint64_t waited = t1 - r.issued_us;  // issue to completion
+    a.us_waiting.fetch_add(waited, std::memory_order_relaxed);
+    MaxAtomic(a.us_waiting_worst, waited);
+  }
+}
+
+bool AsyncReadWanted(const XFile& file, bool has_thread, bool has_offset, uint32_t length) {
+  static const uint32_t min_bytes = uint32_t(std::max(0, REXCVAR_GET(pgr3_io_async_min_kb))) * 1024u;
+  return min_bytes && !file.is_synchronous() && has_thread && has_offset && length >= min_bytes;
+}
+
+void QueueAsyncRead(AsyncRead&& r) {
+  AsyncReads& a = Async();
+  {
+    std::lock_guard lock(a.mutex);
+    if (!a.thread) {
+      a.thread = object_ref<XHostThread>(new XHostThread(REX_KERNEL_STATE(), 128 * 1024, 0, [] {
+        AsyncReadMain();
+        return 0;
+      }));
+      a.thread->set_name("rex io async");
+      a.thread->Create();
+      REXKRNL_INFO("[io] async reads (pgr3_io_async_min_kb {}): the reading thread started",
+                   REXCVAR_GET(pgr3_io_async_min_kb));
+    }
+    a.queue.push_back(std::move(r));
+  }
+  a.issued.fetch_add(1, std::memory_order_relaxed);
+  a.wake.notify_one();
+}
+
+// pgr3_io_async_trace: an overlapped read's caller, from the guest stack's back chain (each frame's first word is the
+// caller's r1; the caller's return address is stored 8 bytes below it by the usual prologue).
+void TraceOverlappedRead(const XFile& file, uint32_t event_handle, bool apc_requested, uint32_t apc_context,
+                         uint32_t iosb, uint32_t length, uint64_t offset) {
+  static std::atomic<uint32_t> logged{0};
+  if (logged.fetch_add(1, std::memory_order_relaxed) >= 64) return;
+  uint32_t chain[4] = {};
+  if (auto* ctx = rex::runtime::current_ppc_context()) {
+    auto* mem = REX_KERNEL_MEMORY();
+    uint32_t sp = ctx->r1.u32;
+    chain[0] = uint32_t(ctx->lr);  // the import's own return (into the caller of NtReadFile)
+    for (uint32_t& ret : std::span(chain).subspan(1)) {
+      if (!sp || !mem->LookupHeap(sp)) break;
+      const uint32_t prev = *mem->TranslateVirtual<const rex::be<uint32_t>*>(sp);
+      if (!prev || prev <= sp || !mem->LookupHeap(prev - 8)) break;
+      ret = *mem->TranslateVirtual<const rex::be<uint32_t>*>(prev - 8);
+      sp = prev;
+    }
+  }
+  auto* thread = XThread::GetCurrentThread();
+  REXKRNL_INFO("[io] overlapped read: {} bytes of '{}' at {}; event {:08X}, apc {}, apc context {:08X}, status block "
+               "{:08X}; thread id {}; lr {:08X}, callers {:08X} {:08X} {:08X}",
+               length, file.path(), offset, event_handle, apc_requested, apc_context, iosb,
+               thread ? thread->thread_id() : 0u, chain[0], chain[1], chain[2], chain[3]);
+}
+
+// The async reads' line for the [io] summary (pgr3_io_async_min_kb).
+std::string AsyncReadsSummary() {
+  AsyncReads& a = Async();
+  const uint64_t issued = a.issued.load(std::memory_order_relaxed);
+  if (!issued) return {};
+  const uint64_t done = a.completed.load(std::memory_order_relaxed);
+  return fmt::format("async reads (pgr3_io_async_min_kb): {} issued, {} completed ({} APCs queued), {:.1f} MB; issue "
+                     "to completion {:.1f} ms on average, worst {:.1f} ms",
+                     issued, done, a.apcs.load(std::memory_order_relaxed),
+                     a.bytes.load(std::memory_order_relaxed) / (1024.0 * 1024.0),
+                     done ? a.us_waiting.load(std::memory_order_relaxed) / 1000.0 / double(done) : 0.0,
+                     a.us_waiting_worst.load(std::memory_order_relaxed) / 1000.0);
 }
 
 }  // namespace
@@ -530,6 +640,11 @@ static bool IsValidPath(const std::string_view s, bool is_pattern) {
   return true;
 }
 
+// gears-nx (2026-11-28): rex/kernel/xboxkrnl/io_hooks.h.
+std::atomic<BeforeOpenHook> g_before_open{nullptr};
+void SetBeforeOpenHook(BeforeOpenHook hook) { g_before_open.store(hook); }
+void SetBeforeReadHook(BeforeReadHook hook) { g_read_pre_observer.store(hook, std::memory_order_release); }  // port 549
+
 u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
                        ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attrs,
                        ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, mapped_u64 allocation_size_ptr,
@@ -562,6 +677,22 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   if (!IsValidPath(target_path, false)) {
     return X_STATUS_OBJECT_NAME_INVALID;
   }
+  if (const BeforeOpenHook hook = g_before_open.load(std::memory_order_relaxed)) hook(target_path);
+
+  // Port 566 (fnv-nx; rex/filesystem/guest_path_rules.h): "d:\" opened as a file is the disc's volume, which the
+  // console opens (Fallout: New Vegas checks its disc so, and showed its dirty-disc error when the root directory
+  // refused FILE_NON_DIRECTORY_FILE). Only the disc's root, and only a path of its own (no root directory handle).
+  if ((create_options & CreateOptions::FILE_NON_DIRECTORY_FILE) &&
+      (object_attrs->root_directory == 0 || object_attrs->root_directory == 0xFFFFFFFD) &&
+      rex::filesystem::IsDiscVolumeRoot(target_path)) {
+    static const bool volume_on = REXCVAR_GET(io_disc_root_open_as_volume);
+    if (volume_on) {
+      static std::atomic<uint32_t> told{0};
+      if (told.fetch_add(1, std::memory_order_relaxed) < 4)
+        REXKRNL_INFO("NtCreateFile: '{}' opened as the disc's volume (io_disc_root_open_as_volume)", target_path);
+      create_options = uint32_t(create_options) & ~CreateOptions::FILE_NON_DIRECTORY_FILE;
+    }
+  }
 
   if (object_attrs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
       object_attrs->root_directory != 0) {
@@ -574,7 +705,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
   // Attempt open (or create).
   rex::filesystem::File* vfs_file;
-  rex::filesystem::FileAction file_action;
+  rex::filesystem::FileAction file_action{};  // port 396 (Fable 2 NX): set on every path the log reads it
   const uint64_t io_us_start = NowUs();
   X_STATUS result = REX_KERNEL_FS()->OpenFile(
       root_entry, target_path, rex::filesystem::FileDisposition((uint32_t)creation_disposition),
@@ -583,31 +714,6 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   const uint64_t io_us_end = NowUs();
   NoteOpening(io_us_end - io_us_start, XSUCCEEDED(result), target_path);
   MaybeSummaryIo(io_us_end);
-
-  // Disc swap: an other-disc placeholder movie (or a listed one) plays BWLogo.bik instead (docs/disc-swap.md).
-  // Read-only opens of existing files only; costs one 4-byte read per movie open.
-  if (XSUCCEEDED(result) && vfs_file && file_action == rex::filesystem::FileAction::kOpened &&
-      !(create_options & CreateOptions::FILE_DIRECTORY_FILE) && REXCVAR_GET(masseffect_skip_disc_swap)) {
-    const std::string replacement = DiscSwapMovieReplacement(target_path, vfs_file);
-    if (!replacement.empty()) {
-      rex::filesystem::File* replacement_file = nullptr;
-      rex::filesystem::FileAction replacement_action;
-      const X_STATUS replacement_result = REX_KERNEL_FS()->OpenFile(
-          root_entry, replacement, rex::filesystem::FileDisposition::kOpen, desired_access, false,
-          (create_options & CreateOptions::FILE_NON_DIRECTORY_FILE) != 0, &replacement_file,
-          &replacement_action);
-      if (XSUCCEEDED(replacement_result) && replacement_file) {
-        REXKRNL_WARN("[disc] '{}' is an other-disc placeholder or a listed disc-swap movie: playing '{}'",
-                     target_path, replacement);
-        vfs_file->Destroy();
-        vfs_file = replacement_file;
-        file_action = replacement_action;
-      } else {
-        REXKRNL_WARN("[disc] '{}' should be replaced, but '{}' cannot be opened ({:#x}); kept as is",
-                     target_path, replacement, replacement_result);
-      }
-    }
-  }
   object_ref<XFile> file = nullptr;
 
   X_HANDLE handle = X_INVALID_HANDLE_VALUE;
@@ -628,7 +734,10 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
   *handle_out = handle;
   if (XFAILED(result)) {
-    REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
+    // Port 396 (Fable 2 NX, 2026-11-24): what was asked, and whether the folder resolved (action 3: not there).
+    REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x} (access {:#x}, disposition {}, options {:#x}, action {})",
+                        target_path, result, (uint32_t)desired_access, (uint32_t)creation_disposition,
+                        (uint32_t)create_options, (uint32_t)file_action);
   } else {
     REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
   }
@@ -639,6 +748,13 @@ u32 NtOpenFile_entry(mapped_u32 handle_out, u32 desired_access,
                      ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attributes,
                      ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, u32 share_access,
                      u32 open_options) {
+  static const bool six_args = REXCVAR_GET(deadpool_ntopenfile_share_access);
+  if (!six_args) {
+    // The reading before deadpool-nx's fix: the fifth argument (the game's ShareAccess) as the open options.
+    return NtCreateFile_entry(handle_out, desired_access, object_attributes, io_status_block, nullptr,
+                              0, 0, static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
+                              share_access);
+  }
   return NtCreateFile_entry(handle_out, desired_access, object_attributes, io_status_block, nullptr,
                             0, share_access,
                             static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
@@ -650,6 +766,8 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
                      mapped_void buffer, u32 buffer_length, mapped_u64 byte_offset_ptr) {
   uint64_t byte_offset = byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : 0;
   const bool apc_requested = (static_cast<uint32_t>(apc_routine_ptr) & ~1u) != 0;
+  // blur-nx (2026-11-14, rex/system/wait_registry.h): the stall watchdog's quiet trigger counts the reads.
+  rex::system::waitreg::NoteFileRead(buffer_length);
   REXKRNL_IMPORT_TRACE(
       "NtReadFile",
       "handle={:#x} event={:#x} apc={:#x} apc_ctx={:#x} iosb={:#x} buf={:#x} len={:#x} offset={}",
@@ -668,6 +786,41 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
   auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
   if (!file) {
     result = X_STATUS_INVALID_HANDLE;
+  }
+
+  // pgr3-nx (2026-12-02): an overlapped read's caller (pgr3_io_async_trace), and the overlapped read completed in the
+  // background (pgr3_io_async_min_kb; AsyncReadMain).
+  if (XSUCCEEDED(result) && !file->is_synchronous()) {
+    static const bool trace = REXCVAR_GET(pgr3_io_async_trace);
+    if (trace && buffer_length >= 64 * 1024) {
+      TraceOverlappedRead(*file, event_handle, apc_requested, apc_context.guest_address(),
+                          io_status_block.guest_address(), buffer_length, byte_offset_ptr ? byte_offset : ~0ull);
+    }
+    XThread* const issuer = XThread::GetCurrentThread();
+    if (AsyncReadWanted(*file, issuer != nullptr, bool(byte_offset_ptr), buffer_length)) {
+      if (ev) {
+        ev->Reset();  // NT: the event is cleared when the read is issued
+      }
+      if (io_status_block) {
+        io_status_block->status = X_STATUS_PENDING;
+        io_status_block->information = 0;
+      }
+      AsyncRead r;
+      r.file = file;
+      r.event = ev;
+      r.thread = retain_object(issuer);
+      r.apc_routine = apc_requested ? (static_cast<uint32_t>(apc_routine_ptr) & ~1u) : 0u;
+      r.memory = REX_KERNEL_MEMORY();
+      r.iosb = io_status_block.guest_address();
+      r.buffer = buffer.guest_address();
+      r.length = buffer_length;
+      r.offset = byte_offset;
+      r.apc_context = apc_context.guest_address();
+      r.issued_us = NowUs();
+      QueueAsyncRead(std::move(r));
+      REXKRNL_IMPORT_RESULT("NtReadFile", "{:#x} (queued for the async reader)", X_STATUS_PENDING);
+      return X_STATUS_PENDING;
+    }
   }
 
   if (XSUCCEEDED(result)) {
@@ -702,6 +855,8 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
       // Where the read starts. If no offset is given, the game reads from the file position.
       const uint64_t displacement =
           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : file->position();
+      if (auto *pre = g_read_pre_observer.load(std::memory_order_acquire); pre && buffer_length)
+        pre(buffer.guest_address(), buffer_length);  // port 549
       const uint64_t io_us_start = NowUs();
       result = file->Read(buffer.guest_address(), buffer_length,
                           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
@@ -951,7 +1106,8 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
 
 u32 NtCreateIoCompletion_entry(mapped_u32 out_handle, u32 desired_access,
                                mapped_void object_attribs, u32 num_concurrent_threads) {
-  auto completion = new XIOCompletion(REX_KERNEL_STATE());
+  // Port 396 (Fable 2 NX, the himdo fork): held by reference (the creation's reference was never released).
+  auto completion = object_ref<XIOCompletion>(new XIOCompletion(REX_KERNEL_STATE()));
   if (out_handle) {
     *out_handle = completion->handle();
   }
@@ -984,10 +1140,13 @@ u32 NtRemoveIoCompletion_entry(u32 handle, mapped_u32 key_context, mapped_u32 ap
 
   auto port = REX_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
   if (!port) {
-    return X_STATUS_INVALID_HANDLE;
+    return X_STATUS_INVALID_HANDLE;  // port 396 (Fable 2 NX): it went on to wait on the null port
   }
 
-  uint64_t timeout_ticks = timeout ? static_cast<uint32_t>(*timeout)
+  // Port 579 (kernel_io_completion_timeout_64, upstream v0.13.0 1266bae): a relative timeout is negative, so it needs
+  // all 64 bits; the base kept the low 32 (a relative wait read as an absolute time).
+  static const bool timeout_64 = REXCVAR_GET(kernel_io_completion_timeout_64);
+  uint64_t timeout_ticks = timeout ? (timeout_64 ? static_cast<uint64_t>(*timeout) : static_cast<uint32_t>(*timeout))
                                    : static_cast<uint64_t>(std::numeric_limits<int64_t>::min());
   XIOCompletion::IONotification notification;
   if (port->WaitForNotification(timeout_ticks, &notification)) {

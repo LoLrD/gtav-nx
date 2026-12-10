@@ -1,0 +1,66 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 17
+wait 3
+tp -1900 -1290 1
+wait 20
+settle 60
+cam 0 -10
+wait 3
+mark swim
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+wait 5
+pos
+mark swim_end
+quit

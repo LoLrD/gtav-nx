@@ -10,11 +10,20 @@
  */
 
 #include <rex/filesystem/device.h>
+#include <rex/filesystem/entry.h>
 #include <rex/logging.h>
 
 namespace rex::filesystem {
 
 Device::Device(const std::string_view mount_path) : mount_path_(mount_path) {}
 Device::~Device() = default;
+
+Entry* Device::RefreshPath(const std::string_view path) {
+  Entry* entry = ResolvePath(path);
+  if (entry) {
+    entry->update();
+  }
+  return entry;
+}
 
 }  // namespace rex::filesystem

@@ -28,8 +28,6 @@
 #include <rex/system/xthread.h>
 #include <rex/thread.h>
 
-REXCVAR_DEFINE_BOOL(mount_gamecache, false, "Storage",
-                    "Mount gamecache: (GTA V's streaming cache) on <user_data_root>/gamecache");
 REXCVAR_DEFINE_STRING(game_data_root, "", "Runtime", "Override game data path");
 REXCVAR_DEFINE_STRING(user_data_root, "", "Runtime", "Override user data path");
 REXCVAR_DEFINE_STRING(update_data_root, "", "Runtime", "Override update data path");
@@ -37,6 +35,11 @@ REXCVAR_DEFINE_STRING(cache_root, "", "Runtime", "Override shader cache path");
 REXCVAR_DEFINE_STRING(metadata_root, "", "Runtime", "Override metadata path");
 
 namespace rex {
+#if defined(__SWITCH__)
+namespace filesystem {
+void SetReadOnlyGameRoot(const std::filesystem::path& root);  // core/filesystem_posix.cpp (port 203)
+}  // namespace filesystem
+#endif
 
 // Static instance for global access
 Runtime* Runtime::instance_ = nullptr;
@@ -293,29 +296,27 @@ uint8_t* Runtime::virtual_membase() const {
   return memory_ ? memory_->virtual_membase() : nullptr;
 }
 
-namespace {
-// std::filesystem::absolute, except for Horizon device paths ("romfs:/game_root" in an installed NSP): libstdc++
-// sees no root directory in "device:/x", so absolute() would prepend the current directory and break the path.
-// Rooted SD paths ("/switch/...") and every other platform go through absolute() as before.
-std::filesystem::path AbsoluteHostRoot(const std::filesystem::path& path) {
-#if defined(__SWITCH__)
-  const std::string text = path.generic_string();
-  const size_t colon = text.find(':');
-  if (colon != std::string::npos && colon > 0 && colon < text.find('/')) {
-    return path;
-  }
-#endif
-  return std::filesystem::absolute(path);
-}
-}  // namespace
-
 bool Runtime::SetupVfs() {
   if (game_data_root_.empty()) {
     REXSYS_WARN("Runtime::SetupVfs: No game_data_root specified, skipping VFS setup");
     return true;
   }
+#if defined(__SWITCH__)
+  {
+    std::string g_str = game_data_root_.string();
+    if (g_str.rfind("sdmc:/", 0) == 0) {
+      game_data_root_ = g_str.substr(5);
+    }
+    if (!update_data_root_.empty()) {
+      std::string u_str = update_data_root_.string();
+      if (u_str.rfind("sdmc:/", 0) == 0) {
+        update_data_root_ = u_str.substr(5);
+      }
+    }
+  }
+#endif
 
-  auto abs_game_root = AbsoluteHostRoot(game_data_root_);
+  auto abs_game_root = std::filesystem::absolute(game_data_root_);
   if (!std::filesystem::exists(abs_game_root)) {
     REXSYS_ERROR("Runtime::SetupVfs: game_data_root does not exist: {}", abs_game_root.string());
     return false;
@@ -334,6 +335,10 @@ bool Runtime::SetupVfs() {
     return false;
   }
   REXSYS_DEBUG("  Mounted {} at {}", abs_game_root.string(), mount_path);
+#if defined(__SWITCH__)
+  // Port 203: the game's own files keep a descriptor per read-only handle (filesystem_shared_handles).
+  rex::filesystem::SetReadOnlyGameRoot(abs_game_root);
+#endif
 
   // Register symbolic links for game: and D:
   file_system_->RegisterSymbolicLink("game:", mount_path);
@@ -342,13 +347,16 @@ bool Runtime::SetupVfs() {
 
   // Mount update_data_root as update:\ if provided
   if (!update_data_root_.empty()) {
-    auto abs_update_root = AbsoluteHostRoot(update_data_root_);
+    auto abs_update_root = std::filesystem::absolute(update_data_root_);
     if (std::filesystem::exists(abs_update_root)) {
       auto update_mount = "\\Device\\Harddisk0\\PartitionUpdate";
       auto update_device =
           std::make_unique<rex::filesystem::HostPathDevice>(update_mount, abs_update_root, true);
       if (update_device->Initialize() && file_system_->RegisterDevice(std::move(update_device))) {
         file_system_->RegisterSymbolicLink("update:", update_mount);
+#if defined(__SWITCH__)
+        rex::filesystem::SetReadOnlyGameRoot(abs_update_root);  // port 203: a read-only device's files
+#endif
         REXSYS_DEBUG("  Mounted {} at update:", abs_update_root.string());
       }
     }
@@ -366,20 +374,6 @@ bool Runtime::SetupVfs() {
   if (null_device->Initialize()) {
     file_system_->RegisterDevice(std::move(null_device));
     REXSYS_DEBUG("  Registered NullDevice for \\Device\\Harddisk0\\{{Partition0,Cache0,Cache1}}");
-  }
-
-  // --mount_gamecache: GTA V opens gamecache:\data\gta5_cache_x.dat (its streaming cache on the
-  // 360's HDD cache partition). Experiment: give it a writable host folder.
-  if (REXCVAR_GET(mount_gamecache) && !user_data_root_.empty()) {
-    auto cache_dir = std::filesystem::absolute(user_data_root_) / "gamecache";
-    std::error_code ec;
-    std::filesystem::create_directories(cache_dir / "data", ec);
-    auto cache_mount = "\\Device\\GtavGameCache";
-    auto cache_device = std::make_unique<rex::filesystem::HostPathDevice>(cache_mount, cache_dir, false);
-    if (cache_device->Initialize() && file_system_->RegisterDevice(std::move(cache_device))) {
-      file_system_->RegisterSymbolicLink("gamecache:", cache_mount);
-      REXSYS_INFO("  Mounted {} at gamecache:", cache_dir.string());
-    }
   }
 
   // NOTE: Do NOT register a device for cache: paths

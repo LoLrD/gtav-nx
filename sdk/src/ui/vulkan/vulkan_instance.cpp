@@ -17,7 +17,6 @@
 #include <vector>
 
 #include <rex/cvar.h>
-#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/ui/vulkan/instance.h>
@@ -63,11 +62,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   ConfigureMacOSVulkanEnvironment(macos_runtime_paths);
 
   std::vector<std::filesystem::path> loader_candidates = macos_runtime_paths.loader_candidates;
-#if REX_PLATFORM_IOS
-  // No loader on iOS: the app bundle carries MoltenVK itself (signed with the app).
-  loader_candidates.insert(loader_candidates.begin(),
-                           rex::filesystem::GetExecutableFolder() / "libMoltenVK.dylib");
-#endif
   loader_candidates.emplace_back(platform::lib_names::kVulkanLoader);
   loader_candidates.emplace_back("libvulkan.dylib");
   loader_candidates.emplace_back("libMoltenVK.dylib");
@@ -161,9 +155,12 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   // #129.
   requested_extensions.emplace("VK_EXT_debug_utils",
                                &vulkan_instance->extensions_.ext_EXT_debug_utils);
-  // #395.
+  // #395. Only MoltenVK needs it (non-conformant implementations); banjo-nx: elsewhere it is not requested, because
+  // RenderDoc's capture layer refuses instances that enable it.
+#if REX_PLATFORM_MAC
   requested_extensions.emplace("VK_KHR_portability_enumeration",
                                &vulkan_instance->extensions_.ext_KHR_portability_enumeration);
+#endif
   if (with_surface) {
     // #1.
     requested_extensions.emplace("VK_KHR_surface", &vulkan_instance->extensions_.ext_KHR_surface);

@@ -34,6 +34,7 @@ class Device {
   /// Resolves a guest-relative path against the device. An empty @p path is
   /// the documented alias for the device root and returns the root entry.
   virtual Entry* ResolvePath(const std::string_view path) = 0;
+  virtual Entry* RefreshPath(const std::string_view path);
 
   virtual const std::string& name() const = 0;
   virtual uint32_t attributes() const = 0;

@@ -53,8 +53,9 @@ extern "C" {
 extern u32 __nx_applet_exit_mode;
 NX_NORETURN void __libnx_exit(int rc);
 void RexSwitchNeonProbe(void);
-void RexSwitchPerfStop(void);
-const char* RexSwitchCodeBlocksReport(void) __attribute__((weak));
+// Port 159 (from fnxf_xiii): the HOME menu's close is held (appletLockExit) until the app's shutdown has run.
+Result appletLockExit(void);
+Result appletUnlockExit(void);
 }
 #endif
 
@@ -62,16 +63,51 @@ const char* RexSwitchCodeBlocksReport(void) __attribute__((weak));
 #include <imgui.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <string_view>
+#include <thread>
 
-REXCVAR_DEFINE_BOOL(window_presenter, true, "UI",
-                    "Attach the emulated GPU's presenter to the window (off when the title presents "
-                    "to the window with its own renderer)");
+#if REX_PLATFORM_SWITCH
+// banjo-nx (2026-10-27): core/threading_switch.cpp (its header clashes with switch.h users).
+extern "C" int RexSwitchInitSystemCore(void);
+extern "C" int RexSwitchEnsureForwarderNpdm(void);
+#endif
+
+// Port 159 (from fnxf_xiii, its note of 2026-10-24): closing from the HOME menu runs the app's own shutdown
+// (OnShutdown: the renderer stops its threads, waits for the GPU's queued work and saves its caches' last batch) on a
+// thread of its own, waited for at most 3 s, before the hard exit. The close is held until then (appletLockExit after
+// the config is read; Horizon still ends the process 15 s after the request). Off: the hard exit at once, as before.
+// Port 559 (me2a-nx): the entry XEX looked for in the game's file system too (a stand-in such as default.xex.lz4b).
+REXCVAR_DEFINE_BOOL(entry_xex_check_vfs, true, "Kernel",
+                    "At start, default.xex is found when the game's file system has it (an installer's stand-in, such as "
+                    "default.xex.lz4b, loads as the game reads it). false: only the plain file in game_data_root, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 565 (fnv-nx, CypherNoodle/FNV-NX at e9e53ce, its rex_app.cpp): the paths were taken from the keys before the
+// config file was loaded, so a game_data_root or update_data_root set in the toml did nothing.
+REXCVAR_DEFINE_BOOL(config_toml_data_roots, true, "Kernel",
+                    "A game_data_root or update_data_root set in the config file is used (the command line's and the "
+                    "application's own are read before the file is). false: the file's two are ignored, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(banjo_switch_close_shutdown, false, "GPU",
+                    "Switch: closing from HOME runs the app's shutdown (at most 3 s: GPU work finished, caches "
+                    "saved) before the process ends")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(gpu_plugin, "", "GPU",
                       "GPU emulation plugin to load at startup (e.g. 'xenos'); empty disables "
                       "GPU emulation")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_STRING(gpu_backend, "any", "GPU",
+                      "Host API of the GPU emulation plugin: 'any' (D3D12 first where compiled), 'd3d12' or 'vulkan'")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// Port 193 (TFU-nx's): sdk/src/core/cvar.cpp, the last LoadConfig parse failure. Declared here, not in rex/cvar.h:
+// that header is in every generated file's include chain, and changing it recompiles the whole game.
+namespace rex::cvar {
+const std::string& LastConfigError();
+}  // namespace rex::cvar
 
 namespace rex {
 
@@ -175,9 +211,46 @@ bool ReXApp::SetupEnvironment() {
   config_path_ = path_config.config_path;
   resolved_defaults_ = std::move(path_config);
 
-  // Load config FIRST so log cvars have final values
+  // Load config FIRST so log cvars have final values. The application's built-in defaults go first; the config
+  // file overrides them key by key. sa2-nx: without a config file, the application's default one is written first,
+  // so the player has a file to edit.
+  if (const std::string_view default_file = DefaultConfigFile();
+      !default_file.empty() && !config_path_.empty() && !std::filesystem::exists(config_path_)) {
+    std::ofstream out(config_path_, std::ios::binary);
+    out.write(default_file.data(), std::streamsize(default_file.size()));
+  }
+  if (const std::string_view built_in = BuiltInConfig(); !built_in.empty())
+    rex::cvar::LoadConfigString(built_in, "built-in defaults");
   if (std::filesystem::exists(config_path_))
     rex::cvar::LoadConfig(config_path_);
+  // Port 565 (fnv-nx; config_toml_data_roots): a data root the config changed (only then: the command line's, or what
+  // OnConfigurePaths made of it, stays otherwise) replaces the one taken above.
+  std::string toml_roots_said;
+  if (REXCVAR_GET(config_toml_data_roots)) {
+    const std::string game_after = REXCVAR_GET(game_data_root);
+    if (!game_after.empty() && game_after != game_data_cvar) {
+      game_data_root_ = game_after;
+      resolved_defaults_.game_data_root = game_data_root_;
+      toml_roots_said += " game_data_root=" + game_after;
+    }
+    const std::string update_after = REXCVAR_GET(update_data_root);
+    if (!update_after.empty() && update_after != update_data_cvar) {
+      update_data_root_ = update_after;
+      resolved_defaults_.update_data_root = update_data_root_;
+      toml_roots_said += " update_data_root=" + update_after;
+    }
+  }
+  OnPostConfig();
+#if REX_PLATFORM_SWITCH
+  // banjo-nx (2026-10-27): the four-core mode's keys as the toml sets them (main read them before the toml was loaded:
+  // the command line's and the defaults only), and the forwarder's NPDM for the toml's program id.
+  RexSwitchInitSystemCore();
+  RexSwitchEnsureForwarderNpdm();
+  // Port 159 (fnxf_xiii): HOME's close held until OnClosing has run the shutdown (banjo_switch_close_shutdown).
+  if (REXCVAR_GET(banjo_switch_close_shutdown) && appletLockExit() != 0) {
+    REXLOG_WARN("Switch: appletLockExit failed: closing from HOME ends the process without its shutdown");
+  }
+#endif
 
   // Late-phase logging
   std::string log_file_cvar = REXCVAR_GET(log_file);
@@ -201,15 +274,17 @@ bool ReXApp::SetupEnvironment() {
 
   OnPostInitLogging();
 
-  if (std::filesystem::exists(config_path_))
-    REXLOG_DEBUG("Loaded config: {}", config_path_.filename().string());
+  // Port 193 (TFU-nx's): said at info level, and a parse failure as an error, so a log always shows which settings ran.
+  if (!rex::cvar::LastConfigError().empty())
+    REXLOG_ERROR("CONFIG NOT LOADED (every setting in it ignored): {}", rex::cvar::LastConfigError());
+  else if (std::filesystem::exists(config_path_))
+    REXLOG_INFO("Loaded config: {}", config_path_.string());
+  else
+    REXLOG_INFO("No config file at {}: defaults", config_path_.string());
+  if (!toml_roots_said.empty())  // port 565
+    REXLOG_INFO("Data roots from the config file (config_toml_data_roots):{}", toml_roots_said);
 
   REXLOG_DEBUG("{} starting", GetName());
-#if REX_PLATFORM_SWITCH
-  if (RexSwitchCodeBlocksReport) {
-    REXLOG_INFO("Switch {}", RexSwitchCodeBlocksReport());
-  }
-#endif
   if (!game_data_root_.empty()) {
     REXLOG_DEBUG("  Game directory: {}", game_data_root_.string());
   }
@@ -228,28 +303,43 @@ bool ReXApp::SetupEnvironment() {
 }
 
 bool ReXApp::ConstructRuntime(const PathConfig& paths) {
-  if (paths.game_data_root.empty()) {
+  PathConfig sanitized_paths = paths;
+#if defined(__SWITCH__)
+  auto strip_sdmc = [](std::filesystem::path& p) {
+    std::string s = p.string();
+    if (s.rfind("sdmc:/", 0) == 0) {
+      p = s.substr(5);
+    }
+  };
+  strip_sdmc(sanitized_paths.game_data_root);
+  strip_sdmc(sanitized_paths.user_data_root);
+  strip_sdmc(sanitized_paths.update_data_root);
+  strip_sdmc(sanitized_paths.cache_root);
+  strip_sdmc(sanitized_paths.metadata_root);
+#endif
+  if (sanitized_paths.game_data_root.empty()) {
     auto msg = std::string("--game_data_root was not provided.");
     REXLOG_ERROR("{}", msg);
     rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, msg);
     return false;
   }
-  if (!std::filesystem::is_directory(paths.game_data_root)) {
-    auto msg = fmt::format("--game_data_root does not exist: {}", paths.game_data_root.string());
+  std::error_code ec;
+  if (!std::filesystem::is_directory(sanitized_paths.game_data_root, ec)) {
+    auto msg = fmt::format("--game_data_root does not exist: {}", sanitized_paths.game_data_root.string());
     REXLOG_ERROR("{}", msg);
     rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, msg);
     return false;
   }
 
-  game_data_root_ = paths.game_data_root;
-  user_data_root_ = paths.user_data_root;
-  update_data_root_ = paths.update_data_root;
-  cache_root_ = paths.cache_root;
-  metadata_root_ = paths.metadata_root;
+  game_data_root_ = sanitized_paths.game_data_root;
+  user_data_root_ = sanitized_paths.user_data_root;
+  update_data_root_ = sanitized_paths.update_data_root;
+  cache_root_ = sanitized_paths.cache_root;
+  metadata_root_ = sanitized_paths.metadata_root;
 
   runtime_ =
-      std::make_unique<rex::Runtime>(paths.game_data_root, paths.user_data_root,
-                                     paths.update_data_root, paths.cache_root, paths.metadata_root);
+      std::make_unique<rex::Runtime>(sanitized_paths.game_data_root, sanitized_paths.user_data_root,
+                                     sanitized_paths.update_data_root, sanitized_paths.cache_root, sanitized_paths.metadata_root);
   runtime_->set_app_context(&app_context());
 
   // Window and ImGui drawer already exist from SetupPresentation; publish them
@@ -279,6 +369,9 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
     auto* input_sys = static_cast<rex::input::InputSystem*>(runtime_->input_system());
     if (input_sys) {
       input_sys->SetActiveCallback([this]() {
+        // blur-nx (2026-11-18): an application's full-screen menu (the game menu) owns every button while it is up.
+        if (rex::ui::GameInputBlocked())
+          return false;
         if (!debug_overlay_ && !console_overlay_ && !settings_overlay_ && !achievements_overlay_)
           return true;
 #if REX_PLATFORM_SWITCH
@@ -308,7 +401,20 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
     std::string host_tail{tail};
     std::replace(host_tail.begin(), host_tail.end(), '\\', '/');
     auto xex_host = paths.game_data_root / host_tail;
-    if (!std::filesystem::is_regular_file(xex_host)) {
+    // Port 559 (me2a-nx v1.0.2, JohnJames29/ME2A-NX's source of 2026-12-04): the game's file system answers too, as
+    // LoadXexImage below reads the image through it: an installer's stand-in (default.xex.lz4b, rex/filesystem/
+    // lz4_blocks.h) loads, but the host file alone was looked for and the start stopped here. entry_xex_check_vfs false:
+    // the host file only, as before.
+    std::error_code xex_ec;
+    bool found = std::filesystem::is_regular_file(xex_host, xex_ec);
+    if (!found && REXCVAR_GET(entry_xex_check_vfs) && runtime_ && runtime_->file_system()) {
+      found = runtime_->file_system()->ResolvePath(xex_image) != nullptr;
+      if (found) {
+        REXLOG_INFO("Entrypoint XEX {}: no {} on the host, the game's file system has it (a stand-in)", xex_image,
+                    xex_host.string());
+      }
+    }
+    if (!found) {
       auto msg = fmt::format("Entrypoint XEX not found: {}", xex_host.string());
       REXLOG_ERROR("{}", msg);
       rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, msg);
@@ -356,7 +462,7 @@ bool ReXApp::SetupPresentation() {
   OnPreSetup(config_);
 
   if (!config_.graphics && !config_.gpu_plugin.empty()) {
-    config_.graphics = rex::system::LoadGpuPlugin(config_.gpu_plugin);
+    config_.graphics = rex::system::LoadGpuPlugin(config_.gpu_plugin, REXCVAR_GET(gpu_backend));
     if (!config_.graphics) {
       // Fatal by design: no silent headless fallback.
       auto msg =
@@ -411,11 +517,7 @@ bool ReXApp::SetupPresentation() {
         SetupOverlays(presenter, immediate_drawer_.get());
       }
     }
-    // A window has one surface on Android: a title that presents to the window itself (GTA V's
-    // native renderer under gpu_skip_rendering) needs the emulated presenter kept off it.
-    if (REXCVAR_GET(window_presenter)) {
-      window_->SetPresenter(presenter);
-    }
+    window_->SetPresenter(presenter);
   } else if (!graphics_system) {
     // Detached mode: the app brings its own renderer and drives its own paint
     // loop. ReXApp owns the returned drawer via immediate_drawer_.
@@ -566,6 +668,26 @@ void ReXApp::OnClosing(ui::UIEvent& e) {
   if (runtime_ && runtime_->kernel_state()) {
     runtime_->kernel_state()->TerminateTitle();
   }
+  // Port 159 (from fnxf_xiii, banjo_switch_close_shutdown): the app's own shutdown first, which the hard exit below
+  // skips (the process ended with GPU work in flight and the shader cache's last batch unwritten). On a thread of its
+  // own, waited for at most 3 s: a shutdown that runs into the deadlock below is left behind.
+  if (REXCVAR_GET(banjo_switch_close_shutdown)) {
+    static std::atomic<bool> app_shutdown_done{false};
+    auto* worker = new std::thread([this]() {
+      OnShutdown();
+      app_shutdown_done.store(true, std::memory_order_release);
+    });
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!app_shutdown_done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < give_up)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (app_shutdown_done.load(std::memory_order_acquire)) {
+      worker->join();
+      delete worker;
+      REXLOG_INFO("App shutdown done.");
+    } else {
+      REXLOG_WARN("App shutdown still running after 3 s: exiting without it.");  // the thread is left (never joined)
+    }
+  }
   // Hard-exit rather than run subsystem teardown, which can deadlock on a host
   // lock still held by a straggler TerminateTitle left running. Flush (not
   // ShutdownLogging, which frees loggers a straggler may still use); the OS
@@ -580,7 +702,9 @@ void ReXApp::OnClosing(ui::UIEvent& e) {
   // occurred"): with __nx_applet_exit_mode = 1, libnx closes the services and
   // sends ISelfController::Exit. See windowed_app_main_switch.cpp.
   std::fflush(nullptr);
-  RexSwitchPerfStop();
+  if (REXCVAR_GET(banjo_switch_close_shutdown)) {
+    appletUnlockExit();  // port 159: locked after the config was read
+  }
   __nx_applet_exit_mode = 1;
   __libnx_exit(0);
 #else
@@ -679,8 +803,12 @@ void ReXApp::OnDestroy() {
     window_->RemoveInputListener(this);
     window_->RemoveListener(this);
   }
-  window_.reset();
+  // peggle1-nx (2026-10-21): the runtime first, while the window is still alive. Its input system's keyboard/mouse
+  // driver detaches from the window in its destructor (MnkInputDriver::DetachFromWindow); with the window gone first
+  // that touched a destroyed window and threw std::system_error ("Invalid argument") out of a destructor: a
+  // std::terminate crash log at every exit on the console.
   runtime_.reset();
+  window_.reset();
 }
 
 void ReXApp::SetGuestFrameStats(ui::DebugOverlayDialog::FrameStatsProvider provider) {

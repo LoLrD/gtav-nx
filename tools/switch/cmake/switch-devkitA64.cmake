@@ -1,5 +1,3 @@
-# Based on the toolchain file of the reference ReXGlue Switch port by StevensND (GPL-3.0): a generic devkitA64 + libnx
-# toolchain for ReXGlue Switch builds, with no game-specific code.
 # Nintendo Switch / libnx cross toolchain for devkitPro devkitA64.
 #
 # Based on skate3recomp-nx's toolchain, which builds a ReXGlue title for Switch.
@@ -22,11 +20,13 @@ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 set(REXGLUE_PLATFORM_SWITCH ON CACHE BOOL "Build rexglue for Nintendo Switch/libnx")
 set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "Tracy is unavailable on Switch" FORCE)
 set(REXGLUE_ENABLE_PERF_COUNTERS OFF CACHE BOOL "No perf counters on Switch" FORCE)
-set(REXGLUE_USE_VULKAN OFF CACHE BOOL "The title draws through deko3d" FORCE)
+set(REXGLUE_USE_VULKAN ON CACHE BOOL "NVK" FORCE)
 set(REXGLUE_USE_D3D12 OFF CACHE BOOL "No D3D12 on Switch" FORCE)
 
 if(NOT DEFINED DEVKITPRO)
-    if(DEFINED ENV{DEVKITPRO})
+    # renut-ultimate (2026-11-20, port 194; TFU-nx's): devkitPro's Windows installer sets DEVKITPRO to its MSYS2 form
+    # (/opt/devkitpro), which CMake on Windows cannot open; there the Windows folder is used.
+    if(DEFINED ENV{DEVKITPRO} AND NOT (CMAKE_HOST_WIN32 AND "$ENV{DEVKITPRO}" MATCHES "^/"))
         set(DEVKITPRO "$ENV{DEVKITPRO}" CACHE PATH "devkitPro root")
     elseif(CMAKE_HOST_WIN32 AND EXISTS "C:/devkitPro")
         set(DEVKITPRO "C:/devkitPro" CACHE PATH "devkitPro root")
@@ -72,17 +72,31 @@ set(_SWITCH_SPECS_SOURCE "${DEVKITPRO}/libnx/switch.specs")
 if(NOT EXISTS "${_SWITCH_SPECS_SOURCE}")
     message(FATAL_ERROR "libnx linker specs not found: ${_SWITCH_SPECS_SOURCE}")
 endif()
+set(_SWITCH_LD_SOURCE "${DEVKITPRO}/libnx/switch.ld")
+file(READ "${_SWITCH_LD_SOURCE}" _SWITCH_LD_STOCK)
+string(REPLACE
+    "KEEP (*(.crt0))"
+    "KEEP (*(.crt0))\n\t\tKEEP (*(.text.rex_exception_entry))"
+    _SWITCH_LD_CONTENT
+    "${_SWITCH_LD_STOCK}")
+if(_SWITCH_LD_CONTENT STREQUAL _SWITCH_LD_STOCK)
+    message(FATAL_ERROR "no KEEP (*(.crt0)) to place the exception entry after in ${_SWITCH_LD_SOURCE}")
+endif()
+set(_SWITCH_LD_CONFIGURED "${CMAKE_BINARY_DIR}/switch.ld")
+file(WRITE "${_SWITCH_LD_CONFIGURED}" "${_SWITCH_LD_CONTENT}")
+string(REPLACE " " "\\ " _SWITCH_LD_SPEC_PATH "${_SWITCH_LD_CONFIGURED}")
 file(READ "${_SWITCH_SPECS_SOURCE}" _SWITCH_SPECS_CONTENT)
 string(REPLACE
     "%:getenv(DEVKITPRO /libnx/switch.ld)"
-    "${DEVKITPRO}/libnx/switch.ld"
+    "${_SWITCH_LD_SPEC_PATH}"
     _SWITCH_SPECS_CONTENT
     "${_SWITCH_SPECS_CONTENT}")
 set(_SWITCH_SPECS_CONFIGURED "${CMAKE_BINARY_DIR}/switch.specs")
 file(WRITE "${_SWITCH_SPECS_CONFIGURED}" "${_SWITCH_SPECS_CONTENT}")
 # --allow-multiple-definition: NVK's Rust static libraries each bundle the Rust
 # runtime.
-set(CMAKE_EXE_LINKER_FLAGS_INIT "-specs=${_SWITCH_SPECS_CONFIGURED} -Wl,--gc-sections -Wl,--allow-multiple-definition -Wl,--no-relax")
+# banjo-nx: quoted, the build folder may contain spaces ("D:/Banjo kazooie port/...").
+set(CMAKE_EXE_LINKER_FLAGS_INIT "\"-specs=${_SWITCH_SPECS_CONFIGURED}\" -Wl,--gc-sections -Wl,--allow-multiple-definition -Wl,--no-relax")
 set(CMAKE_DL_LIBS "")
 
 include_directories(SYSTEM

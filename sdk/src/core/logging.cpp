@@ -12,12 +12,20 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#ifdef _WIN32
+#include <share.h>  // _fsopen (WriterFileSink)
+#endif
 #include <filesystem>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include <spdlog/async.h>
+#include <spdlog/sinks/base_sink.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
@@ -27,8 +35,12 @@
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/platform/env.h>
+#include <rex/sys_counters.h>
+#include <rex/thread.h>
 
-#include "log_nonblocking.h"
+#if REX_PLATFORM_SWITCH
+#include "threading_switch.h"
+#endif
 
 #ifdef __SWITCH__
 #include <arpa/inet.h>
@@ -37,6 +49,8 @@
 #include <unistd.h>
 #include <switch.h>
 #include <spdlog/sinks/base_sink.h>
+// blur-nx (2026-11-18): sdk/src/ui/switch_crash_hooks.c's (weak: an executable without the crash hooks has none).
+extern "C" __attribute__((weak)) void RexSwitchStderrToFile(int on);
 #endif
 
 #if REX_PLATFORM_WIN32
@@ -47,7 +61,7 @@
 
 REXCVAR_DEFINE_STRING(log_network, "", "Log",
                       "Switch: also send every log line (and stdout/stderr, e.g. NVK's messages) over TCP to this "
-                      "host:port, for watching a run live (e.g. 192.168.1.76:28771). Empty = off");
+                      "host:port, for watching a run live (e.g. YOUR_PC_IP:28771). Empty = off");
 REXCVAR_DEFINE_STRING(log_level, "info", "Log",
                       "Global log level: trace, debug, info, warn, error, critical, off")
     .allowed({"trace", "debug", "info", "warn", "error", "critical", "off"});
@@ -125,43 +139,35 @@ REXCVAR_DEFINE_INT32(log_async_queue, 8192, "Log", "Messages that fit in the asy
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 /*
- * log_nonblocking: the log file without any SD card access (or lock) on the threads that log.
+ * log_file_writer: the file log is written by a thread of its own (WriterFileSink below). From futari-nx
+ * (2026-10-07), adopted by banjo-nx unchanged.
  *
- * Measured with stack sampling in a Feros firefight: the "GPU ring native" thread spent ~14 % of
- * its time in frames over 45 ms inside spdlog -> rotating_file_sink -> fwrite/fflush ->
- * fsdev_write/fsdev_seek, at only ~27 lines/s (warn lines flush, flush_on(warn)).
+ * futari-nx console run of 2026-10-07 (every CPU enhancement on): one frame of 1,022 ms and one of 277 ms
+ * came exactly while the ring thread wrote its 10-second report (~40 lines). Each line took 50-150 ms
+ * while the game was streaming its music from the same SD card. During those frames the profiler caught
+ * the ring thread inside fsdev_write, under spdlog's file sink, in 84-92 % of its samples, with the game
+ * thread waiting for the ring. newlib's FILE buffer is 1 KB, so almost every long line became an SD write
+ * of its own, made by whichever thread logged it. flush_level warn and the 1 s periodic flush do not
+ * prevent that: those writes come from the full 1 KB buffer, not from a flush.
  *
- * With it on, the file sink is replaced by log_nonblocking.cpp: the logging thread formats the
- * line and copies it into a lock-free in-memory ring (log_nonblocking_buffer_kb); a writer thread
- * created with threadCreate at an explicit priority (log_nonblocking_priority) and off core 2 writes
- * it in large batches every log_nonblocking_interval_ms, with one fflush per batch. A full ring
- * drops lines and the writer logs how many. FlushLogging() and the crash handler drain it
- * synchronously. Unlike log_async it never blocks the caller. Replaces log_async when both are set.
+ * With this sink the logging thread only formats the line and appends it to a memory buffer: a copy under
+ * the sink's mutex, a few microseconds. The writer thread (priority 0x3B on the Switch, the time-sliced
+ * band, see log_async) writes the whole buffer in one go once a second, or sooner when 64 KB pile up or a
+ * warning or worse asks for a flush. Unlike log_async, nothing can block the logging thread. When the
+ * writer cannot keep up, lines past log_file_writer_buffer_kb are dropped and counted, and the count goes
+ * into the log once the writer catches up. FlushLogging (crash handlers, exit) still writes everything
+ * before it returns. A Switch fatal error appends the lines not yet written to rex_crash.log
+ * (RexLogUnwrittenTail).
  */
-REXCVAR_DEFINE_BOOL(log_nonblocking, false, "Log",
-                    "Write the log file from a dedicated writer thread through a lock-free in-memory ring: "
-                    "threads that log never touch the SD card or wait; a full ring drops lines (counted in "
-                    "the log)")
+REXCVAR_DEFINE_BOOL(log_file_writer, true, "Log",
+                    "Write the file log from a thread of its own: the logging thread only copies the line to "
+                    "memory and never waits for the disk (false = spdlog's synchronous rotating file sink)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_INT32(log_nonblocking_buffer_kb, 2048, "Log",
-                     "Size of the non-blocking log ring in KB (rounded up to a power of two)")
-    .range(256, 16384)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-
-REXCVAR_DEFINE_INT32(log_nonblocking_interval_ms, 250, "Log",
-                     "Non-blocking log: the writer thread writes a batch this often (earlier on a flush request "
-                     "such as a warn line, or when the ring is half full)")
-    .range(20, 2000)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-
-REXCVAR_DEFINE_INT32(log_nonblocking_priority, 0x2C, "Log",
-                     "Switch: Horizon priority of the non-blocking log writer thread (lower = more urgent). "
-                     "0x2C (default since 2026-10-08) is below the audio output and XMA threads (0x2B), so a "
-                     "log batch can never delay them, at the level of presentation and ring and above the game "
-                     "(0x3B). The writer never blocks a logging thread: if it is starved the ring fills and "
-                     "lines are dropped and counted. 0x2A was the first value (above audio)")
-    .range(0x1C, 0x3B)
+REXCVAR_DEFINE_INT32(log_file_writer_buffer_kb, 4096, "Log",
+                     "log_file_writer: lines waiting for the writer thread beyond this many KB are dropped "
+                     "(and counted), never waited for")
+    .range(64, 65536)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex {
@@ -177,6 +183,187 @@ bool g_early_initialized = false;
 bool g_initialized = false;
 std::mutex g_mutex;
 LogConfig g_config;
+
+// log_file_writer (see the cvar): the rotating file log, written by a thread of its own. The logging thread
+// formats the line and copies it to pending_; the writer thread swaps pending_ for an empty buffer and writes
+// it with one fwrite. Rotation works like spdlog's rotating_file_sink (base.N.log, oldest dropped), but per
+// batch instead of per line.
+class WriterFileSink final : public spdlog::sinks::base_sink<std::mutex> {
+ public:
+  // nullptr when the file cannot be opened (the caller falls back to spdlog's sink, which reports the error).
+  static std::shared_ptr<WriterFileSink> Open(const std::string& path, size_t max_size, size_t max_files,
+                                              size_t buffer_limit) {
+    std::error_code ec;
+    const auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty())
+      std::filesystem::create_directories(parent, ec);
+    std::FILE* file = OpenFile(path, "ab");
+    if (!file)
+      return nullptr;
+    return std::shared_ptr<WriterFileSink>(new WriterFileSink(path, file, max_size, max_files, buffer_limit));
+  }
+
+  ~WriterFileSink() override {
+    {
+      std::lock_guard lock(mutex_);
+      stop_ = true;
+    }
+    wake_.notify_one();
+    if (writer_.joinable())
+      writer_.join();
+    if (file_)
+      std::fclose(file_);
+  }
+
+  // Everything logged so far, written and flushed before it returns (FlushLogging: crash handlers, exit). Gives up
+  // after 2 s when the writer is stuck in the disk, or the crash happened on the writer while it held the file.
+  void WriteNow() {
+    if (std::this_thread::get_id() == writer_.get_id())
+      return;  // a crash inside the writer itself
+    for (int i = 0; i < 2000; ++i) {  // try_lock in a loop: no timed mutex on every platform
+      if (io_mutex_.try_lock()) {
+        std::lock_guard io(io_mutex_, std::adopt_lock);
+        WriteBatch();
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+
+  // For a fatal error: up to 'cap' bytes of the newest lines not written yet, without waiting for any lock.
+  size_t UnwrittenTail(char* out, size_t cap) {
+    std::unique_lock lock(mutex_, std::try_to_lock);
+    if (!lock.owns_lock() || cap == 0)
+      return 0;
+    const size_t n = std::min(cap, pending_.size());
+    std::memcpy(out, pending_.data() + pending_.size() - n, n);
+    return n;
+  }
+
+ protected:
+  // The logging thread, with mutex_ held: a copy to memory, never any I/O.
+  void sink_it_(const spdlog::details::log_msg& msg) override {
+    spdlog::memory_buf_t text;
+    formatter_->format(msg, text);
+    if (pending_.size() + text.size() > buffer_limit_) {
+      ++dropped_;
+      return;
+    }
+    pending_.append(text.data(), text.size());
+    if (pending_.size() >= kBatch)
+      wake_.notify_one();
+  }
+  // flush_on (warn and worse) and the periodic flush only wake the writer.
+  void flush_() override {
+    flush_wanted_ = true;
+    wake_.notify_one();
+  }
+
+ private:
+  static constexpr size_t kBatch = 64 * 1024;
+
+  // Like spdlog's file_helper: on Windows other programs may read (and delete) the log while the game runs.
+  static std::FILE* OpenFile(const std::string& path, const char* mode) {
+#if REX_PLATFORM_WIN32
+    return _fsopen(path.c_str(), mode, _SH_DENYNO);
+#else
+    return std::fopen(path.c_str(), mode);
+#endif
+  }
+
+  WriterFileSink(std::string path, std::FILE* file, size_t max_size, size_t max_files, size_t buffer_limit)
+      : path_(std::move(path)), file_(file), max_size_(max_size), max_files_(max_files),
+        buffer_limit_(buffer_limit) {
+    std::setvbuf(file_, nullptr, _IOFBF, kBatch);  // a batch is one SD write, not one per KB
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path_, ec);
+    file_size_ = ec ? 0 : static_cast<size_t>(size);
+    pending_.reserve(kBatch * 2);
+    batch_.reserve(kBatch * 2);
+    writer_ = std::thread([this] { Run(); });
+  }
+
+  void Run() {
+    rex::thread::set_current_thread_name("Log writer");
+#if REX_PLATFORM_SWITCH
+    // Not above the guests: the writer must never take a core from the ring, audio or presentation threads.
+    RexSwitchSetCurrentThreadPriority(REX_SWITCH_PRIO_GUEST);
+#endif
+    for (;;) {
+      bool stop;
+      {
+        std::unique_lock lock(mutex_);
+        wake_.wait_for(lock, std::chrono::seconds(1),
+                       [this] { return stop_ || flush_wanted_ || pending_.size() >= kBatch; });
+        stop = stop_;
+      }
+      {
+        std::lock_guard io(io_mutex_);
+        WriteBatch();
+      }
+      if (stop)
+        return;
+    }
+  }
+
+  // io_mutex_ held. The swap is done under io_mutex_ too, so batches reach the file in order.
+  void WriteBatch() {
+    uint64_t dropped;
+    {
+      std::lock_guard lock(mutex_);
+      batch_.swap(pending_);
+      flush_wanted_ = false;
+      dropped = dropped_;
+      dropped_ = 0;
+    }
+    if (dropped)
+      batch_ += fmt::format("[log] {} lines dropped: the log writer thread fell behind (log_file_writer_buffer_kb)\n",
+                            dropped);
+    if (batch_.empty() || !file_)
+      return;
+    if (file_size_ > 0 && file_size_ + batch_.size() > max_size_)
+      Rotate();
+    if (file_) {
+      std::fwrite(batch_.data(), 1, batch_.size(), file_);
+      std::fflush(file_);
+      file_size_ += batch_.size();
+    }
+    batch_.clear();
+  }
+
+  // spdlog's rotating_file_sink::rotate_: base.log -> base.1.log -> ... -> base.<max_files>.log (dropped).
+  void Rotate() {
+    std::fclose(file_);
+    file_ = nullptr;
+    std::error_code ec;
+    for (size_t i = max_files_; i > 0; --i) {
+      const auto src = spdlog::sinks::rotating_file_sink_mt::calc_filename(path_, i - 1);
+      if (!std::filesystem::exists(src, ec))
+        continue;
+      const auto target = spdlog::sinks::rotating_file_sink_mt::calc_filename(path_, i);
+      std::filesystem::remove(target, ec);
+      std::filesystem::rename(src, target, ec);
+    }
+    file_ = OpenFile(path_, "wb");
+    if (file_)
+      std::setvbuf(file_, nullptr, _IOFBF, kBatch);
+    file_size_ = 0;
+  }
+
+  const std::string path_;
+  std::FILE* file_;
+  const size_t max_size_, max_files_, buffer_limit_;
+  size_t file_size_ = 0;
+  std::string pending_;  // mutex_
+  std::string batch_;    // io_mutex_
+  uint64_t dropped_ = 0;  // mutex_
+  bool flush_wanted_ = false, stop_ = false;  // mutex_
+  std::condition_variable wake_;
+  std::mutex io_mutex_;
+  std::thread writer_;
+};
+
+std::shared_ptr<WriterFileSink> g_file_writer;  // the same sink as g_file_sink when log_file_writer is on
 
 std::filesystem::path NextSequentialLogPath(const std::filesystem::path& logs_dir,
                                             std::string_view app_name) {
@@ -293,9 +480,6 @@ spdlog::level::level_enum ResolveCategoryLevel(const std::string& name) {
 // true once the spdlog thread pool is up (see log_async).
 bool g_async_ready = false;
 
-// true when g_file_sink is the non-blocking sink (log_nonblocking).
-bool g_file_sink_nonblocking = false;
-
 // Create a logger and register it
 std::shared_ptr<spdlog::logger> CreateCategoryLogger(const std::string& name) {
   auto sinks = BuildCategorySinks(name);
@@ -398,27 +582,31 @@ void InitLogging(const LogConfig& config) {
                                           : std::filesystem::path(config.log_dir);
     resolved_path = NextSequentialLogPath(log_dir, config.app_name).string();
   }
-  if (!resolved_path.empty() && REXCVAR_GET(log_nonblocking)) {
-    log_nb::NonblockingFileSinkOptions opts;
-    opts.path = resolved_path;
-    opts.max_file_bytes = static_cast<size_t>(REXCVAR_GET(log_max_file_size_mb)) * 1024 * 1024;
-    opts.max_files = static_cast<size_t>(REXCVAR_GET(log_max_files));
-    opts.ring_bytes = static_cast<size_t>(REXCVAR_GET(log_nonblocking_buffer_kb)) * 1024;
-    opts.interval_ms = static_cast<uint32_t>(REXCVAR_GET(log_nonblocking_interval_ms));
-    opts.writer_priority = REXCVAR_GET(log_nonblocking_priority);
-    // Cores 0-1: core 2 is the one masseffect_exclusive_core gives to the game's main thread.
-    opts.writer_core_mask = 0x3;
-    if (auto sink = log_nb::CreateNonblockingFileSink(opts)) {
-      sink->set_level(spdlog::level::trace);
-      sink->set_pattern(config.file_pattern);
-      g_file_sink = sink;
-      g_file_sink_nonblocking = true;
+  // katamari-nx (2026-11-02, the user: "turn off all logging besides crash logging"): with every level off no file is
+  // made (an empty log a run, and the writer thread's buffer). rex_crash.log and the crash hooks' rex_stderr.log are
+  // written by the crash handler, not by this logger.
+  const bool every_level_off =
+      config.default_level == spdlog::level::off &&
+      std::all_of(config.category_levels.begin(), config.category_levels.end(),
+                  [](const auto& category) { return category.second == spdlog::level::off; });
+  if (every_level_off)
+    resolved_path.clear();
+#ifdef __SWITCH__
+  // blur-nx (2026-11-18): stderr to logs/rex/rex_stderr.log only when something is logged; with every level off it
+  // stays in memory and only a crash report carries it (sdk/src/ui/switch_crash_hooks.c).
+  if (RexSwitchStderrToFile) RexSwitchStderrToFile(every_level_off ? 0 : 1);
+#endif
+  if (!resolved_path.empty()) {
+    const size_t max_size = static_cast<size_t>(REXCVAR_GET(log_max_file_size_mb)) * 1024 * 1024;
+    const size_t max_files = static_cast<size_t>(REXCVAR_GET(log_max_files));
+    spdlog::sink_ptr sink;
+    if (REXCVAR_GET(log_file_writer)) {
+      g_file_writer = WriterFileSink::Open(resolved_path, max_size, max_files,
+                                           static_cast<size_t>(REXCVAR_GET(log_file_writer_buffer_kb)) * 1024);
+      sink = g_file_writer;
     }
-  }
-  if (!resolved_path.empty() && !g_file_sink) {
-    auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-        resolved_path, static_cast<size_t>(REXCVAR_GET(log_max_file_size_mb)) * 1024 * 1024,
-        static_cast<size_t>(REXCVAR_GET(log_max_files)), false);
+    if (!sink)
+      sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(resolved_path, max_size, max_files, false);
     sink->set_level(spdlog::level::trace);
     sink->set_pattern(config.file_pattern);
     g_file_sink = sink;
@@ -440,7 +628,7 @@ void InitLogging(const LogConfig& config) {
 
   // The spdlog pool, before the loggers are rebuilt (see log_async). A single thread: log lines have to
   // keep their usual order.
-  if (REXCVAR_GET(log_async) && !g_file_sink_nonblocking && !g_async_ready) {
+  if (REXCVAR_GET(log_async) && !g_async_ready) {
     spdlog::init_thread_pool(static_cast<size_t>(REXCVAR_GET(log_async_queue)), 1);
     g_async_ready = true;
   }
@@ -469,20 +657,6 @@ void InitLogging(const LogConfig& config) {
   int flush_interval = REXCVAR_GET(log_flush_interval);
   if (flush_interval > 0)
     spdlog::flush_every(std::chrono::seconds(flush_interval));
-
-  // Straight to the default logger ("core"): the REXLOG macros could re-enter g_mutex, held here.
-  if (auto* core_logger = spdlog::default_logger_raw()) {
-    if (g_file_sink_nonblocking) {
-      core_logger->info("[log] non-blocking file log: ring {} KB, batch every {} ms, writer priority 0x{:X}, "
-                        "cores 0-1{}",
-                        REXCVAR_GET(log_nonblocking_buffer_kb), REXCVAR_GET(log_nonblocking_interval_ms),
-                        REXCVAR_GET(log_nonblocking_priority),
-                        REXCVAR_GET(log_async) ? " (log_async ignored)" : "");
-    } else if (REXCVAR_GET(log_nonblocking) && !resolved_path.empty()) {
-      core_logger->warn("[log] log_nonblocking: the non-blocking sink could not start; using the synchronous "
-                        "file sink");
-    }
-  }
 }
 
 void InitLogging(const char* log_file, spdlog::level::level_enum level) {
@@ -500,13 +674,15 @@ void ShutdownLogging() {
   for (auto& entry : g_registry)
     if (entry.logger)
       entry.logger->flush();
+  if (g_file_writer)
+    g_file_writer->WriteNow();
 
   spdlog::shutdown();  // also joins the async pool thread
   g_async_ready = false;
-  g_file_sink_nonblocking = false;
   g_registry.clear();
   g_console_sink.reset();
   g_file_sink.reset();
+  g_file_writer.reset();
   g_early_sink.reset();
   g_extra_sinks.clear();
   g_initialized = false;
@@ -518,10 +694,8 @@ void FlushLogging() {
   for (auto& entry : g_registry)
     if (entry.logger)
       entry.logger->flush();
-  // The non-blocking sink's flush() only wakes its writer; an explicit flush (orderly exit) must leave
-  // everything in the file, so drain it from this thread.
-  if (g_file_sink_nonblocking)
-    log_nb::DrainNonblockingFileSink();
+  if (g_file_writer)
+    g_file_writer->WriteNow();  // flush() above only wakes the writer thread
 }
 
 LogCategoryId RegisterLogCategory(const char* name) {
@@ -586,6 +760,7 @@ std::span<const LogCategoryEntry> GetAllCategories() {
 }
 
 spdlog::logger* GetLoggerRaw(LogCategoryId category) {
+  REX_SYS_CENSUS(rex::syscount::kCensusLogCall, 1);
   if (!g_initialized && !g_early_initialized)
     InitLoggingEarly();
   if (category.id < g_registry.size()) {
@@ -791,3 +966,10 @@ std::map<std::string, std::string> ParseCategoryLevelsFromConfig(
 }
 
 }  // namespace rex
+
+// log_file_writer: the newest lines the writer thread has not written yet, for the Switch fatal-error report
+// (exception_handler_switch.cpp appends them to rex_crash.log). Takes no lock it would have to wait for.
+extern "C" size_t RexLogUnwrittenTail(char* out, size_t cap) {
+  auto writer = rex::g_file_writer;
+  return writer ? writer->UnwrittenTail(out, cap) : 0;
+}

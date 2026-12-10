@@ -10,68 +10,154 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
-#include <cmath>
+#include <bit>
+#include <cctype>
+#include <cmath>  // port 195: input_stick_deadzone
+#include <chrono>  // sasrt-nx (2026-11-03, input_switch_disconnect_grace_ms; port 52)
 #include <cstdio>
 #include <cstring>
 #include <vector>
 #include <string>
 #include <tuple>
+#include <atomic>
+#include <condition_variable>  // blur-nx (2026-11-17, audit #6): the rumble thread
+#include <mutex>
 
 #include <rex/chrono/clock.h>
+#include <rex/input/right_stick_throttle_rule.h>  // port 540
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/ui/keybinds.h>
 #include <rex/ui/ui_event.h>
 #include <rex/ui/virtual_key.h>
+#include <rex/input/rumble_shaper.h>  // port 543
 
 #include <switch.h>
 
-// Face buttons (1.0.1). By default each Switch button acts as the Xbox 360 button with the same
-// letter: A accepts and B goes back, as in other Switch games. With true they go by position, as on
-// an Xbox pad: the bottom one (B on the Switch) acts as A, the mapping of 1.0.0. It applies at once;
-// the settings menu reads it too (window_switch.cpp).
-REXCVAR_DEFINE_BOOL(input_xbox_layout, false, "Input",
-                    "Face buttons by position, as on an Xbox pad (the bottom button, B, acts as A). "
-                    "false = by letter: A accepts and B goes back");
+// banjo-nx (2026-10-21, the user's request "copy SA2"): this file is sa2-nx's driver as of 2026-10-20 (credit:
+// sa2-nx): per-player button maps (input_p1_* / input_p2_*), the Xbox 360 layout by position by default, the
+// handheld and players No1-No4 as separate controllers, single Joy-Cons held sideways and the controller applet
+// (L+R+ZR). Banjo's previous driver merged the handheld with No1 and went by letter.
 
-// Route recording for unattended test runs: the game's own pad input, written and played back here.
-// MINUS on pad 1 marks the start (and, while recording, the end), so the load time before the route does not
-// matter; the game does not see MINUS while either is set. Lines: "ms<TAB>npad buttons (hex)<TAB>lx ly rx ry".
-REXCVAR_DEFINE_STRING(input_record, "", "Input",
-                      "Record pad 1 to this file (e.g. sdmc:/switch/masseffect-nx/route.tsv) between two MINUS presses");
-REXCVAR_DEFINE_STRING(input_play, "", "Input",
-                      "Play this recorded file (input_record) back as pad 1, starting at the next MINUS press");
+// Face buttons. By position (the default since 2026-10-07, the user's choice): as on the Xbox 360 pad the game was
+// made for, the bottom button (B on Switch controllers) acts as A, the right one (A) as B, the left one (Y) as X and
+// the top one (X) as Y. false = by letter (the Switch's A acts as A), as in other Switch games. It applies at once;
+// the settings menu reads it too (window_switch.cpp). input_p1_* ... input_p4_* below override single buttons.
+REXCVAR_DEFINE_BOOL(input_xbox_layout, true, "Input",
+                    "Face buttons by position, as on an Xbox 360 pad (the bottom button, B, acts as A). "
+                    "false = by letter: the Switch's A acts as A");
 
-// Touch screen (experimental, docs/touchscreen.md). The panel only reports touches in handheld mode;
-// docked it reports nothing, so all of this is idle there. Everything is turned into pad 1 XInput
-// state in Poll: a one-finger drag turns the camera (right stick), a short tap inside the dialogue
-// band (option texts) pushes the left stick towards the tapped slot and then presses A.
-REXCVAR_DEFINE_BOOL(input_touch, true, "Input",
-                    "Experimental touch screen input (handheld only). false = touches are ignored");
-REXCVAR_DEFINE_BOOL(input_touch_camera, true, "Input",
-                    "One-finger drag moves the right stick (camera); band touches become drags once they move");
-REXCVAR_DEFINE_BOOL(input_touch_dialogue, true, "Input",
-                    "Short tap in the dialogue band: left stick to the tapped slot (side + row), then A");
-REXCVAR_DEFINE_BOOL(input_touch_dialogue_confirm, true, "Input",
-                    "Dialogue tap also presses A after the stick push. false = only the stick push");
-REXCVAR_DEFINE_BOOL(input_touch_debug, false, "Input",
-                    "Log every touch gesture and dialogue tap (position, angle, slot)");
-REXCVAR_DEFINE_BOOL(input_rumble_dynamic, true, "Input",
-                    "Rumble: the Joy-Con frequency follows the Xbox motor speed (and weak values are lifted), as an "
-                    "eccentric motor does; false = fixed 160/320 Hz, only the strength changes");
-REXCVAR_DEFINE_DOUBLE(input_touch_camera_sensitivity, 4.0, "Input",
-                      "Touch camera: full right stick at 1000/sensitivity screen pixels per second of finger speed");
-REXCVAR_DEFINE_DOUBLE(input_touch_camera_deadzone, 20.0, "Input",
-                      "Touch camera: finger speeds below this many pixels per second give no stick");
-REXCVAR_DEFINE_INT32(input_touch_camera_min_stick, 8000, "Input",
-                     "Touch camera: smallest stick value sent once past the deadzone (jumps the game's own deadzone)");
-REXCVAR_DEFINE_DOUBLE(input_touch_camera_smoothing_ms, 40.0, "Input",
-                      "Touch camera: time constant of the finger speed smoothing in ms (0 = none)");
-REXCVAR_DEFINE_BOOL(input_touch_camera_invert_y, false, "Input",
-                    "Touch camera: drag up looks down instead of up");
+// Remapping, per player: which Switch buttons press each Xbox 360 button, read at start (renut.toml sections
+// [input_p1] to [input_p4]: a = "B, ZR" there is input_p1_a). Empty = the default (the layout above for A/B/X/Y; for
+// the rest, the button in the same place). A comma-separated list of: A B X Y L R ZL ZR PLUS MINUS LSTICK RSTICK UP
+// DOWN LEFT RIGHT SL SR, or NONE. Players 3 and 4 have their own maps (port 55, from feedingfrenzy2-nx's SDK, which
+// had them from peggle2-nx; before, player 1's map served them). Single Joy-Cons held sideways name their
+// four face buttons by the place they take there (the right one is A, the bottom one B, the top one X, the left one Y),
+// as two-handed controllers do.
+#define REX_INPUT_MAP_CVARS(P, WHO)                                                                                 \
+  REXCVAR_DEFINE_STRING(input_##P##_a, "", "Input", WHO ": Switch buttons for the Xbox A button (empty = default)"); \
+  REXCVAR_DEFINE_STRING(input_##P##_b, "", "Input", WHO ": Switch buttons for the Xbox B button");                  \
+  REXCVAR_DEFINE_STRING(input_##P##_x, "", "Input", WHO ": Switch buttons for the Xbox X button");                  \
+  REXCVAR_DEFINE_STRING(input_##P##_y, "", "Input", WHO ": Switch buttons for the Xbox Y button");                  \
+  REXCVAR_DEFINE_STRING(input_##P##_lb, "", "Input", WHO ": Switch buttons for the left bumper (default L)");       \
+  REXCVAR_DEFINE_STRING(input_##P##_rb, "", "Input", WHO ": Switch buttons for the right bumper (default R)");      \
+  REXCVAR_DEFINE_STRING(input_##P##_lt, "", "Input", WHO ": Switch buttons for the left trigger (default ZL)");     \
+  REXCVAR_DEFINE_STRING(input_##P##_rt, "", "Input", WHO ": Switch buttons for the right trigger (default ZR)");    \
+  REXCVAR_DEFINE_STRING(input_##P##_start, "", "Input", WHO ": Switch buttons for Start (default PLUS)");           \
+  REXCVAR_DEFINE_STRING(input_##P##_back, "", "Input", WHO ": Switch buttons for Back (default MINUS)");            \
+  REXCVAR_DEFINE_STRING(input_##P##_ls, "", "Input", WHO ": Switch buttons for the left stick click (LSTICK)");     \
+  REXCVAR_DEFINE_STRING(input_##P##_rs, "", "Input", WHO ": Switch buttons for the right stick click (RSTICK)");    \
+  REXCVAR_DEFINE_STRING(input_##P##_up, "", "Input", WHO ": Switch buttons for D-pad up (default UP)");             \
+  REXCVAR_DEFINE_STRING(input_##P##_down, "", "Input", WHO ": Switch buttons for D-pad down (default DOWN)");       \
+  REXCVAR_DEFINE_STRING(input_##P##_left, "", "Input", WHO ": Switch buttons for D-pad left (default LEFT)");       \
+  REXCVAR_DEFINE_STRING(input_##P##_right, "", "Input", WHO ": Switch buttons for D-pad right (default RIGHT)")
+REX_INPUT_MAP_CVARS(p1, "Player 1");
+REX_INPUT_MAP_CVARS(p2, "Player 2");
+REX_INPUT_MAP_CVARS(p3, "Player 3");
+REX_INPUT_MAP_CVARS(p4, "Player 4");
+#undef REX_INPUT_MAP_CVARS
+
+// blur-nx (2026-11-18, the user: "add an option to the config please exposed to the user to change the button config
+// combo to open the menu"): the game menu's buttons (DispatchMenuShortcuts), and the gate in Poll follows them.
+REXCVAR_DEFINE_STRING(input_menu_combo, "A+B+X+Y+L+R", "Input",
+                      "The Switch buttons that open the game menu, held together: two or more of A B X Y L R ZL ZR PLUS "
+                      "MINUS LSTICK RSTICK UP DOWN LEFT RIGHT SL SR, joined by + (for example \"L+R+MINUS\"). A name "
+                      "not known, or a single button, keeps A+B+X+Y+L+R. While two or more of its L, R, ZL and ZR are "
+                      "held, its other buttons do not reach the game");
+// Port 560 (me2a-nx v1.0.2, the user there: "Remove/disable the legacy popup menu triggered by L + R + D-Pad"): the SDK's
+// developer windows on L+R and the D-pad can be turned off, for a game that uses L and R with the D-pad (the windows
+// opened mid-game). The game menu (input_menu_combo) and the L+R+ZL / ZR and L3+R3 shortcuts are not changed.
+REXCVAR_DEFINE_BOOL(input_lr_dpad_menus, true, "Input",
+                    "L+R with a D-pad direction opens the SDK's developer windows (debug overlay, settings, log, "
+                    "achievements). false: they do not open; the game menu's combo still opens the game menu")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 621 (f3-nx v1.0.0, YottaImoto/F3NX 5c276b60, its switch_input_driver.cpp; its player: the log console opened on
+// L+R+Down): for a player build, with input_lr_dpad_menus = false, L+R+ZL's GPU A/B test lap (a development tool) can go
+// too, and the achievements list keeps a combination of its own, ZL+ZR+Right (clear of Ultrahand's ZL+ZR+Down; once per
+// press, the buttons still reach the game). Both as before by default.
+REXCVAR_DEFINE_BOOL(input_lr_zl_ab_lap, true, "Input",
+                    "L+R+ZL starts the GPU A/B test lap (development). false: L+R+ZL goes to the game only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(input_achievements_zl_zr_right, false, "Input",
+                    "ZL+ZR+Right opens the achievements list (F7), once per press; the buttons still reach the game "
+                    "(f3-nx: with input_lr_dpad_menus = false, the list keeps a combination)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// asura-nx (v1.0.0): while the whole game-menu combo is held, none of its buttons reach the game (a combo with fewer than
+// two of L, R, ZL and ZR, PLUS+MINUS for example, reached it while it opened the menu). false: only blur-nx's shoulder
+// rule below, as before.
+REXCVAR_DEFINE_BOOL(asura_input_menu_combo_whole_hidden, true, "Input",
+                    "While every button of input_menu_combo is held, none of them reach the game (asura-nx). false: "
+                    "only the shoulder rule (two or more of L, R, ZL, ZR held first), as before. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Single Joy-Cons (one per player, for multiplayer) are held sideways: the system is told so (it then turns the
+// stick for that grip), and the four buttons under the player's right thumb become the face buttons. SL and SR are
+// the triggers (ZL / ZR), the minus or plus button is Start, the stick is the left
+// stick. false = held upright (the system's default; no remapping).
+// blur-nx (2026-11-18, the game menu): both apply at once (Poll reads them; the hold type is told again on a change).
+REXCVAR_DEFINE_BOOL(input_joycon_sideways, true, "Input",
+                    "Single Joy-Cons are held sideways, one per player (face buttons, stick and SL/SR turned "
+                    "accordingly)");
+// futari-nx (2026-10-22, guwange-nx's fix): the horizontal hold type turns the buttons' meaning for the system's own
+// menus, but padGetStickPos still gives the stick as the Joy-Con is built (up = towards its L / R button). The stick
+// is turned a quarter here.
+REXCVAR_DEFINE_BOOL(input_joycon_sideways_stick, true, "Input",
+                    "With input_joycon_sideways: a single Joy-Con's stick turned a quarter for the sideways grip (left "
+                    "Joy-Con: its top points left; right Joy-Con: its top points right); false = as the Joy-Con "
+                    "reports it");
+// Port 540 (pgr3-nx, its 2026-12-03 hand-off; hardened): the right stick pushed right is the right trigger, as far as it
+// is pushed (the Switch's ZR is digital: full or nothing), for a racing game whose throttle is a trigger. The game then
+// gets a centred right stick (its camera). Off by default: it takes the camera off the right stick.
+// Live (the game menu's row).
+REXCVAR_DEFINE_BOOL(input_right_stick_throttle, false, "Input",
+                    "The right stick pushed right is the right trigger (RT), as far as it is pushed: all the way is the "
+                    "whole trigger, halfway half (a 6 % dead zone at the centre); the game then gets no right stick. ZR "
+                    "still gives the whole trigger. Applied at once (the game menu's row)");
+// sasrt-nx (2026-11-03; port 52): a pad HID reports absent for a moment (a Bluetooth hiccup, a style change) reached the
+// game as a disconnect at once, and Sonic Transformed stops a race for it about once a race; shipped games wait before
+// they say so.
+// renut-ultimate (2026-11-20, port 195): S4ep1-nx's of 2026-11-15 (github.com/FurryLilManChild/S4ep1-nx, GPL-3.0). The
+// driver passes the sticks through raw and the game applies its own dead zone; this adds one on top for worn sticks that
+// drift. Radial, rescaled so full tilt stays full. Read live. 0 (the default): the game's own only, as before.
+REXCVAR_DEFINE_INT32(input_stick_deadzone, 0, "Input",
+                     "The Switch's controllers: an extra stick dead zone in percent of full tilt (0 = none, the "
+                     "game's own only; 10 or 20 for drifting sticks). Radial, rescaled so full tilt stays full")
+    .range(0, 50);
+REXCVAR_DEFINE_INT32(input_switch_disconnect_grace_ms, 1000, "Input",
+                     "A controller HID reports as not connected is kept, with its last state, for this long before "
+                     "the game is told it is gone (a Bluetooth hiccup or a layout change clears in well under a "
+                     "second); a controller that connects meanwhile (the handheld's Joy-Cons taken off, a new pad) ends "
+                     "it at once. 0: reported at once, as before");
+// ilomilo-nx (2026-11-25, the user's console: in ilomilo's multiplayer player 1's controller was "not signed in", player
+// 2's could start it): by connection order, a controller that connected or woke after another was a later player than
+// its lights say, and only player 1 has the profile.
+REXCVAR_DEFINE_BOOL(input_switch_player_numbers, true, "Input",
+                    "The Switch's controllers are the players the Switch numbers them (the handheld and No1 player 1, "
+                    "No2 player 2, ...: the number on the controller's lights, which the controller applet changes), "
+                    "whenever they connected. false: by connection order (the first to connect is player 1), as before");
+
 REXCVAR_DEFINE_INT32(input_gyro, 1, "Input",
-                     "Gyro aiming on pad 1: 0 off, 1 while the game aims, 2 always during play");
+                     "Gyro aiming for player 1: 0 off, 1 while the game aims, 2 always during play");
 REXCVAR_DEFINE_DOUBLE(input_gyro_sensitivity, 1.0, "Input",
                       "Gyro: full right stick at 120 degrees per second divided by this");
 REXCVAR_DEFINE_DOUBLE(input_gyro_deadzone, 1.5, "Input",
@@ -82,37 +168,20 @@ REXCVAR_DEFINE_DOUBLE(input_gyro_smoothing_ms, 15.0, "Input",
                       "Gyro: time constant of the turn speed smoothing in ms (0 = none)");
 REXCVAR_DEFINE_BOOL(input_gyro_invert_x, false, "Input", "Gyro: turning left looks right");
 REXCVAR_DEFINE_BOOL(input_gyro_invert_y, false, "Input", "Gyro: tilting up looks down");
-// Dialogue tap band (1280x720 touch coordinates, measured on a console screenshot of the wheel: wheel
-// graphic at about (650, 640), reply lines right of it at y ~600/636/670, investigate/charm/intimidate
-// lines left of it at the same heights). Players tap the option text, so the band covers the lines.
-REXCVAR_DEFINE_INT32(input_touch_dialogue_left, 0, "Input",
-                     "Dialogue tap band: left edge (inclusive) in 1280x720 touch coordinates");
-REXCVAR_DEFINE_INT32(input_touch_dialogue_top, 580, "Input",
-                     "Dialogue tap band: top edge (inclusive)");
-REXCVAR_DEFINE_INT32(input_touch_dialogue_right, 1280, "Input",
-                     "Dialogue tap band: right edge (exclusive)");
-REXCVAR_DEFINE_INT32(input_touch_dialogue_bottom, 700, "Input",
-                     "Dialogue tap band: bottom edge (exclusive)");
-REXCVAR_DEFINE_INT32(input_touch_dialogue_x, 650, "Input",
-                     "Dialogue wheel center X: taps at or right of it pick the right-side (reply) slots");
-REXCVAR_DEFINE_INT32(input_touch_dialogue_row1, 618, "Input",
-                     "Dialogue tap: y below this is the upper slot row");
-REXCVAR_DEFINE_INT32(input_touch_dialogue_row2, 653, "Input",
-                     "Dialogue tap: y below this (and not upper) is the middle row, else the lower row");
-REXCVAR_DEFINE_DOUBLE(input_touch_dialogue_diagonal_deg, 50.0, "Input",
-                      "Stick angle above/below horizontal sent for the upper and lower wheel slots");
-REXCVAR_DEFINE_INT32(input_touch_tap_max_ms, 500, "Input",
-                     "A touch counts as a tap if it lasts at most this many ms");
-REXCVAR_DEFINE_INT32(input_touch_tap_max_move, 70, "Input",
-                     "A touch counts as a tap if the finger moves at most this many pixels");
-REXCVAR_DEFINE_INT32(input_touch_dialogue_stick_ms, 150, "Input",
-                     "Dialogue tap: how long the left stick is held towards the slot before A");
-REXCVAR_DEFINE_INT32(input_touch_dialogue_a_ms, 100, "Input",
-                     "Dialogue tap: how long A is held (the stick stays pushed meanwhile)");
-REXCVAR_DEFINE_INT32(input_switch_disconnect_grace_ms, 1000, "Input",
-                     "A controller HID reports as not connected is kept, with its last state, for this long before "
-                     "the game is told it is gone (a Bluetooth hiccup clears in well under a second); a controller "
-                     "that connects meanwhile ends it at once. 0: reported at once");
+
+// Route recording for unattended test runs: the game's own pad input, written and played back here.
+// MINUS on pad 1 marks the start (and, while recording, the end), so the load time before the route does not
+// matter; the game does not see MINUS while either is set. Lines: "ms<TAB>npad buttons (hex)<TAB>lx ly rx ry".
+REXCVAR_DEFINE_STRING(input_record, "", "Input",
+                      "Record pad 1 to this file (e.g. sdmc:/switch/banjo-nx/route.tsv) between two MINUS presses");
+REXCVAR_DEFINE_STRING(input_play, "", "Input",
+                      "Play this recorded file (input_record) back as pad 1, starting at the next MINUS press");
+
+// S4ep2-XBLA-nx (its ab828155, after its 0.5.1): the frame capture button (both sticks in, L3 + R3), set by the app with
+// s4ep2_capture_combo (app/src/renut_app.h); null: the combo is not looked at.
+void (*rex_switch_capture_combo)() = nullptr;
+
+REXCVAR_DECLARE(bool, input_rumble_shaped);  // input_system.cpp (port 543)
 
 namespace rex::ui {
 // rex/ui/overlay/debug_overlay.h (not included here because it pulls in ImGui).
@@ -132,41 +201,196 @@ constexpr uint32_t kRepeatRateMs = 100;
 // counter, so a pad that reconnects never gets an id it had before.
 constexpr uint64_t kDeviceIdTag = 0x4E5800;  // "NX"
 
-struct ButtonMapping {
-  uint64_t npad;
-  uint16_t xinput;
+// Which Switch buttons press each Xbox 360 button: per player (1 to 4), one table per face-button layout
+// (input_xbox_layout), that player's overrides (input_p1_* ... input_p4_*) applied to both. Built at Setup, and again
+// when the game menu changes a map (RebuildButtonMaps, blur-nx 2026-11-18): under g_tables_mutex, which Poll holds
+// while it copies its player's table.
+struct ButtonTable {
+  std::array<uint64_t, 16> buttons{};  // per XInput button bit (X_INPUT_GAMEPAD_*: bit i)
+  uint64_t left_trigger = 0, right_trigger = 0;
 };
+std::array<std::array<ButtonTable, 2>, 4> g_tables;  // [player 1 to 4][0 by letter, 1 by position]
+std::mutex g_tables_mutex;
 
-// Face buttons by letter (the default): the Switch's A is the Xbox A.
-constexpr std::array<ButtonMapping, 4> kFrontsPerLetter = {{
-    {HidNpadButton_A, X_INPUT_GAMEPAD_A},
-    {HidNpadButton_B, X_INPUT_GAMEPAD_B},
-    {HidNpadButton_X, X_INPUT_GAMEPAD_X},
-    {HidNpadButton_Y, X_INPUT_GAMEPAD_Y},
-}};
+constexpr int BitIndex(uint16_t bit) { return std::countr_zero(bit); }
 
-// By position (input_xbox_layout), as on an Xbox pad: the bottom one is A.
-// On Switch pads that button is labelled B.
-constexpr std::array<ButtonMapping, 4> kFrontsPerPosition = {{
-    {HidNpadButton_B, X_INPUT_GAMEPAD_A},
-    {HidNpadButton_A, X_INPUT_GAMEPAD_B},
-    {HidNpadButton_Y, X_INPUT_GAMEPAD_X},
-    {HidNpadButton_X, X_INPUT_GAMEPAD_Y},
-}};
+// One name of input_pN_*: the Switch buttons it stands for (0 for NONE), false when unknown.
+bool SwitchButtonByName(std::string name, uint64_t& out) {
+  for (char& c : name) c = char(std::toupper(static_cast<unsigned char>(c)));
+  static const std::pair<const char*, uint64_t> kNames[] = {
+      {"A", HidNpadButton_A},          {"B", HidNpadButton_B},          {"X", HidNpadButton_X},
+      {"Y", HidNpadButton_Y},          {"L", HidNpadButton_L},          {"R", HidNpadButton_R},
+      {"ZL", HidNpadButton_ZL},        {"ZR", HidNpadButton_ZR},        {"PLUS", HidNpadButton_Plus},
+      {"+", HidNpadButton_Plus},       {"MINUS", HidNpadButton_Minus},  {"-", HidNpadButton_Minus},
+      {"LSTICK", HidNpadButton_StickL}, {"L3", HidNpadButton_StickL},  {"RSTICK", HidNpadButton_StickR},
+      {"R3", HidNpadButton_StickR},    {"UP", HidNpadButton_Up},        {"DOWN", HidNpadButton_Down},
+      {"LEFT", HidNpadButton_Left},    {"RIGHT", HidNpadButton_Right},  {"SL", HidNpadButton_AnySL},
+      {"SR", HidNpadButton_AnySR},     {"NONE", 0},
+  };
+  for (const auto& [n, mask] : kNames)
+    if (name == n) {
+      out = mask;
+      return true;
+    }
+  return false;
+}
 
-// The other buttons are the same with both layouts.
-constexpr std::array<ButtonMapping, 10> kButtonMappings = {{
-    {HidNpadButton_Up, X_INPUT_GAMEPAD_DPAD_UP},
-    {HidNpadButton_Down, X_INPUT_GAMEPAD_DPAD_DOWN},
-    {HidNpadButton_Left, X_INPUT_GAMEPAD_DPAD_LEFT},
-    {HidNpadButton_Right, X_INPUT_GAMEPAD_DPAD_RIGHT},
-    {HidNpadButton_Plus, X_INPUT_GAMEPAD_START},
-    {HidNpadButton_Minus, X_INPUT_GAMEPAD_BACK},
-    {HidNpadButton_L, X_INPUT_GAMEPAD_LEFT_SHOULDER},
-    {HidNpadButton_R, X_INPUT_GAMEPAD_RIGHT_SHOULDER},
-    {HidNpadButton_StickL, X_INPUT_GAMEPAD_LEFT_THUMB},
-    {HidNpadButton_StickR, X_INPUT_GAMEPAD_RIGHT_THUMB},
-}};
+// "A, ZR" -> their buttons; false (and logged) when a name is unknown, then the default stays.
+bool ParseButtonList(const char* cvar, const std::string& list, uint64_t& out) {
+  uint64_t mask = 0;
+  std::string token;
+  auto flush = [&]() {
+    if (token.empty()) return true;
+    uint64_t m = 0;
+    if (!SwitchButtonByName(token, m)) {
+      REXLOG_WARN("{}: unknown Switch button \"{}\" (A B X Y L R ZL ZR PLUS MINUS LSTICK RSTICK UP DOWN LEFT RIGHT "
+                  "SL SR NONE); the default is kept",
+                  cvar, token);
+      return false;
+    }
+    mask |= m;
+    token.clear();
+    return true;
+  };
+  for (char c : list) {
+    if (c == ',' || c == ';' || c == '|' || c == ' ' || c == '\t') {
+      if (!flush()) return false;
+    } else {
+      token += c;
+    }
+  }
+  if (!flush()) return false;
+  out = mask;
+  return true;
+}
+
+void BuildButtonTables() {
+  std::array<std::array<ButtonTable, 2>, 4> tables;  // blur-nx (2026-11-18): built aside, then swapped in
+  for (auto& player : tables) {
+    for (int layout = 0; layout < 2; ++layout) {
+      ButtonTable& t = player[layout];
+      t = {};
+      const bool by_position = layout == 1;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_A)] = by_position ? HidNpadButton_B : HidNpadButton_A;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_B)] = by_position ? HidNpadButton_A : HidNpadButton_B;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_X)] = by_position ? HidNpadButton_Y : HidNpadButton_X;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_Y)] = by_position ? HidNpadButton_X : HidNpadButton_Y;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_DPAD_UP)] = HidNpadButton_Up;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_DPAD_DOWN)] = HidNpadButton_Down;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_DPAD_LEFT)] = HidNpadButton_Left;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_DPAD_RIGHT)] = HidNpadButton_Right;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_START)] = HidNpadButton_Plus;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_BACK)] = HidNpadButton_Minus;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_LEFT_SHOULDER)] = HidNpadButton_L;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_RIGHT_SHOULDER)] = HidNpadButton_R;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_LEFT_THUMB)] = HidNpadButton_StickL;
+      t.buttons[BitIndex(X_INPUT_GAMEPAD_RIGHT_THUMB)] = HidNpadButton_StickR;
+      t.left_trigger = HidNpadButton_ZL;
+      t.right_trigger = HidNpadButton_ZR;
+    }
+  }
+  // The overrides: the same in both layouts, since they name Switch buttons.
+  struct Override {
+    const char* name;
+    std::string value;
+    int bit;  // XInput bit index; -1 / -2 = left / right trigger
+  };
+#define REX_INPUT_OVERRIDES(P)                                                                      \
+  {                                                                                                 \
+    {"input_" #P "_a", REXCVAR_GET(input_##P##_a), BitIndex(X_INPUT_GAMEPAD_A)},                  \
+    {"input_" #P "_b", REXCVAR_GET(input_##P##_b), BitIndex(X_INPUT_GAMEPAD_B)},                  \
+    {"input_" #P "_x", REXCVAR_GET(input_##P##_x), BitIndex(X_INPUT_GAMEPAD_X)},                  \
+    {"input_" #P "_y", REXCVAR_GET(input_##P##_y), BitIndex(X_INPUT_GAMEPAD_Y)},                  \
+    {"input_" #P "_lb", REXCVAR_GET(input_##P##_lb), BitIndex(X_INPUT_GAMEPAD_LEFT_SHOULDER)},    \
+    {"input_" #P "_rb", REXCVAR_GET(input_##P##_rb), BitIndex(X_INPUT_GAMEPAD_RIGHT_SHOULDER)},   \
+    {"input_" #P "_lt", REXCVAR_GET(input_##P##_lt), -1},                                         \
+    {"input_" #P "_rt", REXCVAR_GET(input_##P##_rt), -2},                                         \
+    {"input_" #P "_start", REXCVAR_GET(input_##P##_start), BitIndex(X_INPUT_GAMEPAD_START)},      \
+    {"input_" #P "_back", REXCVAR_GET(input_##P##_back), BitIndex(X_INPUT_GAMEPAD_BACK)},         \
+    {"input_" #P "_ls", REXCVAR_GET(input_##P##_ls), BitIndex(X_INPUT_GAMEPAD_LEFT_THUMB)},       \
+    {"input_" #P "_rs", REXCVAR_GET(input_##P##_rs), BitIndex(X_INPUT_GAMEPAD_RIGHT_THUMB)},      \
+    {"input_" #P "_up", REXCVAR_GET(input_##P##_up), BitIndex(X_INPUT_GAMEPAD_DPAD_UP)},          \
+    {"input_" #P "_down", REXCVAR_GET(input_##P##_down), BitIndex(X_INPUT_GAMEPAD_DPAD_DOWN)},    \
+    {"input_" #P "_left", REXCVAR_GET(input_##P##_left), BitIndex(X_INPUT_GAMEPAD_DPAD_LEFT)},    \
+    {"input_" #P "_right", REXCVAR_GET(input_##P##_right), BitIndex(X_INPUT_GAMEPAD_DPAD_RIGHT)}, \
+  }
+  const Override overrides[4][16] = {REX_INPUT_OVERRIDES(p1), REX_INPUT_OVERRIDES(p2), REX_INPUT_OVERRIDES(p3),
+                                     REX_INPUT_OVERRIDES(p4)};
+#undef REX_INPUT_OVERRIDES
+  for (size_t player = 0; player < tables.size(); ++player) {
+    for (const Override& o : overrides[player]) {
+      if (o.value.empty()) continue;
+      uint64_t mask = 0;
+      if (!ParseButtonList(o.name, o.value, mask)) continue;
+      for (ButtonTable& t : tables[player]) {
+        if (o.bit == -1) t.left_trigger = mask;
+        else if (o.bit == -2) t.right_trigger = mask;
+        else t.buttons[o.bit] = mask;
+      }
+      REXLOG_INFO("{} = {}", o.name, o.value);
+    }
+  }
+  std::lock_guard<std::mutex> lock(g_tables_mutex);
+  g_tables = tables;
+}
+
+// blur-nx (2026-11-18): the game menu's buttons (input_menu_combo; SetGameMenuCombo): 0 until Setup sets them.
+std::atomic<uint64_t> g_game_menu_combo{0};
+
+// "A+B+X+Y+L+R" -> their buttons; 0 when a name is unknown or there are fewer than two.
+uint64_t ParseMenuCombo(const std::string& text) {
+  uint64_t mask = 0;
+  std::string token;
+  int count = 0;
+  bool bad = false;
+  auto flush = [&]() {
+    if (token.empty()) return;
+    uint64_t m = 0;
+    if (!SwitchButtonByName(token, m) || m == 0) bad = true;
+    mask |= m;
+    ++count;
+    token.clear();
+  };
+  for (char c : text) {
+    if (c == '+' || c == ',' || c == ' ' || c == '\t')
+      flush();
+    else
+      token += c;
+  }
+  flush();
+  return bad || count < 2 || std::popcount(mask) < 2 ? 0 : mask;
+}
+
+// The presses of a single Joy-Con held sideways, as a two-handed controller reports the same places (the right face
+// button is A, the bottom one B, the top one X, the left one Y). The system names a single Joy-Con's buttons as they
+// are printed; held sideways the left Joy-Con's arrow buttons and the right Joy-Con's letters turn a quarter: same
+// table as devkitPro's SDL (pad_mapping_left_joy / pad_mapping_right_joy). SL / SR are the triggers (ZL / ZR) and stay
+// readable as SL / SR for input_p1_* ... input_p4_*; minus or plus is Start; the stick
+// click is LSTICK.
+uint64_t SidewaysLeftJoyCon(uint64_t p) {
+  uint64_t v = 0;
+  if (p & HidNpadButton_Down) v |= HidNpadButton_A;
+  if (p & HidNpadButton_Left) v |= HidNpadButton_B;
+  if (p & HidNpadButton_Right) v |= HidNpadButton_X;
+  if (p & HidNpadButton_Up) v |= HidNpadButton_Y;
+  if (p & HidNpadButton_LeftSL) v |= HidNpadButton_ZL | HidNpadButton_LeftSL;
+  if (p & HidNpadButton_LeftSR) v |= HidNpadButton_ZR | HidNpadButton_LeftSR;
+  if (p & HidNpadButton_Minus) v |= HidNpadButton_Plus;
+  if (p & HidNpadButton_StickL) v |= HidNpadButton_StickL;
+  return v;
+}
+uint64_t SidewaysRightJoyCon(uint64_t p) {
+  uint64_t v = 0;
+  if (p & HidNpadButton_X) v |= HidNpadButton_A;
+  if (p & HidNpadButton_A) v |= HidNpadButton_B;
+  if (p & HidNpadButton_Y) v |= HidNpadButton_X;
+  if (p & HidNpadButton_B) v |= HidNpadButton_Y;
+  if (p & HidNpadButton_RightSL) v |= HidNpadButton_ZL | HidNpadButton_RightSL;
+  if (p & HidNpadButton_RightSR) v |= HidNpadButton_ZR | HidNpadButton_RightSR;
+  if (p & HidNpadButton_Plus) v |= HidNpadButton_Plus;
+  if (p & HidNpadButton_StickR) v |= HidNpadButton_StickL;
+  return v;
+}
 
 // The order of this list is also the order in which events are sent if
 // multiple buttons change at once. Same table as the SDL driver.
@@ -263,13 +487,122 @@ uint64_t AnalogToKeyfield(const X_INPUT_GAMEPAD& gamepad) {
   return f;
 }
 
-std::atomic<AppMenuInput> g_app_menu{nullptr};
 std::atomic<bool> g_gyro_aiming{false};
 std::atomic<bool> g_gyro_paused{false};
 
+struct GyroInput {
+  HidNpadIdType npad_id = HidNpadIdType_Other;
+  uint32_t style = 0;
+  std::array<HidSixAxisSensorHandle, 2> handles{};
+  bool started = false;
+  int handle = -1;
+  uint64_t last_sample = 0;
+  uint64_t last_tick = 0;
+  std::array<double, 3> up{0.0, 0.0, 1.0};
+  double yaw = 0.0;
+  double pitch = 0.0;
+};
+
+GyroInput gyro_;
+
+uint32_t GyroStyle(const PadState& pad) {
+  const uint32_t style = padGetStyleSet(&pad);
+  for (uint32_t tag : {HidNpadStyleTag_NpadHandheld, HidNpadStyleTag_NpadFullKey, HidNpadStyleTag_NpadJoyDual})
+    if (style & tag) return tag;
+  return 0;
+}
+
+bool GyroWanted() {
+  const int mode = REXCVAR_GET(input_gyro);
+  if (mode <= 0 || g_gyro_paused.load(std::memory_order_relaxed)) return false;
+  return mode >= 2 || g_gyro_aiming.load(std::memory_order_relaxed);
+}
+
+void StartGyro(GyroInput& g, HidNpadIdType npad_id, uint32_t style) {
+  g.npad_id = npad_id;
+  g.style = style;
+  g.handle = -1;
+  g.started = false;
+  if (!style) return;
+  const int count = style == HidNpadStyleTag_NpadJoyDual ? 2 : 1;
+  const Result rc = hidGetSixAxisSensorHandles(g.handles.data(), count, npad_id, HidNpadStyleTag(style));
+  int started = 0;
+  for (int i = 0; i < count; ++i) started += R_SUCCEEDED(hidStartSixAxisSensor(g.handles[size_t(i)]));
+  REXLOG_INFO("[gyro] motion sensors of pad {} (style {:X}): handles {:X}, {} of {} started", int(npad_id), style, rc,
+              started, count);
+  g.started = R_SUCCEEDED(rc) && started == count;
+}
+
+int GyroStick(double degrees_per_second) {
+  const double past = std::abs(degrees_per_second) - std::max(0.0, REXCVAR_GET(input_gyro_deadzone));
+  if (past <= 0.0) return 0;
+  const double full = 120.0 / std::max(0.01, REXCVAR_GET(input_gyro_sensitivity));
+  const double min_stick = std::clamp(double(REXCVAR_GET(input_gyro_min_stick)), 0.0, 32767.0);
+  return int(std::copysign(min_stick + std::min(1.0, past / full) * (32767.0 - min_stick), degrees_per_second));
+}
+
+void UpdateUp(std::array<double, 3>& up, const HidVector& acceleration) {
+  const double length = std::sqrt(double(acceleration.x) * acceleration.x + double(acceleration.y) * acceleration.y +
+                                  double(acceleration.z) * acceleration.z);
+  if (length < 0.5 || length > 1.5) return;
+  const std::array<double, 3> measured = {-acceleration.x / length, -acceleration.y / length, -acceleration.z / length};
+  double norm = 0.0;
+  for (size_t i = 0; i < 3; ++i) {
+    up[i] += 0.05 * (measured[i] - up[i]);
+    norm += up[i] * up[i];
+  }
+  for (double& axis : up) axis /= std::sqrt(norm);
+}
+
+void ApplyGyro(const PadState& pad, HidNpadIdType npad_id, HidAnalogStickState& right) {
+  GyroInput& g = gyro_;
+  if (!GyroWanted()) {
+    g.handle = -1;
+    return;
+  }
+  const uint32_t style = GyroStyle(pad);
+  if (npad_id != g.npad_id || style != g.style) StartGyro(g, npad_id, style);
+  if (!g.started) return;
+  const int handle = style == HidNpadStyleTag_NpadJoyDual && (padGetAttributes(&pad) & HidNpadAttribute_IsRightConnected);
+  std::array<HidSixAxisSensorState, 17> states{};
+  const size_t count = hidGetSixAxisSensorStates(g.handles[size_t(handle)], states.data(), states.size());
+  const uint64_t now = armGetSystemTick();
+  if (handle != g.handle) {
+    g.handle = handle;
+    g.last_sample = 0;
+    for (size_t i = 0; i < count; ++i) g.last_sample = std::max(g.last_sample, states[i].sampling_number);
+    g.last_tick = now;
+    g.yaw = g.pitch = 0.0;
+    return;
+  }
+  double yaw = 0.0, pitch = 0.0;
+  int fresh = 0;
+  uint64_t newest = g.last_sample;
+  for (size_t i = count; i-- > 0;) {
+    const HidSixAxisSensorState& s = states[i];
+    if (s.sampling_number <= g.last_sample) continue;
+    newest = std::max(newest, s.sampling_number);
+    UpdateUp(g.up, s.acceleration);
+    const HidVector& w = s.angular_velocity;
+    yaw += 360.0 * (w.x * g.up[0] + w.y * g.up[1] + w.z * g.up[2]);
+    pitch += 360.0 * w.x;
+    ++fresh;
+  }
+  g.last_sample = newest;
+  const double dt_ms = double(armTicksToNs(now - g.last_tick)) / 1e6;
+  g.last_tick = now;
+  if (fresh) {
+    const double tau = REXCVAR_GET(input_gyro_smoothing_ms);
+    const double alpha = tau > 0.0 ? 1.0 - std::exp(-dt_ms / tau) : 1.0;
+    g.yaw += alpha * (yaw / fresh - g.yaw);
+    g.pitch += alpha * (pitch / fresh - g.pitch);
+  }
+  right.x += GyroStick(REXCVAR_GET(input_gyro_invert_x) ? g.yaw : -g.yaw);
+  right.y += GyroStick(REXCVAR_GET(input_gyro_invert_y) ? -g.pitch : g.pitch);
+}
+
 }  // namespace
 
-void SetAppMenuInput(AppMenuInput callback) { g_app_menu.store(callback, std::memory_order_release); }
 void SetGyroAiming(bool aiming) { g_gyro_aiming.store(aiming, std::memory_order_relaxed); }
 void SetGyroPaused(bool paused) { g_gyro_paused.store(paused, std::memory_order_relaxed); }
 
@@ -280,6 +613,11 @@ struct SwitchInputDriver::Slot {
   PadState pad{};
   bool connected = false;
   DeviceId id = DeviceId::kInvalid;
+  // The guest player this controller is (0 = player 1), as the input system assigned it (OnDevicesAssigned): picks
+  // the button table (each of players 1 to 4 its own map; port 55).
+  uint32_t ordinal = 0;
+  // sasrt-nx (2026-11-03, input_switch_disconnect_grace_ms; port 52): when HID first reported the pad absent (0: it is
+  // there), and the connection count then (another pad connecting ends the grace).
   int64_t disconnected_since_ns = 0;
   uint32_t disconnected_at_count = 0;
 
@@ -292,8 +630,8 @@ struct SwitchInputDriver::Slot {
    * See DispatchMenuShortcuts.
    */
   uint64_t menu_shortcuts = 0;
-  uint64_t app_menu_held = 0;
-  uint64_t app_menu_swallowed = 0;
+  // Port 206 (sims3-nx's): ZL and ZR seen during the current L+R hold (the two trigger shortcuts below).
+  uint64_t trigger_seen = 0;
 
   // Keystroke synthesis, per pad rather than per guest user.
   uint64_t key_buttons = 0;
@@ -318,6 +656,386 @@ struct SwitchInputDriver::Slot {
   uint16_t vibration_right = 0;
 };
 
+// blur-nx (2026-11-17, the Renut audit's #6, input_switch_rumble_thread): hidSendVibrationValues is an IPC request to
+// the HID service that blocks its caller; Blur's race had it at 0.46 % of the Game Master (the frame's critical thread),
+// the game changing the rumble every few frames. With the key on, SetDeviceVibration hands the latest values of each
+// pad to this thread, which sends them: the same values in the same order per pad, a little later (well within a
+// frame). A send that fails is retried by the game thread's next call, as before (TakeFailed).
+REXCVAR_DEFINE_BOOL(input_switch_rumble_thread, true, "Input",
+                    "blur-nx (the Renut audit's #6): rumble values go to the controller from a background thread, not "
+                    "from the game thread that set them (an IPC request that blocks: 0.46 % of Blur's Game Master). "
+                    "false: sent on the game thread, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace {
+class RumbleSender {
+ public:
+  static constexpr size_t kKeys = 9;  // npads No1-No8, then handheld
+  static size_t KeyOf(HidNpadIdType id) { return id == HidNpadIdType_Handheld ? 8 : size_t(id) & 7; }
+
+  // false: the rumble thread is not running (the caller sends the values itself).
+  bool Post(HidNpadIdType id, const HidVibrationDeviceHandle* handles, int count,
+            const std::array<HidVibrationValue, 2>& values) {
+    const size_t k = KeyOf(id);
+    bool wake;
+    {
+      std::lock_guard<std::mutex> lock(m_);
+      if (stopped_) return true;  // the driver's teardown: nothing more is sent
+      if (!started_) {
+        started_ = true;
+        // A libnx thread: std::thread is not implemented on Horizon (std::system_error "Function not implemented",
+        // batch 3's first console run, 2026-11-17 12:48). Priority 0x3B, the game threads' and the lowest this
+        // process may use (0x3C was refused: the second run fell back to the game thread); the process's default
+        // core, a 32 KiB stack; never joined (the sender lives as long as the process). It sleeps in its condition
+        // variable or in the HID request, so it takes little of the game threads' time slices.
+        Result rc = threadCreate(&thread_, &RumbleSender::Entry, this, nullptr, 0x8000, 0x3B, -2);
+        if (R_SUCCEEDED(rc)) rc = threadStart(&thread_);
+        if (R_FAILED(rc)) {
+          failed_start_ = true;
+          static uint32_t logged = 0;
+          if (logged++ < 4)
+            REXLOG_WARN("input: the rumble thread could not start (0x{:X}): rumble sent from the game thread",
+                        unsigned(rc));
+        } else {
+          REXLOG_INFO("input: rumble thread started (input_switch_rumble_thread)");
+        }
+      }
+      if (failed_start_) return false;
+      Request& r = req_[k];
+      std::copy(handles, handles + count, r.handles.begin());
+      r.count = count;
+      r.values = values;
+      r.pending = true;
+      wake = waiting_;
+    }
+    if (wake) cv_.notify_one();
+    return true;
+  }
+
+  // The last send for this pad failed: the game thread sends its next value even if unchanged.
+  bool TakeFailed(HidNpadIdType id) { return failed_[KeyOf(id)].exchange(false, std::memory_order_relaxed); }
+
+  // Nothing is sent after this returns (the driver's teardown stops the pads itself).
+  void Stop() {
+    std::unique_lock<std::mutex> lock(m_);
+    stopped_ = true;
+    for (Request& r : req_) r.pending = false;
+    idle_cv_.wait(lock, [this] { return !sending_; });
+  }
+
+ private:
+  struct Request {
+    std::array<HidVibrationDeviceHandle, 2> handles{};
+    int count = 0;
+    std::array<HidVibrationValue, 2> values{};
+    bool pending = false;
+  };
+
+  bool Started() const { return !failed_start_; }
+
+  static void Entry(void* self) { static_cast<RumbleSender*>(self)->Main(); }
+
+  void Main() {
+    std::array<Request, kKeys> todo;
+    for (;;) {
+      size_t n = 0;
+      {
+        std::unique_lock<std::mutex> lock(m_);
+        waiting_ = true;
+        cv_.wait(lock, [this] {
+          if (stopped_) return true;
+          for (const Request& r : req_)
+            if (r.pending) return true;
+          return false;
+        });
+        waiting_ = false;
+        if (stopped_) return;
+        for (size_t k = 0; k < kKeys; ++k) {
+          if (req_[k].pending) {
+            todo[k] = req_[k];
+            req_[k].pending = false;
+            ++n;
+          } else {
+            todo[k].pending = false;
+          }
+        }
+        sending_ = true;
+      }
+      for (size_t k = 0; k < kKeys; ++k) {
+        if (!todo[k].pending) continue;
+        if (R_FAILED(hidSendVibrationValues(todo[k].handles.data(), todo[k].values.data(), todo[k].count))) {
+          failed_[k].store(true, std::memory_order_relaxed);
+          static uint32_t failures = 0;
+          if (failures++ < 4) REXLOG_WARN("input: rumble send failed on the rumble thread (pad key {})", k);
+        }
+      }
+      {
+        std::lock_guard<std::mutex> lock(m_);
+        sending_ = false;
+      }
+      idle_cv_.notify_all();
+      (void)n;
+    }
+  }
+
+  std::mutex m_;
+  std::condition_variable cv_, idle_cv_;
+  std::array<Request, kKeys> req_{};
+  std::array<std::atomic<bool>, kKeys> failed_{};
+  bool started_ = false, waiting_ = false, sending_ = false, stopped_ = false;
+  bool failed_start_ = false;  // the thread could not start: the game thread sends (RumbleThreadOn's caller checks)
+  Thread thread_{};
+};
+
+RumbleSender& Rumble() {
+  static RumbleSender* sender = new RumbleSender;  // never destroyed: its thread is detached
+  return *sender;
+}
+
+bool RumbleThreadOn() {
+  static const bool on = REXCVAR_GET(input_switch_rumble_thread);
+  return on;
+}
+}  // namespace
+
+// Port 543 (wwe2k14-nx v1.0.1, its a79e8407 + 71c3dd35, tuned in 0906b13f; hardened): input_rumble_shaped, off. The two
+// motors shaped into HD bands (rex/input/rumble_shaper.h) by a thread of their own. SetDeviceVibration only stores the
+// motor values (atomics); this thread, ticking every kTickMs while anything rumbles, steps a shaper per pad and sends
+// only when the shaped value changes; it waits on a condition variable while every pad is still, so it costs nothing
+// outside rumble. It lets a pad go: when the game sets zero (after the short release), when the game has not set
+// vibration for input_rumble_hold_ms, at once when the application leaves focus (HOME, sleep: no release), and when
+// the SDK's menus take the input (zeros are stored). At exit the driver's destructor joins it first. If the thread
+// cannot start, Set() says so and the base's own path (input_switch_rumble_thread or the game thread) sends as before.
+namespace {
+class ShapedRumble {
+ public:
+  static constexpr uint32_t kTickMs = 8;
+  static constexpr uint32_t kIdleWaitMs = 250;
+  static constexpr size_t kKeys = RumbleSender::kKeys;
+
+  // true: the values are taken (or dropped for a stopped driver); false: the thread is not running, send the old way.
+  bool Set(HidNpadIdType id, uint32_t style, const HidVibrationDeviceHandle* handles, int count, uint16_t left,
+           uint16_t right) {
+    if (!handles || count < 1 || count > 2) return false;
+    const size_t k = RumbleSender::KeyOf(id);
+    {
+      std::lock_guard<std::mutex> lock(m_);
+      if (stop_.load(std::memory_order_relaxed)) return true;  // the driver's teardown: nothing more is sent
+      if (!started_) {
+        if (!(left | right)) return true;  // no thread until the first real vibration
+        started_ = true;
+        StartLocked();
+      }
+      if (failed_start_) return false;
+      Pad& p = pads_[k];
+      // A new controller or layout on this npad: the thread sends it the current value even if unchanged.
+      if (p.count != count || p.style != style || p.npad != uint32_t(id) ||
+          std::memcmp(handles, p.handles.data(), size_t(count) * sizeof(HidVibrationDeviceHandle)) != 0) {
+        std::copy(handles, handles + count, p.handles.begin());
+        p.count = count;
+        p.style = style;
+        p.npad = uint32_t(id);
+        ++p.generation;
+      }
+    }
+    Pad& p = pads_[k];
+    p.motors.store((uint32_t(left) << 16) | right, std::memory_order_relaxed);
+    // Highest value per motor since the thread last looked, so a pulse shorter than its tick is still felt.
+    uint32_t peaks = p.peaks.load(std::memory_order_relaxed);
+    uint32_t merged;
+    do {
+      merged = (std::max(peaks >> 16, uint32_t(left)) << 16) | std::max(peaks & 0xFFFFu, uint32_t(right));
+    } while (merged != peaks && !p.peaks.compare_exchange_weak(peaks, merged, std::memory_order_relaxed));
+    p.last_call_tick.store(armGetSystemTick(), std::memory_order_relaxed);
+    if (left | right) {
+      p.used.store(true, std::memory_order_release);
+      // The fences pair with the one before the thread's wait: either it sees the new peaks and does not wait, or this
+      // sees it sleeping and wakes it.
+      std::atomic_thread_fence(std::memory_order_seq_cst);
+      if (sleeping_.load(std::memory_order_relaxed)) {
+        std::lock_guard<std::mutex> lock(wake_m_);
+        wake_.notify_one();
+      }
+    }
+    return true;
+  }
+
+  // The thread has ended when this returns; nothing is sent after it.
+  void Stop() {
+    {
+      std::lock_guard<std::mutex> lock(m_);
+      stop_.store(true, std::memory_order_release);
+    }
+    {
+      std::lock_guard<std::mutex> lock(wake_m_);
+      wake_.notify_one();
+    }
+    if (thread_created_) {
+      threadWaitForExit(&thread_);
+      threadClose(&thread_);
+      thread_created_ = false;
+    }
+  }
+
+ private:
+  struct Pad {
+    std::atomic<uint32_t> motors{0};  // left << 16 | right, as last set
+    std::atomic<uint32_t> peaks{0};   // highest left / right set since the thread last looked
+    std::atomic<uint64_t> last_call_tick{0};
+    std::atomic<bool> used{false};  // the game has asked this pad for vibration at least once
+    // Under m_ (the game thread writes, the rumble thread copies):
+    std::array<HidVibrationDeviceHandle, 2> handles{};
+    int count = 0;
+    uint32_t style = 0;
+    uint32_t npad = 0;
+    uint32_t generation = 0;
+    // The rumble thread's own:
+    rex::input::RumbleShaper shaper;
+    rex::input::RumbleFrame sent;
+    bool sent_valid = false;
+    uint32_t seen_generation = 0;
+  };
+
+  void StartLocked() {
+    // As the base's RumbleSender (port 148): priority 0x3B (the game threads', the lowest this process may give) on the
+    // process's default core. wwe2k14-nx ran its shaper at 0x2C on the last core; the base keeps rumble from pre-empting
+    // the game's threads (renut-ultimate's hardening).
+    const int core = -2;
+    Result rc = threadCreate(&thread_, &ShapedRumble::Entry, this, nullptr, 0x8000, 0x3B, core);
+    if (R_SUCCEEDED(rc)) {
+      rc = threadStart(&thread_);
+      if (R_SUCCEEDED(rc)) {
+        thread_created_ = true;
+      } else {
+        threadClose(&thread_);  // never started: nothing to wait for
+      }
+    }
+    if (R_FAILED(rc)) {
+      failed_start_ = true;
+      REXLOG_WARN("input: the shaped rumble thread could not start (0x{:X}): rumble sent unshaped", unsigned(rc));
+    } else {
+      const rex::input::RumbleTuning t = rex::input::RumbleTuningFromCvars();
+      REXLOG_INFO(
+          "input: shaped rumble thread started on core {} (input_rumble_shaped): strength {:.2f} floor {:.2f} cap "
+          "{:.2f} gamma {:.2f} gate {:.2f} sustain {:.2f} kick {:.2f}/{:.0f} ms fade {:.0f} ms release {:.0f} ms",
+          core, t.strength, t.floor, t.cap, t.gamma, t.gate, t.sustain, t.kick, t.kick_ms, t.fade_ms, t.release_ms);
+    }
+  }
+
+  static void Entry(void* self) { static_cast<ShapedRumble*>(self)->Main(); }
+
+  static HidVibrationValue ToHid(const rex::input::RumbleValue& v) {
+    HidVibrationValue out{};
+    out.amp_low = v.amp_low;
+    out.freq_low = v.freq_low;
+    out.amp_high = v.amp_high;
+    out.freq_high = v.freq_high;
+    return out;
+  }
+
+  static bool Send(const std::array<HidVibrationDeviceHandle, 2>& handles, int count,
+                   const rex::input::RumbleFrame& frame) {
+    std::array<HidVibrationValue, 2> values{};
+    if (count == 2) {
+      // Handheld, Joy-Con pair and Pro Controller: [0] is the left actuator, [1] the right one.
+      values[0] = ToHid(frame.hand[0]);
+      values[1] = ToHid(frame.hand[1]);
+    } else {
+      values[0] = ToHid(frame.single);
+    }
+    return R_SUCCEEDED(hidSendVibrationValues(handles.data(), values.data(), count));
+  }
+
+  void Main() {
+    const uint64_t tick_hz = armGetSystemTickFreq();
+    uint64_t last_tick = armGetSystemTick();
+    uint32_t failures = 0;
+    while (!stop_.load(std::memory_order_acquire)) {
+      const uint64_t now = armGetSystemTick();
+      const float dt_ms = tick_hz ? float(double(now - last_tick) * 1000.0 / double(tick_hz)) : float(kTickMs);
+      last_tick = now;
+      const bool focused = appletGetFocusState() == AppletFocusState_InFocus;
+      const rex::input::RumbleTuning tuning = rex::input::RumbleTuningFromCvars();
+      const uint32_t hold_ms = rex::input::RumbleHoldMs();
+      bool busy = false;
+      for (size_t k = 0; k < kKeys; ++k) {
+        Pad& p = pads_[k];
+        if (!p.used.load(std::memory_order_acquire)) continue;
+        std::array<HidVibrationDeviceHandle, 2> handles{};
+        int count = 0;
+        uint32_t generation = 0;
+        {
+          std::lock_guard<std::mutex> lock(m_);
+          handles = p.handles;
+          count = p.count;
+          generation = p.generation;
+        }
+        const uint32_t motors = p.motors.load(std::memory_order_relaxed);
+        const uint32_t peaks = p.peaks.exchange(0, std::memory_order_relaxed);
+        const uint64_t last_call = p.last_call_tick.load(std::memory_order_relaxed);
+        const bool stale = hold_ms && tick_hz && now > last_call && (now - last_call) * 1000 / tick_hz > hold_ms;
+        if (!focused) {
+          p.shaper.Reset();  // out of focus: stop at once, no release
+        } else if (stale) {
+          p.shaper.Step(0, 0, 0, 0, dt_ms, tuning);  // released like a zero from the game
+        } else {
+          p.shaper.Step(uint16_t(motors >> 16), uint16_t(motors), uint16_t(peaks >> 16), uint16_t(peaks), dt_ms,
+                        tuning);
+        }
+        if (generation != p.seen_generation) {
+          p.seen_generation = generation;
+          p.sent_valid = false;  // a new controller or layout: it gets the current value
+        }
+        const rex::input::RumbleFrame frame = p.shaper.Output(tuning);
+        if (count && (!p.sent_valid || frame != p.sent)) {
+          if (Send(handles, count, frame)) {
+            p.sent = frame;
+            p.sent_valid = true;
+          } else {
+            p.sent_valid = false;  // retried on the next tick
+            if (failures++ < 4) REXLOG_WARN("input: shaped rumble send failed (pad key {})", k);
+          }
+        }
+        if (!p.shaper.idle() || (motors && focused && !stale) || (count && !p.sent_valid)) busy = true;
+      }
+      if (busy) {
+        svcSleepThread(int64_t(kTickMs) * 1000000);
+      } else {
+        // Every pad still and told so: wait for the game to set vibration again (or a periodic look, which also picks
+        // up focus changes).
+        std::unique_lock<std::mutex> lock(wake_m_);
+        sleeping_.store(true, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        bool pending = stop_.load(std::memory_order_relaxed);
+        for (const Pad& p : pads_) pending = pending || p.peaks.load(std::memory_order_relaxed) != 0;
+        if (!pending) wake_.wait_for(lock, std::chrono::milliseconds(kIdleWaitMs));
+        sleeping_.store(false, std::memory_order_release);
+        last_tick = armGetSystemTick();  // no catch-up step after a long wait
+      }
+    }
+  }
+
+  std::mutex m_;  // started_, failed_start_, the pads' handles
+  std::array<Pad, kKeys> pads_{};
+  ::Thread thread_{};
+  bool started_ = false, failed_start_ = false, thread_created_ = false;
+  std::atomic<bool> stop_{false};
+  std::atomic<bool> sleeping_{false};
+  std::mutex wake_m_;
+  std::condition_variable wake_;
+};
+
+ShapedRumble& Shaped() {
+  static ShapedRumble* shaped = new ShapedRumble;  // never destroyed: the driver stops its thread
+  return *shaped;
+}
+
+bool ShapedRumbleOn() {
+  static const bool on = REXCVAR_GET(input_rumble_shaped);
+  return on;
+}
+}  // namespace
+
 SwitchInputDriver::SwitchInputDriver(rex::ui::Window* window, size_t window_z_order)
     : InputDriver(window, window_z_order) {}
 
@@ -327,6 +1045,10 @@ SwitchInputDriver::~SwitchInputDriver() {
   }
   // XInput vibration holds until changed, so a pad left rumbling would keep
   // rumbling after the process exits.
+  if (ShapedRumbleOn())
+    Shaped().Stop();  // port 543: its thread ends first; the stops below silence every pad
+  if (RumbleThreadOn())
+    Rumble().Stop();  // blur-nx (2026-11-17, audit #6): nothing of the thread's after the stops below
   std::lock_guard<std::mutex> lock(mutex_);
   for (auto& slot : slots_) {
     if (slot && slot->vibration_count) {
@@ -349,40 +1071,30 @@ X_STATUS SwitchInputDriver::Setup() {
     REXLOG_ERROR("SwitchInputDriver: hidInitialize failed: 0x{:08X}", rc);
     return X_STATUS_UNSUCCESSFUL;
   }
-  padConfigureInput(kSlotCount, HidNpadStyleSet_NpadStandard);
+  padConfigureInput(kPlayerCount, HidNpadStyleSet_NpadStandard);
+  // Single Joy-Cons are held sideways (input_joycon_sideways): the hold type is for the system's own applets; the
+  // stick still comes as the Joy-Con is built and Poll turns it (input_joycon_sideways_stick).
+  if (REXCVAR_GET(input_joycon_sideways)) {
+    hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
+  }
 
+  // Slot 0 the handheld, slots 1-4 the system's players No1-No4 (see the header).
   static constexpr std::array<HidNpadIdType, kSlotCount> kNpadIds = {
-      HidNpadIdType_No1, HidNpadIdType_No2, HidNpadIdType_No3, HidNpadIdType_No4};
+      HidNpadIdType_Handheld, HidNpadIdType_No1, HidNpadIdType_No2, HidNpadIdType_No3, HidNpadIdType_No4};
   for (size_t i = 0; i < kSlotCount; ++i) {
     auto slot = std::make_unique<Slot>();
     slot->npad_id = kNpadIds[i];
-    if (i == 0) {
-      padInitialize(&slot->pad, HidNpadIdType_No1, HidNpadIdType_Handheld);
-    } else {
-      padInitialize(&slot->pad, kNpadIds[i]);
-    }
+    padInitialize(&slot->pad, kNpadIds[i]);
     slots_[i] = std::move(slot);
   }
+  BuildButtonTables();
+  // blur-nx (2026-11-18): the game menu's buttons.
+  if (!SetGameMenuCombo(REXCVAR_GET(input_menu_combo))) {
+    REXLOG_WARN("input_menu_combo = \"{}\": not two or more known buttons; A+B+X+Y+L+R",
+                REXCVAR_GET(input_menu_combo));
+    SetGameMenuCombo("A+B+X+Y+L+R");
+  }
   hidPermitVibration(true);
-  // Always activated (cheap, and the settings menu does it too) so input_touch can be switched on
-  // while running; Poll reads it only while input_touch is true.
-  hidInitializeTouchScreen();
-  REXLOG_INFO(
-      "[touch] input_touch={} camera={} (sensitivity {:.2f}, deadzone {:.0f} px/s, min stick {}, smoothing "
-      "{:.0f} ms, invert_y={}) dialogue={} (band x {}..{} y {}..{}, center x {}, rows {}/{}, diagonal {:.0f} "
-      "deg, tap <= {} ms / "
-      "{} px, stick {} ms, A {} ms, confirm={}) debug={}",
-      REXCVAR_GET(input_touch), REXCVAR_GET(input_touch_camera), REXCVAR_GET(input_touch_camera_sensitivity),
-      REXCVAR_GET(input_touch_camera_deadzone), REXCVAR_GET(input_touch_camera_min_stick),
-      REXCVAR_GET(input_touch_camera_smoothing_ms), REXCVAR_GET(input_touch_camera_invert_y),
-      REXCVAR_GET(input_touch_dialogue), REXCVAR_GET(input_touch_dialogue_left),
-      REXCVAR_GET(input_touch_dialogue_right), REXCVAR_GET(input_touch_dialogue_top),
-      REXCVAR_GET(input_touch_dialogue_bottom), REXCVAR_GET(input_touch_dialogue_x),
-      REXCVAR_GET(input_touch_dialogue_row1), REXCVAR_GET(input_touch_dialogue_row2),
-      REXCVAR_GET(input_touch_dialogue_diagonal_deg), REXCVAR_GET(input_touch_tap_max_ms),
-      REXCVAR_GET(input_touch_tap_max_move), REXCVAR_GET(input_touch_dialogue_stick_ms),
-      REXCVAR_GET(input_touch_dialogue_a_ms), REXCVAR_GET(input_touch_dialogue_confirm),
-      REXCVAR_GET(input_touch_debug));
   initialized_ = true;
   return X_STATUS_SUCCESS;
 }
@@ -490,376 +1202,25 @@ static void RouteRecording(uint64_t& held, HidAnalogStickState& left, HidAnalogS
   }
 }
 
-/*
- * Touch screen (input_touch*, docs/touchscreen.md)
- *
- * Read from HID shared memory in Poll, on the guest thread that asks for pad 1, under mutex_: no
- * thread of its own. Poll runs several times per game frame (state, keystrokes, vibration), so
- * everything here is driven by the system tick, not by the number of calls.
- *
- * Gestures (one finger only; a second finger cancels until all fingers are lifted):
- *  - touch starts inside the dialogue band (input_touch_dialogue): candidate tap. On release, if it
- *    was short and still, the left stick is pushed towards the tapped slot (side of the wheel center,
- *    row by y), then A is pressed. Once the finger moves more than input_touch_tap_max_move it
- *    becomes a camera drag instead (if input_touch_camera).
- *  - touch starts anywhere else (input_touch_camera): camera drag, finger speed -> right stick.
- */
-namespace {
-
-constexpr int16_t kPhysicalStickActive = 6000;  // physical right stick beyond this wins over touch
-constexpr double kVelocityWindowMs = 8.0;       // finger speed is measured over at least this long
-constexpr double kStaleSampleMs = 200.0;        // longer gaps between polls do not count as motion
-constexpr int16_t kTapStick = 30000;            // left stick magnitude of a dialogue tap
-constexpr uint32_t kTapMinReads = 2;            // the game must read each tap phase at least twice
-constexpr double kTapPhaseTimeoutMs = 2000.0;   // ...but a phase never lasts longer than this
-constexpr double kPi = 3.14159265358979323846;
-
-enum class Gesture { kNone, kCamera, kWheel, kIgnored };
-enum class TapPhase { kIdle, kStick, kConfirm };
-
-struct TouchInput {
-  bool down = false;
-  Gesture gesture = Gesture::kNone;
-  uint32_t finger_id = 0;
-  float start_x = 0, start_y = 0;
-  float max_move = 0;  // farthest distance from the start point, in pixels
-  uint64_t start_tick = 0;
-  // Camera: last point used for the speed, and the smoothed speed in pixels per second.
-  float last_x = 0, last_y = 0;
-  uint64_t last_tick = 0;
-  double vel_x = 0, vel_y = 0;
-  // Dialogue tap playback.
-  TapPhase phase = TapPhase::kIdle;
-  uint64_t phase_tick = 0;
-  uint32_t phase_reads = 0;
-  int16_t tap_lx = 0, tap_ly = 0;
-};
-TouchInput touch_;
-
-double TicksToMs(uint64_t ticks) { return double(armTicksToNs(ticks)) / 1000000.0; }
-
-const char* WheelSlotName(int slot) {
-  static const char* const kNames[6] = {"right",     "upper-right", "upper-left",
-                                        "left",      "lower-left",  "lower-right"};
-  return kNames[slot % 6];
-}
-
-// True if (x, y) is inside the dialogue tap band.
-bool InDialogueBand(float x, float y) {
-  return x >= REXCVAR_GET(input_touch_dialogue_left) && x < REXCVAR_GET(input_touch_dialogue_right) &&
-         y >= REXCVAR_GET(input_touch_dialogue_top) && y < REXCVAR_GET(input_touch_dialogue_bottom);
-}
-
-// A finished tap at (x, y) inside the band: starts the stick + A playback for the tapped slot.
-void StartDialogueTap(float x, float y, uint64_t now) {
-  const bool debug = REXCVAR_GET(input_touch_debug);
-  if (touch_.phase != TapPhase::kIdle) {
-    if (debug) {
-      REXLOG_INFO("[touch] tap at ({:.0f}, {:.0f}) ignored: previous tap still playing", x, y);
-    }
-    return;
-  }
-  // Slots, counter-clockwise from the right: 0 right, 1 upper-right, 2 upper-left, 3 left,
-  // 4 lower-left, 5 lower-right. Side from the wheel center x, row from the two y boundaries.
-  // The stick goes exactly along the slot direction: right side +D / 0 / -D, left side
-  // 180-D / 180 / -(180-D), with D = input_touch_dialogue_diagonal_deg (50).
-  const bool right_side = x >= REXCVAR_GET(input_touch_dialogue_x);
-  const int row = y < REXCVAR_GET(input_touch_dialogue_row1) ? 0 : (y < REXCVAR_GET(input_touch_dialogue_row2) ? 1 : 2);
-  static const int kRightSlots[3] = {1, 0, 5};
-  static const int kLeftSlots[3] = {2, 3, 4};
-  const int slot = right_side ? kRightSlots[row] : kLeftSlots[row];
-  const double diag = std::clamp(REXCVAR_GET(input_touch_dialogue_diagonal_deg), 5.0, 85.0);
-  const double kSlotAngles[6] = {0.0, diag, 180.0 - diag, 180.0, -180.0 + diag, -diag};
-  const double angle = kSlotAngles[slot];
-  const double rad = angle * kPi / 180.0;
-  touch_.tap_lx = int16_t(std::lround(std::cos(rad) * kTapStick));
-  touch_.tap_ly = int16_t(std::lround(std::sin(rad) * kTapStick));
-  touch_.phase = TapPhase::kStick;
-  touch_.phase_tick = now;
-  touch_.phase_reads = 0;
-  if (debug) {
-    REXLOG_INFO("[touch] dialogue tap at ({:.0f}, {:.0f}): slot {} ({}), angle {:.0f} deg, stick ({}, {})", x, y,
-                slot, WheelSlotName(slot), angle, touch_.tap_lx, touch_.tap_ly);
-  }
-}
-
-// Turns the touch screen into pad 1 input. lx..ry and buttons hold the physical pad on entry.
-void ApplyTouch(int16_t& lx, int16_t& ly, int16_t& rx, int16_t& ry, uint16_t& buttons) {
-  TouchInput& t = touch_;
-  const uint64_t now = armGetSystemTick();
-  const bool enabled = REXCVAR_GET(input_touch);
-  const bool camera = enabled && REXCVAR_GET(input_touch_camera);
-  const bool dialogue = enabled && REXCVAR_GET(input_touch_dialogue);
-  const bool debug = REXCVAR_GET(input_touch_debug);
-
-  HidTouchScreenState state{};
-  int count = 0;
-  if (enabled && hidGetTouchScreenStates(&state, 1) != 0) {
-    count = state.count;
-  }
-
-  if (count == 0) {
-    // Release: a short, still touch inside the wheel is a dialogue tap.
-    if (t.down && t.gesture == Gesture::kWheel && dialogue) {
-      const double held_ms = TicksToMs(now - t.start_tick);
-      if (held_ms <= REXCVAR_GET(input_touch_tap_max_ms) && t.max_move <= REXCVAR_GET(input_touch_tap_max_move)) {
-        StartDialogueTap(t.start_x, t.start_y, now);
-      } else if (debug) {
-        REXLOG_INFO("[touch] band touch not a tap ({:.0f} ms, moved {:.0f} px)", held_ms, t.max_move);
-      }
-    }
-    t.down = false;
-    t.gesture = Gesture::kNone;
-    t.vel_x = t.vel_y = 0;
-  } else {
-    const HidTouchState& f = state.touches[0];
-    const float x = float(f.x);
-    const float y = float(f.y);
-    if (!t.down) {
-      t.down = true;
-      t.finger_id = f.finger_id;
-      t.start_x = t.last_x = x;
-      t.start_y = t.last_y = y;
-      t.start_tick = t.last_tick = now;
-      t.max_move = 0;
-      t.vel_x = t.vel_y = 0;
-      if (count > 1) {
-        t.gesture = Gesture::kIgnored;
-      } else if (dialogue && InDialogueBand(x, y)) {
-        t.gesture = Gesture::kWheel;
-      } else if (camera) {
-        t.gesture = Gesture::kCamera;
-      } else {
-        t.gesture = Gesture::kIgnored;
-      }
-      if (debug) {
-        static const char* const kNames[] = {"none", "camera", "dialogue band", "ignored"};
-        REXLOG_INFO("[touch] down at ({:.0f}, {:.0f}), {} finger(s): {}", x, y, count,
-                    kNames[static_cast<int>(t.gesture)]);
-      }
-    } else if (count > 1 || f.finger_id != t.finger_id) {
-      // Second finger, or the first one lifted while another stays: cancel until all are lifted.
-      t.gesture = Gesture::kIgnored;
-      t.vel_x = t.vel_y = 0;
-    }
-    const float mx = x - t.start_x, my = y - t.start_y;
-    t.max_move = std::max(t.max_move, std::sqrt(mx * mx + my * my));
-    // A band touch that moves past the tap limit is no tap: it turns into a camera drag, measured
-    // from here on (speed starts at 0, so there is no jump).
-    if (t.gesture == Gesture::kWheel && t.max_move > REXCVAR_GET(input_touch_tap_max_move)) {
-      t.gesture = camera ? Gesture::kCamera : Gesture::kIgnored;
-      t.last_x = x;
-      t.last_y = y;
-      t.last_tick = now;
-      t.vel_x = t.vel_y = 0;
-      if (debug) {
-        REXLOG_INFO("[touch] band touch moved {:.0f} px: {}", t.max_move, camera ? "camera drag" : "ignored");
-      }
-    }
-
-    if (t.gesture == Gesture::kCamera) {
-      const double dt_ms = TicksToMs(now - t.last_tick);
-      if (dt_ms >= kStaleSampleMs) {
-        t.vel_x = t.vel_y = 0;
-        t.last_x = x;
-        t.last_y = y;
-        t.last_tick = now;
-      } else if (dt_ms >= kVelocityWindowMs) {
-        const double inst_x = double(x - t.last_x) * 1000.0 / dt_ms;
-        const double inst_y = double(y - t.last_y) * 1000.0 / dt_ms;
-        const double tau = REXCVAR_GET(input_touch_camera_smoothing_ms);
-        const double alpha = tau > 0.0 ? 1.0 - std::exp(-dt_ms / tau) : 1.0;
-        t.vel_x += (inst_x - t.vel_x) * alpha;
-        t.vel_y += (inst_y - t.vel_y) * alpha;
-        t.last_x = x;
-        t.last_y = y;
-        t.last_tick = now;
-      }
-    }
-  }
-
-  // Camera: finger speed -> right stick, only while the physical right stick is at rest.
-  if (t.down && t.gesture == Gesture::kCamera) {
-    const bool physical = std::abs(int(rx)) > kPhysicalStickActive || std::abs(int(ry)) > kPhysicalStickActive;
-    if (physical) {
-      t.vel_x = t.vel_y = 0;  // no jump when the physical stick is released again
-    } else {
-      const double speed = std::sqrt(t.vel_x * t.vel_x + t.vel_y * t.vel_y);
-      const double dz = std::max(0.0, REXCVAR_GET(input_touch_camera_deadzone));
-      const double sens = std::max(0.01, REXCVAR_GET(input_touch_camera_sensitivity));
-      const double full = 1000.0 / sens;  // finger speed for full deflection
-      double out_x = 0, out_y = 0;
-      if (speed > dz) {
-        const double norm = full > dz ? std::clamp((speed - dz) / (full - dz), 0.0, 1.0) : 1.0;
-        const double min_stick = std::clamp(double(REXCVAR_GET(input_touch_camera_min_stick)), 0.0, 32767.0);
-        const double mag = min_stick + (32767.0 - min_stick) * norm;
-        // Finger right -> stick right. Screen Y grows downwards and stick Y grows upwards, so a
-        // drag up (negative screen Y speed) is stick up = look up.
-        out_x = t.vel_x / speed * mag;
-        out_y = -t.vel_y / speed * mag;
-        if (REXCVAR_GET(input_touch_camera_invert_y)) {
-          out_y = -out_y;
-        }
-      }
-      rx = int16_t(std::clamp(std::lround(out_x), -32767L, 32767L));
-      ry = int16_t(std::clamp(std::lround(out_y), -32767L, 32767L));
-    }
-  }
-
-  // Dialogue tap playback: stick towards the slot, then stick + A, then release. Each phase lasts its
-  // time and at least kTapMinReads reads by the game, so slow frames do not skip the stick push.
-  if (t.phase != TapPhase::kIdle) {
-    const double phase_ms = TicksToMs(now - t.phase_tick);
-    const bool timed_out = phase_ms >= kTapPhaseTimeoutMs;
-    if (t.phase == TapPhase::kStick &&
-        ((phase_ms >= REXCVAR_GET(input_touch_dialogue_stick_ms) && t.phase_reads >= kTapMinReads) || timed_out)) {
-      t.phase = REXCVAR_GET(input_touch_dialogue_confirm) ? TapPhase::kConfirm : TapPhase::kIdle;
-      t.phase_tick = now;
-      t.phase_reads = 0;
-    } else if (t.phase == TapPhase::kConfirm &&
-               ((phase_ms >= REXCVAR_GET(input_touch_dialogue_a_ms) && t.phase_reads >= kTapMinReads) || timed_out)) {
-      t.phase = TapPhase::kIdle;
-    }
-    if (t.phase != TapPhase::kIdle) {
-      lx = t.tap_lx;
-      ly = t.tap_ly;
-      if (t.phase == TapPhase::kConfirm) {
-        buttons |= X_INPUT_GAMEPAD_A;
-      }
-    }
-  }
-}
-
-// GetDeviceState handed pad 1 to the game: counts reads for the tap phases.
-void NoteTouchRead() {
-  if (touch_.phase != TapPhase::kIdle) {
-    ++touch_.phase_reads;
-  }
-}
-
-struct GyroInput {
-  bool started = false;
-  std::array<HidSixAxisSensorHandle, 4> handles{};
-  int source = -1;
-  uint64_t last_sample = 0;
-  uint64_t last_tick = 0;
-  std::array<double, 3> up{0.0, 0.0, 1.0};
-  double yaw = 0.0;
-  double pitch = 0.0;
-};
-
-GyroInput gyro_;
-
-void StartGyro(GyroInput& g) {
-  const Result handheld =
-      hidGetSixAxisSensorHandles(&g.handles[0], 1, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld);
-  const Result pro = hidGetSixAxisSensorHandles(&g.handles[1], 1, HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey);
-  const Result joycons = hidGetSixAxisSensorHandles(&g.handles[2], 2, HidNpadIdType_No1, HidNpadStyleTag_NpadJoyDual);
-  int started = 0;
-  for (const HidSixAxisSensorHandle& handle : g.handles) started += R_SUCCEEDED(hidStartSixAxisSensor(handle));
-  REXLOG_INFO("[gyro] motion sensors: handles {:X} {:X} {:X}, {} of 4 started", handheld, pro, joycons, started);
-  g.started = true;
-}
-
-int GyroSource(const PadState& pad) {
-  if (pad.active_handheld) return 0;
-  const uint32_t style = padGetStyleSet(&pad);
-  if (style & HidNpadStyleTag_NpadFullKey) return 1;
-  if (style & HidNpadStyleTag_NpadJoyDual) return (padGetAttributes(&pad) & HidNpadAttribute_IsRightConnected) ? 3 : 2;
-  return -1;
-}
-
-bool GyroWanted() {
-  const int mode = REXCVAR_GET(input_gyro);
-  if (mode <= 0 || g_gyro_paused.load(std::memory_order_relaxed)) return false;
-  return mode >= 2 || g_gyro_aiming.load(std::memory_order_relaxed);
-}
-
-int GyroStick(double degrees_per_second) {
-  const double past = std::abs(degrees_per_second) - std::max(0.0, REXCVAR_GET(input_gyro_deadzone));
-  if (past <= 0.0) return 0;
-  const double full = 120.0 / std::max(0.01, REXCVAR_GET(input_gyro_sensitivity));
-  const double min_stick = std::clamp(double(REXCVAR_GET(input_gyro_min_stick)), 0.0, 32767.0);
-  return int(std::copysign(min_stick + std::min(1.0, past / full) * (32767.0 - min_stick), degrees_per_second));
-}
-
-void UpdateUp(std::array<double, 3>& up, const HidVector& acceleration) {
-  const double length = std::sqrt(double(acceleration.x) * acceleration.x + double(acceleration.y) * acceleration.y +
-                                  double(acceleration.z) * acceleration.z);
-  if (length < 0.5 || length > 1.5) return;
-  const std::array<double, 3> measured = {-acceleration.x / length, -acceleration.y / length, -acceleration.z / length};
-  double norm = 0.0;
-  for (size_t i = 0; i < 3; ++i) {
-    up[i] += 0.05 * (measured[i] - up[i]);
-    norm += up[i] * up[i];
-  }
-  for (double& axis : up) axis /= std::sqrt(norm);
-}
-
-void ApplyGyro(const PadState& pad, int16_t& rx, int16_t& ry) {
-  GyroInput& g = gyro_;
-  const int source = GyroWanted() ? GyroSource(pad) : -1;
-  if (source < 0) {
-    g.source = -1;
-    return;
-  }
-  if (!g.started) StartGyro(g);
-  std::array<HidSixAxisSensorState, 17> states{};
-  const size_t count = hidGetSixAxisSensorStates(g.handles[size_t(source)], states.data(), states.size());
-  const uint64_t now = armGetSystemTick();
-  if (source != g.source) {
-    g.source = source;
-    g.last_sample = 0;
-    for (size_t i = 0; i < count; ++i) g.last_sample = std::max(g.last_sample, states[i].sampling_number);
-    g.last_tick = now;
-    g.yaw = g.pitch = 0.0;
-    return;
-  }
-  double yaw = 0.0, pitch = 0.0;
-  int fresh = 0;
-  uint64_t newest = g.last_sample;
-  for (size_t i = count; i-- > 0;) {
-    const HidSixAxisSensorState& s = states[i];
-    if (s.sampling_number <= g.last_sample) continue;
-    newest = std::max(newest, s.sampling_number);
-    UpdateUp(g.up, s.acceleration);
-    const HidVector& w = s.angular_velocity;
-    yaw += 360.0 * (w.x * g.up[0] + w.y * g.up[1] + w.z * g.up[2]);
-    pitch += 360.0 * w.x;
-    ++fresh;
-  }
-  g.last_sample = newest;
-  const double dt_ms = TicksToMs(now - g.last_tick);
-  g.last_tick = now;
-  if (fresh) {
-    const double tau = REXCVAR_GET(input_gyro_smoothing_ms);
-    const double alpha = tau > 0.0 ? 1.0 - std::exp(-dt_ms / tau) : 1.0;
-    g.yaw += alpha * (yaw / fresh - g.yaw);
-    g.pitch += alpha * (pitch / fresh - g.pitch);
-  }
-  const int x = GyroStick(REXCVAR_GET(input_gyro_invert_x) ? g.yaw : -g.yaw);
-  const int y = GyroStick(REXCVAR_GET(input_gyro_invert_y) ? -g.pitch : g.pitch);
-  rx = ClampStickAxis(rx + x);
-  ry = ClampStickAxis(ry + y);
-}
-
-}  // namespace
-
 void SwitchInputDriver::Poll(size_t index) {
   Slot& slot = *slots_[index];
   padUpdate(&slot.pad);
 
   const bool connected = padIsConnected(&slot.pad);
+  // sasrt-nx (2026-11-03, input_switch_disconnect_grace_ms; port 52): a pad reported absent stays connected, with its
+  // last state, until it has been absent for the grace time; a pad back within it was never gone to the game. The base
+  // keeps the handheld on a slot of its own (slot 0), so a pad connecting meanwhile ends the grace: the player moved to
+  // it, and the game is not shown two pads for the grace time.
   if (!connected && slot.connected) {
     const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::steady_clock::now().time_since_epoch())
                             .count();
+    const int64_t grace_ms = REXCVAR_GET(input_switch_disconnect_grace_ms);
     if (slot.disconnected_since_ns == 0) {
       slot.disconnected_since_ns = now;
       slot.disconnected_at_count = connection_counter_;
     }
     const int64_t absent_ms = (now - slot.disconnected_since_ns) / 1000000;
-    const int64_t grace_ms = REXCVAR_GET(input_switch_disconnect_grace_ms);
     if (grace_ms > 0 && absent_ms < grace_ms && connection_counter_ == slot.disconnected_at_count) {
       if (std::memcmp(&slot.state.gamepad, &kNeutralGamepad, sizeof(kNeutralGamepad)) != 0) {
         slot.state.gamepad = kNeutralGamepad;
@@ -867,9 +1228,15 @@ void SwitchInputDriver::Poll(size_t index) {
       }
       return;
     }
-    REXLOG_INFO("SwitchInputDriver: pad {} absent for {} ms: reported disconnected", index, absent_ms);
+    REXLOG_INFO("SwitchInputDriver: pad {} absent for {} ms: reported disconnected{}", index, absent_ms,
+                connection_counter_ != slot.disconnected_at_count ? " (another pad connected)" : "");
     slot.disconnected_since_ns = 0;
   } else if (connected && slot.disconnected_since_ns != 0) {
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    REXLOG_INFO("SwitchInputDriver: pad {} back after {} ms absent: kept connected", index,
+                (now - slot.disconnected_since_ns) / 1000000);
     slot.disconnected_since_ns = 0;
   }
   if (connected != slot.connected) {
@@ -892,63 +1259,96 @@ void SwitchInputDriver::Poll(size_t index) {
   uint64_t held = padGetButtons(&slot.pad);
   HidAnalogStickState left = padGetStickPos(&slot.pad, 0);
   HidAnalogStickState right = padGetStickPos(&slot.pad, 1);
-  if (index == 0) {
+  // A single Joy-Con held sideways (input_joycon_sideways): its presses as a two-handed controller's, and its one
+  // stick as the left stick (the right Joy-Con reports its stick as stick 1), turned a quarter for the grip
+  // (input_joycon_sideways_stick; the stick values are -32767..32767, so the negation stays in range).
+  {  // blur-nx (2026-11-18): input_joycon_sideways changed in the game menu: the system is told the new hold type
+    static std::atomic<int> told{-1};  // -1: Setup told it (or left the system's upright default)
+    const int want = REXCVAR_GET(input_joycon_sideways) ? 1 : 0;
+    int was = told.load(std::memory_order_relaxed);
+    if (was != want && told.compare_exchange_strong(was, want) && was != -1)
+      hidSetNpadJoyHoldType(want ? HidNpadJoyHoldType_Horizontal : HidNpadJoyHoldType_Vertical);
+  }
+  if (index != 0 && REXCVAR_GET(input_joycon_sideways)) {
+    const uint32_t style = padGetStyleSet(&slot.pad);
+    const uint32_t whole = HidNpadStyleTag_NpadJoyDual | HidNpadStyleTag_NpadFullKey | HidNpadStyleTag_NpadHandheld;
+    const bool turn = REXCVAR_GET(input_joycon_sideways_stick);  // blur-nx (2026-11-18): live (the game menu)
+    if (!(style & whole) && (style & HidNpadStyleTag_NpadJoyLeft)) {
+      held = SidewaysLeftJoyCon(held);
+      // Its top (the L button) points left: the Joy-Con's up is left, its right (the rail) is up.
+      if (turn) left = HidAnalogStickState{-left.y, left.x};
+      right = HidAnalogStickState{};
+    } else if (!(style & whole) && (style & HidNpadStyleTag_NpadJoyRight)) {
+      held = SidewaysRightJoyCon(held);
+      // Its top (the R button) points right: the Joy-Con's up is right, its right (away from the rail) is down.
+      left = turn ? HidAnalogStickState{right.y, -right.x} : right;
+      right = HidAnalogStickState{};
+    }
+  }
+  // Route recording (a test tool) follows player 1: the handheld, or No1 when the handheld is not in use.
+  if (index == 0 || (index == 1 && !slots_[0]->connected)) {
     RouteRecording(held, left, right);
   }
   DispatchMenuShortcuts(slot, held);
-  if (const AppMenuInput menu = g_app_menu.load(std::memory_order_acquire)) {
-    const uint64_t pressed = held & ~slot.app_menu_held;
-    slot.app_menu_held = held;
-    const bool xbox = REXCVAR_GET(input_xbox_layout);
-    uint32_t keys = 0;
-    if (pressed & (HidNpadButton_Up | HidNpadButton_StickLUp)) keys |= kAppMenuUp;
-    if (pressed & (HidNpadButton_Down | HidNpadButton_StickLDown)) keys |= kAppMenuDown;
-    if (pressed & (HidNpadButton_Left | HidNpadButton_StickLLeft)) keys |= kAppMenuLeft;
-    if (pressed & (HidNpadButton_Right | HidNpadButton_StickLRight)) keys |= kAppMenuRight;
-    if (pressed & (xbox ? HidNpadButton_B : HidNpadButton_A)) keys |= kAppMenuAccept;
-    if (pressed & (xbox ? HidNpadButton_A : HidNpadButton_B)) keys |= kAppMenuBack;
-    if (menu(keys)) {
-      slot.app_menu_swallowed = held;
-      held = 0;
-      left = {};
-      right = {};
-    } else {
-      slot.app_menu_swallowed &= held;
-      held &= ~slot.app_menu_swallowed;
-    }
+  // blur-nx (2026-11-18): the game menu's buttons (input_menu_combo, A+B+X+Y+L+R by default). While the combo's
+  // shoulders and triggers (two or more of its L, R, ZL, ZR) are all held, its other buttons do not reach the game:
+  // held first, they keep the rest of the combo from it (by default: L and R held, A, B, X and Y are the menu's). They
+  // reach the game again when one of those is let go.
+  {
+    constexpr uint64_t kHeldFirst = HidNpadButton_L | HidNpadButton_R | HidNpadButton_ZL | HidNpadButton_ZR;
+    const uint64_t combo = g_game_menu_combo.load(std::memory_order_relaxed);
+    static const bool whole_hidden = REXCVAR_GET(asura_input_menu_combo_whole_hidden);  // asura-nx
+    if (whole_hidden && combo != 0 && (held & combo) == combo)
+      held &= ~combo;
+    const uint64_t first = combo & kHeldFirst;
+    if (std::popcount(first) >= 2 && (held & first) == first)
+      held &= ~(combo & ~first);
   }
   X_INPUT_GAMEPAD gamepad{};
+  ButtonTable table;  // blur-nx (2026-11-18): a copy (the game menu may rebuild the maps meanwhile)
+  {
+    std::lock_guard<std::mutex> lock(g_tables_mutex);
+    table = g_tables[slot.ordinal < g_tables.size() ? slot.ordinal : 0][REXCVAR_GET(input_xbox_layout) ? 1 : 0];
+  }
   uint16_t buttons = 0;
-  const auto& fronts =
-      REXCVAR_GET(input_xbox_layout) ? kFrontsPerPosition : kFrontsPerLetter;
-  for (const ButtonMapping& mapping : fronts) {
-    if (held & mapping.npad) {
-      buttons |= mapping.xinput;
+  for (int i = 0; i < 16; ++i) {
+    if (held & table.buttons[i]) {
+      buttons |= uint16_t(1u << i);
     }
-  }
-  for (const ButtonMapping& mapping : kButtonMappings) {
-    if (held & mapping.npad) {
-      buttons |= mapping.xinput;
-    }
-  }
-  // HID reports up as positive Y, like XInput, so no inversion is needed.
-  int16_t thumb_lx = ClampStickAxis(left.x);
-  int16_t thumb_ly = ClampStickAxis(left.y);
-  int16_t thumb_rx = ClampStickAxis(right.x);
-  int16_t thumb_ry = ClampStickAxis(right.y);
-  // The touch screen belongs to the console itself, so it feeds pad 1 (handheld) only.
-  if (index == 0) {
-    ApplyTouch(thumb_lx, thumb_ly, thumb_rx, thumb_ry, buttons);
-    ApplyGyro(slot.pad, thumb_rx, thumb_ry);
   }
   gamepad.buttons = buttons;
   // ZL and ZR are digital.
-  gamepad.left_trigger = (held & HidNpadButton_ZL) ? 0xFF : 0;
-  gamepad.right_trigger = (held & HidNpadButton_ZR) ? 0xFF : 0;
-  gamepad.thumb_lx = thumb_lx;
-  gamepad.thumb_ly = thumb_ly;
-  gamepad.thumb_rx = thumb_rx;
-  gamepad.thumb_ry = thumb_ry;
+  gamepad.left_trigger = (held & table.left_trigger) ? 0xFF : 0;
+  gamepad.right_trigger = (held & table.right_trigger) ? 0xFF : 0;
+  // HID reports up as positive Y, like XInput, so no inversion is needed.
+  if (const int32_t dz = REXCVAR_GET(input_stick_deadzone); dz > 0) {  // port 195
+    auto apply = [dz](HidAnalogStickState& st) {
+      const float len = std::sqrt(float(st.x) * float(st.x) + float(st.y) * float(st.y));
+      const float inner = 32767.0f * float(dz) / 100.0f;
+      if (len <= inner) {
+        st = HidAnalogStickState{};
+        return;
+      }
+      const float out = std::min(32767.0f, (len - inner) * 32767.0f / (32767.0f - inner));
+      st.x = s32(float(st.x) * out / len);
+      st.y = s32(float(st.y) * out / len);
+    };
+    apply(left);
+    apply(right);
+  }
+  if (slot.ordinal == 0) ApplyGyro(slot.pad, slot.npad_id, right);
+  gamepad.thumb_lx = ClampStickAxis(left.x);
+  gamepad.thumb_ly = ClampStickAxis(left.y);
+  gamepad.thumb_rx = ClampStickAxis(right.x);
+  gamepad.thumb_ry = ClampStickAxis(right.y);
+  // Port 540 (input_right_stick_throttle): the right stick's push to the right as RT (rex/input/
+  // right_stick_throttle_rule.h: 0 to 255 from a 6 % dead zone, ZR's whole trigger kept); the game sees the right stick
+  // centred. After the stick's own dead zone and swaps above, so a worn stick's rest position gives no throttle.
+  if (REXCVAR_GET(input_right_stick_throttle)) {
+    gamepad.right_trigger = ::rex::input::ThrottleTrigger(gamepad.right_trigger, right.x);
+    gamepad.thumb_rx = 0;
+    gamepad.thumb_ry = 0;
+  }
   /*
    * With the debug overlay open, L+R and the right stick move it (debug_overlay.cpp,
    * on the UI thread). While L and R are held, the game sees neither those two
@@ -970,6 +1370,7 @@ void SwitchInputDriver::Poll(size_t index) {
 }
 
 
+
 /* From the profiler (switch_perf.cpp): turns the GPU A/B test lap on and off. */
 extern "C" void RexSwitchPerfToggleAb(void);
 /*
@@ -984,12 +1385,16 @@ extern "C" void RexSwitchPerfToggleAb(void);
  *   L + R + Right -> settings
  *   L + R + Down  -> log console
  *   L + R + Left  -> achievements
- *   L + R + ZL    -> GPU A/B test lap (for measuring, not for playing)
+ *   L + R + ZL    -> GPU A/B test lap (for measuring, not for playing; port 621: input_lr_zl_ab_lap)
+ *   ZL + ZR + Right -> achievements (port 621: with input_achievements_zl_zr_right only)
  *   L + R + right stick -> moves the debug overlay if it is open
  *                          (its position is saved; see Poll and debug_overlay.cpp)
  *
  * It fires once per press, not while held: each shortcut stores its bit in
  * slot.menu_shortcuts with the state from the previous poll.
+ *
+ * Port 423: a shortcut whose buttons are all in input_menu_combo is the game
+ * menu's alone and opens nothing here.
  */
 void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   struct Shortcut {
@@ -1002,13 +1407,25 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
       {HidNpadButton_Right, rex::ui::VirtualKey::kF4},
       {HidNpadButton_Down, rex::ui::VirtualKey::kOem3},
       {HidNpadButton_Left, rex::ui::VirtualKey::kF7},
-      {HidNpadButton_Minus, rex::ui::VirtualKey::kF8},
+  };
+
+  // Port 423 (2026-11-30; Theft4-NX's game-menu combo collision, its U21 commit 135452db): a shortcut whose buttons
+  // equal the game menu's combo (input_menu_combo), or are all inside it, is the game menu's alone: holding the combo
+  // opened the game menu (F8, at the end) and that SDK menu as well (Theft4's L+R+UP: the debug overlay with it). The
+  // D-pad shortcuts below, the frame capture's sticks and the trigger shortcuts alike. Only a collision changes
+  // anything: the default combo (A+B+X+Y+L+R) holds no D-pad button, trigger or stick press, so no shortcut is inside
+  // it and every one fires as before. No key, for that reason.
+  const uint64_t game_menu_combo = g_game_menu_combo.load(std::memory_order_relaxed);
+  auto game_menus = [game_menu_combo](uint64_t buttons) {
+    return game_menu_combo != 0 && (buttons & ~game_menu_combo) == 0;
   };
 
   const bool modifier = (held & kModifier) == kModifier;
+  static const bool lr_dpad_menus = REXCVAR_GET(input_lr_dpad_menus);  // port 560: off, none of these four open
   for (size_t i = 0; i < std::size(kShortcuts); ++i) {
     const uint64_t bit = uint64_t(1) << i;
-    const bool now = modifier && (held & kShortcuts[i].button) != 0;
+    const bool now = lr_dpad_menus && modifier && (held & kShortcuts[i].button) != 0 &&
+                     !game_menus(kModifier | kShortcuts[i].button);  // port 423
     const bool before = (slot.menu_shortcuts & bit) != 0;
     if (now && !before) {
       /*
@@ -1032,19 +1449,129 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   }
 
   /*
-   * L+R+ZL starts the A/B test lap (switch_perf.cpp). It sends no key to the
-   * game: it talks directly to the profiler. It is kept apart from the loop
-   * above because that one translates buttons into keys and this is not a key.
+   * S4ep2-XBLA-nx (2026-11-22, its tester: a frame capture on a button, not through a menu, whose opening and closing
+   * reach the game as presses): both sticks pressed in together (L3 + R3) asks the app for a frame capture, on the next
+   * frame. Only with the app's hook set (s4ep2_capture_combo); the presses still reach the game.
    */
-  const uint64_t kBitAb = uint64_t(1) << 8;
-  const bool ab_now = modifier && (held & HidNpadButton_ZL) != 0;
-  const bool ab_before = (slot.menu_shortcuts & kBitAb) != 0;
-  if (ab_now && !ab_before) {
-    RexSwitchPerfToggleAb();
-    REXLOG_INFO("menu shortcut: GPU A/B tests");
+  if (rex_switch_capture_combo) [[unlikely]] {
+    const uint64_t kBitCapture = uint64_t(1) << 20;  // a bit no other shortcut uses
+    constexpr uint64_t kSticks = HidNpadButton_StickL | HidNpadButton_StickR;
+    const bool now = (held & kSticks) == kSticks && !game_menus(kSticks);  // port 423
+    const bool before = (slot.menu_shortcuts & kBitCapture) != 0;
+    if (now && !before) {
+      rex_switch_capture_combo();
+      REXLOG_INFO("menu shortcut: frame capture (L3 + R3)");
+    }
+    slot.menu_shortcuts = now ? (slot.menu_shortcuts | kBitCapture) : (slot.menu_shortcuts & ~kBitCapture);
   }
-  slot.menu_shortcuts = ab_now ? (slot.menu_shortcuts | kBitAb)
-                                 : (slot.menu_shortcuts & ~kBitAb);
+
+  /*
+   * Port 621 (f3-nx v1.0.0, input_achievements_zl_zr_right): the achievements list on ZL+ZR+Right (the F7 bind, as
+   * L+R+Left), once per press; the buttons still reach the game.
+   */
+  static const bool achievements_combo = REXCVAR_GET(input_achievements_zl_zr_right);
+  if (achievements_combo) {
+    const uint64_t kBitAchievements = uint64_t(1) << 21;  // a bit no other shortcut uses
+    constexpr uint64_t kAchievements = HidNpadButton_ZL | HidNpadButton_ZR | HidNpadButton_Right;
+    const bool now = (held & kAchievements) == kAchievements && !game_menus(kAchievements);
+    const bool before = (slot.menu_shortcuts & kBitAchievements) != 0;
+    if (now && !before) {
+      auto press = [] {
+        rex::ui::KeyEvent keystroke(nullptr, rex::ui::VirtualKey::kF7, 1, false, false, false, false, false);
+        rex::ui::ProcessKeyEvent(keystroke);
+      };
+      rex::ui::Window* const window = window_ui_.load(std::memory_order_acquire);
+      if (!window || !window->app_context().CallInUIThread(press)) {
+        press();
+      }
+      REXLOG_INFO("menu shortcut: achievements (ZL+ZR+Right)");
+    }
+    slot.menu_shortcuts = now ? (slot.menu_shortcuts | kBitAchievements) : (slot.menu_shortcuts & ~kBitAchievements);
+  }
+
+  /*
+   * L+R+ZL starts the A/B test lap (switch_perf.cpp; it talks to the profiler, no key to the game); L+R+ZR opens the
+   * system's controller applet (connect a second controller, change the player order, split a Joy-Con pair; on the UI
+   * thread, like the menus). renut-ultimate (2026-11-20, port 206; sims3-nx's): both fire when the trigger is let go,
+   * and only if the other trigger was not pressed during the same L+R hold. L+R+ZL+ZR (LB+RB+LT+RT) is a game's own
+   * combination in some titles (The Sims 3's cheats) and now reaches the game without opening anything.
+   */
+  constexpr uint64_t kTriggers = HidNpadButton_ZL | HidNpadButton_ZR;
+  const uint64_t triggers = held & kTriggers;
+  if (modifier) slot.trigger_seen |= triggers;
+  if (!triggers && slot.trigger_seen) {
+    const uint64_t seen = slot.trigger_seen;
+    slot.trigger_seen = 0;
+    static const bool ab_lap = REXCVAR_GET(input_lr_zl_ab_lap);  // port 621
+    if (game_menus(kModifier | seen)) {  // port 423
+      REXLOG_INFO("menu shortcut: none (L+R and the triggers held are in input_menu_combo: the game menu's)");
+    } else if (seen == HidNpadButton_ZL && !ab_lap) {
+      // Port 621 (input_lr_zl_ab_lap = false): the A/B lap is a development tool; L+R+ZL goes to the game.
+    } else if (seen == HidNpadButton_ZL) {
+      RexSwitchPerfToggleAb();
+      REXLOG_INFO("menu shortcut: GPU A/B tests");
+    } else if (seen == HidNpadButton_ZR) {
+      REXLOG_INFO("menu shortcut: controllers");
+      auto show = [this] { ShowControllerApplet(); };
+      rex::ui::Window* const window = window_ui_.load(std::memory_order_acquire);
+      if (!window || !window->app_context().CallInUIThread(show)) {
+        show();
+      }
+    } else {
+      REXLOG_INFO("menu shortcut: none (L+R+ZL+ZR goes to the game)");
+    }
+  }
+
+  /*
+   * blur-nx (2026-11-18, the user: "an imgui overlay opened up with the button combination of A+B+X+Y+L+R and closed
+   * with the start button"): the six held together open the game menu, the application's F8 bind (on the UI thread,
+   * as the menus above). The menu closes itself on + and owns every button meanwhile (rex::ui::GameInputBlocked).
+   */
+  const uint64_t kBitGameMenu = uint64_t(1) << 10;
+  const uint64_t kGameMenu = g_game_menu_combo.load(std::memory_order_relaxed);  // input_menu_combo
+  const bool game_menu_now = kGameMenu != 0 && (held & kGameMenu) == kGameMenu;
+  const bool game_menu_before = (slot.menu_shortcuts & kBitGameMenu) != 0;
+  // Port 182 (from blur-nx, its b3108d23 of 2026-11-18; RR6's finding in Ryujinx with three pads connected): one press
+  // of the combo seen by several slots at once (the same buttons on more than one pad) sent F8 once per slot in the same
+  // millisecond, and the menu opened and closed again. One dispatch per 500 ms across all slots: a press of the six
+  // buttons is one.
+  static std::atomic<int64_t> game_menu_last_ms{INT64_MIN / 2};
+  const int64_t game_menu_now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                       std::chrono::steady_clock::now().time_since_epoch())
+                                       .count();
+  int64_t game_menu_prev_ms = game_menu_last_ms.load(std::memory_order_relaxed);
+  if (game_menu_now && !game_menu_before && game_menu_now_ms - game_menu_prev_ms >= 500 &&
+      game_menu_last_ms.compare_exchange_strong(game_menu_prev_ms, game_menu_now_ms, std::memory_order_relaxed)) {
+    auto press = [] {
+      rex::ui::KeyEvent keystroke(nullptr, rex::ui::VirtualKey::kF8, 1, false, false, false, false, false);
+      rex::ui::ProcessKeyEvent(keystroke);
+    };
+    rex::ui::Window* const window = window_ui_.load(std::memory_order_acquire);
+    if (!window || !window->app_context().CallInUIThread(press)) {
+      press();
+    }
+    REXLOG_INFO("menu shortcut: the game menu (input_menu_combo)");
+  }
+  slot.menu_shortcuts =
+      game_menu_now ? (slot.menu_shortcuts | kBitGameMenu) : (slot.menu_shortcuts & ~kBitGameMenu);
+}
+
+void SwitchInputDriver::ShowControllerApplet() {
+  HidLaControllerSupportArg arg;
+  hidLaCreateControllerSupportArg(&arg);
+  arg.hdr.player_count_min = 0;
+  arg.hdr.player_count_max = static_cast<s8>(kPlayerCount);
+  arg.hdr.enable_take_over_connection = 1;  // the controllers already connected stay
+  arg.hdr.enable_left_justify = 1;          // players numbered without gaps
+  arg.hdr.enable_permit_joy_dual = 1;       // a Joy-Con pair is one player
+  arg.hdr.enable_single_mode = 0;           // several players (single Joy-Cons sideways allowed)
+  HidLaControllerSupportResultInfo info{};
+  const Result rc = hidLaShowControllerSupport(&info, &arg);
+  if (R_FAILED(rc)) {
+    REXLOG_WARN("controller applet: failed (0x{:08X})", rc);
+  } else {
+    REXLOG_INFO("controller applet: {} player(s), selected npad {}", int(info.player_count), int(info.selected_id));
+  }
 }
 
 SwitchInputDriver::Slot* SwitchInputDriver::FindSlot(DeviceId id) {
@@ -1071,7 +1598,7 @@ void SwitchInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
     DeviceInfo info;
     info.id = slot.id;
     const uint32_t style = padGetStyleSet(&slot.pad);
-    if (i == 0 && slot.pad.active_handheld) {
+    if (i == 0) {
       info.name = "Nintendo Switch (handheld)";
     } else if (style & HidNpadStyleTag_NpadFullKey) {
       info.name = "Pro Controller";
@@ -1084,9 +1611,30 @@ void SwitchInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
     } else {
       info.name = "Nintendo Switch controller";
     }
-    info.guid = "switch-npad-" + std::to_string(i + 1);
+    info.guid = i == 0 ? std::string("switch-handheld") : "switch-npad-" + std::to_string(i);
     info.synthetic = false;
+    // ilomilo-nx (2026-11-25): the Switch's own player number (the handheld and No1 player 1, NoN player N), which
+    // InputSystem makes the guest user (input_switch_player_numbers).
+    if (REXCVAR_GET(input_switch_player_numbers)) info.player_number = i == 0 ? 0u : uint32_t(i - 1);
     out.push_back(std::move(info));
+  }
+}
+
+void SwitchInputDriver::OnDevicesAssigned(const std::vector<DeviceInfo>& devices) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (size_t i = 0; i < kSlotCount; ++i) {
+    auto& slot = slots_[i];
+    if (!slot) continue;
+    uint32_t ordinal = 0;
+    const DeviceInfo* assigned = nullptr;
+    for (const DeviceInfo& device : devices)
+      if (device.id == slot->id) ordinal = device.ordinal, assigned = &device;
+    slot->ordinal = ordinal;
+    // banjo-nx (2026-10-21): which controller is which player, in the log (two-player checks).
+    if (assigned) {
+      REXLOG_INFO("controller: {} ({}) is player {}", assigned->name,
+                  i == 0 ? std::string("handheld") : "No" + std::to_string(i), ordinal + 1);
+    }
   }
 }
 
@@ -1095,9 +1643,6 @@ X_RESULT SwitchInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state
   Slot* slot = FindSlot(id);
   if (!slot) {
     return X_ERROR_DEVICE_NOT_CONNECTED;
-  }
-  if (slot == slots_[0].get()) {
-    NoteTouchRead();
   }
 
   // Make sure packet_number is only incremented by 1, even if there have been
@@ -1131,7 +1676,7 @@ X_RESULT SwitchInputDriver::GetDeviceCapabilities(DeviceId id, uint32_t flags,
   std::memset(out_caps, 0, sizeof(*out_caps));
   out_caps->type = 0x01;      // XINPUT_DEVTYPE_GAMEPAD
   out_caps->sub_type = 0x01;  // XINPUT_DEVSUBTYPE_GAMEPAD
-  const bool handheld = slot->npad_id == HidNpadIdType_No1 && slot->pad.active_handheld;
+  const bool handheld = slot->npad_id == HidNpadIdType_Handheld;
   out_caps->flags = handheld ? 0 : X_INPUT_CAPS_WIRELESS;
   out_caps->gamepad.buttons = 0xF3FF;
   out_caps->gamepad.left_trigger = 0xFF;
@@ -1155,8 +1700,7 @@ X_RESULT SwitchInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* v
   HidNpadIdType npad_id = slot->npad_id;
   uint32_t style = 0;
   int count = 0;
-  if (slot->npad_id == HidNpadIdType_No1 && slot->pad.active_handheld) {
-    npad_id = HidNpadIdType_Handheld;
+  if (slot->npad_id == HidNpadIdType_Handheld) {
     style = HidNpadStyleTag_NpadHandheld;
     count = 2;
   } else {
@@ -1185,20 +1729,44 @@ X_RESULT SwitchInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* v
                                               static_cast<HidNpadStyleTag>(style));
     if (R_FAILED(rc)) {
       slot->vibration_count = 0;
+      // renut-ultimate (2026-11-10, rumble on by default): the first few failures logged, as the sends below.
+      static uint32_t init_failures = 0;
+      if (init_failures++ < 4)
+        REXLOG_WARN("input: rumble could not be set up on npad {} (style 0x{:X}): 0x{:X}", unsigned(npad_id), style,
+                    unsigned(rc));
       return X_ERROR_FUNCTION_FAILED;
     }
     slot->vibration_npad_id = npad_id;
     slot->vibration_style = style;
     slot->vibration_count = count;
     slot->vibration_sent = false;  // new or reassigned controller: it needs the state sent
-    REXLOG_INFO("[rumble] vibration devices for npad {} style 0x{:X}: {} handle(s) {:08X} {:08X}", int(npad_id),
-                style, count, slot->vibration_handles[0].type_value,
-                count > 1 ? slot->vibration_handles[1].type_value : 0u);
+    // renut-ultimate (2026-11-10): once per controller layout (a new pad, a Joy-Con pair split or joined).
+    REXLOG_INFO("input: rumble ready on npad {} ({}, {} motor{})", unsigned(npad_id),
+                style == HidNpadStyleTag_NpadHandheld   ? "handheld"
+                : style == HidNpadStyleTag_NpadFullKey  ? "Pro Controller"
+                : style == HidNpadStyleTag_NpadJoyDual  ? "Joy-Con pair"
+                : style == HidNpadStyleTag_NpadJoyLeft  ? "left Joy-Con"
+                                                        : "right Joy-Con",
+                count, count == 1 ? "" : "s");
+  }
+
+  // Port 543 (wwe2k14-nx v1.0.1, input_rumble_shaped, off): the shaped path. The values go to the shaper thread (zeros
+  // while the SDK's menus have the input, as the pads' buttons read unpressed there); if that thread is not running
+  // the base's path below sends them as before.
+  if (vibration && ShapedRumbleOn()) {
+    const bool active = is_active();
+    if (Shaped().Set(npad_id, style, slot->vibration_handles.data(), slot->vibration_count,
+                     active ? uint16_t(vibration->left_motor_speed) : uint16_t(0),
+                     active ? uint16_t(vibration->right_motor_speed) : uint16_t(0)))
+      return X_ERROR_SUCCESS;
   }
 
   // See the vibration_sent comment in Slot: same value as the last one sent, nothing to do.
   const uint16_t left = uint16_t(vibration->left_motor_speed);
   const uint16_t right = uint16_t(vibration->right_motor_speed);
+  // blur-nx (2026-11-17, audit #6): a send the rumble thread could not make is made again.
+  if (RumbleThreadOn() && Rumble().TakeFailed(npad_id))
+    slot->vibration_sent = false;
   if (slot->vibration_sent && slot->vibration_left == left &&
       slot->vibration_right == right) {
     return X_ERROR_SUCCESS;
@@ -1206,37 +1774,28 @@ X_RESULT SwitchInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* v
 
   // XInput's left motor is the heavy low-frequency one, the right motor the
   // light high-frequency one.
-  // An Xbox rumble motor is an eccentric mass: a faster motor shakes harder AND at a higher pitch. With a fixed
-  // frequency the Joy-Cons only change loudness and every effect feels the same (user, 2026-10-08), so with
-  // input_rumble_dynamic the frequency follows the motor speed too (low band 80-160 Hz, high band 200-320 Hz, inside
-  // what the Joy-Con actuator plays well), and weak values are lifted (square root) so light effects are felt.
   HidVibrationValue value{};
-  const float l = float(uint16_t(vibration->left_motor_speed)) / 65535.0f;
-  const float r = float(uint16_t(vibration->right_motor_speed)) / 65535.0f;
-  if (REXCVAR_GET(input_rumble_dynamic)) {
-    value.amp_low = std::sqrt(l);
-    value.freq_low = 80.0f + 80.0f * l;
-    value.amp_high = std::sqrt(r) * 0.8f;
-    value.freq_high = 200.0f + 120.0f * r;
-  } else {
-    value.amp_low = l;
-    value.freq_low = 160.0f;
-    value.amp_high = r;
-    value.freq_high = 320.0f;
-  }
+  value.amp_low = float(uint16_t(vibration->left_motor_speed)) / 65535.0f;
+  value.freq_low = 160.0f;
+  value.amp_high = float(uint16_t(vibration->right_motor_speed)) / 65535.0f;
+  value.freq_high = 320.0f;
   std::array<HidVibrationValue, 2> values = {value, value};
-  if (R_FAILED(hidSendVibrationValues(slot->vibration_handles.data(), values.data(),
-                                      slot->vibration_count))) {
+  if (RumbleThreadOn() &&  // blur-nx (2026-11-17, audit #6): sent by the rumble thread when it runs
+      Rumble().Post(npad_id, slot->vibration_handles.data(), slot->vibration_count, values)) {
+  } else if (const Result rc = hidSendVibrationValues(slot->vibration_handles.data(), values.data(), slot->vibration_count);
+      R_FAILED(rc)) {
     slot->vibration_sent = false;  // retried on the next call
+    static uint32_t send_failures = 0;  // renut-ultimate (2026-11-10)
+    if (send_failures++ < 4)
+      REXLOG_WARN("input: rumble send failed on npad {}: 0x{:X}", unsigned(npad_id), unsigned(rc));
     return X_ERROR_FUNCTION_FAILED;
   }
-  if (!slot->vibration_sent || (left && !slot->vibration_left) || (right && !slot->vibration_right)) {
-    static int logged = 0;
-    if (logged < 20) {
-      ++logged;
-      REXLOG_INFO("[rumble] sent low {:.2f} high {:.2f} to {} handle(s)", value.amp_low, value.amp_high,
-                  slot->vibration_count);
-    }
+  // renut-ultimate (2026-11-10): the game's first rumble, once a run (the tests' proof that it reaches the pad).
+  static bool first_rumble_logged = false;
+  if (!first_rumble_logged && (left || right)) {
+    first_rumble_logged = true;
+    REXLOG_INFO("input: first rumble sent to npad {} (heavy motor {:.2f}, light {:.2f})", unsigned(npad_id),
+                value.amp_low, value.amp_high);
   }
   slot->vibration_sent = true;
   slot->vibration_left = left;
@@ -1326,6 +1885,19 @@ X_RESULT SwitchInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
     }
   }
   return X_ERROR_EMPTY;
+}
+
+// blur-nx (2026-11-18, the game menu): the button maps built again from input_p1_* ... input_p4_* (set them first).
+void RebuildButtonMaps() { BuildButtonTables(); }
+
+// blur-nx (2026-11-18): the game menu's buttons from now on (input_menu_combo's form); false (nothing changed) when the
+// text is not two or more known buttons.
+bool SetGameMenuCombo(const std::string& text) {
+  const uint64_t mask = ParseMenuCombo(text);
+  if (mask == 0) return false;
+  g_game_menu_combo.store(mask, std::memory_order_relaxed);
+  REXLOG_INFO("game menu buttons: {}", text);
+  return true;
 }
 
 }  // namespace rex::input::nx

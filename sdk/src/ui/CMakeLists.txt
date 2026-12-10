@@ -81,10 +81,6 @@ elseif(WIN32)
     set(REXUI_PLATFORM_SOURCES
         surface_win.cpp
     )
-elseif(ANDROID)
-    set(REXUI_PLATFORM_SOURCES
-        surface_android.cpp
-    )
 elseif(APPLE)
     set(REXUI_PLATFORM_SOURCES
         surface_mac.cpp
@@ -143,13 +139,6 @@ if(REXGLUE_FIDELITYFX_SOURCE_DIR AND EXISTS "${REXGLUE_FIDELITYFX_SOURCE_DIR}/sd
     target_compile_definitions(rexui PRIVATE REX_HAS_FIDELITYFX_SDK=1)
 endif()
 
-# The CAS and FSR1 (EASU/RCAS) output shaders are precompiled SPIR-V in src/ui/shaders/vulkan_spirv and need no AMD source tree: enable
-# those effects without the FidelityFX SDK (the temporal FSR2/FSR3 effects stay off: they need the runtime below).
-option(REXGLUE_UPSCALE_SHADERS "Enable the cas/fsr output effects (precompiled shaders only, no FidelityFX SDK)" OFF)
-if(REXGLUE_UPSCALE_SHADERS)
-    target_compile_definitions(rexui PRIVATE REX_HAS_FIDELITYFX_SDK=1)
-endif()
-
 set(REXUI_HAS_FIDELITYFX_RUNTIME OFF)
 if(TARGET amd_fidelityfx_vk)
     target_link_libraries(rexui PRIVATE amd_fidelityfx_vk)
@@ -172,9 +161,7 @@ if(REXGLUE_USE_VULKAN)
 endif()
 
 # Platform-specific dependencies
-if(ANDROID)
-    target_link_libraries(rexui PUBLIC android log)
-elseif(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(X11_XCB REQUIRED x11-xcb)
     # Required, not optional: vulkan/api.h pulls in <wayland-client.h> on every

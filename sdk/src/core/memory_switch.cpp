@@ -43,31 +43,14 @@
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
+
+// kameo-nx (2026-11-05): defined at the end of this file.
+bool RexWindowBlocksOn();
+// kameo-nx (2026-11-05): what ui/switch_code_blocks.cpp did, before there was a log.
+extern "C" const char* RexCodeBlocksStatus(void);
 #include <rex/memory/utils.h>
 
 #include "guest_memory_switch.h"
-
-/*
- * Guest window page size. See docs/platform-notes.md, "Guest memory page size", and the comment
- * above kWindowAlign in guest_memory_switch.cpp.
- */
-REXCVAR_DEFINE_INT32(guest_memory_large_pages, 0, "Memory",
-                     "Switch: map the guest window so the kernel can use 2 MB blocks instead of 4 KB "
-                     "pages. 0 = off, 1 = 2 MB-aligned window (all views but 0xE0000000), 2 = as 1 but "
-                     "0xE0000000 is the 2 MB view and 0xA0000000/0xC0000000/raw physical are not")
-    .range(0, 2)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-
-REXCVAR_DEFINE_INT32(guest_memory_tlb_benchmark, 0, "Memory",
-                     "Switch: at startup, time random dependent loads over this many MB (0 = off) "
-                     "through 2 MB, 64 KB and 4 KB page mappings and log ns/load (a few seconds)")
-    .range(0, 1024)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-
-REXCVAR_DEFINE_INT32(guest_memory_tlb_benchmark_loads, 2000000, "Memory",
-                     "Switch: loads per timed run of guest_memory_tlb_benchmark")
-    .range(100000, 100000000)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex::memory {
 
@@ -190,6 +173,21 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
     return nullptr;
   }
 
+  // port 56 (mk9-nx's fallbacks, guest_memory_switch.cpp): logged when they change. A plain sum compared: the four
+  // counters only grow.
+  {
+    static uint64_t logged = 0;
+    uint64_t retries = 0, pagewise = 0, unmaps = 0, unmap_failures = 0;
+    uint32_t first_rc = 0;
+    RexGmFallbacks(&retries, &pagewise, &unmaps, &unmap_failures, &first_rc);
+    if (const uint64_t sum = retries + pagewise + unmaps + unmap_failures; sum != logged) {
+      logged = sum;
+      REXLOG_WARN("[gm] fallbacks: {} waits of 100 ms for the kernel's memory blocks, {} chunks mapped page by page "
+                  "(first failed map 0x{:X}), {} unmaps page by page ({} pages failed)",
+                  retries, pagewise, first_rc, unmaps, unmap_failures);
+    }
+  }
+
   // The core always commits memory as accessible and keeps any existing protection;
   // the requested permission is applied on top. In the common case (read-write on
   // an unprotected range) this returns immediately.
@@ -226,6 +224,9 @@ bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocati
   switch (deallocation_type) {
     case DeallocationType::kDecommit:
     case DeallocationType::kRelease:
+      // peggle2-nx: the backing stays, so clear it now: committed again later, the range must read as zeros, as on
+      // the Xbox 360 and with VirtualFree/VirtualAlloc on the PC (guest code relies on fresh pages being zero).
+      RexGmZero(static_cast<size_t>(static_cast<uint8_t*>(base_address) - RexGmBase()), length);
       return RexGmProtect(static_cast<uint8_t*>(base_address), length, REX_GM_NONE, nullptr);
     default:
       return false;
@@ -282,23 +283,17 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
   // Horizon has no named shared memory and no sparse memory. The "file" is the
   // window of the guest memory core, and it is reserved here, empty. Real memory
   // arrives with AllocFixed(kCommit).
-  if (!RexGmBase()) {
-    RexGmConfigure(REXCVAR_GET(guest_memory_large_pages));
-    if (!RexGmInit(AlignUp(length))) {
-      REXLOG_ERROR("Could not reserve the guest window of 0x{:X} bytes. "
-                   "Title takeover is required: in applet mode there is no room.",
-                   length);
-      return kFileMappingHandleInvalid;
-    }
-    REXLOG_INFO("Guest window: base 0x{:016X} (0x{:X} past a 2 MB boundary), large pages mode {}",
-                reinterpret_cast<uintptr_t>(RexGmBase()),
-                reinterpret_cast<uintptr_t>(RexGmBase()) & 0x1FFFFF, RexGmLargePagesMode());
-    if (REXCVAR_GET(guest_memory_tlb_benchmark) > 0) {
-      RexGmTlbBenchmark(size_t(REXCVAR_GET(guest_memory_tlb_benchmark)) << 20,
-                        size_t(REXCVAR_GET(guest_memory_tlb_benchmark_loads)),
-                        [](const char* line) { REXLOG_INFO("{}", line); });
-    }
+  if (!RexGmBase()) RexGmSetWindowBlocks(RexWindowBlocksOn());
+  if (!RexGmBase() && !RexGmInit(AlignUp(length))) {
+    REXLOG_ERROR("Could not reserve the guest window of 0x{:X} bytes. "
+                 "Title takeover is required: in applet mode there is no room.",
+                 length);
+    return kFileMappingHandleInvalid;
   }
+  REXLOG_INFO("[window blocks] guest window at 0x{:X}, {} a 2 MB boundary (banjo_window_blocks)",
+              reinterpret_cast<uintptr_t>(RexGmBase()),
+              (reinterpret_cast<uintptr_t>(RexGmBase()) & 0x1FFFFF) ? "not on" : "on");
+  REXLOG_INFO("{}", RexCodeBlocksStatus());
   return kSwitchMapping;
 }
 
@@ -338,5 +333,23 @@ bool UnmapFileView(FileMappingHandle handle, void* base_address, size_t length) 
 }
 
 }  // namespace rex::memory
+
+// kameo-nx (2026-11-05): at the end of the file, so that the other functions keep their PGO profile.
+REXCVAR_DEFINE_BOOL(banjo_window_blocks, true, "Banjo/Switch",
+                    "The guest window on a 2 MB boundary, so that the kernel can use 2 MB blocks for the game's memory. "
+                    "false: anywhere, on 4 KB pages, as in version 1.0.0");
+REXCVAR_DEFINE_BOOL(banjo_code_blocks, true, "Banjo/Switch",
+                    "The NRO's code and read-only data on 2 MB blocks (ui/switch_code_blocks.cpp, which reads this key "
+                    "from the player's toml next to the NRO itself, because it runs before the cvars). false: on 4 KB "
+                    "pages, as in version 1.0.0");
+// ssasr-nx (2026-11-27, loads batch L24; the user: "Definetely try and get the host code 2mb pages"): read the same way.
+REXCVAR_DEFINE_BOOL(ssasr_code_blocks_data, true, "Banjo/Switch",
+                    "With banjo_code_blocks: the NRO's data and bss (the host's globals; 35 MB in ssasr-nx) on a copy in line "
+                    "with 2 MB blocks too, swapped with the code (ui/switch_code_blocks.cpp; ssasr-nx: -0.35 ms a "
+                    "frame). The loader's copy stays: the data's size again in heap (Beautiful Katamari: 34 MB). On by "
+                    "default (the user, 2026-11-27); false in the player's toml (read from it before the cvars): "
+                    "the data where the loader left it, on 4 KB pages");
+
+bool RexWindowBlocksOn() { return REXCVAR_GET(banjo_window_blocks); }
 
 #endif  // REX_PLATFORM_SWITCH

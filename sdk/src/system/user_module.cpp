@@ -23,7 +23,26 @@
 #include <rex/system/xfile.h>
 #include <rex/system/xthread.h>
 
+#include "update_patch_path.h"
+
+REXCVAR_DEFINE_BOOL(dmc_update_patch_module_path, true, "Kernel",
+                    "dmc_devil-nx: a module's title-update patch is also looked for at the module's own path in the "
+                    "update partition (update:\\Binaries\\...\\NTJobCode.xexp for a game's "
+                    "Binaries\\...\\NTJobCode.xex), after the two places before (next to the module, update:\\<file>p). "
+                    "false: only those two, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace rex::system {
+
+namespace {
+// Port 622: the port's XEX converter (UserModule::SetXexConverter), none by default.
+UserModule::XexConverter& XexConverterSlot() {
+  static UserModule::XexConverter converter;
+  return converter;
+}
+}  // namespace
+
+void UserModule::SetXexConverter(XexConverter converter) { XexConverterSlot() = std::move(converter); }
 
 UserModule::UserModule(KernelState* kernel_state)
     : XModule(kernel_state, ModuleType::kUserModule) {}
@@ -104,10 +123,31 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
 
   // Search for sibling XEX patch file
   auto patch_entry = kernel_state_->file_system()->ResolvePath(path_ + "p");
+  // Port 204 (sims3-nx's): then the update partition (update:, Runtime::SetupVfs's update_data_root), where a title
+  // update keeps a module's patch (The Sims 3's Sims3.xexp, PrivLoader.xexp).
+  // Only when update: is mounted (Runtime::SetupVfs registers it for an existing update_data_root): a path on a
+  // device that is not there logs an error ("device not found"; Katamari, which has no title update, 2026-11-20).
+  std::string update_target;
+  if (!patch_entry && kernel_state_->file_system()->FindSymbolicLink("update:", update_target)) {
+    std::string file = name_;
+    const size_t slash = path_.find_last_of("\\/");
+    if (file.empty() || file.find('.') == std::string::npos) {
+      file = path_.substr(slash == std::string::npos ? 0 : slash + 1);
+    }
+    patch_entry = kernel_state_->file_system()->ResolvePath("update:\\" + file + "p");
+    // dmc_devil-nx (DMC-16): then at the module's own path in the update (update_patch_path.h).
+    static const bool at_module_path = REXCVAR_GET(dmc_update_patch_module_path);
+    if (!patch_entry && at_module_path) {
+      const std::string at_path = UpdatePatchAtModulePath(fs_entry->path(), file);
+      if (!at_path.empty()) {
+        patch_entry = kernel_state_->file_system()->ResolvePath(at_path);
+      }
+    }
+  }
   if (patch_entry) {
     auto patch_path = patch_entry->absolute_path();
 
-    REXSYS_DEBUG("Loading XEX patch from {}", patch_path);
+    REXSYS_INFO("Loading XEX patch from {}", patch_path);  // port 204: said at info level
 
     auto patch_module = object_ref<UserModule>(new UserModule(kernel_state_));
     result = patch_module->LoadFromFile(patch_path);
@@ -115,6 +155,11 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
       result = patch_module->xex_module()->ApplyPatch(xex_module());
       if (result) {
         REXSYS_ERROR("Failed to apply XEX patch, code: {}", result);
+      } else if (auto* dispatcher = kernel_state_->function_dispatcher()) {
+        // banjo-nx (2026-10-29): the base image (larger than the patched one) was loaded over the start of the
+        // function table that follows the patched image, and the patch zeroed it.
+        const size_t rewritten = dispatcher->RewriteFunctionTable();
+        REXSYS_INFO("XEX patch: {} function table entries written again (the base image covered them)", rewritten);
       }
     } else {
       REXSYS_ERROR("Failed to load XEX patch, code: {}", result);
@@ -122,6 +167,12 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
 
     if (result) {
       return X_STATUS_UNSUCCESSFUL;
+    }
+  } else if (XexConverterSlot() && xex_module() && XexConverterSlot()(xex_module())) {
+    // Port 622: the image changed under the function table as a patch's does (above).
+    if (auto* dispatcher = kernel_state_->function_dispatcher()) {
+      const size_t rewritten = dispatcher->RewriteFunctionTable();
+      REXSYS_INFO("XEX converted: {} function table entries written again", rewritten);
     }
   }
 

@@ -1,0 +1,52 @@
+# GTA V for the Switch: your options. Every other setting is built into the NRO (app/gtav_switch_defaults.toml).
+# Delete this file and the game writes it again at the next start.
+
+# Frame rate cap: "Game" (the game's own, 30 as on the Xbox 360), "Off" or a number of frames a second.
+frame_cap = "Game"
+
+# Face buttons by letter, as in other Switch games (the Switch's A acts as A). true = by position, as on an Xbox pad.
+input_xbox_layout = false
+
+# Single Joy-Cons are held sideways, one per player.
+input_joycon_sideways = true
+# With it, a single Joy-Con's stick is turned for the sideways grip.
+input_joycon_sideways_stick = true
+
+# Button mapping for each player: the Switch buttons that press each Xbox button. Empty = default.
+# Buttons: A B X Y L R ZL ZR PLUS MINUS LSTICK RSTICK UP DOWN LEFT RIGHT SL SR NONE. Example: a = "B, ZR"
+
+[input_p1]
+a = ""
+b = ""
+x = ""
+y = ""
+lb = ""
+rb = ""
+lt = ""
+rt = ""
+start = ""
+back = ""
+ls = ""
+rs = ""
+up = ""
+down = ""
+left = ""
+right = ""
+
+[input_p2]
+a = ""
+b = ""
+x = ""
+y = ""
+lb = ""
+rb = ""
+lt = ""
+rt = ""
+start = ""
+back = ""
+ls = ""
+rs = ""
+up = ""
+down = ""
+left = ""
+right = ""

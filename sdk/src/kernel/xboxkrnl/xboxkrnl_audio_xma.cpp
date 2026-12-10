@@ -12,9 +12,13 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <array>
+#include <atomic>
+#include <bit>
 #include <cstring>
 
 #include <rex/assert.h>
+#include <rex/cvar.h>
 #include <rex/audio/audio_system.h>
 #include <rex/audio/xma/decoder.h>
 #include <rex/kernel/xboxkrnl/private.h>
@@ -195,11 +199,36 @@ u32 XMAInitializeContext_entry(mapped_void context_ptr, ppc_ptr_t<XMA_CONTEXT_IN
   return 0;
 }
 
+// Port 463 (2026-12-01, from rr6-nx 2026-11-02): the caller passes an XMA_LOOP_DATA (12 big-endian bytes), not a
+// context: read as a context the fields came from the wrong bytes (Ridge Racer 6 asks for a loop count of 255 and got 0,
+// so its looping music stopped after one pass). From Ridge Racer 6 Recomp's src/xma_loop_fix.cpp, by Sirhalo23 (BSD
+// 3-Clause, THIRD_PARTY_NOTICES.md): only the loop fields are written, each 32-bit word with one atomic update, so the
+// decoder's own changes to the same words (buffer valid flags, read offsets) made at that moment are not undone. Exact:
+// the console's XMASetLoopData takes this structure. false: the loop data read as a context, as before.
+REXCVAR_DEFINE_BOOL(xma_set_loop_data_exact, true, "Audio",
+                    "XMASetLoopData reads the caller's 12-byte loop data (start, end, count, subframes) and writes only "
+                    "the context's loop fields (port 463, from rr6-nx). false: the loop data read as a whole context, as "
+                    "before (the fields from the wrong bytes). Read at the first call")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 u32 XMASetLoopData_entry(mapped_void context_ptr, ppc_ptr_t<XMA_LOOP_DATA> loop_data) {
-  if (!context_ptr || !loop_data) return 0;
+  if (!context_ptr || !loop_data)  // port 463: nothing to read or write
+    return 0;
+  static const bool exact = REXCVAR_GET(xma_set_loop_data_exact);
+  if (!exact) {  // as before port 463: the loop data's bytes read as a context's host bitfields
+    const auto *as_context = reinterpret_cast<const XMA_CONTEXT_DATA *>(loop_data.host_address());
+    XMA_CONTEXT_DATA context(context_ptr);
+    context.loop_start = as_context->loop_start;
+    context.loop_end = as_context->loop_end;
+    context.loop_count = as_context->loop_count;
+    context.loop_subframe_end = as_context->loop_subframe_end;
+    context.loop_subframe_skip = as_context->loop_subframe_skip;
+    context.Store(context_ptr);
+    return 0;
+  }
   rex::audio::SetContextLoopFields(context_ptr.host_address(), uint32_t(loop_data->loop_start),
-                                   uint32_t(loop_data->loop_end), loop_data->loop_count,
-                                   loop_data->loop_subframe_end, loop_data->loop_subframe_skip);
+                                    uint32_t(loop_data->loop_end), loop_data->loop_count,
+                                    loop_data->loop_subframe_end, loop_data->loop_subframe_skip);
   return 0;
 }
 

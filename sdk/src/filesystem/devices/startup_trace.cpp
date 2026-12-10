@@ -198,7 +198,9 @@ struct State {
   std::map<std::tuple<uint32_t, uint64_t, uint32_t>, uint32_t> range_index;
   std::vector<uint32_t> order;  // range indices in trace order (first occurrences only)
   std::vector<Step> plan;
-  std::vector<std::deque<std::unique_ptr<FileHandle>>> pool;  // per trace file, mutable under mu
+  // banjo-nx: deque, not vector: MSVC's std::deque move constructor is not noexcept, so a vector of them
+  // would copy (unique_ptr) when it grows. Same use otherwise.
+  std::deque<std::deque<std::unique_ptr<FileHandle>>> pool;  // per trace file, mutable under mu
   size_t pool_count = 0;
   uint64_t resident = 0;  // bytes in the store + reserved by the read in flight
   uint64_t peak = 0;

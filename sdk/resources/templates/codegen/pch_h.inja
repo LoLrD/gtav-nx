@@ -36,6 +36,11 @@
 #include <rex/perf/counter.h>
 #include <rex/thread/mutex.h>
 #include <rex/system/mmio_handler.h>
+// ssasr-nx (2026-11-27): the title's mid-asm hook functions (its config's [[midasm_hook]] entries), when it has a
+// header of them on the generated code's include path.
+#if __has_include("title_midasm_hooks.h")
+#include "title_midasm_hooks.h"
+#endif
 
 #include <atomic>
 #include <cassert>
@@ -141,66 +146,29 @@ extern PPCFuncMapping PPCFuncMappings[];
 #endif
 
 #define REX_RAW_ADDR(x) (base + (u32)(x) + REX_PHYS_HOST_OFFSET(x))
-
-#if defined(REX_PLAIN_GUEST_MEMORY)
-#define REX_GUEST_VOLATILE
-struct RexGuestWindow {
-  char bytes[0x100002000ull];
-};
-#define REX_LOOP_BARRIER() __asm__ __volatile__("" : "+m"(*reinterpret_cast<RexGuestWindow*>(base)))
-#else
-#define REX_GUEST_VOLATILE volatile
-#define REX_LOOP_BARRIER() ((void)0)
+// dcbt / dcbtst with the generator's dcbt_prefetch option: the host's prefetch of the same address.
+#ifndef REX_PREFETCH
+#define REX_PREFETCH(x, write) __builtin_prefetch((const void*)REX_RAW_ADDR(x), (write))
 #endif
 
-#define REX_LOAD_U8(x) (*(REX_GUEST_VOLATILE u8*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
-#define REX_LOAD_U16(x) __builtin_bswap16(*(REX_GUEST_VOLATILE u16*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
-#define REX_LOAD_U32(x) __builtin_bswap32(*(REX_GUEST_VOLATILE u32*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
-#define REX_LOAD_U64(x) __builtin_bswap64(*(REX_GUEST_VOLATILE u64*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
+#define REX_LOAD_U8(x) (*(volatile u8*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
+#define REX_LOAD_U16(x) __builtin_bswap16(*(volatile u16*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
+#define REX_LOAD_U32(x) __builtin_bswap32(*(volatile u32*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
+#define REX_LOAD_U64(x) __builtin_bswap64(*(volatile u64*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
 #define REX_LOAD_STRING(x, len) \
   std::string_view(reinterpret_cast<const char*>(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)), (len))
 
-#define REX_STORE_NC_U8(x, y)  (*(REX_GUEST_VOLATILE u8*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = (y))
-#define REX_STORE_NC_U16(x, y) (*(REX_GUEST_VOLATILE u16*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = __builtin_bswap16(y))
-#define REX_STORE_NC_U32(x, y) (*(REX_GUEST_VOLATILE u32*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = __builtin_bswap32(y))
-#define REX_STORE_NC_U64(x, y) (*(REX_GUEST_VOLATILE u64*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = __builtin_bswap64(y))
-
-// Store cards (REX_STORE_CARDS): every guest store outside the stack clears the byte of its 4 KB page in a 1 MB
-// table at guest address 0, so a consumer of guest memory learns which pages changed without hashing them.
-#if defined(REX_STORE_CARDS)
-#if defined(REX_STORE_CARDS_CHECKED)
-#define REX_CARD(x)                                      \
-  ({                                                     \
-    u8* const _card = (u8*)(base + ((u32)(x) >> 12));    \
-    if (__builtin_expect(*_card != 0, 0)) *_card = 0;    \
-  })
-#else
-#define REX_CARD(x) (*(u8*)(base + ((u32)(x) >> 12)) = 0)
-#endif
-#define REX_CARDED_STORE(store, x, y) \
-  ({                                  \
-    const u32 _card_ea = (u32)(x);    \
-    store(_card_ea, y);               \
-    REX_CARD(_card_ea);               \
-  })
-#define REX_STORE_U8(x, y) REX_CARDED_STORE(REX_STORE_NC_U8, x, y)
-#define REX_STORE_U16(x, y) REX_CARDED_STORE(REX_STORE_NC_U16, x, y)
-#define REX_STORE_U32(x, y) REX_CARDED_STORE(REX_STORE_NC_U32, x, y)
-#define REX_STORE_U64(x, y) REX_CARDED_STORE(REX_STORE_NC_U64, x, y)
-#else
-#define REX_CARD(x) ((void)0)
-#define REX_STORE_U8(x, y) REX_STORE_NC_U8(x, y)
-#define REX_STORE_U16(x, y) REX_STORE_NC_U16(x, y)
-#define REX_STORE_U32(x, y) REX_STORE_NC_U32(x, y)
-#define REX_STORE_U64(x, y) REX_STORE_NC_U64(x, y)
-#endif
+#define REX_STORE_U8(x, y)  (*(volatile u8*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = (y))
+#define REX_STORE_U16(x, y) (*(volatile u16*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = __builtin_bswap16(y))
+#define REX_STORE_U32(x, y) (*(volatile u32*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = __builtin_bswap32(y))
+#define REX_STORE_U64(x, y) (*(volatile u64*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = __builtin_bswap64(y))
 
 // Mass Effect diet (codegen option dform_disp_split): D-form accesses pass the register and the signed
 // displacement apart, so the address is base + zext(reg) + disp (one add shared by neighbouring accesses, the
 // displacement folded into the load/store) instead of (u32)(reg + disp). It differs only when reg + disp crosses
 // 2^32, i.e. for a guest access to 0xFFFFxxxx+ or a negative offset from a near-null pointer, which is a guest
 // fault anyway. Platforms with a physical-window offset keep the old form.
-#if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64) || defined(REX_DFORM_JOINED)
+#if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64)
 #define REX_LOAD_D_U8(r, d) REX_LOAD_U8((u32)(r) + (d))
 #define REX_LOAD_D_U16(r, d) REX_LOAD_U16((u32)(r) + (d))
 #define REX_LOAD_D_U32(r, d) REX_LOAD_U32((u32)(r) + (d))
@@ -211,14 +179,14 @@ struct RexGuestWindow {
 #define REX_STORE_D_U64(r, d, y) REX_STORE_U64((u32)(r) + (d), y)
 #else
 #define REX_ADDR_D(r, d) (base + (uint64_t)(u32)(r) + (int64_t)(d))
-#define REX_LOAD_D_U8(r, d) (*(REX_GUEST_VOLATILE u8*)REX_ADDR_D(r, d))
-#define REX_LOAD_D_U16(r, d) __builtin_bswap16(*(REX_GUEST_VOLATILE u16*)REX_ADDR_D(r, d))
-#define REX_LOAD_D_U32(r, d) __builtin_bswap32(*(REX_GUEST_VOLATILE u32*)REX_ADDR_D(r, d))
-#define REX_LOAD_D_U64(r, d) __builtin_bswap64(*(REX_GUEST_VOLATILE u64*)REX_ADDR_D(r, d))
-#define REX_STORE_D_U8(r, d, y) ((*(REX_GUEST_VOLATILE u8*)REX_ADDR_D(r, d) = (y)), REX_CARD((u32)(r) + (d)))
-#define REX_STORE_D_U16(r, d, y) ((*(REX_GUEST_VOLATILE u16*)REX_ADDR_D(r, d) = __builtin_bswap16(y)), REX_CARD((u32)(r) + (d)))
-#define REX_STORE_D_U32(r, d, y) ((*(REX_GUEST_VOLATILE u32*)REX_ADDR_D(r, d) = __builtin_bswap32(y)), REX_CARD((u32)(r) + (d)))
-#define REX_STORE_D_U64(r, d, y) ((*(REX_GUEST_VOLATILE u64*)REX_ADDR_D(r, d) = __builtin_bswap64(y)), REX_CARD((u32)(r) + (d)))
+#define REX_LOAD_D_U8(r, d) (*(volatile u8*)REX_ADDR_D(r, d))
+#define REX_LOAD_D_U16(r, d) __builtin_bswap16(*(volatile u16*)REX_ADDR_D(r, d))
+#define REX_LOAD_D_U32(r, d) __builtin_bswap32(*(volatile u32*)REX_ADDR_D(r, d))
+#define REX_LOAD_D_U64(r, d) __builtin_bswap64(*(volatile u64*)REX_ADDR_D(r, d))
+#define REX_STORE_D_U8(r, d, y) (*(volatile u8*)REX_ADDR_D(r, d) = (y))
+#define REX_STORE_D_U16(r, d, y) (*(volatile u16*)REX_ADDR_D(r, d) = __builtin_bswap16(y))
+#define REX_STORE_D_U32(r, d, y) (*(volatile u32*)REX_ADDR_D(r, d) = __builtin_bswap32(y))
+#define REX_STORE_D_U64(r, d, y) (*(volatile u64*)REX_ADDR_D(r, d) = __builtin_bswap64(y))
 #endif
 
 #define REX_MEMORY_SIZE 0x100000000ull
@@ -237,7 +205,6 @@ struct RexGuestWindow {
                                                               static_cast<u32>(val));      \
     } else {                                                                               \
       *(volatile u8*)(base + _mmio_addr + REX_PHYS_HOST_OFFSET(_mmio_addr)) = (val);       \
-      REX_CARD(_mmio_addr);                                                                \
     }                                                                                      \
   } while (0)
 
@@ -250,7 +217,6 @@ struct RexGuestWindow {
     } else {                                                                               \
       *(volatile u16*)(base + _mmio_addr + REX_PHYS_HOST_OFFSET(_mmio_addr)) =             \
           __builtin_bswap16(val);                                                          \
-      REX_CARD(_mmio_addr);                                                                \
     }                                                                                      \
   } while (0)
 
@@ -263,7 +229,6 @@ struct RexGuestWindow {
     } else {                                                                               \
       *(volatile u32*)(base + _mmio_addr + REX_PHYS_HOST_OFFSET(_mmio_addr)) =             \
           __builtin_bswap32(val);                                                          \
-      REX_CARD(_mmio_addr);                                                                \
     }                                                                                      \
   } while (0)
 
@@ -279,7 +244,6 @@ struct RexGuestWindow {
     } else {                                                                                      \
       *(volatile u64*)(base + _mmio_addr + REX_PHYS_HOST_OFFSET(_mmio_addr)) =                    \
           __builtin_bswap64(val);                                                                 \
-      REX_CARD(_mmio_addr);                                                                       \
     }                                                                                             \
   } while (0)
 
@@ -320,150 +284,12 @@ struct RexGuestWindow {
        : __builtin_bswap64(*(volatile u64*)(base + (addr) + REX_PHYS_HOST_OFFSET(addr))))
 
 //=============================================================================
-// Partial vector stores (stvlx / stvrx)
-//=============================================================================
-// Only the bytes the instruction stores are written (no read-modify-write of the rest of the block): two
-// overlapping stores of the largest power-of-two size that fits, then one store card for the block.
-
-static inline void rex_store_bytes_(uint8_t* dst, const uint8_t* src, uint32_t n) {
-  if (n >= 8) {
-    uint64_t a, b;
-    std::memcpy(&a, src, 8);
-    std::memcpy(&b, src + n - 8, 8);
-    std::memcpy(dst, &a, 8);
-    std::memcpy(dst + n - 8, &b, 8);
-  } else if (n >= 4) {
-    uint32_t a, b;
-    std::memcpy(&a, src, 4);
-    std::memcpy(&b, src + n - 4, 4);
-    std::memcpy(dst, &a, 4);
-    std::memcpy(dst + n - 4, &b, 4);
-  } else if (n >= 2) {
-    uint16_t a, b;
-    std::memcpy(&a, src, 2);
-    std::memcpy(&b, src + n - 2, 2);
-    std::memcpy(dst, &a, 2);
-    std::memcpy(dst + n - 2, &b, 2);
-  } else if (n) {
-    dst[0] = src[0];
-  }
-}
-
-static inline void rex_stvlx_(uint8_t* base, uint32_t ea, simde__m128i be) {
-  alignas(16) uint8_t bytes[16];
-  simde_mm_store_si128((simde__m128i*)bytes, be);
-  rex_store_bytes_(REX_RAW_ADDR(ea), bytes, 16 - (ea & 15));
-  REX_CARD(ea);
-}
-
-static inline void rex_stvrx_(uint8_t* base, uint32_t ea, simde__m128i be) {
-  const uint32_t n = ea & 15;
-  if (!n) return;
-  alignas(16) uint8_t bytes[16];
-  simde_mm_store_si128((simde__m128i*)bytes, be);
-  rex_store_bytes_(REX_RAW_ADDR(ea & ~15u), bytes + 16 - n, n);
-  REX_CARD(ea & ~15u);
-}
-
-//=============================================================================
-// Cache hints (dcbt / dcbtst with the codegen option dcbt_prefetch)
-//=============================================================================
-// Host prefetch of the guest effective address; never faults (PRFM). The dcbt_prefetch cvar picks the mode at run
-// time: 0 none, 1 the host line holding the address, 2 the whole 128-byte guest block (two 64-byte host lines).
-// Compile with REX_DCBT_PREFETCH=0 to drop them without regenerating.
-
-#if !defined(REX_DCBT_PREFETCH) || REX_DCBT_PREFETCH
-#if defined(REX_DCBT_PREFETCH_MODE)
-#define REX_DCBT_MODE_ (REX_DCBT_PREFETCH_MODE)
-#else
-extern "C" uint8_t rex_dcbt_prefetch_mode;
-#define REX_DCBT_MODE_ rex_dcbt_prefetch_mode
-#endif
-#define REX_DCBT_BLOCK_(ea, rw)                                                         \
-  do {                                                                                  \
-    const uint32_t _dcbt_ea = (uint32_t)(ea);                                           \
-    if (REX_DCBT_MODE_ == 1) {                                                          \
-      __builtin_prefetch((const void*)REX_RAW_ADDR(_dcbt_ea), rw, 3);                   \
-    } else if (REX_DCBT_MODE_ == 2) {                                                   \
-      __builtin_prefetch((const void*)REX_RAW_ADDR(_dcbt_ea & ~127u), rw, 3);           \
-      __builtin_prefetch((const void*)REX_RAW_ADDR((_dcbt_ea & ~127u) + 64u), rw, 3);   \
-    }                                                                                   \
-  } while (0)
-#define REX_DCBT(ea) REX_DCBT_BLOCK_(ea, 0)
-#define REX_DCBTST(ea) REX_DCBT_BLOCK_(ea, 1)
-#else
-#define REX_DCBT(ea) ((void)(ea))
-#define REX_DCBTST(ea) ((void)(ea))
-#endif
-
-//=============================================================================
 // Function Dispatch
 //=============================================================================
 
 #define REX_CALL_FUNC(x) x(ctx, base)
 
 {% include "codegen/_indirect_call.inja" %}
-
-namespace rex_fp_check {
-inline std::atomic<uint64_t> checks{0}, input_errors{0}, binop_differences{0}, fma_differences{0}, estimate_errors{0};
-[[gnu::noinline, gnu::cold]] inline void Report(uint32_t site, const char* what, double n, double o) {
-  if (input_errors + binop_differences + fma_differences + estimate_errors < 200)
-    REXLOG_ERROR("fp_forms_verify {:08X}: {} new {} old {}", site, what, n, o);
-}
-inline void Count() {
-  thread_local uint64_t local = 0;
-  if ((++local & 0xFFFFF) == 0) {
-    uint64_t n = checks.fetch_add(0x100000, std::memory_order_relaxed) + 0x100000;
-    if ((n & 0xFFFFFF) == 0)
-      REXLOG_INFO("fp_forms_verify: {} checks, {} non-single inputs, {} binary op differences, {} fma double-rounding "
-                  "differences, {} estimates outside 1/4096",
-                  n, input_errors.load(), binop_differences.load(), fma_differences.load(), estimate_errors.load());
-  }
-}
-inline bool Single(double x) { return x != x || double(float(x)) == x; }
-inline bool Same(double a, double b) {
-  return __builtin_bit_cast(uint64_t, a) == __builtin_bit_cast(uint64_t, b) || (a != a && b != b);
-}
-inline double Binary(uint32_t site, double n, double o, double a, double b) {
-  Count();
-  if (!Single(a) || !Single(b)) [[unlikely]] {
-    input_errors.fetch_add(1, std::memory_order_relaxed);
-    Report(site, "non-single input", a, b);
-  } else if (!Same(n, o)) [[unlikely]] {
-    binop_differences.fetch_add(1, std::memory_order_relaxed);
-    Report(site, "binary op", n, o);
-  }
-  return o;
-}
-inline double Fma(uint32_t site, double n, double o, double a, double b, double c) {
-  Count();
-  if (!Single(a) || !Single(b) || !Single(c)) [[unlikely]] {
-    input_errors.fetch_add(1, std::memory_order_relaxed);
-    Report(site, "non-single input", a, b);
-  } else if (!Same(n, o)) [[unlikely]] {
-    fma_differences.fetch_add(1, std::memory_order_relaxed);
-    Report(site, "fma", n, o);
-  }
-  return o;
-}
-inline simde__m128 Estimate(uint32_t site, simde__m128 n, simde__m128 o) {
-  Count();
-  alignas(16) float nv[4], ov[4];
-  simde_mm_store_ps(nv, n);
-  simde_mm_store_ps(ov, o);
-  for (int i = 0; i < 4; ++i) {
-    const bool special = !__builtin_isfinite(ov[i]) || ov[i] == 0.0f || __builtin_fabsf(ov[i]) < 2.0f * 1.17549435e-38f;
-    const bool ok = special ? (Same(nv[i], ov[i]) || (__builtin_fabsf(ov[i]) < 2.0f * 1.17549435e-38f &&
-                                                     __builtin_fabsf(nv[i]) < 2.0f * 1.17549435e-38f))
-                            : __builtin_fabsf(nv[i] - ov[i]) <= __builtin_fabsf(ov[i]) * (1.0f / 4096.0f);
-    if (!ok) [[unlikely]] {
-      estimate_errors.fetch_add(1, std::memory_order_relaxed);
-      Report(site, "estimate", nv[i], ov[i]);
-    }
-  }
-  return o;
-}
-}  // namespace rex_fp_check
 
 //=============================================================================
 // Flush Mode
@@ -481,12 +307,6 @@ inline simde__m128 Estimate(uint32_t site, simde__m128 n, simde__m128 o) {
 
 #define REX_QUERY_TIMEBASE() rex::chrono::Clock::QueryGuestTickCount()
 
-// Memory barriers (sync, lwsync, eieio). x86: lwsync/eieio need no instruction, only a compiler
-// barrier; ARM64: dmb ish (lwsync orders everything but store->load, which a full dmb covers).
-#define REX_SYNC() __atomic_thread_fence(__ATOMIC_SEQ_CST)
-#define REX_LWSYNC() __atomic_thread_fence(__ATOMIC_ACQ_REL)
-#define REX_EIEIO() __atomic_thread_fence(__ATOMIC_RELEASE)
-
 //=============================================================================
 // Setjmp/Longjmp
 //=============================================================================
@@ -498,7 +318,15 @@ inline std::unordered_map<u32, jmp_buf>& get_jmp_buf_map() {
 
 #define ppc_setjmp(guest_buf_addr) (setjmp(::get_jmp_buf_map()[(guest_buf_addr)]))
 
+// kanelynch-nx (2026-12-04): a port's hook of every longjmp. A game that switches stacks with setjmp/longjmp (Kane &
+// Lynch's Glacier coroutines copy their guest stack out and back in, then longjmp into the copy) runs those stacks on
+// host fibers: the hook may switch host fibers and change the target, and the longjmp below then runs on the fiber that
+// is current (src/kanelynch_coroutines.cpp). Null (every other game): as before.
+using ppc_longjmp_hook_t = void (*)(u32& guest_buf_addr, int& val);
+inline ppc_longjmp_hook_t g_ppc_longjmp_hook = nullptr;
+
 [[noreturn]] inline void ppc_longjmp(u32 guest_buf_addr, int val) {
+  if (g_ppc_longjmp_hook) g_ppc_longjmp_hook(guest_buf_addr, val);
   auto& map = get_jmp_buf_map();
   auto it = map.find(guest_buf_addr);
   if (it != map.end()) {
@@ -535,6 +363,16 @@ inline void ppc_trap(PPCContext& ctx, u8* base, u16 trap_type) {
 // Interrupt Locks
 //=============================================================================
 
+// Port 471 (2026-12-01; the idea from VasilkovND's ds2-nx, its PORTING.md 5.1 and ds2_cpu.cpp, measured on the console:
+// Dead Space 2's main thread from ~76 % to ~97 % useful work; timeshift-nx found the same lock under its dlmalloc): with
+// skip_msr off, the code generator brackets the guest's "interrupts off" regions (mtmsrd r13 ... mtmsrd rX, around its
+// lwarx / stwcx. sequences) with these. They were one process-wide recursive mutex, so every thread's atomic sequence
+// waited for every other's, and a holder the host preempted stalled them all. On the 360 mtmsrd turns off interrupts
+// on its own hardware thread only and excludes no other thread, and the sequences inside are host compare-and-swaps
+// already, so the state is now the thread's own: a depth of entered regions, which mfmsr reads back (EE 0x8000 while
+// none). -DREX_MSR_GLOBAL_LOCK: the process-wide mutex, as before. Ports with skip_msr on (every Switch port of this
+// base) emit none of these.
+#if defined(REX_MSR_GLOBAL_LOCK)
 inline std::atomic<i32>& ppc_global_lock_count_() {
   static std::atomic<i32> count{0};
   return count;
@@ -558,3 +396,22 @@ inline std::atomic<i32>& ppc_global_lock_count_() {
     assert(old_count_ >= 1 && "LeaveGlobalLock called without matching EnterGlobalLock"); \
     rex::thread::global_critical_region::mutex().unlock();                                \
   } while (0)
+#else
+inline i32& ppc_msr_off_depth_() {
+  thread_local i32 depth = 0;
+  return depth;
+}
+
+#define REX_CHECK_GLOBAL_LOCK() (ppc_msr_off_depth_() > 0 ? u64(0) : u64(0x8000))
+
+#define REX_ENTER_GLOBAL_LOCK() \
+  do {                          \
+    ++ppc_msr_off_depth_();     \
+  } while (0)
+
+#define REX_LEAVE_GLOBAL_LOCK()   \
+  do {                            \
+    if (ppc_msr_off_depth_() > 0) \
+      --ppc_msr_off_depth_();     \
+  } while (0)
+#endif  // REX_MSR_GLOBAL_LOCK

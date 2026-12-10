@@ -202,14 +202,13 @@ class WaitHandle {
   // This value is platform specific.
   virtual void* native_handle() const = 0;
 
-  // The platform's wait object behind this handle, set once by the platform implementation's constructor (POSIX:
-  // its PosixConditionBase), so a wait reaches it with a static cast instead of a dynamic_cast per call. Null on
-  // platforms that do not use it.
-  void* platform_wait_object() const { return platform_wait_object_; }
+  // banjo-nx (2026-10-19, CPU proposal 21): the POSIX wait object behind this handle (threading_posix.cpp's
+  // PosixWaitHandle, a sibling base), so a wait finds it with one virtual call instead of a dynamic_cast (on the
+  // Switch's libstdc++ a walk of the class hierarchy comparing type names with strcmp). nullptr elsewhere.
+  virtual void* posix_wait_handle() { return nullptr; }
 
  protected:
   WaitHandle() = default;
-  void* platform_wait_object_ = nullptr;
 };
 
 // Waits until the wait handle is in the signaled state, an alert triggers and

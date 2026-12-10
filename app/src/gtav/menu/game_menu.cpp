@@ -1,0 +1,322 @@
+#include "game_menu.h"
+
+#include "../gtav_settings.h"
+#include "menu_xml.h"
+#include "rpf.h"
+
+#include <rex/cvar.h>
+#include <rex/filesystem/vfs.h>
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/platform.h>
+#include <rex/ppc.h>
+#include <rex/system/flags.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xam/user_profile.h>
+#include <rex/system/xmemory.h>
+
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <fstream>
+#include <mutex>
+#include <optional>
+#include <string_view>
+
+REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
+                    "Pause menu: the language row, the port's Graphics screen and gyro rows, no online tabs (read "
+                    "when the game starts)");
+REXCVAR_DECLARE(int32_t, gtav_resolution);
+REXCVAR_DECLARE(int32_t, gtav_density);
+REXCVAR_DECLARE(int32_t, banjo_renut_upscale_filter);
+REXCVAR_DECLARE(double, gtav_lod_scale);
+REXCVAR_DECLARE(double, gtav_shadow_cascade_scale);
+#if REX_PLATFORM_SWITCH
+REXCVAR_DECLARE(int32_t, input_gyro);
+REXCVAR_DECLARE(double, input_gyro_sensitivity);
+#endif
+
+namespace gtav::menu {
+
+namespace {
+
+constexpr uint32_t kMenuPath = 0x820096E4;
+constexpr uint32_t kMenuPathPage = 0x82009000;
+constexpr std::string_view kOriginalPath = "common:/data/ui/pausemenu.xml";
+constexpr std::string_view kPatchedPath = "game:/gtav_nx/pausemenu.xml";
+constexpr uint32_t kRpfKey = 0x83D2FEF8;
+constexpr uint32_t kPreferences = 0x839F6138;
+constexpr uint32_t kPreferenceCount = 59;
+constexpr uint32_t kPreferenceNames = 0x838D5B88;
+constexpr uint32_t kPreferenceNameCount = 64;
+constexpr int kPrefLanguage = 28;
+constexpr int kLanguageRussian = 7;
+constexpr uint32_t kPauseFlags[] = {0x839F64F1, 0x839F64DB};
+
+constexpr uint32_t Joaat(std::string_view text, bool fold_case) {
+  uint32_t h = 0;
+  for (char c : text) {
+    h += uint8_t(fold_case && c >= 'A' && c <= 'Z' ? c + 32 : c);
+    h += h << 10;
+    h ^= h >> 6;
+  }
+  h += h << 3;
+  h ^= h >> 11;
+  h += h << 15;
+  return h;
+}
+
+constexpr uint32_t kRestoreControls = Joaat("RESTORE_DEFAULTS_CONTROLS", true);
+#if REX_PLATFORM_SWITCH
+constexpr bool kGyroRows = true;
+#else
+constexpr bool kGyroRows = false;
+#endif
+
+struct Label {
+  uint32_t hash;
+  const char* english;
+  const char* russian;
+};
+
+constexpr Label MakeLabel(std::string_view name, const char* english, const char* russian) {
+  return {Joaat(name, true), english, russian};
+}
+
+constexpr std::array<Label, 13> kLabels = {{
+    MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
+    MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
+    MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
+    MakeLabel("GTAVNX_RES_1", "1024x576", "1024x576"),
+    MakeLabel("GTAVNX_RES_2", "1280x720", "1280x720"),
+    MakeLabel("GTAVNX_DENSITY", "Density", "Плотность"),
+    MakeLabel("GTAVNX_DENSITY_0", "50%", "50%"),
+    MakeLabel("GTAVNX_DENSITY_1", "80%", "80%"),
+    MakeLabel("GTAVNX_DENSITY_2", "100%", "100%"),
+    MakeLabel("GTAVNX_GYRO", "Gyro aiming", "Прицеливание гироскопом"),
+    MakeLabel("GTAVNX_GYRO_SENS", "Gyro sensitivity", "Чувствительность гироскопа"),
+    MakeLabel("GTAVNX_FSR", "FSR (sharper picture)", "FSR (чётче картинка)"),
+    MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
+}};
+
+std::filesystem::path g_game_root;
+std::filesystem::path g_update_root;
+std::atomic<bool> g_installed{false};
+std::mutex g_sync_mutex;
+RowValues g_shown{};
+std::array<uint32_t, kMenuRows.size()> g_pref_index{};
+std::mutex g_labels_mutex;
+std::array<std::array<uint32_t, 2>, kLabels.size()> g_label_guest{};
+
+uint32_t Be32(const uint8_t* p) {
+  return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+
+void StoreBe32(uint8_t* p, uint32_t v) {
+  p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v);
+}
+
+Cvars ReadCvars() {
+  Cvars c;
+  c.resolution = REXCVAR_GET(gtav_resolution);
+  c.density = REXCVAR_GET(gtav_density);
+  c.upscale_filter = REXCVAR_GET(banjo_renut_upscale_filter);
+  c.draw_distance = REXCVAR_GET(gtav_lod_scale);
+#if REX_PLATFORM_SWITCH
+  c.gyro_mode = REXCVAR_GET(input_gyro);
+  c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
+#else
+  c.gyro_mode = 0;
+  c.gyro_sensitivity = 1.0;
+#endif
+  return c;
+}
+
+void WriteCvars(const Cvars& c) {
+  REXCVAR_SET(gtav_resolution, c.resolution);
+  REXCVAR_SET(gtav_density, c.density);
+  REXCVAR_SET(banjo_renut_upscale_filter, c.upscale_filter);
+  REXCVAR_SET(gtav_lod_scale, c.draw_distance);
+  REXCVAR_SET(gtav_shadow_cascade_scale, c.draw_distance);
+#if REX_PLATFORM_SWITCH
+  REXCVAR_SET(input_gyro, c.gyro_mode);
+  REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
+#endif
+}
+
+uint32_t GuestLabel(uint8_t* base, size_t index) {
+  const int language = Be32(base + kPreferences + 4 * kPrefLanguage) == kLanguageRussian ? 1 : 0;
+  std::lock_guard lock(g_labels_mutex);
+  uint32_t& at = g_label_guest[index][size_t(language)];
+  if (!at) {
+    const char* text = language ? kLabels[index].russian : kLabels[index].english;
+    const size_t size = std::strlen(text) + 1;
+    auto* memory = REX_KERNEL_MEMORY();
+    at = memory->SystemHeapAlloc(uint32_t(size));
+    std::memcpy(memory->TranslateVirtual<uint8_t*>(at), text, size);
+  }
+  return at;
+}
+
+std::array<uint8_t, 32> ArchiveKey() {
+  std::array<uint8_t, 32> key;
+  std::memcpy(key.data(), REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(kRpfKey), key.size());
+  return key;
+}
+
+std::optional<uint32_t> PreferenceIndex(const uint8_t* names, std::string_view name) {
+  const uint32_t hash = Joaat(name, false);
+  for (uint32_t i = 0; i < kPreferenceNameCount; ++i) {
+    const uint8_t* pair = names + 8 * i;
+    if (Be32(pair) == hash && Be32(pair + 4) < kPreferenceCount) return Be32(pair + 4);
+  }
+  return std::nullopt;
+}
+
+bool FindPreferences() {
+  const uint8_t* names = REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(kPreferenceNames);
+  for (size_t row = 0; row < kMenuRows.size(); ++row) {
+    const std::optional<uint32_t> index = PreferenceIndex(names, kMenuRows[row].pref);
+    if (!index) {
+      REXLOG_WARN("[menu] the game does not know {}: the game's pause menu is left as it is", kMenuRows[row].pref);
+      return false;
+    }
+    g_pref_index[row] = *index;
+  }
+  return true;
+}
+
+void Install(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
+  auto* memory = REX_KERNEL_MEMORY();
+  char* path = memory->TranslateVirtual<char*>(kMenuPath);
+  if (std::string_view(path, kOriginalPath.size() + 1) != std::string_view(kOriginalPath.data(), kOriginalPath.size() + 1)) {
+    REXLOG_WARN("[menu] not the TU27 image: the game's pause menu is left as it is");
+    return;
+  }
+  if (!FindPreferences()) return;
+  const std::array<uint8_t, 32> key = ArchiveKey();
+  const auto archive = PauseMenuArchive(game_root, update_root);
+  const std::string source = archive.filename().string();
+  const std::optional<std::string> xml = ReadRpfFile(archive, "pausemenu.xml", key);
+  if (!xml) {
+    REXLOG_WARN("[menu] pausemenu.xml not read from {}: the game's pause menu is left as it is", source);
+    return;
+  }
+  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows);
+  if (!patched) {
+    REXLOG_WARN("[menu] pausemenu.xml from {} is not the expected one: the game's pause menu is left as it is", source);
+    return;
+  }
+  const auto file = game_root / "gtav_nx" / "pausemenu.xml";
+  std::error_code error;
+  std::filesystem::create_directories(file.parent_path(), error);
+  std::ofstream out(file, std::ios::binary);
+  if (!out.write(patched->data(), std::streamsize(patched->size()))) {
+    REXLOG_WARN("[menu] cannot write {}: the game's pause menu is left as it is", file.string());
+    return;
+  }
+  out.close();
+  if (!REX_KERNEL_FS()->RefreshPath("game:\\gtav_nx\\pausemenu.xml")) {
+    REXLOG_WARN("[menu] the game does not see {}: the game's pause menu is left as it is", file.string());
+    return;
+  }
+  auto* heap = memory->LookupHeap(kMenuPath);
+  uint32_t old = 0;
+  heap->Protect(kMenuPathPage, 0x1000, rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, &old);
+  std::memset(path, 0, kOriginalPath.size() + 1);
+  std::memcpy(path, kPatchedPath.data(), kPatchedPath.size());
+  heap->Protect(kMenuPathPage, 0x1000, old);
+  g_installed = true;
+  REXLOG_INFO("[menu] pausemenu.xml from {} ({} bytes) with the language row and the Graphics screen; settings in "
+              "slots {} {} {} {}",
+              source, patched->size(), g_pref_index[0], g_pref_index[1], g_pref_index[2], g_pref_index[3]);
+}
+
+void ShowRows(uint8_t* prefs, const Cvars& cvars) {
+  for (size_t row = 0; row < kMenuRows.size(); ++row) {
+    g_shown[row] = ToPref(int(row), cvars);
+    StoreBe32(prefs + 4 * g_pref_index[row], uint32_t(g_shown[row]));
+  }
+}
+
+void RestoreGyroDefaults(uint8_t* base) {
+  std::lock_guard lock(g_sync_mutex);
+  rex::cvar::ResetToDefault("input_gyro");
+  rex::cvar::ResetToDefault("input_gyro_sensitivity");
+  ShowRows(base + kPreferences, ReadCvars());
+  settings::Save();
+  REXLOG_INFO("[menu] gyro restored to the defaults");
+}
+
+}  // namespace
+
+void SyncPreferences(uint8_t* base) {
+  if (!g_installed.load(std::memory_order_acquire)) return;
+  std::lock_guard lock(g_sync_mutex);
+  uint8_t* prefs = base + kPreferences;
+  Cvars cvars = ReadCvars();
+  if (base[kPauseFlags[0]] || base[kPauseFlags[1]]) {
+    RowValues now;
+    for (size_t row = 0; row < now.size(); ++row) now[row] = int(Be32(prefs + 4 * g_pref_index[row]));
+    const int changed = ChangedRow(g_shown, now);
+    if (changed < 0 && now == g_shown) return;
+    if (changed < 0) {
+      REXLOG_INFO("[menu] the game rewrote several port rows at once: the port settings are kept");
+    } else {
+      FromPref(changed, now[size_t(changed)], cvars);
+      WriteCvars(cvars);
+      settings::Save();
+      REXLOG_INFO("[menu] {} = {}", kMenuRows[size_t(changed)].label, now[size_t(changed)]);
+    }
+  }
+  ShowRows(prefs, cvars);
+}
+
+void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
+  g_game_root = game_root;
+  g_update_root = update_root;
+}
+
+void ApplySavedLanguage() {
+  if (!REXCVAR_GET(gtav_game_menu) || REXCVAR_GET(language) != "System") return;
+  constexpr uint32_t kTitleSettings = 0x63E83FFF;
+  using rex::system::xam::UserProfile;
+  const auto* settings = static_cast<UserProfile::BinarySetting*>(
+      REX_KERNEL_STATE()->user_profile()->GetSetting(kTitleSettings));
+  const std::optional<uint32_t> language = ProfileLanguage(settings->value);
+  if (!language) {
+    REXLOG_INFO("[menu] no language in the saved profile: the game starts in the console's language");
+    return;
+  }
+  rex::system::OverrideLanguage(*language);
+  REXLOG_INFO("[menu] the game starts in the language of the saved profile ({})", *language);
+}
+
+}  // namespace gtav::menu
+
+REX_EXTERN(__imp__sub_822C29A0);
+REX_HOOK_RAW(sub_822C29A0) {
+  static std::once_flag once;
+  if (REXCVAR_GET(gtav_game_menu))
+    std::call_once(once, [] { gtav::menu::Install(gtav::menu::g_game_root, gtav::menu::g_update_root); });
+  __imp__sub_822C29A0(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_822CD8D8);
+REX_HOOK_RAW(sub_822CD8D8) {
+  const uint32_t action = ctx.r5.u32;
+  __imp__sub_822CD8D8(ctx, base);
+  if (!gtav::menu::g_installed.load(std::memory_order_acquire)) return;
+  if (gtav::menu::kGyroRows && action == gtav::menu::kRestoreControls) gtav::menu::RestoreGyroDefaults(base);
+}
+
+REX_EXTERN(__imp__sub_82EE1CA8);
+REX_HOOK_RAW(sub_82EE1CA8) {
+  const uint32_t hash = ctx.r4.u32;
+  for (size_t i = 0; i < gtav::menu::kLabels.size(); ++i) {
+    if (gtav::menu::kLabels[i].hash != hash) continue;
+    ctx.r3.u64 = gtav::menu::GuestLabel(base, i);
+    return;
+  }
+  __imp__sub_82EE1CA8(ctx, base);
+}

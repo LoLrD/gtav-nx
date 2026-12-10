@@ -310,8 +310,57 @@ static av_cold int get_rate(AVCodecContext *avctx)
     return avctx->sample_rate;
 }
 
-static av_cold void decode_init_static(void)
+/**
+ *@brief Initialize the decoder.
+ *@param avctx codec context
+ *@return 0 on success, -1 otherwise
+ */
+/* blur-nx (2026-11-13, M-06 of docs/cpu-moonshots-50-1113.md): the band quantiser 10^(exp / 20) of decode_subframe
+ * from a table for the integer exps in [WMAPRO_QUANT_MIN, WMAPRO_QUANT_MAX] (the formula outside it). Per band, per
+ * channel, per subframe it cost two double divides, a floor and fastexp2's polynomial (0.5-0.7 ms a frame in Blur's
+ * race). Exact: the table holds the same expression's floats (FFmpeg is built with -ffp-contract=off and no fast
+ * math: plain IEEE doubles, the same bits wherever the expression is compiled), and init_static_vlcs checks every
+ * entry against the expression as decode_subframe wrote it; one difference turns the table off (the formula then). */
+#define WMAPRO_QUANT_MIN (-1024)
+#define WMAPRO_QUANT_MAX 1023
+static float wmapro_quant_table[WMAPRO_QUANT_MAX - WMAPRO_QUANT_MIN + 1];
+static int wmapro_quant_table_ok;
+
+static av_noinline float wmapro_quant_formula(int exp)
 {
+    return ff_exp10(exp / 20.0);
+}
+
+static av_always_inline float wmapro_quant(int exp)
+{
+    if (exp >= WMAPRO_QUANT_MIN && exp <= WMAPRO_QUANT_MAX && wmapro_quant_table_ok)
+        return wmapro_quant_table[exp - WMAPRO_QUANT_MIN];
+    return wmapro_quant_formula(exp);
+}
+
+static av_cold void init_quant_table(void)
+{
+    int i, ok = 1;
+    for (i = WMAPRO_QUANT_MIN; i <= WMAPRO_QUANT_MAX; i++)
+        wmapro_quant_table[i - WMAPRO_QUANT_MIN] = wmapro_quant_formula(i);
+    /* the self-check: the expression inline, as decode_subframe had it */
+    for (i = WMAPRO_QUANT_MIN; i <= WMAPRO_QUANT_MAX; i++) {
+        const float inline_quant = ff_exp10(i / 20.0);
+        const float table_quant = wmapro_quant_table[i - WMAPRO_QUANT_MIN];
+        if (memcmp(&inline_quant, &table_quant, sizeof(float)) != 0) {
+            ok = 0;
+            av_log(NULL, AV_LOG_ERROR, "wmapro: quantiser table entry %d differs from the formula: table off\n", i);
+            break;
+        }
+    }
+    wmapro_quant_table_ok = ok;
+}
+
+static AVOnce init_static_once = AV_ONCE_INIT;
+static av_cold void init_static_vlcs(void)
+{
+    init_quant_table();  /* blur-nx (2026-11-13, M-06) */
+
     INIT_VLC_STATIC(&sf_vlc, SCALEVLCBITS, HUFF_SCALE_SIZE,
                     scale_huffbits, 1, 1,
                     scale_huffcodes, 2, 2, 616);
@@ -339,19 +388,10 @@ static av_cold void decode_init_static(void)
     INIT_VLC_STATIC(&vec1_vlc, VLCBITS, HUFF_VEC1_SIZE,
                     vec1_huffbits, 1, 1,
                     vec1_huffcodes, 2, 2, 562);
-
-    for (int i = 0; i < 33; i++)
-        sin64[i] = sin(i*M_PI / 64.0);
 }
 
-/**
- *@brief Initialize the decoder.
- *@param avctx codec context
- *@return 0 on success, -1 otherwise
- */
 static av_cold int decode_init(WMAProDecodeCtx *s, AVCodecContext *avctx, int num_stream)
 {
-    static AVOnce init_static_once = AV_ONCE_INIT;
     uint8_t *edata_ptr = avctx->extradata;
     unsigned int channel_mask;
     int i, bits;
@@ -503,7 +543,10 @@ static av_cold int decode_init(WMAProDecodeCtx *s, AVCodecContext *avctx, int nu
         }
     }
 
-    ff_thread_once(&init_static_once, decode_init_static);
+    /* banjo-nx (2026-10-23): the static VLC tables are built once (ff_thread_once), not at every decoder open: an
+       XMA context reopens its decoder for each new sound, and rebuilding them was a twentieth of the XMA thread on the
+       Switch (build_table, ff_init_vlc_sparse) and rewrote tables other decoders were reading. */
+    ff_thread_once(&init_static_once, init_static_vlcs);
 
     /** calculate number of scale factor bands and their offsets
         for every possible block size */
@@ -579,6 +622,10 @@ static av_cold int decode_init(WMAProDecodeCtx *s, AVCodecContext *avctx, int nu
                      / s->avctx->sample_rate;
         s->subwoofer_cutoffs[i] = av_clip(cutoff, 4, block_size);
     }
+
+    /** calculate sine values for the decorrelation matrix */
+    for (i = 0; i < 33; i++)
+        sin64[i] = sin(i*M_PI / 64.0);
 
     if (avctx->debug & FF_DEBUG_BITSTREAM)
         dump_context(s);
@@ -1399,7 +1446,7 @@ static int decode_subframe(WMAProDecodeCtx *s)
                 const int exp = s->channel[c].quant_step -
                             (s->channel[c].max_scale_factor - *sf++) *
                             s->channel[c].scale_factor_step;
-                const float quant = ff_exp10(exp / 20.0);
+                const float quant = wmapro_quant(exp);  /* blur-nx (2026-11-13, M-06): a table, the same bits */
                 int start = s->cur_sfb_offsets[b];
                 s->fdsp->vector_fmul_scalar(s->tmp + start,
                                            s->channel[c].coeffs + start,
@@ -2031,33 +2078,6 @@ static av_cold int xmaframes_decode_init(AVCodecContext* avctx)
     return decode_init(s, avctx, 0);
 }
 
-/**
- *@brief Start a new stream: what a freshly opened context has (the previous stream's MDCT
- *       overlap tail, window shape and bit reservoir go), without rebuilding the MDCT, sine
- *       window and VLC tables as a reopen does (gtav: the game starts a stream per sound, and
- *       reopening for each was ~20% of the audio thread on a phone).
- */
-static void xmaframes_flush(AVCodecContext *avctx)
-{
-    WMAProDecodeCtx *s = avctx->priv_data;
-    const size_t packet_state = offsetof(WMAProDecodeCtx, pgb);
-    const size_t keep_from = offsetof(WMAProDecodeCtx, nb_channels);
-    const size_t zero_from = offsetof(WMAProDecodeCtx, channels_for_cur_subframe);
-    const size_t channels = offsetof(WMAProDecodeCtx, channel);
-    int i;
-
-    /** everything decoding changes is zero in a new context (priv_data is zeroed) except what
-        decode_init sets: nb_channels, packet_loss, skip_frame (0) and prev_block_len. A partial
-        reset (wmapro's flush: half the output buffer) left louder pops between sounds. */
-    memset((uint8_t *)s + packet_state, 0, keep_from - packet_state);
-    memset((uint8_t *)s + zero_from, 0, channels - zero_from);
-    for (i = 0; i < s->nb_channels; i++) {
-        memset(&s->channel[i], 0, sizeof(s->channel[i]));
-        s->channel[i].prev_block_len = s->samples_per_frame;
-    }
-    s->packet_loss = 1;
-}
-
 static av_cold int xmaframes_decode_end(AVCodecContext* avctx)
 {
     WMAProDecodeCtx *s = avctx->priv_data;
@@ -2185,7 +2205,6 @@ AVCodec ff_xmaframes_decoder = {
     .init           = xmaframes_decode_init,
     .close          = xmaframes_decode_end,
     .decode         = xmaframes_decode_packet,
-    .flush          = xmaframes_flush,
     .capabilities   = AV_CODEC_CAP_DR1,
     .caps_internal  = FF_CODEC_CAP_INIT_CLEANUP,
     .sample_fmts    = (const enum AVSampleFormat[]) { AV_SAMPLE_FMT_FLTP,

@@ -37,15 +37,27 @@ struct StatsPaths {
 };
 StatsPaths ReadStatsPaths();
 
+// culdcept-nx (2026-11-20): the read-only handles kept open (HostPathEntry::Park, filesystem_keep_open).
+struct StatsKeepOpen {
+  uint64_t reused = 0;          // opens served by a parked handle (no file-system request)
+  uint64_t parked = 0;          // closes that parked their handle instead of closing it
+  uint64_t evicted = 0;         // parked handles closed to stay within filesystem_keep_open_max
+  uint64_t live = 0;            // parked now
+  uint64_t restats_skipped = 0; // size queries answered from the tree on a read-only device
+};
+StatsKeepOpen ReadStatsKeepOpen();
+void NoteRestatSkipped();
+
 class HostPathDevice : public Device {
  public:
   HostPathDevice(const std::string_view mount_path, const std::filesystem::path& host_path,
-                 bool read_only, bool allow_share_delete = false, bool index = true);
+                 bool read_only, bool allow_share_delete = false);
   ~HostPathDevice() override;
 
   bool Initialize() override;
   void Dump(string::StringBuffer* string_buffer) override;
   Entry* ResolvePath(const std::string_view path) override;
+  Entry* RefreshPath(const std::string_view path) override;
 
   bool is_read_only() const override { return read_only_; }
   // NOTE(tomc): When true, host file handles open with FILE_SHARE_DELETE so an open read
@@ -54,6 +66,10 @@ class HostPathDevice : public Device {
   // and read-only devices leave it off (see a5c3a963 ghost-file fix).
   bool allow_share_delete() const { return allow_share_delete_; }
   const std::filesystem::path& host_path() const { return host_path_; }
+  // Port 542 (wwe2k14-nx v1.0.1, its 0906b13f; hardened): a writable device whose contents never change in practice
+  // (a DLC package) may still use the on-disk index, at this path (call before Initialize). The validation pass (every
+  // directory listed again, name/type/size) throws a stale index away, as for the game tree. An empty path = none.
+  void UseIndexAt(const std::filesystem::path& path) { index_override_ = path; }
 
   const std::string& name() const override { return name_; }
   uint32_t attributes() const override { return 0; }
@@ -78,7 +94,7 @@ class HostPathDevice : public Device {
   std::unique_ptr<Entry> root_entry_;
   bool read_only_;
   bool allow_share_delete_;
-  bool index_;
+  std::filesystem::path index_override_;  // port 542
 };
 
 }  // namespace rex::filesystem

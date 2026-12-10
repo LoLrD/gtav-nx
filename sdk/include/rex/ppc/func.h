@@ -44,6 +44,18 @@ PPCFunc* ResolveIndirectFunction(uint32_t guest_address);
 // by writing extern "C" itself or by using REX_EXTERN.
 #define REX_FUNC(x) void x([[maybe_unused]] PPCContext& __restrict ctx, uint8_t* base)
 #define REX_EXTERN(x) extern "C" REX_FUNC(x)
+// Port 469 (2026-12-01; upstream ReXGlue SDK v0.12's 55dd9b0b56): a guaranteed tail call (tools/tail_calls.py writes
+// `REX_MUSTTAIL return sub_X(ctx, base);` for a guest call in tail position). -DREX_MUSTTAIL_OFF: a plain return of the
+// call, which the compilers make a tail call where they can.
+#if defined(REX_MUSTTAIL_OFF)
+#define REX_MUSTTAIL
+#elif defined(__clang__)
+#define REX_MUSTTAIL [[clang::musttail]]
+#elif defined(__GNUC__) && __GNUC__ >= 15
+#define REX_MUSTTAIL [[gnu::musttail]]
+#else
+#define REX_MUSTTAIL
+#endif
 
 //=============================================================================
 // Function Mapping

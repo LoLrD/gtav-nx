@@ -1,0 +1,2 @@
+kernel_handle_lookup_striped = false
+kernel_critsec_direct_futex = false

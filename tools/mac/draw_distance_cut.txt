@@ -1,0 +1,33 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 0.75
+wait 3
+mission family3 3118=2 3656=1
+wait 20
+mark cutscene
+pause 1
+wait 5
+set banjo_renut_diag_draw_log_take 31
+wait 2
+set gtav_lod_scale 1.0
+set gtav_shadow_cascade_scale 1.0
+wait 6
+set banjo_renut_diag_draw_log_take 32
+wait 2
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 0.75
+wait 6
+set banjo_renut_diag_draw_log_take 33
+wait 2
+pause 0
+mark cutscene_end
+wait 30
+quit

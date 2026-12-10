@@ -1,0 +1,3 @@
+kernel_handle_lookup_striped = true
+kernel_critsec_direct_futex = true
+thread_mutant_acquire_fast = true

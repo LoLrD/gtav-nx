@@ -1,0 +1,11 @@
+execute_process(COMMAND "${NM}" "${ELF}" OUTPUT_VARIABLE symbols RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "${NM} failed (${rc}) on ${ELF}")
+endif()
+foreach(target __libnx_exception_entry svcReturnFromException)
+  string(FIND "${symbols}" "${target}_veneer" at)
+  if(NOT at EQUAL -1)
+    message(FATAL_ERROR "${ELF}: ${target} is reached through a linker veneer, which overwrites x16 at every exception "
+                        "and resume (the entry belongs in .text.rex_exception_entry, right after crt0 in switch.ld)")
+  endif()
+endforeach()

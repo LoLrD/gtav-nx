@@ -188,7 +188,7 @@ inline void emitLoadWithUpdate(BuilderContext& ctx, const char* load_macro) {
   // rD = MEM[EA]
   ctx.println("\t{}.u64 = {}({});", ctx.r(ctx.insn.operands[0]), load_macro, ctx.ea());
   // rA = EA (update)
-  ctx.println("\t{}.{} = {};", ctx.r(ctx.insn.operands[2]), ctx.insn.operands[2] == 1 ? "u64" : "u32", ctx.ea());
+  ctx.println("\t{}.u32 = {};", ctx.r(ctx.insn.operands[2]), ctx.ea());
 }
 
 /**
@@ -222,10 +222,9 @@ inline void emitStoreWithUpdate(BuilderContext& ctx, const char* store_macro, co
   ctx.println("\t{} = {} + {}.u32;", ctx.ea(), static_cast<int32_t>(ctx.insn.operands[1]),
               ctx.r(ctx.insn.operands[2]));
   // MEM[EA] = rS
-  ctx.println("\t{}({}, {}.{});", BuilderContext::stack_store(store_macro, ctx.insn.operands[2]), ctx.ea(),
-              ctx.r(ctx.insn.operands[0]), field);
+  ctx.println("\t{}({}, {}.{});", store_macro, ctx.ea(), ctx.r(ctx.insn.operands[0]), field);
   // rA = EA (update)
-  ctx.println("\t{}.{} = {};", ctx.r(ctx.insn.operands[2]), ctx.insn.operands[2] == 1 ? "u64" : "u32", ctx.ea());
+  ctx.println("\t{}.u32 = {};", ctx.r(ctx.insn.operands[2]), ctx.ea());
 }
 
 /**
@@ -243,11 +242,9 @@ inline void emitStoreXFormWithUpdate(BuilderContext& ctx, const char* store_macr
                                      const char* mmio_macro, const char* field) {
   ctx.println("\t{} = {}.u32 + {}.u32;", ctx.ea(), ctx.r(ctx.insn.operands[1]),
               ctx.r(ctx.insn.operands[2]));
-  ctx.println("\t{}({}, {}.{});",
-              ctx.mmio_check_x_form() ? std::string(mmio_macro)
-                                      : BuilderContext::stack_store(store_macro, ctx.insn.operands[1]),
-              ctx.ea(), ctx.r(ctx.insn.operands[0]), field);
-  ctx.println("\t{}.{} = {};", ctx.r(ctx.insn.operands[1]), ctx.insn.operands[1] == 1 ? "u64" : "u32", ctx.ea());
+  ctx.println("\t{}({}, {}.{});", ctx.mmio_check_x_form() ? mmio_macro : store_macro, ctx.ea(),
+              ctx.r(ctx.insn.operands[0]), field);
+  ctx.println("\t{}.u32 = {};", ctx.r(ctx.insn.operands[1]), ctx.ea());
 }
 
 /**
@@ -307,22 +304,11 @@ inline void emitAtomicStoreConditional(BuilderContext& ctx, const char* ptr_type
   ctx.println("{}.u32;", ctx.r(ctx.insn.operands[2]));
   ctx.println("\t{}.lt = 0;", ctx.cr(0));
   ctx.println("\t{}.gt = 0;", ctx.cr(0));
-  if (ctx.config().relaxedStoreConditional) {
-    ctx.println("\t{{");
-    ctx.println("\t{} _expected = {}({}.{});", ptr_type, ptr_type, ctx.reserved(), field);
-    ctx.println(
-        "\t{}.eq = __atomic_compare_exchange_n(reinterpret_cast<{}*>(REX_RAW_ADDR({})), &_expected, "
-        "{}({}({}.{})), false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);",
-        ctx.cr(0), ptr_type, ctx.ea(), ptr_type, bswap_func, ctx.r(ctx.insn.operands[0]), field);
-    ctx.println("\t}}");
-  } else {
-    ctx.println(
-        "\t{}.eq = __sync_bool_compare_and_swap(reinterpret_cast<{}*>(REX_RAW_ADDR({})), "
-        "{}.{}, {}({}.{}));",
-        ctx.cr(0), ptr_type, ctx.ea(), ctx.reserved(), field, bswap_func, ctx.r(ctx.insn.operands[0]),
-        field);
-  }
-  ctx.println("\tREX_CARD({});", ctx.ea());
+  ctx.println(
+      "\t{}.eq = __sync_bool_compare_and_swap(reinterpret_cast<{}*>(REX_RAW_ADDR({})), "
+      "{}.{}, {}({}.{}));",
+      ctx.cr(0), ptr_type, ctx.ea(), ctx.reserved(), field, bswap_func, ctx.r(ctx.insn.operands[0]),
+      field);
   ctx.println("\t{}.so = {}.so;", ctx.cr(0), ctx.xer());
 }
 

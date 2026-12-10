@@ -59,7 +59,13 @@ struct Fiber {
   void Destroy();
 
   /// Returns the fiber currently executing on this thread, or nullptr.
+#if REX_PLATFORM_WIN32
+  // Port 526 (lp3-nx): out of line on Windows. There the SDK is a DLL whose functions are exported but not its
+  // thread_local, so app code calling an inline Current() (renut_engine/guest_fibers.cpp) did not link.
+  static Fiber* Current();
+#else
   static Fiber* Current() { return tls_current_; }
+#endif
 
  private:
   static thread_local Fiber* tls_current_;
@@ -92,13 +98,7 @@ struct Fiber {
 
   friend void ::rex_fiber_trampoline(void);
 #elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
-#if REX_PLATFORM_ANDROID
-  // Bionic has no getcontext/makecontext/swapcontext: fiber_posix.cpp switches stacks itself and
-  // keeps the callee-saved registers on the suspended fiber's stack.
-  void* sp_ = nullptr;
-#else
   ucontext_t context_{};
-#endif
   std::vector<uint8_t> stack_;
   void (*entry_)(void*) = nullptr;
   void* arg_ = nullptr;

@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <limits>
 
@@ -22,11 +21,44 @@
 #include <rex/platform.h>
 #include <rex/types.h>
 
-#if REX_ARCH_ARM64
-#include <arm_neon.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>  // port 457: the stereo folds four samples at a time
 #endif
 
 namespace rex::audio::conversion {
+
+#if defined(__aarch64__)
+// Port 457 (2026-11-30; found by the review of the day's ports): port 399's NaN-safe folds four samples at a time on
+// AArch64 (the scalar forms below did 72 instructions a sample, 24 of them the finite tests). The same operations in
+// the same order on the same values: each channel byte-swapped, a non-finite one +0.0f and counted (sanitize_finite),
+// the products and sums one rounding each (the SDK builds with -ffp-contract=off: nothing fused, here or there), the
+// clamp as std::clamp's two compares (NaN and -0 kept as it keeps them). AArch64's vector and scalar arithmetic read
+// the same FPCR. tools/tests/stereo_fold_neon_test.cpp checks both against the scalar forms, bit for bit.
+namespace fold_neon {
+// The lanes' words byte-swapped; a non-finite one (exponent all ones) as +0.0f, counted in 'bad' (one a lane).
+inline float32x4_t LoadSanitized(const float* p, uint32x4_t& bad) {
+  const uint32x4_t b = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(p))));
+  const uint32x4_t finite = vcltq_u32(vshlq_n_u32(b, 1), vdupq_n_u32(0xFF000000u));
+  bad = vsubq_u32(bad, vmvnq_u32(finite));  // ~finite is all ones (-1) for a non-finite lane
+  return vreinterpretq_f32_u32(vandq_u32(b, finite));
+}
+// std::clamp(v, lo, hi): lo where v < lo, else hi where hi < v, else v.
+inline float32x4_t Clamp(float32x4_t v, float32x4_t lo, float32x4_t hi) {
+  v = vbslq_f32(vcltq_f32(v, lo), lo, v);
+  return vbslq_f32(vcltq_f32(hi, v), hi, v);
+}
+}  // namespace fold_neon
+#endif
+
+inline float sanitize_finite(float v, uint32_t* non_finite_out) {
+  if (!std::isfinite(v)) [[unlikely]] {
+    if (non_finite_out) {
+      ++(*non_finite_out);
+    }
+    return 0.0f;
+  }
+  return v;
+}
 
 #if REX_ARCH_AMD64
 inline void sequential_6_BE_to_interleaved_6_LE(float* output, const float* input,
@@ -77,7 +109,7 @@ inline void sequential_6_BE_to_interleaved_6_LE(float* output, const float* inpu
 
 inline void sequential_6_BE_to_interleaved_2_LE(float* output, const float* input,
                                                 size_t ch_sample_count, const StereoFold& fold,
-                                                float gain) {
+                                                float gain, uint32_t* non_finite_out = nullptr) {
   assert_true(ch_sample_count % 4 == 0);
 
   const __m128i byte_swap_shuffle =
@@ -88,6 +120,20 @@ inline void sequential_6_BE_to_interleaved_2_LE(float* output, const float* inpu
   const __m128 scale = _mm_set1_ps(fold.scale * gain);
   const __m128 lo = _mm_set1_ps(-1.0f);
   const __m128 hi = _mm_set1_ps(1.0f);
+  const __m128 abs_mask = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
+  const __m128 inf_vec = _mm_set1_ps(std::numeric_limits<float>::infinity());
+  auto sanitize_vec = [&](__m128 v) -> __m128 {
+    const __m128 finite_mask =
+        _mm_and_ps(_mm_cmpord_ps(v, v), _mm_cmplt_ps(_mm_and_ps(v, abs_mask), inf_vec));
+    if (non_finite_out) {
+      int bad = (~_mm_movemask_ps(finite_mask)) & 0xF;
+      while (bad) {
+        ++(*non_finite_out);
+        bad &= bad - 1;
+      }
+    }
+    return _mm_and_ps(v, finite_mask);
+  };
 
   for (size_t sample = 0; sample < ch_sample_count; sample += 4) {
     // load 4 samples from 6 channels each
@@ -97,13 +143,13 @@ inline void sequential_6_BE_to_interleaved_2_LE(float* output, const float* inpu
     __m128 lf = _mm_loadu_ps(&input[3 * ch_sample_count + sample]);
     __m128 bl = _mm_loadu_ps(&input[4 * ch_sample_count + sample]);
     __m128 br = _mm_loadu_ps(&input[5 * ch_sample_count + sample]);
-    // byte swap
-    fl = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fl), byte_swap_shuffle));
-    fr = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fr), byte_swap_shuffle));
-    fc = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fc), byte_swap_shuffle));
-    lf = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(lf), byte_swap_shuffle));
-    bl = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(bl), byte_swap_shuffle));
-    br = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(br), byte_swap_shuffle));
+    // byte swap and sanitize each channel before folding so one non-finite channel cannot poison both speakers
+    fl = sanitize_vec(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fl), byte_swap_shuffle)));
+    fr = sanitize_vec(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fr), byte_swap_shuffle)));
+    fc = sanitize_vec(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fc), byte_swap_shuffle)));
+    lf = sanitize_vec(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(lf), byte_swap_shuffle)));
+    bl = sanitize_vec(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(bl), byte_swap_shuffle)));
+    br = sanitize_vec(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(br), byte_swap_shuffle)));
 
     // Center and LFE land on both sides.
     const __m128 mid = _mm_add_ps(_mm_mul_ps(fc, center), _mm_mul_ps(lf, lfe));
@@ -112,6 +158,44 @@ inline void sequential_6_BE_to_interleaved_2_LE(float* output, const float* inpu
     left = _mm_min_ps(_mm_max_ps(left, lo), hi);
     right = _mm_min_ps(_mm_max_ps(right, lo), hi);
 
+    _mm_storeu_ps(&output[sample * 2], _mm_unpacklo_ps(left, right));
+    _mm_storeu_ps(&output[(sample + 2) * 2], _mm_unpackhi_ps(left, right));
+  }
+}
+
+// blur-nx (2026-11-13, #62 of Blur's docs/cpu-near-exact-50-1113.md, exact): sequential_6_BE_to_interleaved_2_LE for a
+// frame whose channels 2-5 are all +-0 (StereoFrameGain's rest_silent): the fold adds only zeros to the front pair, so
+// its result is front-left / front-right times the scale (a zero's sign aside, which the +0 mix it is added to drops),
+// clamped the same way.
+inline void front_2_of_6_BE_to_interleaved_2_LE(float* output, const float* input, size_t ch_sample_count,
+                                                float scale, uint32_t* non_finite_out = nullptr) {
+  assert_true(ch_sample_count % 4 == 0);
+  const __m128i byte_swap_shuffle =
+      _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
+  const __m128 s = _mm_set1_ps(scale);
+  const __m128 lo = _mm_set1_ps(-1.0f);
+  const __m128 hi = _mm_set1_ps(1.0f);
+  const __m128 abs_mask = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
+  const __m128 inf_vec = _mm_set1_ps(std::numeric_limits<float>::infinity());
+  auto sanitize_vec = [&](__m128 v) -> __m128 {
+    const __m128 finite_mask =
+        _mm_and_ps(_mm_cmpord_ps(v, v), _mm_cmplt_ps(_mm_and_ps(v, abs_mask), inf_vec));
+    if (non_finite_out) {
+      int bad = (~_mm_movemask_ps(finite_mask)) & 0xF;
+      while (bad) {
+        ++(*non_finite_out);
+        bad &= bad - 1;
+      }
+    }
+    return _mm_and_ps(v, finite_mask);
+  };
+  for (size_t sample = 0; sample < ch_sample_count; sample += 4) {
+    __m128 fl = _mm_loadu_ps(&input[sample]);
+    __m128 fr = _mm_loadu_ps(&input[ch_sample_count + sample]);
+    fl = sanitize_vec(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fl), byte_swap_shuffle)));
+    fr = sanitize_vec(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fr), byte_swap_shuffle)));
+    const __m128 left = _mm_min_ps(_mm_max_ps(_mm_mul_ps(fl, s), lo), hi);
+    const __m128 right = _mm_min_ps(_mm_max_ps(_mm_mul_ps(fr, s), lo), hi);
     _mm_storeu_ps(&output[sample * 2], _mm_unpacklo_ps(left, right));
     _mm_storeu_ps(&output[(sample + 2) * 2], _mm_unpackhi_ps(left, right));
   }
@@ -132,146 +216,73 @@ inline void sequential_6_BE_to_interleaved_6_LE(float* output, const float* inpu
 
 inline void sequential_6_BE_to_interleaved_2_LE(float* output, const float* input,
                                                 size_t ch_sample_count, const StereoFold& fold,
-                                                float gain) {
+                                                float gain, uint32_t* non_finite_out = nullptr) {
   // Default 5.1 channel mapping is fl, fr, fc, lf, bl, br
   // https://docs.microsoft.com/en-us/windows/win32/xaudio2/xaudio2-default-channel-mapping
   const float scale = fold.scale * gain;
-  for (size_t sample = 0; sample < ch_sample_count; sample++) {
-    const float fl = rex::byte_swap(input[0 * ch_sample_count + sample]);
-    const float fr = rex::byte_swap(input[1 * ch_sample_count + sample]);
-    const float fc = rex::byte_swap(input[2 * ch_sample_count + sample]);
-    const float lf = rex::byte_swap(input[3 * ch_sample_count + sample]);
-    const float bl = rex::byte_swap(input[4 * ch_sample_count + sample]);
-    const float br = rex::byte_swap(input[5 * ch_sample_count + sample]);
+  size_t sample = 0;
+#if defined(__aarch64__)
+  {  // port 457: four samples at a time, the rest below
+    uint32x4_t bad = vdupq_n_u32(0);
+    const float32x4_t center = vdupq_n_f32(fold.center), lfe = vdupq_n_f32(fold.lfe);
+    const float32x4_t surround = vdupq_n_f32(fold.surround), k = vdupq_n_f32(scale);
+    const float32x4_t lo = vdupq_n_f32(-1.0f), hi = vdupq_n_f32(1.0f);
+    for (; sample + 4 <= ch_sample_count; sample += 4) {
+      const float32x4_t fl = fold_neon::LoadSanitized(input + 0 * ch_sample_count + sample, bad);
+      const float32x4_t fr = fold_neon::LoadSanitized(input + 1 * ch_sample_count + sample, bad);
+      const float32x4_t fc = fold_neon::LoadSanitized(input + 2 * ch_sample_count + sample, bad);
+      const float32x4_t lf = fold_neon::LoadSanitized(input + 3 * ch_sample_count + sample, bad);
+      const float32x4_t bl = fold_neon::LoadSanitized(input + 4 * ch_sample_count + sample, bad);
+      const float32x4_t br = fold_neon::LoadSanitized(input + 5 * ch_sample_count + sample, bad);
+      const float32x4_t mid = vaddq_f32(vmulq_f32(fc, center), vmulq_f32(lf, lfe));
+      float32x4x2_t out;
+      out.val[0] = fold_neon::Clamp(vmulq_f32(vaddq_f32(vaddq_f32(fl, mid), vmulq_f32(bl, surround)), k), lo, hi);
+      out.val[1] = fold_neon::Clamp(vmulq_f32(vaddq_f32(vaddq_f32(fr, mid), vmulq_f32(br, surround)), k), lo, hi);
+      vst2q_f32(output + sample * 2, out);
+    }
+    if (non_finite_out)
+      *non_finite_out += vaddvq_u32(bad);
+  }
+#endif
+  for (; sample < ch_sample_count; sample++) {
+    const float fl = sanitize_finite(rex::byte_swap(input[0 * ch_sample_count + sample]), non_finite_out);
+    const float fr = sanitize_finite(rex::byte_swap(input[1 * ch_sample_count + sample]), non_finite_out);
+    const float fc = sanitize_finite(rex::byte_swap(input[2 * ch_sample_count + sample]), non_finite_out);
+    const float lf = sanitize_finite(rex::byte_swap(input[3 * ch_sample_count + sample]), non_finite_out);
+    const float bl = sanitize_finite(rex::byte_swap(input[4 * ch_sample_count + sample]), non_finite_out);
+    const float br = sanitize_finite(rex::byte_swap(input[5 * ch_sample_count + sample]), non_finite_out);
     // Center and LFE land on both sides.
     const float mid = fc * fold.center + lf * fold.lfe;
     output[sample * 2] = std::clamp((fl + mid + bl * fold.surround) * scale, -1.0f, 1.0f);
     output[sample * 2 + 1] = std::clamp((fr + mid + br * fold.surround) * scale, -1.0f, 1.0f);
   }
 }
-#endif
 
-// Adds the stereo fold of one sequential 6-channel big-endian frame to an interleaved stereo accumulator:
-// accum[i] = accum[i] + folded[i], with folded[] exactly what sequential_6_BE_to_interleaved_2_LE writes (the same
-// operations in the same order; the SDK and app are built with -ffp-contract=off, so no fused multiply-add).
-// One pass instead of a fold into a temporary array plus a second add loop.
-inline void sequential_6_BE_fold_add_interleaved_2_LE(float* accum, const float* input, size_t ch_sample_count,
-                                                      const StereoFold& fold, float gain) {
-#if REX_ARCH_ARM64
-  assert_true(ch_sample_count % 4 == 0);
-  const float32x4_t center = vdupq_n_f32(fold.center);
-  const float32x4_t lfe = vdupq_n_f32(fold.lfe);
-  const float32x4_t surround = vdupq_n_f32(fold.surround);
-  const float32x4_t scale = vdupq_n_f32(fold.scale * gain);
-  const float32x4_t lo = vdupq_n_f32(-1.0f);
-  const float32x4_t hi = vdupq_n_f32(1.0f);
-  const float32x4_t inf = vdupq_n_f32(std::numeric_limits<float>::infinity());
-  auto load_be = [&](const float* p) {
-    const float32x4_t v = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(p))));
-    return vreinterpretq_f32_u32(vandq_u32(vcltq_f32(vabsq_f32(v), inf), vreinterpretq_u32_f32(v)));
-  };
-  // std::clamp(v, lo, hi): v < lo ? lo : (hi < v ? hi : v); a NaN stays a NaN.
-  auto clamp = [&](float32x4_t v) { return vbslq_f32(vcltq_f32(v, lo), lo, vbslq_f32(vcltq_f32(hi, v), hi, v)); };
-  for (size_t sample = 0; sample < ch_sample_count; sample += 4) {
-    const float32x4_t fl = load_be(&input[0 * ch_sample_count + sample]);
-    const float32x4_t fr = load_be(&input[1 * ch_sample_count + sample]);
-    const float32x4_t fc = load_be(&input[2 * ch_sample_count + sample]);
-    const float32x4_t lf = load_be(&input[3 * ch_sample_count + sample]);
-    const float32x4_t bl = load_be(&input[4 * ch_sample_count + sample]);
-    const float32x4_t br = load_be(&input[5 * ch_sample_count + sample]);
-    const float32x4_t mid = vaddq_f32(vmulq_f32(fc, center), vmulq_f32(lf, lfe));
-    const float32x4_t left = clamp(vmulq_f32(vaddq_f32(vaddq_f32(fl, mid), vmulq_f32(bl, surround)), scale));
-    const float32x4_t right = clamp(vmulq_f32(vaddq_f32(vaddq_f32(fr, mid), vmulq_f32(br, surround)), scale));
-    float32x4x2_t acc = vld2q_f32(&accum[sample * 2]);
-    acc.val[0] = vaddq_f32(acc.val[0], left);
-    acc.val[1] = vaddq_f32(acc.val[1], right);
-    vst2q_f32(&accum[sample * 2], acc);
-  }
-#else
-  constexpr size_t kChunk = 64;
-  float folded[kChunk * 2];
-  for (size_t done = 0; done < ch_sample_count; done += kChunk) {
-    const size_t n = std::min(kChunk, ch_sample_count - done);
-    // A chunk of the frame: the channel planes stay ch_sample_count apart.
-    const float scale = fold.scale * gain;
-    auto load_be = [](float v) {
-      const float x = rex::byte_swap(v);
-      return std::isfinite(x) ? x : 0.0f;
-    };
-    for (size_t sample = 0; sample < n; sample++) {
-      const size_t s = done + sample;
-      const float fl = load_be(input[0 * ch_sample_count + s]);
-      const float fr = load_be(input[1 * ch_sample_count + s]);
-      const float fc = load_be(input[2 * ch_sample_count + s]);
-      const float lf = load_be(input[3 * ch_sample_count + s]);
-      const float bl = load_be(input[4 * ch_sample_count + s]);
-      const float br = load_be(input[5 * ch_sample_count + s]);
-      const float mid = fc * fold.center + lf * fold.lfe;
-      folded[sample * 2] = std::clamp((fl + mid + bl * fold.surround) * scale, -1.0f, 1.0f);
-      folded[sample * 2 + 1] = std::clamp((fr + mid + br * fold.surround) * scale, -1.0f, 1.0f);
+// blur-nx (2026-11-13, #62): the AMD64 branch's front_2_of_6_BE_to_interleaved_2_LE, as this branch clamps.
+inline void front_2_of_6_BE_to_interleaved_2_LE(float* output, const float* input, size_t ch_sample_count,
+                                                float scale, uint32_t* non_finite_out = nullptr) {
+  size_t sample = 0;
+#if defined(__aarch64__)
+  {  // port 457: four samples at a time, the rest below
+    uint32x4_t bad = vdupq_n_u32(0);
+    const float32x4_t k = vdupq_n_f32(scale), lo = vdupq_n_f32(-1.0f), hi = vdupq_n_f32(1.0f);
+    for (; sample + 4 <= ch_sample_count; sample += 4) {
+      float32x4x2_t out;
+      out.val[0] = fold_neon::Clamp(vmulq_f32(fold_neon::LoadSanitized(input + sample, bad), k), lo, hi);
+      out.val[1] = fold_neon::Clamp(vmulq_f32(fold_neon::LoadSanitized(input + ch_sample_count + sample, bad), k), lo, hi);
+      vst2q_f32(output + sample * 2, out);
     }
-    for (size_t i = 0; i < n * 2; ++i) accum[done * 2 + i] += folded[i];
+    if (non_finite_out)
+      *non_finite_out += vaddvq_u32(bad);
   }
 #endif
-}
-
-inline void soft_knee(float* mix, size_t count) {
-  constexpr float knee = 0.7f, room = 0.3f;
-  for (size_t i = 0; i < count; ++i) {
-    const float magnitude = std::fabs(mix[i]);
-    if (magnitude > knee) mix[i] = std::copysign(knee + room * std::tanh((magnitude - knee) / room), mix[i]);
+  for (; sample < ch_sample_count; sample++) {
+    const float fl = sanitize_finite(rex::byte_swap(input[sample]), non_finite_out);
+    const float fr = sanitize_finite(rex::byte_swap(input[ch_sample_count + sample]), non_finite_out);
+    output[sample * 2] = std::clamp(fl * scale, -1.0f, 1.0f);
+    output[sample * 2 + 1] = std::clamp(fr * scale, -1.0f, 1.0f);
   }
 }
-
-// Output stage statistics of mix_to_s16 (counting only).
-struct MixStats {
-  float peak = 0.0f;        // largest |sample| before clipping (non-finite samples count as 0)
-  uint32_t saturated = 0;   // samples above 1.0 before clipping
-  bool nonzero = false;     // any output sample != 0
-};
-
-// float mix -> s16 PCM: non-finite -> 0, clamp to [-1, 1], * 32767, lrint (round to nearest even). `count` floats.
-inline MixStats mix_to_s16(int16_t* out, const float* mix, size_t count) {
-  MixStats st;
-  size_t i = 0;
-#if REX_ARCH_ARM64
-  // Same results as the scalar loop below: vcvtnq rounds to nearest even like lrint in the default rounding mode, the
-  // values fit in s16 (|x| <= 32767), and max/min see no NaN (non-finite samples are zeroed first).
-  const float32x4_t inf = vdupq_n_f32(INFINITY);
-  const float32x4_t one = vdupq_n_f32(1.0f);
-  const float32x4_t lo = vdupq_n_f32(-1.0f);
-  const float32x4_t k = vdupq_n_f32(32767.0f);
-  float32x4_t peak = vdupq_n_f32(0.0f);
-  uint32x4_t sat = vdupq_n_u32(0);
-  int16x8_t any = vdupq_n_s16(0);
-  for (; i + 8 <= count; i += 8) {
-    float32x4_t v0 = vld1q_f32(mix + i);
-    float32x4_t v1 = vld1q_f32(mix + i + 4);
-    v0 = vreinterpretq_f32_u32(vandq_u32(vcltq_f32(vabsq_f32(v0), inf), vreinterpretq_u32_f32(v0)));
-    v1 = vreinterpretq_f32_u32(vandq_u32(vcltq_f32(vabsq_f32(v1), inf), vreinterpretq_u32_f32(v1)));
-    const float32x4_t m0 = vabsq_f32(v0), m1 = vabsq_f32(v1);
-    peak = vmaxq_f32(peak, vmaxq_f32(m0, m1));
-    sat = vsubq_u32(sat, vcgtq_f32(m0, one));
-    sat = vsubq_u32(sat, vcgtq_f32(m1, one));
-    const int32x4_t q0 = vcvtnq_s32_f32(vmulq_f32(vminq_f32(vmaxq_f32(v0, lo), one), k));
-    const int32x4_t q1 = vcvtnq_s32_f32(vmulq_f32(vminq_f32(vmaxq_f32(v1, lo), one), k));
-    const int16x8_t s = vcombine_s16(vmovn_s32(q0), vmovn_s32(q1));
-    vst1q_s16(out + i, s);
-    any = vorrq_s16(any, s);
-  }
-  st.peak = vmaxvq_f32(peak);
-  st.saturated = vaddvq_u32(sat);
-  st.nonzero = vmaxvq_u16(vreinterpretq_u16_s16(any)) != 0;
 #endif
-  for (; i < count; ++i) {
-    const float value = std::isfinite(mix[i]) ? mix[i] : 0.0f;
-    const float magnitude = std::fabs(value);
-    st.peak = std::max(st.peak, magnitude);
-    st.saturated += magnitude > 1.0f ? 1 : 0;
-    out[i] = static_cast<int16_t>(std::lrint(std::clamp(value, -1.0f, 1.0f) * 32767.0f));
-    st.nonzero |= out[i] != 0;
-  }
-  return st;
-}
 
 }  // namespace rex::audio::conversion

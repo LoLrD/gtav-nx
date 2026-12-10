@@ -54,10 +54,10 @@ class XmaDecoder {
     tls_kicks_ = 0;
     tls_kicks_looping_ = 0;
   }
-  static void SetDeferWake(bool defer) { tls_defer_wake_ = defer; }
-  static void WakeDeferred();
   static uint32_t kicks() { return tls_kicks_; }
   static uint32_t kicks_looping() { return tls_kicks_looping_; }
+  static void SetDeferWake(bool defer) { tls_defer_wake_ = defer; }
+  static void WakeDeferred();
 
   bool is_paused() const { return paused_; }
   void Pause();
@@ -68,7 +68,6 @@ class XmaDecoder {
 
  private:
   void WorkerThreadMain();
-  static inline thread_local void* tls_mmio_ppc_context_ = nullptr;
   static inline thread_local bool tls_quiet_kicks_ = false;
   static inline thread_local uint32_t tls_kicks_ = 0;
   static inline thread_local uint32_t tls_kicks_looping_ = 0;
@@ -81,7 +80,6 @@ class XmaDecoder {
   }
   static void MMIOWriteRegisterThunk(void* ppc_context, XmaDecoder* as, uint32_t addr,
                                      uint32_t value) {
-    tls_mmio_ppc_context_ = ppc_context;  // xma_trace_buffers: who kicked
     as->WriteRegister(addr, value);
   }
 

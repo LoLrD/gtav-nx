@@ -14,5 +14,4 @@
 #include <rex/cvar.h>
 
 REXCVAR_DECLARE(bool, audio_mute);
-REXCVAR_DECLARE(double, audio_output_gain_db);
 REXCVAR_DECLARE(bool, ffmpeg_verbose);

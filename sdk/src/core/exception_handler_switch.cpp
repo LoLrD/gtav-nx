@@ -93,6 +93,7 @@ extern "C" bool RexSwitchSehHandleFault(ThreadExceptionDump* ctx);
 extern "C" void RexSwitchPerfCount(unsigned id);
 // rexglue log folder, ending in '/' (switch_crash_hooks.c).
 extern "C" const char* RexSwitchLogDir(void);
+extern "C" size_t RexLogUnwrittenTail(char* out, size_t cap);  // logging.cpp (log_file_writer)
 
 /*
  * The exception slots: one stack and one dump per thread faulting at the same time. See the header.
@@ -136,6 +137,75 @@ uint32_t g_rex_exc_neon_fix = 1;
  */
 bool (*g_rex_hot_read_hook)(uint64_t host_address) = nullptr;
 uint64_t g_rex_hot_read_unwatches = 0;
+
+/*
+ * kanelynch-nx (2026-12-05): the emulated-read census (the title's cvar switch_read_fault_census, read by name in
+ * switch_perf.cpp). Kane & Lynch's first console profile had ~95,000 emulated reads a second with the hot-read
+ * unwatch in place: pages watched again as fast as they are read. Per 10 s the profile names the guest pages read
+ * through the shadow most often and the host code that read them, and how often the unwatch hook removed a watch.
+ * Only one thread of the process is inside a user exception at a time (above), so the tables need no atomics.
+ */
+uint32_t g_rex_read_census = 0;
+struct RexReadCensusSlot {
+  uint64_t key;
+  uint32_t count;
+};
+RexReadCensusSlot g_rex_read_pages[2048];
+RexReadCensusSlot g_rex_read_pcs[2048];
+uint64_t g_rex_read_census_total = 0, g_rex_read_census_unwatched = 0, g_rex_read_census_dropped = 0;
+}
+
+namespace {
+void ReadCensusAdd(RexReadCensusSlot* table, uint64_t key) {
+  const uint64_t h = (key * 0x9E3779B97F4A7C15ull) >> 53;  // 11 bits
+  for (uint32_t probe = 0; probe < 16; ++probe) {
+    RexReadCensusSlot& s = table[(h + probe) & 2047];
+    if (s.count == 0) {
+      s.key = key;
+      s.count = 1;
+      return;
+    }
+    if (s.key == key) {
+      ++s.count;
+      return;
+    }
+  }
+  ++g_rex_read_census_dropped;
+}
+}  // namespace
+
+extern "C" void RexReadCensusDump(FILE* f) {
+  if (!g_rex_read_census || !f) return;
+  const auto top = [&](RexReadCensusSlot* table, const char* what, bool pc) {
+    RexReadCensusSlot best[16] = {};
+    for (uint32_t i = 0; i < 2048; ++i) {
+      const RexReadCensusSlot s = table[i];
+      if (!s.count) continue;
+      for (int k = 0; k < 16; ++k) {
+        if (s.count > best[k].count) {
+          for (int m = 15; m > k; --m) best[m] = best[m - 1];
+          best[k] = s;
+          break;
+        }
+      }
+      table[i] = {};
+    }
+    std::fprintf(f, "     read census, %s:", what);
+    for (const auto& b : best) {
+      if (!b.count) break;
+      if (pc)
+        std::fprintf(f, " image+0x%" PRIx64 " x%u;", b.key, b.count);
+      else
+        std::fprintf(f, " %08" PRIx64 " x%u;", b.key << 12, b.count);
+    }
+    std::fprintf(f, "\n");
+  };
+  std::fprintf(f, "     read census (switch_read_fault_census): %" PRIu64 " emulated reads, %" PRIu64
+               " of them unwatched their page, %" PRIu64 " not tallied (tables full)\n",
+               g_rex_read_census_total, g_rex_read_census_unwatched, g_rex_read_census_dropped);
+  top(g_rex_read_pages, "guest pages", false);
+  top(g_rex_read_pcs, "the reading code", true);
+  g_rex_read_census_total = g_rex_read_census_unwatched = g_rex_read_census_dropped = 0;
 }
 
 static_assert(sizeof(ThreadExceptionDump) <= REX_EXC_DUMP,
@@ -156,7 +226,7 @@ static_assert(REX_EXC_SLOTS == 8, "the assembly compares against 8 by hand");
  * the frame and the live registers to __nx_exceptiondump, and return from the kernel to
  * RexExceptionReturnEntry on the exception stack with x0 pointing to the dump.
  */
-__asm__(".text\n"
+__asm__(".section .text.rex_exception_entry,\"ax\",%progbits\n"
         ".balign 4\n"
         ".global __libnx_exception_entry\n"
         ".type __libnx_exception_entry, %function\n"
@@ -405,7 +475,7 @@ __asm__(".text\n"
         ".Lrex_exc_abort:\n"
         "    mov  w0, #0xf801\n"
         ".Lrex_exc_end:\n"
-        "    bl   svcReturnFromException\n"
+        "    svc  #0x28\n"
         "    b    .\n"
         ".size __libnx_exception_entry, .-__libnx_exception_entry\n"
         "\n"
@@ -432,9 +502,9 @@ __asm__(".text\n"
  * abort() and exit() use it too, see switch_crash_hooks.c. That is why ctx can be null: then there
  * are no registers, only the stack from 'stack'.
  */
-extern "C" void _start(void);
-// log_nonblocking.cpp: synchronous drain of the non-blocking log on the crash paths.
-extern "C" void RexLogEmergencyDrain(void);
+// renut-ultimate (2026-11-12, port 89; sasrt-nx): a variable, as switch_code_blocks.cpp and guest_memory_switch.cpp
+// declare it: in one LTO link lto1 refuses a function and a variable of the same name. Only its address is used.
+extern "C" char _start;
 
 namespace {
 
@@ -522,6 +592,12 @@ void WriteCrashFile(const char* data, size_t len) {
 
 }  // namespace
 
+// blur-nx (2026-11-18): sdk/src/ui/switch_crash_hooks.c's (weak: an executable without the crash hooks has none).
+extern "C" __attribute__((weak)) const char* RexSwitchStderrRecent(size_t* len);
+
+extern "C" const char* RexAppBuildStamp(void);  // port 193: switch_crash_hooks.c (weak), app/src/build_stamp.cpp
+extern "C" int RexCrashCurrentGuestBacktrace(uint32_t* out_addrs, int max_frames);
+
 extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump* ctx,
                                   uint64_t stack, uint64_t pc) {
   // A second fault while the first is being written (on this thread or another)
@@ -539,14 +615,12 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
   if (QueryReadable(base, 4, &mi)) {
     text_lo = mi.addr;
     text_hi = mi.addr + mi.size;
-    while (QueryReadable(text_hi, 4, &mi) && mi.addr == text_hi && (mi.perm & Perm_X)) {
-      text_hi = mi.addr + mi.size;
-    }
   }
   u64 tid = 0;
   svcGetThreadId(&tid, CUR_THREAD_HANDLE);
 
   Append(b, "==== %s ====\n", reason ? reason : "?");
+  Append(b, "%s\n", RexAppBuildStamp());  // port 193 (TFU-nx's): ties the report to its NRO and ELF
   Append(b, "thread %" PRIu64 ", image 0x%016" PRIx64 " (code up to 0x%016" PRIx64 ")\n", tid,
          base, text_hi);
   Append(b, "pc 0x%016" PRIx64 " = image+0x%" PRIx64 "\n", pc, pc - base);
@@ -596,12 +670,37 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
   }
 
   ScanStack(b, ctx ? ctx->sp.x : stack, base, text_lo, text_hi);
+  {
+    uint32_t guest_frames[24];
+    const int n_guest = RexCrashCurrentGuestBacktrace(guest_frames, 24);
+    if (n_guest > 0) {
+      Append(b, "guest backtrace (PPC LR + stack):\n");
+      for (int i = 0; i < n_guest; ++i) {
+        Append(b, "  #%02d 0x%08x\n", i, guest_frames[i]);
+      }
+    }
+  }
   Append(b, "\n");
   WriteCrashFile(b.data, b.len);
-  // log_nonblocking: the last lines are still in memory. After the crash report (the part that
-  // matters most), best effort: waits at most ~300 ms for the writer thread and does not rotate.
-  // A no-op with the synchronous file sink.
-  RexLogEmergencyDrain();
+  // blur-nx (2026-11-18): with every log off, stderr is kept in memory (switch_crash_hooks.c): its last lines go into
+  // the crash report, the one file a release writes.
+  size_t recent_len = 0;
+  const char* recent = RexSwitchStderrRecent ? RexSwitchStderrRecent(&recent_len) : nullptr;
+  if (recent && recent_len) {
+    static const char kHead[] = "==== stderr before the crash (kept in memory: logging is off) ====\n";
+    WriteCrashFile(kHead, sizeof(kHead) - 1);
+    WriteCrashFile(recent, recent_len);
+    WriteCrashFile("\n", 1);
+  }
+  // The log's last lines, which its writer thread had not put in the log file yet (log_file_writer).
+  static char tail[12288];
+  const size_t tail_len = RexLogUnwrittenTail(tail, sizeof(tail));
+  if (tail_len) {
+    static const char kHead[] = "log lines not yet in the log file (newest last):\n";
+    WriteCrashFile(kHead, sizeof(kHead) - 1);
+    WriteCrashFile(tail, tail_len);
+    WriteCrashFile("\n", 1);
+  }
   busy.clear();
 }
 
@@ -791,7 +890,16 @@ void WriteBack(const Exception& ex, const HostThreadContext& tc, ThreadException
      */
     if (!is_write && has_permission && access == REX_GM_READ && EmulateViaShadow(ctx)) {
       RexSwitchPerfCount(1);
-      NoteWatchedRead(far);
+      if (g_rex_read_census) {  // kanelynch-nx (2026-12-05): switch_read_fault_census
+        const uint64_t before = g_rex_hot_read_unwatches;
+        ++g_rex_read_census_total;
+        ReadCensusAdd(g_rex_read_pages, (far - reinterpret_cast<uint64_t>(RexGmBase())) >> 12);
+        ReadCensusAdd(g_rex_read_pcs, (ctx->pc.x - 4) - reinterpret_cast<uint64_t>(&_start));
+        NoteWatchedRead(far);
+        g_rex_read_census_unwatched += g_rex_hot_read_unwatches - before;
+      } else {
+        NoteWatchedRead(far);
+      }
       RexResumeFromException(ctx);
     }
 

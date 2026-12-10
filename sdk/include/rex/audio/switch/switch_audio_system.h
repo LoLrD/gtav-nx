@@ -44,6 +44,8 @@ class SwitchAudioDriver final : public AudioDriver {
   // frame request (a semaphore release).
   size_t QueuedFrames();
   void RequestFrame();
+  // mk9-nx (2026-10-21; port 56): drops the oldest queued frame (audout stopped taking them); false when none is queued.
+  bool DropOldestFrame();
 
  private:
   rex::thread::Semaphore* semaphore_;
@@ -76,7 +78,7 @@ class SwitchAudioSystem final : public AudioSystem {
   void StopOutput();
   void OutputThreadMain();
   void FillAndAppend(size_t buffer_index);
-  void RequeueFailed();
+  void RetryUnappended();  // blur-nx (2026-11-23): buffers audout refused, appended again
   void PumpTick();
 
   std::unique_ptr<Output> output_;

@@ -1,72 +1,121 @@
+#!/usr/bin/env python3
+"""Makes app/indirect_promotions.txt (the list tools/indirect_calls.py --promote applies) from a census of the
+game's indirect calls (docs/enhancements.md, "The second CPU round of 2026-10-12", candidate 6).
+
+The census is the file a PC run writes with sa2_diag_indirect_census = "<file>" (app/src/cpu/sa2_codegen_checks.cpp):
+one line per call site, `<function> <site> <calls> <target>:<calls> ... other:<calls>`. A site is promoted when
+  - it took at least --min-share of all indirect calls of the run (default 0.02 %: a guard on a site that hardly
+    runs buys nothing and costs a compare), and
+  - its most frequent targets cover it: one target with at least --min-single of its calls (default 99.5 %), or
+    the two or three most frequent together with at least that much (each further one at least --min-next,
+    default 5 %, of the site), or, failing that, one target with at least --min-dominant (default 70 %): the rest
+    then pays one compare more than before, which the guarded majority outweighs, and
+  - those targets are functions of the generated tree (a call into another module or a kernel thunk stays indirect).
+A guard compares the target, so a site that goes elsewhere in a scene the census did not see is still correct: it
+takes the old path, a compare or two later. The list therefore only has to be good, not complete.
+
+  python tools/indirect_promotions.py --census out/pc/indirect_census.txt --gen app/generated/default
+                                      [--out app/indirect_promotions.txt] [--min-share 0.02] [--min-single 99.5]
+Several --census files are added up (attract loop, a stage, a two-player race ...).
+"""
 import argparse
-import collections
-import pathlib
+import os
 import re
 import sys
 
-root = pathlib.Path(__file__).resolve().parent.parent
-ap = argparse.ArgumentParser(description="Indirect call promotions (manifest indirect_promotions_file) from indirect_profile counts")
-ap.add_argument("profiles", nargs="+", type=pathlib.Path)
-ap.add_argument("--gen", type=pathlib.Path, default=root / "gtav/generated/default")
-ap.add_argument("--out", type=pathlib.Path, default=root / "gtav/indirect_promotions.txt")
-ap.add_argument("--min-share", type=float, default=0.005, help="percent of all indirect calls a site needs")
-ap.add_argument("--cover", type=float, default=99.0, help="percent of all indirect calls at which the list stops")
-ap.add_argument("--single", type=float, default=90.0, help="percent of a site its top target needs alone")
-ap.add_argument("--pair", type=float, default=90.0, help="percent of a site the top two targets need together")
-ap.add_argument("--second", type=float, default=5.0, help="percent of a site the second target needs")
-ap.add_argument("--dominant", type=float, default=60.0, help="percent of a site a lone guarded target still needs")
-a = ap.parse_args()
+FUNC = re.compile(r'^DEFINE_REX_FUNC\(sub_([0-9A-F]{8})\) \{$', re.M)
 
-defined = set()
-for f in a.gen.glob("*_recomp.*.cpp"):
-    defined.update(int(x, 16) for x in re.findall(r"^DEFINE_REX_FUNC\(sub_([0-9A-F]{8})\)", f.read_text(), re.M))
 
-sites = collections.defaultdict(collections.Counter)
-for path in a.profiles:
-    for line in path.read_text().splitlines():
-        parts = line.split()
-        if len(parts) != 3 or line.startswith("#"):
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--census', required=True, nargs='+')
+    ap.add_argument('--gen', required=True)
+    ap.add_argument('--out', default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app',
+                                                  'indirect_promotions.txt'))
+    ap.add_argument('--min-share', type=float, default=0.02, help='percent of all indirect calls')
+    ap.add_argument('--min-single', type=float, default=99.5, help='percent of the site its targets must cover')
+    ap.add_argument('--min-next', type=float, default=5.0, help='percent of the site a second or third target needs')
+    ap.add_argument('--min-dominant', type=float, default=70.0,
+                    help='percent of the site one target needs to be guarded alone when the others are many')
+    a = ap.parse_args()
+    defined = set()
+    for f in os.listdir(a.gen):
+        if re.match(r'\w+_recomp\.\d+\.cpp$', f):
+            defined.update(FUNC.findall(open(os.path.join(a.gen, f), encoding='utf-8').read()))
+    sites = {}  # (function, site) -> [total, {target: calls}, other]
+    for path in a.census:
+        for line in open(path, encoding='utf-8'):
+            if line.startswith('#') or not line.strip():
+                continue
+            parts = line.split()
+            key = (parts[0].upper(), int(parts[1]))
+            s = sites.setdefault(key, [0, {}, 0])
+            s[0] += int(parts[2])
+            for p in parts[3:]:
+                name, _, count = p.partition(':')
+                if name == 'other':
+                    s[2] += int(count)
+                else:
+                    s[1][name.upper()] = s[1].get(name.upper(), 0) + int(count)
+    total = sum(s[0] for s in sites.values())
+    if not total:
+        sys.exit('indirect_promotions: the census has no calls')
+    rows = []  # (calls, key, [targets], calls the guards catch)
+    single_sites = single_calls = foreign = cold = mixed = chained = dominant = 0
+    for key, (calls, targets, _) in sites.items():
+        ranked = sorted(targets.items(), key=lambda kv: -kv[1])
+        target, top = ranked[0]
+        chosen, caught = None, 0
+        if 100.0 * top >= a.min_single * calls:
+            chosen, caught = [target], top
+            single_sites += 1
+            single_calls += calls
+        else:
+            for n in (2, 3):
+                part = ranked[:n]
+                if len(part) == n and 100.0 * sum(c for _, c in part) >= a.min_single * calls and \
+                        all(100.0 * c >= a.min_next * calls for _, c in part[1:]):
+                    chosen, caught = [t for t, _ in part], sum(c for _, c in part)
+                    break
+            if chosen is None and 100.0 * top >= a.min_dominant * calls:
+                chosen, caught = [target], top
+        if chosen is None:
+            mixed += calls
             continue
-        sites[int(parts[0], 16)][int(parts[1], 16)] += int(parts[2])
+        if any(t not in defined for t in chosen):
+            foreign += calls
+            continue
+        if 100.0 * calls < a.min_share * total:
+            cold += calls
+            continue
+        chained += len(chosen) > 1
+        dominant += len(chosen) == 1 and 100.0 * top < a.min_single * calls
+        rows.append((calls, key, chosen, caught))
+    rows.sort(key=lambda r: (-r[0], r[1]))
+    promoted = sum(r[3] for r in rows)
+    lines = ['# Indirect call sites that go to one target: tools/indirect_calls.py --promote turns each into a guarded',
+             '# direct call. Written by tools/indirect_promotions.py from a PC census (sa2_diag_indirect_census); the',
+             '# guard compares the target, so the list only has to be good, not complete.',
+             '# Census: %d sites, %d calls. Promoted: %d sites whose guards catch %.1f %% of the calls (%d of them with'
+             % (len(sites), total, len(rows), 100.0 * promoted / total, chained),
+             '# two or three targets, %d with one dominant target of at least %.0f %%). Not promoted: %.1f %% of the'
+             % (dominant, a.min_dominant, 100.0 * mixed / total),
+             '# calls in sites with many targets, %.1f %% to targets outside the generated tree, %.1f %% in sites below'
+             % (100.0 * foreign / total, 100.0 * cold / total),
+             '# %.2f %% of all calls.' % a.min_share,
+             '# <function> <site> <target> [<target2> [<target3>]]   # calls in the census, share the guards catch']
+    for calls, (function, site), chosen, caught in sorted(rows, key=lambda r: r[1]):
+        lines.append('%s %d %s   # %d, %.2f %%' % (function, site, ' '.join(chosen), calls, 100.0 * caught / calls))
+    open(a.out, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n')
+    print('indirect_promotions: %d sites and %d calls in the census; %d sites always or nearly always go to one target '
+          '(%.1f %% of the calls); promoted %d sites (%d with two or three targets, %d with a dominant one) whose '
+          'guards catch %.1f %% of the calls -> %s' %
+          (len(sites), total, single_sites, 100.0 * single_calls / total, len(rows), chained, dominant,
+           100.0 * promoted / total, a.out))
+    for calls, (function, site), chosen, caught in rows[:12]:
+        print('  %s site %d -> %s  %d calls (%.2f %% of all), %.2f %% caught' %
+              (function, site, ' '.join(chosen), calls, 100.0 * calls / total, 100.0 * caught / calls))
 
-total = sum(sum(c.values()) for c in sites.values())
-if not total:
-    sys.exit("indirect_promotions: no calls in the profiles")
 
-rows = []
-covered = caught = 0
-skipped = collections.Counter()
-for site, targets in sorted(sites.items(), key=lambda kv: -sum(kv[1].values())):
-    calls = sum(targets.values())
-    if 100.0 * covered / total >= a.cover or 100.0 * calls / total < a.min_share:
-        skipped["cold"] += 1
-        continue
-    covered += calls
-    ranked = [(t, n) for t, n in targets.most_common() if t in defined]
-    if not ranked:
-        skipped["not a generated function"] += 1
-        continue
-    top = ranked[:2]
-    if 100.0 * top[0][1] >= a.single * calls:
-        chosen = top[:1]
-    elif len(top) == 2 and 100.0 * (top[0][1] + top[1][1]) >= a.pair * calls and 100.0 * top[1][1] >= a.second * calls:
-        chosen = top
-    elif 100.0 * top[0][1] >= a.dominant * calls:
-        chosen = top[:1]
-    else:
-        skipped["polymorphic"] += 1
-        continue
-    hit = sum(n for _, n in chosen)
-    caught += hit
-    rows.append((site, [t for t, _ in chosen], calls, hit, len(targets)))
-
-lines = [
-    "# Indirect call sites promoted to guarded direct calls (codegen indirect_promotions_file).",
-    f"# From {len(a.profiles)} indirect_profile run(s) of the prologue: {total} indirect calls at {len(sites)} sites.",
-    f"# {len(rows)} sites, {100.0 * caught / total:.1f} % of all indirect calls hit a guard.",
-    "# site target [target]  # calls at the site, share caught, distinct targets seen",
-]
-for site, chosen, calls, hit, distinct in sorted(rows):
-    lines.append(f"{site:08X} {' '.join(f'{t:08X}' for t in chosen)}  # {calls} {100.0 * hit / calls:.1f}% {distinct}")
-a.out.write_text("\n".join(lines) + "\n")
-print(f"{len(rows)} sites, {100.0 * caught / total:.1f} % of {total} indirect calls caught; skipped {dict(skipped)}")
+if __name__ == '__main__':
+    main()

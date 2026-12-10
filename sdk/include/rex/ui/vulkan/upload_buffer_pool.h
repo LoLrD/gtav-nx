@@ -20,7 +20,7 @@ namespace vulkan {
 class VulkanUploadBufferPool : public GraphicsUploadBufferPool {
  public:
   VulkanUploadBufferPool(const VulkanDevice* vulkan_device, VkBufferUsageFlags usage,
-                         size_t page_size = kDefaultPageSize, bool host_cached = false);
+                         size_t page_size = kDefaultPageSize);
 
   uint8_t* Request(uint64_t submission_index, size_t size, size_t alignment, VkBuffer& buffer_out,
                    VkDeviceSize& offset_out);
@@ -53,7 +53,6 @@ class VulkanUploadBufferPool : public GraphicsUploadBufferPool {
   uint32_t memory_type_ = UINT32_MAX;
 
   VkBufferUsageFlags usage_;
-  bool host_cached_ = false;
 };
 
 }  // namespace vulkan

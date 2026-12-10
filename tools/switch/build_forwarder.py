@@ -677,10 +677,10 @@ def build(args, log=print):
     keys = load_keys(args.keys)
     nro = Nro(Path(args.nro).read_bytes())
     if "nacp" not in nro.assets:
-        raise PackError("the NRO has no NACP, build it with tools/build_nro.sh")
+        raise PackError("the NRO has no NACP, build it with tools/mac/build_switch.sh")
     loader = Path(args.loader).read_bytes()
     if loader[:4] != b"NSO0":
-        raise PackError(f"{args.loader} is not an NSO (build it with tools/switch/build_forwarder.sh)")
+        raise PackError(f"{args.loader} is not an NSO (build it with tools/mac/build_forwarder.sh)")
     if args.icon:
         icon = icon_bytes(Image.open(args.icon))
     elif "icon" in nro.assets:
@@ -715,7 +715,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Packs the HOME menu forwarder of the port into an installable NSP")
     parser.add_argument("--keys", default=os.environ.get("SWITCH_PROD_KEYS", os.path.expanduser("~/.switch/prod.keys")))
     parser.add_argument("--output", default=str(ROOT / "out" / "nsp" / "gtav-nx.nsp"))
-    parser.add_argument("--nro", default=str(ROOT / "out" / "nx-pgo-use" / "gtav.nro"))
+    parser.add_argument("--nro", default=str(ROOT / "app" / "out" / "switch" / "renut.nro"))
     parser.add_argument("--loader", default=str(ROOT / "out" / "forwarder" / "nx-hbloader" / "hbl.nso"))
     parser.add_argument("--icon")
     parser.add_argument("--name")

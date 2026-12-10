@@ -9,6 +9,9 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>  // port 568
+#include <string>
+
 #include <rex/cvar.h>
 #include <rex/kernel/xam/private.h>
 #include <rex/logging.h>
@@ -51,8 +54,13 @@ u32 XamContentResolve_entry(u32 user_index, mapped_void content_data_ptr, mapped
   // Result of buffer_ptr is sent to RtlInitAnsiString.
   // buffer_size is usually 260 (max path).
   // Games expect zero if resolve was successful.
-  assert_always();
-  REXKRNL_WARN("XamContentResolve unimplemented!");
+  // Port 568 (fnv-nx): no assert (a debug build stopped here; Fallout: New Vegas calls it for its DLC), the content
+  // named in the warning, the first 8 times.
+  static std::atomic<uint32_t> told{0};
+  if (told.fetch_add(1, std::memory_order_relaxed) < 8)
+    REXKRNL_WARN("XamContentResolve unimplemented (user {}, '{}', type {:08X}): not found", uint32_t(user_index),
+                 content_data ? content_data->file_name() : std::string("?"),
+                 content_data ? uint32_t(content_data->content_type.get()) : 0u);
   return X_ERROR_NOT_FOUND;
 }
 
@@ -141,8 +149,8 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
     *disposition_ptr = 0;
   }
 
-  auto run = [content_manager, xuid, root_name = std::string(root_name.value()), flags, content_data,
-              disposition_ptr,
+  auto run = [content_manager, xuid, root_name = std::string(root_name.value()), flags,
+              content_data, disposition_ptr,
               license_mask_ptr](uint32_t& extended_error, uint32_t& length) -> X_RESULT {
     X_RESULT result = X_ERROR_INVALID_PARAMETER;
     kDispositionState disposition = kDispositionState::Unknown;
@@ -161,6 +169,8 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
         // Games may reuse the same root without explicitly closing.
         content_manager->CloseContent(root_name);
         if (content_manager->ContentExists(xuid, content_data)) {
+          // blur-nx 1.0.2 (2026-11-26, GitHub issue #9): set aside until the new one is closed, not deleted (a game
+          // closed while writing it left the save empty); ContentManager::SetAsideContent.
           content_manager->SetAsideContent(xuid, content_data);
         }
         // Check filesystem state after deletion attempt to decide
@@ -193,7 +203,7 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
           result = X_ERROR_PATH_NOT_FOUND;
         } else {
           content_manager->CloseContent(root_name);
-          content_manager->SetAsideContent(xuid, content_data);
+          content_manager->SetAsideContent(xuid, content_data);  // blur-nx 1.0.2 (issue #9), as CREATE_ALWAYS
           if (content_manager->ContentExists(xuid, content_data)) {
             disposition = kDispositionState::Open;
           } else {
@@ -209,7 +219,9 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
     uint32_t content_license = 0;
     if (disposition == kDispositionState::Create) {
       result = content_manager->CreateContent(root_name, xuid, content_data);
-      if (XSUCCEEDED(result)) {
+      // mk9-nx (2026-10-29; port 56): == X_ERROR_SUCCESS (CreateContent returns Win32 errors, which pass XSUCCEEDED):
+      // a create that failed (ALREADY_EXISTS, ACCESS_DENIED) wrote the header anyway, over another package's or for none.
+      if (result == X_ERROR_SUCCESS) {
         content_manager->WriteContentHeaderFile(xuid, content_data);
       }
     } else if (disposition == kDispositionState::Open) {

@@ -71,6 +71,12 @@ typedef enum {
 /* Reserves the window. size is usually 0x120000000. Returns the base or NULL. */
 uint8_t* RexGmInit(size_t size);
 
+/* kameo-nx (2026-11-05): false, before RexGmInit: the window anywhere, on 4 KB pages (banjo_window_blocks). */
+void RexGmSetWindowBlocks(bool on);
+
+/* kameo-nx (2026-11-05): the TLB's cost in game memory and the NRO's code, a line of text at a time (banjo_tlb_test_s). */
+void RexGmLatencyTest(void (*emit)(const char*));
+
 /* * Releases everything. */
 void RexGmShutdown(void);
 
@@ -112,6 +118,10 @@ bool RexGmCommit(size_t offset, size_t length, RexGmAccess access);
 
 /* The reverse. Frees the backing. */
 bool RexGmDecommit(size_t offset, size_t length);
+
+/* Zero a range through the committed chunks' RW aliases, leaving view protections alone (peggle2-nx: decommit and
+ * release semantics, see memory_switch.cpp). */
+bool RexGmZero(size_t offset, size_t length);
 
 /*
  * Maps into the window the chunk that covers window_address, and only in the
@@ -157,6 +167,9 @@ void* RexGmShadowFor(uint64_t window_address);
 
 /* Bytes of backing committed right now. For diagnostics. */
 size_t RexGmCommittedBytes(void);
+/* sasrt-nx (2026-11-09 night; port 58): the backing committed and its chunks, and the bytes decommits asked for
+ * against those they freed (a chunk goes only when a decommit covers all of it). For the memory report. */
+void RexGmDecommitFigures(size_t* committed, size_t* chunks, size_t* asked, size_t* freed);
 
 /* Number of committed chunks (each is a code alias and up to one mapping per view). */
 size_t RexGmChunkCount(void);
@@ -189,28 +202,11 @@ int RexGmProtectionMode(void);
  */
 uint32_t RexGmLastResult(void);
 
-/*
- * Large pages for the window (see docs/platform-notes.md, "Guest memory page size"). Init only:
- * ignored once RexGmInit has run. 0 = off (as before), 1 = window and shadows 2 MB aligned (every
- * view but 0xE0000000 can get 2 MB blocks), 2 = as 1 with the physical chunk grid shifted by 4 KB
- * so that 0xE0000000 is the congruent view instead of 0xA0000000/0xC0000000/raw.
- */
-void RexGmConfigure(int large_pages_mode);
-int RexGmLargePagesMode(void);
-
-/*
- * Writes a one-line summary of how the window is mapped (kernel memory blocks, 2 MB granules per
- * view that can be block-mapped). Returns the length written. Takes the lock briefly.
- */
-size_t RexGmLayoutSummary(char* buf, size_t cap);
-
-/*
- * Startup micro-benchmark: random dependent loads over `bytes` (and over its first 8 MB) through
- * the heap, a code alias, and process-memory mappings that allow 2 MB, 64 KB and 4 KB pages.
- * Each result line is passed to `emit`. Takes a few seconds; call from an init thread.
- */
-typedef void (*RexGmEmitFn)(const char* line);
-void RexGmTlbBenchmark(size_t bytes, size_t loads, RexGmEmitFn emit);
+/* port 56 (mk9-nx's boot-hang fallbacks): the waits of 100 ms for the kernel's memory blocks (RexGmCommit), the
+ * chunks FaultIn mapped page by page, the unmaps done page by page and their failed pages, and the result of the first
+ * chunk map that failed (1 when it was none recorded). memory_switch.cpp logs them when they change. */
+void RexGmFallbacks(uint64_t* block_retries, uint64_t* pagewise_maps, uint64_t* unmap_fallbacks,
+                    uint64_t* unmap_page_failures, uint32_t* first_map_failure);
 
 #define REX_GM_ERR_NOMEM    0xFFFF0001u  /* memalign of the backing store failed */
 #define REX_GM_ERR_NOCODEVA 0xFFFF0002u  /* no free space left in the code region */

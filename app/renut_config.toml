@@ -1,0 +1,40 @@
+includes = [
+"config/renut_funcs.toml",
+"config/renut_hooks.toml",
+"overrides.toml",
+]
+
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = false
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+fcti_inline = true
+dcbt_prefetch = true
+rotate_word_shifts = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = true
+fp_copy_pairs = true
+fp_copy_forwarding = true
+div_inline = true
+vmx_expte_range = true
+vmx_exact_minmax = true
+fp_moves_modeless = true
+non_volatile_as_local = true
+elide_lr_stores = true
+non_argument_as_local = true
+non_argument_as_local_keep = [
+    0x83776424, 0x8377797C, 0x8377799C, 0x83778778, 0x837787A4, 0x837788AC, 0x837788CC, 0x83779360,
+    0x8377A634, 0x8377A654, 0x8377B3A8, 0x8377B3C8, 0x8378816C, 0x8378818C, 0x837882E8, 0x83788308,
+    0x83788C78, 0x83788C98, 0x837891C8, 0x837891E8, 0x8378A530, 0x8378A550, 0x8378ABD0, 0x8378ABF0,
+    0x83794C00, 0x83794C28, 0x83794EF4, 0x83794F1C, 0x837957B8, 0x837957D8,
+]
+setjmp_address = 0x83778C30
+longjmp_address = 0x83778910
+
+project_name = "renut"
+file_path = "assets/default.xex"
+out_directory_path = "generated"
