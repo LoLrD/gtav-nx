@@ -115,6 +115,11 @@ REX_EXTERN(sub_82CF1930);
 REX_EXTERN(sub_82C83480);
 REX_EXTERN(sub_82C835D8);
 REX_EXTERN(sub_82C828C0);
+REX_EXTERN(sub_82C82560);
+REX_EXTERN(sub_82C86F70);
+REX_EXTERN(sub_82CEA0B0);
+REX_EXTERN(sub_82CE8C10);
+REX_EXTERN(sub_82D0BF30);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
@@ -705,6 +710,22 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     else
       Call(ctx, base, sub_82C83480, {Joaat(name), 0, uint32_t(-1)});
     REXLOG_INFO("[controls] menu {}", name);
+  } else if (cmd == "key") {
+    std::string name;
+    in >> name;
+    GtavMenuKey(name);
+    REXLOG_INFO("[controls] key {}", name);
+  } else if (cmd == "setwaypoint") {
+    float x = 0, y = 0;
+    in >> x >> y;
+    Call(ctx, base, sub_82C82560, {F(x), F(y)});
+    REXLOG_INFO("[controls] waypoint set at {:.1f} {:.1f}", x, y);
+  } else if (cmd == "state") {
+    const uint32_t player = Call(ctx, base, sub_82CE9A20, {});
+    REXLOG_INFO("[controls] state: mission {}, invincible {}, wanted {}, rpg {}, in vehicle {}",
+                Call(ctx, base, sub_82C86F70, {}) & 0xFF, Call(ctx, base, sub_82CEA0B0, {player}) & 0xFF,
+                Call(ctx, base, sub_82CE8C10, {player}), HasWeapon(ctx, base, ped, Joaat("WEAPON_RPG")),
+                Call(ctx, base, sub_82D0BF30, {ped, 0}) & 0xFF);
   } else if (cmd == "model") {
     in >> g_pending.model;
   } else if (cmd == "mission") {

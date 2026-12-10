@@ -1,0 +1,30 @@
+40 settle 60
+scripts
+threads cheat_controller
+threads flow_controller
+dumpscript cheat_controller
+state
+mark codes
+code DRUNK
+wait 2
+code DRUNK
+wait 2
+code WEAPONS
+wait 2
+state
+code WANTED_UP
+wait 2
+state
+code WANTED_DOWN
+wait 2
+code INVINCIBILITY
+wait 2
+state
+code COMET
+wait 3
+mark engine
+codetest SLIDEY_CARS
+wait 2
+codetest SUPER_JUMP
+wait 2
+quit
