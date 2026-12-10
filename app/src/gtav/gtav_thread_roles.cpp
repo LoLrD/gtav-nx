@@ -5,6 +5,7 @@
 #include <rex/platform.h>
 #include <rex/system/xobject.h>
 #include <rex/system/xthread.h>
+#include <rex/thread.h>
 
 #include <algorithm>
 #include <atomic>
@@ -19,6 +20,14 @@
 #include <pthread.h>
 #include <threading_switch.h>
 #endif
+
+namespace banjo::renut_gpu {
+extern std::atomic<int> g_ab_off;
+}
+
+namespace {
+constexpr int kAbSemaphoreAddress = 274;
+}
 
 REXCVAR_DEFINE_BOOL(gtav_thread_roles, true, "GTAV",
                     "Switch priorities by the role the game gives its threads: the main thread "
@@ -153,6 +162,8 @@ namespace gtav {
 void TickThreadRoles() {
   using clock = std::chrono::steady_clock;
   static clock::time_point next_scan{};
+  rex::thread::g_semaphore_address_wait_off.store(
+      banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) == kAbSemaphoreAddress, std::memory_order_relaxed);
 
   const clock::time_point now = clock::now();
   const bool added = g_added.exchange(false, std::memory_order_acq_rel);

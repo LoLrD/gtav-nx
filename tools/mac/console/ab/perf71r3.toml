@@ -1,0 +1,4 @@
+banjo_renut_ab_targets = "274,275"
+banjo_renut_ab_s = 10
+gtav_diag_traversal_polls = true
+thread_semaphore_address_wait = true

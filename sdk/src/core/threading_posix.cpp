@@ -1157,8 +1157,9 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     // blur-nx (2026-11-17, the Renut audit's #10, thread_semaphore_address_wait): port 65's address wait for
     // semaphores. Each unit released goes to a thread blocked in Wait if one is not yet released (a grant: the count
     // stays), else to the count, so a blocked thread is woken with its unit and takes no mutex before it runs.
-    if (AddressWaitOn()) {
+    if (AddressWaitKey()) {
       int32_t wake = 0;
+      uint32_t cond_wake = 0;
       {
         auto lock = std::unique_lock<std::mutex>(mutex_);
         if (release_count > maximum_count_ - count_) {
@@ -1167,16 +1168,23 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
         if (out_previous_count) {
           *out_previous_count = count_;
         }
+        uint32_t counted = 0;
         for (uint32_t i = 0; i < release_count; ++i) {
           bool to_count = false;
           wake += address_.SetLocked(false, to_count);
-          if (to_count) ++count_;
+          if (to_count) ++counted;
         }
+        count_ += counted;
         has_count_ = count_ > 0;
+        cond_wake = std::min(counted, cond_waiters_);
       }
       if (wake) {
         address_.Wake(wake);
-      } else {
+      }
+      for (uint32_t i = 0; i < cond_wake; ++i) {
+        cond_.notify_one();
+      }
+      if (!wake && !cond_wake) {
         REX_SYS_COUNT(rex::syscount::kSignalIdle, 1);
       }
       NotifyMulti();
@@ -1211,7 +1219,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
 #if defined(__SWITCH__)
   // blur-nx (2026-11-17, audit #10): the blocked part on address_ (address_event_core.h), as the event's.
   WaitResult Wait(std::chrono::milliseconds timeout, const std::atomic<bool>* interrupt = nullptr) override {
-    if (!AddressWaitOn()) {
+    if (!AddressWaitKey() || g_semaphore_address_wait_off.load(std::memory_order_relaxed)) {
       return PosixConditionBase::Wait(timeout, interrupt);
     }
     const bool infinite = timeout == std::chrono::milliseconds::max();
@@ -1253,8 +1261,8 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
   }
 
   void InterruptWaiters() override {
-    if (!AddressWaitOn()) {
-      PosixConditionBase::InterruptWaiters();
+    PosixConditionBase::InterruptWaiters();
+    if (!AddressWaitKey()) {
       return;
     }
     int32_t wake;
@@ -1274,8 +1282,11 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     count_--;
 #if defined(__SWITCH__)
     has_count_ = count_ > 0;  // blur-nx (2026-11-17, audit #10)
-    if (AddressWaitOn()) {
-      return;  // a blocked thread was given its unit at the release (a grant); none waits on the count
+    if (AddressWaitKey()) {
+      if (count_ > 0 && cond_waiters_ > 0) {
+        cond_.notify_one();
+      }
+      return;
     }
 #endif
     // Called by the waiter under mutex_ (it has left the count already): other waiters re-check the count.
@@ -1291,7 +1302,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     WakeWaiters(cond_waiters_);
   }
 #if defined(__SWITCH__)
-  static bool AddressWaitOn() {
+  static bool AddressWaitKey() {
     static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
     const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(thread_event_address_wait) && REXCVAR_GET(thread_semaphore_address_wait)); });
     return on;
