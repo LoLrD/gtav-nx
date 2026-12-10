@@ -1,0 +1,555 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 1747 3273 41.3 180
+wait 5
+settle 20
+vehicle BLISTA
+wait 4
+leave
+wait 4
+paint 0 0
+wait 1
+tp 1749.5 3272.0 41.3 90
+wait 2
+cam 0 -15
+wait 1
+mark day432
+clip day432 150
+cam -180 -15
+wait 0.05
+cam -174 -15
+wait 0.05
+cam -168 -15
+wait 0.05
+cam -162 -15
+wait 0.05
+cam -156 -15
+wait 0.05
+cam -150 -15
+wait 0.05
+cam -144 -15
+wait 0.05
+cam -138 -15
+wait 0.05
+cam -132 -15
+wait 0.05
+cam -126 -15
+wait 0.05
+cam -120 -15
+wait 0.05
+cam -114 -15
+wait 0.05
+cam -108 -15
+wait 0.05
+cam -102 -15
+wait 0.05
+cam -96 -15
+wait 0.05
+cam -90 -15
+wait 0.05
+cam -84 -15
+wait 0.05
+cam -78 -15
+wait 0.05
+cam -72 -15
+wait 0.05
+cam -66 -15
+wait 0.05
+cam -60 -15
+wait 0.05
+cam -54 -15
+wait 0.05
+cam -48 -15
+wait 0.05
+cam -42 -15
+wait 0.05
+cam -36 -15
+wait 0.05
+cam -30 -15
+wait 0.05
+cam -24 -15
+wait 0.05
+cam -18 -15
+wait 0.05
+cam -12 -15
+wait 0.05
+cam -6 -15
+wait 0.05
+cam 0 -15
+wait 0.05
+cam 6 -15
+wait 0.05
+cam 12 -15
+wait 0.05
+cam 18 -15
+wait 0.05
+cam 24 -15
+wait 0.05
+cam 30 -15
+wait 0.05
+cam 36 -15
+wait 0.05
+cam 42 -15
+wait 0.05
+cam 48 -15
+wait 0.05
+cam 54 -15
+wait 0.05
+cam 60 -15
+wait 0.05
+cam 66 -15
+wait 0.05
+cam 72 -15
+wait 0.05
+cam 78 -15
+wait 0.05
+cam 84 -15
+wait 0.05
+cam 90 -15
+wait 0.05
+cam 96 -15
+wait 0.05
+cam 102 -15
+wait 0.05
+cam 108 -15
+wait 0.05
+cam 114 -15
+wait 0.05
+cam 120 -15
+wait 0.05
+cam 126 -15
+wait 0.05
+cam 132 -15
+wait 0.05
+cam 138 -15
+wait 0.05
+cam 144 -15
+wait 0.05
+cam 150 -15
+wait 0.05
+cam 156 -15
+wait 0.05
+cam 162 -15
+wait 0.05
+cam 168 -15
+wait 0.05
+cam 174 -15
+wait 0.05
+cam 180 -15
+wait 0.05
+mark day432_end
+wait 1
+set renut_resolution 720p
+wait 3
+tp 1749.5 3272.0 41.3 90
+wait 2
+cam 0 -15
+wait 1
+mark day720
+clip day720 150
+cam -180 -15
+wait 0.05
+cam -174 -15
+wait 0.05
+cam -168 -15
+wait 0.05
+cam -162 -15
+wait 0.05
+cam -156 -15
+wait 0.05
+cam -150 -15
+wait 0.05
+cam -144 -15
+wait 0.05
+cam -138 -15
+wait 0.05
+cam -132 -15
+wait 0.05
+cam -126 -15
+wait 0.05
+cam -120 -15
+wait 0.05
+cam -114 -15
+wait 0.05
+cam -108 -15
+wait 0.05
+cam -102 -15
+wait 0.05
+cam -96 -15
+wait 0.05
+cam -90 -15
+wait 0.05
+cam -84 -15
+wait 0.05
+cam -78 -15
+wait 0.05
+cam -72 -15
+wait 0.05
+cam -66 -15
+wait 0.05
+cam -60 -15
+wait 0.05
+cam -54 -15
+wait 0.05
+cam -48 -15
+wait 0.05
+cam -42 -15
+wait 0.05
+cam -36 -15
+wait 0.05
+cam -30 -15
+wait 0.05
+cam -24 -15
+wait 0.05
+cam -18 -15
+wait 0.05
+cam -12 -15
+wait 0.05
+cam -6 -15
+wait 0.05
+cam 0 -15
+wait 0.05
+cam 6 -15
+wait 0.05
+cam 12 -15
+wait 0.05
+cam 18 -15
+wait 0.05
+cam 24 -15
+wait 0.05
+cam 30 -15
+wait 0.05
+cam 36 -15
+wait 0.05
+cam 42 -15
+wait 0.05
+cam 48 -15
+wait 0.05
+cam 54 -15
+wait 0.05
+cam 60 -15
+wait 0.05
+cam 66 -15
+wait 0.05
+cam 72 -15
+wait 0.05
+cam 78 -15
+wait 0.05
+cam 84 -15
+wait 0.05
+cam 90 -15
+wait 0.05
+cam 96 -15
+wait 0.05
+cam 102 -15
+wait 0.05
+cam 108 -15
+wait 0.05
+cam 114 -15
+wait 0.05
+cam 120 -15
+wait 0.05
+cam 126 -15
+wait 0.05
+cam 132 -15
+wait 0.05
+cam 138 -15
+wait 0.05
+cam 144 -15
+wait 0.05
+cam 150 -15
+wait 0.05
+cam 156 -15
+wait 0.05
+cam 162 -15
+wait 0.05
+cam 168 -15
+wait 0.05
+cam 174 -15
+wait 0.05
+cam 180 -15
+wait 0.05
+mark day720_end
+wait 1
+set renut_resolution 480p
+time 0
+wait 2
+tp 273.9 -1832.4 26.9 351
+wait 5
+settle 20
+vehicle BLISTA
+wait 4
+leave
+wait 4
+lights 2 1
+wait 1
+tp 274.8 -1826.5 26.9 171
+wait 2
+cam 0 -15
+wait 1
+mark night432
+clip night432 150
+cam -180 -15
+wait 0.05
+cam -174 -15
+wait 0.05
+cam -168 -15
+wait 0.05
+cam -162 -15
+wait 0.05
+cam -156 -15
+wait 0.05
+cam -150 -15
+wait 0.05
+cam -144 -15
+wait 0.05
+cam -138 -15
+wait 0.05
+cam -132 -15
+wait 0.05
+cam -126 -15
+wait 0.05
+cam -120 -15
+wait 0.05
+cam -114 -15
+wait 0.05
+cam -108 -15
+wait 0.05
+cam -102 -15
+wait 0.05
+cam -96 -15
+wait 0.05
+cam -90 -15
+wait 0.05
+cam -84 -15
+wait 0.05
+cam -78 -15
+wait 0.05
+cam -72 -15
+wait 0.05
+cam -66 -15
+wait 0.05
+cam -60 -15
+wait 0.05
+cam -54 -15
+wait 0.05
+cam -48 -15
+wait 0.05
+cam -42 -15
+wait 0.05
+cam -36 -15
+wait 0.05
+cam -30 -15
+wait 0.05
+cam -24 -15
+wait 0.05
+cam -18 -15
+wait 0.05
+cam -12 -15
+wait 0.05
+cam -6 -15
+wait 0.05
+cam 0 -15
+wait 0.05
+cam 6 -15
+wait 0.05
+cam 12 -15
+wait 0.05
+cam 18 -15
+wait 0.05
+cam 24 -15
+wait 0.05
+cam 30 -15
+wait 0.05
+cam 36 -15
+wait 0.05
+cam 42 -15
+wait 0.05
+cam 48 -15
+wait 0.05
+cam 54 -15
+wait 0.05
+cam 60 -15
+wait 0.05
+cam 66 -15
+wait 0.05
+cam 72 -15
+wait 0.05
+cam 78 -15
+wait 0.05
+cam 84 -15
+wait 0.05
+cam 90 -15
+wait 0.05
+cam 96 -15
+wait 0.05
+cam 102 -15
+wait 0.05
+cam 108 -15
+wait 0.05
+cam 114 -15
+wait 0.05
+cam 120 -15
+wait 0.05
+cam 126 -15
+wait 0.05
+cam 132 -15
+wait 0.05
+cam 138 -15
+wait 0.05
+cam 144 -15
+wait 0.05
+cam 150 -15
+wait 0.05
+cam 156 -15
+wait 0.05
+cam 162 -15
+wait 0.05
+cam 168 -15
+wait 0.05
+cam 174 -15
+wait 0.05
+cam 180 -15
+wait 0.05
+mark night432_end
+wait 1
+set renut_resolution 720p
+wait 3
+tp 274.8 -1826.5 26.9 171
+wait 2
+cam 0 -15
+wait 1
+mark night720
+clip night720 150
+cam -180 -15
+wait 0.05
+cam -174 -15
+wait 0.05
+cam -168 -15
+wait 0.05
+cam -162 -15
+wait 0.05
+cam -156 -15
+wait 0.05
+cam -150 -15
+wait 0.05
+cam -144 -15
+wait 0.05
+cam -138 -15
+wait 0.05
+cam -132 -15
+wait 0.05
+cam -126 -15
+wait 0.05
+cam -120 -15
+wait 0.05
+cam -114 -15
+wait 0.05
+cam -108 -15
+wait 0.05
+cam -102 -15
+wait 0.05
+cam -96 -15
+wait 0.05
+cam -90 -15
+wait 0.05
+cam -84 -15
+wait 0.05
+cam -78 -15
+wait 0.05
+cam -72 -15
+wait 0.05
+cam -66 -15
+wait 0.05
+cam -60 -15
+wait 0.05
+cam -54 -15
+wait 0.05
+cam -48 -15
+wait 0.05
+cam -42 -15
+wait 0.05
+cam -36 -15
+wait 0.05
+cam -30 -15
+wait 0.05
+cam -24 -15
+wait 0.05
+cam -18 -15
+wait 0.05
+cam -12 -15
+wait 0.05
+cam -6 -15
+wait 0.05
+cam 0 -15
+wait 0.05
+cam 6 -15
+wait 0.05
+cam 12 -15
+wait 0.05
+cam 18 -15
+wait 0.05
+cam 24 -15
+wait 0.05
+cam 30 -15
+wait 0.05
+cam 36 -15
+wait 0.05
+cam 42 -15
+wait 0.05
+cam 48 -15
+wait 0.05
+cam 54 -15
+wait 0.05
+cam 60 -15
+wait 0.05
+cam 66 -15
+wait 0.05
+cam 72 -15
+wait 0.05
+cam 78 -15
+wait 0.05
+cam 84 -15
+wait 0.05
+cam 90 -15
+wait 0.05
+cam 96 -15
+wait 0.05
+cam 102 -15
+wait 0.05
+cam 108 -15
+wait 0.05
+cam 114 -15
+wait 0.05
+cam 120 -15
+wait 0.05
+cam 126 -15
+wait 0.05
+cam 132 -15
+wait 0.05
+cam 138 -15
+wait 0.05
+cam 144 -15
+wait 0.05
+cam 150 -15
+wait 0.05
+cam 156 -15
+wait 0.05
+cam 162 -15
+wait 0.05
+cam 168 -15
+wait 0.05
+cam 174 -15
+wait 0.05
+cam 180 -15
+wait 0.05
+mark night720_end
+wait 1
+quit

@@ -67,6 +67,11 @@ REX_EXTERN(sub_82D5CBC8);
 REX_EXTERN(sub_82D4E168);
 REX_EXTERN(sub_82D0C3D8);
 REX_EXTERN(sub_82D0C510);
+REX_EXTERN(sub_82D4FD50);
+REX_EXTERN(sub_82D4F0F8);
+REX_EXTERN(sub_82D4E848);
+REX_EXTERN(sub_82D4FCB8);
+REX_EXTERN(sub_82D4E830);
 REX_EXTERN(sub_82D5E2A8);
 REX_EXTERN(sub_82D2FE40);
 REX_EXTERN(sub_82C9C078);
@@ -658,6 +663,25 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     const float y = std::bit_cast<float>(xyz[1]) + std::cos(heading) * 30.0f;
     Call(ctx, base, sub_82D1CD90, {ped, F(x), F(y), xyz[2], 1});
     REXLOG_INFO("[controls] shoot at {:.1f} {:.1f}", x, y);
+  } else if (cmd == "lights") {
+    uint32_t state = 2, full = 0;
+    in >> state >> full;
+    const uint32_t vehicle = Call(ctx, base, sub_82D0C510, {ped, 1});
+    if (vehicle) {
+      Call(ctx, base, sub_82D4FD50, {vehicle, 1, 1});
+      Call(ctx, base, sub_82D4F0F8, {vehicle, state});
+      Call(ctx, base, sub_82D4E848, {vehicle, full});
+    }
+    REXLOG_INFO("[controls] lights vehicle {:08X}: state {}, full beam {}", vehicle, state, full);
+  } else if (cmd == "paint") {
+    uint32_t primary = 27, secondary = 27;
+    in >> primary >> secondary;
+    const uint32_t vehicle = Call(ctx, base, sub_82D0C510, {ped, 1});
+    if (vehicle) {
+      Call(ctx, base, sub_82D4FCB8, {vehicle, F(0.0f)});
+      Call(ctx, base, sub_82D4E830, {vehicle, primary, secondary});
+    }
+    REXLOG_INFO("[controls] paint vehicle {:08X}: clean, colours {} {}", vehicle, primary, secondary);
   } else if (cmd == "leave") {
     Call(ctx, base, sub_82D3D3C0, {ped, 0, 0});
     REXLOG_INFO("[controls] leave");
