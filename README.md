@@ -6,8 +6,7 @@ Nintendo Switch. No emulator. Built on [renut_nx_ultimate_base](https://github.c
 
 > [!WARNING]
 > **The project is not finished.** Version 0.1.0 is an early version: there are still many rendering bugs, the
-> performance is not where it should be yet, and the game can crash. Version 1.0.0 will be a steady 30 fps with no
-> known blocker.
+> performance is not where it should be yet, and the game can crash.
 
 **No game is included, ever.** Not in this repository, not in any release, and there is no ready-made NRO. You bring
 your own Xbox 360 discs and Title Update 27, and build the NRO on your own computer with one Docker command
