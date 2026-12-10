@@ -213,8 +213,7 @@ REXCVAR_DEFINE_BOOL(gtav_renut_up_merge, true, "GTAV/Renut",
                     "(the state of the draw waiting on its device) and whose vertex shader is in "
                     "gtav_renut_up_merge_vs joins that draw: one indexed strip with restarts, its strips as they are "
                     "and a list's or fan's triangles as three-vertex strips in the order the renderer draws them, so the "
-                    "same triangles in the same order (the water's quads, hundreds a frame). A/B 283: its off half "
-                    "draws each alone. Live");
+                    "same triangles in the same order (the water's quads, hundreds a frame). Live");
 REXCVAR_DEFINE_STRING(gtav_renut_up_merge_vs, "1B4502E17BD137F4", "GTAV/Renut",
                       "The vertex shaders (hashes, separated by commas) whose Begin*Vertices draws gtav_renut_up_merge "
                       "joins: shaders that read their vertices through their inputs only, never the vertex index")
@@ -841,8 +840,8 @@ constexpr u32 kUpMergeMaxVertices = 0xF000;
 bool UpMergePrimitive(u32 primitive) { return primitive == 4 || primitive == 5 || primitive == 6; }
 
 bool UpMergeOn() {
-  return REXCVAR_GET(gtav_renut_up_merge) && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != 283 &&
-         banjo::renut_gpu::StripMarkersOn() && banjo::renut_gpu::Deko3DStripRestartOn();
+  return REXCVAR_GET(gtav_renut_up_merge) && banjo::renut_gpu::StripMarkersOn() &&
+         banjo::renut_gpu::Deko3DStripRestartOn();
 }
 
 bool UpMergeShader(u32 device_va) {
