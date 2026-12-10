@@ -1176,8 +1176,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
         }
         count_ += counted;
         has_count_ = count_ > 0;
-        cond_wake = REXCVAR_GET(thread_semaphore_wake_one) ? std::min(counted, cond_waiters_)
-                                                            : (counted ? cond_waiters_ : 0);
+        cond_wake = std::min(counted, cond_waiters_);
       }
       if (wake) {
         address_.Wake(wake);
@@ -1202,7 +1201,8 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     count_ += release_count;
     const uint32_t waiters = cond_waiters_;
     lock.unlock();
-    const bool wake_one = REXCVAR_GET(thread_semaphore_wake_one);
+    static std::atomic<int8_t> wake_one_latch{0};  // port 459: latched without a guard  // port 192
+    const bool wake_one = ::rex::LatchedFlag(wake_one_latch, [&] { return bool(REXCVAR_GET(thread_semaphore_wake_one)); });
     if (wake_one && waiters != 0) {
       // One wake per count, at most one per blocked thread. A woken thread checks the count under mutex_, so a wake
       // that finds it taken by a thread that never blocked is harmless: that thread took the count instead.
@@ -1284,18 +1284,15 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     has_count_ = count_ > 0;  // blur-nx (2026-11-17, audit #10)
     if (AddressWaitKey()) {
       if (count_ > 0 && cond_waiters_ > 0) {
-        if (REXCVAR_GET(thread_semaphore_wake_one)) {
-          cond_.notify_one();
-        } else {
-          cond_.notify_all();
-        }
+        cond_.notify_one();
       }
       return;
     }
 #endif
     // Called by the waiter under mutex_ (it has left the count already): other waiters re-check the count.
     // thread_semaphore_wake_one (port 192): the next blocked thread only while counts are left.
-    const bool wake_one = REXCVAR_GET(thread_semaphore_wake_one);
+    static std::atomic<int8_t> wake_one_latch{0};  // port 459: latched without a guard
+    const bool wake_one = ::rex::LatchedFlag(wake_one_latch, [&] { return bool(REXCVAR_GET(thread_semaphore_wake_one)); });
     if (wake_one) {
       if (count_ > 0 && cond_waiters_ > 0) {
         cond_.notify_one();

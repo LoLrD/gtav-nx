@@ -1384,7 +1384,6 @@ const char *AbName(int target) {
   case 274: return "semaphore waits on an address, units handed to the blocked thread (thread_semaphore_address_wait)";
   case 275: return "GTA V's shader constant writes that change nothing not written, their groups not marked (gtav_nr_d3d_consts)";
   case 278: return "the backoff sleep of polling loops at its set length instead of 100 us (switch_yield_backoff_us)";
-  case 279: return "a semaphore release wakes every blocked thread (thread_semaphore_wake_one = false)";
   case 285: return "GTA V: an overwritten resolve left in the image dropped (gtav_renut_resolve_drop_overwritten)";
   case 286: return "GTA V: draw distance and sun shadow reach (gtav_lod_scale, gtav_shadow_cascade_scale)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
