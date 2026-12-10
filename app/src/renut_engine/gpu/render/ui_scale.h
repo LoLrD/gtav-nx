@@ -33,5 +33,6 @@ bool UiDepthCopyLocked(plume::RenderFramebuffer *fb, plume::RenderFormat depth_f
                        uint32_t h);
 bool SampleGridCopyLocked(HostSurface *source, HostSurface *target);
 void UiScaleForgetTargetLocked(const HostSurface *surface);
+bool UiTwinFillLocked(HostSurface *twin);
 
 }  // namespace renut::gpu

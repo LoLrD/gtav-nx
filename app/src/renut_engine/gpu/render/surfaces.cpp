@@ -164,6 +164,12 @@ struct UiTarget {
 // The composite's target's, and (made when a draw after the composite tests depth: the menus' 3D icons) the depth
 // target's bound with it.
 UiTarget g_ui, g_ui_depth;
+struct UiTwin {
+  UiTarget target;
+  uint64_t phase = 0;
+};
+std::unordered_map<const HostSurface *, UiTwin> g_ui_twins;
+uint64_t g_ui_phase = 0;
 bool g_composite_seen = false;
 uint32_t g_frames_without_composite = kMenuFrames;
 
@@ -301,6 +307,13 @@ void RetireTarget(HostSurface &surface) {
       u->redirect = false;
       if (u->surface && u->surface->texture)
         RetireTarget(*u->surface);
+    }
+  }
+  if (const auto twin = g_ui_twins.find(&surface); twin != g_ui_twins.end()) {
+    twin->second.target.scene = nullptr;
+    if (HostSurface *t = twin->second.target.surface.get(); t && t->texture) {
+      t->ui_twin_fill = false;
+      RetireTarget(*t);
     }
   }
   if (surface.handed)  // kameo-nx (2026-11-03): colour targets too (banjo_deko3d_color_handover)
@@ -1829,6 +1842,37 @@ void NoteSurfaceHeader(u32 surface_va) {
   g_stack_headers[surface_va] = *desc;
 }
 
+namespace {
+HostSurface *MakeUiTarget(UiTarget &u, HostSurface *scene);
+
+HostSurface *UiTwinLocked(HostSurface *scene) {
+  UiTwin &t = g_ui_twins[scene];
+  HostSurface *twin = MakeUiTarget(t.target, scene);
+  if (!twin)
+    return scene;
+  if (t.phase != g_ui_phase) {
+    t.phase = g_ui_phase;
+    twin->ui_twin_of = scene;
+    twin->ui_twin_fill = true;
+    twin->color_info_word = scene->color_info_word;
+  }
+  return twin;
+}
+
+HostSurface *UiAnswerLocked(HostSurface *s) {
+  if (!s)
+    return s;
+  if (g_ui.redirect && s == g_ui.scene)
+    return g_ui.surface.get();
+  if (g_ui_depth.redirect && s == g_ui_depth.scene)
+    return g_ui_depth.surface.get();
+  if (g_ui.redirect && !s->depth && s->texture && s->scale == g_resolution_scale && s->scale != g_ui_scale &&
+      s->samples == plume::RenderSampleCount::COUNT_1)
+    return UiTwinLocked(s);
+  return s;
+}
+}  // namespace
+
 HostSurface *GetHostSurfaceLocked(u32 surface_va) {
   if (!surface_va)
     return nullptr;
@@ -1884,11 +1928,7 @@ HostSurface *GetHostSurfaceLocked(u32 surface_va) {
     m.surface->color_info_word = desc->ColorInfo;  // halo3-nx
     m.surface->sasrt_used_frame = g_sasrt_frames;  // sasrt-nx (2026-11-09, sasrt_retire_idle_targets_frames; port 58)
     // banjo-nx (2026-10-21, internal resolution): the composite's target after the composite: its UI target.
-    if (g_ui.redirect && m.surface == g_ui.scene)
-      return g_ui.surface.get();
-    if (g_ui_depth.redirect && m.surface == g_ui_depth.scene)
-      return g_ui_depth.surface.get();
-    return m.surface;
+    return UiAnswerLocked(m.surface);
   }
   HostSurface *result = GetHostSurfaceSlow(surface_va, desc);
   if (result)
@@ -1902,11 +1942,7 @@ HostSurface *GetHostSurfaceLocked(u32 surface_va) {
     m.epoch = g_surface_epoch;
     m.surface = result;
   }
-  if (g_ui.redirect && result && result == g_ui.scene)
-    return g_ui.surface.get();  // banjo-nx (2026-10-21, internal resolution)
-  if (g_ui_depth.redirect && result && result == g_ui_depth.scene)
-    return g_ui_depth.surface.get();
-  return result;
+  return UiAnswerLocked(result);  // banjo-nx (2026-10-21, internal resolution)
 }
 
 // banjo-nx (2026-10-21, internal resolution): see surfaces.h.
@@ -1914,15 +1950,12 @@ RenderScale UiScale() { return g_ui_scale; }
 
 bool UiRedirectedLocked() { return g_ui.redirect; }
 
-HostSurface *UiDepthSceneLocked(const HostSurface *depth) {
-  return g_ui_depth.redirect && depth && depth == g_ui_depth.surface.get() ? g_ui_depth.scene : nullptr;
-}
-
 void NoteCompositeLocked() { g_composite_seen = true; }
 
 void RedirectToUiSurfaceLocked() {
   if (g_ui.scene && g_ui.surface && g_ui.surface->texture && !g_ui.redirect) {
     g_ui.redirect = true;
+    ++g_ui_phase;
     ++g_surface_epoch;
   }
 }

@@ -195,6 +195,8 @@ struct HostSurface {
   // looked for other views' writes over its EDRAM (InheritEdramBeforeDrawLocked, render/draw.cpp): none since, it need
   // not look again.
   uint64_t blur_inherit_checked = 0;
+  HostSurface *ui_twin_of = nullptr;
+  bool ui_twin_fill = false;
   uint64_t gtav_last_tile_checked = 0;
   uint64_t gtav_grid_key = UINT64_MAX;
   uint64_t gtav_grid_epoch = 0;
@@ -242,7 +244,6 @@ void RedirectToUiSurfaceLocked();
 HostSurface *UiDepthSurfaceLocked(HostSurface *scene_depth);
 void RedirectDepthToUiLocked();
 bool UiRedirectedLocked();
-HostSurface *UiDepthSceneLocked(const HostSurface *depth);
 // The frame's final composite was drawn (gameplay: the 3D image is at the internal resolution next frame).
 void NoteCompositeLocked();
 // The console's mode on the Switch (Reverse-NX obeyed); false elsewhere.
