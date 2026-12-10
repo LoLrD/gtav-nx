@@ -148,7 +148,8 @@ int ToPref(int row, const Cvars& c) {
     case 0: return NearestStep(int(kResolutions.size()), c.resolution, [](int i) { return double(kResolutions[size_t(i)]); });
     case 1: return NearestStep(int(kDensities.size()), c.density, [](int i) { return double(kDensities[size_t(i)]); });
     case 2: return c.gyro_mode > 0;
-    default: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
+    case 3: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
+    default: return c.upscale_filter != 0;
   }
 }
 
@@ -157,7 +158,8 @@ void FromPref(int row, int value, Cvars& c) {
     case 0: c.resolution = kResolutions[size_t(std::clamp(value, 0, int(kResolutions.size()) - 1))]; break;
     case 1: c.density = kDensities[size_t(std::clamp(value, 0, int(kDensities.size()) - 1))]; break;
     case 2: c.gyro_mode = value ? std::max(c.gyro_mode, 1) : 0; break;
-    default: c.gyro_sensitivity = GyroSensitivity(std::clamp(value, 0, kSliderTop)); break;
+    case 3: c.gyro_sensitivity = GyroSensitivity(std::clamp(value, 0, kSliderTop)); break;
+    default: c.upscale_filter = value ? 2 : 0; break;
   }
 }
 
