@@ -49,6 +49,9 @@ RUN set -eux; git clone https://github.com/KhronosGroup/SPIRV-Cross.git /tmp/spi
     install -m 755 /tmp/spirv-cross/build/spirv-cross /usr/local/bin/spirv-cross; \
     rm -rf /tmp/spirv-cross; spirv-cross --revision
 
+RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libx11-xcb-dev libwayland-dev \
+ && rm -rf /var/lib/apt/lists/*
+
 RUN /opt/venv/bin/pip install --no-cache-dir cryptography
 
 ENV PATH=/opt/venv/bin:$PATH

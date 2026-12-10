@@ -21,9 +21,8 @@ cd "$ROOT"
 
 step() {
   local name="$1" start=$SECONDS
-  shift
   echo "== $name"
-  if ! "$@" > "$LOGS/$name.log" 2>&1; then
+  if ! bash "$0" --step "$2" > "$LOGS/$name.log" 2>&1; then
     tail -n 30 "$LOGS/$name.log" >&2
     echo "$name failed: out/docker/logs/$name.log" >&2
     exit 1
@@ -124,6 +123,11 @@ nro() {
   mkdir -p out/sd/switch/gtav-nx
   cp "$build/renut.nro" "out/sd/switch/gtav-nx/$name"
 }
+
+if [ "${1:-}" = --step ]; then
+  "$2"
+  exit 0
+fi
 
 if [ "${1:-}" = forwarder ]; then
   [ -f /keys/prod.keys ] || { echo "mount the folder with your console's prod.keys at /keys" >&2; exit 1; }
