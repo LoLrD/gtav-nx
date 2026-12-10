@@ -1,0 +1,66 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+tp -50 -1780 31 135
+settle 30
+wait 3
+set banjo_renut_upscale_filter 2
+set banjo_renut_upscale_sharpness 0.5
+wait 1
+clip nophone 2
+wait 1
+set banjo_renut_diag_draw_log_take 1
+wait 1
+mark press
+press 27 150
+wait 3
+clip phone 2
+wait 1
+set banjo_renut_diag_draw_log_take 2
+wait 1
+mark consts_off
+set gtav_nr_d3d_consts false
+wait 1
+clip consts_off 2
+wait 1
+set gtav_nr_d3d_consts true
+mark merge_off
+set gtav_renut_up_merge false
+wait 1
+clip merge_off 2
+wait 1
+set gtav_renut_up_merge true
+mark fsr_off
+set banjo_renut_upscale_filter 0
+wait 1
+clip fsr_off 2
+wait 1
+set banjo_renut_upscale_filter 2
+mark smaa_off
+set banjo_renut_smaa false
+wait 1
+clip smaa_off 2
+wait 1
+set banjo_renut_smaa true
+mark res720
+set renut_resolution 720p
+wait 3
+clip res720 2
+wait 1
+set renut_resolution 480p
+wait 3
+clip back432 2
+wait 1
+phone 0
+wait 1
+clip native_default 2
+phone 0 99.62 -45.305 -113 500 -90 0 0
+wait 1
+clip native_a 2
+wait 1
+quit

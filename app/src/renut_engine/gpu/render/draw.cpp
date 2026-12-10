@@ -3630,11 +3630,71 @@ void UiDepthReport() {
               double(u.strip_px) / 1e6, u.completed, u.cleared, u.lost);
   }
 }
+struct UiDepthLag {
+  HostSurface *ui = nullptr, *scene = nullptr;
+  plume::RenderRect rect{0, 0, 0, 0};
+} g_ui_lag;
+HostSurface *UiDepthSceneForLocked(const Targets &t) {
+  if (!t.depth || !t.color_count)
+    return nullptr;
+  HostSurface *scene = UiDepthSceneLocked(t.depth);
+  return scene && scene->scale == t.scale ? scene : nullptr;
+}
+bool UiDepthTakeSceneLocked(Targets &t) {
+  HostSurface *scene = UiDepthSceneForLocked(t);
+  if (!scene)
+    return false;
+  g_ui_lag.ui = t.depth;
+  g_ui_lag.scene = scene;
+  t.depth = scene;
+  return true;
+}
+void UiDepthLagNoteLocked(u32 depth_control, const plume::RenderViewport &v, const plume::RenderRect &sc) {
+  if (UiDepthSceneLocked(g_ui_lag.ui) != g_ui_lag.scene) {
+    g_ui_lag = UiDepthLag{};
+    return;
+  }
+  if ((depth_control & 6u) != 6u)
+    return;
+  const int32_t l = std::max(int32_t(std::floor(std::min(v.x, v.x + v.width))), sc.left);
+  const int32_t t = std::max(int32_t(std::floor(std::min(v.y, v.y + v.height))), sc.top);
+  const int32_t r = std::min(int32_t(std::ceil(std::max(v.x, v.x + v.width))), sc.right);
+  const int32_t b = std::min(int32_t(std::ceil(std::max(v.y, v.y + v.height))), sc.bottom);
+  if (r <= l || b <= t)
+    return;
+  const HostSurface *ui = g_ui_lag.ui;
+  const float f = ui->scale.Factor() / g_ui_lag.scene->scale.Factor();
+  const int32_t w = int32_t(ui->scale.Size(ui->width)), h = int32_t(ui->scale.Size(ui->height));
+  const plume::RenderRect add(std::max(int32_t(std::floor(float(l) * f)), 0),
+                              std::max(int32_t(std::floor(float(t) * f)), 0),
+                              std::min(int32_t(std::ceil(float(r) * f)), w),
+                              std::min(int32_t(std::ceil(float(b) * f)), h));
+  plume::RenderRect &u = g_ui_lag.rect;
+  u = u.right <= u.left ? add
+                        : plume::RenderRect(std::min(u.left, add.left), std::min(u.top, add.top),
+                                            std::max(u.right, add.right), std::max(u.bottom, add.bottom));
+}
+void UiDepthLagCatchUpLocked() {
+  plume::RenderRect &u = g_ui_lag.rect;
+  if (u.right <= u.left || u.bottom <= u.top)
+    return;
+  const plume::RenderRect rect = u;
+  u = plume::RenderRect(0, 0, 0, 0);
+  if (UiDepthSceneLocked(g_ui_lag.ui) != g_ui_lag.scene ||
+      UiDepthPassLocked(g_ui_lag.scene, false, &rect, 1) != g_ui_lag.ui)
+    return;
+  g_bound.framebuffer = nullptr;
+  g_bound.pipeline = nullptr;
+  g_bound.layout = false;
+  g_bound.viewport_set = false;
+}
 // surfaces.cpp (TransitionSurfaceLocked): the UI depth target moving to another layout than depth writes (sampled, a
 // copy's source) has all of it filled first.
 void UiDepthBeforeTransitionLocked(HostSurface *surface, plume::RenderTextureLayout layout) {
   if (g_uip.active && surface == g_uip.ui && layout != plume::RenderTextureLayout::DEPTH_WRITE) [[unlikely]]
     UiDepthCompleteLocked();
+  if (surface == g_ui_lag.ui && layout != plume::RenderTextureLayout::DEPTH_WRITE) [[unlikely]]
+    UiDepthLagCatchUpLocked();
 }
 // surfaces.cpp: a surface retired.
 void UiDepthForgetLocked(const HostSurface *surface) {
@@ -3642,6 +3702,8 @@ void UiDepthForgetLocked(const HostSurface *surface) {
     g_uip.active = false;
     g_uip.ui = g_uip.scene = nullptr;
   }
+  if (surface == g_ui_lag.ui || surface == g_ui_lag.scene)
+    g_ui_lag = UiDepthLag{};
 }
 // ssasr-nx (2026-12-01, diagnostic, off: groundwork for drawing the shadow cascades straight into the layers of the
 // array the scene samples, A/B 304): the depth target resolved into a stacked texture's slices and that texture; per 10
@@ -3975,6 +4037,8 @@ bool GatherTargetsWords(const u32 *words, Targets &t) {
 // banjo-nx (2026-10-21, internal resolution): see DrawStateLocked. Only a depth target smaller than the first colour
 // target in host pixels (the post-processing buffers at 1x keep the scene's larger one bound, as before).
 void DropSmallerDepth(const GuestDevice &device, Targets &t, uint64_t vs_hash, uint64_t ps_hash) {
+  if (UiDepthTakeSceneLocked(t))
+    return;
   const HostSurface *c = t.colors[0];
   HostSurface *d = t.depth;
   if (d->scale.Size(d->width) >= c->scale.Size(c->width) && d->scale.Size(d->height) >= c->scale.Size(c->height))
@@ -4140,6 +4204,8 @@ bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mas
   // ssasr-nx (2026-12-01, ssasr_ui_depth_partial): a bind other than a draw's whose rect is filled.
   if (g_uip.active && t.depth == g_uip.ui && !g_uip.draw_ok) [[unlikely]]
     UiDepthCompleteLocked();
+  if (g_ui_lag.ui && t.depth == g_ui_lag.ui) [[unlikely]]
+    UiDepthLagCatchUpLocked();
   g_uip.draw_ok = false;
   // kameo-nx (2026-11-03, banjo_deko3d_color_handover): a colour target holding a resolve left in its image; a whole clear
   // has given the image to the destination by now (ClearTargets), and a draw has drawn it (HandOverBeforeDrawLocked).
@@ -20126,6 +20192,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     SyncColorViewBeforeDrawLocked(targets, f.kp_hot.color_mask);
   if (g_uip.active && targets.depth == g_uip.ui) [[unlikely]]  // ssasr-nx (2026-12-01, ssasr_ui_depth_partial)
     UiDepthBeforeDrawLocked(fast_dc, f.viewport.viewport, f.viewport.scissor);
+  if (g_ui_lag.scene && targets.depth == g_ui_lag.scene) [[unlikely]]
+    UiDepthLagNoteLocked(fast_dc, f.viewport.viewport, f.viewport.scissor);
   if (TilingLastTileOn()) [[unlikely]]
     TilingLastTileBeforeDrawLocked(targets);
   if (targets_changed || !g_bound.framebuffer || g_bound.framebuffer != f.bound_framebuffer ||
@@ -24541,6 +24609,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     InheritEdramBeforeDrawLocked(targets, key.color_mask, key.blend_control);
   if (pipeline && g_uip.active && targets.depth == g_uip.ui) [[unlikely]]  // ssasr-nx (2026-12-01, ssasr_ui_depth_partial)
     UiDepthBeforeDrawLocked(key.depth_control, viewport.viewport, viewport.scissor);
+  if (pipeline && g_ui_lag.scene && targets.depth == g_ui_lag.scene) [[unlikely]]
+    UiDepthLagNoteLocked(key.depth_control, viewport.viewport, viewport.scissor);
   if ((!pipeline || !BindTargets(targets, draw_depth_writes, key.color_mask)) &&  // dmc_devil-nx: the colour mask
       ++g_dropped_draws[kDropPipeline]) {
     g_uip.draw_ok = false;
@@ -26814,14 +26884,17 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
     colors.depth = nullptr;
     if (flags & 0xF)
       ClearTargets(colors, flags & 0xF, rect, color, depth, stencil);
-    if (flags & 0x30) {
+    HostSurface *const scene_depth = UiDepthSceneForLocked(t);
+    for (HostSurface *target : {t.depth, scene_depth}) {
+      if (!(flags & 0x30) || !target)
+        continue;
       Targets d;
-      d.depth = t.depth;
-      d.width = t.depth->width;
-      d.height = t.depth->height;
-      d.scale = t.depth->scale;
-      d.guest_width = d3d::SurfaceWidth(t.depth->size_word);
-      d.guest_height = d3d::SurfaceHeight(t.depth->size_word);
+      d.depth = target;
+      d.width = target->width;
+      d.height = target->height;
+      d.scale = target->scale;
+      d.guest_width = d3d::SurfaceWidth(target->size_word);
+      d.guest_height = d3d::SurfaceHeight(target->size_word);
       const plume::RenderRect depth_rect(
           std::min(rect.left, int32_t(d.width)), std::min(rect.top, int32_t(d.height)),
           std::min(rect.right, int32_t(d.width)), std::min(rect.bottom, int32_t(d.height)));

@@ -242,6 +242,7 @@ void RedirectToUiSurfaceLocked();
 HostSurface *UiDepthSurfaceLocked(HostSurface *scene_depth);
 void RedirectDepthToUiLocked();
 bool UiRedirectedLocked();
+HostSurface *UiDepthSceneLocked(const HostSurface *depth);
 // The frame's final composite was drawn (gameplay: the 3D image is at the internal resolution next frame).
 void NoteCompositeLocked();
 // The console's mode on the Switch (Reverse-NX obeyed); false elsewhere.
