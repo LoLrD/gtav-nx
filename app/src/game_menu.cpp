@@ -643,6 +643,17 @@ const ImGuiKey kGamepadKeys[] = {
     ImGuiKey_Escape,          ImGuiKey_F8,               ImGuiKey_Enter,
 };
 
+class ContextScope {
+ public:
+  explicit ContextScope(ImGuiContext* context) : previous_(ImGui::GetCurrentContext()) {
+    ImGui::SetCurrentContext(context);
+  }
+  ~ContextScope() { ImGui::SetCurrentContext(previous_); }
+
+ private:
+  ImGuiContext* previous_;
+};
+
 bool Pressed(ImGuiKey a, ImGuiKey b = ImGuiKey_None, ImGuiKey c = ImGuiKey_None, bool repeat = true) {
   return ImGui::IsKeyPressed(a, repeat) || (b != ImGuiKey_None && ImGui::IsKeyPressed(b, repeat)) ||
          (c != ImGuiKey_None && ImGui::IsKeyPressed(c, repeat));
@@ -1002,6 +1013,7 @@ int GameMenuDialog::RowCount() const {
 void GameMenuDialog::OnDraw(ImGuiIO& io) {
   if (state_ == State::kClosed)
     return;
+  const ContextScope context(io.Ctx);
   rex::ui::NoteGameInputBlockDrawn();  // port 524 (lp3-nx): the input block holds while the menu is drawn
   // Port 436 (2026-11-30; Theft4-NX's U21): proof in the log that the menu is drawn and presented, not only open (its
   // first frame and its 120th), with the overlay's counts.
