@@ -91,6 +91,8 @@ REX_EXTERN(sub_82D28BB8);
 REX_EXTERN(sub_82D28BD8);
 REX_EXTERN(sub_83527850);
 REX_EXTERN(sub_82D28BC8);
+REX_EXTERN(sub_82D117C0);
+REX_EXTERN(sub_82CE6F58);
 REX_EXTERN(sub_82C71F80);
 REX_EXTERN(sub_82D50D58);
 REX_EXTERN(sub_82CAD958);
@@ -154,6 +156,7 @@ struct PendingLoads {
 };
 PendingLoads g_pending;
 float g_timescale = 0.0f;
+std::vector<uint32_t> g_headshots;
 
 std::filesystem::path LogsPath(const std::string& name) { return rex::filesystem::GetExecutableFolder() / "logs" / name; }
 
@@ -629,6 +632,15 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
   } else if (cmd == "leave") {
     Call(ctx, base, sub_82D3D3C0, {ped, 0, 0});
     REXLOG_INFO("[controls] leave");
+  } else if (cmd == "headshots") {
+    uint32_t count = 0;
+    in >> count;
+    for (uint32_t id : g_headshots) Call(ctx, base, sub_82CE6F58, {id});
+    g_headshots.clear();
+    for (uint32_t i = 0; i < count; ++i) g_headshots.push_back(Call(ctx, base, sub_82D117C0, {ped}));
+    std::string ids;
+    for (uint32_t id : g_headshots) ids += fmt::format(" {}", id);
+    REXLOG_INFO("[controls] headshots:{}", ids);
   } else if (cmd == "model") {
     in >> g_pending.model;
   } else if (cmd == "mission") {
