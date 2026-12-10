@@ -42,6 +42,7 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
 // and copies those of one it recorded into a command buffer. Every hook calls
 // this first for its device.
 void FlushDeferredVertices(u32 device_va);
+bool DeferredJoinable(u32 device_va);
 
 void QueueClear(u32 device_va, u32 flags, const ClearRect *rect, const float color[4], float depth,
                 u32 stencil);

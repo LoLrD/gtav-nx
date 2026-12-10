@@ -44,6 +44,7 @@
 #include "renut_engine/gpu/render/surfaces.h"  // blur-nx (2026-11-10, port 76; its key 215): StackHeaderSet
 #include "renut_engine/gpu/backend/render_thread.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
+#include "renut_engine/gpu/ultimate.h"
 #include "renut_engine/gpu/line_compare.h"
 
 REXCVAR_DECLARE(bool, blur_renut_flush_fast_local);  // blur-nx (2026-11-17): defined in guest/command_buffers.cpp
@@ -205,6 +206,18 @@ REXCVAR_DEFINE_BOOL(banjo_renut_deferred_chain, false, "Banjo/Enhancements",
                     "(emulator hangs in 4 of 8 runs with it on, 0 before). Off: a whole copy, as sa2-nx has it. blur-nx (2026-11-13, "
                     "#51): while a Begin*Vertices delta waits for its vertices, a draw of any other device is a whole "
                     "capture outside the chain, so two devices keep the chain's order (Blur draws on one)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+REXCVAR_DEFINE_BOOL(gtav_renut_up_merge, true, "GTAV/Renut",
+                    "GTA V: a Begin*Vertices draw (a triangle list, strip or fan without indices) whose delta is empty "
+                    "(the state of the draw waiting on its device) and whose vertex shader is in "
+                    "gtav_renut_up_merge_vs joins that draw: one indexed strip with restarts, its strips as they are "
+                    "and a list's or fan's triangles as three-vertex strips in the order the renderer draws them, so the "
+                    "same triangles in the same order (the water's quads, hundreds a frame). A/B 283: its off half "
+                    "draws each alone. Live");
+REXCVAR_DEFINE_STRING(gtav_renut_up_merge_vs, "1B4502E17BD137F4", "GTAV/Renut",
+                      "The vertex shaders (hashes, separated by commas) whose Begin*Vertices draws gtav_renut_up_merge "
+                      "joins: shaders that read their vertices through their inputs only, never the vertex index")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
@@ -752,6 +765,9 @@ struct DeferredDraw {
   u32 bytes = 0;
   const u8 *index_scratch = nullptr;
   u32 index_bytes = 0;
+  u32 merged = 0;
+  u32 last_primitive = 0;
+  u32 last_count = 0;
 };
 ChainMutex g_deferred_mutex;  // ssasr-nx (2026-11-27, batch 5 H81): one word, as the chain's (H13)
 // ssasr-nx (2026-11-26, batch 4 #31, ssasr_renut_host50): the waiting draws by device as a short vector (a device or two
@@ -819,6 +835,69 @@ std::atomic<u32> g_deferred_by_device[kDeferredSlots];
 inline std::atomic<u32> &DeferredOf(u32 device_va) { return g_deferred_by_device[(device_va * 2654435761u) >> 26]; }
 // blur-nx (2026-11-13, #52's census): FlushDeferredVertices' copies, for the snapshot report.
 std::atomic<uint64_t> g_deferred_vertex_bytes{0}, g_deferred_vertex_draws{0};
+std::atomic<uint64_t> g_up_merge_draws{0}, g_up_merge_parts{0};
+constexpr u32 kUpMergeMaxVertices = 0xF000;
+
+bool UpMergePrimitive(u32 primitive) { return primitive == 4 || primitive == 5 || primitive == 6; }
+
+bool UpMergeOn() {
+  return REXCVAR_GET(gtav_renut_up_merge) && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != 283 &&
+         banjo::renut_gpu::StripMarkersOn() && banjo::renut_gpu::Deko3DStripRestartOn();
+}
+
+bool UpMergeShader(u32 device_va) {
+  static const std::vector<uint64_t> allowed = [] {
+    std::vector<uint64_t> out;
+    const std::string list = REXCVAR_GET(gtav_renut_up_merge_vs);
+    for (size_t at = 0; at < list.size();) {
+      const size_t end = std::min(list.find(',', at), list.size());
+      if (end > at)
+        out.push_back(std::strtoull(list.substr(at, end - at).c_str(), nullptr, 16));
+      at = end + 1;
+    }
+    return out;
+  }();
+  const auto *device = GuestPtr<const u8>(device_va);
+  if (!device || allowed.empty())
+    return false;
+  u32 vs_word;
+  std::memcpy(&vs_word, device + d3d::kDeviceOffsetVertexShader, 4);
+  const auto *record = FindRecord<ShaderRecord>(__builtin_bswap32(vs_word), RecordKind::VertexShader);
+  return record && std::find(allowed.begin(), allowed.end(), record->hash) != allowed.end();
+}
+
+void AppendUpMergePart(DrawCapture *capture, u32 primitive, u32 count, const u8 *src, u32 bytes, u32 stride) {
+  const u32 base = u32(capture->vertices.size() / stride);
+  capture->vertices.insert(capture->vertices.end(), src, src + bytes);
+  std::vector<u8> &out = capture->indices;
+  const auto put = [&out](u32 index) {
+    out.push_back(u8(index >> 8));
+    out.push_back(u8(index));
+  };
+  const auto cut = [&out, &put] {
+    if (!out.empty())
+      put(0xFFFF);
+  };
+  if (primitive == 6) {
+    cut();
+    for (u32 i = 0; i < count; ++i)
+      put(base + i);
+  } else if (primitive == 5) {
+    for (u32 i = 2; i < count; ++i) {
+      cut();
+      put(base);
+      put(base + i - 1);
+      put(base + i);
+    }
+  } else {
+    for (u32 i = 0; i + 2 < count; i += 3) {
+      cut();
+      put(base + i);
+      put(base + i + 1);
+      put(base + i + 2);
+    }
+  }
+}
 
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_snapshot_deltas): the delta chain's layout. Of the device's first kDeviceSnapshotSize
 // bytes, the float constants (VertexShaderF, PixelShaderF: 8 KB, two thirds) go by the groups m_Pending marks dirty
@@ -3752,6 +3831,9 @@ std::string SnapshotDeltaReport() {
   if (DeferredChainOn())  // blur-nx (2026-11-13, #51)
     line += fmt::format("; Begin*Vertices deltas in the chain (banjo_renut_deferred_chain), {} draws of another device "
                         "made whole while one waited", cross);
+  if (const uint64_t merged = g_up_merge_draws.exchange(0, std::memory_order_relaxed))
+    line += fmt::format("; Begin*Vertices draws joined (gtav_renut_up_merge) {} into {}",
+                        g_up_merge_parts.exchange(0, std::memory_order_relaxed), merged);
   line += DrawerCensus();  // blur-nx (2026-11-13, M-31)
   line += WordCensusReport();  // pgr4-nx (2026-12-07, renut_word_census: off)
   if (MaterialKeyOn() || MaterialClassesOn())
@@ -3962,10 +4044,119 @@ REXCVAR_DEFINE_INT32(renut_ring_backlog_cap, 0, "Renut",
     QueueCapture(capture);
 }
 
+namespace {
+
+bool EmptyDelta(const DrawCapture *capture) {
+  if (capture->snapshot != SnapshotKind::Delta || capture->state.size() < sizeof(DeltaHeader))
+    return false;
+  DeltaHeader h;
+  std::memcpy(&h, capture->state.data(), sizeof(h));
+  return !(h.chunks[0] | h.chunks[1] | h.vs | h.ps);
+}
+
+bool SameStackHeaders(const StackHeaderSet &a, const StackHeaderSet &b) {
+  return a.count == b.count && std::memcmp(a.va, b.va, sizeof(a.va[0]) * a.count) == 0 &&
+         std::memcmp(a.desc, b.desc, sizeof(a.desc[0]) * a.count) == 0;
+}
+
+void FinishDeferredVertices(DeferredDraw &deferred) {
+  DrawCapture *capture = deferred.capture;
+  if (!deferred.merged) {
+    NoteGrow(kGrowDeferred, capture->vertices.capacity(), deferred.bytes);  // ssasr-nx (the malloc census)
+    GrowWithRoom(capture->vertices, deferred.bytes, 8192);
+    capture->vertices.assign(deferred.scratch, deferred.scratch + deferred.bytes);
+    if (deferred.index_scratch && deferred.index_bytes)
+      capture->indices.assign(deferred.index_scratch, deferred.index_scratch + deferred.index_bytes);
+    return;
+  }
+  DrawCall &call = capture->call;
+  AppendUpMergePart(capture, deferred.last_primitive, deferred.last_count, deferred.scratch, deferred.bytes,
+                    call.up_stride);
+  call.primitive = 6;
+  call.indexed = true;
+  call.count = u32(capture->indices.size() / 2);
+  call.start_index = 0;
+  call.start_vertex = 0;
+  call.base_vertex = 0;
+  call.up_indices_32 = false;
+  call.up_vertex_count = u32(capture->vertices.size() / call.up_stride);
+  g_up_merge_draws.store(g_up_merge_draws.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+  g_up_merge_parts.store(g_up_merge_parts.load(std::memory_order_relaxed) + deferred.merged + 1,
+                         std::memory_order_relaxed);
+}
+
+void QueueWaitingLocked(u32 device_va, bool chain_held) {
+  DeferredDraw deferred;
+  {
+    std::lock_guard lock(g_deferred_mutex);
+    auto it = g_deferred.find(device_va);
+    if (it == g_deferred.end())
+      return;
+    deferred = std::move(it->second);
+    g_deferred.erase(it);
+    DeferredOf(device_va).fetch_sub(1, std::memory_order_acq_rel);  // blur-nx (2026-11-17)
+    g_deferred_count.store(g_deferred.size(), std::memory_order_release);
+  }
+  FinishDeferredVertices(deferred);
+  // blur-nx (2026-11-13, #52's census): the vertex bytes the flush copies (a scratch ring could leave them in place).
+  // ssasr-nx (2026-11-27, batch 5 H38): a census: a load and a store (the A57 has no LSE: a fetch_add is an exclusive
+  // pair); a lost count between two threads is a census's error.
+  g_deferred_vertex_bytes.store(g_deferred_vertex_bytes.load(std::memory_order_relaxed) + deferred.bytes +
+                                    deferred.index_bytes,
+                                std::memory_order_relaxed);
+  g_deferred_vertex_draws.store(g_deferred_vertex_draws.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+  QueueCapture(deferred.capture);
+  if (chain_held && g_delta.deferred_device == device_va)
+    g_delta.deferred_device = 0;  // blur-nx (2026-11-13, #51): its delta queued; the chain is free for any device
+}
+
+bool JoinWaitingLocked(u32 device_va, const DrawCall &call, const DrawCapture *joining, const u8 *scratch, u32 bytes) {
+  if (g_delta.deferred_device != device_va || !EmptyDelta(joining))
+    return false;
+  std::lock_guard lock(g_deferred_mutex);
+  auto it = g_deferred.find(device_va);
+  if (it == g_deferred.end())
+    return false;
+  DeferredDraw &waiting = it->second;
+  DrawCapture *capture = waiting.capture;
+  const u32 stride = capture->call.up_stride;
+  if (waiting.index_scratch || capture->call.indexed || capture->call.tessellation || !stride ||
+      stride != call.up_stride || !UpMergePrimitive(capture->call.primitive) ||
+      !SameStackHeaders(capture->stack_headers, joining->stack_headers))
+    return false;
+  const u32 have = waiting.merged ? u32(capture->vertices.size() / stride) + waiting.last_count : capture->call.count;
+  if (have + call.count > kUpMergeMaxVertices)
+    return false;
+  if (!waiting.merged) {
+    capture->vertices.clear();
+    capture->indices.clear();
+    AppendUpMergePart(capture, capture->call.primitive, capture->call.count, waiting.scratch, waiting.bytes, stride);
+  } else {
+    AppendUpMergePart(capture, waiting.last_primitive, waiting.last_count, waiting.scratch, waiting.bytes, stride);
+  }
+  ++waiting.merged;
+  waiting.last_primitive = call.primitive;
+  waiting.last_count = call.count;
+  waiting.scratch = scratch;
+  waiting.bytes = bytes;
+  return true;
+}
+
+}  // namespace
+
 void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes,
                        const u8 *index_scratch, u32 index_bytes) {
   NoteDrawer(device_va);  // blur-nx (2026-11-13, M-31's census)
-  FlushDeferredVertices(device_va);
+  const bool chain_draw =
+      DeltasOn() && DeferredChainOn() && scratch && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != 543;
+  const bool merge = chain_draw && !index_scratch && !call.indexed && !call.tessellation && call.count >= 3 &&
+                     UpMergePrimitive(call.primitive) && !StagingOn() &&
+                     DeferredOf(device_va).load(std::memory_order_relaxed) != 0 && UpMergeOn() &&
+                     UpMergeShader(device_va);
+  if (merge)
+    FlushRecordedVertices(device_va);
+  else
+    FlushDeferredVertices(device_va);
   RunReadyCallbacks();
   // banjo-nx (2026-10-20, from futari-nx, banjo_renut_deferred_chain): a Begin*Vertices draw of the chain too. Made under
   // the chain's lock and queued by FlushDeferredVertices under it as well, before any other draw of the device is made
@@ -3976,12 +4167,14 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
   // pgr4-nx (2026-12-09, the 20 ms goal; A/B 543): with banjo_renut_deferred_chain on, A/B 543's off half makes the whole
   // capture below as before (decided here, where the draw is captured; FlushDeferredVertices takes the chain's lock for
   // either kind while the key is on, so both kinds are queued in order).
-  if (DeltasOn() && DeferredChainOn() && scratch && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != 543) {
+  if (chain_draw) {
     std::unique_lock<ChainMutex> chain(g_delta.mutex);
+    if (merge && g_delta.deferred_device != device_va)
+      QueueWaitingLocked(device_va, true);
     if (g_delta.deferred_device && g_delta.deferred_device != device_va) {
       ++g_delta.cross;  // blur-nx (2026-11-13, #51): the whole capture below
     } else {
-      {
+      if (!merge) {
         std::lock_guard lock(g_deferred_mutex);
         auto it = g_deferred.find(device_va);
         if (it != g_deferred.end()) {
@@ -4000,8 +4193,18 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
       DrawCapture *capture = CaptureDelta(device_va, call);
       g_capture_big_next = false;
       g_capture_full_check = false;
-      if (!capture)
+      if (!capture) {
+        if (merge)
+          QueueWaitingLocked(device_va, true);
         return;
+      }
+      if (merge) {
+        if (JoinWaitingLocked(device_va, call, capture, scratch, bytes)) {
+          g_capture_pool.Give(capture);
+          return;
+        }
+        QueueWaitingLocked(device_va, true);
+      }
       std::lock_guard lock(g_deferred_mutex);
       if (!g_deferred.count(device_va))
         DeferredOf(device_va).fetch_add(1, std::memory_order_acq_rel);  // blur-nx (2026-11-17)
@@ -4037,6 +4240,24 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
   g_deferred_count.store(g_deferred.size(), std::memory_order_release);
 }
 
+bool DeferredJoinable(u32 device_va) {
+  if (!UpMergeOn() || !DeltasOn() || !DeferredChainOn() || StagingOn() ||
+      DeferredOf(device_va).load(std::memory_order_relaxed) == 0)
+    return false;
+  {
+    std::lock_guard lock(g_deferred_mutex);
+    auto it = g_deferred.find(device_va);
+    if (it == g_deferred.end())
+      return false;
+    const DeferredDraw &waiting = it->second;
+    const DrawCall &call = waiting.capture->call;
+    if (waiting.index_scratch || call.indexed || call.tessellation || call.count < 3 ||
+        !UpMergePrimitive(call.primitive))
+      return false;
+  }
+  return UpMergeShader(device_va);
+}
+
 void FlushDeferredVertices(u32 device_va) {
   FlushRecordedVertices(device_va);
   // banjo-nx (2026-10-20, from sa2-nx): none waiting, no lock. blur-nx (2026-11-17, blur_renut_flush_fast_local): none of
@@ -4054,32 +4275,7 @@ void FlushDeferredVertices(u32 device_va) {
   std::unique_lock<ChainMutex> chain;
   if (DeltasOn() && DeferredChainOn())
     chain = std::unique_lock<ChainMutex>(g_delta.mutex);
-  DeferredDraw deferred;
-  {
-    std::lock_guard lock(g_deferred_mutex);
-    auto it = g_deferred.find(device_va);
-    if (it == g_deferred.end())
-      return;
-    deferred = std::move(it->second);
-    g_deferred.erase(it);
-    DeferredOf(device_va).fetch_sub(1, std::memory_order_acq_rel);  // blur-nx (2026-11-17)
-    g_deferred_count.store(g_deferred.size(), std::memory_order_release);
-  }
-  NoteGrow(kGrowDeferred, deferred.capture->vertices.capacity(), deferred.bytes);  // ssasr-nx (the malloc census)
-  GrowWithRoom(deferred.capture->vertices, deferred.bytes, 8192);
-  deferred.capture->vertices.assign(deferred.scratch, deferred.scratch + deferred.bytes);
-  if (deferred.index_scratch && deferred.index_bytes)
-    deferred.capture->indices.assign(deferred.index_scratch, deferred.index_scratch + deferred.index_bytes);
-  // blur-nx (2026-11-13, #52's census): the vertex bytes the flush copies (a scratch ring could leave them in place).
-  // ssasr-nx (2026-11-27, batch 5 H38): a census: a load and a store (the A57 has no LSE: a fetch_add is an exclusive
-  // pair); a lost count between two threads is a census's error.
-  g_deferred_vertex_bytes.store(g_deferred_vertex_bytes.load(std::memory_order_relaxed) + deferred.bytes +
-                                    deferred.index_bytes,
-                                std::memory_order_relaxed);
-  g_deferred_vertex_draws.store(g_deferred_vertex_draws.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-  QueueCapture(deferred.capture);
-  if (chain.owns_lock() && g_delta.deferred_device == device_va)
-    g_delta.deferred_device = 0;  // blur-nx (2026-11-13, #51): its delta queued; the chain is free for any device
+  QueueWaitingLocked(device_va, chain.owns_lock());
 }
 
 void QueueClear(u32 device_va, u32 flags, const ClearRect *rect, const float color[4], float depth,

@@ -147,6 +147,9 @@ REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_until_s, 0, "Banjo/Renut",
                      "up to this second (0 = the two frames only); clears are logged with the draws");
 REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_every, 6, "Banjo/Renut",
                      "Diagnostic: the draw log's window takes one frame in this many");
+REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_take, 0, "Banjo/Renut",
+                     "Diagnostic: with banjo_renut_diag_draw_log_s = -1, the draw log takes the next two frames each "
+                     "time this changes (a bench script's set)");
 // katamari-nx (2026-11-24): ComputeViewportSlow's tile rule (the collection screen's columns 2 and 4).
 REXCVAR_DEFINE_BOOL(banjo_renut_tile_screen_viewports, true, "Banjo/Renut",
                     "Renut's renderer, predicated tiling: a draw predicated to one tile whose viewport overlaps that "
@@ -3406,7 +3409,26 @@ inline void PingPongNoteDrawWrite(HostSurface *c) {
 }
 // banjo-nx (2026-10-28, GPU block, diagnostic): why the next MaterialiseLocked draws (the hand-over line's causes): 7 a
 // bind for a draw writing depth or stencil, 8 a draw sampling it with its target bound, 9 other.
+REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_take, false, "GTAV/Renut",
+                    "GTA V (lp3-nx's F1): a clear of a whole EDRAM alias whose image holds a resolve left in it lets "
+                    "that resolve's destination take the image (the clear writes it whole) instead of drawing the copy "
+                    "out first. deko3d's colour hand-over only. A/B 284. Live");
+REXCVAR_DEFINE_BOOL(gtav_renut_resolve_drop_overwritten, false, "GTAV/Renut",
+                    "GTA V (lp3-nx's F4): a resolve that writes its whole destination, which holds an earlier resolve of "
+                    "the same source still left in the source's image, drops that one instead of drawing it out first "
+                    "(the view sync before the resolve would): its content is replaced and nothing reads it between. "
+                    "deko3d's colour hand-over only. A/B 285. Live");
 int g_materialise_cause = 9;
+int g_materialise_site = 0;
+struct MaterialiseSite {
+  int prev;
+  explicit MaterialiseSite(int site) : prev(g_materialise_site) { g_materialise_site = site; }
+  ~MaterialiseSite() { g_materialise_site = prev; }
+};
+void DepthHandOverAtLocked(int site, HostSurface *surface, const plume::RenderRect *clear_rect, u32 clear_flags) {
+  MaterialiseSite scope(site);
+  DepthHandOverBeforeBindLocked(surface, clear_rect, clear_flags);
+}
 
 // dmc_devil-nx (e3cbf45e, its GPU batch item #41, A/B 256: "readonly stencil test does not dirty depth target"): whether a
 // draw writes its depth target's stencil. The base counted every draw with STENCIL_ENABLE and a write mask as a write;
@@ -3973,7 +3995,7 @@ void DropSmallerDepth(const GuestDevice &device, Targets &t, uint64_t vs_hash, u
     // After the composite, into its UI target: the depth target at the display's resolution too (the menus' 3D icons).
     if (UiRedirectedLocked() && c->scale == UiScale()) {
       if (d->handed)
-        DepthHandOverBeforeBindLocked(d, nullptr, 0);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
+        DepthHandOverAtLocked(1, d, nullptr, 0);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
       // ssasr-nx (2026-12-01, ssasr_ui_depth_partial): begun only; each draw fills its own rect (UiDepthBeforeDrawLocked).
       const bool partial = SsasrUiDepthPartialOn();
       static const plume::RenderRect kNoRect(0, 0, 0, 0);
@@ -4331,7 +4353,7 @@ bool InheritEdramSurfaceLocked(HostSurface *target, bool from_view_sync = false)
   const bool dst_ms = target->samples != plume::RenderSampleCount::COUNT_1;
   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the copy writes the image.
   if (target->handed)
-    DepthHandOverBeforeBindLocked(target, nullptr, 0);
+    DepthHandOverAtLocked(2, target, nullptr, 0);
   HostSurface *const colors[] = {target};
   plume::RenderFramebuffer *framebuffer = GetFramebufferLocked(colors, 1, nullptr);
   if (!framebuffer)
@@ -4566,7 +4588,7 @@ void TilingLastTileBeforeReadLocked(HostSurface *view) {
     storage = std::max(storage, t.y2 - (t.y1 & ~31));
   const u32 storage_tiles = u32(storage + 15) / 16 * columns;
   if (view->handed)
-    DepthHandOverBeforeBindLocked(view, nullptr, 0);
+    DepthHandOverAtLocked(3, view, nullptr, 0);
   u32 copies = 0;
   for (const TilingLastTile::Tiled &tiled : g_last_tile.targets) {
     HostSurface *source = tiled.surface;
@@ -4721,7 +4743,7 @@ void SampleGridInheritLocked(HostSurface *target) {
   if (!view || view->write_seq <= target->write_seq || !view->texture)
     return;
   if (target->handed)
-    DepthHandOverBeforeBindLocked(target, nullptr, 0);
+    DepthHandOverAtLocked(4, target, nullptr, 0);
   if (!(view->samples == plume::RenderSampleCount::COUNT_1 ? SampleGridCopyLocked(view, target)
                                                            : SampleGridCopyMsLocked(view, target)))
     return;
@@ -4877,7 +4899,7 @@ void CarryEdramBeforeDrawLocked(const Targets &t) {
       continue;
     // A resolve handed over in this target's image is drawn out first: the carry writes the image.
     if (c->handed)
-      DepthHandOverBeforeBindLocked(c, nullptr, 0);
+      DepthHandOverAtLocked(5, c, nullptr, 0);
     HostSurface *const colors[] = {c};
     plume::RenderFramebuffer *framebuffer = GetFramebufferLocked(colors, 1, nullptr);
     if (!framebuffer)
@@ -5311,7 +5333,7 @@ void DmcFullscreenTakeLocked(const GuestDevice &device, const Targets &t, const 
         vp.viewport.y + std::fabs(vp.viewport.height) < float(th) - 0.5f)
       continue;
     const plume::RenderRect whole(0, 0, int32_t(c->width), int32_t(c->height));
-    DepthHandOverBeforeBindLocked(c, &whole, 1u);  // as a whole clear of it: the last holder takes the image
+    DepthHandOverAtLocked(6, c, &whole, 1u);  // as a whole clear of it: the last holder takes the image
   }
 }
 
@@ -16763,13 +16785,27 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
   return ((color_control >> 4) & 1) == 0;  // alpha to coverage, as MakeKey's
 }
 
+bool DrawLogTakeLocked(uint64_t frame) {
+  static int32_t seen = 0;
+  static uint64_t first_frame = UINT64_MAX;
+  const int32_t take = REXCVAR_GET(banjo_renut_diag_draw_log_take);
+  if (take != seen) {
+    seen = take;
+    first_frame = frame + 1;
+    RGPU_INFO("[drawlog] take {} from frame {}", take, first_frame);
+  }
+  return frame >= first_frame && frame - first_frame <= 1;
+}
+
 // Whether the draw log takes this frame: banjo_renut_diag_draw_log_s seconds after its first call, the next two frames;
 // culdcept-nx (2026-11-19, the battle's end fade, whose second varies from run to run): with
 // banjo_renut_diag_draw_log_until_s past it, one frame in every banjo_renut_diag_draw_log_every up to that second.
 bool DrawLogFrameLocked(uint64_t frame) {
   static const int32_t at = REXCVAR_GET(banjo_renut_diag_draw_log_s);
-  if (at <= 0)
+  if (at == 0)
     return false;
+  if (at < 0)
+    return DrawLogTakeLocked(frame);
   static const int32_t until = REXCVAR_GET(banjo_renut_diag_draw_log_until_s);
   static const uint64_t every = uint64_t(std::max(1, REXCVAR_GET(banjo_renut_diag_draw_log_every)));
   static const auto start = std::chrono::steady_clock::now();
@@ -16862,13 +16898,31 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
   RGPU_INFO("[pstex] ps {:016X}:{}", spec.hash, tex);
 }
 
+uint64_t UsedConstantsHash(const FloatConstants &constants, const u32 used[8]) {
+  u8 bytes[256 * 16];
+  size_t n = 0;
+  for (u32 r = 0; r < 256; ++r) {
+    if ((used[r / 32] >> (r % 32)) & 1) {
+      std::memcpy(bytes + n, constants.Register(r), 16);
+      n += 16;
+    }
+  }
+  return XXH3_64bits(bytes, n);
+}
+
 void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
-             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count) {
+             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count,
+             const GuestDevice &device, const FloatConstants &vs_constants, const u32 *vs_used,
+             const FloatConstants &ps_constants, const u32 *ps_used) {
   static uint32_t ordinal = 0;
   static uint64_t ordinal_frame = 0;
   const uint64_t frame = TextureFrameLocked();
   if (!DrawLogFrameLocked(frame))
     return;
+  const auto *ib = call.indexed && !call.up_indices
+                       ? GuestPtr<const d3d::IndexBuffer>(device.U32(d3d::kDeviceOffsetIndexBuffer))
+                       : nullptr;
+  const u32 index_va = ib ? u32(ib->Address) : 0;
   if (frame != ordinal_frame) {
     ordinal_frame = frame;
     ordinal = 0;
@@ -16882,7 +16936,7 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   RGPU_INFO("[drawlog] frame {} draw {}: vs {:016X} ps {:016X} prim {} count {} -> {} {} inst {}{} target {}x{} fmt {} "
             "x{} depth {} dc {:08X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {}; colour at {:08X}, depth at "
             "{:08X}, guest colour format {} key {:X}; viewport {} {} {} {} scissor {} {} {} {} screen space {}; sref "
-            "{:06X}/{:06X} pk {:016X} edram {:X}/{:X}",  // port 437 (Theft4-NX's U22): the stencil words, front/back, and the key's hash; port 608 (kanelynch-nx): the colour / depth EDRAM bases
+            "{:06X}/{:06X} pk {:016X} edram {:X}/{:X}; mesh {:08X}+{} bv {} world {:016X} vsc {:016X} psc {:016X}",  // port 437 (Theft4-NX's U22): the stencil words, front/back, and the key's hash; port 608 (kanelynch-nx): the colour / depth EDRAM bases
             frame, ordinal++, vs ? vs->hash : 0, ps ? ps->hash : 0, call.primitive, call.count,
             geometry.indexed ? "indices" : "vertices", geometry.indexed ? geometry.index_count : geometry.vertex_count,
             geometry.instance_count, call.tessellation ? " tess" : "", c0 ? c0->width : 0, c0 ? c0->height : 0,
@@ -16892,7 +16946,9 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
             c0 ? int((c0->color_info_word >> 16) & 0xF) : -1, key.reserved,  // ssasr-nx (2026-11-28): 1 = 8_8_8_8_GAMMA
             g_bound.viewport_set ? hv.x : -1.0f, hv.y, hv.width, hv.height, hs.left, hs.top, hs.right, hs.bottom,
             uint32_t(sc.screen_space), key.stencil_ref_mask, key.stencil_ref_mask_bf, XXH3_64bits(&key, sizeof(key)),
-            c0 ? c0->color_info_word & 0xFFF : 0xFFFFu, targets.depth ? targets.depth->color_info_word & 0xFFF : 0xFFFFu);
+            c0 ? c0->color_info_word & 0xFFF : 0xFFFFu, targets.depth ? targets.depth->color_info_word & 0xFFF : 0xFFFFu,
+            index_va, call.start_index, call.base_vertex, XXH3_64bits(vs_constants.Register(0), 64),
+            UsedConstantsHash(vs_constants, vs_used), UsedConstantsHash(ps_constants, ps_used));
 }
 
 #if defined(PLUME_DEKO3D)
@@ -18435,7 +18491,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       Config c;
       c.on = REXCVAR_GET(banjo_renut_fast_draw) && REXCVAR_GET(banjo_renut_persistent_shared) &&
              REXCVAR_GET(banjo_renut_fetch_data_unread) && REXCVAR_GET(banjo_renut_chain_reuse);
-      c.draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) || REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0 ||
+      c.draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) || REXCVAR_GET(banjo_renut_diag_draw_log_s) != 0 ||
                    !REXCVAR_GET(renut_diag_ps_constants).empty();  // port 444: LogPsConstants is the full path's
       c.census = REXCVAR_GET(banjo_renut_diag_fast_census) || UnleashedCensusOn();
       c.verify = REXCVAR_GET(banjo_renut_fast_draw_verify);
@@ -24692,14 +24748,15 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   }
   // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_lean_diagnostics): the draw log's check once, not a call per draw.
   static const bool draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) ||
-                               REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0 ||
+                               REXCVAR_GET(banjo_renut_diag_draw_log_s) != 0 ||
                                !REXCVAR_GET(banjo_renut_diag_skip_shaders).empty();
   // Port 444 (renut_diag_ps_constants): before the skip below, so a skipped shader's constants are still logged.
   static const bool ps_constants_log = !REXCVAR_GET(renut_diag_ps_constants).empty();
   if (ps_constants_log) [[unlikely]]
     LogPsConstants(ps, ps_constants, sc, draw_fetches.f, device);
   if (draw_log) {
-    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count);
+    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count, device, vs_constants, vs_used, ps_constants,
+            ps_used);
     if (DiagSkipShaders(vs ? vs->hash : 0, ps ? ps->hash : 0)) [[unlikely]]
       return true;  // ssasr-nx (2026-11-28): banjo_renut_diag_skip_shaders
   }
@@ -24784,7 +24841,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     // sasrt-nx (2026-11-08, sasrt_gpu_handover_with_smaa): a texture still sharing the target's image gets its resolve
     // drawn before SMAA writes the image (the composite draw settled them already; this keeps SMAA safe on its own).
     if (targets.colors[0]->handed && SmaaAfterPs(ps->hash))
-      DepthHandOverBeforeBindLocked(targets.colors[0], nullptr, 0);
+      DepthHandOverAtLocked(7, targets.colors[0], nullptr, 0);
     const bool smaa = SmaaAfterPs(ps->hash) && SmaaRunLocked(targets.colors[0]);
     // ssasr-nx (2026-12-01, banjo_renut_smaa_also_after_ps): a menu's composite is SMAA's alone (not gameplay: no upscale).
     const bool scaled = !DrawSummaryOf(*ps).smaa_only && UiScaleAfterCompositeLocked(targets.colors[0]);
@@ -26812,11 +26869,11 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
   const Targets &clear_t = binds_cleared_only ? trimmed : t;
   // banjo-nx (2026-10-19, banjo_deko3d_depth_handover): before the target is bound for the clear.
   if (clear_t.depth && clear_t.depth->handed)
-    DepthHandOverBeforeBindLocked(clear_t.depth, &rect, flags);
+    DepthHandOverAtLocked(8, clear_t.depth, &rect, flags);
   // kameo-nx (2026-11-03, banjo_deko3d_color_handover): a colour target this clear fills: bit 0 of 'clear_flags' is its own.
   for (uint32_t i = 0; i < clear_t.color_count; ++i) {
     if (clear_t.colors[i]->handed) [[unlikely]]
-      DepthHandOverBeforeBindLocked(clear_t.colors[i], &rect, (flags >> i) & 1u);
+      DepthHandOverAtLocked(9, clear_t.colors[i], &rect, (flags >> i) & 1u);
   }
   if (clear_t.depth && (flags & 0x20)) {  // sasrt-nx's SasrtWarnStencilOnD32f inside it (rr6-nx, 2026-11-09)
     const bool first_stencil = !clear_t.depth->stencil_used;  // sasrt-nx (2026-11-11, port 75; renut_diag_formats)
@@ -26969,6 +27026,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
         std::min(rect.left, int32_t(alias->width)), std::min(rect.top, int32_t(alias->height)),
         std::min(rect.right, int32_t(alias->width)), std::min(rect.bottom, int32_t(alias->height)));
     const uint64_t prev_bound_serial = alias->bound_serial;
+    if (alias->handed && REXCVAR_GET(gtav_renut_alias_clear_take) && banjo::renut_gpu::g_ab_off_plain != 284)
+      DepthHandOverAtLocked(14, alias, &alias_rect, 1u);
     if (alias_rect.right <= alias_rect.left || alias_rect.bottom <= alias_rect.top || !BindTargets(a))
       continue;
     if (aliases_32bpp)
@@ -27499,6 +27558,8 @@ bool MaterialiseLocked(HostTexture &d, bool words) {
       d.handover_seeded = d.handover_seeded || d.handed_color;  // port 466: 'texture' written
       CountHanded(d, 3);
       CountHanded(d, g_materialise_cause);  // banjo-nx (2026-10-28, diagnostic)
+      if (g_materialise_cause == 9 && d.handed_color)
+        banjo::renut_gpu::CountColorHandOverSite(g_materialise_site);
       return true;
     }
     CountHanded(d, 5);
@@ -27849,7 +27910,10 @@ void DepthHandOverBeforeBindLocked(HostSurface *surface, const plume::RenderRect
   for (HostTexture *d : holders)
     if (d != taker)
       MaterialiseLocked(*d, false);
-  if (taker && !TakeImageLocked(*taker, *surface)) {
+  const bool took = taker && TakeImageLocked(*taker, *surface);
+  if (took && g_materialise_site == 14)
+    banjo::renut_gpu::CountColorHandOverSite(16);
+  if (taker && !took) {
     MaterialiseLocked(*taker, false);
   } else if (taker && cover_draw && taker->held && taker->held->texture && surface->texture) {
     // ssasr-nx (2026-11-28, ssasr_handover_pingpong): the target's pixels outside the drawn rect, from the image it gave.
@@ -28202,7 +28266,7 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   auto &s = State();
   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the restore writes the image.
   if (depth->handed)
-    DepthHandOverBeforeBindLocked(depth, nullptr, 0);
+    DepthHandOverAtLocked(10, depth, nullptr, 0);
   // ssasr-nx (2026-12-01, ssasr_ui_depth_partial): the restore writes the image through its own framebuffer: the UI depth
   // target filled whole first (a part filled later would write over what the restore leaves).
   if (g_uip.active && depth == g_uip.ui) [[unlikely]]
@@ -28691,7 +28755,7 @@ void SyncColorViewHalo3Locked(HostSurface *surface) {
   }
   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the encode writes the image.
   if (surface->handed)
-    DepthHandOverBeforeBindLocked(surface, nullptr, 0);
+    DepthHandOverAtLocked(11, surface, nullptr, 0);
   const uint32_t source_slot = SurfaceSampleSlotLocked(latest);
   if (source_slot == kInvalidDescriptor)
     return;
@@ -28853,7 +28917,7 @@ void SyncColorView32bppLocked(HostSurface *surface) {
   // renut-ultimate: a resolve handed over in this target's image is drawn out
   // first; the encode writes the image.
   if (surface->handed)
-    DepthHandOverBeforeBindLocked(surface, nullptr, 0);
+    DepthHandOverAtLocked(12, surface, nullptr, 0);
   const uint32_t source_slot = SurfaceSampleSlotLocked(latest);
   if (source_slot == kInvalidDescriptor)
     return;
@@ -29073,7 +29137,7 @@ void HandOverBeforeWholeWriteLocked(HostSurface *surface) {
   if (!on || !surface || !surface->handed || surface->depth)
     return;
   const plume::RenderRect whole(0, 0, int32_t(surface->width), int32_t(surface->height));
-  DepthHandOverBeforeBindLocked(surface, &whole, 1u);
+  DepthHandOverAtLocked(13, surface, &whole, 1u);
 }
 
 void ReadClearViewport(const u8 *device_state, float viewport[4]) {  // blur-nx (2026-11-13, #55)
@@ -30257,6 +30321,31 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
       // Port 507 (gears_fused_fp10_resolve, off): a 2_10_10_10 view whose newer 7e3 view is encoded straight into dest
       // below is not carried first (never while a frame capture records the carried source).
       HostSurface *fused_from = S4CaptureActive() ? nullptr : FusedEncodeSourceLocked(surface, dest, dest_level, dest_slice);
+      bool dropped_overwritten = false;
+      if (dest->handed_from == surface && dest_level == 0 && dest_slice == 0 &&
+          REXCVAR_GET(gtav_renut_resolve_drop_overwritten) && banjo::renut_gpu::g_ab_off_plain != 285) [[unlikely]] {
+        ClearRect whole;
+        const i32 keep_x = dest_x, keep_y = dest_y;
+        const bool whole_fits = fit(dest, whole);
+        const bool at_origin = dest_x == 0 && dest_y == 0;
+        dest_x = keep_x;
+        dest_y = keep_y;
+        if (whole_fits && at_origin && whole.x2 - whole.x1 >= int32_t(dest->width) &&
+            whole.y2 - whole.y1 >= int32_t(dest->height) && dest->dimension == TextureDimension::Tex2D &&
+            !dest->stacked && ResolveCopyPossible(surface, dest)) {
+          UnhandLocked(*dest);
+          dest->resolve_signature = 0;
+          dropped_overwritten = true;
+          banjo::renut_gpu::CountColorHandOverSite(15);
+          static u32 drops_logged = 0;
+          if (drops_logged < 16) {
+            ++drops_logged;
+            RGPU_INFO("[renut] resolve of {:08X} {}x{} into {:08X} {}x{} dropped the hand-over it overwrites "
+                      "(gtav_renut_resolve_drop_overwritten)",
+                      surface->guest_va, surface->width, surface->height, dest->guest_va, dest->width, dest->height);
+          }
+        }
+      }
       if (!fused_from)
         SyncColorViewLocked(surface);  // halo3-nx (2026-11-03)
       if (S4CaptureActive()) [[unlikely]]

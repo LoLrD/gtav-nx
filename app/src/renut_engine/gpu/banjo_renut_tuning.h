@@ -778,6 +778,7 @@ void CountFetchAlignment(bool aligned);
 // The colour hand-over's counts, as CountHandOver's: 0 not drawn, 1 binds of an image, 2 taken at a whole clear, 3 drawn after
 // all, 4 of them from a taken image, 5 lost, 7 drawn for a draw writing the target, 8 for a draw sampling it, 9 other.
 void CountColorHandOver(int what);
+void CountColorHandOverSite(int site);
 // Why a colour resolve was drawn: 0 smaller than the target, into a texture of another size; 1 part of a target into a
 // texture of its size; 2 whole, but the texture is another size or scale; 3 the texture has levels; 4 format or kind.
 void CountColorNotLeft(int why);
