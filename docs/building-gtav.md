@@ -1,0 +1,153 @@
+# Building GTA V for the Switch
+
+You build the NRO yourself, from your own copy of the game. Nothing made from the game ever leaves your computer: see
+[Keeping it clean](../README.md#keeping-it-clean-rules-for-forks-and-downstream-releases).
+
+There are two ways:
+
+- **Docker** (section 2): one image, the same steps on Windows, Linux and macOS. **Not tested from start to finish
+  yet**: if a step fails, please open an issue with the end of its log.
+- **macOS with the project's scripts** (section 2a): how the project's own builds are made, tested on every release.
+
+## What you need
+
+- Your own Xbox 360 GTA V: the **Install disc** (disc 1), the **Play disc** (disc 2) and **Title Update 27**
+  (`tu00000009_00000000`, the last update the Xbox 360 got).
+- **Docker**: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows or macOS (on macOS,
+  [OrbStack](https://orbstack.dev) works too), Docker Engine on Linux. On Windows, use Docker Desktop's WSL 2 back end
+  and keep this repository inside WSL (for example `\\wsl$\Ubuntu\home\you\gtav-nx`): building from a Windows folder
+  works but is several times slower.
+- About **40 GB** of free disk space and **16 GB** of memory. The first build takes 1-3 hours, mostly the
+  Switch link; later builds reuse what did not change.
+- A Switch with Atmosphère and the Homebrew Menu, and about 16 GB free on its SD card.
+
+## 1. The game folder
+
+Make one folder (called `gtav-data` here) with this layout:
+
+```
+gtav-data/
+  game/      the files of the Play disc: default.xex, common.rpf, xbox360a.rpf, xbox360b.rpf, audio_rel.rpf, sfx/, ...
+             and default.xexp from Title Update 27
+  update/    update.rpf from Title Update 27
+  user/0000000000000000/545408A7/00000002/
+             the Install disc's four folders: 545408A700000000/part0.rpf, 545408A700000001/part1.rpf,
+             545408A700000002/part2.rpf, 545408A700000003/part3.rpf
+```
+
+How to fill it from your own copies:
+
+- **game/**: extract the Play disc image (any Xbox 360 ISO tool, or `python3 tools/extract_iso.py "Play disc.iso" -o
+  gtav-data/game`).
+- **user/...**: extract the Install disc image the same way and copy its four `545408A70000000N` folders into
+  `gtav-data/user/0000000000000000/545408A7/00000002/`.
+- **Title Update 27**: extract the package (any Xbox 360 package tool, or `python3 tools/stfs_extract.py
+  tu00000009_00000000 tu27`), then copy `default.xexp` into `gtav-data/game/` and `update.rpf` into `gtav-data/update/`.
+
+## 2. Build
+
+From the repository's folder:
+
+```bash
+docker build -t gtav-nx-build tools/docker
+docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/gtav-data:/data:ro" gtav-nx-build
+```
+
+On Windows PowerShell, write the folders as `-v "${PWD}:/gtav-nx" -v "D:\gtav-data:/data:ro"`.
+
+The image (the first command) is built once: it holds devkitPro, clang, DXC and SPIRV-Cross. The second command runs
+every step and prints each as it finishes:
+
+| Step | What it does |
+| --- | --- |
+| tools | builds the code generator, the shader translator and the shader tools for your computer |
+| codegen | translates the game's code into C++ (`app/generated/`) |
+| shaders | takes the game's shaders from `common.rpf` and `update.rpf` and translates them for the Switch |
+| nro | builds the Switch program with the repository's PGO profile |
+
+The result is `out/sd/switch/gtav-nx/gtav-nx.nro`. Each step's log is in `out/docker/logs/`. A failed step prints the
+end of its log. After `git pull`, run the second command again: it redoes only what changed.
+
+`JOBS=4` (`docker run -e JOBS=4 ...`) uses fewer CPU cores, for a computer with less than 16 GB of memory.
+
+## 2a. Build on macOS with the project's scripts
+
+On a Mac with Apple silicon: the Xcode command line tools, [Homebrew](https://brew.sh) (`brew install cmake ninja
+python git`) and Docker ([OrbStack](https://orbstack.dev) or Docker Desktop) for the Switch build. The scripts build
+with 6 compiler jobs at most (`JOBS=6`) to keep the Mac out of swap.
+
+Once:
+
+```bash
+python3 -m venv out/venv && out/venv/bin/pip install xxhash numpy pillow capstone
+tools/mac/build_glslang.sh
+git clone https://github.com/KhronosGroup/SPIRV-Cross.git ../SPIRV-Cross && git -C ../SPIRV-Cross checkout d72d059
+tools/mac/deko3d_build_tools.sh ../SPIRV-Cross
+```
+
+DXC 1.8.2407 for macOS: build it with `app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/build-macos.sh v1.8.2407`,
+then put `dxc-macos-universal` as `dxc-bin/bin/arm64/dxc-macos` and `libdxcompiler.dylib` in `dxc-bin/lib/arm64/` (both
+under `app/thirdparty/reblue-XenosRecomp/thirdparty/`).
+
+The game: `mkdir -p app/assets && cp gtav-data/game/default.xex gtav-data/game/default.xexp app/assets/`.
+
+Then, in this order:
+
+```bash
+tools/mac/build_app.sh
+clang -O2 -c sdk/thirdparty/libmspack/libmspack/mspack/lzxd.c -Isdk/thirdparty/libmspack/libmspack/mspack -o out/lzxd.o
+clang -O2 -c sdk/thirdparty/crypto/rijndael-alg-fst.c -Isdk/thirdparty/crypto -o out/aes.o
+clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp out/lzxd.o out/aes.o -Isdk/thirdparty/libmspack/libmspack/mspack \
+  -Isdk/thirdparty/crypto -Isdk/thirdparty/xxHash -o out/gtav_shader_dump
+mkdir -p out/renut_shader_dump
+out/gtav_shader_dump out/renut_image.bin out/renut_shader_dump gtav-data/game/common.rpf gtav-data/update/update.rpf
+tools/mac/switch_shaders.sh
+BUILD_DIR=$PWD/app/out/switch-lto CONFIGURE_ARGS="$(cat tools/mac/switch_release.args) -DBANJO_PGO=use" \
+  tools/mac/build_switch.sh
+```
+
+| Step | What it does |
+| --- | --- |
+| `build_app.sh` | the code generator, the generated C++ (`app/generated/`), the Mac version of the game, its shader translator and the renderer's own shaders for the Switch |
+| `gtav_shader_dump` | takes the game's 4081 shaders from `common.rpf` and `update.rpf` |
+| `switch_shaders.sh` | translates them for the Switch (`app/out/renut_switch`) |
+| `build_switch.sh` | the Switch program with the repository's PGO profile, in Docker |
+
+The result is `app/out/switch-lto/renut.nro`: copy it to the SD card as `gtav-nx.nro`. A later build after `git pull`
+runs the same four lines and redoes only what changed. `tools/mac/build_forwarder.sh` makes the HOME menu icon.
+
+## 3. Install
+
+Copy to the SD card:
+
+```
+sd:/switch/gtav-nx/gtav-nx.nro      the NRO you built
+sd:/switch/gtav-nx/data/game/       gtav-data/game
+sd:/switch/gtav-nx/data/update/     gtav-data/update
+sd:/switch/gtav-nx/data/user/       gtav-data/user
+```
+
+Start it from the Homebrew Menu. Launch the Homebrew Menu by holding R while starting a game (title takeover), not
+from the album: the album gives a homebrew far less memory. The game writes `gtav.toml` and `gtav_settings.ini` next
+to the NRO on its first start.
+
+The first time you play, the game compiles its shaders on the console as they come up, so a new place stutters for a
+moment once; they are kept on the SD card for the next time.
+
+### The HOME menu icon (recommended)
+
+Started from an icon of its own on the HOME menu, the game also gets the Switch's fourth CPU core (about 10 % faster).
+The icon is a small NSP that starts the NRO above, so a new build only replaces the NRO. It needs your own console's
+`prod.keys` (only two of its keys are read, and the file is never copied):
+
+```bash
+docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/folder/with/prod.keys:/keys:ro" gtav-nx-build forwarder
+```
+
+Install `out/sd/gtav-nx.nsp` with DBI or Sphaira (it needs sigpatches). Never share the NSP or the keys.
+
+## Problems
+
+- **"missing ... in the game folder"**: the folder given to `/data` does not have the layout of step 1.
+- **"is not GTA V's TU 27 image"**: `game/default.xexp` is not Title Update 27.
+- **The build stops with "Killed" or the computer freezes**: not enough memory; run with `-e JOBS=4` or lower.
