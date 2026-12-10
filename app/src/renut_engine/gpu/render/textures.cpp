@@ -1880,6 +1880,8 @@ bool ConvertibleResolveFormat(plume::RenderFormat f) {
 // address, 2 a texture there, not a target, 3 another fetch description, 4 no image, 5 another host format, 6 another
 // scale, 7 another allocated size; and render-target host textures released (by memory freed, idle, cold).
 std::atomic<uint64_t> g_rt_made[8];
+std::atomic<uint64_t> g_resolve_scale_swaps{0};
+std::unordered_map<u32, std::unique_ptr<HostTexture>> g_resolve_other_scale;
 std::atomic<uint64_t> g_rt_released_memory{0}, g_rt_released_idle{0}, g_rt_released_cold{0};
 void CountRtRelease(const HostTexture *t, std::atomic<uint64_t> &n) {
   if (t && t->render_target)
@@ -1964,6 +1966,25 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
     }
     if (why)
       g_rt_made[why].fetch_add(1, std::memory_order_relaxed);
+  }
+  if (slot && !keep_other_format && !depth && slot->render_target && slot->texture && slot->scale != scale &&
+      slot->host_format == format && std::memcmp(slot->desc, desc, sizeof(desc)) == 0 &&
+      slot->dimension == TextureDimension::Tex2D && !slot->stacked) {
+    std::unique_ptr<HostTexture> &other = g_resolve_other_scale[texture_va];
+    DepthHandOverForgetLocked(*slot);
+    ++g_texture_epoch;
+    BumpTextureBindings(*slot);
+    if (other && other->texture && other->scale == scale && other->host_format == format &&
+        std::memcmp(other->desc, desc, sizeof(desc)) == 0 && other->alloc_width == scale.Size(other->width) &&
+        other->alloc_height == scale.Size(other->height)) {
+      std::swap(slot, other);
+      BumpTextureBindings(*slot);
+      ++g_resolve_scale_swaps;
+    } else {
+      if (other)
+        Retire(*other);
+      other = std::move(slot);
+    }
   }
   if (slot && !keep_other_format && (!slot->render_target || std::memcmp(slot->desc, desc, sizeof(desc)) != 0 ||
                !slot->texture || slot->host_format != format || slot->scale != scale ||
@@ -2646,14 +2667,16 @@ std::string ResolveRemakeReport() {
   const uint64_t by_memory = g_rt_released_memory.exchange(0, std::memory_order_relaxed);
   const uint64_t by_idle = g_rt_released_idle.exchange(0, std::memory_order_relaxed);
   const uint64_t by_cold = g_rt_released_cold.exchange(0, std::memory_order_relaxed);
+  const uint64_t swaps = g_resolve_scale_swaps.exchange(0, std::memory_order_relaxed);
   std::string pool = Video::TexturePoolReportLocked();
   if (!total && pool.empty())
     return {};
   return fmt::format("resolve destinations made: {} (none at the address {}, a texture there {}, another fetch "
-                     "description {}, no image {}, another host format {}, another scale {}, another size {}); target "
-                     "textures released: {} with their memory, {} idle, {} cold{}{}",
-                     total, made[1], made[2], made[3], made[4], made[5], made[6], made[7], by_memory, by_idle, by_cold,
-                     pool.empty() ? "" : "; ", pool);
+                     "description {}, no image {}, another host format {}, another scale {} ({} of them the kept copy "
+                     "at that scale, not made), another size {}); target textures released: {} with their memory, {} "
+                     "idle, {} cold{}{}",
+                     total, made[1], made[2], made[3], made[4], made[5], made[6], swaps, made[7], by_memory, by_idle,
+                     by_cold, pool.empty() ? "" : "; ", pool);
 }
 
 void NoteTextureLockRange(u32 resource, u32 guest_address, u32 size) {
@@ -2764,6 +2787,11 @@ void ReleaseHostTextureLocked(u32 texture_va) {
   // Port 614: a texture's own-address depth read (its slot | 2) goes with it.
   if (!(texture_va & 3))
     ReleaseHostTextureLocked(texture_va | 2);
+  if (const auto other = g_resolve_other_scale.find(texture_va); other != g_resolve_other_scale.end()) {
+    if (other->second)
+      Retire(*other->second);
+    g_resolve_other_scale.erase(other);
+  }
   auto it = g_textures.find(texture_va);
   if (it == g_textures.end())
     return;
