@@ -136,6 +136,7 @@ constexpr uint32_t kScanBlock = 0x10000;
 
 using gtav::script::Call;
 using gtav::script::F;
+using gtav::script::Joaat;
 using gtav::script::Load32;
 using gtav::script::Store32;
 
@@ -145,19 +146,6 @@ uint32_t ScratchString(PPCContext& ctx, uint8_t* base, const std::string& text) 
   std::memcpy(base + at, text.data(), n);
   base[at + n] = 0;
   return at;
-}
-
-constexpr uint32_t Joaat(std::string_view s) {
-  uint32_t h = 0;
-  for (char c : s) {
-    h += uint8_t(c >= 'A' && c <= 'Z' ? c + 32 : c);
-    h += h << 10;
-    h ^= h >> 6;
-  }
-  h += h << 3;
-  h ^= h >> 11;
-  h += h << 15;
-  return h;
 }
 
 struct PendingVehicle {
