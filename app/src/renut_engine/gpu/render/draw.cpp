@@ -147,6 +147,9 @@ REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_until_s, 0, "Banjo/Renut",
                      "up to this second (0 = the two frames only); clears are logged with the draws");
 REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_every, 6, "Banjo/Renut",
                      "Diagnostic: the draw log's window takes one frame in this many");
+REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_take, 0, "Banjo/Renut",
+                     "Diagnostic: with banjo_renut_diag_draw_log_s = -1, the draw log takes the next two frames each "
+                     "time this changes (a bench script's set)");
 // katamari-nx (2026-11-24): ComputeViewportSlow's tile rule (the collection screen's columns 2 and 4).
 REXCVAR_DEFINE_BOOL(banjo_renut_tile_screen_viewports, true, "Banjo/Renut",
                     "Renut's renderer, predicated tiling: a draw predicated to one tile whose viewport overlaps that "
@@ -16763,13 +16766,27 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
   return ((color_control >> 4) & 1) == 0;  // alpha to coverage, as MakeKey's
 }
 
+bool DrawLogTakeLocked(uint64_t frame) {
+  static int32_t seen = 0;
+  static uint64_t first_frame = UINT64_MAX;
+  const int32_t take = REXCVAR_GET(banjo_renut_diag_draw_log_take);
+  if (take != seen) {
+    seen = take;
+    first_frame = frame + 1;
+    RGPU_INFO("[drawlog] take {} from frame {}", take, first_frame);
+  }
+  return frame >= first_frame && frame - first_frame <= 1;
+}
+
 // Whether the draw log takes this frame: banjo_renut_diag_draw_log_s seconds after its first call, the next two frames;
 // culdcept-nx (2026-11-19, the battle's end fade, whose second varies from run to run): with
 // banjo_renut_diag_draw_log_until_s past it, one frame in every banjo_renut_diag_draw_log_every up to that second.
 bool DrawLogFrameLocked(uint64_t frame) {
   static const int32_t at = REXCVAR_GET(banjo_renut_diag_draw_log_s);
-  if (at <= 0)
+  if (at == 0)
     return false;
+  if (at < 0)
+    return DrawLogTakeLocked(frame);
   static const int32_t until = REXCVAR_GET(banjo_renut_diag_draw_log_until_s);
   static const uint64_t every = uint64_t(std::max(1, REXCVAR_GET(banjo_renut_diag_draw_log_every)));
   static const auto start = std::chrono::steady_clock::now();
@@ -16862,13 +16879,31 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
   RGPU_INFO("[pstex] ps {:016X}:{}", spec.hash, tex);
 }
 
+uint64_t UsedConstantsHash(const FloatConstants &constants, const u32 used[8]) {
+  u8 bytes[256 * 16];
+  size_t n = 0;
+  for (u32 r = 0; r < 256; ++r) {
+    if ((used[r / 32] >> (r % 32)) & 1) {
+      std::memcpy(bytes + n, constants.Register(r), 16);
+      n += 16;
+    }
+  }
+  return XXH3_64bits(bytes, n);
+}
+
 void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
-             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count) {
+             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count,
+             const GuestDevice &device, const FloatConstants &vs_constants, const u32 *vs_used,
+             const FloatConstants &ps_constants, const u32 *ps_used) {
   static uint32_t ordinal = 0;
   static uint64_t ordinal_frame = 0;
   const uint64_t frame = TextureFrameLocked();
   if (!DrawLogFrameLocked(frame))
     return;
+  const auto *ib = call.indexed && !call.up_indices
+                       ? GuestPtr<const d3d::IndexBuffer>(device.U32(d3d::kDeviceOffsetIndexBuffer))
+                       : nullptr;
+  const u32 index_va = ib ? u32(ib->Address) : 0;
   if (frame != ordinal_frame) {
     ordinal_frame = frame;
     ordinal = 0;
@@ -16882,7 +16917,7 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   RGPU_INFO("[drawlog] frame {} draw {}: vs {:016X} ps {:016X} prim {} count {} -> {} {} inst {}{} target {}x{} fmt {} "
             "x{} depth {} dc {:08X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {}; colour at {:08X}, depth at "
             "{:08X}, guest colour format {} key {:X}; viewport {} {} {} {} scissor {} {} {} {} screen space {}; sref "
-            "{:06X}/{:06X} pk {:016X} edram {:X}/{:X}",  // port 437 (Theft4-NX's U22): the stencil words, front/back, and the key's hash; port 608 (kanelynch-nx): the colour / depth EDRAM bases
+            "{:06X}/{:06X} pk {:016X} edram {:X}/{:X}; mesh {:08X}+{} bv {} world {:016X} vsc {:016X} psc {:016X}",  // port 437 (Theft4-NX's U22): the stencil words, front/back, and the key's hash; port 608 (kanelynch-nx): the colour / depth EDRAM bases
             frame, ordinal++, vs ? vs->hash : 0, ps ? ps->hash : 0, call.primitive, call.count,
             geometry.indexed ? "indices" : "vertices", geometry.indexed ? geometry.index_count : geometry.vertex_count,
             geometry.instance_count, call.tessellation ? " tess" : "", c0 ? c0->width : 0, c0 ? c0->height : 0,
@@ -16892,7 +16927,9 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
             c0 ? int((c0->color_info_word >> 16) & 0xF) : -1, key.reserved,  // ssasr-nx (2026-11-28): 1 = 8_8_8_8_GAMMA
             g_bound.viewport_set ? hv.x : -1.0f, hv.y, hv.width, hv.height, hs.left, hs.top, hs.right, hs.bottom,
             uint32_t(sc.screen_space), key.stencil_ref_mask, key.stencil_ref_mask_bf, XXH3_64bits(&key, sizeof(key)),
-            c0 ? c0->color_info_word & 0xFFF : 0xFFFFu, targets.depth ? targets.depth->color_info_word & 0xFFF : 0xFFFFu);
+            c0 ? c0->color_info_word & 0xFFF : 0xFFFFu, targets.depth ? targets.depth->color_info_word & 0xFFF : 0xFFFFu,
+            index_va, call.start_index, call.base_vertex, XXH3_64bits(vs_constants.Register(0), 64),
+            UsedConstantsHash(vs_constants, vs_used), UsedConstantsHash(ps_constants, ps_used));
 }
 
 #if defined(PLUME_DEKO3D)
@@ -18435,7 +18472,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       Config c;
       c.on = REXCVAR_GET(banjo_renut_fast_draw) && REXCVAR_GET(banjo_renut_persistent_shared) &&
              REXCVAR_GET(banjo_renut_fetch_data_unread) && REXCVAR_GET(banjo_renut_chain_reuse);
-      c.draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) || REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0 ||
+      c.draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) || REXCVAR_GET(banjo_renut_diag_draw_log_s) != 0 ||
                    !REXCVAR_GET(renut_diag_ps_constants).empty();  // port 444: LogPsConstants is the full path's
       c.census = REXCVAR_GET(banjo_renut_diag_fast_census) || UnleashedCensusOn();
       c.verify = REXCVAR_GET(banjo_renut_fast_draw_verify);
@@ -24692,14 +24729,15 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   }
   // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_lean_diagnostics): the draw log's check once, not a call per draw.
   static const bool draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) ||
-                               REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0 ||
+                               REXCVAR_GET(banjo_renut_diag_draw_log_s) != 0 ||
                                !REXCVAR_GET(banjo_renut_diag_skip_shaders).empty();
   // Port 444 (renut_diag_ps_constants): before the skip below, so a skipped shader's constants are still logged.
   static const bool ps_constants_log = !REXCVAR_GET(renut_diag_ps_constants).empty();
   if (ps_constants_log) [[unlikely]]
     LogPsConstants(ps, ps_constants, sc, draw_fetches.f, device);
   if (draw_log) {
-    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count);
+    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count, device, vs_constants, vs_used, ps_constants,
+            ps_used);
     if (DiagSkipShaders(vs ? vs->hash : 0, ps ? ps->hash : 0)) [[unlikely]]
       return true;  // ssasr-nx (2026-11-28): banjo_renut_diag_skip_shaders
   }
