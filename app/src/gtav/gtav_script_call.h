@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstdint>
 #include <initializer_list>
+#include <string_view>
 
 namespace gtav::script {
 
@@ -42,5 +43,18 @@ inline uint32_t Call(PPCContext& ctx, uint8_t* base, Handler fn, std::initialize
 }
 
 inline uint32_t F(float v) { return std::bit_cast<uint32_t>(v); }
+
+constexpr uint32_t Joaat(std::string_view s) {
+  uint32_t h = 0;
+  for (char c : s) {
+    h += uint8_t(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    h += h << 10;
+    h ^= h >> 6;
+  }
+  h += h << 3;
+  h ^= h >> 11;
+  h += h << 15;
+  return h;
+}
 
 }  // namespace gtav::script

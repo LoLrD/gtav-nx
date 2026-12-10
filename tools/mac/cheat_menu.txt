@@ -1,0 +1,202 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 195 -933 31 351
+wait 3
+settle 20
+threads cheat_controller
+dumpscript cheat_controller
+state
+mark menu
+key F8
+wait 1
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key ENTER
+wait 2
+key RIGHT
+wait 0.3
+key ENTER
+wait 2
+key DOWN
+wait 0.3
+key ENTER
+wait 2
+clip menu_cheats 1
+wait 1
+key PAGEDOWN
+wait 1
+clip menu_achievements 1
+wait 1
+key PAGEUP
+wait 0.3
+key UP
+wait 0.3
+key UP
+wait 0.3
+key UP
+wait 0.3
+key UP
+wait 0.3
+key RIGHT
+wait 1
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key RIGHT
+wait 0.3
+key ENTER
+wait 4
+key ESCAPE
+wait 2
+state
+mark codes
+code ABILITY
+wait 1.8
+code FAST_RUN
+wait 1.8
+code FAST_SWIM
+wait 1.8
+code SUPER_JUMP
+wait 1.8
+code PARACHUTE
+wait 1.8
+code DRUNK
+wait 1.8
+code DRUNK
+wait 1.8
+code EXPLOSIVE_AMMO
+wait 1.8
+code FLAMING_BULLETS
+wait 1.8
+code EXPLOSIVE_MELEE
+wait 1.8
+code SLOWMO_AIM
+wait 1.8
+code WANTED_UP
+wait 1.8
+state
+code WANTED_DOWN
+wait 1.8
+code WEATHER
+wait 1.8
+code SLOWMO
+wait 1.8
+code SLOWMO
+wait 1.8
+code SLOWMO
+wait 1.8
+code SLOWMO
+wait 1.8
+code MOON_GRAVITY
+wait 1.8
+code SLIDEY_CARS
+wait 1.8
+code BUZZARD
+wait 1.8
+code COMET
+wait 1.8
+code SANCHEZ
+wait 1.8
+code TRASHMASTER
+wait 1.8
+code LIMO
+wait 1.8
+code STUNT_PLANE
+wait 1.8
+code CADDY
+wait 1.8
+code RAPID_GT
+wait 1.8
+code DUSTER
+wait 1.8
+code PCJ600
+wait 1.8
+code BMX
+wait 1.8
+mark natives
+state
+repair
+wait 1
+setwaypoint 711 1198
+wait 1
+waypoint
+wait 4
+pos
+go -852.4 160.0 65.6
+wait 2.5
+pos
+go 7.9 548.1 175.5
+wait 2.5
+pos
+go 1985.7 3812.2 32.2
+wait 2.5
+pos
+go -1336.0 -3044.0 13.9
+wait 2.5
+pos
+go -1670.7 -1125.0 13.0
+wait 2.5
+pos
+go 127.4 -1307.7 29.2
+wait 2.5
+pos
+go 338.2 -2715.9 38.5
+wait 2.5
+pos
+go 425.4 5614.3 766.5
+wait 2.5
+pos
+go -2047.4 3132.1 32.8
+wait 2.5
+pos
+go 1747.0 3273.7 41.1
+wait 2.5
+pos
+go 2121.7 4796.3 41.1
+wait 2.5
+pos
+go 2354.0 1830.3 101.1
+wait 2.5
+pos
+go -3192.6 1100.0 20.2
+wait 2.5
+pos
+spawn ADDER
+wait 3
+repair
+money 100000
+hour 22
+freezetime 1
+wait 1
+weathergame
+wanted
+neverwanted 1
+ammo 1
+wait 1
+state
+code SKYFALL
+wait 3
+pos
+quit

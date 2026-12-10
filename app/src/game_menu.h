@@ -67,6 +67,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
     bool always_in_file = true;    // one of the player's file's keys; else written only when not the default
     bool apply_on_close = false;   // live, but taken when the menu closes (a heavy change: the render targets)
     bool action = false;
+    bool instant = false;
     std::vector<Choice> choices;
     int value = 0;                 // the choice shown (-1: a value of the file's that is none of them, `custom`)
     int running = 0;               // the choice the game runs with (a * setting's value at start)
@@ -93,6 +94,8 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   void Relabel();          // the rows' texts again in the menu's language
   rex::system::AchievementManager* Achievements() const;
   int RowCount() const;
+  int TabCount() const;
+  void Run(Setting& s);
 
   void DrawTabs(float width);
   void DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player);
@@ -127,6 +130,11 @@ using GameMenuRowsHook = void (*)(std::vector<GameMenuDialog::Setting>& settings
 void SetGameMenuRows(GameMenuRowsHook hook);
 using GameMenuCommandHook = void (*)(const std::string& command);
 void SetGameMenuCommand(GameMenuCommandHook hook);
+struct GameMenuTab {
+  std::string name, keys;
+};
+using GameMenuTabHook = GameMenuTab (*)(int language_row);
+void SetGameMenuTab(GameMenuTabHook hook);
 // The menu's own text (game_menu_text.h's MenuText ids: On, Off, System ...) in the menu's language.
 const char* GameMenuText(int id);
 // The Settings tab's rows as the menu makes them in a language row (game hook included), for a check without the UI.
