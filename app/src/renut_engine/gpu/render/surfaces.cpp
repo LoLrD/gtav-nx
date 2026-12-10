@@ -23,6 +23,7 @@
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/graphics_options.h"
 #include "renut_engine/gpu/render/textures.h"
+#include "renut_engine/gpu/render/ui_scale.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/guest/widescreen.h"
 #include "renut_engine/gpu/log.h"
@@ -313,6 +314,7 @@ void RetireTarget(HostSurface &surface) {
   surface.stencil_used = false;
   ++g_surface_epoch;
   ForgetFramebuffers(&surface);
+  UiScaleForgetTargetLocked(&surface);
   if (surface.sample_slot != UINT32_MAX)
     Video::FreeTextureSlotLocked(surface.sample_slot);
   surface.sample_slot = UINT32_MAX;
