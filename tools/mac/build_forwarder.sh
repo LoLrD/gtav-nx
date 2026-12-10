@@ -8,8 +8,10 @@ HBLOADER_URL="https://github.com/switchbrew/nx-hbloader.git"
 HBLOADER_COMMIT="82b95122c5ae8dc059bf23893ba7623c72c86773"
 SRC="$ROOT/out/forwarder/nx-hbloader"
 
-docker info > /dev/null 2>&1 || { echo "the Docker daemon is not running" >&2; exit 1; }
-docker image inspect "$IMAGE" > /dev/null 2>&1 || { echo "no Docker image $IMAGE: run tools/mac/build_switch.sh first" >&2; exit 1; }
+if [ -z "${IN_BUILD_IMAGE:-}" ]; then
+  docker info > /dev/null 2>&1 || { echo "the Docker daemon is not running" >&2; exit 1; }
+  docker image inspect "$IMAGE" > /dev/null 2>&1 || { echo "no Docker image $IMAGE: run tools/mac/build_switch.sh first" >&2; exit 1; }
+fi
 
 if [[ ! -d "$SRC/.git" ]]; then
   mkdir -p "$(dirname "$SRC")"
@@ -38,5 +40,9 @@ for old, new in edits:
 open(path, "w").write(text)
 PY
 
-docker run --rm -v "$ROOT:$ROOT" -w "$SRC" "$IMAGE" make -j4 > /dev/null
+if [ -n "${IN_BUILD_IMAGE:-}" ]; then
+  make -C "$SRC" -j4 > /dev/null
+else
+  docker run --rm -v "$ROOT:$ROOT" -w "$SRC" "$IMAGE" make -j4 > /dev/null
+fi
 "${PYTHON:-python3}" "$ROOT/tools/switch/build_forwarder.py" --loader "$SRC/hbl.nso" "$@"
