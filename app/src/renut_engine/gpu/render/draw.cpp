@@ -3635,18 +3635,12 @@ void UiDepthReport() {
               double(u.strip_px) / 1e6, u.completed, u.cleared, u.lost);
   }
 }
-REXCVAR_DEFINE_BOOL(gtav_renut_ui_depth_scene, true, "GTAV/Renut",
-                    "After the composite, a draw or clear whose colour target is at the 3D image's scale (the phone's "
-                    "own target) with the UI depth target bound uses the scene's depth target, at its colour's scale: "
-                    "the clear clears both, and the depth such a draw writes goes into the UI depth target (its nearest "
-                    "texels) before that is used again. false: the UI depth target at the display's scale under the "
-                    "colour at the 3D image's, whose depth test reads other pixels (the phone's case drawn see-through)");
 struct UiDepthLag {
   HostSurface *ui = nullptr, *scene = nullptr;
   plume::RenderRect rect{0, 0, 0, 0};
 } g_ui_lag;
 HostSurface *UiDepthSceneForLocked(const Targets &t) {
-  if (!t.depth || !t.color_count || !REXCVAR_GET(gtav_renut_ui_depth_scene))
+  if (!t.depth || !t.color_count)
     return nullptr;
   HostSurface *scene = UiDepthSceneLocked(t.depth);
   return scene && scene->scale == t.scale ? scene : nullptr;
