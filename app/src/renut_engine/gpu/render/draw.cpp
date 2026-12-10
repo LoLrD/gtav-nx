@@ -24387,6 +24387,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     CountReuse(3, reused);  // banjo-nx (2026-10-23)
   if (reused) {
     key = reuse.key;
+    key.sample_mask = SampleMaskSpec(device, ps, targets);
     if (reuse_verify) {
       PipelineKey made = MakeKey(device, vs, ps, declaration, targets, call.primitive, geometry.per_instance,
                                  sc.booleans, sc.alpha_test_func, fetch_spec);
