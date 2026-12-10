@@ -1378,6 +1378,7 @@ const char *AbName(int target) {
   case 283: return "GTA V: Begin*Vertices draws of one state joined into one strip with restarts (gtav_renut_up_merge)";
   case 284: return "GTA V: a whole alias clear takes a resolve left in the image (gtav_renut_alias_clear_take)";
   case 285: return "GTA V: an overwritten resolve left in the image dropped (gtav_renut_resolve_drop_overwritten)";
+  case 286: return "GTA V: draw distance and sun shadow reach (gtav_lod_scale, gtav_shadow_cascade_scale)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
   case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";

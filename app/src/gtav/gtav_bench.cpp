@@ -692,6 +692,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   g_next_step = now + std::chrono::milliseconds(4);
   gtav::ApplyDensity(ctx, base);
   gtav::ApplyAmbientTraffic(ctx, base);
+  gtav::ApplyDrawDistance(ctx, base);
   if (g_timescale > 0.0f) Call(ctx, base, sub_82C86EE8, {F(g_timescale)});
   if (now < g_next_check) {
     g_busy = false;
