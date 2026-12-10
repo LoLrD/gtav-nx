@@ -1073,7 +1073,7 @@ std::atomic<uint64_t> g_resolves_skipped[2];  // banjo_renut_resolve_skip (2026-
 std::atomic<uint64_t> g_words_lazy[3];  // banjo_renut_depth_words_lazy: not written, written late, read stale
 std::atomic<uint64_t> g_handover[10];   // banjo_deko3d_depth_handover (CountHandOver); [6] h4's binds that kept it,
 std::atomic<uint64_t> g_color_handover[10];  // kameo-nx (2026-11-03): CountColorHandOver
-constexpr int kHandOverSites = 16;
+constexpr int kHandOverSites = 17;
 std::atomic<uint64_t> g_color_handover_site[kHandOverSites];
 std::atomic<uint64_t> g_color_not_left[5];   // kameo-nx (2026-11-03): CountColorNotLeft
                                         // [7-9] drawn after all by: a depth-writing draw's bind, a sample while bound, other
@@ -2038,18 +2038,25 @@ void StatsGameFrame() {
                 g_color_not_left[0].exchange(0, std::memory_order_relaxed), g_color_not_left[1].exchange(0, std::memory_order_relaxed),
                 g_color_not_left[2].exchange(0, std::memory_order_relaxed), g_color_not_left[3].exchange(0, std::memory_order_relaxed),
                 g_color_not_left[4].exchange(0, std::memory_order_relaxed));
-    static constexpr const char *kSiteNames[kHandOverSites] = {
+    static constexpr const char *kSiteNames[14] = {
         "bind", "UI depth", "EDRAM inherit", "last tile", "sample grid", "EDRAM carry", "full-screen take", "draw",
-        "depth clear", "colour clear", "depth restore", "view sync", "32bpp view sync", "whole write",
-        "alias clear (A/B 284)", "dropped, overwritten (A/B 285)"};
+        "depth clear", "colour clear", "depth restore", "view sync", "32bpp view sync", "whole write"};
     std::string sites;
-    for (int i = 0; i < kHandOverSites; ++i)
+    for (int i = 0; i < 14; ++i)
       if (const uint64_t n = g_color_handover_site[i].exchange(0, std::memory_order_relaxed))
         sites += fmt::format(" {} {},", kSiteNames[i], n);
     if (!sites.empty()) {
       sites.pop_back();
       REXLOG_INFO("[renut] colour hand-over drawn after all for other, by place:{}", sites);
     }
+    const uint64_t alias_takes = g_color_handover_site[16].exchange(0, std::memory_order_relaxed);
+    const uint64_t alias_drawn = g_color_handover_site[14].exchange(0, std::memory_order_relaxed);
+    const uint64_t dropped = g_color_handover_site[15].exchange(0, std::memory_order_relaxed);
+    if (alias_takes || alias_drawn || dropped)
+      REXLOG_INFO("[renut] colour hand-over, GTA V: whole alias clears took {} images and drew {} out "
+                  "(gtav_renut_alias_clear_take, A/B 284); {} overwritten hand-overs dropped "
+                  "(gtav_renut_resolve_drop_overwritten, A/B 285)",
+                  alias_takes, alias_drawn, dropped);
   }
   // The generated code's self-checks (their "[verify]" line and any DIFFERENCE): banjo-nx's renderer reports them
   // in its own 10 s report; with Renut's renderer nobody did (package 27).

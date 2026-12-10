@@ -3409,11 +3409,11 @@ inline void PingPongNoteDrawWrite(HostSurface *c) {
 }
 // banjo-nx (2026-10-28, GPU block, diagnostic): why the next MaterialiseLocked draws (the hand-over line's causes): 7 a
 // bind for a draw writing depth or stencil, 8 a draw sampling it with its target bound, 9 other.
-REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_take, true, "GTAV/Renut",
+REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_take, false, "GTAV/Renut",
                     "GTA V (lp3-nx's F1): a clear of a whole EDRAM alias whose image holds a resolve left in it lets "
                     "that resolve's destination take the image (the clear writes it whole) instead of drawing the copy "
                     "out first. deko3d's colour hand-over only. A/B 284. Live");
-REXCVAR_DEFINE_BOOL(gtav_renut_resolve_drop_overwritten, true, "GTAV/Renut",
+REXCVAR_DEFINE_BOOL(gtav_renut_resolve_drop_overwritten, false, "GTAV/Renut",
                     "GTA V (lp3-nx's F4): a resolve that writes its whole destination, which holds an earlier resolve of "
                     "the same source still left in the source's image, drops that one instead of drawing it out first "
                     "(the view sync before the resolve would): its content is replaced and nothing reads it between. "
@@ -27910,7 +27910,10 @@ void DepthHandOverBeforeBindLocked(HostSurface *surface, const plume::RenderRect
   for (HostTexture *d : holders)
     if (d != taker)
       MaterialiseLocked(*d, false);
-  if (taker && !TakeImageLocked(*taker, *surface)) {
+  const bool took = taker && TakeImageLocked(*taker, *surface);
+  if (took && g_materialise_site == 14)
+    banjo::renut_gpu::CountColorHandOverSite(16);
+  if (taker && !took) {
     MaterialiseLocked(*taker, false);
   } else if (taker && cover_draw && taker->held && taker->held->texture && surface->texture) {
     // ssasr-nx (2026-11-28, ssasr_handover_pingpong): the target's pixels outside the drawn rect, from the image it gave.
@@ -30318,6 +30321,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
       // Port 507 (gears_fused_fp10_resolve, off): a 2_10_10_10 view whose newer 7e3 view is encoded straight into dest
       // below is not carried first (never while a frame capture records the carried source).
       HostSurface *fused_from = S4CaptureActive() ? nullptr : FusedEncodeSourceLocked(surface, dest, dest_level, dest_slice);
+      bool dropped_overwritten = false;
       if (dest->handed_from == surface && dest_level == 0 && dest_slice == 0 &&
           REXCVAR_GET(gtav_renut_resolve_drop_overwritten) && banjo::renut_gpu::g_ab_off_plain != 285) [[unlikely]] {
         ClearRect whole;
@@ -30331,7 +30335,15 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
             !dest->stacked && ResolveCopyPossible(surface, dest)) {
           UnhandLocked(*dest);
           dest->resolve_signature = 0;
+          dropped_overwritten = true;
           banjo::renut_gpu::CountColorHandOverSite(15);
+          static u32 drops_logged = 0;
+          if (drops_logged < 16) {
+            ++drops_logged;
+            RGPU_INFO("[renut] resolve of {:08X} {}x{} into {:08X} {}x{} dropped the hand-over it overwrites "
+                      "(gtav_renut_resolve_drop_overwritten)",
+                      surface->guest_va, surface->width, surface->height, dest->guest_va, dest->width, dest->height);
+          }
         }
       }
       if (!fused_from)
