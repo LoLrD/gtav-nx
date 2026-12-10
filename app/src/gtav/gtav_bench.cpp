@@ -110,6 +110,7 @@ REX_EXTERN(sub_82CF1818);
 REX_EXTERN(sub_82CF1930);
 REX_EXTERN(sub_82C83480);
 REX_EXTERN(sub_82C835D8);
+REX_EXTERN(sub_82C828C0);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
@@ -175,6 +176,7 @@ struct PendingPress {
   std::chrono::steady_clock::time_point until{};
 };
 PendingPress g_press;
+std::chrono::steady_clock::time_point g_wheel_until{};
 
 void ForcePress(PPCContext& ctx, uint8_t* base, gtav::script::Handler original) {
   const uint32_t call = ctx.r3.u32;
@@ -688,6 +690,12 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     Call(ctx, base, sub_82CF1930, {at});
     REXLOG_INFO("[controls] phone {}: at {:.2f} {:.2f} {:.2f}", what, std::bit_cast<float>(Load32(base, at)),
                 std::bit_cast<float>(Load32(base, at + 4)), std::bit_cast<float>(Load32(base, at + 8)));
+  } else if (cmd == "wheel") {
+    double seconds = 3.0;
+    in >> seconds;
+    g_wheel_until = std::chrono::steady_clock::now() +
+                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
+    REXLOG_INFO("[controls] wheel for {:.1f} s", seconds);
   } else if (cmd == "menu") {
     std::string name;
     in >> name;
@@ -834,6 +842,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   gtav::ApplyAmbientTraffic(ctx, base);
   gtav::ApplyDrawDistance(ctx, base);
   if (g_timescale > 0.0f) Call(ctx, base, sub_82C86EE8, {F(g_timescale)});
+  if (now < g_wheel_until) Call(ctx, base, sub_82C828C0, {1});
   if (now < g_next_check) {
     g_busy = false;
     return;
