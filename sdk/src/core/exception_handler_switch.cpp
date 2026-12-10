@@ -226,7 +226,7 @@ static_assert(REX_EXC_SLOTS == 8, "the assembly compares against 8 by hand");
  * the frame and the live registers to __nx_exceptiondump, and return from the kernel to
  * RexExceptionReturnEntry on the exception stack with x0 pointing to the dump.
  */
-__asm__(".text\n"
+__asm__(".section .text.rex_exception_entry,\"ax\",%progbits\n"
         ".balign 4\n"
         ".global __libnx_exception_entry\n"
         ".type __libnx_exception_entry, %function\n"
@@ -475,7 +475,7 @@ __asm__(".text\n"
         ".Lrex_exc_abort:\n"
         "    mov  w0, #0xf801\n"
         ".Lrex_exc_end:\n"
-        "    bl   svcReturnFromException\n"
+        "    svc  #0x28\n"
         "    b    .\n"
         ".size __libnx_exception_entry, .-__libnx_exception_entry\n"
         "\n"
