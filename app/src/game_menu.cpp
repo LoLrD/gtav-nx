@@ -75,6 +75,8 @@ static GameMenuRowsHook g_game_rows = nullptr;
 void SetGameMenuRows(GameMenuRowsHook hook) { g_game_rows = hook; }
 static GameMenuCommandHook g_game_command = nullptr;
 void SetGameMenuCommand(GameMenuCommandHook hook) { g_game_command = hook; }
+static GameMenuTabHook g_game_tab = nullptr;
+void SetGameMenuTab(GameMenuTabHook hook) { g_game_tab = hook; }
 
 namespace {
 
@@ -648,6 +650,7 @@ bool Pressed(ImGuiKey a, ImGuiKey b = ImGuiKey_None, ImGuiKey c = ImGuiKey_None,
 
 // The tabs' names in the menu's language (DrawTabs).
 std::string TabName(int i) {
+  if (i == 0 && g_game_tab) return g_game_tab(g_lang).name;
   if (i == 0) return Tr(T_TAB_SETTINGS);
   if (i == 1) return Tr(T_TAB_ACHIEVEMENTS);
   return TrD(T_TAB_CONTROLS, i - 1);
@@ -852,8 +855,8 @@ void GameMenuDialog::LoadValues() {
     if (s.key == kResetKey)
       return;
     if (s.action) {
-      s.value = s.default_choice;
-      s.dirty = false;
+      if (!loaded_)
+        s.value = s.default_choice;
       return;
     }
     // A * setting keeps what was chosen for the next start; the others show what the game runs with now.
@@ -890,6 +893,8 @@ void GameMenuDialog::Change(Setting& s, int step) {
   if (n == 0)
     return;
   s.value = s.value < 0 ? (step > 0 ? 0 : n - 1) : (s.value + step % n + n) % n;
+  if (s.action && !s.instant)
+    return;
   s.dirty = true;
   if (!s.apply_on_close)
     Apply(s);
@@ -897,7 +902,7 @@ void GameMenuDialog::Change(Setting& s, int step) {
 
 void GameMenuDialog::Apply(Setting& s) {
   if (s.action) {
-    if (g_game_command && s.value >= 0 && s.value != s.default_choice)
+    if (g_game_command && s.value >= 0 && !s.choices[size_t(s.value)].raw.empty())
       g_game_command(s.choices[size_t(s.value)].raw);
     return;
   }
@@ -975,6 +980,15 @@ bool GameMenuDialog::AnyButtonDown() const {
   return false;
 }
 
+void GameMenuDialog::Run(Setting& s) {
+  if (s.action && !s.instant)
+    Apply(s);
+  else
+    Change(s, +1);
+}
+
+int GameMenuDialog::TabCount() const { return g_game_tab ? 2 : kTabCount; }
+
 int GameMenuDialog::RowCount() const {
   if (tab_ == kSettings)
     return int(settings_.size());
@@ -1026,9 +1040,9 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       return;
     }
     if (Pressed(ImGuiKey_GamepadL1, ImGuiKey_PageUp, ImGuiKey_None, false))
-      tab_ = (tab_ + kTabCount - 1) % kTabCount;
+      tab_ = (tab_ + TabCount() - 1) % TabCount();
     if (Pressed(ImGuiKey_GamepadR1, ImGuiKey_PageDown, ImGuiKey_None, false))
-      tab_ = (tab_ + 1) % kTabCount;
+      tab_ = (tab_ + 1) % TabCount();
     const int rows = RowCount();
     int& row = row_[tab_];
     if (rows > 0) {
@@ -1047,9 +1061,10 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
         const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
         if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
           Change(s, -1);
-        if (Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow) ||
-            Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
+        if (Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow))
           Change(s, +1);
+        if (Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
+          Run(s);
       }
     }
   }
@@ -1139,7 +1154,7 @@ void GameMenuDialog::DrawTabs(float width) {
   float sep = font * 1.1f, pad = font * 0.45f;
   auto total_of = [&](ImFont* f, float size, float s) {
     float total = 0.0f;
-    for (int i = 0; i < kTabCount; ++i)
+    for (int i = 0; i < TabCount(); ++i)
       total += f->CalcTextSizeA(size, FLT_MAX, 0.0f, TabName(i).c_str()).x + (i ? s : 0.0f);
     return total;
   };
@@ -1151,7 +1166,7 @@ void GameMenuDialog::DrawTabs(float width) {
   }
   const float total = total_of(tab_font, tab_size, sep);
   float x = origin.x + hint_w + font * 0.6f + std::max(0.0f, (room - total) * 0.5f);
-  for (int i = 0; i < kTabCount; ++i) {
+  for (int i = 0; i < TabCount(); ++i) {
     if (i) {
       const ImVec2 bar(x + sep * 0.5f, origin.y + height * 0.22f);
       dl->AddLine(bar, ImVec2(bar.x, origin.y + height * 0.78f), U32(kAccentDim), 2.0f);
@@ -1211,8 +1226,10 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
       const float mx = ImGui::GetIO().MousePos.x - p.x;
       if (s.key != kResetKey && mx >= value_x && mx < value_x + arrow_w)
         Change(s, -1);
-      else if (mx >= value_x + value_w - arrow_w || (sel && mx >= value_x) || s.key == kResetKey)
+      else if (mx >= value_x + value_w - arrow_w || s.key == kResetKey)
         Change(s, +1);
+      else if (sel && mx >= value_x)
+        Run(s);
       selected = int(i);
     }
     if (sel && scroll_to_row_) {
@@ -1379,6 +1396,17 @@ namespace {
 #define kNote Tr(F_NOTE)
 #define kKeysList Tr(F_KEYS)
 #define kKeysScroll Tr(F_KEYS_SCROLL)
+
+std::string KeysOf(int tab) {
+  if (tab == 1)
+    return kKeysScroll;
+  if (tab == 0 && g_game_tab) {
+    std::string keys = g_game_tab(g_lang).keys;
+    if (!keys.empty())
+      return keys;
+  }
+  return kKeysList;
+}
 }  // namespace
 
 // The chosen row's help (and whether it is the four-core warning).
@@ -1409,8 +1437,9 @@ float GameMenuDialog::FooterHeight(float width) const {
         help_h = std::max(help_h, TextSize(s.help.c_str(), width - font * 0.6f).y + g_text_size * 0.3f);
   };
   taller(settings_);
-  taller(controls_[0]);
-  const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
+  if (!g_game_tab)
+    taller(controls_[0]);
+  const bool one_line = TextSize(kNote).x + TextSize(KeysOf(0).c_str()).x + font * 1.5f <= width;
   return font * 0.55f + help_h + line * (one_line ? 1.0f : 2.0f);
 }
 
@@ -1431,9 +1460,11 @@ void GameMenuDialog::DrawFooter(float height) {
     dl->AddText(g_text_font, g_text_size, ImVec2(p.x + font * 0.3f, p.y + font * 0.45f),
                 U32(warning ? kWarn : kTextDim), help->c_str(), nullptr, width - font * 0.6f);
   // The * note and the buttons, at the bottom.
-  const char* keys = tab_ == kAchievements ? kKeysScroll : kKeysList;
-  const bool note = tab_ == kSettings;
-  const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
+  const std::string keys_text = KeysOf(tab_);
+  const char* keys = keys_text.c_str();
+  const bool note = tab_ == kSettings &&
+                    std::any_of(settings_.begin(), settings_.end(), [](const Setting& s) { return s.restart; });
+  const bool one_line = TextSize(kNote).x + TextSize(KeysOf(0).c_str()).x + font * 1.5f <= width;
   const float keys_y = p.y + height - line + (line - g_text_size) * 0.5f;
   dl->AddText(g_text_font, g_text_size, ImVec2(p.x + width - TextSize(keys).x - font * 0.3f, keys_y), U32(kTextDim),
               keys);
