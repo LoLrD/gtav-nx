@@ -2504,14 +2504,14 @@ bool PhysicalHeap::AllocSystemHeap(uint32_t size, uint32_t alignment, uint32_t a
 bool PhysicalHeap::Decommit(uint32_t address, uint32_t size) {
   auto global_lock = global_critical_region_.Acquire();
 
-  uint32_t parent_address = GetPhysicalAddress(address);
-  if (!parent_heap_->Decommit(parent_address, size)) {
+  // Not caring about the contents anymore.
+  TriggerCallbacks(global_critical_region_.Acquire(), address, size, true, true);
+
+  std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
+  if (!parent_heap_->Decommit(GetPhysicalAddress(address), size)) {
     REXSYS_ERROR("PhysicalHeap::Decommit failed due to parent heap failure");
     return false;
   }
-
-  // Not caring about the contents anymore.
-  TriggerCallbacks(std::move(global_lock), address, size, true, true);
 
   return BaseHeap::Decommit(address, size);
 }
@@ -2519,11 +2519,7 @@ bool PhysicalHeap::Decommit(uint32_t address, uint32_t size) {
 bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
   auto global_lock = global_critical_region_.Acquire();
 
-  uint32_t parent_base_address = GetPhysicalAddress(base_address);
-  if (!parent_heap_->Release(parent_base_address, out_region_size)) {
-    REXSYS_ERROR("PhysicalHeap::Release failed due to parent heap failure");
-    return false;
-  }
+  const uint32_t parent_base_address = GetPhysicalAddress(base_address);
 
   // Must invalidate here because the range being released may be reused in
   // another mapping of physical memory - but callback flags are set in each
@@ -2533,9 +2529,18 @@ bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
   // state of the allocator as of February 24th, 2020). If memory is invalidated
   // in Alloc instead, Alloc won't be aware of callbacks enabled in other heaps,
   // thus callback handlers will keep considering this range valid forever.
+  HeapAllocationInfo parent_info{};
   uint32_t region_size;
-  if (QuerySize(base_address, &region_size)) {
-    TriggerCallbacks(std::move(global_lock), base_address, region_size, true, true);
+  if (parent_heap_->QueryRegionInfo(parent_base_address, &parent_info) && parent_info.state &&
+      parent_info.allocation_base == (parent_base_address & ~(parent_heap_->page_size() - 1)) &&
+      QuerySize(base_address, &region_size)) {
+    TriggerCallbacks(global_critical_region_.Acquire(), base_address, region_size, true, true);
+  }
+
+  std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
+  if (!parent_heap_->Release(parent_base_address, out_region_size)) {
+    REXSYS_ERROR("PhysicalHeap::Release failed due to parent heap failure");
+    return false;
   }
 
   return BaseHeap::Release(base_address, out_region_size);
@@ -2548,9 +2553,10 @@ bool PhysicalHeap::Protect(uint32_t address, uint32_t size, uint32_t protect,
   // Only invalidate if making writable again, for simplicity - not when simply
   // marking some range as immutable, for instance.
   if (protect & memory::kMemoryProtectWrite) {
-    TriggerCallbacks(std::move(global_lock), address, size, true, true, false);
+    TriggerCallbacks(global_critical_region_.Acquire(), address, size, true, true, false);
   }
 
+  std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
   if (!parent_heap_->Protect(GetPhysicalAddress(address), size, protect, old_protect)) {
     REXSYS_ERROR("PhysicalHeap::Protect failed due to parent heap failure");
     return false;
