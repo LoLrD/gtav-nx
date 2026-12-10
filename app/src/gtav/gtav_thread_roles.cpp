@@ -25,8 +25,41 @@ namespace banjo::renut_gpu {
 extern std::atomic<int> g_ab_off;
 }
 
+REXCVAR_DECLARE(bool, thread_semaphore_wake_one);
+#if REX_PLATFORM_SWITCH
+REXCVAR_DECLARE(bool, switch_yield_wake_on_progress);
+REXCVAR_DECLARE(int32_t, switch_yield_spin);
+REXCVAR_DECLARE(int32_t, switch_yield_backoff_us);
+#endif
+extern "C" void RexSetCriticalSectionSpin(int32_t spin);
+extern "C" int32_t RexGetCriticalSectionSpin();
+
 namespace {
 constexpr int kAbSemaphoreAddress = 274;
+constexpr int kAbWakeOnProgress = 276;
+constexpr int kAbYieldSpin = 277;
+constexpr int kAbBackoff = 278;
+constexpr int kAbWakeOne = 279;
+constexpr int kAbCritSecSpin = 281;
+
+void ApplyWaitHalves(int off) {
+  static int applied = -1;
+  if (off == applied)
+    return;
+  applied = off;
+  static const bool wake_one = REXCVAR_GET(thread_semaphore_wake_one);
+  static const int32_t critsec_spin = RexGetCriticalSectionSpin();
+  REXCVAR_SET(thread_semaphore_wake_one, off == kAbWakeOne ? true : wake_one);
+  RexSetCriticalSectionSpin(off == kAbCritSecSpin ? 0 : critsec_spin);
+#if REX_PLATFORM_SWITCH
+  static const bool wake_on_progress = REXCVAR_GET(switch_yield_wake_on_progress);
+  static const int32_t spin = REXCVAR_GET(switch_yield_spin);
+  static const int32_t backoff_us = REXCVAR_GET(switch_yield_backoff_us);
+  REXCVAR_SET(switch_yield_wake_on_progress, off == kAbWakeOnProgress ? false : wake_on_progress);
+  REXCVAR_SET(switch_yield_spin, off == kAbYieldSpin ? 0 : spin);
+  REXCVAR_SET(switch_yield_backoff_us, off == kAbBackoff ? 100 : backoff_us);
+#endif
+}
 }
 
 REXCVAR_DEFINE_BOOL(gtav_thread_roles, true, "GTAV",
@@ -162,8 +195,9 @@ namespace gtav {
 void TickThreadRoles() {
   using clock = std::chrono::steady_clock;
   static clock::time_point next_scan{};
-  rex::thread::g_semaphore_address_wait_off.store(
-      banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) == kAbSemaphoreAddress, std::memory_order_relaxed);
+  const int off = banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed);
+  rex::thread::g_semaphore_address_wait_off.store(off == kAbSemaphoreAddress, std::memory_order_relaxed);
+  ApplyWaitHalves(off);
 
   const clock::time_point now = clock::now();
   const bool added = g_added.exchange(false, std::memory_order_acq_rel);
