@@ -208,6 +208,10 @@ REX_EXTERN(sub_8341DAA0);
 REX_EXTERN(sub_834206A8);
 REX_EXTERN(sub_83420D18);
 
+namespace banjo::renut_gpu {
+extern std::atomic<int> g_ab_off;
+}
+
 REXCVAR_DECLARE(bool, gtav_job_progress_wake);
 extern "C" void RexProgressBump();
 
@@ -485,6 +489,8 @@ inline void Store64At(uint8_t* base, uint32_t a, uint64_t v) {
   std::memcpy(Host(base, a), &v, 8);
 }
 
+constexpr int kAbConstantsSame = 275;
+
 struct ConstantsStats {
   std::atomic<uint64_t> calls{0}, registers{0}, unchanged{0}, marks{0}, kept{0};
   std::atomic<int64_t> logged_at{0};
@@ -502,7 +508,7 @@ void NoteConstants(uint32_t registers, uint32_t marks, uint32_t kept) {
   if (now - last < 10 || !g_consts.logged_at.compare_exchange_strong(last, now))
     return;
   REXLOG_INFO("[native-rewrites] shader constants, 10 s: {} writes of {} registers, {} with nothing new (not "
-              "written), {} of {} group marks kept (gtav_nr_d3d_consts)",
+              "written), {} of {} group marks kept (A/B 275)",
               g_consts.calls.exchange(0), g_consts.registers.exchange(0), g_consts.unchanged.exchange(0),
               g_consts.kept.exchange(0), g_consts.marks.exchange(0));
 }
@@ -561,7 +567,7 @@ void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, ui
     return;
   }
   uint64_t mark = ctx.r7.u64;
-  if (count) {
+  if (count && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != kAbConstantsSame) {
     const ConstantWrite w = CompareConstants(Host(base, dst), Host(base, src), ctx.r4.u32, uint32_t(count));
     mark &= w.changed | ~w.written;
     NoteConstants(uint32_t(count), uint32_t(std::popcount(ctx.r7.u64)), uint32_t(std::popcount(mark)));
