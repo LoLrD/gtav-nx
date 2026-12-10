@@ -451,10 +451,10 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // banjo-nx (banjo_gpu_blend_skip): the pixel shader's discard of pixels the blend would not change.
   if (key.blend_skip)
     spec[spec_count++] = plume::RenderSpecConstant(900, key.blend_skip);
-  if (key.sample_mask)
-    spec[spec_count++] = plume::RenderSpecConstant(915, key.sample_mask);
-  if (key.alpha_to_mask && key.pixel_shader)
-    spec[spec_count++] = plume::RenderSpecConstant(916, key.alpha_to_mask);
+  if (key.pixel_shader) {
+    spec[spec_count++] = plume::RenderSpecConstant(915, key.sample_mask ? key.sample_mask : 0x20u);
+    spec[spec_count++] = plume::RenderSpecConstant(916, key.alpha_to_mask ? key.alpha_to_mask : 0x200u);
+  }
   static const bool mac_432 = !IsDeko3D() && REXCVAR_GET(gtav_renut_mac_432);
   if (mac_432)
     spec[spec_count++] = plume::RenderSpecConstant(917, 1);

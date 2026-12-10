@@ -1,0 +1,34 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 23
+wait 3
+tp 229.5 -980.5 29.5 352
+wait 5
+settle 20
+vehicle BLISTA
+wait 3
+autodrive -1600 -1000 13 18
+wait 6
+mark drive432
+clip drive432 150
+wait 12
+mark drive432_end
+leave
+wait 2
+set renut_resolution 720p
+tp 229.5 -980.5 29.5 352
+wait 3
+vehicle BLISTA
+wait 3
+autodrive -1600 -1000 13 18
+wait 6
+mark drive720
+clip drive720 150
+wait 12
+mark drive720_end
+quit

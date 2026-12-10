@@ -905,6 +905,8 @@ struct SharedConstants {
   // to 1552: the 16-byte tail. ssasr-nx (2026-12-01): [1] (1516, v[94].w) is -FLT_MAX in every draw (kNegFltMax: the
   // Xenos clamps' lower bound read as it is, tools/deko3d_glsl_opt.py pass fltneg); banjo-nx's tile twins use [0], [2-9].
   float pad_1512[10];
+  u32 dissolve_masks[2];
+  float pad_1560[14];
 };
 static_assert(offsetof(SharedConstants, sampler_indices) == 384);
 static_assert(offsetof(SharedConstants, booleans) == 512);
@@ -925,7 +927,8 @@ static_assert(offsetof(SharedConstants, pixel_origin) == 1344);
 static_assert(offsetof(SharedConstants, loop_constants) == 1360);
 static_assert(offsetof(SharedConstants, user_clip_planes) == 1488);
 static_assert(offsetof(SharedConstants, depth_remap) == 1504);
-static_assert(sizeof(SharedConstants) == 1552);
+static_assert(offsetof(SharedConstants, dissolve_masks) == 1552);
+static_assert(sizeof(SharedConstants) == 1616);
 static_assert(sizeof(SharedConstants) == kSharedConstantsUboBytes);
 
 // The guest D3DDevice a draw reads its state from: the live device, or a
@@ -6724,7 +6727,7 @@ alignas(64) SharedConstants g_draw_sc;
 // exactly those, comparing nothing. All of them until the first push.
 constexpr u32 kSharedLines = (u32(sizeof(SharedConstants)) + 63) / 64;
 constexpr u32 kAllSharedLines = (1u << kSharedLines) - 1;
-static_assert(kSharedLines == 25);  // halo3-nx: 22 before the loop constants (24); renut-ultimate: the clip planes; the tail, bit 24, is still 16 bytes
+static_assert(kSharedLines == 26);  // halo3-nx: 22 before the loop constants (24); renut-ultimate: the clip planes; the tail, bit 25, is still 16 bytes
 u32 g_sc_dirty = kAllSharedLines;
 // banjo-nx (2026-11-21, the spec answers kept): the lines of g_draw_sc written with a new value since the fast path last
 // made its spec answers (every push adds g_sc_dirty; a push of another block, all lines). FastDrawLocked clears it.
@@ -19351,6 +19354,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     SetShared(sc, sc.alpha_threshold, threshold);
     alpha_test_func = func;
   }
+  SetShared(sc, sc.dissolve_masks[0], SampleMaskSpec(device, ps, targets));
+  SetShared(sc, sc.dissolve_masks[1], AlphaToMaskSpec(device, ps, targets));
   if (steady_on) [[unlikely]]
     steady_sub[4] += SteadyTicks() - steady_sub_t4;
 
@@ -23988,6 +23993,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   }
   SetShared(sc, sc.alpha_test_func, alpha_test_func);  // banjo-nx (2026-10-26)
   SetShared(sc, sc.alpha_threshold, alpha_threshold);
+  SetShared(sc, sc.dissolve_masks[0], SampleMaskSpec(device, ps, targets));
+  SetShared(sc, sc.dissolve_masks[1], AlphaToMaskSpec(device, ps, targets));
   // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_chain_reuse): the previous chain draw's viewport when nothing ComputeViewport reads
   // changed: the window, values and control packets (bytes 10432-10599), the word at 0x29C0, the predication, the
   // targets' sizes and scale, the tiles and the replay's predication.
@@ -24387,6 +24394,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     CountReuse(3, reused);  // banjo-nx (2026-10-23)
   if (reused) {
     key = reuse.key;
+    key.sample_mask = SampleMaskSpec(device, ps, targets);
     if (reuse_verify) {
       PipelineKey made = MakeKey(device, vs, ps, declaration, targets, call.primitive, geometry.per_instance,
                                  sc.booleans, sc.alpha_test_func, fetch_spec);

@@ -3901,7 +3901,8 @@ def pass_fltneg(text):
     if 'g_ssasrFltNeg' in text:
         return text
     m = re.search(r'\bfloat (_\d+) = uintBitsToFloat\(g_UboShared\.v\[83u\]\.w\);', text)
-    if not m or not re.search(r'\bv\[97\];\s*\}\s*g_UboShared;', text):
+    size = re.search(r'\bv\[(\d+)\];\s*\}\s*g_UboShared;', text)
+    if not m or not size or int(size.group(1)) < 95:
         return text
     var = m.group(1)
     frag = not re.search(r'\bgl_Position\b', text)
