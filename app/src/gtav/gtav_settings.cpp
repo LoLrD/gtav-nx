@@ -30,6 +30,8 @@ constexpr std::string_view kSettings[] = {
     "gtav_resolution",
     "gtav_density",
     "banjo_renut_upscale_filter",
+    "gtav_lod_scale",
+    "gtav_shadow_cascade_scale",
 #if REX_PLATFORM_SWITCH
     "input_gyro",
     "input_gyro_sensitivity",
