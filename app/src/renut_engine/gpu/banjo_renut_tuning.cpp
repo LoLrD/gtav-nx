@@ -1379,6 +1379,7 @@ const char *AbName(int target) {
   case 277: return "the first yields of a quick polling run spin instead of a kernel call (switch_yield_spin)";
   case 278: return "the backoff sleep of polling loops at its set length instead of 100 us (switch_yield_backoff_us)";
   case 279: return "a semaphore release wakes every blocked thread (thread_semaphore_wake_one = false)";
+  case 280: return "the chain's deltas compare every read chunk instead of the setters' marks (renut_whole_device_compare)";
   case 281: return "a contended critical section spins its set count before it waits (kernel_critsec_spin)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
