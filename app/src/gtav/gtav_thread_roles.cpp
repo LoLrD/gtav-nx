@@ -36,7 +36,6 @@ constexpr int kAbSemaphoreAddress = 274;
 constexpr int kAbWakeOnProgress = 276;
 constexpr int kAbBackoff = 278;
 constexpr int kAbWakeOne = 279;
-constexpr int kAbWaitedRaise = 287;
 
 void ApplyWaitHalves(int off) {
   static int applied = -1;
@@ -75,7 +74,7 @@ REXCVAR_DEFINE_INT32(gtav_thread_render_priority, 0x39, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_thread_waited_raise, false, "GTAV",
                     "The game threads that run the jobs its main thread polls for (scene jobs sub_835A20E0, scene "
                     "traversal jobs sub_835A0950 and the traversal results they publish, sub_83587E50) get "
-                    "gtav_thread_main_priority instead of their role's, from the first such job on; in-run A/B 287")
+                    "gtav_thread_main_priority instead of their role's, from the first such job on")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace {
@@ -111,7 +110,6 @@ struct Entry {
 std::mutex g_mutex;
 std::vector<Entry> g_threads;
 std::atomic<bool> g_added{false};
-std::atomic<bool> g_waited_off{false};
 
 uint32_t Load32(const uint8_t* base, uint32_t address) {
   uint32_t value;
@@ -129,7 +127,7 @@ Role RoleOf(bool main_thread, uint32_t function, int32_t peak) {
 
 int Wanted(Role role, bool waited) {
   if (!REXCVAR_GET(gtav_thread_roles)) return kBasePriority;
-  if (waited && !g_waited_off.load(std::memory_order_relaxed) && (role == Role::kJob || role == Role::kOther))
+  if (waited && (role == Role::kJob || role == Role::kOther))
     return REXCVAR_GET(gtav_thread_main_priority);
   switch (role) {
     case Role::kMain: return REXCVAR_GET(gtav_thread_main_priority);
@@ -203,8 +201,7 @@ void NoteWaitedThread() {
   for (Entry& e : g_threads) {
     if (e.thread.get() != thread || e.waited) continue;
     e.waited = true;
-    REXLOG_INFO("[thread-roles] {} runs jobs the main thread polls for: role {}, priority {:#x} (gtav_thread_waited_raise, "
-                "A/B 287)",
+    REXLOG_INFO("[thread-roles] {} runs jobs the main thread polls for: role {}, priority {:#x} (gtav_thread_waited_raise)",
                 e.name, RoleName(e.role), Wanted(e.role, true));
   }
   g_added.store(true, std::memory_order_release);
@@ -216,10 +213,6 @@ void TickThreadRoles() {
   const int off = banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed);
   rex::thread::g_semaphore_address_wait_off.store(off == kAbSemaphoreAddress, std::memory_order_relaxed);
   ApplyWaitHalves(off);
-  if ((off == kAbWaitedRaise) != g_waited_off.load(std::memory_order_relaxed)) {
-    g_waited_off.store(off == kAbWaitedRaise, std::memory_order_relaxed);
-    g_added.store(true, std::memory_order_release);
-  }
 
   const clock::time_point now = clock::now();
   const bool added = g_added.exchange(false, std::memory_order_acq_rel);
