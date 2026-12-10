@@ -75,17 +75,14 @@ host_tools() {
 codegen_signature() {
   {
     "$PY" tools/codegen_signature.py --parts
-    sha256sum app/assets/default.xex app/assets/default.xexp "$OUT/host/rexglue/rexglue" 2> /dev/null || true
-    sha256sum app/renut_manifest.toml app/renut_config.toml
+    sha256sum app/assets/default.xex app/assets/default.xexp "$1" app/renut_manifest.toml app/renut_config.toml
   } | sha256sum | cut -c1-64
 }
 
 codegen() {
-  local rexglue
-  rexglue="$(find "$OUT/host" -type f -name rexglue -perm -u+x | head -n 1)"
-  [ -n "$rexglue" ] || { echo "no rexglue in $OUT/host" >&2; return 1; }
-  local sig
-  sig="$(codegen_signature)"
+  local rexglue sig
+  rexglue="$(ls "$ROOT"/sdk/out/linux-*/rexglue | head -n 1)"
+  sig="$(codegen_signature "$rexglue")"
   if [ -f app/generated/codegen.build.stamp ] && [ "$(cat "$OUT/codegen.sig" 2> /dev/null)" = "$sig" ]; then
     echo "the generated code is up to date"
     return 0
