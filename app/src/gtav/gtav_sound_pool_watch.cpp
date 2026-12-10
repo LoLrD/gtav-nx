@@ -24,10 +24,10 @@ REXCVAR_DEFINE_BOOL(gtav_watch_sound_pool, false, "GTAV",
                     "threads in one bucket at once, a slot released while free or handed out while in use, and the "
                     "allocation's own asserts (bucket, size), each logged with the host stack (\"[sound-pool]\")")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(gtav_watch_sound_pool_poison, false, "GTAV",
-                    "Diagnostics with gtav_watch_sound_pool: a released slot is filled with 0xDB, and before the slot is "
-                    "handed out again any byte that is no longer 0xDB is logged (a write after the release) with the "
-                    "class (table of methods) the slot held; a read of a released sound sees 0xDBDBDBDB")
+REXCVAR_DEFINE_BOOL(gtav_watch_sound_pool_writes, false, "GTAV",
+                    "Diagnostics with gtav_watch_sound_pool: a released slot's bytes are copied aside (the game's memory "
+                    "is left as it is), and before the slot is handed out again any byte that differs from the copy is "
+                    "logged (a write after the release) with the class (table of methods) the slot held")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace {
@@ -46,17 +46,31 @@ std::atomic<int64_t> g_next_report{0};
 std::atomic<uint64_t> g_writes_after_free{0};
 std::array<std::atomic<uint32_t>, kBuckets * 256> g_freed_class{};
 std::array<std::atomic<int64_t>, kBuckets * 256> g_freed_at{};
-constexpr uint8_t kPoison = 0xDB;
+std::atomic<uint8_t*> g_shadow{nullptr};
+std::atomic<uint32_t> g_shadow_buckets{0};
+std::atomic<uint64_t> g_watch_ns{0};
 
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
       .count();
 }
 
-bool PoisonOn() {
-  static const bool on = REXCVAR_GET(gtav_watch_sound_pool_poison);
+bool WritesOn() {
+  static const bool on = REXCVAR_GET(gtav_watch_sound_pool_writes);
   return on;
 }
+
+struct Timed {
+  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+  void Pause() {
+    g_watch_ns.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - start)
+                                      .count()),
+                         std::memory_order_relaxed);
+  }
+  void Resume() { start = std::chrono::steady_clock::now(); }
+  ~Timed() { Pause(); }
+};
 
 uint32_t Load32(const uint8_t* base, uint32_t a) {
   const uint8_t* p = base + a;
@@ -92,19 +106,26 @@ void Event(std::atomic<uint64_t>& counter, const std::string& what) {
     REXLOG_WARN("[sound-pool] {} on {}:{}", what, ThreadName(rex::system::XThread::GetCurrentThread()), Stack());
 }
 
-void CheckPoison(uint8_t* base, uint32_t pool, uint32_t bucket) {
+uint8_t* ShadowOf(uint32_t bucket, uint32_t index, uint32_t slot_size) {
+  uint8_t* shadow = g_shadow.load(std::memory_order_acquire);
+  if (!shadow || bucket >= g_shadow_buckets.load(std::memory_order_relaxed)) return nullptr;
+  return shadow + (size_t(bucket) * 256 + index) * slot_size;
+}
+
+void CheckWrites(uint8_t* base, uint32_t pool, uint32_t bucket) {
   const uint32_t b = Load32(base, pool + 48) + bucket * kBucketBytes;
   if (!base[b + 12049]) return;
   const uint32_t index = base[b + 12060], slot_size = Load32(base, pool + 8);
   const uint32_t slot = Load32(base, b + 12052) + index * slot_size;
   const uint32_t cls = g_freed_class[bucket * 256 + index].exchange(0, std::memory_order_acq_rel);
-  if (!cls) return;
+  const uint8_t* shadow = ShadowOf(bucket, index, slot_size);
+  if (!cls || !shadow || std::memcmp(base + slot, shadow, slot_size) == 0) return;
   uint32_t changed = 0, first = 0;
   std::string bytes;
   for (uint32_t o = 0; o < slot_size; ++o) {
-    if (base[slot + o] == kPoison) continue;
+    if (base[slot + o] == shadow[o]) continue;
     if (!changed++) first = o;
-    if (bytes.size() < 160) bytes += fmt::format(" +{}={:02X}", o, base[slot + o]);
+    if (bytes.size() < 200) bytes += fmt::format(" +{}:{:02X}>{:02X}", o, shadow[o], base[slot + o]);
   }
   if (changed)
     Event(g_writes_after_free,
@@ -122,9 +143,10 @@ void Report() {
   if (now < next || !g_next_report.compare_exchange_strong(next, now + 60)) return;
   REXLOG_INFO("[sound-pool] so far: {} allocations, {} releases; {} times two threads in one bucket, {} releases of a "
               "free slot, {} slots handed out in use, {} bad releases, {} allocation asserts, {} slots written after "
-              "their release",
+              "their release; the watch took {:.3f} ms a second",
               g_allocs.load(), g_frees.load(), g_overlaps.load(), g_double_frees.load(), g_double_allocs.load(),
-              g_bad_frees.load(), g_asserts.load(), g_writes_after_free.load());
+              g_bad_frees.load(), g_asserts.load(), g_writes_after_free.load(),
+              double(g_watch_ns.exchange(0)) / 1e6 / 60.0);
 }
 
 struct BucketScope {
@@ -152,6 +174,11 @@ void LogLayout(const uint8_t* base, uint32_t pool) {
   }
   REXLOG_INFO("[sound-pool] pool {:08X}: {} buckets of {} bytes at {:08X}, slots of {} bytes between {:08X} and {:08X}",
               pool, buckets, kBucketBytes, table, slot_size, low, high);
+  if (WritesOn() && buckets && slot_size) {
+    const uint32_t kept = std::min(buckets, kBuckets);
+    g_shadow_buckets.store(kept, std::memory_order_relaxed);
+    g_shadow.store(new uint8_t[size_t(kept) * 256 * slot_size](), std::memory_order_release);
+  }
 }
 
 bool Watched(const uint8_t* base, uint32_t pool) {
@@ -173,16 +200,21 @@ REX_HOOK_RAW(sub_831DD310) {
     __imp__sub_831DD310(ctx, base);
     return;
   }
+  Timed timed;
   const uint32_t buckets = Load32(base, pool + 16), slot_size = Load32(base, pool + 8);
   if (bucket >= buckets || size > slot_size || bucket >= kBuckets) {
     Event(g_asserts, fmt::format("allocation of {} bytes (slot {}) in bucket {} of {}", size, slot_size, bucket,
                                  buckets));
+    timed.Pause();
     __imp__sub_831DD310(ctx, base);
+    timed.Resume();
     return;
   }
   BucketScope scope(bucket, "an allocation");
-  if (PoisonOn()) CheckPoison(base, pool, bucket);
+  if (WritesOn()) CheckWrites(base, pool, bucket);
+  timed.Pause();
   __imp__sub_831DD310(ctx, base);
+  timed.Resume();
   g_allocs.fetch_add(1, std::memory_order_relaxed);
   const uint32_t slot = ctx.r3.u32;
   if (slot) {
@@ -203,10 +235,13 @@ REX_HOOK_RAW(sub_831DD3F0) {
     __imp__sub_831DD3F0(ctx, base);
     return;
   }
+  Timed timed;
   const uint32_t buckets = Load32(base, pool + 16), slot_size = Load32(base, pool + 8);
   if (bucket >= buckets || bucket >= kBuckets || !slot_size) {
     Event(g_bad_frees, fmt::format("release of {:08X} in bucket {} of {}", slot, bucket, buckets));
+    timed.Pause();
     __imp__sub_831DD3F0(ctx, base);
+    timed.Resume();
     return;
   }
   const uint32_t first = Load32(base, Load32(base, pool + 48) + bucket * kBucketBytes + 12052);
@@ -222,11 +257,15 @@ REX_HOOK_RAW(sub_831DD3F0) {
     if (!(g_used[bucket * 4 + index / 64].fetch_and(~bit, std::memory_order_acq_rel) & bit))
       Event(g_double_frees, fmt::format("slot {} of bucket {} ({:08X}) released while free", index, bucket, slot));
   }
+  timed.Pause();
   __imp__sub_831DD3F0(ctx, base);
+  timed.Resume();
   g_frees.fetch_add(1, std::memory_order_relaxed);
-  if (slot_ok && PoisonOn()) {
-    std::memset(base + slot, kPoison, slot_size);
-    g_freed_at[bucket * 256 + index].store(NowMs(), std::memory_order_relaxed);
-    g_freed_class[bucket * 256 + index].store(cls ? cls : 1, std::memory_order_release);
+  if (slot_ok && WritesOn()) {
+    if (uint8_t* shadow = ShadowOf(bucket, index, slot_size)) {
+      std::memcpy(shadow, base + slot, slot_size);
+      g_freed_at[bucket * 256 + index].store(NowMs(), std::memory_order_relaxed);
+      g_freed_class[bucket * 256 + index].store(cls ? cls : 1, std::memory_order_release);
+    }
   }
 }
