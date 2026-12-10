@@ -1,16 +1,12 @@
-banjo_renut_ab_targets = "274,275,276,277,278,279,280,281,282,283,284,285,286"
+banjo_renut_ab_targets = "274,275,276,278,279,282,285,286"
 banjo_renut_ab_s = 10
 rex_wait_census = true
 gtav_diag_traversal_polls = true
 thread_semaphore_address_wait = true
 switch_yield_wake_on_progress = true
-switch_yield_spin = 16
 switch_yield_backoff_us = 50
 thread_semaphore_wake_one = false
-renut_whole_device_compare = true
-kernel_critsec_spin = 64
 gtav_job_wake_all = true
-gtav_renut_alias_clear_take = true
 gtav_renut_resolve_drop_overwritten = true
 gtav_lod_scale = 0.75
 gtav_shadow_cascade_scale = 0.75

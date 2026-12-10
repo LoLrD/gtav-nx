@@ -1,3 +1,5 @@
+#include "gtav_thread_roles.h"
+
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -89,7 +91,8 @@ constexpr int kPushes = 64;
 
 struct Worker {
   std::atomic<const rex::system::XThread*> thread{nullptr};
-  std::atomic<uint64_t> jobs{0}, run_ns{0}, delay_ns{0}, delayed{0}, delay_max_ns{0}, last{0};
+  std::atomic<uint64_t> jobs{0}, run_ns{0}, delay_ns{0}, delayed{0}, delay_max_ns{0}, last{0}, traversal{0},
+      published{0};
   std::array<std::atomic<uint64_t>, 4> cores{};
 };
 
@@ -239,19 +242,21 @@ void LogJobs() {
     const uint64_t delayed = w.delayed.exchange(0, std::memory_order_relaxed);
     const uint64_t delay_max = w.delay_max_ns.exchange(0, std::memory_order_relaxed);
     const uint64_t last = w.last.exchange(0, std::memory_order_relaxed);
+    const uint64_t traversal = w.traversal.exchange(0, std::memory_order_relaxed);
+    const uint64_t published = w.published.exchange(0, std::memory_order_relaxed);
     std::string cores;
     for (size_t c = 0; c < w.cores.size(); ++c)
       cores += fmt::format("{}{}", c ? "/" : "", w.cores[c].exchange(0, std::memory_order_relaxed));
-    if (!jobs)
+    if (!jobs && !traversal && !published)
       continue;
     line += fmt::format("{}{}{}: {} jobs {:.1f} ms, {} last of their count, start {:.3f} ms after the push on "
-                        "average ({:.3f} at most), cores {}",
+                        "average ({:.3f} at most), cores {}, {} traversal jobs, {} traversal results published",
                         line.empty() ? "" : "; ", thread->thread_name(), thread->main_thread() ? " (main)" : "", jobs,
                         double(run) / 1e6, last, delayed ? double(delay) / double(delayed) / 1e6 : 0.0,
-                        double(delay_max) / 1e6, cores);
+                        double(delay_max) / 1e6, cores, traversal, published);
   }
-  REXLOG_INFO("[jobs] 10 s, scene jobs (sub_835A20E0) by thread: {}; {} pushes, {} idle workers woken besides "
-              "the game's own (A/B 282)",
+  REXLOG_INFO("[jobs] 10 s, scene jobs (sub_835A20E0), traversal jobs (sub_835A0950) and published traversal "
+              "results (sub_83587E50) by thread: {}; {} pushes, {} idle workers woken besides the game's own (A/B 282)",
               line.empty() ? std::string("none") : line, g_pushes_seen.exchange(0, std::memory_order_relaxed),
               g_extra_wakes.exchange(0, std::memory_order_relaxed));
 }
@@ -346,7 +351,22 @@ void RunJob(PPCContext& ctx, uint8_t* base) {
     w->cores[size_t(core)].fetch_add(1, std::memory_order_relaxed);
 }
 
+void CountOnThread(std::atomic<uint64_t> Worker::*counter) {
+  if (Worker* w = WorkerOf(rex::system::XThread::GetCurrentThread()))
+    (w->*counter).fetch_add(1, std::memory_order_relaxed);
+}
+
 }  // namespace
+
+namespace gtav {
+
+void NotePublisher() {
+  NoteWaitedThread();
+  if (On())
+    CountOnThread(&Worker::published);
+}
+
+}  // namespace gtav
 
 REX_HOOK_RAW(sub_83585010) {
   if (!On())
@@ -391,6 +411,7 @@ REX_HOOK_RAW(sub_835A3058) {
 }
 
 REX_HOOK_RAW(sub_835A20E0) {
+  gtav::NoteWaitedThread();
   if (On())
     RunJob(ctx, base);
   else
@@ -425,7 +446,10 @@ REX_HOOK_RAW(sub_8321D180) {
 }
 
 REX_HOOK_RAW(sub_835A0950) {
+  gtav::NoteWaitedThread();
   __imp__sub_835A0950(ctx, base);
+  if (On())
+    CountOnThread(&Worker::traversal);
   if (WakeOn())
     RexProgressBump();
 }

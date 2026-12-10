@@ -1079,7 +1079,7 @@ std::atomic<uint64_t> g_resolves_skipped[2];  // banjo_renut_resolve_skip (2026-
 std::atomic<uint64_t> g_words_lazy[3];  // banjo_renut_depth_words_lazy: not written, written late, read stale
 std::atomic<uint64_t> g_handover[10];   // banjo_deko3d_depth_handover (CountHandOver); [6] h4's binds that kept it,
 std::atomic<uint64_t> g_color_handover[10];  // kameo-nx (2026-11-03): CountColorHandOver
-constexpr int kHandOverSites = 17;
+constexpr int kHandOverSites = 16;
 std::atomic<uint64_t> g_color_handover_site[kHandOverSites];
 std::atomic<uint64_t> g_color_not_left[5];   // kameo-nx (2026-11-03): CountColorNotLeft
                                         // [7-9] drawn after all by: a depth-writing draw's bind, a sample while bound, other
@@ -1384,16 +1384,12 @@ const char *AbName(int target) {
   case 274: return "semaphore waits on an address, units handed to the blocked thread (thread_semaphore_address_wait)";
   case 275: return "GTA V's shader constant writes that change nothing not written, their groups not marked (gtav_nr_d3d_consts)";
   case 276: return "a polling thread's backoff sleep ends when a job finishes (switch_yield_wake_on_progress)";
-  case 277: return "the first yields of a quick polling run spin instead of a kernel call (switch_yield_spin)";
   case 278: return "the backoff sleep of polling loops at its set length instead of 100 us (switch_yield_backoff_us)";
   case 279: return "a semaphore release wakes every blocked thread (thread_semaphore_wake_one = false)";
-  case 280: return "the chain's deltas compare every read chunk instead of the setters' marks (renut_whole_device_compare)";
-  case 281: return "a contended critical section spins its set count before it waits (kernel_critsec_spin)";
   case 282: return "a pushed job wakes every idle worker of the game's four (gtav_job_wake_all)";
-  case 283: return "GTA V: Begin*Vertices draws of one state joined into one strip with restarts (gtav_renut_up_merge)";
-  case 284: return "GTA V: a whole alias clear takes a resolve left in the image (gtav_renut_alias_clear_take)";
   case 285: return "GTA V: an overwritten resolve left in the image dropped (gtav_renut_resolve_drop_overwritten)";
   case 286: return "GTA V: draw distance and sun shadow reach (gtav_lod_scale, gtav_shadow_cascade_scale)";
+  case 287: return "GTA V: the threads running the jobs the main thread polls for at its priority (gtav_thread_waited_raise)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
   case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";
@@ -2068,14 +2064,10 @@ void StatsGameFrame() {
       sites.pop_back();
       REXLOG_INFO("[renut] colour hand-over drawn after all for other, by place:{}", sites);
     }
-    const uint64_t alias_takes = g_color_handover_site[16].exchange(0, std::memory_order_relaxed);
-    const uint64_t alias_drawn = g_color_handover_site[14].exchange(0, std::memory_order_relaxed);
-    const uint64_t dropped = g_color_handover_site[15].exchange(0, std::memory_order_relaxed);
-    if (alias_takes || alias_drawn || dropped)
-      REXLOG_INFO("[renut] colour hand-over, GTA V: whole alias clears took {} images and drew {} out "
-                  "(gtav_renut_alias_clear_take, A/B 284); {} overwritten hand-overs dropped "
+    if (const uint64_t dropped = g_color_handover_site[15].exchange(0, std::memory_order_relaxed))
+      REXLOG_INFO("[renut] colour hand-over, GTA V: {} overwritten hand-overs dropped "
                   "(gtav_renut_resolve_drop_overwritten, A/B 285)",
-                  alias_takes, alias_drawn, dropped);
+                  dropped);
   }
   // The generated code's self-checks (their "[verify]" line and any DIFFERENCE): banjo-nx's renderer reports them
   // in its own 10 s report; with Renut's renderer nobody did (package 27).

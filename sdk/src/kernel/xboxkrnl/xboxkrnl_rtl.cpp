@@ -455,15 +455,6 @@ std::atomic<uint64_t> g_critical_section_config{0};
   g_critical_section_config.store(word, std::memory_order_relaxed);
   return word;
 }
-}  // namespace
-extern "C" void RexSetCriticalSectionSpin(int32_t spin) {
-  REXCVAR_SET(kernel_critsec_spin, spin);
-  LatchCriticalSectionConfig();
-}
-extern "C" int32_t RexGetCriticalSectionSpin() {
-  return REXCVAR_GET(kernel_critsec_spin);
-}
-namespace {
 [[gnu::always_inline]] inline GuestCriticalSectionConfig GuestCriticalSection() {
   uint64_t word = g_critical_section_config.load(std::memory_order_relaxed);
   if (!word) [[unlikely]]

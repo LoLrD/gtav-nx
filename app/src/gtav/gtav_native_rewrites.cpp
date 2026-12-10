@@ -215,6 +215,10 @@ extern std::atomic<int> g_ab_off;
 REXCVAR_DECLARE(bool, gtav_job_progress_wake);
 extern "C" void RexProgressBump();
 
+namespace gtav {
+void NotePublisher();
+}
+
 namespace {
 
 #if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64)
@@ -509,20 +513,22 @@ void NoteConstants(uint32_t registers, uint32_t marks, uint32_t kept) {
               g_consts.kept.exchange(0), g_consts.marks.exchange(0));
 }
 
-// The groups (four registers, the dirty word's bit 63 - group) the write leaves as they were keep no mark; marks of
-// groups outside the written registers are kept as the caller set them.
-uint64_t ChangedConstantMarks(const uint8_t* old, const uint8_t* data, uint32_t first, uint32_t count, uint64_t marks) {
+struct ConstantWrite {
   uint64_t written = 0, changed = 0;
+};
+
+ConstantWrite CompareConstants(const uint8_t* old, const uint8_t* data, uint32_t first, uint32_t count) {
+  ConstantWrite w;
   for (uint32_t k = 0; k < count; ++k) {
     uint64_t a[2], b[2];
     std::memcpy(a, old + k * 16, 16);
     std::memcpy(b, data + k * 16, 16);
     const uint64_t bit = uint64_t(1) << (63 - (((first + k) >> 2) & 63));
-    written |= bit;
+    w.written |= bit;
     if ((a[0] ^ b[0]) | (a[1] ^ b[1]))
-      changed |= bit;
+      w.changed |= bit;
   }
-  return marks & (changed | ~written);
+  return w;
 }
 
 // The D3D runtime's shader constant writes (dev r3, first register r4, data r5, count r6, dirty bits r7): count
@@ -562,9 +568,10 @@ void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, ui
   }
   uint64_t mark = ctx.r7.u64;
   if (count && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != kAbConstantsSame) {
-    mark = ChangedConstantMarks(Host(base, dst), Host(base, src), ctx.r4.u32, uint32_t(count), mark);
+    const ConstantWrite w = CompareConstants(Host(base, dst), Host(base, src), ctx.r4.u32, uint32_t(count));
+    mark &= w.changed | ~w.written;
     NoteConstants(uint32_t(count), uint32_t(std::popcount(ctx.r7.u64)), uint32_t(std::popcount(mark)));
-    if (!mark)
+    if (!w.changed && !mark)
       return;
   }
   std::memcpy(Host(base, dst), Host(base, src), n);
@@ -3690,11 +3697,13 @@ REX_HOOK_RAW(sub_83587E50) {
   static const bool progress = REXCVAR_GET(gtav_job_progress_wake);
   if (Enabled(REXCVAR_GET(gtav_nr_publish)) && PublishRunnable(base, ctx.r3.u32)) [[likely]] {
     ctx.r3.u64 = Publish83587E50(base, ctx.r3.u64);
+    gtav::NotePublisher();
     if (progress)
       RexProgressBump();
     return;
   }
   __imp__sub_83587E50(ctx, base);
+  gtav::NotePublisher();
   if (progress)
     RexProgressBump();
 }
