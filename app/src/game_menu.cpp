@@ -419,6 +419,40 @@ inline const ThrottleText kThrottleText[blur::kMenuLanguages] = {
     {"右搖桿油門", "向右推右搖桿加速：推到底為全油門，推一半為一半油門。右搖桿不再控制鏡頭；ZR 仍為全油門。"},
 };
 
+struct FsrText {
+  const char *label, *help;
+};
+inline const FsrText kFsrText[blur::kMenuLanguages] = {
+    {"FSR",
+     "AMD FSR 1: a sharper 3D image when it is drawn below the screen's resolution (432 or 576 handheld, 720 docked). "
+     "Off: the plain stretch, softer."},
+    {"FSR",
+     "AMD FSR 1 : image 3D plus nette quand elle est calculée sous la résolution de l'écran (portable 432 ou 576, TV "
+     "720). Désactivé : simple étirement, plus flou."},
+    {"FSR",
+     "AMD FSR 1: schärferes 3D-Bild, wenn es unter der Bildschirmauflösung berechnet wird (Handheld 432 oder 576, TV "
+     "720). Aus: einfaches Strecken, weicher."},
+    {"FSR",
+     "AMD FSR 1: immagine 3D più nitida quando è disegnata sotto la risoluzione dello schermo (portatile 432 o 576, TV "
+     "720). Disattivato: semplice ingrandimento, più morbido."},
+    {"FSR",
+     "AMD FSR 1: imagen 3D más nítida cuando se dibuja por debajo de la resolución de la pantalla (portátil 432 o 576, "
+     "TV 720). Desactivado: estiramiento simple, más suave."},
+    {"FSR",
+     "AMD FSR 1: ostrzejszy obraz 3D, gdy jest rysowany poniżej rozdzielczości ekranu (tryb przenośny 432 lub 576, TV "
+     "720). Wył.: zwykłe rozciągnięcie, bardziej miękkie."},
+    {"FSR",
+     "AMD FSR 1: 3D-картинка чётче, когда она рисуется ниже разрешения экрана (портативный 432 или 576, ТВ 720). "
+     "Выкл.: простое растяжение, мягче."},
+    {"FSR",
+     "AMD FSR 1: imagem 3D mais nítida quando é desenhada abaixo da resolução do ecrã (portátil 432 ou 576, TV 720). "
+     "Desligado: esticamento simples, mais suave."},
+    {"FSR", "AMD FSR 1：画面より低い解像度で描く3D映像（携帯モード 432・576、TVモード 720）をくっきりさせます。オフ：通常の拡大で、やわらかめです。"},
+    {"FSR", "AMD FSR 1: 화면 해상도보다 낮게 그리는 3D 영상(휴대 모드 432·576, TV 모드 720)을 더 선명하게 합니다. 끔: 일반 확대로 더 부드럽습니다."},
+    {"FSR", "AMD FSR 1：3D 画面以低于屏幕的分辨率渲染时（掌机模式 432 或 576，电视模式 720）更清晰。关闭：普通拉伸，较柔和。"},
+    {"FSR", "AMD FSR 1：3D 畫面以低於螢幕的解析度渲染時（掌機模式 432 或 576，TV模式 720）更清晰。關閉：普通拉伸，較柔和。"},
+};
+
 // A row as two, one per console mode (the keys msaa_level_handheld / _docked, banjo_renut_smaa_handheld / _docked): each
 // its own value, both with the single row's default (the per-mode keys' defaults are the single keys'). Only when the
 // per-mode keys rule (banjo_renut_tuning.cpp: not for a config that sets only the single key, where the single row
@@ -495,6 +529,16 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   }
   add(T_RUMBLE, "input_rumble", false, on_off(), 0, Tr(H_RUMBLE), /*always_in_file=*/false);
   add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
+  if (rex::cvar::GetFlagInfo("banjo_renut_upscale_filter")) {
+    const FsrText& ft = kFsrText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
+    Setting x;
+    x.label = ft.label;
+    x.key = "banjo_renut_upscale_filter";
+    x.help = ft.help;
+    x.choices = {C(Tr(C_ON), "2", "2"), C(Tr(C_OFF), "0", "0")};
+    x.default_choice = 0;
+    s.push_back(std::move(x));
+  }
   // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and
   // built-in settings), so the menu's reset gives 4x there; the base's default stays off (port 118).
 #if defined(KATAMARI_BUILTIN_CONFIG)
