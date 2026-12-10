@@ -1,0 +1,6 @@
+banjo_renut_ab_targets = "285,274,279,275"
+banjo_renut_ab_s = 10
+gtav_diag_traversal_polls = true
+gtav_renut_resolve_drop_overwritten = true
+thread_semaphore_address_wait = true
+thread_semaphore_wake_one = false
