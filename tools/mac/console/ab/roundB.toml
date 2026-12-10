@@ -1,0 +1,7 @@
+banjo_renut_ab_targets = "287,278,282,285"
+banjo_renut_ab_s = 10
+gtav_diag_traversal_polls = true
+gtav_thread_waited_raise = true
+switch_yield_backoff_us = 50
+gtav_job_wake_all = true
+gtav_renut_resolve_drop_overwritten = true

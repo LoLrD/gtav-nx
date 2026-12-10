@@ -211,6 +211,10 @@ REX_EXTERN(sub_83420D18);
 REXCVAR_DECLARE(bool, gtav_job_progress_wake);
 extern "C" void RexProgressBump();
 
+namespace gtav {
+void NotePublisher();
+}
+
 namespace {
 
 #if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64)
@@ -3687,11 +3691,13 @@ REX_HOOK_RAW(sub_83587E50) {
   static const bool progress = REXCVAR_GET(gtav_job_progress_wake);
   if (Enabled(REXCVAR_GET(gtav_nr_publish)) && PublishRunnable(base, ctx.r3.u32)) [[likely]] {
     ctx.r3.u64 = Publish83587E50(base, ctx.r3.u64);
+    gtav::NotePublisher();
     if (progress)
       RexProgressBump();
     return;
   }
   __imp__sub_83587E50(ctx, base);
+  gtav::NotePublisher();
   if (progress)
     RexProgressBump();
 }

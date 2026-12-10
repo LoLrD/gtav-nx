@@ -1390,6 +1390,7 @@ const char *AbName(int target) {
   case 282: return "a pushed job wakes every idle worker of the game's four (gtav_job_wake_all)";
   case 285: return "GTA V: an overwritten resolve left in the image dropped (gtav_renut_resolve_drop_overwritten)";
   case 286: return "GTA V: draw distance and sun shadow reach (gtav_lod_scale, gtav_shadow_cascade_scale)";
+  case 287: return "GTA V: the threads running the jobs the main thread polls for at its priority (gtav_thread_waited_raise)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
   case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";
