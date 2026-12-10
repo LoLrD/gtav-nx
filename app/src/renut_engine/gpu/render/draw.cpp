@@ -3410,6 +3410,16 @@ inline void PingPongNoteDrawWrite(HostSurface *c) {
 // banjo-nx (2026-10-28, GPU block, diagnostic): why the next MaterialiseLocked draws (the hand-over line's causes): 7 a
 // bind for a draw writing depth or stencil, 8 a draw sampling it with its target bound, 9 other.
 int g_materialise_cause = 9;
+int g_materialise_site = 0;
+struct MaterialiseSite {
+  int prev;
+  explicit MaterialiseSite(int site) : prev(g_materialise_site) { g_materialise_site = site; }
+  ~MaterialiseSite() { g_materialise_site = prev; }
+};
+void DepthHandOverAtLocked(int site, HostSurface *surface, const plume::RenderRect *clear_rect, u32 clear_flags) {
+  MaterialiseSite scope(site);
+  DepthHandOverBeforeBindLocked(surface, clear_rect, clear_flags);
+}
 
 // dmc_devil-nx (e3cbf45e, its GPU batch item #41, A/B 256: "readonly stencil test does not dirty depth target"): whether a
 // draw writes its depth target's stencil. The base counted every draw with STENCIL_ENABLE and a write mask as a write;
@@ -3976,7 +3986,7 @@ void DropSmallerDepth(const GuestDevice &device, Targets &t, uint64_t vs_hash, u
     // After the composite, into its UI target: the depth target at the display's resolution too (the menus' 3D icons).
     if (UiRedirectedLocked() && c->scale == UiScale()) {
       if (d->handed)
-        DepthHandOverBeforeBindLocked(d, nullptr, 0);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
+        DepthHandOverAtLocked(1, d, nullptr, 0);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
       // ssasr-nx (2026-12-01, ssasr_ui_depth_partial): begun only; each draw fills its own rect (UiDepthBeforeDrawLocked).
       const bool partial = SsasrUiDepthPartialOn();
       static const plume::RenderRect kNoRect(0, 0, 0, 0);
@@ -4334,7 +4344,7 @@ bool InheritEdramSurfaceLocked(HostSurface *target, bool from_view_sync = false)
   const bool dst_ms = target->samples != plume::RenderSampleCount::COUNT_1;
   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the copy writes the image.
   if (target->handed)
-    DepthHandOverBeforeBindLocked(target, nullptr, 0);
+    DepthHandOverAtLocked(2, target, nullptr, 0);
   HostSurface *const colors[] = {target};
   plume::RenderFramebuffer *framebuffer = GetFramebufferLocked(colors, 1, nullptr);
   if (!framebuffer)
@@ -4569,7 +4579,7 @@ void TilingLastTileBeforeReadLocked(HostSurface *view) {
     storage = std::max(storage, t.y2 - (t.y1 & ~31));
   const u32 storage_tiles = u32(storage + 15) / 16 * columns;
   if (view->handed)
-    DepthHandOverBeforeBindLocked(view, nullptr, 0);
+    DepthHandOverAtLocked(3, view, nullptr, 0);
   u32 copies = 0;
   for (const TilingLastTile::Tiled &tiled : g_last_tile.targets) {
     HostSurface *source = tiled.surface;
@@ -4724,7 +4734,7 @@ void SampleGridInheritLocked(HostSurface *target) {
   if (!view || view->write_seq <= target->write_seq || !view->texture)
     return;
   if (target->handed)
-    DepthHandOverBeforeBindLocked(target, nullptr, 0);
+    DepthHandOverAtLocked(4, target, nullptr, 0);
   if (!(view->samples == plume::RenderSampleCount::COUNT_1 ? SampleGridCopyLocked(view, target)
                                                            : SampleGridCopyMsLocked(view, target)))
     return;
@@ -4880,7 +4890,7 @@ void CarryEdramBeforeDrawLocked(const Targets &t) {
       continue;
     // A resolve handed over in this target's image is drawn out first: the carry writes the image.
     if (c->handed)
-      DepthHandOverBeforeBindLocked(c, nullptr, 0);
+      DepthHandOverAtLocked(5, c, nullptr, 0);
     HostSurface *const colors[] = {c};
     plume::RenderFramebuffer *framebuffer = GetFramebufferLocked(colors, 1, nullptr);
     if (!framebuffer)
@@ -5314,7 +5324,7 @@ void DmcFullscreenTakeLocked(const GuestDevice &device, const Targets &t, const 
         vp.viewport.y + std::fabs(vp.viewport.height) < float(th) - 0.5f)
       continue;
     const plume::RenderRect whole(0, 0, int32_t(c->width), int32_t(c->height));
-    DepthHandOverBeforeBindLocked(c, &whole, 1u);  // as a whole clear of it: the last holder takes the image
+    DepthHandOverAtLocked(6, c, &whole, 1u);  // as a whole clear of it: the last holder takes the image
   }
 }
 
@@ -24822,7 +24832,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     // sasrt-nx (2026-11-08, sasrt_gpu_handover_with_smaa): a texture still sharing the target's image gets its resolve
     // drawn before SMAA writes the image (the composite draw settled them already; this keeps SMAA safe on its own).
     if (targets.colors[0]->handed && SmaaAfterPs(ps->hash))
-      DepthHandOverBeforeBindLocked(targets.colors[0], nullptr, 0);
+      DepthHandOverAtLocked(7, targets.colors[0], nullptr, 0);
     const bool smaa = SmaaAfterPs(ps->hash) && SmaaRunLocked(targets.colors[0]);
     // ssasr-nx (2026-12-01, banjo_renut_smaa_also_after_ps): a menu's composite is SMAA's alone (not gameplay: no upscale).
     const bool scaled = !DrawSummaryOf(*ps).smaa_only && UiScaleAfterCompositeLocked(targets.colors[0]);
@@ -26850,11 +26860,11 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
   const Targets &clear_t = binds_cleared_only ? trimmed : t;
   // banjo-nx (2026-10-19, banjo_deko3d_depth_handover): before the target is bound for the clear.
   if (clear_t.depth && clear_t.depth->handed)
-    DepthHandOverBeforeBindLocked(clear_t.depth, &rect, flags);
+    DepthHandOverAtLocked(8, clear_t.depth, &rect, flags);
   // kameo-nx (2026-11-03, banjo_deko3d_color_handover): a colour target this clear fills: bit 0 of 'clear_flags' is its own.
   for (uint32_t i = 0; i < clear_t.color_count; ++i) {
     if (clear_t.colors[i]->handed) [[unlikely]]
-      DepthHandOverBeforeBindLocked(clear_t.colors[i], &rect, (flags >> i) & 1u);
+      DepthHandOverAtLocked(9, clear_t.colors[i], &rect, (flags >> i) & 1u);
   }
   if (clear_t.depth && (flags & 0x20)) {  // sasrt-nx's SasrtWarnStencilOnD32f inside it (rr6-nx, 2026-11-09)
     const bool first_stencil = !clear_t.depth->stencil_used;  // sasrt-nx (2026-11-11, port 75; renut_diag_formats)
@@ -27537,6 +27547,8 @@ bool MaterialiseLocked(HostTexture &d, bool words) {
       d.handover_seeded = d.handover_seeded || d.handed_color;  // port 466: 'texture' written
       CountHanded(d, 3);
       CountHanded(d, g_materialise_cause);  // banjo-nx (2026-10-28, diagnostic)
+      if (g_materialise_cause == 9 && d.handed_color)
+        banjo::renut_gpu::CountColorHandOverSite(g_materialise_site);
       return true;
     }
     CountHanded(d, 5);
@@ -28240,7 +28252,7 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   auto &s = State();
   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the restore writes the image.
   if (depth->handed)
-    DepthHandOverBeforeBindLocked(depth, nullptr, 0);
+    DepthHandOverAtLocked(10, depth, nullptr, 0);
   // ssasr-nx (2026-12-01, ssasr_ui_depth_partial): the restore writes the image through its own framebuffer: the UI depth
   // target filled whole first (a part filled later would write over what the restore leaves).
   if (g_uip.active && depth == g_uip.ui) [[unlikely]]
@@ -28729,7 +28741,7 @@ void SyncColorViewHalo3Locked(HostSurface *surface) {
   }
   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the encode writes the image.
   if (surface->handed)
-    DepthHandOverBeforeBindLocked(surface, nullptr, 0);
+    DepthHandOverAtLocked(11, surface, nullptr, 0);
   const uint32_t source_slot = SurfaceSampleSlotLocked(latest);
   if (source_slot == kInvalidDescriptor)
     return;
@@ -28891,7 +28903,7 @@ void SyncColorView32bppLocked(HostSurface *surface) {
   // renut-ultimate: a resolve handed over in this target's image is drawn out
   // first; the encode writes the image.
   if (surface->handed)
-    DepthHandOverBeforeBindLocked(surface, nullptr, 0);
+    DepthHandOverAtLocked(12, surface, nullptr, 0);
   const uint32_t source_slot = SurfaceSampleSlotLocked(latest);
   if (source_slot == kInvalidDescriptor)
     return;
@@ -29111,7 +29123,7 @@ void HandOverBeforeWholeWriteLocked(HostSurface *surface) {
   if (!on || !surface || !surface->handed || surface->depth)
     return;
   const plume::RenderRect whole(0, 0, int32_t(surface->width), int32_t(surface->height));
-  DepthHandOverBeforeBindLocked(surface, &whole, 1u);
+  DepthHandOverAtLocked(13, surface, &whole, 1u);
 }
 
 void ReadClearViewport(const u8 *device_state, float viewport[4]) {  // blur-nx (2026-11-13, #55)

@@ -1073,6 +1073,8 @@ std::atomic<uint64_t> g_resolves_skipped[2];  // banjo_renut_resolve_skip (2026-
 std::atomic<uint64_t> g_words_lazy[3];  // banjo_renut_depth_words_lazy: not written, written late, read stale
 std::atomic<uint64_t> g_handover[10];   // banjo_deko3d_depth_handover (CountHandOver); [6] h4's binds that kept it,
 std::atomic<uint64_t> g_color_handover[10];  // kameo-nx (2026-11-03): CountColorHandOver
+constexpr int kHandOverSites = 14;
+std::atomic<uint64_t> g_color_handover_site[kHandOverSites];
 std::atomic<uint64_t> g_color_not_left[5];   // kameo-nx (2026-11-03): CountColorNotLeft
                                         // [7-9] drawn after all by: a depth-writing draw's bind, a sample while bound, other
 std::atomic<uint64_t> g_fetch_misaligned[2];  // 2026-10-20: draws checked, draws off 16 bytes (CountFetchAlignment)
@@ -2034,6 +2036,17 @@ void StatsGameFrame() {
                 g_color_not_left[0].exchange(0, std::memory_order_relaxed), g_color_not_left[1].exchange(0, std::memory_order_relaxed),
                 g_color_not_left[2].exchange(0, std::memory_order_relaxed), g_color_not_left[3].exchange(0, std::memory_order_relaxed),
                 g_color_not_left[4].exchange(0, std::memory_order_relaxed));
+    static constexpr const char *kSiteNames[kHandOverSites] = {
+        "bind", "UI depth", "EDRAM inherit", "last tile", "sample grid", "EDRAM carry", "full-screen take", "draw",
+        "depth clear", "colour clear", "depth restore", "view sync", "32bpp view sync", "whole write"};
+    std::string sites;
+    for (int i = 0; i < kHandOverSites; ++i)
+      if (const uint64_t n = g_color_handover_site[i].exchange(0, std::memory_order_relaxed))
+        sites += fmt::format(" {} {},", kSiteNames[i], n);
+    if (!sites.empty()) {
+      sites.pop_back();
+      REXLOG_INFO("[renut] colour hand-over drawn after all for other, by place:{}", sites);
+    }
   }
   // The generated code's self-checks (their "[verify]" line and any DIFFERENCE): banjo-nx's renderer reports them
   // in its own 10 s report; with Renut's renderer nobody did (package 27).
@@ -2423,6 +2436,11 @@ void CountColorNotLeft(int why) {
 }
 void CountColorHandOver(int what) {
   g_color_handover[what].store(g_color_handover[what].load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
+
+void CountColorHandOverSite(int site) {
+  std::atomic<uint64_t> &n = g_color_handover_site[site >= 0 && site < kHandOverSites ? site : 0];
+  n.store(n.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 }
 
 void CountHandOver(int what) {
