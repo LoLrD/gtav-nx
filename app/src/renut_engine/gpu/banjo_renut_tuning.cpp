@@ -1073,7 +1073,7 @@ std::atomic<uint64_t> g_resolves_skipped[2];  // banjo_renut_resolve_skip (2026-
 std::atomic<uint64_t> g_words_lazy[3];  // banjo_renut_depth_words_lazy: not written, written late, read stale
 std::atomic<uint64_t> g_handover[10];   // banjo_deko3d_depth_handover (CountHandOver); [6] h4's binds that kept it,
 std::atomic<uint64_t> g_color_handover[10];  // kameo-nx (2026-11-03): CountColorHandOver
-constexpr int kHandOverSites = 14;
+constexpr int kHandOverSites = 16;
 std::atomic<uint64_t> g_color_handover_site[kHandOverSites];
 std::atomic<uint64_t> g_color_not_left[5];   // kameo-nx (2026-11-03): CountColorNotLeft
                                         // [7-9] drawn after all by: a depth-writing draw's bind, a sample while bound, other
@@ -1376,6 +1376,8 @@ const char *AbName(int target) {
   case 253: return "an eager kick's list ended and submitted by the command stage, no drain (banjo_deko3d_stage_kick_submit)";
   case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
   case 283: return "GTA V: Begin*Vertices draws of one state joined into one strip with restarts (gtav_renut_up_merge)";
+  case 284: return "GTA V: a whole alias clear takes a resolve left in the image (gtav_renut_alias_clear_take)";
+  case 285: return "GTA V: an overwritten resolve left in the image dropped (gtav_renut_resolve_drop_overwritten)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
   case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";
@@ -2038,7 +2040,8 @@ void StatsGameFrame() {
                 g_color_not_left[4].exchange(0, std::memory_order_relaxed));
     static constexpr const char *kSiteNames[kHandOverSites] = {
         "bind", "UI depth", "EDRAM inherit", "last tile", "sample grid", "EDRAM carry", "full-screen take", "draw",
-        "depth clear", "colour clear", "depth restore", "view sync", "32bpp view sync", "whole write"};
+        "depth clear", "colour clear", "depth restore", "view sync", "32bpp view sync", "whole write",
+        "alias clear (A/B 284)", "dropped, overwritten (A/B 285)"};
     std::string sites;
     for (int i = 0; i < kHandOverSites; ++i)
       if (const uint64_t n = g_color_handover_site[i].exchange(0, std::memory_order_relaxed))
