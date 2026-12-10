@@ -1,4 +1,5 @@
-#include "gtav_debug_menu.h"
+#include "gtav_cheat_menu.h"
+#include "gtav_cheats.h"
 #include "gtav_density.h"
 #include "gtav_gyro.h"
 #include "gtav_script_call.h"
@@ -63,8 +64,6 @@ REX_EXTERN(sub_82C77D10);
 REX_EXTERN(sub_82C77D60);
 REX_EXTERN(sub_82CF0CC0);
 REX_EXTERN(sub_82CF0A90);
-REX_EXTERN(sub_82D5CBC8);
-REX_EXTERN(sub_82D4E168);
 REX_EXTERN(sub_82D0C3D8);
 REX_EXTERN(sub_82D0C510);
 REX_EXTERN(sub_82D4FD50);
@@ -119,8 +118,6 @@ REX_EXTERN(sub_82C828C0);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
-REXCVAR_DECLARE(bool, gtav_debug_menu);
-
 REXCVAR_DEFINE_BOOL(gtav_debug_commands, false, "GTAV",
                     "Test hook: <exe>/logs/native_cmd is run on the script thread and deleted");
 REXCVAR_DEFINE_STRING(gtav_bench_script, "", "GTAV",
@@ -147,12 +144,6 @@ uint32_t ScratchString(PPCContext& ctx, uint8_t* base, const std::string& text) 
   base[at + n] = 0;
   return at;
 }
-
-struct PendingVehicle {
-  uint32_t model = 0;
-  std::chrono::steady_clock::time_point until;
-};
-PendingVehicle g_vehicle;
 
 struct PendingLoads {
   std::string stream, chain_next, model, mission;
@@ -288,7 +279,7 @@ std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock:
     b.settling = false;
     REXLOG_INFO("[bench] settled ({} streaming requests)", requests);
   }
-  if (g_vehicle.model) return {};
+  if (gtav::cheats::Busy()) return {};
   if (b.next >= b.lines.size()) return {};
   const auto& [at, text] = b.lines[b.next];
   if (at >= 0 && now < b.t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -414,6 +405,7 @@ void LogScriptStacks(const uint8_t* base) {
 }
 
 void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) {
+  if (gtav::cheats::Run(ctx, base, ped, line)) return;
   std::istringstream in(line);
   std::string cmd;
   in >> cmd;
@@ -464,12 +456,6 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     Call(ctx, base, sub_82C77D10, {hour, 0u, 0u});
     Call(ctx, base, sub_82C77D60, {1u});
     REXLOG_INFO("[controls] time {}", hour);
-  } else if (cmd == "vehicle") {
-    std::string name;
-    in >> name;
-    g_vehicle = {Joaat(name), std::chrono::steady_clock::now() + std::chrono::seconds(15)};
-    Call(ctx, base, sub_82CF0CC0, {g_vehicle.model});
-    REXLOG_INFO("[controls] vehicle {}: requested", name);
   } else if (cmd == "walk") {
     float x = 0, y = 0, z = 0, speed = 1.0f;
     in >> x >> y >> z;
@@ -809,30 +795,6 @@ void RunPendingLoads(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock::
   if (!g_pending.mission.empty()) RunPendingMission(ctx, base, now);
 }
 
-void SpawnPendingVehicle(PPCContext& ctx, uint8_t* base, uint32_t ped, std::chrono::steady_clock::time_point now) {
-  if (!g_vehicle.model) return;
-  if (!(Call(ctx, base, sub_82CF0A90, {g_vehicle.model}) & 0xFF)) {
-    if (now < g_vehicle.until) {
-      Call(ctx, base, sub_82CF0CC0, {g_vehicle.model});
-      return;
-    }
-    REXLOG_WARN("[controls] vehicle: model not loaded");
-    g_vehicle.model = 0;
-    return;
-  }
-  uint32_t xyz[3];
-  Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
-  const uint32_t heading = Call(ctx, base, sub_82C9AF18, {ped});
-  const uint32_t vehicle = Call(ctx, base, sub_82D5CBC8,
-                                {g_vehicle.model, xyz[0], xyz[1], F(std::bit_cast<float>(xyz[2]) + 0.5f), heading, 1, 1});
-  if (vehicle) {
-    Call(ctx, base, sub_82D4E168, {vehicle});
-    Call(ctx, base, sub_82D0C3D8, {ped, vehicle, uint32_t(-1)});
-  }
-  REXLOG_INFO("[controls] vehicle {:08X}", vehicle);
-  g_vehicle.model = 0;
-}
-
 std::atomic<bool> g_busy{false};
 std::chrono::steady_clock::time_point g_next_step{};
 std::chrono::steady_clock::time_point g_next_check{};
@@ -874,12 +836,12 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   if (ped) gtav::UpdateGyroAim(ctx, base);
 #endif
   const bool commands = REXCVAR_GET(gtav_debug_commands);
-  if (ped && (commands || REXCVAR_GET(gtav_debug_menu))) {
+  if (ped) {
     std::string line = GtavTakeMenuCommand();
     if (line.empty() && commands) line = TakeDebugCommand(now);
     if (line.empty() && commands && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
     if (!line.empty()) RunCommand(ctx, base, ped, line);
-    SpawnPendingVehicle(ctx, base, ped, now);
+    gtav::cheats::Tick(ctx, base, ped, now);
     RunPendingLoads(ctx, base, now);
   }
   g_busy = false;
