@@ -20,29 +20,6 @@
 #include <threading_switch.h>
 #endif
 
-namespace banjo::renut_gpu {
-extern std::atomic<int> g_ab_off;
-}
-
-#if REX_PLATFORM_SWITCH
-REXCVAR_DECLARE(int32_t, switch_yield_backoff_us);
-#endif
-
-namespace {
-constexpr int kAbBackoff = 278;
-
-void ApplyWaitHalves(int off) {
-  static int applied = -1;
-  if (off == applied)
-    return;
-  applied = off;
-#if REX_PLATFORM_SWITCH
-  static const int32_t backoff_us = REXCVAR_GET(switch_yield_backoff_us);
-  REXCVAR_SET(switch_yield_backoff_us, off == kAbBackoff ? 100 : backoff_us);
-#endif
-}
-}
-
 REXCVAR_DEFINE_BOOL(gtav_thread_roles, true, "GTAV",
                     "Switch priorities by the role the game gives its threads: the main thread "
                     "gtav_thread_main_priority, its render thread (the one running sub_83586920) "
@@ -200,8 +177,6 @@ void NoteWaitedThread() {
 void TickThreadRoles() {
   using clock = std::chrono::steady_clock;
   static clock::time_point next_scan{};
-  const int off = banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed);
-  ApplyWaitHalves(off);
 
   const clock::time_point now = clock::now();
   const bool added = g_added.exchange(false, std::memory_order_acq_rel);

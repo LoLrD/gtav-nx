@@ -6,7 +6,6 @@
 #include <rex/logging.h>
 #include <rex/hook.h>
 
-#include <atomic>
 #include <chrono>
 
 REXCVAR_DEFINE_INT32(gtav_density, 50, "GTAV",
@@ -23,11 +22,11 @@ REXCVAR_DEFINE_INT32(gtav_ambient_traffic, -1, "GTAV",
 
 REXCVAR_DEFINE_DOUBLE(gtav_lod_scale, 1.0, "GTAV",
                       "Draw distance: OVERRIDE_LODSCALE_THIS_FRAME every frame with this scale (1 = as the game, off). "
-                      "Not during a cutscene. A/B 286: its off half as the game");
+                      "Not during a cutscene");
 
 REXCVAR_DEFINE_DOUBLE(gtav_shadow_cascade_scale, 1.0, "GTAV",
                       "Sun shadow reach: CASCADE_SHADOWS_SET_CASCADE_BOUNDS_SCALE every frame with this scale (1 = as "
-                      "the game, off); set back to 1 for a cutscene. A/B 286: its off half as the game");
+                      "the game, off); set back to 1 for a cutscene");
 
 REX_EXTERN(sub_82CE6270);
 REX_EXTERN(sub_82CE6280);
@@ -41,10 +40,6 @@ REX_EXTERN(sub_82D314C8);
 REX_EXTERN(sub_82CF1528);
 REX_EXTERN(sub_82C7D360);
 REX_EXTERN(sub_82C78A68);
-
-namespace banjo::renut_gpu {
-extern std::atomic<int> g_ab_off;
-}
 
 namespace gtav {
 
@@ -91,8 +86,7 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
   float lod = float(REXCVAR_GET(gtav_lod_scale));
   float cascade = float(REXCVAR_GET(gtav_shadow_cascade_scale));
   if (lod == 1.0f && cascade == 1.0f && applied_cascade == 1.0f && logged_lod == 1.0f) return;
-  if (banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) == 286 ||
-      (script::Call(ctx, base, sub_82C78A68, {}) & 0xFF)) {
+  if (script::Call(ctx, base, sub_82C78A68, {}) & 0xFF) {
     lod = 1.0f;
     cascade = 1.0f;
   }

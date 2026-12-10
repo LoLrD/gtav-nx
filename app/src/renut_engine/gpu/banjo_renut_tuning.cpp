@@ -1381,9 +1381,6 @@ const char *AbName(int target) {
   case 252: return "the bound fetches' stream sources from their slot's last source (renut_stream_source_memo)";
   case 253: return "an eager kick's list ended and submitted by the command stage, no drain (banjo_deko3d_stage_kick_submit)";
   case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
-  case 275: return "GTA V's shader constant writes that change nothing not written, their groups not marked (gtav_nr_d3d_consts)";
-  case 278: return "the backoff sleep of polling loops at its set length instead of 100 us (switch_yield_backoff_us)";
-  case 286: return "GTA V: draw distance and sun shadow reach (gtav_lod_scale, gtav_shadow_cascade_scale)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
   case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";
