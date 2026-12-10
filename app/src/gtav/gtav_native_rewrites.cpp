@@ -212,6 +212,9 @@ namespace banjo::renut_gpu {
 extern std::atomic<int> g_ab_off;
 }
 
+REXCVAR_DECLARE(bool, gtav_job_progress_wake);
+extern "C" void RexProgressBump();
+
 namespace {
 
 #if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64)
@@ -3684,11 +3687,16 @@ bool PublishRunnable(uint8_t* base, uint32_t job) {
 }  // namespace
 
 REX_HOOK_RAW(sub_83587E50) {
+  static const bool progress = REXCVAR_GET(gtav_job_progress_wake);
   if (Enabled(REXCVAR_GET(gtav_nr_publish)) && PublishRunnable(base, ctx.r3.u32)) [[likely]] {
     ctx.r3.u64 = Publish83587E50(base, ctx.r3.u64);
+    if (progress)
+      RexProgressBump();
     return;
   }
   __imp__sub_83587E50(ctx, base);
+  if (progress)
+    RexProgressBump();
 }
 
 #if defined(__aarch64__)
