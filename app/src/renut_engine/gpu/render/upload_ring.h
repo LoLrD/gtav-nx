@@ -29,7 +29,7 @@ namespace renut::gpu {
 // pushed buffers' stride (rounded to 256 bytes) stays 4352.
 // ssasr-nx (2026-12-01, the second set): + registers 265-271 (constant 1408): 272 registers, the stride itself.
 constexpr uint32_t kFloatConstantsUboBytes = 256 * 16 + 16 + 15 * 16;
-constexpr uint32_t kSharedConstantsUboBytes = 1552;  // sizeof(SharedConstants), render/draw.cpp (2026-10-19: + pixel origin; halo3-nx: + loop constants)
+constexpr uint32_t kSharedConstantsUboBytes = 1616;  // sizeof(SharedConstants), render/draw.cpp (2026-10-19: + pixel origin; halo3-nx: + loop constants)
 
 struct UploadAllocation {
   plume::RenderBufferReference ref;  // buffer + offset, for copies / views

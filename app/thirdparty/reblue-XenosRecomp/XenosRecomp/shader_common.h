@@ -165,7 +165,7 @@
 #ifdef __spirv__
 
 // banjo-nx: 16-byte vectors of SharedConstants (render/draw.h, kSharedConstantsUboBytes / 16).
-#define RENUT_SHARED_VECTORS 97  // banjo-nx (2026-10-19): 1360 bytes, with g_PixelOrigin; halo3-nx: 1488, the loop constants; renut-ultimate: 1552, the user clip planes
+#define RENUT_SHARED_VECTORS 101  //banjo-nx (2026-10-19): 1360 bytes, with g_PixelOrigin; halo3-nx: 1488, the loop constants; renut-ultimate: 1552, the user clip planes
 
 #ifndef BANJO_DEKO3D  // banjo-nx: the deko3d build has no push constants and no 64-bit addresses
 struct PushConstants
@@ -241,6 +241,8 @@ struct RenutUboShared { uint4 v[RENUT_SHARED_VECTORS]; };
 #define g_LoopConstantWord(i)      RENUT_SHARED_UINT(1360 + (i)*4)
 #define g_AlphaThreshold           RENUT_SHARED_FLOAT(552)
 #define g_AlphaTestFunc            RENUT_SHARED_UINT(556)
+#define g_SampleMaskWord           RENUT_SHARED_UINT(1552)
+#define g_AlphaToMaskWord          RENUT_SHARED_UINT(1556)
 #define g_VertexFetchDataAddress   RENUT_SHARED_UINT64(560)
 #define g_VertexFetchSlot(i)       RENUT_SHARED_UINT(576 + (i)*4)
 // banjo-nx (package 27): 972 (was padding), the byte size of the draw's fetch data from g_VertexFetchDataAddress: the
@@ -1038,10 +1040,11 @@ void banjoBlendSkip(float4 c)
 void banjoSampleMask(float2 pos)
 {
 #ifdef __spirv__
-    if (g_banjoSampleMask != 0u)
+    const uint mask = g_banjoSampleMask != 0u ? g_banjoSampleMask : g_SampleMaskWord;
+    if ((mask & 0x10u) != 0u)
     {
         const uint2 p = uint2(pos) & 1u;
-        if (((g_banjoSampleMask >> (p.x | (p.y << 1u))) & 1u) == 0u)
+        if (((mask >> (p.x | (p.y << 1u))) & 1u) == 0u)
             discard;
     }
 #endif
@@ -1053,10 +1056,11 @@ void banjoSampleMask(float2 pos)
 void banjoAlphaToMask(float alpha, float2 pos)
 {
 #ifdef __spirv__
-    if (g_banjoAlphaToMask != 0u)
+    const uint offsets = g_banjoAlphaToMask != 0u ? g_banjoAlphaToMask : g_AlphaToMaskWord;
+    if ((offsets & 0x100u) != 0u)
     {
         const uint2 q = uint2(pos) & 1u;
-        const uint offset = (g_banjoAlphaToMask >> ((q.y | (q.x << 1u)) * 2u)) & 3u;
+        const uint offset = (offsets >> ((q.y | (q.x << 1u)) * 2u)) & 3u;
         if (!(alpha >= 1.0 - float(offset) * 0.25))
             discard;
     }

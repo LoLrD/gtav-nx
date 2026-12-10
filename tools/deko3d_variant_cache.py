@@ -333,7 +333,7 @@ def stage_spec(prefix, spec, vs_text, ps_text, ps_present=True):
 def generic_drops(cid):
     """port 253 (rr6-nx, 2026-11-22): the constants plume_deko3d's genericDrops leaves out of a stage's generic
     variant (the bools, 900, 901, 903-906, 909, 920-923, 929): keep the two lists the same."""
-    return 1000 <= cid <= 1255 or cid in (900, 901, 903, 904, 905, 906, 909, 929) or 920 <= cid <= 923
+    return 1000 <= cid <= 1255 or cid in (900, 901, 903, 904, 905, 906, 909, 915, 916, 929) or 920 <= cid <= 923
 
 
 # 2026-10-18: alpha functions (constant 903 = function + 1) assumed for a list pipeline that records none (a version 3
@@ -470,6 +470,9 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS, primary_only=False):
             tail[900] = blend_skip
         if output_trim:
             tail[901] = output_trim
+        if ps:
+            tail[915] = sample_mask or 0x20
+            tail[916] = alpha_to_mask or 0x200
         spec = dict(tail)
         if alpha_func:
             spec[903] = alpha_func
@@ -508,10 +511,6 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS, primary_only=False):
                 spec[940 + k] = sw[8 + k]
         if plain and ps:
             spec[926] = plain
-        if sample_mask and ps:
-            spec[915] = sample_mask
-        if alpha_to_mask and ps:
-            spec[916] = alpha_to_mask
         if ps:  # sasrt-nx (2026-11-09, sasrt_gpu_fetch_conversion_spec): constants 950-957
             for r in range(8):
                 field = (sw[12 + r // 2] >> (16 * (r & 1))) & 0xFFFF

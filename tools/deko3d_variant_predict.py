@@ -37,7 +37,7 @@ ZERO = '0' * 16
 # The draw's state, the part of a record a shader's fetch mask does not decide (bare twins keep BARE).
 STATE = (-1, -2, -3, 901, 903, 909, 910, 924, 925, 927, 929, 975, 976, 977, 990, 1360, 1378, 1403, 1404, 1405, 1406,
          1407, 1408, 1409)
-BARE = (-1, -2, -3, 901, 929)
+BARE = (-1, -2, -3, 901, 915, 916, 929)
 SLOT_BITS = (926, 934, 935, 936)  # bit r of each: slot r (bit 31 of 926 and of 934-936 is the draw's)
 
 
