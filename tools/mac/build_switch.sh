@@ -10,6 +10,7 @@ JOBS="${JOBS:-6}"
 HOST_SHADERS="${HOST_SHADERS:-$ROOT/app/out/mac/renut_gpu/host_shaders}"
 CONFIGURE_ARGS="${CONFIGURE_ARGS:-}"
 
+docker info > /dev/null 2>&1 || orbctl start > /dev/null 2>&1 || true
 docker info > /dev/null 2>&1 || { echo "the Docker daemon is not running" >&2; exit 1; }
 if ! docker image inspect "$IMAGE" > /dev/null 2>&1; then
   docker build -t "$IMAGE" - <<'DOCKERFILE'
