@@ -1079,7 +1079,7 @@ std::atomic<uint64_t> g_resolves_skipped[2];  // banjo_renut_resolve_skip (2026-
 std::atomic<uint64_t> g_words_lazy[3];  // banjo_renut_depth_words_lazy: not written, written late, read stale
 std::atomic<uint64_t> g_handover[10];   // banjo_deko3d_depth_handover (CountHandOver); [6] h4's binds that kept it,
 std::atomic<uint64_t> g_color_handover[10];  // kameo-nx (2026-11-03): CountColorHandOver
-constexpr int kHandOverSites = 16;
+constexpr int kHandOverSites = 14;
 std::atomic<uint64_t> g_color_handover_site[kHandOverSites];
 std::atomic<uint64_t> g_color_not_left[5];   // kameo-nx (2026-11-03): CountColorNotLeft
                                         // [7-9] drawn after all by: a depth-writing draw's bind, a sample while bound, other
@@ -1381,15 +1381,9 @@ const char *AbName(int target) {
   case 252: return "the bound fetches' stream sources from their slot's last source (renut_stream_source_memo)";
   case 253: return "an eager kick's list ended and submitted by the command stage, no drain (banjo_deko3d_stage_kick_submit)";
   case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
-  case 274: return "semaphore waits on an address, units handed to the blocked thread (thread_semaphore_address_wait)";
   case 275: return "GTA V's shader constant writes that change nothing not written, their groups not marked (gtav_nr_d3d_consts)";
-  case 276: return "a polling thread's backoff sleep ends when a job finishes (switch_yield_wake_on_progress)";
   case 278: return "the backoff sleep of polling loops at its set length instead of 100 us (switch_yield_backoff_us)";
-  case 279: return "a semaphore release wakes every blocked thread (thread_semaphore_wake_one = false)";
-  case 282: return "a pushed job wakes every idle worker of the game's four (gtav_job_wake_all)";
-  case 285: return "GTA V: an overwritten resolve left in the image dropped (gtav_renut_resolve_drop_overwritten)";
   case 286: return "GTA V: draw distance and sun shadow reach (gtav_lod_scale, gtav_shadow_cascade_scale)";
-  case 287: return "GTA V: the threads running the jobs the main thread polls for at its priority (gtav_thread_waited_raise)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
   case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";
@@ -2053,21 +2047,17 @@ void StatsGameFrame() {
                 g_color_not_left[0].exchange(0, std::memory_order_relaxed), g_color_not_left[1].exchange(0, std::memory_order_relaxed),
                 g_color_not_left[2].exchange(0, std::memory_order_relaxed), g_color_not_left[3].exchange(0, std::memory_order_relaxed),
                 g_color_not_left[4].exchange(0, std::memory_order_relaxed));
-    static constexpr const char *kSiteNames[14] = {
+    static constexpr const char *kSiteNames[kHandOverSites] = {
         "bind", "UI depth", "EDRAM inherit", "last tile", "sample grid", "EDRAM carry", "full-screen take", "draw",
         "depth clear", "colour clear", "depth restore", "view sync", "32bpp view sync", "whole write"};
     std::string sites;
-    for (int i = 0; i < 14; ++i)
+    for (int i = 0; i < kHandOverSites; ++i)
       if (const uint64_t n = g_color_handover_site[i].exchange(0, std::memory_order_relaxed))
         sites += fmt::format(" {} {},", kSiteNames[i], n);
     if (!sites.empty()) {
       sites.pop_back();
       REXLOG_INFO("[renut] colour hand-over drawn after all for other, by place:{}", sites);
     }
-    if (const uint64_t dropped = g_color_handover_site[15].exchange(0, std::memory_order_relaxed))
-      REXLOG_INFO("[renut] colour hand-over, GTA V: {} overwritten hand-overs dropped "
-                  "(gtav_renut_resolve_drop_overwritten, A/B 285)",
-                  dropped);
   }
   // The generated code's self-checks (their "[verify]" line and any DIFFERENCE): banjo-nx's renderer reports them
   // in its own 10 s report; with Renut's renderer nobody did (package 27).

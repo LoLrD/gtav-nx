@@ -1157,9 +1157,8 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     // blur-nx (2026-11-17, the Renut audit's #10, thread_semaphore_address_wait): port 65's address wait for
     // semaphores. Each unit released goes to a thread blocked in Wait if one is not yet released (a grant: the count
     // stays), else to the count, so a blocked thread is woken with its unit and takes no mutex before it runs.
-    if (AddressWaitKey()) {
+    if (AddressWaitOn()) {
       int32_t wake = 0;
-      uint32_t cond_wake = 0;
       {
         auto lock = std::unique_lock<std::mutex>(mutex_);
         if (release_count > maximum_count_ - count_) {
@@ -1168,24 +1167,16 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
         if (out_previous_count) {
           *out_previous_count = count_;
         }
-        uint32_t counted = 0;
         for (uint32_t i = 0; i < release_count; ++i) {
           bool to_count = false;
           wake += address_.SetLocked(false, to_count);
-          if (to_count) ++counted;
+          if (to_count) ++count_;
         }
-        count_ += counted;
         has_count_ = count_ > 0;
-        cond_wake = REXCVAR_GET(thread_semaphore_wake_one) ? std::min(counted, cond_waiters_)
-                                                            : (counted ? cond_waiters_ : 0);
       }
       if (wake) {
         address_.Wake(wake);
-      }
-      for (uint32_t i = 0; i < cond_wake; ++i) {
-        cond_.notify_one();
-      }
-      if (!wake && !cond_wake) {
+      } else {
         REX_SYS_COUNT(rex::syscount::kSignalIdle, 1);
       }
       NotifyMulti();
@@ -1202,7 +1193,8 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     count_ += release_count;
     const uint32_t waiters = cond_waiters_;
     lock.unlock();
-    const bool wake_one = REXCVAR_GET(thread_semaphore_wake_one);
+    static std::atomic<int8_t> wake_one_latch{0};  // port 459: latched without a guard  // port 192
+    const bool wake_one = ::rex::LatchedFlag(wake_one_latch, [&] { return bool(REXCVAR_GET(thread_semaphore_wake_one)); });
     if (wake_one && waiters != 0) {
       // One wake per count, at most one per blocked thread. A woken thread checks the count under mutex_, so a wake
       // that finds it taken by a thread that never blocked is harmless: that thread took the count instead.
@@ -1219,7 +1211,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
 #if defined(__SWITCH__)
   // blur-nx (2026-11-17, audit #10): the blocked part on address_ (address_event_core.h), as the event's.
   WaitResult Wait(std::chrono::milliseconds timeout, const std::atomic<bool>* interrupt = nullptr) override {
-    if (!AddressWaitKey() || g_semaphore_address_wait_off.load(std::memory_order_relaxed)) {
+    if (!AddressWaitOn()) {
       return PosixConditionBase::Wait(timeout, interrupt);
     }
     const bool infinite = timeout == std::chrono::milliseconds::max();
@@ -1261,8 +1253,8 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
   }
 
   void InterruptWaiters() override {
-    PosixConditionBase::InterruptWaiters();
-    if (!AddressWaitKey()) {
+    if (!AddressWaitOn()) {
+      PosixConditionBase::InterruptWaiters();
       return;
     }
     int32_t wake;
@@ -1282,20 +1274,14 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     count_--;
 #if defined(__SWITCH__)
     has_count_ = count_ > 0;  // blur-nx (2026-11-17, audit #10)
-    if (AddressWaitKey()) {
-      if (count_ > 0 && cond_waiters_ > 0) {
-        if (REXCVAR_GET(thread_semaphore_wake_one)) {
-          cond_.notify_one();
-        } else {
-          cond_.notify_all();
-        }
-      }
-      return;
+    if (AddressWaitOn()) {
+      return;  // a blocked thread was given its unit at the release (a grant); none waits on the count
     }
 #endif
     // Called by the waiter under mutex_ (it has left the count already): other waiters re-check the count.
     // thread_semaphore_wake_one (port 192): the next blocked thread only while counts are left.
-    const bool wake_one = REXCVAR_GET(thread_semaphore_wake_one);
+    static std::atomic<int8_t> wake_one_latch{0};  // port 459: latched without a guard
+    const bool wake_one = ::rex::LatchedFlag(wake_one_latch, [&] { return bool(REXCVAR_GET(thread_semaphore_wake_one)); });
     if (wake_one) {
       if (count_ > 0 && cond_waiters_ > 0) {
         cond_.notify_one();
@@ -1305,7 +1291,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     WakeWaiters(cond_waiters_);
   }
 #if defined(__SWITCH__)
-  static bool AddressWaitKey() {
+  static bool AddressWaitOn() {
     static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
     const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(thread_event_address_wait) && REXCVAR_GET(thread_semaphore_address_wait)); });
     return on;
