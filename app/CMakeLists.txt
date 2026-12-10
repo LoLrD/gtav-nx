@@ -183,6 +183,9 @@ if(TARGET renut_codegen)
         COMMAND "${CMAKE_COMMAND}" -E env "REXSDK_DIR=${REXSDK_DIR}" "REXGLUE=$<TARGET_FILE:rex::rexglue>"
                 "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/post_codegen.py"
         DEPENDS "${_banjo_codegen_inputs}")
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/codegen.build.stamp" APPEND
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/codegen_keep_mtimes.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 endif()
 # The codegen flavour (written by tools/post_codegen.py) names the build in the "[enhancements]" log line.
 set(BANJO_FLAVOR_FILE "${CMAKE_CURRENT_SOURCE_DIR}/generated/codegen_flavor.txt")
