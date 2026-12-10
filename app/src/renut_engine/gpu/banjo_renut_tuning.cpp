@@ -1373,6 +1373,7 @@ const char *AbName(int target) {
   case 252: return "the bound fetches' stream sources from their slot's last source (renut_stream_source_memo)";
   case 253: return "an eager kick's list ended and submitted by the command stage, no drain (banjo_deko3d_stage_kick_submit)";
   case 254: return "SMAA's blend-pass framebuffers kept for four target surfaces (renut_smaa_target_framebuffers)";
+  case 283: return "GTA V: Begin*Vertices draws of one state joined into one strip with restarts (gtav_renut_up_merge)";
   // Ports 639-656 (pgr4-nx's second render-thread round, 2026-12-09): its own numbers, 478-547, free in the base and
   // kept (the keys renamed pgr4_* -> renut_*).
   case 478: return "host packets for the chain's immediate draws (renut_immediate_packet_keys; with banjo_renut_host_packets)";

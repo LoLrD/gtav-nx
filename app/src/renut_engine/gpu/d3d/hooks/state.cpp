@@ -289,7 +289,7 @@ void D3DDevice_EndIndexedVertices_hook(u32 device) {
   // next hook (the same bytes: the game writes a Begin*Vertices draw's data only between Begin and End).
   static std::atomic<int8_t> flush_latch{0};  // port 459: latched without a guard
   const bool flush = ::rex::LatchedFlag(flush_latch, [&] { return bool(REXCVAR_GET(dmc_end_vertices_flush)); });
-  if (flush && d)
+  if (flush && d && !DeferredJoinable(device))
     FlushDeferredVertices(device);
 }
 
