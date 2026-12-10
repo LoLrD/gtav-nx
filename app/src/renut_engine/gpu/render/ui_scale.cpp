@@ -281,6 +281,50 @@ bool SampleGridCopyLocked(HostSurface *source, HostSurface *target) {
   return true;
 }
 
+bool UiTwinFillLocked(HostSurface *twin) {
+  VideoState &s = State();
+  HostSurface *scene = twin->ui_twin_of;
+  twin->ui_twin_fill = false;
+  if (g_pass.failed || !scene || !scene->texture || !twin->texture || !s.command_list)
+    return false;
+  plume::RenderPipeline *pipeline = Pipeline(s, twin->format, kBilinear);
+  const uint32_t source_slot = SurfaceSampleSlotLocked(scene);
+  HostSurface *const colors[] = {twin};
+  plume::RenderFramebuffer *framebuffer = GetFramebufferLocked(colors, 1, nullptr);
+  if (!pipeline || source_slot == kInvalidDescriptor || !framebuffer)
+    return false;
+  static const uint32_t kLabel = gpu_profile::Label("UI twin fill");
+  gpu_profile::Mark(s, kLabel);
+  plume::RenderCommandList *cmd = s.command_list;
+  TransitionSurfaceLocked(scene, plume::RenderTextureLayout::SHADER_READ);
+  TransitionSurfaceLocked(twin, plume::RenderTextureLayout::COLOR_WRITE);
+  const uint32_t source_width = scene->scale.Size(scene->width);
+  const uint32_t source_height = scene->scale.Size(scene->height);
+  const uint32_t width = twin->scale.Size(twin->width);
+  const uint32_t height = twin->scale.Size(twin->height);
+  UtilityPush push{};
+  push.scale[0] = 1.0f / float(source_width);
+  push.scale[1] = 1.0f / float(source_height);
+  push.translate[0] = float(source_width);
+  push.translate[1] = float(source_height);
+  push.texture_index = source_slot;
+  push.sampler_index = kLinearClampSamplerSlot;
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  cmd->setFramebuffer(framebuffer);
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
+  cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+  cmd->setPipeline(pipeline);
+  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  cmd->drawInstanced(3, 1, 0, 0);
+  ++twin->writes;
+  twin->write_seq = ++g_surface_write_seq;
+  g_blur_color_write_last = twin->write_seq;
+  twin->blur_inherit_checked = g_blur_color_write_last;
+  return true;
+}
+
 HostSurface *UiDepthPassLocked(HostSurface *depth, bool begin, const plume::RenderRect *rects, uint32_t rect_count) {
   VideoState &s = State();
   UiScalePass &p = g_pass;
