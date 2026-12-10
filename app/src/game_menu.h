@@ -135,6 +135,8 @@ struct GameMenuTab {
 };
 using GameMenuTabHook = GameMenuTab (*)(int language_row);
 void SetGameMenuTab(GameMenuTabHook hook);
+using GameMenuValueHook = std::string (*)(const GameMenuDialog::Setting& row);
+void SetGameMenuValue(GameMenuValueHook hook);
 // The menu's own text (game_menu_text.h's MenuText ids: On, Off, System ...) in the menu's language.
 const char* GameMenuText(int id);
 // The Settings tab's rows as the menu makes them in a language row (game hook included), for a check without the UI.

@@ -77,6 +77,8 @@ static GameMenuCommandHook g_game_command = nullptr;
 void SetGameMenuCommand(GameMenuCommandHook hook) { g_game_command = hook; }
 static GameMenuTabHook g_game_tab = nullptr;
 void SetGameMenuTab(GameMenuTabHook hook) { g_game_tab = hook; }
+static GameMenuValueHook g_game_value = nullptr;
+void SetGameMenuValue(GameMenuValueHook hook) { g_game_value = hook; }
 
 namespace {
 
@@ -868,6 +870,8 @@ void GameMenuDialog::LoadValues() {
     if (s.action) {
       if (!loaded_)
         s.value = s.default_choice;
+      if (s.instant && g_game_value)
+        s.value = std::max(0, FindChoice(s, g_game_value(s)));
       return;
     }
     // A * setting keeps what was chosen for the next start; the others show what the game runs with now.
