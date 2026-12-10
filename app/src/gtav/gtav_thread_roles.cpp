@@ -30,15 +30,12 @@ REXCVAR_DECLARE(bool, thread_semaphore_wake_one);
 REXCVAR_DECLARE(bool, switch_yield_wake_on_progress);
 REXCVAR_DECLARE(int32_t, switch_yield_backoff_us);
 #endif
-extern "C" void RexSetCriticalSectionSpin(int32_t spin);
-extern "C" int32_t RexGetCriticalSectionSpin();
 
 namespace {
 constexpr int kAbSemaphoreAddress = 274;
 constexpr int kAbWakeOnProgress = 276;
 constexpr int kAbBackoff = 278;
 constexpr int kAbWakeOne = 279;
-constexpr int kAbCritSecSpin = 281;
 constexpr int kAbWaitedRaise = 287;
 
 void ApplyWaitHalves(int off) {
@@ -47,9 +44,7 @@ void ApplyWaitHalves(int off) {
     return;
   applied = off;
   static const bool wake_one = REXCVAR_GET(thread_semaphore_wake_one);
-  static const int32_t critsec_spin = RexGetCriticalSectionSpin();
   REXCVAR_SET(thread_semaphore_wake_one, off == kAbWakeOne ? true : wake_one);
-  RexSetCriticalSectionSpin(off == kAbCritSecSpin ? 0 : critsec_spin);
 #if REX_PLATFORM_SWITCH
   static const bool wake_on_progress = REXCVAR_GET(switch_yield_wake_on_progress);
   static const int32_t backoff_us = REXCVAR_GET(switch_yield_backoff_us);

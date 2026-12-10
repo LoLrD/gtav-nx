@@ -1386,7 +1386,6 @@ const char *AbName(int target) {
   case 276: return "a polling thread's backoff sleep ends when a job finishes (switch_yield_wake_on_progress)";
   case 278: return "the backoff sleep of polling loops at its set length instead of 100 us (switch_yield_backoff_us)";
   case 279: return "a semaphore release wakes every blocked thread (thread_semaphore_wake_one = false)";
-  case 281: return "a contended critical section spins its set count before it waits (kernel_critsec_spin)";
   case 282: return "a pushed job wakes every idle worker of the game's four (gtav_job_wake_all)";
   case 285: return "GTA V: an overwritten resolve left in the image dropped (gtav_renut_resolve_drop_overwritten)";
   case 286: return "GTA V: draw distance and sun shadow reach (gtav_lod_scale, gtav_shadow_cascade_scale)";
