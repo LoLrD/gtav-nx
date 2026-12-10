@@ -72,6 +72,7 @@ REX_EXTERN(sub_82D2DCD0);
 REX_EXTERN(sub_82CF0E40);
 REX_EXTERN(sub_82D1AA58);
 REX_EXTERN(sub_82C86EE8);
+REX_EXTERN(sub_82C88B98);
 REX_EXTERN(sub_82D1FEC8);
 REX_EXTERN(sub_82D5C0C8);
 REX_EXTERN(sub_82D5BFD0);
@@ -515,6 +516,11 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
   } else if (cmd == "timescale") {
     in >> g_timescale;
     REXLOG_INFO("[controls] timescale {}", g_timescale);
+  } else if (cmd == "pause") {
+    uint32_t on = 1;
+    in >> on;
+    Call(ctx, base, sub_82C88B98, {on});
+    REXLOG_INFO("[controls] pause {}", on);
   } else if (cmd == "threads") {
     std::string name;
     in >> name;
