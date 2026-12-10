@@ -1,8 +1,7 @@
-banjo_renut_ab_targets = "275,278,285,286"
+banjo_renut_ab_targets = "275,278,286"
 banjo_renut_ab_s = 10
 rex_wait_census = true
 gtav_diag_traversal_polls = true
 switch_yield_backoff_us = 50
-gtav_renut_resolve_drop_overwritten = true
 gtav_lod_scale = 0.75
 gtav_shadow_cascade_scale = 0.75

@@ -1,4 +1,3 @@
-banjo_renut_ab_targets = "285,286"
-gtav_renut_resolve_drop_overwritten = true
+banjo_renut_ab_targets = "286"
 gtav_lod_scale = 0.75
 gtav_shadow_cascade_scale = 0.75
