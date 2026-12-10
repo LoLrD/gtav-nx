@@ -1,4 +1,4 @@
-banjo_renut_ab_targets = "274,275,276,277,278,279,280,281,282"
+banjo_renut_ab_targets = "274,276,277,278,279,281,282"
 banjo_renut_ab_s = 10
 gtav_diag_traversal_polls = true
 thread_semaphore_address_wait = true
@@ -6,6 +6,5 @@ switch_yield_wake_on_progress = true
 switch_yield_spin = 16
 switch_yield_backoff_us = 50
 thread_semaphore_wake_one = false
-renut_whole_device_compare = true
 kernel_critsec_spin = 64
 gtav_job_wake_all = true

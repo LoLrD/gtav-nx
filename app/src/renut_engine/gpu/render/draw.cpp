@@ -3409,10 +3409,6 @@ inline void PingPongNoteDrawWrite(HostSurface *c) {
 }
 // banjo-nx (2026-10-28, GPU block, diagnostic): why the next MaterialiseLocked draws (the hand-over line's causes): 7 a
 // bind for a draw writing depth or stencil, 8 a draw sampling it with its target bound, 9 other.
-REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_take, false, "GTAV/Renut",
-                    "GTA V (lp3-nx's F1): a clear of a whole EDRAM alias whose image holds a resolve left in it lets "
-                    "that resolve's destination take the image (the clear writes it whole) instead of drawing the copy "
-                    "out first. deko3d's colour hand-over only. A/B 284. Live");
 REXCVAR_DEFINE_BOOL(gtav_renut_resolve_drop_overwritten, false, "GTAV/Renut",
                     "GTA V (lp3-nx's F4): a resolve that writes its whole destination, which holds an earlier resolve of "
                     "the same source still left in the source's image, drops that one instead of drawing it out first "
@@ -27026,8 +27022,6 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
         std::min(rect.left, int32_t(alias->width)), std::min(rect.top, int32_t(alias->height)),
         std::min(rect.right, int32_t(alias->width)), std::min(rect.bottom, int32_t(alias->height)));
     const uint64_t prev_bound_serial = alias->bound_serial;
-    if (alias->handed && REXCVAR_GET(gtav_renut_alias_clear_take) && banjo::renut_gpu::g_ab_off_plain != 284)
-      DepthHandOverAtLocked(14, alias, &alias_rect, 1u);
     if (alias_rect.right <= alias_rect.left || alias_rect.bottom <= alias_rect.top || !BindTargets(a))
       continue;
     if (aliases_32bpp)
@@ -27910,10 +27904,7 @@ void DepthHandOverBeforeBindLocked(HostSurface *surface, const plume::RenderRect
   for (HostTexture *d : holders)
     if (d != taker)
       MaterialiseLocked(*d, false);
-  const bool took = taker && TakeImageLocked(*taker, *surface);
-  if (took && g_materialise_site == 14)
-    banjo::renut_gpu::CountColorHandOverSite(16);
-  if (taker && !took) {
+  if (taker && !TakeImageLocked(*taker, *surface)) {
     MaterialiseLocked(*taker, false);
   } else if (taker && cover_draw && taker->held && taker->held->texture && surface->texture) {
     // ssasr-nx (2026-11-28, ssasr_handover_pingpong): the target's pixels outside the drawn rect, from the image it gave.

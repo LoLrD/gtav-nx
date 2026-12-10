@@ -2693,22 +2693,13 @@ u32 g_marked_deltas = 0;  // under the chain's lock: the sparse check's count
 inline uint64_t &DeltaMarksOf(u32 device_va) {
   return native::g_touch[native::TouchSlotOf(device_va)].chunks;
 }
-REXCVAR_DEFINE_BOOL(renut_whole_device_compare, false, "Renut",
-                    "Renut's renderer: the chain's deltas compare every read chunk of the device with its shadow "
-                    "instead of the setters' marks (as ssasr_renut_host50_off with 2, but the setters keep marking, so "
-                    "in-run A/B 280 switches it either way)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-[[gnu::always_inline]] inline bool WholeDeviceCompareNow() {
-  static const bool on = REXCVAR_GET(renut_whole_device_compare);
-  return on && banjo::renut_gpu::g_ab_off_plain != 280;
-}
 // A device of the chain whose marks are a sink (no slot of its own: NewOp takes a slot's).
 inline bool DeltaMarksSink(u32 device_va) {
   return native::TouchSlotOf(device_va) >= native::kTouchSlots;
 }
 // ssasr-nx (2026-11-27, batch 5 H6): inline (a call twice a draw: 0.05-0.09 ms a frame in the console tables).
 [[gnu::always_inline]] inline bool MarkedDeltasOn(u32 device_va) {
-  return ::ssasr::host50::On(2) && DeltasNarrowOn() && !WholeDeviceCompareNow() &&
+  return ::ssasr::host50::On(2) && DeltasNarrowOn() &&
          !::ssasr::host50::g_marks_failed.load(std::memory_order_relaxed) &&
          !g_layout_mismatch.load(std::memory_order_relaxed) && DeltaMarksSink(device_va);  // port 391
 }
