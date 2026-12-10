@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -28,15 +27,6 @@ REXCVAR_DEFINE_BOOL(gtav_diag_traversal_polls, false, "GTAV",
                     "how long after their push and who brought the pending count to 0; logged every 10 s as [polls] "
                     "and [jobs]")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(gtav_job_wake_all, false, "GTAV",
-                    "A job pushed to the game's worker pool (sub_8321D180) wakes idle workers of the four for every "
-                    "queued job past the awake ones, not only the idle ones among the first (queued + 2) / 3 counted "
-                    "from worker 0; in-run A/B 282")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-
-namespace banjo::renut_gpu {
-extern std::atomic<int> g_ab_off;
-}
 #if REX_PLATFORM_SWITCH
 extern "C" char _start;
 #endif
@@ -48,8 +38,6 @@ REX_EXTERN(__imp__sub_832163F0);
 REX_EXTERN(__imp__sub_835A3058);
 REX_EXTERN(__imp__sub_835A20E0);
 REX_EXTERN(__imp__sub_835A0950);
-REX_EXTERN(__imp__sub_8321D180);
-REX_EXTERN(__imp__sub_8378F988);
 
 namespace {
 
@@ -95,26 +83,11 @@ struct Push {
 std::array<Worker, kWorkers> g_workers{};
 std::array<Push, kPushes> g_pushes{};
 
-constexpr uint32_t kWorkerPools = 0x83D27D60;
-constexpr uint32_t kWorkerPoolSize = 0x8028;
-constexpr uint32_t kWorkerPoolQueued = 0x8020;
-constexpr uint32_t kWorkerPoolAwake = 0x8024;
-constexpr uint32_t kWorkerEvents = 0x83D2FD8C;
-constexpr uint32_t kWorkerCount = 4;
-constexpr int kAbJobWakeAll = 282;
-
-std::atomic<uint64_t> g_pushes_seen{0}, g_extra_wakes{0};
-
 thread_local int t_site = kElsewhere;
 
 bool On() {
   static const bool on = REXCVAR_GET(gtav_diag_traversal_polls);
   return on;
-}
-
-bool WakeAllNow() {
-  static const bool on = REXCVAR_GET(gtav_job_wake_all);
-  return on && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != kAbJobWakeAll;
 }
 
 int Who() {
@@ -242,9 +215,8 @@ void LogJobs() {
                         double(delay_max) / 1e6, cores, traversal, published);
   }
   REXLOG_INFO("[jobs] 10 s, scene jobs (sub_835A20E0), traversal jobs (sub_835A0950) and published traversal "
-              "results (sub_83587E50) by thread: {}; {} pushes, {} idle workers woken besides the game's own (A/B 282)",
-              line.empty() ? std::string("none") : line, g_pushes_seen.exchange(0, std::memory_order_relaxed),
-              g_extra_wakes.exchange(0, std::memory_order_relaxed));
+              "results (sub_83587E50) by thread: {}",
+              line.empty() ? std::string("none") : line);
 }
 
 void LogPolls() {
@@ -402,31 +374,6 @@ REX_HOOK_RAW(sub_835A20E0) {
     RunJob(ctx, base);
   else
     __imp__sub_835A20E0(ctx, base);
-}
-
-REX_HOOK_RAW(sub_8321D180) {
-  const uint32_t pool = ctx.r3.u32;
-  __imp__sub_8321D180(ctx, base);
-  if (!WakeAllNow())
-    return;
-  const uint32_t at = kWorkerPools + pool * kWorkerPoolSize;
-  const uint32_t awake = GuestWord(base, at + kWorkerPoolAwake) & ((1u << kWorkerCount) - 1);
-  const uint32_t queued = GuestWord(base, at + kWorkerPoolQueued);
-  g_pushes_seen.fetch_add(1, std::memory_order_relaxed);
-  const uint32_t awake_count = uint32_t(std::popcount(awake));
-  if (queued <= awake_count || awake == (1u << kWorkerCount) - 1)
-    return;
-  uint32_t wanted = queued - awake_count;
-  const PPCContext saved = ctx;
-  for (uint32_t i = 0; i < kWorkerCount && wanted; ++i) {
-    if (awake & (1u << i))
-      continue;
-    --wanted;
-    ctx.r3.u64 = GuestWord(base, kWorkerEvents + 4 * i);
-    __imp__sub_8378F988(ctx, base);
-    g_extra_wakes.fetch_add(1, std::memory_order_relaxed);
-  }
-  ctx = saved;
 }
 
 REX_HOOK_RAW(sub_835A0950) {
