@@ -14133,6 +14133,7 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
     // the post-process surface was culled, so its resolve took the previous
     // frame's final image back into the bloom, which grew to white.
     key.mode_control &= ~3u;
+    key.depth_control &= ~0x80u;
   }
   if (primitive == kPointList && State().point_sprite_gs)
     key.point_sprite = 1;
