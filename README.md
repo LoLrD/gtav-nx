@@ -5,9 +5,9 @@ Grand Theft Auto V (Xbox 360, Title Update 27) statically recompiled to ARM64 wi
 Nintendo Switch. No emulator. Built on [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!WARNING]
-> **Version 0.1.0 is an early version.** The game is playable at stock clocks without overclocking, but not every
-> mission has been checked. Some rendering problems remain, and driving is still below 30 fps. Version 1.0.0 will be a steady
-> 30 fps with no known blocker.
+> **The project is not finished.** Version 0.1.0 is an early version: there are still many rendering bugs, the
+> performance is not where it should be yet, and the game can crash. Version 1.0.0 will be a steady 30 fps with no
+> known blocker.
 
 **No game is included, ever.** Not in this repository, not in any release, and there is no ready-made NRO. You bring
 your own Xbox 360 discs and Title Update 27, and build the NRO on your own computer with one Docker command
@@ -48,17 +48,24 @@ missions just as the game refuses its codes) and the achievements list.
 
 ## Performance
 
-Handheld, 768x432, 50% density, stock clocks (no overclock), started from the HOME menu icon.
+Handheld, 768x432, 50% density, stock clocks (no overclock), started from the HOME menu icon, measured with the
+port's benchmark script (fixed places and a fixed drive). The 1% low is the frame rate of the slowest 1% of frames.
 
-| Place | fps |
-| --- | --- |
-| Legion Square, standing | 30 |
-| Open country | 30 |
-| A street at night | 30 |
-| Driving through Los Santos | 26-27 |
+| Place | Median fps | 1% low |
+| --- | --- | --- |
+| Legion Square, standing | 30 | 26 |
+| Open country | 30 | 26 |
+| A street at night | 30 | 26 |
+| Driving through Los Santos | 27 | 21 |
 
 Started from its own HOME menu icon, the game gets the Switch's fourth CPU core. How to make the icon is in
 [docs/building-gtav.md](docs/building-gtav.md#the-home-menu-icon-recommended).
+
+## Known problems
+
+- Rain is not shown.
+- Driving through the city stays below 30 fps, with dips.
+- Some rendering bugs remain, and the game can crash.
 
 ## Building and installing
 
