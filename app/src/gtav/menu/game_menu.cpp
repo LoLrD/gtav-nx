@@ -28,6 +28,7 @@ REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
                     "when the game starts)");
 REXCVAR_DECLARE(int32_t, gtav_resolution);
 REXCVAR_DECLARE(int32_t, gtav_density);
+REXCVAR_DECLARE(int32_t, banjo_renut_upscale_filter);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
@@ -80,7 +81,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 11> kLabels = {{
+constexpr std::array<Label, 12> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -92,6 +93,7 @@ constexpr std::array<Label, 11> kLabels = {{
     MakeLabel("GTAVNX_DENSITY_2", "100%", "100%"),
     MakeLabel("GTAVNX_GYRO", "Gyro aiming", "Прицеливание гироскопом"),
     MakeLabel("GTAVNX_GYRO_SENS", "Gyro sensitivity", "Чувствительность гироскопа"),
+    MakeLabel("GTAVNX_FSR", "FSR (sharper picture)", "FSR (чётче картинка)"),
 }};
 
 std::filesystem::path g_game_root;
@@ -115,6 +117,7 @@ Cvars ReadCvars() {
   Cvars c;
   c.resolution = REXCVAR_GET(gtav_resolution);
   c.density = REXCVAR_GET(gtav_density);
+  c.upscale_filter = REXCVAR_GET(banjo_renut_upscale_filter);
 #if REX_PLATFORM_SWITCH
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
@@ -128,6 +131,7 @@ Cvars ReadCvars() {
 void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_resolution, c.resolution);
   REXCVAR_SET(gtav_density, c.density);
+  REXCVAR_SET(banjo_renut_upscale_filter, c.upscale_filter);
 #if REX_PLATFORM_SWITCH
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);

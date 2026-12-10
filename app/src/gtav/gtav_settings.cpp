@@ -29,6 +29,7 @@ namespace {
 constexpr std::string_view kSettings[] = {
     "gtav_resolution",
     "gtav_density",
+    "banjo_renut_upscale_filter",
 #if REX_PLATFORM_SWITCH
     "input_gyro",
     "input_gyro_sensitivity",
