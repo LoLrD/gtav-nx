@@ -5,7 +5,6 @@
 #include <rex/platform.h>
 #include <rex/system/xobject.h>
 #include <rex/system/xthread.h>
-#include <rex/thread.h>
 
 #include <algorithm>
 #include <atomic>
@@ -30,7 +29,6 @@ REXCVAR_DECLARE(int32_t, switch_yield_backoff_us);
 #endif
 
 namespace {
-constexpr int kAbSemaphoreAddress = 274;
 constexpr int kAbBackoff = 278;
 
 void ApplyWaitHalves(int off) {
@@ -203,7 +201,6 @@ void TickThreadRoles() {
   using clock = std::chrono::steady_clock;
   static clock::time_point next_scan{};
   const int off = banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed);
-  rex::thread::g_semaphore_address_wait_off.store(off == kAbSemaphoreAddress, std::memory_order_relaxed);
   ApplyWaitHalves(off);
 
   const clock::time_point now = clock::now();

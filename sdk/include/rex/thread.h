@@ -108,10 +108,6 @@ void set_current_thread_name(const std::string_view name);
 // Yields the current thread to the scheduler. Maybe.
 void MaybeYield();
 
-// The Switch's semaphores with thread_semaphore_address_wait: true while the game layer's in-run A/B has the off half
-// (blocked threads wait on the condition variable then, as with the key off; a release serves both kinds).
-extern std::atomic<bool> g_semaphore_address_wait_off;
-
 // Memory barrier (request - may be ignored).
 void SyncMemory();
 
