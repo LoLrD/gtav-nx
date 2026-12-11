@@ -364,7 +364,7 @@ bool UiTwinFillLocked(HostSurface *twin) {
   twin->ui_twin_fill = false;
   if (g_pass.failed || !scene || !scene->texture || !twin->texture || !s.command_list)
     return false;
-  plume::RenderPipeline *pipeline = Pipeline(s, twin->format, kBilinear);
+  plume::RenderPipeline *pipeline = Pipeline(s, twin->format, 0);
   const uint32_t source_slot = SurfaceSampleSlotLocked(scene);
   HostSurface *const colors[] = {twin};
   plume::RenderFramebuffer *framebuffer = GetFramebufferLocked(colors, 1, nullptr);
