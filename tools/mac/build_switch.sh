@@ -24,8 +24,18 @@ ls "$HOST_SHADERS"/*.deko3d.h > /dev/null 2>&1 || {
 }
 [ -f "$ROOT/app/out/renut_switch/shader_cache_switch.cpp" ] || { echo "no shader package: run tools/mac/switch_shaders.sh" >&2; exit 1; }
 
-docker run --rm -v "$ROOT:$ROOT" -w "$ROOT" -e ROOT="$ROOT" -e BUILD="$BUILD" -e JOBS="$JOBS" \
-  -e HOST_SHADERS="$HOST_SHADERS" -e CONFIGURE_ARGS="$CONFIGURE_ARGS" "$IMAGE" bash -euo pipefail -c '
+CONT_ROOT=/gtav-nx
+case "$BUILD" in
+  "$ROOT"/*) CONT_BUILD="$CONT_ROOT/${BUILD#$ROOT/}" ;;
+  *) echo "BUILD_DIR must be inside $ROOT (got $BUILD)" >&2; exit 1 ;;
+esac
+case "$HOST_SHADERS" in
+  "$ROOT"/*) CONT_HOST_SHADERS="$CONT_ROOT/${HOST_SHADERS#$ROOT/}" ;;
+  *) echo "HOST_SHADERS must be inside $ROOT (got $HOST_SHADERS)" >&2; exit 1 ;;
+esac
+
+docker run --rm -v "$ROOT:$CONT_ROOT" -w "$CONT_ROOT" -e ROOT="$CONT_ROOT" -e BUILD="$CONT_BUILD" -e JOBS="$JOBS" \
+  -e HOST_SHADERS="$CONT_HOST_SHADERS" -e CONFIGURE_ARGS="$CONFIGURE_ARGS" "$IMAGE" bash -euo pipefail -c '
     if [ ! -f "$BUILD/CMakeCache.txt" ]; then
       cmake -S app -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" -DDEVKITPRO=/opt/devkitpro \
