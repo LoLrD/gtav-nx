@@ -50,3 +50,4 @@ pgo-inplace/*
 !pgo-inplace/*.gcda
 
 tools/mac/console.env
+!shaders/gtav/*.bin
