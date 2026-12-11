@@ -10,7 +10,7 @@ tp -50 -1780 31 135
 settle 30
 wait 3
 set banjo_renut_upscale_filter 2
-set banjo_renut_upscale_sharpness 0.5
+set renut_fsr_sharpness 0.25
 wait 1
 clip nophone 2
 wait 1

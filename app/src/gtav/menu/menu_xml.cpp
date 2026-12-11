@@ -126,7 +126,8 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
   text.replace(link, kFacebookScreenId.size(), kGraphicsScreenId);
   text.replace(pane, kFacebookPane.size(), "<cTextId>GTAVNX_PANE_GFX</cTextId>");
 
-  if (!ReplaceList(text, kMenuRows[0], kResolutions.size()) || !ReplaceList(text, kMenuRows[1], kDensities.size()))
+  if (!ReplaceList(text, kMenuRows[0], kResolutions.size()) || !ReplaceList(text, kMenuRows[1], kDensities.size()) ||
+      !ReplaceList(text, kMenuRows[4], kUpscaleFilters.size()))
     return {};
 
   const size_t screen = FindOnce(text, kGraphicsScreen);
@@ -151,7 +152,7 @@ int ToPref(int row, const Cvars& c) {
     case 1: return NearestStep(int(kDensities.size()), c.density, [](int i) { return double(kDensities[size_t(i)]); });
     case 2: return c.gyro_mode > 0;
     case 3: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
-    case 4: return c.upscale_filter != 0;
+    case 4: return c.upscale_filter == 2 ? 2 : c.upscale_filter == 5 ? 1 : 0;
     default: return c.draw_distance >= kFullDistance;
   }
 }
@@ -162,7 +163,7 @@ void FromPref(int row, int value, Cvars& c) {
     case 1: c.density = kDensities[size_t(std::clamp(value, 0, int(kDensities.size()) - 1))]; break;
     case 2: c.gyro_mode = value ? std::max(c.gyro_mode, 1) : 0; break;
     case 3: c.gyro_sensitivity = GyroSensitivity(std::clamp(value, 0, kSliderTop)); break;
-    case 4: c.upscale_filter = value ? 2 : 0; break;
+    case 4: c.upscale_filter = kUpscaleFilters[size_t(std::clamp(value, 0, int(kUpscaleFilters.size()) - 1))]; break;
     default: c.draw_distance = value ? 1.0 : kShortDistance; break;
   }
 }
