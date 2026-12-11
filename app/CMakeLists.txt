@@ -236,11 +236,11 @@ endif()
 #   - RENUT_SINGLE_STORES_VECTOR (idea 88): a plain conversion's single stored from the vector unit
 #     (tools/single_stores.py). OFF: REX_SINGLE_STORES_INTEGER (fmov to an integer register, rev, str).
 option(RENUT_SINGLE_STORES_VECTOR "Single stores from the vector unit (exact: the same bytes)" ON)
-if(NOT RENUT_SINGLE_STORES_VECTOR)
+if(NOT RENUT_SINGLE_STORES_VECTOR OR (APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$"))
     add_compile_definitions(REX_SINGLE_STORES_INTEGER)
 endif()
 option(RENUT_DOUBLE_STORES_VECTOR "Double stores from the vector unit (exact: the same bytes)" ON)
-if(NOT RENUT_DOUBLE_STORES_VECTOR)
+if(NOT RENUT_DOUBLE_STORES_VECTOR OR (APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$"))
     add_compile_definitions(REX_DOUBLE_STORES_INTEGER)
 endif()
 option(RENUT_DISPATCH_CHECK_ROUNDED "Indirect calls: the range check as one encodable compare (exact)" ON)
