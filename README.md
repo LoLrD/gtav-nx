@@ -76,9 +76,9 @@ docker build -t gtav-nx-build tools/docker
 docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/your/gtav-data:/data:ro" gtav-nx-build
 ```
 
-Then copy `out/sd/switch/gtav-nx/gtav-nx.nro` and your game folder to the SD card. The whole guide, with how to make
-the game folder from your discs: [docs/building-gtav.md](docs/building-gtav.md). The first time you play, the game
-compiles its shaders as they come up, so new places stutter for a moment once.
+Then copy `out/sd/switch/gtav-nx/` (the NRO and its shader cache, `deko3d_shaders.bin`) and your game folder to the SD
+card. When you update, replace both files together. The whole guide, with how to make the game folder from your
+discs: [docs/building-gtav.md](docs/building-gtav.md).
 
 ## Credits
 

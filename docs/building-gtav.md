@@ -63,9 +63,10 @@ every step and prints each as it finishes:
 | tools | builds the code generator, the shader translator and the shader tools for your computer |
 | codegen | translates the game's code into C++ (`app/generated/`) |
 | shaders | takes the game's shaders from `common.rpf` and `update.rpf` and translates them for the Switch |
+| cache | compiles the shader variants the game will ask for (`deko3d_shaders.bin`), so the console does not compile them while you play |
 | nro | builds the Switch program with the repository's PGO profile |
 
-The result is `out/sd/switch/gtav-nx/gtav-nx.nro`. Each step's log is in `out/docker/logs/`. A failed step prints the
+The result is `out/sd/switch/gtav-nx/`: `gtav-nx.nro` and `deko3d_shaders.bin`. Each step's log is in `out/docker/logs/`. A failed step prints the
 end of its log. After `git pull`, run the second command again: it redoes only what changed.
 
 `JOBS=4` (`docker run -e JOBS=4 ...`) uses fewer CPU cores, for a computer with less than 16 GB of memory.
@@ -102,6 +103,7 @@ clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp out/lzxd.o out/aes.o -Isdk/thi
 mkdir -p out/renut_shader_dump
 out/gtav_shader_dump out/renut_image.bin out/renut_shader_dump gtav-data/game/common.rpf gtav-data/update/update.rpf
 tools/mac/switch_shaders.sh
+tools/gtav_shader_cache.sh
 BUILD_DIR=$PWD/app/out/switch-lto CONFIGURE_ARGS="$(cat tools/mac/switch_release.args) -DBANJO_PGO=use" \
   tools/mac/build_switch.sh
 ```
@@ -111,10 +113,11 @@ BUILD_DIR=$PWD/app/out/switch-lto CONFIGURE_ARGS="$(cat tools/mac/switch_release
 | `build_app.sh` | the code generator, the generated C++ (`app/generated/`), the Mac version of the game, its shader translator and the renderer's own shaders for the Switch |
 | `gtav_shader_dump` | takes the game's 4081 shaders from `common.rpf` and `update.rpf` |
 | `switch_shaders.sh` | translates them for the Switch (`app/out/renut_switch`) |
+| `gtav_shader_cache.sh` | compiles the shader variants the game will ask for (`out/sd/switch/gtav-nx/deko3d_shaders.bin`) |
 | `build_switch.sh` | the Switch program with the repository's PGO profile, in Docker |
 
-The result is `app/out/switch-lto/renut.nro`: copy it to the SD card as `gtav-nx.nro`. A later build after `git pull`
-runs the same four lines and redoes only what changed. `tools/mac/build_forwarder.sh` makes the HOME menu icon.
+The result is `app/out/switch-lto/renut.nro` (copy it to the SD card as `gtav-nx.nro`) and
+`out/sd/switch/gtav-nx/deko3d_shaders.bin`. A later build after `git pull` runs the same lines and redoes only what changed. `tools/mac/build_forwarder.sh` makes the HOME menu icon.
 
 ## 3. Install
 
@@ -122,6 +125,7 @@ Copy to the SD card:
 
 ```
 sd:/switch/gtav-nx/gtav-nx.nro      the NRO you built
+sd:/switch/gtav-nx/deko3d_shaders.bin   the shader cache you built with it
 sd:/switch/gtav-nx/data/game/       gtav-data/game
 sd:/switch/gtav-nx/data/update/     gtav-data/update
 sd:/switch/gtav-nx/data/user/       gtav-data/user
@@ -131,13 +135,15 @@ Start it from the Homebrew Menu. Launch the Homebrew Menu by holding R while sta
 from the album: the album gives a homebrew far less memory. The game writes `gtav.toml` and `gtav_settings.ini` next
 to the NRO on its first start.
 
-The first time you play, the game compiles its shaders on the console as they come up, so a new place stutters for a
-moment once; they are kept on the SD card for the next time.
+**Update the NRO and `deko3d_shaders.bin` together.** The cache is made for its own NRO's shaders: with an older one
+the console compiles the missing shader variants while you play, and the game stutters until it has them. The cache
+covers the variants the game asks for in nearly all places; the few it misses are compiled on the console once and
+added to the file.
 
 ### The HOME menu icon (recommended)
 
 Started from an icon of its own on the HOME menu, the game also gets the Switch's fourth CPU core (about 10 % faster).
-The icon is a small NSP that starts the NRO above, so a new build only replaces the NRO. It needs your own console's
+The icon is a small NSP that starts the NRO above, so a new build only replaces the NRO and its cache. It needs your own console's
 `prod.keys` (only two of its keys are read, and the file is never copied):
 
 ```bash
