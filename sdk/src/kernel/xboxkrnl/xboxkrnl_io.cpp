@@ -100,6 +100,8 @@ REXCVAR_DEFINE_BOOL(pgr3_io_async_trace, false, "Filesystem",
                     "the status block, the thread and the guest callers)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DECLARE(bool, xam_task_handle_exact);  // port 725 (xam_task.cpp)
+
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
 
@@ -1420,6 +1422,19 @@ u32 IoCreateDevice_entry(u32 device_struct, u32 r4, u32 r5, u32 r6, u32 r7, mapp
 }
 
 u32 IoDismountVolumeByFileHandle_entry(u32 handle) {
+  // Port 725 (upstream ReXGlue v0.14.0, its 18aca74): the handle is checked (no object: invalid handle; not a
+  // file: a type mismatch); the mounts hold no cached copy of a volume to write back. With xam_task_handle_exact.
+  static const bool exact = REXCVAR_GET(xam_task_handle_exact);
+  if (exact) {
+    auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XObject>(handle);
+    if (!object) {
+      return X_STATUS_INVALID_HANDLE;
+    }
+    if (object->type() != rex::system::XObject::Type::File) {
+      return X_STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    return X_STATUS_SUCCESS;
+  }
   REXKRNL_WARN("IoDismountVolumeByFileHandle({:#x}) - stub", (uint32_t)handle);
   return X_STATUS_SUCCESS;
 }
