@@ -12148,12 +12148,21 @@ void NoteFetchResolveLocked(HostTexture *dest, u32 dest_va, uint32_t slice, uint
   if (!on || slice || z || level || !FetchResolveTexture(dest))
     return;
   const FetchResolve r{dest_va, dest->base_page << 12, FetchResolveBytes(*dest)};
-  for (u32 i = 0; i < g_fetch_resolve_count; ++i) {
-    if (g_fetch_resolves[i].va == dest_va) {
-      g_fetch_resolves[i] = r;
-      return;
+  u32 slot = UINT32_MAX;
+  for (u32 i = 0; i < g_fetch_resolve_count;) {
+    if (g_fetch_resolves[i].va == dest_va || g_fetch_resolves[i].base == r.base) {
+      if (slot == UINT32_MAX) {
+        slot = i;
+        g_fetch_resolves[i++] = r;
+      } else {
+        g_fetch_resolves[i] = g_fetch_resolves[--g_fetch_resolve_count];
+      }
+    } else {
+      ++i;
     }
   }
+  if (slot != UINT32_MAX)
+    return;
   if (g_fetch_resolve_count < kFetchResolveCount)
     g_fetch_resolves[g_fetch_resolve_count++] = r;
   else
@@ -12565,32 +12574,50 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
     }
     cmd->barriers(plume::RenderBarrierStage::COMPUTE,
                   plume::RenderBufferBarrier(dest, plume::RenderBufferAccess::WRITE));
+    static const plume::RenderComponentMapping kRawMapping(
+        plume::RenderSwizzle::R, plume::RenderSwizzle::G, plume::RenderSwizzle::B, plume::RenderSwizzle::A);
     u32 at = 0;
     for (u32 i = 0; i < copy_count; ++i) {
       const Copy &c = copies[i];
-      const u32 texture_slot = c.resolved ? RawViewSlotLocked(*c.resolved) : kInvalidDescriptor;
-      if (texture_slot != kInvalidDescriptor) {
+      if (c.resolved) {
         HostTexture &t = *c.resolved;
-        const u32 guest = device.VertexFetchWord(c.index, 0) & ~3u;
-        const u32 end = std::min(guest + (c.size - c.lead), c.resolved_base + FetchResolveBytes(t));
-        TransitionTextureLocked(&t, plume::RenderTextureLayout::SHADER_READ);
-        cmd->barriers(plume::RenderBarrierStage::COMPUTE,
-                      plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ));
-        cmd->setComputePipelineLayout(s.target_readback_layout.get());
-        cmd->setPipeline(s.resolve_fetch_pipeline.get());
-        cmd->setComputeDescriptorSet(s.texture_set.get(), 0);
-        cmd->setComputeDescriptorSet(set.get(), 1);
-        const u32 push[8] = {texture_slot,
-                             t.width | t.height << 16,
-                             FetchResolvePitch(t) | u32(FetchResolveTiled(t)) << 16 | ((t.desc[1] >> 6) & 3u) << 17,
-                             u32(region) + at + c.lead + c.resolved_base - guest,
-                             guest > c.resolved_base ? guest - c.resolved_base : 0u,
-                             end - c.resolved_base,
-                             RenderScale::kNumerators[t.scale.code] | RenderScale::kDenominators[t.scale.code] << 16,
-                             0};
-        static_assert(sizeof(push) == sizeof(TargetReadbackPush));
-        cmd->setComputePushConstants(0, push, 0, sizeof(push));
-        cmd->dispatch((t.width + 7u) / 8u, (t.height + 7u) / 8u, 1);
+        u32 texture_slot = kInvalidDescriptor;
+        plume::RenderTexture *src_texture = t.texture.get();
+        if (t.handed_from || t.held_current) {
+          HostSurface *const source = t.handed_from;
+          DepthImage *const held = source ? nullptr : t.held.get();
+          const u32 handed_slot = DepthHandOverSlotLocked(t, kRawMapping, nullptr);
+          if (handed_slot != kInvalidDescriptor) {
+            texture_slot = handed_slot;
+            src_texture = source ? source->texture.get() : held->texture.get();
+          }
+        }
+        if (texture_slot == kInvalidDescriptor) {
+          texture_slot = RawViewSlotLocked(t);
+          if (texture_slot != kInvalidDescriptor)
+            TransitionTextureLocked(&t, plume::RenderTextureLayout::SHADER_READ);
+        }
+        if (texture_slot != kInvalidDescriptor) {
+          const u32 guest = device.VertexFetchWord(c.index, 0) & ~3u;
+          const u32 end = std::min(guest + (c.size - c.lead), c.resolved_base + FetchResolveBytes(t));
+          cmd->barriers(plume::RenderBarrierStage::COMPUTE,
+                        plume::RenderTextureBarrier(src_texture, plume::RenderTextureLayout::SHADER_READ));
+          cmd->setComputePipelineLayout(s.target_readback_layout.get());
+          cmd->setPipeline(s.resolve_fetch_pipeline.get());
+          cmd->setComputeDescriptorSet(s.texture_set.get(), 0);
+          cmd->setComputeDescriptorSet(set.get(), 1);
+          const u32 push[8] = {texture_slot,
+                               t.width | t.height << 16,
+                               FetchResolvePitch(t) | u32(FetchResolveTiled(t)) << 16 | ((t.desc[1] >> 6) & 3u) << 17,
+                               u32(region) + at + c.lead + c.resolved_base - guest,
+                               guest > c.resolved_base ? guest - c.resolved_base : 0u,
+                               end - c.resolved_base,
+                               RenderScale::kNumerators[t.scale.code] | RenderScale::kDenominators[t.scale.code] << 16,
+                               0};
+          static_assert(sizeof(push) == sizeof(TargetReadbackPush));
+          cmd->setComputePushConstants(0, push, 0, sizeof(push));
+          cmd->dispatch((t.width + 7u) / 8u, (t.height + 7u) / 8u, 1);
+        }
       }
       at += (c.size + 15u) & ~15u;
     }
@@ -30732,7 +30759,6 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           detail::QueueResolveReadbackLocked(s, dest, slice, z, dest_level);  // sasrt-nx (2026-10-30)
         if (!slice && !z && !dest_level && detail::Fixed16ReadbackResolve(surface, dest, int(int32_t(flags) >> 26)))
           detail::QueueFixed16ReadbackLocked(s, surface, dest, rect, dest_x, dest_y);
-        NoteFetchResolveLocked(dest, dest_texture_va, slice, z, dest_level);
         if (dest->extra_levels && LazyResolveMipsOn()) {
           // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips; from sa2-nx): made where they are read
           // (FlushResolveMipsLocked), or before level 0 is written another way. Every way a draw takes a texture's words
@@ -30758,6 +30784,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           g_bound.viewport_set = false;
         }
       }
+      if (fits)
+        NoteFetchResolveLocked(dest, dest_texture_va, slice, z, dest_level);
     }
   }
 
