@@ -357,6 +357,7 @@ TargetGM107::getLatency(const Instruction *insn) const
    case OP_VOTE:
    case OP_XOR:
    case OP_XMAD:
+   case OP_H2: // pgr4-nx patch 1: HADD2/HMUL2/HFMA2/HSET2, the fixed latency of FFMA
       if (insn->dType != TYPE_F64)
          return 6;
       break;

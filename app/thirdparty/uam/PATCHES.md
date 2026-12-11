@@ -125,6 +125,28 @@ Every change to upstream files is marked `SwitchWakerHD patch N`.
    `tools/tests/uam_mul_zero_wins_test.py <uam.exe>` compiles five shaders both ways and reads the final IR
    (`UAM_IR_DEBUG=1`): every product dnz by default, none with the flag, the same instruction count, other DKSH bytes.
 
+15. **Packed half precision** (pgr4-nx, 2026-12-11, the user: "Start on half precision uam now"; marked
+   `pgr4-nx patch 1`; 15 because the base's 12-14 (its ports 551, 567, 612) come with the next base sync): the GLSL built-in `uint dk_h2op(uint ctl, uint a, uint b, uint c)`, one Maxwell sm_53 HADD2 /
+   HMUL2 / HFMA2 / HSET2 on two halves packed in a uint (x in the low 16 bits). `ctl` must be a constant: bits 0-1 the
+   kind (0 HADD2, 1 HMUL2, 2 HFMA2, 3 HSET2), 2-3 / 4-5 the swizzles of a / b (0 both halves, 1 an f32 broadcast to both
+   lanes, 2 x x, 3 y y), 6 / 7 negate a / b (HMUL2, HFMA2: either negates the product), 8 / 9 abs a / b (not HFMA2),
+   10-11 c's swizzle and 12 negate c (HFMA2) or 10-13 the compare (HSET2: 1 LT, 2 EQ, 3 LE, 4 GT, 5 NE, 6 GE, 9-14 the
+   unordered ones), 14 the f32 output (lane x as a float; HSET2: 1.0 instead of a 0xffff mask), 16 saturate, 17 FTZ
+   (HADD2, HSET2) or FMZ mode 1 (HMUL2, HFMA2), 18 FMZ mode 2. The path: `glsl/builtin_functions.cpp` (an intrinsic,
+   `ir_intrinsic_dk_h2op` in `glsl/ir.h`), `state_tracker/st_glsl_to_tgsi.cpp` (TGSI_OPCODE_H2OP, 250:
+   `pipe/p_shader_tokens.h`, `tgsi/tgsi_info_opcodes.h`, `tgsi/tgsi_info.c`), `codegen/nv50_ir_from_tgsi.cpp` (OP_H2,
+   ctl into subOp / saturate / ftz / dnz; a ctl that is not an immediate fails the compile), `codegen/nv50_ir.h`,
+   `nv50_ir_print.cpp`, `nv50_ir_target.cpp` (ARITH, three sources), `nv50_ir_target_gm107.cpp` (the fixed latency of
+   FFMA, 6) and `codegen/nv50_ir_emit_gm107.cpp` (`emitH2`: the register forms 0x5d10 / 0x5d08 / 0x5d00 / 0x5d18, the
+   fields from Ryujinx's decoder, Ryujinx.Graphics.Shader/Decoders/InstDecoders.cs). Only GPR operands (a constant is a
+   MOV32I; immediate 0 is RZ). A shader without dk_h2op compiles as before: the 51 host shaders' DKSH were byte-identical
+   before and after. Used by `shaders/host/fsr_easu_ps.deko3d.glsl` (FSR 1's taps, two an instruction).
+   PACK (ctl 0x8000 alone): (a, b), two f32 bit patterns, as a pair of halves. `codegen/nv50_ir_lowering_gm107.cpp`
+   (`GM107LegalizeSSA::handleH2Packs`, at the SSA stage): the packs of a bound 2D gather's components 0 1 (and 2 3), when
+   they are all its results' uses, make it a TLD4S.F16 (`tex.f16` in `codegen/nv50_ir.h`; bit 55 in `emitTEXS`; its two
+   defs single registers in `nv50_ir_ra.cpp`'s `texConstraintGM107`), the others an HMUL2 (a * (1, 0)) and an HFMA2
+   (b * (0, 1) + that). The 51 host shaders' DKSH stayed byte-identical.
+
 Check: `uam_dksh_test` (`-DWWHD_UAM_TEST=ON`) compiles a directory of GLSL files in one process and
 compares the DKSH bytes with reference files written by the `uam` tool (target `uam_tool`), one
 process per shader.

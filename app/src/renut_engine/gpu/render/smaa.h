@@ -21,6 +21,8 @@ bool SmaaOnlyCompositePs(uint64_t ps_hash);
 // of the image, edge detection, blending weights, neighbourhood blending written back into the surface (its alpha
 // kept). Once a frame (TextureFrameLocked). True when it recorded the passes: the caller binds its targets, pipeline,
 // layout and viewport again (they are the passes' now).
-bool SmaaRunLocked(HostSurface *surface);
+// pgr4-nx (2026-12-11, renut_smaa_fused): 'fused', edges (no colour copy) and weights only: the upscale blends
+// (render/ui_scale.cpp, shaders/host/smaa_upscale_ps.hlsl); *weights_slot the weights texture, in the shader-read layout.
+bool SmaaRunLocked(HostSurface *surface, bool fused = false, uint32_t *weights_slot = nullptr);
 
 }  // namespace renut::gpu

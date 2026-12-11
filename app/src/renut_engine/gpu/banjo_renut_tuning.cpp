@@ -29,10 +29,12 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>  // pgr4-nx (2026-12-11): renut_diag_bench_cycle
 #include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>  // pgr4-nx (2026-12-11): renut_diag_bench_cycle
 
 #include <rex/platform.h>
 
@@ -51,6 +53,8 @@ extern "C" uint32_t threadGetCurHandle(void);
 #include <plume_vulkan.h>  // the VkPipeline of a plume pipeline (BeforePipelineBind)
 #endif
 
+#include <cctype>  // pgr4-nx (2026-12-11): renut_aa_* compared without case
+#include <cmath>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
@@ -470,13 +474,51 @@ REXCVAR_DEFINE_INT32(banjo_renut_upscale_filter, 0, "Banjo/Enhancements",
                      "The scaling of the 3D image from banjo_renut_render_height_* to the display's resolution "
                      "(2026-10-21): 0 = bilinear (one sample a pixel: the cheapest; the user's choice, every config), "
                      "1 = bicubic Catmull-Rom (five bilinear samples a pixel, sharper), 2 = AMD FidelityFX Super "
-                     "Resolution 1.0 (EASU: twelve texels a pixel, edge-directed; app/thirdparty/fsr1, MIT), then its "
-                     "sharpening (RCAS) when banjo_renut_upscale_sharpness is not negative")
-    .range(0, 2);
-REXCVAR_DEFINE_DOUBLE(banjo_renut_upscale_sharpness, -1.0, "Banjo/Enhancements",
-                      "banjo_renut_upscale_filter 2: FSR 1's sharpening (RCAS, one more full-screen pass at the "
-                      "display's resolution) in stops of reduction: 0 = the strongest, 1 = half of it, 2 = a quarter; "
-                      "negative = no sharpening pass");
+                     "Resolution 1 (pgr4-nx 2026-12-11: EASU's edge-adaptive upscale, then RCAS's sharpening, "
+                     "renut_fsr_sharpness; render/ui_scale.cpp), 3 = nearest (the nearest texel: the cheapest pass, "
+                     "blocky), 4 = the Switch GPU's 2D engine scaling linearly (no shader), 5 = FSR 1 Lite (pgr4-nx "
+                     "2026-12-11: EASU alone, no RCAS: cheaper, a little softer). The game menu's Upscaling row: 3, 0, "
+                     "2 (FSR Full) or 5 (FSR Lite)")
+    .range(0, 5);
+REXCVAR_DEFINE_DOUBLE(renut_fsr_flat, 1.0 / 32.0, "Renut",
+                      "FSR 1 (banjo_renut_upscale_filter 2): a pixel whose neighbourhood's green spans less than this "
+                      "takes the bilinear sample in EASU and no sharpening in RCAS (cheaper, the same picture where "
+                      "there is no edge); 0: every pixel filtered")
+    .range(0.0, 0.25);
+REXCVAR_DEFINE_DOUBLE(renut_fxaa_threshold, 0.125, "Renut",
+                      "FXAA: the local contrast an edge needs, relative to its brightest luma (the console form's 0.125; "
+                      "higher: fewer pixels smoothed, cheaper)")
+    .range(0.03, 0.5);
+REXCVAR_DEFINE_DOUBLE(renut_fxaa_threshold_min, 0.0625, "Renut",
+                      "FXAA: the least contrast an edge needs, in dark areas (0.05-0.0833 in FXAA's presets)")
+    .range(0.0, 0.25);
+REXCVAR_DEFINE_DOUBLE(renut_fsr_sharpness, 0.25, "Renut",
+                      "FSR 1's sharpening (RCAS) with banjo_renut_upscale_filter 2, in stops: 0 the sharpest, each stop "
+                      "half as sharp (AMD's scale); 0.25 by default")
+    .range(0.0, 2.0);
+REXCVAR_DEFINE_BOOL(renut_fsr_masked, false, "Renut",
+                    "FSR 1 (banjo_renut_upscale_filter 2) in three passes: a flat pass marks the pixels EASU and RCAS "
+                    "change, then each runs there alone. The same image");
+REXCVAR_DEFINE_STRING(renut_diag_bench_cycle, "", "Renut/Diagnostics",
+                      "Diagnostics: settings in turn at the GPU profile's reports (aa:off|smaa|fxaa, up:N, msaa:N, fu:N, su:N, fc:N, fm:N, "
+                      "separated by commas); empty off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(renut_diag_bench_cycle_reports, 4, "Renut/Diagnostics",
+                     "Diagnostics: GPU profile reports each phase of renut_diag_bench_cycle holds")
+    .range(1, 1000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(renut_fxaa_fused, false, "Renut",
+                    "FXAA with the bilinear upscale after it: both in one pass (no FXAA texture written and read "
+                    "again; slower on the console: 4.23 ms against 1.80). false: two passes");
+REXCVAR_DEFINE_BOOL(renut_smaa_fused, false, "Renut",
+                    "SMAA with the bilinear upscale after it: its blend in the upscale's pass (no blend pass, no colour "
+                    "copy; slower on the console: 2.91 ms against 2.57). false: separate passes");
+REXCVAR_DEFINE_STRING(renut_aa_handheld, "", "Renut",
+                      "Handheld mode's anti-aliasing of the game's 3D image: Off, SMAA or FXAA (cheaper than SMAA). "
+                      "Unset: SMAA as banjo_renut_smaa_handheld (or banjo_renut_smaa) says. Applied at once");
+REXCVAR_DEFINE_STRING(renut_aa_docked, "", "Renut",
+                      "TV mode's (docked) anti-aliasing of the game's 3D image: Off, SMAA or FXAA (cheaper than SMAA). "
+                      "Unset: SMAA as banjo_renut_smaa_docked (or banjo_renut_smaa) says. Applied at once");
 REXCVAR_DEFINE_INT32(banjo_renut_diag_smaa_compare_s, 0, "Banjo/Diagnostics",
                      "banjo_renut_smaa comparison pictures (2026-10-21): every N seconds the same frame's 3D image "
                      "before and after SMAA (the HUD not drawn yet) as capturas/smaa_NNN_off.tga and _on.tga next to "
@@ -2026,10 +2068,16 @@ void StatsGameFrame() {
                   "{} upscale, not exact): {} composites scaled up for the HUD, {} drawn at the display's resolution, "
                   "{} depth targets scaled up for 3D drawn after the composite, {} draws testing a smaller depth "
                   "target", heights, DisplayHeightDocked(),
-                  UpscaleFilter() == 2 ? (UpscaleSharpness() >= 0.0 ? "FSR 1 and RCAS" : "FSR 1")
-                  : UpscaleFilter() == 1 ? "bicubic"
-                                         : "bilinear",
-                  scaled, full, depth, kept);
+                  [] {
+                    switch (UpscaleFilter()) {
+                      case 1: return "bicubic";
+                      case 2: return "FSR 1 Full";
+                      case 3: return "nearest";
+                      case 4: return "2D engine";
+                      case 5: return "FSR 1 Lite";
+                      default: return "bilinear";
+                    }
+                  }(), scaled, full, depth, kept);
   }
   if (PushConstantsOn()) {
     REXLOG_INFO("[renut] pushed constants (banjo_deko3d_push_constants): {} draws, {:.1f} KB of float constants and "
@@ -2302,15 +2350,141 @@ bool SmaaPerMode() {
 // anyway) so the per-draw SmaaOn() stays an atomic load: -1 before the first latch (then asked directly), 0 handheld,
 // 1 docked.
 static std::atomic<int32_t> g_mode_docked{-1};
-void NoteConsoleMode(bool docked) { g_mode_docked.store(docked ? 1 : 0, std::memory_order_relaxed); }
+// pgr4-nx (2026-12-11): the anti-aliasing in use (renut_aa_handheld / _docked, or SMAA's keys where those are unset),
+// worked out once a frame with the console's mode (its keys are strings, and SmaaOn is asked at every draw): -1 before.
+static std::atomic<int32_t> g_aa_mode{-1};
+static bool SmaaKeyFor(bool docked) {
+  return ::renut::gpu::PickByMode<bool>(SmaaPerMode(), SmaaPerMode() && docked, REXCVAR_GET(banjo_renut_smaa),
+                                        REXCVAR_GET(banjo_renut_smaa_handheld), REXCVAR_GET(banjo_renut_smaa_docked));
+}
+static bool SameText(const std::string &a, const char *b) {
+  size_t i = 0;
+  for (; i < a.size() && b[i]; ++i)
+    if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+      return false;
+  return i == a.size() && !b[i];
+}
+static int32_t AaModeNow(bool docked) {
+  const std::string v = docked ? REXCVAR_GET(renut_aa_docked) : REXCVAR_GET(renut_aa_handheld);
+  if (v.empty())
+    return SmaaKeyFor(docked) ? kAaSmaa : kAaOff;
+  return SameText(v, "SMAA") ? kAaSmaa : SameText(v, "FXAA") ? kAaFxaa : kAaOff;
+}
+void NoteConsoleMode(bool docked) {
+  g_mode_docked.store(docked ? 1 : 0, std::memory_order_relaxed);
+  g_aa_mode.store(AaModeNow(docked), std::memory_order_relaxed);
+}
+namespace {
+// renut_diag_bench_cycle: its phases (kind 0 aa, 1 up, 2 msaa, 3 fu, 4 su, 5 fc, 6 fm; value), the current phase's overrides (-1 none).
+struct BenchPhase {
+  int kind, value;
+  std::string name;
+};
+std::vector<BenchPhase> &BenchPhases() {
+  static std::vector<BenchPhase> phases = [] {
+    std::vector<BenchPhase> out;
+    const std::string spec = REXCVAR_GET(renut_diag_bench_cycle);
+    size_t at = 0;
+    while (at < spec.size()) {
+      size_t end = spec.find(',', at);
+      if (end == std::string::npos)
+        end = spec.size();
+      std::string item = spec.substr(at, end - at);
+      at = end + 1;
+      item.erase(std::remove(item.begin(), item.end(), ' '), item.end());
+      const size_t colon = item.find(':');
+      if (colon == std::string::npos)
+        continue;
+      const std::string key = item.substr(0, colon), val = item.substr(colon + 1);
+      if (key == "aa")
+        out.push_back({0, SameText(val, "SMAA") ? kAaSmaa : SameText(val, "FXAA") ? kAaFxaa : kAaOff, item});
+      else if (key == "up" || key == "msaa" || key == "fu" || key == "su" || key == "fc" || key == "fm")
+        out.push_back({key == "up" ? 1 : key == "msaa" ? 2 : key == "fu" ? 3 : key == "su" ? 4 : key == "fc" ? 5 : 6,
+                       std::atoi(val.c_str()), item});
+    }
+    return out;
+  }();
+  return phases;
+}
+std::atomic<int32_t> g_bench_aa{-1}, g_bench_up{-1}, g_bench_msaa{-1}, g_bench_fused{-1};  // (kind 3 "fu")
+std::atomic<int32_t> g_bench_smaa_fused{-1};  // (kind 4 "su")
+std::atomic<int32_t> g_bench_fxaa_copy{-1}, g_bench_fsr_masked{-1};  // (kind 5 "fc", 6 "fm")
+std::atomic<int32_t> g_bench_phase{-1};
+void ApplyBenchPhase(int32_t index) {
+  const std::vector<BenchPhase> &phases = BenchPhases();
+  if (phases.empty())
+    return;
+  const BenchPhase &p = phases[size_t(index) % phases.size()];
+  g_bench_aa.store(p.kind == 0 ? p.value : -1, std::memory_order_relaxed);
+  g_bench_up.store(p.kind == 1 ? p.value : -1, std::memory_order_relaxed);
+  g_bench_msaa.store(p.kind == 2 ? p.value : -1, std::memory_order_relaxed);
+  g_bench_fused.store(p.kind == 3 ? p.value : -1, std::memory_order_relaxed);
+  g_bench_smaa_fused.store(p.kind == 4 ? p.value : -1, std::memory_order_relaxed);
+  g_bench_fxaa_copy.store(p.kind == 5 ? p.value : -1, std::memory_order_relaxed);
+  g_bench_fsr_masked.store(p.kind == 6 ? p.value : -1, std::memory_order_relaxed);
+  g_bench_phase.store(int32_t(size_t(index) % phases.size()), std::memory_order_relaxed);
+}
+}  // namespace
+
+void BenchCycleOnReport() {
+  static uint64_t reports = 0;
+  if (BenchPhases().empty())
+    return;
+  ++reports;
+  const uint64_t per = uint64_t(REXCVAR_GET(renut_diag_bench_cycle_reports));
+  ApplyBenchPhase(int32_t((reports / per) % BenchPhases().size()));
+}
+std::string BenchCyclePhase() {
+  const int32_t p = g_bench_phase.load(std::memory_order_relaxed);
+  if (BenchPhases().empty())
+    return {};
+  return BenchPhases()[size_t(p < 0 ? 0 : p)].name;
+}
+
+int32_t AaMode() {
+  if (const int32_t b = g_bench_aa.load(std::memory_order_relaxed); b >= 0) [[unlikely]]
+    return b;  // renut_diag_bench_cycle
+  const int32_t m = g_aa_mode.load(std::memory_order_relaxed);
+  return m >= 0 ? m : AaModeNow(ConsoleModeDocked());
+}
+bool FxaaOn() { return AaMode() == kAaFxaa; }
+bool FxaaFusedOn() {
+  if (UpscaleFilter() != 0)
+    return false;  // (the bilinear upscale only)
+  const int32_t b = g_bench_fused.load(std::memory_order_relaxed);  // renut_diag_bench_cycle "fu:N"
+  return b >= 0 ? b != 0 : REXCVAR_GET(renut_fxaa_fused);
+}
+int32_t BenchFxaaCopy() { return g_bench_fxaa_copy.load(std::memory_order_relaxed); }
+bool FsrMaskedOn() {
+  const int32_t b = g_bench_fsr_masked.load(std::memory_order_relaxed);  // renut_diag_bench_cycle "fm:N"
+  return b >= 0 ? b != 0 : REXCVAR_GET(renut_fsr_masked);
+}
+int32_t BenchFsrMasked() { return g_bench_fsr_masked.load(std::memory_order_relaxed); }
+bool SmaaFusedOn() {
+  if (UpscaleFilter() != 0)
+    return false;  // (the bilinear upscale only)
+  const int32_t b = g_bench_smaa_fused.load(std::memory_order_relaxed);  // renut_diag_bench_cycle "su:N"
+  return b >= 0 ? b != 0 : REXCVAR_GET(renut_smaa_fused);
+}
+float FsrSharpnessLinear() { return float(std::exp2(-REXCVAR_GET(renut_fsr_sharpness))); }
+float FsrFlat() { return float(REXCVAR_GET(renut_fsr_flat)); }
+float FxaaThreshold() { return float(REXCVAR_GET(renut_fxaa_threshold)); }
+float FxaaThresholdMin() { return float(REXCVAR_GET(renut_fxaa_threshold_min)); }
+// Unset renut_aa_* keys take SMAA's answer for their mode, so the game menu's rows show the mode in use.
+static void LatchAaKeys() {
+  for (const bool docked : {false, true}) {
+    const char *key = docked ? "renut_aa_docked" : "renut_aa_handheld";
+    if (rex::cvar::GetFlagByName(key).empty())
+      rex::cvar::SetFlagByName(key, SmaaKeyFor(docked) ? "SMAA" : "Off");
+  }
+}
 bool ConsoleModeDocked() {
   const int32_t m = g_mode_docked.load(std::memory_order_relaxed);
   return m >= 0 ? m != 0 : ::renut::gpu::ConsoleDocked();
 }
 bool SmaaOn() {
-  const bool on = ::renut::gpu::PickByMode<bool>(SmaaPerMode(), SmaaPerMode() && ConsoleModeDocked(), REXCVAR_GET(banjo_renut_smaa),
-                                                 REXCVAR_GET(banjo_renut_smaa_handheld), REXCVAR_GET(banjo_renut_smaa_docked));
-  return on && g_ab_off.load(std::memory_order_relaxed) != 19;
+  // pgr4-nx (2026-12-11): from the per-frame anti-aliasing mode (renut_aa_*; SMAA's keys where those are unset)
+  return AaMode() == kAaSmaa && g_ab_off.load(std::memory_order_relaxed) != 19;
 }
 int SmaaQuality() { return REXCVAR_GET(banjo_renut_smaa_quality); }
 double SmaaThreshold() { return REXCVAR_GET(banjo_renut_smaa_threshold); }
@@ -2337,6 +2511,8 @@ uint32_t FurShellPercent() { return uint32_t(REXCVAR_GET(banjo_renut_fur_shells_
 uint32_t PortraitFurShellPercent() { return uint32_t(REXCVAR_GET(banjo_renut_portrait_fur_shells_percent)); }
 uint32_t PortraitMsaaSamples() { return uint32_t(REXCVAR_GET(banjo_renut_portrait_msaa_samples)); }
 uint32_t MsaaLevel() {
+  if (const int32_t b = g_bench_msaa.load(std::memory_order_relaxed); b > 0) [[unlikely]]
+    return ::renut::gpu::MsaaSamples(b);  // renut_diag_bench_cycle
   const bool split = MsaaPerMode();
   return ::renut::gpu::MsaaSamples(::renut::gpu::PickByMode<int32_t>(
       split, split && ConsoleModeDocked(), REXCVAR_GET(msaa_level), REXCVAR_GET(msaa_level_handheld),
@@ -2500,8 +2676,11 @@ void CountSmaa() {
 int32_t RenderHeightHandheld() { return REXCVAR_GET(banjo_renut_render_height_handheld); }
 int32_t RenderHeightDocked() { return REXCVAR_GET(banjo_renut_render_height_docked); }
 int32_t DisplayHeightDocked() { return REXCVAR_GET(banjo_renut_display_height_docked); }
-int UpscaleFilter() { return REXCVAR_GET(banjo_renut_upscale_filter); }
-double UpscaleSharpness() { return REXCVAR_GET(banjo_renut_upscale_sharpness); }
+int UpscaleFilter() {
+  if (const int32_t b = g_bench_up.load(std::memory_order_relaxed); b >= 0) [[unlikely]]
+    return b;
+  return REXCVAR_GET(banjo_renut_upscale_filter);
+}
 bool HostMipsOn() {
   static const bool on = REXCVAR_GET(banjo_renut_host_mips);
   return on;
@@ -3246,6 +3425,7 @@ void BeforeDeviceCreated() {
   renut::gpu::native::g_touch_compare = REXCVAR_GET(banjo_renut_touch_compare);  // banjo-nx (2026-10-26)
   renut::gpu::native::g_tags_apart = REXCVAR_GET(banjo_renut_tags_apart);
   renut::gpu::native::SyncSetterHot();  // pgr4-nx (2026-12-11, A/B 610): the setter line's copies
+  LatchAaKeys();  // pgr4-nx (2026-12-11): renut_aa_* shown as SMAA's keys say where unset
   LoadTagsNarrowMap();  // ssasr-nx (941eac99, N18; port 388)
   // The two rules outside the enhancement table (no master switch), stated once.
   REXLOG_INFO("[renut] banjo_renut_exact_streams {}; banjo_renut_keep_gpu_written {}{}; banjo_renut_memory_policy {}{}",

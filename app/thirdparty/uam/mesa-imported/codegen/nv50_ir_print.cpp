@@ -199,6 +199,7 @@ const char *operationStr[OP_LAST + 1] =
    "shfl",
    "vote",
    "bufq",
+   "h2", // pgr4-nx patch 1
    "(invalid)"
 };
 

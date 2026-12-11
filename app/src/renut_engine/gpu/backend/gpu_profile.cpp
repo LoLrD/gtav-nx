@@ -414,8 +414,11 @@ void Report(double interval) {
                            z[5] / g_frames, z[6] / g_frames, z[7] / g_frames);
     }
   }
-  RGPU_INFO("GPU profile: {:.3f} ms per frame over {} frames{}", double(total) / per_frame,
-            g_frames, lines);
+  // pgr4-nx (2026-12-11, renut_diag_bench_cycle): the phase this report measured, then the next one's settings.
+  const std::string phase = banjo::renut_gpu::BenchCyclePhase();
+  RGPU_INFO("GPU profile: {:.3f} ms per frame over {} frames{}{}", double(total) / per_frame,
+            g_frames, phase.empty() ? std::string() : " [cycle " + phase + "]", lines);
+  banjo::renut_gpu::BenchCycleOnReport();
   // ssasr-nx (2026-12-01): the profile by A/B half, whole run so far: the kinds whose ms a frame differ most.
   if (g_half_frames[0] && g_half_frames[1]) {
     const size_t n = std::max(g_half_totals[0].size(), g_half_totals[1].size());

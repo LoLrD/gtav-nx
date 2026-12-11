@@ -149,12 +149,23 @@ function(renut_host_shader TARGET STEM PROFILE)
         list(LENGTH RENUT_DXC dxc_words)
         math(EXPR dxc_env_words "${dxc_words} - 1")
         list(SUBLIST RENUT_DXC 0 ${dxc_env_words} dxc_env)
+        set(glsl_args "")
+        set(glsl_src "${RENUT_GPU_DIR}/shaders/host/${STEM}.deko3d.glsl")
+        if(EXISTS "${glsl_src}")
+            set(glsl_args --glsl "${glsl_src}")
+        else()
+            set(glsl_src "")
+        endif()
+        if(STEM IN_LIST RENUT_DEKO3D_BOUND_HOST_SHADERS)
+            list(APPEND glsl_args --bound)
+        endif()
         add_custom_command(
             OUTPUT "${out}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}/host_shaders"
             COMMAND ${dxc_env} "${PYTHON_EXECUTABLE}" "${tool}" --dxc "${dxc_exe}" --spirv-cross "${BANJO_DEKO3D_SPIRV_CROSS}"
                     --uam "${BANJO_DEKO3D_UAM}" --profile ${PROFILE} --stem ${STEM} --src "${src}" --out "${out}"
-            DEPENDS "${src}" ${host_includes} "${tool}" "${CMAKE_SOURCE_DIR}/../tools/deko3d_glsl.py" "${CMAKE_SOURCE_DIR}/../tools/deko3d_glsl_opt.py"
+                    ${glsl_args}
+            DEPENDS "${src}" ${host_includes} "${tool}" "${CMAKE_SOURCE_DIR}/../tools/deko3d_glsl.py" "${CMAKE_SOURCE_DIR}/../tools/deko3d_glsl_opt.py" ${glsl_src}
             COMMENT "Compiling host shader ${STEM}.hlsl (${PROFILE}, deko3d)"
             VERBATIM)
         target_sources(${TARGET} PRIVATE "${out}")
@@ -404,6 +415,7 @@ function(renut_gpu_setup TARGET)
         ${RENUT_GPU_DIR}/render/shader_library.cpp
         ${RENUT_GPU_DIR}/render/smaa.cpp  # banjo-nx (2026-10-21)
         ${RENUT_GPU_DIR}/render/ui_scale.cpp  # banjo-nx (2026-10-21, internal resolution)
+        ${RENUT_GPU_DIR}/render/fxaa.cpp  # pgr4-nx (2026-12-11, FXAA: renut_aa_handheld / _docked)
         ${RENUT_GPU_DIR}/render/surfaces.cpp
         ${RENUT_GPU_DIR}/render/texture_layout.cpp
         ${RENUT_GPU_DIR}/render/textures.cpp
@@ -439,6 +451,11 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} resolve_clamp_scaled_ps ps_6_0)  # asura-nx (asura_renut_fixed16_bias)
     renut_host_shader(${TARGET} s4ep2_resolve_7e3_ps ps_6_0)  # S4ep2-XBLA-nx (s4ep2_resolve_clamp_7e3)
     renut_host_shader(${TARGET} depth_restore_ps ps_6_0)  # sasrt-nx (2026-10-20): the EDRAM depth restore
+    # pgr4-nx (2026-12-11, SMAA cheaper at the same quality): on the deko3d back end these read the push's textures as
+    # BOUND ones (render/bound_textures.h: every draw of them binds the push's slots, render/smaa.cpp's Draw and
+    # render/fxaa.cpp): uam's short texture forms, 15-18 % fewer instructions, the same samples.
+    set(RENUT_DEKO3D_BOUND_HOST_SHADERS smaa_edge_ps smaa_edge_quad_ps smaa_weights_ps smaa_weights_high_ps smaa_blend_ps
+        fxaa_ps fxaa_inplace_ps fxaa_upscale_ps smaa_upscale_ps fxaa_mark_ps)
     # banjo-nx (2026-10-21, banjo_renut_smaa): SMAA 1x (render/smaa.cpp; app/thirdparty/smaa, MIT).
     renut_host_shader(${TARGET} smaa_vs vs_6_0)
     renut_host_shader(${TARGET} smaa_edge_ps ps_6_0)
@@ -451,8 +468,14 @@ function(renut_gpu_setup TARGET)
     # banjo-nx (2026-10-21, internal resolution): the 3D image scaled to the display's resolution (render/ui_scale.cpp).
     renut_host_shader(${TARGET} ui_upscale_ps ps_6_0)
     renut_host_shader(${TARGET} ui_upscale_bicubic_ps ps_6_0)
-    renut_host_shader(${TARGET} ui_upscale_easu_ps ps_6_0 ../../../../../thirdparty/fsr1/ffx_fsr1.hlsli)
-    renut_host_shader(${TARGET} ui_upscale_rcas_ps ps_6_0 ../../../../../thirdparty/fsr1/ffx_fsr1.hlsli)
+    renut_host_shader(${TARGET} fxaa_upscale_ps ps_6_0)
+    renut_host_shader(${TARGET} smaa_upscale_ps ps_6_0)
+    renut_host_shader(${TARGET} fxaa_ps ps_6_0)
+    renut_host_shader(${TARGET} fxaa_inplace_ps ps_6_0)
+    renut_host_shader(${TARGET} fsr_easu_ps ps_6_0 ffx/ffx_a.h ffx/ffx_fsr1.h)
+    renut_host_shader(${TARGET} fsr_rcas_ps ps_6_0 ffx/ffx_a.h ffx/ffx_fsr1.h)
+    renut_host_shader(${TARGET} fsr_flat_ps ps_6_0)
+    renut_host_shader(${TARGET} fxaa_mark_ps ps_6_0)
     renut_host_shader(${TARGET} ui_depth_upscale_ps ps_6_0)
     # Port 576: the geometry shaders read renut_interpolators.h (RENUT_INTERPOLATOR_TANGENT1), as XenosRecomp does.
     renut_host_shader(${TARGET} rectangle_list_gs gs_6_0 ../../../../../thirdparty/reblue-XenosRecomp/XenosRecomp/renut_interpolators.h)

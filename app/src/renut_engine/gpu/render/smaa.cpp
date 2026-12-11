@@ -45,6 +45,7 @@
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/log.h"
+#include "renut_engine/gpu/render/bound_textures.h"  // pgr4-nx (2026-12-11)
 #include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
 
@@ -157,6 +158,9 @@ struct Smaa {
   plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
   PassTexture src, edges, weights, mask;
   std::unique_ptr<plume::RenderFramebuffer> edge_framebuffer, weights_framebuffer;
+  // pgr4-nx (2026-12-11, renut_smaa_fused): the edge pass without its colour copy (edges and the mask only).
+  std::unique_ptr<plume::RenderFramebuffer> edge_only_framebuffer;
+  std::unique_ptr<plume::RenderPipeline> edge_only_pipeline;
   // The blend pass's framebuffer: the target with the mask, for the surface and generation it was made for.
   // pgr4-nx (2026-12-05, A/B 254): for the last four target surfaces (renut_smaa_target_framebuffers); the frame's.
   struct TargetFramebuffer {
@@ -406,6 +410,7 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
       return false;
     }
     m.edge_framebuffer = MakeFramebuffer(s, {m.edges.texture.get(), m.src.texture.get()}, m.mask.texture.get());
+    m.edge_only_framebuffer = MakeFramebuffer(s, {m.edges.texture.get()}, m.mask.texture.get());  // pgr4-nx
     m.weights_framebuffer = MakeFramebuffer(s, {m.weights.texture.get()}, m.mask.texture.get());
     for (auto &t : m.targets)  // (they name the old mask)
       t = {};
@@ -464,13 +469,16 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
   return true;
 }
 
+// pgr4-nx (2026-12-11): 'bound', how many of the push's textures the pass reads (render/bound_textures.h: the deko3d
+// forms read them bound): the edges 1 (the source), the weights 3 (edges, area, search), the blend 2 (source, weights).
 void Draw(plume::RenderCommandList *cmd, plume::RenderFramebuffer *framebuffer, plume::RenderPipeline *pipeline,
-          const UtilityPush &push, uint32_t width, uint32_t height, float depth = -1.0f) {
+          const UtilityPush &push, uint32_t bound, uint32_t width, uint32_t height, float depth = -1.0f) {
   cmd->setFramebuffer(framebuffer);
   cmd->setViewports(depth < 0.0f ? plume::RenderViewport(0.0f, 0.0f, float(width), float(height))
                                  : plume::RenderViewport(0.0f, 0.0f, float(width), float(height), depth, depth));
   cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
   cmd->setPipeline(pipeline);
+  BindUtilityTextures(cmd, push, bound);
   cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
   cmd->drawInstanced(3, 1, 0, 0);
 }
@@ -654,7 +662,7 @@ bool SmaaOnlyCompositePs(uint64_t ps_hash) {
   return false;
 }
 
-bool SmaaRunLocked(HostSurface *surface) {
+bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
   VideoState &s = State();
   Smaa &m = g_smaa;
   // blur-nx (2026-11-12): RGBA16F too. Blur composites into its 1280x720 float target (the 360's 2_10_10_10_FLOAT
@@ -710,7 +718,16 @@ bool SmaaRunLocked(HostSurface *surface) {
   edge.texture_index = surface_slot;
   edge.sampler_index = kPointClampSamplerSlot;  // the edge pass's point samples (smaa_edge_ps.hlsl)
   edge.param0 = float(banjo::renut_gpu::SmaaThreshold());
-  Draw(cmd, m.edge_framebuffer.get(), m.edge_pipelines[key].get(), edge, width, height);
+  // pgr4-nx (2026-12-11, renut_smaa_fused): the upscale blends from the target itself, so no colour copy (the edge
+  // shader's second output goes to no target: a pipeline with the edges' format alone).
+  if (fused && !m.edge_only_pipeline && m.edge_only_framebuffer) {
+    const plume::RenderFormat edge_format = kEdgesFormat;
+    m.edge_only_pipeline = MakePipeline(s, m.edge_ps.get(), &edge_format, 1, false, DepthUse::WriteAlways,
+                                        "renut SMAA edges (no copy)");
+  }
+  fused = fused && weights_slot && m.edge_only_pipeline && m.edge_only_framebuffer;
+  Draw(cmd, fused ? m.edge_only_framebuffer.get() : m.edge_framebuffer.get(),
+       fused ? m.edge_only_pipeline.get() : m.edge_pipelines[key].get(), edge, 1, width, height);
 
   // 2. Blending weights on the edge pixels (the rest stay as cleared: 0).
   gpu_profile::Mark(s, kWeightsLabel);
@@ -723,7 +740,14 @@ bool SmaaRunLocked(HostSurface *surface) {
   weights.texture_index = m.edges.slot;
   weights.param0 = std::bit_cast<float>(m.area.slot);
   weights.param1 = std::bit_cast<float>(m.search.slot);
-  Draw(cmd, m.weights_framebuffer.get(), m.weights_pipeline[quality].get(), weights, width, height, kWeightsDepth);
+  Draw(cmd, m.weights_framebuffer.get(), m.weights_pipeline[quality].get(), weights, 3, width, height, kWeightsDepth);
+
+  if (fused) {  // pgr4-nx (2026-12-11): the blend is the upscale's
+    b.Add(m.weights, plume::RenderTextureLayout::SHADER_READ);
+    b.Record(cmd);
+    *weights_slot = m.weights.slot;
+    return true;
+  }
 
   // 3. Neighbourhood blending of src into the game's target, on the pixels it can change.
   gpu_profile::Mark(s, kBlendLabel);
@@ -734,7 +758,7 @@ bool SmaaRunLocked(HostSurface *surface) {
   UtilityPush blend = base;
   blend.texture_index = m.src.slot;
   blend.param0 = std::bit_cast<float>(m.weights.slot);
-  Draw(cmd, m.target_framebuffer, m.blend_pipelines[key].get(), blend, width, height, kBlendDepth);
+  Draw(cmd, m.target_framebuffer, m.blend_pipelines[key].get(), blend, 2, width, height, kBlendDepth);
 
   // banjo_renut_diag_smaa_compare_s: SMAA itself (its own edge detection, the full-screen weights and blending of src,
   // the image as the composite left it) into check; then src (before), the target (after) and check read back.
@@ -745,19 +769,19 @@ bool SmaaRunLocked(HostSurface *surface) {
     cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
     UtilityPush check_edge = edge;
     check_edge.texture_index = m.src.slot;  // the same pixels as the target before SMAA
-    Draw(cmd, m.check_edges_framebuffer.get(), m.check_edge_pipeline.get(), check_edge, width, height);
+    Draw(cmd, m.check_edges_framebuffer.get(), m.check_edge_pipeline.get(), check_edge, 1, width, height);
     b.Add(m.check_edges, plume::RenderTextureLayout::SHADER_READ);
     b.Add(m.check_weights, plume::RenderTextureLayout::COLOR_WRITE);
     b.Record(cmd);
     UtilityPush check_weights = weights;
     check_weights.texture_index = m.check_edges.slot;
-    Draw(cmd, m.check_weights_framebuffer.get(), m.check_weights_pipeline[quality].get(), check_weights, width, height);
+    Draw(cmd, m.check_weights_framebuffer.get(), m.check_weights_pipeline[quality].get(), check_weights, 3, width, height);
     b.Add(m.check_weights, plume::RenderTextureLayout::SHADER_READ);
     b.Add(m.check, plume::RenderTextureLayout::COLOR_WRITE);
     b.Record(cmd);
     UtilityPush check = blend;
     check.param0 = std::bit_cast<float>(m.check_weights.slot);
-    Draw(cmd, m.check_framebuffer.get(), m.check_blend_pipelines[key].get(), check, width, height);
+    Draw(cmd, m.check_framebuffer.get(), m.check_blend_pipelines[key].get(), check, 2, width, height);
     cmd->setFramebuffer(nullptr);
     b.Add(m.src, plume::RenderTextureLayout::COPY_SOURCE);
     b.Add(surface, plume::RenderTextureLayout::COPY_SOURCE);

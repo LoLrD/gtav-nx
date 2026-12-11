@@ -675,6 +675,26 @@ bool ProgressiveSubmitOn();  // port 164 (banjo_deko3d_progressive_submit)
 // banjo_renut_smaa (2026-10-21): SMAA on the final composite (render/smaa.cpp); false in the off half of the in-run A/B
 // (target 19). Its preset (1 medium, 2 high), luma threshold and the composite's pixel shaders (hex, comma separated).
 bool SmaaOn();
+// pgr4-nx (2026-12-11): each console mode's anti-aliasing (renut_aa_handheld / _docked: Off, SMAA, FXAA; unset: SMAA's
+// keys), worked out once a frame with the console's mode (NoteConsoleMode). SmaaOn and FxaaOn answer from it.
+constexpr int32_t kAaOff = 0, kAaSmaa = 1, kAaFxaa = 2;
+int32_t AaMode();
+bool FxaaOn();  // FXAA on the final composite (render/fxaa.cpp)
+// pgr4-nx (2026-12-11, renut_fxaa_fused): FXAA folded into the bilinear upscale (render/ui_scale.cpp).
+bool FxaaFusedOn();
+// pgr4-nx (2026-12-11, renut_smaa_fused): SMAA's blend folded into the bilinear upscale (render/ui_scale.cpp).
+bool SmaaFusedOn();
+// pgr4-nx (2026-12-11, renut_diag_bench_cycle "fc:N" / "fm:N"): the phase's renut_fxaa_copy / renut_fsr_masked, -1 none.
+int32_t BenchFxaaCopy();
+int32_t BenchFsrMasked();
+// FSR 1's sharpening (banjo_renut_upscale_filter 2): renut_fsr_sharpness's stops as RCAS's linear factor.
+float FsrSharpnessLinear();
+// pgr4-nx (2026-12-11): renut_fsr_flat (EASU's and RCAS's flat test), renut_fxaa_threshold / _min (FXAA's edge test).
+float FsrFlat();
+// pgr4-nx (2026-12-11): renut_fsr_masked (or renut_diag_bench_cycle "fm:N"): FSR 1 in three passes, its mask.
+bool FsrMaskedOn();
+float FxaaThreshold();
+float FxaaThresholdMin();
 // Port 540 (pgr3-nx): MSAA and SMAA per console mode. MsaaPerMode / SmaaPerMode: the per-mode keys (msaa_level_handheld /
 // _docked, banjo_renut_smaa_handheld / _docked) rule (decided once; false for a config that sets only msaa_level /
 // banjo_renut_smaa, or with renut_msaa_smaa_per_mode off); the game menu shows a row for each mode then.
@@ -748,7 +768,8 @@ int32_t RenderHeightHandheld();
 int32_t RenderHeightDocked();
 int32_t DisplayHeightDocked();
 int UpscaleFilter();
-double UpscaleSharpness();
+void BenchCycleOnReport();
+std::string BenchCyclePhase();
 bool HostMipsOn();  // banjo_renut_host_mips (read at start)
 void CountUiUpscale(bool scaled);
 // A UI depth target filled (true), or a draw that kept a depth target smaller than its colour target (false).

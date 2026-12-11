@@ -19,7 +19,20 @@ namespace renut::gpu {
 // image at the internal resolution) and, when the surface is at another scale than the display's, scales its image into
 // its UI target (surfaces.h, UiSurfaceLocked) and redirects the rest of the frame there. True when it recorded the pass:
 // the caller binds its targets, pipeline, layout and viewport again.
-bool UiScaleAfterCompositeLocked(HostSurface *surface);
+// pgr4-nx (2026-12-11): source_slot, when given, is the image to scale instead of the surface's (FXAA's texture, at the
+// surface's size, already in the shader-read layout).
+// pgr4-nx (2026-12-11, renut_fxaa_fused): 'fxaa', FXAA folded into the bilinear upscale (one pass, no FXAA texture).
+// pgr4-nx (2026-12-11, renut_smaa_fused): 'smaa_weights', SMAA's weights texture (SmaaRunLocked fused): its blend folded
+// into the bilinear upscale.
+bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_slot = UINT32_MAX, bool fxaa = false,
+                                 uint32_t smaa_weights = UINT32_MAX);
+// pgr4-nx (2026-12-11): whether UiScaleAfterCompositeLocked would scale this surface now (its own tests), so FXAA can
+// write the upscale's source instead of the surface.
+bool UiScaleWillRunLocked(const HostSurface *surface);
+// pgr4-nx (2026-12-11, renut_fxaa_copy 3): at the display's resolution, FXAA from the surface into its UI target and the
+// frame redirected there, as after the upscale: no copy of the target first or back. True when it recorded the pass
+// (the caller binds its state again); false and nothing recorded otherwise.
+bool FxaaToUiLocked(HostSurface *surface);
 
 // After that, the first draw of the frame that tests depth (or stencil) with the scene's depth target bound (the menus'
 // 3D icons on their item bars, drawn after the composite): fills the UI depth target at the display's resolution from

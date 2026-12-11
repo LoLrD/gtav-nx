@@ -474,7 +474,10 @@ namespace plume {
             DEPTH_TARGET = 1U << 1,
             STORAGE = 1U << 2,
             UNORDERED_ACCESS = 1U << 3,
-            CUBE = 1U << 4
+            CUBE = 1U << 4,
+            // pgr4-nx (2026-12-11, blacklight_reswitch's LSFG): deko3d: a render target without the hardware
+            // compression colour targets get (an image the copy and 2D engines read as plain texels). Others: ignored.
+            NO_COMPRESSION = 1U << 5
         };
     };
 

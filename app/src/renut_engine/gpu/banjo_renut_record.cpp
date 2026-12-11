@@ -155,6 +155,8 @@ enum Op : uint16_t {
   kD3PushUniformRaw,  // banjo-nx (2026-11-21, item 3): detail::PushUniformRawBegin
   kD3InvalidateZcull,  // port 426 (Theft4-NX U32): the depth restore's Zcull drop (its U31 crashed calling plume on the proxy)
   kD3BindComputeImage,  // ssasr-nx (2026-12-01, the compute scan-out): plume::Deko3DBindComputeImage
+  kD3BlitScaled,  // pgr4-nx (2026-12-11): plume::Deko3DBlitScaled (the upscale's 2D-engine blit, filter 4)
+  kD3ResolveLayer,  // pgr4-nx (2026-12-11): plume::Deko3DResolveLayer (a multisampled resolve into a cube face)
   kOpCount
 };
 
@@ -244,7 +246,8 @@ constexpr const char *kOpNames[kOpCount] = {
     "WriteTimestamp", "BlendConstants", "D3PushUniform", "D3BindUniform", "D3BindStorage", "D3SetSharedWords",
     "D3SharedLines", "D3BindFragTextures", "D3BindMemExport", "D3BindFetchData", "D3FlushL2", "D3DiscardNextDraw",
     "D3SampleMask", "D3NextPrimitive", "D3BufferWait", "D3ReportCounter", "D3ImageTrack", "D3VerifyShared",
-    "StageCall", "D3PushUniformRaw", "D3InvalidateZcull", "D3BindComputeImage"};
+    "StageCall", "D3PushUniformRaw", "D3InvalidateZcull", "D3BindComputeImage", "D3BlitScaled",
+    "D3ResolveLayer"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == kOpCount);
 std::string OpCensusReport() {
   if (!OpCensusOn())
@@ -424,6 +427,8 @@ struct BufferWaitHead { uint32_t invalidate, counts; };
 struct ReportHead { const void *pool; uint32_t index, counter; };
 struct VerifyHead { uint64_t hash; uint32_t size, pad; };
 struct CallHead { void (*fn)(const void *); uint64_t serial; uint32_t size, pad; };
+struct BlitHead { const plume::RenderTexture *dst, *src; uint32_t src_w, src_h, dst_w, dst_h, linear, pad; };  // pgr4-nx
+struct LayerResolveHead { const plume::RenderTexture *dst, *src; uint32_t layer, pad; };  // pgr4-nx (2026-12-11)
 // banjo-nx (2026-11-21, item 3): the guest's big-endian words swapped in place (the chunk is the stage's while it plays),
 // and with 'nan_flush' a word whose exponent is all ones zeroed (CopyAndSwapGroup's rule). 'n' a multiple of 16.
 void SwapWordsInPlace(uint8_t *p, uint32_t n, bool nan_flush) {
@@ -744,6 +749,16 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
     case kD3FlushL2: plume::Deko3DFlushL2(cmd); break;
     case kD3DiscardNextDraw: plume::Deko3DDiscardNextDraw(cmd); break;
     case kD3InvalidateZcull: plume::Deko3DInvalidateZcull(cmd); break;  // port 426
+    case kD3BlitScaled: {  // pgr4-nx (2026-12-11)
+      const BlitHead &b = At<BlitHead>(p);
+      plume::Deko3DBlitScaled(cmd, b.dst, b.src, b.src_w, b.src_h, b.dst_w, b.dst_h, b.linear != 0);
+      break;
+    }
+    case kD3ResolveLayer: {  // pgr4-nx (2026-12-11)
+      const LayerResolveHead &r = At<LayerResolveHead>(p);
+      plume::Deko3DResolveLayer(cmd, r.dst, r.layer, r.src);
+      break;
+    }
     case kD3SampleMask: plume::Deko3DSetSampleMask(cmd, At<CountHead>(p).count); break;
     case kD3NextPrimitive: plume::Deko3DSetNextPrimitive(cmd, At<CountHead>(p).count); break;
     case kD3BufferWait: {
@@ -1118,6 +1133,14 @@ public:
     Done();
   }
   void D3Ptr(Op op, const void *ptr) { PutPtr(op, ptr); }
+  void D3Blit(const BlitHead &b) {  // pgr4-nx (2026-12-11)
+    Put(Emit(kD3BlitScaled, Size<BlitHead>()), b);
+    Done();
+  }
+  void D3ResolveLayer(const LayerResolveHead &r) {  // pgr4-nx (2026-12-11)
+    Put(Emit(kD3ResolveLayer, Size<LayerResolveHead>()), r);
+    Done();
+  }
   void D3FetchData(uint64_t address, uint32_t size) {
     Put(Emit(kD3BindFetchData, Size<FetchHead>()), FetchHead{address, size, 0});
     Done();
@@ -1323,6 +1346,13 @@ void BindMemExport(const plume::RenderBuffer *buffer) { g_recorder.D3Ptr(kD3Bind
 void FlushL2() { g_recorder.D3Bare(kD3FlushL2); }
 void DiscardNextDraw() { g_recorder.D3Bare(kD3DiscardNextDraw); }
 void InvalidateZcull() { g_recorder.D3Bare(kD3InvalidateZcull); }  // port 426
+void BlitScaled(const plume::RenderTexture *dst, const plume::RenderTexture *src, uint32_t src_w, uint32_t src_h,
+                uint32_t dst_w, uint32_t dst_h, bool linear) {  // pgr4-nx (2026-12-11)
+  g_recorder.D3Blit(BlitHead{dst, src, src_w, src_h, dst_w, dst_h, linear ? 1u : 0u, 0u});
+}
+void ResolveLayer(const plume::RenderTexture *dst, uint32_t layer, const plume::RenderTexture *src) {  // pgr4-nx
+  g_recorder.D3ResolveLayer(LayerResolveHead{dst, src, layer, 0u});
+}
 void SetSampleMask(uint32_t mask) { g_recorder.D3Word(kD3SampleMask, mask); }
 void SetNextPrimitive(uint32_t primitive) { g_recorder.D3Word(kD3NextPrimitive, primitive); }
 void BufferWait(uint32_t invalidate, bool countsAsBufferWait) { g_recorder.D3BufferWait(invalidate, countsAsBufferWait); }

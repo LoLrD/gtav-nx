@@ -770,6 +770,15 @@ namespace plume {
 
     static bool g_markPrefetch = true;  // pgr4-nx (2026-12-10, A/B 602): Deko3DSetMarkPrefetch
 
+    void Deko3DBlitScaled(RenderCommandList *cmd, const RenderTexture *dst, const RenderTexture *src, uint32_t srcW, uint32_t srcH,
+                          uint32_t dstW, uint32_t dstH, bool linear) {
+        static_cast<Deko3DCommandList *>(cmd)->blitScaled(dst, src, srcW, srcH, dstW, dstH, linear);
+    }
+
+    void Deko3DResolveLayer(RenderCommandList *cmd, const RenderTexture *dst, uint32_t layer, const RenderTexture *src) {
+        static_cast<Deko3DCommandList *>(cmd)->resolveTextureLayer(dst, layer, src);
+    }
+
     void Deko3DSetMarkPrefetch(bool on) {
         g_markPrefetch = on;
     }
@@ -2186,6 +2195,26 @@ namespace plume {
         invalidateZcullAfterCopy(dt);
     }
 
+    // pgr4-nx (2026-12-11, the user: "work on reducing the MSAA ms resolves by as much as possible make sure pixel
+    // identical"): resolveTexture into one layer of dst (a cube's face, an array's layer): dkCmdBufResolveImage through a
+    // view of that layer, the resolve resolveTexture does into layer 0. Renut resolved such a face into a staging image
+    // and copied it in with the copy engine (Deko3DResolveLayer).
+    void Deko3DCommandList::resolveTextureLayer(const RenderTexture *dst, uint32_t layer, const RenderTexture *src) {
+        const Deko3DTexture *dt = static_cast<const Deko3DTexture *>(dst);
+        const Deko3DTexture *st = static_cast<const Deko3DTexture *>(src);
+        markUsed(dst);
+        markUsed(src);
+        if (!dt || !st || !dt->valid || !st->valid || layer >= std::max<uint32_t>(dt->desc.arraySize, 1u))
+            return;
+        DkImageView dv = subresourceView(dt, 0, layer);
+        DkImageView sv = st->defaultView();
+        flushBarriers();
+        GetDeko3DStats().copyResolve.store(GetDeko3DStats().copyResolve.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        workSinceFragmentWait = true;
+        dkCmdBufResolveImage(cmd, &sv, &dv);
+        invalidateZcullAfterCopy(dt);
+    }
+
     void Deko3DCommandList::resolveTextureRegion(const RenderTexture *dst, uint32_t dstX, uint32_t dstY, const RenderTexture *src, const RenderRect *srcRect, RenderResolveMode) {
         const Deko3DTexture *dt = static_cast<const Deko3DTexture *>(dst);
         const Deko3DTexture *st = static_cast<const Deko3DTexture *>(src);
@@ -2233,6 +2262,32 @@ namespace plume {
         GetDeko3DStats().copyBlit.store(GetDeko3DStats().copyBlit.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);  // banjo-nx (2026-10-19)
         workSinceFragmentWait = true;  // sasrt-nx (2026-11-08, leanBarrierSkip)
         dkCmdBufBlitImage(cmd, &sv, &srect, &dv, &drect, DkBlitFlag_FilterLinear, 0);
+        invalidateZcullAfterCopy(dt);
+    }
+
+    void Deko3DCommandList::blitScaled(const RenderTexture *dst, const RenderTexture *src, uint32_t srcW, uint32_t srcH, uint32_t dstW,
+                                       uint32_t dstH, bool linear) {
+        const Deko3DTexture *dt = static_cast<const Deko3DTexture *>(dst);
+        const Deko3DTexture *st = static_cast<const Deko3DTexture *>(src);
+        markUsed(dst);
+        markUsed(src);
+        if (!dt || !st || !dt->valid || !st->valid)
+            return;
+        // Never past either image (dkCmdBufBlitImage does not check).
+        srcW = std::min(srcW, st->desc.width);
+        srcH = std::min(srcH, st->desc.height);
+        dstW = std::min(dstW, dt->desc.width);
+        dstH = std::min(dstH, dt->desc.height);
+        if (!srcW || !srcH || !dstW || !dstH)
+            return;
+        DkImageView dv = dt->defaultView();
+        DkImageView sv = st->defaultView();
+        const DkImageRect srect = {0, 0, 0, srcW, srcH, 1};
+        const DkImageRect drect = {0, 0, 0, dstW, dstH, 1};
+        flushBarriers();
+        GetDeko3DStats().copyBlit.store(GetDeko3DStats().copyBlit.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        workSinceFragmentWait = true;
+        dkCmdBufBlitImage(cmd, &sv, &srect, &dv, &drect, linear ? DkBlitFlag_FilterLinear : DkBlitFlag_FilterNearest, 0);
         invalidateZcullAfterCopy(dt);
     }
 
@@ -2330,8 +2385,8 @@ namespace plume {
         if (!cl || !cl->cmd || !slots || count == 0 || count > 8 || first + count > 32)
             return false;
         DkResHandle handles[8];
-        for (uint32_t k = 0; k < count; k++)
-            handles[k] = dkMakeTextureHandle(slots[k] & 0xFFFFFu, 0);
+        for (uint32_t k = 0; k < count; k++)  // pgr4-nx (2026-12-11): the sampler from bits 20 up (0 for every caller before)
+            handles[k] = dkMakeTextureHandle(slots[k] & 0xFFFFFu, slots[k] >> 20);
         dkCmdBufBindTextures(cl->cmd, DkStage_Fragment, first, handles, count);
         cl->boundTexCount[2] = 0;  // the next bindTextures binds the whole stage again
         {  // sasrt-nx (2026-11-08): kept whatever the options

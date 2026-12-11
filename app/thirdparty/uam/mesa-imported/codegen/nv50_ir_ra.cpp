@@ -2310,6 +2310,18 @@ RegAlloc::InsertConstraintsPass::texConstraintGM107(TexInstruction *tex)
 {
    int n, s;
 
+   if (tex->tex.f16) {
+      // pgr4-nx patch 1: TLD4S.F16 (GM107LegalizeSSA::handleH2Packs), its defs a register of packed halves each
+      // (components 0 1, then 2 3): the scalar form's sources, no def pairs.
+      const int srcCount = tex->srcCount(0xff);
+      tex->tex.scalar = true;
+      if (srcCount > 3)
+         condenseSrcs(tex, 2, 3);
+      if (srcCount > 2)
+         condenseSrcs(tex, 0, 1);
+      return;
+   }
+
    if (isTextureOp(tex->op))
       textureMask(tex);
 
