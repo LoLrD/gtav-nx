@@ -3293,7 +3293,11 @@ def default_of(opts):
 
 
 COUNTERS = (LIVE_OUT_DROPPED, CALL_SKIPPED, ABI_SKIPPED, MEMBER_REFS_STATS, LOOP_STATS, CONST_ARG_FORCED, MERGED,
-            MERGED_LOADS)
+            MERGED_LOADS, MMIO_STATS, TAIL_REFS_STATS, MEMBER_TEMPS_STATS, ACTIVITY_FILL_STATS, COLD_STATS,
+            SHARED_RETURN_STATS, CALL_JOIN_STATS, REFS_WITH_CTX_STATS, MEMBER_RUN_FLUSH_STATS, MEMBER_ENTRY_STATS,
+            MEMBER_SITE_STATS, HOT_INLINE_STATS, INLINED_CAP_STATS, PURE_HOOKS_ALL_STATS, CALL_BACK_STATS,
+            HOT_CLOSURE_STATS, HOT_MEMBER_STATS, ROOT_IN_SYMBOL, OPEN_SYNC_STATS, R1_KEEP_STATS, MEMBER_LOCALS_STATS,
+            SHARED_RUN_STATS)
 
 
 def write_list(entries, out_dir, bulk=()):
@@ -3462,29 +3466,37 @@ def main():
 
         def localize_bulk(entry):
             root, opts, what = entry
-            saved = [list(c) for c in COUNTERS], dict(MEMBER_REFS_WHY)
+            saved = ([list(c) for c in COUNTERS], dict(MEMBER_REFS_WHY), dict(CLOSURE_WHY), list(CLOSURE_LEFT))
             for c in COUNTERS:
                 c[:] = [0] * len(c)
             MEMBER_REFS_WHY.clear()
+            CLOSURE_WHY.clear()
+            CLOSURE_LEFT.clear()
             refused = None
             try:
                 localize(index, hooks, reach, root, what, opts, a.out, quiet=True, hand=hand)
-            except SystemExit as e:  # a form the tool refuses: that function stays generated code
+            except SystemExit as e:
                 refused = f'{root} ({str(e).replace("localize_native: ", "")[:90]})'
-            counts = [list(c) for c in COUNTERS], dict(MEMBER_REFS_WHY)
+            counts = ([list(c) for c in COUNTERS], dict(MEMBER_REFS_WHY), dict(CLOSURE_WHY), list(CLOSURE_LEFT))
             for c, before in zip(COUNTERS, saved[0]):
                 c[:] = before
             MEMBER_REFS_WHY.clear()
             MEMBER_REFS_WHY.update(saved[1])
+            CLOSURE_WHY.clear()
+            CLOSURE_WHY.update(saved[2])
+            CLOSURE_LEFT[:] = saved[3]
             return refused, counts
 
         reg_liveness()
-        for entry, (refused, (counts, why)) in zip(bulk, file_pool.pool_map(localize_bulk, bulk)):
+        for entry, (refused, (counts, why, closure_why, closure_left)) in zip(bulk, file_pool.pool_map(localize_bulk, bulk)):
             for c, add in zip(COUNTERS, counts):
                 for k, v in enumerate(add):
                     c[k] += v
             for k, v in why.items():
                 MEMBER_REFS_WHY[k] = MEMBER_REFS_WHY.get(k, 0) + v
+            for k, v in closure_why.items():
+                CLOSURE_WHY[k] = CLOSURE_WHY.get(k, 0) + v
+            CLOSURE_LEFT.extend(closure_left)
             if refused is None:
                 made.append(entry)
             else:

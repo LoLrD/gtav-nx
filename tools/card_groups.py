@@ -185,7 +185,7 @@ def process_file(path, stats):
 
 
 def file_stats(p):
-    stats = {'files': 0, 'groups': 0, 'stores': 0, 'cards': 0}
+    stats = {'files': 0, 'groups': 0, 'stores': 0, 'cards': 0, 'one': 0}
     process_file(p, stats)
     return stats
 
@@ -197,7 +197,7 @@ def main():
     if os.environ.get('BLUR_CARD_GROUPS_OFF'):
         print('card_groups: off (BLUR_CARD_GROUPS_OFF)')
         return 0
-    stats = {'files': 0, 'groups': 0, 'stores': 0, 'cards': 0}
+    stats = {'files': 0, 'groups': 0, 'stores': 0, 'cards': 0, 'one': 0}
     for counts in file_pool.pool_map(file_stats, sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))):
         for key, value in counts.items():
             stats[key] += value
