@@ -106,6 +106,7 @@ static std::mutex g_stfs_read_mutex;
 X_STATUS StfsContainerFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
                                      size_t* out_bytes_read) {
   std::lock_guard<std::mutex> lock(g_stfs_read_mutex);
+  *out_bytes_read = 0;  // port 721 (FNV-NX v1.1): nothing read on every early return
   if (byte_offset >= entry_->size()) {
     return X_STATUS_END_OF_FILE;
   }
@@ -113,13 +114,17 @@ X_STATUS StfsContainerFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offs
   // the one above (port 57) covers the read-ahead too.
 
   const size_t length = std::min(buffer.size(), entry_->size() - byte_offset);
+  if (!length) {
+    return X_STATUS_SUCCESS;  // port 721: an empty read does not refill the read-ahead
+  }
   if (length >= kReadAhead) {
     *out_bytes_read = ReadRuns(buffer.data(), byte_offset, length);
   } else {
     // rr6-nx (2026-11-18): a small read from the read-ahead, filled from its start when it does not hold the whole
     // read (a music track is read front to back, 8 KB at a time: one host read in 32).
-    const bool held = byte_offset >= read_ahead_offset_ &&
-                      byte_offset + length <= read_ahead_offset_ + read_ahead_.size();
+    // Port 721: compared without sums that could wrap.
+    const bool held = byte_offset >= read_ahead_offset_ && length <= read_ahead_.size() &&
+                      byte_offset - read_ahead_offset_ <= read_ahead_.size() - length;
     if (!held) {
       read_ahead_.resize(std::min(kReadAhead, entry_->size() - byte_offset));
       read_ahead_.resize(ReadRuns(read_ahead_.data(), byte_offset, read_ahead_.size()));

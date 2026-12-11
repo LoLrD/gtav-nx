@@ -3727,6 +3727,15 @@ uint32_t ResolveSourceStagingSlotLocked(plume::RenderFormat format, uint32_t wid
   return scratch ? ScratchSlot(*scratch) : kInvalidDescriptor;
 }
 
+// Port 720 (FNV-NX v1.1, its 6b932cf, textures.cpp): the levels' scratch targets go to COPY_SOURCE together, after the
+// last level's draw, before the copies. Each was moved right before its own copy: a barrier between every two copies
+// (on deko3d a wait for the GPU's work each time, the pending barriers combined only up to the first copy). The same
+// copies, the same order. false: a transition before each copy, as before.
+REXCVAR_DEFINE_BOOL(renut_resolve_mips_one_barrier, true, "Renut",
+                    "A scaled resolve destination's host levels: the scratch targets made copy sources together before "
+                    "the copies (one barrier). false: one before each copy, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 void UpdateResolveMipsLocked(HostTexture *texture, const plume::RenderRect &rect) {
   auto &s = State();
   plume::RenderCommandList *cmd = Video::CommandListLocked();
@@ -3798,11 +3807,19 @@ void UpdateResolveMipsLocked(HostTexture *texture, const plume::RenderRect &rect
   }
 
   TransitionTextureLocked(&t, plume::RenderTextureLayout::COPY_DEST);
+  static const bool one_barrier = REXCVAR_GET(renut_resolve_mips_one_barrier);  // port 720
+  if (one_barrier) {
+    for (uint32_t i = 0; i < count; ++i) {
+      if (levels[i].scratch)
+        TransitionTextureLocked(&levels[i].scratch->target, plume::RenderTextureLayout::COPY_SOURCE);
+    }
+  }
   for (uint32_t i = 0; i < count; ++i) {
     const Level &l = levels[i];
     if (!l.scratch)
       continue;
-    TransitionTextureLocked(&l.scratch->target, plume::RenderTextureLayout::COPY_SOURCE);
+    if (!one_barrier)
+      TransitionTextureLocked(&l.scratch->target, plume::RenderTextureLayout::COPY_SOURCE);
     const plume::RenderBox box(l.region.left, l.region.top, l.region.right, l.region.bottom);
     cmd->copyTextureRegion(
         plume::RenderTextureCopyLocation::Subresource(t.texture.get(), i + 1, 0),

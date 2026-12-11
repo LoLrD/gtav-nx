@@ -1798,7 +1798,24 @@ uint32_t Video::GuestDevice() {
   return State().guest_device.load(std::memory_order_acquire);
 }
 
+// Port 718 (FNV-NX v1.1, its 6b932cf, present.cpp): on deko3d the output's size is the renderer's own (the display
+// mode's, Deko3DSetSwapChainSize; the swap chain's needsResize rebuilds it when that changes). A window notification
+// (the operation mode's, an applet's) can come with the size unchanged: the swap chain was rebuilt for nothing, its
+// images freed and made again (and once more when the size did change). A failed present still asks for its rebuild
+// (present.cpp). false: every window notification rebuilds the swap chain, as before.
+REXCVAR_DEFINE_BOOL(renut_deko3d_window_resize_skip, true, "Renut",
+                    "deko3d: a window size notification does not rebuild the swap chain (its size is the renderer's "
+                    "own and a change of it rebuilds it). false: every notification rebuilds it, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 void Video::RequestResize() {
+  static const bool skip = REXCVAR_GET(renut_deko3d_window_resize_skip);
+  if (skip && IsDeko3D()) {
+    static std::atomic<uint32_t> logs{0};
+    if (logs.fetch_add(1, std::memory_order_relaxed) < 4)
+      RGPU_INFO("[renut] window size notification: no swap chain rebuild on deko3d (port 718)");
+    return;
+  }
   State().resize_requested.store(true, std::memory_order_release);
 }
 

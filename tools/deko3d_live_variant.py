@@ -38,15 +38,15 @@ def main():
     a = ap.parse_args()
     keys = ls.index_keys(a.index)
     h = a.shader[3:]
-    base = open(os.path.join(a.base, a.shader + '.glsl'), encoding='utf-8').read()
+    base = open(os.path.join(a.base, a.shader + '.glsl'), 'rb').read().decode('utf-8')  # port 722: bytes as hashed
     bdefaults = dvc.spec_defaults(base)
-    tree = open(os.path.join(a.tree or a.base, a.shader + '.glsl'), encoding='utf-8').read()
+    tree = open(os.path.join(a.tree or a.base, a.shader + '.glsl'), 'rb').read().decode('utf-8')  # port 722
     tdefaults = dvc.spec_defaults(tree)
     found = []
     for (vs, ps), spec in dvc.read_list(a.list, False):
         if ps != h:
             continue
-        vst = open(os.path.join(a.base, f'vs_{vs}.glsl'), encoding='utf-8').read() if vs != '0000000000000000' else None
+        vst = open(os.path.join(a.base, f'vs_{vs}.glsl'), 'rb').read().decode('utf-8') if vs != '0000000000000000' else None
         vspec = dvc.stage_spec('ps', spec, vst, base, True)
         key = dvc.fnv1a64(dvc.variant_text(base, dvc.variant_defines(bdefaults, vspec)).encode('utf-8'))
         if key in keys and all(key != k for k, _, _ in found):
