@@ -9,6 +9,8 @@
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
+#include <string>
+#include <thread>
 
 #include <fmt/format.h>
 
@@ -129,6 +131,8 @@ void __nx_win_exit(void) {
 }
 }  // extern "C"
 #endif
+
+int BlurFrameCapNow();  // katamari_keys.cpp: the frame cap now (0: off)
 
 namespace banjo::display_sync {
 namespace {
@@ -559,6 +563,12 @@ REXCVAR_DEFINE_BOOL(banjo_display_sync_no_late_snap, true, "Banjo/Enhancements",
                     "previous release plus the frame) to meet the refresh grid: after a late frame went off the grid, "
                     "the next one waited up to a whole refresh more (Nutty Acres' 1 % lows below the cap)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(banjo_display_sync_no_late_snap_multi, false, "Banjo/Enhancements",
+                    "Port 677 (prototype-nx, 2026-12-07; OFF: a frame released off the refresh grid can be shown for an "
+                    "uneven number of refreshes, a pacing change one game's console run measured only): "
+                    "banjo_display_sync_no_late_snap also at caps of two refreshes or more (30 fps at 60 Hz): a frame "
+                    "below the cap is never held past the previous release plus the frame to meet the grid")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 std::atomic<uint64_t> g_late_snaps_avoided{0};
 bool NoLateSnapOn() {
   static const bool on = REXCVAR_GET(banjo_display_sync_no_late_snap);
@@ -595,7 +605,12 @@ uint64_t NextRelease(uint64_t now, uint64_t previous, uint64_t frame_ns, bool *a
   // above the cap the releases are the grid's (the previous one on it, the frame a whole number of refreshes), the same.
   // A frame of one refresh only (a 60 cap at 60 Hz: each image is shown at the refresh after it, on the grid or not); a
   // cap of two refreshes or more keeps its cadence by the grid, as before.
-  if (previous && refreshes == 1 && release > previous + frame && NoLateSnapOn()) {
+  // Port 677 (prototype-nx, 2026-12-07, run131: in the seconds below 30 fps the game thread still slept 53 ms a second in the
+  // limiter, 7.5 waits of 7 ms: frames that ended early after a late one, held to the grid at a 30 cap):
+  // banjo_display_sync_no_late_snap_multi extends the rule to caps of two refreshes or more. At the cap the releases
+  // are still the grid's (the previous one on it, the frame a whole number of refreshes): the same cadence.
+  static const bool multi = REXCVAR_GET(banjo_display_sync_no_late_snap_multi);
+  if (previous && (refreshes == 1 || multi) && release > previous + frame && NoLateSnapOn()) {
     g_late_snaps_avoided.fetch_add(1, std::memory_order_relaxed);
     return std::max(now, previous + frame);  // not anchored: off the grid, as a late frame's release
   }
@@ -609,6 +624,78 @@ uint64_t NextRelease(uint64_t now, uint64_t previous, uint64_t frame_ns, bool *a
   }
   *anchored = true;
   return release;
+}
+
+// Port 697 (Street12-NX v0.91.0, 2026-11-30, the 30 fps release; GPL-3.0): see HoldPresentForCadence (display_sync.h). At a 30 cap the console
+// showed most images at the refresh after their frame's release (light scenes: game, render thread and GPU within 16 ms)
+// and some at the second (a spike): each of those a visible judder (one image held three refreshes, the next one), 0-6
+// a 10 s window docked at 1785 MHz (out/console/F30a, F30b; swap interval 2 the same). Holding every present until the
+// frame's last refresh shows each image two refreshes after its frame began: the same cadence as the game's frames.
+REXCVAR_DEFINE_BOOL(street12_present_two_refreshes, false, "Street12/Pacing",
+                    "With a numeric frame_cap of two refreshes or more (30 at 60 Hz): each image is presented no sooner "
+                    "than half a refresh before its frame's last refresh, so all are shown the same number of refreshes "
+                    "after their frame began (even 33.3 ms steps). false: an image goes to the display as soon as it is "
+                    "drawn. Off in the base (it holds the render thread up to a frame: for a game fixed at a cap of two "
+                    "refreshes); a port with a 30 fps release turns it on")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+std::atomic<uint64_t> g_cadence_holds{0}, g_cadence_hold_ns{0}, g_cadence_late{0};
+
+void HoldPresentForCadence(uint64_t swap) {
+  static const bool on = REXCVAR_GET(street12_present_two_refreshes);
+  if (!on || !g_running.load(std::memory_order_acquire))
+    return;
+  const int fps = ::BlurFrameCapNow();
+  const uint64_t period = g_period.load(std::memory_order_relaxed);
+  if (fps <= 0 || !period)
+    return;
+  const uint64_t frame_ns = 1'000'000'000ull / uint64_t(fps);
+  const uint64_t refreshes = uint64_t(std::llround(double(frame_ns) / double(period)));
+  if (refreshes < 2)
+    return;
+  uint64_t start = 0;
+  {
+    std::lock_guard lock(g_mutex);
+    const Release &r = g_releases[swap % kReleases];
+    if (r.swap == swap && r.anchor)
+      start = r.at;
+  }
+  if (!start)
+    return;
+  const uint64_t target = start + refreshes * period - period / 2;
+  uint64_t now = NowNs();
+  if (now >= target) {
+    if (now > start + refreshes * period)
+      g_cadence_late.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  if (target - now > refreshes * period)
+    return;  // a release that does not fit this frame: never hold the render thread long
+  const uint64_t from = now;
+  constexpr uint64_t kTail = 50'000;
+  while (now < target) {
+    if (target - now > kTail)
+      std::this_thread::sleep_for(std::chrono::nanoseconds(target - now - kTail));
+    else {
+#if defined(__aarch64__)
+      __asm__ __volatile__("yield");
+#else
+      std::this_thread::yield();
+#endif
+    }
+    now = NowNs();
+  }
+  g_cadence_holds.fetch_add(1, std::memory_order_relaxed);
+  g_cadence_hold_ns.fetch_add(now - from, std::memory_order_relaxed);
+}
+
+std::string CadenceReport() {
+  const uint64_t holds = g_cadence_holds.exchange(0, std::memory_order_relaxed);
+  const uint64_t ns = g_cadence_hold_ns.exchange(0, std::memory_order_relaxed);
+  const uint64_t late = g_cadence_late.exchange(0, std::memory_order_relaxed);
+  if (!holds && !late)
+    return {};  // port 697: nothing to say (the key is off, or the cap is not two refreshes)
+  return fmt::format("presents held for the cadence {} (mean {:.1f} ms), {} past the frame's last refresh (street12_present_two_refreshes)",
+                     holds, holds ? double(ns) / double(holds) / 1e6 : 0.0, late);
 }
 
 void NoteRelease(uint64_t at, bool anchored) {

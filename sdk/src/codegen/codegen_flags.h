@@ -30,6 +30,7 @@ REXCVAR_DECLARE(uint32_t, max_eh_try_blocks);
 REXCVAR_DECLARE(uint32_t, max_eh_ip_map_entries);
 REXCVAR_DECLARE(uint32_t, max_seh_scope_entries);
 REXCVAR_DECLARE(bool, codegen_jump_table_shifted_short);  // port 585
+REXCVAR_DECLARE(bool, codegen_dcbz_whole_line);  // port 670
 
 // Codegen/Discovery
 REXCVAR_DECLARE(uint32_t, backward_scan_limit);

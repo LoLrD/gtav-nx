@@ -11,6 +11,7 @@
 
 #include "builder_context.h"
 #include "helpers.h"
+#include "../codegen_flags.h"  // port 670
 
 namespace rex::codegen {
 
@@ -176,7 +177,13 @@ bool build_dcbtst(BuilderContext& ctx) {
 bool build_dcbzl(BuilderContext& ctx);
 
 bool build_dcbz(BuilderContext& ctx) {
-  return build_dcbzl(ctx);
+  const bool whole = REXCVAR_GET(codegen_dcbz_whole_line);
+  ctx.print("\t{} = (", ctx.ea());
+  if (ctx.insn.operands[0] != 0)
+    ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[0]));
+  ctx.println("{}.u32) & ~{};", ctx.r(ctx.insn.operands[1]), whole ? 127 : 31);
+  ctx.println("\tmemset((void*)REX_RAW_ADDR({}), 0, {});", ctx.ea(), whole ? 128 : 32);
+  return true;
 }
 
 bool build_dcbzl(BuilderContext& ctx) {

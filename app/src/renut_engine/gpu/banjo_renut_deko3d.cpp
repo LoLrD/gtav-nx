@@ -880,6 +880,73 @@ bool InstalledShaderTable(std::vector<ShaderCacheEntry> &entries, std::vector<Sh
 
 #if defined(PLUME_DEKO3D)
 
+// Port 699 (Street12-NX v0.91.0, 2026-12-05, the user there: "Address the shader-cache loading stutter through preloading,
+// without introducing excessive startup times or memory usage"; its console logs: ~30 render target blocks made in a match's
+// first frames, 20-80 ms each and 3.6 and 15.5 s once, on the render thread; GPL-3.0): the largest set of render target
+// blocks alive at once is kept in deko3d_targets.txt (sizes in bytes, one a line; written when a session's set passes the
+// file's), and those blocks are made at the next start on a background thread, into the target block cache
+// (sasrt_target_block_cache_mb), so the first match takes them as the later ones take its own. The same memory a match holds
+// anyway, held from the start; given back with the cache at the memory governor's low mark. OFF here (0): memory held from
+// the start, and a file on the SD card, for a game that has the stutter and the room (FIFA Street: 128).
+REXCVAR_DEFINE_INT32(street12_target_preload_mb, 0, "Street12/Performance",
+                     "MB of render target blocks made ahead at the start from deko3d_targets.txt (the largest set a "
+                     "session had alive at once), for the first match's start; needs sasrt_target_block_cache_mb. 0: none "
+                     "(and the file not written, nothing noted)")
+    .range(0, 512)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+static uint64_t g_target_preload_known = 0;     // the bytes deko3d_targets.txt lists (or this session wrote)
+static std::vector<uint32_t> g_target_preload;  // read at the start; handed over once the device is made (Report)
+
+static void PreloadTargetBlocks() {
+  const int mb = REXCVAR_GET(street12_target_preload_mb);
+  if (mb <= 0)
+    return;
+  plume::Deko3DTrackTargetPeak(true);
+  const std::string path = NextToExecutable("deko3d_targets.txt").string();
+  std::vector<uint32_t> sizes;
+  uint64_t bytes = 0;
+  if (FILE *f = std::fopen(path.c_str(), "r")) {
+    unsigned long v = 0;
+    while (sizes.size() < 256 && std::fscanf(f, "%lu", &v) == 1)
+      if (v >= (1ul << 20) && v <= (64ul << 20)) {
+        sizes.push_back(uint32_t(v));
+        bytes += v;
+      }
+    std::fclose(f);
+  }
+  g_target_preload_known = bytes;
+  if (sizes.empty()) {
+    REXLOG_INFO("[deko3d] no render target sizes in {}: the first match makes its blocks as it starts", path);
+    return;
+  }
+  REXLOG_INFO("[deko3d] {} render target blocks ({} MB) listed in {}; up to {} MB made ahead once the device is made",
+              sizes.size(), bytes >> 20, path, mb);
+  g_target_preload = std::move(sizes);
+}
+
+static void SaveTargetPeak() {
+  if (REXCVAR_GET(street12_target_preload_mb) <= 0)
+    return;
+  // The list read at the start, made ahead now (the device is made after LoadCache, before the first report).
+  if (!g_target_preload.empty() &&
+      plume::Deko3DPreloadTargetBlocks(g_target_preload, uint64_t(REXCVAR_GET(street12_target_preload_mb)) << 20))
+    std::vector<uint32_t>().swap(g_target_preload);
+  std::vector<uint32_t> sizes;
+  uint64_t bytes = 0;
+  if (!plume::Deko3DTargetPeakSizes(sizes, bytes) || bytes <= g_target_preload_known)
+    return;
+  g_target_preload_known = bytes;
+  const std::string path = NextToExecutable("deko3d_targets.txt").string();
+  if (FILE *f = std::fopen(path.c_str(), "w")) {
+    for (uint32_t s : sizes)
+      std::fprintf(f, "%u\n", s);
+    std::fclose(f);
+    REXLOG_INFO("[deko3d] {}: {} render target blocks ({} MB), the most alive at once so far", path, sizes.size(),
+                bytes >> 20);
+  }
+}
+
 // banjo-nx (2026-11-01): a shader's GLSL from the package that has it, the installer's first (empty: in neither, or it did
 // not unpack). in_memory: that package is in memory (unpacking it again later reads no card).
 static std::string UnpackGlsl(uint64_t hash, uint32_t &stage, bool &in_memory) {
@@ -1120,6 +1187,7 @@ void InstallShaderCache() {
   plume::Deko3DSetTextureSkip(Deko3DTextureSkipOn());       // banjo-nx (2026-10-27, render thread night)
   plume::Deko3DSetProvisionalCount(Deko3DProvisionalCountOn());  // banjo-nx (2026-10-28, render-thread round)
   LoadCache();
+  PreloadTargetBlocks();  // port 699 (street12_target_preload_mb, 0: nothing)
   // banjo-nx (2026-10-23): the index only (asyncCacheReads).
   plume::SetDeko3DShaderCacheContains([](uint64_t key) {
     DkshCache &c = g_cache;
@@ -1346,6 +1414,7 @@ uint64_t SsasrRoundUrgentBuilds();  // render/pipeline.cpp (ssasr-nx, 2026-11-25
 namespace banjo::renut_gpu::deko3d {
 
 std::string Report() {
+  SaveTargetPeak();  // port 699: the preload's start; every 10 s, a write only when the set grew
   const plume::Deko3DStats &st = plume::GetDeko3DStats();
   return ReportBody(st, st.shaderCompiles) +
          fmt::format("; specialised pipelines a draw asked for, their variants compiled at once "

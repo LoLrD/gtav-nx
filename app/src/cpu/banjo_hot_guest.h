@@ -164,6 +164,44 @@ struct InPlaceCopy {
 #define BANJO_HOT_NATIVE_SPEC [[gnu::noinline]]
 #endif
 #endif
+// renut-ultimate (2026-12-09, game-code idea 20; docs/game-code-ideas.md): the copy's root function (f_<root>, which
+// Native calls) always inline in place, so the generated function's symbol is the copy's body. When GCC kept the root
+// out of line (too big to inline by its own measure), it made an IPA-SRA clone of it and left sub_X as one `b` to the
+// clone: an extra taken branch at every call of 175 of the 1,387 hot functions (Beautiful Katamari). The same code,
+// one branch fewer. tools/localize_native.py writes the spec on roots that cannot reach themselves through their
+// closure. CMake RENUT_HOT_ROOT_INLINE=OFF (RENUT_HOT_ROOT_STUB): as before.
+// renut-ultimate (2026-12-09, game-code idea 60): every in-place copy (the generated function's symbol is the copy) in
+// .text.hot: GCC puts a function declared hot in .text.hot.<name>, which devkitA64's switch.ld gathers in one run ahead
+// of the rest of .text. Every copy is a function the profiles sampled, so the copies lie together instead of each among
+// the ~60 MB of cold generated code (tools/hot_layout.py does this for listed generated functions, but in place the
+// symbol that runs is the shard's hook, which its declarations do not reach). Exact: where the code lies, not what it
+// does. CMake RENUT_HOT_COPIES_TEXT_HOT=OFF (RENUT_HOT_COPIES_PLAIN_SECTION): as before.
+#if BANJO_HOT_IN_PLACE && !defined(RENUT_HOT_COPIES_PLAIN_SECTION)
+// renut-ultimate (2026-12-09, game-code idea 25): not the copies a PGO run never entered (hot/banjo_hot_cold.h, written
+// by tools/pgo_cold_copies.py: `#define RENUT_COLD_sub_X RENUT_COLD_PROBE()` each); they stay in .text. The test is the
+// preprocessor's "is it defined": RENUT_COLD_sub_X expands to `~, 1` when the header names it, else stays one token.
+#if __has_include("hot/banjo_hot_cold.h")
+#include "hot/banjo_hot_cold.h"
+#endif
+#define RENUT_COLD_PROBE() ~, 1
+#define RENUT_COLD_SECOND_(a, b, ...) b
+#define RENUT_COLD_TEST_(...) RENUT_COLD_SECOND_(__VA_ARGS__, 0, ~)
+#define RENUT_COLD_IS(SYM) RENUT_COLD_TEST_(RENUT_COLD_##SYM)
+#define RENUT_COLD_CAT_(a, b) a##b
+#define RENUT_COLD_CAT(a, b) RENUT_COLD_CAT_(a, b)
+#define RENUT_COLD_SECTION_0(SYM) extern "C" __attribute__((hot)) REX_FUNC(SYM);
+#define RENUT_COLD_SECTION_1(SYM)
+#define BANJO_HOT_COPY_SECTION(SYM) RENUT_COLD_CAT(RENUT_COLD_SECTION_, RENUT_COLD_IS(SYM))(SYM)
+#else
+#define BANJO_HOT_COPY_SECTION(SYM)
+#endif
+#ifndef BANJO_HOT_ROOT_SPEC
+#if BANJO_HOT_IN_PLACE && !defined(RENUT_HOT_ROOT_STUB)
+#define BANJO_HOT_ROOT_SPEC [[gnu::always_inline]] inline
+#else
+#define BANJO_HOT_ROOT_SPEC
+#endif
+#endif
 // Headers written before port 81 still say [[gnu::noinline]]: in place their copies stay calls (still no hook). The
 // generator marks headers with the spec in banjo_hot_options.h; python tools/post_codegen.py (or a code generation)
 // writes them again. Not tools/localize_native.py alone: post_codegen.py takes the tree's late steps (store cards and
@@ -174,6 +212,18 @@ struct InPlaceCopy {
 #pragma message( \
     "BANJO_HOT_IN_PLACE: app/generated/hot predates port 81 (its copies keep [[gnu::noinline]]): run python tools/post_codegen.py")
 #endif
+#endif
+// Game-code idea 20: in place, the hook calls the copy's Entry (its body, inline: the generated function's symbol is the
+// copy) and a root written with BANJO_HOT_ROOT_SPEC has a Native that calls that symbol (BANJO_HOT_ROOT_IN_SYMBOL), so
+// the other copies' direct calls reach the one body. Only with headers that have Entry (banjo_hot_options.h says so):
+// a Native calling the symbol behind a hook that calls Native would never return.
+#if BANJO_HOT_IN_PLACE && defined(BANJO_HOT_ENTRY_HEADERS)
+#define BANJO_HOT_IN_PLACE_CALL(ID) banjo::hot::n_##ID::Entry(ctx, base)
+#if !defined(RENUT_HOT_ROOT_STUB)
+#define BANJO_HOT_ROOT_IN_SYMBOL 1
+#endif
+#else
+#define BANJO_HOT_IN_PLACE_CALL(ID) banjo::hot::n_##ID::Native(ctx, base)
 #endif
 #if BANJO_HOT_GUARD_FORMS
 #define BANJO_HOT_LOGGED(ID) &n_##ID::NativeLogged
@@ -236,10 +286,11 @@ template <auto NativeFn>
   namespace banjo::hot {                                                                                         \
   InPlaceCopy g_in_place_##ID{#SYM, #KEY, DEFAULT, BULK, [] { return bool(REXCVAR_GET(KEY)); }};                 \
   }                                                                                                              \
+  BANJO_HOT_COPY_SECTION(SYM)                                                                                    \
   REX_HOOK_RAW(SYM) {                                                                                            \
     if (banjo::hot::TryCustomOverride<&banjo::hot::n_##ID::Native>(ctx, base)) return;                           \
     if constexpr (DEFAULT)                                                                                       \
-      banjo::hot::n_##ID::Native(ctx, base);                                                                     \
+      BANJO_HOT_IN_PLACE_CALL(ID); /* game-code idea 20 */                                                       \
     else                                                                                                         \
       __imp__##SYM(ctx, base);                                                                                   \
   }

@@ -39,6 +39,9 @@ MACROS = MARKER + '''
 #else
 #if defined(__aarch64__)
 extern "C" unsigned char g_rex_atomic_legacy_barrier;
+#if defined(__SWITCH__) && defined(__aarch64__) && !defined(REX_GLOBALS_VIA_GOT)  // game-code idea 18: no GOT load
+extern "C" __attribute__((visibility("hidden"))) unsigned char g_rex_atomic_legacy_barrier;
+#endif
 #endif
 #if defined(REX_NX_CENSUS_ON)
 // blur-nx (2026-11-13, #32 of Blur's docs/cpu-near-exact-50-1113.md): the PC census of which threads use each word a
@@ -49,6 +52,9 @@ extern "C" void RexNxCasCensus(const void* word);
 // blur-nx (2026-11-16, #163 of docs/cpu-codegen-recheck-360-precision-1114.md): 1 = the sequentially consistent loop
 // (ldaxr / stlxr) instead of the relaxed one (sdk/src/core/atomic_posix.cpp; the app's key blur_guest_cas_relaxed).
 extern "C" unsigned char g_rex_guest_cas_seq_cst;
+#if defined(__SWITCH__) && defined(__aarch64__) && !defined(REX_GLOBALS_VIA_GOT)  // game-code idea 18: no GOT load
+extern "C" __attribute__((visibility("hidden"))) unsigned char g_rex_guest_cas_seq_cst;
+#endif
 #endif
 #ifndef REX_GUEST_CAS_ORDER
 // renut-ultimate (2026-11-17, port 150): the order of the relaxed form, written here by tools/guest_cas.py from the
@@ -68,8 +74,16 @@ template <typename T, typename E, typename D>
   // lwsync / sync / eieio (REX_GUEST_LWSYNC and kin, tools/guest_fences.py; Blur has no isync), so the exclusives
   // need no acquire or release of their own: ldxr / stxr. Exact with respect to the 360's memory model.
   // renut-ultimate (2026-11-17): REX_GUEST_CAS_ORDER, acquire in a game with isync (above).
+  // renut-ultimate (2026-12-09, game-code idea 78; docs/game-code-ideas.md): the relaxed form without the run-time
+  // switch (blur_guest_cas_relaxed, on by default): no load and branch of g_rex_guest_cas_seq_cst at every guest
+  // compare-and-swap (the PGO run's busiest copy makes two per call). The key is not read in such a build.
+  // REX_GUEST_CAS_RUNTIME_SWITCH (CMake RENUT_GUEST_CAS_FIXED=OFF): the key's switch back.
+#if !defined(REX_GUEST_CAS_RUNTIME_SWITCH)
+  return __atomic_compare_exchange_n(p, &expected, static_cast<T>(d), false, REX_GUEST_CAS_ORDER, __ATOMIC_RELAXED);
+#else
   if (!g_rex_guest_cas_seq_cst) [[likely]]
     return __atomic_compare_exchange_n(p, &expected, static_cast<T>(d), false, REX_GUEST_CAS_ORDER, __ATOMIC_RELAXED);
+#endif
 #endif
   const bool swapped = __atomic_compare_exchange_n(p, &expected, static_cast<T>(d), false, __ATOMIC_SEQ_CST,
                                                    __ATOMIC_SEQ_CST);

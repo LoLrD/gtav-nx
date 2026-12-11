@@ -16,8 +16,8 @@ import sys
 ANY_FUNC = re.compile(r'^DEFINE_REX_FUNC\((\w+)\) \{$')
 SUB = re.compile(r'^sub_([0-9A-F]{8})$')
 INIT_ENTRY = re.compile(r'^\s*\{ 0x([0-9A-F]{8}), (\w+) \},\s*$')
-TAG = re.compile(r'REX_CALL_INDIRECT_FUNC_AT\(0x([0-9A-F]{8}), (\d+), ')
-LINE = re.compile(r'^\t(REX_CALL_INDIRECT_FUNC_AT\(|REX_CALL_INDIRECT_FUNC\(|if \(REX_PROMOTED_IS\()')
+TAG = re.compile(r'REX_CALL_INDIRECT_FUNC_AT(?:_NC)?\(0x([0-9A-F]{8}), (\d+), ')
+LINE = re.compile(r'^\t(REX_CALL_INDIRECT_FUNC_AT(?:_NC)?\(|REX_CALL_INDIRECT_FUNC\(|if \(REX_PROMOTED_IS\()')
 
 
 def main():

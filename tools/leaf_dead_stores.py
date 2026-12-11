@@ -147,7 +147,11 @@ COMMENT = re.compile(r'^\t// (\S+)[ \t]*(.*)$')
 LABEL = re.compile(r'^loc_([0-9A-F]{8}):')
 # A direct call; also inside a macro that keeps it as its fallback (REX_MEMCPY_CONST(n, sub_X(ctx, base)) of
 # tools/inline_memcalls.py: the inline path reads no more than the call does, so it counts as the call).
-CALL = re.compile(r'\b(__imp__)?sub_([0-9A-F]{8})\(ctx, base\)')
+# renut-ultimate (2026-12-10, found by the blacklight_reswitch audit): tools/inline_leaves.py's form of a call of a
+# tiny leaf, `REX_INL(sub_X)(ctx, base);`, is that call too. tools/post_codegen.py takes it back out before every
+# analysis, but a standalone run on a finished tree (a --check, a census, a bisect) saw no call there, so what the leaf
+# reads was not read (blacklight_reswitch's tree lost a `lis r4,1` in front of one and crashed at boot).
+CALL = re.compile(r'\b(__imp__)?sub_([0-9A-F]{8})(?:\(ctx, base\)|(?<=REX_INL\(sub_[0-9A-F]{8})\)\(ctx, base\))')
 OTHER_CALL = re.compile(r'\b(\w+)\(ctx, base\)')
 GOTO = re.compile(r'\bgoto loc_([0-9A-F]{8});')
 LEAF_STORE = re.compile(r'REX_LEAF_(?:STORE|DEAD_R|DEAD_F)\((\w+), ([rf]\d+)\)')
@@ -329,7 +333,9 @@ def parse_function(lines):
                         node.use = ALL
                 c = CALL.search(line)
                 if c:
-                    node.call = (int(c.group(2), 16), bool(c.group(1)))
+                    # (an inline leaf, REX_INL(sub_X), runs a copy of sub_X's own body: a known call, as __imp__sub_X)
+                    node.call = (int(c.group(2), 16),
+                                 bool(c.group(1)) or line[max(0, c.start() - 8):c.start()] == 'REX_INL(')
                     rest = line[c.end():].lstrip(';') + ' ' + ' '.join(chunk[k + 1:k + 2])
                     if re.match(r'^\s*return;', rest) or (line.startswith('if') and 'return;' in line):
                         node.tail = True
@@ -395,6 +401,9 @@ def sections(img):
 COPY_LISTS = {os.path.normcase(os.path.join(ROOT, 'app', 'src', 'cpu', 'hot', n))
               for n in ('localized.txt', 'localized_bulk.txt')}
 NON_HOOK_LIST = os.path.normcase(os.path.join(ROOT, 'app', 'indirect_promotions.txt'))  # blur-nx (2026-11-12): below
+# renut-ultimate (2026-12-09, game-code idea 72): the polymorphic sites' list names call sites' functions too, hooking
+# nothing (its functions read as named by a source made their LiveOut everything).
+NON_HOOK_LIST_NO_CACHE = os.path.normcase(os.path.join(ROOT, 'app', 'indirect_no_cache.txt'))
 # ssasr-nx (2026-11-27, loads batch M3): mentions that name a function without calling it, left out of address_taken's
 # scan: the natives' lists (hand.txt, ssasr_natives.txt: a native runs for the same direct callers, like a copy's hook;
 # but hand.txt's calls= names stay: a hand-written native calls those from C++, which may read anything after them),
@@ -572,7 +581,7 @@ def address_taken(gen, image, starts, bodies):
         # them in the console race (32.5 ms a frame of CPU, sub_822BEDD0 the first), so their copies wrote back
         # every volatile register at a return. BLUR_LIVE_OUT_LISTS_NAMED=1: counted again.
         if os.environ.get('BLUR_LIVE_OUT_LISTS_NAMED', '0') != '1' and (
-                os.path.normcase(os.path.abspath(path)) == NON_HOOK_LIST or path.endswith('.draft.txt')):
+                os.path.normcase(os.path.abspath(path)) in (NON_HOOK_LIST, NON_HOOK_LIST_NO_CACHE) or path.endswith('.draft.txt')):
             return []
         if not NAMES_ALL and os.path.normcase(os.path.abspath(path)) in NATIVE_LISTS:  # ssasr-nx (loads batch M3)
             return []

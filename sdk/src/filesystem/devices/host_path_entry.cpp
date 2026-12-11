@@ -10,6 +10,11 @@
  */
 
 #include <rex/filesystem/devices/host_path_entry.h>
+
+#include <cctype>
+#include <string>
+#include <utility>
+#include <vector>
 #include <rex/filesystem/devices/host_path_file.h>
 #include "startup_trace.h"
 
@@ -146,6 +151,32 @@ HostPathEntry::~HostPathEntry() {
     }
     it = next;
   }
+}
+
+// Port 693 (Street12-NX v0.91.0, 2026-12-05; GPL-3.0): a game file served from another host file (the app's patched copy
+// of it, made from the game's own: FIFA Street's text with the Switch's names). Set before the VFS is mounted, read when
+// its entries are made (a later call changes only entries made after it). Nothing changes until an app sets one.
+REXCVAR_DEFINE_BOOL(host_file_overrides, true, "Filesystem",
+                    "A game file an app named in SetHostFileOverride is served from the replacement host file (the size "
+                    "of the replacement, a plain file). false: every file is its own, as before. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace {
+std::vector<std::pair<std::string, std::filesystem::path>>& HostFileOverrides() {
+  static std::vector<std::pair<std::string, std::filesystem::path>> overrides;
+  return overrides;
+}
+}  // namespace
+
+void SetHostFileOverride(const std::string& suffix, const std::filesystem::path& replacement) {
+  // An empty suffix would match every file, an empty replacement none: both refused.
+  if (suffix.empty() || replacement.empty()) {
+    REXFS_WARN("SetHostFileOverride: an empty suffix or replacement; not set");
+    return;
+  }
+  std::string key = suffix;
+  for (char& c : key) c = char(std::tolower(static_cast<unsigned char>(c)));
+  HostFileOverrides().emplace_back(std::move(key), replacement);
 }
 
 HostPathEntry* HostPathEntry::Create(Device* device, Entry* parent,
@@ -288,8 +319,29 @@ HostPathEntry* HostPathEntry::Create(Device* device, Entry* parent,
     lz4_size = hint->size;
     name = hint->guest_name;
   }
+  std::filesystem::path host_path = full_path;
+  static const bool overrides_on = REXCVAR_GET(host_file_overrides);
+  if (overrides_on && !HostFileOverrides().empty() && file_info.type == rex::filesystem::FileInfo::Type::kFile) {
+    std::string generic = full_path.generic_string();
+    for (char& c : generic) c = char(std::tolower(static_cast<unsigned char>(c)));
+    for (const auto& [suffix, replacement] : HostFileOverrides()) {
+      rex::filesystem::FileInfo info;
+      if (generic.size() < suffix.size() || generic.compare(generic.size() - suffix.size(), suffix.size(), suffix) != 0)
+        continue;
+      // Audit: a suffix that does not begin with '/' must start at a path component ("locale.big" is not "xlocale.big").
+      if (suffix.front() != '/' && generic.size() > suffix.size() && generic[generic.size() - suffix.size() - 1] != '/')
+        continue;
+      if (!rex::filesystem::GetInfo(replacement, &info))
+        continue;
+      host_path = replacement;
+      file_info.total_size = info.total_size;
+      lz4_blocks = xmo = xmop = opus_pcm = sfd_hevc = false;
+      REXFS_INFO("{} is served from {}", rex::path_to_utf8(full_path), rex::path_to_utf8(replacement));
+      break;
+    }
+  }
   auto path = rex::string::utf8_join_guest_paths(parent->path(), name);
-  auto entry = new HostPathEntry(device, parent, path, full_path);
+  auto entry = new HostPathEntry(device, parent, path, host_path);
   entry->lz4_blocks_ = lz4_blocks;
   entry->xmo_ = xmo;
   entry->xmop_ = xmop;

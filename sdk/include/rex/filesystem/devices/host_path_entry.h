@@ -130,4 +130,9 @@ class HostPathEntry : public Entry {
   uint64_t disk_size_ = 0;
 };
 
+// Port 693 (Street12-NX): the game file whose host path ends with 'suffix' (compared in lower case, '/' separators, for
+// example "/data/loc/locale.big") is served from 'replacement' instead (its size too; read as a plain file). Call it
+// before the VFS is mounted (the app's OnPreSetup); key host_file_overrides (true) turns every override off.
+void SetHostFileOverride(const std::string& suffix, const std::filesystem::path& replacement);
+
 }  // namespace rex::filesystem

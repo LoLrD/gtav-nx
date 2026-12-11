@@ -34,6 +34,14 @@ uint64_t NextRelease(uint64_t now, uint64_t previous, uint64_t frame_ns, bool *a
 // The limiter released the game's next frame (its Swap is rex::latency::SwapCount() + 1) at 'at'.
 void NoteRelease(uint64_t at, bool anchored);
 
+// street12-nx (2026-11-30, the 30 fps release; street12_present_two_refreshes): with a cap of two refreshes or more,
+// on the render thread before the image of the guest's 'swap'-th Swap is presented: waits until half a refresh
+// before the frame's last refresh (its release plus the cap less half a refresh), so each image is shown at the
+// same refresh after its frame began (two at 30 fps), never one sooner. No-op otherwise.
+void HoldPresentForCadence(uint64_t swap);
+// The holds so far, their time and the images already late at the present (for the report).
+std::string CadenceReport();
+
 // The renderer presented the image of the guest's 'swap'-th Swap (after Video::Present).
 void NotePresented(uint64_t swap);
 

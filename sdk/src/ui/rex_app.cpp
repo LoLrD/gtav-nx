@@ -141,22 +141,38 @@ system::AchievementManager& ReXApp::achievements() const {
   return runtime_->kernel_state()->achievements();
 }
 
+// prototype-nx (2026-11-28): the start's stages in boot.txt beside the NRO (windowed_app_main_switch.cpp RexBootMark).
+#if REX_PLATFORM_SWITCH
+extern "C" void RexBootMark(const char* stage);
+extern "C" void RexBootMarksDecideNow(void);  // windowed_app_main_switch.cpp: writes or drops the marks kept so far, by renut_boot_marks
+#define REX_BOOT_MARK(s) RexBootMark(s)
+#else
+#define REX_BOOT_MARK(s) ((void)0)
+#endif
+
 bool ReXApp::OnInitialize() {
+  REX_BOOT_MARK("SetupEnvironment");
   if (!SetupEnvironment())
     return false;
+  REX_BOOT_MARK("SetupPresentation");
   if (!SetupPresentation())
     return false;
 
+  REX_BOOT_MARK("OnFinalizePaths");
   auto paths = OnFinalizePaths(resolved_defaults_, MakeResumeCallback());
   if (!paths) {
     // Async: consumer will invoke resume when ready. OnInitialize returns
     // true so the event loop keeps pumping (wizard dialogs render).
+    REX_BOOT_MARK("paths pending (async)");
     return true;
   }
 
+  REX_BOOT_MARK("ConstructRuntime");
   if (!ConstructRuntime(*paths))
     return false;
+  REX_BOOT_MARK("LaunchModule");
   LaunchModule();
+  REX_BOOT_MARK("LaunchModule returned");
   return true;
 }
 
@@ -223,6 +239,9 @@ bool ReXApp::SetupEnvironment() {
     rex::cvar::LoadConfigString(built_in, "built-in defaults");
   if (std::filesystem::exists(config_path_))
     rex::cvar::LoadConfig(config_path_);
+#if REX_PLATFORM_SWITCH
+  RexBootMarksDecideNow();  // port 682: the key as the toml sets it (main ran before the toml was loaded)
+#endif
   // Port 565 (fnv-nx; config_toml_data_roots): a data root the config changed (only then: the command line's, or what
   // OnConfigurePaths made of it, stays otherwise) replaces the one taken above.
   std::string toml_roots_said;
@@ -254,6 +273,15 @@ bool ReXApp::SetupEnvironment() {
 
   // Late-phase logging
   std::string log_file_cvar = REXCVAR_GET(log_file);
+#if REX_PLATFORM_SWITCH
+  {
+    std::error_code boot_ec;
+    const std::string line =
+        fmt::format("config '{}' exists {} | log_level '{}' log_file '{}'", config_path_.string(),
+                    std::filesystem::exists(config_path_, boot_ec), REXCVAR_GET(log_level), log_file_cvar);
+    REX_BOOT_MARK(line.c_str());
+  }
+#endif
   std::string log_level_str = REXCVAR_GET(log_level);
   if (REXCVAR_GET(log_verbose) && log_level_str == "info")
     log_level_str = "trace";
@@ -351,7 +379,9 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
     runtime_->set_imgui_drawer(imgui_drawer_.get());
   }
 
+  REX_BOOT_MARK("runtime Setup");
   auto status = runtime_->Setup(ppc_info_, std::move(config_));
+  REX_BOOT_MARK(XFAILED(status) ? "runtime Setup failed" : "runtime Setup done");
   if (XFAILED(status)) {
     REXLOG_ERROR("Runtime setup failed: {:08X}", status);
     return false;

@@ -20,7 +20,9 @@
 #define REX_IMAGE_BASE {{ image_base }}ull
 #define REX_IMAGE_SIZE {{ image_size }}ull
 #define REX_CODE_BASE {{ code_base }}ull
-#define REX_CODE_SIZE {{ code_size }}ull
+{% if function_table_moved %}// street12-nx: this module's dispatch table, moved off its image end (it would run into another module's image).
+#define REX_FUNCTION_TABLE_BASE {{ function_table_base }}ull
+{% endif %}#define REX_CODE_SIZE {{ code_size }}ull
 #define REX_THUNK_RESERVE_SIZE {{ thunk_reserve_size }}ull
 
 #define REXCRT_HEAP {% if rexcrt_heap %}1{% else %}0{% endif %}
@@ -290,7 +292,12 @@ extern PPCFuncMapping PPCFuncMappings[];
 #define REX_CALL_FUNC(x) x(ctx, base)
 
 {% include "codegen/_indirect_call.inja" %}
-
+{% if function_table_moved %}// port 690: this module's table was moved off its image end; the lookup reads it from REX_FUNCTION_TABLE_BASE.
+// (Only emitted when moved, so a project whose tables fit gets the same pch bytes as before.)
+#undef REX_LOOKUP_FUNC
+#define REX_LOOKUP_FUNC(x, y) \
+  (*(PPCFunc**)(x + REX_FUNCTION_TABLE_BASE + (u64(u32(y) - REX_CODE_BASE) * 2)))
+{% endif %}
 //=============================================================================
 // Flush Mode
 //=============================================================================
@@ -311,12 +318,45 @@ extern PPCFuncMapping PPCFuncMappings[];
 // Setjmp/Longjmp
 //=============================================================================
 
-inline std::unordered_map<u32, jmp_buf>& get_jmp_buf_map() {
-  static thread_local std::unordered_map<u32, jmp_buf> map;
+// Port 671 (prototype-nx, 2026-11-28; exact): the host's setjmp brings back the host frame only. The guest registers
+// live in ctx, so after a longjmp r1, r2, r13-r31, f14-f31, the v-registers and cr kept the values of the deepest frame
+// (a port's boot: r1 on another stack, r30 / r31 = BEBEBEBE, then a call to 0x00000000). The guest's own setjmp saves
+// them in its buffer, so the context is kept with the host's jmp_buf here and put back when setjmp returns from a
+// longjmp (the volatile registers are free to differ then, as on the Xbox 360). Compile with REX_SETJMP_CTX_ON for
+// this form (without it: the host's setjmp alone, as before; the context is not copied).
+// Independent audit (2026-12-10): OFF by default here. This base's generated setjmp already copies ctx into the
+// function's `env` before ppc_setjmp and writes `ctx = env` on its second return (builders/context.cpp, with the locals'
+// markers), so the registers do come back; this second copy (about 3 KB each time, and a context kept in the thread's map
+// for every distinct jmp_buf address, never freed) is overwritten by that `ctx = env` at once. It stays as an opt-in
+// (-DREX_SETJMP_CTX_ON) for a path that reaches ppc_setjmp without the generator's env copy.
+#if !defined(REX_SETJMP_CTX_ON)
+struct GuestJmpBuf {
+  jmp_buf host;
+};
+#else
+struct GuestJmpBuf {
+  jmp_buf host;
+  PPCContext ctx;
+};
+#endif
+
+inline std::unordered_map<u32, GuestJmpBuf>& get_jmp_buf_map() {
+  static thread_local std::unordered_map<u32, GuestJmpBuf> map;
   return map;
 }
 
-#define ppc_setjmp(guest_buf_addr) (setjmp(::get_jmp_buf_map()[(guest_buf_addr)]))
+#if !defined(REX_SETJMP_CTX_ON)
+#define ppc_setjmp(guest_buf_addr) (setjmp(::get_jmp_buf_map()[(guest_buf_addr)].host))
+#else
+#define ppc_setjmp(guest_buf_addr)\
+  ({\
+    GuestJmpBuf& rex_jmp_entry_ = ::get_jmp_buf_map()[(guest_buf_addr)];\
+    rex_jmp_entry_.ctx = ctx;\
+    const int rex_jmp_result_ = setjmp(rex_jmp_entry_.host);\
+    if (rex_jmp_result_ != 0) ctx = rex_jmp_entry_.ctx;\
+    rex_jmp_result_;\
+  })
+#endif
 
 // kanelynch-nx (2026-12-04): a port's hook of every longjmp. A game that switches stacks with setjmp/longjmp (Kane &
 // Lynch's Glacier coroutines copy their guest stack out and back in, then longjmp into the copy) runs those stacks on
@@ -330,7 +370,7 @@ inline ppc_longjmp_hook_t g_ppc_longjmp_hook = nullptr;
   auto& map = get_jmp_buf_map();
   auto it = map.find(guest_buf_addr);
   if (it != map.end()) {
-    longjmp(it->second, val);
+    longjmp(it->second.host, val);
   }
   std::abort();
 }

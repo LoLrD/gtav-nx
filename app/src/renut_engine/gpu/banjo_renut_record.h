@@ -110,7 +110,10 @@ extern EmitCursor g_emit;
     EmitPublishDue();
 }
 constexpr uint16_t kEmitOpD3PushUniform = 36, kEmitOpD3SharedLines = 40, kEmitOpD3BindFetchData = 43,
-                   kEmitOpD3PushUniformRaw = 53;  // (static_assert in banjo_renut_record.cpp)
+                   kEmitOpD3PushUniformRaw = 53;
+constexpr uint16_t kEmitOpDraw = 4, kEmitOpDrawIndexed = 5, kEmitOpSetPipeline = 6, kEmitOpSetIndexBuffer = 15,
+                   kEmitOpSetVertexBuffers = 16;
+extern bool g_record_verify;
 
 #if defined(PLUME_DEKO3D)
 // The proxy (null until the first Wrap that returns it): the wrappers' test, inline.
@@ -174,7 +177,43 @@ void ReportCounter(const plume::RenderQueryPool *pool, uint32_t index, uint32_t 
   return p + 24;
 }
 [[gnu::always_inline]] inline void PushUniformRawEnd() { EmitDone(); }
+// pgr4-nx (2026-12-09, A/B 588): the recorder's drawInstanced, drawIndexedInstanced, setIndexBuffer and a one-stream
+// setVertexBuffers, inline (their payloads as its Put and PutArray lay them out: 8-byte steps).
+[[gnu::always_inline]] inline void Draw(uint32_t vertices, uint32_t instances, uint32_t first, uint32_t first_instance) {
+  uint8_t *const p = EmitInline(kEmitOpDraw, 16);
+  const uint32_t w[4] = {vertices, instances, first, first_instance};
+  std::memcpy(p, w, 16);
+  EmitDone();
+}
+[[gnu::always_inline]] inline void DrawIndexed(uint32_t count, uint32_t instances, uint32_t first, int32_t base,
+                                               uint32_t first_instance) {
+  uint8_t *const p = EmitInline(kEmitOpDrawIndexed, 20);
+  const uint32_t w[6] = {count, instances, first, uint32_t(base), first_instance, 0u};
+  std::memcpy(p, w, 24);
+  EmitDone();
+}
+[[gnu::always_inline]] inline void SetPipeline(const plume::RenderPipeline *pipeline) {
+  std::memcpy(EmitInline(kEmitOpSetPipeline, 8), &pipeline, 8);
+  EmitDone();
+}
+[[gnu::always_inline]] inline void SetIndexBuffer(const plume::RenderIndexBufferView &view) {
+  static_assert(sizeof(plume::RenderIndexBufferView) == 24);
+  std::memcpy(EmitInline(kEmitOpSetIndexBuffer, 24), &view, 24);
+  EmitDone();
+}
+[[gnu::always_inline]] inline void SetVertexBuffer(uint32_t start, const plume::RenderVertexBufferView &view,
+                                                   const plume::RenderInputSlot &slot) {
+  static_assert(sizeof(plume::RenderVertexBufferView) == 24 && sizeof(plume::RenderInputSlot) == 12);
+  uint8_t *const p = EmitInline(kEmitOpSetVertexBuffers, 16 + 24 + 16);  // VbHead, a view, a slot
+  const uint32_t head[4] = {start, 1u, 1u, 0u};
+  std::memcpy(p, head, 16);
+  std::memcpy(p + 16, &view, 24);
+  std::memcpy(p + 40, &slot, 12);
+  EmitDone();
+}
 }  // namespace detail
+// pgr4-nx (A/B 588): whether 'cmd' takes detail's inline draws and binds (the proxy, without the stage's verify).
+[[gnu::always_inline]] inline bool InlineOps(plume::RenderCommandList *cmd) { return cmd == g_proxy && !g_record_verify; }
 
 // plume's deko3d calls that take a command list, recorded when 'cmd' is the proxy (the bool ones then answer true: no
 // caller reads the answer). Render thread.

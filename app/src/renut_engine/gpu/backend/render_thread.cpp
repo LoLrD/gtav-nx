@@ -82,6 +82,13 @@ REXCVAR_DEFINE_INT32(banjo_renut_ring_spin_us, 0, "Banjo/Renut",
                      "Experiment: microseconds Renut's render thread looks for new work before it sleeps on an empty "
                      "ring (0: sleeps at once)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(prototype_submit_spin_us, 0, "Banjo/Renut",
+                     "Port 675 (prototype-nx, 2026-12-06; off: a console A/B decides): the submit worker looks at its "
+                     "empty ring this many microseconds before it sleeps, so the drawing thread's next push finds it "
+                     "awake (no wake-up kernel call on the thread that limits the frame). The same items in the same "
+                     "order. 0: sleeps at once, as before")
+    .range(0, 2000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(banjo_renut_wake_batch, 16, "Banjo/Enhancements",
                      "Renut's render thread, when it has caught up and sleeps, is woken by the game's draws only once "
                      "this many are queued (each wake is a kernel call on both threads; the fourth console run woke it "
@@ -185,6 +192,18 @@ REXCVAR_DEFINE_BOOL(renut_ring_prefetch_whole_delta, false, "Renut",
   static const bool on = REXCVAR_GET(renut_ring_prefetch_whole_delta);
   return on && banjo::renut_gpu::g_ab_off_plain != 519;
 }
+// pgr4-nx (2026-12-09, renut_ring_run_delta_lines, A/B 584): see RunRingDraws. Off by default (2026-12-10): no gain in
+// two balanced A/Bs (e124 -0.10 %, se 0.09 %; e132 +0.01 %, se 0.08 %).
+REXCVAR_DEFINE_BOOL(renut_ring_run_delta_lines, false, "Renut",
+                    "Renut's renderer, with renut_ring_draw_runs: a run keeps each draw's delta length, and the next "
+                    "draw's whole delta (24 lines at most) is prefetched a draw ahead, not its first four lines; a "
+                    "run's first draw and single items get their lines past six too (519's loop). Prefetches only. "
+                    "In-run A/B 584")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+[[gnu::always_inline]] inline bool RunDeltaLinesOn() {
+  static const bool on = REXCVAR_GET(renut_ring_run_delta_lines);
+  return on && banjo::renut_gpu::g_ab_off_plain != 584;
+}
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_prefetch_next): the next item's data into the cache (its first lines).
 inline void PrefetchItem(const Item &item) {
   if (const auto *a = static_cast<const char *>(item.prefetch[0])) {
@@ -211,7 +230,7 @@ inline void PrefetchItem(const Item &item) {
     // gave the length of (24 lines at most). A/B 518 found the captures' reads cold: with the game thread ~0.6 frame
     // ahead a capture is out of the L2 when read, and capping its lead (-3.2 % a draw) cost the game thread its waits;
     // the first six lines were asked for, a delta's chunks and constant groups run past them.
-    if (item.prefetch1_lines > 6 && WholeDeltaPrefetchOn()) {
+    if (item.prefetch1_lines > 6 && (WholeDeltaPrefetchOn() || RunDeltaLinesOn())) {  // (or A/B 584)
       const uint32_t lines = item.prefetch1_lines < 24 ? item.prefetch1_lines : 24u;
       for (uint32_t line = 6; line < lines; ++line)
         __builtin_prefetch(b + 64 * line);
@@ -393,6 +412,7 @@ struct alignas(64) RingDrawRun {
     void *arg;
     const void *prefetch1;
   } draw[kRingRunDraws] = {};
+  uint8_t lines[kRingRunDraws] = {};  // pgr4-nx (A/B 584): each draw's delta in lines (255 at most), 0: not a delta
 };
 static_assert(sizeof(RingDrawRun) == 256, "a ring draw run is four lines");
 RingDrawRun *g_ring_runs = nullptr;          // one a ring slot (made by Start with the ring), or null: off
@@ -1173,8 +1193,15 @@ void RunRingDraws(void *arg) {
     if (n > 11)
       __builtin_prefetch(lines + 192);
   }
+  // pgr4-nx (2026-12-09, A/B 577): the next draw's lines below, but in 577's off half (left out there: +1.94 % on the
+  // line, se 0.05 %: these, a draw ahead, pay).
+  const bool next_prefetch = banjo::renut_gpu::g_ab_off_plain != 577;
+  // pgr4-nx (2026-12-09, A/B 584): and the rest of the next draw's delta: deltas average ~6 lines (the header, ~2.4
+  // chunks, ~2.7 constant groups), written on the game thread's core ~0.6 frame before and out of the L2 by now; the
+  // constant groups' copies in DeviceForDraw waited on lines 4 and 5 (~14 % of its samples in e121).
+  const bool delta_lines = RunDeltaLinesOn();
   for (uint32_t i = 0; i < n; ++i) {
-    if (i + 1 < n) {
+    if (next_prefetch && i + 1 < n) {
       if (const auto *a = static_cast<const char *>(run.draw[i + 1].arg)) {
         __builtin_prefetch(a);
         __builtin_prefetch(a + 64);
@@ -1185,6 +1212,11 @@ void RunRingDraws(void *arg) {
         __builtin_prefetch(b + 64);
         __builtin_prefetch(b + 128);
         __builtin_prefetch(b + 192);
+        if (delta_lines) {
+          const uint32_t lines = run.lines[i + 1] < 24 ? run.lines[i + 1] : 24u;
+          for (uint32_t line = 4; line < lines; ++line)
+            __builtin_prefetch(b + 64 * line);
+        }
       }
     }
     run.fn(run.draw[i].arg);
@@ -1198,7 +1230,7 @@ void PublishRingRun(uint64_t pos, uint32_t count, bool wake) {
   RingDrawRun &run = g_ring_runs[pos & (kRingSlots - 1)];
   Item &item = slot->item;
   item.locked = true;
-  item.prefetch1_lines = 0;
+  item.prefetch1_lines = count ? run.lines[0] : 0;  // pgr4-nx (A/B 584; 0 before)
   item.plain = count ? &RunRingDraws : &RunRingNothing;
   item.arg = &run;
   item.prefetch[0] = count ? run.draw[0].arg : nullptr;
@@ -1236,7 +1268,7 @@ bool CloseRingRun(uint64_t pos, int who, bool wake) {
 }
 // The drawing thread's draw into its run (a new one claimed when none is open): false when this thread is not the
 // drawing thread or no slot could be claimed (the caller pushes the draw as before).
-bool RingRunAppend(void (*fn)(void *), void *arg, const void *prefetch1) {
+bool RingRunAppend(void (*fn)(void *), void *arg, const void *prefetch1, uint16_t prefetch1_lines) {
   if (!RingRunOwnerIsMe()) {
     uintptr_t none = 0;
 #if defined(__SWITCH__) && defined(__aarch64__)
@@ -1270,6 +1302,7 @@ bool RingRunAppend(void (*fn)(void *), void *arg, const void *prefetch1) {
     const uint32_t k = g_run_open_count;
     run.draw[k].arg = arg;
     run.draw[k].prefetch1 = prefetch1;
+    run.lines[k] = uint8_t(prefetch1_lines < 255u ? prefetch1_lines : 255u);  // pgr4-nx (A/B 584)
     uint64_t expect = ((g_run_open_pos + 1) << 8) | k;
     if (run.state.compare_exchange_strong(expect, expect + 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
       if (++g_run_open_count >= RingRunLimit()) {
@@ -1350,7 +1383,21 @@ void SubmitRun() {
   t_submit_worker = true;
   banjo::renut_gpu::OnSubmitWorkerStart(REXCVAR_GET(ssasr_submit_worker_core));
   uint64_t pos = g_sub_dequeue.load(std::memory_order_relaxed);
+  static const int spin_us = REXCVAR_GET(prototype_submit_spin_us);  // port 675
   for (;;) {
+    // Port 675 (prototype-nx, 2026-12-06, run98: the drawing thread woke this worker ~2,100 times a second, each a
+    // kernel call on the thread that limits the frame): with the ring empty the worker first looks at it for a few
+    // microseconds (its own core), so the next draw usually finds it awake and wakes nobody.
+    if (spin_us > 0 && !SubReady(pos)) {
+      const Clock::time_point until = Clock::now() + std::chrono::microseconds(spin_us);
+      do {
+        for (int i = 0; i < 32 && !SubReady(pos); ++i) {
+#if defined(__aarch64__)
+          __asm__ volatile("yield");
+#endif
+        }
+      } while (!SubReady(pos) && !g_sub_stop.load(std::memory_order_acquire) && Clock::now() < until);
+    }
     if (!SubReady(pos)) {
       g_sub_waiting.store(true, std::memory_order_seq_cst);
       g_sub_sleeps.fetch_add(1, std::memory_order_relaxed);
@@ -1603,7 +1650,7 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
     Start();
   // pgr4-nx (2026-12-08, A/B 530): into the drawing thread's run (prefetch0 is the capture: 'arg').
   if (g_ring_runs && prefetch0 == arg && g_accepting.load(std::memory_order_acquire) && !SubmitRouted() &&
-      RingDrawRunsOn() && RingRunAppend(fn, arg, prefetch1))
+      RingDrawRunsOn() && RingRunAppend(fn, arg, prefetch1, prefetch1_lines))
     return;
   if (h50::On(h50::H(12)) && g_accepting.load(std::memory_order_acquire)) {
     // ssasr-nx (2026-11-27, batch 5 H12): straight into the slot (its std::function is empty: the render thread

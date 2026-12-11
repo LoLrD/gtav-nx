@@ -1161,6 +1161,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
     }
     // The front buffer is the texture the game resolved the frame into.
     Video::NotePresentingSwap(swap_ordinal);  // banjo-nx (2026-10-20): the probe's "input -> GPU done"
+    banjo::display_sync::HoldPresentForCadence(swap_ordinal);
     Video::Present(image.texture ? &image : nullptr);
     if (after) {
       rex::latency::NotePresented(swap_ordinal);  // banjo-nx (2026-10-19, input latency)

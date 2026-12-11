@@ -848,6 +848,11 @@ namespace plume {
         };
         std::vector<CachedBlock> targetCache;
         uint64_t targetCacheBytes = 0;
+        // Port 699 (Street12-NX; Deko3DTargetPeakSizes; heapMutex): the largest set of dedicated targets alive at once
+        std::vector<uint32_t> targetPeak;
+        uint64_t targetPeakBytes = 0;
+        bool targetPeakNew = false;
+        void preloadTargets(std::vector<uint32_t> sizes, uint64_t maxBytes);
         // blur-nx (2026-11-18, for 1 % lows, every port; Deko3DSetImageSpareChunk): a thread that makes the image heap's
         // next shared chunk ahead, so a texture that finds no room takes a ready chunk instead of making a 32 MB block
         // where it is (20-38 ms on Blur's console, 4-5 times a race, on the thread creating the texture with heapMutex
@@ -1317,6 +1322,15 @@ namespace plume {
     // fable2-nx (2026-11-17): retired images reused by new textures of the same layout, up to this many MB kept (0: off).
     void Deko3DSetImagePoolMb(uint32_t mb);
     uint64_t Deko3DReleaseEmptyImageChunks();
+    // Port 699 (Street12-NX v0.91.0, 2026-12-05; GPL-3.0): the match start's stutter (~30 dedicated target blocks made in its first
+    // frames, 20-80 ms each on the console, on the render thread with the image heap's lock held). Deko3DTrackTargetPeak(true)
+    // notes the largest set of dedicated targets alive at once (off: nothing is noted); Deko3DTargetPeakSizes gives its sizes
+    // when it grew since the last call (the application keeps them); Deko3DPreloadTargetBlocks makes those blocks ahead on a
+    // background thread at the next start, into the target block cache (its cap, and at most maxBytes; none while the heap's
+    // room is short), so a first match takes them as later ones did. False: no device yet (the sizes are kept).
+    void Deko3DTrackTargetPeak(bool on);
+    bool Deko3DTargetPeakSizes(std::vector<uint32_t> &sizes, uint64_t &bytes);
+    bool Deko3DPreloadTargetBlocks(std::vector<uint32_t> &sizes, uint64_t maxBytes);
     // sasrt-nx (2026-11-11, the stutter hunt: a dynamic-resolution step made ~33 dedicated blocks in one frame, ~2.5 ms
     // each, and destroyed the old ones two frames later): an emptied dedicated target's block stays, up to this many
     // MB in all, for the next target of its size or up to an eighth smaller; given back with the empty image chunks

@@ -18,7 +18,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>  // port 699
 #include <malloc.h>
+#include <memory>  // port 699
 #include <unistd.h>
 
 #include <uam_api.h>
@@ -1575,6 +1577,61 @@ namespace plume {
         return d->releaseEmptyChunksLocked();
     }
 
+    // Port 699 (Street12-NX v0.91.0, 2026-12-05, GPL-3.0; the match start's stutter: ~30 dedicated target blocks made in its
+    // first frames, 20-80 ms each and 3.6 and 15.5 s once, on the render thread with the image heap's lock held). Off until the
+    // application asks (Deko3DTrackTargetPeak): the peak is then noted at each dedicated block, and the blocks of a recorded
+    // peak are made ahead at the next start (Deko3DPreloadTargetBlocks).
+    static std::atomic<bool> g_trackTargetPeak{false};
+    void Deko3DTrackTargetPeak(bool on) { g_trackTargetPeak.store(on, std::memory_order_relaxed); }
+
+    bool Deko3DTargetPeakSizes(std::vector<uint32_t> &sizes, uint64_t &bytes) {
+        Deko3DDevice *d = g_imageDevice;
+        if (!d)
+            return false;
+        std::lock_guard<std::mutex> heap(d->heapMutex);
+        if (!d->targetPeakNew)
+            return false;
+        d->targetPeakNew = false;
+        sizes = d->targetPeak;
+        bytes = d->targetPeakBytes;
+        return true;
+    }
+
+    struct TargetPreload {
+        Deko3DDevice *device;
+        std::vector<uint32_t> sizes;
+        uint64_t maxBytes;
+    };
+    static void *targetPreloadEntry(void *arg) {
+        std::unique_ptr<TargetPreload> p(static_cast<TargetPreload *>(arg));
+        p->device->preloadTargets(std::move(p->sizes), p->maxBytes);
+        return nullptr;
+    }
+
+    bool Deko3DPreloadTargetBlocks(std::vector<uint32_t> &sizes, uint64_t maxBytes) {
+        Deko3DDevice *d = g_imageDevice;
+        if (!d)
+            return false;
+        if (sizes.empty() || !maxBytes || !g_targetCacheCap.load(std::memory_order_relaxed)) {
+            logf("render targets: none made ahead (%zu listed, the cache's cap %" PRIu64 " MB)", sizes.size(),
+                 g_targetCacheCap.load(std::memory_order_relaxed) >> 20);
+            return true;
+        }
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 128u << 10);
+        pthread_t thread;
+        auto *p = new TargetPreload{d, std::move(sizes), maxBytes};
+        if (pthread_create(&thread, &attr, targetPreloadEntry, p) == 0)
+            pthread_detach(thread);
+        else {
+            delete p;
+            logf("render targets: the preload thread did not start");
+        }
+        pthread_attr_destroy(&attr);
+        return true;
+    }
+
     static void *compileThreadEntry(void *arg) {
         static_cast<Deko3DDevice *>(arg)->compileWorker();
         return nullptr;
@@ -2112,6 +2169,49 @@ namespace plume {
         spareDone.notify_all();
     }
 
+    // Port 699 (Deko3DPreloadTargetBlocks): the uam thread's place and priority (below the game's threads), the biggest
+    // blocks first, each made outside every lock and kept as an emptied target's block is.
+    void Deko3DDevice::preloadTargets(std::vector<uint32_t> sizes, uint64_t maxBytes) {
+        if (g_deko3dOptions.placeCompileThread)
+            g_deko3dOptions.placeCompileThread();
+        else if (g_deko3dOptions.compileCore >= 0)
+            svcSetThreadCoreMask(CUR_THREAD_HANDLE, g_deko3dOptions.compileCore, 1u << g_deko3dOptions.compileCore);
+        if (g_deko3dOptions.compilePriority > 0)
+            svcSetThreadPriority(CUR_THREAD_HANDLE, u32(std::min<s32>(g_deko3dOptions.compilePriority, 63)));
+        std::sort(sizes.begin(), sizes.end(), std::greater<uint32_t>());
+        const uint64_t t0 = armGetSystemTick();
+        uint64_t made = 0, bytes = 0;
+        const char *stopped = "";
+        for (uint32_t listed : sizes) {
+            const uint32_t size = alignUp(listed, DK_MEMBLOCK_ALIGNMENT);  // a hand-edited list may hold any number
+            if (size < listed)  // wrapped past 4 GB
+                continue;
+            if (heapRoomShort()) {
+                stopped = "; stopped: the heap's room is short";
+                break;
+            }
+            {
+                std::lock_guard<std::mutex> heap(heapMutex);
+                const uint64_t cap = std::min(maxBytes, g_targetCacheCap.load(std::memory_order_relaxed));
+                if (targetCacheBytes + size > cap || bytes + size > maxBytes)
+                    continue;
+            }
+            t_inImageAlloc = true;  // no empty chunks given back for these
+            DkMemBlock block = makeBlock(size, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "render target (ahead)");
+            t_inImageAlloc = false;
+            if (!block) {
+                stopped = "; stopped: a block not made";
+                break;
+            }
+            std::lock_guard<std::mutex> heap(heapMutex);
+            cacheTargetBlockLocked(block, size);
+            ++made;
+            bytes += size;
+        }
+        logf("render targets: %" PRIu64 " of %zu blocks made ahead, %" PRIu64 " MB, in %.1f ms (Deko3DPreloadTargetBlocks)%s",
+             made, sizes.size(), bytes >> 20, double(armTicksToNs(armGetSystemTick() - t0)) / 1e6, stopped);
+    }
+
     bool Deko3DDevice::imageAlloc(uint32_t size, uint32_t alignment, Deko3DImageAlloc &out, bool dedicated) {
         size = alignUp(size, 256);
         alignment = std::max<uint32_t>(alignment, 256);
@@ -2150,6 +2250,20 @@ namespace plume {
                 c.freeList.clear();
                 if (size < own)
                     c.freeList.push_back({size, own - size});
+                if (g_trackTargetPeak.load(std::memory_order_relaxed)) {  // port 699 (Deko3DTargetPeakSizes)
+                    uint64_t live = 0;
+                    for (const Chunk &k : chunks)
+                        if (k.dedicated && k.block)
+                            live += k.size;
+                    if (live > targetPeakBytes) {
+                        targetPeakBytes = live;
+                        targetPeak.clear();
+                        for (const Chunk &k : chunks)
+                            if (k.dedicated && k.block)
+                                targetPeak.push_back(k.size);
+                        targetPeakNew = true;
+                    }
+                }
                 out.block = block;
                 out.offset = 0;
                 out.size = size;
@@ -2321,7 +2435,15 @@ namespace plume {
         DkFence &fence = serialFences[serial % SerialFences];
         if (serialFenceValue[serial % SerialFences] != 0) {
             // The ring wrapped: that older submission must be finished before its fence is reused.
-            dkFenceWait(&fence, -1);
+            // Port 685 (prototype-nx, 2026-11-28, the GPU-0% freeze): waited 2 s at a time, each timeout logged with the
+            // queue's error state, so a GPU that stops leaves a line in the log. It still waits until done.
+            for (uint32_t waits = 0; dkFenceWait(&fence, 2'000'000'000ll) != DkResult_Success; ++waits) {
+                if (waits < 8 || (waits % 30) == 0)
+                    logf("GPU stall: submission %llu not finished after %u s (queue %s), waiting at the ring of "
+                         "submission %llu", (unsigned long long)serialFenceValue[serial % SerialFences],
+                         2 * (waits + 1), dkQueueIsInErrorState(queue) ? "IN ERROR" : "not in error",
+                         (unsigned long long)serial);
+            }
             completedSerial.store(std::max(completedSerial.load(), serialFenceValue[serial % SerialFences]));
         }
         dkQueueSignalFence(queue, &fence, false);

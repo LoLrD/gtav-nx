@@ -66,9 +66,19 @@ def function_addresses(gen):
 # tagged (0 sites in ssasr-nx's first trees, so the PC census named no call site). Both are accepted and kept.
 SUFFIX = r'((?: REX_R1_ASSUMED\(\);)?)'
 PLAIN = re.compile(r'^\tREX_CALL_INDIRECT_FUNC\(((?:ctx\.)?ctr\.u32)\);' + SUFFIX + '$')
-SITE = re.compile(r'^\tREX_CALL_INDIRECT_FUNC_AT\(0x[0-9A-F]{8}, \d+, ((?:ctx\.)?ctr\.u32)\);' + SUFFIX + '$')
+SITE = re.compile(r'^\tREX_CALL_INDIRECT_FUNC_AT(?:_NC)?\(0x[0-9A-F]{8}, \d+, ((?:ctx\.)?ctr\.u32)\);' + SUFFIX + '$')
 PROMOTED = re.compile(r'^\tif \(REX_PROMOTED_IS\(((?:ctx\.)?ctr\.u32), 0x[0-9A-F]{8}u\)\) \[\[likely\]\] \{ '
-                      r'REX_PROMOTED_CALL\(.*\} else \{ REX_CALL_INDIRECT_FUNC_AT\(.*\); \}$')
+                      r'REX_PROMOTED_CALL\(.*\} else \{ REX_CALL_INDIRECT_FUNC_AT(?:_NC)?\(.*\); \}$')
+# renut-ultimate (2026-12-09, game-code idea 63; docs/game-code-ideas.md): the tail calls through ctr (`bctr`: the call
+# inside the block that saves and restores the registers around it, one tab deeper) tagged as the bctrl sites are, so
+# the census, the one-entry site cache and promotions reach them too (Beautiful Katamari: 518 of them; its hottest
+# function, sub_82288400, is one). Their site numbers start at 1000, apart from the bctrl sites' (which stay as they
+# were, with the lists made from them). RENUT_INDIRECT_TAIL_SITES=0: left as they are, as before.
+TAIL_SITES = os.environ.get('RENUT_INDIRECT_TAIL_SITES', '1') != '0'
+TAIL_SITE_BASE = 1000
+TAIL_ANY = re.compile(r'^(\t\t+)(?:REX_CALL_INDIRECT_FUNC|if \(REX_PROMOTED_IS\()')
+TAIL_STATS = [0]
+NO_CACHE_STATS = [0]  # game-code idea 72
 MARKER = '// rexglue ports: indirect call sites (tools/indirect_calls.py)'
 MACROS = MARKER + '''
 #ifndef REX_PROMOTED_IS
@@ -91,10 +101,17 @@ MACROS = MARKER + '''
 // (sdk/src/system/xmemory.cpp: the section rex_site_cache, only when a word was filled since). The table path and the
 // result are the table's: exact. REX_SITE_CACHE_OFF: the plain lookup.
 extern "C" unsigned char g_rex_site_cache_dirty;
+#if defined(__SWITCH__) && defined(__aarch64__) && !defined(REX_GLOBALS_VIA_GOT)  // game-code idea 18: no GOT load
+extern "C" __attribute__((visibility("hidden"))) unsigned char g_rex_site_cache_dirty;
+#endif
 [[gnu::noinline, gnu::used]] inline void RexSiteAnchor(PPCContext&, uint8_t*) {}
+// (game-code idea 56: the range the template's REX_CALL_INDIRECT_FUNC checks; an older pch has the exact one)
+#ifndef REX_DISPATCH_CHECK_SIZE
+#define REX_DISPATCH_CHECK_SIZE (REX_CODE_SIZE + REX_THUNK_RESERVE_SIZE)
+#endif
 [[gnu::noinline]] inline void RexSiteMiss(uint64_t* slot, uint32_t t, PPCContext& ctx, uint8_t* base) {
   PPCFunc* f = nullptr;
-  if ((uint32_t)(t - REX_CODE_BASE) < REX_CODE_SIZE + REX_THUNK_RESERVE_SIZE) [[likely]] f = REX_LOOKUP_FUNC(base, t);
+  if ((uint32_t)(t - REX_CODE_BASE) < REX_DISPATCH_CHECK_SIZE) [[likely]] f = REX_LOOKUP_FUNC(base, t);
   if (f) [[likely]] {
     const intptr_t off = (intptr_t)f - (intptr_t)&RexSiteAnchor;
     if (off == (intptr_t)(int32_t)off && t != 0xFFFFFFFFu) {
@@ -121,9 +138,11 @@ extern "C" unsigned char g_rex_site_cache_dirty;
       RexSiteMiss(&rex_site_cache_, rex_site_t_, ctx, base);                                            \\
   } while (0)
 #define REX_PROMOTED_CALL(target, function) ((void)0)
+#define REX_CALL_INDIRECT_FUNC_AT_NC(function, site, x) REX_CALL_INDIRECT_FUNC(x)  // game-code idea 63: no cache
 #elif defined(__SWITCH__) || defined(REX_INDIRECT_CENSUS_OFF)
 #define REX_CALL_INDIRECT_FUNC_AT(function, site, x) REX_CALL_INDIRECT_FUNC(x)
 #define REX_PROMOTED_CALL(target, function) ((void)0)
+#define REX_CALL_INDIRECT_FUNC_AT_NC(function, site, x) REX_CALL_INDIRECT_FUNC(x)
 #else
 extern "C" unsigned char g_rex_indirect_census;
 extern "C" volatile unsigned long long g_rex_promoted_calls;
@@ -134,6 +153,7 @@ extern "C" void RexPromotedMismatch(unsigned target) noexcept;
     if (g_rex_indirect_census) [[unlikely]] RexIndirectCensus((function), (site), (uint32_t)(x)); \\
     REX_CALL_INDIRECT_FUNC(x);                                                                    \\
   } while (0)
+#define REX_CALL_INDIRECT_FUNC_AT_NC(function, site, x) REX_CALL_INDIRECT_FUNC_AT(function, site, x)
 #define REX_PROMOTED_CALL(target, function)                                    \\
   do {                                                                         \\
     g_rex_promoted_calls = g_rex_promoted_calls + 1;                           \\
@@ -171,6 +191,13 @@ def main():
             line = line.split('#')[0].split()
             if len(line) >= 3:
                 promote[(line[0].upper(), int(line[1]))] = [t.upper() for t in line[2:5]]
+    no_cache = set()
+    nc_path = os.path.join(os.path.dirname(a.promote) if a.promote else os.path.join(a.gen, '..'), 'indirect_no_cache.txt')
+    if os.environ.get('RENUT_INDIRECT_NO_CACHE', '1') != '0' and os.path.exists(nc_path):
+        for line in open(nc_path, encoding='utf-8'):
+            line = line.split('#')[0].split()
+            if len(line) >= 2:
+                no_cache.add((line[0].upper(), int(line[1])))
     defined = set()
     addresses = function_addresses(a.gen)
     for names in file_pool.pool_map(defined_in, [os.path.join(a.gen, f) for f in files]):
@@ -182,6 +209,8 @@ def main():
         out = list(lines)
         function = None
         ordinal = 0
+        tail_ordinal = TAIL_SITE_BASE
+        bctr_at = None  # game-code idea 63: the line of the last `// bctr` (a tail call through ctr)
         targets = set()
         for i, line in enumerate(lines):
             m = ANY_FUNC.match(line)
@@ -189,27 +218,57 @@ def main():
                 name = m.group(1)
                 function = name[4:] if FUNC.match(line) else addresses.get(name)
                 ordinal = 0
+                tail_ordinal = TAIL_SITE_BASE
+                bctr_at = None
                 continue
+            if TAIL_SITES and line.rstrip() == '\t// bctr':
+                bctr_at = i
+                continue
+            indent = '\t'
             if function is None or not (line.startswith('\tREX_CALL_INDIRECT_') or line.startswith('\tif (REX_PROMOTED_IS(')):
-                continue
-            # Only the plain `bctrl` form: the generator's other indirect calls (the forms that save and restore
-            # registers around the call, tail calls) are left as they are and not counted.
-            m = PLAIN.match(line) or SITE.match(line) or PROMOTED.match(line)
-            prev = lines[i - 2] if i >= 2 and lines[i - 1].startswith('\tctx.lr = ') else (lines[i - 1] if i else '')
-            if not m or i == 0 or not prev.startswith('\t// bctrl'):
-                continue
-            suffix = m.group(2) if m.re is not PROMOTED and m.lastindex and m.lastindex >= 2 else ''
-            site = ordinal
-            ordinal += 1
+                # Game-code idea 63: the bctr tail call's call inside its block (the registers it saves and restores
+                # around the call), within a few lines of its comment.
+                tm = TAIL_ANY.match(line) if (TAIL_SITES and function is not None and bctr_at is not None and
+                                              i - bctr_at <= 12) else None
+                if not tm:
+                    continue
+                indent = tm.group(1)
+                inner = '\t' + line[len(indent):]
+                m = PLAIN.match(inner) or SITE.match(inner) or PROMOTED.match(inner)
+                if not m:
+                    continue
+                bctr_at = None
+                suffix = m.group(2) if m.re is not PROMOTED and m.lastindex and m.lastindex >= 2 else ''
+                site = tail_ordinal
+                tail_ordinal += 1
+                TAIL_STATS[0] += 1
+            else:
+                # Only the plain `bctrl` form here: the generator's other indirect calls (the forms that save and
+                # restore registers around the call) are left as they are and not counted.
+                m = PLAIN.match(line) or SITE.match(line) or PROMOTED.match(line)
+                prev = lines[i - 2] if i >= 2 and lines[i - 1].startswith('\tctx.lr = ') else (lines[i - 1] if i else '')
+                if not m or i == 0 or not prev.startswith('\t// bctrl'):
+                    continue
+                suffix = m.group(2) if m.re is not PROMOTED and m.lastindex and m.lastindex >= 2 else ''
+                site = ordinal
+                ordinal += 1
             expr = m.group(1)
-            tag = 'REX_CALL_INDIRECT_FUNC_AT(0x%s, %d, %s);%s' % (function, site, expr, suffix)
+            # Game-code idea 63: a tail site (from 1000) without the one-entry cache until a census shows its target
+            # (the hottest, sub_82288400's, dispatches on an object's state: the cache would pay its compare at every
+            # call of another target). The census and promotions still reach it.
+            # Game-code idea 72: and a polymorphic site of the census (app/indirect_no_cache.txt).
+            at = ('REX_CALL_INDIRECT_FUNC_AT_NC' if site >= TAIL_SITE_BASE or (function, site) in no_cache
+                  else 'REX_CALL_INDIRECT_FUNC_AT')
+            if (function, site) in no_cache:
+                NO_CACHE_STATS[0] += 1
+            tag = '%s(0x%s, %d, %s);%s' % (at, function, site, expr, suffix)
             wanted = promote.get((function, site))
             if wanted:
                 for target in wanted:
                     if target not in defined:
                         sys.exit('ERROR (post-codegen patch): indirect_calls: %s names target %s for %s site %d, '
                                  'which is not a function of %s' % (a.promote, target, function, site, a.gen))
-                new = '\t'
+                new = indent
                 for n, target in enumerate(wanted):
                     new += ('if (REX_PROMOTED_IS(%s, 0x%su)) %s{ REX_PROMOTED_CALL(0x%s, sub_%s); sub_%s(ctx, base); } '
                             'else ' % (expr, target, '[[likely]] ' if n == 0 else '', target, target, target))
@@ -223,7 +282,7 @@ def main():
                     already += 1
                     continue
             else:
-                new = '\t' + tag
+                new = indent + tag
                 if line == new:
                     already += 1
                     continue
@@ -274,6 +333,10 @@ def main():
     print('indirect_calls%s: %d bctrl sites written (%d promoted to a guarded direct call, %d of them with two or '
           'three targets; %d in the list), %d already as wanted; %d files changed' %
           (' (check only)' if a.check else '', tagged, promoted, chained, len(promote), already, changed))
+    print('indirect_calls: %d polymorphic sites without the one-entry cache (game-code idea 72)' % NO_CACHE_STATS[0])
+    if TAIL_STATS[0]:
+        print('indirect_calls: %d of them tail calls through ctr (bctr), sites from %d (game-code idea 63)' %
+              (TAIL_STATS[0], TAIL_SITE_BASE))
 
 
 if __name__ == '__main__':

@@ -61,20 +61,34 @@ check(m.count('#define REX_CARD_GROUPS') == 1, 'store_cards: REX_CARD_GROUPS def
 census = branch(m, '#elif defined(REX_NX_CENSUS_ON)', '#elif defined(REX_CARD_VIEWS_ONLY)')
 check('REX_CARD_GROUPS' not in census, 'store_cards: the census form (cards alone) defines no REX_CARD_GROUPS')
 
-# --- app/src/cpu/banjo_hot_prelude.h
-p = read('app/src/cpu/banjo_hot_prelude.h')
+# --- app/src/cpu/banjo_hot_card_runs.h (the card runs, port 74; in their own header since game-code idea 4, included
+# by banjo_hot_prelude.h and, with RENUT_HAND_CARD_RUNS, by banjo_hot_guest.cpp)
+p = read('app/src/cpu/banjo_hot_card_runs.h')
+check('#include "cpu/banjo_hot_card_runs.h"' in read('app/src/cpu/banjo_hot_prelude.h'),
+      'prelude: includes the card runs\' header')
 runs = branch(p, '#if !defined(BLUR_CARD_RUN_ALL_PAGES)', '#else\n#define REX_CARD_RUN_DECL [[maybe_unused]] u32 rex_card_run = 0xFFFFFu;')
 mark = runs[runs.index('rex_card_mark_(uint8_t* base, u32 page)'):runs.index('#define REX_CARD_RUN_DECL')]
-check(mark.count(GROUP_ASM) == 2, 'prelude: both card stores of rex_card_mark_ (the asm form and the plain one) zero '
-      'the group (%d)' % mark.count(GROUP_ASM))
-cas = re.search(r'#define REX_GUEST_CAS_C\(ea, p, e, d\) \\\n(.*)\n', runs)
+check(mark.count(GROUP_ASM) == 2, 'card runs: ssasr-nx\'s asm form and the plain form of rex_card_mark_ zero the group '
+      '(%d)' % mark.count(GROUP_ASM))
+cas =re.search(r'#define REX_GUEST_CAS_C\(ea, p, e, d\) \\\n(.*)\n', runs)
 check(cas is not None and 'rex_card_mark_(base' in cas.group(1) and '= 0' not in cas.group(1),
       'prelude: the card runs\' compare-and-swap marks through rex_card_mark_ (with its group)')
-check('extern "C" unsigned char rex_card_groups[];' in p, 'prelude: declares the groups itself (an older renut_pch.h '
+check('extern "C" unsigned char rex_card_groups[];' in p, 'card runs: declares the groups itself (an older renut_pch.h '
       'does not)')
 allp = p[p.index('#define REX_CARD_RUN_DECL [[maybe_unused]] u32 rex_card_run = 0xFFFFFu;'):]
 check('rex_card_groups' not in allp[:allp.index('#endif\n#endif')],
-      'prelude: the all-pages forms write cards alone (so banjo_hot_guest.cpp must exclude them)')
+      'card runs: the all-pages forms write cards alone (so banjo_hot_guest.cpp must exclude them)')
+
+# --- app/src/cpu/banjo_hot_guest.cpp: the hand-picked copies take the runs (game-code idea 4) only through that header,
+# only with RENUT_HAND_CARD_RUNS, which CMake sets only with SASRT_HOT_CARD_RUNS
+gh = read('app/src/cpu/banjo_hot_guest.cpp')
+hand = re.search(r'#if defined\(RENUT_HAND_CARD_RUNS\)\n(.*?)\n#endif\n#include "hot/banjo_hot_all.h"', gh, re.S)
+check(hand is not None and '#include "cpu/banjo_hot_card_runs.h"' in hand.group(1),
+      'banjo_hot_guest.cpp: the card runs\' header right before the copies, under RENUT_HAND_CARD_RUNS')
+cm = read('app/CMakeLists.txt')
+check(re.search(r'if\(SASRT_HOT_CARD_RUNS AND RENUT_HAND_CARD_RUNS\)\n\s+set_property\(SOURCE src/cpu/banjo_hot_guest\.cpp '
+                r'APPEND PROPERTY COMPILE_DEFINITIONS RENUT_HAND_CARD_RUNS\)', cm) is not None,
+      'CMakeLists.txt: RENUT_HAND_CARD_RUNS only with SASRT_HOT_CARD_RUNS, for banjo_hot_guest.cpp')
 
 # --- app/src/cpu/banjo_hot_common.h
 c = read('app/src/cpu/banjo_hot_common.h')
@@ -114,6 +128,7 @@ check('g_banjo_card_groups' in on, 'draw.cpp: CardGroupsOn (its fill) needs g_ba
 # --- no other card writer
 known = {
     os.path.normpath('app/src/cpu/banjo_hot_prelude.h'),
+    os.path.normpath('app/src/cpu/banjo_hot_card_runs.h'),
     os.path.normpath('app/src/cpu/banjo_hot_common.h'),
     os.path.normpath('sdk/include/rex/system/xmemory.h'),
 }

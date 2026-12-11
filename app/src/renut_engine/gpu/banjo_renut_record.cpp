@@ -1137,8 +1137,13 @@ static_assert(sizeof(PushUniformHead) == 24 && sizeof(CountHead) == 4 && sizeof(
 static_assert(kEmitOpD3PushUniform == kD3PushUniform && kEmitOpD3SharedLines == kD3SharedLines &&
               kEmitOpD3BindFetchData == kD3BindFetchData && kEmitOpD3PushUniformRaw == kD3PushUniformRaw);
 static_assert(kEmitChunkPublishCommands == kPublishCommands);
+static_assert(kEmitOpSetPipeline == kSetPipeline && sizeof(Ptr) == 8);  // pgr4-nx (A/B 588)
+static_assert(kEmitOpDraw == kDraw && kEmitOpDrawIndexed == kDrawIndexed && kEmitOpSetIndexBuffer == kSetIndexBuffer &&
+              kEmitOpSetVertexBuffers == kSetVertexBuffers && sizeof(VbHead) == 12 && sizeof(DrawIndexed) == 20 &&
+              sizeof(U32x4) == 16);  // pgr4-nx (A/B 588): banjo_renut_record.h's inline draws and binds
 }  // namespace
 EmitCursor g_emit;  // pgr4-nx (2026-12-09): see banjo_renut_record.h
+bool g_record_verify = false;  // pgr4-nx (A/B 588): g_recorder.verify_, for the inline draws' test
 uint8_t *EmitSlow(uint16_t op, size_t size) {
   g_recorder.HandNow();  // the chunk out, a new one in (Publish(true))
   uint8_t *const p = g_emit.wp;
@@ -1234,6 +1239,7 @@ plume::RenderCommandList *Wrap(plume::RenderCommandList *real) {
         g_deko3d_stage = true;  // before the worker starts (it reads it once)
         g_emit.publish_commands = uint32_t(REXCVAR_GET(banjo_deko3d_command_stage_batch));
         g_recorder.verify_ = REXCVAR_GET(banjo_deko3d_command_stage_verify);
+        g_record_verify = g_recorder.verify_;  // pgr4-nx (A/B 588)
         g_proxy = &g_recorder;
         plume::Deko3DSetImageTrackHook(&ImageTrackHook);
         plume::g_deko3dBeforeDestroyHook = &BeforeDestroyHook;

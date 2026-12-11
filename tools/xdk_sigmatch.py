@@ -320,7 +320,12 @@ def main():
     f.add_argument('table')
     f.add_argument('--summary', action='store_true', help='only the counts')
     f.add_argument('--xdk', help='the game\'s XDK version (needed for a table that names its XDK)')
+    # street12-nx (2026-11-28): --base, the image's load address for a game's other module (fifadllzf.xex.dll 82300000).
+    ap.add_argument('--base', default='82000000', type=lambda s: int(s, 16),
+                    help='the load address of the image dump (hex; default 82000000; port 692)')
     a = ap.parse_args()
+    global IMAGE_BASE
+    IMAGE_BASE = a.base
     {'make': cmd_make, 'hooks': cmd_hooks, 'find': cmd_find}[a.cmd](a)
 
 

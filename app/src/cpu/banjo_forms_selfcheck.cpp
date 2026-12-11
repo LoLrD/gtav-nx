@@ -241,6 +241,20 @@ void FloatBigEndian(Tally& t) {
     const std::string in = fmt::format("{:016X}", b);
     const uint64_t be = __builtin_bswap64(Opaque(b));
     t.Expect("DoubleFromBigEndian", in, std::bit_cast<uint64_t>(rex::ppc::DoubleFromBigEndian(&be)), b);
+    // renut-ultimate (2026-12-09, game-code idea 86): the double store (tools/double_stores.py), the same eight bytes.
+    uint8_t out[8];
+    rex::ppc::DoubleToBigEndian(out, std::bit_cast<double>(Opaque(b)));
+    uint64_t got;
+    std::memcpy(&got, out, 8);
+    t.Expect("DoubleToBigEndian", in, got, __builtin_bswap64(b));
+  }
+  // renut-ultimate (2026-12-09, game-code idea 87): the single store's constant path (an immediate, not the swap).
+  {
+    uint8_t out[4];
+    rex::ppc::FloatToBigEndian(out, 1.5f);
+    uint32_t got;
+    std::memcpy(&got, out, 4);
+    t.Expect("FloatToBigEndian", "constant 1.5", got, __builtin_bswap32(0x3FC00000u));
   }
 }
 

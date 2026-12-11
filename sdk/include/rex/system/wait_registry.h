@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -112,10 +114,17 @@ struct SignalView {
   uint64_t last_reset_ns = 0;
   uint32_t sets = 0;
   uint32_t resets = 0;
+  uint32_t last_set_lr = 0;      // Port 678 (prototype-nx, 2026-11-28): the last set / release's guest LR (0: unknown)
+  uint32_t last_set_thread = 0;  // and host thread
 };
 SignalView FindSignal(uint32_t handle);
 
 uint64_t FileReads();
 uint64_t FileReadBytes();
+
+// Port 678 (prototype-nx, 2026-11-28, the intermittent freeze with the host "main" thread blocked in RtlEnterCriticalSection):
+// every guest critical section a thread blocks on, with the section's owner at dump time (xboxkrnl_rtl.cpp). One
+// line a blocked section, for the stall watchdog's dump; empty when none.
+std::string DescribeCritSecWaits();
 
 }  // namespace rex::system::waitreg

@@ -200,7 +200,7 @@ uint64_t FunctionDispatcher::ExecuteInterrupt(ThreadState* thread_state, uint32_
 
 bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t code_size,
                                                  uint32_t image_base, uint32_t image_size,
-                                                 bool is_entrypoint) {
+                                                 bool is_entrypoint, uint32_t table_base) {
   std::lock_guard<std::recursive_mutex> lock(dispatch_mutex_);
 
   if (is_entrypoint && entrypoint_code_base_ != 0) {
@@ -209,15 +209,29 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
     return false;
   }
 
-  uint32_t new_table_end = image_base + image_size + (code_size + kThunkReserveSize) * 2;
+  // street12-nx (2026-11-28): the image and the table as two ranges, the table where the generator put it
+  // (table_base) or at the image end; each checked against every registered module's image and table. The table's
+  // size is the whole range the generated code checks (game-code idea 56: DispatchCheckSize).
+  if (table_base == 0) {
+    table_base = image_base + image_size;
+  }
+  const uint32_t new_image_end = image_base + image_size;
+  const uint32_t new_table_end = table_base + DispatchCheckSize(code_size) * 2;  // game-code idea 56
   uint32_t new_code_end = code_base + code_size + kThunkReserveSize;
+  auto ranges_overlap = [](uint32_t a0, uint32_t a1, uint32_t b0, uint32_t b1) { return a0 < b1 && b0 < a1; };
   for (const auto& existing : module_tables_) {
-    uint32_t existing_table_end =
-        existing.image_base + existing.image_size + (existing.code_size + kThunkReserveSize) * 2;
-    uint32_t existing_code_end = existing.code_base + existing.code_size + kThunkReserveSize;
-    if (image_base < existing_table_end && new_table_end > existing.image_base) {
-      REXLOG_ERROR("Module image range [{:08X}, {:08X}) overlaps existing [{:08X}, {:08X})",
-                   image_base, new_table_end, existing.image_base, existing_table_end);
+    const uint32_t existing_image_end = existing.image_base + existing.image_size;
+    const uint32_t existing_table_end =
+        existing.table_base + DispatchCheckSize(existing.code_size) * 2;  // game-code idea 56
+    const uint32_t existing_code_end = existing.code_base + existing.code_size + kThunkReserveSize;
+    if (ranges_overlap(image_base, new_image_end, existing.image_base, existing_image_end) ||
+        ranges_overlap(image_base, new_image_end, existing.table_base, existing_table_end) ||
+        ranges_overlap(table_base, new_table_end, existing.image_base, existing_image_end) ||
+        ranges_overlap(table_base, new_table_end, existing.table_base, existing_table_end)) {
+      REXLOG_ERROR("Module image [{:08X}, {:08X}) or table [{:08X}, {:08X}) overlaps existing image [{:08X}, {:08X}) "
+                   "or table [{:08X}, {:08X})",
+                   image_base, new_image_end, table_base, new_table_end, existing.image_base,
+                   existing_image_end, existing.table_base, existing_table_end);
       return false;
     }
     if (code_base < existing_code_end && new_code_end > existing.code_base) {
@@ -227,7 +241,7 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
     }
   }
 
-  if (!memory_->InitializeFunctionTable(code_base, code_size, image_base, image_size)) {
+  if (!memory_->InitializeFunctionTable(code_base, code_size, image_base, image_size, table_base)) {
     REXLOG_ERROR("Failed to initialize guest memory function table");
     return false;
   }
@@ -237,6 +251,7 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
       .code_size = code_size,
       .image_base = image_base,
       .image_size = image_size,
+      .table_base = table_base,
       .next_thunk_address = code_base + code_size,
       .thunk_limit = code_base + code_size + kThunkReserveSize,
   });
@@ -245,8 +260,8 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
     entrypoint_code_base_ = code_base;
   }
 
-  REXLOG_INFO("Function table initialized for module: code={:08X}-{:08X}, image={:08X}-{:08X}",
-              code_base, code_base + code_size, image_base, image_base + image_size);
+  REXLOG_INFO("Function table initialized for module: code={:08X}-{:08X}, image={:08X}-{:08X}, table={:08X}",
+              code_base, code_base + code_size, image_base, image_base + image_size, table_base);
   return true;
 }
 

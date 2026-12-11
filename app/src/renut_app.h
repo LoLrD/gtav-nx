@@ -30,6 +30,7 @@
 #include "renut_engine/gpu/banjo_renut_select.h"
 #include "renut_engine/gpu/overlay/app_integration.h"
 #include "renut_engine/gpu/banjo_renut_capture.h"
+#include "renut_engine/gpu/guest/guest_records.h"  // port 679: PrepareBeforeGame
 #endif
 #include "cpu/banjo_enhancements.h"
 #if defined(KATAMARI_BUILTIN_CONFIG)
@@ -82,6 +83,8 @@ void RexSwitchApmRequestGpuMhz(int mhz);  // sdk/src/ui/switch_apm.cpp
 void RexSwitchApmApply(void);
 }
 #endif
+
+namespace renut { void RegisterBranchThunks(); }  // port 688: src/renut_branch_thunks.cpp
 
 extern "C" const char* RexAppBuildStamp(void);  // port 193 (TFU-nx's): src/build_stamp.cpp
 
@@ -279,6 +282,16 @@ public:
 #else
     void StartRenutRenderer() {}
 #endif
+
+    // Port 679 (prototype-nx; renut_early_physical_mb, 0 = nothing): the record heap and the renderer's physical blocks
+    // reserved before the game's own memory setup takes all the free guest physical memory.
+    void OnPreLaunchModule() override {
+        renut::RegisterBranchThunks();  // port 688: nothing without app/src/renut_branch_thunks.inc
+#if BANJO_RENUT_RENDERER
+        if (banjo::renut_gpu::Active())
+            renut::gpu::records::PrepareBeforeGame();
+#endif
+    }
 
     void OnPostSetup() override {
         REXLOG_INFO("[build] {}", RexAppBuildStamp());  // port 193 (TFU-nx's): ties this log to its build

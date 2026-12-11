@@ -49,6 +49,14 @@ MACROS = MARKER + '''
 #define REX_GUEST_SYNC() std::atomic_thread_fence(std::memory_order_seq_cst)
 #define REX_GUEST_LWSYNC() std::atomic_thread_fence(std::memory_order_acq_rel)
 #define REX_GUEST_EIEIO() std::atomic_thread_fence(std::memory_order_release)
+#elif !defined(REX_GUEST_FENCES_RUNTIME_SWITCH)
+// renut-ultimate (2026-12-09, game-code idea 79; docs/game-code-ideas.md): the split forms without the run-time switch
+// (blur_guest_fences_split, on by default): no load of g_rex_guest_fence_full (through the GOT: it never had a hidden
+// declaration) and branch at every lwsync and eieio. The key is not read in such a build.
+// REX_GUEST_FENCES_RUNTIME_SWITCH (CMake RENUT_GUEST_FENCES_FIXED=OFF): the key's switch back.
+#define REX_GUEST_SYNC() __asm__ __volatile__("dmb ish" ::: "memory")
+#define REX_GUEST_LWSYNC() __asm__ __volatile__("dmb ishld\\n\\tdmb ishst" ::: "memory")
+#define REX_GUEST_EIEIO() __asm__ __volatile__("dmb ishst" ::: "memory")
 #else
 extern "C" unsigned char g_rex_guest_fence_full;  // 1: lwsync and eieio as a full dmb ish (sdk/src/core/atomic_posix.cpp)
 #define REX_GUEST_SYNC() __asm__ __volatile__("dmb ish" ::: "memory")

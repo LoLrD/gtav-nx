@@ -38,6 +38,7 @@
 
 #if REX_PLATFORM_SWITCH
 #include <pthread.h>
+#include <switch.h>  // port 680 (prototype-nx): StartLongLivedThread's threadCreate fallback
 #include <rex/sys_counters.h>  // deadpool-nx (deadpool_switch_profiler_counters): RexSwitchPerfAdd
 #include "profiler/switch_cpu_profiler.h"  // banjo-nx (2026-10-28): the A/B halves' CPU a frame
 // Port 431 (Theft4-NX's U20): a thread's name (sdk/src/ui/switch_perf.cpp; libnx's handle of the calling thread).
@@ -76,6 +77,13 @@ REXCVAR_DECLARE(int32_t, banjo_background_compile_core);
 // banjo-nx (2026-10-27, the user's request: NetherSX2_nx's 4-core mode). See sdk/src/core/threading_switch.h.
 // OFF by default since the first four-core console run (2026-10-27): with them there, core 3 (half the system's) was
 // full at times and audio stuttered; they run on banjo_background_compile_core again.
+// Port 681 (prototype-nx, 2026-12-09, the renderer's report on the game thread: 3.1 ms on average, 15 ms at worst):
+// the seconds between the renderer's reports in the log; 10: as before.
+REXCVAR_DEFINE_INT32(prototype_report_seconds, 10, "Banjo/Renut",
+                     "Port 681 (prototype-nx): seconds between the renderer's reports in the log (the [renut] N s lines "
+                     "and the ones with them; built on the game thread). 10: as before; a shipping config can say 60")
+    .range(10, 600)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_system_core_compiles, false, "Banjo/Threads",
                     "When the process has the system core (four cores granted, banjo_system_core 1 or 2): the uam "
                     "shader compiles and the pipeline prebuild workers run there instead of on "
@@ -1201,6 +1209,7 @@ struct Stats {
   };
   Half total, halves[2];   // halves[1]: the part on, [0]: off
   int half = 1;            // the half now running (the render thread applies it)
+  bool flip = false;       // pgr4-nx (2026-12-09, renut_ab_balance): this pair runs its off half first
   int applied = -1;        // the half the render thread applied last (2026-10-20: target * 2 + half)
   // banjo-nx (2026-10-20, banjo_renut_ab_targets): the list's halves by target, and the place in it.
   // banjo-nx (2026-10-27): 64 (targets 32-40 exist; AbTargets dropped them at 32). 2026-10-28: 128 (target 64, A/B of the
@@ -1475,6 +1484,22 @@ const char *AbName(int target) {
   case 571: return "the GPU profile's targets label marked without binding the targets again (renut_profile_mark_kept)";
   case 572: return "the render thread's given-back list on its own cache line";
   case 573: return "a delta chunk's one field from a 512-byte table (renut_chunk_field_one)";
+  case 574: return "the fast path's early prefetches left to FillTextures (renut_fast_prefetches_late; 178's off half)";
+  case 575: return "the mesh object's prefetch: the four lines a hit reads (renut_mesh_prefetch_hit_lines)";
+  case 576: return "the targets' write counters not prefetched (renut_target_writes_prefetch_off)";
+  case 577: return "the ring run's next-draw prefetches (off half: none)";
+  case 578: return "WholeGeometryTry's index buffer header prefetch (off half: none; 465's stays)";
+  case 579: return "the literal runs' arrays not prefetched at a shader change";
+  case 580: return "the kept texture slots' headers prefetched at the fast path's start (renut_kept_headers_prefetch)";
+  case 581: return "the texture memo as 4,096 sets of four (renut_texture_memo_16k)";
+  case 582: return "the mesh objects as 8,192 sets of two (renut_mesh_objects_16k)";
+  case 583: return "no chunk fields beside the words' (renut_chain_fields_skip)";
+  case 584: return "a ring run's next delta prefetched whole (renut_ring_run_delta_lines)";
+  case 585: return "the bound state reset in place (renut_reset_bound_in_place)";
+  case 588: return "the draws' and binds' commands emitted inline (renut_record_ops_inline)";
+  case 589: return "the upload model's replay fields cleared only after it ran (Bound::upload_replay_set)";
+  case 590: return "the zero stream bound once a command list (renut_zero_stream_once)";
+  case 592: return "the render thread's captures given back to the pool 128 at a time (renut_capture_give_batch_128)";
   default: {
     // sasrt-nx (2026-11-08): the GPU round's items (sasrt_gpu_round.h: 90 and up).
     const char *name = sasrt::gpu_round::AbName(target);
@@ -1521,12 +1546,24 @@ const std::vector<int> &AbTargets() {
   return list;
 }
 // The target the A/B switches now (requires g_stats.mutex).
+REXCVAR_DEFINE_BOOL(renut_ab_balance, true, "Renut/Diagnostics",
+                    "The in-run A/B: every other pair runs its off half first, and the targets' order turns by one "
+                    "each round, so no place in the cycle favours a target or a half. false: on then off, the same "
+                    "order every round, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool AbBalanceOn() {
+  static const bool on = REXCVAR_GET(renut_ab_balance);
+  return on;
+}
 int AbTargetLocked() {
   const std::vector<int> &list = AbTargets();
   if (list.empty())
     return REXCVAR_GET(banjo_renut_ab_target);
-  return list[g_stats.cycle % list.size()];
+  const size_t n = list.size();
+  return list[(g_stats.cycle + (AbBalanceOn() ? g_stats.cycle / n : 0u)) % n];  // pgr4-nx: turned each round
 }
+// pgr4-nx (2026-12-09, renut_ab_balance): 1 while the part is on (the half running, and the pair's order).
+inline int OnHalfLocked() { return (g_stats.half == 1) != g_stats.flip ? 1 : 0; }
 
 // Render thread: the part as the half says.
 void AbApply(int target, bool on) {
@@ -1624,16 +1661,16 @@ void StatsGameFrame() {
     return;
   }
   ++g_stats.total.game_frames;
-  ++g_stats.halves[g_stats.half].game_frames;
+  ++g_stats.halves[OnHalfLocked()].game_frames;
   // Each frame's time goes to the half it ran in, so a half still running at a report counts what it has so far.
-  g_stats.halves[g_stats.half].seconds += std::chrono::duration<double>(now - g_stats.last_frame).count();
+  g_stats.halves[OnHalfLocked()].seconds += std::chrono::duration<double>(now - g_stats.last_frame).count();
   g_stats.last_frame = now;
   int target = AbTargetLocked();
   if (target && std::chrono::duration<double>(now - g_stats.half_start).count() >= double(REXCVAR_GET(banjo_renut_ab_s))) {
     // banjo-nx (2026-10-28): the ending half's CPU time (the first half's mark is taken at its first switch: none).
     const double cpu = ProcessCpuMs();
     if (g_stats.cpu_mark && cpu * 19200.0 > double(g_stats.cpu_mark))
-      g_stats.halves[g_stats.half].cpu_ms += cpu - double(g_stats.cpu_mark) / 19200.0;
+      g_stats.halves[OnHalfLocked()].cpu_ms += cpu - double(g_stats.cpu_mark) / 19200.0;
     g_stats.cpu_mark = uint64_t(cpu * 19200.0);
     g_stats.half ^= 1;
     g_stats.half_start = now;
@@ -1653,11 +1690,13 @@ void StatsGameFrame() {
         g_stats.halves[h] = {};
       }
       ++g_stats.cycle;
+      g_stats.flip = AbBalanceOn() && (g_stats.cycle & 1u);  // pgr4-nx: every other pair off first
       target = AbTargetLocked();
     }
   }
   const double since = std::chrono::duration<double>(now - g_stats.last_report).count();
-  if (since < 10.0)
+  static const double report_seconds = double(std::clamp(REXCVAR_GET(prototype_report_seconds), 10, 600));  // port 681
+  if (since < report_seconds)
     return;
   // blur-nx (2026-11-17, the Renut audit's #31, a census): this report is built on the game thread at its Swap (the
   // Game Master in Blur), under g_stats.mutex; how long it takes is logged at its end (the next report says the last).
@@ -1949,6 +1988,8 @@ void StatsGameFrame() {
     // banjo-nx (2026-10-19, latency batch 3): the display's refresh, the phase and input -> display.
     if (const std::string display = banjo::display_sync::Report(); !display.empty())
       REXLOG_INFO("[display] {}", display);
+    if (const std::string cadence = banjo::display_sync::CadenceReport(); !cadence.empty())  // port 697
+      REXLOG_INFO("[display] {}", cadence);
   }
   REXLOG_INFO("[renut] upload ring: {:.1f} MB cleaned (render-thread proposal 23); ranges cleaned by the cleaner "
               "thread {}, by the render thread {}; command lists submitted at a kick {} (banjo_deko3d_kick_submit)",
@@ -2099,15 +2140,15 @@ void StatsRenderThreadFrame(double busy_ms) {
     std::lock_guard lock(g_stats.mutex);
     ++g_stats.total.render_frames;
     g_stats.total.render_ms += busy_ms;
-    ++g_stats.halves[g_stats.half].render_frames;
-    g_stats.halves[g_stats.half].render_ms += busy_ms;
+    ++g_stats.halves[OnHalfLocked()].render_frames;
+    g_stats.halves[OnHalfLocked()].render_ms += busy_ms;
     {  // sasrt-nx (2026-11-09; port 54): the frame's draws to its half (this runs on the render thread, which counts them)
       static uint64_t last_draws = 0;
-      g_stats.halves[g_stats.half].draws += g_ab_draws - last_draws;
+      g_stats.halves[OnHalfLocked()].draws += g_ab_draws - last_draws;
       last_draws = g_ab_draws;
     }
     target = AbTargetLocked();
-    half = g_stats.half;
+    half = OnHalfLocked();  // pgr4-nx (renut_ab_balance): 1 on, 0 off
     // banjo-nx (2026-10-20, banjo_renut_ab_targets): a new target applies too (its half may be the last one's).
     apply = target && g_stats.applied != target * 2 + half;
     g_stats.applied = target * 2 + half;
@@ -2120,8 +2161,8 @@ void StatsGpuFrame(double ms) {
   std::lock_guard lock(g_stats.mutex);
   ++g_stats.total.gpu_frames;
   g_stats.total.gpu_ms += ms;
-  ++g_stats.halves[g_stats.half].gpu_frames;
-  g_stats.halves[g_stats.half].gpu_ms += ms;
+  ++g_stats.halves[OnHalfLocked()].gpu_frames;
+  g_stats.halves[OnHalfLocked()].gpu_ms += ms;
 }
 
 bool g_pmull_hash = false;
@@ -2498,14 +2539,7 @@ void CountExactCheck(uint64_t bytes, bool stale, bool repeat_in_frame) {
   }
 }
 
-void CountCards(uint64_t bytes, bool clean) {
-  if (clean) {
-    Bump(g_cards_clean, 1);
-    Bump(g_cards_clean_bytes, bytes);
-  } else {
-    Bump(g_cards_dirty, 1);
-  }
-}
+// (CountCards: inline in the header since 2026-12-09)
 
 void CountCardsMissed(uint64_t) { Bump(g_cards_missed, 1); }
 
@@ -3012,27 +3046,76 @@ uint32_t PrebuildWorkers(uint32_t renut_count) {
 #endif
 }
 
-void StartLongLivedThread(void (*fn)(), size_t stack_bytes) {
+// Port 680 (prototype-nx, 2026-12-07; the Switch): the fallback was a std::thread, whose creation fails the same way on
+// the Switch and throws std::system_error, which nothing catches: the process ended (pthread_create's ENOMEM for 64 KB
+// stacks). With the key: pthread_create tried again a few times (a failure seen once, transient), then libnx's
+// threadCreate at the caller's priority, then (audit) the old std::thread for an essential thread, nothing for one the
+// caller calls optional. false: pthread_create once, then a std::thread, as before.
+REXCVAR_DEFINE_BOOL(renut_thread_start_fallback, true, "Renut",
+                    "Port 680 (prototype-nx; Switch): a helper thread that pthread_create cannot make is retried "
+                    "(5 times, 20 ms apart), then made with libnx's threadCreate, then a std::thread as before (an optional "
+                    "thread: given up and logged). false: a std::thread after one failure, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+bool StartLongLivedThread(void (*fn)(), size_t stack_bytes, bool optional) {
 #if REX_PLATFORM_SWITCH
-  pthread_attr_t attr;
-  pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, stack_bytes);
-  pthread_t thread;
-  const int error = pthread_create(
-      &thread, &attr, [](void *arg) -> void * {
-        reinterpret_cast<void (*)()>(arg)();
-        return nullptr;
-      },
-      reinterpret_cast<void *>(fn));
-  pthread_attr_destroy(&attr);
-  if (error) {
+  const bool retry = REXCVAR_GET(renut_thread_start_fallback);
+  int error = 0;
+  for (int attempt = 0; attempt < (retry ? 5 : 1); ++attempt) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, stack_bytes);
+    pthread_t thread;
+    error = pthread_create(
+        &thread, &attr, [](void *arg) -> void * {
+          reinterpret_cast<void (*)()>(arg)();
+          return nullptr;
+        },
+        reinterpret_cast<void *>(fn));
+    pthread_attr_destroy(&attr);
+    if (!error) {
+      if (attempt)
+        REXLOG_WARN("[renut] thread creation took {} attempts ({} KB stack)", attempt + 1, stack_bytes >> 10);
+      return true;
+    }
+    if (!retry)
+      break;
+    svcSleepThread(20'000'000ull);
+  }
+  if (!retry) {
     REXLOG_ERROR("[renut] thread creation failed ({}), {} KB stack: running it as a std::thread", error,
                  stack_bytes >> 10);
     new std::thread(fn);
+    return true;
   }
+  s32 priority = 0x2C;
+  svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+  auto *thread = new ::Thread{};
+  const size_t stack = (std::max<size_t>(stack_bytes, 64u << 10) + 0xFFF) & ~size_t(0xFFF);
+  Result rc = threadCreate(thread, [](void *arg) { reinterpret_cast<void (*)()>(arg)(); },
+                           reinterpret_cast<void *>(fn), nullptr, stack, priority, -2);
+  if (R_SUCCEEDED(rc))
+    rc = threadStart(thread);
+  if (R_SUCCEEDED(rc)) {
+    REXLOG_WARN("[renut] thread creation: pthread_create failed ({}) 5 times, started through threadCreate", error);
+    return true;
+  }
+  delete thread;
+  // Independent audit: an essential thread (the render thread, the submit worker: every caller today, none passes
+  // `optional`) that is simply missing leaves the game hanging with nothing in the log but this line, where the old
+  // path ended the process at the throw. Only a caller that says its thread is optional goes on without it.
+  REXLOG_ERROR("[renut] thread creation failed (pthread {}, threadCreate 0x{:X}), {} KB stack: {}", error, u32(rc),
+               stack_bytes >> 10, optional ? "going on without it" : "running it as a std::thread, as before");
+  if (!optional) {
+    new std::thread(fn);
+    return true;
+  }
+  return false;
 #else
   (void)stack_bytes;
+  (void)optional;
   new std::thread(fn);  // never joined or destroyed (a joinable std::thread destroyed at exit would terminate)
+  return true;
 #endif
 }
 

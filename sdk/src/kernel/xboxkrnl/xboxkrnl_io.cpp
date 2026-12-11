@@ -32,6 +32,10 @@
 #include <rex/memory.h>
 #include <rex/hook.h>
 #include <rex/types.h>
+
+#if REX_PLATFORM_SWITCH
+extern "C" void RexBootMark(const char* stage);  // prototype-nx: ui/windowed_app_main_switch.cpp (boot.txt)
+#endif
 #include <rex/system/info/file.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/thread_state.h>  // pgr3-nx (2026-12-02): pgr3_io_async_trace's guest stack
@@ -733,6 +737,17 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   }
 
   *handle_out = handle;
+#if REX_PLATFORM_SWITCH
+  // prototype-nx (2026-11-28, the console's black screen): the first 40 opens and their status in boot.txt
+  // (ui/windowed_app_main_switch.cpp RexBootMark), readable when the log is not.
+  {
+    static std::atomic<int> marked{0};
+    if (marked.fetch_add(1, std::memory_order_relaxed) < 40) {
+      const std::string line = fmt::format("open '{}' -> {:#x}", target_path, uint32_t(result));
+      RexBootMark(line.c_str());
+    }
+  }
+#endif
   if (XFAILED(result)) {
     // Port 396 (Fable 2 NX, 2026-11-24): what was asked, and whether the folder resolved (action 3: not there).
     REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x} (access {:#x}, disposition {}, options {:#x}, action {})",

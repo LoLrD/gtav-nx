@@ -41,6 +41,18 @@ int main() {
   Check(ContainedOffsetOf(0, whole, 0, 16, whole - 16) == UINT32_MAX, "no copy: not inside");
   Check(ContainedOffsetOf(base, base + 0x100000000ull + 64, 0xFFFFFF00u, base + 0x100000000ull, 64) == UINT32_MAX,
         "an offset past 4 GB: not inside");
+  // Port 696 (street12_fetch_suffix_align): a word's phase (mask 3), a double word's (7); any other mask is 16 bytes'.
+  Check(ContainedOffsetOf(base, base + whole, 4096, base + 84, whole - 84, 3u) == 4096 + 84,
+        "mask 3: 84 bytes on is inside (the crowd's 12-byte records)");
+  Check(ContainedOffsetOf(base, base + whole, 4096, base + 82, whole - 82, 3u) == UINT32_MAX,
+        "mask 3: 82 bytes on (not a word) is its own copy");
+  Check(ContainedOffsetOf(base, base + whole, 4096, base + 84, whole - 84, 7u) == UINT32_MAX,
+        "mask 7: 84 bytes on (not a multiple of 8) is its own copy");
+  Check(ContainedOffsetOf(base, base + whole, 4096, base + 88, whole - 88, 7u) == 4096 + 88, "mask 7: 88 bytes on");
+  Check(ContainedOffsetOf(base, base + whole, 4096, base + 84, whole - 84, 5u) == UINT32_MAX,
+        "mask 5 (not a phase): taken as 15, 84 bytes on is its own copy");
+  Check(ContainedOffsetOf(base, base + whole, 4096, base + 112, whole - 112, 0u) == 4096 + 112,
+        "mask 0 (not a phase): taken as 15, 112 bytes on is inside");
 
   // Port 571.
   ConstCompareRate r;

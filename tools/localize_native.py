@@ -118,16 +118,26 @@ LIVE_OUT_DROPPED = [0]
 # guard does not compare those). SASRT_LOCALIZE_CALL_LIVENESS=0: as before.
 CALL_LIVENESS = os.environ.get('SASRT_LOCALIZE_CALL_LIVENESS', '1') != '0'
 REG_LIVENESS_JSON = os.path.join(ROOT, 'out', 'reg_liveness.json')
-REG_ALL = (1 << 192) - 1
+XER_LIVE = os.environ.get('RENUT_LOCALIZE_XER_LIVE', '1') != '0'  # game-code idea 124
+REG_ALL = reg_liveness_mod.ALL  # (192 bits; 201 with game-code idea 89's CR fields and CTR)
 _reg_liveness = None
-CALL_SKIPPED = [0, 0, 0, 0]  # (call sites with a store left out, stores left out; the same at indirect calls)
+CALL_SKIPPED = [0, 0, 0, 0, 0, 0]  # (call sites with a store left out, stores left out; the same at indirect calls; the same at closed calls, idea 106)
+# renut-ultimate (2026-12-10, game-code idea 106; docs/game-code-ideas.md): port 121's hand-over rule (a register the
+# callee's tree does not read before writing it and nothing reads after the call is not stored to the context) at a
+# member's call in the context form and at a hand native's call too, not only at real calls. Those carried the
+# hottest hand-overs of the counted session (sub_82263390's member storing r1, r3-r10 before the native
+# n_827E6F50: 5.3 % of the copies' weighted context accesses). The member's copy, the native (written from the
+# guest original, checked against it by the guard) and its generated fallback read what the guest callee reads; a
+# register left out is reloaded after the call only if the callee's tree may change it, and is dead then.
+# RENUT_LOCALIZE_CLOSED_CALL_LIVENESS=0: every such hand-over, as before.
+CLOSED_CALL_LIVENESS = os.environ.get('RENUT_LOCALIZE_CLOSED_CALL_LIVENESS', '1') != '0'
 
 
 def reg_liveness():
     """{'live_out': {address: mask}, 'sites': {address: {instruction index: (callee address, mask)}}} of this tree."""
     global _reg_liveness
     if _reg_liveness is None:
-        _reg_liveness = {'live_out': {}, 'sites': {}, 'indirect': {}}
+        _reg_liveness = {'live_out': {}, 'sites': {}, 'indirect': {}, 'exit_abi': set()}
         if CALL_LIVENESS:
             try:
                 data = json.load(open(REG_LIVENESS_JSON))
@@ -137,19 +147,35 @@ def reg_liveness():
                     raise ValueError('the tree changed since the analysis')
                 _reg_liveness = {
                     'live_out': {int(k, 16): int(v, 16) for k, v in data['live_out'].items()},
-                    'sites': {int(k, 16): {row[0]: (int(row[1], 16), int(row[2], 16)) for row in rows}
+                    'sites': {int(k, 16): {row[0]: (int(row[1], 16), int(row[2], 16),
+                                                    int(row[3], 16) if len(row) > 3 else None) for row in rows}
                               for k, rows in data['sites'].items()},
                     'indirect': {int(k, 16): {row[0]: int(row[1], 16) for row in rows}
-                                 for k, rows in data.get('indirect', {}).items()}}
+                                 for k, rows in data.get('indirect', {}).items()},
+                    'exit_abi': {int(k, 16) for k in data.get('exit_abi', ())},  # game-code idea 68
+                    'cr_ctr': bool(data.get('cr_ctr')),  # game-code idea 89: its masks hold the CR fields and CTR
+                    'xer': bool(data.get('xer'))}  # game-code idea 124: and XER's carry bit (its SO checked constant)
             except (OSError, ValueError, KeyError, AttributeError, TypeError):
-                _reg_liveness = {'live_out': {}, 'sites': {}, 'indirect': {}}
+                _reg_liveness = {'live_out': {}, 'sites': {}, 'indirect': {}, 'exit_abi': set()}
     return _reg_liveness
 
 
 def reg_bit(reg):
-    """The bit of a register name in tools/reg_liveness.py's masks (None: not a general, float or vector register)."""
+    """The bit of a register name in tools/reg_liveness.py's masks (None: not a general, float or vector register,
+    nor (game-code idea 89) a CR field or CTR the masks hold)."""
     k = re.match(r'^([rfv])(\d+)$', reg)
     if not k:
+        # (only from an analysis that wrote them: a mask without those bits would read as every field dead)
+        if CR_CTR_LIVE and reg_liveness().get('cr_ctr'):
+            c = re.match(r'^cr([0-7])$', reg)
+            if c:
+                return 192 + int(c.group(1))
+            if reg == 'ctr':
+                return 200
+            # renut-ultimate (2026-12-10, game-code idea 124; docs/game-code-ideas.md): XER by its carry bit, when the
+            # analysis wrote it (its summary-overflow bit checked never set). RENUT_LOCALIZE_XER_LIVE=0: kept as before.
+            if reg == 'xer' and XER_LIVE and reg_liveness().get('xer'):
+                return 201
         return None
     n = int(k.group(2))
     return n if k.group(1) == 'r' else 32 + n if k.group(1) == 'f' else 64 + n
@@ -174,11 +200,17 @@ def live_out_keep(name):
     mask = _live_out.get(int(m.group(1), 16)) if m else None
     # sasrt-nx (2026-11-12, stage 1; port 121): the vector registers' LiveOut (tools/reg_liveness.py)
     vmask = reg_liveness()['live_out'].get(int(m.group(1), 16)) if m else None
-    if vmask == REG_ALL:
+    if vmask == (REG_ALL if reg_liveness().get('cr_ctr') else (1 << 192) - 1):  # (idea 89: the file's own width)
         vmask = None
     if mask == (1 << 64) - 1:
         mask = None
-    if mask is None and vmask is None:
+    # renut-ultimate (2026-12-09, game-code idea 68): a function every caller enters through a pointer
+    # (tools/reg_liveness.py's exit_abi) returns to code that follows the convention: ctr, xer and the volatile CR
+    # fields are dead after it, as r0 and r5-r12 are. The generator's own form restores them after a call it makes
+    # (the values the function was entered with), which the copy then wrote back: a load at entry and a store at the
+    # return each (the hottest copy, a table dispatcher, four of each). RENUT_LOCALIZE_EXIT_ABI_CR=0: kept.
+    exit_abi = EXIT_ABI_CR and m is not None and int(m.group(1), 16) in reg_liveness().get('exit_abi', ())
+    if mask is None and vmask is None and not exit_abi:
         return None
 
     def keep(reg):
@@ -186,17 +218,25 @@ def live_out_keep(name):
             return True if vmask is None else bool(vmask >> (64 + int(reg[1:])) & 1)
         k = re.match(r'^([rf])(\d+)$', reg)
         if not k:
-            return True
+            if exit_abi and reg in EXIT_ABI_CR_REGS:
+                return False  # game-code idea 68
+            b = reg_bit(reg)  # game-code idea 89: a CR field or CTR by tools/reg_liveness.py's LiveOut
+            return True if (b is None or vmask is None) else bool(vmask >> b & 1)
         n = int(k.group(2))
         # sasrt-nx (2026-11-12, stage 1c; port 121): a general / float register is left out when either analysis finds
         # it dead after the return: leaf_dead_stores.py's LiveOut, or tools/reg_liveness.py's, which also bounds a
         # function entered through a pointer by the convention (its per-call-site hand-overs use the same LiveOut, so
         # the two agree; the guard's skip set takes this predicate).
+        # renut-ultimate (2026-12-09, game-code idea 51; docs/game-code-ideas.md): r3 and f1, the results, follow the
+        # analyses too. A function entered through a pointer keeps them live by its exit bound (tools/reg_liveness.py's
+        # EXIT_DEAD leaves the results out), one an app source names or the host calls is live in everything, so only a
+        # function whose every caller is guest code that writes r3 (f1) before reading it lets it go: a void function's
+        # stray r3 (Beautiful Katamari: 1,205 write-backs in 356 copies). RENUT_LOCALIZE_RESULTS_LIVE_OUT=0: kept always.
         if k.group(1) == 'r':
-            if n in (1, 2, 3, 13) or n > 12:
+            if n in (1, 2, 13) or n > 12 or (n == 3 and not RESULTS_LIVE_OUT):
                 return True
             return (mask is None or bool(mask >> n & 1)) and (vmask is None or bool(vmask >> n & 1))
-        if n == 1 or n > 13:
+        if n > 13 or (n == 1 and not RESULTS_LIVE_OUT):
             return True
         return (mask is None or bool(mask >> (32 + n) & 1)) and (vmask is None or bool(vmask >> (32 + n) & 1))
     return keep
@@ -205,7 +245,7 @@ def live_out_keep(name):
 BULK_SLOT = 9999  # past PPCContext::host_counters: the guard's countdown is the hook's own (banjo_hot_guest.h)
 HAND = os.path.join(APP, 'src', 'cpu', 'hot', 'hand.txt')
 IMAGE_BASE = 0x82000000
-INDEX_FORMAT = 12  # raise when summarise() changes: the cached index is rebuilt (5: carded vector stores; 6, 7: inline leaves; 8: r1 mirror, 2026-10-23; 9: atomics, sasrt-nx 2026-11-10; 10: promoted fallbacks counted, blur-nx 2026-11-13; 12: rex::ppc::exact:: helpers and rex_spin_hint known, port 144)
+INDEX_FORMAT = 14  # raise when summarise() changes: the cached index is rebuilt (14: callees only promoted, game-code idea 101; 13: time-base reads admitted, game-code idea 82; 5: carded vector stores; 6, 7: inline leaves; 8: r1 mirror, 2026-10-23; 9: atomics, sasrt-nx 2026-11-10; 10: promoted fallbacks counted, blur-nx 2026-11-13; 12: rex::ppc::exact:: helpers and rex_spin_hint known, port 144)
 # blur-nx (2026-11-13, M-25 of docs/cpu-moonshots-50-1113.md and its audit): a promoted indirect call (tools/
 # indirect_calls.py: `if (REX_PROMOTED_IS(ctr, T)) { sub_T(ctx, base); } else { REX_CALL_INDIRECT_FUNC_AT(..); }`) no
 # longer keeps a function out of a closure: its fallback is an open call like any other (the copy's running form
@@ -265,7 +305,7 @@ PROMOTED_SITE = re.compile(r'^\tif \(REX_PROMOTED_IS\(')
 REG = re.compile(r'\bctx\.(r\d+|f\d+|v\d+|cr\d|ctr|xer|reserved)\b')
 DEF = re.compile(r'^DEFINE_REX_FUNC\((\w+)\) \{$')
 # A call of the generated code's convention (group 1: the name as written), an indirect call, a trap.
-CALL = re.compile(r'\b([A-Za-z_]\w*)\(ctx, base\);|\bREX_CALL_INDIRECT_FUNC(?:_AT)?\([^;]*\);|\bppc_trap\(ctx, base[^;]*\);')
+CALL = re.compile(r'\b([A-Za-z_]\w*)\(ctx, base\);|\bREX_CALL_INDIRECT_FUNC(?:_AT(?:_NC)?)?\([^;]*\);|\bppc_trap\(ctx, base[^;]*\);')
 PROMOTED = re.compile(r'\bREX_PROMOTED_CALL\(0x[0-9A-F]{8}, (\w+)\)')
 LEAF_REG = re.compile(r'\bREX_LEAF_LOCAL\(\w+, l_\w+, (\w+)\)')
 RETURN = re.compile(r'\breturn;')
@@ -305,6 +345,23 @@ ATOMICS = os.environ.get('SASRT_LOCALIZE_ATOMICS', '1') != '0'
 ATOMIC_SPECIAL = {'reserved', 'REX_GUEST_CAS', 'std::atomic_thread_fence', 'REX_GUEST_SYNC', 'REX_GUEST_LWSYNC',
                   'REX_GUEST_EIEIO', 'log2f'}
 ATOMIC_HOST = {'std::atomic_thread_fence', 'log2f'}
+# renut-ultimate (2026-12-09, game-code idea 82; docs/game-code-ideas.md): the time-base read (mftb) admitted the same
+# way: the running form reads the clock as the generated function does, the guard's forms stop in front of it (a
+# logged run cannot read the same time twice). It kept the game's QueryPerformanceCounter (sub_824C0698, 4 % of the
+# 1.0.2 PGO run's arc activity) a real call from its busiest caller, a copy. RENUT_LOCALIZE_TIMEBASE=0: refused.
+TIMEBASE = os.environ.get('RENUT_LOCALIZE_TIMEBASE', '1') != '0'
+TIMEBASE_READ = re.compile(r'^\t+[\w.]+\.u64 = REX_QUERY_TIMEBASE\(\);$')
+# renut-ultimate (2026-12-10, game-code idea 135; docs/game-code-ideas.md): the generator's may-be-MMIO loads and stores
+# (REX_MM_LOAD_* / REX_MM_STORE_*[_C]: a device register through Renut's MMIO handler, else a volatile guest access)
+# admitted the same way: the running form makes the same access, the guard's forms stop in front (a device access can
+# be neither repeated nor rolled back), and the pending card run is flushed first (a register write can make the GPU
+# read guest memory, as a fence lets another thread). They kept four of idea 121's seven PGO picks out of the copies
+# (sub_82530B60, the busiest, 0.11 % of the arc activity) and five callees out of their callers' closures. Only the
+# statement forms MMIO_LINE knows; a function with another form stays refused. RENUT_LOCALIZE_MMIO=0: refused, as before.
+MMIO_COPIES = os.environ.get('RENUT_LOCALIZE_MMIO', '1') != '0'
+MMIO_LINE = re.compile(r'^\t+(?:(?:[\w.]+\.u(?:8|16|32|64) = (?:__builtin_bswap\d+\()?REX_MM_LOAD_U\d+\([^;]*\)\)?;)|'
+                       r'(?:REX_MM_STORE_U\d+(?:_C)?\([^;]*\);))$')
+MMIO_STATS = [0]
 ATOMIC_LOAD = re.compile(r'^\t+reserved\.u(?:32|64) = \*\(uint(?:32|64)_t\*\)REX_RAW_ADDR\(ea\);$')
 ATOMIC_CAS = re.compile(r'^\t+[\w.]+\.eq = REX_GUEST_CAS(?:_C)?\((?:ea, )?reinterpret_cast<uint(?:32|64)_t\*>\(REX_RAW_ADDR\(ea\)\), '
                         r'reserved\.s(?:32|64), __builtin_bswap(?:32|64)\([\w.]+\.s(?:32|64)\)\);$')
@@ -431,6 +488,207 @@ CARD_FLUSH = 'REX_CARD_FLUSH(); ' if CARD_RUNS else ''
 # and the return are two statements, `{ sub_X(ctx, base); return; }`, which the two rules handle (a copy's tail call is
 # then an ordinary call and return: one frame more for that call). RENUT_LOCALIZE_MUSTTAIL=0: the line as it is.
 MUSTTAIL = os.environ.get('RENUT_LOCALIZE_MUSTTAIL', '1') != '0'
+TAIL_REFS = os.environ.get('RENUT_LOCALIZE_TAIL_REFS', '1') != '0'  # (2026-12-09: a tail call's member changes)
+# renut-ultimate (2026-12-09, game-code idea 94; blur-nx's #236; docs/game-code-ideas.md): a callee whose call tree makes
+# an indirect call may come along as a member (closed_tree); that call stays a real call inside it, handed over and
+# taken back as at any real call of a copy (the member, which mentions everything, takes its registers in the context
+# form), and the guard stops there as at the root's real calls. 27 % of the hot copies' real direct calls (weighted by
+# their samples) went to callees that make one themselves. RENUT_LOCALIZE_INDIRECT_MEMBERS=0: such callees stay real calls.
+INDIRECT_MEMBERS = os.environ.get('RENUT_LOCALIZE_INDIRECT_MEMBERS', '1') != '0'
+TAIL_REFS_STATS = [0]
+# renut-ultimate (2026-12-10, game-code idea 104; docs/game-code-ideas.md): a by-reference member's call hands a register
+# its caller keeps no local for through a temporary, loaded from the context before the call and stored back after it.
+# Where tools/reg_liveness.py's mask of the call site (the callee the one it saw) says the callee's tree does not read the
+# register before writing it and nothing reads it after the call, neither is needed: the temporary is declared only (its
+# value is never read). 2,597 temporaries at 486 member calls of the hot copies (b2: mostly the volatile float and vector
+# registers of a callee using them as scratch, 27 at one call of sub_82538628). The guard's exit comparison leaves such a
+# register out as it does a member's write-back LiveOut drops (idea 37); poison runs see junk in the context there.
+# RENUT_LOCALIZE_MEMBER_TEMPS_LIVE=0: every temporary loaded and stored back, as before.
+MEMBER_TEMPS_LIVE = os.environ.get('RENUT_LOCALIZE_MEMBER_TEMPS_LIVE', '1') != '0'
+MEMBER_TEMPS_STATS = [0, 0, 0, 0]  # (member calls with a temporary left unloaded, temporaries left unloaded, temporaries)  (+ idea 138: store-backs left out)
+TEMP_DEAD_STORE = os.environ.get('RENUT_LOCALIZE_TEMP_DEAD_STORE', '1') != '0'  # game-code idea 138
+
+
+def member_temp(reg, type_name, changed, skip_mask, after_mask=None):
+    """Game-code idea 104: (the statement before the call, the statement after it) of a by-reference member's temporary
+    of a register its caller keeps no local for. changed: the member's tree can change the register. skip_mask: the call
+    site's mask (tools/reg_liveness.py: a set bit is a register the callee's tree does not read before writing and
+    nothing reads after the call), 0 when unknown."""
+    MEMBER_TEMPS_STATS[2] += 1
+    b = reg_bit(reg)
+    if MEMBER_TEMPS_LIVE and skip_mask and b is not None and skip_mask >> b & 1:
+        MEMBER_TEMPS_STATS[1] += 1
+        return f'{type_name} t_{reg}; ', ''
+    # renut-ultimate (2026-12-10, game-code idea 138; docs/game-code-ideas.md): no store back of a temporary the member
+    # changed when nothing reads the register after the call (the site's after mask, tools/reg_liveness.py's fourth
+    # field: idea 119): its context word is then dead. The load before the call stays (the member may read it).
+    # RENUT_LOCALIZE_TEMP_DEAD_STORE=0: stored back whenever changed, as before.
+    if changed and TEMP_DEAD_STORE and after_mask is not None and b is not None and not (after_mask >> b & 1):
+        MEMBER_TEMPS_STATS[3] += 1
+        return f'{type_name} t_{reg} = ctx.{reg}; ', ''
+    return f'{type_name} t_{reg} = ctx.{reg}; ', (f'ctx.{reg} = t_{reg}; ' if changed else '')
+CLOSURE_WHY = {}  # (2026-12-09) why each direct callee of a root stays a real call, counted per root
+CLOSURE_LEFT = []  # (2026-12-10) every (root, callee, why) of those, written to out/closure_left.json
+GUARD_SKIP_ALL_DEAD = os.environ.get('RENUT_GUARD_SKIP_ALL_DEAD', '1') != '0'  # (2026-12-10, b3poison's fix)
+GUARD_REGS = (['r%d' % k for k in range(32)] + ['f%d' % k for k in range(32)] + ['v%d' % k for k in range(128)] +
+              ['cr%d' % k for k in range(8)] + ['ctr', 'xer'])  # (xer: game-code idea 124)
+# renut-ultimate (2026-12-10, game-code idea 113; blur-nx's #240, docs/game-code-ideas.md): a register that only guest
+# instructions a counted PC session never executed name (tools/hot_insns.py's out/hot_insns.json, made from the last
+# counted run and its copies' maps) stays in the context in that function: no local, no entry load, no hand-over, no
+# write-back; those cold statements read and write ctx.X as the generated code does. A local live from entry to exit
+# for a rare path's use cost a register or a spill on the hot path (blur-nx: 8250A7E8's 75 locals, 1,366 spill stores;
+# here the busiest copy spent 5.7 % of its instructions on the host stack). Roots and members in the context form
+# only (a member taking registers by reference holds its caller's locals), functions the run entered only, never r1,
+# r2 or r13, nor a register a by-reference member called on an executed line takes. Exact either way: ctx is the
+# register's home. RENUT_LOCALIZE_COLD_REGS=0: every register a local, as before.
+COLD_REGS = os.environ.get('RENUT_LOCALIZE_COLD_REGS', '1') != '0'
+HOT_INSNS_JSON = os.path.join(ROOT, 'out', 'hot_insns.json')
+HOT_ENTRIES_JSON = os.path.join(ROOT, 'out', 'hot_entries.json')  # (game-code idea 117)
+ACTIVITY_FILL = os.environ.get('RENUT_LOCALIZE_ACTIVITY_FILL', '1') != '0'
+ACTIVITY_FILL_STATS = [0]
+_hot_insns = None
+COLD_STATS = [0, 0]  # (functions with a register left in ctx, registers)
+# renut-ultimate (2026-12-10, game-code idea 118; the batch ledger's "H", never built by the peers): a block that runs
+# straight to a return and that several paths enter (a shared exit) wrote back every register any of them left dirty,
+# so a path that changed only r3 also loaded r5-r10 at entry to store them back unchanged (sub_824B3340, the bit
+# reader: its fast path paid two ldp and two stp a call for its refill path's registers). Now the return writes back
+# what every edge leaves dirty and what the block itself writes, and each edge writes back its own others just before it
+# enters (a goto as `{ ctx.X = l_X; goto L; }`, a fall-through after its last statement); those values do not change
+# after that. 1,876 such exits with two or more gotos in the hot copies (pass 4). RENUT_LOCALIZE_SHARED_RETURNS=0: as
+# before.
+SHARED_RETURNS = os.environ.get('RENUT_LOCALIZE_SHARED_RETURNS', '1') != '0'
+SHARED_RETURN_STATS = [0, 0]  # (returns written back per edge, edges given their own write-backs)
+# renut-ultimate (2026-12-10, game-code idea 120; docs/game-code-ideas.md): idea 118's rule at a join that runs straight
+# into a call: the call handed over every register any incoming path left dirty, so a path that had not changed one
+# needed it loaded at entry to store it again. Now a register the call hands over that only some edges leave dirty is
+# stored on those edges (a forward goto as `{ ctx.X = l_X; goto L; }`, the fall-through after its last statement), its
+# final value: nothing between the join and the call writes it. RENUT_LOCALIZE_CALL_JOINS=0: as before.
+CALL_JOINS = os.environ.get('RENUT_LOCALIZE_CALL_JOINS', '1') != '0'
+CALL_JOIN_STATS = [0, 0]  # (calls whose hand-over moved onto their join's edges, register stores moved)
+# renut-ultimate (2026-12-10, game-code idea 122; docs/game-code-ideas.md): a member the compiler inlines took its
+# registers by reference only when its whole tree's reach was known; one call in it of something unknown (an indirect
+# call, a hook) put the whole member in the context form: a hand-over before each call, an entry load of each of its
+# registers, a write-back at each return, a reload after. The busiest: the bit reader sub_824B3340, called by
+# sub_824B35D8 for every few bits, whose refill (rarely run) makes a virtual call. Now such a member takes by
+# reference what its own functions in the closure mention (64 at most); the unknown part is handled where it can be
+# reached: the caller hands over its other dirty registers before the call and takes back its other locals after
+# (anything the unknown callee may read or change), and inside the member a real call hands over and takes back its
+# references as before. RENUT_LOCALIZE_REFS_WITH_CTX=0: the context form, as before.
+REFS_WITH_CTX = os.environ.get('RENUT_LOCALIZE_REFS_WITH_CTX', '1') != '0'
+REFS_WITH_CTX_STATS = [0, 0]  # (members, calls of them)
+MEMBER_RUN_FLUSH = os.environ.get('RENUT_LOCALIZE_MEMBER_RUN_FLUSH', '0') == '1'  # (game-code idea 123: off = no flush)
+MEMBER_RUN_FLUSH_STATS = [0]
+MEMBER_ENTRY_DIRTY = os.environ.get('RENUT_LOCALIZE_MEMBER_ENTRY_DIRTY', '1') != '0'  # game-code idea 125
+MEMBER_ENTRY_STATS = [0, 0, 0]  # (members, references clean on entry, hand-over stores left out)
+# renut-ultimate (2026-12-10, game-code idea 119; docs/game-code-ideas.md): a member copy in the context form is a
+# function of its header alone, called only from its closure's own functions. Its returns wrote back what its LiveOut
+# keeps, which is what every caller in the whole program reads after it; they need only what is live after its call
+# sites in this closure (tools/reg_liveness.py's site rows now carry that mask: their fourth field), r1, r2 and r13
+# kept as before. A member any of whose call sites has no row (a promoted site, another target) keeps its LiveOut.
+# RENUT_LOCALIZE_MEMBER_SITE_KEEP=0: as before.
+MEMBER_SITE_KEEP = os.environ.get('RENUT_LOCALIZE_MEMBER_SITE_KEEP', '1') != '0'
+MEMBER_SITE_STATS = [0, 0]  # (members narrowed, write-back registers left out by it)
+
+
+def site_after_union(index, members, member_set):
+    """Game-code idea 119: {member: union of what is live after each of its call sites in this closure, or None}."""
+    out = {}
+    sites = reg_liveness()['sites']
+    for f in members:
+        fm = re.match(r'^sub_([0-9A-F]{8})$', f)
+        rows = sites.get(int(fm.group(1), 16), {}) if fm else {}
+        info = index.funcs[f]
+        raw = index.files.get(info['file']) or []
+        a0 = info['at'][0]
+        node_at = reg_liveness_mod.node_of_lines(raw[a0:info['at'][1]]) if raw else []
+        for number, l in index.body(f):
+            for cm in CALL.finditer(l):
+                b_ = base_name(cm.group(1)) if cm.group(1) else None
+                if b_ not in member_set or b_ == f or out.get(b_, 0) is None:
+                    continue
+                site = node_at[number - 1 - a0] if 0 <= number - 1 - a0 < len(node_at) else None
+                row = rows.get(site) if site is not None else None
+                bm_ = re.match(r'^sub_([0-9A-F]{8})$', b_)  # (a save helper member, __savevmx_N: no row, unknown)
+                if row is None or row[2] is None or not bm_ or row[0] != int(bm_.group(1), 16):
+                    out[b_] = None
+                else:
+                    out[b_] = out.get(b_, 0) | row[2]
+    return out
+GUEST_COMMENT = re.compile(r'^\t// ')
+
+
+HOT_INLINE = os.environ.get('RENUT_LOCALIZE_HOT_INLINE', '1') != '0'  # game-code idea 127
+HOT_INLINE_MIN = int(os.environ.get('RENUT_LOCALIZE_HOT_INLINE_MIN', '1000000'))
+HOT_INLINE_SITES = int(os.environ.get('RENUT_LOCALIZE_HOT_INLINE_SITES', '4'))
+HOT_INLINE_FACTOR = int(os.environ.get('RENUT_LOCALIZE_HOT_INLINE_FACTOR', '4'))
+HOT_INLINE_STATS = [0, 0]  # (members, their call sites)
+# renut-ultimate (2026-12-11, a fix of game-code batch 1; docs/game-code-ideas.md, "Bugs the batch's checks found"):
+# every member of at most the inline limit's lines is forced inline at each of its call sites, and inside another
+# forced member each of those copies is copied again. Batch 1's bigger closures (ideas 27, 98, 127, 142) took in
+# trees where that multiplies: sub_8279F0B0's 15,002 header lines became 176,492 once inlined (sub_82681300's 64 lines
+# 637 times), 30 copies passed 30,000 lines, and their files took GCC hours (banjo_hot_guest.cpp: 2 minutes before the
+# batch). Now each function the header emits (its root, each member kept out of line) is held to INLINED_CAP inlined
+# lines: while one is over, the forced member with the most duplicated lines in it (its copies beyond the first times
+# its own inlined size) is kept out of line instead (called in the context form, compiled once). A member inlined once
+# is never taken out. Only an inlining decision (the statements are the same). RENUT_LOCALIZE_INLINED_CAP=0: no cap.
+INLINED_CAP = int(os.environ.get('RENUT_LOCALIZE_INLINED_CAP', '24000'))
+INLINED_CAP_STATS = [0, 0, 0, 0]  # (headers capped, members kept out of line, inlined lines before, after)
+_hot_entries = None
+
+
+def hot_entries():
+    """{sub_X: entries in the last counted PC run} (tools/hot_insns.py's out/hot_entries.json); {} without one."""
+    global _hot_entries
+    if _hot_entries is None:
+        try:
+            _hot_entries = {k: int(v) for k, v in json.load(open(HOT_ENTRIES_JSON)).items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            _hot_entries = {}
+    return _hot_entries
+
+
+def hot_insns():
+    """{function: set of executed guest instruction numbers} of the last counted run (empty without the file)."""
+    global _hot_insns
+    if _hot_insns is None:
+        _hot_insns = {}
+        if COLD_REGS and os.path.isfile(HOT_INSNS_JSON):
+            try:
+                _hot_insns = {k: set(v) for k, v in json.load(open(HOT_INSNS_JSON)).items()}
+            except (OSError, ValueError):
+                _hot_insns = {}
+    return _hot_insns
+
+
+_insn_of_line = {}
+
+
+def insn_of_line(path):
+    """{line number: (function, guest instruction number)} of a generated file (tools/hot_insns.py's numbering: a line
+    belongs to the instruction whose comment is the last one above it), cached."""
+    if path not in _insn_of_line:
+        import hot_insns as hot_insns_tool
+        _insn_of_line[path] = hot_insns_tool.line_insns(path)
+    return _insn_of_line[path]
+
+
+def cold_registers(name, numbered, regs, executed, refs_of, where):
+    """Game-code idea 113: the registers of `regs` that no line of an executed guest instruction names, directly or
+    through a by-reference member's call there (refs_of: member -> the registers it takes). numbered: the function's
+    (generated file line number, text) pairs; where: insn_of_line of its file. Nothing when a line's place is unknown."""
+    used = set()
+    for number, l in numbered:
+        w = where.get(number)
+        if w is None or w[0] != name:
+            return set()  # (the file's lines are not the function's: no claim)
+        if w[1] not in executed:
+            continue
+        used.update(m.group(1) for m in REG.finditer(l))
+        for m in CALL.finditer(l):
+            b_ = base_name(m.group(1)) if m.group(1) else None
+            if b_ in refs_of:
+                used |= set(refs_of[b_])
+    return {r for r in regs if r not in used and r not in ('r1', 'r2', 'r13')}
 MUSTTAIL_RETURN = re.compile(r'\bREX_MUSTTAIL return ([^;]+;)')
 
 
@@ -443,6 +701,13 @@ def untail(l):
 
 def atomic_stop(l):
     """A reservation load, compare-and-swap or fence, with the guard's stop in front (see ATOMICS)."""
+    if MMIO_COPIES and 'REX_MM_' in l and MMIO_LINE.match(l):  # game-code idea 135: stop and flush in front
+        stripped = l.lstrip('\t')
+        MMIO_STATS[0] += 1
+        return l[:len(l) - len(stripped)] + '{ if (s.Open()) return; ' + CARD_FLUSH + stripped + ' }'
+    if TIMEBASE and TIMEBASE_READ.match(l):  # game-code idea 82: the guard stops in front, no card flush
+        stripped = l.lstrip('\t')
+        return l[:len(l) - len(stripped)] + '{ if (s.Open()) return; ' + stripped + ' }'
     if not ATOMICS or not (ATOMIC_LOAD.match(l) or ATOMIC_CAS.match(l) or ATOMIC_FENCE.match(l)):
         return l
     stripped = l.lstrip('\t')
@@ -568,21 +833,30 @@ def summarise(name, lines):
     unknown = 0
     traps = 0
     promoted = 0  # blur-nx (2026-11-13, M-25): of `unknown`, the fallbacks of promoted sites
+    plain_callees = set()  # game-code idea 101: callees called outside a promoted site's line too
     for l in lines:
+        promoted_line = bool(PROMOTED_SITE.match(l))
         for m in CALL.finditer(l):
             if m.group(1) is None:
                 if m.group(0).startswith('ppc_trap('):
                     traps += 1
                 else:
                     unknown += 1
-                    if PROMOTED_SITE.match(l):
+                    if promoted_line:
                         promoted += 1
-            elif m.group(1) not in callees:
-                callees.append(m.group(1))
+            else:
+                if m.group(1) not in callees:
+                    callees.append(m.group(1))
+                if not promoted_line:
+                    plain_callees.add(m.group(1))
     if traps:
         # The trap helper (the generated pch) reads r3 and r4 of the context for its message and writes nothing.
         regs = sorted(set(regs) | {'r3', 'r4'}, key=order)
-    special = sorted({m.group(1) for m in SPECIAL.finditer(text)} - (ATOMIC_SPECIAL if ATOMICS else set()))
+    special = sorted({m.group(1) for m in SPECIAL.finditer(text)} - (ATOMIC_SPECIAL if ATOMICS else set())
+                     - ({'REX_QUERY_TIMEBASE'} if TIMEBASE else set()))
+    if MMIO_COPIES and any(x.startswith('REX_MM_') for x in special):  # (game-code idea 135)
+        if all(MMIO_LINE.match(l) for l in lines if 'REX_MM_' in l):
+            special = [x for x in special if not x.startswith('REX_MM_')]
     for l in lines:
         for m in NAME.finditer(l):
             n = m.group(1)
@@ -595,7 +869,8 @@ def summarise(name, lines):
                                          (ATOMICS and (ATOMIC_LOAD.match(l) or ATOMIC_CAS.match(l)))):
             special.append('raw guest access')
     return {'regs': regs, 'written': written_registers(regs, text), 'callees': callees, 'unknown': unknown,
-            'promoted': promoted, 'traps': traps, 'special': sorted(set(special)), 'lines': len(lines)}
+            'promoted': promoted, 'traps': traps, 'special': sorted(set(special)), 'lines': len(lines),
+            'promoted_only': sorted(set(callees) - plain_callees)}  # game-code idea 101
 
 
 def index_file(p):
@@ -681,7 +956,7 @@ def list_entries(path=LIST):
         opts = {}
         k = 1
         while k < len(parts) and re.fullmatch(r'[a-z_]+(=\S+)?', parts[k]) and parts[k].split('=')[0] in (
-                'off', 'onemode', 'key', 'closure', 'member', 'inline'):
+                'off', 'onemode', 'replaced', 'key', 'closure', 'member', 'inline'):
             key, _, value = parts[k].partition('=')
             opts[key] = value or True
             k += 1
@@ -916,7 +1191,129 @@ PURE_HOOK_FAMILIES = ('SetRenderStateHook', 'SetSamplerStateHook', 'GetRenderSta
                       'D3DDevice_SetTexture_hook', 'D3DDevice_SetStreamSource_hook', 'D3DDevice_SetIndices_hook',
                       'D3DDevice_SetVertexDeclaration_hook', 'D3DDevice_SetVertexShader_hook',
                       'D3DDevice_SetPixelShader_hook', 'D3DDevice_SetViewport_hook', 'D3DDevice_SetScissorRect_hook')
+# renut-ultimate (2026-12-10, game-code idea 110; docs/game-code-ideas.md): more of Renut's hooks that are host code
+# only, by their bodies in hooks/resource.cpp (a resource's reference count, its type, a texture's surface level and
+# dimensions, a surface's description, a format's block size: guest memory read or written, no guest code or callback
+# under them; the last release queues the host objects' teardown on the render thread). D3DResource_Release had 72
+# call sites in the game code, AddRef 13. And every pure hook's call hands r1 over as well: with Renut's renderer not
+# chosen the hook runs the game's original (banjo_renut_select.h), which builds its frame below ctx.r1. RENUT_LOCALIZE_
+# PURE_HOOKS_MORE=0: the twelve setters and getters alone, without r1, as before.
+PURE_HOOKS_MORE = os.environ.get('RENUT_LOCALIZE_PURE_HOOKS_MORE', '1') != '0'
+PURE_HOOKS_ALL = os.environ.get('RENUT_LOCALIZE_PURE_HOOKS_ALL', '1') != '0'  # (game-code idea 115, pure_hook_reach)
+PURE_HOOKS_ALL_STATS = [0]
+if PURE_HOOKS_MORE:
+    PURE_HOOK_FAMILIES += ('D3DResource_AddRef_hook', 'D3DResource_Release_hook', 'D3DResource_GetType_hook',
+                           'D3DTexture_GetSurfaceLevel_hook', 'D3DSurface_GetDesc_hook', 'GetTextureDimensions_hook',
+                           'AlignTextureDimensions_hook', 'BlockSizeOfGpuFormat_hook',
+                           # (device.cpp / state.cpp: the ring's room and the predication mask; not KickOff_hook, which
+                           # runs the ready callbacks)
+                           'BeginRingBig_hook', 'D3DDevice_SetPredication_hook')
 _PURE_HOOK_REACH = None
+
+
+# renut-ultimate (2026-12-09, game-code idea 96; docs/game-code-ideas.md): kernel imports a copy's member may call. A
+# callee whose call tree calls a kernel import (an `__imp__` host function) stayed a real call of its root (closed_tree:
+# "calls __imp__RtlLeaveCriticalSection", 177 refusals; RtlEnterCriticalSection 56, KeTlsGetValue 45,
+# KeGetCurrentProcessType 18). Roots already call imports as real calls; these may now be inside a member too, real calls
+# there (handed over and taken back; the guard stops at them; a card run is flushed before, call_syncs), with the reach
+# their host code has: the critical sections read r3 and r13 (the owner from the thread's KPCR,
+# kernel_critsec_pcr_owner) and write at most r3; KeTlsGetValue reads and writes r3, KeTlsSetValue reads r3 and r4 and
+# writes r3, KeGetCurrentProcessType writes r3 (sdk/src/kernel/xboxkrnl: their raw hooks and HostToGuestFunction, which
+# reads the arguments from r3 up and writes the result to r3 or f1, never another register).
+# RENUT_LOCALIZE_IMPORT_MEMBERS=0: such callees stay real calls.
+IMPORT_MEMBERS = os.environ.get('RENUT_LOCALIZE_IMPORT_MEMBERS', '1') != '0'
+# renut-ultimate (2026-12-09, game-code idea 97): the same for a call of a function an app hook replaces when the hook is
+# one of PURE_HOOK_FAMILIES (Renut's D3D setters, whose reach is their arguments and result, ssasr-nx's H61): inside a
+# member it is a real call of the hook, as at the root ("an app hook may replace", 176 refusals with any hook).
+# RENUT_LOCALIZE_PURE_HOOK_MEMBERS=0: such callees stay real calls.
+PURE_HOOK_MEMBERS = os.environ.get('RENUT_LOCALIZE_PURE_HOOK_MEMBERS', '1') != '0'
+# renut-ultimate (2026-12-09, game-code idea 101): a promoted call inside a member's tree, its targets left out. M-25
+# (blur-nx) let such a function into a closure and brought its promoted targets along as members; its guarded PC boots
+# hung (6 of 8, never explained) and it was parked. Here the function comes along but a target called only through
+# promoted sites stays a real call, as the fallback is (both handed over and taken back; the guard stops at them): the
+# same mechanism as idea 94, which the promotions of idea 74 had taken from 1,657 callees. On since idea 94's guarded
+# PC run (b2verify) booted and played the attract demos without a hang (RENUT_LOCALIZE_PROMOTED_CALL_MEMBERS=0: off).
+PROMOTED_CALL_MEMBERS = os.environ.get('RENUT_LOCALIZE_PROMOTED_CALL_MEMBERS', '1') != '0'
+IMPORT_REACH = {
+    'RtlEnterCriticalSection': (('r3', 'r13'), ('r3',)),
+    'RtlLeaveCriticalSection': (('r3', 'r13'), ('r3',)),
+    'RtlTryEnterCriticalSection': (('r3', 'r13'), ('r3',)),
+    'KeTlsGetValue': (('r3',), ('r3',)),
+    'KeTlsSetValue': (('r3', 'r4'), ('r3',)),
+    'KeGetCurrentProcessType': (('r3',), ('r3',)),
+    # The spin locks and the IRQL (their raw hooks, banjo-nx's batch 6: the lock in r3, the thread's KPCR in r13, the
+    # old IRQL in r4 for KfReleaseSpinLock; the IRQL returned in r3; the slow paths read r13 too).
+    'KfAcquireSpinLock': (('r3', 'r13'), ('r3',)),
+    'KfReleaseSpinLock': (('r3', 'r4', 'r13'), ('r3',)),
+    'KeAcquireSpinLockAtRaisedIrql': (('r3', 'r13'), ('r3',)),
+    'KeReleaseSpinLockFromRaisedIrql': (('r3', 'r13'), ('r3',)),
+    'KeRaiseIrqlToDpcLevel': (('r3', 'r13'), ('r3',)),
+    'KfLowerIrql': (('r3', 'r13'), ('r3',)),
+    # Plain exports (REX_EXPORT: HostToGuestFunction reads its arguments from r3 up and writes the result to r3):
+    # KeBugCheckEx (an assertion's stop: five arguments, it logs and breaks), DbgBreakPoint, the events, the delay and
+    # RtlNtStatusToDosError. (RtlRaiseException: idea 109, below.)
+    'KeBugCheckEx': (('r3', 'r4', 'r5', 'r6', 'r7'), ('r3',)),
+    'DbgBreakPoint': (('r3',), ('r3',)),
+    'NtSetEvent': (('r3', 'r4'), ('r3',)),
+    'KeSetEvent': (('r3', 'r4', 'r5'), ('r3',)),
+    'KeDelayExecutionThread': (('r3', 'r4', 'r5'), ('r3',)),
+    'RtlNtStatusToDosError': (('r3',), ('r3',)),
+    'NtAllocateVirtualMemory': (('r3', 'r4', 'r5', 'r6', 'r7'), ('r3',)),
+    'NtFreeVirtualMemory': (('r3', 'r4', 'r5', 'r6'), ('r3',)),
+    'RtlInitAnsiString': (('r3', 'r4'), ('r3',)),
+    # Game-code idea 108 (2026-12-10): RtlCompareMemoryUlong (source, length, pattern; it counts the matching words of
+    # guest memory and returns the count, xboxkrnl_rtl.cpp), which kept 152 callees out of closures in pass 3.
+    'RtlCompareMemoryUlong': (('r3', 'r4', 'r5'), ('r3',)),
+    # Game-code idea 109 (2026-12-10): RtlRaiseException after all. The runtime's export (xboxkrnl_debug.cpp) reads
+    # the record in r3, names the thread (0x406D1388) or looks at a C++ exception's throw info (0xE06D7363) and returns,
+    # or stops at a debug break: it does not unwind and runs no guest code, so its dispatch comes back like the others'.
+    # A throw helper under operator new and the containers kept 266 callees out of closures in pass 3.
+    'RtlRaiseException': (('r3',), ('r3',)),
+    # Game-code idea 114 (2026-12-10): the next ones pass 4's closures stopped at, all host code that reads only its
+    # arguments (tools/import_reads.py) and runs no guest code: KeBugCheck (an assertion's stop, as KeBugCheckEx: 77
+    # callees), NtClearEvent (62), NtFlushBuffersFile (a save's flush: 42), MmFreePhysicalMemory (8).
+    'KeBugCheck': (('r3',), ('r3',)),
+    'NtClearEvent': (('r3',), ('r3',)),
+    'NtFlushBuffersFile': (('r3', 'r4'), ('r3',)),
+    'MmFreePhysicalMemory': (('r3', 'r4'), ('r3',)),
+    'NtReleaseSemaphore': (('r3', 'r4', 'r5'), ('r3',)),  # (idea 114 too: 4 callees, 1.3 % of their activity)
+    # Idea 114 too: NtWaitForSingleObjectEx, which idea 96 left out because it runs Renut's block hook first
+    # (RunGuestBlockHook): that hook is host code (the renderer publishing the draws the thread holds,
+    # rex/kernel/guest_block_hook.h). An alertable wait can run the thread's queued APCs, guest code that builds its
+    # frame below ctx.r1: r1 is handed over too (15 callees, 2.4 % of the refused callees' activity in pass 4).
+    'NtWaitForSingleObjectEx': (('r1', 'r3', 'r4', 'r5', 'r6'), ('r3',)),
+}
+
+
+# renut-ultimate (2026-12-10, game-code idea 116; docs/game-code-ideas.md): every other kernel / XAM / CRT import whose
+# host code tools/import_reads.py reads (a typed export's parameters, a raw hook's ctx registers, a stub nothing) has the
+# same kind of reach as the listed ones: it mentions what it reads plus r1 (an alertable wait's APCs and any guest code
+# host code runs on this thread build their frames below ctx.r1), r3 and f1, and changes what it reads (a raw body may
+# write them) plus r3 and f1 (the result). Every call of one in a copy hands over only that, and a member may call it
+# (a real call there). Not the variadic ones (unknown), and not those whose name says they capture, unwind, raise,
+# make threads or queue APCs / DPCs (tools/reg_liveness.py's CONTEXT_IMPORT). RENUT_LOCALIZE_IMPORTS_ALL=0: the
+# listed imports only, the others mentioning and changing everything, as before.
+IMPORTS_ALL = os.environ.get('RENUT_LOCALIZE_IMPORTS_ALL', '1') != '0'
+_IMPORTS_ALL_REACH = None
+
+
+def import_reach(written):
+    """(mention, change) of a call of a kernel import idea 96 lets into a member (or idea 116), or None."""
+    global _IMPORTS_ALL_REACH
+    if not IMPORT_MEMBERS or not written.startswith('__imp__'):
+        return None
+    listed = IMPORT_REACH.get(written[7:])
+    if listed is not None or not IMPORTS_ALL:
+        return listed
+    if _IMPORTS_ALL_REACH is None:
+        import import_reads
+        _IMPORTS_ALL_REACH = {}
+        for name, regs in import_reads.import_reads(ROOT).items():
+            if regs is None or reg_liveness_mod.context_import(name):  # (game-code idea 131's list)
+                continue
+            gpr_fpr = {r for r in regs if re.fullmatch(r'[rfv]\d+', r)}
+            _IMPORTS_ALL_REACH[name] = (tuple(sorted(gpr_fpr | {'r1', 'r3', 'f1'})), tuple(sorted(gpr_fpr | {'r3', 'f1'})))
+    return _IMPORTS_ALL_REACH.get(written)
 
 
 def pure_hook_reach():
@@ -940,10 +1337,37 @@ def pure_hook_reach():
             sys.exit('localize_native: pure hook %s takes floats or more than 8 arguments' % fam)
         args = ['r%d' % (3 + i) for i in range(len(params))]
         change = ['r3'] if m.group(1) != 'void' else []
-        sigs[fam] = (sorted(set(args) | set(change), key=lambda r: int(r[1:])), change)
+        sigs[fam] = (sorted(set(args) | set(change) | ({'r1'} if PURE_HOOKS_MORE else set()), key=lambda r: int(r[1:])),
+                     change)
     for m in re.finditer(r'BANJO_RENUT_HOOK\((sub_[0-9A-F]{8}),\s*([A-Za-z_]\w*)(?:<[^>]*>)?\)', text):
         if m.group(2) in sigs:
             _PURE_HOOK_REACH[m.group(1)] = sigs[m.group(2)]
+    # renut-ultimate (2026-12-10, game-code idea 115; docs/game-code-ideas.md): every typed Renut hook the same way. Such
+    # a hook is rex::ppc::HostToGuestFunction of a C++ function: it reads that function's parameters (tools/
+    # import_reads.py's hook_reads: integers from r3, floats from f1) and writes the result to r3 or f1, nothing else;
+    # with Renut's renderer not chosen it runs the game's original, which builds its frame below ctx.r1 (handed over,
+    # idea 110); host code that runs a guest callback (KickOff_hook's ready callbacks) gives it its arguments itself, and
+    # the callback leaves the non-volatile registers as it found them. Not an address another hook form names (a raw
+    # hook, banjo-nx's own with Renut's side shared). A call of one hands over its parameters and r1 and takes back r3
+    # and f1; inside a member it is a real call (idea 97's rule). 321 typed hooks against the 24 listed families (the
+    # closures' "an app hook may replace" refusals: 18 % of the PGO run's activity at their callees, pass 4).
+    # RENUT_LOCALIZE_PURE_HOOKS_ALL=0: the listed families only.
+    if PURE_HOOKS_ALL:
+        import import_reads
+        hooks = import_reads.hook_reads(ROOT)
+        all_src = '\n'.join(open(f, encoding='utf-8', errors='replace').read()
+                            for f in glob.glob(os.path.join(APP, 'src', '**', '*.*'), recursive=True)
+                            if f.endswith(('.cpp', '.h', '.inc', '.hpp')))
+        other = set(re.findall(r'\b(?:REX_HOOK_RAW|BANJO_RENUT_HOOK_RAW|BANJO_RENUT_HOOK_SHARED|'
+                               r'BANJO_RENUT_HOOK_RAW_SHARED)\(\s*(sub_[0-9A-F]{8})\b', all_src))
+        typed = set(re.findall(r'^\s*BANJO_RENUT_HOOK\(\s*(sub_[0-9A-F]{8})\s*,', all_src, re.M))
+        for name in sorted(typed - other - set(_PURE_HOOK_REACH)):
+            got = hooks.get(int(name[4:], 16))
+            if got is None or set(got[1]) != {int(name[4:], 16)}:
+                continue
+            regs = set(got[0]) | {'r1', 'r3', 'f1'}  # (f1 handed over: it is taken back as a possible result)
+            _PURE_HOOK_REACH[name] = (sorted(regs, key=lambda r: (r[0], int(r[1:]))), ['r3', 'f1'])
+            PURE_HOOKS_ALL_STATS[0] += 1
     return _PURE_HOOK_REACH
 
 
@@ -959,6 +1383,9 @@ class Reach:
     def own(self, name):
         imp = name.startswith('__imp__')
         base = name[7:] if imp else name
+        known = import_reach(name)
+        if known is not None:  # game-code idea 96: a kernel import whose reach is its arguments and result
+            return set(known[0]), set(known[1]), ()
         pure = None if imp else pure_hook_reach().get(base)
         if pure is not None:  # ssasr-nx (2026-11-27, batch 5 H61): a pure host hook reaches its arguments alone
             return set(pure[0]), set(pure[1]), ()
@@ -1041,7 +1468,7 @@ ONLY_GOTO = re.compile(r'^\tgoto (loc_[0-9A-F]{8});$')
 ANY_GOTO = re.compile(r'\bgoto (loc_[0-9A-F]{8});')
 ONLY_RETURN = re.compile(r'^\t+(?:return;|\{ return; \})$')
 # A statement that is nothing but a call (or the two alternative calls of a promoted indirect call).
-ONLY_CALL = re.compile(r'^\t+(?:[A-Za-z_]\w*\(ctx, base\);|REX_CALL_INDIRECT_FUNC(?:_AT)?\([^;]*\);|'
+ONLY_CALL = re.compile(r'^\t+(?:[A-Za-z_]\w*\(ctx, base\);|REX_CALL_INDIRECT_FUNC(?:_AT(?:_NC)?)?\([^;]*\);|'
                        r'ppc_trap\(ctx, base[^;]*\);)$|^\tif \(REX_PROMOTED_IS\(')
 SWITCH_LINE = re.compile(r'^\t(?:case \d+:|default:)$|^\t\t(?:goto loc_[0-9A-F]{8};|__builtin_trap\(\);.*)$')
 
@@ -1069,12 +1496,13 @@ def line_writes(line):
     return out
 
 
-def dirty_sets(name, lines, call_mentions):
+def dirty_sets(name, lines, call_mentions, entry=frozenset()):
     """For every statement: the registers whose local can differ from the context when the statement starts (changed
     on some path since the function's entry or since the last call that stored them). A return stores only those, a
     call only those its callee can reach: the path that changes two registers does not pay for the forty another
     path changes. call_mentions(line) -> the reach of each call on the line (ALL = everything).
-    Returns ([set per line, None where the line is never reached], writes per line, the set at the function's end)."""
+    Returns ([set per line, None where the line is never reached], writes per line, the set at the function's end).
+    entry: what can be dirty on entry (game-code idea 125: a by-reference member's caller's dirty locals)."""
     n = len(lines)
     label_at = {}
     for i, l in enumerate(lines):
@@ -1109,7 +1537,8 @@ def dirty_sets(name, lines, call_mentions):
         writes[i] = line_writes(l)
         i += 1
     dirty = [None] * (n + 1)  # n: falling off the end
-    dirty[0] = frozenset()
+    dirty[0] = frozenset(entry)
+    outs = [None] * n  # game-code idea 118: what is dirty after each line (to its successors)
     work = [0]
     while work:
         i = work.pop()
@@ -1121,11 +1550,16 @@ def dirty_sets(name, lines, call_mentions):
         # in the context and changes the caller's locals directly: what it can change is dirty after it.
         refs_changed = set()
         any_refs = False
+        ctx_rest = None  # game-code idea 122: a reference member whose call stores (and takes back) all but these
         for mention in mentions or ():
             if isinstance(mention, tuple) and mention and mention[0] == 'refs':
                 refs_changed |= mention[1]
                 any_refs = True
-        mentions = [x for x in (mentions or ()) if not (isinstance(x, tuple) and x and x[0] == 'refs')]
+            elif isinstance(mention, tuple) and mention and mention[0] == 'refsctx':
+                ctx_rest = mention[1]
+        mentions = [x for x in (mentions or ()) if not (isinstance(x, tuple) and x and x[0] in ('refs', 'refsctx'))]
+        if ctx_rest is not None:
+            d = {r for r in d if r in ctx_rest}  # (the rest stored before the call, taken back after it: clean)
         # (A reference call stores nothing, and alternative calls store only what all of them store: with one on the
         # line, e.g. a promoted call whose target takes references and whose indirect fallback hands over through the
         # context, nothing is stored. The first form left that out: the fallback's stores made dirty locals clean, and
@@ -1141,12 +1575,143 @@ def dirty_sets(name, lines, call_mentions):
                 stored = s if stored is None else (stored & s)
             d -= stored
         d |= refs_changed
+        outs[i] = frozenset(d)
         for j in succ[i]:
             merged = frozenset(d) if dirty[j] is None else (dirty[j] | d)
             if merged != dirty[j]:
                 dirty[j] = merged
                 work.append(j)
+    dirty_sets.outs = outs  # (game-code idea 118: read by shared_returns right after the call)
     return dirty[:n], writes, dirty[n]
+
+
+SHARED_RETURN_LINE = re.compile(r'^\s*return;\s*$')
+
+
+def shared_returns(lines, dirty, writes, outs):
+    """Game-code idea 118: the write-backs of a label's block that runs straight to a return (no call, jump, switch,
+    other label or other return in it) moved onto its incoming edges. Returns ({return line: registers it writes back:
+    those dirty on every edge, and those the block writes}, {edge: registers it writes back before it enters}), an edge
+    being (line, label) for a goto there or (line, None) for the line falling into the label. Only labels every edge
+    of which has a known set (none in a switch), and only where an edge has something the others lack."""
+    label_at = {}
+    for i, l in enumerate(lines):
+        m = LABEL.match(l)
+        if m:
+            label_at[l.strip()[:-1]] = i
+    gotos = {}
+    for i, l in enumerate(lines):
+        for g in ANY_GOTO.finditer(l):
+            gotos.setdefault(g.group(1), []).append(i)
+    at_return, on_edge = {}, {}
+    for lab, j in label_at.items():
+        r, block_writes = None, set()
+        for k in range(j + 1, min(len(lines), j + 14)):
+            l = lines[k]
+            if LABEL.match(l) or ANY_GOTO.search(l) or CALL.search(l) or 'switch (' in l:
+                break
+            if RETURN.search(l):
+                if SHARED_RETURN_LINE.match(l):
+                    r = k
+                break
+            block_writes |= set(writes[k])
+        if r is None or dirty[r] is None:
+            continue
+        edges = []
+        for p in gotos.get(lab, ()):
+            if j <= p <= r or outs[p] is None:
+                edges = None
+                break
+            edges.append(((p, lab), outs[p]))
+        if edges is None:
+            continue
+        prev = j - 1
+        if prev >= 0 and outs[prev] is not None and not ONLY_GOTO.match(lines[prev]) and \
+                not ONLY_RETURN.match(lines[prev]) and not LABEL.match(lines[prev]) and lines[prev] != '\t}':
+            edges.append(((prev, None), outs[prev]))
+        if len(edges) < 2:
+            continue
+        common = frozenset.intersection(*[e for _, e in edges])
+        extra = {edge: set(e) - common - block_writes for edge, e in edges}
+        if not any(extra.values()):
+            continue
+        at_return[r] = set(common) | block_writes | set(writes[r])
+        for edge, regs_ in extra.items():
+            if regs_:
+                on_edge[edge] = regs_
+    return at_return, on_edge
+
+
+def call_joins(lines, dirty, writes, outs):
+    """Game-code idea 120: {call line: (label, [(edge, its dirty set)], what the block writes)} for a label whose block
+    runs straight (no other label, jump, return or switch, no other call) to a line with one call that is not a promoted
+    one, entered only by gotos above it and by the line before it falling in. An edge is (line, label) for a goto,
+    (line, None) for the fall-through."""
+    label_at = {}
+    for i, l in enumerate(lines):
+        m = LABEL.match(l)
+        if m:
+            label_at[l.strip()[:-1]] = i
+    gotos = {}
+    for i, l in enumerate(lines):
+        for g in ANY_GOTO.finditer(l):
+            gotos.setdefault(g.group(1), []).append(i)
+    out = {}
+    for lab, j in label_at.items():
+        c, block_writes = None, set()
+        for k in range(j + 1, min(len(lines), j + 14)):
+            l = lines[k]
+            if LABEL.match(l) or ANY_GOTO.search(l) or RETURN.search(l) or 'switch (' in l:
+                break
+            calls = CALL.findall(l)
+            if calls:
+                if len(calls) == 1 and 'REX_PROMOTED' not in l and dirty[k] is not None:
+                    c = k
+                break
+            block_writes |= set(writes[k])
+        if c is None:
+            continue
+        edges = []
+        for q in gotos.get(lab, ()):
+            if q >= j or outs[q] is None:
+                edges = None
+                break
+            edges.append(((q, lab), outs[q]))
+        if edges is None:
+            continue
+        prev = j - 1
+        if prev >= 0 and outs[prev] is not None and not ONLY_GOTO.match(lines[prev]) and \
+                not ONLY_RETURN.match(lines[prev]) and not LABEL.match(lines[prev]) and lines[prev] != '\t}':
+            edges.append(((prev, None), outs[prev]))
+        if len(edges) < 2:
+            continue
+        out[c] = (lab, edges, block_writes)
+    return out
+
+
+# renut-ultimate (2026-12-10, game-code idea 140; docs/game-code-ideas.md): blur-nx's CG-11 rule (ideas 69 / 73: a card
+# flush before a call only when the callee's tree can let another thread see this thread's stores) for the kernel
+# imports that cannot: the TLS reads and writes, the IRQL changes, the acquire side of a spin lock or a critical section
+# (the release side flushes: stores made before the acquire are published by the next release, which marks the whole
+# pending run), and the status and string helpers. Every import had counted as synchronising, so a call of one flushed
+# the run and every function whose tree made one did as well. The release sides, events, semaphores, waits, memory
+# frees and every other import still flush. RENUT_LOCALIZE_NO_FLUSH_IMPORTS=0: every import flushes, as before.
+NO_FLUSH_IMPORTS_ON = os.environ.get('RENUT_LOCALIZE_NO_FLUSH_IMPORTS', '1') != '0'
+NO_FLUSH_IMPORTS = frozenset(('KeTlsGetValue KeTlsSetValue KeRaiseIrqlToDpcLevel KfRaiseIrql KfLowerIrql '
+                              'KeGetCurrentProcessType RtlNtStatusToDosError RtlInitAnsiString RtlCompareMemoryUlong '
+                              'KfAcquireSpinLock KeAcquireSpinLockAtRaisedIrql RtlEnterCriticalSection '
+                              'RtlTryEnterCriticalSection').split())
+IMPORT_CALL = re.compile(r'__imp__(\w+)\(ctx, base\)')
+
+
+def syncing_import(line):
+    # Does a line call an import (or an original, __imp__sub_X) that can synchronise (idea 140)?
+    if '__imp__' not in line:
+        return False
+    names = IMPORT_CALL.findall(line)
+    if not names or not NO_FLUSH_IMPORTS_ON:
+        return True
+    return any(n.startswith('sub_') or n not in NO_FLUSH_IMPORTS for n in names)
 
 
 def base_name(written):
@@ -1178,7 +1743,11 @@ def closed_tree(index, hooks, name, limit, memo):
             continue
         f = index.funcs.get(n)
         why = fits(index, hooks, n)
-        if why is None and f['unknown'] - (f.get('promoted', 0) if PROMOTED_MEMBERS else 0):  # M-25
+        # (Game-code idea 94 takes plain indirect calls only: a promoted call keeps M-25's rule, parked since its guarded
+        # boots hung.)
+        promoted_ = f.get('promoted', 0) if f is not None else 0
+        if why is None and ((f['unknown'] - promoted_ and not INDIRECT_MEMBERS) or
+                            (promoted_ and not PROMOTED_MEMBERS and not (PROMOTED_CALL_MEMBERS and INDIRECT_MEMBERS))):
             why = 'it (or %s under it) makes an indirect call' % n if n != name else 'it makes an indirect call'
         if why is not None:
             if n != name and not why.startswith('it (or'):
@@ -1189,17 +1758,72 @@ def closed_tree(index, hooks, name, limit, memo):
         if lines > limit:
             why = 'its call tree is over %d lines' % limit
             break
+        skip_targets = set(f.get('promoted_only', ())) if (PROMOTED_CALL_MEMBERS and not PROMOTED_MEMBERS) else set()
         for written in f['callees']:
             b = base_name(written)
+            if written in skip_targets:
+                continue  # game-code idea 101: a target of promoted sites only stays a real call
             if b not in index.funcs:
+                if import_reach(written) is not None:
+                    continue  # game-code idea 96: a real call inside the member, as the root makes it
                 why = 'it (or %s under it) calls %s' % (n, written)
                 break
             if not written.startswith('__imp__') and hooks.replaced(b):
+                if PURE_HOOK_MEMBERS and b in pure_hook_reach():
+                    continue  # game-code idea 97: the hook stays a real call inside the member (its own reach)
                 why = 'an app hook may replace %s' % b
                 break
             stack.append(b)
     memo[name] = why if why is not None else seen
     return memo[name]
+
+
+# renut-ultimate (2026-12-10, game-code idea 136; docs/game-code-ideas.md): a callee whose tree calls the root back
+# (recursion through the root: a tree walk, a scene graph) joins the closure. The call back itself stays a real call
+# of the root's symbol, sub_ROOT(ctx, base), which runs this same copy (in place the root's own function is inlined into
+# that symbol, so it cannot be called recursively): call_reach calls it not closed, and the member graph and idea 125's
+# callers-first order leave that edge out. 11 busy callees had stayed real calls (1.2 % of the callees' PGO activity,
+# sub_827A5B00 from sub_8279AFA8 0.55 %). RENUT_LOCALIZE_CALL_BACK=0: refused, as before.
+CALL_BACK = os.environ.get('RENUT_LOCALIZE_CALL_BACK', '1') != '0'
+CALL_BACK_STATS = [0]
+HOT_CLOSURE_FACTOR = float(os.environ.get('RENUT_LOCALIZE_HOT_CLOSURE_FACTOR', '2'))  # game-code idea 142
+HOT_CLOSURE_STATS = [0]
+CLOSURE_PGO = os.environ.get('RENUT_LOCALIZE_CLOSURE_PGO', '1') != '0'  # game-code idea 95
+HOT_MEMBER_FACTOR = int(os.environ.get('RENUT_LOCALIZE_HOT_MEMBER_FACTOR', '4'))  # game-code idea 98
+HOT_MEMBER_STATS = [0]
+_pgo_callee_activity = None
+
+
+def pgo_callee_activity():
+    """{sub_X: activity in the PGO run} for closure_of's order (game-code idea 95); {} without a run or switched off."""
+    global _pgo_callee_activity
+    if _pgo_callee_activity is None:
+        _pgo_callee_activity = {}
+        if CLOSURE_PGO and os.path.isdir(PGO_DIR):
+            try:
+                import pgo_activity
+                _pgo_callee_activity = pgo_activity.activity(PGO_DIR, GEN)[0]
+            except Exception as e:  # (a PGO run of another tree: the text's order)
+                print('localize_native: no PGO order for the closures (%s)' % e)
+        # renut-ultimate (2026-12-10, game-code idea 117; docs/game-code-ideas.md): the PGO run's gaps filled from the
+        # last counted PC run (tools/hot_insns.py's out/hot_entries.json: how often each function the copies hold was
+        # entered). The profile is of an older build: 30 roots the PC run entered held no activity in it (sub_8227A280:
+        # 23 million entries in 420 s), so ideas 95 and 98 passed them by. A function with no activity gets its entries
+        # times the median activity per entry of the functions that have both. RENUT_LOCALIZE_ACTIVITY_FILL=0: as before.
+        if ACTIVITY_FILL and _pgo_callee_activity and os.path.isfile(HOT_ENTRIES_JSON):
+            try:
+                entries = json.load(open(HOT_ENTRIES_JSON))
+                both = sorted(_pgo_callee_activity[f] / n for f, n in entries.items()
+                              if n > 0 and _pgo_callee_activity.get(f, 0) > 0)
+                if both:
+                    ratio = both[len(both) // 2]
+                    for f, n in entries.items():
+                        if n > 0 and _pgo_callee_activity.get(f, 0) <= 0:
+                            _pgo_callee_activity[f] = max(1, int(ratio * n))
+                            ACTIVITY_FILL_STATS[0] += 1
+            except (OSError, ValueError):
+                pass
+    return _pgo_callee_activity
 
 
 def closure_of(index, hooks, root, max_lines, max_member):
@@ -1211,7 +1835,16 @@ def closure_of(index, hooks, root, max_lines, max_member):
     left_out = {}
     total = index.funcs[root]['lines']
     memo = {}
-    for written in index.funcs[root]['callees']:
+    callees = list(index.funcs[root]['callees'])
+    # renut-ultimate (2026-12-09, game-code idea 95; docs/game-code-ideas.md): the closure's budget spent on the busiest
+    # callees first (their activity in the PGO run, pgo-inplace/), not in the order the root's text calls them: a cold
+    # callee early in a function took lines a hot one further down then lacked (64 of the 75 hot roots with both had a
+    # real-call callee busier than one of their members). Only the order of the choice; the members are copies as
+    # before. RENUT_LOCALIZE_CLOSURE_PGO=0: the text's order.
+    act = pgo_callee_activity()
+    if act:
+        callees.sort(key=lambda w: -act.get(base_name(w), 0))
+    for written in callees:
         b = base_name(written)
         if b in members:
             continue
@@ -1221,16 +1854,34 @@ def closure_of(index, hooks, root, max_lines, max_member):
         tree = None
         if why is None:
             tree = closed_tree(index, hooks, b, max_member, memo)
+            # renut-ultimate (2026-12-09, game-code idea 98): a callee at least a quarter as busy as its root in the PGO
+            # run may bring a tree of up to HOT_MEMBER_FACTOR times the member cap (the closure's own cap still holds;
+            # 162 refusals were "its call tree is over N lines"). RENUT_LOCALIZE_HOT_MEMBER_FACTOR=1: the cap as before.
+            if (isinstance(tree, str) and tree.startswith('its call tree is over') and HOT_MEMBER_FACTOR > 1 and act
+                    and act.get(b, 0) * 4 >= act.get(root, 0) > 0):
+                tree = closed_tree(index, hooks, b, max_member * HOT_MEMBER_FACTOR, {})
+                if not isinstance(tree, str):
+                    HOT_MEMBER_STATS[0] += 1
             if isinstance(tree, str):
                 why = tree
-            elif root in tree:
+            elif root in tree and not CALL_BACK:
                 why = 'it calls back'
+            elif root in tree:
+                CALL_BACK_STATS[0] += 1  # game-code idea 136
         if why is None:
             extra = [m for m in tree if m not in members]
             size = sum(index.funcs[m]['lines'] for m in extra)
-            if total + size > max_lines:
+            # renut-ultimate (2026-12-10, game-code idea 142; docs/game-code-ideas.md): a callee at least a quarter as
+            # busy as its root in the PGO run (idea 98's measure) may take the closure up to HOT_CLOSURE_FACTOR times its
+            # line budget (sub_8279F0B0's closure was full when it reached sub_827A5D58, 0.30 % of the arc activity).
+            # Only an inlining decision. RENUT_LOCALIZE_HOT_CLOSURE_FACTOR=1: the budget as before.
+            busy = act and act.get(b, 0) * 4 >= act.get(root, 0) > 0
+            if total + size > max_lines and not (busy and HOT_CLOSURE_FACTOR > 1 and
+                                                 total + size <= max_lines * HOT_CLOSURE_FACTOR):
                 why = 'the closure is full'
             else:
+                if total + size > max_lines:
+                    HOT_CLOSURE_STATS[0] += 1
                 members.extend(extra)
                 total += size
         if why is not None:
@@ -1350,6 +2001,75 @@ MERGED = [0, 0, 0]  # stvlx / stvrx pairs, stvewx quads, headers with either
 # blur-nx (2026-11-11): the stvewx lane as tools/vec_lane_index.py writes it, and the indexed form MS_QUAD matches.
 LANE_FORM = re.compile(r'REX_LANE_U32\((\w+), 3 - \(\(ea & 0xF\) >> 2\)\)')
 IDX_FORM = re.compile(r'(?<![\w.])(\w+)\.u32\[3 - \(\(ea & 0xF\) >> 2\)\]')
+# renut-ultimate (2026-12-09, game-code idea 57; blur-nx's VS-16): the merged pair's 16 bytes [ea, ea + 16) lie in
+# page(ea) or the page after, and Renut counts page P + 1 as written when card P is zero (render/draw.cpp's
+# PagesCleanImpl reads a range's cards from the page before its first): REX_CARD(ea) alone marks them. The stvrx's own
+# card (ea + 16) added nothing. RENUT_MERGED_STORE_ONE_CARD=0: both cards, as before.
+MERGED_ONE_CARD = os.environ.get('RENUT_MERGED_STORE_ONE_CARD', '1') != '0'
+# renut-ultimate (2026-12-09, game-code idea 20): a copy's root written with BANJO_HOT_ROOT_SPEC (always inline into its
+# in-place hook through Entry: app/src/cpu/banjo_hot_guest.h) when nothing in its closure reaches it again; its Native
+# then calls the generated function's symbol. RENUT_LOCALIZE_ROOT_SPEC=0: plain `static` as before.
+ROOT_SPEC = os.environ.get('RENUT_LOCALIZE_ROOT_SPEC', '1') != '0'
+ROOT_IN_SYMBOL = [0]
+RESULTS_LIVE_OUT = os.environ.get('RENUT_LOCALIZE_RESULTS_LIVE_OUT', '1') != '0'  # game-code idea 51
+EXIT_ABI_CR = os.environ.get('RENUT_LOCALIZE_EXIT_ABI_CR', '1') != '0'  # game-code idea 68
+# renut-ultimate (2026-12-09, game-code idea 89; docs/game-code-ideas.md): the CR fields and CTR by tools/reg_liveness.py's
+# LiveOut and call-site masks, for every function (idea 68 covered those entered through a pointer only): a return
+# writes back, and a direct call hands over, only those a caller or the callee reads. RENUT_LOCALIZE_CR_CTR=0: kept.
+CR_CTR_LIVE = os.environ.get('RENUT_LOCALIZE_CR_CTR', '1') != '0'
+OPEN_CALL_SYNCS = os.environ.get('RENUT_LOCALIZE_OPEN_CALL_SYNCS', '1') != '0'  # game-code idea 69
+OPEN_SYNC_STATS = [0]
+# game-code idea 81: after a real direct call of a function tools/r1_preserve.py's strict proof shows returning with
+# r1 as it was (out/cpu_aggressive_proofs/strict, made right before the copies by tools/post_codegen.py), r1 is not
+# loaded back: the copy handed its r1 over (or had not changed it), so ctx.r1 is the copy's own value again. Not a
+# function with a hook (the hook's code is not the proof's), not an indirect call. RENUT_LOCALIZE_R1_KEEP=0: reloaded.
+R1_KEEP = os.environ.get('RENUT_LOCALIZE_R1_KEEP', '1') != '0'
+R1_PROOF = os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'strict', 'r1_preserve.json')
+# renut-ultimate (2026-12-10, game-code idea 111; docs/game-code-ideas.md): the proof made under the generated code's
+# own assumption instead (r1_preserve.py --indirect-preserve, made before the copies by post_codegen.py): an
+# indirect call, an import or a hook returns with r1 unchanged. Every generated function already runs on it on the
+# Switch (REX_R1_ASSUMED() is empty there; PC verify builds check each such call, REX_R1_CHECK: 670 million checked,
+# none differed, in b2verify); the strict proof took 13,705 functions, the assumed one 36,470. It cannot be checked
+# statically as idea 93's was: 239 functions reached through pointers move r1 (exception funclets and the like,
+# which the dispatcher, not a call, enters). The guard compares a copy's stack stores with the original's, which
+# reloads. RENUT_LOCALIZE_R1_ASSUMED=0: the strict proof.
+R1_PROOF_ASSUMED = os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'assumed_early', 'r1_preserve.json')
+if os.environ.get('RENUT_LOCALIZE_R1_ASSUMED', '1') != '0' and os.path.isfile(R1_PROOF_ASSUMED):
+    R1_PROOF = R1_PROOF_ASSUMED
+R1_KEEP_STATS = [0]
+_r1_preserving = None
+
+
+def r1_preserving():
+    global _r1_preserving
+    if _r1_preserving is None:
+        try:
+            _r1_preserving = frozenset(json.load(open(R1_PROOF))['preserving'])
+        except (OSError, ValueError, KeyError, TypeError):
+            _r1_preserving = frozenset()
+    return _r1_preserving
+
+
+# game-code idea 80: the busiest copies of a PGO run (pgo-inplace/, tools/pgo_activity.py) all in shard 0, so the
+# code that runs most lies together in one object's .text.hot instead of among twelve. RENUT_LOCALIZE_PGO_SHARD=N:
+# how many (0: the size balance alone, as before).
+PGO_SHARD = int(os.environ.get('RENUT_LOCALIZE_PGO_SHARD', '96'))
+PGO_DIR = os.path.join(ROOT, 'pgo-inplace')
+EXIT_ABI_CR_REGS = ('ctr', 'xer', 'cr0', 'cr1', 'cr5', 'cr6', 'cr7')
+MEMBER_LOCALS = os.environ.get('RENUT_LOCALIZE_MEMBER_LOCALS', '1') != '0'  # game-code idea 58
+MEMBER_LOCALS_STATS = [0, 0, 0]  # functions, registers made their own locals, (idea 137) call sites in loops
+# renut-ultimate (2026-12-10, game-code idea 137; docs/game-code-ideas.md): a member's only call site inside a loop
+# counts as two for the rule above, so a register the member needs and its caller keeps no local for becomes the
+# caller's own local (one load at entry) instead of a temporary loaded from ctx and stored back on every way round the
+# loop. Only the choice of locals. RENUT_LOCALIZE_MEMBER_LOCALS_LOOPS=0: by the count of call sites alone.
+MEMBER_LOCALS_LOOPS = os.environ.get('RENUT_LOCALIZE_MEMBER_LOCALS_LOOPS', '1') != '0'
+# renut-ultimate (2026-12-09, game-code idea 11; blur-nx's VS-17): a member taking its registers by reference takes its
+# caller's card run by reference too (u32& rex_card_run): no run of its own, no flush at its returns and its end, so
+# its stores continue the caller's run (the caller flushes at its own calls that can synchronise, fences, atomics and
+# returns, as for its own stores). Each such call ended a run and marked a card. RENUT_LOCALIZE_SHARED_CARD_RUN=0:
+# a run of its own as before.
+SHARED_RUN = os.environ.get('RENUT_LOCALIZE_SHARED_CARD_RUN', '1') != '0'
+SHARED_RUN_STATS = [0]
 
 
 def merge_vector_stores(text):
@@ -1359,11 +2079,12 @@ def merge_vector_stores(text):
     def pair(m):
         counts[0] += 1
         i, e1, e2, v = m.group('i', 'e1', 'e2', 'v')
+        second_card = '' if MERGED_ONE_CARD else ' REX_CARD(ea + 16u);'  # game-code idea 57
         orig = m.group(0)
         return (f'#if !defined(SASRT_HOT_MERGED_STORES_OFF)\n'
                 f'{i}if (uint32_t({e2}) == uint32_t({e1}) + 16u && ::banjo::hand::detail::Straight(uint32_t({e1}), 16u)) [[likely]] {{\n'
                 f'{i}\tea = {e1};\n'
-                f'{i}\tif (s.Note((u32)(ea), 16u)) {{ simde_mm_storeu_si128((simde__m128i*)REX_RAW_ADDR(ea), REX_BSWAP128(simde_mm_load_si128((simde__m128i*){v}.u8))); REX_CARD(ea); REX_CARD(ea + 16u); }}\n'
+                f'{i}\tif (s.Note((u32)(ea), 16u)) {{ simde_mm_storeu_si128((simde__m128i*)REX_RAW_ADDR(ea), REX_BSWAP128(simde_mm_load_si128((simde__m128i*){v}.u8))); REX_CARD(ea);{second_card} }}\n'
                 f'{i}\tif (s.Stopped()) return;\n'
                 f'{i}\tea = {e2};\n'
                 f'{i}}} else {{\n#endif\n'
@@ -1629,10 +2350,18 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
     why = fits(index, hooks, root)
     if why:
         sys.exit(f'localize_native: {root} cannot be a copy: {why}')
-    if hooks.replaced(root):
+    # Port 686 (prototype-nx, 2026-11-29; there as `off`, here the option `replaced`, so that `off` keeps its meaning of a
+    # hook that starts switched off): a `replaced` line names a function a hand-written native replaces (an app hook, a
+    # REX_HOOK_RAW in app/src), so it may be mentioned by app sources; its copy stays only for its callers' closures, and
+    # its hook starts off. Without `replaced` a mentioned function still stops the run.
+    if hooks.replaced(root) and not opts.get('replaced'):
         sys.exit(f'localize_native: {root} is mentioned by an app or SDK source: a hook may replace it already')
     max_lines = int(opts.get('closure', 6000))
     members, left_out = closure_of(index, hooks, root, max_lines, int(opts.get('member', 1200)))
+    for callee_, why_ in left_out.items():  # (2026-12-09: the closures' refusals by reason, for the batch's report)
+        key_ = re.sub(r'\d+', 'N', re.sub(r'sub_[0-9A-F]{8}', 'X', why_))
+        CLOSURE_WHY[key_] = CLOSURE_WHY.get(key_, 0) + 1
+        CLOSURE_LEFT.append((root, callee_, why_))  # (2026-12-10: out/closure_left.json, for weighing them)
     member_set = set(members)
     externs = set()
     stats = {'calls_closed': 0, 'calls_open': 0, 'synced': []}
@@ -1641,8 +2370,10 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
         """(what the callee and everything under it mention, what they can change, is it a copy of this header)."""
         written_name = m.group(1)
         b = base_name(written_name) if written_name else None
-        if b in member_set:
+        if b in member_set and not (CALL_BACK and b == members[0]):
             return reach.of(b) + (True,)
+        # (game-code idea 136: a call back into the root stays a real call of its symbol, sub_ROOT, which runs this same
+        # copy: the root's own function is inlined into that symbol in place, so it cannot be called recursively)
         if written_name is not None:
             return reach.of(written_name) + (False,)
         if m.group(0).startswith('ppc_trap('):
@@ -1656,6 +2387,8 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
         """blur-nx (2026-11-16, CG-11): can a call of this function (or anything under it) synchronise with another
         thread? True when unsure (a cycle while it is being decided, a function outside the index)."""
         b = base_name(name) or name
+        if NO_FLUSH_IMPORTS_ON and name.startswith('__imp__') and b in NO_FLUSH_IMPORTS:
+            return False  # game-code idea 140
         if b in sync_memo:
             return sync_memo[b]
         sync_memo[b] = True
@@ -1666,7 +2399,7 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
             return True
         for _, l in index.body(b):
             if ATOMIC_LOAD.match(l) or ATOMIC_CAS.match(l) or ATOMIC_FENCE.match(l) or 'storeFromGuest' in l or \
-                    '__imp__' in l or 'REX_CALL_INDIRECT' in l or 'ppc_trap(' in l:
+                    syncing_import(l) or 'REX_CALL_INDIRECT' in l or 'ppc_trap(' in l or 'REX_MM_' in l:  # (135, 140)
                 return True
         result = any(call_syncs(c) for c in f['callees'])
         sync_memo[b] = result
@@ -1689,37 +2422,85 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
         # the context, every one of them is handed over and taken back (one only its own callees use may be dirty).
         if me in member_refs:
             my_regs = member_refs[me]
-            my_written = member_refs[me]
+            if MEMBER_ENTRY_DIRTY:
+                # renut-ultimate (2026-12-10, game-code idea 125; docs/game-code-ideas.md): only the references that can
+                # differ from the context here: dirty in a caller at one of the member's call sites (its entry set) or
+                # changed since in the member (`here`, from dirty_sets with that entry). A reference clean at every
+                # call site equals its context register (r13, the non-volatile registers a member only passes on).
+                hs = set(my_written)
+                kept_w = [r for r in member_refs[me] if r in hs]
+                MEMBER_ENTRY_STATS[2] += len(member_refs[me]) - len(kept_w)
+                my_written = kept_w
+            else:
+                my_written = member_refs[me]
         if closed and b in member_refs:
             # The member reads and writes the caller's locals directly: no hand-over through the context. A register the
             # caller does not keep in a local goes through a temporary from the context (current there: nothing caches it).
             mine = set(my_regs)
             pre, post, args = '', '', []
+            skip_mask = 0  # game-code idea 104: the call site's mask, when the callee is the one tools/reg_liveness.py saw
+            after_mask = None
+            if site is not None:
+                fm = re.match(r'^(?:__imp__)?sub_([0-9A-F]{8})$', me)
+                bm = re.match(r'^sub_([0-9A-F]{8})$', b)
+                row = reg_liveness()['sites'].get(int(fm.group(1), 16), {}).get(site) if (fm and bm) else None
+                if row and row[0] == int(bm.group(1), 16):
+                    skip_mask = row[1]
+                    after_mask = row[2]  # (game-code idea 138; None from an older file)
+            unloaded = MEMBER_TEMPS_STATS[1]
             for r in member_refs[b]:
                 if r in mine:
                     args.append('l_' + r)
                 else:
-                    pre += f'{type_of(r)} t_{r} = ctx.{r}; '
+                    before_r, after_r = member_temp(r, type_of(r), change is ALL or r in change, skip_mask,
+                                                   after_mask)
+                    pre += before_r
+                    post += after_r
                     args.append('t_' + r)
-                    if change is ALL or r in change:
-                        post += f'ctx.{r} = t_{r}; '
+            if MEMBER_TEMPS_STATS[1] > unloaded:
+                MEMBER_TEMPS_STATS[0] += 1
+            if b in refs_ctx:  # game-code idea 122: the unknown in its tree reads and changes the rest through ctx
+                rest_out = [r for r in my_written if r not in member_refs[b]]
+                rest_in = [r for r in my_regs if r not in member_refs[b]]
+                # (the call site's mask, as idea 106's: a register the tree does not read before writing it and
+                # nothing reads after the call is not stored; its reload is dead then)
+                if skip_mask:
+                    rest_out = [r for r in rest_out if reg_bit(r) is None or not (skip_mask >> reg_bit(r) & 1)]
+                pre = ''.join(f'ctx.{r} = l_{r}; ' for r in rest_out) + pre
+                post += ''.join(f'l_{r} = ctx.{r}; ' for r in rest_in)
+                REFS_WITH_CTX_STATS[1] += 1
             stats['calls_closed'] += 1
             MEMBER_REFS_STATS[0] += 1
             flush = CARD_FLUSH if call_syncs(b) else ''
+            if SHARED_RUN and CARD_RUNS:
+                args.append('rex_card_run')  # game-code idea 11: the member continues this run
+                SHARED_RUN_STATS[0] += 1
+                # renut-ultimate (2026-12-10, game-code idea 123; docs/game-code-ideas.md): no flush in front: the member
+                # continues this run, and every place in its tree that can tell another thread flushes it first (a real,
+                # hook, import or context-form call that can synchronise, a fence; a compare-and-swap marks its page
+                # itself). The flush before the call marked the page of the caller's last stores at every call of a
+                # member whose rarely run part can synchronise (the bit reader's refill: idea 122 made such members
+                # take references). RENUT_LOCALIZE_MEMBER_RUN_FLUSH=1: the flush in front, as before.
+                if not MEMBER_RUN_FLUSH and flush:
+                    flush = ''
+                    MEMBER_RUN_FLUSH_STATS[0] += 1
             return ('{ ' + pre + flush + 'f_%s(ctx, base, s%s); ' % (b, ''.join(', ' + x for x in args)) + post +
                     'if (s.Stopped()) return; }')
         out_regs = my_written if mention is ALL else [r for r in my_written if r in mention]
         # sasrt-nx (2026-11-12, stage 1; port 121): a real call's hand-over without what the callee does not read before
         # writing it and nothing reads after the call (tools/reg_liveness.py; the callee must be the one it saw).
-        if not closed and site is not None and written_name:
+        # Game-code idea 106 (2026-12-10): the same at a member's call in the context form and at a hand native's (with
+        # its generated fallback): the copy, the native and the fallback read what the guest callee reads.
+        if (not closed or CLOSED_CALL_LIVENESS) and site is not None and written_name:
             mm = re.match(r'^(?:__imp__)?sub_([0-9A-F]{8})$', written_name)
             fm = re.match(r'^(?:__imp__)?sub_([0-9A-F]{8})$', me)
             row = reg_liveness()['sites'].get(int(fm.group(1), 16), {}).get(site) if (mm and fm) else None
             if row and row[0] == int(mm.group(1), 16):
                 kept = [r for r in out_regs if reg_bit(r) is None or not (row[1] >> reg_bit(r) & 1)]
                 if len(kept) < len(out_regs):
-                    CALL_SKIPPED[0] += 1
-                    CALL_SKIPPED[1] += len(out_regs) - len(kept)
+                    k = 4 if closed else 0
+                    CALL_SKIPPED[k] += 1
+                    CALL_SKIPPED[k + 1] += len(out_regs) - len(kept)
                     out_regs = kept
         # sasrt-nx (2026-11-12, stage 1d; port 121): an indirect call (or a promoted call's fallback) without the scratch
         # vector registers dead after it (a function reached through a pointer reads none of them on entry).
@@ -1737,6 +2518,9 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
         # PowerPC ABI's non-volatile registers are taken as the callee left them, i.e. as they were: not reloaded. Only
         # a callee that breaks the ABI (hand-written assembly) tells; the guard then sees this copy's write-back of the
         # register differ from the original's. BLUR_LOCALIZE_ABI_TRUST=0: every register the callee can change, as before.
+        if R1_KEEP and not closed and b and 'r1' in in_regs and b in r1_preserving() and not hooks.replaced(b):
+            in_regs = [r for r in in_regs if r != 'r1']  # game-code idea 81
+            R1_KEEP_STATS[0] += 1
         if ABI_TRUST and not closed:
             kept_in = [r for r in in_regs if r not in NONVOLATILE]
             if len(kept_in) < len(in_regs):
@@ -1764,7 +2548,16 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
             flush = CARD_FLUSH if call_syncs(b) else ''
             return '{ ' + before + flush + 'f_%s(ctx, base, s); if (s.Stopped()) return;' % b + after + ' }'
         stats['calls_open'] += 1
-        return '{ if (s.Open()) return; ' + before + CARD_FLUSH + m.group(0) + after + ' }'
+        # renut-ultimate (2026-12-09, game-code idea 69; docs/game-code-ideas.md): blur-nx's CG-11 rule (above) for a
+        # real call too. A direct call of a generated function whose tree cannot tell another thread about stores (no
+        # fence, atomic, kernel import, indirect or unknown call, hook: call_syncs) leaves the pending card run as it is;
+        # this copy's next flush marks the page before Renut can read it. Its own stores mark their pages themselves.
+        # An indirect call, or one call_syncs is unsure of, flushes as before. RENUT_LOCALIZE_OPEN_CALL_SYNCS=0: always.
+        open_flush = CARD_FLUSH
+        if OPEN_CALL_SYNCS and CARD_FLUSH and written_name and b and not call_syncs(b):
+            open_flush = ''
+            OPEN_SYNC_STATS[0] += 1
+        return '{ if (s.Open()) return; ' + before + open_flush + m.group(0) + after + ' }'
 
     # Callee copies the compiler must inline into their callers: then a guest call inside the copy is no call at all,
     # the registers handed over through the context are forwarded (the context is `restrict`: the store before the
@@ -1777,7 +2570,7 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
         for l in (text for _, text in index.body(name)):
             for m in CALL.finditer(l):
                 b = base_name(m.group(1)) if m.group(1) else None
-                if b in member_set:
+                if b in member_set and not (CALL_BACK and b == members[0]):  # (idea 136: a real call)
                     calls_to[b] += 1
                     callees_of[name].add(b)
 
@@ -1797,6 +2590,19 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
               (funcs[m]['lines'] <= inline_limit or calls_to[m] == 1) and inline_limit > 0}
     # The generated copy of a function with a hand-written native only runs when the native declines: out of line and
     # cold (inlined, it took registers away from the hand-written path: every call then saved five pairs of them).
+    # renut-ultimate (2026-12-10, game-code idea 127; docs/game-code-ideas.md): a member the last counted PC run entered
+    # at least HOT_INLINE_MIN times (tools/hot_insns.py's out/hot_entries.json) is inlined at up to HOT_INLINE_SITES call
+    # sites when it has at most HOT_INLINE_FACTOR times the inline limit's lines: it then takes its caller's registers
+    # by reference instead of a context hand-over both ways at every call (b5count: sub_8278B2B8 and sub_8278B190, two
+    # promoted targets of sub_827A5B00, 19 million entries each out of line, each call storing and loading r1 and r3-r10).
+    # Only an inlining decision (the statements are the same). RENUT_LOCALIZE_HOT_INLINE=0: off.
+    if HOT_INLINE and inline_limit > 0 and hot_entries():
+        for m in members[1:]:
+            if (m not in forced and hot_entries().get(m, 0) >= HOT_INLINE_MIN and calls_to[m] <= HOT_INLINE_SITES and
+                    funcs[m]['lines'] <= HOT_INLINE_FACTOR * inline_limit and not reaches_itself(m)):
+                forced.add(m)
+                HOT_INLINE_STATS[0] += 1
+                HOT_INLINE_STATS[1] += calls_to[m]
     forced -= {h for h in hand if not hand[h].get('prefetch')}  # pokersmash-nx: a prefetch native's copy always runs
     # sasrt-nx (2026-11-11, port 74; its idea 34): a constant argument reaches a callee only when the compiler inlines
     # it (IPA-CP cannot follow the context: sasrt-nx's batch NRO had 1 .constprop clone among the copies). The members
@@ -1825,6 +2631,70 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                             CONST_ARG_FORCED[0] += 1
                             break
 
+    # (2026-12-11, the batch 1 fix: the inlined size of each emitted function held to INLINED_CAP; see its definition)
+    if INLINED_CAP > 0 and forced:
+        calls_from = {}
+        for name in members:
+            k_ = {}
+            for l in (text for _, text in index.body(name)):
+                for m in CALL.finditer(l):
+                    b = base_name(m.group(1)) if m.group(1) else None
+                    if b in member_set and not (CALL_BACK and b == members[0]):
+                        k_[b] = k_.get(b, 0) + 1
+            calls_from[name] = sorted(k_.items())
+
+        def inlined_sizes():
+            size = {}
+
+            def sz(f):
+                if f not in size:
+                    size[f] = funcs[f]['lines']  # (the forced members never reach themselves: no cycle to follow)
+                    size[f] = funcs[f]['lines'] + sum(k * sz(b) for b, k in calls_from.get(f, ()) if b in forced)
+                return size[f]
+            return sz
+
+        def copies_in(f):
+            # how many copies of each forced member the inlined body of f holds
+            order, seen = [], set()
+
+            def walk(g):
+                seen.add(g)
+                for b, _ in calls_from.get(g, ()):
+                    if b in forced and b not in seen:
+                        walk(b)
+                order.append(g)
+            walk(f)
+            mult = {f: 1}
+            for g in reversed(order):
+                for b, k in calls_from.get(g, ()):
+                    if b in forced:
+                        mult[b] = mult.get(b, 0) + mult.get(g, 0) * k
+            return mult
+
+        sz = inlined_sizes()
+        emitted_ = [members[0]] + [m for m in members[1:] if m not in forced]
+        before_ = max(sz(f) for f in emitted_)
+        capped_ = False
+        for _ in range(len(members)):
+            sz = inlined_sizes()
+            emitted_ = [members[0]] + [m for m in members[1:] if m not in forced]
+            worst = max(emitted_, key=sz)
+            if sz(worst) <= INLINED_CAP:
+                break
+            mult = copies_in(worst)
+            cands = [((mult[b] - 1) * sz(b), b) for b in mult if b in forced and mult[b] > 1]
+            if not cands:
+                break
+            _, b = max(cands)
+            forced.discard(b)
+            INLINED_CAP_STATS[1] += 1
+            capped_ = True
+        if capped_:
+            sz = inlined_sizes()
+            INLINED_CAP_STATS[0] += 1
+            INLINED_CAP_STATS[2] += before_
+            INLINED_CAP_STATS[3] += max(sz(f) for f in [members[0]] + [m for m in members[1:] if m not in forced])
+
     # ssasr-nx (2026-11-27, loads batch; the user: "Pass guest registers in host registers"; census M13): a member the
     # compiler must inline takes the registers its whole call tree mentions by reference, bound to its caller's locals,
     # instead of the caller handing them over through the context and taking them back, and the member loading them at
@@ -1840,6 +2710,8 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
     natives_calls = {c for m in members if m in hand
                      if not (MEMBER_REFS_NATIVES and m in GENERATED_NATIVES)  # M19: theirs by reference too
                      for c in (hand[m].get('calls') or ())}
+    refs_ctx = {}  # game-code idea 122: member -> what its own functions change (its references' changes)
+    member_set_ = set(members)
     if MEMBER_REFS and (root not in hand or MEMBER_REFS_HAND):
         for mb in members[1:]:
             if mb in forced and mb not in hand and mb not in natives_calls:
@@ -1847,6 +2719,24 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                 if mention_b is not ALL and change_b is not ALL and len(mention_b) <= 64:
                     member_refs[mb] = sorted(mention_b, key=order)
                     why = 'by reference'
+                elif REFS_WITH_CTX and (mention_b is ALL or change_b is ALL):
+                    # game-code idea 122: what its own functions in the closure mention and change
+                    seen_, todo_, own_m, own_c = set(), [mb], set(), set()
+                    while todo_:
+                        f_ = todo_.pop()
+                        if f_ in seen_ or f_ not in funcs:
+                            continue
+                        seen_.add(f_)
+                        own_m |= set(funcs[f_]['regs'])
+                        own_c |= set(funcs[f_]['written'])
+                        todo_.extend(c_ for c_ in callees_of.get(f_, ()) if c_ in member_set_)
+                    if len(own_m) <= 64:
+                        member_refs[mb] = sorted(own_m, key=order)
+                        refs_ctx[mb] = set(own_c)
+                        REFS_WITH_CTX_STATS[0] += 1
+                        why = 'by reference, the unknown at its calls (idea 122)'
+                    else:
+                        why = 'over 64 registers'
                 else:
                     why = ('mentions or changes everything' if mention_b is ALL or change_b is ALL else
                            'over 64 registers')
@@ -1856,22 +2746,126 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
             MEMBER_REFS_WHY[why] = MEMBER_REFS_WHY.get(why, 0) + 1
         MEMBER_REFS_STATS[1] += len(member_refs)
 
+    # renut-ultimate (2026-12-09, game-code idea 58; docs/game-code-ideas.md): a function that keeps its registers itself
+    # (the root, or a member in the context form) took a register a by-reference member needs and it does not keep
+    # through a temporary at each such call (`PPCRegister t_r7 = ctx.r7; ... ctx.r7 = t_r7;`: a load and maybe a store,
+    # 16 bytes for a vector register). Needed at two or more of its call sites, the register becomes one of its own
+    # locals instead (loaded once at entry, synchronised with the context at real calls and returns like the rest). The
+    # same values: only where the register lives between the calls. RENUT_LOCALIZE_MEMBER_LOCALS=0: temporaries as before.
+    regs_of = {}
+    def in_loop_call(nm, b):
+        """Is a call of b in nm's body between a label and a later goto back to it (idea 137)?"""
+        ls = [l for _, l in index.body(nm)]
+        labels = {}
+        for i, l in enumerate(ls):
+            mm = LOOP_LABEL.match(l)
+            if mm:
+                labels.setdefault(mm.group(1), i)
+        inside = set()
+        for j, l in enumerate(ls):
+            for lab in re.findall(r'goto (loc_[0-9A-F]+);', l):
+                if lab in labels and labels[lab] < j:
+                    inside.update(range(labels[lab], j + 1))
+        pat = re.compile(r'(?<![\w])(?:__imp__)?' + re.escape(b) + r'\(ctx, base\)')
+        return any(pat.search(ls[i]) for i in inside)
+
+    if MEMBER_LOCALS and member_refs:
+        for nm in members:
+            if nm in member_refs:
+                continue  # its registers are its caller's (references)
+            own = set(funcs[nm]['regs'])
+            body_text = '\n'.join(l for _, l in index.body(nm))
+            need = {}
+            for b in callees_of[nm]:
+                if b not in member_refs:
+                    continue
+                sites = len(re.findall(r'(?<![\w])(?:__imp__)?' + re.escape(b) + r'\(ctx, base\)', body_text))
+                if MEMBER_LOCALS_LOOPS and sites == 1 and in_loop_call(nm, b):
+                    sites = 2  # game-code idea 137: one call site inside a loop counts as two
+                    MEMBER_LOCALS_STATS[2] += 1
+                for r in member_refs[b]:
+                    if r not in own:
+                        need[r] = need.get(r, 0) + sites
+            extra = [r for r, n in need.items() if n >= 2]
+            if extra:
+                regs_of[nm] = sorted(set(funcs[nm]['regs']) | set(extra), key=order)
+                MEMBER_LOCALS_STATS[0] += 1
+                MEMBER_LOCALS_STATS[1] += len(extra)
+
     declarations = []
     dead_out = set()  # port 74, its idea 37: (member, register) write-backs LiveOut leaves out
     # Blocks: straight runs of statements. A block starts at a function's first statement, at every label and after
     # every statement that can leave (a jump, a return, the end of a switch). The Counting policy counts their
     # entries; the map says which lines of this header and of the generated file each block holds.
+    member_after = (site_after_union(index, members, set(members))  # game-code idea 119
+                    if MEMBER_SITE_KEEP and CALL_LIVENESS and reg_liveness()['sites'] else {})
     blocks = 0
     entry_block = {}
+    block_insns = {}  # game-code idea 113: block -> {(function, guest instruction)}
     block_of_line = []  # (text, block or None) for every line of the function bodies, in order
     original_lines = {}
-    for name in members:
+    # renut-ultimate (2026-12-10, game-code idea 125; docs/game-code-ideas.md): a by-reference member starts its dirty
+    # set from its callers' (the union of what is dirty in a caller at each of its call sites, and every register a
+    # caller passes through a temporary): a reference clean at every call site equals its context register, so the
+    # member's real calls (an indirect call, a promoted call's fallback, an import, a hook) need not store it. Each
+    # member stored every reference its call could reach (r13, the non-volatile registers it only passes on). The
+    # functions in an order that puts every caller first; a member on a cycle of calls keeps every reference dirty.
+    # RENUT_LOCALIZE_MEMBER_ENTRY_DIRTY=0: every reference stored, as before.
+    topo = members
+    entry_dirty = {}
+    cyclic = set()
+    if MEMBER_ENTRY_DIRTY and member_refs:
+        indeg = {m_: 0 for m_ in members}
+        for nm in members:
+            for b_ in callees_of.get(nm, ()):
+                if b_ in indeg and b_ != nm and b_ != members[0]:  # (idea 136: a call back into the root)
+                    indeg[b_] += 1
+                elif b_ == nm:
+                    cyclic.add(nm)
+        ready = [m_ for m_ in members if indeg[m_] == 0]
+        topo = []
+        while ready:
+            nm = ready.pop(0)
+            topo.append(nm)
+            for b_ in sorted(callees_of.get(nm, ())):
+                if b_ in indeg and b_ != nm and b_ != members[0]:
+                    indeg[b_] -= 1
+                    if indeg[b_] == 0:
+                        ready.append(b_)
+        placed = set(topo)
+        cyclic |= {m_ for m_ in members if m_ not in placed}
+        topo += [m_ for m_ in members if m_ not in placed]
+    for name in topo:
         numbered = index.body(name)
         lines = [l for _, l in numbered]
         text = '\n'.join(lines)
-        regs = funcs[name]['regs']
-        written = funcs[name]['written']
+        regs = regs_of.get(name, funcs[name]['regs'])  # game-code idea 58
+        cold = set()  # game-code idea 113: registers left in ctx here
+        if COLD_REGS and name not in member_refs and hot_insns().get(name):
+            cold = cold_registers(name, numbered, regs, hot_insns()[name], member_refs,
+                                  insn_of_line(os.path.join(GEN, funcs[name]['file'])))
+            if cold:
+                regs = [r for r in regs if r not in cold]
+                COLD_STATS[0] += 1
+                COLD_STATS[1] += len(cold)
+        shared_run = SHARED_RUN and CARD_RUNS and name in member_refs  # game-code idea 11
+        written = [r for r in funcs[name]['written'] if r not in cold]
         keep_out = live_out_keep(name)  # port 74, its idea 37
+        if (keep_out is not None and name != root and name not in member_refs and
+                member_after.get(name) is not None):  # game-code idea 119: its call sites in this closure
+            mask_ = member_after[name]
+
+            def keep_out(r, k_=keep_out, m_=mask_):
+                if not k_(r):
+                    return False
+                if r in ('r1', 'r2', 'r13'):
+                    return True
+                b_ = reg_bit(r)
+                return True if b_ is None else bool(m_ >> b_ & 1)
+            narrowed = sum(1 for r in written if live_out_keep(name)(r) and not keep_out(r))
+            if narrowed:
+                MEMBER_SITE_STATS[0] += 1
+                MEMBER_SITE_STATS[1] += narrowed
         if keep_out is not None:
             dead_out.update((name, r) for r in written if not keep_out(r))
         for m in PROMOTED.finditer(text):
@@ -1886,12 +2880,45 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
             out = []
             for m in CALL.finditer(l):
                 b_ = base_name(m.group(1)) if m.group(1) else None
-                if b_ in member_refs:  # (SSASR_MEMBER_REFS: what it changes in this function's locals is dirty after it)
+                if b_ in refs_ctx:  # game-code idea 122: the rest goes through the context around the call
+                    out.append(('refs', refs_ctx[b_] & set(regs)))
+                    out.append(('refsctx', set(member_refs[b_])))
+                elif b_ in member_refs:  # (SSASR_MEMBER_REFS: what it changes in this function's locals is dirty after it)
                     out.append(('refs', set(reach.of(b_)[1]) & set(regs)))
                 else:
                     out.append(call_reach(m)[0])
             return out
-        dirty, writes, dirty_end = dirty_sets(name, lines, mentions_of)
+        entry = frozenset()
+        dregs = regs
+        if MEMBER_ENTRY_DIRTY and name in member_refs:  # game-code idea 125
+            dregs = member_refs[name]
+            entry = (frozenset(entry_dirty[name]) if name in entry_dirty and name not in cyclic else
+                     frozenset(member_refs[name]))
+            MEMBER_ENTRY_STATS[0] += 1
+            MEMBER_ENTRY_STATS[1] += len(member_refs[name]) - len(entry)
+        dirty, writes, dirty_end = dirty_sets(name, lines, lambda l, r_=dregs: mentions_of(l, regs=r_), entry=entry)
+        outs = dirty_sets.outs
+        if cold:  # game-code idea 113: never a local, never dirty
+            dirty = [None if d is None else frozenset(d - cold) for d in dirty]
+            writes = [set(w) - cold for w in writes]
+            dirty_end = None if dirty_end is None else frozenset(dirty_end - cold)
+            outs = [None if d is None else frozenset(d - cold) for d in outs]
+        if MEMBER_ENTRY_DIRTY and member_refs:  # game-code idea 125: this function's share of its members' entry sets
+            caller_regs = set(member_refs[name]) if name in member_refs else set(regs)
+            for at_, l_ in enumerate(lines):
+                for m_ in CALL.finditer(l_):
+                    b_ = base_name(m_.group(1)) if m_.group(1) else None
+                    if b_ in member_refs:
+                        refs_b = set(member_refs[b_])
+                        h_ = refs_b if dirty[at_] is None else set(dirty[at_] | writes[at_])
+                        entry_dirty.setdefault(b_, set()).update((h_ & refs_b) | (refs_b - caller_regs))
+        ret_at, ret_edges = ({}, {})
+        if SHARED_RETURNS and name not in member_refs:
+            ret_at, ret_edges = shared_returns(lines, dirty, writes, outs)
+            if ret_at:
+                SHARED_RETURN_STATS[0] += len(ret_at)
+        joins = call_joins(lines, dirty, writes, outs) if CALL_JOINS and name not in member_refs else {}
+        body_at = {}  # (idea 120) line -> (first, last) of its entries in body
         # sasrt-nx (2026-11-12, stage 1; port 121): the guest instruction index of each generated line (reg_liveness.py)
         raw = index.files.get(funcs[name]['file']) or []
         a0 = funcs[name]['at'][0]
@@ -1916,9 +2943,25 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                 # What can be dirty when this statement's call or return runs (an unreached statement: everything).
                 here = sorted(written if dirty[at] is None else (dirty[at] | writes[at]), key=order)
                 sync_out = ''.join(f'ctx.{r} = l_{r}; ' for r in here)
+                # renut-ultimate (2026-12-09, found by the PC guard in game-code batch 1): a call and a return on one line
+                # (the generator's `REX_MUSTTAIL return f(ctx, base);`, which untail() makes `{ f(ctx, base); return; }`):
+                # the return also writes back what a member taking registers by reference changed in that call, which
+                # dirty_sets() makes dirty only after the line. sub_824AB7E0's tail call into its member sub_824B5AC0
+                # returned without the member's r3 (copy 0x831580D0, original 1). RENUT_LOCALIZE_TAIL_REFS=0: as before.
+                here_ret = here
+                if TAIL_REFS and RETURN.search(untail(l)) and CALL.search(l):
+                    extra = set()
+                    for mention in mentions_of(l):
+                        if isinstance(mention, tuple) and mention and mention[0] == 'refs':
+                            extra |= mention[1]
+                    if extra - set(here):
+                        here_ret = sorted(set(here) | extra, key=order)
+                        TAIL_REFS_STATS[0] += 1
+                if at in ret_at:  # game-code idea 118: what every edge left dirty, and what the block writes
+                    here_ret = sorted(ret_at[at], key=order)
                 # (Port 74, its idea 37: a return writes back only what a caller can read; a call still gets `here`.)
-                sync_ret = (sync_out if keep_out is None else
-                            ''.join(f'ctx.{r} = l_{r}; ' for r in here if keep_out(r)))
+                sync_ret = (''.join(f'ctx.{r} = l_{r}; ' for r in here_ret) if keep_out is None else
+                            ''.join(f'ctx.{r} = l_{r}; ' for r in here_ret if keep_out(r)))
                 if name in member_refs:
                     sync_ret = ''  # (SSASR_MEMBER_REFS: its registers are its caller's locals)
                 if localized:
@@ -1929,7 +2972,8 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                         body.append((l, block))
                         body.append((f'\ts.Hit({block});', block))
                         for stmt in PREFETCH_RULES.get(name, {}).get(l.strip()[:-1], ()):
-                            body.append(('\t' + REG.sub(lambda m: 'l_' + m.group(1), stmt), block))  # M-19
+                            body.append(('\t' + REG.sub(lambda m: m.group(0) if m.group(1) in cold else
+                                                         'l_' + m.group(1), stmt), block))  # M-19 (idea 113)
                             LOOP_STATS[2] += 1
                         file_lines[number] = block
                         continue
@@ -1939,6 +2983,11 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                         pending = False
                         body.append((f'\ts.Hit({block});', block))
                     file_lines[number] = block
+                    # (game-code idea 113: the guest instruction of the line, for tools/hot_insns.py; the generated
+                    # file's line numbers move in later steps, the instruction numbers do not)
+                    k_ = node_at[number - 1 - a0] if 0 <= number - 1 - a0 < len(node_at) else None
+                    if k_ is not None:
+                        block_insns.setdefault(block, set()).add((name, k_))
                     if l.startswith('\tswitch ('):
                         in_switch = True
                     elif in_switch and l == '\t}':
@@ -1946,7 +2995,7 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                         pending = True
                     if not in_switch and (GOTO.search(l) or RETURN.search(l)):
                         pending = True
-                    l = REG.sub(lambda m: 'l_' + m.group(1), l)
+                    l = REG.sub(lambda m: m.group(0) if m.group(1) in cold else 'l_' + m.group(1), l)  # (idea 113)
                 if localized and at in counted_barriers:
                     LOOP_STATS[1] += 1  # port 74, its idea 60: a straight counted loop's barrier left out of the running form
                     continue
@@ -1955,14 +3004,57 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                 site = node_at[number - 1 - a0] if 0 <= number - 1 - a0 < len(node_at) else None  # port 121
                 l = untail(l)  # port 623: a tail call as a call and a return
                 l = CALL.sub(lambda m: call_text(m, name, regs, here, localized, site), l)
-                if localized and (sync_ret or CARD_FLUSH):
+                ret_flush = '' if shared_run else CARD_FLUSH  # game-code idea 11: the caller's run
+                if localized and (sync_ret or ret_flush):
                     # Braces: the generated code also writes a return as the body of a one-line `if`. (Port 74: only
                     # the live write-backs, its idea 37, and the pending card run flushed, its idea 39.)
                     l = RETURN.sub(lambda m: m.group(0) if 'if (s.' in l[max(0, m.start() - 24):m.start()]
-                                   else '{ ' + sync_ret + CARD_FLUSH + 'return; }', l)
+                                   else '{ ' + sync_ret + ret_flush + 'return; }', l)
+                if localized and at in joins:  # game-code idea 120: stores only some edges need, onto those edges
+                    lab_, edges_, bw_ = joins[at]
+                    common_ = frozenset.intersection(*[e for _, e in edges_])
+                    union_ = frozenset.union(*[e for _, e in edges_])
+                    stored_ = set(re.findall(r'ctx\.(\w+) = l_\1; ', l))
+                    move_ = {r for r in stored_ if r in union_ and r not in common_ and r not in bw_}
+                    if move_ and all(e_[0] in body_at for e_, _ in edges_):
+                        for r in move_:
+                            l = l.replace(f'ctx.{r} = l_{r}; ', '')
+                        CALL_JOIN_STATS[0] += 1
+                        for (ep, lab), regs_ in edges_:
+                            st_ = ''.join(f'ctx.{r} = l_{r}; ' for r in sorted(move_ & regs_, key=order))
+                            if not st_:
+                                continue
+                            CALL_JOIN_STATS[1] += len(move_ & regs_)
+                            first_, last_ = body_at[ep]
+                            if lab is None:
+                                t_, b_ = body[last_]
+                                body[last_] = (t_ + ' ' + st_.strip(), b_)
+                            else:
+                                t_, b_ = body[first_]
+                                body[first_] = (re.sub(r'\bgoto %s;' % re.escape(lab), '{ ' + st_ + 'goto %s; }' % lab,
+                                                       t_), b_)
+                fall_wb = ''
+                if localized and ret_edges:  # game-code idea 118: an edge's own write-backs before it enters the block
+                    for (ep, lab), regs_ in ret_edges.items():
+                        if ep != at:
+                            continue
+                        wb = ''.join(f'ctx.{r} = l_{r}; ' for r in sorted(regs_, key=order)
+                                     if keep_out is None or keep_out(r))
+                        if not wb:
+                            continue
+                        SHARED_RETURN_STATS[1] += 1
+                        if lab is None:
+                            fall_wb = wb
+                        else:
+                            l = re.sub(r'\bgoto %s;' % re.escape(lab), '{ ' + wb + 'goto %s; }' % lab, l)
+                first_entry = len(body)
                 body.append((l, block))
                 if stores:
                     body.append(('\tif (s.Stopped()) return;', block))
+                if fall_wb:
+                    body.append(('\t' + fall_wb.strip(), block))
+                if localized:
+                    body_at[at] = (first_entry, len(body) - 1)  # (idea 120)
                 if localized and PREFETCH and at in in_loop:
                     mc = CHASE.match(l)
                     if mc:
@@ -1971,14 +3063,19 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
             if localized:
                 how = ('[[gnu::always_inline]] static inline' if name in forced
                        else '[[gnu::noinline, gnu::cold]] static' if name in hand and not hand[name].get('prefetch')
+                       # game-code idea 20: the root inline into its Native in place (banjo_hot_guest.h)
+                       else 'BANJO_HOT_ROOT_SPEC static' if (ROOT_SPEC and name == root and name not in hand and
+                                                             not reaches_itself(name))
                        else 'static')
                 refs_params = ''.join(f', {type_of(r)}& l_{r}' for r in member_refs.get(name, ()))  # SSASR_MEMBER_REFS
+                if shared_run:
+                    refs_params += ', u32& rex_card_run'  # game-code idea 11
                 head = (f'template <class S>\n{how} '
                         f'void f_{name}(PPCContext& __restrict ctx, uint8_t* base, [[maybe_unused]] S& s{refs_params})')
                 declarations.append(head + ';')
                 block_of_line.append((head.split('\n')[0], None))
                 block_of_line.append((head.split('\n')[1] + ' {', entry_block[name]))
-                if CARD_RUNS:
+                if CARD_RUNS and not shared_run:
                     block_of_line.append(('\tREX_CARD_RUN_DECL', entry_block[name]))  # port 74, its idea 39
                 for r in (regs if name not in member_refs else ()):  # (SSASR_MEMBER_REFS: parameters instead)
                     block_of_line.append((f'\t{type_of(r)} l_{r} = ctx.{r};', entry_block[name]))
@@ -1990,7 +3087,7 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                     end = []  # (SSASR_MEMBER_REFS: nothing to write back)
                 if end and not (numbered and ONLY_RETURN.match(numbered[-1][1])):
                     block_of_line.append(('\t' + ' '.join(f'ctx.{r} = l_{r};' for r in end), block))
-                if CARD_RUNS and not (numbered and ONLY_RETURN.match(numbered[-1][1])):
+                if CARD_RUNS and not shared_run and not (numbered and ONLY_RETURN.match(numbered[-1][1])):
                     block_of_line.append(('\tREX_CARD_FLUSH();', block))  # port 74, its idea 39: the function's end
                 block_of_line.append(('}', block))
                 block_of_line.append(('', None))
@@ -2050,9 +3147,26 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
     root_keep = live_out_keep(root)
     if root_keep is not None:
         skip |= {r for m in members for r in funcs[m]['written'] if not root_keep(r)}
+        # renut-ultimate (2026-12-10, found by the batch's poison run b3poison): every register dead after the root,
+        # whoever writes it. sub_8278B2B8's original called a copy (poison on: it fills its dead-after-return registers
+        # with garbage) that left r4 poisoned, which nothing reads after the root either; the copy, where that callee is
+        # an inlined member, kept r4's input, and the guard compared r4 because no member writes it. Dead values cannot
+        # matter; the poison runs test the claims themselves. RENUT_GUARD_SKIP_ALL_DEAD=0: as before.
+        if GUARD_SKIP_ALL_DEAD:
+            skip |= {r for r in GUARD_REGS if not root_keep(r)}
     LIVE_OUT_DROPPED[0] += sum(1 for m, _ in dead_out if m in members)
     entry = (f'if (!{native_call(hand[root])}(ctx, base, s)) f_{root}(ctx, base, s);'
              if root in hand else f'f_{root}(ctx, base, s);')
+    # Game-code idea 20: when the root is written with BANJO_HOT_ROOT_SPEC (always inline in place), the in-place hook
+    # calls Entry, so the generated function's symbol is the copy's body; Native, which other copies call directly,
+    # calls that symbol (one body, no `b` in front of it). GCC would not inline a large Native into the tiny hook
+    # (its large-function growth limit) and left the hook a `b` to Native instead.
+    native_body = '  ::banjo::hot::Fast s;\n  ' + entry
+    if ROOT_SPEC and root not in hand and not reaches_itself(root):
+        externs.add(root)
+        native_body = ('#if BANJO_HOT_ROOT_IN_SYMBOL  // game-code idea 20: the body is the generated function\'s symbol\n'
+                       f'  ::{root}(ctx, base);\n#else\n{native_body}\n#endif')
+        ROOT_IN_SYMBOL[0] += 1
     # blur-nx (2026-11-16): the guest calls of the natives that make any (hand.txt calls=), after the declarations.
     for m in hand_members:
         if hand[m].get('calls'):
@@ -2076,6 +3190,12 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
 #ifndef BANJO_HOT_NATIVE_SPEC  // port 81: app/src/cpu/banjo_hot_guest.h's (SASRT_HOT_IN_PLACE), when included first
 #define BANJO_HOT_NATIVE_SPEC [[gnu::noinline]]
 #endif
+#ifndef BANJO_HOT_ROOT_SPEC  // game-code idea 20: app/src/cpu/banjo_hot_guest.h's (in place), when included first
+#define BANJO_HOT_ROOT_SPEC
+#endif
+#ifndef BANJO_HOT_ROOT_IN_SYMBOL  // game-code idea 20: app/src/cpu/banjo_hot_guest.h's (in place)
+#define BANJO_HOT_ROOT_IN_SYMBOL 0
+#endif
 
 {"".join(f"REX_EXTERN({c});" + chr(10) for c in sorted(externs))}
 namespace banjo::hot::n_{rid} {{
@@ -2089,6 +3209,10 @@ inline std::atomic<uint64_t> g_hits[{blocks}];  // banjo_hot_count
 inline constexpr ::banjo::hot::RegSkip kSkip = {skip_literal(skip)};
 
 BANJO_HOT_NATIVE_SPEC inline void Native(PPCContext& ctx, uint8_t* base) {{
+{native_body}
+}}
+// The in-place hook's call (app/src/cpu/banjo_hot_guest.h, BANJO_HOT_ENTRY_HEADERS): the copy's body, inline there.
+[[gnu::always_inline]] inline void Entry(PPCContext& ctx, uint8_t* base) {{
   ::banjo::hot::Fast s;
   {entry}
 }}
@@ -2105,9 +3229,10 @@ inline void NativeCounted(PPCContext& ctx, uint8_t* base) {{
     for k, (_, block) in enumerate(block_of_line):
         if block is not None:
             header_lines[len(top) + k + 1] = block
-    for k, l in enumerate(bottom):  # the entry function: with the root's first block
-        if l.startswith('BANJO_HOT_NATIVE_SPEC inline void Native('):  # port 81 (sasrt-nx's in-place copies)
-            for j in range(4):
+    for k, l in enumerate(bottom):  # the entry functions: with the root's first block
+        if (l.startswith('BANJO_HOT_NATIVE_SPEC inline void Native(') or  # port 81 (sasrt-nx's in-place copies)
+                l.startswith('[[gnu::always_inline]] inline void Entry(')):  # game-code idea 20
+            for j in range(next(j for j in range(k, len(bottom)) if bottom[j] == '}') - k + 1):
                 header_lines[len(top) + len(block_of_line) + k + j + 1] = entry_block[root]
     header = '\n'.join(top + [l for l, _ in block_of_line] + bottom)
     # Port 74 (its idea 57): the merged vector stores (merge_vector_stores above). The line numbers of blocks.json
@@ -2135,7 +3260,8 @@ inline void NativeCounted(PPCContext& ctx, uint8_t* base) {{
         open(path, 'w', encoding='utf-8', newline='\n').write(header)
     open(os.path.join(out_dir, f'n_{rid}.blocks.json'), 'w', encoding='utf-8').write(
         json.dumps({'root': root, 'id': rid, 'members': members, 'blocks': blocks, 'entry': entry_block,
-                    'header': header_lines, 'original': original_lines}))
+                    'header': header_lines, 'original': original_lines,
+                    'insns': {str(b): sorted([f, k] for f, k in v) for b, v in block_insns.items()}}))
     if not quiet:
         print(f'{root}: {len(funcs[root]["regs"])} registers, closure {len(members)} functions '
               f'({sum(funcs[m]["lines"] for m in members)} lines), calls {stats["calls_closed"]} to copies + '
@@ -2152,7 +3278,7 @@ def key_of(root, opts):
 
 
 def default_of(opts):
-    if opts.get('off'):
+    if opts.get('off') or opts.get('replaced'):
         return 'false'
     if opts.get('onemode'):
         return 'BANJO_HOT_ONE_MODE_ON'
@@ -2179,9 +3305,23 @@ def write_list(entries, out_dir, bulk=()):
                    f'{slot}, "{desc}")')
     # The bulk list over the shards: the largest headers first, each to the shard with the fewest bytes so far.
     shards = [[0, []] for _ in range(SHARDS)]
-    for root, opts, what in sorted(bulk, key=lambda e: -os.path.getsize(os.path.join(out_dir, f'n_{identifier(e[0])}.h'))):
+    # Game-code idea 80: the PGO run's busiest copies first, all into shard 0 (in the order of their activity).
+    pinned = []
+    if PGO_SHARD > 0 and SHARDS > 1 and os.path.isdir(PGO_DIR):
+        try:
+            import pgo_activity
+            act, _, _ = pgo_activity.activity(PGO_DIR, GEN)
+            pinned = [e for e in sorted(bulk, key=lambda e: -act.get(e[0], 0)) if act.get(e[0], 0) > 0][:PGO_SHARD]
+        except (OSError, ValueError):
+            pinned = []
+    pinned_roots = {e[0] for e in pinned}
+    rest = sorted((e for e in bulk if e[0] not in pinned_roots),
+                  key=lambda e: -os.path.getsize(os.path.join(out_dir, f'n_{identifier(e[0])}.h')))
+    if pinned:
+        print(f'localize_native: the {len(pinned)} busiest copies of the PGO run in shard 0 (game-code idea 80)')
+    for k_order, (root, opts, what) in enumerate(pinned + rest):
         rid = identifier(root)
-        shard = min(shards, key=lambda s: s[0])
+        shard = shards[0] if k_order < len(pinned) else min(shards, key=lambda s: s[0])
         shard[0] += os.path.getsize(os.path.join(out_dir, f'n_{rid}.h'))
         desc = ('Bulk localized copy of %s: %s' % (root, what)).replace('\\', '/').replace('"', "'")
         shard[1] += [f'#include "n_{rid}.h"',
@@ -2280,7 +3420,10 @@ def main():
               'out: no copy and no hook of their own, their native only inside their callers\' copies); give each a '
               'localized.txt line')
     # A bulk function is a native too: its copy touches no more than its original (and it is not an app hook).
-    hooks = Hooks([e[0] for e in entries] + [e[0] for e in bulk])
+    # Port 686 (prototype-nx, 2026-11-29): a `replaced` line is no native: the function's hook is the app's hand-written
+    # one (REX_HOOK_RAW in app/src). Counting it as a native hid that hook from the copies of its callers, which then
+    # called the generated original straight past the hook.
+    hooks = Hooks([e[0] for e in entries if not e[1].get('replaced')] + [e[0] for e in bulk])
     # ilomilo-nx's trap (2026-11-25; renut-ultimate port 291): a bulk entry an app or SDK source names (a hook, most
     # likely) got a shard copy beside the hook, and the PC link failed with "duplicate symbol" (ilomilo's hand-made
     # list had Renut's hooked sub_8220F0A8). switch_hot_bulk.py leaves such addresses out when it writes the list; a
@@ -2343,7 +3486,9 @@ def main():
         print(f'localize_native: {LIVE_OUT_DROPPED[0]} return write-backs left out by LiveOut (idea 37)')
         print(f'localize_native: {CALL_SKIPPED[1]} register stores left out of {CALL_SKIPPED[0]} real calls (their '
               f'hand-overs) (stage 1, tools/reg_liveness.py; data {"used" if reg_liveness()["sites"] else "NOT available"}); '
-              f'{CALL_SKIPPED[3]} scratch vector stores left out of {CALL_SKIPPED[2]} indirect calls (stage 1d)')
+              f'{CALL_SKIPPED[3]} scratch vector stores left out of {CALL_SKIPPED[2]} indirect calls (stage 1d); '
+              f'{CALL_SKIPPED[5]} left out of {CALL_SKIPPED[4]} member / native calls (game-code idea 106'
+              f'{"" if CLOSED_CALL_LIVENESS else ": OFF"})')
         print(f'localize_native: {LOOP_STATS[0]} pointer-chase prefetches (idea 52), {LOOP_STATS[1]} counted loops\' '
               f'barriers left out (idea 60), {LOOP_STATS[2]} hand-named prefetches (M-19, prefetch_rules.txt)')
         print(f'localize_native: {CONST_ARG_FORCED[0]} members with a constant argument forced inline (idea 34)')
@@ -2354,6 +3499,18 @@ def main():
         if MEMBER_REFS_WHY:
             print('localize_native: members (each header counted): ' +
                   ', '.join(f'{k} {v}' for k, v in sorted(MEMBER_REFS_WHY.items(), key=lambda t: -t[1])))
+        print(f'localize_native: {SHARED_RUN_STATS[0]} member calls continue their caller\'s card run (game-code '
+              f'idea 11{"" if SHARED_RUN else ": OFF"})')
+        print(f'localize_native: {R1_KEEP_STATS[0]} real calls after which r1 is not loaded back (the callee proven to '
+              f'preserve it; game-code idea 81{"" if R1_KEEP else ": OFF"})')
+        print(f'localize_native: {OPEN_SYNC_STATS[0]} real calls without a card flush before them (their callee cannot '
+              f'synchronise; game-code idea 69{"" if OPEN_CALL_SYNCS else ": OFF"})')
+        print(f'localize_native: {ROOT_IN_SYMBOL[0]} copies with their body in the generated function\'s symbol '
+              f'(in place; game-code idea 20{"" if ROOT_SPEC else ": OFF"})')
+        print(f'localize_native: {MEMBER_LOCALS_STATS[1]} registers made their own locals in {MEMBER_LOCALS_STATS[0]} '
+              f'functions instead of temporaries at member calls (game-code idea 58{"" if MEMBER_LOCALS else ": OFF"})')
+        print(f'localize_native: {MEMBER_LOCALS_STATS[2]} single member call sites inside loops counted as two '
+              f'(game-code idea 137{"" if MEMBER_LOCALS_LOOPS else ": OFF"})')
         # Port 74 (its idea 39; sasrt-nx's batch 2 audit, finding 2): the shards turn the card runs on only for copies
         # written with them (app/src/cpu/banjo_hot_prelude.h reads this header).
         opt = os.path.join(a.out, 'banjo_hot_options.h')
@@ -2361,7 +3518,9 @@ def main():
                 '#pragma once\n' + ('#define REX_CARD_RUNS_GENERATED 1\n' if CARD_RUNS else '')
                 # sasrt-nx (2026-11-11, port 81; machine copies in place): the copies' entry is
                 # BANJO_HOT_NATIVE_SPEC (app/src/cpu/banjo_hot_guest.h tells an in-place build of older headers).
-                + '#define BANJO_HOT_NATIVE_SPEC_HEADERS 1\n')
+                + '#define BANJO_HOT_NATIVE_SPEC_HEADERS 1\n'
+                # game-code idea 20: every header has Entry (the in-place hook's call).
+                + '#define BANJO_HOT_ENTRY_HEADERS 1\n')
         if not os.path.exists(opt) or open(opt, encoding='utf-8').read() != text:
             with open(opt, 'w', encoding='utf-8', newline='\n') as f:
                 f.write(text)
@@ -2372,6 +3531,47 @@ def main():
                f'offset register 16 throughout: no run-time offset test)' if MERGED_LOADS_ON else 'off'))
         print(f'localize_native: {len(entries)} copies in {shown(a.out)}'
               + (f'; bulk: {len(made)} copies in {SHARDS} shards' if a.bulk else ''))
+        print(f'localize_native: {HOT_MEMBER_STATS[0]} busy callees brought trees over the member cap (game-code idea 98)')
+        print('localize_native: direct callees left out of their root\'s closure, by reason: ' +
+              '; '.join('%s %d' % (k, v) for k, v in sorted(CLOSURE_WHY.items(), key=lambda kv: -kv[1])[:12]))
+        print(f'localize_native: {ACTIVITY_FILL_STATS[0]} functions without PGO activity given the counted run entries '
+              f'(game-code idea 117{"" if ACTIVITY_FILL else ": OFF"})')
+        print(f'localize_native: {MEMBER_SITE_STATS[1]} write-back registers left out of {MEMBER_SITE_STATS[0]} member '
+              f'copies by their call sites in the closure (game-code idea 119{"" if MEMBER_SITE_KEEP else ": OFF"})')
+        print(f'localize_native: {HOT_CLOSURE_STATS[0]} busy callees taken past a full closure budget '
+              f'(game-code idea 142{": OFF" if HOT_CLOSURE_FACTOR <= 1 else ""})')
+        print(f'localize_native: {CALL_BACK_STATS[0]} callees that call their root back joined its closure '
+              f'(game-code idea 136{": OFF" if not CALL_BACK else ""})')
+        print(f'localize_native: {MMIO_STATS[0]} MMIO accesses in the copies, the guard stopping in front '
+              f'(game-code idea 135{": OFF" if not MMIO_COPIES else ""})')
+        print(f'localize_native: {HOT_INLINE_STATS[0]} busy members inlined at {HOT_INLINE_STATS[1]} call sites '
+              f'(game-code idea 127{": OFF" if not HOT_INLINE else ""})')
+        print(f'localize_native: {INLINED_CAP_STATS[0]} headers over {INLINED_CAP} inlined lines kept '
+              f'{INLINED_CAP_STATS[1]} members out of line (their largest function {INLINED_CAP_STATS[2]} -> '
+              f'{INLINED_CAP_STATS[3]} lines in all; the batch 1 fix{": OFF" if INLINED_CAP <= 0 else ""})')
+        print(f'localize_native: {MEMBER_ENTRY_STATS[1]} references clean on entry in {MEMBER_ENTRY_STATS[0]} members, '
+              f'{MEMBER_ENTRY_STATS[2]} hand-over stores left out of their real calls (game-code idea 125'
+              f'{": OFF" if not MEMBER_ENTRY_DIRTY else ""})')
+        print(f'localize_native: {MEMBER_RUN_FLUSH_STATS[0]} calls of members sharing the card run without a flush in front '
+              f'(game-code idea 123{": OFF" if MEMBER_RUN_FLUSH else ""})')
+        print(f'localize_native: {CALL_JOIN_STATS[1]} hand-over stores moved onto the edges of {CALL_JOIN_STATS[0]} joins '
+              f'before a call (game-code idea 120{"" if CALL_JOINS else ": OFF"})')
+        print(f'localize_native: {SHARED_RETURN_STATS[0]} shared exits write back per edge, {SHARED_RETURN_STATS[1]} edges '
+              f'with their own write-backs (game-code idea 118{"" if SHARED_RETURNS else ": OFF"})')
+        print(f'localize_native: {COLD_STATS[1]} registers left in ctx in {COLD_STATS[0]} functions, named only by guest '
+              f'instructions the counted run did not execute (game-code idea 113'
+              f'{"" if COLD_REGS and hot_insns() else ": OFF" if not COLD_REGS else ": no out/hot_insns.json"})')
+        try:  # (2026-12-10: each refusal, to weigh them by the PGO run's activity)
+            json.dump(CLOSURE_LEFT, open(os.path.join(ROOT, 'out', 'closure_left.json'), 'w'))
+        except OSError:
+            pass
+        print(f'localize_native: {MEMBER_TEMPS_STATS[1]} of {MEMBER_TEMPS_STATS[2]} by-reference member temporaries at '
+              f'{MEMBER_TEMPS_STATS[0]} calls neither loaded nor stored back (game-code idea 104'
+              f'{"" if MEMBER_TEMPS_LIVE else ": OFF"})')
+        print(f'localize_native: {MEMBER_TEMPS_STATS[3]} changed temporaries not stored back, dead after the call '
+              f'(game-code idea 138{"" if TEMP_DEAD_STORE else ": OFF"})')
+        print(f'localize_native: {TAIL_REFS_STATS[0]} returns on a call\'s line write back what its by-reference '
+              f'member changed (2026-12-09 guard fix{"" if TAIL_REFS else ": OFF"})')
         if skipped:
             print(f'localize_native: bulk: {len(skipped)} left out:\n    ' + '\n    '.join(skipped))
         return

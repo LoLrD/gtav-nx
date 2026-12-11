@@ -62,7 +62,12 @@ def main():
     ap.add_argument('--image', default=os.path.join(ROOT, 'out', 'renut_image.bin'))
     ap.add_argument('--gen', default=os.path.join(ROOT, 'app', 'generated'))
     ap.add_argument('--overrides', default=os.path.join(ROOT, 'app', 'overrides.toml'))
+    # street12-nx (2026-11-28): --base, the load address of a game's other module (fifadllzf.xex.dll 82300000).
+    ap.add_argument('--base', default='82000000', type=lambda s: int(s, 16),
+                    help='load address of the image dump (hex; port 692)')
     a = ap.parse_args()
+    global BASE
+    BASE = a.base
 
     d = open(a.image, 'rb').read()
     secs = sections(d)

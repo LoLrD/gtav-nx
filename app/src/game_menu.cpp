@@ -55,6 +55,12 @@ int RexSwitchApplyFourCoreMode(int on);  // threading_switch.cpp: the forwarder'
 // blur-nx (2026-11-18): the menu's colour and font, both at once (the font: the atlas made again between frames).
 REXCVAR_DEFINE_STRING(menu_color, "Green", "UI",
                       "The game menu's colour: Green, Yellow, Red, Blue, Purple, Pink, Orange, White or Rainbow");
+// Port 700 (Street12-NX v0.91.0, 2026-11-28, GPL-3.0): the console's shared fonts can be left alone. An emulator without the
+// system archives (Ryujinx with keys and no firmware) throws at the first pl request and the run ends; with this off the menu
+// uses its own font only (System falls back to Roboto, no merged glyphs). On: as before.
+REXCVAR_DEFINE_BOOL(menu_shared_fonts, true, "UI",
+                    "The game menu takes the console's shared fonts (System, and the CJK / Cyrillic glyphs merged into "
+                    "the others). false: its own fonts only (an emulator without the system archives)");
 REXCVAR_DEFINE_STRING(menu_font, "System", "UI",
                       "The game menu's font: System (the console's own), Pixel (the debug overlay's ProggyTiny), "
                       "Roboto, Karla or Cousine. The menu changes it at once (the ImGui drawer's RequestFontRebuild)");
@@ -738,8 +744,10 @@ void AddGameMenuFonts(ImFontAtlas* atlas) {
     sizes[0] = 20.0f, sizes[1] = 30.0f, sizes[2] = 17.0f, sizes[3] = 25.0f;
   }
 #if REX_PLATFORM_SWITCH
-  plInitialize(0 /* PlServiceType_User */);  // for the shared fonts (System, and the merged ones)
-  if (!data) {  // System (the default): the console's shared font
+  const bool shared_fonts = REXCVAR_GET(menu_shared_fonts);  // port 700
+  if (shared_fonts)
+    plInitialize(0 /* PlServiceType_User */);  // for the shared fonts (System, and the merged ones)
+  if (!data && shared_fonts) {  // System (the default): the console's shared font
     BlurPlFontData font{};
     if (plGetSharedFontByType(&font, 0 /* PlSharedFontType_Standard */) == 0 && font.address && font.size) {
       data = font.address;
@@ -759,6 +767,8 @@ void AddGameMenuFonts(ImFontAtlas* atlas) {
     ImFont* f = atlas->AddFontFromMemoryTTF(bytes, size, px, &config, kRanges);
 #if REX_PLATFORM_SWITCH
     for (int type : {0 /* Standard */, 4 /* KO */, 1 /* ChineseSimplified */, 3 /* ChineseTraditional */}) {
+      if (!REXCVAR_GET(menu_shared_fonts))  // port 700
+        break;
       BlurPlFontData shared{};
       if (plGetSharedFontByType(&shared, type) != 0 || !shared.address || !shared.size || shared.address == data)
         continue;

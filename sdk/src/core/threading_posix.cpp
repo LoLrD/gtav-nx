@@ -107,6 +107,12 @@ REXCVAR_DEFINE_BOOL(thread_event_address_wait, true, "Threading",
                     "directly, a manual-reset Set every blocked thread (the 360's semantics). false = the condition "
                     "variable, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(thread_condition_lock_spin, 64, "Threading",
+                     "Port 674 (prototype-nx, 2026-12-04): tries of a condition's taken mutex (an event's, a semaphore's, "
+                     "a mutant's) before blocking in the kernel, a CPU yield hint between tries; the same exclusion, only "
+                     "how a taken lock is waited for changes. 0 = block at once, as before")
+    .range(0, 1024)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(thread_semaphore_address_wait, false, "Threading",
                     "blur-nx (the Renut audit's #10; the Switch, with thread_event_address_wait): a thread blocked on a "
                     "semaphore sleeps on an address as an event's does (port 65), and a release hands each unit to a "
@@ -510,6 +516,27 @@ struct WakePoint {
   }
 };
 
+
+// prototype-nx (2026-12-04, run51: 5.6 % of main's time and 2 % of Main XThread's blocked in pthread_mutex_lock inside
+// a semaphore's Release, the job queues' semaphores): a condition's mutex is held for a few loads and stores, so a lock
+// that finds it taken tries again a bounded number of times (a CPU yield hint between tries) before the kernel's
+// arbitration, which costs a system call on each side. The same exclusion: only how a taken lock is waited for changes.
+[[gnu::always_inline]] inline void LockConditionMutex(std::unique_lock<std::mutex>& lock) {
+  if (lock.try_lock()) [[likely]]
+    return;
+  static const int32_t tries = REXCVAR_GET(thread_condition_lock_spin);
+  for (int32_t i = 0; i < tries; ++i) {
+#if defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#elif defined(__x86_64__)
+    __builtin_ia32_pause();
+#endif
+    if (lock.try_lock())
+      return;
+  }
+  lock.lock();
+}
+
 class PosixConditionBase {
  public:
   PosixConditionBase() {
@@ -625,7 +652,8 @@ class PosixConditionBase {
     }
     std::unique_lock<std::mutex> lock(mutex_, std::adopt_lock);
 #else
-    std::unique_lock<std::mutex> lock(mutex_);
+    std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
+    LockConditionMutex(lock);
 #endif
     if (predicate()) {
       executed = true;
@@ -940,7 +968,8 @@ class PosixCondition<Event> : public PosixConditionBase {
     if (AddressWaitOn()) {
       int32_t wake;
       {
-        auto lock = std::unique_lock<std::mutex>(mutex_);
+        auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+        LockConditionMutex(lock);
         wake = address_.SetLocked(manual_reset_, signal_);
       }
       if (wake) {
@@ -954,7 +983,8 @@ class PosixCondition<Event> : public PosixConditionBase {
 #endif
     uint32_t waiters;
     {
-      auto lock = std::unique_lock<std::mutex>(mutex_);
+      auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+      LockConditionMutex(lock);
       signal_ = true;
       waiters = cond_waiters_;
     }
@@ -966,7 +996,8 @@ class PosixCondition<Event> : public PosixConditionBase {
   }
 
   void Reset() {
-    auto lock = std::unique_lock<std::mutex>(mutex_);
+    auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+    LockConditionMutex(lock);
     signal_ = false;
   }
 
@@ -1160,7 +1191,8 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     if (AddressWaitOn()) {
       int32_t wake = 0;
       {
-        auto lock = std::unique_lock<std::mutex>(mutex_);
+        auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+        LockConditionMutex(lock);
         if (release_count > maximum_count_ - count_) {
           return false;
         }
@@ -1183,7 +1215,8 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
       return true;
     }
 #endif
-    auto lock = std::unique_lock<std::mutex>(mutex_);
+    auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+    LockConditionMutex(lock);
     if (release_count > maximum_count_ - count_) {
       return false;
     }
@@ -1385,7 +1418,8 @@ class PosixCondition<Mutant> : public PosixConditionBase {
     if (owner_ == std::this_thread::get_id() && count_ > 0) {
       bool released = false;
       {
-        auto lock = std::unique_lock<std::mutex>(mutex_);
+        auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+        LockConditionMutex(lock);
         --count_;
         // Free to be acquired by another thread
         released = count_ == 0;

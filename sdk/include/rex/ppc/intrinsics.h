@@ -420,6 +420,13 @@ inline simde__m128i simde_mm_vslo(simde__m128i a, simde__m128i b) {
   memset(dst, 0, sizeof(dst));
   memcpy(dst + shift_bytes, src, 16 - shift_bytes);
   return simde_mm_load_si128((simde__m128i*)dst);
+#elif (defined(__aarch64__) || defined(_M_ARM64)) && !defined(REX_VSLO_MEMCPY)
+  // Port 672 (prototype-nx, 2026-12-06; exact): one table lookup instead of a store, a variable-length memcpy (a library
+  // call) and a load. Byte j of the result is byte j - s of a, zero for j < s: j - s is then -s..-1, bit 7 set, which
+  // simde_mm_shuffle_epi8 (pshufb; NEON tbl with the index & 0x8F) gives as zero. The same bytes as the memcpy.
+  // -DREX_VSLO_MEMCPY: the memcpy form below, as before (tools/tests/vslo_vsro_model_test.py checks the index maths).
+  const simde__m128i iota = simde_mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+  return simde_mm_shuffle_epi8(a, simde_mm_sub_epi8(iota, simde_mm_set1_epi8(int8_t(shift_bytes))));
 #elif defined(__aarch64__) || defined(_M_ARM64)
   // ARM64 NEON implementation using memory for conversion
   uint8_t src[16];
@@ -451,6 +458,14 @@ inline simde__m128i simde_mm_vsro(simde__m128i a, simde__m128i b) {
   memset(dst, 0, sizeof(dst));
   memcpy(dst, src + shift_bytes, 16 - shift_bytes);
   return simde_mm_load_si128((simde__m128i*)dst);
+#elif (defined(__aarch64__) || defined(_M_ARM64)) && !defined(REX_VSLO_MEMCPY)
+  // Port 672 (prototype-nx, 2026-12-06; exact): one table lookup, as simde_mm_vslo. Byte j of the result is byte
+  // j + s of a, zero for j + s >= 16: those indices (16..30) are or-ed with the compare's 0xFF, bit 7 set, zero in the
+  // lookup. -DREX_VSLO_MEMCPY: the memcpy form below, as before.
+  const simde__m128i iota = simde_mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+  simde__m128i idx = simde_mm_add_epi8(iota, simde_mm_set1_epi8(int8_t(shift_bytes)));
+  idx = simde_mm_or_si128(idx, simde_mm_cmpgt_epi8(idx, simde_mm_set1_epi8(15)));
+  return simde_mm_shuffle_epi8(a, idx);
 #elif defined(__aarch64__) || defined(_M_ARM64)
   // ARM64 NEON implementation using memory for conversion
   uint8_t src[16];

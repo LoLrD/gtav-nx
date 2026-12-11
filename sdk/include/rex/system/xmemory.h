@@ -646,8 +646,9 @@ class Memory {
   // Per-module function dispatch table at IMAGE_BASE + IMAGE_SIZE, indexed by
   // (guest_addr - code_base) * 2. Internally locked: callers may invoke from
   // any thread.
+  // Port 690 (Street12-NX): table_base 0 = image_base + image_size (the generator may move it: PPCImageInfo).
   bool InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uint32_t image_base,
-                               uint32_t image_size);
+                               uint32_t image_size, uint32_t table_base = 0);
   bool DestroyFunctionTable(uint32_t code_base);
   // Returns false if guest_address is outside every registered module range.
   bool SetFunction(uint32_t guest_address, PPCFunc* host_function);

@@ -53,6 +53,8 @@ struct Signal {
   std::atomic<uint32_t> resets{0};
   std::atomic<uint64_t> last_set_ns{0};
   std::atomic<uint64_t> last_reset_ns{0};
+  std::atomic<uint32_t> last_set_lr{0};      // Port 678 (prototype-nx, 2026-11-28): the guest LR of the last set / release
+  std::atomic<uint32_t> last_set_thread{0};  // and its host thread (Switch: libnx's handle)
 };
 Signal g_signals[kSignals];
 
@@ -170,6 +172,12 @@ void NoteSignalSlow(uint32_t handle, uint32_t kind) {
   } else {
     e.last_set_ns.store(now, std::memory_order_relaxed);
     e.sets.fetch_add(1, std::memory_order_relaxed);
+    uint32_t callers[5] = {};
+    WaitGuestCallers(callers);
+    e.last_set_lr.store(callers[0], std::memory_order_relaxed);
+#if defined(__SWITCH__)
+    e.last_set_thread.store(threadGetCurHandle(), std::memory_order_relaxed);
+#endif
   }
 }
 
@@ -256,6 +264,8 @@ SignalView FindSignal(uint32_t handle) {
     v.resets = e.resets.load(std::memory_order_relaxed);
     v.last_set_ns = e.last_set_ns.load(std::memory_order_relaxed);
     v.last_reset_ns = e.last_reset_ns.load(std::memory_order_relaxed);
+    v.last_set_lr = e.last_set_lr.load(std::memory_order_relaxed);
+    v.last_set_thread = e.last_set_thread.load(std::memory_order_relaxed);
     break;
   }
   return v;

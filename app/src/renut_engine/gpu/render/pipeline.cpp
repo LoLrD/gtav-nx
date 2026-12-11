@@ -98,7 +98,9 @@ REXCVAR_DEFINE_STRING(renut_pipeline_list, "pipeline_list.bin", "Nuts&Bolts/Grap
 
 namespace renut::gpu {
 
-std::atomic<uint64_t> g_prebuild_epoch{0};  // pgr4-nx (2026-12-09): see PrebuildEpochLocked (pipeline.h)
+// pgr4-nx (2026-12-09): see PrebuildEpochLocked (pipeline.h). On a line of its own: the render thread reads it at every
+// fast draw, and the prebuild workers write it; in e113 it shared a line with the pipeline map (g_pipelines).
+alignas(64) std::atomic<uint64_t> g_prebuild_epoch{0};
 namespace {
 
 struct CachedPipeline {

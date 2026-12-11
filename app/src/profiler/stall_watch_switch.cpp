@@ -208,6 +208,7 @@ namespace
         snprintf(line, sizeof(line), "[stall]   guest waits blocked now: %zu; file reads so far %llu (%.1f MB), the last %.1f s ago\n",
             n, (unsigned long long)wr::FileReads(), double(wr::FileReadBytes()) / 1e6, sinceReadS);
         out += line;
+        out += wr::DescribeCritSecWaits();  // Port 678 (prototype-nx, 2026-11-28): the blocked critical sections and owners
         for (size_t i = 0; i < n; i++)
         {
             const wr::WaitView& w = g_waitViews[i];
@@ -283,6 +284,16 @@ namespace
                     snprintf(line, sizeof(line), "; set or released %u times, the last %.1f s ago, %s", s.sets,
                         nowNs > s.last_set_ns ? double(nowNs - s.last_set_ns) / 1e9 : 0.0,
                         after ? "AFTER the wait began (missed, or another waiter took it)" : "before the wait began");
+                    out += line;
+                    // Port 678 (prototype-nx, 2026-11-28): who released it last, and from where in the game
+                    char by[64] = "?";
+                    for (size_t t = 0; t < threadCount; t++)
+                        if (g_captures[t].handle == s.last_set_thread && s.last_set_thread != 0)
+                        {
+                            snprintf(by, sizeof(by), "%.47s", g_captures[t].name);
+                            break;
+                        }
+                    snprintf(line, sizeof(line), " (the last by %s, guest LR 0x%08x)", by, s.last_set_lr);
                     out += line;
                 }
                 else

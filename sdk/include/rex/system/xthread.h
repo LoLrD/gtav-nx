@@ -320,6 +320,9 @@ class XThread : public XObject {
   static bool IsInThread(XThread* other);
   static bool IsInThread();
   static XThread* GetCurrentThread();
+  // prototype-nx (2026-12-06): the guest stack's bounds (high, low) for a back-chain walk
+  uint32_t guest_stack_top() const { return stack_base_; }
+  uint32_t guest_stack_bottom() const { return stack_limit_; }
   static uint32_t GetCurrentThreadHandle();
   static uint32_t GetCurrentThreadId();
 

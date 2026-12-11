@@ -93,7 +93,17 @@ OutVertex Out(Vertex v)
 }
 #else
 typedef Vertex OutVertex;
+#if defined(BANJO_DEKO3D) && defined(RENUT_DEKO3D_RECT_CLIP_ONE)
+// Port 689 (prototype-nx, 2026-11-28; OFF, a compile-time define): uam (Mesa's nv50 back end) failed ("Error compiling
+// program: -4") on a geometry shader that reads gl_in[].gl_ClipDistance of all three vertices (Opposite below does);
+// any two compile. With RENUT_DEKO3D_RECT_CLIP_ONE this variant writes a clip distance of +1 (nothing clipped) instead of
+// the vertex shader's: a rectangle list drawn under a user clip plane is drawn whole on deko3d, the same every time. The
+// PC keeps the vertex shader's distances. Not verified on this base's console builds: turn it on only for a port whose
+// rectangle_list_gs does not compile in uam.
+Vertex Out(Vertex v) { v.clipDistance = 1.0; return v; }
+#else
 Vertex Out(Vertex v) { return v; }
+#endif
 #endif
 
 // a + b - c for every output: the corner across the diagonal a-b from c.

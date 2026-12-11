@@ -307,6 +307,18 @@ enum DrawSwitchId : uint8_t {
   kDsUserClipPlane,  // pgr4-nx (2026-12-09): rr6_user_clip_plane
   kDsClipPlaneSkip,  // pgr4-nx (2026-12-09): deadpool_clip_plane_skip
   kDsRound3Keeps,  // port 659 (renut_draw_round3_keeps)
+  kDsCullBoth,  // pgr4-nx (2026-12-09): the draw-state keys read, and sasrt_gpu_skip_cull_both's
+  kDsInertDraws,  // pgr4-nx (2026-12-09): sasrt_gpu_skip_inert_draws' gpu_round answer
+  kDsFastPrefetchesLate,  // pgr4-nx (A/B 574)
+  kDsMeshPrefetchHitLines,  // pgr4-nx (A/B 575)
+  kDsTargetWritesPrefetchOff,  // pgr4-nx (A/B 576)
+  kDsKeptHeadersPrefetch,  // pgr4-nx (A/B 580)
+  kDsTextureMemo16k,  // pgr4-nx (A/B 581)
+  kDsMeshObjects16k,  // pgr4-nx (A/B 582)
+  kDsChainFieldsSkip,  // pgr4-nx (A/B 583)
+  kDsRecordOpsInline,  // pgr4-nx (A/B 588)
+  kDsZeroStreamOnce,  // pgr4-nx (A/B 590)
+  kDsGiveBatchBig,  // pgr4-nx (A/B 592)
   kDsCount,
   // renut_draw_switch_table, set once as the render thread starts (LatchTuning); kept by the reset. pgr4-nx (A/B 551):
   // the table's last byte (192 bytes now: 127 entries filled its first two lines).
@@ -395,8 +407,11 @@ RENUT_SWITCH_HOT(DrawRound3KeepsOn, kDsRound3Keeps)
 std::filesystem::path NextToExecutable(const std::string &path);
 
 // Starts 'fn' on a thread that is never joined: a std::thread elsewhere, a pthread with 'stack_bytes' of stack on the
-// Switch (std::thread::detach throws there, and std::thread cannot choose its stack).
-void StartLongLivedThread(void (*fn)(), size_t stack_bytes);
+// Switch (std::thread::detach throws there, and std::thread cannot choose its stack). Port 680 (prototype-nx,
+// renut_thread_start_fallback): false when no thread could be made on the Switch (logged, never a throw); a caller whose
+// thread is a helper (`optional`, which no caller passes yet) goes on without it; any other caller gets the old
+// std::thread fallback after the retries and the libnx attempt, so a missing essential thread never goes unnoticed.
+bool StartLongLivedThread(void (*fn)(), size_t stack_bytes, bool optional = false);
 
 // Port 431 (Theft4-NX; renut_name_host_threads): names the calling host thread for the CPU profiler and the named
 // thread tables (switch_thread_priorities, _cores), after its own priority and core; nothing off the Switch or with the
@@ -440,7 +455,16 @@ bool UploadCached();
 [[gnu::always_inline]] inline bool StoreCardsVerifyOn() {  // pgr4-nx (A/B 548)
   return DrawSwitchValue(kDsStoreCardsVerify, [] { return Latch().store_cards_verify; });
 }
-void CountCards(uint64_t bytes, bool clean);
+// pgr4-nx (2026-12-09, the inlining pass): inline (a call at every PagesClean, 0.15 % in e105).
+extern std::atomic<uint64_t> g_cards_clean, g_cards_clean_bytes, g_cards_dirty;
+inline void CountCards(uint64_t bytes, bool clean) {
+  if (clean) {
+    g_cards_clean.store(g_cards_clean.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    g_cards_clean_bytes.store(g_cards_clean_bytes.load(std::memory_order_relaxed) + bytes, std::memory_order_relaxed);
+  } else {
+    g_cards_dirty.store(g_cards_dirty.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+  }
+}
 void CountCardsMissed(uint64_t bytes);
 // banjo-nx (2026-10-23, batch 6, banjo_renut_kick_reuse): an earlier kick's fetch copy (kind 0) or converted stream (1)
 // of this frame drawn again instead of a new one; kind 2: verify mode found its bytes stale (not used).

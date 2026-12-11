@@ -14,6 +14,7 @@ cover every level. REX_HOT_LAYOUT_OFF (CMake BANJO_GEN_HOT_LAYOUT=OFF) leaves th
 
   hot_layout.py --gen <app/generated> [--list app/config/hot_functions.txt] [--restore]
   hot_layout.py --make-list <game_pcs.json> --out app/config/hot_functions.txt [--min 1]
+  hot_layout.py --make-list-pgo pgo-inplace --out app/config/hot_functions.txt [--coverage 0.999]   (game-code idea 67)
 """
 import glob
 import json
@@ -71,7 +72,7 @@ def mark_file(path, hot, restore):
     out = []
     for l in lines:
         if l.endswith(MARK):
-            continue  # an earlier run's declaration: made again below where it still applies
+            continue
         m = FUNC_RE.match(l)
         if m and not restore and m.group(1) in hot:
             out.append(f'REX_HOT_DECL({m.group(1)}); {MARK}')
@@ -82,8 +83,35 @@ def mark_file(path, hot, restore):
     return marked
 
 
+def make_list_pgo(pgo, out, coverage):
+    import pgo_activity
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    act, matched, _ = pgo_activity.activity(pgo, os.path.join(root, 'app', 'generated'))
+    copies = set()
+    for lst in glob.glob(os.path.join(root, 'app', 'src', 'cpu', 'hot', 'localized*.txt')):
+        copies |= {'sub_' + m.upper() for m in re.findall(r'^\s*([0-9A-Fa-f]{8})\b', open(lst, encoding='utf-8').read(),
+                                                          re.M)}
+    rest = sorted(((v, s) for s, v in act.items() if v and s not in copies), reverse=True)
+    total = sum(v for v, _ in rest) or 1
+    names, cum = [], 0
+    for v, s in rest:
+        if cum >= coverage * total:
+            break
+        names.append(s)
+        cum += v
+    with open(out, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(f'# renut-ultimate (game-code idea 67, tools/hot_layout.py --make-list-pgo): the generated functions the PGO run\n'
+                f'# of {os.path.basename(os.path.normpath(pgo))} entered, the busiest first until '
+                f'{100 * coverage:g} % of the activity\n# of those that are not copies: {len(names)} of {len(rest)}.\n')
+        for n in sorted(names):
+            f.write(n + '\n')
+    print(f'hot_layout: {len(names)} functions listed (of {len(rest)} that ran and are not copies)')
 def main():
     args = sys.argv[1:]
+    if '--make-list-pgo' in args:  # game-code idea 67
+        make_list_pgo(args[args.index('--make-list-pgo') + 1], args[args.index('--out') + 1],
+                      float(args[args.index('--coverage') + 1]) if '--coverage' in args else 0.999)
+        return
     if '--make-list' in args:
         make_list(args[args.index('--make-list') + 1], args[args.index('--out') + 1],
                   int(args[args.index('--min') + 1]) if '--min' in args else 1)

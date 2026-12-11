@@ -1034,10 +1034,13 @@ bool Memory::Restore(stream::ByteStream* stream) {
 //=============================================================================
 
 bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uint32_t image_base,
-                                     uint32_t image_size) {
+                                     uint32_t image_size, uint32_t table_base) {
   constexpr uint32_t kThunkReserveSize = runtime::FunctionDispatcher::kThunkReserveSize;
-  uint32_t table_base = image_base + image_size;
-  uint32_t table_size = (code_size + kThunkReserveSize) * 2;
+  if (table_base == 0) {
+    table_base = image_base + image_size;  // port 690: unless the generator moved it (PPCImageInfo::function_table_base)
+  }
+  // Game-code idea 56: the whole range the generated code checks (runtime::FunctionDispatcher::DispatchCheckSize).
+  uint32_t table_size = runtime::FunctionDispatcher::DispatchCheckSize(code_size) * 2;
 
   REXSYS_DEBUG(
       "Initializing function table at {:08X}, size {:08X} for code {:08X}-{:08X} "
@@ -1079,7 +1082,7 @@ bool Memory::DestroyFunctionTable(uint32_t code_base) {
       return false;
     }
     table_base = it->table_base;
-    table_size = (it->code_size + it->thunk_reserve) * 2;
+    table_size = runtime::FunctionDispatcher::DispatchCheckSize(it->code_size) * 2;  // game-code idea 56
     logged_code_base = it->code_base;
     logged_code_size = it->code_size;
     function_tables_.erase(it);

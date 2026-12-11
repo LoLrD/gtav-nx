@@ -14,9 +14,13 @@ namespace renut::gpu {
 // and a multiple of 16 bytes on (tools/deko3d_glsl_opt.py's aw4 pass needs every slot base a multiple of 16). Its offset
 // in the chunk, or UINT32_MAX (not inside, or an offset past 4 GB). Every copy queued since the last kick reads guest
 // memory at the kick, so a range inside a queued one holds the same bytes there.
+// Port 696 (Street12-NX, its street12_fetch_suffix_align): align_mask 15 is the 16-byte phase above; 3 a word's (a package
+// with no shader of the aw4 pass: FIFA Street's crowd records are 12 bytes apart). Any other mask is taken as 15.
 inline uint32_t ContainedOffsetOf(uintptr_t copy_src, uintptr_t copy_end, uint32_t copy_offset, uintptr_t src,
-                                  uint32_t size) {
-  if (!src || !copy_src || copy_end != src + size || copy_src > src || ((src - copy_src) & 15u) != 0)
+                                  uint32_t size, uint32_t align_mask = 15u) {
+  if (align_mask != 3u && align_mask != 7u)
+    align_mask = 15u;
+  if (!src || !copy_src || copy_end != src + size || copy_src > src || ((src - copy_src) & align_mask) != 0)
     return UINT32_MAX;
   const uintptr_t into = src - copy_src;
   if (into > uintptr_t(UINT32_MAX - copy_offset))

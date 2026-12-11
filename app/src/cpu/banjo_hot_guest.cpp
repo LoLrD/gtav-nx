@@ -92,6 +92,19 @@ extern "C" const bool g_banjo_card_groups = false;
 
 #include "cpu/hot/banjo_hand_natives.h"  // the hand-written natives the copies ask first (hot/hand.txt)
 #include "cpu/hot/banjo_merged_loads.h"  // port 438: the merged vector loads' helpers (and their PC check)
+// Game-code idea 4 (2026-12-09): the hand-picked copies mark their store cards per run of stores to a page, as the
+// bulk shards do (cpu/banjo_hot_card_runs.h; CMake RENUT_HAND_CARD_RUNS, on with SASRT_HOT_CARD_RUNS). They are
+// written with the runs (REX_CARD_RUN_DECL, REX_CARD_FLUSH before calls, fences and returns) but this file took the
+// generated tree's mark at every store. The hand-written natives above keep marking at each store.
+#if defined(RENUT_HAND_CARD_RUNS)
+#if __has_include("hot/banjo_hot_options.h")
+#include "hot/banjo_hot_options.h"
+#endif
+#ifndef SASRT_HOT_CARD_RUNS
+#define SASRT_HOT_CARD_RUNS
+#endif
+#include "cpu/banjo_hot_card_runs.h"
+#endif
 #include "hot/banjo_hot_all.h"  // app/generated/hot: the copies (tools/localize_native.py)
 
 REXCVAR_DECLARE(bool, banjo_cpu_verify);
@@ -845,6 +858,19 @@ void PoisonDead(PPCContext& ctx, const RegSkip& skip) {
       auto* v = const_cast<PPCVRegister*>(Vr(ctx, i));
       for (int k = 0; k < 4; ++k) v->u32[k] = 0x7FA0BA00u | uint32_t(i);
     }
+  // renut-ultimate (2026-12-09, game-code ideas 68 / 89 / 91): the CR fields, CTR and XER the skip set calls dead too
+  // (a field with lt, gt and eq all set, which no compare writes; a CTR of 0xBAD0...C7; every XER bit set).
+  if (skip.cr) {
+    PPCCRRegister* const fields[8] = {&ctx.cr0, &ctx.cr1, &ctx.cr2, &ctx.cr3, &ctx.cr4, &ctx.cr5, &ctx.cr6, &ctx.cr7};
+    for (uint32_t m = skip.cr; m; m &= m - 1) {
+      PPCCRRegister& f = *fields[__builtin_ctz(m)];
+      f.lt = f.gt = f.eq = f.so = 1;
+    }
+  }
+  if (skip.ctr) ctx.ctr.u64 = 0xBAD0BAD0BAD000C7ull;
+  // (game-code idea 124: not SO, which no instruction of the tree sets: every compare and record form copies it, so
+  // it is 0 in every value XER holds, live or not; tools/reg_liveness.py's xer_so_constant checks that)
+  if (skip.xer) ctx.xer.ov = ctx.xer.ca = 1;
 }
 
 // ssasr-nx (2026-11-27): ssasr_diag_watch_hooks' watches (at most four hooks).

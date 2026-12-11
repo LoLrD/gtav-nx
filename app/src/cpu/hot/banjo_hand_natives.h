@@ -53,6 +53,7 @@
 #define REX_FMADDS(a, b, c) rex::ppc::FmaddsSingle((a), (b), (c))
 #endif
 #include <rex/ppc/diet_ops.h>  // katamari-nx: rex::ppc::SingleToDoublePure
+#include "cpu/hot/renut_pack.h"  // port 687: renut::pack::Pack2101010 (tools/pack2101010_neon.py)
 
 // katamari-nx: the in-run A/B's target in its off half (renut_engine/gpu/banjo_renut_tuning.cpp).
 #if defined(SSASR_NO_AB)

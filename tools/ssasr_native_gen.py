@@ -176,7 +176,7 @@ def generate(fn, key, body, src_hash, counts, raws):
         line = line.replace('if (s.Stopped()) return;', 'if (s.Stopped()) return true;')
         line = line.replace('if (s.Open()) return;', 'if (s.Open()) return true;')
         line = re.sub(r'\breturn; \}', 'return true; }', line)
-        line = re.sub(r'REX_CALL_INDIRECT_FUNC_AT\([^,()]+, [^,()]+, ', 'REX_CALL_INDIRECT_FUNC(', line)
+        line = re.sub(r'REX_CALL_INDIRECT_FUNC_AT(?:_NC)?\([^,()]+, [^,()]+, ', 'REX_CALL_INDIRECT_FUNC(', line)
         line = re.sub(r'\bf_(\w+)\(ctx, base, s((?:, [\w.]+)*)\)', r'C::\1(ctx, base, s\2)', line)  # (M19: and by reference)
         w(line)
     w('  return true;')

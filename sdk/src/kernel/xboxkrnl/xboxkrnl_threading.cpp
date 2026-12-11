@@ -18,6 +18,8 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <vector>
 
 #include <rex/chrono/clock.h>
@@ -540,6 +542,124 @@ void KeInitializeEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 event_type, u32 
   }
 }
 
+// Port 678 (prototype-nx, 2026-12-06, the goal of 30 fps at 50 % crowd: the draw thread waits ~17 ms a frame on other
+// threads): a census of the guest's blocking waits and of who signals what. Every 10 s: the waits by thread, caller (two return
+// addresses up the guest stack) and object, with their time, and for the objects waited on longest, the threads and
+// callers that signalled them. Diagnostic only: the waits and signals run as before.
+REXCVAR_DEFINE_BOOL(prototype_kernel_wait_census, false, "Threading",
+                    "Port 678 (prototype-nx; diagnostic, off): log every 10 s the guest's blocking waits (thread, caller, object, time) and who signals those "
+                    "objects")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace wait_census {
+struct Entry {
+  uint64_t key = 0;   // thread id << 48 ^ caller << 16 ^ object
+  uint32_t thread = 0, lr1 = 0, lr2 = 0;
+  const void *object = nullptr;
+  uint64_t count = 0, ns = 0;
+  std::string name;
+};
+std::mutex g_mutex;
+std::vector<Entry> g_waits, g_signals;
+uint64_t g_next_report_ns = 0;
+bool On() {
+  static const bool on = REXCVAR_GET(prototype_kernel_wait_census);
+  return on;
+}
+uint64_t NowNs() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count());
+}
+// The caller of the kernel import's wrapper and its caller: the guest back chain (0(r1)) and each frame's saved LR at
+// -8 of the frame above it (the 360 compiler's prologue).
+void Callers(uint32_t &lr1, uint32_t &lr2, uint32_t &tid, std::string *name) {
+  lr1 = lr2 = 0;
+  tid = 0;
+  if (!XThread::IsInThread())  // a host thread (GetCurrentThread asserts there)
+    return;
+  auto *thread = XThread::GetCurrentThread();
+  if (!thread || !thread->is_guest_thread())
+    return;
+  tid = thread->thread_id();
+  if (name)
+    *name = thread->name();
+  if (!thread->thread_state() || !thread->thread_state()->context())
+    return;
+  auto *ctx = thread->thread_state()->context();
+  auto *mem = REX_KERNEL_MEMORY();
+  // Only inside this thread's own stack, above its stack pointer (run103: the outermost frame's back chain is the
+  // stack's top, an unmapped page above it).
+  const uint32_t lo = uint32_t(ctx->r1.u32), hi = thread->guest_stack_top();
+  const auto read = [&](uint32_t va) -> uint32_t {
+    if (va < lo || hi == 0 || va > hi || hi - va < 4)  // (no va + 4: it wraps near 4 GiB)
+      return 0;
+    return rex::byte_swap(*reinterpret_cast<const uint32_t *>(mem->TranslateVirtual(va)));
+  };
+  lr1 = uint32_t(ctx->lr);
+  const uint32_t f1 = read(uint32_t(ctx->r1.u32));
+  const uint32_t f2 = f1 ? read(f1) : 0;
+  lr2 = f2 ? read(f2 - 8) : 0;
+  if (f1 && !lr2)
+    lr2 = read(f1 - 8);
+}
+void Add(std::vector<Entry> &table, const void *object, uint64_t ns) {
+  uint32_t lr1, lr2, tid;
+  std::string name;
+  Callers(lr1, lr2, tid, &name);
+  const uint64_t key = (uint64_t(tid) << 48) ^ (uint64_t(lr1) << 16) ^ (uint64_t(lr2) * 0x9E3779B1u) ^
+                       uint64_t(reinterpret_cast<uintptr_t>(object));
+  std::lock_guard lock(g_mutex);
+  for (auto &e : table)
+    if (e.key == key) {
+      ++e.count;
+      e.ns += ns;
+      return;
+    }
+  if (table.size() >= 4096)
+    return;
+  Entry e;
+  e.key = key;
+  e.thread = tid;
+  e.lr1 = lr1;
+  e.lr2 = lr2;
+  e.object = object;
+  e.count = 1;
+  e.ns = ns;
+  e.name = std::move(name);
+  table.push_back(std::move(e));
+}
+void Report(uint64_t now) {
+  std::vector<Entry> waits, signals;
+  {
+    std::lock_guard lock(g_mutex);
+    if (now < g_next_report_ns)
+      return;
+    const bool first = g_next_report_ns == 0;
+    g_next_report_ns = now + 10000000000ull;
+    waits.swap(g_waits);
+    signals.swap(g_signals);
+    if (first)
+      return;
+  }
+  std::sort(waits.begin(), waits.end(), [](const Entry &a, const Entry &b) { return a.ns > b.ns; });
+  std::string line;
+  for (size_t i = 0; i < waits.size() && i < 24; ++i) {
+    const Entry &w = waits[i];
+    line += fmt::format("\n  wait {:.1f} ms x{} | {} (t{}) at {:08X} <- {:08X} on {}", double(w.ns) / 1e6, w.count,
+                        w.name, w.thread, w.lr1, w.lr2, w.object);
+    std::vector<const Entry *> by;
+    for (const auto &g : signals)
+      if (g.object == w.object)
+        by.push_back(&g);
+    std::sort(by.begin(), by.end(), [](const Entry *a, const Entry *b) { return a->count > b->count; });
+    for (size_t j = 0; j < by.size() && j < 3; ++j)
+      line += fmt::format("\n      signalled x{} by {} (t{}) at {:08X} <- {:08X}", by[j]->count, by[j]->name,
+                          by[j]->thread, by[j]->lr1, by[j]->lr2);
+  }
+  REXLOG_INFO("[kernel_wait_census] the guest's blocking waits in the last 10 s, longest first:{}", line);
+}
+}  // namespace wait_census
+
 uint32_t xeKeSetEvent(X_KEVENT* event_ptr, uint32_t increment, uint32_t wait) {
   auto ev = XObject::GetNativeObject<XEvent>(REX_KERNEL_STATE(), event_ptr);
   if (!ev) {
@@ -551,6 +671,9 @@ uint32_t xeKeSetEvent(X_KEVENT* event_ptr, uint32_t increment, uint32_t wait) {
 }
 
 u32 KeSetEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 increment, u32 wait) {
+  if (wait_census::On())  // prototype-nx (2026-12-06)
+    if (auto ev = XObject::GetNativeObject<XEvent>(REX_KERNEL_STATE(), event_ptr))
+      wait_census::Add(wait_census::g_signals, ev.get(), 0);
   return xeKeSetEvent(event_ptr, increment, wait);
 }
 
@@ -622,6 +745,9 @@ uint32_t xeNtSetEvent(uint32_t handle, rex::be<uint32_t>* previous_state_ptr) {
 }
 
 u32 NtSetEvent_entry(u32 handle, mapped_u32 previous_state_ptr) {
+  if (wait_census::On())  // prototype-nx (2026-12-06)
+    if (auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(handle))
+      wait_census::Add(wait_census::g_signals, ev.get(), 0);
   return xeNtSetEvent(handle, previous_state_ptr);
 }
 
@@ -738,6 +864,8 @@ u32 NtReleaseSemaphore_entry(u32 sem_handle, u32 release_count, mapped_u32 previ
 
   auto sem = REX_KERNEL_OBJECTS()->LookupObject<XSemaphore>(sem_handle);
   if (sem) {
+    if (wait_census::On())  // prototype-nx (2026-12-06)
+      wait_census::Add(wait_census::g_signals, sem.get(), 0);
     bool success = sem->ReleaseSemaphore(static_cast<int32_t>(release_count), &previous_count);
     if (!success) {
       result = X_STATUS_SEMAPHORE_LIMIT_EXCEEDED;
@@ -936,20 +1064,45 @@ u32 KeWaitForSingleObject_entry(mapped_void object_ptr, u32 wait_reason, u32 pro
   return result;
 }
 
+REXCVAR_DEFINE_BOOL(prototype_poll_keeps_draw_run, true, "Threading",
+                    "Port 673 (prototype-nx, 2026-12-04; the draws and their order are the same, only when a run is "
+                    "handed on moves): a zero-timeout NtWaitForSingleObjectEx that takes its object leaves the thread's "
+                    "open draw run open (published only when the poll times out); false: published before every wait")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertable,
                                   mapped_u64 timeout_ptr) {
-  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
+  // Port 673 (prototype-nx, 2026-12-04, run49: the job pump polls its semaphore with a zero timeout ~10,900 times a second on
+  // main, and each poll published main's open draw run, cutting the runs of 6 short): a poll that takes its object
+  // never blocks, so the run stays open; a poll that times out publishes it before it returns (the thread may spin on
+  // it). The draws and their order are the same; only when a run is handed on moves.
+  const uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
+  static const bool keep_run = REXCVAR_GET(prototype_poll_keeps_draw_run);
+  const bool poll = keep_run && timeout_ptr && timeout == 0;
+  if (!poll)
+    rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   X_STATUS result = X_STATUS_SUCCESS;
 
   auto object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
   if (object) {
-    uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
-    result = object->Wait(3, wait_mode, alertable, timeout_ptr ? &timeout : nullptr);
+    uint64_t t = timeout;
+    const bool census = wait_census::On() && !poll;
+    const uint64_t t0 = census ? wait_census::NowNs() : 0;
+    result = object->Wait(3, wait_mode, alertable, timeout_ptr ? &t : nullptr);
+    if (census) {
+      const uint64_t t1 = wait_census::NowNs();
+      wait_census::Add(wait_census::g_waits, object.get(), t1 - t0);
+      wait_census::Report(t1);
+    }
+    if (poll && result != X_STATUS_SUCCESS)
+      rex::kernel::RunGuestBlockHook();
     if (alertable && result == X_STATUS_USER_APC) {
       XThread::GetCurrentThread()->DeliverAPCs();
     }
   } else {
     result = X_STATUS_INVALID_HANDLE;
+    if (poll)
+      rex::kernel::RunGuestBlockHook();  // port 673: a poll that took nothing publishes the run, as before
   }
 
   return result;

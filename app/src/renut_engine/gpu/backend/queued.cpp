@@ -303,6 +303,7 @@ struct DrawCapture {
 // by the render thread (Give), on two cores: its cache line went back and forth about 1,800 times a City Escape frame.
 // Each thread now keeps a few captures of its own and goes to the pool kBatch at a time.
 bool CaptureBatchesOn();
+bool GiveBatchBigOn();  // pgr4-nx (A/B 592): see CapturePool::Give
 bool SmallCapturesOn();
 // ssasr-nx (2026-11-27, loads batch M7): banjo_renut_snapshot_deltas_verify, latched at the start (init-only): with it
 // off no capture's 'verify' is ever assigned, so it is empty for the whole run and nothing reads, clears or counts it.
@@ -322,8 +323,9 @@ inline bool BindingResetOn() {
   });
 }
 // pgr4-nx (2026-12-08): see CapturePool::Give.
-// Off by default: console e48 +1.0 % a draw (73 cycles, about one standard error), no gain.
-REXCVAR_DEFINE_BOOL(renut_capture_give_readonly, false, "Renut",
+// Console e48 +1.0 % a draw (73 cycles, about one standard error, the old A/B's fixed order); measured again with the
+// balanced A/B (e129, 2026-12-10): -0.67 % (se 0.13 %): on by default.
+REXCVAR_DEFINE_BOOL(renut_capture_give_readonly, true, "Renut",
                     "Renut's renderer: the render thread writes nothing into a capture it gives back to the pool (the "
                     "game thread clears its binding and measured flag when it takes it again). The same values. "
                     "In-run A/B 520")
@@ -505,7 +507,14 @@ public:
           given.push_back({capture, hint->held, hint->big});
         else
           given.push_back({capture, capture->held, capture->big});
-        if (given.size() < kBatch)
+        // pgr4-nx (2026-12-10, renut_capture_give_batch_128, A/B 592): the render thread's give-back 128 at a time:
+        // the pool's lock (its line last the game thread's, which takes captures under it) was Give's hottest line in
+        // e138 (~0.5 % of the render thread at ~88 locks a frame); a quarter as many.
+        const size_t give_batch =
+            ::banjo::renut_gpu::DrawSwitchValue(::banjo::renut_gpu::kDsGiveBatchBig, [] { return GiveBatchBigOn(); })
+                ? kGiveBatchBig
+                : kBatch;
+        if (given.size() < give_batch)
           return;
         const bool small = SmallCapturesOn();  // its guard and the A/B word read once, not under the lock a capture
         {
@@ -554,6 +563,7 @@ private:
     return v;
   }
   static constexpr size_t kBatch = 32;      // banjo-nx (from sa2-nx): captures a thread takes or gives back at once
+  static constexpr size_t kGiveBatchBig = 128;  // pgr4-nx (A/B 592): the render thread's give-back (Give)
 
   static u32 HeldBytes(const DrawCapture &c) {
     return u32(sizeof(DrawCapture) + c.state.capacity() + c.vertices.capacity() + c.indices.capacity() +
@@ -1119,6 +1129,18 @@ RENUT_SWITCH_HOT(ChainWordFieldsOn, ::banjo::renut_gpu::kDsChainWordFields)  // 
 bool ChainWordFieldsOn_slow_() {
   static const bool on = REXCVAR_GET(renut_chain_word_fields);
   return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsChainWordFields, on && banjo::renut_gpu::g_ab_off_plain != 485);  // A/B 485
+}
+// pgr4-nx (2026-12-09, renut_chain_fields_skip, A/B 583): see DeviceForDraw.
+REXCVAR_DEFINE_BOOL(renut_chain_fields_skip, true, "Renut",
+                    "Renut's renderer, with renut_chain_word_fields: a delta's chunks' fields not worked out beside "
+                    "its words' (they fed only the 10 s line's narrowed count, which then reads 0). Exact. In-run "
+                    "A/B 583")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+RENUT_SWITCH_HOT(ChainFieldsSkipOn, ::banjo::renut_gpu::kDsChainFieldsSkip)  // pgr4-nx (A/B 583)
+bool ChainFieldsSkipOn_slow_() {
+  static const bool on = REXCVAR_GET(renut_chain_fields_skip);
+  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsChainFieldsSkip,
+                                            on && banjo::renut_gpu::g_ab_off_plain != 583);
 }
 
 // pgr4-nx (2026-12-07, the emulation plan's part 1; renut_immediate_packet_keys): the host packets' key for the delta
@@ -1857,6 +1879,15 @@ bool ChainConstantsOn() {
 bool CaptureBatchesOn() {
   return banjo::renut_gpu::Latch().capture_batches;
 }
+// pgr4-nx (2026-12-10): see CapturePool::Give.
+REXCVAR_DEFINE_BOOL(renut_capture_give_batch_128, true, "Renut",
+                    "Renut's renderer: the render thread gives its drawn captures back to the pool 128 at a time, not "
+                    "32 (a quarter of the pool lock's trips between the game thread's core and its own). In-run A/B 592")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool GiveBatchBigOn() {
+  static const bool on = REXCVAR_GET(renut_capture_give_batch_128);
+  return on && banjo::renut_gpu::g_ab_off_plain != 592;
+}
 bool SmallCapturesOn() {
   return banjo::renut_gpu::Latch().small_captures && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != 82;  // 70 in bangaio-nx
 }
@@ -2087,12 +2118,16 @@ const u8 *DeviceForDraw(const DrawCapture &capture) {
     g_chain_hint.seq = g_chain_seq = seq;
     g_chain_hint.changed[0] = consecutive ? h.chunks[0] | resume0 : ~uint64_t(0);
     g_chain_hint.changed[1] = consecutive ? h.chunks[1] | resume1 : ~uint64_t(0);
-    g_chain_hint.fields = consecutive ? ChainFields(h.chunks) | resume_fields : kFieldsAll;  // banjo-nx (2026-10-26)
-    g_chain_vs_dirty |= h.vs;
-    g_chain_ps_dirty |= h.ps;
     // pgr4-nx (2026-12-07, renut_chain_word_fields, A/B 485): the fields of the words that changed, before each chunk is
     // copied over the device copy (which is the chain's previous draw's device when consecutive).
     const bool word_fields = consecutive && ChainWordFieldsOn();
+    // pgr4-nx (2026-12-09, renut_chain_fields_skip, A/B 583): with the words' fields, the chunks' fields (a table load a
+    // changed chunk) fed only the 10 s line's narrowed count: worked out in 583's off half only.
+    const bool chunk_fields = !word_fields || !ChainFieldsSkipOn();
+    g_chain_hint.fields =
+        consecutive ? (chunk_fields ? ChainFields(h.chunks) : 0u) | resume_fields : kFieldsAll;  // banjo-nx (2026-10-26)
+    g_chain_vs_dirty |= h.vs;
+    g_chain_ps_dirty |= h.ps;
     const bool word_census = consecutive && sw.word_census;
     u32 changed_fields = 0;
     for (u32 word = 0; word < 2; ++word) {
@@ -2121,7 +2156,7 @@ const u8 *DeviceForDraw(const DrawCapture &capture) {
       // (One writer: plain loads and stores, no read-modify-write a draw; the 10 s line may lose a count to a reset.)
       g_word_fields_deltas.store(g_word_fields_deltas.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
       changed_fields |= resume_fields;  // pgr4-nx (A/B 541): and the whole copy's, when resumed
-      if (changed_fields != g_chain_hint.fields)
+      if (chunk_fields && changed_fields != g_chain_hint.fields)  // (A/B 583: counted in its off half only)
         g_word_fields_narrowed.store(g_word_fields_narrowed.load(std::memory_order_relaxed) + 1,
                                      std::memory_order_relaxed);
       g_chain_hint.fields = changed_fields;
@@ -3099,6 +3134,18 @@ bool StagingOn() {
   return on;
 }
 
+// Port 676 (prototype-nx, 2026-12-04, run61: 36 % of MarkedStage's samples on the loads of the dirty float constant
+// groups, which nothing asked for ahead): their lines asked for too, before the header and the chunks are copied. A
+// prefetch changes no byte staged; false: the chunks' lines only, as before.
+REXCVAR_DEFINE_BOOL(prototype_stage_const_prefetch, true, "Banjo/Enhancements",
+                    "Port 676 (prototype-nx): the staged capture's dirty float constant groups are prefetched with "
+                    "the chunks' lines (no byte differs). false: the chunks only, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool StageConstPrefetchOn() {
+  static const bool on = REXCVAR_GET(prototype_stage_const_prefetch);
+  return on;
+}
+
 // The game thread's part: the header and the raw bytes into the capture's state (grown only, as MarkedDelta's). F1
 // (sh.log): the chunks rebuilt from the log are not copied; the log's entries that touch them follow the raw chunks
 // (the setter log is then empty for the next draw: the caller's), and the state is grown to the finished delta's most
@@ -3123,6 +3170,15 @@ bool StagingOn() {
   // Every line asked for first (DifferingChunks' way), then the copies.
   for (uint64_t m = raw; m; m &= m - 1)
     __builtin_prefetch(bytes + kTouchBit.at[std::countr_zero(m)]);
+  if (StageConstPrefetchOn()) [[likely]] {  // port 676
+    for (const auto [dirty, base] : {std::pair{sh.vs, kDeltaVertexF}, std::pair{sh.ps, kDeltaPixelF}}) {
+      for (uint64_t m = dirty; m;) {
+        const u32 group = u32(std::countl_zero(m));
+        __builtin_prefetch(bytes + base + group * kDeltaUnitBytes);
+        m &= ~(uint64_t(1) << (63 - group));
+      }
+    }
+  }
   auto &out = capture->state;
   NoteGrow(kGrowStaged, out.capacity(), std::max(size, finished_most));  // ssasr-nx (the malloc census)
   GrowWithRoom(out, std::max(size, finished_most), 2048);

@@ -79,15 +79,32 @@ MACROS = MARKER + '''
 // (a tree whose macros are older zeroes cards without their groups, which would then read as clean).
 #if defined(__SWITCH__)
 extern "C" unsigned char rex_card_groups[];
+#if defined(__SWITCH__) && defined(__aarch64__) && !defined(REX_GLOBALS_VIA_GOT)  // game-code idea 18: no GOT load
+extern "C" __attribute__((visibility("hidden"))) unsigned char rex_card_groups[];
+#endif
 #define REX_CARD_GROUPS 1
 #endif
+// renut-ultimate (2026-12-09, game-code idea 55): pages are ea >> 12 (20 bits), so the first range needs no upper
+// bound: two instructions fewer at each store (tools/tests/card_range_test.py: the same pages over all 2^20).
+// REX_CARD_RANGE_PLAIN (CMake RENUT_CARD_RANGE_ONE_COMPARE=OFF): both bounds, as before.
 [[gnu::always_inline]] static inline void rex_card_gen_(uint8_t* base_, u32 page) {
+#if !defined(REX_CARD_RANGE_PLAIN)
+  if (page > 0x9FFFEu || page - 0x7EFFFu <= 0x1000u) {
+#else
   if (page - 0x9FFFFu <= 0x60000u || page - 0x7EFFFu <= 0x1000u) {
+#endif
     u8* const card = (u8*)(base_ + page);
     if (*card) {
+#if defined(__SWITCH__) && !defined(REX_CARD_GROUP_PLAIN_ASM)
+      // game-code idea 65: the group stored through base and index, the card's zero ordered by a volatile store
+      // (two instructions fewer; app/src/cpu/banjo_hot_card_runs.h). REX_CARD_GROUP_PLAIN_ASM: as before.
+      *(volatile u8*)card = 0;
+      __asm__ volatile("dmb ishst\\n\\tstrb wzr, [%0, %1]" : : "r"(rex_card_groups), "r"((uintptr_t)(page >> 6)));
+#else
       *card = 0;
 #if defined(__SWITCH__)
       __asm__ volatile("dmb ishst\\n\\tstrb wzr, [%1]" : : "m"(*card), "r"(rex_card_groups + (page >> 6)));
+#endif
 #endif
     }
   }
@@ -140,6 +157,30 @@ extern "C" unsigned char rex_card_groups[];
 #define REX_STVRX_C(ea, v) do { REX_STVRX(ea, v); REX_CARD(ea); } while (0)
 #define REX_GUEST_CAS_C(ea, p, e, d) (REX_CARD(ea), REX_GUEST_CAS(p, e, d))
 #endif  // REX_CARD
+// renut-ultimate (2026-12-09, game-code idea 16; tools/gen_card_runs.py): store-card runs in the generated functions
+// that have no copy, the copies' rule (app/src/cpu/banjo_hot_card_runs.h). gen_card_runs.py puts each such function
+// between push_macro / pop_macro of REX_CARD and REX_GUEST_CAS_C, defines them as the run forms below in between,
+// declares the run after REX_FUNC_PROLOGUE() and flushes it before each return, call, fence and trap. Page 0 is "no
+// run" (no card Renut reads). Only with the views-only marks; RENUT_GEN_CARD_RUNS_OFF (CMake RENUT_GEN_CARD_RUNS=OFF):
+// the forms are nothing and REX_CARD stays the plain mark in those functions too.
+#if defined(REX_CARD_VIEWS_ONLY) && !defined(REX_STORE_CARDS_OFF) && !defined(REX_NX_CENSUS_ON) && \\
+    !defined(RENUT_GEN_CARD_RUNS_OFF)
+#define REX_GEN_CARD_RUNS_ON 1
+// The mark out of line and cold (a store's own path is the compare and its branch), and a flush with no run pending is
+// one test: page 0 needs no mark. (The page test inline as well made the code larger again.) A compare-and-swap keeps
+// its own page's mark inline.
+[[gnu::noinline, gnu::cold]] static void rex_card_mark_g_(uint8_t* base_, u32 page) { rex_card_gen_(base_, page); }
+#define REX_CARD_RUN_DECL_G [[maybe_unused]] u32 rex_card_run_g = 0;
+#define REX_CARD_RUN_G(ea) ((void)(__builtin_expect((((u32)(ea)) >> 12) != rex_card_run_g, 0) ? \\
+    ((rex_card_run_g ? rex_card_mark_g_(base, rex_card_run_g) : (void)0), rex_card_run_g = ((u32)(ea)) >> 12, 0) : 0))
+#define REX_CARD_FLUSH_G() ((void)(rex_card_run_g ? (rex_card_mark_g_(base, rex_card_run_g), rex_card_run_g = 0) : 0))
+#define REX_GUEST_CAS_RUN_G(ea, p, e, d) \\
+    (REX_CARD_FLUSH_G(), rex_card_gen_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
+#else
+#define REX_GEN_CARD_RUNS_ON 0
+#define REX_CARD_RUN_DECL_G
+#define REX_CARD_FLUSH_G() ((void)0)
+#endif
 ''' + END
 
 
@@ -170,6 +211,8 @@ def stack_ea(lines, k):
     while j >= 0:
         m = EA_SET.match(lines[j])
         if m:
+            if SAVE_HELPERS and j in _save_helper and SAVE_EA.fullmatch(m.group(1).strip()):
+                return True  # game-code idea 13
             return bool(R1.search(m.group(1))) or (STACK_DERIVED and derived_from_r1(lines, j, m.group(1)))
         if j < k and INSN.match(lines[j]):
             return False
@@ -187,13 +230,105 @@ STRAIGHT_END = re.compile(r'^loc_|\(ctx, base|REX_CALL|REX_LOOP_|REX_LR_|[{}]')
 R1_PLUS = re.compile(r'\s*(?:ctx\.)?(?:l{1,2}_)?r1\.(?:s64|u64|u32|s32) \+ -?\d+\s*')
 
 
+# renut-ultimate (2026-12-09, game-code idea 8; docs/game-code-ideas.md): a function's frame pointer. A local register
+# (rN, not a context register or its mirror) written exactly once in its function, as r1 or r1 plus a constant, on the
+# function's entry straight line (before its first label: every later line is then reached through that write), and
+# never named without a field (a reference or an address handed on), holds a stack address for the rest of the
+# function: every store through it after that write is on the stack, as a store through r1 is. 224 card marks of the
+# hot copies went through one (`r31 = r1 - N` in the prologue), some in loops, where the card run's page then changed
+# at every turn. RENUT_CARDS_FRAME_POINTERS=0: as before.
+FRAME_POINTERS = os.environ.get('RENUT_CARDS_FRAME_POINTERS', '1') != '0'
+FUNC_START = re.compile(r'^(?:DEFINE_REX_FUNC\(|[A-Za-z_].*\)\s*\{\s*$)')
+FUNC_END = re.compile(r'^\}')
+LABEL = re.compile(r'^\s*(?:loc_\w+|case\b[^:]*|default)\s*:|\b(?:while|for|do)\b')
+FP_DEF = re.compile(r'^\t+(r\d+)\.(?:s64|u64) = (?:ctx\.r1|r1l|l_r1|ll_r1|r1)\.(?:s64|u64)(?: \+ -?\d+)?;\s*$')
+_frame = {}  # line index -> the frame pointers (register names) a store on that line may count on
+# renut-ultimate (2026-12-09, game-code idea 13; blur-nx's VS-13): the XDK's register save helpers (__savevmx_N,
+# __savefpr_N, __savegpr_N, and the copies' members of them) store at r12 + r11 (r11 a negative constant), where the
+# compiler-made caller set r12 into its own frame (`addi r12, r1, -N` before the `bl`): their stores are the caller's
+# stack, as the r1 rule takes any store through r1 to be. Inside the helper r12's origin is not visible (it is the
+# caller's register), so the rule goes by the helper's contract. RENUT_CARDS_SAVE_HELPERS=0: carded as before.
+SAVE_HELPERS = os.environ.get('RENUT_CARDS_SAVE_HELPERS', '1') != '0'
+SAVE_HELPER_START = re.compile(r'^(?:DEFINE_REX_FUNC\(__save(?:vmx|fpr|gpr)_\d+\)|.*\bvoid [fo]___save(?:vmx|fpr|gpr)_\d+\()')
+SAVE_EA = re.compile(r'\(\s*(?:l{1,2}_|ctx\.)?r1[12]\.u32 \+ (?:l{1,2}_|ctx\.)?r1[12]\.u32\s*\)(?: & ~0x[0-9A-Fa-f]+)?')
+_save_helper = set()  # line indices inside a save helper
+
+
+def save_helper_lines(lines):
+    out = set()
+    k = 0
+    n = len(lines)
+    while k < n:
+        if SAVE_HELPER_START.match(lines[k]) and not lines[k].startswith(('\t', ' ')):
+            end = k + 1
+            while end < n and not FUNC_END.match(lines[end]):
+                end += 1
+            out.update(range(k + 1, end))
+            k = end
+        k += 1
+    return out
+
+
+def frame_pointers(lines):
+    """{line index: set of registers}: for each function, the lines after its frame pointers' one write."""
+    out = {}
+    if not FRAME_POINTERS:
+        return out
+    k = 0
+    n = len(lines)
+    while k < n:
+        if not FUNC_START.match(lines[k]) or lines[k].startswith(('\t', ' ')):
+            k += 1
+            continue
+        start = k
+        end = start + 1
+        while end < n and not FUNC_END.match(lines[end]):
+            end += 1
+        first_label = end
+        for q in range(start + 1, end):
+            if LABEL.search(lines[q]):
+                first_label = q
+                break
+        writes = {}
+        for q in range(start + 1, end):
+            line = lines[q].split('//', 1)[0]  # the generator's instruction comments name registers bare
+            for m in re.finditer(r'(?<![\w.&])(r\d+)\b(?!\{)', line):
+                reg = m.group(1)
+                rest = line[m.end():]
+                if rest.startswith('.'):
+                    field = re.match(r'\.\w+(?:\[[^\]]*\])*\s*(?:(?:[-+*/|&^%]|<<|>>)?=(?!=)|\+\+|--)', rest)
+                    if field or re.search(r'(?:\+\+|--)\s*$', line[:m.start()]):
+                        writes.setdefault(reg, []).append(q)
+                elif not re.match(r'^\s*PPCRegister\s+' + reg + r'\{\};', line):
+                    writes.setdefault(reg, []).append(-1)  # named without a field: may be written elsewhere
+        fps = {}
+        for reg, qs in writes.items():
+            if reg == 'r1' or len(qs) != 1 or qs[0] < 0 or qs[0] >= first_label:
+                continue
+            if FP_DEF.match(lines[qs[0]]) and FP_DEF.match(lines[qs[0]]).group(1) == reg:
+                fps[reg] = qs[0]
+        if fps:
+            for q in range(start + 1, end):
+                regs = {r for r, d in fps.items() if q > d}
+                if regs:
+                    out[q] = regs
+        k = end + 1
+    return out
+
+
+def frame_pointer(reg, k):
+    return reg in _frame.get(k, ())
+
+
 def derived_from_r1(lines, j, expr):
     """Whether expr's one register (not r1 itself) was last set, on the same straight line before lines[j], to r1 plus
-    a constant."""
+    a constant, or is its function's frame pointer (game-code idea 8)."""
     regs = set(REG_USE.findall(expr))
     if len(regs) != 1:
         return False
     reg = regs.pop()
+    if frame_pointer(reg, j):
+        return True
     define = re.compile(r'^\t+' + re.escape(reg) + r'\.(?:u32|s32|u64|s64) = (.*);$')
     other_write = re.compile(r'(?<![\w.])' + re.escape(reg) + r'(?:\.\w+)?\s*=[^=]')
     for q in range(j - 1, max(-1, j - 400), -1):
@@ -208,10 +343,86 @@ def derived_from_r1(lines, j, expr):
     return False
 
 
+# renut-ultimate (2026-12-09, game-code idea 77; docs/game-code-ideas.md): a store whose address is a constant known on
+# its straight line (its base register set by lis / addi / ori: `r11.s64 = -2103312384;` `r11.s64 = r11.s64 + 1152;`)
+# and whose first byte lies on a page whose card Renut never reads (its views 0xA0000000 and up and 0x7F000000-
+# 0x7FFFFFFF and the page in front of each: rex_card_page_read_) needs no card: the game's globals in the image's
+# data (0x82xxxxxx). A store marks its first byte's page only (one that runs into the next page is covered by the
+# next page's reader looking at this card, which only a readable page has). RENUT_CARDS_CONST_ADDR=0: carded as before.
+CONST_ADDR = os.environ.get('RENUT_CARDS_CONST_ADDR', '1') != '0'
+INT_LIT = re.compile(r'^(-?(?:0x[0-9A-Fa-f]+|\d+))u?$')
+ADDR_EXPR = re.compile(r'^\(?\s*((?:ctx\.)?(?:l{1,2}_)?r\d+)\.(?:u32|s32)(?:\s*\+\s*\(?(?:u32)?\)?\s*\(?(-?\d+)\)?)?\s*\)?$')
+
+
+def page_read(page):
+    return page > 0x9FFFE or ((page - 0x7EFFF) & 0xFFFFFFFF) <= 0x1000
+
+
+def reg_const(reg, lines, j, depth=0):
+    """The value lines before lines[j] on the same straight line give reg (lis / addi / ori), or None."""
+    if depth > 8:
+        return None
+    define = re.compile(r'^\t+' + re.escape(reg) + r'\.(?:u32|s32|u64|s64) = (.*);\s*$')
+    other_write = re.compile(r'(?<![\w.])' + re.escape(reg) + r'(?:\.\w+)?\s*=[^=]')
+    for q in range(j - 1, max(-1, j - 400), -1):
+        line = lines[q]
+        if STRAIGHT_END.search(line) or LABEL.search(line):
+            return None
+        d = define.match(line)
+        if d:
+            e = d.group(1).strip()
+            lit = INT_LIT.match(e)
+            if lit:
+                return int(lit.group(1), 0) & 0xFFFFFFFF
+            m = re.fullmatch(re.escape(reg) + r'\.(?:s64|u64|s32|u32) ([+|]) (-?(?:0x[0-9A-Fa-f]+|\d+))u?', e)
+            if not m:
+                return None
+            base = reg_const(reg, lines, q, depth + 1)
+            if base is None:
+                return None
+            v = int(m.group(2), 0)
+            return ((base + v) if m.group(1) == '+' else (base | (v & 0xFFFFFFFF))) & 0xFFFFFFFF
+        if other_write.search(line):
+            return None
+    return None
+
+
+def const_unread(expr, disp, lines, k):
+    """Whether the address `expr` (+ disp) is a known constant on a page Renut never reads."""
+    if not CONST_ADDR:
+        return False
+    m = ADDR_EXPR.match(expr.strip())
+    if not m:
+        return False
+    c = reg_const(m.group(1), lines, k)
+    if c is None:
+        return False
+    ea = (c + int(m.group(2) or 0) + disp) & 0xFFFFFFFF
+    return not page_read(ea >> 12)
+
+
+def ea_const_unread(lines, k):
+    """The same for a store through `ea`: the expression of the ea line of its instruction."""
+    j = k
+    while j >= 0:
+        m = EA_SET.match(lines[j])
+        if m:
+            return const_unread(m.group(1), 0, lines, j)
+        if j < k and INSN.match(lines[j]):
+            return False
+        j -= 1
+    return False
+
+
 def stack_arg(arg, lines, k):
     arg = arg.strip()
+    if arg.startswith('REX_SD('):
+        return True  # game-code idea 92: tools/stack_stores.py proved the base a pointer into the stack
     if arg == 'ea' or arg.startswith('ea ') or arg.startswith('(ea'):
         return stack_ea(lines, k)
+    m = re.fullmatch(r'(r\d+)\.u32', arg)
+    if m and frame_pointer(m.group(1), k):  # game-code idea 8
+        return True
     return bool(R1.search(arg))
 
 
@@ -240,6 +451,19 @@ def apply_line(lines, k, counts):
         if stack_arg(arg, lines, k):
             counts['stack'] += 1
             continue
+        # game-code idea 77: a constant address on a page Renut never reads
+        a2 = arg.strip()
+        if '_D_' in name:
+            rest = line[m.end() + len(first_arg(line, m.end())):].lstrip(', ')
+            disp = first_arg(rest, 0).strip()
+            unread = bool(INT_LIT.match(disp)) and const_unread(a2, int(INT_LIT.match(disp).group(1), 0), lines, k)
+        elif a2 == 'ea':
+            unread = ea_const_unread(lines, k)
+        else:
+            unread = const_unread(a2, 0, lines, k)
+        if unread:
+            counts['const'] += 1
+            continue
         out.append(line[pos:m.start()])
         out.append(name + '_C(')
         pos = m.end()
@@ -252,6 +476,8 @@ def apply_line(lines, k, counts):
     if VEC in line and 'REX_CARD(ea), ' + VEC not in line:
         if stack_ea(lines, k):
             counts['stack'] += 1
+        elif ea_const_unread(lines, k):  # game-code idea 77
+            counts['const'] += 1
         else:
             line = line.replace(VEC, 'REX_CARD(ea), ' + VEC)
             counts['vector'] += 1
@@ -303,7 +529,7 @@ def files(gen):
 
 
 COUNTS = ('REX_STORE_D', 'REX_STORE', 'REX_STVLX', 'REX_STVRX', 'REX_MM_STORE', 'BANJO_HOT', 'vector', 'dcbz', 'cas',
-          'stack')
+          'stack', 'const')
 
 
 def rewrite_file(path, restore, check):
@@ -314,6 +540,9 @@ def rewrite_file(path, restore, check):
         new = base
     else:
         lines = base.split('\n')
+        global _frame, _save_helper
+        _frame = frame_pointers(lines)
+        _save_helper = save_helper_lines(lines) if SAVE_HELPERS else set()
         new = '\n'.join(apply_line(lines, k, counts) for k in range(len(lines)))
     if new != text and not check:
         open(path, 'w', encoding='utf-8', newline='\n').write(new)
@@ -359,6 +588,8 @@ def main():
               (' (check only)' if a.check else '', counts['REX_STORE_D'], counts['REX_STORE'], counts['vector'],
                counts['dcbz'], counts['cas'], counts['REX_STVLX'], counts['REX_STVRX'], counts['REX_MM_STORE'],
                counts['BANJO_HOT'], counts['stack'], changed))
+        print('store_cards: %d stores to a constant address on a page Renut never reads left plain (game-code idea 77%s)'
+              % (counts['const'], '' if CONST_ADDR else ': OFF'))
 
 
 if __name__ == '__main__':

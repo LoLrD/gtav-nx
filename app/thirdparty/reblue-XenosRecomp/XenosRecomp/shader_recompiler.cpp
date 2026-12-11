@@ -2421,6 +2421,22 @@ void ShaderRecompiler::recompileConstants(const uint8_t* shaderData)
 // dmc_devil-nx (DMC-11, dmc_renut_target_wide_alpha): DMC_TARGET_WIDE_ALPHA=1 in the translator's environment defines
 // it ahead of shader_common.h in every shader, whose banjoTrim then leaves the alpha of constant 927's bits 4-7 targets
 // unclamped. Unset: every shader's text as before.
+// Port 684 (prototype-nx, 2026-11-28; OFF): RENUT_RECOMP_PRECISE_POS=1 in the translator's environment makes the vertex
+// shader's position `precise`. Games draw a Z pre-pass with one vertex shader and the colour pass with another and test
+// depth EQUAL; on the Xenos the same microcode operations give the same bits in both. Without precise, DXC (and the
+// drivers after it) fuse multiplies and adds into FMAs, or reorder them, differently in each shader, the last bit of the
+// depth differs and the colour draw fails its test (a port: a car and a barricade drawn in the clear colour). precise
+// keeps each operation that feeds oPos as written (DXIL precise, SPIR-V NoContraction, GLSL precise). Off by default: it
+// changes every vertex shader's text (a new shader cache and DKSH rebuild) and can cost speed; a game with the fault
+// turns it on. Unset or 0: every shader's text as before.
+static bool PrecisePosition() {
+    static const bool on = [] {
+        const char* v = std::getenv("RENUT_RECOMP_PRECISE_POS");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
+
 static bool DmcTargetWideAlpha() {
     static const bool on = [] {
         const char* v = std::getenv("DMC_TARGET_WIDE_ALPHA");
@@ -2848,7 +2864,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\tin uint iInstanceId : SV_InstanceID,\n";
     #endif
 
-        out += "\tout float4 oPos : SV_Position";
+        out += PrecisePosition() ? "\tout precise float4 oPos : SV_Position" : "\tout float4 oPos : SV_Position";  // port 684
 
         for (auto& [usage, usageIndex] : INTERPOLATORS)
             print(",\n\tout float4 o{0}{1} : {2}{1}", USAGE_VARIABLES[uint32_t(usage)], usageIndex, USAGE_SEMANTICS[uint32_t(usage)]);

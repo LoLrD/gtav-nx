@@ -13,7 +13,7 @@
 #       [-Script "20:START,24:A"] [-Sticks 240] [-Extra "--more=keys"] [-Visible] [-Top 40]
 #   ... -Log out\pc_runs\<run>\<run>.log   (no run: the verdict of an earlier census run's log)
 param([int]$Seconds = 180, [string]$Name = "cg13_census", [string]$Script = "20:START,24:A", [int]$Sticks = 240,
-      [string]$Extra = "", [switch]$Visible, [int]$Top = 40, [string]$Log = "")
+      [string]$Extra = "", [switch]$Visible, [int]$Top = 40, [string]$Log = "", [string]$UserData = "")
 $root = Split-Path -Parent $PSScriptRoot
 if ($Log -ne "") {
   $log = $Log
@@ -30,6 +30,8 @@ if ($Log -ne "") {
   if ($Extra -ne "") { $census += " $Extra" }
   $run = @{ Seconds = $Seconds; Name = $Name; Extra = $census }
   if ($Visible) { $run.Visible = $true }
+  # Port 692 (Street12-NX, 2026-11-28): -UserData, a profile folder for run_pc.ps1 (a saved career), which already takes it.
+  if ($UserData -ne "") { $run.UserData = $UserData }
   & (Join-Path $PSScriptRoot "run_pc.ps1") @run
   $log = Join-Path $root "out\pc_runs\$Name\$Name.log"
 }

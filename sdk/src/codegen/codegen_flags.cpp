@@ -76,6 +76,15 @@ REXCVAR_DEFINE_BOOL(codegen_jump_table_shifted_short, true, "Codegen",
                     "never opened). false: as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Port 670 (prototype-nx, its sdk/src/codegen/builders/system.cpp of 2026-11-28; exact).
+REXCVAR_DEFINE_BOOL(codegen_dcbz_whole_line, true, "Codegen",
+                    "Port 670 (prototype-nx, xenia-canary 72ce130; exact): a plain dcbz clears the whole 128-byte line "
+                    "the Xbox 360 has (the address masked to 128, 128 bytes cleared), as dcbz128 does; before, 32 bytes "
+                    "aligned to 32, which left 96 bytes of old data in each line a game zeroes (a port's player, NPCs and "
+                    "vehicles fell through the ground). false: 32 bytes, as before. A code generation made before needs "
+                    "tools/dcbz128.py (or a new generation)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_UINT32(max_seh_scope_entries, 100, "Codegen",
                       "Max SEH scope table entries")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly)
