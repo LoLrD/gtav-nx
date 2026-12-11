@@ -617,7 +617,12 @@ def site_after_union(index, members, member_set):
 GUEST_COMMENT = re.compile(r'^\t// ')
 
 
-HOT_INLINE = os.environ.get('RENUT_LOCALIZE_HOT_INLINE', '1') != '0'  # game-code idea 127
+# Port 709 (2026-12-11, the console; docs/game-code-ideas.md, "Batch 1 on the console"): OFF by default. Batch 1 against the
+# NRO before it made the thread that runs the game's draw and job work 12-13 % slower a frame; with ideas 98, 142
+# and 127 off (and idea 70's card mark inline) that thread came back 14-18 % and the main thread 4-6 % (two runs each,
+# Beautiful Katamari's attract demos): sub_82746B70, the thread's busiest copy, had grown from 14 KB to 157 KB plus a
+# 108 KB member out of line, and the build from 72 to 93 MB.
+HOT_INLINE = os.environ.get('RENUT_LOCALIZE_HOT_INLINE', '0') == '1'  # game-code idea 127 (=1: on)
 HOT_INLINE_MIN = int(os.environ.get('RENUT_LOCALIZE_HOT_INLINE_MIN', '1000000'))
 HOT_INLINE_SITES = int(os.environ.get('RENUT_LOCALIZE_HOT_INLINE_SITES', '4'))
 HOT_INLINE_FACTOR = int(os.environ.get('RENUT_LOCALIZE_HOT_INLINE_FACTOR', '4'))
@@ -1786,10 +1791,12 @@ def closed_tree(index, hooks, name, limit, memo):
 # sub_827A5B00 from sub_8279AFA8 0.55 %). RENUT_LOCALIZE_CALL_BACK=0: refused, as before.
 CALL_BACK = os.environ.get('RENUT_LOCALIZE_CALL_BACK', '1') != '0'
 CALL_BACK_STATS = [0]
-HOT_CLOSURE_FACTOR = float(os.environ.get('RENUT_LOCALIZE_HOT_CLOSURE_FACTOR', '2'))  # game-code idea 142
+# (Port 709: ideas 142 and 98 off by default, as idea 127 above; RENUT_LOCALIZE_HOT_CLOSURE_FACTOR=2 and
+# RENUT_LOCALIZE_HOT_MEMBER_FACTOR=4 give them back.)
+HOT_CLOSURE_FACTOR = float(os.environ.get('RENUT_LOCALIZE_HOT_CLOSURE_FACTOR', '1'))  # game-code idea 142
 HOT_CLOSURE_STATS = [0]
 CLOSURE_PGO = os.environ.get('RENUT_LOCALIZE_CLOSURE_PGO', '1') != '0'  # game-code idea 95
-HOT_MEMBER_FACTOR = int(os.environ.get('RENUT_LOCALIZE_HOT_MEMBER_FACTOR', '4'))  # game-code idea 98
+HOT_MEMBER_FACTOR = int(os.environ.get('RENUT_LOCALIZE_HOT_MEMBER_FACTOR', '1'))  # game-code idea 98
 HOT_MEMBER_STATS = [0]
 _pgo_callee_activity = None
 

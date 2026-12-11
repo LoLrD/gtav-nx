@@ -117,9 +117,15 @@ def main():
     Index.funcs['sub_82001100'] = {'unknown': 0, 'promoted': 0, 'special': [], 'lines': 1500, 'callees': []}
     Index.funcs['sub_82001200'] = {'unknown': 0, 'promoted': 0, 'special': [], 'lines': 1500, 'callees': []}
     ln._pgo_callee_activity = {'sub_82001000': 100, 'sub_82001200': 60, 'sub_82001100': 1}
+    saved_hmf, ln.HOT_MEMBER_FACTOR = ln.HOT_MEMBER_FACTOR, 4  # (idea 98 on for its rule; port 709: off by default)
     members, left = ln.closure_of(Index(), Hooks(), 'sub_82001000', 6000, 1200)
     if members != ['sub_82001000', 'sub_82001200'] or '__imp__sub_82001100' not in left:
         bad.append('closure_of with ideas 95 / 98: %s, %s' % (members, left))
+    ln.HOT_MEMBER_FACTOR = 1  # off (the default): the busy callee's 1500-line tree stays out too
+    members, left = ln.closure_of(Index(), Hooks(), 'sub_82001000', 6000, 1200)
+    if members != ['sub_82001000'] or '__imp__sub_82001200' not in left:
+        bad.append('closure_of with idea 98 off: %s, %s' % (members, left))
+    ln.HOT_MEMBER_FACTOR = saved_hmf
     ln._pgo_callee_activity = None
     # Game-code idea 101 (off by default): with it on, a function with a promoted call joins a closure and the target it
     # calls only through promoted sites stays out of the tree (a real call).
@@ -297,9 +303,9 @@ def main():
     d125, w125, _ = ln.dirty_sets('t', lines125, lambda l: [{'r3', 'r13'}] if 'sub_' in l else [], entry={'r13', 'r31'})
     if set(d125[0]) != {'r13', 'r31'} or set(d125[1]) != {'r3', 'r13', 'r31'} or set(d125[2]) != {'r31'}:
         bad.append('idea 125: dirty_sets with an entry set: %s' % [sorted(x) if x is not None else None for x in d125])
-    # Game-code idea 127: busy members inlined (an inlining decision only), on by default with its limits
-    if not ln.HOT_INLINE or ln.HOT_INLINE_MIN < 1 or ln.HOT_INLINE_SITES < 1 or ln.HOT_INLINE_FACTOR < 1 or             "hot_entries().get(m, 0) >= HOT_INLINE_MIN and calls_to[m] <= HOT_INLINE_SITES" not in text:
-        bad.append('idea 127 is off or lost its rule')
+    # Game-code idea 127: busy members inlined (an inlining decision only), with its limits; port 709: off by default
+    if ln.HOT_INLINE or ln.HOT_INLINE_MIN < 1 or ln.HOT_INLINE_SITES < 1 or ln.HOT_INLINE_FACTOR < 1 or             "hot_entries().get(m, 0) >= HOT_INLINE_MIN and calls_to[m] <= HOT_INLINE_SITES" not in text:
+        bad.append('idea 127 is on by default or lost its rule')
     # Game-code idea 135: MMIO accesses in copies, the guard stopping (and the card run flushing) in front
     mm = ln.atomic_stop('	REX_MM_STORE_U32_C(r11.u32 + 20, l_r4.u32);')
     if not ln.MMIO_COPIES or not mm.startswith('	{ if (s.Open()) return; ') or (ln.CARD_FLUSH and 'REX_CARD_FLUSH' not in mm):
@@ -332,8 +338,16 @@ def main():
             'RtlLeaveCriticalSection' in ln.NO_FLUSH_IMPORTS or 'KfReleaseSpinLock' in ln.NO_FLUSH_IMPORTS):
         bad.append('idea 140: the import flush rule')
     # Game-code idea 142: a busy callee may take a full closure up to HOT_CLOSURE_FACTOR times its budget
-    if ln.HOT_CLOSURE_FACTOR <= 1 or 'total + size <= max_lines * HOT_CLOSURE_FACTOR' not in text:
-        bad.append('idea 142 is off or lost its rule')
+    # (port 709: off by default, as idea 98; idea 70's card mark inline unless RENUT_CARD_MARK_OUTLINE)
+    if ln.HOT_CLOSURE_FACTOR > 1 or ln.HOT_MEMBER_FACTOR > 1 or \
+            'total + size <= max_lines * HOT_CLOSURE_FACTOR' not in text:
+        bad.append('idea 142 or 98 is on by default, or 142 lost its rule')
+    cm = open(os.path.join(ROOT, 'app', 'CMakeLists.txt'), encoding='utf-8').read()
+    hd = open(os.path.join(ROOT, 'app', 'src', 'cpu', 'banjo_hot_card_runs.h'), encoding='utf-8').read()
+    if ('option(RENUT_CARD_MARK_OUTLINE' not in cm or 'add_compile_definitions(REX_CARD_MARK_COLD)' not in cm or
+            '" OFF)' not in cm.split('option(RENUT_CARD_MARK_OUTLINE', 1)[1].split('\n', 1)[0] or
+            '#if defined(REX_CARD_MARK_COLD)' not in hd):
+        bad.append('port 709: idea 70\'s card mark is not inline by default')
     # The guard's skip set (b3poison's fix): every register dead after the root, each with a RegSkip bit.
     if not ln.GUARD_SKIP_ALL_DEAD or len(ln.GUARD_REGS) != 32 + 32 + 128 + 8 + 2:  # (+ xer: game-code idea 124)
         bad.append('the dead-register skip is off or its register list changed')

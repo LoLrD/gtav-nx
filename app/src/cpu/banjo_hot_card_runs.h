@@ -92,8 +92,9 @@ extern "C" unsigned char rex_card_groups[];  // port 655: the card groups (rex/s
 // where nothing had been stored since the last flush; now that is a compare of the run with "no run", and the mark a
 // call on the rare path (the copies' proxy: 12.6 % fewer weighted instructions; with the page test inline as well, 9 %
 // more again). A compare-and-swap keeps its own page's mark inline (below): the busiest copy of the PGO run makes two
-// per call. The same pages and marks. CMake RENUT_CARD_MARK_COLD=OFF (REX_CARD_MARK_INLINE): inline.
-#if !defined(REX_CARD_MARK_INLINE)
+// per call. The same pages and marks. Port 709 (2026-12-11, the console): inline by default (the cold call ran at nearly
+// every flush); CMake RENUT_CARD_MARK_OUTLINE=ON (REX_CARD_MARK_COLD): the out-of-line cold call.
+#if defined(REX_CARD_MARK_COLD)
 [[gnu::noinline, gnu::cold]] static void rex_card_mark_cold_(uint8_t* base, u32 page) { rex_card_mark_(base, page); }
 #define REX_CARD_MARK_PENDING_(run) \
   ((run) != REX_CARD_NO_RUN ? rex_card_mark_cold_(base, (run)) : (void)0)

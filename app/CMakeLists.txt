@@ -199,11 +199,14 @@ option(RENUT_GEN_CARD_RUNS "Generated tree: store-card runs (exact)" ON)
 if(NOT RENUT_GEN_CARD_RUNS)
     add_compile_definitions(RENUT_GEN_CARD_RUNS_OFF)
 endif()
-#   - RENUT_CARD_MARK_COLD (idea 70): the copies' card mark called out of line and cold, a flush with no run pending one
-#     test. OFF: REX_CARD_MARK_INLINE (the whole mark inline at each run change and flush).
-option(RENUT_CARD_MARK_COLD "Copies: the card mark out of line, an empty flush one test (exact)" ON)
-if(NOT RENUT_CARD_MARK_COLD)
-    add_compile_definitions(REX_CARD_MARK_INLINE)
+#   - RENUT_CARD_MARK_OUTLINE (idea 70): the copies' card mark called out of line and cold, a flush with no run pending
+#     one test (REX_CARD_MARK_COLD). Port 709 (2026-12-11): OFF, the whole mark inline at each run change and flush as
+#     before the batch: on the console the cold call ran at nearly every flush (1.2 % of the main thread in the call
+#     alone), and with it inline the threads that run game code took 2-3 % less a frame. (The option was
+#     RENUT_CARD_MARK_COLD, ON; renamed so that build folders configured before take the new default.)
+option(RENUT_CARD_MARK_OUTLINE "Copies: the card mark out of line and cold, an empty flush one test (exact)" OFF)
+if(RENUT_CARD_MARK_OUTLINE)
+    add_compile_definitions(REX_CARD_MARK_COLD)
 endif()
 #   - RENUT_GUEST_CAS_FIXED (idea 78) / RENUT_GUEST_FENCES_FIXED (idea 79): the guest compare-and-swap's relaxed form
 #     and the guest fences' split forms (the keys' defaults) without their run-time tests. OFF:
