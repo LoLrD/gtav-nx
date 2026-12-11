@@ -52,7 +52,7 @@ note_uploaded() {
 }
 listed() { grep -qx "$1" "$TOML/names.txt"; }
 harvest_recipes() {
-  local file="$CACHE/console_runtime.txt"
+  local file="$ROOT/shaders/gtav/runtime_variants.txt"
   { cat "$file" 2> /dev/null || true; grep -h -o 'run-time variant (.*' "$@" 2> /dev/null || true; } | sort -u > "$file.new"
   mv "$file.new" "$file"
 }
@@ -84,24 +84,9 @@ build_config() {
 }
 build_cache() {
   heavy_lock "console cache $(basename "$ROOT")"
-  local lists=() samples=() merged=() packed=() recipes=() list
-  [ -s "$CACHE/console_list.new.bin" ] && mv "$CACHE/console_list.new.bin" "$CACHE/console_list.bin"
-  for list in "$ROOT/app/out/mac/pipeline_list.bin" "$CACHE/console_list.bin" "$ROOT"/out/console_lists/*.bin; do
-    [ -f "$list" ] || continue
-    lists+=(--list "$list")
-    samples+=(--sample "$list")
-  done
-  [ -f "$CACHE/deko3d_shaders.bin" ] && merged+=(--merge "$CACHE/deko3d_shaders.bin")
+  [ -s "$CACHE/console_list.new.bin" ] && mv "$CACHE/console_list.new.bin" "$ROOT/shaders/gtav/pipeline_list_console.bin"
   harvest_recipes "$ROOT"/out/console_runs/*/renut.log
-  [ -s "$CACHE/console_runtime.txt" ] && recipes=(--recipes "$CACHE/console_runtime.txt")
-  [ -f "$CACHE/deko3d_shaders.dict" ] && packed=(--dksh-dict "$CACHE/deko3d_shaders.dict")
-  python3 "$ROOT/tools/deko3d_variant_predict.py" "${samples[@]}" --table "$CACHE/shader_cache_deko3d.cpp" \
-    --glsl "$CACHE/glsl_opt" --out "$CACHE/predicted.txt"
-  python3 "$ROOT/tools/deko3d_variant_cache.py" "${lists[@]}" --predicted "$CACHE/predicted.txt" \
-    --predicted-min-score 0 --shipped-only --generic --code-copy 4:6 --res-copies --res-odd-heights --prune \
-    ${merged[@]+"${merged[@]}"} ${recipes[@]+"${recipes[@]}"} ${packed[@]+"${packed[@]}"} \
-    --out "$CACHE/deko3d_shaders.new.bin"
-  mv "$CACHE/deko3d_shaders.new.bin" "$CACHE/deko3d_shaders.bin"
+  PYTHON=python3 bash "$ROOT/tools/gtav_shader_cache.sh" "$CACHE"
 }
 cache_part() {
   CACHE_PART=()

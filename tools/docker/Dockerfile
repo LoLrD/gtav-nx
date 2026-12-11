@@ -52,7 +52,7 @@ RUN set -eux; git clone https://github.com/KhronosGroup/SPIRV-Cross.git /tmp/spi
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libx11-xcb-dev libwayland-dev \
  && rm -rf /var/lib/apt/lists/*
 
-RUN /opt/venv/bin/pip install --no-cache-dir cryptography
+RUN /opt/venv/bin/pip install --no-cache-dir cryptography backports.zstd
 
 ENV PATH=/opt/venv/bin:$PATH
 WORKDIR /gtav-nx

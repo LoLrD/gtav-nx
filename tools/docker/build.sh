@@ -101,6 +101,10 @@ shaders() {
   SHADER_CACHE=0 BUILD_DIR="$OUT" PYTHON="$PY" bash tools/mac/switch_shaders.sh
 }
 
+cache() {
+  PYTHON="$PY" bash tools/gtav_shader_cache.sh out/sd/switch/gtav-nx
+}
+
 nro() {
   local build=app/out/switch-release name=gtav-nx.nro
   if [ "$PGO" = generate ]; then
@@ -144,5 +148,6 @@ step assets assets
 step tools host_tools
 step codegen codegen
 step shaders shaders
+step cache cache
 step nro nro
 echo "NRO: $(ls out/sd/switch/gtav-nx/*.nro | tr '\n' ' ')"
