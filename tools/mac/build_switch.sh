@@ -34,7 +34,12 @@ case "$HOST_SHADERS" in
   *) echo "HOST_SHADERS must be inside $ROOT (got $HOST_SHADERS)" >&2; exit 1 ;;
 esac
 
-docker run --rm -v "$ROOT:$CONT_ROOT" -w "$CONT_ROOT" -e ROOT="$CONT_ROOT" -e BUILD="$CONT_BUILD" -e JOBS="$JOBS" \
+EXTRA_MOUNTS=()
+if [ "$ROOT" != "$CONT_ROOT" ]; then
+  EXTRA_MOUNTS=(-v "$ROOT/app/out/renut_switch:$ROOT/app/out/renut_switch:ro")
+fi
+
+docker run --rm -v "$ROOT:$CONT_ROOT" ${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} -w "$CONT_ROOT" -e ROOT="$CONT_ROOT" -e BUILD="$CONT_BUILD" -e JOBS="$JOBS" \
   -e HOST_SHADERS="$CONT_HOST_SHADERS" -e CONFIGURE_ARGS="$CONFIGURE_ARGS" "$IMAGE" bash -euo pipefail -c '
     if [ ! -f "$BUILD/CMakeCache.txt" ]; then
       cmake -S app -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
