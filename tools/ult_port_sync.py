@@ -26,7 +26,12 @@ import re
 import subprocess
 import tempfile
 
-SKIP_PREFIX = ('docs/', 'dist/', 'pgo/', 'app/katamari', 'app/src/katamari', 'README.md', 'THIRD_PARTY_NOTICES.md',
+# Port 716 (2026-12-11): Katamari's census and profile lists too (game-code batch 1: a port makes its own from its own
+# runs, docs/porting-a-360-game-prompt.md step 6): the promotions, the no-cache sites, the hot edges and functions,
+# the copy lists and the hand-written natives' list.
+SKIP_PREFIX = ('docs/', 'dist/', 'pgo/', 'pgo-inplace/', 'app/katamari', 'app/src/katamari', 'README.md',
+               'THIRD_PARTY_NOTICES.md', 'app/indirect_promotions', 'app/indirect_no_cache', 'app/config/hot_edges.txt',
+               'app/config/hot_functions.txt', 'app/src/cpu/hot/localized', 'app/src/cpu/hot/hand.txt',
                'LICENSE', 'app/renut_manifest.toml')
 # Files a port at another XDK keeps in its own form (docs/xdk-notes.md): their fixes are carried by hand.
 DEFAULT_HAND = ('app/src/renut_engine/gpu/d3d/hooks/', 'app/src/renut_engine/gpu/d3d/d3d.h',
