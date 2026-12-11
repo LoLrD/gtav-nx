@@ -22,7 +22,10 @@ def main():
     ap.add_argument('--size', type=int, default=131072)
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
-    from compression import zstd
+    try:
+        from compression import zstd
+    except ImportError:
+        from backports import zstd
     entries = dvc.read_cache(a.cache)
     if not entries:
         sys.exit(f'deko3d_dksh_dict: {a.cache}: no variants')

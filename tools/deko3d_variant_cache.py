@@ -173,12 +173,18 @@ ZSTD_MAGIC = bytes.fromhex('28b52ffd')
 
 
 def zstd_dict(content):
-    from compression import zstd
+    try:
+        from compression import zstd
+    except ImportError:
+        from backports import zstd
     return zstd.ZstdDict(bytes(content))
 
 
 def zstd_unpack(frame, zdict):
-    from compression import zstd
+    try:
+        from compression import zstd
+    except ImportError:
+        from backports import zstd
     return zstd.decompress(frame, zstd_dict=zdict)
 
 
@@ -191,7 +197,10 @@ def write_cache(path, entries, dict_bytes=None, level=19, jobs=8):
         for key in keys:
             out += struct.pack('<QI', key, len(entries[key])) + entries[key]
     else:
-        from compression import zstd
+        try:
+            from compression import zstd
+        except ImportError:
+            from backports import zstd
         zdict = zstd.ZstdDict(bytes(dict_bytes))
 
         def pack(key):

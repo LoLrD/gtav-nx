@@ -15,7 +15,10 @@ import os
 import struct
 import sys
 
-from compression import zstd
+try:
+    from compression import zstd
+except ImportError:
+    from backports import zstd
 
 
 def main():
