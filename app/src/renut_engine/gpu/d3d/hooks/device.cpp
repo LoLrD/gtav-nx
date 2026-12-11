@@ -1090,6 +1090,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
 #endif
   }
   renut::frame_stats::OnGameFrame();
+  native::HeaderSeqFrame();  // pgr4-nx (2026-12-10, A/B 598): the setters' header sequence, a frame on
   // blur-nx (2026-11-17): the game frames the captures' video waits on (banjo_video_s) and the D3D census reads, counted
   // here rather than in the Present hook (hooks/draw.cpp, which ends in this hook through native::Swap): Blur swaps
   // without Present, so the count stayed 0 and the video never got its first frame (no file in any Ryujinx run).

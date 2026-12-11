@@ -400,8 +400,13 @@ REXCVAR_DEFINE_BOOL(renut_ring_draw_runs_12, true, "Renut",
                     "Renut's renderer, with renut_ring_draw_runs: runs of up to twelve draws, not six. In-run A/B 531")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 constexpr uint32_t kRingRunDraws = 12;
+// pgr4-nx (2026-12-10, the game thread's host code): the key read once into a plain flag (-1: not read yet), not a
+// static with a guard: RingRunAppend asks at every draw, and the guard's load is an acquire.
+inline int8_t g_ring_runs_12 = -1;
 inline uint32_t RingRunLimit() {
-  static const bool twelve = REXCVAR_GET(renut_ring_draw_runs_12);
+  int8_t twelve = g_ring_runs_12;
+  if (twelve < 0) [[unlikely]]
+    twelve = g_ring_runs_12 = REXCVAR_GET(renut_ring_draw_runs_12) ? 1 : 0;
   return twelve && banjo::renut_gpu::g_ab_off_plain != 531 ? 12u : 6u;
 }
 constexpr uint64_t kRunClosed = 1u << 7, kRunCount = 0x7Fu;
@@ -424,8 +429,12 @@ uint32_t g_run_open_count = 0;
 // The 10 s line's: runs published, their draws, and who closed them (full, the drawing thread before another push of
 // its own, another thread before its push, the render thread having caught up).
 std::atomic<uint64_t> g_ring_runs_done{0}, g_ring_run_draws{0}, g_ring_run_closes[4];
+// pgr4-nx (2026-12-10): a plain flag as RingRunLimit's (asked at every push).
+inline int8_t g_ring_draw_runs_on = -1;
 inline bool RingDrawRunsOn() {
-  static const bool on = REXCVAR_GET(renut_ring_draw_runs);
+  int8_t on = g_ring_draw_runs_on;
+  if (on < 0) [[unlikely]]
+    on = g_ring_draw_runs_on = REXCVAR_GET(renut_ring_draw_runs) ? 1 : 0;
   return on && banjo::renut_gpu::g_ab_off_plain != 530;
 }
 bool CloseRingRun(uint64_t pos, int who, bool wake);  // below
@@ -820,10 +829,36 @@ std::atomic<void (*)()> g_before_push{nullptr};
 // banjo-nx (2026-11-23, banjo_renut_tile_twin_merge): a second one (queued.cpp's held tile twin), called first.
 std::atomic<void (*)()> g_before_push2{nullptr};
 
+// pgr4-nx (2026-12-11, the main game thread's host code; renut_push_hot_line, A/B 611): every plain push read
+// ssasr_host50's #1 and its latch, LockfreeOn's config, RingDrawRunsOn's and RingRunLimit's flags and the A/B word
+// (530, 531), and the two hooks' pointers; with the tile twin merge's hook set (PGR4), t_render_thread too (a call,
+// __aarch64_read_tp) and the hook itself (FlushHeldTwin: 0.15 % of e153's main thread), which returns at once unless a
+// draw is held. Now the switches from one line (RefreshPushHot, once a frame, once the ring has started) with the
+// hooks' presence (set where they are) and hook 2's armed flag (g_twin_holding): unarmed, the hook is not called (it
+// would have returned at its first test). Off: as before.
+REXCVAR_DEFINE_BOOL(renut_push_hot_line, true, "Renut",
+                    "Renut's renderer: the draw push's switches read from one cache line, and the tile twin hook "
+                    "called only when a draw is held. Off: as before. In-run A/B 611")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+struct alignas(64) PushHot {
+  bool on = false;          // renut_push_hot_line, the ring started, not A/B 611's off half (RefreshPushHot)
+  bool plain = false;       // ssasr_host50 #1 and LockfreeOn()
+  bool runs = false;        // RingDrawRunsOn() (A/B 530's half in it)
+  bool hook1 = false;       // g_before_push set (SetBeforePushHook)
+  bool hook2 = false;       // g_before_push2 set (SetBeforePushHook2)
+  uint32_t run_limit = 12;  // RingRunLimit() (A/B 531's half in it)
+  const std::atomic<bool> *hook2_armed = nullptr;  // SetBeforePushHook2's 'armed'
+};
+PushHot g_push_hot;
 // ssasr-nx (2026-11-27, batch 5 N14): the hooks read first and the thread only when one is set (t_render_thread is a
 // call at every push on the Switch, __aarch64_read_tp, for two hooks that are null in a race). The same calls.
 [[gnu::always_inline]] inline void BeforePush() {
-  if (!(g_before_push2.load(std::memory_order_relaxed) || g_before_push.load(std::memory_order_relaxed))) [[likely]]
+  const PushHot &ph = g_push_hot;
+  if (ph.on) {
+    // (A/B 611) hook 2 unarmed would return at once: as if no hook were set
+    if (!ph.hook1 && !(ph.hook2 && (!ph.hook2_armed || ph.hook2_armed->load(std::memory_order_relaxed)))) [[likely]]
+      return;
+  } else if (!(g_before_push2.load(std::memory_order_relaxed) || g_before_push.load(std::memory_order_relaxed))) [[likely]]
     return;
   if (t_render_thread)
     return;
@@ -1305,7 +1340,7 @@ bool RingRunAppend(void (*fn)(void *), void *arg, const void *prefetch1, uint16_
     run.lines[k] = uint8_t(prefetch1_lines < 255u ? prefetch1_lines : 255u);  // pgr4-nx (A/B 584)
     uint64_t expect = ((g_run_open_pos + 1) << 8) | k;
     if (run.state.compare_exchange_strong(expect, expect + 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
-      if (++g_run_open_count >= RingRunLimit()) {
+      if (++g_run_open_count >= (g_push_hot.on ? g_push_hot.run_limit : RingRunLimit())) {  // (A/B 611)
         CloseRingRun(g_run_open_pos, 0, true);
         g_run_open_pos = UINT64_MAX;
       }
@@ -1606,11 +1641,23 @@ std::string SubmitWorkerReport() {
 }
 
 void SetBeforePushHook(void (*hook)()) {
+  g_push_hot.hook1 = hook != nullptr;  // pgr4-nx (2026-12-11, A/B 611)
   g_before_push.store(hook, std::memory_order_relaxed);
 }
 
-void SetBeforePushHook2(void (*hook)()) {
+void SetBeforePushHook2(void (*hook)(), const std::atomic<bool> *armed) {
+  g_push_hot.hook2_armed = armed;  // pgr4-nx (2026-12-11, A/B 611)
+  g_push_hot.hook2 = hook != nullptr;
   g_before_push2.store(hook, std::memory_order_relaxed);
+}
+
+void RefreshPushHot() {  // pgr4-nx (2026-12-11, A/B 611): once a frame (queued.cpp's RefreshDrawHot)
+  static const bool key = REXCVAR_GET(renut_push_hot_line);
+  PushHot &h = g_push_hot;
+  h.plain = ::ssasr::host50::On(1) && LockfreeOn();
+  h.runs = RingDrawRunsOn();
+  h.run_limit = RingRunLimit();
+  h.on = key && g_started.load(std::memory_order_acquire) && banjo::renut_gpu::g_ab_off_plain != 611;
 }
 
 void RunBeforePushHook(int which) {
@@ -1641,7 +1688,8 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
     if (h50::On(1) && LockfreeOn())
       h50::Add(h50::kPlainPushes);
   }
-  if (!h50::On(1) || !LockfreeOn()) {
+  const PushHot &ph = g_push_hot;  // pgr4-nx (2026-12-11, A/B 611)
+  if (ph.on ? !ph.plain : (!h50::On(1) || !LockfreeOn())) {
     Push([fn, arg] { fn(arg); }, true, prefetch0, prefetch1, true);
     return;
   }
@@ -1650,7 +1698,7 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
     Start();
   // pgr4-nx (2026-12-08, A/B 530): into the drawing thread's run (prefetch0 is the capture: 'arg').
   if (g_ring_runs && prefetch0 == arg && g_accepting.load(std::memory_order_acquire) && !SubmitRouted() &&
-      RingDrawRunsOn() && RingRunAppend(fn, arg, prefetch1, prefetch1_lines))
+      (ph.on ? ph.runs : RingDrawRunsOn()) && RingRunAppend(fn, arg, prefetch1, prefetch1_lines))
     return;
   if (h50::On(h50::H(12)) && g_accepting.load(std::memory_order_acquire)) {
     // ssasr-nx (2026-11-27, batch 5 H12): straight into the slot (its std::function is empty: the render thread

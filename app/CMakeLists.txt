@@ -32,6 +32,11 @@ option(BANJO_SWITCH_RENUT_DEBUG_INFO "Switch: -g for Renut's renderer and plume 
 # compiled in. OFF (the Switch's default): their checks are constant false and every census block compiles away; the
 # keys do nothing. In Showdown Town the checks with the keys off cost N&B's render thread ~0.1 us a draw.
 option(BANJO_SWITCH_DIAG_CENSUS "Switch: compile in the renderer's diagnostic censuses" OFF)
+# pgr4-nx (2026-12-10): the censuses compiled into the renderer library (banjo_renut_gpu) alone. BANJO_SWITCH_DIAG_CENSUS
+# changes the renut target's flags too, which compiles its four hot shards again (~9 GB each with GCC; four at once ran
+# a 64 GB PC out of memory for an hour); every census of the game thread's host code (ssasr_renut_host50_census, the
+# setters', the deltas') is in banjo_renut_gpu. The renut target keeps RENUT_DIAG_CENSUS_OFF.
+option(BANJO_SWITCH_DIAG_CENSUS_RENDERER "Switch: compile the censuses into banjo_renut_gpu only (not the renut target)" OFF)
 # (Set on the renderer's targets below, where they exist: a directory-wide definition recompiled the generated game
 # code, ~1,000 files, for a definition it never reads.)
 if(REXGLUE_PLATFORM_SWITCH AND NOT BANJO_SWITCH_EARLY_RA)
@@ -1371,7 +1376,9 @@ if(WIN32)
 endif()
 
 if(REXGLUE_PLATFORM_SWITCH AND NOT BANJO_SWITCH_DIAG_CENSUS)  # banjo-nx (2026-11-20), see the option above
-    target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_DIAG_CENSUS_OFF)
+    if(NOT BANJO_SWITCH_DIAG_CENSUS_RENDERER)  # pgr4-nx (2026-12-10), see that option
+        target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_DIAG_CENSUS_OFF)
+    endif()
     target_compile_definitions(renut PRIVATE RENUT_DIAG_CENSUS_OFF)
 endif()
 

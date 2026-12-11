@@ -124,9 +124,14 @@ REXCVAR_DECLARE(bool, banjo_cpu_verify);
 extern "C" int RexSwitchSystemCore(void);
 extern "C" bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
 extern "C" unsigned RexSwitchProcessCoreMask(void);  // port 440
+#include "profiler/switch_cpu_profiler.h"  // pgr4-nx (2026-12-10): the stage thread's handle (StageThreadHandle)
 #endif
 
 namespace banjo::renut_gpu::record {
+std::atomic<uint32_t> g_stage_thread_handle{0};  // pgr4-nx (2026-12-10): see StageThreadHandle
+uint32_t StageThreadHandle() {
+  return g_stage_thread_handle.load(std::memory_order_relaxed);
+}
 namespace {
 
 constexpr int kWorkerPriority = 0x2D;          // just below the render thread (0x2C), above the game's threads (0x3B)
@@ -200,6 +205,33 @@ REXCVAR_DEFINE_BOOL(renut_proxy_op_census, false, "Renut/Diagnostics",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 bool OpCensusOn() {
   static const bool on = REXCVAR_GET(renut_proxy_op_census);
+  return on;
+}
+// pgr4-nx (2026-12-10, core 3's host threads; A/B 599): see Play's kPeekLead.
+REXCVAR_DEFINE_BOOL(renut_stage_peek_lead, true, "Renut",
+                    "Renut's deko3d command stage: the stream's line a few hundred bytes past the peek cursor is asked "
+                    "for as the cursor moves on, so the next headers it reads are in. A hint only. In-run A/B 599")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool PeekLeadOn() {
+  static const bool on = REXCVAR_GET(renut_stage_peek_lead);
+  return on;
+}
+// pgr4-nx (2026-12-10, core 3's host threads; A/B 602, 603): plume's bindTextures asks for the newly bound textures'
+// objects early (Deko3DSetMarkPrefetch); the peek cursor's lead asks for a second line, further on.
+REXCVAR_DEFINE_BOOL(renut_stage_mark_prefetch, true, "Renut",
+                    "Renut's deko3d command stage: bindTextures asks for each newly bound texture's object as soon as "
+                    "its handle is known (its sampled marks then). A hint only. In-run A/B 602")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(renut_stage_peek_lead_far, true, "Renut",
+                    "Renut's deko3d command stage, with renut_stage_peek_lead: a second stream line, further past the "
+                    "peek cursor, asked for too. A hint only. In-run A/B 603")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool MarkPrefetchOn() {
+  static const bool on = REXCVAR_GET(renut_stage_mark_prefetch);
+  return on;
+}
+bool PeekLeadFarOn() {
+  static const bool on = REXCVAR_GET(renut_stage_peek_lead_far);
   return on;
 }
 std::atomic<uint64_t> g_op_counts[kOpCount] = {};
@@ -288,6 +320,7 @@ void Worker() {
                                           : RexSwitchSetCurrentThreadCoresWithSystem(core, 1u << core) &&
                                                 RexSwitchSetCurrentThreadPriorityOk(priority);
     NameHostThread("renut stage");  // port 431 (Theft4-NX's U20)
+    g_stage_thread_handle.store(os::switch_cpu_profiler::CurrentThreadHandle(), std::memory_order_relaxed);  // pgr4-nx
     REXLOG_INFO("[renut] deko3d command stage: thread on {} core {}{} at priority 0x{:X}",
                 system ? "the system" : core >= 0 ? "the fallback (renut_stage_core3_fallback)" : "no", core,
                 moved ? "" : " (NOT accepted)", priority);
@@ -472,12 +505,30 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
   // never faults (past the chunk's end too). 0: none; A/B 188's off half: none.
   static const uint32_t stream_ahead = uint32_t(REXCVAR_GET(banjo_deko3d_command_stage_stream_ahead));
   const uint32_t pf = g_deko3d_stage && g_ab_off.load(std::memory_order_relaxed) != 188 ? stream_ahead : 0u;
+  // pgr4-nx (2026-12-10, core 3's host threads): the op census' switch once a chunk, not at every command: its
+  // static's guard (an acquire load) and the call were 6.4 % of the stage thread on the line, with the census off.
+  const bool op_census = OpCensusOn();
+  // pgr4-nx (2026-12-10, A/B 599): the peek cursor's first load of each command header was the stage thread's most
+  // sampled line (14 % on the line: PeekPrefetch's switch): the stream was just written on the render thread's core.
+  // The line kPeekLead bytes past the peek cursor is asked for as it moves on, so its headers are in by then (a hint).
+  constexpr uint32_t kPeekLead = 384, kPeekLeadFar = 768;
+  const bool peek_lead = ahead_max && PeekLeadOn() && g_ab_off.load(std::memory_order_relaxed) != 599;
+  const bool peek_lead_far = peek_lead && PeekLeadFarOn() && g_ab_off.load(std::memory_order_relaxed) != 603;
+#if defined(PLUME_DEKO3D)
+  // pgr4-nx (2026-12-10, A/B 602): this run's bindTextures (the stage's thread is the only one that plays them).
+  plume::Deko3DSetMarkPrefetch(MarkPrefetchOn() && g_ab_off.load(std::memory_order_relaxed) != 602);
+#endif
   const uint8_t *q = p;  // the peek cursor: the next command not peeked yet
   uint32_t ahead = 0;
   while (p < end) {
     while (ahead < ahead_max && q < end) {
       PeekPrefetch(q);
       q += reinterpret_cast<const Header *>(q)->size;
+      if (peek_lead) {
+        __builtin_prefetch(q + kPeekLead);
+        if (peek_lead_far)  // pgr4-nx (A/B 603)
+          __builtin_prefetch(q + kPeekLeadFar);
+      }
       ++ahead;
     }
     if (ahead)
@@ -489,7 +540,7 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
     const Header &h = *reinterpret_cast<const Header *>(p);
     const uint8_t *next = p + h.size;
     p += sizeof(Header);
-    if (OpCensusOn() && h.op < kOpCount) [[unlikely]]  // pgr4-nx (2026-12-08, renut_proxy_op_census): the stage's count
+    if (op_census && h.op < kOpCount) [[unlikely]]  // pgr4-nx (2026-12-08, renut_proxy_op_census): the stage's count
       g_op_counts[h.op].store(g_op_counts[h.op].load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     switch (Op(h.op)) {
     case kBegin: cmd->begin(); break;

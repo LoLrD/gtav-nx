@@ -16462,6 +16462,10 @@ const u8 *KickCopyOf(u32 physical, size_t bytes) {
 
 }  // namespace
 
+bool SasrtKickNotesOn() {  // pgr4-nx (2026-12-10): see draw.h
+  return KickCopiesOn();
+}
+
 // Game thread, at a draw's capture: the device's vertex fetch constants with a buffer.
 // sasrt-nx (2026-12-03, the vertex explosions at frames ahead 1, part 1): every vertex fetch constant with a buffer, not
 // only the four bound stream sources'. The data the vertex shaders fetch by address (bone palettes, instance data:

@@ -266,6 +266,12 @@ struct DrawCapture {
   u32 held = 0;  // bangaio-nx (2026-10-29): the bytes it holds, set when it goes back to the pool (CapturePool::Give)
   u32 delta_bytes = 0;  // pgr4-nx (2026-12-08, A/B 519): a delta's length as made (the ring item's prefetch), else 0
   std::vector<u8> vertices, indices;
+  // blur-nx (2026-11-13, #13, banjo_renut_deferred_narrow): a narrowed whole capture's device (allocated once per
+  // pooled capture, not initialised: a narrowed capture writes every byte the render thread reads).
+  // pgr4-nx (2026-12-10, the game thread's host code): here, beside 'indices' (the line the pool's take reads in Fresh),
+  // not after the clear's and resolve's arguments: CapturePool::Measure reads it at every queued draw, and that line was
+  // otherwise cold (Measure's load of it was QueueDraw's most sampled instruction, 1.4 % of the main game thread).
+  std::unique_ptr<u8[]> narrow;
   // blur-nx (2026-11-10, port 76; its key 215: blur_renut_stack_surface_headers): the headers of the stack surfaces bound
   // as targets when this draw, clear or resolve was captured (render/surfaces.h); count 0 nearly always.
   StackHeaderSet stack_headers;
@@ -284,9 +290,6 @@ struct DrawCapture {
   d3d::TextureFetchConstant dest_format{};
   u32 resolve_targets[kResolveTargetWords] = {};  // blur-nx (2026-11-13, M-35): a resolve's device words (draw.h)
   float clear_viewport[4] = {};                    // blur-nx (2026-11-13, #55): a clear's viewport (draw.h)
-  // blur-nx (2026-11-13, #13, banjo_renut_deferred_narrow): a narrowed whole capture's device (allocated once per
-  // pooled capture, not initialised: a narrowed capture writes every byte the render thread reads).
-  std::unique_ptr<u8[]> narrow;
   // blur-nx (2026-11-13, #13's fix): the cache entries whose registers a narrowed capture holds (NarrowCheckLocked).
   const ShaderCacheEntry *narrow_vs = nullptr;
   const ShaderCacheEntry *narrow_ps = nullptr;
@@ -341,6 +344,27 @@ struct GiveHint {
   u32 held;
   bool measured, big;
 };
+// pgr4-nx (2026-12-11, the main game thread's host code; renut_capture_reuse_older, A/B 604/605): the chain's batch of
+// captures came off the end of the free list, the ones the render thread gave back last (128 at a time, A/B 592): their
+// lines, and their delta buffers', were the most recently read on its core, so the game thread's stores to them waited
+// for those lines (the ring push's compare-and-swap, 1.3 % of e153's main thread, and the chain lock's release, ~0.5 %,
+// wait for the draw's stores; CaptureDelta's first look at the capture's buffer, 0.4 %; Take's Fresh, 0.4 %). Now the
+// batch is taken this many captures before the list's end (or from its start when it holds fewer): captures given back
+// that long ago, gone from the render thread's L1. 0: from the end, as before. Which capture a draw gets changes nothing
+// it draws. e154's balanced A/B (05:58-06:13, 28-29 pairs): 512 against the end, main thread +0.328 ms (se 0.012), render
+// thread +0.129 ms (se 0.027); 512 against 128, main +0.181 ms: the older the capture, the slower (the newest are still
+// in the shared L2, the older ones in memory). Off by default (0).
+REXCVAR_DEFINE_INT32(renut_capture_reuse_older, 0, "Renut",
+                     "Renut's renderer: the game thread's captures are taken this many captures before the end of the "
+                     "pool's free list (not the ones the render thread gave back last, still in its core's cache). 0: "
+                     "from the end, as before. In-run A/B 604 (its off half: 0) and 605 (128)")
+    .range(0, 4096)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+size_t CaptureReuseOlder() {
+  static const size_t v = size_t(REXCVAR_GET(renut_capture_reuse_older));
+  const int ab = banjo::renut_gpu::g_ab_off_plain;
+  return ab == 604 ? 0 : ab == 605 ? std::min<size_t>(v, 128) : v;
+}
 class CapturePool {
 public:
   // pgr4-nx (2026-12-05): see DrawCapture::measured.
@@ -421,11 +445,21 @@ public:
     if (CaptureBatchesOn() && chain_locked) {
       std::vector<DrawCapture *> &taken = chain_taken_;
       if (taken.empty()) {
+        const size_t older = CaptureReuseOlder();  // pgr4-nx (A/B 604/605): outside the pool's lock
         std::lock_guard lock(mutex_);
         const size_t n = std::min(kBatch, free_.size());
-        taken.assign(free_.end() - std::ptrdiff_t(n), free_.end());
-        free_.resize(free_.size() - n);
-        DropHeldLocked(free_held_, n);
+        if (older == 0 || free_.size() == n) {
+          taken.assign(free_.end() - std::ptrdiff_t(n), free_.end());
+          free_.resize(free_.size() - n);
+          DropHeldLocked(free_held_, n);
+        } else {
+          // pgr4-nx (A/B 604/605): 'older' captures before the end, or the list's first n when it is shorter
+          const size_t start = free_.size() - n - std::min(older, free_.size() - n);
+          const auto at = free_.begin() + std::ptrdiff_t(start);
+          taken.assign(at, at + std::ptrdiff_t(n));
+          free_.erase(at, at + std::ptrdiff_t(n));
+          DropHeldRangeLocked(free_held_, start, n);
+        }
         if (n == 0 && !big_.empty()) {  // ssasr-nx (batch 5 N23): the big ones rather than new captures
           const size_t m = std::min(kBatch, big_.size());
           taken.assign(big_.end() - std::ptrdiff_t(m), big_.end());
@@ -613,6 +647,14 @@ private:
     for (size_t i = end - n; i < end; ++i)
       bytes += held[i];
     held.resize(end - n);
+    held_ -= bytes;
+  }
+  // pgr4-nx (A/B 604/605): DropHeldLocked for the n captures from 'start'.
+  void DropHeldRangeLocked(std::vector<u32> &held, size_t start, size_t n) {
+    size_t bytes = 0;
+    for (size_t i = start; i < start + n; ++i)
+      bytes += held[i];
+    held.erase(held.begin() + std::ptrdiff_t(start), held.begin() + std::ptrdiff_t(start + n));
     held_ -= bytes;
   }
 
@@ -1754,6 +1796,22 @@ struct DeltaChain {
   // tell without the lock that a recorded op's device is not the chain's; written under the lock only.
   std::atomic<const d3d::Device *> device{nullptr};
   uint64_t vs = 0, ps = 0;              // groups whole captures consumed since its last draw: they follow
+  // pgr4-nx (2026-12-10, renut_marks_learn): the chunks compared at every marked delta though nothing marked them, and
+  // whether a missed one joins them (the key's answer), both set at the rebase: on this line, which every delta reads
+  // anyway (e144's MarksLearnOn() static guard was 0.45 % of the main game thread, on a line of its own).
+  uint64_t learned = 0;
+  bool learn = false;
+  // pgr4-nx (2026-12-10, A/B 593): the chain's deltas from the marks (MarkedDelta), decided at its rebase and kept until
+  // the next: a chain begun with every chunk compared keeps no shadow of the constant groups (the marked path's #5
+  // compares them with it), so the A/B's halves change the path only where the shadow is the whole device again.
+  bool marked = false;
+  bool out_prefetch = false;  // pgr4-nx (2026-12-10, A/B 594): MarkedDelta's N16 (decided at the rebase)
+  bool guard_ready = false;   // pgr4-nx (2026-12-10): LayoutGuardInit has run (CaptureDelta's first)
+  bool verify = false;        // pgr4-nx (2026-12-10): DeltasVerifyOn() (latched: init-only), set at the rebase
+  bool blind = false;            // pgr4-nx (2026-12-10, A/B 596): MarkedDelta's #45, set at the rebase
+  bool groups_compared = true;   // pgr4-nx (2026-12-10, A/B 597): MarkedDelta's #5, set at the rebase
+  bool kick_notes = false;       // pgr4-nx (2026-12-10): SasrtKickNotesOn() (latched: init-only), set at the rebase
+  bool next_delta_prefetch = false;  // pgr4-nx (2026-12-10, A/B 601): QueueDraw's end, set at the rebase
   uint64_t deltas = 0, rebases = 0, bytes = 0, chunks = 0, groups = 0;  // the 10 s report's
   uint64_t whole = 0;  // banjo-nx (from sa2-nx): whole captures outside the chain (Begin*Vertices draws), under the lock too
   uint64_t narrowed = 0, narrowed_bytes = 0;  // blur-nx (2026-11-13, #13): of those, narrowed, and the bytes they copied
@@ -2439,7 +2497,9 @@ void QueueTwinPair(DrawCapture *a, DrawCapture *b) {
 void FlushHeldTwin() {
   // ssasr-nx (2026-11-27, batch 5 H13): the held flag first (a load), the thread's flag (a call on the Switch,
   // __aarch64_read_tp) only when a draw is held: this hook runs before every push of the race.
-  if (!g_twin_holding.load(std::memory_order_acquire) || t_twin_queueing)
+  // pgr4-nx (2026-12-10, the game thread's host code): relaxed, was acquire (an acquire load holds every later load back
+  // until it completes, at every push): a set flag goes on to g_twin_mutex, whose lock orders what is read under it.
+  if (!g_twin_holding.load(std::memory_order_relaxed) || t_twin_queueing)
     return;
   std::lock_guard lock(g_twin_mutex);
   if (!g_twin_held.capture)
@@ -2461,7 +2521,7 @@ bool TakeTwinCapture(u32 device_va, const DrawCall &call, DrawCapture *capture) 
     // (FlushHeldTwin ran before every push of the race: 0.02 ms a frame on the game thread).
     const bool v = TileTwinMergeOn() && DeltasOn() && !StagingOn();
     if (v)
-      render_thread::SetBeforePushHook2(&FlushHeldTwin);
+      render_thread::SetBeforePushHook2(&FlushHeldTwin, &g_twin_holding);  // (A/B 611: armed while a draw is held)
     return v;
   });
   if (!on)
@@ -2477,7 +2537,7 @@ bool TakeTwinCapture(u32 device_va, const DrawCall &call, DrawCapture *capture) 
                            capture->indices.empty() && banjo::renut_gpu::g_ab_off_plain != 204
                        ? TwinTileOf(device_va, tiles)
                        : -1;
-  if (tile < 0 && !g_twin_holding.load(std::memory_order_acquire))
+  if (tile < 0 && !g_twin_holding.load(std::memory_order_relaxed))  // pgr4-nx (2026-12-10): relaxed, as FlushHeldTwin's
     return false;
   // A tile run vivapinata_tiles_once holds (queued before this draw) goes first: at most one thing held at a time.
   if (tile >= 0) {
@@ -2742,6 +2802,157 @@ void TakeDeltaMarks(u32 device_va) {
   if (::ssasr::host50::On(2) && DeltaMarksSink(device_va))
     DeltaMarksOf(device_va) = 0;
 }
+// pgr4-nx (2026-12-11, the main game thread's host code; renut_draw_hot_line, A/B 606): the switches every draw read
+// were each a load from a line of their own, mostly gone from the L1 by the next draw (the game's ~5.5 us of code
+// between two draws): e153's main thread waited on ssasr_host50's latch and items (#2, #15, H9; the mark check's
+// period, 0.27 % of the thread), HookFastPathsOn's flag (0.15 %, beside the callbacks' counts), DeltaPrefetchOn's latch
+// and A/B word (0.28 %, read before the marked chain's early out), g_marks_failed (0.16 %) and the binding generation
+// (0.24 %). Now one line: the switches set at each frame's start (SnapshotDeltasNewFrame, the Swap) and on first use;
+// where a marks' failure flag is set, 'marked' is cleared too; the binding generation is raised beside
+// g_last_binding_gen (NoteDrawBindingsChanged), H9's kept answer beside it. The drawing thread's line (another
+// thread's draw reads the same values). Off: as before.
+REXCVAR_DEFINE_BOOL(renut_draw_hot_line, true, "Renut",
+                    "Renut's renderer: the switches each draw reads (the marked compare's, the hooks' fast paths', the "
+                    "delta prefetch's, the vertex shader binding's kept answer) read from one cache line, set once a "
+                    "frame. Off: each from its own place, as before. In-run A/B 606")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+struct alignas(64) DrawHot {
+  bool ready = false;           // set (RefreshDrawHot)
+  bool on = false;              // renut_draw_hot_line, less A/B 606's off half
+  bool fast15 = false;          // ssasr_host50 #15 and HookFastPathsOn()
+  bool marked = false;          // MarkedDeltasOn's switches: #2, DeltasNarrowOn, neither failure flag
+  bool delta_prefetch = false;  // DeltaPrefetchOn()
+  bool h9 = false;              // ssasr_host50 H9
+  bool verify = false;          // ssasr_renut_host50_verify
+  int32_t mark_check = 0;       // MarkCheckEvery()
+  u32 marked_deltas = 0;        // the sparse check's count (g_marked_deltas, on the line)
+  std::atomic<u32> binding_gen{0};  // NoteDrawBindingsChanged (with g_last_binding_gen)
+  u32 cached_vs = 0, cached_id = 0, cached_gen = ~0u;  // H9's kept answer (QueueDraw)
+  bool stack_fast = false;      // renut_stack_headers_fast (A/B 609): #17, the stack's mode, not 215's off half
+};
+DrawHot g_draw_hot;
+// pgr4-nx (2026-12-11, the main game thread's host code; renut_stack_headers_fast, A/B 609): CaptureStackHeaders at
+// every draw read ssasr_host50's #17 (its latch and item lines), the stack mode's latch and the A/B word (215's half),
+// each a line of its own (0.56 % of e153's main thread, most of it those three loads), to find that none of the five
+// bound surfaces is on the stack (the usual draw: the set left empty). Those three from the draw's line (DrawHot, once
+// a frame), the five words tested here; a surface on the stack goes to CaptureStackHeaders as before. Off: as before.
+REXCVAR_DEFINE_BOOL(renut_stack_headers_fast, true, "Renut",
+                    "Renut's renderer: a draw with none of its bound surfaces on the guest stack leaves its stack "
+                    "header set empty with its switches read once a frame. Off: CaptureStackHeaders at every draw, as "
+                    "before. In-run A/B 609")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool StackHeadersFastKey() {
+  static const bool on = REXCVAR_GET(renut_stack_headers_fast);
+  return on;
+}
+[[gnu::cold, gnu::noinline]] void RefreshDrawHot() {
+  namespace h50 = ::ssasr::host50;
+  static const bool key = REXCVAR_GET(renut_draw_hot_line);
+  DrawHot &h = g_draw_hot;
+  h.on = key && banjo::renut_gpu::g_ab_off_plain != 606;
+  h.fast15 = h50::On(15) && HookFastPathsOn();
+  h.marked = h50::On(2) && DeltasNarrowOn() && !h50::g_marks_failed.load(std::memory_order_relaxed) &&
+             !g_layout_mismatch.load(std::memory_order_relaxed);
+  h.delta_prefetch = DeltaPrefetchOn();
+  h.h9 = h50::On(h50::H(9));
+  h.verify = h50::VerifyOn();
+  h.mark_check = h50::MarkCheckEvery();
+  render_thread::RefreshPushHot();  // pgr4-nx (2026-12-11, A/B 611): the push's line, at the same time
+  h.stack_fast = StackHeadersFastKey() && banjo::renut_gpu::g_ab_off_plain != 609 && h50::On(17) &&
+                 StackHeaderModeNow() == 2 && banjo::renut_gpu::g_ab_off_plain != 215;
+  h.ready = true;
+}
+[[gnu::always_inline]] inline const DrawHot &DrawHotNow() {
+  if (!g_draw_hot.ready) [[unlikely]]
+    RefreshDrawHot();
+  return g_draw_hot;
+}
+// MarkedDeltasOn from the line (A/B 606), or as before.
+[[gnu::always_inline]] inline bool MarkedDeltasHot(const DrawHot &hot, u32 device_va) {
+  return hot.on ? hot.marked && DeltaMarksSink(device_va) : MarkedDeltasOn(device_va);
+}
+// A marks' failure flag was set: MarkedDeltasOn is false from now on, and so is the line's copy.
+[[gnu::always_inline]] inline void DrawHotMarksFailed() {
+  if (::ssasr::host50::g_marks_failed.load(std::memory_order_relaxed))
+    g_draw_hot.marked = false;
+}
+// pgr4-nx (2026-12-10, the game thread's host code; renut_marks_learn, A/B 593): PGR4 changes device chunk +0x2F80 at
+// its first frame with no mark (D3D's device set-up, which nothing hooked marks), so the first sparse check turned the
+// marked compare off for the whole run, and every delta compared all 40 read chunks (Lines64DifferMask was 7 % of the
+// main game thread on the line, CaptureDelta 4.8 % more; the deltas kept 1,821 bytes a draw, 4.3 chunks and 12.7
+// constant groups). A console run with ssasr_renut_host50_verify (every delta checked whole: title, menus, the attract
+// race; 518,953 draws) found that one change and no other: 262 bytes a draw, 2.0 chunks and 1.5 groups. That chunk is
+// now compared at every marked delta (one line), and a chunk a later sparse check finds changed with no mark joins it
+// (logged) instead of turning the marks off: past kMarksLearnedMost learned chunks they go off as before. Off: as before.
+// The base (port 710, 2026-12-11): OFF by default, as port 594's own learning (ssasr_renut_host50_learn_chunks, 0):
+// a chunk changed with no mark is found only at the next sparse check, so each newly learned one may be a few deltas
+// behind first. A chunk a game is known to write unmarked is listed instead in ssasr_renut_host50_always_compare
+// (compared at every delta from the start: PGR4's "0x2F80"); pgr4-nx's 0x2F80 is not built in here.
+REXCVAR_DEFINE_BOOL(renut_marks_learn, false, "Renut",
+                    "Renut's renderer: a chunk the marks' sparse check finds changed with no mark is compared at every "
+                    "delta from then on, so the marked compare (ssasr_renut_host50 #2) stays on (past 8 such chunks it "
+                    "goes off as before). Off: one change with no mark turns the marked compare off for the run, as "
+                    "before; a game's known unmarked chunks go in ssasr_renut_host50_always_compare. In-run A/B 593")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool MarksLearnOn() {
+  static const bool on = REXCVAR_GET(renut_marks_learn);
+  return on;
+}
+// pgr4-nx (2026-12-10, the game thread's host code; A/B 594): MarkedDelta's first act (ssasr's N16) fetched the
+// capture's delta buffer for writing, up to 512 bytes (8 lines) at once, so its stores would not miss: with the marks
+// on (593) the deltas average ~280 bytes, and that loop's prefetches were the main thread's most sampled line of
+// CaptureDelta in e144 (2.2 % of the thread: the 8 write misses filling the A57's miss queue ahead of the compares'
+// own loads). On: not asked for (the stores take their misses where they are). Off: as before.
+REXCVAR_DEFINE_BOOL(renut_delta_out_prefetch_off, true, "Renut",
+                    "Renut's renderer: a marked delta's buffer is not prefetched for writing before its chunks are "
+                    "compared (ssasr_renut_host50 N16's 512 bytes). In-run A/B 594")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool DeltaOutPrefetchOffKey() {
+  static const bool on = REXCVAR_GET(renut_delta_out_prefetch_off);
+  return on;
+}
+// pgr4-nx (2026-12-10, the game thread's host code; the census of e147c on the line, a second: 86,042 deltas, 2.50
+// chunks marked, 3.50 compared, 2.37 taken; 2.70 constant groups dirty, 31.4 % the same as the shadow). A compare is a
+// device line and a shadow line, both out of the L1 by the next draw (the game's ~5.5 us of code between two draws):
+// ~42 ns each, the compares 2.9 % of the main thread. Two of ssasr's choices, measured here, each decided at the
+// chain's rebase (DeltaChain::blind, groups_compared: a chain keeps its choice, so the shadow stays whole):
+// 596 (renut_marks_blind_take, ssasr_renut_host50 #45): the chunks a setter marked are taken without a compare (a setter
+// marks only a new value; one changed back is taken again, which draws the same).
+// 597 (renut_groups_uncompared, #5 off): the dirty float constant groups are copied without a compare (and the shadow's
+// groups not kept): ~0.85 more groups a delta for the render thread to apply, 2.7 compares fewer here.
+REXCVAR_DEFINE_BOOL(renut_marks_blind_take, true, "Renut",
+                    "Renut's renderer: the device chunks a setter marked go into the delta without a compare with the "
+                    "shadow (ssasr_renut_host50 #45). The same pixels. In-run A/B 596")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// (2026-12-10, e148's balanced A/B, 39 pairs: main thread -0.319 ms (se 0.007), render thread +0.269 ms (se 0.021,
+// +1.1 %: it applies the ~0.85 groups a delta the compare left out): off by default, the render thread being the
+// frame's.)
+REXCVAR_DEFINE_BOOL(renut_groups_uncompared, false, "Renut",
+                    "Renut's renderer: a delta's dirty float constant groups are copied without a compare with the "
+                    "shadow (ssasr_renut_host50 #5 off for the chain). The same pixels. In-run A/B 597")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool MarksBlindTakeKey() {
+  static const bool on = REXCVAR_GET(renut_marks_blind_take);
+  return on;
+}
+bool GroupsUncomparedKey() {
+  static const bool on = REXCVAR_GET(renut_groups_uncompared);
+  return on;
+}
+// pgr4-nx (2026-12-10, A/B 601): see QueueDraw's end.
+// (e152's balanced A/B, 40 pairs: main thread +0.001 ms (se 0.008): no gain; off by default.)
+REXCVAR_DEFINE_BOOL(renut_next_delta_prefetch, false, "Renut",
+                    "Renut's renderer: at a draw's end the next draw's delta buffer (four lines) is asked for for "
+                    "writing. A hint only. In-run A/B 601")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool NextDeltaPrefetchKey() {
+  static const bool on = REXCVAR_GET(renut_next_delta_prefetch);
+  return on;
+}
+// (pgr4-nx pre-learns PGR4's +0x2F80 here; the base learns nothing ahead: ssasr_renut_host50_always_compare names such
+// chunks per game.)
+uint64_t g_marks_learned = 0;  // under the chain's lock: touch bits compared at every marked delta
+constexpr int kMarksLearnedMost = 8;
 // ssasr-nx (2026-11-27, batch 5): at a rebase (the shadow is about to be the whole device again): H32 the shadow's
 // place (see DeltaChain::shadow; the device's L1 set of each line known from its host address), and the drawing
 // device's slot for H2/H3 (the setters' tags kept out of it) and H31 (a new mark asks for its shadow line).
@@ -2772,6 +2983,19 @@ void PlaceShadowBuffer(const u8 *bytes) {
     }
   }
 }
+// pgr4-nx (2026-12-11, the main game thread's host code; renut_setter_shadow_prefetch_off, A/B 608): H31 has every
+// setter write that changes the drawing device ask for the chain shadow's line of the same offset (the setters' most
+// sampled line in e153 after the compare-on-set itself: 0.68 % of the main thread on that prefetch and its pointer).
+// With the marks' blind take (596) a setter's chunk is taken without a compare: the shadow line is only written, by
+// MarkedDelta's copy, at the draw. On: no such prefetch (the slot left unset). A hint either way.
+REXCVAR_DEFINE_BOOL(renut_setter_shadow_prefetch_off, true, "Renut",
+                    "Renut's renderer: the setters do not ask for the delta chain shadow's line at each write that "
+                    "changes the drawing device (ssasr_renut_host50 H31). A hint only. In-run A/B 608")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool SetterShadowPrefetchOffNow() {
+  static const bool key = REXCVAR_GET(renut_setter_shadow_prefetch_off);
+  return key && banjo::renut_gpu::g_ab_off_plain != 608;
+}
 // 'staged' (the thread batch T1: the submit worker owns the shadow): the setters' slots only; no setter asks for a
 // shadow line (H31's prefetch: the worker's lines, on another core), and the place is the worker's to set.
 void PlaceDeltaShadow(u32 device_va, const u8 *bytes, bool staged = false) {
@@ -2783,7 +3007,8 @@ void PlaceDeltaShadow(u32 device_va, const u8 *bytes, bool staged = false) {
   const u32 slot = native::TouchSlotOf(device_va);
   native::g_chain_tags_apart_slot = marked && h50::On(h50::H(3)) ? slot : ~0u;
   native::g_chain_shadow = staged ? nullptr : c.shadow;
-  native::g_chain_prefetch_slot = !staged && marked && h50::On(h50::H(31)) ? slot : ~0u;
+  native::g_chain_prefetch_slot =
+      !staged && marked && h50::On(h50::H(31)) && !SetterShadowPrefetchOffNow() ? slot : ~0u;  // (A/B 608)
   // ssasr-nx (2026-11-27, the thread batch F1): the setter log follows the drawing device from its rebase (the shadow
   // is the whole device again: nothing before matters).
   native::g_log_slot = staged && marked && render_thread::SetterLogOn() &&
@@ -2793,6 +3018,11 @@ void PlaceDeltaShadow(u32 device_va, const u8 *bytes, bool staged = false) {
   native::g_setter_log.count = 0;
   native::g_setter_log.overflow = false;
   native::g_log_raw = 0;
+  native::SyncSetterHot();  // pgr4-nx (2026-12-11, A/B 610): the setter line's copies
+  // pgr4-nx (2026-12-11, A/B 612): the drawing device for DeviceAt (the same slot TouchSlotOf gives it, its bytes)
+  native::g_setter_hot.dev_slot = slot;
+  native::g_setter_hot.dev_bytes = const_cast<u8 *>(bytes);
+  native::g_setter_hot.dev_va = device_va;
 }
 // ssasr-nx (2026-11-26, batch 4, after the console race of 22:50): each touch bit's chunk at compile time (its device
 // offset, its delta index, and which one is the short tail chunk). The first form decided fetch-or-tail and short-or-
@@ -2971,12 +3201,25 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
   return changed;
 }
 
+// pgr4-nx (2026-12-10, renut_marks_learn): a chunk the sparse check found changed with no mark, compared from now on.
+[[gnu::cold, gnu::noinline]] void LearnMarkMiss(u32 bit, uint64_t marks) {
+  g_marks_learned |= uint64_t(1) << bit;
+  g_delta.learned = g_marks_learned;  // (the chain's copy: under its lock, as this)
+  const int learned = std::popcount(g_marks_learned);
+  RGPU_WARN("[renut] renut_marks_learn: device chunk +{} (0x{:X}) changed with no mark (marks {:016X}): compared at "
+            "every marked delta from now on ({} chunks learned){}",
+            kTouchBit.at[bit], kTouchBit.at[bit], marks, learned,
+            learned > kMarksLearnedMost ? "; too many: the marked compare is off for the rest of the run" : "");
+  if (learned > kMarksLearnedMost)
+    ::ssasr::host50::g_marks_failed.store(true, std::memory_order_relaxed);
+}
+
 [[gnu::hot]] void MarkedDelta(u32 device_va, d3d::Device *device, const u8 *bytes, DrawCapture *capture) {
   namespace h50 = ::ssasr::host50;
   // ssasr-nx (2026-11-27, batch 5 N16): the delta's buffer (grown only: the pooled capture's last delta and more) fetched
   // for writing while the chunks are compared: the render thread read it last, on another core, and the push's release
   // (stlr) waits for every store before it, these misses among them. Up to 512 bytes (a delta is ~460 on average).
-  if (h50::On(h50::N(16))) {
+  if (g_delta.out_prefetch) {  // pgr4-nx (2026-12-10, A/B 594): N16, decided at the chain's rebase
     const u8 *const out_data = capture->state.data();
     const size_t ahead = std::min<size_t>(capture->state.capacity(), 512);
     for (size_t k = 0; k < ahead; k += 64)
@@ -2996,26 +3239,39 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
   c.vs = c.ps = 0;
   for (auto &mask : device->m_Pending)
     mask = 0;
-  const bool blind = h50::On(45);
+  const bool blind = c.blind;  // pgr4-nx (A/B 596): #45, or the key, decided at the chain's rebase
   const uint64_t blind_take = blind ? touched : 0;
   const uint64_t always = AlwaysCompareBits();  // port 594 (ssasr_renut_host50_always_compare)
-  const uint64_t compare = (tagged | touched | always) & ~blind_take;
+  const uint64_t learned = c.learned;  // pgr4-nx (2026-12-10, renut_marks_learn: 0 with it off)
+  const uint64_t compare = ((tagged | touched | always) & ~blind_take) | learned;
   uint64_t take = blind_take | DifferingChunks(compare, bytes, c.shadow, neon);
   // The check: the chunks nothing named compared too (each a change the marks missed: taken, and counted).
-  const int every = h50::MarkCheckEvery();
-  const bool check = g_capture_full_check || h50::VerifyOn() || (every > 0 && ++g_marked_deltas >= u32(every));
+  // pgr4-nx (A/B 606): the period, the verify switch and the count from the draw's line (QueueDraw read it)
+  DrawHot &hot = g_draw_hot;
+  const bool hot_on = hot.on;
+  const int every = hot_on ? hot.mark_check : h50::MarkCheckEvery();
+  u32 &marked_count = hot_on ? hot.marked_deltas : g_marked_deltas;
+  const bool check = g_capture_full_check || (hot_on ? hot.verify : h50::VerifyOn()) ||
+                     (every > 0 && ++marked_count >= u32(every));
   if (check) {
-    g_marked_deltas = 0;
+    marked_count = 0;
     if (h50::CensusOn())
       h50::Add(h50::kMarkChecks);
-    const uint64_t missed = DifferingChunks(kReadTouchBits & ~(tagged | touched | always), bytes, c.shadow, neon);
-    for (uint64_t m = missed; m; m &= m - 1)
-      MarkMissed(u32(std::countr_zero(m)), tagged | touched);  // port 594
+    const uint64_t missed =
+        DifferingChunks(kReadTouchBits & ~(tagged | touched | always | learned), bytes, c.shadow, neon);
+    for (uint64_t m = missed; m; m &= m - 1) {
+      if (c.learn && !h50::VerifyOn())  // pgr4-nx (2026-12-10): compared from now on, the marks kept on
+        LearnMarkMiss(u32(std::countr_zero(m)), tagged | touched);
+      else
+        MarkMissed(u32(std::countr_zero(m)), tagged | touched);  // port 594 (its own learning, ports 594 / 601)
+    }
     take |= missed;
+    if (missed)
+      DrawHotMarksFailed();  // pgr4-nx (A/B 606): LearnMarkMiss or MarksMissed may have turned the marks off
   }
   if (h50::CensusOn())
     h50::NoteTags(tag_states, tag_fetch, tag_misc, take & ~touched);  // N13
-  const bool groups_compared = h50::On(5);
+  const bool groups_compared = c.groups_compared;  // pgr4-nx (A/B 597): #5, decided at the chain's rebase
   const uint64_t vs_take = groups_compared ? ChangedGroups(vs, bytes, c.shadow, kDeltaVertexF, neon) : vs;
   const uint64_t ps_take = groups_compared ? ChangedGroups(ps, bytes, c.shadow, kDeltaPixelF, neon) : ps;
   // The delta at its size, written in place: the header, the chunks in their order, the groups (the vertex shader's
@@ -3418,8 +3674,10 @@ void FinishStagedWithLog(DrawCapture *capture, const StageHeader &sh) {
                                                   : banjo::renut_gpu::Line64Differs(chunk[b], c.shadow + at, neon);
     if (differs) {
       take |= uint64_t(1) << b;
-      if ((sh.check >> b) & 1)
+      if ((sh.check >> b) & 1) {
         MarkMissed(b, sh.marked);  // port 594
+        DrawHotMarksFailed();  // pgr4-nx (A/B 606): MarkMissed may have turned the marks off
+      }
     }
   }
   uint64_t taken_groups[2] = {0, 0};
@@ -3528,8 +3786,10 @@ void FinishStagedCapture(void *arg) {
                                     : banjo::renut_gpu::Line64Differs(in, c.shadow + at, neon);
       if (differs) {
         take |= uint64_t(1) << b;
-        if ((sh.check >> b) & 1)
+        if ((sh.check >> b) & 1) {
           MarkMissed(b, sh.marked);  // port 594
+          DrawHotMarksFailed();  // pgr4-nx (A/B 606): MarkMissed may have turned the marks off
+        }
       }
     }
     in += csize;
@@ -3618,6 +3878,7 @@ void LayoutGuardInit() {
   switch (r) {
     case layout_guard::Result::kTripped:
       g_layout_mismatch.store(true, std::memory_order_relaxed);
+      g_draw_hot.marked = false;  // pgr4-nx (A/B 606): MarkedDeltasOn is false from now on
       RGPU_ERROR("[renut] delta layout guard: float constant groups changed with no dirty mark (vertex {:016X}, pixel "
                  "{:016X}; bit 63 - group) at look {}: this game's float constants are not where d3d.h's Device puts "
                  "them (m_Constants +0x480, VertexShaderF +0x300: device +0x{:X}), or a path lost a mark. The marked "
@@ -3648,8 +3909,12 @@ void LayoutGuardInit() {
   DeltaChain &c = g_delta;
   // Port 391: the layout guard, before any path below consumes the marks (a pointer compare, two ORs and a count; a
   // look every Nth capture; nothing once off or retired).
-  static const bool layout_guard_init = (LayoutGuardInit(), true);
-  (void)layout_guard_init;
+  // pgr4-nx (2026-12-10, the game thread's host code): set up once through a flag on the chain's first line (under its
+  // lock), not a static's guard: that guard's acquire load was 0.18 % of the main game thread, on a line of its own.
+  if (!c.guard_ready) [[unlikely]] {
+    LayoutGuardInit();
+    c.guard_ready = true;
+  }
   if (g_layout_guard.period != 0) {
     const layout_guard::Result r =
         g_layout_guard.Note(device, reinterpret_cast<const u8 *>(device) + kDeltaVertexF,
@@ -3669,13 +3934,30 @@ void LayoutGuardInit() {
   capture->call.up_vertices = nullptr;
   capture->call.up_indices = nullptr;
   const auto *bytes = reinterpret_cast<const u8 *>(device);
-  SasrtNoteKickStreams(bytes);  // sasrt-nx (2026-12-02, sasrt_renut_kick_stream_copies; nothing when off)
+  // sasrt-nx (2026-12-02, sasrt_renut_kick_stream_copies; nothing when off). pgr4-nx (2026-12-10): called only when the
+  // key is on (DeltaChain::kick_notes, set at each rebase; a rebase calls it either way), not at every capture: a call
+  // into draw.cpp and its static's guard that only returned (0.3 % of the main game thread with SasrtKickNotesOn's).
+  if (c.kick_notes || rebase)
+    SasrtNoteKickStreams(bytes);
   // ssasr-nx (2026-11-28, the heavy scenes' host top 10): with Blur's fix off (the defaults) the call only cleared the
   // count (60 ns a draw on the console): done here, the call skipped. The same set either way.
   static int stack_mode = 0;
   if (!stack_mode) [[unlikely]]
     stack_mode = StackHeaderModeNow();
-  if (stack_mode == 1 && ::ssasr::host50::On(17))
+  if (g_draw_hot.stack_fast) {
+    // pgr4-nx (2026-12-11, A/B 609): CaptureStackHeaders' mode 2 test (a guest stack address: 0x7xxxxxxx), its
+    // switches from the draw's line
+    u32 w[5];
+    std::memcpy(w, bytes + d3d::kDeviceOffsetRenderTargets, 16);
+    std::memcpy(w + 4, bytes + d3d::kDeviceOffsetDepthStencil, 4);
+    u32 any = 0;
+    for (const u32 v : w)
+      any |= u32((__builtin_bswap32(v) >> 28) == 7u);
+    if (!any)
+      capture->stack_headers.count = 0;
+    else
+      CaptureStackHeaders(bytes, capture->stack_headers);
+  } else if (stack_mode == 1 && ::ssasr::host50::On(17))
     capture->stack_headers.count = 0;
   else
     CaptureStackHeaders(bytes, capture->stack_headers);  // blur-nx (2026-11-10, port 76; its key 215)
@@ -3688,6 +3970,18 @@ void LayoutGuardInit() {
     NoteGrow(kGrowRebase, capture->state.capacity(), d3d::kDeviceSnapshotSize);  // ssasr-nx (the malloc census)
     capture->state.assign(bytes, bytes + d3d::kDeviceSnapshotSize);
     PlaceDeltaShadow(device_va, bytes, staging);  // ssasr-nx (2026-11-27, batch 5 H3, H31, H32)
+    // pgr4-nx (2026-12-10, A/B 593): the path the chain keeps until its next rebase (see DeltaChain::marked).
+    c.marked = banjo::renut_gpu::g_ab_off_plain != 593;
+    c.learn = MarksLearnOn();
+    c.learned = c.learn ? g_marks_learned : 0;
+    c.verify = DeltasVerifyOn();
+    c.kick_notes = SasrtKickNotesOn();
+    c.next_delta_prefetch = NextDeltaPrefetchKey() && banjo::renut_gpu::g_ab_off_plain != 601;
+    c.blind = ::ssasr::host50::On(45) || (MarksBlindTakeKey() && banjo::renut_gpu::g_ab_off_plain != 596);
+    c.groups_compared =
+        ::ssasr::host50::On(5) && !(GroupsUncomparedKey() && banjo::renut_gpu::g_ab_off_plain != 597);
+    c.out_prefetch = ::ssasr::host50::On(::ssasr::host50::N(16)) &&
+                     !(DeltaOutPrefetchOffKey() && banjo::renut_gpu::g_ab_off_plain != 594);  // pgr4-nx (A/B 594)
     if (staging) {  // (the thread batch T1: the worker places the shadow and copies the device in)
       capture->staged = true;
       capture->staged_va = device_va;
@@ -3699,7 +3993,7 @@ void LayoutGuardInit() {
     capture->snapshot = SnapshotKind::Rebase;
     ++c.rebases;
     c.bytes += d3d::kDeviceSnapshotSize;
-  } else if (MarkedDeltasOn(device_va)) {
+  } else if (c.marked && MarkedDeltasHot(g_draw_hot, device_va)) {  // pgr4-nx (A/B 593): c.marked; (A/B 606)
     if (staging)
       MarkedStage(device_va, device, bytes, capture);  // ssasr-nx (the thread batch T1)
     else
@@ -3791,7 +4085,9 @@ void LayoutGuardInit() {
     c.chunks += chunks;
     c.groups += uint64_t(std::popcount(vs) + std::popcount(ps));
   }
-  if (DeltasVerifyOn())
+  // pgr4-nx (2026-12-10, the game thread's host code): the chain's copy of the latched switch (set at its rebase, on its
+  // first line), not the render thread's switch table through the GOT at every capture (0.3 % of the main thread).
+  if (c.verify)
     capture->verify.assign(bytes, bytes + d3d::kDeviceSnapshotSize);
   // (off: never assigned this run, nothing to clear: M7)
   return capture;
@@ -3810,11 +4106,15 @@ std::string TwinQueueCensus() {
 }
 
 void SnapshotDeltasNewFrame() {
+  RefreshDrawHot();  // pgr4-nx (2026-12-11, A/B 606): the draw's switches, once a frame (the Swap)
   if (!DeltasOn())
     return;
   std::lock_guard lock(g_delta.mutex);
   g_delta.device.store(nullptr, std::memory_order_relaxed);  // the frame's first draw rebases: whatever went wrong lasts a frame at most
 }
+
+// pgr4-nx (2026-12-11, A/B 606): beside each g_last_binding_gen raise (d3d/hooks/shader.cpp), the draw line's own.
+void NoteDrawBindingsChanged() { g_draw_hot.binding_gen.fetch_add(1, std::memory_order_release); }
 
 void ForgetSnapshotDeltas(const void *device) {
   if (!DeltasOn())
@@ -3938,7 +4238,8 @@ std::string SnapshotDeltaReport() {
   // ssasr-nx (2026-11-26, batch 4 #4): with the marked deltas (#2) MarkedDelta asks for the lines it compares itself,
   // all of them before its first compare (the console race of 22:50: this pass, which worked the marks and the tags out
   // a second time, took 0.28 ms a frame against the old 40 chunks' 0.20).
-  if (MarkedDeltasOn(device_va))
+  // pgr4-nx (A/B 593): the chain's path as decided at its rebase (a hint only: read outside the chain's lock).
+  if (g_delta.marked && MarkedDeltasHot(g_draw_hot, device_va))  // (A/B 606)
     return;
   const DeltaRuns &runs = DeltasNarrowOn() ? kDeltaReadRuns : kDeltaAllRuns;
   if (DeltaCopiesOn()) {
@@ -3991,9 +4292,15 @@ REXCVAR_DEFINE_INT32(renut_ring_backlog_cap, 0, "Renut",
   render_thread::NoteBacklogWait(uint64_t(
       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count()));
 }
+// pgr4-nx (2026-12-10, the game thread's host code): renut_ring_backlog_cap read once into a plain global (~0: not read
+// yet), not a static with a guard: the guard's acquire load at every draw was 0.11 % of the main game thread. Several
+// game threads may draw: each reads the same value.
+uint64_t g_backlog_cap = ~uint64_t(0);
 [[gnu::hot]] void QueueDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up_index_bytes) {
   {
-    static const uint64_t cap = uint64_t(REXCVAR_GET(renut_ring_backlog_cap));
+    uint64_t cap = g_backlog_cap;
+    if (cap == ~uint64_t(0)) [[unlikely]]
+      cap = g_backlog_cap = uint64_t(REXCVAR_GET(renut_ring_backlog_cap));
     static u32 tick = 0;  // (several game threads may draw: a lost count only moves the look)
     if (cap && (++tick & 31u) == 0 && banjo::renut_gpu::g_ab_off_plain != 518 && render_thread::Backlog() > cap)
       WaitForBacklog(cap);
@@ -4022,11 +4329,16 @@ REXCVAR_DEFINE_INT32(renut_ring_backlog_cap, 0, "Renut",
     }
   } h50_scope{h50::CensusOn() ? h50::Ticks() : 0};
   const bool deltas = DeltasOn();  // bangaio-nx (2026-10-29, ARM): its static's guard read once, not three times
-  if (deltas && DeltaPrefetchOn())
+  // pgr4-nx (2026-12-10, the game thread's host code): the marked chain's early return here, not in the call (with the
+  // marks on, PrefetchDeltaLines only returned: 0.6 % of the main game thread for the call and its device lookup).
+  // pgr4-nx (2026-12-11, A/B 606): the draw's switches from one line (DrawHot), the prefetch's after the marked test.
+  const DrawHot &hot = DrawHotNow();
+  if (hot.on ? deltas && !(g_delta.marked && hot.marked && DeltaMarksSink(device_va)) && hot.delta_prefetch
+             : deltas && DeltaPrefetchOn() && !(g_delta.marked && MarkedDeltasOn(device_va)))
     PrefetchDeltaLines(device_va);  // bangaio-nx (2026-10-29, v6)
   // ssasr-nx (2026-11-26, batch 4 #15): the two flushes' fast paths inline (their counts of this device: blur-nx's
   // blur_renut_flush_fast_local form), not two calls and their statics' guards at every draw.
-  if (!(h50::On(15) && HookFastPathsOn() && RecordedVerticesNoneFor(device_va) &&
+  if (!((hot.on ? hot.fast15 : h50::On(15) && HookFastPathsOn()) && RecordedVerticesNoneFor(device_va) &&
         DeferredOf(device_va).load(std::memory_order_relaxed) == 0))  // (see FlushDeferredVertices)
     FlushDeferredVertices(device_va);
   RunReadyCallbacks();
@@ -4068,9 +4380,29 @@ REXCVAR_DEFINE_INT32(renut_ring_backlog_cap, 0, "Renut",
     // chain's lock (the draw hook's), as is the cache.
     static u32 cached_vs = 0, cached_id = 0, cached_gen = ~0u;
     const u32 vs = __builtin_bswap32(vs_word);
-    if (::ssasr::host50::On(::ssasr::host50::H(9))) {
-      const u32 gen = g_last_binding_gen.load(std::memory_order_acquire);
+    if (hot.on) {
+      // pgr4-nx (2026-12-11, A/B 606): H9 from the draw's line: its switch, its generation (raised beside
+      // g_last_binding_gen, NoteDrawBindingsChanged) and its kept answer (the statics below are the off half's).
+      DrawHot &h = g_draw_hot;
+      if (h.h9) {
+        const u32 gen = h.binding_gen.load(std::memory_order_relaxed);
+        if (vs != h.cached_vs || gen != h.cached_gen) {
+          std::atomic_thread_fence(std::memory_order_acquire);
+          h.cached_id = LastBindingOf(vs);
+          h.cached_vs = vs;
+          h.cached_gen = gen;
+        }
+        capture->binding = h.cached_id;
+      } else {
+        capture->binding = LastBindingOf(vs);
+      }
+    } else if (::ssasr::host50::On(::ssasr::host50::H(9))) {
+      // pgr4-nx (2026-12-10, the game thread's host code): read relaxed, with the acquire fence only before a lookup
+      // (the same ordering for the lookup; a kept answer reads nothing after it): the acquire load at every draw was
+      // 0.2 % of the main game thread.
+      const u32 gen = g_last_binding_gen.load(std::memory_order_relaxed);
       if (vs != cached_vs || gen != cached_gen) {
+        std::atomic_thread_fence(std::memory_order_acquire);
         cached_id = LastBindingOf(vs);
         cached_vs = vs;
         cached_gen = gen;
@@ -4088,6 +4420,12 @@ REXCVAR_DEFINE_INT32(renut_ring_backlog_cap, 0, "Renut",
     QueueWholeOrDelta(capture);
   else
     QueueCapture(capture);
+  // pgr4-nx (2026-12-10, the main game thread's host code; renut_next_delta_prefetch, A/B 601): the next draw's delta
+  // buffer (the chain's next capture, whose first line Take asked for a draw ago) is asked for for writing now: its
+  // first four lines (a delta is ~300 bytes), a whole draw of game code ahead of the stores. The render thread read them
+  // last, on another core. (594 left out N16's eight lines asked for right before the stores: those cost.)
+  if (deltas && g_delta.next_delta_prefetch)
+    g_capture_pool.PrefetchNextStateForWrite(256);
 }
 
 namespace {

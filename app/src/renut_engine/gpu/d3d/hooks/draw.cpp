@@ -105,7 +105,10 @@ u32 VerticesScratch(u32 device) {
 
 bool Active() {
   auto &s = State();
-  return s.host_ready && !s.shutting_down.load(std::memory_order_acquire);
+  // pgr4-nx (2026-12-10, the game thread's host code): relaxed, was acquire (at every draw hook; an acquire load holds
+  // every later load back until it completes): the flag only decides whether the draw is queued, and nothing read after
+  // it depends on the store that set it.
+  return s.host_ready && !s.shutting_down.load(std::memory_order_relaxed);
 }
 
 void StoreU32(u32 va, u32 value) {

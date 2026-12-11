@@ -1205,6 +1205,8 @@ struct Stats {
     uint64_t game_frames = 0, render_frames = 0, gpu_frames = 0;
     double render_ms = 0.0, gpu_ms = 0.0, seconds = 0.0;
     double cpu_ms = 0.0;  // banjo-nx (2026-10-28): every registered thread's CPU time in the half (Switch)
+    double main_ms = 0.0;  // pgr4-nx (2026-12-10): the main game thread's CPU time in the half (Switch)
+    double stage_ms = 0.0;  // pgr4-nx (2026-12-10): the deko3d command stage's CPU time in the half (core 3)
     uint64_t draws = 0;   // sasrt-nx (2026-11-09; port 54): the half's draws (g_ab_draws)
   };
   Half total, halves[2];   // halves[1]: the part on, [0]: off
@@ -1219,6 +1221,8 @@ struct Stats {
   uint32_t cycle = 0;
   std::chrono::steady_clock::time_point half_start{};
   uint64_t cpu_mark = 0;  // banjo-nx (2026-10-28): TotalThreadTicks at the half's start
+  uint64_t main_mark = 0;  // pgr4-nx (2026-12-10): the main game thread's ticks at the half's start
+  uint64_t stage_mark = 0;  // pgr4-nx (2026-12-10): the stage thread's ticks at the half's start
 };
 Stats g_stats;
 
@@ -1229,6 +1233,24 @@ double ProcessCpuMs() {
   return double(os::switch_cpu_profiler::TotalThreadTicks()) / 19200.0;
 #else
   return 0.0;
+#endif
+}
+// pgr4-nx (2026-12-10, the game thread's host code): the game thread's CPU ticks so far, read at the Swap by the thread
+// that swaps (StatsGameFrame: PGR4's Main XThread, which draws), so a game-thread change's gain is its CPU time a frame
+// (0 off the Switch). (A lookup by the thread's name found none: e144's A/B lines had no main thread.)
+uint64_t MainThreadTicks() {
+#if REX_PLATFORM_SWITCH
+  return os::switch_cpu_profiler::CurrentThreadTicks();
+#else
+  return 0;
+#endif
+}
+// pgr4-nx (2026-12-10, core 3's host threads): the deko3d command stage's CPU ticks so far (0: no stage thread).
+uint64_t StageThreadTicks() {
+#if REX_PLATFORM_SWITCH
+  return os::switch_cpu_profiler::ThreadTicksOfHandle(record::StageThreadHandle());
+#else
+  return 0;
 #endif
 }
 
@@ -1500,6 +1522,26 @@ const char *AbName(int target) {
   case 589: return "the upload model's replay fields cleared only after it ran (Bound::upload_replay_set)";
   case 590: return "the zero stream bound once a command list (renut_zero_stream_once)";
   case 592: return "the render thread's captures given back to the pool 128 at a time (renut_capture_give_batch_128)";
+  case 593: return "the deltas from the setters' marks, PGR4's startup chunk compared (renut_marks_learn)";
+  case 594: return "a marked delta's buffer not prefetched for writing (renut_delta_out_prefetch_off)";
+  case 595: return "SetStreamSource asks for the previous buffer's header first (renut_stream_prev_prefetch)";
+  case 596: return "the setters' marked chunks taken without a compare (renut_marks_blind_take, #45)";
+  case 597: return "the dirty constant groups copied without a compare (renut_groups_uncompared, #5 off)";
+  case 598: return "the next setter's guest header asked for from the last frame's sequence (renut_header_prefetch_ahead)";
+  case 599: return "the deko3d stage's stream line ahead of the peek cursor asked for (renut_stage_peek_lead)";
+  case 600: return "the next setter's previous resource's header asked for too (renut_header_prefetch_old)";
+  case 601: return "the next draw's delta buffer asked for for writing at a draw's end (renut_next_delta_prefetch)";
+  case 602: return "the stage's bindTextures asks for the newly bound textures' objects early (renut_stage_mark_prefetch)";
+  case 603: return "the stage's peek cursor's second, further line asked for (renut_stage_peek_lead_far)";
+  case 604: return "the game thread's captures taken 512 before the free list's end, not from it (renut_capture_reuse_older)";
+  case 605: return "the game thread's captures taken 512 before the free list's end, not 128 (renut_capture_reuse_older)";
+  case 606: return "the draw's switches from one cache line, set once a frame (renut_draw_hot_line)";
+  case 607: return "SetTexture's six fetch words worked out first and written as a group (renut_set_texture_batch)";
+  case 608: return "no chain shadow line asked for at each setter write (renut_setter_shadow_prefetch_off)";
+  case 609: return "the stack header test with its switches from the draw's line (renut_stack_headers_fast)";
+  case 610: return "the setters' switches and globals from one cache line (renut_setter_hot_line)";
+  case 611: return "the draw push's switches from one line, the tile twin hook only when armed (renut_push_hot_line)";
+  case 612: return "the drawing device's slot and bytes from the setter line in DeviceAt (renut_setter_device_cached)";
   default: {
     // sasrt-nx (2026-11-08): the GPU round's items (sasrt_gpu_round.h: 90 and up).
     const char *name = sasrt::gpu_round::AbName(target);
@@ -1583,6 +1625,7 @@ void AbApply(int target, bool on) {
     renut::gpu::native::g_touch_compare = on && REXCVAR_GET(banjo_renut_touch_compare);
   if (target == 27)
     renut::gpu::native::g_tags_apart = on && REXCVAR_GET(banjo_renut_tags_apart);
+  renut::gpu::native::SyncSetterHot();  // pgr4-nx (2026-12-11, A/B 610): the setter line's copies
 #if defined(PLUME_DEKO3D)
   if (target == 39)  // banjo-nx (2026-10-27): plume's flag
     plume::Deko3DSetTextureSkip(on && REXCVAR_GET(banjo_deko3d_texture_skip));
@@ -1672,6 +1715,14 @@ void StatsGameFrame() {
     if (g_stats.cpu_mark && cpu * 19200.0 > double(g_stats.cpu_mark))
       g_stats.halves[OnHalfLocked()].cpu_ms += cpu - double(g_stats.cpu_mark) / 19200.0;
     g_stats.cpu_mark = uint64_t(cpu * 19200.0);
+    const uint64_t main = MainThreadTicks();  // pgr4-nx (2026-12-10)
+    if (g_stats.main_mark && main > g_stats.main_mark)
+      g_stats.halves[OnHalfLocked()].main_ms += double(main - g_stats.main_mark) / 19200.0;
+    g_stats.main_mark = main;
+    const uint64_t stage = StageThreadTicks();  // pgr4-nx (2026-12-10)
+    if (g_stats.stage_mark && stage > g_stats.stage_mark)
+      g_stats.halves[OnHalfLocked()].stage_ms += double(stage - g_stats.stage_mark) / 19200.0;
+    g_stats.stage_mark = stage;
     g_stats.half ^= 1;
     g_stats.half_start = now;
     // banjo-nx (2026-10-20, banjo_renut_ab_targets): after a target's off half (on, then off), the next target, on.
@@ -1686,6 +1737,8 @@ void StatsGameFrame() {
         to.gpu_ms += from.gpu_ms;
         to.seconds += from.seconds;
         to.cpu_ms += from.cpu_ms;
+        to.main_ms += from.main_ms;  // pgr4-nx (2026-12-10)
+        to.stage_ms += from.stage_ms;
         to.draws += from.draws;  // sasrt-nx (2026-11-09; port 54)
         g_stats.halves[h] = {};
       }
@@ -1836,9 +1889,15 @@ void StatsGameFrame() {
                          h.seconds > 0.0 ? double(h.game_frames) / h.seconds : 0.0,
                          h.render_frames ? h.render_ms / double(h.render_frames) : 0.0,
                          h.gpu_frames ? h.gpu_ms / double(h.gpu_frames) : 0.0, h.seconds,
-                         h.cpu_ms > 0.0 && h.game_frames
-                             ? fmt::format(", CPU {:.1f} ms a frame (all threads)", h.cpu_ms / double(h.game_frames))
-                             : std::string(),
+                         (h.cpu_ms > 0.0 && h.game_frames
+                              ? fmt::format(", CPU {:.1f} ms a frame (all threads)", h.cpu_ms / double(h.game_frames))
+                              : std::string()) +
+                             (h.main_ms > 0.0 && h.game_frames  // pgr4-nx (2026-12-10)
+                                  ? fmt::format(", main thread {:.2f} ms a frame", h.main_ms / double(h.game_frames))
+                                  : std::string()) +
+                             (h.stage_ms > 0.0 && h.game_frames  // pgr4-nx (2026-12-10): core 3's deko3d stage
+                                  ? fmt::format(", stage thread {:.2f} ms a frame", h.stage_ms / double(h.game_frames))
+                                  : std::string()),
                          // sasrt-nx (2026-11-09; port 54): the half's load, so halves that caught different
                          // scenes can be compared per draw
                          h.render_frames && h.draws
@@ -1861,9 +1920,15 @@ void StatsGameFrame() {
                          h.seconds > 0.0 ? double(h.game_frames) / h.seconds : 0.0,
                          h.render_frames ? h.render_ms / double(h.render_frames) : 0.0,
                          h.gpu_frames ? h.gpu_ms / double(h.gpu_frames) : 0.0, h.seconds,
-                         h.cpu_ms > 0.0 && h.game_frames
-                             ? fmt::format(", CPU {:.1f} ms a frame (all threads)", h.cpu_ms / double(h.game_frames))
-                             : std::string(),
+                         (h.cpu_ms > 0.0 && h.game_frames
+                              ? fmt::format(", CPU {:.1f} ms a frame (all threads)", h.cpu_ms / double(h.game_frames))
+                              : std::string()) +
+                             (h.main_ms > 0.0 && h.game_frames  // pgr4-nx (2026-12-10)
+                                  ? fmt::format(", main thread {:.2f} ms a frame", h.main_ms / double(h.game_frames))
+                                  : std::string()) +
+                             (h.stage_ms > 0.0 && h.game_frames  // pgr4-nx (2026-12-10): core 3's deko3d stage
+                                  ? fmt::format(", stage thread {:.2f} ms a frame", h.stage_ms / double(h.game_frames))
+                                  : std::string()),
                          // sasrt-nx (2026-11-09; port 54): the half's load, so halves that caught different
                          // scenes can be compared per draw
                          h.render_frames && h.draws
@@ -3180,6 +3245,7 @@ void BeforeDeviceCreated() {
   g_draw_switches.v[kDsWorkload] = 0;  // pgr4-nx (A/B 555): its table answer asked again from the latched flag
   renut::gpu::native::g_touch_compare = REXCVAR_GET(banjo_renut_touch_compare);  // banjo-nx (2026-10-26)
   renut::gpu::native::g_tags_apart = REXCVAR_GET(banjo_renut_tags_apart);
+  renut::gpu::native::SyncSetterHot();  // pgr4-nx (2026-12-11, A/B 610): the setter line's copies
   LoadTagsNarrowMap();  // ssasr-nx (941eac99, N18; port 388)
   // The two rules outside the enhancement table (no master switch), stated once.
   REXLOG_INFO("[renut] banjo_renut_exact_streams {}; banjo_renut_keep_gpu_written {}{}; banjo_renut_memory_policy {}{}",

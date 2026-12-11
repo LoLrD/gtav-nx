@@ -337,4 +337,8 @@ inline void ReportCounter(plume::RenderCommandList *cmd, const plume::RenderQuer
 }
 #endif  // PLUME_DEKO3D
 
+// pgr4-nx (2026-12-10, core 3's host threads): the deko3d command stage's kernel thread handle (0: none, or not the
+// Switch), for the A/B halves' stage thread a frame (banjo_renut_tuning.cpp).
+uint32_t StageThreadHandle();
+
 }  // namespace banjo::renut_gpu::record

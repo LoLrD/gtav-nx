@@ -89,16 +89,22 @@ REXCVAR_DEFINE_STRING(input_menu_combo, "A+B+X+Y+L+R", "Input",
 // Port 560 (me2a-nx v1.0.2, the user there: "Remove/disable the legacy popup menu triggered by L + R + D-Pad"): the SDK's
 // developer windows on L+R and the D-pad can be turned off, for a game that uses L and R with the D-pad (the windows
 // opened mid-game). The game menu (input_menu_combo) and the L+R+ZL / ZR and L3+R3 shortcuts are not changed.
-REXCVAR_DEFINE_BOOL(input_lr_dpad_menus, true, "Input",
+// Port 715 (2026-12-11, the user: "make sure your extra dev menus with L+R and D-pad are turned off by default with only
+// the L+R+A+B+X+Y menu accessible by default"): OFF by default, and L+R+ZL's A/B lap below too. A player's build opens
+// the game menu (input_menu_combo, A+B+X+Y+L+R) and, on L+R+ZR, the system's controller applet (pairing a second
+// player: the game menu has no other way there). true in a toml: the developer windows on L+R and the D-pad, as before.
+REXCVAR_DEFINE_BOOL(input_lr_dpad_menus, false, "Input",
                     "L+R with a D-pad direction opens the SDK's developer windows (debug overlay, settings, log, "
-                    "achievements). false: they do not open; the game menu's combo still opens the game menu")
+                    "achievements; development). false (the default): they do not open; the game menu's combo opens "
+                    "the game menu")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Port 621 (f3-nx v1.0.0, YottaImoto/F3NX 5c276b60, its switch_input_driver.cpp; its player: the log console opened on
 // L+R+Down): for a player build, with input_lr_dpad_menus = false, L+R+ZL's GPU A/B test lap (a development tool) can go
 // too, and the achievements list keeps a combination of its own, ZL+ZR+Right (clear of Ultrahand's ZL+ZR+Down; once per
 // press, the buttons still reach the game). Both as before by default.
-REXCVAR_DEFINE_BOOL(input_lr_zl_ab_lap, true, "Input",
-                    "L+R+ZL starts the GPU A/B test lap (development). false: L+R+ZL goes to the game only")
+REXCVAR_DEFINE_BOOL(input_lr_zl_ab_lap, false, "Input",  // (port 715: off by default)
+                    "L+R+ZL starts the GPU A/B test lap (development). false (the default): L+R+ZL goes to the game "
+                    "only")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(input_achievements_zl_zr_right, false, "Input",
                     "ZL+ZR+Right opens the achievements list (F7), once per press; the buttons still reach the game "

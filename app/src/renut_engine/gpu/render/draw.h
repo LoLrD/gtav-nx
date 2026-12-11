@@ -75,6 +75,9 @@ void FlushVertexFillsLocked();
 // thread: SasrtSetKickCopies around the kick's flush, SasrtKickCopiesFrame once a frame.
 struct SasrtKickCopies;
 void SasrtNoteKickStreams(const u8 *device_bytes);
+// pgr4-nx (2026-12-10, the game thread's host code): whether SasrtNoteKickStreams does anything this run (its key,
+// latched): the delta chain asks once at each rebase and calls it only then, not at every draw's capture.
+bool SasrtKickNotesOn();
 // sasrt-nx (2026-12-03, the vertex explosions at frames ahead 1, parts 1 and 2): the vertex fetch constants noted are
 // 64-95: those UploadVertexFetchData fetches from (64 + bit: the data the vertex shaders read by address, bone palettes
 // and instance data) as well as the streams' (78-95, d3d::kFirstVertexFetchIndex on). And the replayed recordings' draws:

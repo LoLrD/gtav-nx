@@ -768,6 +768,12 @@ namespace plume {
         g_texSkip = on;
     }
 
+    static bool g_markPrefetch = true;  // pgr4-nx (2026-12-10, A/B 602): Deko3DSetMarkPrefetch
+
+    void Deko3DSetMarkPrefetch(bool on) {
+        g_markPrefetch = on;
+    }
+
     void Deko3DSharedLinesWritten(RenderCommandList *commandList, uint32_t lines) {
         if (commandList)
             static_cast<Deko3DCommandList *>(commandList)->texLinesWritten |= lines;
@@ -783,11 +789,19 @@ namespace plume {
         const Deko3DDescriptorSet *set = boundImageSetObj;
         if (set && id < set->imageTextures.size()) {
             if (const Deko3DTexture *t = set->imageTextures[id]) {
-                t->sampledEpoch = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
-                t->usedWaitEpoch = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+                // pgr4-nx (2026-12-10, core 3's host threads): each epoch written only when it is not that value already
+                // (the line stays clean when the texture was marked in this epoch already). The same values.
+                const uint64_t sampled = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+                const uint64_t used = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+                if (t->sampledEpoch != sampled)
+                    t->sampledEpoch = sampled;
+                if (t->usedWaitEpoch != used)
+                    t->usedWaitEpoch = used;
                 if (const Deko3DTexture *of = t->aliasOf) {  // ssasr-nx (2026-11-28, Deko3DRowAlias): its memory's own
-                    of->sampledEpoch = t->sampledEpoch;
-                    of->usedWaitEpoch = t->usedWaitEpoch;
+                    if (of->sampledEpoch != sampled)
+                        of->sampledEpoch = sampled;
+                    if (of->usedWaitEpoch != used)
+                        of->usedWaitEpoch = used;
                 }
             }
         }
@@ -861,6 +875,15 @@ namespace plume {
                     memcpy(&sampler, words + b.samplerWord, 4);
                 handles[k] = (texture & 0xFFFFFu) | ((sampler & 0xFFF00000u) + b.samplerVariant);  // vivapinata-nx: the variant
                 same = same && handles[k] == boundTex[st][k];
+                // pgr4-nx (2026-12-10, A/B 602): a handle that changes is marked sampled below (markSampled: its texture's
+                // epochs, a line first touched there, one texture after another): its object asked for now, so those
+                // misses overlap each other and the size work in between. A hint only.
+                if (g_markPrefetch && handles[k] != boundTex[st][k] && boundImageSetObj) {
+                    const uint32_t id = handles[k] & 0xFFFFFu;
+                    if (id < boundImageSetObj->imageTextures.size())
+                        if (const Deko3DTexture *t = boundImageSetObj->imageTextures[id])
+                            __builtin_prefetch(&t->sampledEpoch, 1);
+                }
             }
             // banjo-nx (2026-10-19, GPU, txq): the sizes of the bindings the shader reads from the texture size
             // buffer (entry k for the pixel stage, 32 + k for the vertex stage), updated where they changed. Also when

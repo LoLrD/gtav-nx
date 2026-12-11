@@ -1151,6 +1151,113 @@ void TagResourceFence(Device device, u32 resource, bool read_fence) {
   // buffers run on the host (command_buffers.h), so the list is left out.
 }
 
+}  // namespace renut::gpu::native
+REXCVAR_DECLARE(bool, renut_header_prefetch_ahead);  // (defined with renut_stream_prev_prefetch, below)
+REXCVAR_DECLARE(bool, renut_stream_prev_prefetch);
+REXCVAR_DECLARE(bool, renut_set_texture_batch);
+REXCVAR_DECLARE(bool, renut_setter_hot_line);
+REXCVAR_DECLARE(bool, renut_setter_device_cached);
+namespace banjo::renut_gpu {
+extern int g_ab_off_plain;
+}  // namespace banjo::renut_gpu
+namespace renut::gpu::native {
+// pgr4-nx (2026-12-10, the game thread's host code; renut_header_prefetch_ahead, A/B 598). The census of e147c on the
+// line: SetTexture 104,500 calls a second at 206 ns, SetStreamSource 98,000 at 193 ns: each waits on one guest header
+// line from memory (the texture's or buffer's header, read to build its fetch words; SetIndices waits on the previous
+// index buffer's, for its fence). With ~1 us of game code between two setter calls, a header asked for one call ahead
+// lands in time. Which one: a frame repeats the last one's draws, and so its setters' headers, in order. Each such call
+// on the drawing device notes the header line it reads (a frame's list; the last frame's kept), finds itself in the
+// last frame's list (where the last call left off, or a few entries either way), and asks for the next entry's header.
+// A hint only (prfm): a wrong guess fetches a line nobody reads. The lists change places at the Swap (HeaderSeqFrame).
+// pgr4-nx (2026-12-11): the fields every call reads first on the struct's first line, with the setters' switches set
+// once a frame (RefreshSetterLatches, at the Swap: the A/B words of 595, 598 and 607 and H72's item were read at every
+// call, each from a line of its own).
+struct alignas(64) HeaderSeq {
+  static constexpr u32 kMax = 16384;  // a frame's noted calls (~11,000 on the line)
+  u32 *cur = a, *prev = b;
+  u32 n = 0, prev_n = 0, at = 0;
+  int8_t prefetch = -1;       // renut_header_prefetch_ahead, less A/B 598's off half (-1: not set yet)
+  int8_t stream_prev = -1;    // renut_stream_prev_prefetch, less A/B 595's (SetStreamSource)
+  int8_t texture_batch = -1;  // renut_set_texture_batch, less A/B 607's (SetTexture)
+  int8_t h72 = -1;            // ssasr_renut_host50 H72 (SetTexture)
+  alignas(64) u32 a[kMax] = {};
+  u32 b[kMax] = {};
+};
+HeaderSeq g_header_seq;
+// pgr4-nx (2026-12-11, A/B 610; see SetterHot in d3d_native.h): the setter line, once a frame (the copies are kept by
+// SyncSetterHot at every write of their globals).
+void RefreshSetterHot() {
+  SetterHot &h = g_setter_hot;
+  SyncSetterHot();
+  h.fixed_states = ::ssasr::host50::On(11);
+  h.fixed_samplers = ::ssasr::host50::On(10);
+  h.on = REXCVAR_GET(renut_setter_hot_line) && banjo::renut_gpu::g_ab_off_plain != 610;
+  h.dev_on = REXCVAR_GET(renut_setter_device_cached) && banjo::renut_gpu::g_ab_off_plain != 612;
+}
+[[gnu::cold, gnu::noinline]] void RefreshSetterLatches() {
+  HeaderSeq &s = g_header_seq;
+  const int ab = banjo::renut_gpu::g_ab_off_plain;
+  s.prefetch = REXCVAR_GET(renut_header_prefetch_ahead) && ab != 598 ? 1 : 0;
+  s.stream_prev = REXCVAR_GET(renut_stream_prev_prefetch) && ab != 595 ? 1 : 0;
+  s.texture_batch = REXCVAR_GET(renut_set_texture_batch) && ab != 607 ? 1 : 0;
+  s.h72 = ::ssasr::host50::On(::ssasr::host50::H(72)) ? 1 : 0;
+  RefreshSetterHot();  // pgr4-nx (2026-12-11, A/B 610)
+}
+[[gnu::always_inline]] inline const HeaderSeq &SetterLatches() {
+  if (g_header_seq.prefetch < 0) [[unlikely]]
+    RefreshSetterLatches();
+  return g_header_seq;
+}
+[[gnu::always_inline]] inline void HeaderSeqNote(const Device &d, u32 va) {
+  if (d.slot < kTouchSlots)  // the drawing device only (a sink: no touch slot of its own)
+    return;
+  HeaderSeq &s = g_header_seq;
+  if (s.n < HeaderSeq::kMax) {
+    // pgr4-nx (2026-12-10): the two lists' lines 16 entries on asked for (the last frame's read in order, this one's
+    // written in order: e152's SetTexture waited on those loads at a new line every 16 calls).
+    __builtin_prefetch(s.cur + s.n + 16, 1);
+    __builtin_prefetch(s.prev + s.at + 16);
+    s.cur[s.n++] = va;
+  }
+  if (s.prefetch <= 0) {  // (A/B 598's off half folded in: RefreshSetterLatches)
+    if (s.prefetch == 0)
+      return;
+    RefreshSetterLatches();
+    if (!s.prefetch)
+      return;
+  }
+  u32 i = s.at;
+  if (i >= s.prev_n || s.prev[i] != va) {  // not where the last call left off: look a little either way
+    const u32 lo = i > 4 ? i - 4 : 0;
+    const u32 hi = i + 12 < s.prev_n ? i + 12 : s.prev_n;
+    u32 j = lo;
+    while (j < hi && s.prev[j] != va)
+      ++j;
+    if (j >= hi) {
+      s.at = i + 1;  // lost here: no guess this time
+      return;
+    }
+    i = j;
+  }
+  s.at = i + 1;
+  if (i + 1 < s.prev_n) {
+    if (const auto *next = GuestPtr<const u8>(s.prev[i + 1])) {
+      __builtin_prefetch(next);       // the fence words (+8) and a buffer's address words (+24)
+      __builtin_prefetch(next + 48);  // a texture's fetch words end at +52 (a header may cross a line)
+    }
+  }
+}
+void HeaderSeqFrame() {
+  HeaderSeq &s = g_header_seq;
+  u32 *const t = s.prev;
+  s.prev = s.cur;
+  s.cur = t;
+  s.prev_n = s.n;
+  s.n = 0;
+  s.at = 0;
+  RefreshSetterLatches();  // pgr4-nx (2026-12-11): the setters' switches, once a frame
+}
+
 // void D3DDevice_SetTexture(D3DDevice*, DWORD Sampler, D3DBaseTexture*,
 //     UINT64 PendingMask3) [0x821FE558]. The fetch constant takes the texture's
 // header, keeping the sampler state bits; its mip range is narrowed by the
@@ -1158,10 +1265,12 @@ void TagResourceFence(Device device, u32 resource, bool read_fence) {
 [[gnu::hot]] void SetTexture(Device device, u32 sampler, u32 texture) {
   if (!device || sampler >= kTextureSamplers)
     return;
+  HeaderSeqNote(device, texture);  // pgr4-nx (2026-12-10, A/B 598)
+  const HeaderSeq &latch = SetterLatches();  // pgr4-nx (2026-12-11): H72's item and 607's switch, set once a frame
   const u32 previous = device.W(off::Textures + sampler * 4);
   // ssasr-nx (2026-11-27, batch 5 H72): the previous texture's header line asked for now (TagResourceFence reads and
   // may write its fence words at the end: a miss on a random header line, behind this one's own work).
-  if (previous && previous != texture && ::ssasr::host50::On(::ssasr::host50::H(72)))
+  if (previous && previous != texture && latch.h72 > 0)
     __builtin_prefetch(GuestPtr<const u8>(previous) + 8);
   if (const auto *header = GuestPtr<const be_u32>(texture)) {
     const u32 t0 = header[7];   // +0x1C, the header's fetch constant
@@ -1176,6 +1285,28 @@ void TagResourceFence(Device device, u32 resource, bool read_fence) {
     const u32 f4 = device.W(Fetch(sampler, 4));
     const u32 f5 = device.W(Fetch(sampler, 5));
     const u32 mip_base = (t5 & 0x1FFFFE00u) + (((t5 >> 20) + 0x200u) & 0x1000u);
+    if (latch.texture_batch > 0 && SetterField(g_setter_hot.touch_compare, g_touch_compare) &&
+        device.slot != SetterField(g_setter_hot.log_slot, g_log_slot)) {
+      // pgr4-nx (2026-12-11, A/B 607; see renut_set_texture_batch): the six final words, then one grouped write.
+      u32 dword4 = (t4 & 0x3FC) | (f4 & 0xFFFFFC03u);
+      u32 max_level = device.B(kMaxMipLevel + sampler);
+      if (Extract(t4, 2, 4) > max_level)
+        max_level = Extract(t4, 2, 4);
+      dword4 = Insert(dword4, max_level, 2, 4);
+      u32 min_level = device.B(kMinMipLevel + sampler);
+      const u32 texture_min = Extract(t4, 6, 4);  // (header[11], read above)
+      if (texture_min < min_level)
+        min_level = texture_min;
+      dword4 = Insert(dword4, min_level, 6, 4);
+      const u32 words[6] = {(t0 & ~0x3FFC00u) | (f0 & 0x3FFC00u), (GpuAddress(t1) & ~0x800u) | (f1 & 0x800u), t2,
+                            (t3 & ~0x7FF80000u) | (f3 & 0x7FF80000u), dword4, (mip_base & ~0x1FFu) | (f5 & 0x1FFu)};
+      device.SetWordsCompared(Fetch(sampler, 0), words);
+      device.Dirty(kPendingFetch, FetchBit(sampler));
+      device.SetW(off::Textures + sampler * 4, texture);
+      if (previous)
+        TagResourceFence(device, previous, false);
+      return;
+    }
     device.SetW(Fetch(sampler, 2), t2);
     u32 dword4 = (t4 & 0x3FC) | (f4 & 0xFFFFFC03u);
     device.SetW(Fetch(sampler, 4), dword4);
@@ -1209,11 +1340,67 @@ void TagResourceFence(Device device, u32 resource, bool read_fence) {
     TagResourceFence(device, previous, false);
 }
 
+}  // namespace renut::gpu::native
+namespace banjo::renut_gpu {
+extern int g_ab_off_plain;
+}  // namespace banjo::renut_gpu
+// pgr4-nx (2026-12-10, the game thread's host code; A/B 595): SetStreamSource waits on two guest header lines one after
+// the other, the new buffer's (its address words: 1.0 % of the main game thread on that load in e144) and then the
+// previous buffer's (TagResourceFence's fence words, 0.3 %). With another buffer before, that one's header line is asked
+// for first (a hint), so the two misses overlap. Read once into a plain flag (-1: not read yet), not a static's guard.
+REXCVAR_DEFINE_BOOL(renut_stream_prev_prefetch, true, "Renut",
+                    "Renut's renderer: SetStreamSource asks for the previous vertex buffer's header line before it "
+                    "reads the new one's, so the fence update's miss overlaps. A hint only. In-run A/B 595")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(renut_header_prefetch_ahead, true, "Renut",
+                    "Renut's renderer: each texture, vertex buffer and index buffer setter on the drawing device asks "
+                    "for the guest header the next such call will read, from the last frame's sequence of them. A hint "
+                    "only. In-run A/B 598")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// (pgr4-nx, 2026-12-10, A/B 600: the next call's previous resource's header asked for as well: e152's balanced A/B,
+// 39 pairs, main thread +0.016 ms (se 0.009): no gain, taken out.)
+// pgr4-nx (2026-12-11, the main game thread's host code; A/B 607): SetTexture set the sampler's six fetch words one
+// SetW at a time (seven calls: word 4 twice), each a compare, and for a changed word its chunk's mark, the chain
+// shadow's line asked for and the setter log's test, every one reloading the setters' globals after the store before
+// it (a byte store may alias them): ~1.2 % of e153's main thread on those lines in SetTexture. Now the six final words
+// are worked out first (word 4 once: its last value), compared as a group, the changed ones written, and their lines
+// marked once. The device ends the same; a line is marked only if a word in it changed (the old form also marked word
+// 4's line when its first, interim value differed and its final one did not: a compare of an unchanged chunk). With the
+// setter log on (the submit worker) or compare-on-set off: as before.
+// pgr4-nx (2026-12-11, A/B 612): e159's balanced A/B (08:11-08:30, 29 pairs): main thread +0.014 ms (se 0.009), no
+// gain (the touch map's and the guest base's lines were in the cache after all): off by default.
+REXCVAR_DEFINE_BOOL(renut_setter_device_cached, false, "Renut",
+                    "Renut's renderer: a setter hook on the drawing device takes its touch slot and bytes from the "
+                    "setter line (set at the delta chain's rebase), not from the touch map and the guest base. Off: "
+                    "looked up at every call, as before. In-run A/B 612")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(renut_setter_hot_line, true, "Renut",
+                    "Renut's renderer: the setters' switches and globals (compare-on-set, the delta chain's slots and "
+                    "shadow, the setter log's slot, the tags-apart flags, the render and sampler state hooks' items) "
+                    "read from one cache line. Off: each from its own place, as before. In-run A/B 610")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(renut_set_texture_batch, true, "Renut",
+                    "Renut's renderer: SetTexture works out the sampler's six fetch words first and writes the changed "
+                    "ones as a group, marking their lines once. Off: one compared write at a time, as before. In-run "
+                    "A/B 607")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace renut::gpu::native {
+
 // void D3DDevice_SetStreamSource(D3DDevice*, UINT StreamNumber, D3DVertexBuffer*,
 //     UINT OffsetInBytes, UINT Stride, UINT64 PendingMask3) [0x821F9438]
 [[gnu::hot]] void SetStreamSource(Device device, u32 stream, u32 vertex_buffer, u32 offset, u32 stride) {
   if (!device || stream >= 16)
     return;
+  HeaderSeqNote(device, vertex_buffer);  // pgr4-nx (2026-12-10, A/B 598)
+  // pgr4-nx (2026-12-10, A/B 595): see renut_stream_prev_prefetch.
+  {
+    // (pgr4-nx, 2026-12-11: the key and A/B 595's half from the setters' line, set once a frame)
+    const bool v = SetterLatches().stream_prev > 0;
+    const u32 previous = device.W(off::StreamSources + stream * 4);
+    if (v && previous && previous != vertex_buffer)
+      if (const auto *prev = GuestPtr<const u8>(previous))
+        __builtin_prefetch(prev + 8);
+  }
   if (const auto *buffer = GuestPtr<const be_u32>(vertex_buffer)) {
     // Stream n is VertexFetch[17 - n], in fetch constant (95 - n) / 3.
     const u32 fetch = off::VertexFetch + (17 - stream) * 8;
@@ -1235,7 +1422,9 @@ void TagResourceFence(Device device, u32 resource, bool read_fence) {
 [[gnu::hot]] void SetIndices(Device device, u32 index_buffer) {
   if (!device)
     return;
-  if (const u32 previous = device.W(off::IndexBuffer))
+  const u32 previous = device.W(off::IndexBuffer);
+  HeaderSeqNote(device, previous);  // pgr4-nx (2026-12-10, A/B 598): the header it reads is the previous buffer's
+  if (previous)
     TagResourceFence(device, previous, false);
   device.SetW(off::IndexBuffer, index_buffer);
 }
@@ -1970,6 +2159,8 @@ u32 TouchSlotSlow(u32 va) {
 void TrackDeviceTouches(u32 va) {
   if (!va)
     return;
+  if (g_setter_hot.dev_va == va)  // pgr4-nx (A/B 612): a device made at the drawing device's address: its slot anew
+    g_setter_hot.dev_va = 0;
   for (u32 i = 1; i < kTouchSlots; ++i) {
     if (g_touch_va[i].load(std::memory_order_acquire) == va) {
       g_touch[i].chunks = ~uint64_t(0);  // made again: nothing known

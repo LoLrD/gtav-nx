@@ -1274,6 +1274,7 @@ void NoteUnmarked(const u8 *device, const u8 *shadow, uint64_t chunks, OpKind ki
   }
   if (!verify && native::g_tags_apart) {
     native::g_tags_apart = false;
+    native::SyncSetterHot();  // pgr4-nx (2026-12-11, A/B 610)
     RGPU_ERROR("Recording from marks: a device chunk changed without a mark; the setters' tags go into the devices again "
                "from now on (banjo_renut_tags_apart)");
     return;
@@ -3829,9 +3830,7 @@ void SasrtNoteRunKickRanges(const BufferSet &buffers, const u8 *running) {
 
 } // namespace
 
-bool IsRecordingCommandBuffer(u32 device_va) {
-  return RecordingBuffer(device_va) != 0;
-}
+// (IsRecordingCommandBuffer: inline in command_buffers.h since 2026-12-10, pgr4-nx.)
 
 void BeginRecording(u32 device_va, u32 command_buffer_va) {
   std::lock_guard lock(g_record_mutex);
