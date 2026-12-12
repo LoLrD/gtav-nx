@@ -668,6 +668,7 @@ REXCVAR_DEFINE_BOOL(banjo_renut_diag_edram_carry_always, false, "Banjo/Renut",
 
 REXCVAR_DECLARE(bool, banjo_renut_neon_compare);  // banjo-nx (2026-10-20, from sa2-nx): backend/queued.cpp
 REXCVAR_DECLARE(bool, banjo_renut_diag_resolve_trace);  // pgr4-nx (A/B 555): banjo_renut_tuning.cpp
+REXCVAR_DECLARE(int32_t, gtav_shadow_cascade3_every);
 
 namespace renut::gpu {
 
@@ -3964,6 +3965,23 @@ uint64_t g_kept_unhanded = 0;  // the 10 s line's: draws that skipped the tests
 plume::RenderRect ScaleRect(const plume::RenderRect &rect, RenderScale scale) {
   return plume::RenderRect(scale.Coord(rect.left), scale.Coord(rect.top), scale.Coord(rect.right),
                            scale.Coord(rect.bottom));
+}
+
+namespace {
+inline void NoteGtavCascadeExtent(HostSurface *d) {
+  if (!d || d->width != 640 || d->height != 2560)
+    return;
+  const plume::RenderViewport &v = g_bound.viewport;
+  const plume::RenderRect &sc = g_bound.scissor;
+  const int32_t hh = int32_t(d->scale.Size(d->height));
+  if (hh <= 0)
+    return;
+  const int32_t hb = std::min({int32_t(std::ceil(std::max(v.y, v.y + v.height))), sc.bottom, hh});
+  if (hb <= 0)
+    return;
+  const int32_t gy2 = int32_t((int64_t(hb) * 2560 + hh - 1) / hh);
+  d->gtav_cascade_max_y = std::max(d->gtav_cascade_max_y, gy2);
+}
 }
 
 // asura-nx (asura_shadow_dirty_rect): the box a depth-writing draw covers, while its target is tracked.
@@ -20509,6 +20527,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       targets.depth->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
       if (AsuraShadowDirtyRectOn() && (dc & 2) && (dc & 4))
         NoteDepthDirtyRect(targets.depth, f.viewport.scissor);  // asura-nx
+      if ((dc & 2) && (dc & 4))
+        NoteGtavCascadeExtent(targets.depth);
       // pgr4-nx (2026-12-09, A/B 550): called only with the depth restore on (its own first test): with it off (PGR4)
       // the call returned at once at every depth-writing fast draw (0.47 % of the line bench's render thread, e84).
       if (DepthRestoreSw() || banjo::renut_gpu::g_ab_off_plain == 550 || !::banjo::renut_gpu::DrawRound3KeepsOn())  // (port 659)
@@ -25038,6 +25058,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       targets.depth->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
       if (AsuraShadowDirtyRectOn() && depth_writes)
         NoteDepthDirtyRect(targets.depth, viewport.scissor);  // asura-nx
+      if (depth_writes)
+        NoteGtavCascadeExtent(targets.depth);
       SsasrAliasedColorWinsLocked(targets, key.color_count, key.color_mask);  // ssasr-nx (2026-11-25)
     }
     if (dc & 1) {  // sasrt-nx's SasrtWarnStencilOnD32f inside it (rr6-nx, 2026-11-09)
@@ -27232,6 +27254,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
                         (!sc || (d->clear_stencil_known && d->clear_stencil == (stencil & 0xFF)));
     ++d->writes;  // banjo-nx (banjo_renut_resolve_skip)
     d->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
+    if (d->width == 640 && d->height == 2560 && zc && is_whole)
+      d->gtav_cascade_max_y = 0;
     g_clears_whole += is_whole;
     if (repeat) {
       ++g_clear_repeats;
@@ -30571,6 +30595,13 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
       } else if (fit(dest, src) && dest->stacked && CascadeResolveLocked(surface, dest, 0, src, dest_x, dest_y)) {
         // ssasr-nx (2026-12-01, ssasr_cascade_layers): drawn into layer 0 already.
       } else if (fit(dest, src)) {
+        const bool gtav_c3_target =
+            REXCVAR_GET(gtav_shadow_cascade3_every) > 1 && surface->width == 640 && surface->height == 2560 &&
+            dest->width == 640 && dest->height == 2560 && dest_x == 0 && dest_y == 0;
+        if (gtav_c3_target && surface->gtav_cascade_max_y > 0 && surface->gtav_cascade_max_y <= 1920 &&
+            dest->gtav_c3_ready) {
+          src.y2 = 1920;
+        }
         if (SasrtOrderEvery() > 0 && g_sasrt_order.on) [[unlikely]]  // sasrt-nx (2026-11-08, sasrt_gpu_diag_export_order)
           SasrtOrderToken(fmt::format("Z{}x{}f{}[{},{},{},{}]>{}x{}f{}@{},{}", surface->width, surface->height,
                                       int(surface->format), src.x1, src.y1, src.x2, src.y2, dest->width, dest->height,
@@ -30595,10 +30626,17 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
         const bool skip_unread = !words && !dest->depth_read && surface->samples != plume::RenderSampleCount::COUNT_1 &&
                                  !(dest->width == 1 && dest->height == 1) && !dest->handed_from &&
                                  !dest->held_current && banjo::renut_gpu::DepthResolveSkipUnreadOn();
+        if (gtav_c3_target && src.y2 == 2560 && (dest->handed_from || dest->held_current)) {
+          UnhandLocked(*dest);
+          dest->held_current = false;
+        }
         if (banjo::renut_gpu::ResolveSkipOn() && dest->resolve_signature == sig) {
           banjo::renut_gpu::CountSkippedResolve(true);
-        } else if (skip_unread || HandOverResolveLocked(surface, dest, src, dest_x, dest_y, words) ||
+        } else if (skip_unread ||
+                   (!gtav_c3_target && HandOverResolveLocked(surface, dest, src, dest_x, dest_y, words)) ||
                    ResolveDepth(surface, dest, src, dest_x, dest_y, words)) {
+          if (gtav_c3_target && src.y2 == 2560)
+            dest->gtav_c3_ready = surface->gtav_cascade_max_y > 1920;
           dest->depth_skipped = skip_unread;  // vivapinata-nx (2026-11-12)
           if (skip_unread)
             banjo::renut_gpu::CountDepthResolveSkip(0);

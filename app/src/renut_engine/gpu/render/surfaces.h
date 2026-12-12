@@ -184,6 +184,7 @@ struct HostSurface {
   // clear; never tracked with the key off.
   bool depth_dirty_tracked = false;
   int32_t depth_dirty_x1 = 0, depth_dirty_y1 = 0, depth_dirty_x2 = 0, depth_dirty_y2 = 0;
+  int32_t gtav_cascade_max_y = 0;
   // vivapinata-nx (2026-11-04, the white fog at the cuts, ColorEdramWipedLocked): a clear through another layout wiped this
   // target's EDRAM on the console. Only a resolve can tell: one before anything writes here clears first (render/draw.cpp).
   bool edram_wiped = false;

@@ -1420,7 +1420,6 @@
 8255D830 1 console samples, 106 instructions, 7 direct callees
 833981E8 1 console samples, 40 instructions, 3 direct callees
 82E0E0B0 1 console samples, 218 instructions, 4 direct callees
-82748ED8 1 console samples, 414 instructions, 14 direct callees
 837387C0 1 console samples, 198 instructions, 11 direct callees
 825FBC40 1 console samples, 66 instructions, 1 direct callees
 82514320 1 console samples, 370 instructions, 0 direct callees

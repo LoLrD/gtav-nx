@@ -1,0 +1,197 @@
+#include <rex/cvar.h>
+#include <rex/hook.h>
+#include <rex/logging.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+REXCVAR_DEFINE_INT32(gtav_shadow_cascade3_every, 1, "GTAV",
+                     "Update sun shadow cascade 3 every Nth frame outside cutscenes; 1 = every frame");
+REXCVAR_DEFINE_INT32(gtav_reflection_every, 1, "GTAV",
+                     "Update reflection cube and paraboloid map every Nth frame outside cutscenes; 1 = every frame");
+
+REX_EXTERN(__imp__sub_82748ED8);
+REX_EXTERN(__imp__sub_82751A40);
+REX_EXTERN(__imp__sub_8274E840);
+REX_EXTERN(__imp__sub_82719C48);
+
+namespace {
+
+constexpr uint32_t kCutsceneManagerPtr = 0x83A6BE68u;
+constexpr uint32_t kCutscenePlayingFlag = 3147u;
+constexpr uint32_t kCsmBase = 0x83AEA730u;
+constexpr uint32_t kReflParaboloidCb = 0x8270B048u;
+
+inline uint32_t LoadBe32(const uint8_t* base, uint32_t ea) {
+  uint32_t v;
+  std::memcpy(&v, base + ea, 4);
+  return __builtin_bswap32(v);
+}
+
+inline void MarkCards(uint8_t* base, uint32_t ea, uint32_t n) {
+#if defined(REX_STORE_CARDS)
+  if (!n) return;
+  const uint32_t first = ea >> 12;
+  const uint32_t last = uint32_t((uint64_t(ea) + n - 1u) >> 12);
+  if (first == last)
+    base[first] = 0;
+  else
+    std::memset(base + first, 0, last - first + 1u);
+#else
+  (void)base;
+  (void)ea;
+  (void)n;
+#endif
+}
+
+inline void StoreBe32(uint8_t* base, uint32_t ea, uint32_t v) {
+  v = __builtin_bswap32(v);
+  std::memcpy(base + ea, &v, 4);
+  MarkCards(base, ea, 4);
+}
+
+inline bool CutscenePlaying(const uint8_t* base) {
+  const uint32_t manager = LoadBe32(base, kCutsceneManagerPtr);
+  return manager && base[manager + kCutscenePlayingFlag] != 0;
+}
+
+float MaxFloatDiffBe(const uint8_t* a, const uint8_t* b, uint32_t count) {
+  float m = 0.0f;
+  for (uint32_t i = 0; i < count; ++i) {
+    uint32_t ua, ub;
+    std::memcpy(&ua, a + i * 4u, 4);
+    std::memcpy(&ub, b + i * 4u, 4);
+    ua = __builtin_bswap32(ua);
+    ub = __builtin_bswap32(ub);
+    float fa, fb;
+    std::memcpy(&fa, &ua, 4);
+    std::memcpy(&fb, &ub, 4);
+    m = std::max(m, std::fabs(fa - fb));
+  }
+  return m;
+}
+
+uint64_t g_c3_frame = 0;
+bool g_c3_valid = false;
+uint8_t g_c3_sun_rot[48]{};
+uint8_t g_c3_scale[16]{};
+uint8_t g_c3_offset[16]{};
+
+uint64_t g_refl_frame = 0;
+bool g_refl_primed = false;
+thread_local bool t_skip_reflection = false;
+
+std::atomic<uint64_t> g_c3_full{0};
+std::atomic<uint64_t> g_c3_skipped{0};
+std::atomic<uint64_t> g_refl_full{0};
+std::atomic<uint64_t> g_refl_skipped{0};
+
+void MaybeLogStats() {
+  static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next) return;
+  next = now + std::chrono::seconds(10);
+  const uint64_t cf = g_c3_full.exchange(0, std::memory_order_relaxed);
+  const uint64_t cs = g_c3_skipped.exchange(0, std::memory_order_relaxed);
+  const uint64_t rf = g_refl_full.exchange(0, std::memory_order_relaxed);
+  const uint64_t rs = g_refl_skipped.exchange(0, std::memory_order_relaxed);
+  if (cs || rs) {
+    REXLOG_INFO("[render-rates] cascade3 {} full {} skipped, reflection {} full {} skipped", cf, cs, rf, rs);
+  }
+}
+
+}
+
+REX_HOOK_RAW(sub_82748ED8) {
+  const int32_t every = REXCVAR_GET(gtav_shadow_cascade3_every);
+  if (every <= 1) {
+    g_c3_valid = false;
+    __imp__sub_82748ED8(ctx, base);
+    return;
+  }
+  const uint32_t slot = LoadBe32(base, kCsmBase + 20832u) ^ 1u;
+  const uint32_t r29 = kCsmBase + 3040u + slot * 4752u;
+  const uint32_t phase = ctx.r3.u32;
+  const bool enabled =
+      int32_t(LoadBe32(base, phase + 20u)) != -1 && base[kCsmBase + 2209u] != 0 && base[kCsmBase + 2211u] == 0;
+  const uint32_t num_cascades = LoadBe32(base, r29 + 4720u);
+  const uint32_t draw_limit = LoadBe32(base, kCsmBase + 2692u);
+  if (!enabled || CutscenePlaying(base) || num_cascades != 4u || draw_limit < 4u) {
+    g_c3_valid = false;
+    __imp__sub_82748ED8(ctx, base);
+    return;
+  }
+  const uint8_t* cur_rot = base + r29 + 80u;
+  const uint8_t* cur_scale = base + r29 + 192u;
+  const uint8_t* cur_offset = base + r29 + 256u;
+  const bool continuous = g_c3_valid && MaxFloatDiffBe(cur_rot, g_c3_sun_rot, 12) < 0.002f &&
+                          MaxFloatDiffBe(cur_scale, g_c3_scale, 4) < 0.02f &&
+                          MaxFloatDiffBe(cur_offset, g_c3_offset, 4) < 0.25f;
+  const bool skip = continuous && (++g_c3_frame % uint64_t(every) != 0);
+  if (!skip) {
+    std::memcpy(g_c3_sun_rot, cur_rot, sizeof(g_c3_sun_rot));
+    std::memcpy(g_c3_scale, cur_scale, sizeof(g_c3_scale));
+    std::memcpy(g_c3_offset, cur_offset, sizeof(g_c3_offset));
+    g_c3_valid = true;
+    g_c3_frame = 0;
+    g_c3_full.fetch_add(1, std::memory_order_relaxed);
+    MaybeLogStats();
+    __imp__sub_82748ED8(ctx, base);
+    return;
+  }
+  std::memcpy(base + r29 + 192u, g_c3_scale, 16);
+  std::memcpy(base + r29 + 256u, g_c3_offset, 16);
+  MarkCards(base, r29 + 192u, 80);
+  StoreBe32(base, r29 + 4720u, 3u);
+  g_c3_skipped.fetch_add(1, std::memory_order_relaxed);
+  MaybeLogStats();
+  __imp__sub_82748ED8(ctx, base);
+  StoreBe32(base, r29 + 4720u, num_cascades);
+}
+
+REX_HOOK_RAW(sub_82751A40) {
+  const int32_t every = REXCVAR_GET(gtav_reflection_every);
+  if (every <= 1) {
+    g_refl_primed = false;
+    t_skip_reflection = false;
+    __imp__sub_82751A40(ctx, base);
+    return;
+  }
+  const uint32_t phase = ctx.r3.u32;
+  const bool frozen = base[0x83AC9ECEu] != 0 && LoadBe32(base, 0x839164D8u) == 0;
+  const uint32_t viewport_obj = LoadBe32(base, phase + 996u);
+  const bool active = !frozen && int32_t(LoadBe32(base, phase + 20u)) != -1 && viewport_obj != 0 &&
+                      (base[viewport_obj + 1172u] & 0x80u) != 0;
+  if (!active || CutscenePlaying(base)) {
+    g_refl_primed = false;
+    t_skip_reflection = false;
+    __imp__sub_82751A40(ctx, base);
+    return;
+  }
+  if (g_refl_primed && (++g_refl_frame % uint64_t(every) != 0)) {
+    t_skip_reflection = true;
+    g_refl_skipped.fetch_add(1, std::memory_order_relaxed);
+  } else {
+    g_refl_primed = true;
+    g_refl_frame = 0;
+    t_skip_reflection = false;
+    g_refl_full.fetch_add(1, std::memory_order_relaxed);
+  }
+  MaybeLogStats();
+  __imp__sub_82751A40(ctx, base);
+  t_skip_reflection = false;
+}
+
+REX_HOOK_RAW(sub_8274E840) {
+  if (t_skip_reflection) return;
+  __imp__sub_8274E840(ctx, base);
+}
+
+REX_HOOK_RAW(sub_82719C48) {
+  if (t_skip_reflection && ctx.r3.u32 == kReflParaboloidCb) return;
+  __imp__sub_82719C48(ctx, base);
+}
