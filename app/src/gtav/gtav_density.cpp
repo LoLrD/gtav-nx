@@ -1,6 +1,8 @@
 #include "gtav_density.h"
 
+#include "gtav_cutscene.h"
 #include "gtav_script_call.h"
+#include "gtav_work_budgets.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -39,7 +41,6 @@ REX_EXTERN(sub_82D31918);
 REX_EXTERN(sub_82D314C8);
 REX_EXTERN(sub_82CF1528);
 REX_EXTERN(sub_82C7D360);
-REX_EXTERN(sub_82C78A68);
 
 namespace gtav {
 
@@ -86,13 +87,14 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
   float lod = float(REXCVAR_GET(gtav_lod_scale));
   float cascade = float(REXCVAR_GET(gtav_shadow_cascade_scale));
   if (lod == 1.0f && cascade == 1.0f && applied_cascade == 1.0f && logged_lod == 1.0f) return;
-  if (script::Call(ctx, base, sub_82C78A68, {}) & 0xFF) {
+  if (CutscenePlaying(base)) {
     lod = 1.0f;
     cascade = 1.0f;
   }
   if (lod != logged_lod || cascade != applied_cascade)
     REXLOG_INFO("[draw-distance] LOD scale {}, cascade bounds scale {}", lod, cascade);
   logged_lod = lod;
+  NoteDrawDistance(lod < 1.0f);
   if (lod != 1.0f) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
   if (cascade != 1.0f || applied_cascade != 1.0f) script::Call(ctx, base, sub_82C7D360, {script::F(cascade)});
   applied_cascade = cascade;
