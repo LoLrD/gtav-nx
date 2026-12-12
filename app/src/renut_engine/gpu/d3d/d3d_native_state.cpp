@@ -12,6 +12,9 @@
 #include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch: the census's #35)
+#if defined(SSASR_NO_AB)
+#include "renut_engine/gpu/ssasr_no_ab.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -1157,9 +1160,11 @@ REXCVAR_DECLARE(bool, renut_stream_prev_prefetch);
 REXCVAR_DECLARE(bool, renut_set_texture_batch);
 REXCVAR_DECLARE(bool, renut_setter_hot_line);
 REXCVAR_DECLARE(bool, renut_setter_device_cached);
+#if !defined(SSASR_NO_AB)
 namespace banjo::renut_gpu {
 extern int g_ab_off_plain;
 }  // namespace banjo::renut_gpu
+#endif
 namespace renut::gpu::native {
 // pgr4-nx (2026-12-10, the game thread's host code; renut_header_prefetch_ahead, A/B 598). The census of e147c on the
 // line: SetTexture 104,500 calls a second at 206 ns, SetStreamSource 98,000 at 193 ns: each waits on one guest header
@@ -1341,9 +1346,11 @@ void HeaderSeqFrame() {
 }
 
 }  // namespace renut::gpu::native
+#if !defined(SSASR_NO_AB)
 namespace banjo::renut_gpu {
 extern int g_ab_off_plain;
 }  // namespace banjo::renut_gpu
+#endif
 // pgr4-nx (2026-12-10, the game thread's host code; A/B 595): SetStreamSource waits on two guest header lines one after
 // the other, the new buffer's (its address words: 1.0 % of the main game thread on that load in e144) and then the
 // previous buffer's (TagResourceFence's fence words, 0.3 %). With another buffer before, that one's header line is asked

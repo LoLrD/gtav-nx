@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include <rex/latched_switch.h>
 #include <rex/ppc/context.h>
 
 #if defined(__aarch64__)

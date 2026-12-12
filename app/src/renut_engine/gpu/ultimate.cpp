@@ -1,6 +1,9 @@
 // renut-ultimate: the switches of the fixes ported into this base from the other ports (see ultimate.h).
 #include "renut_engine/gpu/ultimate.h"
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx's GPU rounds (port 49): PlainFetchesOn reads item 2
+#if defined(SSASR_NO_AB)
+#include "renut_engine/gpu/ssasr_no_ab.h"
+#endif
 
 #include <mutex>
 #include <rex/cvar.h>
@@ -516,7 +519,9 @@ bool VertexFiniteOn() {
   static const bool on = REXCVAR_GET(banjo_renut_vertex_finite);
   return on;
 }
+#if !defined(SSASR_NO_AB)
 extern int g_ab_off_plain;  // banjo_renut_tuning.h's (the in-run A/B's word)
+#endif
 // pgr4-nx (2026-12-07, the census for phase 7: Ryujinx's menus convert ~80 % of their dynamic vertex bytes through one
 // layout whose every element swaps its 16-bit halves): ConvertVertices' one pass for a stream whose elements all swap
 // their halves (render/vertex_format.cpp). In-run A/B target 487.
