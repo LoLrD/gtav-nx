@@ -771,10 +771,61 @@ void CopyWordsLoop(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 c
       return;
     }
   }
+  if constexpr (kWords == 1 && kEndian != 0) {
+    for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride) {
+      u32 word;
+      std::memcpy(&word, src, 4);
+      if constexpr (kEndian == 2)
+        word = __builtin_bswap32(word);
+      else if constexpr (kEndian == 1)
+        word = ((word & 0x00FF00FFu) << 8) | ((word >> 8) & 0x00FF00FFu);
+      else
+        word = (word << 16) | (word >> 16);
+      std::memcpy(dst, &word, 4);
+    }
+    return;
+  }
 #endif
   for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride)
     SwapWordsAs<kEndian>(src, dst, kWords);
 }
+
+#if defined(__aarch64__)
+void ConvertMixedHalvesNeon(const u8 *src, u8 *dst, u32 stride, u32 vertex_count, const u8 *word_endian) {
+  static constexpr u8 kXor[4] = {0, 1, 3, 2};
+  const u32 n_vec = stride / 16;
+  const u32 tail = stride & 15u;
+  uint8x16_t tbl[8];
+  for (u32 j = 0; j < n_vec; ++j) {
+    u8 mask[16];
+    for (u32 b = 0; b < 16; ++b)
+      mask[b] = u8((b & ~3u) | ((b & 3u) ^ kXor[word_endian[j * 4 + (b >> 2)] & 3u]));
+    tbl[j] = vld1q_u8(mask);
+  }
+  uint8x8_t tbl_tail8{};
+  if (tail >= 8) {
+    u8 mask[8];
+    const u32 base_w = n_vec * 4;
+    for (u32 b = 0; b < 8; ++b)
+      mask[b] = u8((b & ~3u) | ((b & 3u) ^ kXor[word_endian[base_w + (b >> 2)] & 3u]));
+    tbl_tail8 = vld1_u8(mask);
+  }
+  const u32 tail4_off = n_vec * 16 + (tail >= 8 ? 8 : 0);
+  const u32 tail4_endian = (tail & 4u) ? (word_endian[tail4_off / 4] & 3u) : 0u;
+  for (u32 v = 0; v < vertex_count; ++v, src += stride, dst += stride) {
+    for (u32 j = 0; j < n_vec; ++j)
+      vst1q_u8(dst + j * 16, vqtbl1q_u8(vld1q_u8(src + j * 16), tbl[j]));
+    if (tail >= 8)
+      vst1_u8(dst + n_vec * 16, vtbl1_u8(vld1_u8(src + n_vec * 16), tbl_tail8));
+    if (tail & 4u) {
+      u32 word;
+      std::memcpy(&word, src + tail4_off, 4);
+      word = SwapDword(word, tail4_endian);
+      std::memcpy(dst + tail4_off, &word, 4);
+    }
+  }
+}
+#endif
 
 template <u32 kEndian>
 void CopyElementWordsAs(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 count,
@@ -859,14 +910,17 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
                      u32 guest_stride, u32 vertex_count, u32 endian, u8 *host) {
   const std::span<const HostVertexElement> stream_elements(elements, element_count);
   bool copy_only = true, same_layout = host_stride_in == guest_stride && guest_stride % 4 == 0;
-  bool finite_elements = false;  // renut-ultimate (audit, 2026-11-07)
-  bool all_halves = element_count != 0;  // pgr4-nx (2026-12-07, A/B 487): every element a Copy32 swapping its halves
+  bool finite_elements = false;
+  bool all_halves = element_count != 0;
+  bool all_copy32 = element_count != 0;
   for (const HostVertexElement &element : stream_elements) {
     const bool finite = element.conversion == ElementConversion::Copy32Finite;
     finite_elements |= finite;
     copy_only &= (element.conversion == ElementConversion::Copy32 || finite) && !element.swap_halves;
     same_layout &= element.host_offset == element.guest_offset;
     all_halves &= element.conversion == ElementConversion::Copy32 && element.swap_halves;
+    all_copy32 &= element.conversion == ElementConversion::Copy32 && (element.host_offset % 4 == 0) &&
+                  (element.host_size % 4 == 0);
   }
   // pgr4-nx (2026-12-07, renut_vertex_halves_one_pass, A/B 487): a stream whose elements all swap their 16-bit halves back
   // (laid out as the guest's, with no gap a swap would touch: same_layout) is the guest's bytes under one permutation,
@@ -910,12 +964,43 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
   // (8in32 <-> 8in16, none <-> 16in32).
   constexpr u32 kSwapHalves = 3;
   if (copy_only && same_layout) {
-    // The host vertices are the guest vertices with their words swapped.
-    // (Elements whose halves swap too take the chunked path below: a second
-    // pass would read back upload memory, which is uncached.)
     SwapWords(guest, host, size_t(vertex_count) * guest_stride / 4, endian);
     return;
   }
+#if defined(__aarch64__)
+  if (all_copy32 && same_layout && !finite_elements && guest_stride > 0 && guest_stride <= 128 &&
+      banjo::renut_gpu::NeonSwapOn() && banjo::renut_gpu::VertexHalvesOnePassOn()) {
+    u8 word_endian[32];
+    const u32 stride_words = guest_stride / 4;
+    for (u32 w = 0; w < stride_words; ++w)
+      word_endian[w] = u8(endian & 3u);
+    for (const HostVertexElement &element : stream_elements) {
+      const u32 w0 = element.host_offset / 4;
+      const u32 wn = element.host_size / 4;
+      const u8 mode = u8((element.swap_halves ? (endian ^ kSwapHalves) : endian) & 3u);
+      for (u32 w = 0; w < wn && w0 + w < stride_words; ++w)
+        word_endian[w0 + w] = mode;
+    }
+    ConvertMixedHalvesNeon(guest, host, guest_stride, vertex_count, word_endian);
+    if (banjo::renut_gpu::StoreCardsVerifyOn()) [[unlikely]] {
+      static std::vector<u8> scratch;
+      scratch.assign(size_t(vertex_count) * host_stride_in, 0);
+      bool same = true;
+      for (const HostVertexElement &element : stream_elements) {
+        CopyElementWords(guest + element.guest_offset, guest_stride, scratch.data() + element.host_offset,
+                         host_stride_in, vertex_count, element.host_size / 4,
+                         element.swap_halves ? endian ^ kSwapHalves : endian);
+        for (u32 v = 0; v < vertex_count && same; ++v)
+          same = std::memcmp(scratch.data() + size_t(v) * host_stride_in + element.host_offset,
+                             host + size_t(v) * host_stride_in + element.host_offset, element.host_size) == 0;
+      }
+      static uint32_t logged = 0;
+      if (!same && logged++ < 8)
+        RGPU_WARN("ConvertMixedHalvesNeon differs from chunked path (banjo_renut_store_cards_verify)");
+    }
+    return;
+  }
+#endif
   // One element of every vertex at a time, each in a loop with its format and
   // endian mode fixed: deciding them per vertex cost more than the conversion.
   // A chunk of vertices is built in cache and then copied out in one go: the
