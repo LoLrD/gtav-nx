@@ -1,9 +1,9 @@
 831F2ED8 222 console samples, 436 instructions, 2 direct callees
-83211A40 209 console samples, 4138 instructions, 85 direct callees
+83211A40 closure=24000 member=4800 209 console samples, 4138 instructions, 85 direct callees
 831F4268 176 console samples, 312 instructions, 2 direct callees
 834260A0 148 console samples, 1814 instructions, 14 direct callees
 831DF138 onemode guard difference on the Mac 07.12 with FPCR switches only, none in one mode 08.12, 132 console samples, 474 instructions, 3 direct callees
-831E3D40 124 console samples, 1106 instructions, 14 direct callees
+831E3D40 closure=24000 member=4800 124 console samples, 1106 instructions, 14 direct callees
 831E0050 onemode guard difference on the Mac 07.12 with FPCR switches only, none in one mode 08.12, 120 console samples, 892 instructions, 5 direct callees
 83165CD0 118 console samples, 578 instructions, 4 direct callees
 83525E00 103 console samples, 1344 instructions, 6 direct callees
@@ -18,7 +18,7 @@
 831D3528 53 console samples, 408 instructions, 3 direct callees
 83796F70 51 console samples, 48 instructions, 0 direct callees
 831E3710 48 console samples, 396 instructions, 5 direct callees
-831C6130 47 console samples, 1098 instructions, 13 direct callees
+831C6130 closure=24000 member=4800 47 console samples, 1098 instructions, 13 direct callees
 832C6290 47 console samples, 50 instructions, 7 direct callees
 832B26C8 47 console samples, 182 instructions, 3 direct callees
 83587608 45 console samples, 122 instructions, 2 direct callees
@@ -54,20 +54,20 @@
 831D5D00 25 console samples, 42 instructions, 0 direct callees
 83585FB0 24 console samples, 196 instructions, 2 direct callees
 831C04D0 24 console samples, 466 instructions, 9 direct callees
-834513B8 23 console samples, 106 instructions, 6 direct callees
+834513B8 closure=24000 member=4800 23 console samples, 106 instructions, 6 direct callees
 83165C00 22 console samples, 52 instructions, 0 direct callees
 8316B390 22 console samples, 124 instructions, 1 direct callees
 8272DDA0 22 console samples, 600 instructions, 13 direct callees
 8237B000 22 console samples, 56 instructions, 0 direct callees
 82530F50 22 console samples, 86 instructions, 0 direct callees
-82E12B80 22 console samples, 820 instructions, 8 direct callees
+82E12B80 closure=24000 member=4800 22 console samples, 820 instructions, 8 direct callees
 8378DBE0 22 console samples, 76 instructions, 2 direct callees
 82587618 22 console samples, 346 instructions, 7 direct callees
 831D5C28 22 console samples, 54 instructions, 0 direct callees
 833D1B70 onemode guard difference on the Mac 08.12 with FPCR switches only, none in one mode 08.12, 21 console samples, 96 instructions, 3 direct callees
 83584C68 21 console samples, 86 instructions, 0 direct callees
 823EF3C8 21 console samples, 40 instructions, 1 direct callees
-82710F08 21 console samples, 158 instructions, 7 direct callees
+82710F08 closure=24000 member=4800 21 console samples, 158 instructions, 7 direct callees
 83201778 21 console samples, 248 instructions, 7 direct callees
 831E6C98 21 console samples, 94 instructions, 7 direct callees
 837730C0 21 console samples, 56 instructions, 0 direct callees
@@ -77,7 +77,7 @@
 82A68F50 20 console samples, 88 instructions, 5 direct callees
 832C54F8 20 console samples, 98 instructions, 5 direct callees
 8343DFF0 19 console samples, 74 instructions, 4 direct callees
-838ACB90 18 console samples, 2214 instructions, 13 direct callees
+838ACB90 closure=24000 member=4800 18 console samples, 2214 instructions, 13 direct callees
 831EC4F0 18 console samples, 50 instructions, 0 direct callees
 826F57C0 18 console samples, 588 instructions, 5 direct callees
 831E8F88 18 console samples, 44 instructions, 0 direct callees
@@ -112,7 +112,7 @@
 8315A0A0 14 console samples, 224 instructions, 2 direct callees
 82480498 14 console samples, 452 instructions, 42 direct callees
 831CCFA0 14 console samples, 192 instructions, 6 direct callees
-82834750 14 console samples, 626 instructions, 17 direct callees
+82834750 closure=24000 member=4800 14 console samples, 626 instructions, 17 direct callees
 831D8620 14 console samples, 78 instructions, 2 direct callees
 837B15F0 14 console samples, 242 instructions, 0 direct callees
 82E12678 14 console samples, 322 instructions, 7 direct callees
@@ -124,17 +124,17 @@
 837C4BA0 13 console samples, 86 instructions, 4 direct callees
 832BFA28 13 console samples, 74 instructions, 3 direct callees
 835FA4A0 13 console samples, 48 instructions, 1 direct callees
-82E35BE8 13 console samples, 608 instructions, 10 direct callees
+82E35BE8 closure=24000 member=4800 13 console samples, 608 instructions, 10 direct callees
 827251A0 13 console samples, 148 instructions, 10 direct callees
 832B22B0 13 console samples, 48 instructions, 5 direct callees
 831EEBD8 13 console samples, 156 instructions, 0 direct callees
 8221E500 12 console samples, 74 instructions, 1 direct callees
-831DCF38 12 console samples, 246 instructions, 9 direct callees
+831DCF38 closure=24000 member=4800 12 console samples, 246 instructions, 9 direct callees
 83772EB0 12 console samples, 76 instructions, 0 direct callees
 82E36F20 12 console samples, 780 instructions, 12 direct callees
 83437250 12 console samples, 116 instructions, 13 direct callees
 832BC748 onemode guard difference on the Mac 07.12 with FPCR switches only, none in one mode 08.12, 11 console samples, 150 instructions, 3 direct callees
-837751A0 11 console samples, 228 instructions, 4 direct callees
+837751A0 closure=24000 member=4800 11 console samples, 228 instructions, 4 direct callees
 8320EFC0 11 console samples, 44 instructions, 0 direct callees
 831BEFC8 11 console samples, 584 instructions, 11 direct callees
 82A691B8 11 console samples, 48 instructions, 2 direct callees
@@ -209,7 +209,7 @@
 832305A8 7 console samples, 86 instructions, 5 direct callees
 833AA058 7 console samples, 82 instructions, 0 direct callees
 831BBFB8 7 console samples, 164 instructions, 5 direct callees
-82810F60 7 console samples, 254 instructions, 11 direct callees
+82810F60 closure=24000 member=4800 7 console samples, 254 instructions, 11 direct callees
 832B0EC0 7 console samples, 62 instructions, 4 direct callees
 83445CE8 7 console samples, 402 instructions, 7 direct callees
 827DC4C0 7 console samples, 78 instructions, 5 direct callees
@@ -217,7 +217,7 @@
 827231B0 7 console samples, 174 instructions, 9 direct callees
 82F306C0 7 console samples, 478 instructions, 30 direct callees
 833E3780 off guard difference on the Mac 07.12, 7 console samples, 306 instructions, 7 direct callees
-83274840 6 console samples, 462 instructions, 27 direct callees
+83274840 closure=24000 member=4800 6 console samples, 462 instructions, 27 direct callees
 83234E90 6 console samples, 100 instructions, 0 direct callees
 831B5D68 6 console samples, 44 instructions, 0 direct callees
 831EC170 6 console samples, 92 instructions, 2 direct callees
@@ -297,18 +297,18 @@
 8318C208 5 console samples, 266 instructions, 6 direct callees
 831CCE80 5 console samples, 72 instructions, 3 direct callees
 826BA590 5 console samples, 98 instructions, 0 direct callees
-831E71D0 5 console samples, 242 instructions, 9 direct callees
+831E71D0 closure=24000 member=4800 5 console samples, 242 instructions, 9 direct callees
 82E90158 5 console samples, 332 instructions, 4 direct callees
 823CEA88 5 console samples, 56 instructions, 5 direct callees
 8281E738 5 console samples, 56 instructions, 3 direct callees
 828AD150 5 console samples, 756 instructions, 3 direct callees
 8326C798 4 console samples, 90 instructions, 6 direct callees
-8377D8B8 4 console samples, 600 instructions, 6 direct callees
+8377D8B8 closure=24000 member=4800 4 console samples, 600 instructions, 6 direct callees
 8324FDF8 4 console samples, 108 instructions, 4 direct callees
 832B7C58 4 console samples, 162 instructions, 2 direct callees
 8281C9D0 4 console samples, 200 instructions, 7 direct callees
 831C2C98 4 console samples, 54 instructions, 0 direct callees
-8246A550 4 console samples, 868 instructions, 36 direct callees
+8246A550 closure=24000 member=4800 4 console samples, 868 instructions, 36 direct callees
 82E08330 4 console samples, 546 instructions, 8 direct callees
 83218800 4 console samples, 54 instructions, 5 direct callees
 8285A908 4 console samples, 312 instructions, 3 direct callees
@@ -374,10 +374,10 @@
 838B32D0 3 console samples, 206 instructions, 2 direct callees
 838ABA30 3 console samples, 160 instructions, 3 direct callees
 8321E3E0 3 console samples, 72 instructions, 6 direct callees
-83258770 3 console samples, 668 instructions, 6 direct callees
-8377CAE0 3 console samples, 716 instructions, 15 direct callees
+83258770 closure=24000 member=4800 3 console samples, 668 instructions, 6 direct callees
+8377CAE0 closure=24000 member=4800 3 console samples, 716 instructions, 15 direct callees
 8280F210 3 console samples, 90 instructions, 7 direct callees
-83267478 3 console samples, 224 instructions, 11 direct callees
+83267478 closure=24000 member=4800 3 console samples, 224 instructions, 11 direct callees
 835641B0 3 console samples, 286 instructions, 13 direct callees
 83545128 3 console samples, 42 instructions, 1 direct callees
 8320E4D8 3 console samples, 40 instructions, 3 direct callees
@@ -405,14 +405,14 @@
 82714280 3 console samples, 274 instructions, 9 direct callees
 82702C08 3 console samples, 100 instructions, 10 direct callees
 8358C198 3 console samples, 114 instructions, 6 direct callees
-833C01D0 3 console samples, 926 instructions, 23 direct callees
+833C01D0 closure=24000 member=4800 3 console samples, 926 instructions, 23 direct callees
 82A70EE8 3 console samples, 536 instructions, 12 direct callees
 8322D1D0 3 console samples, 68 instructions, 3 direct callees
 8358EF58 3 console samples, 214 instructions, 1 direct callees
 824872D0 3 console samples, 484 instructions, 19 direct callees
 835476E0 3 console samples, 276 instructions, 6 direct callees
 82EA43E0 3 console samples, 116 instructions, 7 direct callees
-82829C60 3 console samples, 1774 instructions, 30 direct callees
+82829C60 closure=24000 member=4800 3 console samples, 1774 instructions, 30 direct callees
 83208098 3 console samples, 74 instructions, 4 direct callees
 82E12210 3 console samples, 282 instructions, 4 direct callees
 833B3798 3 console samples, 72 instructions, 4 direct callees
@@ -709,7 +709,7 @@
 82E2B118 3 console samples, 102 instructions, 4 direct callees
 831EC7A0 3 console samples, 90 instructions, 2 direct callees
 833F0A60 3 console samples, 86 instructions, 0 direct callees
-831983C8 3 console samples, 342 instructions, 12 direct callees
+831983C8 closure=24000 member=4800 3 console samples, 342 instructions, 12 direct callees
 8318E700 3 console samples, 52 instructions, 4 direct callees
 8261C9C0 3 console samples, 66 instructions, 1 direct callees
 834088C0 3 console samples, 192 instructions, 0 direct callees
@@ -749,7 +749,7 @@
 83202BF8 2 console samples, 68 instructions, 3 direct callees
 83766DE0 2 console samples, 80 instructions, 6 direct callees
 82E0D680 2 console samples, 104 instructions, 2 direct callees
-8268EBD0 2 console samples, 714 instructions, 17 direct callees
+8268EBD0 closure=24000 member=4800 2 console samples, 714 instructions, 17 direct callees
 82AA05B8 2 console samples, 226 instructions, 1 direct callees
 837C7300 2 console samples, 52 instructions, 8 direct callees
 837F2A00 2 console samples, 420 instructions, 9 direct callees
@@ -1291,7 +1291,7 @@
 824D5458 1 console samples, 64 instructions, 3 direct callees
 828B0560 1 console samples, 190 instructions, 11 direct callees
 82A9A528 1 console samples, 56 instructions, 1 direct callees
-835923F8 1 console samples, 1386 instructions, 6 direct callees
+835923F8 closure=24000 member=4800 1 console samples, 1386 instructions, 6 direct callees
 824FEEA0 1 console samples, 40 instructions, 0 direct callees
 82E5ED98 1 console samples, 62 instructions, 1 direct callees
 8345CB38 1 console samples, 1112 instructions, 31 direct callees
@@ -1499,7 +1499,7 @@
 82806808 1 console samples, 254 instructions, 12 direct callees
 82D94778 1 console samples, 158 instructions, 6 direct callees
 834CD368 1 console samples, 252 instructions, 5 direct callees
-83706558 1 console samples, 5092 instructions, 122 direct callees
+83706558 closure=24000 member=4800 1 console samples, 5092 instructions, 122 direct callees
 8269AC50 1 console samples, 58 instructions, 9 direct callees
 83161998 1 console samples, 44 instructions, 2 direct callees
 82449CD0 1 console samples, 310 instructions, 16 direct callees
@@ -1697,7 +1697,7 @@
 831C3C70 1 console samples, 46 instructions, 0 direct callees
 8242C250 1 console samples, 60 instructions, 8 direct callees
 823DA758 1 console samples, 244 instructions, 12 direct callees
-8319CE40 1 console samples, 144 instructions, 2 direct callees
+8319CE40 closure=24000 member=4800 1 console samples, 144 instructions, 2 direct callees
 831526D8 1 console samples, 56 instructions, 3 direct callees
 82695B40 1 console samples, 238 instructions, 3 direct callees
 83604A90 1 console samples, 130 instructions, 1 direct callees
@@ -2016,7 +2016,7 @@
 823BCD50 4 console samples, 324 instructions, 2 direct callees
 83599300 4 console samples, 144 instructions, 5 direct callees
 827ABBE8 4 console samples, 62 instructions, 4 direct callees
-8377C518 4 console samples, 54 instructions, 7 direct callees
+8377C518 closure=24000 member=4800 4 console samples, 54 instructions, 7 direct callees
 8342FEE8 4 console samples, 96 instructions, 0 direct callees
 826FEDB0 4 console samples, 40 instructions, 1 direct callees
 831B5A40 4 console samples, 60 instructions, 0 direct callees
@@ -2027,7 +2027,7 @@
 832077C8 3 console samples, 310 instructions, 10 direct callees
 832DA160 3 console samples, 748 instructions, 6 direct callees
 8321F498 3 console samples, 48 instructions, 5 direct callees
-8377CA10 3 console samples, 52 instructions, 2 direct callees
+8377CA10 closure=24000 member=4800 3 console samples, 52 instructions, 2 direct callees
 82630FA0 3 console samples, 144 instructions, 8 direct callees
 831DE868 3 console samples, 74 instructions, 3 direct callees
 837EECE8 3 console samples, 84 instructions, 7 direct callees
@@ -2053,3 +2053,126 @@
 827196F0 3 console samples, 76 instructions, 1 direct callees
 8339F140 3 console samples, 46 instructions, 0 direct callees
 831804F0 24 console samples, 109 instructions, 1 direct callees
+# game-code ideas 24 and 23 (2026-12-09): from the PGO counts of pgo-inplace as well (at least 0.05 % of the arc activity; under 40 instructions from 0.5 %; a caller of a listed copy from 0.01 %).
+837966C0 0 console samples, 228 instructions, 0 direct callees, PGO 1.041 % of the arc activity
+835882D8 0 console samples, 122 instructions, 0 direct callees, PGO 1.033 % of the arc activity
+83796A50 0 console samples, 328 instructions, 0 direct callees, PGO 0.463 % of the arc activity
+83588880 0 console samples, 112 instructions, 1 direct callees, PGO 0.457 % of the arc activity
+83593FC8 0 console samples, 174 instructions, 3 direct callees, PGO 0.296 % of the arc activity
+8312BFD8 0 console samples, 62 instructions, 2 direct callees, PGO 0.228 % of the arc activity
+837FDD78 0 console samples, 84 instructions, 0 direct callees, PGO 0.216 % of the arc activity
+835884C0 0 console samples, 136 instructions, 0 direct callees, PGO 0.202 % of the arc activity
+8341ACB0 0 console samples, 530 instructions, 7 direct callees, PGO 0.192 % of the arc activity
+837FDEC8 0 console samples, 74 instructions, 0 direct callees, PGO 0.177 % of the arc activity
+831C86F8 0 console samples, 40 instructions, 2 direct callees, PGO 0.162 % of the arc activity
+831CD850 0 console samples, 80 instructions, 6 direct callees, PGO 0.144 % of the arc activity
+8280D1A8 0 console samples, 144 instructions, 3 direct callees, PGO 0.143 % of the arc activity
+83192868 0 console samples, 372 instructions, 4 direct callees, PGO 0.138 % of the arc activity
+83180D98 0 console samples, 56 instructions, 2 direct callees, PGO 0.128 % of the arc activity
+83569148 0 console samples, 246 instructions, 1 direct callees, PGO 0.118 % of the arc activity
+8343E3E0 0 console samples, 56 instructions, 0 direct callees, PGO 0.114 % of the arc activity
+83180310 0 console samples, 120 instructions, 0 direct callees, PGO 0.114 % of the arc activity
+83395B90 0 console samples, 62 instructions, 0 direct callees, PGO 0.109 % of the arc activity
+833F0D00 0 console samples, 66 instructions, 2 direct callees, PGO 0.091 % of the arc activity
+8317B8B0 0 console samples, 70 instructions, 1 direct callees, PGO 0.090 % of the arc activity
+832A9450 0 console samples, 78 instructions, 6 direct callees, PGO 0.075 % of the arc activity
+8354E290 0 console samples, 46 instructions, 1 direct callees, PGO 0.073 % of the arc activity
+82839380 0 console samples, 210 instructions, 42 direct callees, PGO 0.069 % of the arc activity
+83588A40 0 console samples, 70 instructions, 2 direct callees, PGO 0.066 % of the arc activity
+824D3858 0 console samples, 110 instructions, 5 direct callees, PGO 0.066 % of the arc activity
+82736088 0 console samples, 100 instructions, 2 direct callees, PGO 0.058 % of the arc activity
+827D1520 0 console samples, 150 instructions, 9 direct callees, PGO 0.057 % of the arc activity
+8280D6A8 0 console samples, 44 instructions, 3 direct callees, PGO 0.056 % of the arc activity
+82764E20 0 console samples, 46 instructions, 2 direct callees, PGO 0.056 % of the arc activity
+83588B58 0 console samples, 216 instructions, 1 direct callees, PGO 0.051 % of the arc activity
+83590DC8 0 console samples, 162 instructions, 3 direct callees, PGO 0.050 % of the arc activity
+8318B1B8 0 console samples, 280 instructions, 2 direct callees, PGO 0.050 % of the arc activity
+8355D320 0 console samples, 208 instructions, 4 direct callees, PGO 0.050 % of the arc activity
+826B9248 0 console samples, 54 instructions, 0 direct callees, PGO 0.050 % of the arc activity
+83429480 0 console samples, 200 instructions, 5 direct callees, PGO 0.050 % of the arc activity
+83775810 0 console samples, 48 instructions, 1 direct callees, PGO 0.050 % of the arc activity
+831E10A0 0 console samples, 218 instructions, 8 direct callees, PGO 0.047 % of the arc activity
+827261F0 0 console samples, 46 instructions, 3 direct callees, PGO 0.045 % of the arc activity
+83639230 0 console samples, 170 instructions, 10 direct callees, PGO 0.045 % of the arc activity
+827262A8 0 console samples, 116 instructions, 9 direct callees, PGO 0.044 % of the arc activity
+83576F48 0 console samples, 306 instructions, 5 direct callees, PGO 0.043 % of the arc activity
+83593DE8 0 console samples, 120 instructions, 2 direct callees, PGO 0.042 % of the arc activity
+833C31F0 0 console samples, 70 instructions, 5 direct callees, PGO 0.041 % of the arc activity
+83689398 0 console samples, 98 instructions, 3 direct callees, PGO 0.040 % of the arc activity
+833CB750 0 console samples, 160 instructions, 4 direct callees, PGO 0.036 % of the arc activity
+824274A0 0 console samples, 144 instructions, 9 direct callees, PGO 0.031 % of the arc activity
+826FF080 0 console samples, 200 instructions, 5 direct callees, PGO 0.031 % of the arc activity
+8325FE30 0 console samples, 70 instructions, 5 direct callees, PGO 0.031 % of the arc activity
+82218158 0 console samples, 44 instructions, 3 direct callees, PGO 0.027 % of the arc activity
+83119E98 0 console samples, 106 instructions, 7 direct callees, PGO 0.026 % of the arc activity
+833D3A10 0 console samples, 44 instructions, 3 direct callees, PGO 0.025 % of the arc activity
+83221250 0 console samples, 42 instructions, 3 direct callees, PGO 0.025 % of the arc activity
+82700B50 0 console samples, 382 instructions, 26 direct callees, PGO 0.025 % of the arc activity
+827A5B70 0 console samples, 586 instructions, 21 direct callees, PGO 0.024 % of the arc activity
+831B9FC0 0 console samples, 104 instructions, 5 direct callees, PGO 0.024 % of the arc activity
+82452138 0 console samples, 802 instructions, 18 direct callees, PGO 0.024 % of the arc activity
+825C9A58 0 console samples, 382 instructions, 14 direct callees, PGO 0.023 % of the arc activity
+832C8E68 0 console samples, 50 instructions, 3 direct callees, PGO 0.022 % of the arc activity
+833C1048 0 console samples, 120 instructions, 3 direct callees, PGO 0.022 % of the arc activity
+836D5A90 0 console samples, 420 instructions, 12 direct callees, PGO 0.021 % of the arc activity
+831A02C0 0 console samples, 68 instructions, 2 direct callees, PGO 0.021 % of the arc activity
+82725F98 0 console samples, 88 instructions, 3 direct callees, PGO 0.020 % of the arc activity
+83730C00 0 console samples, 184 instructions, 9 direct callees, PGO 0.020 % of the arc activity
+8274CEB0 0 console samples, 112 instructions, 7 direct callees, PGO 0.020 % of the arc activity
+8327CB10 0 console samples, 106 instructions, 4 direct callees, PGO 0.020 % of the arc activity
+8227E928 0 console samples, 122 instructions, 12 direct callees, PGO 0.020 % of the arc activity
+83590A88 0 console samples, 74 instructions, 2 direct callees, PGO 0.020 % of the arc activity
+837C6858 0 console samples, 94 instructions, 13 direct callees, PGO 0.019 % of the arc activity
+82825448 0 console samples, 162 instructions, 9 direct callees, PGO 0.019 % of the arc activity
+82E3C3C0 0 console samples, 256 instructions, 8 direct callees, PGO 0.019 % of the arc activity
+833F9620 0 console samples, 1020 instructions, 13 direct callees, PGO 0.018 % of the arc activity
+833B6AE0 0 console samples, 300 instructions, 5 direct callees, PGO 0.018 % of the arc activity
+8319DE30 0 console samples, 118 instructions, 2 direct callees, PGO 0.018 % of the arc activity
+833B38B8 0 console samples, 230 instructions, 8 direct callees, PGO 0.017 % of the arc activity
+8357B7D8 0 console samples, 78 instructions, 2 direct callees, PGO 0.017 % of the arc activity
+832C2708 0 console samples, 68 instructions, 4 direct callees, PGO 0.017 % of the arc activity
+8321FD00 0 console samples, 92 instructions, 7 direct callees, PGO 0.016 % of the arc activity
+83688F28 0 console samples, 166 instructions, 2 direct callees, PGO 0.016 % of the arc activity
+833B6170 0 console samples, 48 instructions, 2 direct callees, PGO 0.016 % of the arc activity
+82752068 0 console samples, 340 instructions, 12 direct callees, PGO 0.016 % of the arc activity
+83626E28 0 console samples, 64 instructions, 6 direct callees, PGO 0.016 % of the arc activity
+82419C88 0 console samples, 370 instructions, 14 direct callees, PGO 0.016 % of the arc activity
+83548950 0 console samples, 154 instructions, 5 direct callees, PGO 0.015 % of the arc activity
+8355A998 0 console samples, 312 instructions, 13 direct callees, PGO 0.015 % of the arc activity
+837FE590 0 console samples, 140 instructions, 7 direct callees, PGO 0.015 % of the arc activity
+82746D38 0 console samples, 288 instructions, 22 direct callees, PGO 0.015 % of the arc activity
+826FEE50 0 console samples, 140 instructions, 5 direct callees, PGO 0.015 % of the arc activity
+83576B80 0 console samples, 242 instructions, 3 direct callees, PGO 0.014 % of the arc activity
+827FA6C8 0 console samples, 220 instructions, 13 direct callees, PGO 0.014 % of the arc activity
+82F00790 0 console samples, 180 instructions, 6 direct callees, PGO 0.014 % of the arc activity
+824AF378 0 console samples, 96 instructions, 4 direct callees, PGO 0.014 % of the arc activity
+832C3260 0 console samples, 60 instructions, 2 direct callees, PGO 0.013 % of the arc activity
+8328B8A8 0 console samples, 128 instructions, 1 direct callees, PGO 0.013 % of the arc activity
+8321F058 0 console samples, 96 instructions, 8 direct callees, PGO 0.013 % of the arc activity
+835857A8 0 console samples, 72 instructions, 1 direct callees, PGO 0.013 % of the arc activity
+825DBA70 0 console samples, 1616 instructions, 9 direct callees, PGO 0.013 % of the arc activity
+831DB0B8 0 console samples, 238 instructions, 9 direct callees, PGO 0.013 % of the arc activity
+8238E140 0 console samples, 110 instructions, 4 direct callees, PGO 0.013 % of the arc activity
+83106C90 0 console samples, 378 instructions, 2 direct callees, PGO 0.013 % of the arc activity
+827DD4F8 0 console samples, 78 instructions, 1 direct callees, PGO 0.012 % of the arc activity
+83173A58 0 console samples, 402 instructions, 5 direct callees, PGO 0.012 % of the arc activity
+83597B80 0 console samples, 96 instructions, 4 direct callees, PGO 0.012 % of the arc activity
+822D3E20 0 console samples, 1258 instructions, 28 direct callees, PGO 0.012 % of the arc activity
+838AA700 0 console samples, 266 instructions, 2 direct callees, PGO 0.012 % of the arc activity
+826649C0 0 console samples, 42 instructions, 3 direct callees, PGO 0.011 % of the arc activity
+8274C130 0 console samples, 148 instructions, 9 direct callees, PGO 0.011 % of the arc activity
+831BBAD0 0 console samples, 62 instructions, 3 direct callees, PGO 0.011 % of the arc activity
+82790180 0 console samples, 106 instructions, 4 direct callees, PGO 0.011 % of the arc activity
+8274D070 0 console samples, 258 instructions, 14 direct callees, PGO 0.011 % of the arc activity
+83425138 0 console samples, 52 instructions, 2 direct callees, PGO 0.011 % of the arc activity
+83557190 0 console samples, 50 instructions, 2 direct callees, PGO 0.011 % of the arc activity
+8320CE60 0 console samples, 70 instructions, 2 direct callees, PGO 0.011 % of the arc activity
+8250DE48 0 console samples, 46 instructions, 1 direct callees, PGO 0.011 % of the arc activity
+83201C40 0 console samples, 60 instructions, 2 direct callees, PGO 0.011 % of the arc activity
+82730028 0 console samples, 218 instructions, 4 direct callees, PGO 0.010 % of the arc activity
+83557258 0 console samples, 76 instructions, 3 direct callees, PGO 0.010 % of the arc activity
+82733000 0 console samples, 208 instructions, 13 direct callees, PGO 0.010 % of the arc activity
+82F475F0 0 console samples, 152 instructions, 4 direct callees, PGO 0.010 % of the arc activity
+831F94B0 0 console samples, 180 instructions, 2 direct callees, PGO 0.010 % of the arc activity
+826ABC10 0 console samples, 506 instructions, 11 direct callees, PGO 0.010 % of the arc activity
+8320C160 0 console samples, 74 instructions, 4 direct callees, PGO 0.010 % of the arc activity

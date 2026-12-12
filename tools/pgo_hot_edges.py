@@ -29,6 +29,7 @@ def main():
     ap.add_argument('--gen', default=os.path.join(ROOT, 'app', 'generated'))
     ap.add_argument('--out', required=True)
     ap.add_argument('--min-share', type=float, default=0.0001)
+    ap.add_argument('--caller-share', type=float, default=0.0)
     ap.add_argument('--tiny', type=int, default=12)
     ap.add_argument('--hot-max', type=int, default=128)
     a = ap.parse_args()
@@ -57,11 +58,18 @@ def main():
             for l in code:
                 for c in CALL.findall(l):
                     callers[c].add(name)
+    copies = set()
+    if a.caller_share:
+        for lst in glob.glob(os.path.join(ROOT, 'app', 'src', 'cpu', 'hot', 'localized*.txt')):
+            copies |= {'sub_' + m.upper() for m in
+                       re.findall(r'^\s*([0-9A-Fa-f]{8})\b', open(lst, encoding='utf-8').read(), re.M)}
     edges = []
     for c in sorted(leaf):
         if not (a.tiny < size[c] <= a.hot_max) or act.get(c, 0) / total < a.min_share:
             continue
         for f in sorted(callers.get(c, ())):
+            if f in copies or act.get(f, 0) / total < a.caller_share:
+                continue
             if file_of.get(f) != file_of[c] and act.get(f, 0) > 0:
                 edges.append((f, c))
     with open(a.out, 'w', encoding='utf-8', newline='\n') as out:
