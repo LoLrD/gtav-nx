@@ -1,4 +1,6 @@
 run-time variant (stage 0, 10154 bytes, base 9953 bytes ea3fa70f3db14e41): 905 3u;926 136210u;929 0u;932 5u;1403 1u;
+run-time variant (stage 0, 10846 bytes, base 10804 bytes 2357fa28cc10fb3b): 905 1023u;
+run-time variant (stage 0, 10925 bytes, base 10804 bytes 2357fa28cc10fb3b): 905 1023u;932 5u;1403 1u;
 run-time variant (stage 0, 14611 bytes, base 14445 bytes 852c06cf1e7da0b4): 905 196659u;926 262201u;929 0u;932 5u;
 run-time variant (stage 0, 18230 bytes, base 18030 bytes 2226e7daab744b68): 905 6u;926 83078u;929 0u;932 5u;1403 1u;
 run-time variant (stage 0, 21424 bytes, base 21222 bytes 82d617b80ac99725): 905 15u;926 528400u;929 0u;932 5u;1403 1u;

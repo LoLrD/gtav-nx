@@ -18,15 +18,23 @@ thread_local int32_t t_pool_list_locked = 0;
 
 REX_EXTERN(__imp__sub_83829CC0);
 REX_HOOK_RAW(sub_83829CC0) {
-  if (REXCVAR_GET(gtav_pool_list_lock)) {
-    g_pool_list_mutex.lock();
-    t_pool_list_locked++;
+  static const bool lock_on = REXCVAR_GET(gtav_pool_list_lock);
+  if (!lock_on) [[likely]] {
+    __imp__sub_83829CC0(ctx, base);
+    return;
   }
+  g_pool_list_mutex.lock();
+  t_pool_list_locked++;
   __imp__sub_83829CC0(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_83829CD8);
 REX_HOOK_RAW(sub_83829CD8) {
+  static const bool lock_on = REXCVAR_GET(gtav_pool_list_lock);
+  if (!lock_on) [[likely]] {
+    __imp__sub_83829CD8(ctx, base);
+    return;
+  }
   __imp__sub_83829CD8(ctx, base);
   if (t_pool_list_locked) {
     t_pool_list_locked--;

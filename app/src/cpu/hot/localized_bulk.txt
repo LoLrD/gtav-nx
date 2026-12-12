@@ -2052,3 +2052,4 @@
 8354DA88 3 console samples, 90 instructions, 2 direct callees
 827196F0 3 console samples, 76 instructions, 1 direct callees
 8339F140 3 console samples, 46 instructions, 0 direct callees
+831804F0 24 console samples, 109 instructions, 1 direct callees
