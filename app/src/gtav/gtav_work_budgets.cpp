@@ -50,6 +50,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kPedUpdateLimit = 0x8390D2E0u;
 constexpr uint32_t kPedCount = 0x83AAECB4u;
+constexpr uint32_t kPedUpdateLevels = 0x8390D2BCu;
 constexpr uint32_t kVehicleCount = 0x83BA7BCCu;
 constexpr uint32_t kVehicleBudgets[3] = {0x83BA7BD0u, 0x83BA7BD4u, 0x83BA7BD8u};
 constexpr uint32_t kGameVehicleBudgets[3] = {10, 20, 14};
@@ -107,7 +108,7 @@ struct Average {
 
 void Diagnose(const uint8_t* base, Clock::time_point now) {
   static Clock::time_point last{}, report{};
-  static Average peds, cars;
+  static Average peds, cars, levels;
   static double playing = 0, loaded = 0, running = 0, reduced = 0;
   static int flags_before = -1;
   const bool p = CutscenePlaying(base), l = CutsceneFlag(base, kCutsceneLoadedFlag),
@@ -123,12 +124,13 @@ void Diagnose(const uint8_t* base, Clock::time_point now) {
   playing += p ? dt : 0, loaded += l ? dt : 0, running += r ? dt : 0, reduced += g_reduced_distance ? dt : 0;
   peds.Add(uint32_t(base[kPedCount]) << 8 | base[kPedCount + 1]);
   cars.Add(Load32(base, kVehicleCount));
+  levels.Add(Load32(base, kPedUpdateLevels));
   const double s = std::chrono::duration<double>(now - report).count();
   if (s < 10.0) return;
-  REXLOG_INFO("[scene] {:.1f} s: people {:.1f} (max {}), cars {:.1f} (max {}), cutscene playing {:.1f} s, loaded "
+  REXLOG_INFO("[scene] {:.1f} s: people {:.1f} (max {}, update rates {:.1f}), cars {:.1f} (max {}), cutscene playing {:.1f} s, loaded "
               "{:.1f} s, running {:.1f} s, reduced draw distance {:.1f} s",
-              s, peds.Mean(), peds.max, cars.Mean(), cars.max, playing, loaded, running, reduced);
-  peds = cars = {};
+              s, peds.Mean(), peds.max, levels.Mean(), cars.Mean(), cars.max, playing, loaded, running, reduced);
+  peds = cars = levels = {};
   playing = loaded = running = reduced = 0;
   report = now;
 }
