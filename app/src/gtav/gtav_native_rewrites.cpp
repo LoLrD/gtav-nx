@@ -120,6 +120,8 @@ REXCVAR_DEFINE_BOOL(gtav_nr_volume, true, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_nr_quat, true, "GTAV", "Native animation Euler-to-quaternion curve evaluation (sub_83420D18)");
 REXCVAR_DEFINE_BOOL(gtav_nr_cull, true, "GTAV", "Native triangle binning into the 12 occlusion tiles (sub_831665D8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_blend, true, "GTAV", "Native animation frame blending (sub_83441C48)");
+REXCVAR_DEFINE_BOOL(gtav_nr_add_blend, true, "GTAV", "Native animation additive pose blending (sub_83445690)");
+REXCVAR_DEFINE_BOOL(gtav_nr_constraint, true, "GTAV", "Native rigid-body constraint solver step (sub_833E8FC0)");
 REXCVAR_DEFINE_BOOL(gtav_nr_bound, true, "GTAV", "Native sphere against box overlap test (sub_83585DE8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack, true, "GTAV", "Native packed-element sphere culling into a bitmask (sub_8358AE80)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack_lengths, true, "GTAV",
@@ -168,6 +170,8 @@ REX_EXTERN(__imp__sub_8315B8D0);
 REX_EXTERN(__imp__sub_83420D18);
 REX_EXTERN(__imp__sub_831665D8);
 REX_EXTERN(__imp__sub_83441C48);
+REX_EXTERN(__imp__sub_83445690);
+REX_EXTERN(__imp__sub_833E8FC0);
 REX_EXTERN(sub_826B9248);
 REX_EXTERN(__imp__sub_8358AE80);
 REX_EXTERN(__imp__sub_83442200);
@@ -292,12 +296,14 @@ Stat g_dispatch{"scan dispatch sub_83594868"};
 Stat g_mix{"voice mix sub_831CAF88"};
 Stat g_hiz{"depth tile test sub_83161530"};
 Stat g_ramp{"ramp mix sub_831B5F98"};
+Stat g_add_blend{"add blend sub_83445690"};
+Stat g_constraint{"constraint sub_833E8FC0"};
 
-std::array<Stat*, 25> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,    &g_unpack,
-                              &g_volume,  &g_quat,      &g_cull,         &g_blend,     &g_bound,     &g_pack,
-                              &g_gather,  &g_pow,       &g_lzx,          &g_vs_consts, &g_ps_consts, &g_resample,
-                              &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix,       &g_hiz,
-                              &g_ramp};
+std::array<Stat*, 27> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,     &g_unpack,
+                              &g_volume,  &g_quat,      &g_cull,         &g_blend,     &g_bound,      &g_pack,
+                              &g_gather,  &g_pow,       &g_lzx,          &g_vs_consts, &g_ps_consts,  &g_resample,
+                              &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix,        &g_hiz,
+                              &g_ramp,    &g_add_blend, &g_constraint};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -4457,4 +4463,314 @@ REX_HOOK_RAW(sub_83161530) {
   }
 #endif
   __imp__sub_83161530(ctx, base);
+}
+
+#if defined(__aarch64__)
+
+namespace {
+
+inline float32x4_t PermYzxw(float32x4_t v) {
+  static constexpr uint8_t kIdx[16] = {4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 12, 13, 14, 15};
+  return vreinterpretq_f32_u8(vqtbl1q_u8(vreinterpretq_u8_f32(v), vld1q_u8(kIdx)));
+}
+
+inline float32x4_t PermZxyw(float32x4_t v) {
+  static constexpr uint8_t kIdx[16] = {8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15};
+  return vreinterpretq_f32_u8(vqtbl1q_u8(vreinterpretq_u8_f32(v), vld1q_u8(kIdx)));
+}
+
+inline float32x4_t Acos4(float32x4_t x, float32x4_t c2, float32x4_t c3, float32x4_t min_norm, float32x4_t pi) {
+  const uint32x4_t sign_mask = vdupq_n_u32(0x80000000u);
+  const uint32x4_t neg = vreinterpretq_u32_s32(vshrq_n_s32(vreinterpretq_s32_f32(x), 31));
+  const float32x4_t ax = BlendFloat(vbicq_u32(BlendBits(x), sign_mask));
+  const float32x4_t ax2 = vmulq_f32(ax, ax);
+  const float32x4_t one_m_ax = vsubq_f32(vdupq_n_f32(1.0f), ax);
+  const float32x4_t ax4 = vmulq_f32(ax2, ax2);
+  float32x4_t p2 = MulAdd(vdupq_laneq_f32(c2, 1), ax, vdupq_laneq_f32(c2, 0));
+  p2 = MulAdd(p2, ax, vdupq_laneq_f32(c2, 2));
+  p2 = MulAdd(p2, ax, vdupq_laneq_f32(c2, 3));
+  float32x4_t p3 = MulAdd(vdupq_laneq_f32(c3, 1), ax, vdupq_laneq_f32(c3, 0));
+  p3 = MulAdd(p3, ax, vdupq_laneq_f32(c3, 2));
+  p3 = MulAdd(p3, ax, vdupq_laneq_f32(c3, 3));
+  const float32x4_t poly = MulAdd(p3, ax4, p2);
+  const float32x4_t half = vdupq_n_f32(0.5f);
+  const float32x4_t est = simde__m128_to_neon_f32(VrsqrtefpEst(simde__m128_from_neon_f32(one_m_ax)));
+  const uint32x4_t ok = vcgeq_f32(one_m_ax, min_norm);
+  const float32x4_t r = MulAdd(est, NrFnms(half, vmulq_f32(one_m_ax, vmulq_f32(est, est)), half), est);
+  const float32x4_t s = BlendFloat(vandq_u32(ok, BlendBits(vmulq_f32(one_m_ax, r))));
+  return BlendSel(vmulq_f32(s, poly), NrFnms(poly, s, pi), neg);
+}
+
+inline float32x4_t QuatMulAddBlend(float32x4_t lhs, float32x4_t rhs, float32x4_t zero) {
+  static constexpr uint32_t kM11[4] = {0xFFFFFFFFu, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu};
+  static constexpr uint32_t kM1[4] = {0u, 0u, 0u, 0xFFFFFFFFu};
+  static constexpr uint32_t kM13[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0xFFFFFFFFu};
+  static constexpr uint32_t kM7[4] = {0u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+  const float32x4_t neg = vsubq_f32(zero, lhs);
+  const float32x4_t l_x = BlendSel(neg, lhs, vld1q_u32(kM11));
+  const float32x4_t l_w = BlendSel(neg, lhs, vld1q_u32(kM1));
+  const float32x4_t l_y = BlendSel(neg, lhs, vld1q_u32(kM13));
+  const float32x4_t l_z = BlendSel(neg, lhs, vld1q_u32(kM7));
+  const float32x4_t r_swap32 = vrev64q_f32(rhs);
+  const float32x4_t r_rev = vextq_f32(r_swap32, r_swap32, 2);
+  const float32x4_t r_swap64 = vextq_f32(rhs, rhs, 2);
+  const float32x4_t dx = Dot4(l_x, r_rev);
+  const float32x4_t dz = Dot4(l_z, r_swap32);
+  const float32x4_t dy = Dot4(l_y, r_swap64);
+  const float32x4_t dw = Dot4(l_w, rhs);
+  return vzip1q_f32(vzip1q_f32(dx, dz), vzip1q_f32(dy, dw));
+}
+
+struct AddBlendCounts {
+  uint32_t vecs;
+  uint32_t quats;
+  uint32_t floats;
+};
+
+inline bool AddBlendPrepare(const PPCContext& ctx, uint8_t* base, AddBlendCounts& out) {
+  const uint32_t s = ctx.r3.u32;
+  const int32_t rv = int32_t(Load32(base, s + 16));
+  const int32_t rq = int32_t(Load32(base, s + 20));
+  const int32_t rf = int32_t(Load32(base, s + 24));
+  if (rv < 0 || rq < 0 || rf < 0) return false;
+  out.vecs = (uint32_t(rv) + 3u) & ~3u;
+  out.quats = (uint32_t(rq) + 3u) & ~3u;
+  out.floats = uint32_t((rf + 3) >> 2);
+  if (out.vecs > kBlendMaxGroups * 4u || out.quats > kBlendMaxGroups * 4u || out.floats > kBlendMaxGroups)
+    return false;
+  const uint32_t a = Load32(base, s), b = Load32(base, s + 4), w = Load32(base, s + 8);
+  const uint32_t w_base = w ? w : b;
+  const uint32_t data = 16u * (out.vecs + out.quats + out.floats);
+  const uint32_t weights = 4u * (out.vecs + out.quats) + 16u * out.floats;
+  const uint32_t w_span = ((w_base & 15u) + weights + 15u) & ~15u;
+  return Flat(a & ~15u, data) && Flat(b & ~15u, data) && Flat(w_base & ~15u, w_span);
+}
+
+void AddBlend83445690(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
+  const uint32_t st = ctx.r3.u32;
+  const uint32_t n_vecs = (Load32(base, st + 16) + 3u) & ~3u;
+  const uint32_t n_quats = (Load32(base, st + 20) + 3u) & ~3u;
+  const uint32_t n_floats = uint32_t(int32_t(Load32(base, st + 24) + 3) >> 2);
+  const uint32_t a_start = Load32(base, st);
+  const uint32_t b_start = Load32(base, st + 4);
+  const uint32_t w_at = Load32(base, st + 8);
+  uint32_t a_ea = a_start;
+  uint32_t b_ea = b_start;
+  uint32_t w_ea = w_at ? w_at : b_start;
+  const float32x4_t t = vdupq_n_f32(std::bit_cast<float>(rex::ppc::QuietSingleBits(Load32(base, st + 12))));
+  const uint32x4_t fixed = vdupq_n_u32(Host(base, st + 28)[0] == 0 ? 0xFFFFFFFFu : 0u);
+  const uint32x4_t unweighted = vdupq_n_u32(w_at == 0 ? 0xFFFFFFFFu : 0u);
+  for (uint32_t i = 0; i < n_vecs; ++i, a_ea += 16, b_ea += 16, w_ea += 4) {
+    const float32x4_t ws = vdupq_n_f32(std::bit_cast<float>(LvlxWord0(base, w_ea)));
+    const float32x4_t wt = BlendSel(vmulq_f32(t, ws), t, unweighted);
+    const float32x4_t va = BlendLoad(Host(base, a_ea & ~15u));
+    const float32x4_t vb = BlendLoad(Host(base, b_ea & ~15u));
+    const uint32x4_t inv_a = BlendInvalid(va);
+    const uint32x4_t inv_b = BlendInvalid(vb);
+    const float32x4_t sum = MulAdd(vb, wt, va);
+    const float32x4_t t1 = BlendSel(sum, va, vorrq_u32(inv_b, inv_a));
+    BlendStore(Host(base, a_ea & ~15u), BlendSel(t1, BlendOr(fixed, vb), inv_a));
+  }
+  if (n_quats) {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    const float32x4_t half = vdupq_n_f32(0.5f);
+    const float32x4_t one = vdupq_n_f32(1.0f);
+    const float32x4_t neg_one = vdupq_n_f32(-1.0f);
+    const uint32x4_t sign_mask = vdupq_n_u32(0x80000000u);
+    static constexpr uint32_t kMaskW[4] = {0u, 0u, 0u, 0xFFFFFFFFu};
+    const uint32x4_t mask_w = vld1q_u32(kMaskW);
+    const float32x4_t eps = BlendFloat(vdupq_n_u32(13u << 26));
+    const float32x4_t c2 = LoadV(base, 0x82001560u);
+    const float32x4_t c3 = LoadV(base, 0x82001550u);
+    const float32x4_t min_norm = LoadV(base, 0x82001480u);
+    const float32x4_t s108 = LoadV(base, 0x82001540u);
+    const float32x4_t s109 = LoadV(base, 0x82001530u);
+    const float32x4_t s110 = LoadV(base, 0x82001510u);
+    const float32x4_t s111 = LoadV(base, 0x82001520u);
+    const float32x4_t s112 = LoadV(base, 0x820014F0u);
+    const float32x4_t s113 = LoadV(base, 0x82001500u);
+    const float32x4_t pi2_lo = LoadV(base, 0x820014E0u);
+    const float32x4_t pi2_hi = LoadV(base, 0x820014D0u);
+    const float32x4_t two_over_pi = LoadV(base, 0x820014B0u);
+    const float32x4_t pi = LoadV(base, 0x820014C0u);
+    const float32x4_t half_pi = LoadV(base, 0x8200EDA0u);
+    const uint32x4_t u_zero = vdupq_n_u32(0u);
+    const uint32x4_t u_one = vdupq_n_u32(1u);
+    const uint32x4_t u_two = vdupq_n_u32(2u);
+    const uint32x4_t u_three = vdupq_n_u32(3u);
+    for (uint32_t i = 0; i < n_quats; ++i, a_ea += 16, b_ea += 16, w_ea += 4) {
+      const float32x4_t ws = vdupq_n_f32(std::bit_cast<float>(LvlxWord0(base, w_ea)));
+      const float32x4_t wt = BlendSel(vmulq_f32(t, ws), t, unweighted);
+      const float32x4_t qb = BlendLoad(Host(base, b_ea & ~15u));
+      const float32x4_t qa = BlendLoad(Host(base, a_ea & ~15u));
+      const float32x4_t len2 = Dot3(qb, qb);
+      const float32x4_t rsq_est = simde__m128_to_neon_f32(VrsqrtefpEst(simde__m128_from_neon_f32(len2)));
+      const float32x4_t bw = vdupq_laneq_f32(qb, 3);
+      const float32x4_t clamped_bw = vminq_f32(vmaxq_f32(bw, neg_one), one);
+      const float32x4_t ang = Acos4(clamped_bw, c2, c3, min_norm, pi);
+      const float32x4_t ang_short = BlendSel(ang, vsubq_f32(ang, pi), vcgtq_f32(ang, half_pi));
+      const float32x4_t abs_wt = BlendFloat(vbicq_u32(BlendBits(wt), sign_mask));
+      const float32x4_t theta = vmulq_f32(abs_wt, ang_short);
+      const float32x4_t qf = vmulq_f32(theta, two_over_pi);
+      const int32x4_t qi = vcvtq_s32_f32(vaddq_f32(qf, BlendSel(half, qf, sign_mask)));
+      const float32x4_t q_round = vcvtq_f32_s32(qi);
+      float32x4_t r = NrFnms(pi2_hi, q_round, theta);
+      r = NrFnms(pi2_lo, q_round, r);
+      const float32x4_t r2 = vmulq_f32(r, r);
+      const float32x4_t r3 = vmulq_f32(r2, r);
+      float32x4_t cv = MulAdd(s113, r2, s112);
+      cv = MulAdd(r2, cv, s109);
+      cv = MulAdd(r2, cv, one);
+      float32x4_t sv = MulAdd(s111, r2, s110);
+      sv = MulAdd(r2, sv, s108);
+      sv = MulAdd(sv, r3, r);
+      const uint32x4_t qm = vandq_u32(vreinterpretq_u32_s32(qi), u_three);
+      const uint32x4_t qm1 = vaddq_u32(qm, u_one);
+      const float32x4_t sin_raw = BlendSel(cv, sv, vceqq_u32(vandq_u32(qm, u_one), u_zero));
+      const float32x4_t cos_raw = BlendSel(cv, sv, vceqq_u32(vandq_u32(qm1, u_one), u_zero));
+      const float32x4_t sin_v =
+          BlendSel(BlendFloat(veorq_u32(sign_mask, BlendBits(sin_raw))), sin_raw,
+                   vceqq_u32(vandq_u32(qm, u_two), u_zero));
+      const float32x4_t cos_v =
+          BlendSel(BlendFloat(veorq_u32(sign_mask, BlendBits(cos_raw))), cos_raw,
+                   vceqq_u32(vandq_u32(qm1, u_two), u_zero));
+      const float32x4_t rsq =
+          MulAdd(rsq_est, NrFnms(half, vmulq_f32(len2, vmulq_f32(rsq_est, rsq_est)), half), rsq_est);
+      const float32x4_t scaled = BlendSel(vmulq_f32(vmulq_f32(qb, rsq), sin_v), cos_v, mask_w);
+      const float32x4_t dq = BlendSel(qb, scaled, vcgtq_f32(len2, eps));
+      const uint32x4_t wt_neg = vcgtq_f32(zero, wt);
+      float32x4_t prod;
+      if (vgetq_lane_u32(wt_neg, 0)) {
+        const float32x4_t conj = BlendSel(vsubq_f32(zero, dq), dq, mask_w);
+        prod = QuatMulAddBlend(conj, qa, zero);
+      } else {
+        prod = QuatMulAddBlend(qa, dq, zero);
+      }
+      const uint32x4_t inv_a = BlendInvalid(qa);
+      const uint32x4_t inv_b = BlendInvalid(qb);
+      const float32x4_t t1 = BlendSel(prod, qa, vorrq_u32(inv_b, inv_a));
+      BlendStore(Host(base, a_ea & ~15u), BlendSel(t1, BlendOr(fixed, qb), inv_a));
+    }
+  }
+  for (uint32_t i = 0; i < n_floats; ++i, a_ea += 16, b_ea += 16, w_ea += 16) {
+    const float32x4_t vw = BlendLoad(Host(base, w_ea & ~15u));
+    const float32x4_t wt = BlendSel(vmulq_f32(t, vw), t, unweighted);
+    const float32x4_t va = BlendLoad(Host(base, a_ea & ~15u));
+    const float32x4_t vb = BlendLoad(Host(base, b_ea & ~15u));
+    const uint32x4_t inv_a = BlendInvalid(va);
+    const uint32x4_t inv_b = BlendInvalid(vb);
+    const float32x4_t sum = MulAdd(vb, wt, va);
+    const float32x4_t t1 = BlendSel(sum, va, vorrq_u32(inv_b, inv_a));
+    BlendStore(Host(base, a_ea & ~15u), BlendSel(t1, BlendOr(fixed, vb), inv_a));
+  }
+  MarkCards(base, a_start & ~15u, 16u * (n_vecs + n_quats + n_floats));
+  ctx.r3.u64 = 1;
+}
+
+void Constraint833E8FC0(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
+  const uint32_t solver = ctx.r3.u32;
+  const uint32_t idx_i = ctx.r4.u32;
+  const uint32_t idx_j = ctx.r5.u32;
+  const uint32_t arr = Load32(base, solver + 188);
+  const uint32_t src = arr + (idx_j << 5);
+  const float32x4_t v62 = LoadV(base, src);
+  const float32x4_t v61 = LoadV(base, src + 16);
+  const uint32_t node = Load32(base, solver + ((idx_i + 24u) << 2));
+  const uint32_t p9 = node + 32;
+  const uint32_t p5 = node + 48;
+  const uint32_t meta = Load32(base, node + 16);
+  const float32x4_t v0 = vsubq_f32(v62, LoadV(base, p9));
+  float32x4_t v13 = vsubq_f32(v61, LoadV(base, p5));
+  const uint8_t kind = Host(base, meta + 13)[0];
+  float32x4_t out_a;
+  float32x4_t out_b;
+  if (kind == 0) {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    const float32x4_t c0 = LoadV(base, node + 416);
+    const float32x4_t c1 = LoadV(base, node + 432);
+    const float32x4_t scale = vdupq_n_f32(std::bit_cast<float>(LvlxWord0(base, node + 480)));
+    const float32x4_t inv = vsubq_f32(zero, vmulq_f32(vaddq_f32(Dot3(c0, v13), Dot3(c1, v0)), scale));
+    out_a = MulAdd(LoadV(base, node + 384), inv, v0);
+    out_b = MulAdd(LoadV(base, node + 400), inv, v13);
+  } else if (kind == 1) {
+    const float32x4_t v50 = LoadV(base, node + 640);
+    const float32x4_t v9 = PermYzxw(v50);
+    const float32x4_t v12 = PermZxyw(v50);
+    v13 = MulAdd(PermYzxw(v0), v12, v13);
+    v13 = NrFnms(v9, PermZxyw(v0), v13);
+    const float32x4_t r0 = Dot3(v0, LoadV(base, node + 592));
+    const float32x4_t r1 = Dot3(v0, LoadV(base, node + 608));
+    const float32x4_t r2 = Dot3(v0, LoadV(base, node + 624));
+    const float32x4_t v39 = vzip1q_f32(vzip1q_f32(r0, r2), r1);
+    const float32x4_t e0 = Dot3(v13, LoadV(base, node + 496));
+    const float32x4_t e1 = Dot3(v13, LoadV(base, node + 512));
+    const float32x4_t e2 = Dot3(v13, LoadV(base, node + 528));
+    const float32x4_t v34 = vzip1q_f32(vzip1q_f32(e0, e2), e1);
+    out_a = vsubq_f32(v0, vaddq_f32(v34, v39));
+    v13 = MulAdd(v9, PermZxyw(out_a), v13);
+    out_b = NrFnms(PermYzxw(out_a), v12, v13);
+  } else {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    const float32x4_t c0 = LoadV(base, node + 416);
+    const float32x4_t c1 = LoadV(base, node + 432);
+    const float32x4_t scale = vdupq_n_f32(std::bit_cast<float>(LvlxWord0(base, node + 480)));
+    const float32x4_t inv = vsubq_f32(zero, vmulq_f32(vaddq_f32(Dot3(c0, v13), Dot3(c1, v0)), scale));
+    out_a = v0;
+    out_b = MulAdd(LoadV(base, node + 400), inv, v13);
+  }
+  const uint32_t dst = arr + (idx_i << 5);
+  StoreV(base, dst, vaddq_f32(LoadV(base, dst), out_a));
+  StoreV(base, dst + 16, vaddq_f32(LoadV(base, dst + 16), out_b));
+  MarkCards(base, dst & ~15u, 32);
+  StoreV(base, p9, v62);
+  StoreV(base, p5, v61);
+  MarkCards(base, p9 & ~15u, 32);
+}
+
+}
+
+#endif
+
+REX_HOOK_RAW(sub_83445690) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_add_blend))) {
+    AddBlendCounts n{};
+    if (AddBlendPrepare(ctx, base, n)) {
+      if (!CheckNow()) [[likely]] {
+        AddBlend83445690(ctx, base);
+        return;
+      }
+      const uint32_t at = Load32(base, ctx.r3.u32) & ~15u;
+      const uint64_t size = 16ull * (uint64_t(n.vecs) + n.quats + n.floats);
+      if (size <= (1u << 20) && Flat(at, uint32_t(size))) {
+        Differential(g_add_blend, ctx, base, __imp__sub_83445690, {{at, uint32_t(size)}}, BlendSameRegs,
+                     AddBlend83445690);
+        return;
+      }
+    }
+  }
+#endif
+  __imp__sub_83445690(ctx, base);
+}
+
+REX_HOOK_RAW(sub_833E8FC0) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_constraint))) {
+    if (!CheckNow()) [[likely]] {
+      Constraint833E8FC0(ctx, base);
+      return;
+    }
+    const uint32_t solver = ctx.r3.u32;
+    const uint32_t idx_i = ctx.r4.u32;
+    const uint32_t dst = (Load32(base, solver + 188) + (idx_i << 5)) & ~15u;
+    const uint32_t p9 = (Load32(base, solver + ((idx_i + 24u) << 2)) + 32u) & ~15u;
+    if (Flat(dst, 32) && Flat(p9, 32) && !Overlap(dst, p9, 32)) {
+      Differential(g_constraint, ctx, base, __imp__sub_833E8FC0, {{dst, 32}, {p9, 32}}, SameStack, Constraint833E8FC0);
+      return;
+    }
+  }
+#endif
+  __imp__sub_833E8FC0(ctx, base);
 }
