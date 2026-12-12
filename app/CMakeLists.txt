@@ -349,6 +349,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_pool_list_lock.cpp
     src/gtav/gtav_render_rates.cpp
     src/gtav/gtav_traversal_polls.cpp
+    src/gtav/gtav_work_budgets.cpp
     src/gtav/gtav_sound_pool_watch.cpp
     src/gtav/gtav_crash_guards.cpp
     src/gtav/gtav_settings.cpp
