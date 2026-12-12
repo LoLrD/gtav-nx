@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -25,6 +26,7 @@ REX_EXTERN(__imp__sub_82719C48);
 namespace {
 
 constexpr uint32_t kCsmBase = 0x83AEA730u;
+constexpr uint32_t kCascade3Center = 4176u;
 constexpr uint32_t kReflParaboloidCb = 0x8270B048u;
 
 inline uint32_t LoadBe32(const uint8_t* base, uint32_t ea) {
@@ -64,6 +66,30 @@ bool SkipThisFrame(int32_t every, uint32_t phase, uint32_t& age) {
   return ++age < 2 * n;
 }
 
+float LoadBeF32(const uint8_t* p) {
+  uint32_t v;
+  std::memcpy(&v, p, 4);
+  return std::bit_cast<float>(__builtin_bswap32(v));
+}
+
+void StoreBeF32(uint8_t* p, float f) {
+  const uint32_t v = __builtin_bswap32(std::bit_cast<uint32_t>(f));
+  std::memcpy(p, &v, 4);
+}
+
+void TurnOffsetWithSun(const uint8_t* old_axes, const uint8_t* new_axes, const uint8_t* old_center,
+                       const uint8_t* scale, uint8_t* offset) {
+  double world[3]{};
+  for (int k = 0; k < 3; ++k)
+    for (int i = 0; i < 3; ++i) world[k] += double(LoadBeF32(old_center + 4 * i)) * LoadBeF32(old_axes + 16 * k + 4 * i);
+  for (int i = 0; i < 3; ++i) {
+    double center = 0.0;
+    for (int k = 0; k < 3; ++k) center += world[k] * LoadBeF32(new_axes + 16 * k + 4 * i);
+    const double moved = (double(LoadBeF32(old_center + 4 * i)) - center) * LoadBeF32(scale + 4 * i);
+    StoreBeF32(offset + 4 * i, float(LoadBeF32(offset + 4 * i) + moved));
+  }
+}
+
 float MaxFloatDiffBe(const uint8_t* a, const uint8_t* b, uint32_t count) {
   float m = 0.0f;
   for (uint32_t i = 0; i < count; ++i) {
@@ -86,6 +112,7 @@ bool g_c3_valid = false;
 uint8_t g_c3_sun_rot[48]{};
 uint8_t g_c3_scale[16]{};
 uint8_t g_c3_offset[16]{};
+uint8_t g_c3_center[16]{};
 
 uint32_t g_refl_age = 0;
 uint64_t g_refl_full_frame = 0;
@@ -146,6 +173,7 @@ REX_HOOK_RAW(sub_82748ED8) {
     std::memcpy(g_c3_sun_rot, cur_rot, sizeof(g_c3_sun_rot));
     std::memcpy(g_c3_scale, cur_scale, sizeof(g_c3_scale));
     std::memcpy(g_c3_offset, cur_offset, sizeof(g_c3_offset));
+    std::memcpy(g_c3_center, base + r29 + kCascade3Center, sizeof(g_c3_center));
     g_c3_valid = true;
     g_c3_age = 0;
     g_c3_full_frame = gtav::FrameIndex();
@@ -156,7 +184,10 @@ REX_HOOK_RAW(sub_82748ED8) {
     return;
   }
   std::memcpy(base + r29 + 192u, g_c3_scale, 16);
-  std::memcpy(base + r29 + 256u, g_c3_offset, 16);
+  uint8_t offset[16];
+  std::memcpy(offset, g_c3_offset, sizeof(offset));
+  TurnOffsetWithSun(g_c3_sun_rot, cur_rot, g_c3_center, g_c3_scale, offset);
+  std::memcpy(base + r29 + 256u, offset, 16);
   MarkCards(base, r29 + 192u, 80);
   StoreBe32(base, r29 + 4720u, 3u);
   g_c3_skipped.fetch_add(1, std::memory_order_relaxed);
