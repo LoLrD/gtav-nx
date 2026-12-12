@@ -214,9 +214,14 @@ REXCVAR_DEFINE_BOOL(gtav_renut_up_merge, true, "GTAV/Renut",
                     "gtav_renut_up_merge_vs joins that draw: one indexed strip with restarts, its strips as they are "
                     "and a list's or fan's triangles as three-vertex strips in the order the renderer draws them, so the "
                     "same triangles in the same order (the water's quads, hundreds a frame). Live");
-REXCVAR_DEFINE_STRING(gtav_renut_up_merge_vs, "1B4502E17BD137F4", "GTAV/Renut",
-                      "The vertex shaders (hashes, separated by commas) whose Begin*Vertices draws gtav_renut_up_merge "
-                      "joins: shaders that read their vertices through their inputs only, never the vertex index")
+REXCVAR_DEFINE_STRING(
+    gtav_renut_up_merge_vs,
+    "1B4502E17BD137F4,1C62AE4DCFE46A68,A6927C40D290755E,6818BDEEC5644D9E,87FD39B0FBFA896F,4084D2DFF077F09B,"
+    "039E19929484785E,01B49CD285B0102F,5BD94B7B11C3E418,6303502E52F02CF1,2C40A3B0495893A9,FA494CC72357CB0C,"
+    "93C59BC1E6C9EF96,BA5A881814D5531E,362E404569F0514D",
+    "GTAV/Renut",
+    "The vertex shaders (hashes, separated by commas) whose Begin*Vertices draws gtav_renut_up_merge "
+    "joins: shaders that read their vertices through their inputs only, never the vertex index")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
@@ -889,7 +894,11 @@ std::atomic<uint64_t> g_deferred_vertex_bytes{0}, g_deferred_vertex_draws{0};
 std::atomic<uint64_t> g_up_merge_draws{0}, g_up_merge_parts{0};
 constexpr u32 kUpMergeMaxVertices = 0xF000;
 
-bool UpMergePrimitive(u32 primitive) { return primitive == 4 || primitive == 5 || primitive == 6; }
+bool UpMergePrimitive(u32 primitive) { return primitive == 4 || primitive == 5 || primitive == 6 || primitive == 13; }
+
+bool UpMergeCountValid(u32 primitive, u32 count) {
+  return primitive == 13 ? (count >= 4 && (count & 3u) == 0) : count >= 3;
+}
 
 bool UpMergeOn() {
   return REXCVAR_GET(gtav_renut_up_merge) && banjo::renut_gpu::StripMarkersOn() &&
@@ -939,6 +948,17 @@ void AppendUpMergePart(DrawCapture *capture, u32 primitive, u32 count, const u8 
       put(base);
       put(base + i - 1);
       put(base + i);
+    }
+  } else if (primitive == 13) {
+    for (u32 i = 0; i + 3 < count; i += 4) {
+      cut();
+      put(base + i);
+      put(base + i + 1);
+      put(base + i + 2);
+      cut();
+      put(base + i);
+      put(base + i + 2);
+      put(base + i + 3);
     }
   } else {
     for (u32 i = 0; i + 2 < count; i += 3) {
@@ -4533,8 +4553,8 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
   NoteDrawer(device_va);  // blur-nx (2026-11-13, M-31's census)
   const bool chain_draw =
       DeltasOn() && DeferredChainOn() && scratch && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != 543;
-  const bool merge = chain_draw && !index_scratch && !call.indexed && !call.tessellation && call.count >= 3 &&
-                     UpMergePrimitive(call.primitive) && !StagingOn() &&
+  const bool merge = chain_draw && !index_scratch && !call.indexed && !call.tessellation &&
+                     UpMergePrimitive(call.primitive) && UpMergeCountValid(call.primitive, call.count) && !StagingOn() &&
                      DeferredOf(device_va).load(std::memory_order_relaxed) != 0 && UpMergeOn() &&
                      UpMergeShader(device_va);
   if (merge)
@@ -4635,8 +4655,8 @@ bool DeferredJoinable(u32 device_va) {
       return false;
     const DeferredDraw &waiting = it->second;
     const DrawCall &call = waiting.capture->call;
-    if (waiting.index_scratch || call.indexed || call.tessellation || call.count < 3 ||
-        !UpMergePrimitive(call.primitive))
+    if (waiting.index_scratch || call.indexed || call.tessellation || !UpMergePrimitive(call.primitive) ||
+        !UpMergeCountValid(call.primitive, call.count))
       return false;
   }
   return UpMergeShader(device_va);
