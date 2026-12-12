@@ -7,3 +7,4 @@ deadpool_frame_diag_at_s = 0.0
 switch_perf_count_calls = false
 banjo_renut_draw_counts = false
 gtav_settings_file = true
+gtav_diag_scene = true
