@@ -542,8 +542,8 @@ GUARD_REGS = (['r%d' % k for k in range(32)] + ['f%d' % k for k in range(32)] + 
 # r2 or r13, nor a register a by-reference member called on an executed line takes. Exact either way: ctx is the
 # register's home. RENUT_LOCALIZE_COLD_REGS=0: every register a local, as before.
 COLD_REGS = os.environ.get('RENUT_LOCALIZE_COLD_REGS', '1') != '0'
-HOT_INSNS_JSON = os.path.join(ROOT, 'out', 'hot_insns.json')
-HOT_ENTRIES_JSON = os.path.join(ROOT, 'out', 'hot_entries.json')  # (game-code idea 117)
+HOT_INSNS_JSON = os.path.join(APP, 'config', 'hot_insns.json')
+HOT_ENTRIES_JSON = os.path.join(APP, 'config', 'hot_entries.json')  # (game-code idea 117)
 ACTIVITY_FILL = os.environ.get('RENUT_LOCALIZE_ACTIVITY_FILL', '1') != '0'
 ACTIVITY_FILL_STATS = [0]
 _hot_insns = None
