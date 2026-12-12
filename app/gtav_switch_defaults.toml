@@ -65,6 +65,7 @@ banjo_gpu_edram4_clear_color0 = true
 banjo_gpu_push_once = true
 banjo_gpu_pass_narrow_end = true
 banjo_gpu_boost = true
+switch_ram_1600 = true
 banjo_gpu_blend_skip = true
 banjo_gpu_structured_cf = true
 banjo_gpu_texcoords_unswapped = true

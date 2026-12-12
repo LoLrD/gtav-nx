@@ -14,5 +14,9 @@ REXCVAR_DEFINE_BOOL(switch_apm_on_thread, true, "Switch",
                     "The handheld GPU profile's request and check on a thread of its own, so the start does not wait "
                     "about 1.5 s for it (Gears-NX). false: on the start's own thread, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(switch_ram_1600, false, "Switch",
+                    "Handheld: ask for the 460.8 MHz GPU profile that also runs the memory at 1600 MHz before the one "
+                    "that leaves it at 1331 MHz")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REX_DEFINE_APP(renut, RenutApp::Create)

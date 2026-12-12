@@ -57,8 +57,10 @@
 
 #include <switch.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <iterator>
 
 namespace {
 
@@ -258,7 +260,11 @@ extern "C" void RexSwitchApmApply(void) {
    * moving the memory is accepted. The check is the 1.5 s poll, not a single read: a read at 250 ms
    * once said the memory was still at 1331.2, and one second later it was at 1600.
    */
-  for (const Candidate& c : kCandidate) {
+  Candidate order[std::size(kCandidate)];
+  std::copy(std::begin(kCandidate), std::end(kCandidate), order);
+  if (g_allow_ram_1600.load(std::memory_order_relaxed))
+    std::stable_partition(std::begin(order), std::end(order), [](const Candidate& c) { return c.emc == 1600; });
+  for (const Candidate& c : order) {
     if (c.mhz != mhz) {
       continue;
     }

@@ -60,6 +60,7 @@ void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur
 
 REXCVAR_DECLARE(bool, banjo_show_fps);  // banjo-nx (2026-10-21): profiler/profiler.cpp
 REXCVAR_DECLARE(bool, switch_apm_on_thread);  // port 395 (Gears-NX): main.cpp
+REXCVAR_DECLARE(bool, switch_ram_1600);
 REXCVAR_DECLARE(bool, banjo_diag_runtime_census);  // cpu/banjo_codegen_checks.cpp
 // S4ep2-XBLA-nx (s4ep2_frame_capture, s4ep2_capture_combo): the frame captures' request (render/draw.cpp) and the
 // Switch input driver's L3 + R3 hook (sdk/src/input/switch/switch_input_driver.cpp).
@@ -80,6 +81,7 @@ REXCVAR_DECLARE(bool, banjo_gpu_zcull_greater);
 #if REX_PLATFORM_SWITCH
 extern "C" {
 void RexSwitchApmRequestGpuMhz(int mhz);  // sdk/src/ui/switch_apm.cpp
+void RexSwitchApmAllowRam1600(int allow);
 void RexSwitchApmApply(void);
 }
 #endif
@@ -235,6 +237,7 @@ public:
         // (rex_stderr.log) and requests nothing when docked.
         if (banjo::EnhancementActive(banjo::EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_boost))) {
             RexSwitchApmRequestGpuMhz(460);
+            RexSwitchApmAllowRam1600(REXCVAR_GET(switch_ram_1600));
             // Port 395 (Gears-NX, 2026-11-27): on a thread of its own (switch_apm_on_thread): its StillMemoryDuring poll
             // held the start about 1.5 s before the window was made. Joined at OnShutdown (std::thread::detach throws
             // ENOSYS on the Switch).
