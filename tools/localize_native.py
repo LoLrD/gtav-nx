@@ -1111,6 +1111,9 @@ def strip_windows_only(text):
     return '\n'.join(out)
 
 
+HOST_CALL = re.compile(r'REX_EXTERN\(sub_[0-9A-F]{8}\);|CallGuest<sub_[0-9A-F]{8}>|(?<![\w.>:])sub_[0-9A-F]{8}\(ctx, base\);')
+
+
 class Hooks:
     """What an app or SDK hook may replace: every 82xxxxxx (83xxxxxx: port 144) address and every identifier their sources' code mentions
     (comments and __imp__ references left out, as in sa2-nx's tool: a comment hooks nothing and __imp__sub_X is the
@@ -1174,6 +1177,7 @@ class Hooks:
             if not toml:
                 text = strip_windows_only(text)  # blur-nx (2026-11-13, M-28)
             text = re.sub(r'__imp__\w+', ' ', text)
+            text = HOST_CALL.sub(' ', text)
             self.addresses.update(m.upper() for m in re.findall(addr_re, text))
             if not toml:
                 self.words.update(re.findall(r'\b[A-Za-z_]\w{5,}\b', text))
