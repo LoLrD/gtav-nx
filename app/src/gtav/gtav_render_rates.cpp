@@ -1,3 +1,6 @@
+#include "gtav_cutscene.h"
+#include "gtav_work_budgets.h"
+
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -21,8 +24,6 @@ REX_EXTERN(__imp__sub_82719C48);
 
 namespace {
 
-constexpr uint32_t kCutsceneManagerPtr = 0x83A6BE68u;
-constexpr uint32_t kCutscenePlayingFlag = 3147u;
 constexpr uint32_t kCsmBase = 0x83AEA730u;
 constexpr uint32_t kReflParaboloidCb = 0x8270B048u;
 
@@ -54,9 +55,13 @@ inline void StoreBe32(uint8_t* base, uint32_t ea, uint32_t v) {
   MarkCards(base, ea, 4);
 }
 
-inline bool CutscenePlaying(const uint8_t* base) {
-  const uint32_t manager = LoadBe32(base, kCutsceneManagerPtr);
-  return manager && base[manager + kCutscenePlayingFlag] != 0;
+constexpr uint32_t kCascadePhase = 0;
+constexpr uint32_t kReflectionPhase = 1;
+
+bool SkipThisFrame(int32_t every, uint32_t phase, uint32_t& age) {
+  const uint32_t n = uint32_t(every);
+  if (gtav::FrameIndex() % n == phase % n) return false;
+  return ++age < 2 * n;
 }
 
 float MaxFloatDiffBe(const uint8_t* a, const uint8_t* b, uint32_t count) {
@@ -75,13 +80,15 @@ float MaxFloatDiffBe(const uint8_t* a, const uint8_t* b, uint32_t count) {
   return m;
 }
 
-uint64_t g_c3_frame = 0;
+uint32_t g_c3_age = 0;
+uint64_t g_c3_full_frame = 0;
 bool g_c3_valid = false;
 uint8_t g_c3_sun_rot[48]{};
 uint8_t g_c3_scale[16]{};
 uint8_t g_c3_offset[16]{};
 
-uint64_t g_refl_frame = 0;
+uint32_t g_refl_age = 0;
+uint64_t g_refl_full_frame = 0;
 bool g_refl_primed = false;
 thread_local bool t_skip_reflection = false;
 
@@ -89,6 +96,7 @@ std::atomic<uint64_t> g_c3_full{0};
 std::atomic<uint64_t> g_c3_skipped{0};
 std::atomic<uint64_t> g_refl_full{0};
 std::atomic<uint64_t> g_refl_skipped{0};
+std::atomic<uint64_t> g_both_full{0};
 
 void MaybeLogStats() {
   static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -99,8 +107,10 @@ void MaybeLogStats() {
   const uint64_t cs = g_c3_skipped.exchange(0, std::memory_order_relaxed);
   const uint64_t rf = g_refl_full.exchange(0, std::memory_order_relaxed);
   const uint64_t rs = g_refl_skipped.exchange(0, std::memory_order_relaxed);
+  const uint64_t both = g_both_full.exchange(0, std::memory_order_relaxed);
   if (cs || rs) {
-    REXLOG_INFO("[render-rates] cascade3 {} full {} skipped, reflection {} full {} skipped", cf, cs, rf, rs);
+    REXLOG_INFO("[render-rates] cascade3 {} full {} skipped, reflection {} full {} skipped, both full {}", cf, cs, rf,
+                rs, both);
   }
 }
 
@@ -120,7 +130,7 @@ REX_HOOK_RAW(sub_82748ED8) {
       int32_t(LoadBe32(base, phase + 20u)) != -1 && base[kCsmBase + 2209u] != 0 && base[kCsmBase + 2211u] == 0;
   const uint32_t num_cascades = LoadBe32(base, r29 + 4720u);
   const uint32_t draw_limit = LoadBe32(base, kCsmBase + 2692u);
-  if (!enabled || CutscenePlaying(base) || num_cascades != 4u || draw_limit < 4u) {
+  if (!enabled || gtav::CutscenePlaying(base) || num_cascades != 4u || draw_limit < 4u) {
     g_c3_valid = false;
     __imp__sub_82748ED8(ctx, base);
     return;
@@ -131,13 +141,15 @@ REX_HOOK_RAW(sub_82748ED8) {
   const bool continuous = g_c3_valid && MaxFloatDiffBe(cur_rot, g_c3_sun_rot, 12) < 0.002f &&
                           MaxFloatDiffBe(cur_scale, g_c3_scale, 4) < 0.02f &&
                           MaxFloatDiffBe(cur_offset, g_c3_offset, 4) < 0.25f;
-  const bool skip = continuous && (++g_c3_frame % uint64_t(every) != 0);
+  const bool skip = continuous && SkipThisFrame(every, kCascadePhase, g_c3_age);
   if (!skip) {
     std::memcpy(g_c3_sun_rot, cur_rot, sizeof(g_c3_sun_rot));
     std::memcpy(g_c3_scale, cur_scale, sizeof(g_c3_scale));
     std::memcpy(g_c3_offset, cur_offset, sizeof(g_c3_offset));
     g_c3_valid = true;
-    g_c3_frame = 0;
+    g_c3_age = 0;
+    g_c3_full_frame = gtav::FrameIndex();
+    if (g_refl_full_frame == g_c3_full_frame) g_both_full.fetch_add(1, std::memory_order_relaxed);
     g_c3_full.fetch_add(1, std::memory_order_relaxed);
     MaybeLogStats();
     __imp__sub_82748ED8(ctx, base);
@@ -166,18 +178,20 @@ REX_HOOK_RAW(sub_82751A40) {
   const uint32_t viewport_obj = LoadBe32(base, phase + 996u);
   const bool active = !frozen && int32_t(LoadBe32(base, phase + 20u)) != -1 && viewport_obj != 0 &&
                       (base[viewport_obj + 1172u] & 0x80u) != 0;
-  if (!active || CutscenePlaying(base)) {
+  if (!active || gtav::CutscenePlaying(base)) {
     g_refl_primed = false;
     t_skip_reflection = false;
     __imp__sub_82751A40(ctx, base);
     return;
   }
-  if (g_refl_primed && (++g_refl_frame % uint64_t(every) != 0)) {
+  if (g_refl_primed && SkipThisFrame(every, kReflectionPhase, g_refl_age)) {
     t_skip_reflection = true;
     g_refl_skipped.fetch_add(1, std::memory_order_relaxed);
   } else {
     g_refl_primed = true;
-    g_refl_frame = 0;
+    g_refl_age = 0;
+    g_refl_full_frame = gtav::FrameIndex();
+    if (g_c3_full_frame == g_refl_full_frame) g_both_full.fetch_add(1, std::memory_order_relaxed);
     t_skip_reflection = false;
     g_refl_full.fetch_add(1, std::memory_order_relaxed);
   }
