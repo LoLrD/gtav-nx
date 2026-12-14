@@ -25493,6 +25493,37 @@ void QueueByteReadbackLocked(VideoState &s, HostTexture *dest) {
     list.push_back(entry);
   g_bound.framebuffer = nullptr;
 }
+REXCVAR_DEFINE_BOOL(gtav_renut_readback_rows, true, "GTAV/Renut",
+                    "The small resolves read back to the game's memory (8_8_8_8 levels, 8-bit targets) are copied out of "
+                    "the GPU's uncached memory a row at a time, 64 bytes a step, before their texels are picked. The same "
+                    "bytes. false: each texel read from that memory by itself, as before");
+REXCVAR_DEFINE_BOOL(gtav_renut_readback_rows_verify, false, "GTAV/Renut",
+                    "gtav_renut_readback_rows: each copied row is compared with the GPU's memory");
+uint64_t g_readback_rows = 0, g_readback_rows_differ = 0;
+const u8 *ReadbackRow(const u8 *gpu, u8 *row, size_t bytes) {
+  size_t at = 0;
+#if defined(__aarch64__)
+  for (; at + 64 <= bytes; at += 64)
+    vst1q_u8_x4(row + at, vld1q_u8_x4(gpu + at));
+  for (; at + 16 <= bytes; at += 16)
+    vst1q_u8(row + at, vld1q_u8(gpu + at));
+#endif
+  std::memcpy(row + at, gpu + at, bytes - at);
+  ++g_readback_rows;
+  if (REXCVAR_GET(gtav_renut_readback_rows_verify)) [[unlikely]] {
+    if (std::memcmp(row, gpu, bytes) != 0) {
+      ++g_readback_rows_differ;
+      static uint32_t logged = 0;
+      if (logged++ < 16)
+        RGPU_WARN("gtav_renut_readback_rows_verify: a copied row of {} bytes differs from the GPU's memory", bytes);
+    }
+  }
+  return row;
+}
+std::string ReadbackRowsReport() {
+  return fmt::format("readback rows (gtav_renut_readback_rows): {} copied; verify: {} differ",
+                     std::exchange(g_readback_rows, 0), std::exchange(g_readback_rows_differ, 0));
+}
 u8 ByteReadbackTexel(const ByteReadback &r, const u8 *texel) {
   if (r.texel_bytes == 8) {
     uint16_t v;
@@ -25520,10 +25551,15 @@ void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
   const bool tiled = (r.desc0 >> 31) != 0;
   const u32 swap = kSwap[(r.desc1 >> 6) & 3u];
   u32 span = 0, lit = 0;
+  const bool rows = REXCVAR_GET(gtav_renut_readback_rows);
+  alignas(64) u8 copied[kByteReadbackRow];
   for (u32 y = 0; y < r.height; ++y) {
+    const u8 *row = texels + y * kByteReadbackRow;
+    if (rows)
+      row = ReadbackRow(row, copied, size_t(r.width) * r.texel_bytes);
     for (u32 x = 0; x < r.width; ++x) {
       const u32 at = (tiled ? TiledOffset2D(x, y, pitch, 0) : y * pitch + x) ^ swap;
-      const u8 v = ByteReadbackTexel(r, texels + y * kByteReadbackRow + x * r.texel_bytes);
+      const u8 v = ByteReadbackTexel(r, row + x * r.texel_bytes);
       guest[at] = v;
       span = std::max(span, at + 1);
       lit += v != 0;
@@ -25829,6 +25865,8 @@ void CompleteLevelReadbacksLocked(uint32_t slot) {
     return;
   plume::RenderBuffer *buffer = g_level_readback_buffer[slot];
   const plume::RenderRange range(0, uint64_t(kLevelReadbackStride) * kLevelReadbackCount);
+  const bool rows = REXCVAR_GET(gtav_renut_readback_rows);
+  alignas(64) u8 copied[kLevelReadbackSide * 8];
   if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
     for (const LevelReadback &r : list) {
       u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
@@ -25838,9 +25876,12 @@ void CompleteLevelReadbacksLocked(uint32_t slot) {
       u32 first = 0, outside = 0;
       for (u32 y = 0; y < r.height; ++y) {
         const u32 hy = std::min(r.host_height - 1, (2 * y + 1) * r.host_height / (2 * r.height));
+        const u8 *row = data + r.offset + hy * kLevelReadbackSide * texel_bytes;
+        if (rows)
+          row = ReadbackRow(row, copied, size_t(r.host_width) * texel_bytes);
         for (u32 x = 0; x < r.width; ++x) {
           const u32 hx = std::min(r.host_width - 1, (2 * x + 1) * r.host_width / (2 * r.width));
-          const u8 *t = data + r.offset + (hy * kLevelReadbackSide + hx) * texel_bytes;
+          const u8 *t = row + hx * texel_bytes;
           u8 c[4];
           if (texel_bytes == 8) {
             for (u32 i = 0; i < 4; ++i)
@@ -26518,7 +26559,7 @@ std::string WholeBuffersReport() {
                             std::exchange(g_reuse_census[4], 0), std::exchange(g_reuse_census[5], 0))
               : std::string()) +
          SpecCensusReport() + PersistentVerifyReport() + KindWhyReport() + RangeCensusReport() + SteadyCensusReport() +
-         "\n" + TargetPeersReport();
+         "\n" + TargetPeersReport() + "; " + detail::ReadbackRowsReport();
 }
 
 std::string RepeatCensusReport() {
