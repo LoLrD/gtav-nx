@@ -25,6 +25,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 ALL = ('stack', 'cold', 'shifts', 'zeros')
 MARKER = '// rexglue ports: the late forms of the generated code (tools/late_forms.py, game-code ideas 231, 235, 236, 248)\n'
 END = '// (end of tools/late_forms.py)\n'
@@ -179,6 +181,16 @@ def write(lines, forms, n):
     return out
 
 
+def rewrite_file(path, forms, check):
+    n = collections.Counter()
+    old = open(path, encoding='utf-8', newline='').read()
+    new = '\n'.join(write(restore(old.split('\n')), forms, n))
+    if new != old and not check:
+        with open(path, 'w', encoding='utf-8', newline='') as f:
+            f.write(new)
+    return n, new != old
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -193,14 +205,9 @@ def main():
     if not files:
         sys.exit('ERROR (post-codegen patch): late_forms: no generated files in %s' % a.gen)
     n, changed = collections.Counter(), 0
-    for path in files:
-        old = open(path, encoding='utf-8', newline='').read()
-        new = '\n'.join(write(restore(old.split('\n')), forms, n))
-        if new != old:
-            changed += 1
-            if not a.check:
-                with open(path, 'w', encoding='utf-8', newline='') as f:
-                    f.write(new)
+    for counts, differs in file_pool.pool_map(rewrite_file, files, forms, a.check):
+        n.update(counts)
+        changed += differs
     for pch in glob.glob(os.path.join(a.gen, '*_pch.h')):
         s = open(pch, encoding='utf-8', newline='').read()
         t = s

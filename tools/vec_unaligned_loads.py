@@ -35,6 +35,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guest_values as gv  # noqa: E402
 
@@ -167,6 +169,19 @@ def one(text, st):
     return '\n'.join(out)
 
 
+def rewrite_file(path, on, check):
+    st = {'loads': 0, 'splats': 0, 'functions': 0, 'refused': 0}
+    old = open(path, encoding='utf-8', newline='').read()
+    if 'VectorMaskL' not in old and 'rex_uv' not in old:
+        return st
+    new = restore(old)
+    if on:
+        new = one(new, st)
+    if new != old and not check:
+        open(path, 'w', encoding='utf-8', newline='').write(new)
+    return st
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--gen', required=True)
@@ -175,15 +190,10 @@ def main():
     a = ap.parse_args()
     on = os.environ.get('RENUT_VEC_UNALIGNED', '1') != '0' and not a.restore
     st = {'loads': 0, 'splats': 0, 'functions': 0, 'refused': 0}
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))) + sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h'))):
-        old = open(path, encoding='utf-8', newline='').read()
-        if 'VectorMaskL' not in old and 'rex_uv' not in old:
-            continue
-        new = restore(old)
-        if on:
-            new = one(new, st)
-        if new != old and not a.check:
-            open(path, 'w', encoding='utf-8', newline='').write(new)
+    paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))) + sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))
+    for counts in file_pool.pool_map(rewrite_file, paths, on, a.check):
+        for key, value in counts.items():
+            st[key] += value
     pch = glob.glob(os.path.join(a.gen, '*_pch.h'))[0]
     text = new = open(pch, encoding='utf-8', newline='').read()
     if MARKER in new:

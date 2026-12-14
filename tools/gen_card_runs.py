@@ -30,6 +30,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 ON = os.environ.get('RENUT_GEN_CARD_RUNS', '1') != '0'
 # game-code idea 73: blur-nx's CG-11 rule for the generated tree: no flush before a direct call whose callee's tree
 # cannot tell another thread about stores. RENUT_GEN_CARD_RUNS_CALL_SYNCS=0: every call flushes.
@@ -285,6 +287,18 @@ def restore(lines):
     return out
 
 
+def rewrite_file(path, quiet, restore_only, check):
+    text = open(path, encoding='utf-8').read()
+    lines = restore(text.split('\n'))
+    runs = left = 0
+    if ON and not restore_only:
+        lines, runs, left = rewrite(lines, quiet)
+    new = '\n'.join(lines)
+    if new != text and not check:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return runs, left, new != text
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -298,18 +312,10 @@ def main():
     quiet = frozenset()
     if ON and CALL_SYNCS and not a.restore:
         quiet = quiet_functions(files, copy_names(a.gen))  # (a wrapped call still names its callee)
-    for path in files:
-        text = open(path, encoding='utf-8').read()
-        lines = restore(text.split('\n'))
-        if ON and not a.restore:
-            lines, r, lf = rewrite(lines, quiet)
-            runs += r
-            left += lf
-        new = '\n'.join(lines)
-        if new != text:
-            changed += 1
-            if not a.check:
-                open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    for r, lf, differs in file_pool.pool_map(rewrite_file, files, quiet, a.restore, a.check):
+        runs += r
+        left += lf
+        changed += differs
     if quiet:
         print('gen_card_runs: %d generated functions whose tree cannot synchronise: no flush before a call of them '
               '(game-code idea 73)' % len(quiet))

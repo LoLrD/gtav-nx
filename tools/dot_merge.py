@@ -43,6 +43,8 @@ import os
 import re
 import sys
 
+import file_pool
+
 R = r'(?:ctx\.|l_|ll_|m_)?v\d+'
 DP = re.compile(r'^(?P<ind>\s*)simde_mm_store_ps\((?P<r>%s)\.f32, simde_mm_dp_ps\((?P<args>.*), (?P<imm>0x[0-9A-Fa-f]F)\)\);\s*$' % R)
 DONE = re.compile(r'^(?P<ind>\s*)simde_mm_store_ps\((?P<r>%s)\.f32, REX_DP_SUM\(rex_dp\d+ = REX_DP_PRODUCTS\((?P<args>.*), (?P<imm>0x[0-9A-Fa-f]F)\)\)\);\s*$' % R)
@@ -302,6 +304,19 @@ def one(text, st):
     return '\n'.join(out)
 
 
+def rewrite_file(path, on, check):
+    st = {'dots': 0, 'pairs': 0, 'quads': 0, 'rows': 0, 'functions': 0}
+    old = open(path, encoding='utf-8', newline='').read()
+    if 'simde_mm_dp_ps(' not in old and 'rex_dp' not in old:
+        return st
+    new = restore(old)
+    if on:
+        new = one(new, st)
+    if new != old and not check:
+        open(path, 'w', encoding='utf-8', newline='').write(new)
+    return st
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--gen', required=True)
@@ -310,15 +325,10 @@ def main():
     a = ap.parse_args()
     on = os.environ.get('RENUT_DOT_MERGE', '1') != '0' and not a.restore
     st = {'dots': 0, 'pairs': 0, 'quads': 0, 'rows': 0, 'functions': 0}
-    for path in sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))) + sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h'))):
-        old = open(path, encoding='utf-8', newline='').read()
-        if 'simde_mm_dp_ps(' not in old and 'rex_dp' not in old:
-            continue
-        new = restore(old)
-        if on:
-            new = one(new, st)
-        if new != old and not a.check:
-            open(path, 'w', encoding='utf-8', newline='').write(new)
+    paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp'))) + sorted(glob.glob(os.path.join(a.gen, 'hot', 'n_*.h')))
+    for counts in file_pool.pool_map(rewrite_file, paths, on, a.check):
+        for key, value in counts.items():
+            st[key] += value
     pch = glob.glob(os.path.join(a.gen, '*_pch.h'))[0]
     text = open(pch, encoding='utf-8', newline='').read()
     new = text
