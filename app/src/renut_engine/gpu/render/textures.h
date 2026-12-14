@@ -294,6 +294,7 @@ struct BindEffects {
 // memory, the frame's content check (an upload if it changed). False for bindings it does not cover (the caller binds).
 bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, const BindEffects &fx);
 struct alignas(64) GtavRenderKeys {
+  bool spec_slots = false, spec_slots_verify = false;
   bool cards = false, cards_verify = false;
 };
 extern GtavRenderKeys g_gtav_keys;
