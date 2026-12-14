@@ -2602,6 +2602,7 @@ uint64_t g_depth_epoch = 1;    // banjo-nx (2026-10-19, render-thread proposal 3
 void AdvanceTextureFrameLocked() {
   ++g_frame;
   g_texture_frame = g_frame;
+  RefreshGtavRenderKeysLocked();
   ApplyUnlocksLocked();
   if (g_frame % kEvictCheckFrames == 0)
     EvictIdleTexturesLocked();
