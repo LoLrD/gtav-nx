@@ -2048,6 +2048,27 @@ R1_PROOF_ASSUMED = os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'assumed_e
 if os.environ.get('RENUT_LOCALIZE_R1_ASSUMED', '1') != '0' and os.path.isfile(R1_PROOF_ASSUMED):
     R1_PROOF = R1_PROOF_ASSUMED
 R1_KEEP_STATS = [0]
+# Port 739 (Project G.E.C.K., 2026-12-11; its Fallout 3 crashed at boot): a tail call written on one line, `{ f(ctx,
+# base); return; }`, needs r1 written back at the return too. The call-join step (game-code idea 120) moved the line's
+# `ctx.r1 = l_r1;` onto the join's edges from the whole line, the return's block included, so a copy whose tail call
+# goes to a by-reference member returned with the member's lowered r1 in ctx (sub_8220AF98 -> sub_8220AFD0, frame 112:
+# its caller's loop sub_82855B08 drifted 112 bytes down the guest stack at every pass until it overwrote its own data).
+# JOIN_KEEP_RET: the join step only moves the stores in front of the call; R1_RET: a tail call's return writes r1 back.
+# RENUT_LOCALIZE_JOIN_KEEP_RET=0, RENUT_LOCALIZE_R1_RET=0: as before.
+R1_RET = os.environ.get('RENUT_LOCALIZE_R1_RET', '1') != '0'
+R1_RET_STATS = [0]
+JOIN_KEEP_RET = os.environ.get('RENUT_LOCALIZE_JOIN_KEEP_RET', '1') != '0'
+# The write-back block of a return: `{ ctx.rN = l_rN; ... return; }` (with the card run flushed first, if any).
+RETURN_BLOCK = re.compile(r'\{ (?:ctx\.\w+ = l_\w+; )*(?:REX_CARD_FLUSH\(\); )?return; \}')
+
+
+def join_split(l):
+    """(head, tail) of a join's call line: the tail is its last return's write-back block, '' without one or with
+    JOIN_KEEP_RET off. Only the head's stores are the call's hand-over."""
+    blocks = list(RETURN_BLOCK.finditer(l)) if JOIN_KEEP_RET else []
+    return (l[:blocks[-1].start()], l[blocks[-1].start():]) if blocks else (l, '')
+
+
 _r1_preserving = None
 
 
@@ -2970,6 +2991,11 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                         TAIL_REFS_STATS[0] += 1
                 if at in ret_at:  # game-code idea 118: what every edge left dirty, and what the block writes
                     here_ret = sorted(ret_at[at], key=order)
+                # Port 739 (Project G.E.C.K.): a tail call's return always writes r1 back (see R1_RET above).
+                if R1_RET and localized and 'r1' in regs and 'r1' not in cold and name not in member_refs and \
+                        'r1' not in here_ret and RETURN.search(untail(l)) and CALL.search(l):
+                    here_ret = sorted(set(here_ret) | {'r1'}, key=order)
+                    R1_RET_STATS[0] += 1
                 # (Port 74, its idea 37: a return writes back only what a caller can read; a call still gets `here`.)
                 sync_ret = (''.join(f'ctx.{r} = l_{r}; ' for r in here_ret) if keep_out is None else
                             ''.join(f'ctx.{r} = l_{r}; ' for r in here_ret if keep_out(r)))
@@ -3025,11 +3051,13 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                     lab_, edges_, bw_ = joins[at]
                     common_ = frozenset.intersection(*[e for _, e in edges_])
                     union_ = frozenset.union(*[e for _, e in edges_])
-                    stored_ = set(re.findall(r'ctx\.(\w+) = l_\1; ', l))
+                    head_, tail_ = join_split(l)  # port 739: a tail call's return block keeps its write-backs
+                    stored_ = set(re.findall(r'ctx\.(\w+) = l_\1; ', head_))
                     move_ = {r for r in stored_ if r in union_ and r not in common_ and r not in bw_}
                     if move_ and all(e_[0] in body_at for e_, _ in edges_):
                         for r in move_:
-                            l = l.replace(f'ctx.{r} = l_{r}; ', '')
+                            head_ = head_.replace(f'ctx.{r} = l_{r}; ', '')
+                        l = head_ + tail_
                         CALL_JOIN_STATS[0] += 1
                         for (ep, lab), regs_ in edges_:
                             st_ = ''.join(f'ctx.{r} = l_{r}; ' for r in sorted(move_ & regs_, key=order))
@@ -3593,6 +3621,8 @@ def main():
               f'{"" if MEMBER_TEMPS_LIVE else ": OFF"})')
         print(f'localize_native: {MEMBER_TEMPS_STATS[3]} changed temporaries not stored back, dead after the call '
               f'(game-code idea 138{"" if TEMP_DEAD_STORE else ": OFF"})')
+        print(f'localize_native: {R1_RET_STATS[0]} tail calls\' returns got r1 written back (port 739'
+              f'{"" if R1_RET else ": OFF"})')
         print(f'localize_native: {TAIL_REFS_STATS[0]} returns on a call\'s line write back what its by-reference '
               f'member changed (2026-12-09 guard fix{"" if TAIL_REFS else ": OFF"})')
         if skipped:

@@ -564,7 +564,10 @@ std::vector<Count> Histogram(std::vector<u64>& addrs) {
 
 // renut-ultimate (with ssasr-nx's thread names): an unnamed guest thread, by either form of its name.
 static bool GuestThreadName(const char* n) {
-  return std::strncmp(n, "XThread", 7) == 0 || std::strncmp(n, "XT@", 3) == 0;
+  // Port 748 (Project G.E.C.K.): the game's first thread too, "Main XThread (F...)", which the exclusive core is for and
+  // whose name never matched.
+  return std::strncmp(n, "XThread", 7) == 0 || std::strncmp(n, "XT@", 3) == 0 ||
+         std::strncmp(n, "Main XThread", 12) == 0;
 }
 
 /*

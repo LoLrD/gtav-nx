@@ -8,6 +8,9 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
+
+#include <fmt/format.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -49,11 +52,13 @@ REXCVAR_DEFINE_DOUBLE(renut_memory_report, 30.0, "Nuts&Bolts/Debug",
                       "Seconds between memory reports in the log (process, GPU and the "
                       "renderer's pools); 0 turns them off.");
 // banjo-nx (2026-10-28, per-draw night: the heap): see the Switch heap line below.
-REXCVAR_DEFINE_INT32(banjo_renut_heap_walk_every, 10, "Nuts&Bolts/Debug",
+// Port 744 (blacklight_reswitch r109, 2026-12-09): never by default. At 10 (every 5 minutes) the walk was still one
+// frame of 25-46 ms each time, in every player's game, for a log line.
+REXCVAR_DEFINE_INT32(banjo_renut_heap_walk_every, 0, "Nuts&Bolts/Debug",
                      "Switch: the heap's in-use figures (mallinfo, which walks every free piece of the heap with the "
                      "malloc lock held: 25-46 ms on the render thread in the d4 city) every Nth memory report (10: "
-                     "every 5 minutes at the 30 s default); the reports between print the heap's room only (O(1)). "
-                     "1: every report (as before); 0: never.")
+                     "every 5 minutes at the 30 s default, as before); the reports between print the heap's room only "
+                     "(O(1)). 1: every report; 0 (the default): never.")
     .range(0, 1000);
 
 namespace renut::gpu {
@@ -164,8 +169,8 @@ void MaybeReportMemory() {
       const uint64_t room = (top && fake_heap_end > top) ? uint64_t(fake_heap_end - top) : 0;
       const uint64_t taken = (top && top > fake_heap_start) ? uint64_t(top - fake_heap_start) : 0;
       RGPU_INFO("Memory: heap {:.0f} MB taken from it so far of {:.0f} MB, {:.0f} MB never handed out (the in-use "
-                "figures every {} reports, banjo_renut_heap_walk_every)",
-                Mb(taken), Mb(heap), Mb(room), every);
+                "figures {}, banjo_renut_heap_walk_every)",
+                Mb(taken), Mb(heap), Mb(room), every > 0 ? fmt::format("every {} reports", every) : std::string("off"));
     }
   }
 #if defined(PLUME_DEKO3D)

@@ -703,8 +703,12 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   if (object_attrs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
       object_attrs->root_directory != 0) {
     auto root_file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(object_attrs->root_directory);
-    assert_not_null(root_file);
-    assert_true(root_file->type() == XObject::Type::File);
+    // Port 748: the two asserts are nothing in a release build, where a handle of no file was read through null.
+    if (!root_file || root_file->type() != XObject::Type::File) {
+      REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}': the folder handle {:#x} it is relative to is no open file",
+                          target_path, uint32_t(object_attrs->root_directory));
+      return X_STATUS_INVALID_HANDLE;
+    }
 
     root_entry = root_file->entry();
   }
@@ -752,9 +756,12 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 #endif
   if (XFAILED(result)) {
     // Port 396 (Fable 2 NX, 2026-11-24): what was asked, and whether the folder resolved (action 3: not there).
-    REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x} (access {:#x}, disposition {}, options {:#x}, action {})",
+    // Port 748 (Project G.E.C.K.): and the folder handle the path is relative to, if any.
+    REXKRNL_IMPORT_FAIL("NtCreateFile",
+                        "path='{}' -> {:#x} (access {:#x}, disposition {}, options {:#x}, action {}, relative to {})",
                         target_path, result, (uint32_t)desired_access, (uint32_t)creation_disposition,
-                        (uint32_t)create_options, (uint32_t)file_action);
+                        (uint32_t)create_options, (uint32_t)file_action,
+                        root_entry ? root_entry->path() : std::string("no folder"));
   } else {
     REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
   }

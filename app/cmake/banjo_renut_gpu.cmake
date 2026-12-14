@@ -195,6 +195,18 @@ target_link_libraries(renut PRIVATE banjo_renut_gpu)
 target_compile_definitions(renut PRIVATE BANJO_RENUT_RENDERER=1)
 # katamari-nx (2026-10-30): Renut's hooks at Beautiful Katamari's functions (tools/renut_hook_remap_katamari.py,
 # docs/katamari-notes.md) are registered in this build; OFF compiles them unregistered (banjo_renut_select.h).
+# Port 746: a diagnostic build whose keys renut_hooks_off / renut_hooks_only switch single hooks off.
+option(RENUT_HOOK_BISECT "Renut's hooks can be switched off one by one by key (a porting diagnostic)" OFF)
+if(RENUT_HOOK_BISECT)
+    target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_HOOK_BISECT)
+    target_compile_definitions(renut PRIVATE RENUT_HOOK_BISECT)
+endif()
+# Port 745: the draws in a submit run (6 or 14; renut_engine/gpu/backend/render_thread.cpp).
+set(RENUT_SUBMIT_RUN_DRAWS 6 CACHE STRING "Staged draws in one submit run: 6 or 14")
+set_property(CACHE RENUT_SUBMIT_RUN_DRAWS PROPERTY STRINGS 6 14)
+if(NOT RENUT_SUBMIT_RUN_DRAWS STREQUAL "6")
+    target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_SUBMIT_RUN_DRAWS=${RENUT_SUBMIT_RUN_DRAWS})
+endif()
 option(KATAMARI_RENUT_HOOKS "Register Renut's hooks at Beautiful Katamari's functions" ON)
 if(KATAMARI_RENUT_HOOKS)
     target_compile_definitions(banjo_renut_gpu PRIVATE KATAMARI_RENUT_HOOKS=1)

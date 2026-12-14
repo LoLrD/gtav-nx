@@ -9,6 +9,9 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <algorithm>
+#include <cstring>
+#include <string>
 #include <vector>
 
 #include <rex/cvar.h>
@@ -67,6 +70,18 @@ uint32_t UserModule::title_id() const {
   return 0;
 }
 
+// Port 748 (Project G.E.C.K.): a module the loader refused said nothing but its status to the caller; a wrong or damaged
+// file shows by its first bytes (XEX2, MZ, LIVE ...) and its size. Only XEX returns X_STATUS_PENDING.
+static void LogRefusedModule(const std::string& path, const void* data, size_t size, X_STATUS result) {
+  if (result == X_STATUS_PENDING || XSUCCEEDED(result)) {
+    return;
+  }
+  uint8_t first[4] = {};
+  std::memcpy(first, data, std::min<size_t>(size, sizeof(first)));
+  REXSYS_ERROR("Module {} ({} bytes): not loaded, status {:08X}; its first bytes {:02X} {:02X} {:02X} {:02X}", path, size,
+               uint32_t(result), first[0], first[1], first[2], first[3]);
+}
+
 X_STATUS UserModule::LoadFromFile(const std::string_view path) {
   X_STATUS result = X_STATUS_UNSUCCESSFUL;
 
@@ -86,11 +101,13 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
     // Map.
     auto mmap = fs_entry->OpenMapped(memory::MappedMemory::Mode::kRead);
     if (!mmap) {
+      REXSYS_ERROR("Module {} ({} bytes): could not be mapped", path_, fs_entry->size());  // port 748
       return result;
     }
 
     // Load the module.
     result = LoadFromMemory(mmap->data(), mmap->size());
+    LogRefusedModule(path_, mmap->data(), mmap->size(), result);  // port 748
   } else {
     std::vector<uint8_t> buffer(fs_entry->size());
 
@@ -106,11 +123,14 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
     size_t bytes_read = 0;
     result = file->ReadSync(std::span<uint8_t>(buffer), 0, &bytes_read);
     if (XFAILED(result)) {
+      REXSYS_ERROR("Module {} ({} bytes): could not be read, status {:08X}", path_, buffer.size(), uint32_t(result));
+      file->Destroy();  // port 748 (it stayed open)
       return result;
     }
 
     // Load the module.
     result = LoadFromMemory(buffer.data(), bytes_read);
+    LogRefusedModule(path_, buffer.data(), bytes_read, result);  // port 748
 
     // Close the file.
     file->Destroy();

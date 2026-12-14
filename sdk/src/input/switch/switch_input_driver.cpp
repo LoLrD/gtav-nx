@@ -163,6 +163,12 @@ REXCVAR_DEFINE_BOOL(input_switch_player_numbers, true, "Input",
                     "The Switch's controllers are the players the Switch numbers them (the handheld and No1 player 1, "
                     "No2 player 2, ...: the number on the controller's lights, which the controller applet changes), "
                     "whenever they connected. false: by connection order (the first to connect is player 1), as before");
+// Port 748 (blacklight_reswitch, 2026-12-11; for scripted console runs): in handheld mode the console's own controls are
+// player 1 and a remote-control virtual controller (No1) player 2, which a game that takes one player ignores.
+REXCVAR_DEFINE_BOOL(input_switch_handheld_last, false, "Input",
+                    "Test runs: the handheld's controls do not claim player 1 (input_switch_player_numbers), so the "
+                    "controller numbered No1 (a remote-control virtual one) is player 1. false: both are player 1, as "
+                    "the Switch numbers them");
 // Port 694 (Street12-NX v0.91.0, 2026-12-05; github.com/JohnJames29/Street12-NX, GPL-3.0; its "automatic controller pairing",
 // which mirrors WOTW-NX's rules): the console mode (handheld, tabletop, docked) decides which slots are players and how the
 // system's controller applet is asked. OFF here (a behaviour change for every game: the handheld pad is ignored when docked,
@@ -1898,7 +1904,8 @@ void SwitchInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
     info.synthetic = false;
     // ilomilo-nx (2026-11-25): the Switch's own player number (the handheld and No1 player 1, NoN player N), which
     // InputSystem makes the guest user (input_switch_player_numbers).
-    if (REXCVAR_GET(input_switch_player_numbers)) info.player_number = player_num;
+    if (REXCVAR_GET(input_switch_player_numbers) && !(i == 0 && REXCVAR_GET(input_switch_handheld_last)))  // port 748
+      info.player_number = player_num;
     out.push_back(std::move(info));
   }
   if (pairing_plan_) {  // port 694: no controller left after one was (or after leaving handheld mode): the applet

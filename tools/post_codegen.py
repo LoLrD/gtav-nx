@@ -172,6 +172,15 @@ def tool(name):
     return os.path.join(ROOT, 'tools', name)
 
 
+def per_game_list(name, step):
+    """Port 747: app/config/NAME, or None (said once) when this game has none: its step is skipped."""
+    path = os.path.join(APP, 'config', name)
+    if os.path.isfile(path):
+        return path
+    print(f'post_codegen: no app/config/{name}: {step} skipped (a list measured per game)', flush=True)
+    return None
+
+
 def main():
     global IMAGE
     gen = sys.argv[sys.argv.index('--gen') + 1] if '--gen' in sys.argv else GEN
@@ -213,6 +222,7 @@ def main():
     # renut-ultimate (2026-12-09, game-code idea 16): the generated tree's card runs are the very last step (after
     # tools/tail_calls.py, whose tail calls they wrap): out before anything else.
     run(tool('gen_card_runs.py'), '--gen', gen, '--restore')
+    run(tool('tail_calls.py'), '--gen', gen, '--restore')  # port 739: the late step right before that one
     run(tool('r1_full_writes.py'), '--gen', gen, '--restore')  # game-code idea 41: a late step too
     run(tool('double_stores.py'), '--gen', gen, '--restore')  # game-code idea 86: a late step too
     run(tool('single_stores.py'), '--gen', gen, '--restore')  # game-code idea 88: a late step too
@@ -404,7 +414,9 @@ def main():
     # cpu_aggressive D: proven link-register write-backs (the value ctx.lr already holds) compile to nothing on the
     # Switch; REX_LR_WRITE_SAME_CHECK (PC verify) tests every one. Before r1_local.py (its patterns name ctx.r1).
     proofs = os.path.join(ROOT, 'out', 'cpu_aggressive_proofs')
-    if not LR_WRITE_SAME_ALL:
+    # Port 747 (Project G.E.C.K., 2026-12-11): a per-game list the game does not have (these three are measured per game;
+    # a port that removed Katamari's and has no own yet) ended the run here with a traceback. Its step is skipped and said.
+    if not LR_WRITE_SAME_ALL and per_game_list('lr_write_same_choice.json', 'lr_preserve.py'):
         run(tool('lr_preserve.py'), '--gen', gen, '--out', proofs, '--assume-indirect', '--rewrite',
             '--only-file', os.path.join(APP, 'config', 'lr_write_same_choice.json'))
     # cpu_aggressive E: r1 as a local mirror in the functions where it compiles cheaper (app/config/r1_local_choice.json),
@@ -416,15 +428,17 @@ def main():
     # REX_R1_CHECK (PC) tests every call the assumption covers.
     run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(proofs, 'assumed'), '--indirect-preserve',
         *(['--near-exact'] if os.environ.get('BLUR_NX_R1_ASSUME') == '1' else []))
-    run(tool('r1_local.py'), '--gen', gen, '--proof-strict', os.path.join(proofs, 'strict', 'r1_preserve.json'),
-        '--proof-assumed', os.path.join(proofs, 'assumed', 'r1_preserve.json'),
-        '--only-file', os.path.join(APP, 'config', 'r1_local_choice.json'))
+    if per_game_list('r1_local_choice.json', 'r1_local.py'):  # port 747
+        run(tool('r1_local.py'), '--gen', gen, '--proof-strict', os.path.join(proofs, 'strict', 'r1_preserve.json'),
+            '--proof-assumed', os.path.join(proofs, 'assumed', 'r1_preserve.json'),
+            '--only-file', os.path.join(APP, 'config', 'r1_local_choice.json'))
     # Package 27's codegen round (docs/codegen-enhancements.md), last, on the final text: VMX vsel as one NEON bit select
     # (REX_VSEL_OFF), the console profile's functions declared hot so the linker gathers them (REX_HOT_LAYOUT_OFF), and
     # inline copies of the tiny leaf functions each file calls in another (REX_INLINE_LEAVES_OFF), the last of all.
     run(tool('vsel_neon.py'), '--gen', gen)
     run(tool('hot_layout.py'), '--gen', gen, '--list', os.path.join(APP, 'config', 'hot_functions.txt'))
-    run(tool('inline_leaves.py'), '--gen', gen, '--hot', os.path.join(APP, 'config', 'hot_edges.txt'))
+    hot_edges = per_game_list('hot_edges.txt', 'inline_leaves.py --hot')  # port 747
+    run(tool('inline_leaves.py'), '--gen', gen, *(['--hot', hot_edges] if hot_edges else []))
     # banjo-nx (2026-10-19, CPU proposal 1): the store cards, after everything else (the inline copies included): every
     # store outside the stack marks its page for Renut's cached vertex and index copies (REX_STORE_CARDS_OFF).
     run(tool('store_cards.py'), '--gen', gen)

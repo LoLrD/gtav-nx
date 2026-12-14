@@ -669,6 +669,7 @@ REXCVAR_DEFINE_BOOL(banjo_renut_diag_edram_carry_always, false, "Banjo/Renut",
 REXCVAR_DECLARE(bool, banjo_renut_neon_compare);  // banjo-nx (2026-10-20, from sa2-nx): backend/queued.cpp
 REXCVAR_DECLARE(bool, banjo_renut_diag_resolve_trace);  // pgr4-nx (A/B 555): banjo_renut_tuning.cpp
 REXCVAR_DECLARE(int32_t, gtav_shadow_cascade3_every);
+REXCVAR_DECLARE(int32_t, prototype_report_seconds);  // port 744: banjo_renut_tuning.cpp
 
 namespace renut::gpu {
 
@@ -770,8 +771,8 @@ namespace {
 // thread in the call with its static's guard, three calls a draw).
 int8_t g_diag_counts = 0;  // 1 on, -1 off, 0 not read yet
 bool DiagCountsInit() {
-  bool on = true;
-  if (REXCVAR_GET(banjo_renut_lean_diagnostics)) {
+  bool on = REXCVAR_GET(prototype_report_seconds) > 0;  // port 744: no report, no counts for it
+  if (on && REXCVAR_GET(banjo_renut_lean_diagnostics)) {
     auto *logger = ::rex::GetLoggerRaw(::rex::log::core());
     on = logger && logger->should_log(spdlog::level::info);
   }
@@ -17940,6 +17941,42 @@ inline void FastRenderState(const d3d::Device &dev, const u32 *booleans, u32 out
 // key MakeKey made and the pipeline GetPipelineLocked gave, while no prebuilt pipeline came in since.
 // banjo-nx (2026-10-28, total CPU): the pipeline first, with the words its check compares (line 0; it was after the key,
 // on line 3, which the entry's prefetch did not take), then the key's draw-time fields (line 1, KeyHot), then the key.
+// Port 743 (Project G.E.C.K., its draw.cpp of 2026-11-07): an answer on a shader's generic variant, while its own is
+// built, held only until the next built pipeline of any draw came in (the prebuild epoch): while a scene's variants came
+// in one after another, every such draw looked its pipeline up again each time (there 5,000 lookups in 10 s and a render
+// thread at 40-80 ms a frame while ~180 variants arrived). It now also holds renut_provisional_keep_ms. The pixels are
+// the same (the generic variant draws what its own does, at more GPU time), so only the swap to its own is up to that
+// late; a new generation (a pipeline released) still ends every answer at once.
+REXCVAR_DEFINE_INT32(renut_provisional_keep_ms, 250, "Renut",
+                     "Renut's renderer: a draw whose own shader variant is still being built keeps the generic one this "
+                     "many milliseconds before its pipeline is looked up again, instead of at every built pipeline. The "
+                     "same pixels; its own variant is used up to that much later. 0: as before")
+    .range(0, 5000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+[[gnu::always_inline]] inline uint64_t ProvisionalTicks() {
+#if defined(__aarch64__)
+  uint64_t v;
+  asm volatile("mrs %0, cntpct_el0" : "=r"(v));  // (libnx armGetSystemTick)
+  return v;
+#else
+  return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch()).count());
+#endif
+}
+uint64_t ProvisionalKeepTicks() {
+  static const uint64_t keep = [] {
+    const uint64_t ms = uint64_t(std::clamp(int(REXCVAR_GET(renut_provisional_keep_ms)), 0, 5000));
+#if defined(__aarch64__)
+    uint64_t hz;
+    asm volatile("mrs %0, cntfrq_el0" : "=r"(hz));
+    return ms * hz / 1000u;
+#else
+    return ms * 1'000'000ull;
+#endif
+  }();
+  return keep;
+}
+
 struct FastPipeline {
   plume::RenderPipeline *pipeline = nullptr;
   uint64_t rs_epoch = 0, layout_hash = 0, prebuild_epoch = 0, generation = 0;
@@ -17954,6 +17991,7 @@ struct FastPipeline {
   // without reading it (the key's own lines).
   const void *spec_keep = nullptr;
   uint64_t spec_gen = 0;
+  uint64_t made_ticks = 0;  // port 743: when a provisional answer was made (ProvisionalTicks)
   PipelineKey key{};
 };
 static_assert(offsetof(FastPipeline, hot) == 64, "FastPipeline: line 0 the check, line 1 the key's draw-time fields");
@@ -20232,7 +20270,11 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     };
     // banjo-nx (2026-10-28, per-draw night, A/B 63): the prebuild epoch only for a provisional answer.
     const auto answers = [&](const FastPipeline &e) __attribute__((always_inline)) {  // pgr4-nx (2026-12-09)
-      return same_inputs(e) && (e.prebuild_epoch == prebuild_epoch || (!e.provisional && ab_off != 63)) &&
+      // Port 743: a provisional one also while it is younger than renut_provisional_keep_ms (not in the verify mode,
+      // which makes each pipeline again and compares).
+      return same_inputs(e) &&
+             (e.prebuild_epoch == prebuild_epoch || (!e.provisional && ab_off != 63) ||
+              (e.provisional && ab_off != 63 && !verify && ProvisionalTicks() - e.made_ticks < ProvisionalKeepTicks())) &&
              e.generation == g_fast_pipeline_generation;
     };
     FastPipeline *cp = &g_fast_pipelines[fp_index];
@@ -20293,6 +20335,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       f.blend_used = c.blend_used;
       f.pipeline = GetPipelineLocked(c.key, {host_vs, draw_host_ps, &declaration->layout});
       c.provisional = LastPipelineProvisionalLocked();  // banjo-nx (2026-10-28)
+      if (c.provisional)
+        c.made_ticks = ProvisionalTicks();  // port 743
       c.rs_epoch = f.rs_epoch;
       c.vs = vs->entry;
       c.ps = ps_entry;

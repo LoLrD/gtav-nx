@@ -110,8 +110,12 @@ UiScalePass g_pass;
 
 plume::RenderPipeline *Pipeline(VideoState &s, plume::RenderFormat format, uint32_t filter) {
   UiScalePass &p = g_pass;
-  if (!p.vs) {
-    p.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
+  // Port 740 (Project G.E.C.K., 2026-12): all five were made only while the vertex shader was missing, but DepthPipeline
+  // and FsrPipeline make that one too: when either came first, the pixel shaders stayed null for the rest of the run and
+  // the upscaled picture was black. Now each missing one is made.
+  if (!p.vs || !p.ps[0]) {
+    if (!p.vs)
+      p.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
     p.ps[0] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_ps), "ui_upscale_ps");
     p.ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_bicubic_ps), "ui_upscale_bicubic_ps");
     p.ps[2] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(fxaa_upscale_ps), "fxaa_upscale_ps");

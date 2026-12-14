@@ -1,6 +1,7 @@
 // banjo-nx (2026-10-19, latency batch 3): see display_sync.h. After futari-nx's futari_vblank_display_sync and
 // futari_vblank_phase_auto (the user's own port, docs/futari-notes.md "Input lag"), for a game paced by the frame
 // limiter rather than by its vertical blank, whose frames take more than one refresh from release to image.
+#include "renut_engine/frame_cap_grid.h"  // port 741
 #include "renut_engine/display_sync.h"
 
 #include <algorithm>
@@ -569,6 +570,16 @@ REXCVAR_DEFINE_BOOL(banjo_display_sync_no_late_snap_multi, false, "Banjo/Enhance
                     "banjo_display_sync_no_late_snap also at caps of two refreshes or more (30 fps at 60 Hz): a frame "
                     "below the cap is never held past the previous release plus the frame to meet the grid")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 741 (blacklight_reswitch): see frame_cap_grid.h.
+REXCVAR_DEFINE_BOOL(display_sync_timed_caps, true, "Banjo/Enhancements",
+                    "A frame cap that is no whole number of refreshes (35, 40, 45, 50 and 55 at 60 Hz) is paced by the "
+                    "limiter's own timer: one frame every 1 / cap seconds, each shown at the refresh after it. false: by "
+                    "the refresh grid, which rounds it (35 and 40 ran at 30, 45 to 55 at 60), as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool TimedCapsOn() {
+  static const bool on = REXCVAR_GET(display_sync_timed_caps);
+  return on;
+}
 std::atomic<uint64_t> g_late_snaps_avoided{0};
 bool NoLateSnapOn() {
   static const bool on = REXCVAR_GET(banjo_display_sync_no_late_snap);
@@ -584,7 +595,9 @@ uint64_t NextRelease(uint64_t now, uint64_t previous, uint64_t frame_ns, bool *a
   const uint64_t period = g_period.load(std::memory_order_relaxed);
   if (!vsync || !period || now > vsync + kGridStaleNs)
     return 0;
-  const uint64_t refreshes = std::max<uint64_t>(1, uint64_t(std::llround(double(frame_ns) / double(period))));
+  const uint64_t refreshes = CapRefreshes(frame_ns, period, TimedCapsOn());
+  if (!refreshes)
+    return 0;  // port 741: the limiter's timer
   const uint64_t frame = refreshes * period;
   // A frame that ended after its time: at once, as the timer did (no waiting for a later refresh: no 20 fps).
   if (previous && now >= previous + frame)
@@ -649,7 +662,7 @@ void HoldPresentForCadence(uint64_t swap) {
   if (fps <= 0 || !period)
     return;
   const uint64_t frame_ns = 1'000'000'000ull / uint64_t(fps);
-  const uint64_t refreshes = uint64_t(std::llround(double(frame_ns) / double(period)));
+  const uint64_t refreshes = CapRefreshes(frame_ns, period, TimedCapsOn());  // (0: no cadence on the grid, port 741)
   if (refreshes < 2)
     return;
   uint64_t start = 0;

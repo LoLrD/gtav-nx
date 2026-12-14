@@ -90,13 +90,20 @@ int BlurFrameCapNow() {
   return setting < 0 ? g_game_interval_fps.load(std::memory_order_relaxed) : setting;
 }
 
+// Port 742 (blacklight_reswitch; renut_lsfg_low_latency): the rate LSFG's 25 x2 / 20 x2 hold the game to (0: none), from
+// lsfg_present.cpp at each frame it shows. A port with a limiter of its own takes this and the line that reads it.
+std::atomic<int> g_renut_lsfg_hold_fps{0};
+
 void renutFrameLimit() {
   using clock = std::chrono::steady_clock;
   static const int configured = FrameCapSetting();
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);
-  const int fps = live >= 0 ? live
-                  : (live == -2 || configured < 0) ? g_game_interval_fps.load(std::memory_order_relaxed)  // "Game"
-                                                   : configured;
+  int fps = live >= 0 ? live
+            : (live == -2 || configured < 0) ? g_game_interval_fps.load(std::memory_order_relaxed)  // "Game"
+                                             : configured;
+  // Port 742: LSFG's 25 x2 / 20 x2, the game at that rate at most (a lower cap stays).
+  if (const int held = g_renut_lsfg_hold_fps.load(std::memory_order_relaxed); held > 0 && (fps <= 0 || fps > held))
+    fps = held;
   // pacman-nx (2026-11-03, pacman_vblank_display_sync, futari-nx's): with no frame cap the display's refresh starts the
   // game's next frame (display_sync.h). The game's speed follows its frames.
   if (fps <= 0) {

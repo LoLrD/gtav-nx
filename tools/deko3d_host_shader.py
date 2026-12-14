@@ -59,6 +59,13 @@ def bind_push_textures(glsl, src):
     return '\n'.join(lines)
 
 
+def clip_inputs(text):
+    """Port 747 (Project G.E.C.K., 2026-11-30): an older SPIRV-Cross (a distribution's package) writes a geometry shader's
+    clip-distance input as gl_ClipDistance[vertex][distance], which no GLSL compiler takes; the base's writes
+    gl_in[vertex].gl_ClipDistance[distance], which this leaves as it is."""
+    return re.sub(r'(?<![\w.])gl_ClipDistance\[([^\[\]]+)\]\[([^\[\]]+)\]', r'gl_in[\1].gl_ClipDistance[\2]', text)
+
+
 def main():
     ap = argparse.ArgumentParser()
     for k in ('dxc', 'spirv-cross', 'uam', 'profile', 'stem', 'src', 'out'):
@@ -90,9 +97,11 @@ def main():
                                 '--output', vk], capture_output=True, text=True)
             if r.returncode != 0:
                 sys.exit(f'deko3d_host_shader: SPIRV-Cross failed for {a.src}:\n{r.stdout}{r.stderr}')
+            vk_text = open(vk, encoding='utf-8').read()
+            if stage_name == 'geom':
+                vk_text = clip_inputs(vk_text)
             try:
-                glsl, _ = deko3d_glsl.convert(open(vk, encoding='utf-8').read(), stage_name,
-                                              deko3d_glsl.DEFAULT_UBO_MAP)
+                glsl, _ = deko3d_glsl.convert(vk_text, stage_name, deko3d_glsl.DEFAULT_UBO_MAP)
             except deko3d_glsl.Unsupported as e:
                 sys.exit(f'deko3d_host_shader: {a.src}: {e}')
             if stage_name == 'geom' and a.stem.startswith('rectangle_list'):
