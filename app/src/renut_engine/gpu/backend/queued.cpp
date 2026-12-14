@@ -228,6 +228,11 @@ REXCVAR_DEFINE_BOOL(gtav_renut_up_deltas_marked, true, "GTAV/Renut",
                     "GTA V: a Begin*Vertices draw's delta compares the marked chunks only, as every other draw's, with "
                     "the same sparse check, not every chunk of the device")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_up_merge_early, true, "GTAV/Renut",
+                    "GTA V: a Begin*Vertices draw that gtav_renut_up_merge joins is found unchanged from the marks, "
+                    "before a capture is taken and a delta made for it")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_BOOL(gtav_renut_marks_exact, true, "GTAV/Renut",
                     "GTA V: a draw compares only what the pending tags of the game's own device writes name: the fetch "
                     "constants (its sampler setter and its default texture reset) and the four blend controls "
@@ -908,6 +913,7 @@ inline std::atomic<u32> &DeferredOf(u32 device_va) { return g_deferred_by_device
 // blur-nx (2026-11-13, #52's census): FlushDeferredVertices' copies, for the snapshot report.
 std::atomic<uint64_t> g_deferred_vertex_bytes{0}, g_deferred_vertex_draws{0};
 std::atomic<uint64_t> g_up_merge_draws{0}, g_up_merge_parts{0};
+std::atomic<uint64_t> g_up_early_checked{0}, g_up_early_differ{0};
 constexpr u32 kUpMergeMaxVertices = 0xF000;
 
 bool UpMergePrimitive(u32 primitive) { return primitive == 4 || primitive == 5 || primitive == 6 || primitive == 13; }
@@ -4335,6 +4341,9 @@ std::string SnapshotDeltaReport() {
   if (const uint64_t merged = g_up_merge_draws.exchange(0, std::memory_order_relaxed))
     line += fmt::format("; Begin*Vertices draws joined (gtav_renut_up_merge) {} into {}",
                         g_up_merge_parts.exchange(0, std::memory_order_relaxed), merged);
+  if (const uint64_t checked = g_up_early_checked.exchange(0, std::memory_order_relaxed))
+    line += fmt::format("; verify: {} joined draws found unchanged from the marks, {} differ", checked,
+                        g_up_early_differ.load(std::memory_order_relaxed));
   line += DrawerCensus();  // blur-nx (2026-11-13, M-31)
   line += WordCensusReport();  // pgr4-nx (2026-12-07, renut_word_census: off)
   if (MaterialKeyOn() || MaterialClassesOn())
@@ -4654,8 +4663,28 @@ bool UpDeltasMarkedOn() {
   return on;
 }
 
+bool UpMergeEarlyOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_up_merge_early);
+  return on;
+}
+
+bool UnchangedSinceDeltaLocked(u32 device_va) {
+  const DeltaChain &c = g_delta;
+  const auto *device = GuestPtr<const d3d::Device>(device_va);
+  if (!device || c.device.load(std::memory_order_relaxed) != device || !c.marked || (c.vs | c.ps) ||
+      !MarkedDeltasHot(DrawHotNow(), device_va) ||
+      (DeltaMarksOf(device_va) & (g_draw_hot.marks_exact ? kGtavReadBits : kReadTouchBits)))
+    return false;
+  for (const auto &mask : device->m_Pending)
+    if (uint64_t(mask))
+      return false;
+  const auto *bytes = reinterpret_cast<const u8 *>(device);
+  const DeltaMarks dm = DeltaMarksNow(g_draw_hot.marks_exact, 0, 0, 0, 0, bytes, device_va);
+  return !DifferingChunks(dm.tagged | dm.always | c.learned, bytes, c.shadow, NeonCompareOn());
+}
+
 bool JoinWaitingLocked(u32 device_va, const DrawCall &call, const DrawCapture *joining, const u8 *scratch, u32 bytes) {
-  if (g_delta.deferred_device != device_va || !EmptyDelta(joining))
+  if (g_delta.deferred_device != device_va || (joining && !EmptyDelta(joining)))
     return false;
   std::lock_guard lock(g_deferred_mutex);
   auto it = g_deferred.find(device_va);
@@ -4666,7 +4695,7 @@ bool JoinWaitingLocked(u32 device_va, const DrawCall &call, const DrawCapture *j
   const u32 stride = capture->call.up_stride;
   if (waiting.index_scratch || capture->call.indexed || capture->call.tessellation || !stride ||
       stride != call.up_stride || !UpMergePrimitive(capture->call.primitive) ||
-      !SameStackHeaders(capture->stack_headers, joining->stack_headers))
+      (joining ? !SameStackHeaders(capture->stack_headers, joining->stack_headers) : capture->stack_headers.count != 0))
     return false;
   const u32 have = waiting.merged ? u32(capture->vertices.size() / stride) + waiting.last_count : capture->call.count;
   if (have + call.count > kUpMergeMaxVertices)
@@ -4733,6 +4762,9 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
           g_delta.device.store(nullptr, std::memory_order_relaxed);
         }
       }
+      const bool early = merge && UpMergeEarlyOn() && UnchangedSinceDeltaLocked(device_va);
+      if (early && !g_delta.verify && JoinWaitingLocked(device_va, call, nullptr, scratch, bytes))
+        return;
       g_capture_big_next = true;  // ssasr-nx (batch 5 N23): under the chain's lock, read by CaptureDelta
       g_capture_full_check = !UpDeltasMarkedOn() || g_delta.verify;
       DrawCapture *capture = CaptureDelta(device_va, call);
@@ -4742,6 +4774,11 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
         if (merge)
           QueueWaitingLocked(device_va, true);
         return;
+      }
+      if (early && g_delta.verify) {
+        g_up_early_checked.fetch_add(1, std::memory_order_relaxed);
+        if (!EmptyDelta(capture))
+          g_up_early_differ.fetch_add(1, std::memory_order_relaxed);
       }
       if (merge) {
         if (JoinWaitingLocked(device_va, call, capture, scratch, bytes)) {
