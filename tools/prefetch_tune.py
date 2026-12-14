@@ -37,7 +37,7 @@ class Replay:
         """The sets and an order to the replay that has these traces loaded (one is started the first time); its lines."""
         key = tuple(traces)
         if key not in self.at:
-            self.at[key] = subprocess.Popen([self.exe] + list(traces) + ['--serve'] + self.model, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            self.at[key] = subprocess.Popen([self.exe] + list(traces) + ['--serve'] + RELATIVE_FILE + self.model, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         p, out = self.at[key], []
         for k, rules in enumerate(sets):
             p.stdin.write('set s%d\n' % k + ''.join('%d %s\n' % (r[0], r[1]) for r in rules))
@@ -72,7 +72,34 @@ class Replay:
         self.ask(self.traces, [rules], 'census|%s|%s' % (os.path.abspath(sites).replace('\\', '/'), path.replace('\\', '/')))
 
 
+RELATIVE_FILE = []  # the same for the replay: its argument
+RELATIVE = set()   # the words that are added to a base (tools/prefetch_ahead.py, relative()), by (file, line)
+EARLIER = {}       # what told a waiting site's address beforehand (tools/miss_replay.cpp, "mine"): {site number: [(rule's site, text)]}
 SILENT = set()     # the stores that are loads now (tools/silent_stores.py), by (file, line)
+
+
+def earlier(rp, rules, waits, path):
+    """pgr4-nx: for each waiting site the rules that would have asked for its line: at an earlier access whose address, or whose
+    word, lies at the same distance from the missing one time after time."""
+    ask = path + '.ask'
+    with open(ask, 'w') as f:
+        f.writelines('%d\n' % w for w in waits)
+    rp.ask(rp.traces, [rules], 'mine|%s|%s' % (ask.replace('\\', '/'), path.replace('\\', '/')))
+    found = {}
+    for l in open(path):
+        w, at, kind, d, share, lead = l.split()
+        found.setdefault(int(w), []).append((int(share) * min(int(lead), 160), int(at), 'ahead' if kind == 'a' else 'lines', int(d), int(share), int(lead)))
+    EARLIER.clear()
+    for w, l in found.items():
+        l.sort(reverse=True)
+        EARLIER[w], near = [], set()
+        for _, at, kind, d, share, lead in l:
+            if len(EARLIER[w]) >= 14:
+                break
+            if (at, kind, d >> 5) in near:
+                continue
+            near.add((at, kind, d >> 5))
+            EARLIER[w].append((at, '%s %d' % (kind, d)))
 
 
 def offsets(lines, n, least, most):
@@ -101,6 +128,8 @@ def candidates(s, number, site):
                 out += [[(me, 'lines ' + spell(offs, k * values[0], near))] for k in HOPS if abs(k * values[0]) < 60000]
             if regular >= 0.3 * n and 0 < abs(step) <= 1024:
                 out += [[(me, 'array %d ' % (k * step) + spell(offs, 0, near))] for k in HOPS]
+            if (s['path'], s['line']) in RELATIVE and regular >= 0.15 * n and 0 < abs(step) <= 1024:
+                out += [[(me, 'rel %d ' % (k * step) + spell(offs, 0, near))] for k in HOPS]
             if chained >= 0.5 * n and link:
                 out.append([(me, 'list %d ' % link + spell(offs, 0, near))])
             out.append([(me, 'lines ' + spell(offs, 0, near))])
@@ -140,7 +169,7 @@ def walks(s, number):
 def without(text, k):
     """A rule's text without its k-th offset, or None."""
     w = text.split()
-    own = {'lines': 1, 'ahead': 1, 'list': 2, 'log': 3, 'logat': 3, 'array': 2, 'via': 3, 'path2': 4, 'path3': 5}[w[0]]
+    own = {'lines': 1, 'ahead': 1, 'list': 2, 'log': 3, 'logat': 3, 'array': 2, 'rel': 2, 'via': 3, 'path2': 4, 'path3': 5}[w[0]]
     return ' '.join(w[:own + k] + w[own + k + 1:]) if len(w) - own > 1 and own + k < len(w) else None
 
 
@@ -159,6 +188,7 @@ def main():
     ap.add_argument('--silent', default='', help="the game's silent_stores.txt: its stores are loads in the build the rules are for")
     ap.add_argument('--logs', action='store_true', help='try the learned rules (log, logat) too: no gain on the console in Beautiful Katamari, docs/memory-predictor.md')
     ap.add_argument('--start', default='', help='begin with these rules instead of none')
+    ap.add_argument('--earlier', type=int, default=0, help='also ask what told the addresses of the N sites that wait the most, anywhere before them')
     ap.add_argument('--least', type=float, default=0.0003, help='the share of all cycles a rule has to save')
     a = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)      # into a file too: the search takes an hour, each find shows at once
@@ -176,22 +206,28 @@ def main():
             f.writelines('%s %s\n' % (where[x], t) for x, t, _ in rules if x in where)
     with tempfile.TemporaryDirectory() as tmp:
         rules, model = [], a.model
-        if a.silent or a.start:     # addresses to the trace's sites
-            path = os.path.join(tmp, 'all.txt')
-            with open(path, 'w') as f:
-                f.writelines('%d %s %d 1 0 0 0\n' % (i, k[0], k[1]) for k, i in number.items())
-            at = {}
-            for s in mr.sites(path, a.gen, a.raw):
-                if s['pc'] and '?' not in s['pc']:
-                    at.setdefault(int(s['pc'], 16), (s['path'], s['line']))
-            if a.silent:
-                SILENT.update(at[x] for x in silent_stores.load_rules(a.silent) if x in at)
-                if SILENT:
-                    model += ' --loads ' + ','.join(str(number[k]) for k in SILENT)
-            if a.start:
-                for x, l in prefetch_ahead.load_rules(a.start).items():
-                    if x in at:
-                        rules += [(number[at[x]], ' '.join([k] + [prefetch_ahead.plain(v) for v in num]), number[at[x]]) for k, num in l]
+        # the guest addresses to the trace's sites
+        path = os.path.join(tmp, 'all.txt')
+        with open(path, 'w') as f:
+            f.writelines('%d %s %d 1 0 0 0\n' % (i, k[0], k[1]) for k, i in number.items())
+        at = {}
+        for s in mr.sites(path, a.gen, a.raw):
+            if s['pc'] and '?' not in s['pc']:
+                at.setdefault(int(s['pc'], 16), (s['path'], s['line']))
+        # pgr4-nx: the words a base is added to (an audio graph's offsets, a table's places), and where the sum is used first
+        words = prefetch_ahead.relative_file(a.raw, {x: number[k] for x, k in at.items()}, os.path.join(tmp, 'rel.txt'))
+        if words:
+            RELATIVE.update(at[x] for x in words)
+            RELATIVE_FILE[:] = ['--rel', os.path.join(tmp, 'rel.txt')]
+            print('%d words that a base is added to' % len(words))
+        if a.silent:
+            SILENT.update(at[x] for x in silent_stores.load_rules(a.silent) if x in at)
+            if SILENT:
+                model += ' --loads ' + ','.join(str(number[k]) for k in SILENT)
+        if a.start:
+            for x, l in prefetch_ahead.load_rules(a.start).items():
+                if x in at:
+                    rules += [(number[at[x]], ' '.join([k] + [prefetch_ahead.plain(v) for v in num]), number[at[x]]) for k, num in l]
         # Threads that hardly wait for the memory (an audio mixer) are half of a trace and nothing to win: left out of the search.
         probe = Replay(a.replay, learn, model, tmp)
         idle = [t for t, v in probe.run([[]])[0][1].items() if v[1] < 0.08 * v[0]]
@@ -213,18 +249,28 @@ def main():
             site = {(s['path'], s['line']): s for s in S}
             where.update((number[k], s['pc']) for k, s in site.items() if k in number and s['pc'])
             before = best
+            if a.earlier:
+                top = sorted(((s['l2'], number.get((s['path'], s['line']))) for s in S if s['insn'] and re.match(r'l', s['insn'])), key=lambda x: -x[0])[:a.earlier]
+                earlier(rp, rules, [w for m, w in top if w is not None and m * 160 >= a.least * start], os.path.join(tmp, 'mine.txt'))
             known = [s for s in S if s['pc'] and '?' not in s['pc'] and s['insn']]
             work = [(s['src'][2], 0, k) for k, s in enumerate(known) if s['src'] and re.match(r'lwzu?x? ', s['insn'])]
+            if a.earlier:      # (a rule's place has to be a plain load with a known address)
+                plain = {number[s['path'], s['line']]: s for s in known if (s['path'], s['line']) in number and re.match(r'l(?:[bhw]z|ha|wa|d|fs|fd)u?x? ', s['insn'])}
+                work += [(s['l2'], 2, k) for k, s in enumerate(known) if EARLIER.get(number.get((s['path'], s['line'])))]
             work += [(s['l2'], 1, k) for k, s in enumerate(known) if re.match(r'l(?:[bhw]z|ha|wa|d|fs|fd)u?x? ', s['insn'])]
             for waits, own_walk, k in sorted(work, reverse=True)[:a.top]:
                 s = known[k]
                 me = number.get((s['path'], s['line']))
                 if me is None or waits * 160 < a.least * start:
                     continue
-                me = -me if own_walk else me
+                wait, me = me, {0: me, 1: -me, 2: me + (1 << 24)}[own_walk]
                 own = [r for r in rules if r[2] == me]
                 rest = [r for r in rules if r[2] != me]
-                cand = [[(x, t, me) for x, t in c] for c in (walks(s, number) if own_walk else candidates(s, number, site))]
+                if own_walk == 2:
+                    raw = [[(x, t + f)] for x, t in EARLIER[wait] if x in plain and (t[0] == 'a' or plain[x]['insn'].startswith('lwz')) for f in ('', 'f')]
+                else:
+                    raw = walks(s, number) if own_walk else candidates(s, number, site)
+                cand = [[(x, t, me) for x, t in c] for c in raw]
                 if not a.logs:
                     cand = [c for c in cand if not c[0][1].startswith('log')]
                 got = rp.run([rest + c for c in cand] or [[]])

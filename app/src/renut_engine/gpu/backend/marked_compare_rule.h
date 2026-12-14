@@ -48,4 +48,23 @@ inline bool LearnFits(uint64_t learned_before, uint64_t bit, int cap) {
   return cap > 0 && std::popcount(learned_before | bit) <= cap;
 }
 
+// Port 759: such bits as that text, to paste into a toml ("0x2880,0x28C0").
+inline std::string ListText(uint64_t bits, const uint16_t (&at)[64]) {
+  static const char digits[] = "0123456789ABCDEF";
+  std::string text;
+  for (uint64_t m = bits; m; m &= m - 1) {
+    const uint32_t offset = at[std::countr_zero(m)];
+    text += text.empty() ? "0x" : ",0x";
+    bool begun = false;
+    for (int shift = 12; shift >= 0; shift -= 4) {
+      const uint32_t d = (offset >> shift) & 15u;
+      if (d || begun || !shift) {
+        text += digits[d];
+        begun = true;
+      }
+    }
+  }
+  return text;
+}
+
 }  // namespace renut::gpu::marked_compare

@@ -97,8 +97,10 @@ REXCVAR_DEFINE_STRING(switch_thread_priorities, "", "Threading",
 // blur-nx (2026-11-12, CPU batch 3; codegen-ideas-3 CG-02): see RexSwitchApplyNamedPriority.
 REXCVAR_DEFINE_STRING(switch_thread_cores, "", "Threading",
                       "Host core masks for named threads, set when a thread takes its name: a comma-separated list of "
-                      "NAME_PREFIX=MASK (bits 0-3 = cores 0-3, within the process's cores; the lowest core preferred). "
-                      "Example: \"JQ Worker 3=0xC\". Empty: no change")
+                      "NAME_PREFIX=MASK or MASK@CORE (bits 0-3 = cores 0-3, within the process's cores; CORE the preferred "
+                      "one, the lowest without it). 0xF@3 is for a heavy game thread on the fourth core: preferred there, but "
+                      "free to move when the system or the audio has it; without @3, core 3 leaves a mask of several cores. "
+                      "Example: \"JQ Worker 3=0xC,XT@82225E10=0xF@3\". Empty: no change")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // blur-nx (2026-11-13, #60 of Blur's docs/cpu-near-exact-50-1113.md; timing only): see RexSwitchApplyNamedPriority.
 REXCVAR_DEFINE_STRING(switch_yield_backoff_exempt, "", "Threading",
@@ -695,6 +697,36 @@ bool RexSwitchSetCurrentThreadCoresWithSystem(int preferred, unsigned mask) {
   return R_SUCCEEDED(__real_svcSetThreadCoreMask(CUR_THREAD_HANDLE, preferred, mask));
 }
 
+// Port 758 (NFSMW-Renut): see threading_switch.h.
+namespace {
+std::atomic<unsigned> g_system_core_thread{0};
+}
+void RexSwitchNoteSystemCoreThread(unsigned handle) { g_system_core_thread.store(handle, std::memory_order_release); }
+void RexSwitchForgetSystemCoreThread(unsigned handle) {
+  g_system_core_thread.compare_exchange_strong(handle, 0u, std::memory_order_acq_rel);
+}
+unsigned RexSwitchSystemCoreThread(void) { return g_system_core_thread.load(std::memory_order_acquire); }
+bool RexSwitchShareSystemCoreOf(unsigned handle, unsigned mask) {
+  const int core = RexSwitchSystemCore();
+  mask &= RexSwitchProcessCoreMask();
+  if (!handle || core < 0 || ((mask >> core) & 1u) == 0) return false;
+  // Katamari's draw thread, its mask 0xF and core 3 preferred, stayed on the others (core 3 idle 61 % as before): first that
+  // core alone, then the rest with it. Should the second call fail it would be left pinned there: its old mask then.
+  s32 preferred = -1;
+  u64 before = 0;
+  if (R_FAILED(svcGetThreadCoreMask(&preferred, &before, handle))) return false;
+  if (R_FAILED(__real_svcSetThreadCoreMask(handle, core, 1u << core))) return false;
+  if (R_FAILED(__real_svcSetThreadCoreMask(handle, core, mask))) {
+    (void)__real_svcSetThreadCoreMask(handle, preferred, u32(before));
+    return false;
+  }
+  RexSwitchNoteSystemCoreThread(handle);
+  return true;
+}
+bool RexSwitchShareSystemCore(void) {
+  return RexSwitchShareSystemCoreOf(RexSwitchCurrentThreadHandle(), RexSwitchProcessCoreMask());
+}
+
 bool RexSwitchMoveCurrentThreadToSystemCore(int priority) {
   const int core = RexSwitchSystemCore();
   if (core < 0) return false;
@@ -999,7 +1031,12 @@ int RexSwitchApplyNamedPriority(unsigned handle, const char* name) {
       if (pref < 0 || ((mask & (1u << pref)) == 0u)) {
         pref = __builtin_ctz(mask);
       }
-      if (R_SUCCEEDED(svcSetThreadCoreMask(handle, pref, mask)))
+      // Port 758 (NFSMW-Renut, StevensND, 2026-12-10): "Name=0xF@3", the system core asked for by name with others beside
+      // it: all of them, that one preferred. Through the wrapped call below the system core left every such mask, so a thread
+      // could only be pinned there alone, waiting its turn behind the system, the audio and Renut's command stage.
+      const int sys = RexSwitchSystemCore();
+      const bool share = sys >= 0 && c->preferred == sys && ((mask >> sys) & 1u) != 0 && (mask & (mask - 1)) != 0;
+      if (share ? RexSwitchShareSystemCoreOf(handle, mask) : R_SUCCEEDED(svcSetThreadCoreMask(handle, pref, mask)))
         g_named_applied.fetch_add(1, std::memory_order_relaxed);
     }
   }

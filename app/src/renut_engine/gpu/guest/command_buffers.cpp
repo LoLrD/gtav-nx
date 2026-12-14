@@ -925,6 +925,8 @@ void SyncPendingCount() {
 }
 
 u32 RecordingBuffer(u32 device_va) {
+  if constexpr (d3d::kDeviceOffsetCommandBuffer == 0)  // port 761: a D3D that records no command buffers
+    return 0;
   const auto *word = GuestPtr<const be_u32>(device_va + d3d::kDeviceOffsetCommandBuffer);
   return word ? u32(*word) : 0u;
 }

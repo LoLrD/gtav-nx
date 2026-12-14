@@ -9,6 +9,7 @@ it comes from. For every pointer:
   apart N P %   P % of the pointers it gets lie N bytes after the last one: objects at a fixed distance (rule `lines`)
   +O:W(L)       the loads that wait read at offset O behind it, W waits a visit, L accesses later: the room there is to ask earlier
   <- +F of      the pointer itself lies at offset F of what the next one points to (rules `via`, `path2`, `path3`)
+  base+word     no pointer but a word the game adds a base to (rule `rel`; its step is the array's)
 No step, nothing apart and no chain to an array: no rule there is reaches it, and a new kind may.
 
   python tools/miss_left.py TRACE.bin [TRACE.bin ...] --sites logs/miss_trace_sites.txt --gen GEN --raw RAW --replay miss_replay.exe
@@ -43,20 +44,20 @@ def main():
         number[f, int(line)] = int(i)
     with tempfile.TemporaryDirectory() as tmp:
         sets, out = os.path.join(tmp, 'sets.txt'), os.path.join(tmp, 'left.txt')
-        text = 'set none\n'
+        text, every, at = 'set none\n', os.path.join(tmp, 'all.txt'), {}
+        with open(every, 'w') as f:
+            f.writelines('%d %s %d 1 0 0 0\n' % (i, k[0], k[1]) for k, i in number.items())
+        for s in mr.sites(every, a.gen, a.raw):
+            if s['pc'] and '?' not in s['pc']:
+                at.setdefault(int(s['pc'], 16), number[s['path'], s['line']])
+        words = prefetch_ahead.relative_file(a.raw, at, os.path.join(tmp, 'rel.txt'))
+        rel = ['--rel', os.path.join(tmp, 'rel.txt')] if words else []
         if a.rules:
-            every = os.path.join(tmp, 'all.txt')
-            with open(every, 'w') as f:
-                f.writelines('%d %s %d 1 0 0 0\n' % (i, k[0], k[1]) for k, i in number.items())
-            at = {}
-            for s in mr.sites(every, a.gen, a.raw):
-                if s['pc'] and '?' not in s['pc']:
-                    at.setdefault(int(s['pc'], 16), number[s['path'], s['line']])
             text += 'set rules\n' + ''.join('%d %s\n' % (at[x], ' '.join([k] + [prefetch_ahead.plain(v) for v in num]))
                                             for x, l in prefetch_ahead.load_rules(a.rules).items() if x in at for k, num in l)
         open(sets, 'w').write(text)
         threads = {}
-        for l in subprocess.run([a.replay] + a.traces + ['--sets', sets], capture_output=True, text=True).stdout.splitlines():
+        for l in subprocess.run([a.replay] + a.traces + ['--sets', sets] + rel, capture_output=True, text=True).stdout.splitlines():
             for t, c, w in re.findall(r' (\d+):(\d+):(\d+):\d+:\d+', l):
                 threads.setdefault(int(t), []).append((int(c), int(w)))
         for t, v in sorted(threads.items(), key=lambda x: -x[1][0][0]):
@@ -65,7 +66,7 @@ def main():
         if a.rules:      # the census takes the first set
             open(sets, 'w').write(text[text.index('set rules\n'):])
         drop = ['--drop', ','.join(str(t) for t in range(256) if t != a.thread)] if a.thread else []
-        r = subprocess.run([a.replay] + a.traces + ['--sets', sets] + drop + ['--census', a.sites, out], capture_output=True, text=True)
+        r = subprocess.run([a.replay] + a.traces + ['--sets', sets] + rel + drop + ['--census', a.sites, out], capture_output=True, text=True)
         if r.returncode or not os.path.isfile(out):
             sys.exit('miss_left: the replay failed: ' + r.stderr[-300:])
         S = mr.sites(out, a.gen, a.raw)
@@ -87,7 +88,7 @@ def main():
         while q and (q['path'], q['line']) not in been:
             been.add((q['path'], q['line']))
             src = q['src']
-            chain.append('%s %s' % (q['pc'], q['insn']) + (' [step %d %d %%, apart %d %d %%]' % (src[0], 100 * src[1] / max(1, q['n']), src[7][0], 100 * src[7][1] / max(1, q['n'])) if src else ''))
+            chain.append('%s %s' % (q['pc'], q['insn']) + (' base+word' if q['pc'] and '?' not in q['pc'] and int(q['pc'], 16) in words else '') + (' [step %d %d %%, apart %d %d %%]' % (src[0], 100 * src[1] / max(1, q['n']), src[7][0], 100 * src[7][1] / max(1, q['n'])) if src else ''))
             up = src[8] if src else None
             if not up or up[2] < 0.4:
                 break

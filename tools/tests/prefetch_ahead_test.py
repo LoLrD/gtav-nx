@@ -101,6 +101,65 @@ check('a log of addresses, in front of any plain load', M[M.index('\tr11.u64 = R
       M[M.index('\tf0.f64 = double(REX_LOAD_D_F32(r9.u32, 0));') - 1] == '\tREX_PF_LOGAT(r9.u32 + 0, 0x8200000Cu, 4, 9, REX_PF_FAR + 0);' and pa.one(L, {}, set(), True) == TEXT)
 t = pa.block(rules('82000004 log 2 11 0\n82000004 lines 64\n'))
 check('it is in the pch, only where rules are on', '#if defined(RENUT_PREFETCH_AHEAD)\ninline constinit RexPfLog<11> rex_pf_log_0x82000004u;\n#endif\n' in t)
+# pgr4-nx: a word that a base is added to before it is an address
+SUMS = '''DEFINE_REX_FUNC(sub_82001000) {
+loc_82001000:
+\t// lwz r11,20(r29)
+\tr11.u64 = REX_LOAD_D_U32(r29.u32, 20);
+\t// lwz r10,0(r28)
+\tctx.r10.u64 = REX_LOAD_D_U32(r28.u32, 0);
+\t// add r3,r11,r10
+\tctx.r3.u64 = r11.u64 + ctx.r10.u64;
+\t// lwz r11,4(r3)
+\tr11.u64 = REX_LOAD_D_U32(ctx.r3.u32, 4);
+\t// lwz r9,8(r28)
+\tctx.r9.u64 = REX_LOAD_D_U32(r28.u32, 8);
+\t// rlwinm r9,r9,4,0,27
+\tctx.r9.u64 = __builtin_rotateleft64(ctx.r9.u32 | (ctx.r9.u64 << 32), 4) & 0xFFFFFFF0;
+\t// add r8,r9,r30
+\tctx.r8.u64 = ctx.r9.u64 + r30.u64;
+\t// stfs f0,12(r8)
+\tREX_STORE_D_F32(ctx.r8.u32, 12, f0.f64);
+\t// lwz r7,0(r28)
+\tctx.r7.u64 = REX_LOAD_D_U32(r28.u32, 0);
+\t// lwz r6,4(r28)
+\tctx.r6.u64 = REX_LOAD_D_U32(r28.u32, 4);
+\t// mr r6,r5
+\tctx.r6.u64 = ctx.r5.u64;
+\t// add r4,r6,r7
+\tctx.r4.u64 = ctx.r6.u64 + ctx.r7.u64;
+\t// lwz r4,0(r4)
+\tctx.r4.u64 = REX_LOAD_D_U32(ctx.r4.u32, 0);
+\t// lwz r7,0(r28)
+\tctx.r7.u64 = REX_LOAD_D_U32(r28.u32, 0);
+\t// bl 0x82002000
+\tsub_82002000(ctx, base);
+\t// add r4,r6,r7
+\tctx.r4.u64 = ctx.r6.u64 + ctx.r7.u64;
+\t// lwz r4,0(r4)
+\tctx.r4.u64 = REX_LOAD_D_U32(ctx.r4.u32, 0);
+}
+'''
+found = pa.relative(SUMS.split('\n'))
+check('sums: the word, where its address is used, the shift, the base', found == {0x82001004: (0x8200100C, 4, 0, 'r11'), 0x82001010: (0x8200101C, 12, 4, 'r30')})
+check('sums: none whose base changes on the way, none over a call', 0x82001020 not in found and 0x82001024 not in found and 0x82001034 not in found)
+KEEP = SUMS.split('\tbl')[0].split('\t// lwz r9,8(r28)')[0]
+for name, more in (('an access that moves the base', '\t// lwzu r6,4(r11)\n\tr6.u64 = 0;\n'), ('a store that moves the base', '\t// stwux r6,r11,r5\n\tr6.u64 = 0;\n'),
+                   ('the base written under its C++ name', '\tr11.u64 = ctx.r11.u64;\n')):
+    T = KEEP.replace('\t// add r3,r11,r10\n', more + '\t// add r3,r11,r10\n')
+    check('sums: none over ' + name, T != KEEP and pa.relative(KEEP.split('\n')) != {} and pa.relative(T.split('\n')) == {})
+T = KEEP.replace('\t// lwz r11,4(r3)\n', '\t// lwzu r6,4(r3)\n\tr6.u64 = 0;\n\t// lwz r11,4(r3)\n')
+check('sums: not the second access, after the sum has moved', pa.relative(T.split('\n')) == {})
+done = set()
+check('a word without a sum gets nothing and is named', pa.one(SUMS, rules('82001020 rel 8 0\n'), done, False) == SUMS and not done)
+done = set()
+L = pa.one(SUMS, rules('82001004 rel 8 16f 64\n82001010 rel -4 0\n82001020 rel 8 0\n'), done, False)
+M = L.split('\n')
+check('a sum: in front of the load, with its base', M[M.index('\tctx.r10.u64 = REX_LOAD_D_U32(r28.u32, 0);') - 1] == '\tREX_PF_REL(r28.u32 + 0, r11.u32, 0, 0x82001004u, 8, REX_PF_FAR + 16, 64);' and
+      M[M.index('\tctx.r9.u64 = REX_LOAD_D_U32(r28.u32, 8);') - 1] == '\tREX_PF_REL(r28.u32 + 8, r30.u32, 4, 0x82001010u, -4, 0);' and
+      done == {0x82001004, 0x82001010} and L.count('REX_PF_REL(') == 2 and pa.one(L, {}, set(), True) == SUMS)
+M = pa.TUNE.match('\tREX_PF_REL(r28.u32 + 0, r11.u32, 0, 0x82001004u, 8, REX_PF_FAR + 16, 64);')
+check('a sum can be retuned', M and M.group(2) == 'REL' and M.group(3) == '82001004')
 for wrong in ('82000004 log 17 10 0', '82000004 log 0 10 0', '82000004 log 2 17 0', '82000004 log 2 5 0', '82000004 log 2 10', '82000004 log 2f 10 0', '82000004 log 2 10 0\n82000004 log 1 10 0', '82000004 log 2 10 0\n82000004 logat 1 10 0', '82000004 path2 4 12 20', '82000004 array 8f 64', '82000004 lines 64g', '82000004 via 4 36', '82000004 line 64', '82000004 lines', 'zz lines 4', '82000004 jump 2 12 0', '82000004 list 1500', '82000004 lines 70000'):
     try:
         rules(wrong)
@@ -199,6 +258,12 @@ static int Main() {
   REX_PF_ARRAY(P + 0xFFC, 1u, 8, 0);         // the entry lies on the next page, which is not there
   REX_PF_ARRAY(P, 1u, (u32)-4, 0);
   expect("array: nothing read off the page", g_at.empty());
+  Put(base, P + 8, 0x120u);                  // pgr4-nx: a word that is none before its base is added
+  REX_PF_REL(P, 0x40002000u, 0, 1u, 8, 0, 64);
+  REX_PF_REL(P, 0x40002000u, 4, 1u, 8, 4);
+  REX_PF_REL(P + 0xFFC, 0x40002000u, 0, 1u, 8, 0);
+  expect("rel: base and word, shifted; nothing read off the page", g_at == std::vector<uint64_t>({0x40002120ull, 0x40002160ull, 0x40003204ull}));
+  g_at.clear();
   Put(base, P + 8, P + 0x100);
   Put(base, P + 0x124, 0x40003000u);
   REX_PF_VIA(P, 1u, 8, 0x24, 0, 64);

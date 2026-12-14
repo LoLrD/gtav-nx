@@ -40,7 +40,10 @@ flat tree (app/generated), with its localized native copies as the last step (20
 ro_constants.py and the entry modes of flush_mode_flow.py need the generator's image dump, out/renut_image.bin: the
 generator writes it when REXGLUE_DUMP_IMAGE names it (tools/pc_env.bat sets that for every PC build).
 
-Every step is idempotent, and so is the sequence (a second run on a processed tree changes no file).
+Every step takes its own work back out first, so the sequence can run again on a tree these same steps made: the second run
+gives the same statements, in a slightly more cautious form in a few dozen files (exact; for a release, one run on fresh
+code). Over a tree that OTHER versions of the steps made it warns, at its start and at its end (port 762,
+tools/codegen_stamp.py): generate the code again first. RENUT_POST_CODEGEN_STRICT=1 stops there.
 
   python tools/post_codegen.py [--gen <generated folder>]
 """
@@ -54,6 +57,8 @@ import sys
 import time
 
 import codegen_signature
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import codegen_stamp  # noqa: E402  (port 762)
 
 
 def gen_file(gen, suffix):
@@ -214,6 +219,15 @@ def main():
         sys.exit('post_codegen: out/renut_image.bin is older than app/assets/default.xex: run the code generator with '
                  'REXGLUE_DUMP_IMAGE set (tools\\pc_env.bat does) so it writes the dump again')
     os.environ.setdefault('REXSDK_DIR', os.path.join(ROOT, 'sdk'))
+    # Port 762: code that other versions of these steps have been over (looked at before the first step changes it).
+    tools_now = codegen_stamp.digest(os.path.join(ROOT, 'tools'))
+    tree = codegen_stamp.state(gen, tools_now)
+    if tree == 'other':
+        print(codegen_stamp.WARNING, flush=True)
+        if os.environ.get('RENUT_POST_CODEGEN_STRICT') == '1':
+            sys.exit(1)
+    if codegen_stamp.header(gen, tree) and tree == 'other':
+        print('post_codegen: the generated header put back as it was before any step (post_codegen.pch)', flush=True)
     # cpu_aggressive (2026-10-16): the late rewrites below change statements the analyses parse (r1l for ctx.r1,
     # REX_LR_WRITE_SAME, computed gotos, hoisted checks): on a tree that was processed before they are taken back out
     # first, so every analysis sees the text it was written for. On a fresh codegen these find nothing.
@@ -559,10 +573,13 @@ def main():
     if old_text != text:
         with open(path, 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)
+    codegen_stamp.note(gen, tools_now, tree)  # port 762
     keep_unchanged_times(gen)
     with open(STAMP, 'w', encoding='utf-8') as f:
         json.dump({'fingerprint': open(BUILD_STAMP, encoding='utf-8').read(), 'inputs': inputs}, f, indent=0)
     print('post_codegen: optimised codegen steps done')
+    if tree == 'other':
+        print(codegen_stamp.WARNING, flush=True)
 
 
 def fresh_codegen():

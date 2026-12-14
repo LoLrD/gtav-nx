@@ -32,7 +32,11 @@ namespace renut::gpu {
 
 // True while the device records a command buffer. pgr4-nx (2026-12-10, the game thread's host code): inline (the
 // device's command buffer word): every draw hook asked it through a call into command_buffers.cpp.
+// Port 761 (NFSMW-Renut, d76c8986): a port whose D3D records none (XDK 2.0.2135) sets kDeviceOffsetCommandBuffer to 0:
+// always false, where the word read at another layout's offset was something else.
 [[gnu::always_inline]] inline bool IsRecordingCommandBuffer(u32 device_va) {
+  if constexpr (d3d::kDeviceOffsetCommandBuffer == 0)
+    return false;
   const auto *word = GuestPtr<const be_u32>(device_va + d3d::kDeviceOffsetCommandBuffer);
   return word && u32(*word) != 0;
 }

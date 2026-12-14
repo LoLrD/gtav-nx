@@ -58,6 +58,9 @@ extern "C" int RexSwitchSystemCore(void);
 extern "C" int RexSwitchApplyNamedPriority(unsigned handle, const char* name);  // blur-nx: switch_thread_priorities
 extern "C" int RexSwitchSystemCoreMode(void);
 extern "C" unsigned RexSwitchAppCoreMask(void);
+extern "C" unsigned RexSwitchProcessCoreMask(void);
+extern "C" unsigned RexSwitchSystemCoreThread(void);  // port 758
+extern "C" void RexSwitchForgetSystemCoreThread(unsigned handle);
 extern "C" bool RexSwitchCoreIdleSample(int core, unsigned long long* idle_ticks, unsigned long long* at_ticks);
 #include "rex/ui/switch_saltynx.h"
 #include "rex/ui/switch_sysclk.h"
@@ -77,6 +80,7 @@ int RexGmProtectionMode(void);
 Result __real_threadCreate(Thread* t, ThreadFunc entry, void* arg, void* stack_mem,
                            size_t stack_sz, int prio, int cpuid);
 Result __real_threadClose(Thread* t);
+Result __real_svcSetThreadCoreMask(Handle handle, s32 preferred_core, u32 affinity_mask);  // port 758
 Result __real_nvFenceWait(NvFence* f, s32 timeout_us);
 Result __real_nvGpuChannelKickoff(NvGpuChannel* c);
 Result __real_nvMapCreate(NvMap* m, void* cpu_addr, u32 size, u32 align, NvKind kind, bool is_cpu_cacheable);
@@ -1428,6 +1432,64 @@ FpcrCost MeasureFpcrCost(u64 tick_freq) {
   return out;
 }
 
+/*
+ * Port 758 (NFSMW-Renut, StevensND, 2026-12-09), off unless switch_overlay_own_thread is true (the user, 2026-12-14): the
+ * overlay on a thread of its own. It shares the profiler's loop, which
+ * every 10 s writes its report at the game's lowest priority (port 71): with the cores full that waited seconds for a
+ * turn, and Status Monitor's number freezes with it. This thread stays at 0x2A and sleeps 100 ms between passes.
+ *
+ * And a gap on the system core. Status Monitor makes all its numbers on a thread of priority 0x3F that only runs on core
+ * 3; a heavy game thread there (RexSwitchShareSystemCore, or one a port noted) leaves it no time and the overlay shows
+ * old ones. Every 500 ms that thread runs on the other cores for switch_overlay_core_gap_ms, then gets back what it had.
+ * Nothing at all without such a thread, and only with the overlay on its own one. NFSMW measured no cost (27.3 against 27.4 fps).
+ *
+ * The profiler's loop has the overlay from the first frame and gives it away after the warm-up (no key is read before
+ * that), when the key is on and the thread could be made. g_overlay_own: it has.
+ */
+TicOverlay g_overlay;
+std::atomic<bool> g_overlay_own{false};
+Thread g_overlay_thread;
+constexpr u64 kOverlayGapPasses = 5;
+
+u64 OverlayKey(const char* name, u64 fallback) {  // the title's cvar, or what it is without one
+  const std::string value = rex::cvar::GetFlagByName(name);
+  if (value.empty()) return fallback;
+  if (value == "true") return 1;
+  if (value == "false") return 0;
+  return u64(std::strtoull(value.c_str(), nullptr, 10));
+}
+
+void SystemCoreGap(u64 gap_ns) {
+  const u32 heavy = RexSwitchSystemCoreThread();
+  const int core = RexSwitchSystemCore();
+  if (!heavy || core < 0) return;
+  const u32 others = RexSwitchProcessCoreMask() & ~(1u << core);
+  s32 preferred = -1;
+  u64 mask = 0;
+  if (!others || R_FAILED(svcGetThreadCoreMask(&preferred, &mask, heavy)) || (mask & (1ull << core)) == 0) return;
+  if (R_FAILED(__real_svcSetThreadCoreMask(heavy, -1, others))) return;
+  __real_svcSleepThread(s64(gap_ns));
+  // Back to what it had, unless it was closed or chose other cores meanwhile.
+  s32 preferred_now = -1;
+  u64 mask_now = 0;
+  if (RexSwitchSystemCoreThread() == heavy && R_SUCCEEDED(svcGetThreadCoreMask(&preferred_now, &mask_now, heavy)) &&
+      mask_now == others) {
+    // (The system core alone first: a wider mask leaves the thread where it runs now.)
+    if (preferred == core && mask != (1ull << core)) (void)__real_svcSetThreadCoreMask(heavy, core, 1u << core);
+    (void)__real_svcSetThreadCoreMask(heavy, preferred, u32(mask));
+  }
+}
+
+void OverlayMain(void*) {
+  const u64 tick_freq = armGetSystemTickFreq();
+  const u64 gap_ns = std::min<u64>(OverlayKey("switch_overlay_core_gap_ms", 20), 100) * 1000000ULL;
+  for (u64 pass = 1;; ++pass) {
+    __real_svcSleepThread(kPassiveIntervalNs);
+    g_overlay.Step(armGetSystemTick(), tick_freq, true);
+    if (gap_ns && pass % kOverlayGapPasses == 0) SystemCoreGap(gap_ns);
+  }
+}
+
 void ProfilerMain(void*) {
   const u64 tick_freq = armGetSystemTickFreq();
 
@@ -1438,14 +1500,23 @@ void ProfilerMain(void*) {
    * During warm-up the tick keeps running every second, so attaching the block is also retried if
    * SaltyNX is slow.
    */
-  TicOverlay overlay;
   const u64 start = armGetSystemTick();
-  overlay.Boot(start);
+  g_overlay.Boot(start);
   const u64 warmup = (kStartDelayNs / 1000000ULL) * tick_freq / 1000ULL;
   while (armGetSystemTick() - start < warmup) {
     __real_svcSleepThread(kPassiveIntervalNs);
-    overlay.Step(armGetSystemTick(), tick_freq, false);
+    g_overlay.Step(armGetSystemTick(), tick_freq, false);
   }
+  // Port 758: the overlay's own thread, when the title asks for it; without one this loop goes on as it did.
+  if (OverlayKey("switch_overlay_own_thread", 0) &&
+      R_SUCCEEDED(__real_threadCreate(&g_overlay_thread, OverlayMain, nullptr, nullptr, 0x10000, 0x2A, -2))) {
+    g_overlay_own.store(true, std::memory_order_release);
+    if (R_FAILED(threadStart(&g_overlay_thread))) {
+      g_overlay_own.store(false, std::memory_order_release);
+      threadClose(&g_overlay_thread);
+    }
+  }
+  const auto overlay_here = [] { return !g_overlay_own.load(std::memory_order_acquire); };
 
   // blur-nx (2026-11-17, audit #29): switch_perf_count_calls (the title's cvar; true when it has none).
   {
@@ -1593,7 +1664,7 @@ void ProfilerMain(void*) {
 
     const u64 now = armGetSystemTick();
     // Once per second, FPS and resolution for the overlay (the profile report runs every 10 s).
-    overlay.Step(now, tick_freq, true);
+    if (overlay_here()) g_overlay.Step(now, tick_freq, true);
     if (now - report_start >= kReportSeconds * tick_freq) {
       // sasrt-nx (2026-11-11, port 71): the report sorts and groups up to 32k stack samples and writes ~800 lines to
       // the SD, and it ran here at 0x2A, above every game thread, on a core the game's threads use. Only the 1 ms
@@ -1672,6 +1743,7 @@ Result __wrap_threadCreate(Thread* t, ThreadFunc entry, void* arg, void* stack_m
 Result __wrap_threadClose(Thread* t) {
   if (t) {
     Unregister(t->handle);
+    RexSwitchForgetSystemCoreThread(t->handle);  // port 758: no gap for a thread that is gone
     if (RexSwitchAppThreadClosed) {
       RexSwitchAppThreadClosed(t->handle);
     }

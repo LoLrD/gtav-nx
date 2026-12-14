@@ -46,6 +46,14 @@ int main() {
   CHECK(mc::LearnFits(1, 2, 2));
   CHECK(!mc::LearnFits(3, 4, 2));
   CHECK(mc::LearnFits(3, 2, 2));  // a bit learnt already: still fits
+  // port 759: the list the log gives for the toml reads back as the same bits
+  CHECK(mc::ListText(0, at).empty());
+  CHECK(mc::ListText((uint64_t(1) << 4) | (uint64_t(1) << 6), at) == "0x3100,0x3180");
+  for (uint64_t bits : {read, uint64_t(1), uint64_t(0x8000000000000000u), uint64_t(0x123456789ABCDEF0u) & read})
+    CHECK(mc::ParseBits(mc::ListText(bits, at), at, read, on_bad) == bits && bad.empty());
+  uint16_t low[64] = {0, 0x40, 0x400, 0xFFC0};
+  CHECK(mc::ListText(15, low) == "0x0,0x40,0x400,0xFFC0");
+
   if (g_failed == 0)
     std::printf("marked_compare_rule_test: PASS\n");
   return g_failed ? 1 : 0;

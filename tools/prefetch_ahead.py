@@ -12,6 +12,8 @@ game's own: app/src/cpu/hot/prefetch_ahead.txt, a line a rule, by the address of
     <address> ahead <offset> ...                  the lines so far behind the load's own address (a walk through an array)
     <address> list <link> <offset> ...            and the next node's (its pointer lies <link> bytes into this node)
     <address> array <step> <offset> ...           and the next entry's, <step> bytes further on in the array
+    <address> rel <step> <offset> ...             the same for an array of words that are no pointers until the game adds a base
+                                                  (offsets into a block, places in a table; relative() finds the base)
     <address> via <step> <field> <offset> ...     and what the next entry's pointer at <field> points to
     <address> log <visits> <bits> <offset> ...    the object that came <visits> (1 to 16) visits later the last time: the pointers
                                                   are written down in the order of the visits (2^<bits> of them, more than a
@@ -63,7 +65,7 @@ NOTE = re.compile(r'^\t// [a-z][\w.]*(?: |$)')
 LOAD = re.compile(r'^\t((?:ctx\.|l_|ll_)?r\d+)\.u64 = REX_LOAD(?P<d>_D)?_U32\((?P<args>.+)\);\s*$')
 # Any plain load, for the rules that need its address only.
 FROM = re.compile(r'^\t[^/]*\bREX_LOAD(?P<d>_D)?_[UF](?:8|16|32|64)(?:_R)?\((?P<args>[^()]+(?:\([^()]*\)[^()]*)*)\)')
-OURS = re.compile(r'^\tREX_PF_(?:LINES|AHEAD|LIST|LOG|LOGAT|ARRAY|VIA|PATH2|PATH3)\(.*\);\s*$')
+OURS = re.compile(r'^\tREX_PF_(?:LINES|AHEAD|LIST|LOG|LOGAT|ARRAY|REL|VIA|PATH2|PATH3)\(.*\);\s*$')
 MARKER = '// renut-ultimate: the lines a guest pointer\'s target is about to miss (tools/prefetch_ahead.py, game-code ideas 174-177)\n'
 END = '// (end of tools/prefetch_ahead.py)\n'
 BLOCK = MARKER + '''#if defined(RENUT_PREFETCH_AHEAD)
@@ -136,6 +138,19 @@ template <class... O>
     const u32 q = __builtin_bswap32(*(const volatile u32*)REX_RAW_ADDR(ea + step));
 #endif
     rex_pf_lines_(base, q, off...);
+  }
+}
+// pgr4-nx (2026-12-13): the same for an array of words that are no pointers until a base is added (offsets into a block, places in
+// a table): the base is in a register when the game loads such a word.
+template <class... O>
+[[gnu::always_inline]] static inline void rex_pf_rel_(const uint8_t* base, u32 ea, u32 from, int shift, u32 step, O... off) {
+  if (((ea ^ (ea + step)) >> 12) == 0) [[likely]] {
+#if defined(__SWITCH__) && defined(__aarch64__)
+    const u32 q = rex_pf_peek_(base, ea + step);
+#else
+    const u32 q = __builtin_bswap32(*(const volatile u32*)REX_RAW_ADDR(ea + step));
+#endif
+    rex_pf_lines_(base, from + (q << shift), off...);
   }
 }
 // The same entry's pointer at `field` followed too: an earlier visit's array rule asked for the line the field lies in.
@@ -222,6 +237,7 @@ template <int VISITS, int BITS, class... O>
 #define REX_PF_LOG(p, site, visits, bits, ...) rex_pf_log_<visits, bits>(base, rex_pf_log_##site, (p), __VA_ARGS__)
 #define REX_PF_LOGAT(ea, site, visits, bits, ...) rex_pf_log_<visits, bits>(base, rex_pf_log_##site, (u32)(ea), __VA_ARGS__)
 #define REX_PF_ARRAY(ea, site, step, ...) rex_pf_array_(base, (u32)(ea), (u32)(step), __VA_ARGS__)
+#define REX_PF_REL(ea, from, shift, site, step, ...) rex_pf_rel_(base, (u32)(ea), (u32)(from), (shift), (u32)(step), __VA_ARGS__)
 #define REX_PF_VIA(ea, site, step, field, ...) rex_pf_via_(base, (u32)(ea), (u32)(step), (field), __VA_ARGS__)
 #define REX_PF_PATH2(ea, site, step, f1, f2, ...) rex_pf_path2_(base, (u32)(ea), (u32)(step), (f1), (f2), __VA_ARGS__)
 #define REX_PF_PATH3(ea, site, step, f1, f2, f3, ...) rex_pf_path3_(base, (u32)(ea), (u32)(step), (f1), (f2), (f3), __VA_ARGS__)
@@ -234,6 +250,7 @@ template <int VISITS, int BITS, class... O>
 #define REX_PF_LOG(p, site, visits, bits, ...) ((void)0)
 #define REX_PF_LOGAT(ea, site, visits, bits, ...) ((void)0)
 #define REX_PF_ARRAY(ea, site, step, ...) ((void)0)
+#define REX_PF_REL(ea, from, shift, site, step, ...) ((void)0)
 #define REX_PF_VIA(ea, site, step, field, ...) ((void)0)
 #endif
 ''' + END
@@ -268,7 +285,7 @@ def block(rules):
         sites = ['#if defined(RENUT_PREFETCH_AHEAD)\n'] + sites + ['#endif\n']
     for at in sorted(rules):
         for kind, num in rules[at]:
-            if kind not in ('ahead', 'logat', 'array', 'via', 'path2', 'path3'):
+            if kind not in ('ahead', 'logat', 'array', 'rel', 'via', 'path2', 'path3'):
                 sites.append('#define REX_PF_SITE_%08X(p) REX_PF_%s((p), 0x%08Xu, %s)\n' % (at, kind.upper(), at, ', '.join(map(spell, num))))
                 break
     return BLOCK[:-len(END)] + ''.join(sites) + END
@@ -296,7 +313,7 @@ def load_rules(path):
             continue
         try:
             at, kind = int(q[0], 16), q[1]
-            own = {'lines': 0, 'ahead': 0, 'list': 1, 'log': 2, 'logat': 2, 'array': 1, 'via': 2, 'path2': 3, 'path3': 4}[kind]      # the numbers in front of the offsets
+            own = {'lines': 0, 'ahead': 0, 'list': 1, 'log': 2, 'logat': 2, 'array': 1, 'rel': 1, 'via': 2, 'path2': 3, 'path3': 4}[kind]      # the numbers in front of the offsets
             num = [number(x, k >= own) for k, x in enumerate(q[2:])]
             assert len(num) > own
             assert not kind.startswith('log') or 1 <= num[0] <= 16 and 6 <= num[1] <= 16
@@ -308,8 +325,93 @@ def load_rules(path):
     return rules
 
 
-def statement(kind, num, reg, ea, at):
+INSN = re.compile(r'^\t// ([a-z][\w.]*)(?: (.*))?$')
+THROUGH = re.compile(r'[rfv]\d+,(-?\d+)\((r\d+)\)$')
+SUM = re.compile(r'\.[us]64 = (\S+)\.[us]64 \+ (\S+)\.[us]64;')
+MOVES = re.compile(r'(?:l|st)\w*ux?$')     # an access that writes its base register back (lwzu, stwu, lbzux)
+
+
+def written(op, args):
+    """The registers an instruction writes."""
+    out, w = [], args.split(',')
+    if not op.startswith(('st', 'cmp', 'mt')):
+        out.append(w[0])
+    if MOVES.match(op):
+        m = re.search(r'\((r\d+)\)$', args)
+        out.append(m.group(1) if m else w[1] if len(w) > 1 else '')
+    return out
+
+
+def relative(lines):
+    """pgr4-nx (2026-12-13): the 32-bit words that become an address when a register is added to them, in the same straight stretch:
+    lwz rI,..; (rlwinm rI,rI,s,0,31-s;) add rX,rB,rI; an access d(rX). {the word's address: (the access's address, d, s, rB as
+    the C++ spells it)}. rB is not written from the word's load to the sum, by an instruction or under that name in the C++ (a pass may have
+    renamed it), so its value at the load is the one added."""
+    out, func, k, seen = {}, None, 0, []
+    for n, l in enumerate(lines):
+        m = FUNC.match(l)
+        if m:
+            func, k, seen = int(m.group(1), 16), 0, []
+            continue
+        if l.startswith('loc_'):
+            seen = []
+            continue
+        m = INSN.match(l) if func is not None else None
+        if not m:
+            continue
+        seen = seen[-13:] + [(func + 4 * k, m.group(1), m.group(2) or '', n)]
+        k += 1
+        use, op, args, _ = seen[-1]
+        if op[0] == 'b':
+            seen = []
+            continue
+        m = THROUGH.match(args) if re.match(r'l(?:wz|bz|hz|ha|fs|fd|d)$|st(?:w|b|h|fs|fd|d)$', op) else None
+        if not m:
+            continue
+        made = [j for j in range(len(seen) - 1) if m.group(2) in written(seen[j][1], seen[j][2])]
+        if not made or seen[made[-1]][1] != 'add':
+            continue
+        j = made[-1]
+        pair = seen[j][2].split(',')[1:]
+        spelled = SUM.search(lines[seen[j][3] + 1]) if seen[j][3] + 1 < len(lines) else None
+        if not spelled:
+            continue
+        for word, plus in ((0, 1), (1, 0)):
+            r, shift = pair[word], 0
+            for at, op, args, line in reversed(seen[:j]):
+                to = written(op, args)
+                if pair[plus] in to:
+                    break
+                if r not in to:
+                    continue
+                q = re.match(r'r\d+,(r\d+),(\d+),0,(\d+)$', args) if op == 'rlwinm' else None
+                if q and not shift and int(q.group(2)) + int(q.group(3)) == 31:
+                    r, shift = q.group(1), int(q.group(2))
+                    continue
+                own = re.compile(r'(?<![\w.])' + re.escape(spelled.group(plus + 1)) + r'\.\w+ = ')
+                if op == 'lwz' and not any(own.search(x) for x in lines[line:seen[j][3] + 1]):
+                    out.setdefault(at, (use, int(m.group(1)), shift, spelled.group(plus + 1)))
+                break
+    return out
+
+
+def relative_file(raw, number, path):
+    """The words of the raw code that a base is added to, for the replay's --rel (tools/miss_replay.cpp); number: a recording's site of
+    a guest address. Their addresses; no file without any."""
+    words = {}
+    for f in sorted(glob.glob(os.path.join(raw, '*_recomp.*.cpp'))):
+        words.update(relative(open(f, encoding='utf-8').read().split('\n')))
+    words = {x: v for x, v in words.items() if x in number and v[0] in number}
+    if words:
+        with open(path, 'w') as f:
+            f.writelines('%d %d %d %d\n' % (number[x], number[v[0]], v[1], v[2]) for x, v in sorted(words.items()))
+    return set(words)
+
+
+def statement(kind, num, reg, ea, at, plus=None):
     n = ', '.join(spell(x) for x in num)
+    if kind == 'rel':
+        return f'\tREX_PF_REL({ea}, {plus[3]}.u32, {plus[2]}, 0x{at:08X}u, {n});'
     if kind == 'lines':
         return f'\tREX_PF_LINES({reg}.u32, 0x{at:08X}u, {n});'
     if kind in ('list', 'log'):
@@ -319,6 +421,7 @@ def statement(kind, num, reg, ea, at):
 
 def one(text, rules, done, off):
     out, func, k, pending = [], None, 0, None
+    sums = {} if off or not any(kind == 'rel' for l in rules.values() for kind, _ in l) else relative([l for l in text.split('\n') if not OURS.match(l)])
     for l in text.split('\n'):
         if OURS.match(l):
             continue
@@ -344,9 +447,11 @@ def one(text, rules, done, off):
             if m.group('d'):
                 a, _, d = args.rpartition(', ')
                 ea = f'{a} + {d}'
+            if any(kind == 'rel' for kind, _ in rules[at]) and at not in sums:
+                continue        # no sum there in this code: named at the end, as a rule without a plain load is
             for kind, num in rules[at]:
-                new = statement(kind, num, reg, ea, at)
-                if kind in ('ahead', 'logat', 'array', 'via', 'path2', 'path3'):     # in front of the load, which may overwrite its own index (lwzx r9,r9,r11)
+                new = statement(kind, num, reg, ea, at, sums.get(at))
+                if kind in ('ahead', 'logat', 'array', 'rel', 'via', 'path2', 'path3'):     # in front of the load, which may overwrite its own index (lwzx r9,r9,r11)
                     out.insert(len(out) - 1, new)
                 else:
                     out.append(new)
@@ -354,7 +459,7 @@ def one(text, rules, done, off):
     return '\n'.join(out)
 
 
-TUNE = re.compile(r'^(\t*REX_PF_(LINES|AHEAD|LIST|LOG|LOGAT|ARRAY|VIA|PATH2|PATH3)\(.*?, 0x([0-9A-F]{8})u, )[^()]*\);\s*$')
+TUNE = re.compile(r'^(\t*REX_PF_(LINES|AHEAD|LIST|LOG|LOGAT|ARRAY|REL|VIA|PATH2|PATH3)\(.*?, 0x([0-9A-F]{8})u, )[^()]*\);\s*$')
 
 
 def retune(gen, rules):

@@ -64,6 +64,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #include "renut_engine/gpu/guest/guest_records.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/pipeline.h"
+#include "renut_engine/gpu/render/interval_memo_gate.h"  // port 760 (tested: tools/tests/interval_memo_gate_test.cpp)
 #include "renut_engine/gpu/render/stream_cache_math.h"  // ports 514-515 (tested: tools/tests/stream_cache_math_test.cpp)
 #include "renut_engine/gpu/render/tile_rules.h"  // port 546 (tested: tools/tests/tile_rules_test.cpp)
 #include "renut_engine/gpu/render/read_wait_rule.h"  // port 549 (tested: tools/tests/read_wait_rule_test.cpp)
@@ -1811,7 +1812,10 @@ REXCVAR_DEFINE_BOOL(renut_stream_volatile_skip, true, "Renut",
 // map read high and the characters came out dark to black. A copy that small costs nothing, so a colour resolve into a
 // destination under this many texels is copied as before the hand-over existed. Exact (the copy is what the resolve
 // writes), and a hand-over of a tiny destination saves nothing.
-REXCVAR_DEFINE_INT32(renut_handover_min_texels, 4096, "Renut",
+// Port 761 (2026-12-13, from NFSMW-Renut's e9944a4e): 4,097, was 4,096. The small resolves the game's CPU reads back are up to
+// 64x64 (port 626), which is 4,096 texels: one of exactly that size was still left in the target's image and so never read
+// (NFSMW's exposure burnt white that way, its resolves handed over).
+REXCVAR_DEFINE_INT32(renut_handover_min_texels, 4097, "Renut",
                      "Colour hand-over (the resolve left in the target's image) only for destinations of at least this "
                      "many texels (width x height); smaller colour resolves are drawn or copied. 0: any size (as "
                      "before)")
@@ -2969,6 +2973,34 @@ bool QueuedStillHeld(QueuedStream &q) {
   return true;
 }
 
+// Port 760 (NFSMW-Renut; render/interval_memo_gate.h): the memo asked for a small range only while it answers some.
+REXCVAR_DEFINE_BOOL(renut_interval_memo_gate, true, "Renut",
+                    "Renut's renderer: the checks of small cached ranges (under 8 KB) leave the memo of the interval's "
+                    "hashes alone while it answers fewer than one in eight (tried again now and then). The same "
+                    "answers. false: always asked, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+IntervalMemoGate g_interval_memo_gate;
+uint64_t ExactHash(const void *data, size_t size);
+uint64_t SmallExactHash(const void *data, size_t size) {
+  static const bool on = REXCVAR_GET(renut_interval_memo_gate);
+  if (!on)
+    return ExactHash(data, size);
+  if (!g_interval_memo_gate.Ask())
+    return banjo::renut_gpu::ContentHash64(data, size);
+  const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
+  const IntervalHash &e = g_interval_hashes[(k ^ (k >> 12)) & 4095];
+  const bool hit = e.serial == g_flush_serial && e.data == data && e.size == size;
+  if (g_interval_memo_gate.Answered(hit)) [[unlikely]] {
+    static bool logged = false;
+    if (!logged) {
+      logged = true;
+      RGPU_INFO("[renut] renut_interval_memo_gate: the interval memo answered {} of {} small ranges: hashed straight "
+                "away while it is so", g_interval_memo_gate.last_hits(), IntervalMemoGate::kWindow);
+    }
+  }
+  return ExactHash(data, size);
+}
+
 uint64_t ExactHash(const void *data, size_t size) {
   const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
   IntervalHash &e = g_interval_hashes[(k ^ (k >> 12)) & 4095];
@@ -3016,7 +3048,7 @@ bool SameAsProven(const u8 *data, size_t size, uint64_t proven, uint64_t hash) {
   const u32 offset = on && size && proven != UINT64_MAX && banjo::renut_gpu::StoreCardsOn() ? PhysicalOf(data)
                                                                                             : UINT32_MAX;
   if (offset == UINT32_MAX || size > 0x20000000u - offset || size < 8192)
-    return ExactHash(data, size) == hash;
+    return (size < 8192 ? SmallExactHash(data, size) : ExactHash(data, size)) == hash;  // port 760
   const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
   PageHashed &e = g_page_hashed[(k ^ (k >> 13)) & 8191];
   const u32 first = offset >> 12, last = u32((uint64_t(offset) + size - 1) >> 12);

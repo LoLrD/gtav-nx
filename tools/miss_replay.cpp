@@ -6,12 +6,15 @@
 //   miss_replay TRACE.bin [TRACE.bin ...] --sets SETS [--ways 6] [--memory 160] [--l2 21] [--window 16] [--snoop 40] [--fills 10] [--far 8] [--jobs 16] [--loads SITE,SITE,...] [--drop THREAD,...]
 //       a line a set: name, all cycles, the lines from the memory, and each thread's: cycles, those it waited for loads, for prefetches, its prefetches
 //   miss_replay TRACE.bin [TRACE.bin ...] --sets SETS --census SITES OUT           the first set's waits, as the live census writes them
+//   in --serve also "mine|WAITS|OUT": WAITS names sites that wait (a number each); OUT gets what told their addresses beforehand:
+//       "<waiting site> <earlier site> a|v <distance> <of 1000 waits> <accesses earlier>" (a: from its address, v: from the word it got)
 //   miss_replay TRACE.bin [TRACE.bin ...] --serve        the traces stay loaded: sets on the standard input, then a line "go" (their
 //       lines, then "done") or "census|SITES|OUT" (the first set's), again and again (tools/prefetch_tune.py)
 //
 // SETS: "set NAME" and then its rules, a line each, as app/src/cpu/hot/prefetch_ahead.txt has them but with the site's number of
 // the trace for the address: "<site> lines 64 128f", "<site> ahead 128", "<site> list <link> ...", "<site> array <step> ...", "<site> via <step> <field> ...", "<site> path2 <step> <f1> <f2> ...", path3,
-// "<site> log <visits> <bits> ..." (what came that many visits later the last time), "<site> logat ..." (the same of the addresses themselves).
+// "<site> log <visits> <bits> ..." (what came that many visits later the last time), "<site> logat ..." (the same of the addresses themselves),
+// "<site> rel <step> ..." (pgr4-nx: a word that is added to a base before it is an address: --rel FILE says where that address is used).
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -20,6 +23,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "cpu/miss_model.h"
@@ -30,7 +34,7 @@ struct Access {
   uint32_t ea, value, what;  // what: the site (20 bits), 1 << 20 a store, 2 << 20 the game's own prefetch, the thread << 24
 };
 struct Rule {
-  enum Kind { kLines, kAhead, kList, kLog, kLogAt, kArray, kVia } kind;  // kVia: path2 and path3 too, with more fields
+  enum Kind { kLines, kAhead, kList, kLog, kLogAt, kArray, kVia, kRel } kind;  // kVia: path2 and path3 too, with more fields
   int step = 0;
   std::vector<int> fields;
   int bits = 0;       // kLog, kLogAt: of its 2^bits words (step: how many visits ahead)
@@ -117,10 +121,80 @@ struct Result {
   uint64_t fetched = 0, accesses[256]{}, cycles[256]{}, waited[256]{}, prefetch_waited[256]{}, prefetches[256]{};
 };
 
+// pgr4-nx (2026-12-13, the user: "come up with some more rules"): what told the address of a wait beforehand. Each thread's
+// last accesses are kept; at a wait of one of the asked sites the distance from each of them to the missing address is counted,
+// from its own address and from the word it loaded. A distance that comes again and again is a rule: "ahead" or "lines" at that
+// earlier place, in another function as a rule, where the object was touched or its pointer read long before.
+struct Mine {
+  struct Seen {
+    uint32_t count = 0;
+    uint64_t lead = 0;
+  };
+  struct Wait {
+    uint32_t n = 0, samples = 0, all = 0;  // this trace's waits and samples; all traces' samples
+    std::unordered_map<uint64_t, Seen> by;  // the earlier site (20 bits), which kind, the distance
+  };
+  static constexpr uint32_t kBack = 1024, kSamples = 384;
+  std::unordered_map<uint32_t, Wait> waits;
+  struct Ring {
+    std::vector<uint32_t> ea = std::vector<uint32_t>(kBack), value = std::vector<uint32_t>(kBack), site = std::vector<uint32_t>(kBack);
+    uint32_t n = 0;
+  };
+  std::unique_ptr<Ring> rings[256];
+  std::vector<uint32_t> mark;  // by site: the last wait that met it, so only its latest access counts
+  uint32_t stamp = 0;
+
+  void Access(uint32_t th, uint32_t site, uint32_t ea, uint32_t value) {
+    if (!rings[th]) rings[th] = std::make_unique<Ring>();
+    Ring& r = *rings[th];
+    const uint32_t k = r.n++ & (kBack - 1);
+    r.ea[k] = ea, r.value[k] = value, r.site[k] = site;
+  }
+  void Late(uint32_t th, uint32_t site, uint32_t ea) {
+    const auto it = waits.find(site);
+    if (it == waits.end() || !rings[th]) return;
+    Wait& w = it->second;
+    if (w.samples >= kSamples || (w.n++ & 3) != 0) return;  // every fourth, so the samples are not all of one moment
+    ++w.samples;
+    ++w.all;
+    ++stamp;
+    const Ring& r = *rings[th];
+    for (uint32_t back = 1; back <= std::min(r.n, kBack); ++back) {
+      const uint32_t k = (r.n - back) & (kBack - 1), from = r.site[k];
+      if (from >= mark.size()) mark.resize(from + 4096);
+      if (mark[from] == stamp) continue;
+      mark[from] = stamp;
+      if (back < 12) continue;  // too late to help
+      const auto Add = [&](uint32_t at, uint64_t kind) {
+        const int32_t d = int32_t(ea - at);
+        if (d <= -65000 || d >= 65000) return;
+        Seen& s = w.by[uint64_t(from) << 32 | kind << 31 | uint32_t(d + 65536)];
+        ++s.count;
+        s.lead += back;
+      };
+      Add(r.ea[k], 0);
+      if (r.value[k] >= 0x10000u) Add(r.value[k], 1);
+    }
+    if ((w.all & 31) == 0) std::erase_if(w.by, [&](const auto& x) { return x.second.count * 12 < w.all; });
+  }
+};
+
 static bool g_drop[256];               // threads left out (--drop): those that never wait, for a faster search
 static std::vector<uint8_t> g_loads;  // by site: a store that is a load now (--loads: tools/silent_stores.py's)
 
-static void Run(const std::vector<Access>& trace, const Values& values, uint32_t sites, const Set& set, int ways, Result& out, std::vector<Site>* census) {
+// pgr4-nx (2026-12-13, the user: "improve the rule finder based on this game specifically"): the words that are no pointers but
+// become one when a base is added (Project Gotham Racing 4's audio graph: each node's inputs are offsets into its block). --rel:
+// a line each, "<site of the word's load> <site of the first access through the sum> <its displacement> <the word's shift>"
+// (tools/prefetch_ahead.py, relative()). The game has the base in a register when it loads the word; here it comes from the
+// address the access has.
+struct Relative {
+  uint32_t use = 0;
+  int disp = 0, shift = 0;
+};
+static std::vector<Relative> g_relative;              // by the word's site
+static std::vector<std::vector<uint32_t>> g_used_by;  // by the access's site: the words'
+
+static void Run(const std::vector<Access>& trace, const Values& values, uint32_t sites, const Set& set, int ways, Result& out, std::vector<Site>* census, Mine* mine = nullptr) {
   std::vector<std::vector<const Rule*>> at(sites + 1);
   for (const auto& r : set.rules)
     if (r.first <= sites) at[r.first].push_back(&r.second);
@@ -136,6 +210,12 @@ static void Run(const std::vector<Access>& trace, const Values& values, uint32_t
     Stride writes, reads;
   };
   std::vector<Log> logs(set.rules.size());
+  struct Word {  // a relative word just loaded
+    uint32_t ea = 0, value = 0;
+    uint8_t thread = 0;
+    bool on = false;
+  };
+  std::vector<Word> words(g_relative.size());
   uint32_t room = 0x10000000u;
   for (size_t k = 0; k < set.rules.size(); ++k)
     if (const Rule& r = set.rules[k].second; r.kind == Rule::kLog || r.kind == Rule::kLogAt) {
@@ -173,8 +253,22 @@ static void Run(const std::vector<Access>& trace, const Values& values, uint32_t
     };
     for (const Rule* r : at[site])
       if (r->kind == Rule::kAhead) Ask(*r, a.ea, 0);
+    if (site < g_used_by.size())
+      for (const uint32_t from : g_used_by[site]) {
+        Word& w = words[from];
+        if (!w.on || w.thread != th) continue;
+        w.on = false;
+        const Relative& q = g_relative[from];
+        const uint32_t p = a.ea - uint32_t(q.disp), base = p - (w.value << q.shift);
+        if (census && p >= 0x10000u) g.pointers.Add(p, t.now, from);
+        for (const Rule* r : at[from])
+          if (r->kind == Rule::kRel && ((w.ea ^ (w.ea + uint32_t(r->step))) >> 12) == 0) {
+            const uint64_t when = Read(w.ea + uint32_t(r->step), 0);
+            Ask(*r, base + (values.Get(w.ea + uint32_t(r->step), uint32_t(i)) << q.shift), when);
+          }
+      }
     for (const Rule* r : at[site])
-      if (r->kind >= Rule::kArray && ((a.ea ^ (a.ea + uint32_t(r->step))) >> 12) == 0) {
+      if ((r->kind == Rule::kArray || r->kind == Rule::kVia) && ((a.ea ^ (a.ea + uint32_t(r->step))) >> 12) == 0) {
         uint64_t when = Read(a.ea + uint32_t(r->step), 0);
         uint32_t p = values.Get(a.ea + uint32_t(r->step), uint32_t(i));
         bool there = true;
@@ -234,6 +328,10 @@ static void Run(const std::vector<Access>& trace, const Values& values, uint32_t
       }
     }
     const bool late = !store && t.IsLate(x.ready);
+    if (mine) {
+      if (late) mine->Late(th, site, a.ea);
+      mine->Access(th, site, a.ea, a.value);
+    }
     if (census) {
       Site& s = (*census)[site];
       ++s.n;
@@ -246,6 +344,7 @@ static void Run(const std::vector<Access>& trace, const Values& values, uint32_t
     } else if (late) {
       t.Wait(x.ready, {site, {}});
     }
+    if (site < words.size() && g_relative[site].use) words[site] = {a.ea, a.value, uint8_t(th), true};
     if (!a.value) continue;
     if (late) t.Pointer(a.value);
     for (const Rule* r : at[site]) {
@@ -299,7 +398,7 @@ static std::vector<Set> ReadSets(std::FILE* f, std::vector<std::string>* order) 
   std::vector<Set> sets;
   static char line[1 << 16];
   while (std::fgets(line, sizeof line, f)) {
-    if (order && !std::strncmp(line, "census|", 7)) {
+    if (order && (!std::strncmp(line, "census|", 7) || !std::strncmp(line, "mine|", 5))) {
       line[std::strcspn(line, "\r\n")] = 0;
       for (char* p = std::strtok(line, "|"); p; p = std::strtok(nullptr, "|")) order->push_back(p);
       break;
@@ -318,7 +417,7 @@ static std::vector<Set> ReadSets(std::FILE* f, std::vector<std::string>* order) 
     }
     if (sets.empty()) sets.push_back({"rules", {}});
     const std::string k = w.size() > 1 ? w[1] : "";
-    Rule r{k == "lines" ? Rule::kLines : k == "ahead" ? Rule::kAhead : k == "list" ? Rule::kList : k == "array" ? Rule::kArray : k == "log" ? Rule::kLog : k == "logat" ? Rule::kLogAt : Rule::kVia};
+    Rule r{k == "lines" ? Rule::kLines : k == "ahead" ? Rule::kAhead : k == "list" ? Rule::kList : k == "array" ? Rule::kArray : k == "log" ? Rule::kLog : k == "logat" ? Rule::kLogAt : k == "rel" ? Rule::kRel : Rule::kVia};
     size_t x = 2;
     if (r.kind >= Rule::kList) r.step = std::atoi(w.at(x++));
     if (r.kind == Rule::kLog || r.kind == Rule::kLogAt) {
@@ -352,6 +451,21 @@ int main(int argc, char** argv) {
         if (g_loads.size() <= site) g_loads.resize(site + 1);
         g_loads[site] = 1;
       }
+    }
+    else if (a == "--rel") {
+      std::FILE* f = std::fopen(argv[++k], "r");
+      if (!f) return std::fprintf(stderr, "no %s\n", argv[k]), 1;
+      unsigned from, use;
+      for (Relative r; std::fscanf(f, "%u %u %d %d", &from, &use, &r.disp, &r.shift) == 4;) {
+        if (!from || !use || from >= 1u << 20 || use >= 1u << 20 || r.shift < 0 || r.shift > 31) return std::fprintf(stderr, "%s: not a relative word: %u %u %d %d\n", argv[k], from, use, r.disp, r.shift), 1;
+        if (from < g_relative.size() && g_relative[from].use) continue;  // once a word
+        r.use = use;
+        if (g_relative.size() <= from) g_relative.resize(from + 1);
+        if (g_used_by.size() <= use) g_used_by.resize(use + 1);
+        g_relative[from] = r;
+        g_used_by[use].push_back(from);
+      }
+      std::fclose(f);
     }
     else if (a == "--ways") ways = std::atoi(argv[++k]);
     else if (a == "--memory") kMemoryCycles = uint64_t(std::atoi(argv[++k]));
@@ -422,6 +536,28 @@ int main(int argc, char** argv) {
     std::fclose(f);
     return 0;
   };
+  const auto Dig = [&](const char* asked, const char* path) {
+    Mine m;
+    if (std::FILE* f = std::fopen(asked, "r")) {
+      for (unsigned s; std::fscanf(f, "%u", &s) == 1;) m.waits[s];
+      std::fclose(f);
+    }
+    Result r;
+    for (size_t k = 0; k < in.size(); ++k) {
+      for (auto& q : m.rings) q.reset();
+      for (auto& [site, w] : m.waits) w.n = w.samples = 0;  // each trace its share
+      Run(in[k], values[k], sites, sets.at(0), ways, r, nullptr, &m);
+    }
+    std::FILE* f = std::fopen(path, "w");
+    if (!f) return 1;
+    for (const auto& [site, w] : m.waits)
+      for (const auto& [key, s] : w.by)
+        if (w.all >= 24 && s.count * 5 >= w.all)
+          std::fprintf(f, "%u %u %c %d %u %llu\n", site, uint32_t(key >> 32), key >> 31 & 1 ? 'v' : 'a', int(uint32_t(key) & 0x7FFFFFFF) - 65536,
+                       s.count * 1000 / w.all, (unsigned long long)(s.lead / s.count));
+    std::fclose(f);
+    return 0;
+  };
   const auto Score = [&] {
     std::vector<Result> out(sets.size());
     std::atomic<size_t> next{0};
@@ -457,6 +593,9 @@ int main(int argc, char** argv) {
     sets = ReadSets(stdin, &order);
     if (order.empty()) return 0;  // the input ended
     if (order[0] == "go") Score();
+    else if (order[0] == "mine" && order.size() == 3 && !sets.empty()) {
+      if (Dig(order[1].c_str(), order[2].c_str())) std::puts("failed");
+    }
     else if (order.size() != 3 || sets.empty() || Census(order[1].c_str(), order[2].c_str())) std::puts("failed");
     std::puts("done");
     std::fflush(stdout);

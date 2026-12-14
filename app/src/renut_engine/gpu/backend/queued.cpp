@@ -1834,6 +1834,7 @@ struct DeltaChain {
   bool verify = false;        // pgr4-nx (2026-12-10): DeltasVerifyOn() (latched: init-only), set at the rebase
   bool blind = false;            // pgr4-nx (2026-12-10, A/B 596): MarkedDelta's #45, set at the rebase
   bool groups_compared = true;   // pgr4-nx (2026-12-10, A/B 597): MarkedDelta's #5, set at the rebase
+  bool fallback_groups = false;  // port 759: the same in the compare without marks, set at the rebase
   bool kick_notes = false;       // pgr4-nx (2026-12-10): SasrtKickNotesOn() (latched: init-only), set at the rebase
   bool next_delta_prefetch = false;  // pgr4-nx (2026-12-10, A/B 601): QueueDraw's end, set at the rebase
   uint64_t deltas = 0, rebases = 0, bytes = 0, chunks = 0, groups = 0;  // the 10 s report's
@@ -2914,8 +2915,8 @@ bool StackHeadersFastKey() {
 // (compared at every delta from the start: PGR4's "0x2F80"); pgr4-nx's 0x2F80 is not built in here.
 REXCVAR_DEFINE_BOOL(renut_marks_learn, false, "Renut",
                     "Renut's renderer: a chunk the marks' sparse check finds changed with no mark is compared at every "
-                    "delta from then on, so the marked compare (ssasr_renut_host50 #2) stays on (past 8 such chunks it "
-                    "goes off as before). Off: one change with no mark turns the marked compare off for the run, as "
+                    "delta from then on, so the marked compare (ssasr_renut_host50 #2) stays on (past "
+                    "renut_marks_learn_most such chunks it goes off as before). Off: one change with no mark turns the marked compare off for the run, as "
                     "before; a game's known unmarked chunks go in ssasr_renut_host50_always_compare. In-run A/B 593")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 bool MarksLearnOn() {
@@ -2976,7 +2977,30 @@ bool NextDeltaPrefetchKey() {
 // (pgr4-nx pre-learns PGR4's +0x2F80 here; the base learns nothing ahead: ssasr_renut_host50_always_compare names such
 // chunks per game.)
 uint64_t g_marks_learned = 0;  // under the chain's lock: touch bits compared at every marked delta
-constexpr int kMarksLearnedMost = 8;
+// Port 759 (NFSMW-Renut, StevensND, 2026-12-11): it was 8, and the game that writes a ninth lost the marked compare for the
+// whole run without a word anyone would see: NFSMW writes 10 (Heritage's start 28.1 fps; 29.0 with all of them
+// compared). Each learned chunk is one more line compared a draw, all of them fewer than the 40-odd of the compare without
+// marks. The warning has the list to put in the game's toml, where they are compared from the first draw.
+REXCVAR_DEFINE_INT32(renut_marks_learn_most, 16, "Renut",
+                     "Renut's renderer: with renut_marks_learn, the most device chunks learned before the marked compare "
+                     "goes off for the run. The log's list goes in ssasr_renut_host50_always_compare")
+    .range(1, 40)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 759 (the same, ff59b489): the compare without marks (the marks off, failed, or a game whose own D3D sets none) took
+// every dirty constant group whole. NFSMW's D3D marks far more than it changes: 76 groups a delta, 2.1 of them new;
+// compared, 5,064 -> 340 bytes a draw and its render thread 46 -> 36 ms a frame. MarkedDelta has compared them since
+// ssasr's #5; now this path does too, under the same choice (DeltaChain::groups_compared), and keeps the shadow's groups.
+// A value set and set back around a draw outside the chain needs nothing here: after one the render thread compares every
+// group with what it pushed last (draw.cpp, 'tracked').
+REXCVAR_DEFINE_BOOL(renut_fallback_groups_compared, true, "Renut",
+                    "Renut's renderer: a delta made without the marks takes the dirty float constant groups that differ "
+                    "from the last delta's only, as the marked one does (ssasr_renut_host50 #5). The same pixels. false: "
+                    "every dirty group, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool FallbackGroupsKey() {
+  static const bool on = REXCVAR_GET(renut_fallback_groups_compared);
+  return on;
+}
 // ssasr-nx (2026-11-27, batch 5): at a rebase (the shadow is about to be the whole device again): H32 the shadow's
 // place (see DeltaChain::shadow; the device's L1 set of each line known from its host address), and the drawing
 // device's slot for H2/H3 (the setters' tags kept out of it) and H31 (a new mark asks for its shadow line).
@@ -3230,11 +3254,14 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
   g_marks_learned |= uint64_t(1) << bit;
   g_delta.learned = g_marks_learned;  // (the chain's copy: under its lock, as this)
   const int learned = std::popcount(g_marks_learned);
+  static const int most = REXCVAR_GET(renut_marks_learn_most);
   RGPU_WARN("[renut] renut_marks_learn: device chunk +{} (0x{:X}) changed with no mark (marks {:016X}): compared at "
-            "every marked delta from now on ({} chunks learned){}",
-            kTouchBit.at[bit], kTouchBit.at[bit], marks, learned,
-            learned > kMarksLearnedMost ? "; too many: the marked compare is off for the rest of the run" : "");
-  if (learned > kMarksLearnedMost)
+            "every marked delta from now on ({} chunks learned of {}){}. For the game's toml: "
+            "ssasr_renut_host50_always_compare = \"{}\"",
+            kTouchBit.at[bit], kTouchBit.at[bit], marks, learned, most,
+            learned > most ? "; too many: the marked compare is off for the rest of the run" : "",
+            marked_compare::ListText(AlwaysCompareBits() | g_marks_learned, kTouchBit.at));
+  if (learned > most)
     ::ssasr::host50::g_marks_failed.store(true, std::memory_order_relaxed);
 }
 
@@ -4004,6 +4031,7 @@ void LayoutGuardInit() {
     c.blind = ::ssasr::host50::On(45) || (MarksBlindTakeKey() && banjo::renut_gpu::g_ab_off_plain != 596);
     c.groups_compared =
         ::ssasr::host50::On(5) && !(GroupsUncomparedKey() && banjo::renut_gpu::g_ab_off_plain != 597);
+    c.fallback_groups = c.groups_compared && FallbackGroupsKey();  // port 759
     c.out_prefetch = ::ssasr::host50::On(::ssasr::host50::N(16)) &&
                      !(DeltaOutPrefetchOffKey() && banjo::renut_gpu::g_ab_off_plain != 594);  // pgr4-nx (A/B 594)
     if (staging) {  // (the thread batch T1: the worker places the shadow and copies the device in)
@@ -4025,11 +4053,21 @@ void LayoutGuardInit() {
   } else if (staging) {
     CompareAllStage(device, bytes, capture);  // ssasr-nx (the thread batch T1)
   } else {
-    const uint64_t vs = c.vs | uint64_t(device->m_Pending[0]);
-    const uint64_t ps = c.ps | uint64_t(device->m_Pending[1]);
+    uint64_t vs = c.vs | uint64_t(device->m_Pending[0]);
+    uint64_t ps = c.ps | uint64_t(device->m_Pending[1]);
     c.vs = c.ps = 0;
     for (auto &mask : device->m_Pending)
       mask = 0;
+    if (c.fallback_groups) {  // port 759: only the groups that differ from the shadow's, which follows them
+      const bool neon_groups = NeonCompareOn();
+      vs = ChangedGroups(vs, bytes, c.shadow, kDeltaVertexF, neon_groups);
+      ps = ChangedGroups(ps, bytes, c.shadow, kDeltaPixelF, neon_groups);
+      for (const auto [changed, base] : {std::pair{vs, kDeltaVertexF}, std::pair{ps, kDeltaPixelF}})
+        for (uint64_t m = changed; m; m &= m - 1) {
+          const u32 at = base + (63 - u32(std::countr_zero(m))) * kDeltaUnitBytes;
+          std::memcpy(c.shadow + at, bytes + at, kDeltaUnitBytes);
+        }
+    }
     std::vector<u8> &out = capture->state;
     // bangaio-nx (2026-10-29, banjo_renut_small_captures): into the chain's scratch, copied into the capture at its size
     // below; off, into the capture's own storage at its greatest size.
