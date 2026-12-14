@@ -305,6 +305,8 @@ void D3DDevice_EndIndexedVertices_hook(u32 device) {
   const bool flush = ::rex::LatchedFlag(flush_latch, [&] { return bool(REXCVAR_GET(dmc_end_vertices_flush)); });
   if (flush && d && !DeferredJoinable(device))
     FlushDeferredVertices(device);
+  else
+    CloseDeferredVertices(device);
 }
 
 // void D3DDevice_SetTexture(D3DDevice*, DWORD Sampler, D3DBaseTexture*,

@@ -815,12 +815,16 @@ private:
   std::mutex fallback_;
 };
 
+thread_local char t_deferred_owner;
+
 struct DeferredDraw {
   DrawCapture *capture = nullptr;  // owned (g_capture_pool)
   const u8 *scratch = nullptr;
   u32 bytes = 0;
   const u8 *index_scratch = nullptr;
   u32 index_bytes = 0;
+  const char *owner = nullptr;
+  bool open = true;
   u32 merged = 0;
   u32 last_primitive = 0;
   u32 last_count = 0;
@@ -4494,7 +4498,7 @@ void QueueWaitingLocked(u32 device_va, bool chain_held) {
   {
     std::lock_guard lock(g_deferred_mutex);
     auto it = g_deferred.find(device_va);
-    if (it == g_deferred.end())
+    if (it == g_deferred.end() || (it->second.open && it->second.owner != &t_deferred_owner))
       return;
     deferred = std::move(it->second);
     g_deferred.erase(it);
@@ -4543,6 +4547,7 @@ bool JoinWaitingLocked(u32 device_va, const DrawCall &call, const DrawCapture *j
   waiting.last_count = call.count;
   waiting.scratch = scratch;
   waiting.bytes = bytes;
+  waiting.open = true;
   return true;
 }
 
@@ -4612,7 +4617,7 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
       std::lock_guard lock(g_deferred_mutex);
       if (!g_deferred.count(device_va))
         DeferredOf(device_va).fetch_add(1, std::memory_order_acq_rel);  // blur-nx (2026-11-17)
-      g_deferred[device_va] = {capture, scratch, bytes, index_scratch, index_bytes};
+      g_deferred[device_va] = {capture, scratch, bytes, index_scratch, index_bytes, &t_deferred_owner};
       g_deferred_count.store(g_deferred.size(), std::memory_order_release);
       g_delta.deferred_device = device_va;  // blur-nx (2026-11-13, #51): cleared when FlushDeferredVertices queues it
       return;
@@ -4640,8 +4645,14 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
     DeferredOf(device_va).fetch_add(1, std::memory_order_acq_rel);  // blur-nx (2026-11-17)
   DeferredDraw &slot = g_deferred[device_va];
   g_capture_pool.Give(slot.capture);  // one not flushed (the original replaced it the same way)
-  slot = {capture, scratch, bytes, index_scratch, index_bytes};
+  slot = {capture, scratch, bytes, index_scratch, index_bytes, &t_deferred_owner};
   g_deferred_count.store(g_deferred.size(), std::memory_order_release);
+}
+
+void CloseDeferredVertices(u32 device_va) {
+  std::lock_guard lock(g_deferred_mutex);
+  if (g_deferred.count(device_va))
+    g_deferred[device_va].open = false;
 }
 
 bool DeferredJoinable(u32 device_va) {
