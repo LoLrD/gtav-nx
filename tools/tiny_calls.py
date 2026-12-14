@@ -38,7 +38,9 @@ CALL = re.compile(r'(?<![\w:.])(__imp__)?(sub_[0-9A-F]{8})\(ctx, base\);')
 LEVELS = 'KeRaiseIrqlToDpcLevel KfLowerIrql'.split()
 LEVEL = re.compile(r'(?<![\w:.])__imp__(%s)\(ctx, base\);' % '|'.join(LEVELS))
 TINY = re.compile(r'\bREX_TINY\((\w+)\)\(ctx, base\);')        # (whatever an earlier version put there)
-NOT = re.compile(r'\bstatic\b|thread_local|REX_CALL_INDIRECT|REX_PROMOTED|ppc_trap|REX_LOOP|switch \(|setjmp|longjmp|REX_GUEST_CAS|REX_INTERLOCKED|REX_SYNC|REX_QUERY')
+# (REX_INL, from pgr3-nx, 2026-12-14: a last call that tools/inline_leaves.py made the callee's own text, inl_sub_..., which only the
+# generated files define: a copy's tiny_sub_... that named it did not compile)
+NOT = re.compile(r'\bREX_INL\(|\bstatic\b|thread_local|REX_CALL_INDIRECT|REX_PROMOTED|ppc_trap|REX_LOOP|switch \(|setjmp|longjmp|REX_GUEST_CAS|REX_INTERLOCKED|REX_SYNC|REX_QUERY')
 INSN = re.compile(r'^\t// [a-z]')
 
 

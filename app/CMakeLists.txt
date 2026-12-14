@@ -226,6 +226,7 @@ if(RENUT_CARD_DIRECT)
 endif()
 # Batch 4 (2026-12-14; docs/game-code-ideas.md, ideas 231 on):
 #   - RENUT_CARD_BIT_TEST (234, 247): a store's card test is its address's sign bit. OFF: the compare with 0x7F000000.
+#   - RENUT_CARD_STRAIGHT (262): no test in front of a store's card. OFF: 234's, or the compare.
 #   - RENUT_QUIET_CARDS (245; Switch): a card that has to be cleared, one assembly routine that keeps every register
 #     (sdk/src/core/quiet_calls_switch.cpp). OFF: seven instructions at each store.
 #   - RENUT_INDIRECT_SHARED (244, 246, 248; Switch): calls through pointers with one call a site, the rest shared, and 2,048
@@ -238,6 +239,14 @@ endif()
 option(RENUT_CARD_BIT_TEST "Store cards: the test is the address's sign bit (exact but for the device registers' window)" ON)
 if(RENUT_CARD_BIT_TEST)
     add_compile_definitions(REX_CARD_BIT_TEST)
+endif()
+option(RENUT_CARD_STRAIGHT "Store cards: no test of the address, the card itself is looked at (exact; game-code idea 262)" ON)
+if(RENUT_CARD_STRAIGHT)
+    add_compile_definitions(REX_CARD_STRAIGHT)
+endif()
+option(RENUT_VRSQRTEFP_MULX "Switch: vrsqrtefp's zero and infinity by FMULX, no selection (the same bits; game-code idea 266)" ON)
+if(NOT RENUT_VRSQRTEFP_MULX)
+    add_compile_definitions(REX_VRSQRTEFP_SELECT)
 endif()
 option(RENUT_QUIET_CARDS "Switch: cards cleared by one assembly routine that keeps every register (exact)" ON)
 if(RENUT_QUIET_CARDS)

@@ -283,6 +283,7 @@ BlockDiscoveryResult discoverBlocks(
  */
 std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAddr,
                                          const CodeRegion& containingRegion, uint32_t funcStart,
-                                         uint32_t funcEnd);
+                                         uint32_t funcEnd,
+                                         const std::unordered_set<uint32_t>* knownFunctions = nullptr);  // port 769
 
 }  // namespace rex::codegen

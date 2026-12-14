@@ -566,6 +566,8 @@ def main():
     # renut-ultimate (2026-12-14, game-code idea 254): the copies' calls of tiny functions as those functions' own text, which is
     # final by now (RENUT_TINY_CALLS=0: none).
     run(tool('tiny_calls.py'), '--gen', gen)
+    # renut-ultimate (2026-12-14, port 772): a Direct3D function the game links whose hook the port has to bind itself. Warns, never stops.
+    run(tool('unhooked_d3d_check.py'), '--gen', gen)
     config = open(os.path.join(APP, 'renut_config.toml'), encoding='utf-8').read()
     extras = [name for key, name in (('non_volatile_as_local', 'non-volatile locals'), ('non_argument_as_local', 'non-argument locals'),
                                      ('fp_mode_lookahead', 'fp mode lookahead'), ('div_inline', 'CPU rounds 1-3'))

@@ -39,3 +39,4 @@ REXCVAR_DECLARE(uint32_t, max_blocks_per_function);
 
 // Port 586
 REXCVAR_DECLARE(bool, codegen_switch_bound_straight_line);
+REXCVAR_DECLARE(bool, codegen_jump_table_exact);  // port 769

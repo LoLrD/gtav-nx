@@ -147,9 +147,13 @@ struct WriteLog {
 #if !defined(BLUR_CARD_RUN_ALL_PAGES)
 [[gnu::always_inline]] inline void CardPage(uint8_t* base, uint32_t page) {
 #if defined(REX_CARD_BIT_TEST)  // game-code ideas 234 and 251: the short test and the shared routine, as the copies' own stores
+#if defined(REX_CARD_STRAIGHT)  // idea 262 (banjo_hot_card_runs.h): the card itself is the test
+  {
+#else
   if (page >= 0x80000u) {
+#endif
     uint8_t* const card = base + page;
-    if (*(volatile const uint8_t*)card) {
+    if (__builtin_expect(*(volatile const uint8_t*)card != 0, 0)) {
 #if defined(__SWITCH__) && defined(REX_QUIET_CARDS)
       __asm__ volatile("adr x17, 1f\n\tb RexQuietCardMark_%w0\n1:" : : "r"(page << 12), "m"(*(const unsigned char(*)[])base) : "x17");
 #else
@@ -189,9 +193,12 @@ struct WriteLog {
   const uint64_t end = uint64_t(addr) + len - 1;
   const uint32_t first = addr >> 12;
   const uint32_t last = end > 0xFFFFFFFFull ? 0xFFFFFu : uint32_t(end >> 12);
-  if (last - first <= 1) {
+  // Game-code idea 265 (2026-12-14): which way is the usual one is said here: GCC guessed even odds and put the first page's
+  // card at the function's far end in places (0.7 % of the game threads' samples on the Switch stood at the first instruction
+  // there). At most 4,096 bytes are on two pages at most: nothing to ask where the length is a constant.
+  if ((__builtin_constant_p(len) && len <= 4096) || __builtin_expect(last - first <= 1, 1)) {
     CardPage(base, first);
-    if (last != first) CardPage(base, last);
+    if (__builtin_expect(last != first, 0)) CardPage(base, last);
     return;
   }
   rex::memory::MarkStoreCardsAt(base, addr, len);

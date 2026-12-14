@@ -122,7 +122,10 @@ extern "C" void RexCardWindowStore(unsigned ea) noexcept;
 #endif
 #endif
 [[gnu::always_inline]] static inline void rex_card_direct_g_(uint8_t* base_, u32 ea) {
-#if defined(REX_CARD_BIT_TEST)  // game-code idea 234 (cpu/banjo_hot_card_runs.h says why)
+#if defined(REX_CARD_STRAIGHT)  // game-code idea 262 (cpu/banjo_hot_card_runs.h says why)
+  {
+    const uint64_t page = uint64_t(ea) >> 12;
+#elif defined(REX_CARD_BIT_TEST)  // game-code idea 234 (cpu/banjo_hot_card_runs.h says why)
   REX_CARD_WINDOW_CHECK(ea);
   if (int32_t(ea) < 0) {
     const uint64_t page = uint64_t(ea) >> 12;

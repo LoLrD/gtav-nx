@@ -122,6 +122,11 @@ REXCVAR_DEFINE_BOOL(xma_loop_count_guest_kept, true, "Audio",
                     "during the decode (a loop's exit) stays (f3-nx). false: the decode's snapshot always stored back "
                     "(the game's change undone)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 767 (2026-12-14, upstream ReXGlue SDK v0.15.0, its 7e3ecfa5 of 2026-12-07, with dwreckgg; BSD 3-Clause).
+REXCVAR_DEFINE_BOOL(xma_offset_past_end_swaps, true, "Audio",
+                    "XMA: a read offset at or past the end of the input buffer ends that buffer and goes on in the other "
+                    "one (upstream ReXGlue v0.15.0). false: the context stops with an error, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // blur-nx (2026-11-12, CPU batch 3; port 111): 24 filled in Blur's first race minute and answered 26 % of the frames; 256
 // answered 65 % (the XMA Decoder 15.2 -> 10.9 ms a frame, 23.84 -> 24.77 fps on the console, 0 differences in the sampled
 // verify). It is heap: the heap's room at the race's end was 834 MB with 24 and about 600 MB with 256 (Blur's texture
@@ -796,6 +801,9 @@ XmaContext::~XmaContext() {
     XmoStoreRelease(static_cast<XmoPcmStore*>(xmo_->chain));  // pgr4-nx (2026-12-10)
     rex::audio::xmo_opus::Destroy(xmo_->decoder);
     delete xmo_;
+  }
+  if (av_packet_) {
+    av_packet_free(&av_packet_);  // port 767 (upstream ReXGlue v0.15.0): with its 128 KB buffer
   }
   if (av_context_) {
     avcodec_free_context(&av_context_);
@@ -2159,6 +2167,19 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
 
   const uint32_t current_input_size = GetCurrentInputBufferSize(data);
   const uint32_t current_input_packet_count = current_input_size / kBytesPerPacket;
+
+  // Port 767: the buffer is used up. The swap moves the offset to the first frame of the other buffer, so this cannot repeat.
+  static const bool past_end_swaps = REXCVAR_GET(xma_offset_past_end_swaps);
+  if (past_end_swaps && data->input_buffer_read_offset >= size_t{current_input_size} * 8) {
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+      REXAPU_WARN("XmaContext {}: read offset {} at or past the end of input buffer {} ({} bytes): on to the other one", id(),
+                  static_cast<uint32_t>(data->input_buffer_read_offset), static_cast<uint32_t>(data->current_buffer),
+                  current_input_size);
+    }
+    SwapInputBuffer(data);
+    return;
+  }
 
   const int16_t packet_index = GetPacketNumber(current_input_size, data->input_buffer_read_offset);
 

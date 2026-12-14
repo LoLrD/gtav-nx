@@ -238,6 +238,9 @@ def main():
         start, best = (x[0] for x in rp.run([[], rules]))
         why, tried = {}, {}
         print('no rules: %.4g cycles' % start + ('; %d to begin with: %.2f %% of them gone' % (len(rules), 100 * (start - best) / start) if rules else ''))
+        if a.rounds <= 0:  # only judge the rules of --start on the last trace
+            rp.census(rules, a.sites, os.path.join(tmp, 'census.txt'))
+            S = mr.sites(os.path.join(tmp, 'census.txt'), a.gen, a.raw)
         for turn in range(a.rounds):
             path = os.path.join(tmp, 'census.txt')
             rp.census(rules, a.sites, path)

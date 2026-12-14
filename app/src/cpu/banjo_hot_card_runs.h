@@ -108,7 +108,16 @@ extern "C" void RexCardWindowStore(unsigned ea) noexcept;
 [[gnu::always_inline]] static inline void rex_card_direct_(uint8_t* base, u32 ea) {
   // The page as 64 bits (game-code idea 195): GCC keeps one shift for the compare (cmp w, #0x7f, lsl #12: no constant in a
   // register) and for both uses of the card; from ea itself it made the shift twice and 0x7EFFFFFF at each store.
-#if defined(REX_CARD_BIT_TEST)
+#if defined(REX_CARD_STRAIGHT)
+  // Game-code idea 262 (2026-12-14): no test in front, the card itself is the test: lsr, ldrb, cbnz in a straight line. The
+  // test was meant to spare most stores the card's load, but a game's heap lies in physical memory (Katamari: 76 % of the
+  // main thread's accesses at 0xA0000000 and up, 9 % in the image, sampled on the console), and GCC takes "below zero" for
+  // unlikely: the load and its branch stood at the function's far end, two taken branches and another line of code at nearly
+  // every store. Exact: the cards of all other pages are in the same committed megabyte, zero, and stay zero (a page below
+  // 0x7F000000 is never asked about), so nothing is marked there, as before. CMake RENUT_CARD_STRAIGHT=OFF: the tests below.
+  {
+    const uint64_t page = uint64_t(ea) >> 12;
+#elif defined(REX_CARD_BIT_TEST)
   // Game-code idea 234 (2026-12-14): the sign bit alone, one tbz where there were a shift and a compare in front of the
   // branch. Left out by it: 0x7F000000-0x7FFFFFFF, the device registers' window (its 16 MB alias physical memory). In the
   // recordings of two games (Beautiful Katamari, Project Gotham Racing 4: 130 million stores) not one goes there; a PC

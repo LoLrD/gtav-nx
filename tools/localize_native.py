@@ -653,7 +653,10 @@ HOT_INLINE_STATS = [0, 0]  # (members, their call sites)
 # lines: while one is over, the forced member with the most duplicated lines in it (its copies beyond the first times
 # its own inlined size) is kept out of line instead (called in the context form, compiled once). A member inlined once
 # is never taken out. Only an inlining decision (the statements are the same). RENUT_LOCALIZE_INLINED_CAP=0: no cap.
-INLINED_CAP = int(os.environ.get('RENUT_LOCALIZE_INLINED_CAP', '24000'))
+# Game-code idea 263 (2026-12-14): 11,000, was 24,000. The seven copies over 25,000 instructions (about 11,500 lines) spent 34 %
+# of their time at their own stack frame, where the others spend 5 to 10 % (console samples): the compiler runs out of
+# registers and even the memory's base is loaded again at each access. The copies below the cap do not change.
+INLINED_CAP = int(os.environ.get('RENUT_LOCALIZE_INLINED_CAP', '11000'))
 INLINED_CAP_STATS = [0, 0, 0, 0]  # (headers capped, members kept out of line, inlined lines before, after)
 _hot_entries = None
 

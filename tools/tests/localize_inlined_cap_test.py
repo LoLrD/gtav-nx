@@ -73,7 +73,7 @@ def check_header(path, cap):
 def main():
     bad = []
     t = open(os.path.join(ROOT, 'tools', 'localize_native.py'), encoding='utf-8').read()
-    for need in ("INLINED_CAP = int(os.environ.get('RENUT_LOCALIZE_INLINED_CAP', '24000'))",
+    for need in ("INLINED_CAP = int(os.environ.get('RENUT_LOCALIZE_INLINED_CAP', '11000'))",
                  "cands = [((mult[b] - 1) * sz(b), b) for b in mult if b in forced and mult[b] > 1]",
                  "if INLINED_CAP > 0 and forced:"):
         if need not in t:
@@ -85,7 +85,7 @@ def main():
         bad.append('the cap does not run between the last forced rule and the by-reference choice')
     # (The tool counts the generated functions' lines; a copy's body has more: its s.Hit counters and stop checks. The
     # check allows twice the cap in copy lines, which still catches the multiplying the cap is for.)
-    cap = 2 * int(os.environ.get('RENUT_LOCALIZE_INLINED_CAP', '24000'))
+    cap = 2 * int(os.environ.get('RENUT_LOCALIZE_INLINED_CAP', '11000'))
     heads = glob.glob(os.path.join(ROOT, 'app', 'generated', 'hot', 'n_*.h'))
     over = 0
     if heads and cap > 0:

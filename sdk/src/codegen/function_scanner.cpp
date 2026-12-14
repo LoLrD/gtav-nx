@@ -240,6 +240,7 @@ struct BoundsInfo {
   uint8_t indexReg = 0;
   uint32_t defaultTarget = 0;
   bool found = false;
+  bool fromCompare = false;  // port 768: the count is a compare's (exact); a mask's is only the most it can be
 };
 
 //=============================================================================
@@ -260,8 +261,9 @@ BoundsInfo scanForBounds(const FunctionScanner& scanner, guest_addr_t bctr_addre
       word = load_and_swap<u32>(p);
       return true;
     };
-    if (uint32_t cases = straightLineSwitchBound(read, static_cast<uint32_t>(bctr_address), 4, expected_index_reg, 64)) {
-      fresh.maxEntries = cases;
+    if (uint32_t cases = straightLineSwitchBound(read, static_cast<uint32_t>(bctr_address), 4, expected_index_reg, 64,
+                                                 &fresh.fromCompare)) {
+      fresh.maxEntries = fresh.fromCompare ? cases : std::min<uint32_t>(cases, REXCVAR_GET(max_jump_table_entries));
       fresh.indexReg = expected_index_reg;
       fresh.found = true;
     }
@@ -1344,8 +1346,8 @@ BoundsInfo scanForBounds(DecodedBinary& decoded, uint32_t bctrAddr, const CodeRe
       return true;
     };
     if (uint32_t cases =
-            straightLineSwitchBound(read, bctrAddr, scanLowerBound, expectedReg, backwardScanLimit)) {
-      result.maxEntries = cases;
+            straightLineSwitchBound(read, bctrAddr, scanLowerBound, expectedReg, backwardScanLimit, &result.fromCompare)) {
+      result.maxEntries = result.fromCompare ? cases : std::min<uint32_t>(cases, REXCVAR_GET(max_jump_table_entries));
       result.indexReg = expectedReg;
       result.found = true;
       REXCODEGEN_TRACE("scanForBounds: bctr=0x{:08X} r{} -> {} cases (straight line)", bctrAddr, expectedReg, cases);
@@ -1429,8 +1431,12 @@ BoundsInfo scanForBounds(DecodedBinary& decoded, uint32_t bctrAddr, const CodeRe
 //=============================================================================
 std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAddr,
                                          const CodeRegion& containingRegion, uint32_t funcStart,
-                                         uint32_t funcEnd) {
+                                         uint32_t funcEnd,
+                                         const std::unordered_set<uint32_t>* knownFunctions) {
   using namespace rex::codegen::ppc;
+
+  // Port 769 (2026-12-14, upstream ReXGlue v0.15.0: its 5f7e1d4b, with thorgny, 7d8175ef and ee8bbf4f; BSD 3-Clause).
+  const bool exactTables = REXCVAR_GET(codegen_jump_table_exact);
 
   // katamari-nx (2026-11-01): the block discovery's detector (its tables go to the function nodes the emission reads)
   // honours indirect_calls too; the scanner's method alone did not change the code.
@@ -1487,7 +1493,8 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
 
     // Find mtctr rX
     if (!foundMtctr) {
-      if (insn->opcode == Opcode::mtctr || insn->opcode == Opcode::mtspr) {
+      // Port 769: an mtspr left as one by the decoder writes another special register (XER, VRSAVE), not CTR.
+      if (insn->opcode == Opcode::mtctr || (!exactTables && insn->opcode == Opcode::mtspr)) {
         // mtctr is mtspr 9, rS
         ctrSourceReg = insn->XFX.RT;
         foundMtctr = true;
@@ -1612,7 +1619,10 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
         destReg = insn->XO.RT;
       }
 
-      if (destReg == indexReg) {
+      // Port 769: every instruction that writes the register, not the list above alone (extsb, ori, a call ...).
+      if (destReg == indexReg ||
+          (exactTables && indexReg < 32 &&
+           (rex::codegen::switch_bound::regWrites(static_cast<uint32_t>(insn->code)).gpr & (1u << indexReg)))) {
         writesToIndexReg = true;
 
         // Check for slwi pattern: if it matches, trace back; otherwise stop tracing
@@ -1767,8 +1777,21 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
       "detectJumpTable: bctr=0x{:08X} reading {} entries from table=0x{:08X} base=0x{:08X} type={}",
       bctrAddr, entryCount, tableAddr, baseAddr, static_cast<int>(tableType));
 
+  // Port 769: a table with no compare before it ends where its lowest target starts (a table in the code, followed by its
+  // first case) or where a known function starts.
+  const uint32_t entrySize = tableType == JumpTableType::kAbsolute ? 4u : tableType == JumpTableType::kShortOffset ? 2u : 1u;
+  uint32_t lowestTarget = 0xFFFFFFFFu;
+
   for (uint32_t i = 0; i < entryCount; i++) {
     uint32_t target = 0;
+
+    if (exactTables && !bounds.fromCompare) {
+      const uint32_t entryAddr = tableAddr + i * entrySize;
+      if (entryAddr >= lowestTarget || (i > 0 && knownFunctions && knownFunctions->count(entryAddr))) {
+        REXCODEGEN_TRACE("detectJumpTable: bctr=0x{:08X} table ends at entry {} (0x{:08X})", bctrAddr, i, entryAddr);
+        break;
+      }
+    }
 
     switch (tableType) {
       case JumpTableType::kAbsolute: {
@@ -1871,6 +1894,8 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
     }
 
     jt.targets.push_back(target);
+    if (target > tableAddr)
+      lowestTarget = std::min(lowestTarget, target);  // port 769
   }
 
   if (jt.targets.empty()) {
@@ -2013,7 +2038,7 @@ BlockDiscoveryResult discoverBlocks(
             }
           }
           if (!jt) {
-            jt = detectJumpTable(decoded, addr, containingRegion, entryPoint, funcEnd);
+            jt = detectJumpTable(decoded, addr, containingRegion, entryPoint, funcEnd, &knownFunctions);
           }
           if (jt) {
             REXCODEGEN_TRACE("discoverBlocks: detected jump table at bctr 0x{:08X} with {} targets",
