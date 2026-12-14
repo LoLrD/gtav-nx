@@ -18191,6 +18191,9 @@ inline void FastRenderState(const d3d::Device &dev, const u32 *booleans, u32 out
 // thread at 40-80 ms a frame while ~180 variants arrived). It now also holds renut_provisional_keep_ms. The pixels are
 // the same (the generic variant draws what its own does, at more GPU time), so only the swap to its own is up to that
 // late; a new generation (a pipeline released) still ends every answer at once.
+REXCVAR_DEFINE_BOOL(gtav_renut_pipeline_ways, true, "GTAV/Renut",
+                    "The fast path's pipeline cache in sets of four entries, the one used longest ago (in frames) given "
+                    "up, not two. The same pipelines, fewer keys made again. false: two");
 REXCVAR_DEFINE_INT32(renut_provisional_keep_ms, 250, "Renut",
                      "Renut's renderer: a draw whose own shader variant is still being built keeps the generic one this "
                      "many milliseconds before its pipeline is looked up again, instead of at every built pipeline. The "
@@ -20547,7 +20550,32 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     };
     FastPipeline *cp = &g_fast_pipelines[fp_index];
     bool hit = answers(*cp);
-    if (!hit && ::banjo::renut_gpu::DrawSwitchValue(::banjo::renut_gpu::kDsHbPipelineTwoWay, [] {  // pgr4-nx (A/B 548)
+    const bool ways = g_gtav_keys.pipeline_ways;
+    const uint8_t age_now = uint8_t(TextureFrameLocked());
+    if (!hit && ways) {
+      FastPipeline *const set = &g_fast_pipelines[fp_index & ~3u];
+      FastPipeline *given = same_inputs(*cp) || !cp->pipeline ? cp : nullptr;
+      for (u32 w = 1; w < 4 && !hit; ++w) {
+        FastPipeline &e = set[(fp_index + w) & 3u];
+        if (answers(e)) {
+          cp = &e;
+          hit = true;
+        } else if (!given && (same_inputs(e) || !e.pipeline)) {
+          given = &e;
+        }
+      }
+      if (!hit) {
+        if (!given) {
+          given = cp;
+          for (u32 w = 1; w < 4; ++w) {
+            FastPipeline &e = set[(fp_index + w) & 3u];
+            if (uint8_t(age_now - e.stamp) > uint8_t(age_now - given->stamp))
+              given = &e;
+          }
+        }
+        cp = given;
+      }
+    } else if (!hit && ::banjo::renut_gpu::DrawSwitchValue(::banjo::renut_gpu::kDsHbPipelineTwoWay, [] {  // pgr4-nx (A/B 548)
           return ::renut::gpu::host_batch::On(::renut::gpu::host_batch::kPipelineTwoWay);
         })) {
       FastPipeline &other = g_fast_pipelines[fp_index ^ 1u];
@@ -20561,7 +20589,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       }
     }
     FastPipeline &c = *cp;
-    c.stamp = ++g_fast_pipeline_stamp;
+    c.stamp = ways ? age_now : ++g_fast_pipeline_stamp;
     if (spec_stamps && (hit || same_inputs(c))) {  // pgr4-nx (A/B 559): the spec part agrees with this keep's answers
       c.spec_keep = &sk;
       c.spec_gen = sk.answers_gen;
@@ -31920,6 +31948,7 @@ void RefreshGtavRenderKeysLocked() {
   GtavRenderKeys &k = g_gtav_keys;
   k.spec_slots = REXCVAR_GET(gtav_renut_spec_slots);
   k.spec_slots_verify = k.spec_slots && REXCVAR_GET(gtav_renut_spec_slots_verify);
+  k.pipeline_ways = REXCVAR_GET(gtav_renut_pipeline_ways);
   k.cards = REXCVAR_GET(gtav_renut_cards_short) && CardGroupsOn() && !banjo::renut_gpu::StoreCardsVerifyOn();
   k.cards_verify = k.cards && REXCVAR_GET(gtav_renut_cards_short_verify);
 }
