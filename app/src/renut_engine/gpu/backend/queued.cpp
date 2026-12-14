@@ -224,6 +224,10 @@ REXCVAR_DEFINE_STRING(
     "joins: shaders that read their vertices through their inputs only, never the vertex index")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(gtav_renut_up_deltas_marked, true, "GTAV/Renut",
+                    "GTA V: a Begin*Vertices draw's delta compares the marked chunks only, as every other draw's, with "
+                    "the same sparse check, not every chunk of the device")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_marks_exact, true, "GTAV/Renut",
                     "GTA V: a draw compares only what the pending tags of the game's own device writes name: the fetch "
                     "constants (its sampler setter and its default texture reset) and the four blend controls "
@@ -4645,6 +4649,11 @@ void QueueWaitingLocked(u32 device_va, bool chain_held) {
     g_delta.deferred_device = 0;  // blur-nx (2026-11-13, #51): its delta queued; the chain is free for any device
 }
 
+bool UpDeltasMarkedOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_up_deltas_marked);
+  return on;
+}
+
 bool JoinWaitingLocked(u32 device_va, const DrawCall &call, const DrawCapture *joining, const u8 *scratch, u32 bytes) {
   if (g_delta.deferred_device != device_va || !EmptyDelta(joining))
     return false;
@@ -4725,7 +4734,7 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
         }
       }
       g_capture_big_next = true;  // ssasr-nx (batch 5 N23): under the chain's lock, read by CaptureDelta
-      g_capture_full_check = true;  // pgr4-nx (A/B 543): every read chunk compared
+      g_capture_full_check = !UpDeltasMarkedOn() || g_delta.verify;
       DrawCapture *capture = CaptureDelta(device_va, call);
       g_capture_big_next = false;
       g_capture_full_check = false;
