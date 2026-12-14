@@ -1050,8 +1050,19 @@ uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason, uint32_
   return result;
 }
 
+// Port 734: see threading.h.
+namespace {
+std::atomic<GuestWaitObserver> g_guest_wait_observer{nullptr};
+}  // namespace
+
+void SetGuestWaitObserver(GuestWaitObserver observer) {
+  g_guest_wait_observer.store(observer, std::memory_order_release);
+}
+
 u32 KeWaitForSingleObject_entry(mapped_void object_ptr, u32 wait_reason, u32 processor_mode,
                                 u32 alertable, mapped_u64 timeout_ptr) {
+  if (const GuestWaitObserver observer = g_guest_wait_observer.load(std::memory_order_relaxed)) [[unlikely]]
+    observer(object_ptr.guest_address());  // port 734
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
   // REXKRNL_IMPORT_TRACE("KeWaitForSingleObject", "obj={:#x} reason={} mode={} alertable={}
   // timeout={}",
@@ -1116,6 +1127,10 @@ u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_t
                                    mapped_u64 timeout_ptr, mapped_void wait_block_array_ptr) {
   rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   assert_true(wait_type <= 1);
+  if (const GuestWaitObserver observer = g_guest_wait_observer.load(std::memory_order_relaxed)) [[unlikely]] {
+    for (uint32_t n = 0; n < count && n < 64; n++)  // port 734 (64: the 360's MAXIMUM_WAIT_OBJECTS)
+      observer(uint32_t(objects_ptr[n]));
+  }
 
   // port 59 (2026-11-10, from LostOdysseyRecomp 299ac550): no heap allocation per call: up to 64 objects
   // (the 360's MAXIMUM_WAIT_OBJECTS) on the stack, more on the heap as before (newlib's malloc has one lock

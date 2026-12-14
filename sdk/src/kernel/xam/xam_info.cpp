@@ -11,6 +11,7 @@
 
 #include <cctype>
 #include <rex/cvar.h>
+#include <rex/system/xcontent.h>  // port 735: XLanguage
 #include <rex/filesystem.h>  // pgr3-nx: GetExecutableFolder (xam_relaunch_titles)
 #include <rex/kernel/xboxkrnl/threading.h>  // port 143: XamSwapDisc's event
 #include <rex/kernel/xam/module.h>
@@ -254,8 +255,38 @@ u32 XGetAVPack_entry() {
   return 6;
 }
 
+// Port 735 (ds2-nx 0.0.6, 8b23268, its issue 2): a game that picks its text language from the region too (Dark Souls
+// II: Japan 0x0101 always Japanese, Asia 0x01xx Korean and Chinese, Europe 0x02xx German, Italian, Polish, Russian)
+// stayed English in those languages with the region 0xFFFF. With xam_region_from_language the region follows
+// user_language: Japanese Japan, Korean and Chinese Asia, German, Italian, Polish and Russian Europe; English,
+// French, Spanish and Portuguese keep 0xFFFF, as before. Off by default: a console's region is its hardware's, and a
+// game may change more than its text by region (a PAL game's 50 Hz modes); a port whose game needs it turns it on.
+REXCVAR_DEFINE_BOOL(xam_region_from_language, false, "Kernel",
+                    "XGetGameRegion follows user_language (Japanese: Japan; Korean, Chinese: Asia; German, Italian, "
+                    "Polish, Russian: Europe; the rest 0xFFFF), for a game that picks its language by region "
+                    "(ds2-nx). false: 0xFFFF always, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 uint32_t xeXGetGameRegion() {
-  return 0xFFFFu;
+  static const bool by_language = REXCVAR_GET(xam_region_from_language);  // port 735
+  if (!by_language) {
+    return 0xFFFFu;
+  }
+  switch (static_cast<rex::system::XLanguage>(REXCVAR_GET(user_language))) {
+    case rex::system::XLanguage::kJapanese:
+      return 0x0101u;  // Japan
+    case rex::system::XLanguage::kKorean:
+    case rex::system::XLanguage::kTChinese:
+    case rex::system::XLanguage::kSChinese:
+      return 0x01FFu;  // Asia
+    case rex::system::XLanguage::kGerman:
+    case rex::system::XLanguage::kItalian:
+    case rex::system::XLanguage::kPolish:
+    case rex::system::XLanguage::kRussian:
+      return 0x02FEu;  // Europe
+    default:
+      return 0xFFFFu;
+  }
 }
 
 u32 XGetGameRegion_entry() {
