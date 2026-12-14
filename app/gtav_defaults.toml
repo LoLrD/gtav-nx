@@ -21,3 +21,4 @@ audio_xma_kick_wake_idle_only = true
 gtav_nr_lzx = true
 banjo_renut_deferred_chain = true
 banjo_renut_kept_targets = 48
+renut_groups_uncompared = true
