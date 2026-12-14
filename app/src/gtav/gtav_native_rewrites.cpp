@@ -27,6 +27,8 @@
 #include <switch.h>
 #endif
 
+#include "cpu/banjo_hot_common.h"
+
 namespace {
 #if defined(__aarch64__)
 inline float32x4_t NrFma(float32x4_t a, float32x4_t b, float32x4_t c) {
@@ -122,6 +124,9 @@ REXCVAR_DEFINE_BOOL(gtav_nr_cull, true, "GTAV", "Native triangle binning into th
 REXCVAR_DEFINE_BOOL(gtav_nr_blend, true, "GTAV", "Native animation frame blending (sub_83441C48)");
 REXCVAR_DEFINE_BOOL(gtav_nr_add_blend, true, "GTAV", "Native animation additive pose blending (sub_83445690)");
 REXCVAR_DEFINE_BOOL(gtav_nr_constraint, true, "GTAV", "Native rigid-body constraint solver step (sub_833E8FC0)");
+REXCVAR_DEFINE_BOOL(gtav_nr_bind_pass, true, "GTAV",
+                    "Native binding of an effect pass: states, constants, textures and samplers of both shaders "
+                    "(sub_832C54F8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_bound, true, "GTAV", "Native sphere against box overlap test (sub_83585DE8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack, true, "GTAV", "Native packed-element sphere culling into a bitmask (sub_8358AE80)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack_lengths, true, "GTAV",
@@ -172,6 +177,13 @@ REX_EXTERN(__imp__sub_831665D8);
 REX_EXTERN(__imp__sub_83441C48);
 REX_EXTERN(__imp__sub_83445690);
 REX_EXTERN(__imp__sub_833E8FC0);
+REX_EXTERN(__imp__sub_832C54F8);
+REX_EXTERN(sub_83806720);
+REX_EXTERN(sub_838067C0);
+REX_EXTERN(sub_83806840);
+REX_EXTERN(sub_8380A8D0);
+REX_EXTERN(sub_83812190);
+REX_EXTERN(sub_83812398);
 REX_EXTERN(sub_826B9248);
 REX_EXTERN(__imp__sub_8358AE80);
 REX_EXTERN(__imp__sub_83442200);
@@ -290,12 +302,13 @@ Stat g_hiz{"depth tile test sub_83161530"};
 Stat g_ramp{"ramp mix sub_831B5F98"};
 Stat g_add_blend{"add blend sub_83445690"};
 Stat g_constraint{"constraint sub_833E8FC0"};
+Stat g_bind_pass{"bind pass sub_832C54F8"};
 
-std::array<Stat*, 27> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,     &g_unpack,
+std::array<Stat*, 28> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,     &g_unpack,
                               &g_volume,  &g_quat,      &g_cull,         &g_blend,     &g_bound,      &g_pack,
                               &g_gather,  &g_pow,       &g_lzx,          &g_vs_consts, &g_ps_consts,  &g_resample,
                               &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix,        &g_hiz,
-                              &g_ramp,    &g_add_blend, &g_constraint};
+                              &g_ramp,    &g_add_blend, &g_constraint,   &g_bind_pass};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -4765,4 +4778,382 @@ REX_HOOK_RAW(sub_833E8FC0) {
   }
 #endif
   __imp__sub_833E8FC0(ctx, base);
+}
+
+namespace {
+
+#if defined(__aarch64__)
+
+constexpr uint32_t kRageState = 0x83D70000u;
+constexpr uint32_t kRageTables = 0x83990000u;
+
+enum RageStateOffset : uint32_t {
+  kForcedMaterial = 5964,
+  kDevice = 7308,
+  kPassIndex = 7316,
+  kTextures = 7328,
+  kDefaultTechnique = 7726,
+  kSamplerStates = 7728,
+  kTechnique = 7804,
+  kCullOff = 7836,
+  kSamplerCells = 7868,
+  kPass = 9436,
+  kVertexShader = 9440,
+  kSamplerRecords = 9452,
+  kAlphaRef = 9485,
+  kAlphaRefSaved = 9486,
+  kRasterizerSaved = 9516,
+  kBlendFactor = 9540,
+  kStencilRefSaved = 9548,
+  kStencilRef = 9549,
+  kStateDirty = 9550,
+  kDepthSaved = 9552,
+  kRasterizer = 9568,
+  kSampleMask = 9572,
+  kBlendFactorSaved = 9576,
+  kBlendSaved = 9580,
+  kRestoreStates = 9594,
+  kDepth = 9612,
+  kSampleMaskSaved = 9620,
+  kBlend = 9624,
+  kTechniqueSlot = 9632,
+  kViewport = 10052,
+  kAppliedStatesEnd = 10104,
+};
+
+enum RageTableOffset : uint32_t {
+  kCullTest = 14592,
+  kForcedTechnique = 14608,
+  kPixelShader = 16364,
+  kNoTexture = 31664,
+};
+
+enum DeviceOffset : uint32_t {
+  kVertexPending = 0,
+  kPixelPending = 8,
+  kFetchPending = 24,
+  kFetchConstants = 1152,
+  kAnisotropy = 10864,
+  kFilterBits = 10890,
+  kDeviceWritten = 10922,
+  kDeviceChecked = 14336,
+};
+
+constexpr uint32_t kFilterSteps = 0x820B5430u;
+constexpr uint32_t kVertexBank = 120;
+constexpr uint32_t kPixelBank = 376;
+constexpr uint32_t kMaxInputs = 96;
+constexpr uint64_t kTopBit = 1ull << 63;
+
+inline uint16_t Rd16(const uint8_t* p) {
+  uint16_t v;
+  std::memcpy(&v, p, 2);
+  return __builtin_bswap16(v);
+}
+
+inline uint32_t RawRd32(const uint8_t* p) {
+  uint32_t v;
+  std::memcpy(&v, p, 4);
+  return v;
+}
+
+inline uint64_t RawRd64(const uint8_t* p) {
+  uint64_t v;
+  std::memcpy(&v, p, 8);
+  return v;
+}
+
+inline uint32_t Rd32(const uint8_t* p) { return __builtin_bswap32(RawRd32(p)); }
+
+inline void RawWr32(uint8_t* p, uint32_t v) { std::memcpy(p, &v, 4); }
+
+inline void RawWr64(uint8_t* p, uint64_t v) { std::memcpy(p, &v, 8); }
+
+inline void Wr32(uint8_t* p, uint32_t v) { RawWr32(p, __builtin_bswap32(v)); }
+
+inline void Wr16(uint8_t* p, uint32_t v) {
+  const uint16_t be = __builtin_bswap16(uint16_t(v));
+  std::memcpy(p, &be, 2);
+}
+
+inline void Or64(uint8_t* p, uint64_t bits) { RawWr64(p, RawRd64(p) | __builtin_bswap64(bits)); }
+
+inline void Ahead(const uint8_t* p) { __builtin_prefetch(p); }
+
+inline void CopyVectors(uint8_t* to, const uint8_t* from, uint32_t n) {
+  for (; n >= 2; n -= 2, to += 32, from += 32) {
+    const uint8x16_t a = vld1q_u8(from), b = vld1q_u8(from + 16);
+    vst1q_u8(to, a);
+    vst1q_u8(to + 16, b);
+  }
+  if (n) vst1q_u8(to, vld1q_u8(from));
+}
+
+inline uint64_t ConstantBits(uint32_t first_register, uint32_t count) {
+  const uint32_t first = first_register >> 2;
+  const uint32_t more = ((first_register + count - 1u) >> 2) - first;
+  return uint64_t(INT64_MIN >> ((more & 64) ? 63u : (more & 63))) >> first;
+}
+
+inline uint64_t FetchBit(uint32_t sampler) {
+  const uint32_t at = (sampler + 32) & 127;
+  return at & 64 ? 0 : kTopBit >> at;
+}
+
+inline void MarkDevice(uint8_t* base, uint32_t device) {
+  const uint32_t pages = (((device & 4095) + kDeviceWritten - 1) >> 12) + 1;
+  if (RawRd64(base + (device >> 12)) << (64 - 8 * pages)) [[unlikely]]
+    rex::memory::MarkStoreCardsAt(base, device, kDeviceWritten);
+}
+
+struct ShaderInput {
+  const uint8_t* at;
+  uint32_t entry;
+};
+
+struct DevicePending {
+  uint64_t constants = 0;
+  uint64_t fetches = 0;
+};
+
+template <uint32_t Pending>
+inline void FlushPending(uint8_t* d, DevicePending& pending) {
+  if (pending.constants) Or64(d + Pending, pending.constants);
+  if (pending.fetches) Or64(d + kFetchPending, pending.fetches);
+  pending = {};
+}
+
+inline void SetDeviceArgs(PPCContext& ctx, uint32_t device, uint32_t r4, uint32_t r5) {
+  ctx.r3.u64 = device;
+  ctx.r4.u64 = r4;
+  ctx.r5.u64 = r5;
+}
+
+inline void FilterFetchWords(uint8_t* base, uint8_t* d, uint32_t sampler, uint64_t lo, uint64_t hi) {
+  const uint32_t mag = uint32_t(lo & 0xFF), min = uint32_t(lo >> 8 & 0xFF), mip = uint32_t(lo >> 16 & 3);
+  const uint32_t u = uint32_t(lo >> 24 & 7), v = uint32_t(lo >> 32 & 7), w = uint32_t(lo >> 40 & 7);
+  const uint32_t steps = uint32_t(lo >> 48 & 0xFF);
+  const bool mag_aniso = mag == 4, min_aniso = min == 4;
+  const uint32_t mag_bits = mag_aniso ? 1 : mag, min_bits = min_aniso ? 1 : min;
+  const uint32_t aniso = mag_aniso || min_aniso ? Rd32(base + kFilterSteps + 4 * steps) : 0;
+  const uint32_t w0 = u << 10 | v << 13 | w << 16;
+  const uint32_t w3 = (min_bits & 3) << 19 | (mag_bits & 3) << 21 | mip << 23 | (aniso & 7) << 25;
+  const uint32_t w4 = uint32_t(mag_aniso) << 11 | uint32_t(min_aniso) << 10 | (mag_bits & 1) << 1 | (min_bits & 1);
+  const uint32_t w5 = uint32_t((lo >> 56) != 0) | uint32_t(hi & 1) << 2;
+  constexpr uint64_t kKeep01 = uint64_t(__builtin_bswap32(~0x7FC00u)) | uint64_t(__builtin_bswap32(~0x800u)) << 32;
+  constexpr uint64_t kKeep23 = 0xFFFFFFFFull | uint64_t(__builtin_bswap32(~0xFF80000u)) << 32;
+  constexpr uint64_t kKeep45 = uint64_t(__builtin_bswap32(~0xC03u)) | uint64_t(__builtin_bswap32(~7u)) << 32;
+  uint8_t* f = d + kFetchConstants + 24 * sampler;
+  RawWr64(f, (RawRd64(f) & kKeep01) | __builtin_bswap32(w0));
+  RawWr64(f + 8, (RawRd64(f + 8) & kKeep23) | uint64_t(__builtin_bswap32(w3)) << 32);
+  RawWr64(f + 16, (RawRd64(f + 16) & kKeep45) | __builtin_bswap32(w4) | uint64_t(__builtin_bswap32(w5)) << 32);
+  d[kAnisotropy + sampler] = uint8_t(steps);
+  d[kFilterBits + sampler] &= 0xFB;
+}
+
+template <uint32_t Pending>
+inline void BindTexture(PPCContext& ctx, uint8_t* base, uint32_t device, uint8_t* d, uint32_t sampler,
+                        uint32_t texture, uint32_t state, DevicePending& pending) {
+  uint8_t* g = base + kRageState;
+  uint8_t* bound = g + kTextures + 4 * sampler;
+  const uint32_t before = Rd32(bound);
+  const uint64_t bit = FetchBit(sampler);
+  if (!texture && !before) return;
+  if (texture != before) {
+    Wr32(bound, texture);
+    FlushPending<Pending>(d, pending);
+    SetDeviceArgs(ctx, device, sampler, texture ? texture : kRageTables + kNoTexture);
+    ctx.r6.u64 = bit;
+    sub_8380A8D0(ctx, base);
+    if (!texture) return;
+  }
+  Wr16(g + kSamplerStates + 2 * sampler, state);
+  const uint8_t* record = Host(base, Rd32(g + kSamplerRecords) + (state << 4));
+  const uint64_t lo = RawRd64(record), hi = RawRd64(record + 8);
+  FilterFetchWords(base, d, sampler, lo, hi);
+  pending.fetches |= bit;
+  uint8_t* cells = g + kSamplerCells + 60 * sampler;
+  const uint32_t lod_bias = uint32_t(hi >> 32);
+  if (RawRd32(cells) != lod_bias) [[unlikely]] {
+    RawWr32(cells, lod_bias);
+    FlushPending<Pending>(d, pending);
+    SetDeviceArgs(ctx, device, sampler, __builtin_bswap32(lod_bias));
+    sub_83806720(ctx, base);
+  }
+  const uint32_t max_level = uint32_t(hi >> 24 & 0xFF);
+  if (Rd32(cells + 4) != max_level) [[unlikely]] {
+    Wr32(cells + 4, max_level);
+    FlushPending<Pending>(d, pending);
+    SetDeviceArgs(ctx, device, sampler, max_level);
+    sub_838067C0(ctx, base);
+  }
+  const uint32_t tri = uint32_t(hi >> 8 & 0xFF);
+  if (Rd32(cells + 12) != tri) [[unlikely]] {
+    Wr32(cells + 12, tri);
+    uint8_t* w5 = d + kFetchConstants + 24 * sampler + 20;
+    Wr32(w5, (Rd32(w5) & ~0x18u) | (tri & 3) << 3);
+  }
+  const uint32_t min_level = uint32_t(hi >> 16 & 0xFF);
+  if (Rd32(cells + 16) != min_level) [[unlikely]] {
+    Wr32(cells + 16, min_level);
+    FlushPending<Pending>(d, pending);
+    SetDeviceArgs(ctx, device, sampler, min_level);
+    sub_83806840(ctx, base);
+  }
+}
+
+template <uint32_t Pending, uint32_t Bank, uint32_t FirstSampler>
+inline void BindInputs(PPCContext& ctx, uint8_t* base, uint32_t device, uint8_t* d, const ShaderInput* inputs,
+                       uint32_t n) {
+  DevicePending pending;
+  for (uint32_t i = 0; i < n; ++i) {
+    const ShaderInput& in = inputs[i];
+    const uint32_t count = in.entry & 0xFF, slot = in.entry >> 8 & 0xFF;
+    if (count) {
+      CopyVectors(Host(base, (device + ((slot + Bank) << 4)) & ~15u), in.at, count);
+      pending.constants |= ConstantBits(slot, count);
+    } else {
+      BindTexture<Pending>(ctx, base, device, d, slot + FirstSampler, in.at ? Rd32(in.at) : 0, in.entry >> 16 & 0xFF,
+                           pending);
+    }
+  }
+  FlushPending<Pending>(d, pending);
+}
+
+inline void FindInputs(uint8_t* base, const uint8_t* table, const uint8_t* order, ShaderInput* inputs, uint32_t n) {
+  for (uint32_t i = 0; i < n; ++i) {
+    const uint64_t entry = RawRd64(table + uint32_t(Rd32(order + 4 * i) << 3));
+    const uint32_t data = __builtin_bswap32(uint32_t(entry >> 32));
+    const uint8_t* at = nullptr;
+    if (entry & 0xFF) {
+      at = Host(base, data);
+    } else if (data) {
+      const uint32_t object = Rd32(Host(base, data));
+      if (object) at = Host(base, object) + 40;
+    }
+    Ahead(at);
+    inputs[i].at = at;
+    inputs[i].entry = uint32_t(entry);
+  }
+}
+
+inline void BindBlend(uint8_t* g, uint32_t blend, uint32_t factor, uint32_t mask, uint32_t alpha_ref) {
+  if (Rd32(g + kBlend) == blend && Rd32(g + kBlendFactor) == factor && Rd32(g + kSampleMask) == mask &&
+      g[kAlphaRef] == alpha_ref)
+    return;
+  Wr32(g + kBlend, blend);
+  Wr32(g + kBlendFactor, factor);
+  Wr32(g + kSampleMask, mask);
+  g[kAlphaRef] = uint8_t(alpha_ref);
+  g[kStateDirty] |= 4;
+}
+
+inline void BindPassStates(uint8_t* g, const uint8_t* pass) {
+  const uint32_t rasterizer = pass[2], old_rasterizer = Rd32(g + kRasterizer);
+  if (old_rasterizer != rasterizer) {
+    Wr32(g + kRasterizerSaved, rasterizer ? old_rasterizer : 0);
+    if (rasterizer) {
+      Wr32(g + kRasterizer, rasterizer);
+      g[kStateDirty] |= 2;
+    }
+  }
+  const uint32_t depth = pass[3], old_depth = Rd32(g + kDepth);
+  const uint8_t stencil_ref = pass[6], old_stencil_ref = g[kStencilRef];
+  if (old_depth != depth || old_stencil_ref != stencil_ref) {
+    Wr32(g + kDepthSaved, depth ? old_depth : 0);
+    if (depth) {
+      g[kStencilRefSaved] = old_stencil_ref;
+      Wr32(g + kDepth, depth);
+      g[kStencilRef] = stencil_ref;
+      g[kStateDirty] |= 1;
+    }
+  }
+  const uint32_t blend = pass[4], old_blend = Rd32(g + kBlend);
+  const uint8_t alpha_ref = pass[5], old_alpha_ref = g[kAlphaRef];
+  if (old_blend != blend || old_alpha_ref != alpha_ref) {
+    Wr32(g + kBlendSaved, blend ? old_blend : 0);
+    if (blend) {
+      const uint32_t factor = Rd32(g + kBlendFactor), mask = Rd32(g + kSampleMask);
+      Wr32(g + kBlendFactorSaved, factor);
+      g[kAlphaRefSaved] = old_alpha_ref;
+      Wr32(g + kSampleMaskSaved, mask);
+      BindBlend(g, blend, factor, mask, alpha_ref);
+    }
+  }
+}
+
+inline bool PassFits(uint8_t* base, uint32_t vertex, uint32_t pixel) {
+  return Rd16(Host(base, vertex) + 12) <= kMaxInputs && Rd16(Host(base, pixel) + 12) <= kMaxInputs;
+}
+
+bool BindPass(PPCContext& ctx, uint8_t* base, uint32_t pass, uint32_t vertex, uint32_t pixel, uint32_t material) {
+  const uint8_t* vs = Host(base, vertex);
+  const uint8_t* ps = Host(base, pixel);
+  Ahead(ps + 8);
+  const uint32_t vs_count = Rd16(vs + 12);
+  const uint8_t* vs_order = Host(base, Rd32(vs + 8));
+  Ahead(vs_order);
+  const uint32_t ps_count = Rd16(ps + 12);
+  if (vs_count > kMaxInputs || ps_count > kMaxInputs) return false;
+  const uint8_t* ps_order = Host(base, Rd32(ps + 8));
+  Ahead(ps_order);
+  const uint8_t* table = Host(base, Rd32(Host(base, material)));
+  uint8_t* g = base + kRageState;
+  BindPassStates(g, Host(base, pass));
+  ShaderInput vs_inputs[kMaxInputs], ps_inputs[kMaxInputs];
+  FindInputs(base, table, vs_order, vs_inputs, vs_count);
+  FindInputs(base, table, ps_order, ps_inputs, ps_count);
+  const uint32_t device = Rd32(g + kDevice);
+  uint8_t* d = Host(base, device);
+  BindInputs<kVertexPending, kVertexBank, 16>(ctx, base, device, d, vs_inputs, vs_count);
+  const uint32_t vertex_shader = Rd32(vs + 16);
+  if (Rd32(g + kVertexShader) != vertex_shader) {
+    Wr32(g + kVertexShader, vertex_shader);
+    ctx.r3.u64 = device;
+    ctx.r4.u64 = vertex_shader;
+    sub_83812398(ctx, base);
+  }
+  if (const uint32_t literals = Rd32(vs + 28)) {
+    const uint32_t at = vs[24], count = vs[25];
+    CopyVectors(Host(base, (device + ((at + kVertexBank) << 4)) & ~15u), Host(base, literals), count);
+    Or64(d + kVertexPending, ConstantBits(at, count));
+  }
+  BindInputs<kPixelPending, kPixelBank, 0>(ctx, base, device, d, ps_inputs, ps_count);
+  MarkDevice(base, device);
+  const uint32_t pixel_shader = Rd32(ps + 16);
+  uint8_t* bound_pixel_shader = base + kRageTables + kPixelShader;
+  if (Rd32(bound_pixel_shader) != pixel_shader) {
+    Wr32(bound_pixel_shader, pixel_shader);
+    ctx.r3.u64 = device;
+    ctx.r4.u64 = pixel_shader;
+    sub_83812190(ctx, base);
+  }
+  return true;
+}
+
+void BindPass832C54F8(PPCContext& ctx, uint8_t* base) {
+  BindPass(ctx, base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
+}
+
+std::vector<Region> SubmitRegions(uint8_t* base) {
+  return {{Rd32(base + kRageState + kDevice), kDeviceChecked},
+          {kRageState + kDevice, kAppliedStatesEnd - kDevice},
+          {kRageTables + kPixelShader, 4}};
+}
+
+#endif
+
+}  // namespace
+
+REX_HOOK_RAW(sub_832C54F8) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_bind_pass))) {
+    if (CheckNow() && PassFits(base, ctx.r4.u32, ctx.r5.u32)) [[unlikely]] {
+      Differential(g_bind_pass, ctx, base, __imp__sub_832C54F8, SubmitRegions(base), SameStack, BindPass832C54F8);
+      return;
+    }
+    if (BindPass(ctx, base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32)) return;
+  }
+#endif
+  __imp__sub_832C54F8(ctx, base);
 }

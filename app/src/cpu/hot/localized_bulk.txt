@@ -75,7 +75,6 @@
 8329E050 21 console samples, 100 instructions, 2 direct callees
 833D07B8 onemode guard difference on the Mac 08.12 with FPCR switches only, none in one mode 08.12, 20 console samples, 262 instructions, 3 direct callees
 82A68F50 20 console samples, 88 instructions, 5 direct callees
-832C54F8 20 console samples, 98 instructions, 5 direct callees
 8343DFF0 19 console samples, 74 instructions, 4 direct callees
 838ACB90 closure=24000 member=4800 18 console samples, 2214 instructions, 13 direct callees
 831EC4F0 18 console samples, 50 instructions, 0 direct callees
