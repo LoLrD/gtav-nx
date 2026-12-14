@@ -810,7 +810,7 @@
 832CA698 2 console samples, 296 instructions, 8 direct callees
 82448640 2 console samples, 1032 instructions, 33 direct callees
 82DC5648 2 console samples, 148 instructions, 2 direct callees
-82E70B20 2 console samples, 1620 instructions, 8 direct callees
+82E70B20 off guard difference on the Mac 14.12 (r1 at its return), 2 console samples, 1620 instructions, 8 direct callees
 824AB328 2 console samples, 188 instructions, 4 direct callees
 827CACB8 2 console samples, 226 instructions, 9 direct callees
 824A70E0 2 console samples, 136 instructions, 1 direct callees
