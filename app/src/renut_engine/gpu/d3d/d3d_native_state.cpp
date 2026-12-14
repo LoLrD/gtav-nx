@@ -1161,6 +1161,11 @@ REXCVAR_DECLARE(bool, renut_stream_prev_prefetch);
 REXCVAR_DECLARE(bool, renut_set_texture_batch);
 REXCVAR_DECLARE(bool, renut_setter_hot_line);
 REXCVAR_DECLARE(bool, renut_setter_device_cached);
+REXCVAR_DEFINE_BOOL(gtav_renut_header_positions, true, "GTAV/Renut",
+                    "With renut_header_prefetch_ahead: a setter that is not where the last frame's sequence goes on "
+                    "finds its header's last place in that frame in a table, not by a search of the next twelve. A hint "
+                    "only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_setter_batch, true, "GTAV/Renut",
                     "The drawing device's texture, stream, index, viewport and scissor setters test the setters' "
                     "switches once a call, not at every word, and mark the changed chunks once at its end. The same "
@@ -1194,8 +1199,13 @@ struct alignas(64) HeaderSeq {
   int8_t stream_prev = -1;    // renut_stream_prev_prefetch, less A/B 595's (SetStreamSource)
   int8_t texture_batch = -1;  // renut_set_texture_batch, less A/B 607's (SetTexture)
   int8_t h72 = -1;            // ssasr_renut_host50 H72 (SetTexture)
+  bool positions = false;
   alignas(64) u32 a[kMax] = {};
   u32 b[kMax] = {};
+  static constexpr u32 kPositions = 8192;
+  static_assert(kMax < 65536);
+  u16 position[kPositions] = {};
+  static constexpr u32 PositionOf(u32 va) { return (va * 0x9E3779B1u) >> (32 - std::bit_width(kPositions - 1)); }
 };
 HeaderSeq g_header_seq;
 // pgr4-nx (2026-12-11, A/B 610; see SetterHot in d3d_native.h): the setter line, once a frame (the copies are kept by
@@ -1260,12 +1270,25 @@ template <class F>
   s.stream_prev = REXCVAR_GET(renut_stream_prev_prefetch) && ab != 595 ? 1 : 0;
   s.texture_batch = REXCVAR_GET(renut_set_texture_batch) && ab != 607 ? 1 : 0;
   s.h72 = ::ssasr::host50::On(::ssasr::host50::H(72)) ? 1 : 0;
+  s.positions = REXCVAR_GET(gtav_renut_header_positions);
   RefreshSetterHot();  // pgr4-nx (2026-12-11, A/B 610)
 }
 [[gnu::always_inline]] inline const HeaderSeq &SetterLatches() {
   if (g_header_seq.prefetch < 0) [[unlikely]]
     RefreshSetterLatches();
   return g_header_seq;
+}
+[[gnu::always_inline]] inline u32 HeaderSeqNear(const HeaderSeq &s, u32 va) {
+  const u32 lo = s.at > 4 ? s.at - 4 : 0;
+  const u32 hi = s.at + 12 < s.prev_n ? s.at + 12 : s.prev_n;
+  u32 j = lo;
+  while (j < hi && s.prev[j] != va)
+    ++j;
+  return j < hi ? j : ~0u;
+}
+[[gnu::always_inline]] inline u32 HeaderSeqPosition(const HeaderSeq &s, u32 va) {
+  const u32 at = s.position[HeaderSeq::PositionOf(va)];
+  return at < s.prev_n && s.prev[at] == va ? at : ~0u;
 }
 [[gnu::always_inline]] inline void HeaderSeqNote(const Device &d, u32 va) {
   if (d.slot < kTouchSlots)  // the drawing device only (a sink: no touch slot of its own)
@@ -1286,17 +1309,13 @@ template <class F>
       return;
   }
   u32 i = s.at;
-  if (i >= s.prev_n || s.prev[i] != va) {  // not where the last call left off: look a little either way
-    const u32 lo = i > 4 ? i - 4 : 0;
-    const u32 hi = i + 12 < s.prev_n ? i + 12 : s.prev_n;
-    u32 j = lo;
-    while (j < hi && s.prev[j] != va)
-      ++j;
-    if (j >= hi) {
+  if (i >= s.prev_n || s.prev[i] != va) {  // not where the last call left off
+    const u32 found = s.positions ? HeaderSeqPosition(s, va) : HeaderSeqNear(s, va);
+    if (found >= s.prev_n) {
       s.at = i + 1;  // lost here: no guess this time
       return;
     }
-    i = j;
+    i = found;
   }
   s.at = i + 1;
   if (i + 1 < s.prev_n) {
@@ -1315,6 +1334,9 @@ void HeaderSeqFrame() {
   s.n = 0;
   s.at = 0;
   RefreshSetterLatches();  // pgr4-nx (2026-12-11): the setters' switches, once a frame
+  if (s.positions && s.prefetch > 0)
+    for (u32 i = 0; i < s.prev_n; ++i)
+      s.position[HeaderSeq::PositionOf(s.prev[i])] = u16(i);
 }
 
 // void D3DDevice_SetTexture(D3DDevice*, DWORD Sampler, D3DBaseTexture*,
