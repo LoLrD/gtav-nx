@@ -18,6 +18,8 @@ REXCVAR_DEFINE_INT32(gtav_shadow_cascade3_every, 1, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_reflection_every, 1, "GTAV",
                      "Update reflection cube and paraboloid map every Nth frame outside cutscenes; 1 = every frame");
 
+REXCVAR_DECLARE(bool, gtav_full_details);
+
 REX_EXTERN(__imp__sub_82748ED8);
 REX_EXTERN(__imp__sub_82751A40);
 REX_EXTERN(__imp__sub_8274E840);
@@ -144,7 +146,7 @@ void MaybeLogStats() {
 }
 
 REX_HOOK_RAW(sub_82748ED8) {
-  const int32_t every = REXCVAR_GET(gtav_shadow_cascade3_every);
+  const int32_t every = REXCVAR_GET(gtav_full_details) ? 1 : REXCVAR_GET(gtav_shadow_cascade3_every);
   if (every <= 1) {
     g_c3_valid = false;
     __imp__sub_82748ED8(ctx, base);
@@ -197,7 +199,7 @@ REX_HOOK_RAW(sub_82748ED8) {
 }
 
 REX_HOOK_RAW(sub_82751A40) {
-  const int32_t every = REXCVAR_GET(gtav_reflection_every);
+  const int32_t every = REXCVAR_GET(gtav_full_details) ? 1 : REXCVAR_GET(gtav_reflection_every);
   if (every <= 1) {
     g_refl_primed = false;
     t_skip_reflection = false;

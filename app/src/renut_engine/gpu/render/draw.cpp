@@ -670,6 +670,7 @@ REXCVAR_DEFINE_BOOL(banjo_renut_diag_edram_carry_always, false, "Banjo/Renut",
 REXCVAR_DECLARE(bool, banjo_renut_neon_compare);  // banjo-nx (2026-10-20, from sa2-nx): backend/queued.cpp
 REXCVAR_DECLARE(bool, banjo_renut_diag_resolve_trace);  // pgr4-nx (A/B 555): banjo_renut_tuning.cpp
 REXCVAR_DECLARE(int32_t, gtav_shadow_cascade3_every);
+REXCVAR_DECLARE(bool, gtav_full_details);
 REXCVAR_DECLARE(int32_t, prototype_report_seconds);  // port 744: banjo_renut_tuning.cpp
 
 namespace renut::gpu {
@@ -30884,9 +30885,9 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
       } else if (fit(dest, src) && dest->stacked && CascadeResolveLocked(surface, dest, 0, src, dest_x, dest_y)) {
         // ssasr-nx (2026-12-01, ssasr_cascade_layers): drawn into layer 0 already.
       } else if (fit(dest, src)) {
-        const bool gtav_c3_target =
-            REXCVAR_GET(gtav_shadow_cascade3_every) > 1 && surface->width == 640 && surface->height == 2560 &&
-            dest->width == 640 && dest->height == 2560 && dest_x == 0 && dest_y == 0;
+        const bool gtav_c3_target = REXCVAR_GET(gtav_shadow_cascade3_every) > 1 && !REXCVAR_GET(gtav_full_details) &&
+                                    surface->width == 640 && surface->height == 2560 && dest->width == 640 &&
+                                    dest->height == 2560 && dest_x == 0 && dest_y == 0;
         if (gtav_c3_target && surface->gtav_cascade_max_y > 0 && surface->gtav_cascade_max_y <= 1920 &&
             dest->gtav_c3_ready) {
           src.y2 = 1920;

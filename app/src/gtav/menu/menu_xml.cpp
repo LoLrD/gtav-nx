@@ -153,7 +153,8 @@ int ToPref(int row, const Cvars& c) {
     case 2: return c.gyro_mode > 0;
     case 3: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
     case 4: return c.upscale_filter == 2 ? 2 : c.upscale_filter == 5 ? 1 : 0;
-    default: return c.draw_distance >= kFullDistance;
+    case 5: return c.draw_distance >= kFullDistance;
+    default: return c.full_details != 0;
   }
 }
 
@@ -164,7 +165,8 @@ void FromPref(int row, int value, Cvars& c) {
     case 2: c.gyro_mode = value ? std::max(c.gyro_mode, 1) : 0; break;
     case 3: c.gyro_sensitivity = GyroSensitivity(std::clamp(value, 0, kSliderTop)); break;
     case 4: c.upscale_filter = kUpscaleFilters[size_t(std::clamp(value, 0, int(kUpscaleFilters.size()) - 1))]; break;
-    default: c.draw_distance = value ? 1.0 : kShortDistance; break;
+    case 5: c.draw_distance = value ? 1.0 : kShortDistance; break;
+    default: c.full_details = value != 0; break;
   }
 }
 
