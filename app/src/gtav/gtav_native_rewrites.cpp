@@ -127,6 +127,7 @@ REXCVAR_DEFINE_BOOL(gtav_nr_constraint, true, "GTAV", "Native rigid-body constra
 REXCVAR_DEFINE_BOOL(gtav_nr_bind_pass, true, "GTAV",
                     "Native binding of an effect pass: states, constants, textures and samplers of both shaders "
                     "(sub_832C54F8)");
+REXCVAR_DEFINE_BOOL(gtav_nr_viewport, true, "GTAV", "Native world, view and projection products (sub_832BC380)");
 REXCVAR_DEFINE_BOOL(gtav_nr_bound, true, "GTAV", "Native sphere against box overlap test (sub_83585DE8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack, true, "GTAV", "Native packed-element sphere culling into a bitmask (sub_8358AE80)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack_lengths, true, "GTAV",
@@ -178,6 +179,7 @@ REX_EXTERN(__imp__sub_83441C48);
 REX_EXTERN(__imp__sub_83445690);
 REX_EXTERN(__imp__sub_833E8FC0);
 REX_EXTERN(__imp__sub_832C54F8);
+REX_EXTERN(__imp__sub_832BC380);
 REX_EXTERN(sub_83806720);
 REX_EXTERN(sub_838067C0);
 REX_EXTERN(sub_83806840);
@@ -303,12 +305,13 @@ Stat g_ramp{"ramp mix sub_831B5F98"};
 Stat g_add_blend{"add blend sub_83445690"};
 Stat g_constraint{"constraint sub_833E8FC0"};
 Stat g_bind_pass{"bind pass sub_832C54F8"};
+Stat g_viewport{"viewport sub_832BC380"};
 
-std::array<Stat*, 28> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,     &g_unpack,
+std::array<Stat*, 29> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,     &g_unpack,
                               &g_volume,  &g_quat,      &g_cull,         &g_blend,     &g_bound,      &g_pack,
                               &g_gather,  &g_pow,       &g_lzx,          &g_vs_consts, &g_ps_consts,  &g_resample,
                               &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix,        &g_hiz,
-                              &g_ramp,    &g_add_blend, &g_constraint,   &g_bind_pass};
+                              &g_ramp,    &g_add_blend, &g_constraint,   &g_bind_pass, &g_viewport};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -5135,6 +5138,52 @@ void BindPass832C54F8(PPCContext& ctx, uint8_t* base) {
   BindPass(ctx, base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
 }
 
+struct MatrixRows {
+  float32x4_t r[4];
+};
+
+inline MatrixRows LoadRows(const uint8_t* p) {
+  return {{BeFloats(vld1q_u8(p)), BeFloats(vld1q_u8(p + 16)), BeFloats(vld1q_u8(p + 32)), BeFloats(vld1q_u8(p + 48))}};
+}
+
+inline void StoreRows(uint8_t* p, const MatrixRows& m) {
+  for (uint32_t i = 0; i < 4; ++i) vst1q_u8(p + 16 * i, FloatsBe(m.r[i]));
+}
+
+inline float32x4_t RowTimes(float32x4_t v, const MatrixRows& m) {
+  const float32x4_t zw = vaddq_f32(vmulq_laneq_f32(m.r[3], v, 3), vmulq_laneq_f32(m.r[2], v, 2));
+  const float32x4_t xy = vaddq_f32(vmulq_laneq_f32(m.r[1], v, 1), vmulq_laneq_f32(m.r[0], v, 0));
+  return vaddq_f32(zw, xy);
+}
+
+inline MatrixRows RowsTimes(const MatrixRows& a, const MatrixRows& m) {
+  return {{RowTimes(a.r[0], m), RowTimes(a.r[1], m), RowTimes(a.r[2], m), RowTimes(a.r[3], m)}};
+}
+
+void Viewport832BC380(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
+  const uint32_t viewport = ctx.r3.u32;
+  uint8_t* v = Host(base, viewport & ~15u);
+  const MatrixRows world = LoadRows(v);
+  const MatrixRows world_view = RowsTimes(world, LoadRows(v + 256));
+  StoreRows(v + 64, world_view);
+  const MatrixRows world_view_projection = RowsTimes(world_view, LoadRows(v + 320));
+  StoreRows(v + 128, world_view_projection);
+  StoreRows(v + 384, RowsTimes(world_view_projection, LoadRows(v + 448)));
+  StoreRows(v + 512, RowsTimes(world, LoadRows(v + 688)));
+  banjo::hot::Card(base, (viewport & ~15u) + 64, 512);
+  uint8_t* g = base + kRageState;
+  if (Rd32(g + kViewport) != viewport) return;
+  const uint32_t device = Rd32(g + kDevice);
+  uint8_t* d = Host(base, device);
+  const uint8_t* from = Host(base, viewport);
+  CopyVectors(Host(base, (device + (kVertexBank << 4)) & ~15u), from, 16);
+  Or64(d + kVertexPending, 15ull << 60);
+  CopyVectors(Host(base, (device + (kPixelBank << 4)) & ~15u), from, 16);
+  Or64(d + kPixelPending, 15ull << 60);
+  MarkDevice(base, device);
+}
+
 std::vector<Region> SubmitRegions(uint8_t* base) {
   return {{Rd32(base + kRageState + kDevice), kDeviceChecked},
           {kRageState + kDevice, kAppliedStatesEnd - kDevice},
@@ -5156,4 +5205,21 @@ REX_HOOK_RAW(sub_832C54F8) {
   }
 #endif
   __imp__sub_832C54F8(ctx, base);
+}
+
+REX_HOOK_RAW(sub_832BC380) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_viewport))) {
+    if (!CheckNow()) [[likely]] {
+      Viewport832BC380(ctx, base);
+      return;
+    }
+    std::vector<Region> regions{{ctx.r3.u32 & ~15u, 576}};
+    if (Rd32(base + kRageState + kViewport) == ctx.r3.u32)
+      regions.push_back({Rd32(base + kRageState + kDevice), kDeviceChecked});
+    Differential(g_viewport, ctx, base, __imp__sub_832BC380, regions, SameStack, Viewport832BC380);
+    return;
+  }
+#endif
+  __imp__sub_832BC380(ctx, base);
 }
