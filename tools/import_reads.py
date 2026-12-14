@@ -25,6 +25,11 @@ EXPORT = re.compile(r'^\s*(?:REX_EXPORT|REX_HOOK|XBOXKRNL_EXPORT|XAM_EXPORT)\(\s
 STUB = re.compile(r'^\s*(?:REX_EXPORT_STUB|REX_STUB|REX_EXPORT_STUB_RETURN|REX_STUB_RETURN|REX_EXPORT_STUB_RETURN_IF|'
                   r'REX_STUB_LOG|REX_EXPORT_STUB_LOG)\(\s*(__imp__\w+)\s*[,)]', re.M)
 RAW = re.compile(r'^\s*REX_HOOK_RAW\(\s*(__imp__\w+)\s*\)\s*\{', re.M)
+# Game-code batch 4 (ideas 256, 257): a raw import that does the usual case itself and hands the rest to its entry function, as the
+# REX_EXPORT shim would (its parameters' registers); and the context's host words, which are no guest registers.
+SHIM = re.compile(r'\b(?:rex::ppc::)?HostToGuestFunction<\s*([\w:]+)\s*>\(\s*(\w+)\s*,\s*\w+\s*\)')
+HOST_WORDS = re.compile(r'\b(\w+)\s*(?:\.|->)\s*host_counters\b')
+ENTRY_SIGS = {}  # (import_reads: entry_signatures of the sources it reads)
 CTX_REG = re.compile(r'\bctx\.(r\d+|f\d+|v\d+|cr\d|ctr|xer|lr|fpscr|msr|reserved)\b')
 
 
@@ -233,6 +238,8 @@ def import_reads(root=ROOT):
     """{import name: frozenset of register names its host code reads, or None (unknown)}."""
     texts = list(read_texts(root).values())
     sigs = entry_signatures(texts)
+    ENTRY_SIGS.clear()
+    ENTRY_SIGS.update(sigs)
     ctx_funcs = context_functions(texts)
     found = {}
 
@@ -291,6 +298,14 @@ def body_reads(body, ctx, kind, ctx_funcs, depth, guests=None):
     reg = re.compile(r'\b%s\s*%s\s*(r\d+|f\d+|v\d+|cr\d|ctr|xer|lr|fpscr|msr|reserved)\b' % (re.escape(ctx), access))
     regs = set(reg.findall(body))
     rest = reg.sub('', body)
+    for s in SHIM.finditer(rest):
+        if s.group(2) == ctx:
+            got = param_regs(s.group(1), ENTRY_SIGS)
+            if got is None:
+                return None
+            regs |= got
+    rest = SHIM.sub(lambda s: '' if s.group(2) == ctx else s.group(0), rest)
+    rest = HOST_WORDS.sub(lambda s: '' if s.group(1) == ctx else s.group(0), rest)
     calls = re.compile(r'\b(\w+)\s*\(\s*[&*]?\s*%s\s*[,)]' % re.escape(ctx))
     for c in calls.finditer(rest):
         g = re.match(r'^(?:__imp__)?sub_([0-9A-F]{8})$', c.group(1))

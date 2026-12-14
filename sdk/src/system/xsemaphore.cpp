@@ -28,6 +28,7 @@ bool XSemaphore::Initialize(int32_t initial_count, int32_t maximum_count) {
 
   maximum_count_ = maximum_count;
   semaphore_ = rex::thread::Semaphore::Create(initial_count, maximum_count);
+  if (semaphore_) fast_semaphore_ = semaphore_->fast_word();  // game-code batch 4, idea 256
   return !!semaphore_;
 }
 
@@ -37,6 +38,7 @@ bool XSemaphore::InitializeNative(void* native_ptr, X_DISPATCH_HEADER* header) {
   auto semaphore = reinterpret_cast<X_KSEMAPHORE*>(native_ptr);
   maximum_count_ = semaphore->limit;
   semaphore_ = rex::thread::Semaphore::Create(semaphore->header.signal_state, semaphore->limit);
+  if (semaphore_) fast_semaphore_ = semaphore_->fast_word();  // game-code batch 4, idea 256
   return !!semaphore_;
 }
 

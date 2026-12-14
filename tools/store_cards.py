@@ -113,14 +113,32 @@ extern "C" __attribute__((visibility("hidden"))) unsigned char rex_card_groups[]
 // renut-ultimate (2026-12-13, game-code idea 160; app/src/cpu/banjo_hot_card_runs.h says why): one compare of the address
 // tells the pages whose cards Renut never reads; only the others' cards are read, and cleared when set. No runs
 // (tools/gen_card_runs.py's forms below are this mark and nothing), so nothing to flush at calls and returns.
+#ifndef REX_CARD_WINDOW_CHECK
+#if defined(REX_CARD_WINDOW_LOOK)  // (RENUT_LATE_FORMS_CHECK: does a store go where idea 234's test does not look?)
+extern "C" void RexCardWindowStore(unsigned ea) noexcept;
+#define REX_CARD_WINDOW_CHECK(ea) ((void)(((u32)(ea) >> 24) == 0x7Fu ? RexCardWindowStore(ea) : (void)0))
+#else
+#define REX_CARD_WINDOW_CHECK(ea) ((void)0)
+#endif
+#endif
 [[gnu::always_inline]] static inline void rex_card_direct_g_(uint8_t* base_, u32 ea) {
+#if defined(REX_CARD_BIT_TEST)  // game-code idea 234 (cpu/banjo_hot_card_runs.h says why)
+  REX_CARD_WINDOW_CHECK(ea);
+  if (int32_t(ea) < 0) {
+    const uint64_t page = uint64_t(ea) >> 12;
+#else
   const uint64_t page = uint64_t(ea) >> 12;  // (idea 195: one shift, no constant register)
   if (page >= 0x7F000u) {
+#endif
     u8* const card = (u8*)(base_ + page);
-    if (__builtin_expect(*card != 0, 0)) {
+    if (__builtin_expect(*(volatile const u8*)card != 0, 0)) {
 #if defined(__SWITCH__)
+#if defined(REX_QUIET_CARDS)  // game-code idea 245: RexQuietCardMark (sdk/src/core/quiet_calls_switch.cpp)
+      __asm__ volatile("adr x17, 1f\\n\\tb RexQuietCardMark_%w0\\n1:" : : "r"(ea), "m"(*(const unsigned char(*)[])base_) : "x17");
+#else
       *(volatile u8*)card = 0;
       __asm__ volatile("dmb ishst\\n\\tstrb wzr, [%0, %1]" : : "r"(rex_card_groups), "r"((uintptr_t)(ea >> 18)));
+#endif
 #else
       *card = 0;
 #endif
@@ -195,7 +213,11 @@ extern "C" __attribute__((visibility("hidden"))) unsigned char rex_card_groups[]
 #define REX_CARD_RUN_DECL_G
 #define REX_CARD_RUN_G(ea) rex_card_direct_g_(base, (u32)(ea))
 #define REX_CARD_FLUSH_G() ((void)0)
+#if defined(REX_CARD_BIT_TEST)  // game-code idea 247
+#define REX_GUEST_CAS_RUN_G(ea, p, e, d) (rex_card_direct_g_(base, (u32)(ea)), REX_GUEST_CAS(p, e, d))
+#else
 #define REX_GUEST_CAS_RUN_G(ea, p, e, d) (rex_card_gen_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
+#endif
 #else
 #define REX_CARD_RUN_DECL_G [[maybe_unused]] u32 rex_card_run_g = 0;
 #define REX_CARD_RUN_G(ea) ((void)(__builtin_expect((((u32)(ea)) >> 12) != rex_card_run_g, 0) ? \\

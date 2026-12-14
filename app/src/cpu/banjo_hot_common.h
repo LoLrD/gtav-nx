@@ -146,6 +146,22 @@ struct WriteLog {
 // Renut reads (the other cards are never read); a longer range marks as before. BLUR_CARD_RUN_ALL_PAGES: as before.
 #if !defined(BLUR_CARD_RUN_ALL_PAGES)
 [[gnu::always_inline]] inline void CardPage(uint8_t* base, uint32_t page) {
+#if defined(REX_CARD_BIT_TEST)  // game-code ideas 234 and 251: the short test and the shared routine, as the copies' own stores
+  if (page >= 0x80000u) {
+    uint8_t* const card = base + page;
+    if (*(volatile const uint8_t*)card) {
+#if defined(__SWITCH__) && defined(REX_QUIET_CARDS)
+      __asm__ volatile("adr x17, 1f\n\tb RexQuietCardMark_%w0\n1:" : : "r"(page << 12), "m"(*(const unsigned char(*)[])base) : "x17");
+#else
+      *(volatile uint8_t*)card = 0;
+#if defined(__SWITCH__)
+      __asm__ volatile("dmb ishst\n\tstrb wzr, [%0, %1]" : : "r"(rex::memory::rex_card_groups), "r"((uintptr_t)(page >> 6)));
+#endif
+#endif
+    }
+  }
+  return;
+#endif
 #if !defined(REX_CARD_RANGE_PLAIN)  // game-code idea 55: pages are 20 bits here (Card's first / last)
   if (page > 0x9FFFEu || page - 0x7EFFFu <= 0x1000u) {
 #else

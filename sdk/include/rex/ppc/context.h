@@ -598,7 +598,10 @@ struct alignas(0x40) PPCContext {
   // (on the Switch each access is a call to __aarch64_read_tp) and no counter shared by all threads (a cache line
   // bouncing between cores on every hooked call). Not guest state: never saved, restored or compared; a context
   // copied and copied back only repeats a few counts. Zero in a new thread's context (value-initialised).
-  static constexpr size_t kHostCounters = 64;
+  static constexpr size_t kHostCounters = 80;
+  // renut-ultimate (2026-12-14, game-code batch 4, idea 256; rex/kernel/guest_block_hook.h): the wait gate's number at
+  // this thread's last full wait, and its reader stripe in the handle table.
+  static constexpr size_t kWaitGateSlot = 64, kHandleStripeSlot = 65;
   uint32_t host_counters[kHostCounters];
 
   //--- Non-volatile register save/restore --------

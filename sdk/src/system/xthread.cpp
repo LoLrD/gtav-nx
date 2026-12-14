@@ -37,6 +37,7 @@
 #include <rex/system/xevent.h>
 #include <rex/system/xmutant.h>
 #include <rex/system/xthread.h>
+#include <rex/kernel/guest_block_hook.h>  // game-code batch 4, idea 256
 #include <rex/system/thread_cpu_rule.h>  // port 531
 #include <rex/thread.h>
 #include <rex/vec128.h>
@@ -1867,6 +1868,7 @@ extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_m
   g_guest_core_mask.store(others_mask, std::memory_order_relaxed);
   g_guest_main_core.store(main_core, std::memory_order_relaxed);
   g_guest_layout_gen.fetch_add(1, std::memory_order_acq_rel);
+  rex::kernel::NextWaitGateGeneration();  // game-code batch 4, idea 256: every thread's next wait is a full one
   rex::system::ApplyGuestCoreLayoutAtWait();  // the caller's own, now
   auto* kernel = rex::system::kernel_state();
   if (!kernel) return 0;

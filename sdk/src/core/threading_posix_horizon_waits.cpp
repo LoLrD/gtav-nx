@@ -1736,7 +1736,9 @@ std::atomic<uint64_t> g_stacks_peak{0}; // ... their most at once
 // sets up in every new thread.
 extern "C" char __tls_start[];
 extern "C" char __tls_end[];
-extern "C" size_t __tls_align;
+// (the linker script puts it behind sections of any alignment: read through its address, not by a scaled offset, which a
+// hidden symbol would get; rex/platform.h, game-code idea 258)
+extern "C" __attribute__((visibility("default"))) size_t __tls_align;
 
 // What threadCreate takes from the top of a stack it is handed (libnx,
 // kernel/thread.c): the TLS segment and the newlib reent, rounded up to the TLS

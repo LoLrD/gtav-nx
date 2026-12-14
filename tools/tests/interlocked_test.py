@@ -96,6 +96,10 @@ with tempfile.TemporaryDirectory() as d:
             o = ops.get(k, [])
             i = o.index(ld) if ld in o else 0
             check('%s: %s' % (k, '; '.join(F.get(k, []))[:170]), o[i - 1:i + 3 + len(mid)] == ['prfm', ld] + mid + ['stxr', 'cbnz'] and o.count(ld) == 1, o)
+        for k in ('inc', 'dec', 'xadd'):      # game-code idea 253: both values come out of the loop, nothing is made again behind it
+            o = ops.get(k, [])
+            after = o[o.index('cbnz') + 1:] if 'cbnz' in o else ['none']
+            check('%s: nothing made again behind the loop' % k, not set(after) & {'rev', 'add', 'sub', 'none'}, after)
         check('soon', 'prfm' in ops.get('soon', []), ops)
 print('FAIL: ' + ', '.join(bad) if bad else 'PASS')
 sys.exit(bool(bad))

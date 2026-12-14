@@ -166,8 +166,15 @@ def main():
     if not ln.CLOSED_CALL_LIVENESS:
         bad.append('idea 106 is off by default')
     if ("if (not closed or CLOSED_CALL_LIVENESS) and site is not None and written_name:" not in text or
-            "if row and row[0] == int(mm.group(1), 16):" not in text):
+            "row = site_row(int(fm.group(1), 16), int(mm.group(1), 16), site)" not in text):
         bad.append('idea 106 lost its condition or the callee match')
+    # (the callee's match is site_row's since game-code idea 252: a site's row, or its second or third target's, and no other's)
+    keep = ln._reg_liveness
+    ln._reg_liveness = {'sites': {1: {7: (100, 5, 6)}}, 'extra': {(1, 7, 200): (200, 9, 10)}}
+    if (ln.site_row(1, 100, 7), ln.site_row(1, 200, 7), ln.site_row(1, 300, 7), ln.site_row(1, 100, 8), ln.site_row(2, 100, 7)) != \
+            ((100, 5, 6), (200, 9, 10), None, None, None):
+        bad.append('idea 252: a call gets the masks of another')
+    ln._reg_liveness = keep
     # Game-code idea 110: the added pure hooks are found in the hook sources (a missing one stops the tool), and every
     # pure hook's call hands over r1 (the original runs below ctx.r1 when Renut's renderer is off).
     ln._PURE_HOOK_REACH = None

@@ -85,6 +85,14 @@ extern "C" unsigned char rex_card_groups[];  // port 655: the card groups (rex/s
 #endif
   }
 }
+#ifndef REX_CARD_WINDOW_CHECK
+#if defined(REX_CARD_WINDOW_LOOK)  // (RENUT_LATE_FORMS_CHECK: does a store go where idea 234's test does not look?)
+extern "C" void RexCardWindowStore(unsigned ea) noexcept;
+#define REX_CARD_WINDOW_CHECK(ea) ((void)(((u32)(ea) >> 24) == 0x7Fu ? RexCardWindowStore(ea) : (void)0))
+#else
+#define REX_CARD_WINDOW_CHECK(ea) ((void)0)
+#endif
+#endif
 #if defined(REX_CARD_DIRECT)
 // renut-ultimate (2026-12-13, game-code idea 160; docs/game-code-ideas.md): no run. Each store (or group of stores,
 // tools/card_groups.py) tests its own address: one compare tells the addresses whose cards Renut never reads (below
@@ -100,13 +108,27 @@ extern "C" unsigned char rex_card_groups[];  // port 655: the card groups (rex/s
 [[gnu::always_inline]] static inline void rex_card_direct_(uint8_t* base, u32 ea) {
   // The page as 64 bits (game-code idea 195): GCC keeps one shift for the compare (cmp w, #0x7f, lsl #12: no constant in a
   // register) and for both uses of the card; from ea itself it made the shift twice and 0x7EFFFFFF at each store.
+#if defined(REX_CARD_BIT_TEST)
+  // Game-code idea 234 (2026-12-14): the sign bit alone, one tbz where there were a shift and a compare in front of the
+  // branch. Left out by it: 0x7F000000-0x7FFFFFFF, the device registers' window (its 16 MB alias physical memory). In the
+  // recordings of two games (Beautiful Katamari, Project Gotham Racing 4: 130 million stores) not one goes there; a PC
+  // build counts them (REX_CARD_WINDOW_CHECK). CMake RENUT_CARD_BIT_TEST=OFF: the compare, with the window.
+  REX_CARD_WINDOW_CHECK(ea);
+  if (int32_t(ea) < 0) {
+    const uint64_t page = uint64_t(ea) >> 12;
+#else
   const uint64_t page = uint64_t(ea) >> 12;
   if (page >= 0x7F000u) {
+#endif
     u8* const card = (u8*)(base + page);
-    if (__builtin_expect(*card != 0, 0)) {
+    if (__builtin_expect(*(volatile const u8*)card != 0, 0)) {
 #if defined(__SWITCH__)
+#if defined(REX_QUIET_CARDS)  // game-code idea 245: RexQuietCardMark (sdk/src/core/quiet_calls_switch.cpp)
+      __asm__ volatile("adr x17, 1f\n\tb RexQuietCardMark_%w0\n1:" : : "r"(ea), "m"(*(const unsigned char(*)[])base) : "x17");
+#else
       *(volatile u8*)card = 0;
       __asm__ volatile("dmb ishst\n\tstrb wzr, [%0, %1]" : : "r"(rex_card_groups), "r"((uintptr_t)(ea >> 18)));
+#endif
 #else
       *card = 0;
 #endif
@@ -116,7 +138,11 @@ extern "C" unsigned char rex_card_groups[];  // port 655: the card groups (rex/s
 #define REX_CARD_RUN_DECL [[maybe_unused]] u32 rex_card_run = REX_CARD_NO_RUN;
 #define REX_CARD(ea) rex_card_direct_(base, (u32)(ea))
 #define REX_CARD_FLUSH() ((void)0)
+#if defined(REX_CARD_BIT_TEST)  // game-code idea 247: a compare-and-swap's card by the same short test (it had both ranges' tests)
+#define REX_GUEST_CAS_C(ea, p, e, d) (rex_card_direct_(base, (u32)(ea)), REX_GUEST_CAS(p, e, d))
+#else
 #define REX_GUEST_CAS_C(ea, p, e, d) (rex_card_mark_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
+#endif
 #else
 #define REX_CARD_RUN_DECL [[maybe_unused]] u32 rex_card_run = REX_CARD_NO_RUN;
 // renut-ultimate (2026-12-09, game-code idea 70; docs/game-code-ideas.md): the mark called out of line and cold, and a

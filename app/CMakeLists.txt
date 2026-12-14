@@ -224,6 +224,59 @@ option(RENUT_CARD_DIRECT "Store cards: each store tests its own address, no card
 if(RENUT_CARD_DIRECT)
     add_compile_definitions(REX_CARD_DIRECT)
 endif()
+# Batch 4 (2026-12-14; docs/game-code-ideas.md, ideas 231 on):
+#   - RENUT_CARD_BIT_TEST (234, 247): a store's card test is its address's sign bit. OFF: the compare with 0x7F000000.
+#   - RENUT_QUIET_CARDS (245; Switch): a card that has to be cleared, one assembly routine that keeps every register
+#     (sdk/src/core/quiet_calls_switch.cpp). OFF: seven instructions at each store.
+#   - RENUT_INDIRECT_SHARED (244, 246, 248; Switch): calls through pointers with one call a site, the rest shared, and 2,048
+#     words of targets in front of the dispatch table (tools/indirect_calls.py). OFF: each site has its own ways out.
+#   - RENUT_QUIET_TEXT (233, 249; Switch): the text loops' eight bytes at a time in assembly that uses seven registers
+#     (rex/ppc/byte_loops.h). OFF: C++ functions.
+#   - RENUT_STACK_RANGE (231; Switch): the compiler is told where guest stacks lie (tools/late_forms.py). OFF: not told.
+#   - RENUT_LATE_FORMS_CHECK (PC): looks, at every function and store, whether what 231 and 234 take for granted holds, and logs
+#     where it does not (cpu/banjo_hot_guest.cpp). For test runs.
+option(RENUT_CARD_BIT_TEST "Store cards: the test is the address's sign bit (exact but for the device registers' window)" ON)
+if(RENUT_CARD_BIT_TEST)
+    add_compile_definitions(REX_CARD_BIT_TEST)
+endif()
+option(RENUT_QUIET_CARDS "Switch: cards cleared by one assembly routine that keeps every register (exact)" ON)
+if(RENUT_QUIET_CARDS)
+    add_compile_definitions(REX_QUIET_CARDS)
+endif()
+option(RENUT_INDIRECT_SHARED "Switch: calls through pointers share their slow ways, a small table in front of the big one (exact)" ON)
+if(RENUT_INDIRECT_SHARED)
+    add_compile_definitions(REX_INDIRECT_SHARED)
+endif()
+option(RENUT_QUIET_TEXT "Switch: the text loops' shared halves in assembly, seven registers (exact)" ON)
+if(RENUT_QUIET_TEXT)
+    add_compile_definitions(REX_TEXT_ALL_QUIET)
+else()
+    add_compile_definitions(REX_TEXT_PLAIN_CALLS)
+endif()
+#   - RENUT_INTERLOCKED_PAIR (253; Switch): an interlocked add gives its old word and its sum out of the loop (rex/ppc/interlocked.h).
+option(RENUT_INTERLOCKED_PAIR "Switch: interlocked adds give both their values out of the loop (exact)" ON)
+if(NOT RENUT_INTERLOCKED_PAIR)
+    add_compile_definitions(REX_INTERLOCKED_SUM_AGAIN)
+endif()
+#   - RENUT_TINY_CALLS (254): the copies' calls of functions of a few instructions as the function's text (tools/tiny_calls.py).
+option(RENUT_TINY_CALLS "The copies' calls of tiny functions inline (exact)" ON)
+if(NOT RENUT_TINY_CALLS)
+    add_compile_definitions(REX_TINY_CALLS_OFF)
+endif()
+#   - RENUT_HIDDEN_SYMBOLS (258; Switch): every declaration after rex/platform.h hidden, so that a variable of another file is
+#     read without its address from the global offset table first. An LTO build does that by itself.
+option(RENUT_HIDDEN_SYMBOLS "Switch: the program's own symbols hidden (exact)" ON)
+if(NOT RENUT_HIDDEN_SYMBOLS)
+    add_compile_definitions(REX_DEFAULT_VISIBILITY)
+endif()
+option(RENUT_STACK_RANGE "Switch: the compiler is told where guest stacks lie and that they are aligned (exact)" ON)
+if(NOT RENUT_STACK_RANGE)
+    add_compile_definitions(REX_STACK_RANGE_OFF)
+endif()
+option(RENUT_LATE_FORMS_CHECK "PC test builds: log a stack outside its range or a store into the device registers' window" OFF)
+if(RENUT_LATE_FORMS_CHECK)
+    add_compile_definitions(REX_STACK_RANGE_CHECK REX_CARD_WINDOW_LOOK)
+endif()
 #   - RENUT_PREFETCH_AHEAD (ideas 174 to 178): the prefetches tools/prefetch_ahead.py writes from a game's rules
 #     (app/src/cpu/hot/prefetch_ahead.txt, made from its cache-miss census). OFF: compiled out. Hints only: no state changes.
 option(RENUT_PREFETCH_AHEAD "Prefetch what a guest pointer's target is about to miss, by the game's own rules (exact)" ON)
@@ -1148,10 +1201,11 @@ if(REXGLUE_PLATFORM_SWITCH)
     endif()
     # renut-ultimate (2026-11-12, port 89; sasrt-nx's batch B, B1, Blur's finding): the SDK's OBJECT libraries are compiled
     # with their own options, so they had neither LTO nor PGO. sasrt-nx's console race (in place, handheld clocks):
-    # process CPU -0.7 %, render thread -1.9 %, its audio worker -4.9 %. Four of their files stay out of LTO
+    # process CPU -0.7 %, render thread -1.9 %, its audio worker -4.9 %. Five of their files stay out of LTO
     # (_banjo_sdk_no_lto, below): threading_switch.cpp and switch_perf.cpp define --wrap's __wrap_ functions, which the
     # link must see as ordinary definitions; exception_handler_switch.cpp and fiber_switch.cpp have top-level asm that
-    # names C symbols (g_rex_exc_*, rex_fiber_trampoline), invisible to LTO, which would drop them.
+    # names C symbols (g_rex_exc_*, rex_fiber_trampoline), invisible to LTO, which would drop them; and so has
+    # quiet_calls_switch.cpp (rex_quiet_base, port 764: the first LTO link after it failed on that).
     option(BANJO_SWITCH_SDK_OBJECT_OPT "The SDK's OBJECT libraries in the Switch LTO and PGO too (port 89)" ON)
     set(_banjo_sdk_no_lto)
     if(BANJO_SWITCH_SDK_OPT AND REXGLUE_OUTPUT_IN_BUILD AND BANJO_SWITCH_SDK_OBJECT_OPT)
@@ -1160,7 +1214,8 @@ if(REXGLUE_PLATFORM_SWITCH)
             "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src/core/threading_switch.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src/ui/switch_perf.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src/core/exception_handler_switch.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src/core/fiber_switch.cpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src/core/fiber_switch.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src/core/quiet_calls_switch.cpp")
     endif()
     if(BANJO_SWITCH_LTO)
         set(_banjo_lto_compile -flto -fno-fat-lto-objects)
@@ -1418,6 +1473,35 @@ if(REXGLUE_PLATFORM_SWITCH)
         endif()
         file(WRITE "${CMAKE_BINARY_DIR}/switch.specs" "${_renut_specs_pinned}")
         set_property(TARGET renut APPEND PROPERTY LINK_DEPENDS "${_renut_pin_ld}")
+    endif()
+    # RENUT_HOT_DATA (game-code batch 4, idea 259): the runtime's busy variables (app/config/hot_data.txt, made from a console
+    # profile by tools/hot_data.py) side by side at the front of .data, by who uses them: the same variables and code, other
+    # addresses. After the two steps above, on whatever script they chose. Names a build does not have are ignored.
+    option(RENUT_HOT_DATA "Switch: the busy variables of app/config/hot_data.txt on cache lines of their own (exact)" ON)
+    if(RENUT_HOT_DATA AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config/hot_data.txt")
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        file(READ "${CMAKE_BINARY_DIR}/switch.specs" _renut_specs)
+        string(REGEX MATCH "-T ([^ ]*\\.ld)" _renut_hot_match "${_renut_specs}")
+        set(_renut_hot_in "${CMAKE_MATCH_1}")
+        set(_renut_hot_out "${CMAKE_BINARY_DIR}/switch-hot.ld")
+        if(Python3_EXECUTABLE AND _renut_hot_in AND NOT _renut_hot_in STREQUAL _renut_hot_out)
+            string(REPLACE "%:getenv(DEVKITPRO /libnx/switch.ld)" "${DEVKITPRO}/libnx/switch.ld" _renut_hot_in "${_renut_hot_in}")
+            execute_process(
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/hot_data_ld.py" --ld "${_renut_hot_in}"
+                        --list "${CMAKE_CURRENT_SOURCE_DIR}/config/hot_data.txt" --out "${_renut_hot_out}"
+                RESULT_VARIABLE _renut_hot_result OUTPUT_VARIABLE _renut_hot_text ERROR_VARIABLE _renut_hot_text
+                OUTPUT_STRIP_TRAILING_WHITESPACE)
+            if(NOT _renut_hot_result EQUAL 0)
+                message(FATAL_ERROR "RENUT_HOT_DATA: ${_renut_hot_text}")
+            endif()
+            string(REPLACE "${CMAKE_MATCH_0}" "-T ${_renut_hot_out}" _renut_specs "${_renut_specs}")
+            file(WRITE "${CMAKE_BINARY_DIR}/switch.specs" "${_renut_specs}")
+            set_property(TARGET renut APPEND PROPERTY LINK_DEPENDS "${_renut_hot_out}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/config/hot_data.txt")
+            message(STATUS "${_renut_hot_text} (RENUT_HOT_DATA)")
+        else()
+            message(STATUS "RENUT_HOT_DATA: no Python or no linker script in switch.specs, the variables stay where they are")
+        endif()
     endif()
     # katamari-nx (2026-11-02, the user: only these settings in the toml, the rest hardcoded; sa2-nx's design): the fixed
     # settings compiled in (src/renut_app.h BuiltInConfig), and the player's gtav.toml, written next to the NRO when

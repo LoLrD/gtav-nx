@@ -267,6 +267,16 @@ class XObject {
  private:
   std::atomic<int32_t> pointer_ref_count_;
 
+ protected:
+  // Game-code batch 4, idea 256: a semaphore's count word, when the kernel's imports may change it without a full wait or
+  // release (rex/thread/semaphore_word.h); null for every other object. Set once, before the object has a handle's user.
+  rex::thread::SemaphoreWord* fast_semaphore_ = nullptr;
+
+ public:
+  rex::thread::SemaphoreWord* fast_semaphore() const { return fast_semaphore_; }
+
+ private:
+
   Type type_;
   std::vector<X_HANDLE> handles_;
   std::string name_;  // May be zero length.

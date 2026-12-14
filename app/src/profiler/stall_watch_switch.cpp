@@ -1,6 +1,7 @@
 #include "profiler/switch_stall_watch.h"
 #include "profiler/switch_cpu_profiler.h"
 
+#include <rex/kernel/guest_block_hook.h> // game-code batch 4, idea 256
 #include <rex/system/wait_registry.h>
 
 #include <switch.h>
@@ -558,6 +559,7 @@ void os::switch_stall_watch::Start(double seconds, double quiet_seconds, bool wa
     g_waits = waits;
     g_quietTicks = quiet_seconds > 0.0 ? armNsToTicks(uint64_t(quiet_seconds * 1e9)) : 0;
     rex::system::waitreg::g_on.store(waits, std::memory_order_relaxed);
+    rex::kernel::SetWaitGate(rex::kernel::kWaitGateNotes, waits); // game-code batch 4, idea 256
     rex::system::waitreg::g_reads_on.store(g_quietTicks != 0 || waits, std::memory_order_relaxed);
     if (const char* dir = RexSwitchLogDir(); dir != nullptr && dir[0] != '\0')
     {

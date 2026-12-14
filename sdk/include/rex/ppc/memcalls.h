@@ -23,10 +23,9 @@ namespace rex::ppc {
 template <uint32_t N>
 [[gnu::always_inline]] inline bool PlainRange(uint32_t x) noexcept {
   static_assert(N >= 1 && N <= 256);  // game-code idea 64: up to 256 bytes
-  const uint32_t e = x + (N - 1);
-  if (e < x) return false;
-  if (x < 0x7F000000u) return e < 0x7F000000u;
-  return x >= 0x80000000u && e < 0xA0000000u;
+  // Game-code idea 250 (2026-12-14): the same addresses by their first byte alone, a compare for each of the two ranges (the first
+  // is the heap's, nearly always the answer). The end, its overflow and both ranges' bounds were seven instructions.
+  return x <= 0x7F000000u - N || x - 0x80000000u <= 0x20000000u - N;
 }
 
 /// The CRT memcpy copies forward, unit by unit with each unit's loads before its stores: for dst <= src that is what

@@ -133,6 +133,22 @@ CALL_SKIPPED = [0, 0, 0, 0, 0, 0]  # (call sites with a store left out, stores l
 CLOSED_CALL_LIVENESS = os.environ.get('RENUT_LOCALIZE_CLOSED_CALL_LIVENESS', '1') != '0'
 
 
+# renut-ultimate (2026-12-14, game-code idea 252; docs/game-code-ideas.md): the calls of a promoted site's second and third targets
+# by their own masks (tools/reg_liveness.py's `extra`). RENUT_LOCALIZE_EXTRA_TARGETS=0: everything handed over there, as before.
+EXTRA_TARGETS = os.environ.get('RENUT_LOCALIZE_EXTRA_TARGETS', '1') != '0'
+EXTRA_TARGETS_STATS = [0]
+
+
+def site_row(function, callee, site):
+    """(callee, skip mask, after mask) of the call of `callee` at instruction `site` of `function` (addresses), or None."""
+    row = reg_liveness()['sites'].get(function, {}).get(site)
+    if row and row[0] == callee:
+        return row
+    row = reg_liveness().get('extra', {}).get((function, site, callee))
+    EXTRA_TARGETS_STATS[0] += row is not None
+    return row
+
+
 def reg_liveness():
     """{'live_out': {address: mask}, 'sites': {address: {instruction index: (callee address, mask)}}} of this tree."""
     global _reg_liveness
@@ -150,6 +166,8 @@ def reg_liveness():
                     'sites': {int(k, 16): {row[0]: (int(row[1], 16), int(row[2], 16),
                                                     int(row[3], 16) if len(row) > 3 else None) for row in rows}
                               for k, rows in data['sites'].items()},
+                    'extra': {(int(k, 16), row[0], int(row[1], 16)): (int(row[1], 16), int(row[2], 16), int(row[3], 16))
+                              for k, rows in data.get('extra', {}).items() for row in rows} if EXTRA_TARGETS else {},
                     'indirect': {int(k, 16): {row[0]: int(row[1], 16) for row in rows}
                                  for k, rows in data.get('indirect', {}).items()},
                     'exit_abi': {int(k, 16) for k in data.get('exit_abi', ())},  # game-code idea 68
@@ -593,10 +611,8 @@ MEMBER_SITE_STATS = [0, 0]  # (members narrowed, write-back registers left out b
 def site_after_union(index, members, member_set):
     """Game-code idea 119: {member: union of what is live after each of its call sites in this closure, or None}."""
     out = {}
-    sites = reg_liveness()['sites']
     for f in members:
         fm = re.match(r'^sub_([0-9A-F]{8})$', f)
-        rows = sites.get(int(fm.group(1), 16), {}) if fm else {}
         info = index.funcs[f]
         raw = index.files.get(info['file']) or []
         a0 = info['at'][0]
@@ -607,9 +623,10 @@ def site_after_union(index, members, member_set):
                 if b_ not in member_set or b_ == f or out.get(b_, 0) is None:
                     continue
                 site = node_at[number - 1 - a0] if 0 <= number - 1 - a0 < len(node_at) else None
-                row = rows.get(site) if site is not None else None
                 bm_ = re.match(r'^sub_([0-9A-F]{8})$', b_)  # (a save helper member, __savevmx_N: no row, unknown)
-                if row is None or row[2] is None or not bm_ or row[0] != int(bm_.group(1), 16):
+                # (game-code idea 252: a promoted site's second and third targets have rows too)
+                row = site_row(int(fm.group(1), 16), int(bm_.group(1), 16), site) if site is not None and fm and bm_ else None
+                if row is None or row[2] is None:
                     out[b_] = None
                 else:
                     out[b_] = out.get(b_, 0) | row[2]
@@ -2475,8 +2492,8 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
             if site is not None:
                 fm = re.match(r'^(?:__imp__)?sub_([0-9A-F]{8})$', me)
                 bm = re.match(r'^sub_([0-9A-F]{8})$', b)
-                row = reg_liveness()['sites'].get(int(fm.group(1), 16), {}).get(site) if (fm and bm) else None
-                if row and row[0] == int(bm.group(1), 16):
+                row = site_row(int(fm.group(1), 16), int(bm.group(1), 16), site) if (fm and bm) else None
+                if row:
                     skip_mask = row[1]
                     after_mask = row[2]  # (game-code idea 138; None from an older file)
             unloaded = MEMBER_TEMPS_STATS[1]
@@ -2526,8 +2543,8 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
         if (not closed or CLOSED_CALL_LIVENESS) and site is not None and written_name:
             mm = re.match(r'^(?:__imp__)?sub_([0-9A-F]{8})$', written_name)
             fm = re.match(r'^(?:__imp__)?sub_([0-9A-F]{8})$', me)
-            row = reg_liveness()['sites'].get(int(fm.group(1), 16), {}).get(site) if (mm and fm) else None
-            if row and row[0] == int(mm.group(1), 16):
+            row = site_row(int(fm.group(1), 16), int(mm.group(1), 16), site) if (mm and fm) else None
+            if row:
                 kept = [r for r in out_regs if reg_bit(r) is None or not (row[1] >> reg_bit(r) & 1)]
                 if len(kept) < len(out_regs):
                     k = 4 if closed else 0
@@ -3540,6 +3557,8 @@ def main():
               f'{CALL_SKIPPED[3]} scratch vector stores left out of {CALL_SKIPPED[2]} indirect calls (stage 1d); '
               f'{CALL_SKIPPED[5]} left out of {CALL_SKIPPED[4]} member / native calls (game-code idea 106'
               f'{"" if CLOSED_CALL_LIVENESS else ": OFF"})')
+        print(f'localize_native: {EXTRA_TARGETS_STATS[0]} calls of second and third promoted targets by their own masks (game-code idea '
+              f'252{"" if EXTRA_TARGETS else ": OFF"})')
         print(f'localize_native: {LOOP_STATS[0]} pointer-chase prefetches (idea 52), {LOOP_STATS[1]} counted loops\' '
               f'barriers left out (idea 60), {LOOP_STATS[2]} hand-named prefetches (M-19, prefetch_rules.txt)')
         print(f'localize_native: {CONST_ARG_FORCED[0]} members with a constant argument forced inline (idea 34)')

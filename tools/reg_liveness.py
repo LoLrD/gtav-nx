@@ -951,6 +951,9 @@ def main():
     tails = collections.defaultdict(set)
     direct = collections.Counter()
     ind_at = {}                                    # caller -> [(node index, A, T)] of its indirect calls (stage 1d)
+    # renut-ultimate (2026-12-14, game-code idea 252; docs/game-code-ideas.md): the same of a promoted call's second and third
+    # targets. Their calls had no row, so a copy handed over every register it might have changed there.
+    extra_at = collections.defaultdict(list)
     for addr, nodes in parsed.items():
         if not any(node.call or node.indirect for node in nodes):
             continue
@@ -978,6 +981,7 @@ def main():
                 out_t |= live_t[s]
             # For this site's own hand-over: after a tail call the caller returns, so its LiveOut is live after it.
             here.append((i, callee, known, out_a, ALL if node.tail else out_t))
+            extra_at[addr] += [(i, t, kn, out_a, ALL if node.tail else out_t) for t, kn in node.extra]
             if not known and hook_exit(callee) is None:  # (game-code idea 133: a hooked callee's site counts)
                 continue
             if node.tail:
@@ -1120,6 +1124,19 @@ def main():
     # sasrt-nx (2026-11-12, stage 1d): an indirect call (and the fallback of a promoted one) reaches a function through
     # a pointer, which reads no scratch vector register on entry (INDIRECT_USE): those dead after the call need not be
     # handed over.
+    out_extra = {}  # game-code idea 252
+    for addr, here in extra_at.items():
+        rows = []
+        for i, callee, known, out_a, out_t in here:
+            if known or HOOKS_ABI:
+                after = out_a | (live_out.get(addr, ALL) & out_t)
+                skip = ALL & ~((ue.get(callee, ALL) if known else hook_mask(callee, ue, hook_use[0])) | after)
+                if skip:
+                    rows.append([i, '%08X' % callee, '%x' % skip, '%x' % after])
+        if rows:
+            out_extra['%08X' % addr] = rows
+    print('reg_liveness: %d further targets of promoted calls with registers that need not be handed over (game-code idea 252)' %
+          sum(len(v) for v in out_extra.values()))
     out_ind = {}
     n_ind = 0
     for addr, ind in ind_at.items():
@@ -1155,7 +1172,7 @@ def main():
                           and not direct[k] and not tails.get(k))  # (no entry at all: game-code idea 102)
         json.dump({'gen': os.path.abspath(a.gen), 'stamp': tree_stamp(a.gen),
                    'live_out': {'%08X' % k: '%x' % v for k, v in sorted(live_out.items())},
-                   'sites': out_sites, 'indirect': out_ind, 'exit_abi': exit_abi,
+                   'sites': out_sites, 'extra': out_extra, 'indirect': out_ind, 'exit_abi': exit_abi,
                    'cr_ctr': CR_CTR,  # game-code idea 89: the masks hold the CR fields and CTR (bits 192-200)
                    'xer': bool(xer_ok)}, f)  # game-code idea 124: and XER's carry bit (bit 201)
         print('reg_liveness: %d functions entered through a pointer only: ctr, xer, cr0, cr1, cr5-cr7 dead at their '

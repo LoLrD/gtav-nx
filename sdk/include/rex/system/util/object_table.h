@@ -59,6 +59,27 @@ class ObjectTable {
     return result;
   }
 
+  // Game-code batch 4, idea 256: f(object) on the object behind a handle, while no writer can take it out of the table
+  // (the reader stripes), so it needs no reference: two atomic operations where a lookup
+  // and its release were four. Only for an f of a few instructions that never blocks; false: not called (no such handle,
+  // or a writer is at work: use LookupObject), or f's answer. PeekAllowed() must have said yes once: from then on the
+  // writers wait for these readers.
+  static bool PeekAllowed();
+  template <typename F>
+  [[gnu::always_inline]] inline bool Peek(X_HANDLE handle, uint32_t stripe, F&& f) {
+    ReaderStripe& readers = reader_stripes_[stripe & (kReaderStripes - 1u)];
+    bool done = false;
+    readers.count.fetch_add(1u, std::memory_order_seq_cst);
+    if (writer_active_.load(std::memory_order_seq_cst) == 0u) [[likely]] {
+      const uint32_t slot = GetHandleSlot(handle);
+      if (slot < table_capacity_) {
+        if (XObject* object = table_[slot].object) done = f(object);
+      }
+    }
+    readers.count.fetch_sub(1u, std::memory_order_release);
+    return done;
+  }
+
   X_STATUS AddNameMapping(const std::string_view name, X_HANDLE handle);
   void RemoveNameMapping(const std::string_view name);
   X_STATUS GetObjectByName(const std::string_view name, X_HANDLE* out_handle);

@@ -47,6 +47,7 @@
 #include <rex/system/xobject.h>
 #include <rex/system/xsemaphore.h>
 #include <rex/system/xthread.h>
+#include <rex/kernel/guest_block_hook.h>  // game-code batch 4, idea 256
 #include <rex/system/xtimer.h>
 #include <rex/sys_counters.h>
 
@@ -1184,6 +1185,7 @@ void KernelState::TerminateTitle() {
   // Guest threads poll this flag in the kernel wait primitives
   // (XThread::CheckTitleTermination) and self-exit.
   terminating_title_.store(true, std::memory_order_release);
+  rex::kernel::SetWaitGate(rex::kernel::kWaitGateTerminate, true);  // game-code batch 4, idea 256
 
   // Retained so a thread that wakes and exits below can't be freed mid-drain.
   std::vector<object_ref<XThread>> target_threads;
@@ -1225,6 +1227,7 @@ void KernelState::TerminateTitle() {
   // aren't leaked; reset the flag for relaunch.
   target_threads.clear();
   terminating_title_.store(false, std::memory_order_release);
+  rex::kernel::SetWaitGate(rex::kernel::kWaitGateTerminate, false);  // game-code batch 4, idea 256
 
   // Self-terminate if called from a guest thread (e.g. XamLoaderTerminateTitle).
   if (XThread::IsInThread()) {

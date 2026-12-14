@@ -275,6 +275,7 @@ std::atomic<bool> lock_free_{true};
 // read's switch: clock_lock_free on, clock_no_scaling and clock_count_calls off, as last read there.
 struct alignas(64) AlignedTickBase {
   TickBase base;
+  GuestClockLine line;  // the inline read's form of it (game-code ideas 238, 239)
 };
 AlignedTickBase tick_base_slots_[8];
 size_t tick_base_slots_used_ = 0;  // under tick_mutex_
@@ -288,16 +289,25 @@ uint64_t mark_step_ticks_ = 0;
 uint64_t nap_ticks_ = 0;
 std::atomic<bool> nap_clamp_{false};
 
-// Game-code idea 169: what the inline read (rex/chrono/guest_clock.h) goes by. limit: the mark plus one step, so an inline
+// Game-code idea 169: what the inline read (rex/chrono/guest_clock.h) goes by. span: up to the mark plus one step, so an inline
 // read keeps the mark's promise (every read has a host count at most one step above it) without touching the mark; no
-// limit without the clamp; 0 while the fast read is off.
-GuestClockLine g_guest_clock_line;
-inline void PublishInlineRead(const TickBase* base, uint64_t mark) {
-  const bool on = fast_read_.load(std::memory_order_relaxed) && base->recip != 0;
-  g_guest_clock_line.base.store(base, std::memory_order_release);
-  g_guest_clock_line.limit.store(!on ? 0 : nap_clamp_.load(std::memory_order_relaxed) ? mark + mark_step_ticks_
-                                                                                      : std::numeric_limits<uint64_t>::max(),
-                                 std::memory_order_release);
+// limit but the arithmetic's without the clamp; 0 while the fast read is off. Under tick_mutex_, as every new base is.
+const GuestClockLine no_clock_line_{};
+std::atomic<const GuestClockLine*> g_guest_clock_line{&no_clock_line_};
+inline uint64_t SpanAt(const GuestClockLine& line, uint64_t mark) {
+  return std::min(line.most, mark + mark_step_ticks_ - line.host);
+}
+inline void PublishInlineRead(AlignedTickBase* slot, uint64_t mark) {
+  GuestClockLine& line = slot->line;
+  line.Set(slot->base);
+  line.span.store(!fast_read_.load(std::memory_order_relaxed)      ? 0
+                  : nap_clamp_.load(std::memory_order_relaxed) ? SpanAt(line, mark)
+                                                               : line.most,
+                  std::memory_order_relaxed);
+  // The base before it answers nothing more: a reader that still goes by it takes the runtime's way.
+  if (const GuestClockLine* old = g_guest_clock_line.load(std::memory_order_relaxed); old != &no_clock_line_)
+    const_cast<GuestClockLine*>(old)->span.store(0, std::memory_order_relaxed);
+  g_guest_clock_line.store(&line, std::memory_order_release);
 }
 
 // The host count, inline where the platform's is one register read.
@@ -359,11 +369,11 @@ inline uint64_t GuestTicksAt(const TickBase& base, uint64_t host_tick_count) {
   TickBase next = *old_base;
   next.guest = GuestTicksAt(*old_base, resume);
   next.host = now;
-  TickBase* slot = tick_base_slots_used_ < std::size(tick_base_slots_)
-                       ? &tick_base_slots_[tick_base_slots_used_++].base
-                       : new TickBase;  // a reader may still hold the old one: never freed (one per nap)
-  *slot = next;
-  tick_base_.store(slot, std::memory_order_release);
+  AlignedTickBase* slot = tick_base_slots_used_ < std::size(tick_base_slots_)
+                              ? &tick_base_slots_[tick_base_slots_used_++]
+                              : new AlignedTickBase;  // a reader may still hold the old one: never freed (one per nap)
+  slot->base = next;
+  tick_base_.store(&slot->base, std::memory_order_release);
   last_host_tick_count_ = now;
   clock_mark_.store(now, std::memory_order_release);
   PublishInlineRead(slot, now);
@@ -385,9 +395,11 @@ inline uint64_t GuestTicksAt(const TickBase& base, uint64_t host_tick_count) {
     // Only forward: a thread holding an older count must not move it back.
     while (now > mark && !clock_mark_.compare_exchange_weak(mark, now, std::memory_order_relaxed)) {
     }
-    // The inline read's limit follows the mark (a lower one stored late only sends reads here).
-    if (g_guest_clock_line.limit.load(std::memory_order_relaxed) != 0)
-      g_guest_clock_line.limit.store(now + mark_step_ticks_, std::memory_order_release);
+    // The inline read's span follows the mark (a lower one stored late only sends reads here; one stored into a base that has
+    // just been replaced is read by nobody who looks for the base again).
+    GuestClockLine& line = const_cast<GuestClockLine&>(*g_guest_clock_line.load(std::memory_order_acquire));
+    if (now >= line.host && line.span.load(std::memory_order_relaxed) != 0)
+      line.span.store(SpanAt(line, now), std::memory_order_relaxed);
   }
 }
 
@@ -414,11 +426,11 @@ void RecomputeGuestTickScalar() {
   const TickBase* old_base = tick_base_.load(std::memory_order_relaxed);
   const TickBase next{host_now, GuestTicksAt(*old_base, host_now), frac.first, frac.second,
                       std::numeric_limits<uint64_t>::max() / frac.first, ReciprocalOf(frac.second)};
-  TickBase* slot = tick_base_slots_used_ < std::size(tick_base_slots_)
-                       ? &tick_base_slots_[tick_base_slots_used_++].base
-                       : new TickBase;
-  *slot = next;
-  tick_base_.store(slot, std::memory_order_release);
+  AlignedTickBase* slot = tick_base_slots_used_ < std::size(tick_base_slots_)
+                              ? &tick_base_slots_[tick_base_slots_used_++]
+                              : new AlignedTickBase;
+  slot->base = next;
+  tick_base_.store(&slot->base, std::memory_order_release);
 #if REX_CLOCK_RAW_AVAILABLE
   const bool raw = REXCVAR_GET(clock_source_raw);  // the fast read takes the platform's count
 #else

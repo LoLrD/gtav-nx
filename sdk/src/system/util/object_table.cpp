@@ -99,12 +99,27 @@ std::atomic<int8_t> g_lookup_mode{-1};
 }
 }  // namespace
 
+// Game-code batch 4, idea 256: whether somebody looks at the table through Peek (its readers count themselves in the
+// stripes whatever kernel_handle_lookup_striped says for the lookups). Set under the table's lock, so a writer at work
+// has finished and every later one sees it and waits for the stripes.
+namespace {
+std::atomic<bool> g_peeked{false};
+}  // namespace
+bool ObjectTable::PeekAllowed() {
+  auto* state = kernel_state();
+  if (!state) return false;
+  std::lock_guard<std::mutex> lock(state->object_table()->table_mutex_);
+  g_peeked.store(true, std::memory_order_seq_cst);
+  return true;
+}
+
 struct ObjectTable::ScopedTableWriteLock {
   ObjectTable &ot;
   std::unique_lock<std::mutex> lock;
   // Port 456: the handshake only with the striped readers (the only ones that touch a stripe or read writer_active_):
   // without them it was a store, eight seq_cst loads on eight lines and a store at every add, remove and resize.
-  const bool striped = LookupMode() == 3u;
+  // (made after `lock`: g_peeked is set under it)
+  const bool striped = LookupMode() == 3u || g_peeked.load(std::memory_order_relaxed);
   explicit ScopedTableWriteLock(ObjectTable &o) : ot(o), lock(o.table_mutex_) {
     if (!striped)
       return;

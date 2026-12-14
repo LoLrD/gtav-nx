@@ -235,6 +235,8 @@ def main():
     # memset, and tools/localize_native.py knows the memset's store, not REX_DCBZ128).
     # renut-ultimate (2026-12-09, game-code idea 16): the generated tree's card runs are the very last step (after
     # tools/tail_calls.py, whose tail calls they wrap): out before anything else.
+    run(tool('tiny_calls.py'), '--gen', gen, '--restore')  # game-code idea 254: the very last step
+    run(tool('late_forms.py'), '--gen', gen, '--restore')  # game-code batch 4: the one before it
     run(tool('silent_stores.py'), '--gen', gen, '--restore')  # game-code idea 215: marked early, applied last
     run(tool('interlocked.py'), '--gen', gen, '--restore')  # game-code idea 207: the last step
     run(tool('byte_loops.py'), '--gen', gen, '--restore')  # game-code ideas 181 to 185: a late step too
@@ -558,6 +560,12 @@ def main():
     # exclusives on the Switch.
     run(tool('interlocked.py'), '--gen', gen)
     run(tool('silent_stores.py'), '--gen', gen, '--apply')  # game-code idea 215
+    # renut-ultimate (2026-12-14, game-code batch 4): the stack's 64-bit arithmetic and range, the shared way out of promoted
+    # calls, shifts and cntlzw without a branch (RENUT_LATE_FORMS=0: none). Nothing reads the statements after it.
+    run(tool('late_forms.py'), '--gen', gen)
+    # renut-ultimate (2026-12-14, game-code idea 254): the copies' calls of tiny functions as those functions' own text, which is
+    # final by now (RENUT_TINY_CALLS=0: none).
+    run(tool('tiny_calls.py'), '--gen', gen)
     config = open(os.path.join(APP, 'renut_config.toml'), encoding='utf-8').read()
     extras = [name for key, name in (('non_volatile_as_local', 'non-volatile locals'), ('non_argument_as_local', 'non-argument locals'),
                                      ('fp_mode_lookahead', 'fp mode lookahead'), ('div_inline', 'CPU rounds 1-3'))

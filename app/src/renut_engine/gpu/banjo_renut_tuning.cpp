@@ -3634,6 +3634,11 @@ void LatchTuning() {
 }  // namespace banjo::renut_gpu
 
 // kameo-nx (2026-11-05): at the end of the file, so that the other functions keep their PGO profile.
+// renut-ultimate (2026-12-14): Ryujinx ends the program at that read (it gives the guest no exception), so an emulator run of a
+// build with prefetch rules needs this false, and a build with -DRENUT_PREFETCH_AHEAD=OFF is the surer way there.
+REXCVAR_DEFINE_BOOL(renut_prefetch_selftest, true, "Banjo/Enhancements",
+                    "Switch: one look-ahead's read where nothing is, on purpose, at the first frame (the log says whether the "
+                    "exception handler took it). false: not tried; for Ryujinx, which ends the program there");
 REXCVAR_DEFINE_INT32(banjo_tlb_test_s, 0, "Banjo/Diagnostics",
                      "Once, this many seconds after the first report: the TLB's cost in game memory and the NRO's code, "
                      "in the log (a few hundred ms on the render thread). Only the console's numbers mean anything. 0: never");
@@ -3648,7 +3653,7 @@ void BanjoTlbTestTick() {
   // Game-code ideas 174 to 177: the look-aheads of the prefetch rules read through guesses; one that cannot be read has to
   // give 0 and nothing else. Tried once, on purpose, at the first frame.
   static bool guessed = false;
-  if (!guessed) {
+  if (!guessed && REXCVAR_GET(renut_prefetch_selftest)) {
     guessed = true;
     const uint32_t v = RexSpecLoadSelfTest();
     if (v == 0) REXLOG_INFO("[prefetch] a look-ahead's read where nothing is: 0, and the program goes on (as it should)");

@@ -104,7 +104,14 @@ extern "C" unsigned char g_rex_site_cache_dirty;
 #if defined(__SWITCH__) && defined(__aarch64__) && !defined(REX_GLOBALS_VIA_GOT)  // game-code idea 18: no GOT load
 extern "C" __attribute__((visibility("hidden"))) unsigned char g_rex_site_cache_dirty;
 #endif
+#if defined(REX_INDIRECT_SHARED)
+[[gnu::noinline, gnu::used]] inline void RexSiteAnchor(PPCContext& ctx, uint8_t* base) {  // (reached by a call of address 0 only)
+  ctx.last_indirect_target = 0;
+  rex::runtime::ResolveIndirectFunction(0)(ctx, base);
+}
+#else
 [[gnu::noinline, gnu::used]] inline void RexSiteAnchor(PPCContext&, uint8_t*) {}
+#endif
 // (game-code idea 56: the range the template's REX_CALL_INDIRECT_FUNC checks; an older pch has the exact one)
 #ifndef REX_DISPATCH_CHECK_SIZE
 #define REX_DISPATCH_CHECK_SIZE (REX_CODE_SIZE + REX_THUNK_RESERVE_SIZE)
@@ -125,6 +132,73 @@ extern "C" __attribute__((visibility("hidden"))) unsigned char g_rex_site_cache_
   }
   f(ctx, base);
 }
+#if defined(REX_INDIRECT_SHARED)
+// renut-ultimate (2026-12-14, game-code ideas 244 and 246; docs/game-code-ideas.md).
+// 246: a site reads its word, and whatever is not in it is found by one shared function: one call through a pointer a site, where
+// the three ways out (the word's function, the table's, the first time's) had a call and its registers each, about forty
+// instructions at every place of a virtual call.
+// 244: what the sites' words do not hold, and the sites without one (their targets change all the time), is looked up in 2,048
+// words of the same kind (the function as an offset from RexSiteAnchor), by the target's address, in front of the dispatch table: the table keeps 8 bytes for each guest
+// instruction, so each target's entry lies on a line and nearly always a page of its own, and its load waited for memory (0.5 %
+// of the game threads' samples in Beautiful Katamari, half of it at two sites). In the same section as the sites' words:
+// Memory::SetFunction clears them with those. The words are whole or not there: no lock.
+extern "C" __attribute__((visibility("hidden"))) uint64_t rex_targets[2048];
+[[gnu::always_inline]] static inline uint32_t rex_target_place_(uint32_t t) { return ((t >> 2) ^ (t >> 13)) & 2047u; }
+[[gnu::always_inline]] static inline PPCFunc* rex_word_function_(uint64_t word) {
+  return (PPCFunc*)((intptr_t)&RexSiteAnchor + (intptr_t)(int32_t)(uint32_t)word);
+}
+[[gnu::noinline]] inline PPCFunc* RexTargetFind(uint32_t t, PPCContext& ctx, uint8_t* base) {
+  PPCFunc* f = nullptr;
+  if ((uint32_t)(t - REX_CODE_BASE) < REX_DISPATCH_CHECK_SIZE) [[likely]] f = REX_LOOKUP_FUNC(base, t);
+  if (!f) [[unlikely]] {
+    ctx.last_indirect_target = t;
+    return rex::runtime::ResolveIndirectFunction(t);
+  }
+  const intptr_t off = (intptr_t)f - (intptr_t)&RexSiteAnchor;
+  if (off == (intptr_t)(int32_t)off && t != 0) {
+    __atomic_store_n(&rex_targets[rex_target_place_(t)], (uint64_t(t) << 32) | uint32_t(int32_t(off)), __ATOMIC_RELAXED);
+    if (!__atomic_load_n(&g_rex_site_cache_dirty, __ATOMIC_RELAXED))
+      __atomic_store_n(&g_rex_site_cache_dirty, 1, __ATOMIC_RELAXED);
+  }
+  return f;
+}
+[[gnu::always_inline]] static inline PPCFunc* rex_target_function_(uint32_t t, PPCContext& ctx, uint8_t* base) {
+  const uint64_t word = __atomic_load_n(&rex_targets[rex_target_place_(t)], __ATOMIC_RELAXED);
+  if ((word >> 32) == t) [[likely]] return rex_word_function_(word);
+  return RexTargetFind(t, ctx, base);
+}
+// A site whose word is another target's, or still empty: filled once, as before.
+[[gnu::noinline]] inline PPCFunc* RexSiteFind(uint64_t* slot, uint32_t t, PPCContext& ctx, uint8_t* base) {
+  PPCFunc* const f = rex_target_function_(t, ctx, base);
+  if (__atomic_load_n(slot, __ATOMIC_RELAXED) == 0) {
+    const uint64_t word = __atomic_load_n(&rex_targets[rex_target_place_(t)], __ATOMIC_RELAXED);
+    if ((word >> 32) == t) __atomic_store_n(slot, word, __ATOMIC_RELAXED);
+  }
+  return f;
+}
+// The target stands plain in a word's high half (cmp x, x, lsr #32). An empty word reads as target 0's: a call of 0 then reaches
+// RexSiteAnchor, which does what a call of nothing does.
+#define REX_CALL_INDIRECT_FUNC_AT(function, site, x)                                                    \\
+  do {                                                                                                  \\
+    static uint64_t rex_site_cache_ __attribute__((section("rex_site_cache")));                         \\
+    const uint32_t rex_site_t_ = (uint32_t)(x);                                                         \\
+    const uint64_t rex_site_c_ = __atomic_load_n(&rex_site_cache_, __ATOMIC_RELAXED);                   \\
+    PPCFunc* const rex_site_f_ = (rex_site_c_ >> 32) == rex_site_t_                                     \\
+                                     ? rex_word_function_(rex_site_c_)                                  \\
+                                     : RexSiteFind(&rex_site_cache_, rex_site_t_, ctx, base);           \\
+    rex_site_f_(ctx, base);                                                                             \\
+  } while (0)
+#define REX_CALL_INDIRECT_FUNC_AT_NC(function, site, x)                                                 \\
+  do {                                                                                                  \\
+    const uint32_t rex_site_t_ = (uint32_t)(x);                                                         \\
+    rex_target_function_(rex_site_t_, ctx, base)(ctx, base);                                            \\
+  } while (0)
+// 248: what a promoted site's guards let through (under a tenth of its calls) goes through one function: no word of its own.
+[[gnu::noinline]] inline void RexCallTarget(PPCContext& ctx, uint8_t* base, uint32_t t) {
+  rex_target_function_(t, ctx, base)(ctx, base);
+}
+#define REX_CALL_INDIRECT_FUNC_AT_COLD(function, site, x) RexCallTarget(ctx, base, (uint32_t)(x))
+#else
 #define REX_CALL_INDIRECT_FUNC_AT(function, site, x)                                                    \\
   do {                                                                                                  \\
     static uint64_t rex_site_cache_ __attribute__((section("rex_site_cache")));                         \\
@@ -137,8 +211,9 @@ extern "C" __attribute__((visibility("hidden"))) unsigned char g_rex_site_cache_
     else                                                                                                \\
       RexSiteMiss(&rex_site_cache_, rex_site_t_, ctx, base);                                            \\
   } while (0)
-#define REX_PROMOTED_CALL(target, function) ((void)0)
 #define REX_CALL_INDIRECT_FUNC_AT_NC(function, site, x) REX_CALL_INDIRECT_FUNC(x)  // game-code idea 63: no cache
+#endif  // REX_INDIRECT_SHARED
+#define REX_PROMOTED_CALL(target, function) ((void)0)
 #elif defined(__SWITCH__) || defined(REX_INDIRECT_CENSUS_OFF)
 #define REX_CALL_INDIRECT_FUNC_AT(function, site, x) REX_CALL_INDIRECT_FUNC(x)
 #define REX_PROMOTED_CALL(target, function) ((void)0)

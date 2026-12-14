@@ -44,7 +44,7 @@ namespace rex::ppc {
 // Beautiful Katamari's demos 81 % of 100 million compares end within three bytes, 93 % within eight: a search through a table of
 // names. So the first eight bytes are looked at in place, without a loop, and what goes on from there is one function for
 // all 779 places: the functions around them are large, and the loop in each had cost them registers, the base's among them.)
-[[gnu::noinline]] inline uint32_t SkipEqualTextOn(const uint8_t* base, uint32_t a, uint32_t b) {
+[[gnu::noinline]] inline uint32_t SkipEqualTextOnPlain(const uint8_t* base, uint32_t a, uint32_t b) {
   uint32_t n = 0;
   while (EightOnPage(a + n) && EightOnPage(b + n)) {
     const uint64_t x = EightBytes(base, a + n);
@@ -54,7 +54,28 @@ namespace rex::ppc {
   }
   return n;
 }
+// Game-code idea 233 (2026-12-14): on the Switch the three shared functions are called as what they are, seven registers' worth
+// (sdk/src/core/quiet_calls_switch.cpp): the loops around them keep their values in the others. The "m" operand is the guest's
+// memory, all of it, read: earlier stores are made before the call, nothing is taken as changed after it.
+// REX_TEXT_PLAIN_CALLS (CMake RENUT_QUIET_TEXT=OFF): ordinary calls, as elsewhere.
+#if defined(__SWITCH__) && defined(__aarch64__) && !defined(REX_TEXT_PLAIN_CALLS)
+#define REX_QUIET_READS_(base) "m"(*reinterpret_cast<const uint8_t(*)[]>(base))
+#define REX_QUIET_CHANGES_ "x3", "x4", "x16", "x17", "x30", "cc"
+[[gnu::always_inline]] inline uint32_t SkipEqualTextOn(const uint8_t* base, uint32_t a, uint32_t b) {
+  register const uint8_t* x0 __asm__("x0") = ByteHost(base, a);
+  register const uint8_t* x1 __asm__("x1") = ByteHost(base, b);
+  __asm__("bl RexQuietSkipEqualText" : "+r"(x0), "+r"(x1) : REX_QUIET_READS_(base) : "x2", REX_QUIET_CHANGES_);
+  return uint32_t(reinterpret_cast<uintptr_t>(x0));
+}
+#else
+[[gnu::always_inline]] inline uint32_t SkipEqualTextOn(const uint8_t* base, uint32_t a, uint32_t b) {
+  return SkipEqualTextOnPlain(base, a, b);
+}
+#endif
 [[gnu::always_inline]] inline uint32_t SkipEqualText(const uint8_t* base, uint32_t a, uint32_t b) {
+#if defined(REX_TEXT_ALL_QUIET)
+  return SkipEqualTextOn(base, a, b);
+#endif
   if (__builtin_expect(EightOnPage(a) & EightOnPage(b), 1)) {
     const uint64_t x = EightBytes(base, a);
     const uint64_t stop = (x ^ EightBytes(base, b)) | ZeroBytes(x);
@@ -64,7 +85,7 @@ namespace rex::ppc {
   return 0;
 }
 // strlen: the turns before the one that meets the zero byte. One function for all places, as above.
-[[gnu::noinline]] inline uint32_t SkipText(const uint8_t* base, uint32_t a) {
+[[gnu::noinline]] inline uint32_t SkipTextPlain(const uint8_t* base, uint32_t a) {
   uint32_t n = 0;
   while (EightOnPage(a + n)) {
     const uint64_t stop = ZeroBytes(EightBytes(base, a + n));
@@ -74,7 +95,7 @@ namespace rex::ppc {
   return n;
 }
 // memcmp: the turns before the one that meets a byte that differs, or the last of `left` (0: 2^32 turns, left alone).
-[[gnu::noinline]] inline uint32_t SkipEqualBytes(const uint8_t* base, uint32_t a, uint32_t b, uint32_t left) {
+[[gnu::noinline]] inline uint32_t SkipEqualBytesPlain(const uint8_t* base, uint32_t a, uint32_t b, uint32_t left) {
   if (left == 0) return 0;
   const uint32_t most = left - 1;
   uint32_t n = 0;
@@ -85,6 +106,25 @@ namespace rex::ppc {
   }
   return n < most ? n : most;
 }
+#if defined(REX_QUIET_CHANGES_)
+[[gnu::always_inline]] inline uint32_t SkipText(const uint8_t* base, uint32_t a) {
+  register const uint8_t* x0 __asm__("x0") = ByteHost(base, a);
+  __asm__("bl RexQuietSkipText" : "+r"(x0) : REX_QUIET_READS_(base) : "x1", "x2", REX_QUIET_CHANGES_);
+  return uint32_t(reinterpret_cast<uintptr_t>(x0));
+}
+[[gnu::always_inline]] inline uint32_t SkipEqualBytes(const uint8_t* base, uint32_t a, uint32_t b, uint32_t left) {
+  register const uint8_t* x0 __asm__("x0") = ByteHost(base, a);
+  register const uint8_t* x1 __asm__("x1") = ByteHost(base, b);
+  register uint64_t x2 __asm__("x2") = left ? left - 1 : 0;  // (left 0: 2^32 turns, left alone)
+  __asm__("bl RexQuietSkipEqualBytes" : "+r"(x0), "+r"(x1), "+r"(x2) : REX_QUIET_READS_(base) : REX_QUIET_CHANGES_);
+  return uint32_t(reinterpret_cast<uintptr_t>(x0));
+}
+#else
+[[gnu::always_inline]] inline uint32_t SkipText(const uint8_t* base, uint32_t a) { return SkipTextPlain(base, a); }
+[[gnu::always_inline]] inline uint32_t SkipEqualBytes(const uint8_t* base, uint32_t a, uint32_t b, uint32_t left) {
+  return SkipEqualBytesPlain(base, a, b, left);
+}
+#endif
 // Copies: how many of the next `most` bytes one store of 8, 4, 2 or 1 may take now; 0: the loop goes on alone (the
 // destination less than eight bytes after the source, where the loop repeats what it just wrote; or a page's end).
 [[gnu::always_inline]] inline uint32_t CopyStep(uint32_t d, uint32_t s, uint32_t most) {

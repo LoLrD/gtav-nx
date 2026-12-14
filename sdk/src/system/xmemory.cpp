@@ -94,6 +94,9 @@ unsigned char g_rex_site_cache_dirty = 0;
 #if defined(__SWITCH__)
 extern uint64_t __start_rex_site_cache[] __attribute__((weak));
 extern uint64_t __stop_rex_site_cache[] __attribute__((weak));
+// Game-code idea 244 (tools/indirect_calls.py, REX_INDIRECT_SHARED): the targets no site's word holds, by address. In the sites'
+// section, so that SetFunction clears it with them.
+__attribute__((section("rex_site_cache"), used, visibility("hidden"), aligned(64))) uint64_t rex_targets[2048] = {};
 #endif
 }
 
@@ -218,6 +221,7 @@ u8* g_store_cards = nullptr;  // banjo-nx (2026-10-19): the store cards (xmemory
 #if REX_PLATFORM_SWITCH  // port 655: the Switch's only (xmemory.h)
 extern "C" {
 alignas(64) u8 rex_card_groups[0x4000] = {};
+extern __attribute__((visibility("hidden"))) unsigned char* rex_quiet_base;
 }
 #endif
 
@@ -288,6 +292,9 @@ bool Memory::Initialize() {
   }
 #endif
   virtual_membase_ = mapping_base_;
+#if REX_PLATFORM_SWITCH
+  rex_quiet_base = mapping_base_;  // game-code idea 245 (core/quiet_calls_switch.cpp)
+#endif
   physical_membase_ = mapping_base_ + 0x100000000ull;
 
   REXSYS_INFO("Guest memory arena mapped: virtual base 0x{:016X}, physical base 0x{:016X}",

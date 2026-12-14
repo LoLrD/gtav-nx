@@ -1534,3 +1534,18 @@ void MemoReport() {
   REXLOG_INFO("[census] ssasr memo (cumulative; calls whose arguments repeat one of the last eight / calls): {}", line);
 }
 }  // namespace banjo::hot
+
+#if defined(REX_STACK_RANGE_CHECK)
+// RENUT_LATE_FORMS_CHECK (game-code ideas 231 and 234; a PC test build): what the Switch's code takes for granted, looked at in
+// every function and at every store. A line for each of the first places; none is the answer wanted.
+extern "C" void RexStackRangeBroken(unsigned long long r1) noexcept {
+  static std::atomic<int> n{0};
+  if (const int k = n.fetch_add(1); k < 20)
+    REXLOG_WARN("[late forms] r1 is {:016X}: not a stack in [0x10000, 0x7F000000) aligned to 16 (RENUT_STACK_RANGE=OFF for this game)", r1);
+}
+extern "C" void RexCardWindowStore(unsigned ea) noexcept {
+  static std::atomic<int> n{0};
+  if (const int k = n.fetch_add(1); k < 20)
+    REXLOG_WARN("[late forms] a store into the device registers' window, {:08X} (RENUT_CARD_BIT_TEST=OFF for this game)", ea);
+}
+#endif

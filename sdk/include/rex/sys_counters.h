@@ -119,8 +119,17 @@ size_t ExportCensus(const char** names, uint64_t* counts, size_t capacity);
 
 #if defined(__SWITCH__)
 extern "C" void RexSwitchPerfAdd(unsigned id, uint64_t value);
-#define REX_SYS_SWITCH_COUNT(id, n) RexSwitchPerfAdd((id), static_cast<uint64_t>(n))  // port 405
-#define REX_SYS_COUNT(id, n) RexSwitchPerfAdd((id), static_cast<uint64_t>(n))
+// Game-code batch 4, idea 260 (2026-12-14): whether anybody reads the counters, looked at here and not behind a call
+// (switch_perf.cpp; false in a build that writes no report).
+namespace rex::syscount {
+extern std::atomic<bool> g_switch_counting;
+}
+#define REX_SYS_COUNT(id, n)                                                     \
+  do {                                                                           \
+    if (::rex::syscount::g_switch_counting.load(std::memory_order_relaxed))      \
+      RexSwitchPerfAdd((id), static_cast<uint64_t>(n));                          \
+  } while (0)
+#define REX_SYS_SWITCH_COUNT(id, n) REX_SYS_COUNT((id), (n))  // port 405
 #define REX_SYS_CENSUS(id, n) ((void)0)
 #define REX_SYS_CENSUS_SITE(id) ((void)0)
 #else

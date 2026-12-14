@@ -294,6 +294,9 @@ class Event : public WaitHandle {
 // https://msdn.microsoft.com/en-us/library/windows/desktop/ms682438(v=vs.85).aspx
 class Semaphore : public WaitHandle {
  public:
+  // Game-code batch 4, idea 255: the count's word when waits and releases may change it without the mutex (Switch with
+  // thread_semaphore_fast), else null.
+  virtual class SemaphoreWord* fast_word() { return nullptr; }
   // Creates a new semaphore object.
   // The initial_count must be greater than or equal to zero and less than or
   // equal to maximum_count. The state of a semaphore is signaled when its count

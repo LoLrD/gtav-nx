@@ -33,6 +33,11 @@ REX_EXPORT_STUB_RETURN(__imp__StubRet, 0)
 REX_HOOK_RAW(__imp__Raw) {
   rex::kernel::xboxkrnl::Helper_raw(ctx, base);
 }
+REX_HOOK_RAW(__imp__RawShim) {
+  if (ctx.host_counters[PPCContext::kWaitGateSlot] == 1 && ctx.r7.u32 == 0) return;
+  rex::ppc::HostToGuestFunction<RawShim_entry>(ctx, base);
+}
+u32 RawShim_entry(u32 handle, mapped_u32 out) { return 0; }
 REX_HOOK_RAW(__imp__RawUnknown) {
   SomethingElse(ctx, base);
 }
@@ -59,6 +64,7 @@ def main():
         '__imp__Stub': set(),
         '__imp__StubRet': set(),
         '__imp__Raw': {'r3', 'r4', 'r13'},  # (followed into its helper; the address test reads no register)
+        '__imp__RawShim': {'r3', 'r4', 'r7'},  # (its own test, and the entry its shim fills; host words are no registers)
         '__imp__RawUnknown': None,
         '__imp__RawAlias': None,
     }
@@ -149,7 +155,7 @@ BANJO_RENUT_UNHOOKED_HOOK(sub_82000080, AddRef_hook);
         bad.append('a hook whose original is not parsed is not taken as reading everything')
     rl._hook_known = None
     text = open(os.path.join(ROOT, 'tools', 'reg_liveness.py'), encoding='utf-8').read()
-    if text.count('hook_mask(callee, ue, hook_use[0])') != 5 or 'if known else hook_use[0]' in text:
+    if text.count('hook_mask(callee, ue, hook_use[0])') != 6 or 'if known else hook_use[0]' in text:
         bad.append('a hooked call site does not take the hook mask')
     # Ideas 96 / 108: the hand-written reach of the imports a member may call covers what their host code reads.
     import localize_native as ln

@@ -43,7 +43,9 @@
 #include <rex/system/xtypes.h>
 #include <rex/thread/atomic.h>
 #include <rex/thread/mutex.h>
+#include <rex/thread/semaphore_word.h>  // game-code batch 4, ideas 255-257
 #include <rex/kernel/guest_block_hook.h>  // ssasr-nx (the thread batch F3)
+#include <rex/kernel/level_imports.h>  // game-code batch 4, idea 261
 #include <rex/system/kernel_exact_rules.h>  // port 579
 
 // Ports 579 (upstream ReXGlue SDK v0.13.0's kernel fixes, github.com/rexglue/rexglue-sdk, BSD-3-Clause; the user's "see
@@ -1075,6 +1077,17 @@ u32 KeWaitForSingleObject_entry(mapped_void object_ptr, u32 wait_reason, u32 pro
   return result;
 }
 
+// Game-code batch 4, ideas 256 and 257 (2026-12-14): the two imports a game's job system calls most, without the full
+// path when there is nothing for it to do. Beautiful Katamari's threads make 30,000-200,000 handle lookups a second,
+// nearly all for a poll of the job semaphore or its release; each took the handle's object and its reference, two walks
+// through the wait layers' hooks and checks, a clock read and the condition's mutex: about ten atomic operations and 700
+// instructions, where three atomic operations do. rex/kernel/guest_block_hook.h's gate holds every reason not to.
+REXCVAR_DEFINE_BOOL(kernel_wait_fast, true, "Threading",
+                    "NtWaitForSingleObjectEx on a semaphore that has a unit and NtReleaseSemaphore nobody waits for, at the "
+                    "import: the same result without a lookup, a reference or the wait layers (exact; needs "
+                    "thread_semaphore_fast). false: every call the full way")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_BOOL(prototype_poll_keeps_draw_run, true, "Threading",
                     "Port 673 (prototype-nx, 2026-12-04; the draws and their order are the same, only when a run is "
                     "handed on moves): a zero-timeout NtWaitForSingleObjectEx that takes its object leaves the thread's "
@@ -1117,6 +1130,79 @@ u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertabl
   }
 
   return result;
+}
+
+// Game-code batch 4, ideas 256 and 257: the imports.
+namespace {
+// Once, at the first full wait: the keys that decide whether the gate ever opens.
+[[gnu::cold, gnu::noinline]] void OpenWaitGate() {
+  static std::atomic<bool> read{false};
+  if (read.exchange(true)) return;
+  if (wait_census::On()) rex::kernel::SetWaitGate(rex::kernel::kWaitGateCensus, true);
+  if (REXCVAR_GET(kernel_wait_fast) && REXCVAR_GET(prototype_poll_keeps_draw_run) &&
+      rex::system::util::ObjectTable::PeekAllowed())
+    rex::kernel::SetWaitGate(rex::kernel::kWaitGateNotReady, false);
+}
+
+[[gnu::noinline]] void FullWaitForSingleObjectEx(PPCContext& ctx, uint8_t* base) {
+  const uint32_t gate = rex::kernel::g_wait_gate.load(std::memory_order_acquire);
+  if (gate & rex::kernel::kWaitGateNotReady) [[unlikely]]
+    OpenWaitGate();
+  rex::ppc::HostToGuestFunction<NtWaitForSingleObjectEx_entry>(ctx, base);
+  // This thread has now been through a wait's hooks and the core layout of that generation (a handle that names
+  // nothing never got that far).
+  if (ctx.r3.u32 != X_STATUS_INVALID_HANDLE) {
+    ctx.host_counters[PPCContext::kWaitGateSlot] = gate & rex::kernel::kWaitGateGeneration;
+    uint32_t& stripe = ctx.host_counters[PPCContext::kHandleStripeSlot];
+    if (stripe == 0) {
+      static std::atomic<uint32_t> next{0};
+      stripe = 8u | (next.fetch_add(1, std::memory_order_relaxed) & 7u);
+    }
+  }
+}
+}  // namespace
+
+// (handle r3, mode r4, alertable r5, timeout r6)
+void NtWaitForSingleObjectEx_raw(PPCContext& ctx, uint8_t* base) {
+  if (rex::kernel::g_wait_gate.load(std::memory_order_acquire) == ctx.host_counters[PPCContext::kWaitGateSlot] &&
+      ctx.r5.u32 == 0) [[likely]] {
+    // A wait that may block publishes the thread's open draw run first, a poll only when it finds nothing
+    // (prototype_poll_keeps_draw_run), as the entry does. Zero is zero in either byte order.
+    if (ctx.r6.u32 == 0 || *rex::memory::GuestPtr<const uint64_t*>(base, ctx.r6.u32) != 0)
+      rex::kernel::RunGuestBlockHook();
+    if (REX_KERNEL_OBJECTS()->Peek(ctx.r3.u32, ctx.host_counters[PPCContext::kHandleStripeSlot],
+                                   [](XObject* object) {
+                                     rex::thread::SemaphoreWord* word = object->fast_semaphore();
+                                     return word != nullptr && word->TryTake();
+                                   })) {
+      ctx.r3.u64 = X_STATUS_SUCCESS;
+      return;
+    }
+  }
+  FullWaitForSingleObjectEx(ctx, base);
+}
+
+// (handle r3, count r4, previous count r5)
+void NtReleaseSemaphore_raw(PPCContext& ctx, uint8_t* base) {
+  constexpr uint32_t kReasons = rex::kernel::kWaitGateNotReady | rex::kernel::kWaitGateCensus |
+                                rex::kernel::kWaitGateNotes;
+  const uint32_t units = ctx.r4.u32;
+  if ((rex::kernel::g_wait_gate.load(std::memory_order_relaxed) & kReasons) == 0 &&
+      units - 1u < rex::thread::SemaphoreWord::kMost) [[likely]] {
+    int32_t previous = 0;
+    if (REX_KERNEL_OBJECTS()->Peek(ctx.r3.u32, ctx.host_counters[PPCContext::kHandleStripeSlot],
+                                   [units, &previous](XObject* object) {
+                                     rex::thread::SemaphoreWord* word = object->fast_semaphore();
+                                     return word != nullptr &&
+                                            word->TryGive(units, &previous) == rex::thread::SemaphoreWord::Give::kDone;
+                                   })) {
+      if (ctx.r5.u32 != 0)
+        *rex::memory::GuestPtr<rex::be<uint32_t>*>(base, ctx.r5.u32) = uint32_t(previous);
+      ctx.r3.u64 = X_STATUS_SUCCESS;
+      return;
+    }
+  }
+  rex::ppc::HostToGuestFunction<NtReleaseSemaphore_entry>(ctx, base);
 }
 
 // port 59 (2026-11-10): the objects a multiple wait keeps on the stack (the 360's MAXIMUM_WAIT_OBJECTS).
@@ -1421,6 +1507,9 @@ u32 KfRaiseIrql_entry(u32 new_irql) {
 // for every voice and frame on the audio thread): the caller's context as it comes, not current_ppc_context() (a
 // thread-pointer read and a call into the thread state) and no argument shim; the PCR at the caller's r13 and the lock at
 // its r3 by the base, as the shims translate them. The same reads and writes, the same results in r3.
+// (the machine copies have this and KeRaiseIrqlToDpcLevel_raw inline: rex/kernel/level_imports.h, game-code idea 261)
+static_assert(offsetof(X_KPCR, current_irql) == rex::kernel::levels::kPcrIrql &&
+              IRQL_DISPATCH == rex::kernel::levels::kDispatchLevel);
 void KfLowerIrql_raw(PPCContext& ctx, uint8_t* base) {
   auto* pcr = rex::memory::GuestPtr<X_KPCR*>(base, static_cast<uint32_t>(ctx.r13.u64));
   pcr->current_irql = static_cast<uint8_t>(ctx.r3.u32);
@@ -1941,7 +2030,12 @@ REX_EXPORT(__imp__NtClearEvent, rex::kernel::xboxkrnl::NtClearEvent_entry)
 REX_EXPORT(__imp__KeInitializeSemaphore, rex::kernel::xboxkrnl::KeInitializeSemaphore_entry)
 REX_EXPORT(__imp__KeReleaseSemaphore, rex::kernel::xboxkrnl::KeReleaseSemaphore_entry)
 REX_EXPORT(__imp__NtCreateSemaphore, rex::kernel::xboxkrnl::NtCreateSemaphore_entry)
-REX_EXPORT(__imp__NtReleaseSemaphore, rex::kernel::xboxkrnl::NtReleaseSemaphore_entry)
+// Game-code batch 4, ideas 256 and 257: raw (NtReleaseSemaphore_raw, NtWaitForSingleObjectEx_raw).
+REX_HOOK_RAW(__imp__NtReleaseSemaphore) {
+  REX_EXPORT_CENSUS("__imp__NtReleaseSemaphore");
+  rex::kernel::xboxkrnl::NtReleaseSemaphore_raw(ctx, base);
+}
+static rex::ppc::detail::PPCFuncRegistrar _ppc_reg___imp__NtReleaseSemaphore("__imp__NtReleaseSemaphore", &__imp__NtReleaseSemaphore);
 REX_EXPORT(__imp__NtCreateMutant, rex::kernel::xboxkrnl::NtCreateMutant_entry)
 REX_EXPORT(__imp__NtReleaseMutant, rex::kernel::xboxkrnl::NtReleaseMutant_entry)
 REX_EXPORT(__imp__NtCreateTimer, rex::kernel::xboxkrnl::NtCreateTimer_entry)
@@ -1949,7 +2043,11 @@ REX_EXPORT(__imp__NtSetTimerEx, rex::kernel::xboxkrnl::NtSetTimerEx_entry)
 REX_EXPORT(__imp__NtCancelTimer, rex::kernel::xboxkrnl::NtCancelTimer_entry)
 REX_EXPORT(__imp__KeInitializeTimerEx, rex::kernel::xboxkrnl::KeInitializeTimerEx_entry)
 REX_EXPORT(__imp__KeWaitForSingleObject, rex::kernel::xboxkrnl::KeWaitForSingleObject_entry)
-REX_EXPORT(__imp__NtWaitForSingleObjectEx, rex::kernel::xboxkrnl::NtWaitForSingleObjectEx_entry)
+REX_HOOK_RAW(__imp__NtWaitForSingleObjectEx) {
+  REX_EXPORT_CENSUS("__imp__NtWaitForSingleObjectEx");
+  rex::kernel::xboxkrnl::NtWaitForSingleObjectEx_raw(ctx, base);
+}
+static rex::ppc::detail::PPCFuncRegistrar _ppc_reg___imp__NtWaitForSingleObjectEx("__imp__NtWaitForSingleObjectEx", &__imp__NtWaitForSingleObjectEx);
 REX_EXPORT(__imp__KeWaitForMultipleObjects, rex::kernel::xboxkrnl::KeWaitForMultipleObjects_entry)
 REX_EXPORT(__imp__NtWaitForMultipleObjectsEx,
            rex::kernel::xboxkrnl::NtWaitForMultipleObjectsEx_entry)
