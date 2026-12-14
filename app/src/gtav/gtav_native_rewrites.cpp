@@ -4969,6 +4969,16 @@ inline uint64_t ConstantBits(uint32_t first_register, uint32_t count) {
   return uint64_t(INT64_MIN >> ((more & 64) ? 63u : (more & 63))) >> first;
 }
 
+inline uint64_t StoreConstants(uint8_t* base, uint32_t device, uint32_t bank, uint32_t first, const uint8_t* from,
+                               uint32_t count) {
+  const uint64_t bits = ConstantBits(first, count);
+  uint8_t* to = Host(base, (device + ((first + bank) << 4)) & ~15u);
+  if (REXCVAR_GET(gtav_nr_d3d_consts_changed) && count && first + count <= 256 && !(device & 15))
+    return bits & ~StoreChangedGroups(to, from, first, count);
+  CopyVectors(to, from, count);
+  return bits;
+}
+
 inline uint64_t FetchBit(uint32_t sampler) {
   const uint32_t at = (sampler + 32) & 127;
   return at & 64 ? 0 : kTopBit >> at;
@@ -5084,8 +5094,7 @@ inline void BindInputs(PPCContext& ctx, uint8_t* base, uint32_t device, uint8_t*
     const ShaderInput& in = inputs[i];
     const uint32_t count = in.entry & 0xFF, slot = in.entry >> 8 & 0xFF;
     if (count) {
-      CopyVectors(Host(base, (device + ((slot + Bank) << 4)) & ~15u), in.at, count);
-      pending.constants |= ConstantBits(slot, count);
+      pending.constants |= StoreConstants(base, device, Bank, slot, in.at, count);
     } else {
       BindTexture<Pending>(ctx, base, device, d, slot + FirstSampler, in.at ? Rd32(in.at) : 0, in.entry >> 16 & 0xFF,
                            pending);
@@ -5211,9 +5220,7 @@ bool BindPass(PPCContext& ctx, uint8_t* base, uint32_t pass, uint32_t vertex, ui
     sub_83812398(ctx, base);
   }
   if (const uint32_t literals = Rd32(vs + 28)) {
-    const uint32_t at = vs[24], count = vs[25];
-    CopyVectors(Host(base, (device + ((at + kVertexBank) << 4)) & ~15u), Host(base, literals), count);
-    Or64(d + kVertexPending, ConstantBits(at, count));
+    Or64(d + kVertexPending, StoreConstants(base, device, kVertexBank, vs[24], Host(base, literals), vs[25]));
   }
   BindInputs<kPixelPending, kPixelBank, 0>(ctx, base, device, d, ps_inputs, ps_count);
   MarkDevice(base, device);
@@ -5271,10 +5278,8 @@ void Viewport832BC380(PPCContext& ctx, uint8_t* base) {
   const uint32_t device = Rd32(g + kDevice);
   uint8_t* d = Host(base, device);
   const uint8_t* from = Host(base, viewport);
-  CopyVectors(Host(base, (device + (kVertexBank << 4)) & ~15u), from, 16);
-  Or64(d + kVertexPending, 15ull << 60);
-  CopyVectors(Host(base, (device + (kPixelBank << 4)) & ~15u), from, 16);
-  Or64(d + kPixelPending, 15ull << 60);
+  Or64(d + kVertexPending, StoreConstants(base, device, kVertexBank, 0, from, 16));
+  Or64(d + kPixelPending, StoreConstants(base, device, kPixelBank, 0, from, 16));
   MarkDevice(base, device);
 }
 
