@@ -103,7 +103,7 @@ constexpr std::array<Label, 19> kLabels = {{
     MakeLabel("GTAVNX_FSR_1", "Lite", "Lite"),
     MakeLabel("GTAVNX_FSR_2", "Full", "Full"),
     MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
-    MakeLabel("GTAVNX_DETAILS", "Full shadows, reflections and small props", "Полные тени, отражения и мелкие предметы"),
+    MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
 }};
 
 std::filesystem::path g_game_root;
