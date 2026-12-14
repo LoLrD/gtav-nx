@@ -19,7 +19,6 @@
 831E3710 48 console samples, 396 instructions, 5 direct callees
 831C6130 closure=24000 member=4800 47 console samples, 1098 instructions, 13 direct callees
 832C6290 47 console samples, 50 instructions, 7 direct callees
-832B26C8 47 console samples, 182 instructions, 3 direct callees
 83587608 45 console samples, 122 instructions, 2 direct callees
 83594280 44 console samples, 378 instructions, 13 direct callees
 831DEFB0 44 console samples, 98 instructions, 1 direct callees
@@ -49,7 +48,6 @@
 831CF550 27 console samples, 252 instructions, 3 direct callees
 827112C0 26 console samples, 736 instructions, 17 direct callees
 831677C8 26 console samples, 302 instructions, 3 direct callees
-832B0DD0 26 console samples, 60 instructions, 4 direct callees
 831D5D00 25 console samples, 42 instructions, 0 direct callees
 83585FB0 24 console samples, 196 instructions, 2 direct callees
 831C04D0 24 console samples, 466 instructions, 9 direct callees

@@ -2,6 +2,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
+#include <rex/ppc/func.h>
 #include <rex/ppc/intrinsics.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
@@ -128,6 +129,10 @@ REXCVAR_DEFINE_BOOL(gtav_nr_bind_pass, true, "GTAV",
                     "Native binding of an effect pass: states, constants, textures and samplers of both shaders "
                     "(sub_832C54F8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_viewport, true, "GTAV", "Native world, view and projection products (sub_832BC380)");
+REXCVAR_DEFINE_BOOL(gtav_nr_submit, true, "GTAV",
+                    "Native submission of a model's mesh, every pass of its technique (sub_832B0DD0)");
+REXCVAR_DEFINE_BOOL(gtav_nr_draw_model, true, "GTAV",
+                    "Native walk over a model's meshes: frustum tests and bucket masks (sub_832B26C8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_bound, true, "GTAV", "Native sphere against box overlap test (sub_83585DE8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack, true, "GTAV", "Native packed-element sphere culling into a bitmask (sub_8358AE80)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pack_lengths, true, "GTAV",
@@ -180,6 +185,10 @@ REX_EXTERN(__imp__sub_83445690);
 REX_EXTERN(__imp__sub_833E8FC0);
 REX_EXTERN(__imp__sub_832C54F8);
 REX_EXTERN(__imp__sub_832BC380);
+REX_EXTERN(__imp__sub_832B0DD0);
+REX_EXTERN(__imp__sub_832B26C8);
+REX_EXTERN(sub_832B22B0);
+REX_EXTERN(sub_832BFA28);
 REX_EXTERN(sub_83806720);
 REX_EXTERN(sub_838067C0);
 REX_EXTERN(sub_83806840);
@@ -306,12 +315,15 @@ Stat g_add_blend{"add blend sub_83445690"};
 Stat g_constraint{"constraint sub_833E8FC0"};
 Stat g_bind_pass{"bind pass sub_832C54F8"};
 Stat g_viewport{"viewport sub_832BC380"};
+Stat g_submit{"submit mesh sub_832B0DD0"};
+Stat g_model{"draw model sub_832B26C8"};
 
-std::array<Stat*, 29> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,     &g_unpack,
+std::array<Stat*, 31> g_stats{&g_memcpy,  &g_memcpy2,   &g_memset,       &g_memset128, &g_curve3,     &g_unpack,
                               &g_volume,  &g_quat,      &g_cull,         &g_blend,     &g_bound,      &g_pack,
                               &g_gather,  &g_pow,       &g_lzx,          &g_vs_consts, &g_ps_consts,  &g_resample,
                               &g_matquat, &g_anim_copy, &g_pack_lengths, &g_dispatch,  &g_mix,        &g_hiz,
-                              &g_ramp,    &g_add_blend, &g_constraint,   &g_bind_pass, &g_viewport};
+                              &g_ramp,    &g_add_blend, &g_constraint,   &g_bind_pass, &g_viewport,   &g_submit,
+                              &g_model};
 
 std::mutex g_report_mutex;
 Clock::time_point g_report_at = Clock::now();
@@ -4789,6 +4801,9 @@ namespace {
 
 constexpr uint32_t kRageState = 0x83D70000u;
 constexpr uint32_t kRageTables = 0x83990000u;
+constexpr uint32_t kRageCode = 0x832B0000u;
+constexpr uint32_t kFrustumTest = kRageCode - 592u;
+constexpr uint32_t kMeshDraw = kRageCode + 8880u;
 
 enum RageStateOffset : uint32_t {
   kForcedMaterial = 5964,
@@ -4882,6 +4897,11 @@ inline void Wr16(uint8_t* p, uint32_t v) {
 inline void Or64(uint8_t* p, uint64_t bits) { RawWr64(p, RawRd64(p) | __builtin_bswap64(bits)); }
 
 inline void Ahead(const uint8_t* p) { __builtin_prefetch(p); }
+
+inline void AheadInputs(const uint8_t* table) {
+  Ahead(table);
+  Ahead(table + 64);
+}
 
 inline void CopyVectors(uint8_t* to, const uint8_t* from, uint32_t n) {
   for (; n >= 2; n -= 2, to += 32, from += 32) {
@@ -5085,6 +5105,29 @@ inline void BindPassStates(uint8_t* g, const uint8_t* pass) {
   }
 }
 
+inline void RestorePassStates(uint8_t* g) {
+  if (const uint32_t rasterizer = Rd32(g + kRasterizerSaved)) {
+    if (Rd32(g + kRasterizer) != rasterizer) {
+      Wr32(g + kRasterizer, rasterizer);
+      g[kStateDirty] |= 2;
+    }
+    Wr32(g + kRasterizerSaved, 0);
+  }
+  if (const uint32_t depth = Rd32(g + kDepthSaved)) {
+    const uint8_t stencil_ref = g[kStencilRefSaved];
+    if (Rd32(g + kDepth) != depth || g[kStencilRef] != stencil_ref) {
+      g[kStencilRef] = stencil_ref;
+      Wr32(g + kDepth, depth);
+      g[kStateDirty] |= 1;
+    }
+    Wr32(g + kDepthSaved, 0);
+  }
+  if (const uint32_t blend = Rd32(g + kBlendSaved)) {
+    BindBlend(g, blend, Rd32(g + kBlendFactorSaved), Rd32(g + kSampleMaskSaved), g[kAlphaRefSaved]);
+    Wr32(g + kBlendSaved, 0);
+  }
+}
+
 inline bool PassFits(uint8_t* base, uint32_t vertex, uint32_t pixel) {
   return Rd16(Host(base, vertex) + 12) <= kMaxInputs && Rd16(Host(base, pixel) + 12) <= kMaxInputs;
 }
@@ -5184,10 +5227,322 @@ void Viewport832BC380(PPCContext& ctx, uint8_t* base) {
   MarkDevice(base, device);
 }
 
+struct PassEvent {
+  uint32_t pass, vertex, pixel, material;
+  std::array<uint8_t, kTechniqueSlot + 4 - kPass> states;
+  std::array<uint8_t, 12> technique;
+
+  bool operator==(const PassEvent&) const = default;
+};
+
+struct SubmitEvent {
+  uint32_t material, model, index, restore;
+
+  bool operator==(const SubmitEvent&) const = default;
+};
+
+struct SubmitTrace {
+  std::vector<PassEvent>* passes = nullptr;
+  std::vector<SubmitEvent>* submits = nullptr;
+};
+
+thread_local SubmitTrace t_submit_trace;
+
+inline bool Checking() { return REXCVAR_GET(gtav_nr_check) > 0; }
+
+void NotePass(uint8_t* base, uint32_t pass, uint32_t vertex, uint32_t pixel, uint32_t material) {
+  if (!t_submit_trace.passes) return;
+  const uint8_t* g = base + kRageState;
+  PassEvent e{pass, vertex, pixel, material, {}, {}};
+  std::memcpy(e.states.data(), g + kPass, e.states.size());
+  std::memset(e.states.data() + (kSamplerRecords + 12 - kPass), 0, 4);
+  std::memcpy(e.technique.data(), g + kPassIndex, 4);
+  std::memcpy(e.technique.data() + 4, g + kTechnique, 4);
+  t_submit_trace.passes->push_back(e);
+}
+
+inline void DrawMesh(PPCContext& ctx, uint8_t* base, uint32_t mesh) {
+  ctx.r3.u64 = mesh;
+  const uint32_t draw = Rd32(Host(base, Rd32(Host(base, mesh))) + 4);
+  if (draw == kMeshDraw) [[likely]]
+    sub_832B22B0(ctx, base);
+  else
+    rex::runtime::ResolveIndirectFunction(draw)(ctx, base);
+}
+
+struct NextMaterial {
+  const uint8_t* material = nullptr;
+  const uint8_t* effect = nullptr;
+  const uint8_t* technique = nullptr;
+  const uint8_t* pass = nullptr;
+};
+
+template <bool Dry>
+void Submit(PPCContext& ctx, uint8_t* base, uint32_t material, const uint8_t* model, uint32_t index, bool restore,
+            NextMaterial next) {
+  uint8_t* g = base + kRageState;
+  const uint8_t* m = Host(base, material);
+  const uint32_t forced = Rd32(base + kRageTables + kForcedTechnique);
+  const uint32_t technique_index = forced == 0xFFFFFFFFu ? g[kDefaultTechnique] : forced;
+  const uint32_t slot_offset = (technique_index + 20) << 1;
+  AheadInputs(Host(base, Rd32(m)));
+  const uint32_t mesh_cell = Rd32(model + 4) + (index << 2);
+  Ahead(Host(base, mesh_cell));
+  const uint32_t effect = Rd32(m + 4);
+  const uint32_t slot = Host(base, effect + slot_offset)[0];
+  Wr32(g + kTechniqueSlot, slot);
+  if (slot) {
+    const uint32_t technique = Rd32(Host(base, effect)) + (slot << 4) - 16;
+    Wr32(g + kTechnique, technique);
+    const uint32_t passes = Rd16(Host(base, technique) + 12);
+    g[kRestoreStates] = restore || passes > 1;
+    if (next.material) {
+      AheadInputs(Host(base, Rd32(next.material)));
+      next.effect = Host(base, Rd32(next.material + 4));
+      Ahead(next.effect);
+      Ahead(next.effect + slot_offset);
+    }
+    for (uint32_t i = 0; i < passes; ++i) {
+      const uint32_t bound_effect = Rd32(m + 4);
+      const uint8_t* e = Host(base, bound_effect);
+      const uint32_t pass = Rd32(Host(base, Rd32(g + kTechnique)) + 8) + (i << 3);
+      const uint8_t* p = Host(base, pass);
+      Wr32(g + kPassIndex, i);
+      Wr32(g + kPass, pass);
+      const uint32_t vertex = Rd32(e + 24) + (uint32_t(p[0]) << 5);
+      const uint32_t pixel = Rd32(e + 32) + 24u * p[1];
+      const uint32_t mesh = Rd32(Host(base, mesh_cell));
+      Ahead(Host(base, mesh));
+      if constexpr (Dry) NotePass(base, pass, vertex, pixel, material);
+      if (!BindPass(ctx, base, pass, vertex, pixel, material)) [[unlikely]] {
+        ctx.r3.u64 = pass;
+        ctx.r4.u64 = vertex;
+        ctx.r5.u64 = pixel;
+        ctx.r6.u64 = material;
+        __imp__sub_832C54F8(ctx, base);
+      }
+      if (next.effect && !next.technique) {
+        const uint32_t next_slot = next.effect[slot_offset];
+        if (next_slot) {
+          next.technique = Host(base, Rd32(next.effect) + (next_slot << 4) - 16);
+          Ahead(next.technique);
+        }
+      }
+      if constexpr (Dry) {
+        if (g[kStateDirty]) {
+          sub_832BFA28(ctx, base);
+        }
+      } else {
+        DrawMesh(ctx, base, mesh);
+      }
+      if (next.technique && !next.pass) {
+        next.pass = Host(base, Rd32(next.technique + 8));
+        Ahead(next.pass);
+      }
+      if (g[kRestoreStates]) RestorePassStates(g);
+      Wr32(g + kPass, 0);
+    }
+  }
+  Wr32(g + kTechnique, 0);
+}
+
+struct FrustumPlanes {
+  float32x4_t x, y, z, w;
+  uint32x4_t x_negative, y_negative, z_negative;
+};
+
+inline FrustumPlanes LoadPlanes(uint8_t* base) {
+  const uint8_t* p = Host(base, (Rd32(base + kRageState + kViewport) + 512) & ~15u);
+  const float32x4_t zero = vdupq_n_f32(0.0f);
+  FrustumPlanes f;
+  f.x = BeFloats(vld1q_u8(p));
+  f.y = BeFloats(vld1q_u8(p + 16));
+  f.z = BeFloats(vld1q_u8(p + 32));
+  f.w = BeFloats(vld1q_u8(p + 48));
+  f.x_negative = vcgtq_f32(zero, f.x);
+  f.y_negative = vcgtq_f32(zero, f.y);
+  f.z_negative = vcgtq_f32(zero, f.z);
+  return f;
+}
+
+inline uint32_t BoxInFrustum(const FrustumPlanes& f, const uint8_t* box) {
+  const float32x4_t lo = BeFloats(vld1q_u8(box)), hi = BeFloats(vld1q_u8(box + 16));
+  const float32x4_t lo_x = vdupq_laneq_f32(lo, 0), lo_y = vdupq_laneq_f32(lo, 1), lo_z = vdupq_laneq_f32(lo, 2);
+  const float32x4_t hi_x = vdupq_laneq_f32(hi, 0), hi_y = vdupq_laneq_f32(hi, 1), hi_z = vdupq_laneq_f32(hi, 2);
+  const auto distance = [&](float32x4_t x, float32x4_t y, float32x4_t z) {
+    return NrFma(x, f.x, NrFma(y, f.y, NrFma(z, f.z, f.w)));
+  };
+  const float32x4_t far_corner = distance(vbslq_f32(f.x_negative, lo_x, hi_x), vbslq_f32(f.y_negative, lo_y, hi_y),
+                                          vbslq_f32(f.z_negative, lo_z, hi_z));
+  const float32x4_t near_corner = distance(vbslq_f32(f.x_negative, hi_x, lo_x), vbslq_f32(f.y_negative, hi_y, lo_y),
+                                           vbslq_f32(f.z_negative, hi_z, lo_z));
+  const float32x4_t zero = vdupq_n_f32(0.0f);
+  return uint32_t(vmaxvq_u32(vcgtq_f32(zero, far_corner)) == 0) +
+         uint32_t(vmaxvq_u32(vcgtq_f32(zero, near_corner)) == 0);
+}
+
+template <class SubmitFn>
+inline void WalkModel(PPCContext& ctx, uint8_t* base, const uint8_t* model, const uint8_t* group, uint32_t mask,
+                      SubmitFn submit) {
+  const uint32_t buckets = mask >> 8;
+  if (!(model[24] & buckets)) return;
+  const uint8_t* g = base + kRageState;
+  const uint32_t boxes = Rd32(model + 12);
+  const uint8_t* order = Host(base, Rd32(model + 16));
+  const uint8_t* materials = Host(base, Rd32(group + 8));
+  Ahead(order);
+  Ahead(materials);
+  uint32_t test = !Rd32(g + kCullOff) && boxes ? Rd32(base + kRageTables + kCullTest) : 0;
+  const bool frustum = test == kFrustumTest;
+  FrustumPlanes planes;
+  if (frustum) {
+    Ahead(Host(base, boxes));
+    ctx.fpscr.enableFlushMode();
+    planes = LoadPlanes(base);
+  }
+  const auto visible_box = [&](uint32_t box) -> uint32_t {
+    if (frustum) [[likely]] {
+      ctx.fpscr.enableFlushMode();
+      return BoxInFrustum(planes, Host(base, box & ~15u));
+    }
+    ctx.r3.u64 = box;
+    rex::runtime::ResolveIndirectFunction(test)(ctx, base);
+    return ctx.r3.u32;
+  };
+  if (test) {
+    const uint32_t seen = visible_box(boxes);
+    if (!seen) return;
+    if (seen == 2) test = 0;
+  }
+  uint32_t forced = Rd32(g + kForcedMaterial);
+  uint32_t forced_mask = 0xFFFFFFFFu;
+  if (forced) {
+    const uint8_t* f = Host(base, forced);
+    if (!(f[25] & 16)) forced_mask = Rd32(f + 20);
+  }
+  const auto listed = [&](uint32_t i) { return Rd32(materials + 4u * Rd16(order + 2 * i)); };
+  const auto wanted = [&](uint32_t i) {
+    const uint32_t m = forced_mask != 0xFFFFFFFFu ? forced_mask : Rd32(Host(base, listed(i)) + 20);
+    return ((m >> 8) & buckets) && (m & mask & 0xFF);
+  };
+  uint32_t count = Rd16(model + 26);
+  if (count == 1) {
+    if (wanted(0)) submit(forced ? forced : listed(0), 0u, true, NextMaterial{});
+    return;
+  }
+  uint32_t visible = test ? visible_box(boxes + 32) : 1;
+  for (uint32_t i = 0; i < count; ++i) {
+    const bool last = i + 1 >= count;
+    const uint32_t current = visible;
+    visible = test ? visible_box(boxes + 64 + 32 * i) : 1;
+    if (test) forced = Rd32(g + kForcedMaterial);
+    NextMaterial next;
+    if (!last && !forced && visible) {
+      next.material = Host(base, listed(i + 1));
+      Ahead(next.material);
+    }
+    if (current && wanted(i)) {
+      const uint32_t material = forced ? forced : listed(i);
+      const auto effect_id = [&](uint32_t at) { return Rd32(Host(base, Rd32(Host(base, at) + 4)) + 204); };
+      const bool same_effect = forced || (!last && visible && effect_id(material) == effect_id(listed(i + 1)));
+      submit(material, i, i + 1 == count || !same_effect, next);
+      forced = Rd32(g + kForcedMaterial);
+    }
+    count = Rd16(model + 26);
+  }
+}
+
+void DrawModel832B26C8(PPCContext& ctx, uint8_t* base) {
+  const uint8_t* model = Host(base, ctx.r3.u32);
+  WalkModel(ctx, base, model, Host(base, ctx.r4.u32), ctx.r5.u32,
+            [&](uint32_t material, uint32_t index, bool restore, const NextMaterial& next) {
+              Submit<false>(ctx, base, material, model, index, restore, next);
+            });
+}
+
 std::vector<Region> SubmitRegions(uint8_t* base) {
   return {{Rd32(base + kRageState + kDevice), kDeviceChecked},
           {kRageState + kDevice, kAppliedStatesEnd - kDevice},
           {kRageTables + kPixelShader, 4}};
+}
+
+void CheckSubmit(PPCContext& ctx, uint8_t* base) {
+  thread_local std::vector<uint8_t> before, after;
+  std::vector<PassEvent> mine, theirs;
+  const std::vector<Region> regions = SubmitRegions(base);
+  const auto copy = [&](std::vector<uint8_t>& to) {
+    to.clear();
+    for (const Region& r : regions) to.insert(to.end(), Host(base, r.addr), Host(base, r.addr) + r.size);
+  };
+  copy(before);
+  PPCContext dry = ctx;
+  t_submit_trace.passes = &mine;
+  const auto t0 = Clock::now();
+  Submit<true>(dry, base, ctx.r3.u32, Host(base, ctx.r4.u32), ctx.r5.u32, ctx.r7.u8 != 0, NextMaterial{});
+  const auto t1 = Clock::now();
+  uint8_t* g = base + kRageState;
+  after.assign(g + kPass, g + kTechniqueSlot + 4);
+  const uint32_t technique = Rd32(g + kTechnique);
+  size_t o = 0;
+  for (const Region& r : regions) {
+    std::memcpy(Host(base, r.addr), before.data() + o, r.size);
+    o += r.size;
+  }
+  t_submit_trace.passes = &theirs;
+  const auto t2 = Clock::now();
+  __imp__sub_832B0DD0(ctx, base);
+  const auto t3 = Clock::now();
+  t_submit_trace.passes = nullptr;
+  std::string what;
+  if (mine != theirs) {
+    what = fmt::format("passes {} and {}", theirs.size(), mine.size());
+    for (size_t i = 0; i < std::min(mine.size(), theirs.size()); ++i)
+      if (mine[i] != theirs[i]) {
+        what += fmt::format(" | pass {}: {:08X}/{:08X} {:08X}/{:08X} {:08X}/{:08X} {:08X}/{:08X}", i, theirs[i].pass,
+                            mine[i].pass, theirs[i].vertex, mine[i].vertex, theirs[i].pixel, mine[i].pixel,
+                            theirs[i].material, mine[i].material);
+        for (size_t k = 0; k < mine[i].states.size(); ++k)
+          if (mine[i].states[k] != theirs[i].states[k])
+            what += fmt::format(" +{} {:02X}/{:02X}", kPass + k, theirs[i].states[k], mine[i].states[k]);
+        break;
+      }
+  }
+  std::memset(after.data() + (kSamplerRecords + 12 - kPass), 0, 4);
+  for (size_t k = 0; k < after.size(); ++k) {
+    const uint32_t at = uint32_t(kPass + k);
+    if (at >= kSamplerRecords + 12 && at < kSamplerRecords + 16) continue;
+    if (g[at] != after[k]) what += fmt::format(" | end +{} {:02X}/{:02X}", at, g[at], after[k]);
+  }
+  if (Rd32(g + kTechnique) != technique) what += " | end technique";
+  Record(g_submit, what.empty(), true, Ns(t0, t1), Ns(t2, t3), what);
+}
+
+void CheckDrawModel(PPCContext& ctx, uint8_t* base) {
+  std::vector<SubmitEvent> mine, theirs;
+  PPCContext dry = ctx;
+  const uint32_t model = ctx.r3.u32;
+  const auto t0 = Clock::now();
+  WalkModel(dry, base, Host(base, model), Host(base, ctx.r4.u32), ctx.r5.u32,
+            [&](uint32_t material, uint32_t index, bool restore, const NextMaterial&) {
+              mine.push_back({material, model, index, restore});
+            });
+  const auto t1 = Clock::now();
+  t_submit_trace.submits = &theirs;
+  const auto t2 = Clock::now();
+  __imp__sub_832B26C8(ctx, base);
+  const auto t3 = Clock::now();
+  t_submit_trace.submits = nullptr;
+  std::string what;
+  if (mine != theirs) {
+    what = fmt::format("model {:08X} submits {} and {}", model, theirs.size(), mine.size());
+    for (size_t i = 0; i < std::min(mine.size(), theirs.size()); ++i)
+      if (mine[i] != theirs[i]) {
+        what += fmt::format(" | {}: {:08X}/{:08X} index {}/{} restore {}/{}", i, theirs[i].material, mine[i].material,
+                            theirs[i].index, mine[i].index, theirs[i].restore, mine[i].restore);
+        break;
+      }
+  }
+  Record(g_model, what.empty(), true, Ns(t0, t1), Ns(t2, t3), what);
 }
 
 #endif
@@ -5197,9 +5552,12 @@ std::vector<Region> SubmitRegions(uint8_t* base) {
 REX_HOOK_RAW(sub_832C54F8) {
 #if defined(__aarch64__)
   if (Enabled(REXCVAR_GET(gtav_nr_bind_pass))) {
-    if (CheckNow() && PassFits(base, ctx.r4.u32, ctx.r5.u32)) [[unlikely]] {
-      Differential(g_bind_pass, ctx, base, __imp__sub_832C54F8, SubmitRegions(base), SameStack, BindPass832C54F8);
-      return;
+    if (Checking()) [[unlikely]] {
+      NotePass(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
+      if (CheckNow() && PassFits(base, ctx.r4.u32, ctx.r5.u32)) {
+        Differential(g_bind_pass, ctx, base, __imp__sub_832C54F8, SubmitRegions(base), SameStack, BindPass832C54F8);
+        return;
+      }
     }
     if (BindPass(ctx, base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32)) return;
   }
@@ -5222,4 +5580,35 @@ REX_HOOK_RAW(sub_832BC380) {
   }
 #endif
   __imp__sub_832BC380(ctx, base);
+}
+
+REX_HOOK_RAW(sub_832B0DD0) {
+#if defined(__aarch64__)
+  if (Checking() && t_submit_trace.submits) [[unlikely]]
+    t_submit_trace.submits->push_back({ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r7.u8 != 0});
+  if (Enabled(REXCVAR_GET(gtav_nr_submit)) && Enabled(REXCVAR_GET(gtav_nr_bind_pass))) {
+    if (CheckNow()) [[unlikely]] {
+      CheckSubmit(ctx, base);
+      return;
+    }
+    Submit<false>(ctx, base, ctx.r3.u32, Host(base, ctx.r4.u32), ctx.r5.u32, ctx.r7.u8 != 0, NextMaterial{});
+    return;
+  }
+#endif
+  __imp__sub_832B0DD0(ctx, base);
+}
+
+REX_HOOK_RAW(sub_832B26C8) {
+#if defined(__aarch64__)
+  if (Enabled(REXCVAR_GET(gtav_nr_draw_model)) && Enabled(REXCVAR_GET(gtav_nr_submit)) &&
+      Enabled(REXCVAR_GET(gtav_nr_bind_pass))) {
+    if (Checking()) [[unlikely]] {
+      CheckDrawModel(ctx, base);
+      return;
+    }
+    DrawModel832B26C8(ctx, base);
+    return;
+  }
+#endif
+  __imp__sub_832B26C8(ctx, base);
 }
