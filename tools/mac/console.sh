@@ -88,6 +88,12 @@ build_cache() {
   harvest_recipes "$ROOT"/out/console_runs/*/renut.log
   PYTHON=python3 bash "$ROOT/tools/gtav_shader_cache.sh" "$CACHE"
 }
+cache_stale() {
+  [ ! -s "$CACHE/deko3d_shaders.bin" ] && return 0
+  [ -n "$(find "$ROOT/shaders/gtav" "$CACHE/shader_cache_deko3d.cpp" "$ROOT/tools/deko3d_variant_cache.py" \
+    "$ROOT/tools/deko3d_variant_predict.py" "$ROOT/tools/gtav_shader_cache.sh" -type f \
+    -newer "$CACHE/deko3d_shaders.bin" -print -quit)" ]
+}
 cache_part() {
   CACHE_PART=()
   on_console deko3d_shaders.bin "$CACHE/deko3d_shaders.bin" && return 0
@@ -112,9 +118,9 @@ case "${1:-}" in
     listing
     target=gtav-ultimate.nro
     if listed gtav-nx-old.nro; then target=gtav-nx.nro; fi
-    fetch_inputs cache
+    fetch_inputs config
     build_config
-    [ "${KEEP_CACHE:-0}" = 1 ] || build_cache
+    if cache_stale; then build_cache; fi
     cache_part
     nro_part=(--ftp-create-dirs -T "$NRO" "$FTP_BASE$SD_DIR/$target" ::)
     on_console "$target" "$NRO" && nro_part=()
