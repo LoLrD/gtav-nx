@@ -1,0 +1,36 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 1747 3273 41.3 180
+wait 20
+settle 60
+vehicle BLISTA
+wait 3
+mark base
+wait 20
+mark base_end
+press 71 4000
+wait 4
+press 76 1500
+wait 2
+press 71 3000
+wait 3
+press 76 1500
+wait 2
+press 71 3000
+wait 3
+press 76 2000
+wait 3
+press 72 2000
+wait 4
+mark skid
+wait 30
+mark skid_end
+pos
+quit
