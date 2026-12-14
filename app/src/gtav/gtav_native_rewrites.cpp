@@ -1,3 +1,5 @@
+#include "gtav_cards.h"
+
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -113,6 +115,9 @@ inline simde__m128 VrefpEst(simde__m128 x) { return simde_mm_div_ps(simde_mm_set
 
 REXCVAR_DEFINE_BOOL(gtav_native_rewrites, true, "GTAV",
                     "Native replacements of hot guest functions; off turns every gtav_nr_* one off");
+REXCVAR_DEFINE_BOOL(gtav_nr_cards, true, "GTAV",
+                    "Native replacements mark the store cards of the guest memory they write, as the guest code they "
+                    "replace does; off draws stale cached copies of it");
 REXCVAR_DEFINE_BOOL(gtav_nr_memcpy, true, "GTAV", "Native guest memcpy (sub_8378DEF8, sub_83773B60)");
 REXCVAR_DEFINE_BOOL(gtav_nr_memset, true, "GTAV", "Native guest memset (sub_8378D940, sub_8378DAE0)");
 REXCVAR_DEFINE_BOOL(gtav_nr_anim, true, "GTAV",
@@ -242,19 +247,10 @@ constexpr uint32_t kPhysOffset = 0x1000;
 constexpr uint32_t kPhysOffset = 0;
 #endif
 
+using gtav::MarkCards;
+
 constexpr uint32_t kGuard = 64;
 constexpr uint32_t kMaxChecked = 1u << 20;
-
-inline void MarkCards(uint8_t* base, uint32_t a, uint32_t n) {
-#if defined(REX_STORE_CARDS)
-  if (!n) return;
-  const uint32_t first = a >> 12, last = uint32_t((uint64_t(a) + n - 1) >> 12);
-  if (first == last)
-    base[first] = 0;
-  else
-    std::memset(base + first, 0, last - first + 1);
-#endif
-}
 
 inline uint8_t* Host(uint8_t* base, uint32_t a) {
   return base + a + (kPhysOffset && a >= 0xE0000000u ? kPhysOffset : 0u);

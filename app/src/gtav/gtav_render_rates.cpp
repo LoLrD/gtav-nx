@@ -1,3 +1,4 @@
+#include "gtav_cards.h"
 #include "gtav_cutscene.h"
 #include "gtav_work_budgets.h"
 
@@ -27,6 +28,8 @@ REX_EXTERN(__imp__sub_82719C48);
 
 namespace {
 
+using gtav::MarkCards;
+
 constexpr uint32_t kCsmBase = 0x83AEA730u;
 constexpr uint32_t kCascade3Center = 4176u;
 constexpr uint32_t kReflParaboloidCb = 0x8270B048u;
@@ -35,22 +38,6 @@ inline uint32_t LoadBe32(const uint8_t* base, uint32_t ea) {
   uint32_t v;
   std::memcpy(&v, base + ea, 4);
   return __builtin_bswap32(v);
-}
-
-inline void MarkCards(uint8_t* base, uint32_t ea, uint32_t n) {
-#if defined(REX_STORE_CARDS)
-  if (!n) return;
-  const uint32_t first = ea >> 12;
-  const uint32_t last = uint32_t((uint64_t(ea) + n - 1u) >> 12);
-  if (first == last)
-    base[first] = 0;
-  else
-    std::memset(base + first, 0, last - first + 1u);
-#else
-  (void)base;
-  (void)ea;
-  (void)n;
-#endif
 }
 
 inline void StoreBe32(uint8_t* base, uint32_t ea, uint32_t v) {
