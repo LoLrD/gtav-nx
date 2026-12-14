@@ -21,6 +21,7 @@
 #include <rex/stream.h>
 #include <rex/sys_counters.h>
 #include <rex/system/util/object_slot_scan.h>  // port 588
+#include <rex/system/kernel_state.h>
 #include <rex/system/util/object_table.h>
 #include <rex/system/xobject.h>
 #include <rex/system/xthread.h>
