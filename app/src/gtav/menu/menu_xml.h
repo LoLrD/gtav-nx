@@ -27,7 +27,7 @@ inline constexpr std::array<MenuRow, 6> kMenuRows = {{
     {"GTAVNX_DIST", "PREF_MP_CAMERA_ZOOM_IN_HELI", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kGraphics},
 }};
 
-inline constexpr std::array<int, 3> kResolutions = {432, 576, 720};
+inline constexpr std::array<int, 5> kResolutions = {432, 504, 576, 648, 720};
 inline constexpr std::array<int, 3> kDensities = {50, 80, 100};
 inline constexpr std::array<int, 3> kUpscaleFilters = {0, 5, 2};
 

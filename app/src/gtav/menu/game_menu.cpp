@@ -83,12 +83,14 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 16> kLabels = {{
+constexpr std::array<Label, 18> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
-    MakeLabel("GTAVNX_RES_1", "1024x576", "1024x576"),
-    MakeLabel("GTAVNX_RES_2", "1280x720", "1280x720"),
+    MakeLabel("GTAVNX_RES_1", "896x504", "896x504"),
+    MakeLabel("GTAVNX_RES_2", "1024x576", "1024x576"),
+    MakeLabel("GTAVNX_RES_3", "1152x648", "1152x648"),
+    MakeLabel("GTAVNX_RES_4", "1280x720", "1280x720"),
     MakeLabel("GTAVNX_DENSITY", "Density", "Плотность"),
     MakeLabel("GTAVNX_DENSITY_0", "50%", "50%"),
     MakeLabel("GTAVNX_DENSITY_1", "80%", "80%"),
