@@ -324,6 +324,10 @@ enum DrawSwitchId : uint8_t {
   // the table's last byte (192 bytes now: 127 entries filled its first two lines).
   kDsTableOn = 191
 };
+}  // namespace banjo::renut_gpu
+#include "renut_engine/gpu/gtav_fixed_switches.h"
+namespace banjo::renut_gpu {
+void ReportFixedSwitches();
 struct alignas(64) DrawSwitchTable {
   uint8_t v[192];
 };
@@ -354,6 +358,8 @@ void ResetDrawSwitches();  // AbApply: every switch asked again in the new half
 // dependence only where the render thread reads it.
 template <typename F>
 [[gnu::always_inline]] inline bool DrawSwitchValue(unsigned id, F &&value) {
+  if (const uint8_t fixed = kFixedSwitchTable.v[id])
+    return fixed == 2;
   if (const uint8_t v = g_draw_switches.v[id])
     return v == 2;
   return DrawSwitchFill(id, value());
@@ -361,6 +367,8 @@ template <typename F>
 // A local switch static of a hot function from the table (A/B 547): NAME = RENUT_DRAW_SWITCH_LOCAL(id, expression).
 #define RENUT_DRAW_SWITCH_LOCAL(id, expr)                                             \
   [] {                                                                                \
+    if constexpr (::banjo::renut_gpu::kFixedSwitchTable.v[id] != 0)                   \
+      return ::banjo::renut_gpu::kFixedSwitchTable.v[id] == 2;                        \
     if (const uint8_t renut_ds_ = ::banjo::renut_gpu::g_draw_switches.v[id])          \
       return renut_ds_ == 2;                                                          \
     static const bool renut_ds_v_ = (expr);                                           \
@@ -368,6 +376,8 @@ template <typename F>
   }()
 // A switch function's first line: its answer from the table when this half has one.
 #define RENUT_DRAW_SWITCH_KNOWN(id)                                                     \
+  if constexpr (::banjo::renut_gpu::kFixedSwitchTable.v[id] != 0)                       \
+    return ::banjo::renut_gpu::kFixedSwitchTable.v[id] == 2;                            \
   if (const uint8_t renut_ds_ = ::banjo::renut_gpu::g_draw_switches.v[id])            \
   return renut_ds_ == 2
 // pgr4-nx (2026-12-09, the inlining pass; the user: inlining on purpose is allowed): a switch function as two parts:
@@ -378,6 +388,8 @@ template <typename F>
 #define RENUT_SWITCH_HOT(NAME, ID)                                                      \
   [[gnu::cold, gnu::noinline]] bool NAME##_slow_();                                   \
   [[gnu::always_inline]] inline bool NAME() {                                         \
+    if (const uint8_t fixed = ::banjo::renut_gpu::kFixedSwitchTable.v[ID])              \
+      return fixed == 2;                                                                \
     if (const uint8_t renut_ds_ = ::banjo::renut_gpu::g_draw_switches.v[ID])           \
       return renut_ds_ == 2;                                                           \
     return NAME##_slow_();                                                            \

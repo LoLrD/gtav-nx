@@ -894,6 +894,10 @@ endif()
 # ssasr-nx (2026-11-26, batch 4 #41; the user: "Do all 50 in current batch please"): no in-run A/B in this build
 # (renut_engine/gpu/ssasr_no_ab.h): the A/B word a constant 0, so every test of it folds away. Exact (the same as a run
 # with banjo_renut_ab off); banjo_renut_ab does nothing in such a build. OFF by default (the A/B stays a tool).
+option(GTAV_FIXED_SWITCHES "The draw path's fixed switches are constants of the build (needs SSASR_NO_AB)" OFF)
+if(GTAV_FIXED_SWITCHES)
+    add_compile_definitions(GTAV_FIXED_SWITCHES)
+endif()
 option(SSASR_NO_AB "No in-run A/B: its tests compiled out (a performance build)" OFF)
 if(SSASR_NO_AB)
     add_compile_definitions(SSASR_NO_AB)
