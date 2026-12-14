@@ -102,6 +102,13 @@ constexpr FetchTagTable MakeFetchTagTable() {
   return t;
 }
 inline constexpr FetchTagTable kFetchTagChunks = MakeFetchTagTable();
+constexpr FetchTagTable MakeFetchConstantTagTable() {
+  FetchTagTable t{};
+  for (u32 n = 0; n < 32; ++n)
+    t.chunks[n] = TouchBits(kTouchFetchBegin + n * 24, 24);
+  return t;
+}
+inline constexpr FetchTagTable kFetchTagConstants = MakeFetchConstantTagTable();
 static_assert(kTouchFetchBegin + 32 * 24 == kTouchFetchEnd);
 // ssasr-nx (2026-11-27, batch 5's N18 after the thread batch, 941eac99; ssasr_tags_narrow, off): a state tag (m_Pending
 // word 2, bit n) stands for all 17 render-state chunks above. In ssasr-nx 91-98 % of the tagged draws carried tags 2.10

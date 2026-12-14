@@ -224,6 +224,14 @@ REXCVAR_DEFINE_STRING(
     "joins: shaders that read their vertices through their inputs only, never the vertex index")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(gtav_renut_marks_exact, true, "GTAV/Renut",
+                    "GTA V: a draw compares only what the pending tags of the game's own device writes name: the fetch "
+                    "constants (its sampler setter and its default texture reset) and the four blend controls "
+                    "(D3DDevice_SetBlendState); the private bytes the renderer never reads (0x2A70-0x2AFF, "
+                    "0x3080-0x31FF) are not followed. A draw with any other tag, and false: as before, with "
+                    "ssasr_renut_host50_always_compare")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace renut::gpu {
 
 namespace {
@@ -1782,6 +1790,28 @@ static_assert(kDeltaReadRuns.count <= 16 && kDeltaAllRuns.count <= 16);
 constexpr bool DeltaByteRead(u32 at) {
   return !(at < kDeltaUnreadEnd || (at >= kDeltaPrivateUnreadBegin && at < kDeltaPrivateUnreadEnd));
 }
+constexpr u32 kGtavUnreadBytesBegin = 0x2A70, kGtavUnreadBytesEnd = 0x2B00;
+constexpr u32 kGtavUnreadTailBegin = 0x3080, kGtavUnreadTailEnd = 0x3200;
+constexpr u32 kGtavUnreadWord = 0x29B0;
+static_assert(offsetof(d3d::Device, m_MaxAnisotropy) == kGtavUnreadBytesBegin &&
+              kGtavUnreadBytesEnd == kDeltaPrivateUnreadBegin && kDeltaPrivateUnreadEnd < kGtavUnreadTailBegin &&
+              d3d::kDeviceOffsetVertexDeclaration < kGtavUnreadTailBegin &&
+              d3d::kDeviceOffsetIndexBuffer >= kGtavUnreadTailEnd);
+constexpr bool GtavByteRead(u32 at) {
+  return DeltaByteRead(at) && !(at >= kGtavUnreadBytesBegin && at < kGtavUnreadBytesEnd) &&
+         !(at >= kGtavUnreadTailBegin && at < kGtavUnreadTailEnd) && (at & ~3u) != kGtavUnreadWord;
+}
+std::atomic<bool> g_marks_exact_missed{false};
+bool GtavReadBytesDiffer(const u8 *a, const u8 *b, u32 from, u32 to) {
+  for (u32 at = from; at < to; at += 4)
+    if (GtavByteRead(at) && std::memcmp(a + at, b + at, 4) != 0)
+      return true;
+  return false;
+}
+bool MarksExactOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_marks_exact);
+  return on;
+}
 
 struct DeltaHeader {
   uint64_t chunks[2];  // chunk i follows: bit i % 64 of word i / 64
@@ -2297,7 +2327,9 @@ const u8 *DeviceForDraw(const DrawCapture &capture) {
     g_delta_verified.fetch_add(1, std::memory_order_relaxed);
     // banjo-nx (from sa2-nx) (banjo_renut_snapshot_deltas_narrow): the bytes the render thread reads; with the narrow compare off, all.
     bool same;
-    if (DeltasNarrowOn()) {
+    if (DeltasNarrowOn() && MarksExactOn()) {
+      same = !GtavReadBytesDiffer(g_delta_device, capture.verify.data(), 0, d3d::kDeviceSnapshotSize);
+    } else if (DeltasNarrowOn()) {
       same = std::memcmp(g_delta_device + kDeltaUnreadEnd, capture.verify.data() + kDeltaUnreadEnd,
                          kDeltaPrivateUnreadBegin - kDeltaUnreadEnd) == 0 &&
              std::memcmp(g_delta_device + kDeltaPrivateUnreadEnd, capture.verify.data() + kDeltaPrivateUnreadEnd,
@@ -2312,7 +2344,8 @@ const u8 *DeviceForDraw(const DrawCapture &capture) {
         ++logged;
         u32 at = 0;
         while (at < d3d::kDeviceSnapshotSize &&
-               (g_delta_device[at] == capture.verify[at] || (DeltasNarrowOn() && !DeltaByteRead(at))))
+               (g_delta_device[at] == capture.verify[at] || (DeltasNarrowOn() && !DeltaByteRead(at)) ||
+                (MarksExactOn() && !GtavByteRead(at))))
           ++at;
         RGPU_WARN("Device snapshot delta: the rebuilt device differs from the device at +{} ({} draw): {:02X}, the "
                   "device {:02X} (banjo_renut_snapshot_deltas_verify)",
@@ -2854,6 +2887,7 @@ struct alignas(64) DrawHot {
   std::atomic<u32> binding_gen{0};  // NoteDrawBindingsChanged (with g_last_binding_gen)
   u32 cached_vs = 0, cached_id = 0, cached_gen = ~0u;  // H9's kept answer (QueueDraw)
   bool stack_fast = false;      // renut_stack_headers_fast (A/B 609): #17, the stack's mode, not 215's off half
+  bool marks_exact = false;
 };
 DrawHot g_draw_hot;
 // pgr4-nx (2026-12-11, the main game thread's host code; renut_stack_headers_fast, A/B 609): CaptureStackHeaders at
@@ -2885,6 +2919,7 @@ bool StackHeadersFastKey() {
   render_thread::RefreshPushHot();  // pgr4-nx (2026-12-11, A/B 611): the push's line, at the same time
   h.stack_fast = StackHeadersFastKey() && banjo::renut_gpu::g_ab_off_plain != 609 && h50::On(17) &&
                  StackHeaderModeNow() == 2 && banjo::renut_gpu::g_ab_off_plain != 215;
+  h.marks_exact = h.on && MarksExactOn() && !g_marks_exact_missed.load(std::memory_order_relaxed);
   h.ready = true;
 }
 [[gnu::always_inline]] inline const DrawHot &DrawHotNow() {
@@ -3189,6 +3224,37 @@ bool OwnDeclarationLearn(u32 b) {
   return true;
 }
 
+constexpr uint64_t kGtavReadBits =
+    kReadTouchBits & ~(native::TouchBits(0x2A80, kGtavUnreadBytesEnd - 0x2A80) |
+                       native::TouchBits(kGtavUnreadTailBegin, kGtavUnreadTailEnd - kGtavUnreadTailBegin));
+constexpr uint64_t kGtavPartReadBits = native::TouchBits(kGtavUnreadBytesBegin, 1) | native::TouchBits(kGtavUnreadWord, 4);
+constexpr uint64_t kGtavBlendTags = 0x20407;
+constexpr uint64_t kGtavBlendBits =
+    native::TouchBits(native::off::BlendControl0, 4) | native::TouchBits(native::off::BlendControl1, 12);
+static_assert(std::popcount(kReadTouchBits & ~kGtavReadBits) == 8 &&
+              (kGtavPartReadBits & kGtavReadBits) == kGtavPartReadBits && std::popcount(kGtavPartReadBits) == 2);
+
+struct DeltaMarks {
+  uint64_t touched = 0;
+  uint64_t tagged = 0;
+  uint64_t always = 0;
+};
+[[gnu::always_inline]] inline DeltaMarks DeltaMarksNow(bool exact, uint64_t marks, uint64_t states, uint64_t fetch,
+                                                       uint64_t misc, const u8 *bytes, u32 device_va) {
+  DeltaMarks m;
+  if (exact && !((states & ~kGtavBlendTags) | misc | (fetch >> 32))) [[likely]] {
+    m.touched = marks & kGtavReadBits;
+    m.tagged = states ? kGtavBlendBits : 0;
+    for (uint32_t bits = uint32_t(fetch); bits; bits &= bits - 1)
+      m.tagged |= native::kFetchTagConstants.chunks[31 - std::countr_zero(bits)];
+  } else {
+    m.touched = marks & kReadTouchBits;
+    m.tagged = (native::TagChunks(states, fetch, misc) & kReadTouchBits) | OwnDeclarationBits(bytes, device_va);
+    m.always = AlwaysCompareBits();
+  }
+  return m;
+}
+
 // Port 594 (BigTheftNX-4 beta 1): a chunk the sparse check found changed with no mark (touch bit 'bit'; the delta that
 // found it takes it already). With ssasr_renut_host50_learn_chunks N > 0 it is compared at every delta from now on while
 // at most N are learnt; otherwise (or past N) the marked compare goes off for the run, as before. Port 601's own
@@ -3265,6 +3331,20 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
     ::ssasr::host50::g_marks_failed.store(true, std::memory_order_relaxed);
 }
 
+[[gnu::cold, gnu::noinline]] void MarksExactMissed(uint64_t missed, uint64_t marks) {
+  static uint32_t logged = 0;
+  if (logged++ < 24)
+    RGPU_WARN("[renut] gtav_renut_marks_exact: device chunks {} changed with no mark (marks {:016X}): {}",
+              marked_compare::ListText(missed, kTouchBit.at), marks,
+              ::ssasr::host50::VerifyOn() ? "taken" : "off for the rest of the run, the tags stand for every chunk again");
+  ::ssasr::host50::Add(::ssasr::host50::kMarkMisses);
+  if (::ssasr::host50::VerifyOn())
+    return;
+  g_marks_exact_missed.store(true, std::memory_order_relaxed);
+  g_draw_hot.marks_exact = false;
+  g_delta.device.store(nullptr, std::memory_order_relaxed);
+}
+
 [[gnu::hot]] void MarkedDelta(u32 device_va, d3d::Device *device, const u8 *bytes, DrawCapture *capture) {
   namespace h50 = ::ssasr::host50;
   // ssasr-nx (2026-11-27, batch 5 N16): the delta's buffer (grown only: the pooled capture's last delta and more) fetched
@@ -3279,12 +3359,12 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
   DeltaChain &c = g_delta;
   const bool neon = NeonCompareOn();
   uint64_t &marks = DeltaMarksOf(device_va);
-  const uint64_t touched = marks & kReadTouchBits;
-  marks = 0;
   const uint64_t tag_states = uint64_t(device->m_Pending[2]), tag_fetch = uint64_t(device->m_Pending[3]),
                  tag_misc = uint64_t(device->m_Pending[4]);
-  const uint64_t tagged = (native::TagChunks(tag_states, tag_fetch, tag_misc) & kReadTouchBits) |
-                          OwnDeclarationBits(bytes, device_va);  // port 601
+  const bool exact = g_draw_hot.marks_exact;
+  const DeltaMarks dm = DeltaMarksNow(exact, marks, tag_states, tag_fetch, tag_misc, bytes, device_va);
+  marks = 0;
+  const uint64_t touched = dm.touched, tagged = dm.tagged;
   const uint64_t vs = c.vs | uint64_t(device->m_Pending[0]);
   const uint64_t ps = c.ps | uint64_t(device->m_Pending[1]);
   c.vs = c.ps = 0;
@@ -3292,10 +3372,10 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
     mask = 0;
   const bool blind = c.blind;  // pgr4-nx (A/B 596): #45, or the key, decided at the chain's rebase
   const uint64_t blind_take = blind ? touched : 0;
-  const uint64_t always = AlwaysCompareBits();  // port 594 (ssasr_renut_host50_always_compare)
+  const uint64_t always = dm.always;
   const uint64_t learned = c.learned;  // pgr4-nx (2026-12-10, renut_marks_learn: 0 with it off)
   const uint64_t compare = ((tagged | touched | always) & ~blind_take) | learned;
-  uint64_t take = blind_take | DifferingChunks(compare, bytes, c.shadow, neon);
+  uint64_t take = blind_take | (compare ? DifferingChunks(compare, bytes, c.shadow, neon) : 0);
   // The check: the chunks nothing named compared too (each a change the marks missed: taken, and counted).
   // pgr4-nx (A/B 606): the period, the verify switch and the count from the draw's line (QueueDraw read it)
   DrawHot &hot = g_draw_hot;
@@ -3308,9 +3388,18 @@ inline uint64_t ChangedGroups(uint64_t dirty, const u8 *bytes, const u8 *shadow,
     marked_count = 0;
     if (h50::CensusOn())
       h50::Add(h50::kMarkChecks);
-    const uint64_t missed =
-        DifferingChunks(kReadTouchBits & ~(tagged | touched | always | learned), bytes, c.shadow, neon);
-    for (uint64_t m = missed; m; m &= m - 1) {
+    uint64_t missed = DifferingChunks((exact ? kGtavReadBits : kReadTouchBits) & ~(tagged | touched | always | learned),
+                                      bytes, c.shadow, neon);
+    if (exact) {
+      for (uint64_t m = missed & kGtavPartReadBits; m; m &= m - 1) {
+        const u32 at = kTouchBit.at[std::countr_zero(m)];
+        if (!GtavReadBytesDiffer(bytes, c.shadow, at, at + kDeltaUnitBytes))
+          missed &= ~(m & -m);
+      }
+    }
+    if (exact && missed)
+      MarksExactMissed(missed, tagged | touched);
+    for (uint64_t m = exact ? 0 : missed; m; m &= m - 1) {
       if (c.learn && !h50::VerifyOn())  // pgr4-nx (2026-12-10): compared from now on, the marks kept on
         LearnMarkMiss(u32(std::countr_zero(m)), tagged | touched);
       else
