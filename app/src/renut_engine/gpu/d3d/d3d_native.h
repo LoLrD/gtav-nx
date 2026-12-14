@@ -247,6 +247,8 @@ struct alignas(64) SetterHot {
   // slot and bytes, so a hook's Device needs neither the touch map's line nor the guest base's. 0: none (cleared when a
   // device is made at its address, TrackDeviceTouches). dev_on: renut_setter_device_cached, less A/B 612's off half.
   bool dev_on = false;
+  bool batch = false;
+  bool batch_verify = false;
   u32 dev_va = 0, dev_slot = 0;
   u8 *dev_bytes = nullptr;
 };
@@ -410,6 +412,60 @@ struct Device {
   }
 };
 static_assert(sizeof(Device) == 16);
+
+struct BatchDevice : Device {
+  uint64_t marks = 0;
+
+  explicit BatchDevice(const Device &device) : Device(device) {}
+
+  static bool Allowed(const Device &device) {
+    const SetterHot &h = g_setter_hot;
+    return h.batch && h.touch_compare && h.tags_apart && device.bytes && device.slot == h.chain_tags_apart_slot &&
+           device.slot != h.log_slot && device.slot != h.chain_prefetch_slot;
+  }
+  static constexpr uint64_t Mark(u32 offset) {
+    if (offset >= kTouchTailBegin)
+      return offset < kTouchLines * 64
+                 ? uint64_t(1) << ((kTouchFetchEnd - kTouchFetchBegin + offset - kTouchTailBegin) / 64)
+                 : 0;
+    return offset - kTouchFetchBegin < kTouchFetchEnd - kTouchFetchBegin
+               ? uint64_t(1) << ((offset - kTouchFetchBegin) / 64)
+               : 0;
+  }
+  [[gnu::always_inline]] void SetW(u32 offset, u32 value) {
+    be_u32 &word = *reinterpret_cast<be_u32 *>(bytes + offset);
+    if (u32(word) == value)
+      return;
+    word = value;
+    marks |= Mark(offset);
+  }
+  [[gnu::always_inline]] void SetB(u32 offset, u8 value) {
+    if (bytes[offset] == value)
+      return;
+    bytes[offset] = value;
+    marks |= Mark(offset);
+  }
+  [[gnu::always_inline]] void SetF(u32 offset, float value) { SetW(offset, std::bit_cast<u32>(value)); }
+  template <u32 N>
+  [[gnu::always_inline]] void SetWordsCompared(u32 offset, const u32 (&value)[N]) {
+    for (u32 k = 0; k < N; ++k)
+      SetW(offset + k * 4, value[k]);
+  }
+  [[gnu::always_inline]] void Dirty(u32 word, u64 bits) {
+    if (word < 2)
+      Device::Dirty(word, bits);
+  }
+  [[gnu::always_inline]] void Finish() const {
+    if (marks)
+      g_touch[slot].chunks |= marks;
+  }
+};
+static_assert([] {
+  for (u32 offset = 0; offset < d3d::kDeviceAllocSize; offset += 4)
+    if (BatchDevice::Mark(offset) != TouchBit(offset))
+      return false;
+  return true;
+}());
 
 // ssasr-nx (2026-11-26, batch 4 #7): always inline (a call of its own at every setter in the console's profile, 0.15 ms
 // a frame); TouchSlotSlow, the first lookup of a device, stays out of line.
