@@ -13442,23 +13442,29 @@ bool AsuraSpecWrittenTargetsOn_slow_() {
   static const bool on = REXCVAR_GET(asura_renut_spec_written_targets);
   return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsAsuraSpecWrittenTargetsOn, on);
 }
-struct SpecKeep {
+struct alignas(64) SpecKeep {
   bool valid = false;
-  const ShaderCacheEntry *vs_entry = nullptr, *ps_entry = nullptr;
   bool bound_fetches = false;
   bool per_instance = false;
   int ab = 0;
-  u32 color_count = 0;
+  const ShaderCacheEntry *vs_entry = nullptr, *ps_entry = nullptr;
+  uint64_t dims_epoch = 0;  // ssasr-nx (2026-12-01): Video::TextureSlotDimsEpochLocked when made
   u32 color_info[4] = {};
+  u32 color_count = 0;
   u32 color_mask = 0xFFFFu;  // asura-nx: the mask SasrtSpecWordsOf was given
-  FetchSpec fetch{};
+  u32 fetches = 0, memory_fetches = 0;
+  struct SlotInputs {
+    u32 tex0 = 0, tex1 = 0, tex2 = 0, sampler = 0;
+  };
+  SlotInputs slot[32];
+  u32 scalars[kSpecScalars] = {};
+  // pgr4-nx (2026-12-09, A/B 559): a number of its answers (fetch, plain, clip, words), new at each making of them
+  // (g_spec_answers_seq): the fast pipeline entries note the keep and number their key's spec part agreed with.
+  uint64_t answers_gen = 0;
   u32 plain = 0, clip = 0;
   SasrtSpecWords words{};
-  // the words read (SpecInputsSame)
-  u32 fetches = 0, memory_fetches = 0;
-  u32 scalars[kSpecScalars] = {};
-  u32 tex0[32] = {}, tex1[32] = {}, tex2[32] = {}, sampler[32] = {}, slots[32] = {};
-  uint64_t dims_epoch = 0;  // ssasr-nx (2026-12-01): Video::TextureSlotDimsEpochLocked when made
+  FetchSpec fetch{};
+  u32 slots[32] = {};
   // pgr4-nx (2026-12-09, renut_step_inputs_kept, A/B 551): the whole 2D texture words of the pixel shader's fetches 0-15
   // and the heights word the texel step words (words [35] >> 16, [7] >> 11) were last made or found from (step_known:
   // kept). Their other inputs are compared already wherever the step words are: the 3D words whole (tex1), the slots'
@@ -13466,14 +13472,12 @@ struct SpecKeep {
   mutable u32 step_words[16] = {};
   mutable u32 step_heights = 0;
   mutable bool step_known = false;
-  // pgr4-nx (2026-12-09, A/B 559): a number of its answers (fetch, plain, clip, words), new at each making of them
-  // (g_spec_answers_seq): the fast pipeline entries note the keep and number their key's spec part agreed with.
-  uint64_t answers_gen = 0;
 };
 // pgr4-nx (2026-12-07, A/B 491): the keeps, the current one a pointer into them (one keep when renut_spec_keeps is off:
 // the first, as the single g_spec_keep was).
 uint64_t g_spec_answers_seq = 0;  // pgr4-nx (A/B 559): SpecKeep::answers_gen's source
 constexpr u32 kSpecPool = 9;
+static_assert(offsetof(SpecKeep, slot) == 64 && sizeof(SpecKeep::SlotInputs) == 16);
 SpecKeep g_spec_pool[kSpecPool];
 SpecKeep *g_spec_cur = &g_spec_pool[0];
 u32 g_spec_pool_next = 0;
@@ -13707,10 +13711,10 @@ void SsasrTexelStepWords(const SharedConstants &sc, u32 ps_fetches, u32 out[2]);
 [[gnu::noinline]] void SpecKeepInputs(SpecKeep &k, const SharedConstants &sc) {
   for (u32 bits = k.fetches; bits; bits &= bits - 1) {
     const u32 r = u32(std::countr_zero(bits));
-    k.tex0[r] = sc.texture_indices[0][r] & kSpecTextureBits;
-    k.tex1[r] = sc.texture_indices[1][r];
-    k.tex2[r] = sc.texture_indices[2][r] & kSpecTextureBits;
-    k.sampler[r] = sc.sampler_indices[r] & kSpecSamplerBits;
+    k.slot[r].tex0 = sc.texture_indices[0][r] & kSpecTextureBits;
+    k.slot[r].tex1 = sc.texture_indices[1][r];
+    k.slot[r].tex2 = sc.texture_indices[2][r] & kSpecTextureBits;
+    k.slot[r].sampler = sc.sampler_indices[r] & kSpecSamplerBits;
   }
   for (u32 bits = k.memory_fetches; bits; bits &= bits - 1) {
     const u32 i = u32(std::countr_zero(bits));
@@ -13783,9 +13787,9 @@ void SsasrTexelStepWords(const SharedConstants &sc, u32 ps_fetches, u32 out[2]) 
   u32 d = 0;
   for (u32 bits = k.fetches; bits; bits &= bits - 1) {
     const u32 r = u32(std::countr_zero(bits));
-    d |= ((sc.texture_indices[0][r] & kSpecTextureBits) ^ k.tex0[r]) | (sc.texture_indices[1][r] ^ k.tex1[r]) |
-         ((sc.texture_indices[2][r] & kSpecTextureBits) ^ k.tex2[r]) |
-         ((sc.sampler_indices[r] & kSpecSamplerBits) ^ k.sampler[r]);
+    d |= ((sc.texture_indices[0][r] & kSpecTextureBits) ^ k.slot[r].tex0) | (sc.texture_indices[1][r] ^ k.slot[r].tex1) |
+         ((sc.texture_indices[2][r] & kSpecTextureBits) ^ k.slot[r].tex2) |
+         ((sc.sampler_indices[r] & kSpecSamplerBits) ^ k.slot[r].sampler);
   }
   for (u32 bits = k.memory_fetches; bits; bits &= bits - 1) {
     const u32 i = u32(std::countr_zero(bits));
@@ -13820,9 +13824,9 @@ enum : u32 { kSpecDiffer = 0, kSpecSame = 1, kSpecBoundOnly = 2 };
   const bool texture_lines = (lines & kSpecTextureLines) != 0, slot_lines = (lines & kSpecSlotLines) != 0;
   for (u32 bits = texture_lines ? k.fetches : 0u; bits; bits &= bits - 1) {
     const u32 r = u32(std::countr_zero(bits));
-    d |= ((sc.texture_indices[0][r] & kSpecTextureBits) ^ k.tex0[r]) | (sc.texture_indices[1][r] ^ k.tex1[r]) |
-         ((sc.texture_indices[2][r] & kSpecTextureBits) ^ k.tex2[r]) |
-         ((sc.sampler_indices[r] & kSpecSamplerBits) ^ k.sampler[r]);
+    d |= ((sc.texture_indices[0][r] & kSpecTextureBits) ^ k.slot[r].tex0) | (sc.texture_indices[1][r] ^ k.slot[r].tex1) |
+         ((sc.texture_indices[2][r] & kSpecTextureBits) ^ k.slot[r].tex2) |
+         ((sc.sampler_indices[r] & kSpecSamplerBits) ^ k.slot[r].sampler);
   }
   for (u32 bits = slot_lines ? k.memory_fetches : 0u; bits; bits &= bits - 1) {
     const u32 i = u32(std::countr_zero(bits));
@@ -13862,12 +13866,12 @@ u32 SpecWordsWhy(const SpecKeep &k, const SharedConstants &sc) {
   u32 why = 0;
   for (u32 bits = k.fetches; bits; bits &= bits - 1) {
     const u32 r = u32(std::countr_zero(bits));
-    if (((sc.texture_indices[0][r] & kSpecTextureBits) ^ k.tex0[r]) |
-        ((sc.texture_indices[2][r] & kSpecTextureBits) ^ k.tex2[r]))
+    if (((sc.texture_indices[0][r] & kSpecTextureBits) ^ k.slot[r].tex0) |
+        ((sc.texture_indices[2][r] & kSpecTextureBits) ^ k.slot[r].tex2))
       why |= 1u;
-    if (sc.texture_indices[1][r] != k.tex1[r])
+    if (sc.texture_indices[1][r] != k.slot[r].tex1)
       why |= 2u;
-    if ((sc.sampler_indices[r] & kSpecSamplerBits) != k.sampler[r])
+    if ((sc.sampler_indices[r] & kSpecSamplerBits) != k.slot[r].sampler)
       why |= 4u;
   }
   for (u32 bits = k.memory_fetches; bits; bits &= bits - 1) {
