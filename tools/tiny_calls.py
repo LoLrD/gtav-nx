@@ -40,6 +40,7 @@ LEVEL = re.compile(r'(?<![\w:.])__imp__(%s)\(ctx, base\);' % '|'.join(LEVELS))
 TINY = re.compile(r'\bREX_TINY\((\w+)\)\(ctx, base\);')        # (whatever an earlier version put there)
 NOT = re.compile(r'\bstatic\b|thread_local|REX_CALL_INDIRECT|REX_PROMOTED|ppc_trap|REX_LOOP|switch \(|setjmp|longjmp|REX_GUEST_CAS|REX_INTERLOCKED|REX_SYNC|REX_QUERY')
 INSN = re.compile(r'^\t// [a-z]')
+INL = re.compile(r'\bREX_INL\((sub_[0-9A-F]{8})\)\(ctx, base\);')
 
 
 def tiny(files, most):
@@ -56,7 +57,7 @@ def tiny(files, most):
                     out[name] = body
                 name = None
             elif name:
-                body.append(l)
+                body.append(INL.sub(r'__imp__\1(ctx, base);', l))
                 if len(body) > 40 * most:
                     name = None
     return out
@@ -74,7 +75,7 @@ def take(body, most):
             seen.add(m.group(1))
         if any(g in seen for g in re.findall(r'goto (loc_[0-9A-F]+)', l)):
             return False        # a loop
-        if re.search(r'\w\(ctx, base\)', l):
+        if re.search(r'[\w)]\(ctx, base\)', l):
             calls.append(i)
     if not calls:
         return True
