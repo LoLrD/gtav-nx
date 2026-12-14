@@ -15,7 +15,7 @@ import re
 
 import file_pool
 
-HEAD = re.compile(r'^(\[\[[\w:, ]+\]\] )?static void f_sub_([0-9A-F]{8})\(PPCContext& __restrict ctx, uint8_t\* base, '
+HEAD = re.compile(r'^(\[\[[\w:, ]+\]\] |BANJO_HOT_ROOT_SPEC )?static (?:inline )?void f_sub_([0-9A-F]{8})\(PPCContext& __restrict ctx, uint8_t\* base, '
                   r'\[\[maybe_unused\]\] S& s\) \{$')
 
 

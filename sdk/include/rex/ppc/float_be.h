@@ -31,8 +31,11 @@ namespace rex::ppc {
     std::memcpy(p, &u, 4);
     return;
   }
-  asm("rev32 %0.8b, %0.8b" : "+w"(f));  // rev32
-  std::memcpy(p, &f, 4);                  // str s
+  // (2026-12-13, game-code idea 189: into a register of its own. Tied to the value's, a value used again after the store
+  // was copied first: `fmov s, s`, 0.28 % of all the instructions Beautiful Katamari's game code runs.)
+  float swapped;
+  asm("rev32 %0.8b, %1.8b" : "=w"(swapped) : "w"(f));
+  std::memcpy(p, &swapped, 4);  // str s
 #elif defined(__aarch64__) || defined(_M_ARM64)
   const float32x2_t v = vset_lane_f32(f, vdup_n_f32(0.0f), 0);
   const float s = vget_lane_f32(vreinterpret_f32_u8(vrev32_u8(vreinterpret_u8_f32(v))), 0);  // rev32

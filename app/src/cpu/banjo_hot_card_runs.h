@@ -85,6 +85,39 @@ extern "C" unsigned char rex_card_groups[];  // port 655: the card groups (rex/s
 #endif
   }
 }
+#if defined(REX_CARD_DIRECT)
+// renut-ultimate (2026-12-13, game-code idea 160; docs/game-code-ideas.md): no run. Each store (or group of stores,
+// tools/card_groups.py) tests its own address: one compare tells the addresses whose cards Renut never reads (below
+// 0x7F000000: the heap's virtual views, the stacks), and only for the others is the card read, and cleared when it is set.
+// The run kept a page in a register, compared it at every store, tested the old page's range and card whenever the page
+// changed, and did the same at every call, return and fence (a flush). Counted on the console (Beautiful Katamari, the
+// release build, 24 minutes): 8.2 G range tests for 14 G stores, seven in ten of them on a page whose card is never read,
+// 11.4 % of the game code's instructions in all. Nothing is pending here, so calls and returns do nothing, and the
+// compiler moves the compare of an address that does not change out of a loop. The same cards are cleared, each after its
+// store and before anything that can let another thread see it. The image's pages (0x80000000-0x9FFFFFFF) pass the
+// compare too: their cards are zero and stay zero. Page 0x7EFFF (the last of the 64 KB-page heap) was marked for a store
+// that runs over into 0x7F000000, the device registers: no game's store does. CMake RENUT_CARD_DIRECT=OFF: the runs.
+[[gnu::always_inline]] static inline void rex_card_direct_(uint8_t* base, u32 ea) {
+  // The page as 64 bits (game-code idea 195): GCC keeps one shift for the compare (cmp w, #0x7f, lsl #12: no constant in a
+  // register) and for both uses of the card; from ea itself it made the shift twice and 0x7EFFFFFF at each store.
+  const uint64_t page = uint64_t(ea) >> 12;
+  if (page >= 0x7F000u) {
+    u8* const card = (u8*)(base + page);
+    if (__builtin_expect(*card != 0, 0)) {
+#if defined(__SWITCH__)
+      *(volatile u8*)card = 0;
+      __asm__ volatile("dmb ishst\n\tstrb wzr, [%0, %1]" : : "r"(rex_card_groups), "r"((uintptr_t)(ea >> 18)));
+#else
+      *card = 0;
+#endif
+    }
+  }
+}
+#define REX_CARD_RUN_DECL [[maybe_unused]] u32 rex_card_run = REX_CARD_NO_RUN;
+#define REX_CARD(ea) rex_card_direct_(base, (u32)(ea))
+#define REX_CARD_FLUSH() ((void)0)
+#define REX_GUEST_CAS_C(ea, p, e, d) (rex_card_mark_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
+#else
 #define REX_CARD_RUN_DECL [[maybe_unused]] u32 rex_card_run = REX_CARD_NO_RUN;
 // renut-ultimate (2026-12-09, game-code idea 70; docs/game-code-ideas.md): the mark called out of line and cold, and a
 // flush with no run pending one test. Each store's run change and each flush (before every real call, fence and
@@ -130,6 +163,7 @@ extern "C" unsigned char rex_card_groups[];  // port 655: the card groups (rex/s
 // whose cards Renut reads, as every other card of these copies: exact for those, the others are never read.
 #define REX_GUEST_CAS_C(ea, p, e, d) \
   (REX_CARD_FLUSH(), rex_card_mark_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
+#endif  // REX_CARD_DIRECT
 #else
 #define REX_CARD_RUN_DECL [[maybe_unused]] u32 rex_card_run = 0xFFFFFu;
 #define REX_CARD(ea)                                                                                      \

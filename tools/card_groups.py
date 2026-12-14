@@ -40,8 +40,10 @@ import sys
 import file_pool
 
 ONE_CARD = os.environ.get('RENUT_CARD_GROUPS_ONE', '1') != '0'
-STORE = re.compile(r'^(\s*)BANJO_HOT_STORE_D_U(8|16|32|64)_C\(([A-Za-z_]\w*\.(?:u8|u16|u32|u64|s8|s16|s32|s64)), (-?\d+), (.*)\);\s*$')
-FUNC_START = re.compile(r'^(?:\[\[gnu::always_inline\]\] )?static (?:inline )?void ([fo])_sub_[0-9A-F]+\(.*\{\s*$')
+STORE = re.compile(r'^(\s*)BANJO_HOT_STORE_D_(U8|U16|U32|U64|F32ANY|F64ANY)_C\(([A-Za-z_]\w*\.(?:u8|u16|u32|u64|s8|s16|s32|s64)), (-?\d+), (.*)\);\s*$')
+# (renut-ultimate 2026-12-13, game-code idea 162: every form tools/localize_native.py writes: the roots' BANJO_HOT_ROOT_SPEC, the
+# out-of-line members' [[gnu::noinline, gnu::cold]]; the pattern before passed the roots by, 1,567 copies of 1,567)
+FUNC_START = re.compile(r'^(?:(?:\[\[[\w:, ]+\]\]|BANJO_HOT_ROOT_SPEC) )?static (?:inline )?void ([fo])_sub_[0-9A-F]+\(.*\{\s*$')
 FUNC_END = re.compile(r'^\}\s*$')
 # Anything that ends a straight stretch.
 BREAK = re.compile(

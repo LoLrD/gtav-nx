@@ -77,8 +77,8 @@ def loose_forward(out):
     return out, count
 
 
-HEAD = re.compile(r'^(\[\[[\w:, ]+\]\] )?static void f_sub_([0-9A-F]{8})\(PPCContext& __restrict ctx, uint8_t\* base, '
-                  r'\[\[maybe_unused\]\] S& s\) \{$')
+HEAD = re.compile(r'^(\[\[[\w:, ]+\]\] |BANJO_HOT_ROOT_SPEC )?static (?:inline )?void f_sub_([0-9A-F]{8})\(PPCContext& __restrict ctx, uint8_t\* base, '
+                  r'\[\[maybe_unused\]\] S& s(?:, [^()]*)?\) \{$')  # renut-ultimate 2026-12-13, idea 163: the roots and the members by reference too
 DECL = '\t[[maybe_unused]] simde__m128i {};  /*raw decl*/'
 
 

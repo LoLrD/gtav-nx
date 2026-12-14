@@ -312,7 +312,8 @@ extern PPCFuncMapping PPCFuncMappings[];
 #define REX_UNIMPLEMENTED(addr, opcode) \
   throw std::runtime_error("Unimplemented PPC instruction: " opcode)
 
-#define REX_QUERY_TIMEBASE() rex::chrono::Clock::QueryGuestTickCount()
+#include <rex/chrono/guest_clock.h>
+#define REX_QUERY_TIMEBASE() rex::chrono::ReadGuestClock()  // game-code idea 169: inline
 
 //=============================================================================
 // Setjmp/Longjmp

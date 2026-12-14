@@ -3640,10 +3640,20 @@ REXCVAR_DEFINE_INT32(banjo_tlb_test_s, 0, "Banjo/Diagnostics",
 
 #if REX_PLATFORM_SWITCH
 extern "C" void RexGmLatencyTest(void (*emit)(const char*));
+extern "C" uint32_t RexSpecLoadSelfTest(void);  // sdk/src/core/exception_handler_switch.cpp
 #endif
 
 void BanjoTlbTestTick() {
 #if REX_PLATFORM_SWITCH
+  // Game-code ideas 174 to 177: the look-aheads of the prefetch rules read through guesses; one that cannot be read has to
+  // give 0 and nothing else. Tried once, on purpose, at the first frame.
+  static bool guessed = false;
+  if (!guessed) {
+    guessed = true;
+    const uint32_t v = RexSpecLoadSelfTest();
+    if (v == 0) REXLOG_INFO("[prefetch] a look-ahead's read where nothing is: 0, and the program goes on (as it should)");
+    else REXLOG_ERROR("[prefetch] a look-ahead's read where nothing is gave {:08X}: the exception handler did not take it", v);
+  }
   const int32_t seconds = REXCVAR_GET(banjo_tlb_test_s);
   if (seconds <= 0) return;
   static const auto first = std::chrono::steady_clock::now();

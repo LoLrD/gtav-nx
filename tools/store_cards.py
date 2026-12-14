@@ -109,7 +109,28 @@ extern "C" __attribute__((visibility("hidden"))) unsigned char rex_card_groups[]
     }
   }
 }
+#if defined(REX_CARD_DIRECT)
+// renut-ultimate (2026-12-13, game-code idea 160; app/src/cpu/banjo_hot_card_runs.h says why): one compare of the address
+// tells the pages whose cards Renut never reads; only the others' cards are read, and cleared when set. No runs
+// (tools/gen_card_runs.py's forms below are this mark and nothing), so nothing to flush at calls and returns.
+[[gnu::always_inline]] static inline void rex_card_direct_g_(uint8_t* base_, u32 ea) {
+  const uint64_t page = uint64_t(ea) >> 12;  // (idea 195: one shift, no constant register)
+  if (page >= 0x7F000u) {
+    u8* const card = (u8*)(base_ + page);
+    if (__builtin_expect(*card != 0, 0)) {
+#if defined(__SWITCH__)
+      *(volatile u8*)card = 0;
+      __asm__ volatile("dmb ishst\\n\\tstrb wzr, [%0, %1]" : : "r"(rex_card_groups), "r"((uintptr_t)(ea >> 18)));
+#else
+      *card = 0;
+#endif
+    }
+  }
+}
+#define REX_CARD(ea) rex_card_direct_g_(base, (u32)(ea))
+#else
 #define REX_CARD(ea) rex_card_gen_(base, ((u32)(ea)) >> 12)
+#endif
 #else
 #define REX_CARD(ea) ((void)(*(u8*)(base + ((u32)(ea) >> 12)) = 0))
 #endif
@@ -170,12 +191,19 @@ extern "C" __attribute__((visibility("hidden"))) unsigned char rex_card_groups[]
 // one test: page 0 needs no mark. (The page test inline as well made the code larger again.) A compare-and-swap keeps
 // its own page's mark inline.
 [[gnu::noinline, gnu::cold]] static void rex_card_mark_g_(uint8_t* base_, u32 page) { rex_card_gen_(base_, page); }
+#if defined(REX_CARD_DIRECT)
+#define REX_CARD_RUN_DECL_G
+#define REX_CARD_RUN_G(ea) rex_card_direct_g_(base, (u32)(ea))
+#define REX_CARD_FLUSH_G() ((void)0)
+#define REX_GUEST_CAS_RUN_G(ea, p, e, d) (rex_card_gen_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
+#else
 #define REX_CARD_RUN_DECL_G [[maybe_unused]] u32 rex_card_run_g = 0;
 #define REX_CARD_RUN_G(ea) ((void)(__builtin_expect((((u32)(ea)) >> 12) != rex_card_run_g, 0) ? \\
     ((rex_card_run_g ? rex_card_mark_g_(base, rex_card_run_g) : (void)0), rex_card_run_g = ((u32)(ea)) >> 12, 0) : 0))
 #define REX_CARD_FLUSH_G() ((void)(rex_card_run_g ? (rex_card_mark_g_(base, rex_card_run_g), rex_card_run_g = 0) : 0))
 #define REX_GUEST_CAS_RUN_G(ea, p, e, d) \\
     (REX_CARD_FLUSH_G(), rex_card_gen_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
+#endif
 #else
 #define REX_GEN_CARD_RUNS_ON 0
 #define REX_CARD_RUN_DECL_G

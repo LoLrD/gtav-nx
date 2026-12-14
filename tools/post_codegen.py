@@ -221,6 +221,12 @@ def main():
     # memset, and tools/localize_native.py knows the memset's store, not REX_DCBZ128).
     # renut-ultimate (2026-12-09, game-code idea 16): the generated tree's card runs are the very last step (after
     # tools/tail_calls.py, whose tail calls they wrap): out before anything else.
+    run(tool('silent_stores.py'), '--gen', gen, '--restore')  # game-code idea 215: marked early, applied last
+    run(tool('interlocked.py'), '--gen', gen, '--restore')  # game-code idea 207: the last step
+    run(tool('byte_loops.py'), '--gen', gen, '--restore')  # game-code ideas 181 to 185: a late step too
+    run(tool('prefetch_ahead.py'), '--gen', gen, '--restore')  # game-code ideas 174 to 178: before the copies are made
+    run(tool('vec_unaligned_loads.py'), '--gen', gen, '--restore')  # game-code ideas 159, 179: a late step too
+    run(tool('dot_merge.py'), '--gen', gen, '--restore')  # game-code ideas 146, 149: a late step too
     run(tool('gen_card_runs.py'), '--gen', gen, '--restore')
     run(tool('tail_calls.py'), '--gen', gen, '--restore')  # port 739: the late step right before that one
     run(tool('r1_full_writes.py'), '--gen', gen, '--restore')  # game-code idea 41: a late step too
@@ -385,7 +391,15 @@ def main():
         if os.environ.get('RENUT_LOCALIZE_R1_ASSUMED', '1') != '0':
             run(tool('r1_preserve.py'), '--gen', gen, '--out',
                 os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'assumed_early'), '--indirect-preserve')
+        # renut-ultimate (2026-12-13, game-code ideas 174 to 178): the lines a guest pointer's target is about to miss, asked
+        # for at the pointer's load (app/src/cpu/hot/prefetch_ahead.txt, a game's own, from its cache-miss census). Here, so
+        # that the liveness below and the copies see the statements.
+        run(tool('prefetch_ahead.py'), '--gen', gen)
+        # Game-code idea 215: the stores that mostly change nothing (app/src/cpu/hot/silent_stores.txt, a game's own list, from
+        # its census), marked here so that the copies have the marks; silent_stores.py --apply below puts the test there.
+        run(tool('silent_stores.py'), '--gen', gen, '--mark')
         run(tool('reg_liveness.py'), '--gen', gen, '--image', IMAGE)
+        run(tool('hand_live_out.py'), '--gen', gen)  # game-code idea 188: the hand natives leave live registers only
         # The localized native copies (app/generated/hot, from sa2-nx): made from the text as it stands after every
         # step above, so each copy matches the function the build compiles. The list is app/src/cpu/hot/localized.txt;
         # direct_calls.py (above) has already sent the callers of those functions through their hooks.
@@ -467,6 +481,12 @@ def main():
     # bodies stay the guard's reference), two or four broadcast dot products merged by vmrghw / vmrglw as one
     # pairwise-add tree (sdk/include/rex/ppc/vec_batch2.h).
     run(tool('vec_dp_merge.py'), '--gen', gen)
+    # renut-ultimate (2026-12-13, game-code ideas 146 and 149): the same whatever register holds the dot products, and a matrix
+    # product's rows without its transposition, in the generated functions and the copies' f_ bodies.
+    run(tool('dot_merge.py'), '--gen', gen)
+    # (2026-12-13, game-code ideas 159 and 179): the compiler's unaligned vector loads (lvlx, lvrx, vor) as one load, its spread
+    # words (lvlx, vspltw) as one word.
+    run(tool('vec_unaligned_loads.py'), '--gen', gen)
     # blur-nx (2026-11-11, CPU batch 2, docs/vector-ideas-2.md VX-29 / VX-02): in the copies' f_ bodies, vupkd3d128 of a
     # zero register as 1.0 and vcuxwfp128 / vcsxwfp128 of a known splat as their constants.
     run(tool('vec_const_fold.py'), '--gen', gen)
@@ -495,6 +515,7 @@ def main():
     # REX_SSASR_LOOSE_BARRIERS), on the final text of the generated files and the copies.
     run(tool('ssasr_loose_barriers.py'), '--gen', gen)
     run(tool('ssasr_stale_census.py'), '--gen', gen)
+    run(tool('miss_census.py'), '--gen', gen)  # game-code batch 3: last, it redefines the access macros
     # Port 469 (upstream ReXGlue SDK v0.12): a guest call in tail position as a guaranteed tail call; last of all, on the
     # final text, so no step above sees the new form (BANJO_GEN_TAIL_CALLS=0: none).
     # renut-ultimate (2026-12-09, game-code idea 41): r1's update forms write the whole register (RENUT_R1_FULL_WRITES=0:
@@ -516,6 +537,13 @@ def main():
     # renut-ultimate (2026-12-09, game-code idea 16): store-card runs in the generated functions without a copy; after
     # the tail calls, which it wraps whole (RENUT_GEN_CARD_RUNS=0: none).
     run(tool('gen_card_runs.py'), '--gen', gen)
+    # renut-ultimate (2026-12-13, game-code ideas 181 to 185): the compiler's inlined strcmp, strlen, memcmp, memcpy and
+    # strcpy eight bytes at a time, in the generated functions and the copies.
+    run(tool('byte_loops.py'), '--gen', gen)
+    # renut-ultimate (2026-12-13, game-code idea 207): the interlocked loops (reference counts, locks) as one pair of
+    # exclusives on the Switch.
+    run(tool('interlocked.py'), '--gen', gen)
+    run(tool('silent_stores.py'), '--gen', gen, '--apply')  # game-code idea 215
     config = open(os.path.join(APP, 'renut_config.toml'), encoding='utf-8').read()
     extras = [name for key, name in (('non_volatile_as_local', 'non-volatile locals'), ('non_argument_as_local', 'non-argument locals'),
                                      ('fp_mode_lookahead', 'fp mode lookahead'), ('div_inline', 'CPU rounds 1-3'))

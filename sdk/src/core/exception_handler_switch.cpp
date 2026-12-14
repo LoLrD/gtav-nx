@@ -704,6 +704,10 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
   busy.clear();
 }
 
+// The table of the loads made through a guess (SkipSpeculativeLoad below); the linker gives a section of this name its ends.
+extern "C" __attribute__((weak, visibility("hidden"))) const int32_t __start_rex_spec_load[];
+extern "C" __attribute__((weak, visibility("hidden"))) const int32_t __stop_rex_spec_load[];
+
 namespace rex::arch {
 
 static_assert(sizeof(vec128_t) == 16, "vec128_t is no longer 16 bytes");
@@ -848,6 +852,43 @@ void WriteBack(const Exception& ex, const HostThreadContext& tc, ThreadException
   ctx->pstate = static_cast<u32>(tc.pstate);
 }
 
+// renut-ultimate (2026-12-13, game-code ideas 174 to 177): the loads a prefetch's look-ahead makes through a guessed pointer
+// (tools/prefetch_ahead.py, rex_pf_peek_): each has its place in the table rex_spec_load. One that faults gets 0 and the
+// program goes on behind it: nothing is committed for a guess. A fault is a way through the kernel, some thousand cycles, and
+// they are not as rare as hoped: builds B8 and B9 had 1,000 to 4,000 a second in Beautiful Katamari's demos, a list's last
+// entries again and again. So a page that is there and only not mapped in this view is mapped (the next time there is no
+// fault), and the faults are counted by load, for the report (RexSpecLoadReport, logs/rex/rex_profile.log): a rule whose
+// guesses fault is a bad rule. No such loads in the program: no table.
+struct SpecFaults {
+  std::atomic<uint32_t> skipped{0}, mapped{0};
+  uint32_t last = 0, before = 0;  // guest addresses, the last two
+};
+SpecFaults g_spec_faults[256];
+
+bool SkipSpeculativeLoad(ThreadExceptionDump* ctx) {
+  const int32_t* const first = __start_rex_spec_load;
+  const int32_t* const last = __stop_rex_spec_load;
+  if (!first) return false;
+  for (const int32_t* e = first; e < last; ++e) {
+    if (reinterpret_cast<uint64_t>(e) + uint64_t(int64_t(*e)) != ctx->pc.x) continue;
+    SpecFaults& n = g_spec_faults[std::min<ptrdiff_t>(e - first, 255)];
+    n.before = n.last;
+    n.last = uint32_t(ctx->far.x - reinterpret_cast<uint64_t>(RexGmBase()));
+    if (InGuestWindow(ctx->far.x) && RexGmFaultIn(ctx->far.x)) {
+      n.mapped.fetch_add(1, std::memory_order_relaxed);
+      return true;  // the load is made again
+    }
+    n.skipped.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t insn = *reinterpret_cast<const uint32_t*>(ctx->pc.x);  // ldr wT, [...]
+    if (const uint32_t t = insn & 31; t < 29) ctx->cpu_gprs[t].x = 0;
+    else if (t == 29) ctx->fp.x = 0;
+    else if (t == 30) ctx->lr.x = 0;
+    ctx->pc.x += 4;
+    return true;
+  }
+  return false;
+}
+
 [[noreturn]] void HandleSwitchException(ThreadExceptionDump* ctx) {
   const uint64_t pc = ctx->pc.x;
   const uint64_t far = ctx->far.x;
@@ -877,6 +918,10 @@ void WriteBack(const Exception& ex, const HostThreadContext& tc, ThreadException
    * Now it asks once, at the top, and the common case (reading from a watched page) is resolved right
    * there with the shadow. Two remain: the query and the shadow.
    */
+  if (data_abort && !is_write && SkipSpeculativeLoad(ctx)) {
+    RexResumeFromException(ctx);
+  }
+
   if (data_abort && in_window) {
     size_t long_value = 0x1000;
     RexGmAccess access = REX_GM_NONE;
@@ -1013,6 +1058,47 @@ void WriteBack(const Exception& ex, const HostThreadContext& tc, ThreadException
 }
 
 }  // namespace
+
+// The faults of the look-aheads' loads since the last call, the most first, a line each.
+extern "C" void RexSpecLoadReport(FILE* f) {
+  static uint32_t seen[256][2];
+  const int32_t* const first = __start_rex_spec_load;
+  if (!first) return;
+  const size_t n = std::min<size_t>(size_t(__stop_rex_spec_load - first), 256);
+  uint32_t all = 0, mapped = 0, now[256][2];
+  for (size_t i = 0; i < n; ++i) {
+    const uint32_t s = g_spec_faults[i].skipped.load(std::memory_order_relaxed), m = g_spec_faults[i].mapped.load(std::memory_order_relaxed);
+    now[i][0] = s - seen[i][0];
+    now[i][1] = m - seen[i][1];
+    seen[i][0] = s;
+    seen[i][1] = m;
+    all += now[i][0];
+    mapped += now[i][1];
+  }
+  std::fprintf(f, "     look-aheads' reads (%zu in the program): %u could not be made, %u mapped a page\n", n, all, mapped);
+  for (int k = 0; k < 6; ++k) {
+    size_t top = 0;
+    for (size_t i = 1; i < n; ++i)
+      if (now[i][0] > now[top][0]) top = i;
+    if (!now[top][0]) break;
+    std::fprintf(f, "       pc image+0x%llx: %u, at guest %08X, %08X\n",
+                 (unsigned long long)(reinterpret_cast<uint64_t>(first + top) + uint64_t(int64_t(first[top])) - reinterpret_cast<uint64_t>(&_start)), now[top][0],
+                 g_spec_faults[top].last, g_spec_faults[top].before);
+    now[top][0] = 0;
+  }
+}
+
+// One such load where nothing is (behind the last physical view's end), for the log at the start: 0, or the program is gone and
+// the crash report says where. The only place the handler's way out is taken on purpose.
+extern "C" uint32_t RexSpecLoadSelfTest(void) {
+  if (!RexGmBase()) return 0xFFFFFFFFu;
+  uint32_t v = 0xFFFFFFFFu;
+  __asm__ __volatile__(
+      "1:\tldr %w0, [%1]\n\t.pushsection rex_spec_load, \"a\", %%progbits\n\t.balign 4\n\t.word 1b - .\n\t.popsection"
+      : "=r"(v)
+      : "r"(reinterpret_cast<const uint8_t*>(RexGmBase()) + 0xFFE00000u));
+  return v;
+}
 
 void ExceptionHandler::Install(Handler fn, void* data) {
   // There is nothing to install in the system: __libnx_exception_handler exists

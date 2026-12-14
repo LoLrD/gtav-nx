@@ -312,6 +312,14 @@ struct FPSCRRegister {
   }
 
   REX_SMALL_HELPER void enableFlushMode() noexcept {
+#if defined(REX_FPCR_ONE_MODE) && defined(REX_FPCR_SET_AT_START)
+    // renut-ultimate (2026-12-13, game-code idea 168; docs/game-code-ideas.md): with one mode, every thread that runs
+    // guest code sets it before its first guest instruction (InitHost in XThread::Execute and XHostThread::Execute) and no
+    // guest write of the FPSCR clears it (storeFromGuest changes the rounding bits only), so there is nothing to test.
+    // The test (ctx's word loaded, a constant, the compare and its branch) stood in front of every stretch of vector
+    // code: 0.9 G times in 24 minutes of the release build.
+    return;
+#endif
     if ((csr & FlushMask) != FlushMask) [[unlikely]] {
       REX_FPU_CENSUS_REGION_END();
       REX_SYS_CENSUS_SITE(rex::syscount::kCensusFlushWrite);

@@ -30,7 +30,7 @@ import tempfile
 # runs, docs/porting-a-360-game-prompt.md step 6): the promotions, the no-cache sites, the hot edges and functions,
 # the copy lists and the hand-written natives' list.
 SKIP_PREFIX = ('docs/', 'dist/', 'pgo/', 'pgo-inplace/', 'app/katamari', 'app/src/katamari', 'README.md',
-               'THIRD_PARTY_NOTICES.md', 'app/indirect_promotions', 'app/indirect_no_cache', 'app/config/hot_edges.txt',
+               'THIRD_PARTY_NOTICES.md', 'app/indirect_promotions', 'app/indirect_no_cache', 'app/src/cpu/hot/prefetch_ahead.txt', 'app/src/cpu/hot/silent_stores.txt', 'app/config/hot_edges.txt',
                'app/config/hot_functions.txt', 'app/src/cpu/hot/localized', 'app/src/cpu/hot/hand.txt',
                'LICENSE', 'app/renut_manifest.toml')
 # Files a port at another XDK keeps in its own form (docs/xdk-notes.md): their fixes are carried by hand.
