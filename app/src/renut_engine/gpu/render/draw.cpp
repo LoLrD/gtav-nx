@@ -8724,6 +8724,203 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
 inline void SetSlotDefaults(SharedConstants &sc, u32 r) {
   SetSlotWords(sc, r, 3, 0, SamplerWord(kLinearClampSamplerSlot));
 }
+
+REXCVAR_DEFINE_BOOL(gtav_renut_fill_hot, true, "GTAV/Renut",
+                    "A draw's textures that the texture memo holds are answered by a short path of their own: the "
+                    "memo's entry, and at a texture's first use in a frame the store cards' proof that its bytes are "
+                    "the uploaded ones. Anything else goes through FillTextures as before. The same words. false: every "
+                    "slot through FillTextures");
+REXCVAR_DEFINE_BOOL(gtav_renut_fill_hot_verify, false, "GTAV/Renut",
+                    "gtav_renut_fill_hot: every slot it answers is bound again and the words compared, and a texture "
+                    "taken as unchanged at its first use in a frame is hashed (one that differs was written with no "
+                    "store card marked, which the whole way takes as unchanged too)");
+uint8_t g_memo_way_hint[kTextureMemoEntries];
+uint64_t g_fill_hot_calls = 0, g_fill_hot_last = 0, g_fill_hot_memo = 0, g_fill_hot_clean = 0, g_fill_hot_left = 0,
+         g_fill_hot_checked = 0, g_fill_hot_differ = 0, g_fill_hot_hashed = 0, g_fill_hot_unmarked = 0;
+bool FillHotPossible() {
+  bool on = banjo::renut_gpu::CpuMemosOn() && TextureMemo4WayOn() && TextureMemo16kOn() && MemoMatchFirstOn() &&
+            DrawSmallKeepsOn() && !MemoBindGenOn() && !TextureEpochPrefetchOn() && !FetchByBaseKeeping() &&
+            !ReuseCensusOn() && !PersistentSharedVerifyOn() &&
+            !::renut::gpu::host_batch::CensusOn() && REXCVAR_GET(banjo_renut_diag_draw_log_s) == 0 &&
+            banjo::renut_gpu::StoreCardsOn() && !banjo::renut_gpu::StoreCardsVerifyOn();
+  for (const int off : {32, 35, 170, 407, 494, 496, 506, 508, 512, 513, 516, 552, 565, 566, 569, 581})
+    on &= banjo::renut_gpu::g_ab_off_plain != off;
+  return on;
+}
+[[gnu::noinline, gnu::cold]] void FillHotVerifySlot(u32 r, u32 va, const TextureFetch &fetch, const SharedConstants &sc,
+                                                    const BindEffects &fx, bool proven_now) {
+  ++g_fill_hot_checked;
+  BindEffects made;
+  u32 dim, index, sampler;
+  BindingWords(BindTextureLocked(va, fetch, &made), fetch, dim, index, sampler);
+  bool same = sc.sampler_indices[r] == sampler && made.transition[0] == fx.transition[0] &&
+              made.transition[1] == fx.transition[1] && made.slot_texture == fx.slot_texture &&
+              made.float_sampled == fx.float_sampled && made.words_viewed == fx.words_viewed;
+  for (u32 d = 0; d < 3; ++d)
+    same &= sc.texture_indices[d][r] == (d == dim ? index : kDefaultTextureWords[d]);
+  if (!same) {
+    ++g_fill_hot_differ;
+    static uint32_t logged = 0;
+    if (logged++ < 16)
+      RGPU_WARN("gtav_renut_fill_hot_verify: slot {} texture {:08X} (data at {:08X}): other words than a bind's", r, va,
+                fetch.BasePage() << 12);
+  }
+  if (!proven_now || fx.transition[0]->gpu_written)
+    return;
+  ++g_fill_hot_hashed;
+  if (TextureBytesAsUploadedLocked(fetch, *fx.transition[0]))
+    return;
+  ++g_fill_hot_unmarked;
+  static uint32_t logged = 0;
+  if (logged++ < 16)
+    RGPU_WARN("gtav_renut_fill_hot_verify: texture {:08X} (data at {:08X}) changed under clean store cards", va,
+              fetch.BasePage() << 12);
+}
+[[gnu::noinline]] u32 FillTexturesHot(const GuestDevice &device, u32 mask, u32 keep_mask, SharedConstants &sc,
+                                      BindEffects *slot_fx, const TextureFetch *fetches) {
+  struct Lookup {
+    const d3d::BaseTexture *header;
+    TextureSlotMemo *set;
+    u32 va;
+    u32 hint;
+  } look[d3d::kTextureFetchSlots];
+  const uint64_t frame = TextureFrameLocked();
+  const bool timing = g_fill_timing;
+  const bool verify = g_gtav_keys.fill_verify;
+  for (u32 bits = g_draw_sc_track.texture_slots & ~mask & ~keep_mask; bits; bits &= bits - 1) {
+    const u32 r = u32(std::countr_zero(bits));
+    SetSlotDefaults(sc, r);
+    g_slot_last[r].valid = false;
+    g_slot_last[r].obj = nullptr;
+    g_slot_last[r].obj_fx = nullptr;
+  }
+  g_draw_sc_track.texture_slots = mask | keep_mask;
+  ++g_texture_fills;
+  ++g_fill_hot_calls;
+  u32 left = 0;
+  for (u32 bits = mask; bits; bits &= bits - 1) {
+    const u32 r = u32(std::countr_zero(bits));
+    const u32 va = SlotTextureVa(device, r);
+    const auto *header = va ? GuestPtr<const d3d::BaseTexture>(va) : nullptr;
+    if (!header) {
+      left |= 1u << r;
+      continue;
+    }
+    const TextureFetch &fetch = fetches[r];
+    uint64_t k = (uint64_t(va) << 32 | fetch.dword[1]) ^ (uint64_t(fetch.dword[0]) * 0xC2B2AE3D27D4EB4Full);
+    k *= 0x9E3779B97F4A7C15ull;
+    k ^= k >> 29;
+    k *= 0xBF58476D1CE4E5B9ull;
+    TextureSlotMemo *const set = &g_texture_slot_memo[(k >> 52) << 2];
+    const u32 hint = u32(k >> 50);
+    look[r] = {header, set, va, hint};
+    __builtin_prefetch(&header->Format);
+    const TextureSlotMemo &likely = set[g_memo_way_hint[hint]];
+    __builtin_prefetch(&likely);
+    __builtin_prefetch(reinterpret_cast<const char *>(&likely) + 64);
+  }
+  for (u32 bits = mask & ~left; bits; bits &= bits - 1) {
+    const u32 r = u32(std::countr_zero(bits));
+    const uint64_t slot_tick = timing ? FillTicks() : 0;
+    const TextureFetch &fetch = fetches[r];
+    const Lookup &l = look[r];
+    SlotLast &last = g_slot_last[r];
+    if (last.valid && last.va == l.va && last.frame == frame && SameBytes<24>(last.device, fetch.dword) &&
+        !last.fx.depth_source && !last.fx.handover_surface && !last.fx.handover_image &&
+        SlotLastEpochHolds(last, fetch, l.va) && SameBytes<24>(last.header, &l.header->Format)) {
+      if (last.layout_epoch != g_layout_epoch) {
+        for (HostTexture *t : last.fx.transition)
+          if (t && t->layout != plume::RenderTextureLayout::SHADER_READ)
+            TransitionTextureLocked(t, plume::RenderTextureLayout::SHADER_READ);
+        last.layout_epoch = g_layout_epoch;
+      }
+      if (last.fx.float_sampled)
+        banjo::renut_gpu::CountDepthFloatSampled();
+      if (last.fx.words_viewed)
+        banjo::renut_gpu::CountDepthWords(true);
+      if (slot_fx)
+        slot_fx[r] = last.fx;
+      ++g_tex_last;
+      ++g_fill_hot_last;
+      if (verify) [[unlikely]]
+        FillHotVerifySlot(r, l.va, fetch, sc, last.fx, false);
+      continue;
+    }
+    u32 way = g_memo_way_hint[l.hint];
+    TextureSlotMemo *m = &l.set[way];
+    if (!(m->va == l.va && SameBytes<24>(m->device, fetch.dword))) {
+      m = nullptr;
+      for (u32 w = 0; w < 4; ++w) {
+        if (l.set[w].va == l.va && SameBytes<24>(l.set[w].device, fetch.dword)) {
+          m = &l.set[w];
+          g_memo_way_hint[l.hint] = u8(w);
+          break;
+        }
+      }
+    }
+    if (!m || m->fx.depth_source || m->fx.handover_surface || m->fx.handover_image ||
+        !SameBytes<24>(m->header, &l.header->Format) ||
+        m->epoch != (TextureBindingEpoch(fetch.BasePage(), l.va) & ~(uint64_t(1) << 63))) {
+      left |= 1u << r;
+      continue;
+    }
+    const bool first = m->frame != frame;
+    if (first) {
+      HostTexture *const t = m->fx.transition[0];
+      if (!t || m->fx.transition[1] || m->fx.words_viewed || !m->fx.slot_texture ||
+          !RefreshCleanTextureLocked(*t, fetch, *l.header)) {
+        left |= 1u << r;
+        continue;
+      }
+      m->frame = frame;
+      ++g_tex_refresh;
+      ++g_fill_hot_clean;
+    } else {
+      if (m->fx.words_viewed)
+        banjo::renut_gpu::CountDepthWords(true);
+      ++g_tex_memo;
+      ++g_fill_hot_memo;
+    }
+    for (HostTexture *t : m->fx.transition)
+      if (t && t->layout != plume::RenderTextureLayout::SHADER_READ)
+        TransitionTextureLocked(t, plume::RenderTextureLayout::SHADER_READ);
+    if (m->fx.float_sampled)
+      banjo::renut_gpu::CountDepthFloatSampled();
+    SetSlotWords(sc, r, m->dim, m->index, m->sampler);
+    if (slot_fx)
+      slot_fx[r] = m->fx;
+    last.valid = true;
+    last.va = m->va;
+    std::memcpy(last.device, m->device, sizeof(last.device));
+    std::memcpy(last.header, m->header, sizeof(last.header));
+    last.frame = frame;
+    last.epoch = m->epoch;
+    last.depth_epoch = m->depth_epoch;
+    last.fx = m->fx;
+    last.layout_epoch = g_layout_epoch;
+    last.checked_gen = g_texture_bind_gen;
+    last.obj = nullptr;
+    last.obj_fx = nullptr;
+    if (timing) [[unlikely]] {
+      g_fill_t[first ? 10 : 6] += FillTicks() - slot_tick;
+      ++g_fill_t[first ? 15 : 7];
+    }
+    if (verify) [[unlikely]]
+      FillHotVerifySlot(r, l.va, fetch, sc, m->fx, first);
+  }
+  g_fill_hot_left += uint64_t(std::popcount(left));
+  return left;
+}
+std::string FillHotReport() {
+  return fmt::format("short texture path (gtav_renut_fill_hot): {} fills, slots by their last answer {}, by the memo {}, "
+                     "proven unchanged for the frame {}, left to FillTextures {}; verify {} checked, {} differ; {} hashed, {} changed "
+                     "under clean cards",
+                     std::exchange(g_fill_hot_calls, 0), std::exchange(g_fill_hot_last, 0),
+                     std::exchange(g_fill_hot_memo, 0), std::exchange(g_fill_hot_clean, 0),
+                     std::exchange(g_fill_hot_left, 0), std::exchange(g_fill_hot_checked, 0),
+                     std::exchange(g_fill_hot_differ, 0), std::exchange(g_fill_hot_hashed, 0),
+                     std::exchange(g_fill_hot_unmarked, 0));
+}
 inline u32 last_dim(const SharedConstants &sc, u32 r) {
   return sc.texture_indices[1][r] != kNullTexture3DSlot ? 1u : sc.texture_indices[2][r] != kNullTextureCubeSlot ? 2u : 0u;
 }
@@ -19667,7 +19864,17 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     const uint64_t fill_t0 = fill_census ? SteadyTicks() : 0;
     const uint64_t fill_last0 = g_tex_last, fill_memo0 = g_tex_memo, fill_bind0 = g_tex_bind;
     g_fill_prefetched = early_prefetch;  // pgr4-nx (A/B 516): the texture section above asked for every slot's lines
-    FillTextures(device, texture_mask & ~keep_mask, sc, f.fx, &all_memo, fetches, nullptr, nullptr, keep_mask);
+    u32 whole_mask = texture_mask & ~keep_mask, done_mask = keep_mask;
+    const bool fill_hot = g_gtav_keys.fill && !g_draw_resources && !(g_fetch_3d_mask & texture_mask);
+    if (fill_hot) {
+      whole_mask &= (1u << d3d::kTextureFetchSlots) - 1u;
+      const u32 left = FillTexturesHot(device, whole_mask, keep_mask, sc, f.fx, fetches);
+      done_mask |= whole_mask & ~left;
+      whole_mask = left;
+      all_memo = true;
+    }
+    if (!fill_hot || whole_mask)
+      FillTextures(device, whole_mask, sc, f.fx, &all_memo, fetches, nullptr, nullptr, done_mask);
     g_fill_prefetched = false;
     if (fill_census) [[unlikely]] {
       g_fill_timing = false;
@@ -19707,7 +19914,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (steady_on) [[unlikely]]
     steady_sub[2] += SteadyTicks() - steady_sub_t2;
   uint64_t steady_sub_t3 = steady_on ? SteadyTicks() : 0;  // renut_steady_census: after the fill
-    for (u32 bits = texture_mask & ((1u << d3d::kTextureFetchSlots) - 1u); bits && all_memo; bits &= bits - 1) {
+    const u32 filled_mask = g_gtav_keys.fill ? texture_mask & ~keep_mask : texture_mask;
+    for (u32 bits = filled_mask & ((1u << d3d::kTextureFetchSlots) - 1u); bits && all_memo; bits &= bits - 1) {
       const u32 r = u32(std::countr_zero(bits));
       const u32 va = SlotTextureVa(device, r);
       f.texture_va[r] = va;
@@ -24523,8 +24731,18 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   } else {
     bool all_memo = false;
     texture_fill_before = g_texture_fills;
-    FillTextures(device, texture_mask, sc, targets_reuse_on ? treuse.fx : nullptr,
-                 targets_reuse_on ? &all_memo : nullptr, draw_fetches.f, &texture_words_same, draw_filters);
+    if (g_gtav_keys.fill && g_gtav_keys.fill_verify && persistent_sc && !draw_filters && !g_draw_resources &&
+        !(g_fetch_3d_mask & texture_mask)) {
+      const u32 slots = texture_mask & ((1u << d3d::kTextureFetchSlots) - 1u);
+      BindEffects *const effects = targets_reuse_on ? treuse.fx : nullptr;
+      const u32 left = FillTexturesHot(device, slots, 0, sc, effects, draw_fetches.f);
+      all_memo = true;
+      if (left)
+        FillTextures(device, left, sc, effects, &all_memo, draw_fetches.f, nullptr, nullptr, slots & ~left);
+    } else {
+      FillTextures(device, texture_mask, sc, targets_reuse_on ? treuse.fx : nullptr,
+                   targets_reuse_on ? &all_memo : nullptr, draw_fetches.f, &texture_words_same, draw_filters);
+    }
     if (targets_reuse_on)
       treuse.seq = all_memo ? chain.seq : 0;
     treuse_filters_key = filters_key;  // port 145
@@ -26739,7 +26957,8 @@ std::string WholeBuffersReport() {
                             std::exchange(g_reuse_census[4], 0), std::exchange(g_reuse_census[5], 0))
               : std::string()) +
          SpecCensusReport() + PersistentVerifyReport() + KindWhyReport() + RangeCensusReport() + SteadyCensusReport() +
-         "\n" + TargetPeersReport() + "; " + detail::ReadbackRowsReport() + "; " + CardsShortReport() + "; " + SpecSlotsReport();
+         "\n" + TargetPeersReport() + "; " + detail::ReadbackRowsReport() +
+         "; " + CardsShortReport() + "; " + SpecSlotsReport() + "; " + FillHotReport();
 }
 
 std::string RepeatCensusReport() {
@@ -31946,6 +32165,8 @@ bool GuestRangeCardsClean(const u8 *data, size_t bytes, uint64_t proven) {
 GtavRenderKeys g_gtav_keys;
 void RefreshGtavRenderKeysLocked() {
   GtavRenderKeys &k = g_gtav_keys;
+  k.fill = REXCVAR_GET(gtav_renut_fill_hot) && FillHotPossible();
+  k.fill_verify = k.fill && REXCVAR_GET(gtav_renut_fill_hot_verify);
   k.spec_slots = REXCVAR_GET(gtav_renut_spec_slots);
   k.spec_slots_verify = k.spec_slots && REXCVAR_GET(gtav_renut_spec_slots_verify);
   k.pipeline_ways = REXCVAR_GET(gtav_renut_pipeline_ways);

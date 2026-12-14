@@ -294,12 +294,15 @@ struct BindEffects {
 // memory, the frame's content check (an upload if it changed). False for bindings it does not cover (the caller binds).
 bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, const BindEffects &fx);
 struct alignas(64) GtavRenderKeys {
+  bool fill = false, fill_verify = false;
   bool spec_slots = false, spec_slots_verify = false;
   bool pipeline_ways = false;
   bool cards = false, cards_verify = false;
 };
 extern GtavRenderKeys g_gtav_keys;
 void RefreshGtavRenderKeysLocked();
+bool RefreshCleanTextureLocked(HostTexture &t, const TextureFetch &device_fetch, const d3d::BaseTexture &header);
+bool TextureBytesAsUploadedLocked(const TextureFetch &fetch, HostTexture &t);
 // banjo-nx (2026-10-27, render thread night, A/B 35): what g_texture_epoch counts, by the fetch's base page and by the
 // header's address (hashed into 4,096 buckets each): a texture made or retired, a resolve destination or depth words
 // entry of a page, a depth hand-over's state. A memo entry of a binding that went through no depth words and no
