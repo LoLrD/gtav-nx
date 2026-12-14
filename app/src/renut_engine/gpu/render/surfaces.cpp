@@ -13,6 +13,7 @@
 #include <string>
 #include <mutex>  // blur-nx (2026-11-10, port 76; its key 215): g_stack_headers_mutex
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <rex/cvar.h>
@@ -1357,7 +1358,72 @@ HostSurface *FindHostSurfaceLocked(u32 surface_va) {
   return it != g_targets.end() ? it->second.get() : nullptr;
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_target_peers, true, "GTAV/Renut",
+                    "The render targets over one EDRAM base are kept as a list with each target, made again when a "
+                    "target joins or leaves the table. A clear and a resolve look for the other views of their memory in "
+                    "that list, not through every target. The same targets in the same order. false: every target, as "
+                    "before");
+REXCVAR_DEFINE_BOOL(gtav_renut_target_peers_verify, false, "GTAV/Renut",
+                    "gtav_renut_target_peers: each answer is also looked for through every target and compared");
+
+namespace {
+uint64_t g_peer_answers = 0, g_peer_lists = 0, g_peer_checked = 0, g_peer_differ = 0;
+
+const std::vector<TargetPeer> &TargetPeersLocked(const HostSurface *surface) {
+  if (surface->peers_epoch != g_targets_membership_epoch) {
+    surface->peers.clear();
+    for (const auto &[key, target] : g_targets)
+      if (target && target.get() != surface && ((key ^ surface->table_key) & 0xFFF) == 0)
+        surface->peers.push_back({key, target.get()});
+    surface->peers_epoch = g_targets_membership_epoch;
+    ++g_peer_lists;
+  }
+  ++g_peer_answers;
+  return surface->peers;
+}
+
+void VerifyTargetPeers(const char *what, const HostSurface *surface, const std::vector<HostSurface *> &found,
+                       const std::vector<HostSurface *> &scanned) {
+  ++g_peer_checked;
+  if (found == scanned)
+    return;
+  ++g_peer_differ;
+  static uint32_t logged = 0;
+  if (logged++ < 16)
+    RGPU_WARN("gtav_renut_target_peers_verify: {} of target {:08X} ({}x{}): {} by the list, {} by every target", what,
+              surface->guest_va, surface->width, surface->height, found.size(), scanned.size());
+}
+}  // namespace
+
+std::string TargetPeersReport() {
+  return fmt::format("target views (gtav_renut_target_peers): {} answers from the lists, {} lists made; verify {} checked, "
+                     "{} differ",
+                     std::exchange(g_peer_answers, 0), std::exchange(g_peer_lists, 0), std::exchange(g_peer_checked, 0),
+                     std::exchange(g_peer_differ, 0));
+}
+
+static void ColorAliasesScanLocked(const HostSurface *surface, std::vector<HostSurface *> &out);
+
 void ColorAliasesLocked(const HostSurface *surface, std::vector<HostSurface *> &out) {
+  if (!REXCVAR_GET(gtav_renut_target_peers)) {
+    ColorAliasesScanLocked(surface, out);
+    return;
+  }
+  out.clear();
+  if (!surface || surface->depth)
+    return;
+  if (surface->in_table)
+    for (const TargetPeer &p : TargetPeersLocked(surface))
+      if (((p.key ^ surface->table_key) & 0xFFFFFFFFull) == 0 && p.surface->texture && !p.surface->depth)
+        out.push_back(p.surface);
+  if (REXCVAR_GET(gtav_renut_target_peers_verify)) [[unlikely]] {
+    std::vector<HostSurface *> scanned;
+    ColorAliasesScanLocked(surface, scanned);
+    VerifyTargetPeers("the views", surface, out, scanned);
+  }
+}
+
+static void ColorAliasesScanLocked(const HostSurface *surface, std::vector<HostSurface *> &out) {
   out.clear();
   if (!surface || surface->depth)
     return;
@@ -1455,7 +1521,42 @@ bool EdramSpansIntersect(const EdramSpan &a, const EdramSpan &b) {
 }
 
 // vivapinata-nx (2026-11-04, e242c74b; see surfaces.h).
+static void ColorEdramWipedScanLocked(const HostSurface *surface, const plume::RenderRect &rect,
+                                      std::vector<HostSurface *> &out);
+
 void ColorEdramWipedLocked(const HostSurface *surface, const plume::RenderRect &rect, std::vector<HostSurface *> &out) {
+  if (!REXCVAR_GET(gtav_renut_target_peers) || banjo::renut_gpu::WipeOverwrittenOn()) {
+    ColorEdramWipedScanLocked(surface, rect, out);
+    return;
+  }
+  out.clear();
+  if (!surface || surface->depth)
+    return;
+  if (surface->in_table) {
+    const auto columns_scale = [](uint64_t key) { return ((key >> 26) & 3) >= 2 ? 2u : 1u; };
+    const auto rows_scale = [](uint64_t key) { return ((key >> 26) & 3) >= 1 ? 2u : 1u; };
+    const uint64_t own = surface->table_key;
+    const uint32_t cleared = uint32_t(rect.right - rect.left) * columns_scale(own) / 80u *
+                             (uint32_t(rect.bottom - rect.top) * rows_scale(own) / 16u);
+    for (const TargetPeer &p : TargetPeersLocked(surface)) {
+      const HostSurface &t = *p.surface;
+      if (((p.key ^ own) & 0xFFFFFFFFull) == 0 || !t.texture || t.depth)
+        continue;
+      const uint32_t columns = (uint32_t(t.width) * columns_scale(p.key) + 79u) / 80u;
+      const uint32_t rows = (uint32_t(t.height) * rows_scale(p.key) + 15u) / 16u;
+      if (columns * rows <= cleared)
+        out.push_back(p.surface);
+    }
+  }
+  if (REXCVAR_GET(gtav_renut_target_peers_verify)) [[unlikely]] {
+    std::vector<HostSurface *> scanned;
+    ColorEdramWipedScanLocked(surface, rect, scanned);
+    VerifyTargetPeers("the views a clear wipes", surface, out, scanned);
+  }
+}
+
+static void ColorEdramWipedScanLocked(const HostSurface *surface, const plume::RenderRect &rect,
+                                      std::vector<HostSurface *> &out) {
   out.clear();
   if (!surface || surface->depth)
     return;
@@ -2172,6 +2273,8 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
   } else if (!slot) {
     slot = std::make_unique<HostSurface>();
     slot->guest_va = surface_va;
+    slot->table_key = key;
+    slot->in_table = true;
     ++g_targets_membership_epoch;
   }
   ++g_surface_epoch;

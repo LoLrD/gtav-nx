@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <plume_render_interface.h>
@@ -58,6 +59,11 @@ struct DepthImage {
   u32 format_word = 0;
 };
 
+struct HostSurface;
+struct TargetPeer {
+  uint64_t key = 0;
+  HostSurface *surface = nullptr;
+};
 struct HostSurface {
   u32 guest_va = 0;  // the first surface over the view
   // Header words of the surface over the view bound most recently.
@@ -77,6 +83,10 @@ struct HostSurface {
   // sasrt-nx (2026-11-20, sasrt_rt2_color_alias_memo): ColorAliasesLocked's answer as of the target table's epoch.
   mutable uint64_t sasrt_alias_epoch = 0;
   mutable std::vector<HostSurface *> sasrt_aliases;
+  uint64_t table_key = 0;
+  bool in_table = false;
+  mutable uint64_t peers_epoch = 0;
+  mutable std::vector<TargetPeer> peers;
   // halo3-nx (2026-11-03): when it was last bound to draw to, and what of another format's target over the same EDRAM view it
   // holds (SyncColorViewLocked).
   uint64_t bound_serial = 0;
@@ -326,6 +336,7 @@ void SweepUnusedTargetsLocked();
 // pitch, samples and scale), in another host format: on the console one
 // memory, so what a clear writes through one is what the others then hold.
 void ColorAliasesLocked(const HostSurface *surface, std::vector<HostSurface *> &out);
+std::string TargetPeersReport();
 
 // asura-nx: overlapping 32bpp/7e3 colour targets at the same EDRAM base, pitch, sample count and scale as depth target
 // 'depth' (asura_renut_clear_aliases_32bpp).

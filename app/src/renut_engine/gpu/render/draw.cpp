@@ -26517,7 +26517,8 @@ std::string WholeBuffersReport() {
                             std::exchange(g_reuse_census[2], 0), std::exchange(g_reuse_census[3], 0),
                             std::exchange(g_reuse_census[4], 0), std::exchange(g_reuse_census[5], 0))
               : std::string()) +
-         SpecCensusReport() + PersistentVerifyReport() + KindWhyReport() + RangeCensusReport() + SteadyCensusReport();
+         SpecCensusReport() + PersistentVerifyReport() + KindWhyReport() + RangeCensusReport() + SteadyCensusReport() +
+         "\n" + TargetPeersReport();
 }
 
 std::string RepeatCensusReport() {
