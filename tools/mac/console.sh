@@ -72,7 +72,7 @@ fetch_inputs() {
 }
 build_config() {
   if [ -f "$TOML/player.toml" ]; then
-    grep -v -E '^(banjo_renut_ab_[a-z_]*|gtav_native_ab_sweep_seconds) =' "$TOML/player.toml" > "$TOML/player.clean.toml" || true
+    grep -v -E '^(banjo_renut_ab_[a-z_]*|gtav_native_ab_sweep_seconds|switch_profile_stacks|renut_steady_census|renut_fast_prefetches_late) =' "$TOML/player.toml" > "$TOML/player.clean.toml" || true
     mv "$TOML/player.clean.toml" "$TOML/player.toml"
   fi
   python3 "$ROOT/tools/mac/toml_overlay.py" "$TOML/player.toml" "$ROOT/tools/mac/console/gtav.toml" "$TOML/gtav.toml"
