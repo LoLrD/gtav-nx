@@ -153,6 +153,9 @@ REXCVAR_DEFINE_BOOL(gtav_nr_resample, true, "GTAV",
                     "Native linear resampler of 16-bit wave data into float voices (sub_831BB3D8)");
 REXCVAR_DEFINE_BOOL(gtav_nr_d3d_consts, true, "GTAV",
                     "Native D3D shader constant writes into the device shadow (sub_83811EF0 vertex, sub_83811FC8 pixel)");
+REXCVAR_DEFINE_BOOL(gtav_nr_d3d_consts_changed, true, "GTAV",
+                    "The native shader constant writes store and mark dirty only the groups of four registers whose "
+                    "bytes change");
 REXCVAR_DEFINE_BOOL(gtav_nr_anim_copy, true, "GTAV",
                     "Native animation pose conversion: local matrices, translations, rotations and scales (sub_83449860)");
 REXCVAR_DEFINE_BOOL(gtav_nr_matquat, true, "GTAV",
@@ -508,6 +511,34 @@ inline void Store64At(uint8_t* base, uint32_t a, uint64_t v) {
   std::memcpy(Host(base, a), &v, 8);
 }
 
+template <uint32_t Vectors>
+[[gnu::always_inline]] inline bool StoreVectorsIfChanged(uint8_t* to, const uint8_t* from) {
+  uint64_t now[Vectors * 2], next[Vectors * 2], differ = 0;
+  std::memcpy(now, to, sizeof(now));
+  std::memcpy(next, from, sizeof(next));
+  for (uint32_t i = 0; i < Vectors * 2; ++i) differ |= now[i] ^ next[i];
+  if (!differ) return false;
+  std::memcpy(to, next, sizeof(next));
+  return true;
+}
+
+[[gnu::always_inline]] inline uint64_t StoreChangedGroups(uint8_t* to, const uint8_t* from, uint32_t first,
+                                                          uint32_t count) {
+  uint64_t same = 0;
+  for (uint32_t i = 0; i < count;) {
+    const uint32_t group = (first + i) >> 2, run = std::min(4 - ((first + i) & 3), count - i);
+    bool changed = false;
+    if (run == 4) {
+      changed = StoreVectorsIfChanged<4>(to + i * 16, from + i * 16);
+    } else {
+      for (uint32_t k = i; k < i + run; ++k) changed |= StoreVectorsIfChanged<1>(to + k * 16, from + k * 16);
+    }
+    if (!changed) same |= uint64_t(1) << (63 - group);
+    i += run;
+  }
+  return same;
+}
+
 // The D3D runtime's shader constant writes (dev r3, first register r4, data r5, count r6, dirty bits r7): count
 // float4s go to the device shadow at register r4 + bank_register (16-byte aligned stores), then the dirty bits are
 // ORed into the 64-bit word at dev + dirty. The data is copied as it is (big-endian on both sides).
@@ -517,6 +548,15 @@ void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, ui
   const uint32_t dst = (dev + ((ctx.r4.u32 + bank_register) << 4)) & ~15u;
   const uint64_t count = ctx.r6.u64;
   const uint32_t n = uint32_t(count) * 16, flag = dev + dirty;
+  const bool changed_only = REXCVAR_GET(gtav_nr_d3d_consts_changed) && !(dev & 15);
+  if (changed_only && count == 1 && Enabled(REXCVAR_GET(gtav_nr_d3d_consts)) && REXCVAR_GET(gtav_nr_check) <= 0 &&
+      Flat(src, 16) && Flat(dst, 16) && Flat(flag, 8)) [[likely]] {
+    if (!StoreVectorsIfChanged<1>(Host(base, dst), Host(base, src))) return;
+    MarkCards(base, dst, 16);
+    Store64At(base, flag, Load64At(base, flag) | ctx.r7.u64);
+    MarkCards(base, flag, 8);
+    return;
+  }
   if (!Enabled(REXCVAR_GET(gtav_nr_d3d_consts)) || count > 512 || !Flat(dst, n) || !Flat(src, n) ||
       Overlap(dst, src, n) || (dev & 7) || !Flat(flag, 8)) {
     original(ctx, base);
@@ -541,6 +581,17 @@ void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, ui
            ok && guard_ok ? std::string()
                           : fmt::format("dev {:08X} dst {:08X} src {:08X} n {} dirty {:016X} want {:016X}{}", dev, dst,
                                         src, n, got_dirty, want_dirty, g.Describe(base)));
+    return;
+  }
+  if (changed_only && count && ctx.r4.u32 < 256 && ctx.r4.u32 + count <= 256) {
+    const uint32_t first = ctx.r4.u32, last = first + uint32_t(count) - 1;
+    const uint64_t covered = (~uint64_t(0) >> (first >> 2)) & (~uint64_t(0) << (63 - (last >> 2)));
+    const uint64_t same = StoreChangedGroups(Host(base, dst), Host(base, src), first, uint32_t(count));
+    if (same != covered) MarkCards(base, dst, n);
+    if (const uint64_t dirty_groups = ctx.r7.u64 & ~same) {
+      Store64At(base, flag, Load64At(base, flag) | dirty_groups);
+      MarkCards(base, flag, 8);
+    }
     return;
   }
   std::memcpy(Host(base, dst), Host(base, src), n);

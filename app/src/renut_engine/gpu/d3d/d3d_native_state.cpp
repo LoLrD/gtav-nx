@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 
 #include <rex/cvar.h>  // asura-nx: asura_renut_set_texture_null_clears_fetch (backend/video.cpp)
 #include <rex/logging.h>  // ssasr-nx (2026-11-27): the PC self-check of SsFilter's shortcut
@@ -1160,6 +1161,19 @@ REXCVAR_DECLARE(bool, renut_stream_prev_prefetch);
 REXCVAR_DECLARE(bool, renut_set_texture_batch);
 REXCVAR_DECLARE(bool, renut_setter_hot_line);
 REXCVAR_DECLARE(bool, renut_setter_device_cached);
+REXCVAR_DEFINE_BOOL(gtav_renut_header_positions, true, "GTAV/Renut",
+                    "With renut_header_prefetch_ahead: a setter that is not where the last frame's sequence goes on "
+                    "finds its header's last place in that frame in a table, not by a search of the next twelve. A hint "
+                    "only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_setter_batch, true, "GTAV/Renut",
+                    "The drawing device's texture, stream, index, viewport and scissor setters test the setters' "
+                    "switches once a call, not at every word, and mark the changed chunks once at its end. The same "
+                    "device bytes and marks")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_setter_batch_verify, false, "GTAV/Renut",
+                    "Runs every such setter both ways and compares the device and its marks, logged each million calls")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 #if !defined(SSASR_NO_AB)
 namespace banjo::renut_gpu {
 extern int g_ab_off_plain;
@@ -1185,8 +1199,13 @@ struct alignas(64) HeaderSeq {
   int8_t stream_prev = -1;    // renut_stream_prev_prefetch, less A/B 595's (SetStreamSource)
   int8_t texture_batch = -1;  // renut_set_texture_batch, less A/B 607's (SetTexture)
   int8_t h72 = -1;            // ssasr_renut_host50 H72 (SetTexture)
+  bool positions = false;
   alignas(64) u32 a[kMax] = {};
   u32 b[kMax] = {};
+  static constexpr u32 kPositions = 8192;
+  static_assert(kMax < 65536);
+  u16 position[kPositions] = {};
+  static constexpr u32 PositionOf(u32 va) { return (va * 0x9E3779B1u) >> (32 - std::bit_width(kPositions - 1)); }
 };
 HeaderSeq g_header_seq;
 // pgr4-nx (2026-12-11, A/B 610; see SetterHot in d3d_native.h): the setter line, once a frame (the copies are kept by
@@ -1198,6 +1217,51 @@ void RefreshSetterHot() {
   h.fixed_samplers = ::ssasr::host50::On(10);
   h.on = REXCVAR_GET(renut_setter_hot_line) && banjo::renut_gpu::g_ab_off_plain != 610;
   h.dev_on = REXCVAR_GET(renut_setter_device_cached) && banjo::renut_gpu::g_ab_off_plain != 612;
+  h.batch = h.on && REXCVAR_GET(gtav_renut_setter_batch);
+  h.batch_verify = REXCVAR_GET(gtav_renut_setter_batch_verify);
+}
+
+std::atomic<uint64_t> g_batch_checked{0}, g_batch_differ{0};
+template <class F>
+[[gnu::cold, gnu::noinline]] void RunBatchedVerify(Device device, F f) {
+  static u8 before[d3d::kDeviceAllocSize];
+  uint64_t &marks = g_touch[device.slot].chunks;
+  const uint64_t kept = marks;
+  std::memcpy(before, device.bytes, sizeof(before));
+  Device old{device.va, device.slot, before};
+  marks = 0;
+  f(old);
+  const uint64_t old_marks = marks;
+  marks = 0;
+  BatchDevice batch(device);
+  f(batch);
+  batch.Finish();
+  const uint64_t new_marks = marks;
+  marks = kept | old_marks | new_marks;
+  const uint64_t checked = g_batch_checked.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (old_marks != new_marks || std::memcmp(before, device.bytes, sizeof(before)) != 0) {
+    const uint64_t differ = g_batch_differ.fetch_add(1, std::memory_order_relaxed);
+    if (differ < 16)
+      REXLOG_WARN("[renut] gtav_renut_setter_batch: a setter left other device bytes or marks ({:016X}, expected {:016X})",
+                  new_marks, old_marks);
+  }
+  if (checked % 1000000 == 0)
+    REXLOG_INFO("[renut] gtav_renut_setter_batch: {} setter calls checked, {} differ", checked,
+                g_batch_differ.load(std::memory_order_relaxed));
+}
+template <class F>
+[[gnu::always_inline]] inline void RunBatched(Device device, F f) {
+  if (!BatchDevice::Allowed(device)) {
+    f(device);
+    return;
+  }
+  if (g_setter_hot.batch_verify) [[unlikely]] {
+    RunBatchedVerify(device, f);
+    return;
+  }
+  BatchDevice batch(device);
+  f(batch);
+  batch.Finish();
 }
 [[gnu::cold, gnu::noinline]] void RefreshSetterLatches() {
   HeaderSeq &s = g_header_seq;
@@ -1206,12 +1270,25 @@ void RefreshSetterHot() {
   s.stream_prev = REXCVAR_GET(renut_stream_prev_prefetch) && ab != 595 ? 1 : 0;
   s.texture_batch = REXCVAR_GET(renut_set_texture_batch) && ab != 607 ? 1 : 0;
   s.h72 = ::ssasr::host50::On(::ssasr::host50::H(72)) ? 1 : 0;
+  s.positions = REXCVAR_GET(gtav_renut_header_positions);
   RefreshSetterHot();  // pgr4-nx (2026-12-11, A/B 610)
 }
 [[gnu::always_inline]] inline const HeaderSeq &SetterLatches() {
   if (g_header_seq.prefetch < 0) [[unlikely]]
     RefreshSetterLatches();
   return g_header_seq;
+}
+[[gnu::always_inline]] inline u32 HeaderSeqNear(const HeaderSeq &s, u32 va) {
+  const u32 lo = s.at > 4 ? s.at - 4 : 0;
+  const u32 hi = s.at + 12 < s.prev_n ? s.at + 12 : s.prev_n;
+  u32 j = lo;
+  while (j < hi && s.prev[j] != va)
+    ++j;
+  return j < hi ? j : ~0u;
+}
+[[gnu::always_inline]] inline u32 HeaderSeqPosition(const HeaderSeq &s, u32 va) {
+  const u32 at = s.position[HeaderSeq::PositionOf(va)];
+  return at < s.prev_n && s.prev[at] == va ? at : ~0u;
 }
 [[gnu::always_inline]] inline void HeaderSeqNote(const Device &d, u32 va) {
   if (d.slot < kTouchSlots)  // the drawing device only (a sink: no touch slot of its own)
@@ -1232,17 +1309,13 @@ void RefreshSetterHot() {
       return;
   }
   u32 i = s.at;
-  if (i >= s.prev_n || s.prev[i] != va) {  // not where the last call left off: look a little either way
-    const u32 lo = i > 4 ? i - 4 : 0;
-    const u32 hi = i + 12 < s.prev_n ? i + 12 : s.prev_n;
-    u32 j = lo;
-    while (j < hi && s.prev[j] != va)
-      ++j;
-    if (j >= hi) {
+  if (i >= s.prev_n || s.prev[i] != va) {  // not where the last call left off
+    const u32 found = s.positions ? HeaderSeqPosition(s, va) : HeaderSeqNear(s, va);
+    if (found >= s.prev_n) {
       s.at = i + 1;  // lost here: no guess this time
       return;
     }
-    i = j;
+    i = found;
   }
   s.at = i + 1;
   if (i + 1 < s.prev_n) {
@@ -1261,16 +1334,17 @@ void HeaderSeqFrame() {
   s.n = 0;
   s.at = 0;
   RefreshSetterLatches();  // pgr4-nx (2026-12-11): the setters' switches, once a frame
+  if (s.positions && s.prefetch > 0)
+    for (u32 i = 0; i < s.prev_n; ++i)
+      s.position[HeaderSeq::PositionOf(s.prev[i])] = u16(i);
 }
 
 // void D3DDevice_SetTexture(D3DDevice*, DWORD Sampler, D3DBaseTexture*,
 //     UINT64 PendingMask3) [0x821FE558]. The fetch constant takes the texture's
 // header, keeping the sampler state bits; its mip range is narrowed by the
 // sampler's MaxMipLevel / MinMipLevel.
-[[gnu::hot]] void SetTexture(Device device, u32 sampler, u32 texture) {
-  if (!device || sampler >= kTextureSamplers)
-    return;
-  HeaderSeqNote(device, texture);  // pgr4-nx (2026-12-10, A/B 598)
+template <class D>
+[[gnu::always_inline]] inline void SetTextureOn(D &device, u32 sampler, u32 texture) {
   const HeaderSeq &latch = SetterLatches();  // pgr4-nx (2026-12-11): H72's item and 607's switch, set once a frame
   const u32 previous = device.W(off::Textures + sampler * 4);
   // ssasr-nx (2026-11-27, batch 5 H72): the previous texture's header line asked for now (TagResourceFence reads and
@@ -1290,8 +1364,9 @@ void HeaderSeqFrame() {
     const u32 f4 = device.W(Fetch(sampler, 4));
     const u32 f5 = device.W(Fetch(sampler, 5));
     const u32 mip_base = (t5 & 0x1FFFFE00u) + (((t5 >> 20) + 0x200u) & 0x1000u);
-    if (latch.texture_batch > 0 && SetterField(g_setter_hot.touch_compare, g_touch_compare) &&
-        device.slot != SetterField(g_setter_hot.log_slot, g_log_slot)) {
+    if (std::is_same_v<D, BatchDevice> ||
+        (latch.texture_batch > 0 && SetterField(g_setter_hot.touch_compare, g_touch_compare) &&
+         device.slot != SetterField(g_setter_hot.log_slot, g_log_slot))) {
       // pgr4-nx (2026-12-11, A/B 607; see renut_set_texture_batch): the six final words, then one grouped write.
       u32 dword4 = (t4 & 0x3FC) | (f4 & 0xFFFFFC03u);
       u32 max_level = device.B(kMaxMipLevel + sampler);
@@ -1344,6 +1419,12 @@ void HeaderSeqFrame() {
   if (previous)
     TagResourceFence(device, previous, false);
 }
+[[gnu::hot]] void SetTexture(Device device, u32 sampler, u32 texture) {
+  if (!device || sampler >= kTextureSamplers)
+    return;
+  HeaderSeqNote(device, texture);  // pgr4-nx (2026-12-10, A/B 598)
+  RunBatched(device, [&](auto &d) { SetTextureOn(d, sampler, texture); });
+}
 
 }  // namespace renut::gpu::native
 #if !defined(SSASR_NO_AB)
@@ -1395,10 +1476,8 @@ namespace renut::gpu::native {
 
 // void D3DDevice_SetStreamSource(D3DDevice*, UINT StreamNumber, D3DVertexBuffer*,
 //     UINT OffsetInBytes, UINT Stride, UINT64 PendingMask3) [0x821F9438]
-[[gnu::hot]] void SetStreamSource(Device device, u32 stream, u32 vertex_buffer, u32 offset, u32 stride) {
-  if (!device || stream >= 16)
-    return;
-  HeaderSeqNote(device, vertex_buffer);  // pgr4-nx (2026-12-10, A/B 598)
+template <class D>
+[[gnu::always_inline]] inline void SetStreamSourceOn(D &device, u32 stream, u32 vertex_buffer, u32 offset, u32 stride) {
   // pgr4-nx (2026-12-10, A/B 595): see renut_stream_prev_prefetch.
   {
     // (pgr4-nx, 2026-12-11: the key and A/B 595's half from the setters' line, set once a frame)
@@ -1423,6 +1502,12 @@ namespace renut::gpu::native {
   device.SetB(off::StreamStrides + stream, u8(dwords));
   if (dwords && dwords != device.B(kStreamDeclStrides + stream))
     device.Dirty(kPendingStates, 0x80000);
+}
+[[gnu::hot]] void SetStreamSource(Device device, u32 stream, u32 vertex_buffer, u32 offset, u32 stride) {
+  if (!device || stream >= 16)
+    return;
+  HeaderSeqNote(device, vertex_buffer);  // pgr4-nx (2026-12-10, A/B 598)
+  RunBatched(device, [&](auto &d) { SetStreamSourceOn(d, stream, vertex_buffer, offset, stride); });
 }
 
 // void D3DDevice_SetIndices(D3DDevice*, D3DIndexBuffer*) [0x821DE438]
@@ -1484,9 +1569,8 @@ void UpdateTilePredicated(Device device) {
 
 // void D3DDevice_SetScissorRect(D3DDevice*, const RECT*) [0x821F2368]: the
 // window scissor is the rect (while ScissorTestEnable) within the viewport.
-void SetScissorRect(Device device, i32 left, i32 top, i32 right, i32 bottom) {
-  if (!device)
-    return;
+template <class D>
+[[gnu::always_inline]] inline void SetScissorRectOn(D &device, i32 left, i32 top, i32 right, i32 bottom) {
   i32 x1 = TruncateToI32(device.F(kViewport));
   i32 y1 = TruncateToI32(device.F(kViewport + 4));
   const i32 width = TruncateToI32(device.F(kViewport + 8));
@@ -1517,16 +1601,20 @@ void SetScissorRect(Device device, i32 left, i32 top, i32 right, i32 bottom) {
   device.SetW(off::WindowScissorBR, br);
   // SetSurfaceClip (0x821F2460) then writes the clip into the ring only.
 }
+void SetScissorRect(Device device, i32 left, i32 top, i32 right, i32 bottom) {
+  if (!device)
+    return;
+  RunBatched(device, [&](auto &d) { SetScissorRectOn(d, left, top, right, bottom); });
+}
 
 // D3D::SetViewport(D3DDevice*, float X, Y, Width, Height, MinZ, MaxZ)
 // [0x821F2110]: clamped to the bound surface (or the tiling extent), with
 // the PA_CL_VPORT values; nothing without a target or depth surface.
-void SetViewport(Device device, float x, float y, float width, float height, float min_z,
+template <class D>
+[[gnu::always_inline]] inline void SetViewportOn(D &device, float x, float y, float width, float height, float min_z,
                  float max_z) {
   if (::renut::gpu::host_batch::CensusOn())  // blur-nx (2026-11-18, the census's #35)
     ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kSetterCalls);
-  if (!device)
-    return;
   const u32 target = device.W(off::RenderTargets);
   const u32 surface = target ? target : device.W(off::DepthStencil);
   if (!surface)
@@ -1564,7 +1652,7 @@ void SetViewport(Device device, float x, float y, float width, float height, flo
   device.SetF(kViewport + 12, fh);
   device.SetW(kViewport + 24, 0);
   device.SetF(kViewport + 8, fw);
-  SetScissorRect(device, i32(device.W(off::ScissorRect)), i32(device.W(off::ScissorRect + 4)),
+  SetScissorRectOn(device, i32(device.W(off::ScissorRect)), i32(device.W(off::ScissorRect + 4)),
                  i32(device.W(off::ScissorRect + 8)), i32(device.W(off::ScissorRect + 12)));
   device.SetF(kVportZScale, max_z - min_z);
   device.SetF(kVportZScale + 4, min_z);
@@ -1575,6 +1663,12 @@ void SetViewport(Device device, float x, float y, float width, float height, flo
   device.SetF(kVportXScale + 8, -half_height);
   device.SetF(kVportXScale + 12, half_height + y);
   device.Dirty(kPendingStates, 0x07E00000);
+}
+void SetViewport(Device device, float x, float y, float width, float height, float min_z,
+                 float max_z) {
+  if (!device)
+    return;
+  RunBatched(device, [&](auto &d) { SetViewportOn(d, x, y, width, height, min_z, max_z); });
 }
 
 // void D3DDevice_SetViewport(D3DDevice*, const D3DVIEWPORT9*) [0x821F2090]
