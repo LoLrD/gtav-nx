@@ -114,7 +114,7 @@ case "${1:-}" in
     if listed gtav-nx-old.nro; then target=gtav-nx.nro; fi
     fetch_inputs cache
     build_config
-    build_cache
+    [ "${KEEP_CACHE:-0}" = 1 ] || build_cache
     cache_part
     nro_part=(--ftp-create-dirs -T "$NRO" "$FTP_BASE$SD_DIR/$target" ::)
     on_console "$target" "$NRO" && nro_part=()
