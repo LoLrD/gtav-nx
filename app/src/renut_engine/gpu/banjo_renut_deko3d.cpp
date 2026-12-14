@@ -78,6 +78,16 @@ REXCVAR_DEFINE_BOOL(ssasr_present_uncompressed, true, "SSASR/GPU",
                     "decompression pass (same pixels). false: compressed, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 bool SsasrPresentUncompressedOn() { return REXCVAR_GET(ssasr_present_uncompressed); }
+// Port 750 (blacklight_reswitch, lemasterxar5, GPL-3.0; its plume of 2026-12-05, "run91 hung the console at its first
+// generated frames"): LSFG records 100 compute dispatches a generated frame, next to Renut's own, and the GPU works on
+// more than one frame at a time, where deko3d's queue keeps room for 128 compute jobs: past that the descriptions of
+// jobs the GPU has not run yet are written over. 512, as celosia-nx's and Cemu-nx's queues. The swapchain's images
+// without hardware compression, its other half, are ssasr_present_uncompressed here (lsfg_present.cpp asks for it).
+REXCVAR_DEFINE_INT32(renut_lsfg_compute_jobs, 512, "Renut",
+                     "deko3d: the compute jobs the GPU queue keeps room for (LSFG runs 100 a generated frame; too few "
+                     "can hang the console). 128: deko3d's own default, as before. Read at start")
+    .range(128, 4096)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // ssasr-nx (2026-12-01, the present work; the user: "Both"): the scan-out through the game's gamma table by the compute
 // engine (backend/present.cpp, present_lut_cs.hlsl: the table in shared memory, one texture fetch a pixel instead of
 // three; A/B 337), into swapchain images made for it (RGBA8, load / store). Same pixels. ssasr_present_compute_check
@@ -1136,6 +1146,7 @@ void InstallShaderCache() {
   // banjo-nx (2026-10-18, GPU bandwidth): depth compression and Zcull, which the device and its textures take.
   plume::Deko3DOptions options;
   options.swapchainCompression = !SsasrPresentUncompressedOn();  // ssasr-nx (2026-12-01)
+  options.maxComputeJobs = uint32_t(std::clamp(int(REXCVAR_GET(renut_lsfg_compute_jobs)), 128, 4096));  // port 750
   options.swapchainLoadStore = SsasrPresentComputeOn();           // ssasr-nx (2026-12-01): present_lut_cs's target
   options.depthCompression = Deko3DDepthCompressionOn();
   options.zcull = Deko3DZcullOn();

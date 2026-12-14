@@ -73,6 +73,8 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/texture_mip_ps.spirv.h"
 #include "host_shaders/resolve_copy_ps.spirv.h"
 #include "host_shaders/resolve_linear_view_ps.spirv.h"
+#include "host_shaders/resolve_ms2_ps.spirv.h"  // port 752
+#include "host_shaders/resolve_ms4_ps.spirv.h"
 #include "host_shaders/stencil_from_colour_ps.spirv.h"  // port 550
 #include "host_shaders/view_fp10_encode_ps.spirv.h"  // halo3-nx
 #include "host_shaders/view_fp10_encode_1x_ps.spirv.h"  // asura-nx
@@ -107,6 +109,8 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/texture_mip_ps.deko3d.h"
 #include "host_shaders/resolve_copy_ps.deko3d.h"
 #include "host_shaders/resolve_linear_view_ps.deko3d.h"
+#include "host_shaders/resolve_ms2_ps.deko3d.h"  // port 752
+#include "host_shaders/resolve_ms4_ps.deko3d.h"
 #include "host_shaders/stencil_from_colour_ps.deko3d.h"  // port 550
 #include "host_shaders/view_fp10_encode_ps.deko3d.h"  // halo3-nx
 #include "host_shaders/view_fp10_encode_1x_ps.deko3d.h"  // asura-nx
@@ -142,6 +146,8 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/texture_mip_ps.dxil.h"
 #include "host_shaders/resolve_copy_ps.dxil.h"
 #include "host_shaders/resolve_linear_view_ps.dxil.h"
+#include "host_shaders/resolve_ms2_ps.dxil.h"  // port 752
+#include "host_shaders/resolve_ms4_ps.dxil.h"
 #include "host_shaders/stencil_from_colour_ps.dxil.h"  // port 550
 #include "host_shaders/view_fp10_encode_ps.dxil.h"  // halo3-nx
 #include "host_shaders/view_fp10_encode_1x_ps.dxil.h"  // asura-nx
@@ -612,6 +618,11 @@ bool BuildDepthResolvePipelines(VideoState &s) {
   s.resolve_copy_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_copy_ps), "resolve_copy_ps");
   s.resolve_linear_view_ps =
       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_linear_view_ps), "resolve_linear_view_ps");
+  // Port 752 (renut_ms_resolve_draw, off): the multisampled colour resolves drawn; only with the key.
+  if (REXCVAR_QUERY(bool, renut_ms_resolve_draw)) {
+    s.resolve_ms_ps[0] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_ms2_ps), "resolve_ms2_ps");
+    s.resolve_ms_ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_ms4_ps), "resolve_ms4_ps");
+  }
   // Port 550 (fnxf_xiii-2): a depth target's stencil from the colour over its EDRAM (renut_edram_stencil); optional.
   s.stencil_from_colour_ps =
       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(stencil_from_colour_ps), "stencil_from_colour_ps");

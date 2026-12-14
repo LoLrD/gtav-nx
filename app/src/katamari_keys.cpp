@@ -90,7 +90,7 @@ int BlurFrameCapNow() {
   return setting < 0 ? g_game_interval_fps.load(std::memory_order_relaxed) : setting;
 }
 
-// Port 742 (blacklight_reswitch; renut_lsfg_low_latency): the rate LSFG's 25 x2 / 20 x2 hold the game to (0: none), from
+// Port 742 (blacklight_reswitch; renut_lsfg_low_latency): the rate LSFG holds the game to (30, 25 or 20; 0: none), from
 // lsfg_present.cpp at each frame it shows. A port with a limiter of its own takes this and the line that reads it.
 std::atomic<int> g_renut_lsfg_hold_fps{0};
 

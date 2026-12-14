@@ -1141,6 +1141,32 @@ if(REXGLUE_PLATFORM_SWITCH)
                 message(FATAL_ERROR "BANJO_PGO=use: no profile in ${_banjo_pgo_profile}")
             endif()
         endif()
+        # Port 753 (pgr4-nx and the base, 2026-12-12): GCC finds a function in the profile by its source file's path too,
+        # so sources at another path than the instrumented build's lose most of their profile without a word
+        # (tools/pgo_profile_check.py counts it). tools/pgo_merge.py leaves the path's hash beside the profile.
+        option(RENUT_PGO_OTHER_PATH "BANJO_PGO=use: build although the profile was trained at another path" OFF)
+        get_filename_component(_banjo_pgo_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+        string(SUBSTRING "${_banjo_pgo_root}" 0 1 _banjo_pgo_drive)
+        string(SUBSTRING "${_banjo_pgo_root}" 1 -1 _banjo_pgo_rest)
+        string(TOUPPER "${_banjo_pgo_drive}" _banjo_pgo_drive)
+        string(SHA256 _banjo_pgo_here "${_banjo_pgo_drive}${_banjo_pgo_rest}")
+        if(EXISTS "${_banjo_pgo_profile}/source_root.sha256")
+            file(STRINGS "${_banjo_pgo_profile}/source_root.sha256" _banjo_pgo_there LIMIT_COUNT 1)
+            if(NOT _banjo_pgo_there STREQUAL _banjo_pgo_here)
+                set(_banjo_pgo_why "BANJO_PGO=use: the profile in ${_banjo_pgo_profile} was trained by a build of sources "
+                        "at another path than ${_banjo_pgo_root}: GCC would drop most of it without a word. Build at that "
+                        "path (tools/with_drive.py gives another PC its drive letter), or train again here "
+                        "(docs/building.md, section 4). -DRENUT_PGO_OTHER_PATH=ON builds all the same")
+                if(RENUT_PGO_OTHER_PATH)
+                    message(WARNING ${_banjo_pgo_why})
+                else()
+                    message(FATAL_ERROR ${_banjo_pgo_why})
+                endif()
+            endif()
+        else()
+            message(STATUS "banjo: the profile does not say at which path it was trained (from before port 753): "
+                    "python tools/pgo_profile_check.py <this build folder> counts the functions it does not fit")
+        endif()
         # -fprofile-correction: the counts were taken without atomic updates (-fprofile-update=single) while several
         # threads ran the same code, so a few increments were lost and some blocks' counts do not add up; GCC
         # smooths them instead of stopping.

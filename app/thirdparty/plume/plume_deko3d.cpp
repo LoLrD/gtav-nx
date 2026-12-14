@@ -1676,6 +1676,8 @@ namespace plume {
         // Port 558 (watchdogs-nx; Deko3DOptions::warpScratchKB, banjo_deko3d_warp_scratch_kb): 128 KB by default.
         qm.perWarpScratchMemorySize = std::clamp<uint32_t>(g_deko3dOptions.warpScratchKB, 32u, 1024u) << 10;
         perWarpScratch = qm.perWarpScratchMemorySize;
+        if (g_deko3dOptions.maxComputeJobs)  // port 750
+            qm.maxConcurrentComputeJobs = std::clamp<uint32_t>(g_deko3dOptions.maxComputeJobs, 128u, 4096u);
         queue = dkQueueCreate(&qm);
         if (!queue) {
             logf("dkQueueCreate failed");

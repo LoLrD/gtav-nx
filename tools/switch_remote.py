@@ -324,6 +324,9 @@ def ftp_sizes(host, remote):
     return ftp_retry(host, run)
 
 
+BUTTONS = ('A B X Y L R ZL ZR PLUS MINUS HOME CAPTURE DUP DDOWN DLEFT DRIGHT LSTICK RSTICK').split()
+
+
 def main():
     global SD_ROOT
     args = sys.argv[1:]
@@ -341,6 +344,13 @@ def main():
         sys.exit(__doc__)
     cmd, rest = args[0], args[1:]
     if cmd in ('shot', 'click', 'hold', 'chord', 'stick', 'title', 'version', 'heap', 'peek', 'raw'):
+        # 2026-12-12: sys-botbase takes a button name it does not know as A. "click RIGHT" (the d-pad is DRIGHT) started
+        # the selected game from the Home menu, twice. Unknown names are refused before anything is sent.
+        if cmd in ('click', 'hold', 'chord'):
+            names = rest[:1] if cmd == 'hold' else [r for r in rest if not r.isdigit()]
+            unknown = [n for n in names if n.upper() not in BUTTONS]
+            if unknown or not names:
+                sys.exit('%s: no such button: %s (known: %s)' % (cmd, ' '.join(unknown) or '-', ' '.join(BUTTONS)))
         b = Bot(host)
         if pad:
             b.send('pad %d' % pad)

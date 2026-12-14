@@ -1586,6 +1586,7 @@ const char *AbName(int target) {
   case 610: return "the setters' switches and globals from one cache line (renut_setter_hot_line)";
   case 611: return "the draw push's switches from one line, the tile twin hook only when armed (renut_push_hot_line)";
   case 612: return "the drawing device's slot and bytes from the setter line in DeviceAt (renut_setter_device_cached)";
+  case 613: return "the multisampled colour resolves drawn, not the 2D engine's (renut_ms_resolve_draw, port 752)";
   default: {
     // sasrt-nx (2026-11-08): the GPU round's items (sasrt_gpu_round.h: 90 and up).
     const char *name = sasrt::gpu_round::AbName(target);

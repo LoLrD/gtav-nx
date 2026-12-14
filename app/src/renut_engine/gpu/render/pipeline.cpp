@@ -639,11 +639,28 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // shaders without a discard do not have it and get no define). 2026-10-20: a stencil test that writes nothing (write
   // mask 0, or every op of both faces KEEP: bits 11-19 front, 23-31 back with bit 7) counts as no stencil writes; the
   // early tests only skip the shader for pixels the tests would have dropped after it (no occlusion queries here).
-  if (key.pixel_shader && banjo::renut_gpu::EarlyZOn() && !(dc & 4u)) {
+  // Port 751 (Project G.E.C.K., its fo3_early_opaque; renut_early_depth_shaders): also where the draw writes depth, for
+  // a listed pixel shader that cannot discard in this draw (render/draw.cpp EarlyDepthBit: sasrt_words[34] bit 5), with
+  // none of the discards the shaders are given here: the alpha test off (alpha_func 8 is ALWAYS + 1; 0, not known, does
+  // not count), no blend skip, no alpha to coverage, no vertex kill on the pixel stage.
+  bool early_listed = (key.sasrt_words[34] & 0x20u) && key.alpha_func == 8 && !key.blend_skip && !key.alpha_to_coverage;
+#if defined(PLUME_DEKO3D)
+  if (early_listed && banjo::renut_gpu::VsKillAndOn() && !key.rectangle_list && !key.point_sprite &&
+      plume::Deko3DShaderWritesVertexKill(inputs.vertex_shader))
+    early_listed = false;
+#endif
+  if (key.pixel_shader && banjo::renut_gpu::EarlyZOn() && (!(dc & 4u) || early_listed)) {
     const bool stencil_ops = ((dc >> 11) & 0x1FF) != 0 || ((dc & 0x80) && ((dc >> 23) & 0x1FF) != 0);
     const bool stencil_writes = (dc & 1u) && ((key.stencil_ref_mask >> 16) & 0xFF) != 0 && stencil_ops;
-    if (!stencil_writes)
+    if (!stencil_writes) {
       spec[spec_count++] = plume::RenderSpecConstant(909, 1);
+      if (dc & 4u) {
+        static std::atomic<uint32_t> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+          RGPU_INFO("[renut] depth tested before PS {:016X}, which writes depth (renut_early_depth_shaders; depth "
+                    "control {:08X})", static_cast<const ShaderCacheEntry *>(key.pixel_shader)->hash, dc);
+      }
+    }
   }
   // banjo-nx (2026-10-19, GPU, A/B): the listed pixel shaders compiled with 32 GPRs at most (constant 910).
   // (key.reserved bit 1: the off half of the in-run A/B, banjo_renut_ab_target 16.)

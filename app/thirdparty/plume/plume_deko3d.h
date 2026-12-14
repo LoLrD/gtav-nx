@@ -1432,6 +1432,9 @@ namespace plume {
         // decompresses a compressed one at every present (a full-screen pass), and the scan-out writes every pixel of a
         // game frame, which compresses no better. The same pixels either way.
         bool swapchainCompression = true;
+        // Port 750 (blacklight_reswitch, 2026-12-05): the compute jobs the queue keeps room for (DkQueueMaker::
+        // maxConcurrentComputeJobs); 0: deko3d's own default, 128.
+        uint32_t maxComputeJobs = 0;
         // ssasr-nx (2026-12-01): the swapchain's images also usable as storage images (a compute scan-out writes them).
         bool swapchainLoadStore = false;
         bool depthCompression = false;

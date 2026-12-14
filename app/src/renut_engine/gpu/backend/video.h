@@ -226,6 +226,9 @@ struct VideoState {
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_copy_pipelines;  // by format
   std::unique_ptr<plume::RenderShader> resolve_linear_view_ps;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_linear_view_pipelines;
+  // Port 752 (renut_ms_resolve_draw; made only with it): [0] 2x, [1] 4x; the pipelines by format * 2 + (1 for 2x).
+  std::unique_ptr<plume::RenderShader> resolve_ms_ps[2];
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_ms_pipelines;
   // halo3-nx (2026-11-03): SyncColorViewLocked's, by the target's format.
   std::unique_ptr<plume::RenderShader> view_fp10_encode_ps;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> view_fp10_encode_pipelines;

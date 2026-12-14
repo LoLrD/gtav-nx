@@ -27,6 +27,7 @@ held a stream from another build: both were merged, gcov-tool skipped 383 functi
 90 machine copies lost their hot status and the build measured 1.4 % slower. After a merge, the PGO-use build's log
 should have no "mismatch" line.
 """
+import hashlib
 import os
 import shutil
 import subprocess
@@ -37,6 +38,13 @@ TOOL = os.environ.get('GCOV_TOOL') or next(
     (p for p in ('/opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcov-tool',
                'C:/devkitPro/devkitA64/bin/aarch64-none-elf-gcov-tool.exe') if os.path.exists(p)),
     shutil.which('aarch64-none-elf-gcov-tool') or 'aarch64-none-elf-gcov-tool')
+
+
+def source_root_hash(root):
+    """Port 753: the sources' folder as CMake writes it (forward slashes, the drive's letter in upper case), hashed: a
+    profile fits only a build at that path, and the path itself is nobody's business in a public repository."""
+    root = os.path.abspath(root).replace('\\', '/').rstrip('/')
+    return hashlib.sha256((root[:1].upper() + root[1:]).encode('utf-8')).hexdigest()
 
 
 def main():
@@ -89,6 +97,9 @@ def main():
     r = subprocess.run([sys.executable, os.path.join(root, 'tools', 'pgo_summary.py'), out, str(len(files))])
     if r.returncode:
         sys.exit('pgo_summary.py failed')
+    # Port 753: for app/CMakeLists.txt, which stops a BANJO_PGO=use build of sources at another path.
+    with open(os.path.join(out, 'source_root.sha256'), 'w', newline='\n') as f:
+        f.write(source_root_hash(root) + '\n')
     print('%d session(s) merged into %d file(s) in %s' % (len(files), count, out))
 
 
