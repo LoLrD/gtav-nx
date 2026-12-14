@@ -69,6 +69,19 @@ fetch_inputs() {
     get+=(--max-time 600 "$FTP_BASE$SD_DIR/pipeline_list.bin" -o "$CACHE/console_list.new.bin" ::)
   fi
   batch ${get[@]+"${get[@]}"}
+  if listed gtav.toml && [ ! -s "$TOML/player.toml" ]; then
+    echo "gtav.toml on the console is empty: restore it first (the last one sent is $TOML/gtav.toml)" >&2
+    exit 1
+  fi
+}
+put_config() {
+  local size
+  put "$TOML/gtav.toml" gtav.toml.new
+  size="$(ftp --max-time 30 "$FTP_BASE$SD_DIR/" | tr -d '\r' | awk '$NF == "gtav.toml.new" { print $5 }')"
+  [ "$size" = "$(stat -f%z "$TOML/gtav.toml")" ] \
+    || { echo "gtav.toml.new on the console is ${size:-missing}, gtav.toml there is untouched" >&2; exit 1; }
+  if listed gtav.toml; then ftp "$FTP_BASE$SD_DIR/" -l -o /dev/null -Q "-DELE $SD_DIR/gtav.toml"; fi
+  rename gtav.toml.new gtav.toml
 }
 build_config() {
   if [ -f "$TOML/player.toml" ]; then
@@ -124,8 +137,8 @@ case "${1:-}" in
     cache_part
     nro_part=(--ftp-create-dirs -T "$NRO" "$FTP_BASE$SD_DIR/$target" ::)
     on_console "$target" "$NRO" && nro_part=()
-    batch ${nro_part[@]+"${nro_part[@]}"} -T "$TOML/gtav.toml" "$FTP_BASE$SD_DIR/gtav.toml" :: \
-      -T "$ROOT/tools/mac/console/bench.txt" "$FTP_BASE$SD_DIR/renut_bench.txt" :: \
+    put_config
+    batch ${nro_part[@]+"${nro_part[@]}"} -T "$ROOT/tools/mac/console/bench.txt" "$FTP_BASE$SD_DIR/renut_bench.txt" :: \
       ${CACHE_PART[@]+"${CACHE_PART[@]}"}
     note_uploaded "$target" "$NRO"
     note_uploaded deko3d_shaders.bin "$CACHE/deko3d_shaders.bin"
@@ -139,8 +152,8 @@ case "${1:-}" in
     listing
     fetch_inputs config
     build_config
-    batch -T "$TOML/gtav.toml" "$FTP_BASE$SD_DIR/gtav.toml" :: \
-      -T "${2:-$ROOT/tools/mac/console/bench.txt}" "$FTP_BASE$SD_DIR/renut_bench.txt"
+    put_config
+    batch -T "${2:-$ROOT/tools/mac/console/bench.txt}" "$FTP_BASE$SD_DIR/renut_bench.txt"
     echo "uploaded to $SD_DIR: gtav.toml with the test keys, renut_bench.txt from ${2:-bench.txt}"
     ;;
   swap)
