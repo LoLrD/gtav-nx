@@ -133,7 +133,7 @@ extern "C" void RexCardWindowStore(unsigned ea) noexcept;
     if (__builtin_expect(*(volatile const u8*)card != 0, 0)) {
 #if defined(__SWITCH__)
 #if defined(REX_QUIET_CARDS)  // game-code idea 245: RexQuietCardMark (sdk/src/core/quiet_calls_switch.cpp)
-      __asm__ volatile("adr x17, 1f\n\tb RexQuietCardMark_%w0\n1:" : : "r"(ea), "m"(*(const unsigned char(*)[])base) : "x17");
+      __asm__ volatile("adr x17, 1f\n\tb RexQuietCardMark_%w0\n1:" : : "r"(ea), "m"(*(const unsigned char(*)[])base) : "x16", "x17");
 #else
       *(volatile u8*)card = 0;
       __asm__ volatile("dmb ishst\n\tstrb wzr, [%0, %1]" : : "r"(rex_card_groups), "r"((uintptr_t)(ea >> 18)));

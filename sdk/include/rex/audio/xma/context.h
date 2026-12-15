@@ -216,6 +216,51 @@ inline void SetContextLoopFields(void* context_be, uint32_t loop_start, uint32_t
   }
 }
 
+// Port 775 (2026-12-14, from edge_of_time_nx 1.0.0, github.com/boraeskicioglu/edge_of_time_nx; its native/deko3d/xma_fields.h
+// is BSD 3-Clause): the bits 'mask' of a context's word set to value's with one atomic update, so what another thread
+// changes in the same word at that moment is kept. The game's calls and the decoder share a context's words: the decoder's
+// write offset and buffer valid flags, the game's read offset. xma_context_word_updates (xma_context.cpp).
+inline void UpdateContextWord(void* context_be, size_t index, uint32_t mask, uint32_t value) {
+  if (!mask || index >= sizeof(XMA_CONTEXT_DATA) / 4)
+    return;
+  std::atomic_ref<uint32_t> word(static_cast<uint32_t*>(context_be)[index]);
+  uint32_t old_be = word.load(std::memory_order_relaxed);
+  uint32_t new_be;
+  do {
+    new_be = rex::byte_swap((rex::byte_swap(old_be) & ~mask) | (value & mask));
+  } while (!word.compare_exchange_weak(old_be, new_be, std::memory_order_release, std::memory_order_relaxed));
+}
+
+// What a decode step changed, published: only the fields that differ from what it started with, each word at once, the
+// samples' write offset (word 0) last. A field the decoder did not change is the game's: its own change made during the
+// step stays. The output read offset is never written (the game's alone; port 57).
+inline void PublishDecodeProgress(void* context_be, const XMA_CONTEXT_DATA& before, const XMA_CONTEXT_DATA& after) {
+  uint32_t mask = 0;
+  if (before.input_buffer_read_offset != after.input_buffer_read_offset)
+    mask |= 0x03FFFFFFu;
+  if (before.error_status != after.error_status)
+    mask |= 0x1Fu << 26;
+  UpdateContextWord(context_be, 2, mask, after.input_buffer_read_offset | (uint32_t(after.error_status) << 26));
+  if (before.current_buffer != after.current_buffer)
+    UpdateContextWord(context_be, 4, 1u << 31, uint32_t(after.current_buffer) << 31);
+  if (before.output_buffer_valid && !after.output_buffer_valid)
+    UpdateContextWord(context_be, 1, 1u << 31, 0);
+  mask = 0;
+  if (before.input_buffer_0_valid && !after.input_buffer_0_valid)
+    mask |= 1u << 20;
+  if (before.input_buffer_1_valid && !after.input_buffer_1_valid)
+    mask |= 1u << 21;
+  if (before.loop_count != after.loop_count)
+    mask |= 0xFFu << 12;
+  if (before.output_buffer_write_offset != after.output_buffer_write_offset)
+    mask |= 0x1Fu << 27;
+  UpdateContextWord(context_be, 0, mask,
+                    (uint32_t(after.loop_count) << 12) | (uint32_t(after.output_buffer_write_offset) << 27));
+}
+
+// xma_context_word_updates (xma_context.cpp), read once.
+bool ContextWordUpdates();
+
 #pragma pack(push, 1)
 // XMA2WAVEFORMATEX
 struct Xma2ExtraData {
