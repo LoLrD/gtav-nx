@@ -17,6 +17,7 @@
 
 REX_EXTERN(sub_824F5DF8);
 REX_EXTERN(sub_82C6DB48);
+REX_EXTERN(sub_82C76970);
 REX_EXTERN(sub_82C77D10);
 REX_EXTERN(sub_82C77D60);
 REX_EXTERN(sub_82C80038);
@@ -32,6 +33,7 @@ REX_EXTERN(sub_82C9ADD8);
 REX_EXTERN(sub_82C9AF18);
 REX_EXTERN(sub_82C9BE78);
 REX_EXTERN(sub_82C9C000);
+REX_EXTERN(sub_82C9C068);
 REX_EXTERN(sub_82CD6E70);
 REX_EXTERN(sub_82CE8B18);
 REX_EXTERN(sub_82CE8C10);
@@ -76,6 +78,7 @@ using gtav::script::Store32;
 using Clock = std::chrono::steady_clock;
 
 constexpr auto kClearWeatherTypePersist = sub_82C6DB48;
+constexpr auto kSetGameplayCamRelativeHeading = sub_82C76970;
 constexpr auto kSetClockTime = sub_82C77D10;
 constexpr auto kPauseClock = sub_82C77D60;
 constexpr auto kBeginTextCommandThefeedPost = sub_82C80038;
@@ -91,6 +94,7 @@ constexpr auto kGetEntityCoords = sub_82C9ADD8;
 constexpr auto kGetEntityHeading = sub_82C9AF18;
 constexpr auto kSetVehicleAsNoLongerNeeded = sub_82C9BE78;
 constexpr auto kSetEntityCoordsNoOffset = sub_82C9C000;
+constexpr auto kSetEntityHeading = sub_82C9C068;
 constexpr auto kStatSetCheatIsActive = sub_82CD6E70;
 constexpr auto kClearPlayerWantedLevel = sub_82CE8B18;
 constexpr auto kGetPlayerWantedLevel = sub_82CE8C10;
@@ -527,10 +531,17 @@ bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) 
   } else if (cmd == "waypoint") {
     StartWaypoint(ctx, base);
   } else if (cmd == "go") {
-    float x = 0, y = 0, z = 0;
+    float x = 0, y = 0, z = 0, heading = 0;
     in >> x >> y >> z;
-    Place(ctx, base, PlayerEntity(ctx, base, ped), x, y, z);
-    REXLOG_INFO("[cheats] go {:.1f} {:.1f} {:.1f}", x, y, z);
+    const uint32_t entity = PlayerEntity(ctx, base, ped);
+    Place(ctx, base, entity, x, y, z);
+    if (in >> heading) {
+      Call(ctx, base, kSetEntityHeading, {entity, F(heading)});
+      Call(ctx, base, kSetGameplayCamRelativeHeading, {F(0.0f)});
+      REXLOG_INFO("[cheats] go {:.1f} {:.1f} {:.1f} heading {:.1f}", x, y, z, heading);
+    } else {
+      REXLOG_INFO("[cheats] go {:.1f} {:.1f} {:.1f}", x, y, z);
+    }
   } else if (cmd == "vehicle" || cmd == "spawn") {
     std::string name;
     in >> name;
