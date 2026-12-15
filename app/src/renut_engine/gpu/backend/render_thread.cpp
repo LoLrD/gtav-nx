@@ -204,8 +204,35 @@ REXCVAR_DEFINE_BOOL(renut_ring_run_delta_lines, false, "Renut",
   static const bool on = REXCVAR_GET(renut_ring_run_delta_lines);
   return on && banjo::renut_gpu::g_ab_off_plain != 584;
 }
+// pgr3-nx (2026-12-02, the per-draw batch's #144; on this base 2026-12-14): the next draw's capture and delta lines asked for
+// into the L2 cache, not the L1: ten lines at once fill the A57's six L1 fill buffers, so the draw at hand waits behind them,
+// and the L1 has turned over by the time they are read. PGR3's console: -1.5 % render thread (11 of 11 windows).
+REXCVAR_DEFINE_BOOL(pgr3_ring_prefetch_l2, true, "PGR3/Renderer",
+                    "Renut's render thread asks for the next queued draw's lines into the L2 cache, not the L1. Prefetches only. "
+                    "In-run A/B 430")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+[[gnu::always_inline]] inline bool RingPrefetchL2On() {  // (the render thread's alone)
+  return ::banjo::renut_gpu::DrawSwitchValue(::banjo::renut_gpu::kDsPgr3RingL2, [] {
+    static const bool on = REXCVAR_GET(pgr3_ring_prefetch_l2);
+    return on && banjo::renut_gpu::g_ab_off_plain != 430;
+  });
+}
+inline void PrefetchNextL2(const void *capture, const void *delta, uint32_t delta_lines) {
+  if (const auto *a = static_cast<const char *>(capture)) {
+    __builtin_prefetch(a, 0, 2);
+    __builtin_prefetch(a + 64, 0, 2);
+    __builtin_prefetch(a + 128, 0, 2);
+  }
+  if (const auto *b = static_cast<const char *>(delta))
+    for (uint32_t line = 0; line < delta_lines; ++line)
+      __builtin_prefetch(b + 64 * line, 0, 2);
+}
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_prefetch_next): the next item's data into the cache (its first lines).
 inline void PrefetchItem(const Item &item) {
+  if (RingPrefetchL2On()) {  // pgr3-nx (A/B 430)
+    PrefetchNextL2(item.prefetch[0], item.prefetch[1], 6);
+    return;
+  }
   if (const auto *a = static_cast<const char *>(item.prefetch[0])) {
     __builtin_prefetch(a);
     __builtin_prefetch(a + 64);
@@ -1274,7 +1301,9 @@ void RunRingDraws(void *arg) {
   // constant groups' copies in DeviceForDraw waited on lines 4 and 5 (~14 % of its samples in e121).
   const bool delta_lines = RunDeltaLinesOn();
   for (uint32_t i = 0; i < n; ++i) {
-    if (next_prefetch && i + 1 < n) {
+    if (next_prefetch && i + 1 < n && RingPrefetchL2On()) {  // pgr3-nx (A/B 430)
+      PrefetchNextL2(run.draw[i + 1].arg, run.draw[i + 1].prefetch1, 6);
+    } else if (next_prefetch && i + 1 < n) {
       if (const auto *a = static_cast<const char *>(run.draw[i + 1].arg)) {
         __builtin_prefetch(a);
         __builtin_prefetch(a + 64);
