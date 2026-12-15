@@ -2154,6 +2154,7 @@
 822D3E20 0 console samples, 1258 instructions, 28 direct callees, PGO 0.012 % of the arc activity
 838AA700 0 console samples, 266 instructions, 2 direct callees, PGO 0.012 % of the arc activity
 826649C0 0 console samples, 42 instructions, 3 direct callees, PGO 0.011 % of the arc activity
+8274C130 0 console samples, 148 instructions, 9 direct callees, PGO 0.011 % of the arc activity
 831BBAD0 0 console samples, 62 instructions, 3 direct callees, PGO 0.011 % of the arc activity
 82790180 0 console samples, 106 instructions, 4 direct callees, PGO 0.011 % of the arc activity
 8274D070 0 console samples, 258 instructions, 14 direct callees, PGO 0.011 % of the arc activity

@@ -13,37 +13,6 @@ cam 0 0
 wait 20
 settle 30
 wait 6
-set gtav_nr_scene_ahead true
-wait 2
-mark scene_ahead_on1
-wait 31
-mark scene_ahead_on1_end
-set gtav_nr_scene_ahead false
-wait 2
-mark scene_ahead_off1
-wait 31
-mark scene_ahead_off1_end
-set gtav_nr_scene_ahead true
-wait 2
-mark scene_ahead_on2
-wait 31
-mark scene_ahead_on2_end
-set gtav_nr_scene_ahead false
-wait 2
-mark scene_ahead_off2
-wait 31
-mark scene_ahead_off2_end
-set gtav_nr_scene_ahead true
-wait 2
-mark scene_ahead_on3
-wait 31
-mark scene_ahead_on3_end
-set gtav_nr_scene_ahead false
-wait 2
-mark scene_ahead_off3
-wait 31
-mark scene_ahead_off3_end
-set gtav_nr_scene_ahead true
 set gtav_nr_scene_list true
 wait 2
 mark scene_list_on1

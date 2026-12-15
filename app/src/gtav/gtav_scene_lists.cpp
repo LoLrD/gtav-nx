@@ -19,11 +19,8 @@ REXCVAR_DECLARE(int32_t, gtav_nr_check_delay);
 REXCVAR_DEFINE_BOOL(gtav_nr_scene_list, true, "GTAV",
                     "Native walk over the entities each scene scan found, with their drawables asked for ahead "
                     "(sub_82710F08)");
-REXCVAR_DEFINE_BOOL(gtav_nr_scene_ahead, true, "GTAV",
-                    "Ask for the memory of the visible entities before their fades are updated (sub_8274C130)");
 
 REX_EXTERN(__imp__sub_82710F08);
-REX_EXTERN(__imp__sub_8274C130);
 REX_EXTERN(sub_82210EA0);
 REX_EXTERN(sub_8250EF70);
 REX_EXTERN(sub_826BD488);
@@ -50,7 +47,6 @@ constexpr uint32_t kOtherRoom = 0x8201D984u, kOtherPortal = 0x82048EB4u, kInside
 constexpr uint32_t kLooseLimit = 512;
 constexpr uint32_t kFrameStamp = 0x83B4F6E0u;
 constexpr uint32_t kListNew = 0x83E2B8FCu, kListReady = 0x83E2B904u, kListExtra = 0x83E2B90Cu;
-constexpr uint32_t kEntriesEnd = 112000;
 constexpr uint32_t kPhaseBits = 0xFFFFFF;
 
 enum RequestField : uint32_t {
@@ -71,8 +67,6 @@ enum EntityField : uint32_t {
   kPlace = 36,
   kHandler = 40,
   kExtension = 44,
-  kModel = 48,
-  kParent = 60,
   kLights = 56,
   kRender = 64,
   kStamp = 84
@@ -348,7 +342,6 @@ bool Visit(PPCContext& ctx, uint8_t* base, const Walk& walk, uint32_t entry, Pro
 }
 
 inline void Near(const uint8_t* p) { __builtin_prefetch(p, 0, 3); }
-inline void Far(const uint8_t* p) { __builtin_prefetch(p, 0, 2); }
 
 void AskForGroup(uint8_t* base, uint32_t entry, uint32_t count) {
   std::array<const uint8_t*, kGroup> at;
@@ -471,26 +464,6 @@ void WalkScene(PPCContext& ctx, uint8_t* base) {
   ctx.r1.u64 = caller;
 }
 
-void AskForScene(uint8_t* base, uint32_t scene) {
-  const uint32_t end = Get(Host(base, scene + kEntriesEnd));
-  if (end < scene || end - scene > kEntriesEnd) return;
-  std::array<const uint8_t*, kGroup> at;
-  for (uint32_t entry = scene; entry < end;) {
-    uint32_t count = 0;
-    for (; entry < end && count < kGroup; entry += 16) {
-      const uint8_t* e = Host(base, entry);
-      if (Get(e + 12) & 1u << 20) continue;
-      at[count] = Host(base, Get(e));
-      Near(at[count] + 16);
-      Near(at[count++] + kRender);
-    }
-    for (uint32_t i = 0; i < count; ++i) {
-      Far(Host(base, Get(at[i] + kModel)));
-      if (const uint32_t parent = Get(at[i] + kParent)) Far(Host(base, parent) + kModel);
-    }
-  }
-}
-
 }  // namespace
 
 REX_HOOK_RAW(sub_82710F08) {
@@ -499,9 +472,4 @@ REX_HOOK_RAW(sub_82710F08) {
     return;
   }
   __imp__sub_82710F08(ctx, base);
-}
-
-REX_HOOK_RAW(sub_8274C130) {
-  if (REXCVAR_GET(gtav_nr_scene_ahead) && REXCVAR_GET(gtav_native_rewrites)) AskForScene(base, ctx.r3.u32);
-  __imp__sub_8274C130(ctx, base);
 }
