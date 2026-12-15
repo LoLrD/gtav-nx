@@ -18,6 +18,7 @@
 
 REX_EXTERN(sub_824F5DF8);
 REX_EXTERN(sub_82C6DB48);
+REX_EXTERN(sub_82C76970);
 REX_EXTERN(sub_82C77D10);
 REX_EXTERN(sub_82C77D60);
 REX_EXTERN(sub_82C78AA0);
@@ -124,6 +125,7 @@ using gtav::script::Store32;
 using Clock = std::chrono::steady_clock;
 
 constexpr auto kClearWeatherTypePersist = sub_82C6DB48;
+constexpr auto kSetGameplayCamRelativeHeading = sub_82C76970;
 constexpr auto kSetClockTime = sub_82C77D10;
 constexpr auto kPauseClock = sub_82C77D60;
 constexpr auto kIsCutscenePlaying = sub_82C78AA0;
@@ -614,6 +616,11 @@ void StartWaypoint(PPCContext& ctx, uint8_t* base) {
 void TickWaypoint(PPCContext& ctx, uint8_t* base, uint32_t ped, Clock::time_point now) {
   Waypoint& w = g_waypoint;
   if (!w.active || now < w.next) return;
+  if (EnteringBlocked(ctx, base, ped)) {
+    w.active = false;
+    REXLOG_INFO("[cheats] waypoint: stopped, the player can no longer be moved");
+    return;
+  }
   const uint32_t entity = PlayerEntity(ctx, base, ped);
   if (w.probing) {
     const uint32_t out = Scratch(ctx);
@@ -964,10 +971,17 @@ bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) 
   } else if (cmd == "waypoint") {
     StartWaypoint(ctx, base);
   } else if (cmd == "go") {
-    float x = 0, y = 0, z = 0;
+    float x = 0, y = 0, z = 0, heading = 0;
     in >> x >> y >> z;
-    Place(ctx, base, PlayerEntity(ctx, base, ped), x, y, z);
-    REXLOG_INFO("[cheats] go {:.1f} {:.1f} {:.1f}", x, y, z);
+    const uint32_t entity = PlayerEntity(ctx, base, ped);
+    Place(ctx, base, entity, x, y, z);
+    if (in >> heading) {
+      Call(ctx, base, kSetEntityHeading, {entity, F(heading)});
+      Call(ctx, base, kSetGameplayCamRelativeHeading, {F(0.0f)});
+      REXLOG_INFO("[cheats] go {:.1f} {:.1f} {:.1f} heading {:.1f}", x, y, z, heading);
+    } else {
+      REXLOG_INFO("[cheats] go {:.1f} {:.1f} {:.1f}", x, y, z);
+    }
   } else if (cmd == "vehicle" || cmd == "spawn") {
     std::string name;
     in >> name;

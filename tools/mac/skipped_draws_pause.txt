@@ -1,0 +1,42 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp -1850 -1230 13 230
+wait 5
+cam 0 -15
+time 13
+wait 12
+mark near
+pause 1
+wait 3
+clip near_off_a 2
+set gtav_mip_chain_slot0 true
+wait 2
+clip near_on 2
+set gtav_mip_chain_slot0 false
+wait 2
+clip near_off_b 2
+pause 0
+wait 2
+cam 0 -3
+wait 3
+mark far
+pause 1
+wait 3
+clip far_off_a 2
+set gtav_mip_chain_slot0 true
+wait 2
+clip far_on 2
+set gtav_mip_chain_slot0 false
+wait 2
+clip far_off_b 2
+pause 0
+wait 2
+mark end
+quit

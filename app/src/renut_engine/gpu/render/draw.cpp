@@ -2722,78 +2722,18 @@ uint64_t g_fetch_census_copies[8];
 #endif
 }
 bool PagesCleanImpl(const u8 *data, size_t bytes, uint64_t proven);
-REXCVAR_DEFINE_BOOL(gtav_renut_cards_short, true, "GTAV/Renut",
-                    "A range of guest memory is first asked of the store cards' group bytes and the newest serials of its "
-                    "256 and 16 pages in one short pass; only when that does not prove it unwritten is it gone through as "
-                    "before. The same answers. false: gone through at once");
-REXCVAR_DEFINE_BOOL(gtav_renut_cards_short_verify, false, "GTAV/Renut",
-                    "gtav_renut_cards_short: each range the short pass proves is gone through as well");
-uint64_t g_cards_short_proven = 0, g_cards_short_passed_on = 0, g_cards_short_differ = 0;
-[[gnu::always_inline]] inline bool CardGroupsProve(const u8 *data, size_t bytes, uint64_t proven) {
-  const u32 offset = PhysicalOf(data);
-  if (offset >= 0x20000000u || bytes - 1 >= 0x100000u)
-    return false;
-  const u32 last = u32((offset + bytes - 1) >> 12);
-  if (last >= 0x20000u)
-    return false;
-  const u32 first = offset >> 12, page = first - u32(first != 0);
-  const u8 *const groups = CardGroupBytes();
-  u8 set = 1;
-  for (u32 g = page >> 6; g <= last >> 6; ++g)
-    set &= __atomic_load_n(groups + 0x2800u + g, __ATOMIC_RELAXED) & __atomic_load_n(groups + 0x3000u + g, __ATOMIC_RELAXED);
-  for (u32 g = (page ? page - 1 : 0) >> 6; g <= (last ? last - 1 : 0) >> 6; ++g)
-    set &= __atomic_load_n(groups + 0x3800u + g, __ATOMIC_RELAXED);
-  if (page < 0x1000u)
-    for (u32 g = page >> 6; g <= std::min<u32>(last, 0xFFFu) >> 6; ++g)
-      set &= __atomic_load_n(groups + 0x1FC0u + g, __ATOMIC_RELAXED);
-  if (!set)
-    return false;
-  const u32 since = u32(proven);
-  bool older = true;
-  for (u32 s = page >> 8; s <= last >> 8; ++s)
-    older &= __atomic_load_n(&g_page_serial_super[s], __ATOMIC_RELAXED) < since;
-  if (older)
-    return true;
-  for (u32 g = page >> 4; g <= last >> 4; ++g)
-    if (__atomic_load_n(&g_page_serial_group[g], __ATOMIC_RELAXED) >= since)
-      return false;
-  return true;
-}
-[[gnu::always_inline]] inline bool PagesCleanShort(const u8 *data, size_t bytes, uint64_t proven) {
-  if (!g_gtav_keys.cards)
-    return PagesCleanImpl(data, bytes, proven);
-  if (!CardGroupsProve(data, bytes, proven)) {
-    ++g_cards_short_passed_on;
-    return PagesCleanImpl(data, bytes, proven);
-  }
-  ++g_cards_short_proven;
-  if (g_gtav_keys.cards_verify && !PagesCleanImpl(data, bytes, proven)) [[unlikely]] {
-    ++g_cards_short_differ;
-    static uint32_t logged = 0;
-    if (logged++ < 16)
-      RGPU_WARN("gtav_renut_cards_short_verify: physical {:08X}, {} bytes: proven by the groups, not by the whole check",
-                PhysicalOf(data), bytes);
-    return false;
-  }
-  return true;
-}
-std::string CardsShortReport() {
-  return fmt::format("card ranges (gtav_renut_cards_short): {} proven by the short pass, {} gone through; verify: {} differ",
-                     std::exchange(g_cards_short_proven, 0), std::exchange(g_cards_short_passed_on, 0),
-                     std::exchange(g_cards_short_differ, 0));
-}
 bool PagesClean(const u8 *data, size_t bytes, uint64_t proven) {
   // pgr4-nx (A/B 557): the census' switch from its byte of the table (FastDrawLocked stored it in g_cards_census at
   // every draw; the table has it once a fast draw asked SteadyCensusOn this half: a diagnostic's timer only).
-  const bool timed = g_cards_census || (banjo::renut_gpu::g_ab_off_plain != 557 &&
-                                        ::banjo::renut_gpu::g_draw_switches.v[::banjo::renut_gpu::kDsSteadyCensusOn] == 2);
-  const uint64_t t0 = timed ? CardTicks() : 0;
-  const bool clean = PagesCleanShort(data, bytes, proven);
-  if (timed) [[unlikely]] {
-    ++g_cards_census_calls;
-    g_cards_census_pages += (bytes + 4095) >> 12;
-    g_cards_census_ticks += CardTicks() - t0;
-  }
+  if (!g_cards_census && !(banjo::renut_gpu::g_ab_off_plain != 557 &&
+                           ::banjo::renut_gpu::g_draw_switches.v[::banjo::renut_gpu::kDsSteadyCensusOn] == 2)) [[likely]]
+    return PagesCleanImpl(data, bytes, proven);
+  const uint64_t t0 = CardTicks();
+  const bool clean = PagesCleanImpl(data, bytes, proven);
+  const uint64_t t1 = CardTicks();
+  ++g_cards_census_calls;
+  g_cards_census_pages += (bytes + 4095) >> 12;
+  g_cards_census_ticks += t1 - t0;
   return clean;
 }
 bool PagesCleanImpl(const u8 *data, size_t bytes, uint64_t proven) {
@@ -4116,7 +4056,15 @@ bool GatherTargets(const GuestDevice &device, Targets &t) {
   ReadResolveTargets(device.Bytes(0), words);
   return GatherTargetsWords(words, t);
 }
+uint64_t g_targets_after_empty_rt0 = 0;
+uint64_t g_targets_unmade = 0;
 bool GatherTargetsWords(const u32 *words, Targets &t) {
+  if (!words[0] && (words[1] | words[2] | words[3])) [[unlikely]] {
+    static uint32_t logged = 0;
+    if (++g_targets_after_empty_rt0 && LogLimited(logged, 8))
+      RGPU_WARN("Draw binds no RT0 but later targets ({:08X} {:08X} {:08X}, depth {:08X}): only RT0 onwards are bound",
+                words[1], words[2], words[3], words[4]);
+  }
   for (u32 i = 0; i < d3d::kMaxRenderTargets; ++i) {
     const u32 va = words[i];
     if (!va)
@@ -9376,6 +9324,7 @@ void TrackIndices(const IndexKey &key, u32 lo, u32 max_index) {
   g_stream_cache_bytes += bytes;
 }
 
+u32 g_geometry_why = 0;
 bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &g) {
   const bool expand = call.primitive == kTriangleFan || call.primitive == kQuadList;
 
@@ -9395,14 +9344,18 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
       src = call.up_indices + size_t(call.start_index) * (is32 ? 4 : 2);
     } else {
       const auto *ib = GuestPtr<const d3d::IndexBuffer>(device.U32(d3d::kDeviceOffsetIndexBuffer));
-      if (!ib)
+      if (!ib) {
+        g_geometry_why = 1;
         return false;
+      }
       const u32 common = ib->resource.Common;
       is32 = (common & d3d::kIndexBufferCommon32Bit) != 0;
       endian = d3d::IndexBufferEndian(common);
       const u8 *base = AddressPtr(ib->Address);
-      if (!base)
+      if (!base) {
+        g_geometry_why = 2;
         return false;
+      }
       src = base + size_t(call.start_index) * (is32 ? 4 : 2);
       // Draw*IndexedPrimitiveUP indices are the game's own memory, only valid
       // during the call; these are an index buffer's.
@@ -9415,15 +9368,21 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
     u32 hi = 0;
     if (!is32 && !expand) {
       // banjo-nx (2026-10-23, batch 6): read and ranged in one NEON pass (ReadIndices16WithRange).
-      if (!ReadIndices16WithRange(src, call.count, endian, lo, hi))
+      if (!ReadIndices16WithRange(src, call.count, endian, lo, hi)) {
+        g_geometry_why = 3;
         return false;
+      }
     } else {
-      if (!ReadIndices(src, call.count, is32, endian))
+      if (!ReadIndices(src, call.count, is32, endian)) {
+        g_geometry_why = 3;
         return false;
+      }
       if (expand)
         ExpandIndices(call.primitive);
-      if (g_indices.empty())
+      if (g_indices.empty()) {
+        g_geometry_why = 4;
         return false;
+      }
       lo = UINT32_MAX;
       for (u32 index : g_indices) {
         lo = std::min(lo, index);
@@ -9446,17 +9405,23 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
         lo = std::min(lo, index);
         hi = std::max(hi, index);
       }
-      if (lo == UINT32_MAX)
+      if (lo == UINT32_MAX) {
+        g_geometry_why = 5;
         return false;  // markers only: nothing to draw
+      }
     }
-    if (hi - lo >= kMaxDrawVertices)
+    if (hi - lo >= kMaxDrawVertices) {
+      g_geometry_why = 6;
       return false;
+    }
     g.first_vertex = u32(int64_t(call.base_vertex) + lo);
     g.vertex_range = hi - lo + 1;
     max_index = hi - lo;
   } else {
-    if (!call.count || call.count > kMaxDrawVertices)
+    if (!call.count || call.count > kMaxDrawVertices) {
+      g_geometry_why = 7;
       return false;
+    }
     g.first_vertex = call.start_vertex;
     g.vertex_range = call.count;
     // bangaio-nx (2026-10-29, banjo_renut_quad_indices): a quad list's indices from the buffer made once. Under 4
@@ -9475,8 +9440,10 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
       for (u32 i = 0; i < call.count; ++i)
         g_indices[i] = i;
       ExpandIndices(call.primitive);
-      if (g_indices.empty())
+      if (g_indices.empty()) {
+        g_geometry_why = 4;
         return false;
+      }
       max_index = call.count - 1;
     } else {
       g.vertex_count = call.count;
@@ -9492,8 +9459,10 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
     const bool wide = max_index > 0xFFFE;
     const u32 bytes = u32(g_indices.size()) * (wide ? 4 : 2);
     UploadAllocation alloc = Video::UploadsLocked().Allocate(bytes, 16);
-    if (!alloc)
+    if (!alloc) {
+      g_geometry_why = 8;
       return false;
+    }
     // rr6-nx (2026-11-03, rr6_strip_markers): each marker becomes lo + the host marker, so the rebase below (index - lo, in
     // u32, then narrowed) leaves the host format's marker: 0xFFFF for 16-bit host indices (never a vertex: max_index is below
     // it); for 32-bit ones 0xFFFFFFFF, except on D3D12, whose cut value is 0xFFFF for every width. The cached copy
@@ -18388,9 +18357,6 @@ inline void FastRenderState(const d3d::Device &dev, const u32 *booleans, u32 out
 // thread at 40-80 ms a frame while ~180 variants arrived). It now also holds renut_provisional_keep_ms. The pixels are
 // the same (the generic variant draws what its own does, at more GPU time), so only the swap to its own is up to that
 // late; a new generation (a pipeline released) still ends every answer at once.
-REXCVAR_DEFINE_BOOL(gtav_renut_pipeline_ways, true, "GTAV/Renut",
-                    "The fast path's pipeline cache in sets of four entries, the one used longest ago (in frames) given "
-                    "up, not two. The same pipelines, fewer keys made again. false: two");
 REXCVAR_DEFINE_INT32(renut_provisional_keep_ms, 250, "Renut",
                      "Renut's renderer: a draw whose own shader variant is still being built keeps the generic one this "
                      "many milliseconds before its pipeline is looked up again, instead of at every built pipeline. The "
@@ -20758,32 +20724,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     };
     FastPipeline *cp = &g_fast_pipelines[fp_index];
     bool hit = answers(*cp);
-    const bool ways = g_gtav_keys.pipeline_ways;
-    const uint8_t age_now = uint8_t(TextureFrameLocked());
-    if (!hit && ways) {
-      FastPipeline *const set = &g_fast_pipelines[fp_index & ~3u];
-      FastPipeline *given = same_inputs(*cp) || !cp->pipeline ? cp : nullptr;
-      for (u32 w = 1; w < 4 && !hit; ++w) {
-        FastPipeline &e = set[(fp_index + w) & 3u];
-        if (answers(e)) {
-          cp = &e;
-          hit = true;
-        } else if (!given && (same_inputs(e) || !e.pipeline)) {
-          given = &e;
-        }
-      }
-      if (!hit) {
-        if (!given) {
-          given = cp;
-          for (u32 w = 1; w < 4; ++w) {
-            FastPipeline &e = set[(fp_index + w) & 3u];
-            if (uint8_t(age_now - e.stamp) > uint8_t(age_now - given->stamp))
-              given = &e;
-          }
-        }
-        cp = given;
-      }
-    } else if (!hit && ::banjo::renut_gpu::DrawSwitchValue(::banjo::renut_gpu::kDsHbPipelineTwoWay, [] {  // pgr4-nx (A/B 548)
+    if (!hit && ::banjo::renut_gpu::DrawSwitchValue(::banjo::renut_gpu::kDsHbPipelineTwoWay, [] {  // pgr4-nx (A/B 548)
           return ::renut::gpu::host_batch::On(::renut::gpu::host_batch::kPipelineTwoWay);
         })) {
       FastPipeline &other = g_fast_pipelines[fp_index ^ 1u];
@@ -20797,7 +20738,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       }
     }
     FastPipeline &c = *cp;
-    c.stamp = ways ? age_now : ++g_fast_pipeline_stamp;
+    c.stamp = ++g_fast_pipeline_stamp;
     if (spec_stamps && (hit || same_inputs(c))) {  // pgr4-nx (A/B 559): the spec part agrees with this keep's answers
       c.spec_keep = &sk;
       c.spec_gen = sk.answers_gen;
@@ -21564,6 +21505,18 @@ enum DropReason : uint32_t {
   kDropShaderRecord, kDropHostShader, kDropTargets, kDropGeometry, kDropStreams, kDropAllocation, kDropPipeline, kDropCount
 };
 uint64_t g_dropped_draws[kDropCount] = {};
+constexpr u32 kGeometryWhys = 10;
+uint64_t g_geometry_whys[kGeometryWhys] = {};
+void NoteGeometryDropLocked(const GuestDevice &device, const DrawCall &call, uint64_t vs_hash, uint64_t ps_hash) {
+  const u32 why = call.tessellation ? 9 : std::min(g_geometry_why, kGeometryWhys - 1);
+  static uint32_t logged[kGeometryWhys] = {};
+  if (++g_geometry_whys[why] && LogLimited(logged[why], 6))
+    RGPU_WARN("Draw dropped: geometry, case {} (primitive {}, {}, count {}, start vertex {}, start index {}, base vertex {}, "
+              "index buffer {:08X}, immediate {}{}, VS {:016X}, PS {:016X})",
+              why, call.primitive, call.indexed ? "indexed" : "not indexed", call.count, call.start_vertex, call.start_index,
+              call.base_vertex, device.U32(d3d::kDeviceOffsetIndexBuffer), call.up_vertices ? "vertices" : "none",
+              call.up_indices ? " and indices" : "", vs_hash, ps_hash);
+}
 std::string DroppedDrawsReport() {
   uint64_t all = 0;
   for (const uint64_t n : g_dropped_draws)
@@ -21576,7 +21529,20 @@ std::string DroppedDrawsReport() {
                                 g_dropped_draws[kDropTargets], g_dropped_draws[kDropGeometry],
                                 g_dropped_draws[kDropStreams], g_dropped_draws[kDropAllocation],
                                 g_dropped_draws[kDropPipeline]);
+  if (g_dropped_draws[kDropTargets])
+    out += fmt::format("; no targets with a target or depth set but no host surface for it: {}", g_targets_unmade);
+  if (g_targets_after_empty_rt0)
+    out += fmt::format("; {} draws with targets after an empty RT0", g_targets_after_empty_rt0);
+  g_targets_after_empty_rt0 = 0;
+  g_targets_unmade = 0;
+  if (g_dropped_draws[kDropGeometry]) {
+    out += "; geometry by case:";
+    for (u32 i = 0; i < kGeometryWhys; ++i)
+      if (g_geometry_whys[i])
+        out += fmt::format(" {}:{}", i, g_geometry_whys[i]);
+  }
   std::fill(std::begin(g_dropped_draws), std::end(g_dropped_draws), uint64_t(0));
+  std::fill(std::begin(g_geometry_whys), std::end(g_geometry_whys), uint64_t(0));
   return out;
 }
 
@@ -24448,11 +24414,13 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   } else {
     if (!GatherTargets(device, targets)) {
       ++g_dropped_draws[kDropTargets];
+      if (device.U32(d3d::kDeviceOffsetRenderTargets) | device.U32(d3d::kDeviceOffsetDepthStencil))
+        ++g_targets_unmade;
       static uint32_t no_targets_logged = 0;
       if (LogLimited(no_targets_logged, 8))
-        RGPU_WARN("Draw dropped: no render target or depth surface (RT0 {:08X}, depth {:08X}, {}, VS {:016X})",
+        RGPU_WARN("Draw dropped: no render target or depth surface (RT0 {:08X}, depth {:08X}, {}, VS {:016X}, PS {:016X})",
                   device.U32(d3d::kDeviceOffsetRenderTargets), device.U32(d3d::kDeviceOffsetDepthStencil),
-                  replay ? "replayed" : "immediate", vs->hash);
+                  replay ? "replayed" : "immediate", vs->hash, ps ? ps->hash : 0);
       g_targets_reuse.seq = 0;
       return false;
     }
@@ -24892,9 +24860,11 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       VerifyWholeGeometry(device, call, *vs, shader_strides, declaration->layout, geometry, whole_copies);
   } else {
     ++g_range_draws;
+    g_geometry_why = 0;
     if (call.tessellation ? !PrepareTessellation(device, call, geometry, tessellation)
                           : !PrepareGeometry(device, call, geometry)) {
       ++g_dropped_draws[kDropGeometry];
+      NoteGeometryDropLocked(device, call, vs->hash, ps ? ps->hash : 0);
       return false;
     }
   }
@@ -25861,6 +25831,24 @@ bool ByteReadbackShape(const HostTexture *d) {
 bool ByteReadbackDestination(const HostTexture *d) {
   return d && d->texture && ByteReadbackShape(d) && !d->handed_from && !d->held_current;
 }
+struct ByteReadbackLayout {
+  u32 pitch, swap;
+  bool tiled;
+  ByteReadbackLayout(u32 desc0, u32 desc1, u32 width) {
+    static constexpr u32 kSwap[4] = {0, 1, 3, 2};
+    pitch = std::max<u32>(((desc0 >> 22) & 0x1FFu) * 32u, width);
+    swap = kSwap[(desc1 >> 6) & 3u];
+    tiled = (desc0 >> 31) != 0;
+  }
+  u32 At(u32 x, u32 y) const { return (tiled ? TiledOffset2D(x, y, pitch, 0) : y * pitch + x) ^ swap; }
+  u32 Span(u32 width, u32 height) const {
+    u32 span = 0;
+    for (u32 y = 0; y < height; ++y)
+      for (u32 x = 0; x < width; ++x)
+        span = std::max(span, At(x, y) + 1);
+    return span;
+  }
+};
 void QueueByteReadbackLocked(VideoState &s, HostTexture *dest) {
   std::vector<ByteReadback> &list = g_byte_readbacks[s.frame];
   const u32 guest_pa = dest->base_page << 12;
@@ -25931,7 +25919,6 @@ u8 ByteReadbackTexel(const ByteReadback &r, const u8 *texel) {
   return texel[r.texel_bytes == 4 ? r.channel : 0];
 }
 void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
-  static constexpr u32 kSwap[4] = {0, 1, 3, 2};
   u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
   u32 &cpu_writes = g_byte_readback_cpu_writes[r.guest_pa];
   if (r.cpu_writes != cpu_writes)
@@ -25939,15 +25926,12 @@ void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
   std::vector<u8> &shadow = g_byte_readback_shadows[r.guest_pa];
   if (!shadow.empty() && std::memcmp(guest, shadow.data(), shadow.size()) != 0) {
     g_byte_readback_cpu_written.insert(r.guest_pa);
-    g_byte_readback_shadows.erase(r.guest_pa);
     ++cpu_writes;
     ++g_texture_epoch;
     BumpTexturePage(r.guest_pa >> 12);
     return;
   }
-  const u32 pitch = std::max<u32>(((r.desc0 >> 22) & 0x1FFu) * 32u, r.width);
-  const bool tiled = (r.desc0 >> 31) != 0;
-  const u32 swap = kSwap[(r.desc1 >> 6) & 3u];
+  const ByteReadbackLayout layout(r.desc0, r.desc1, r.width);
   u32 span = 0, lit = 0;
   const bool rows = REXCVAR_GET(gtav_renut_readback_rows);
   alignas(64) u8 copied[kByteReadbackRow];
@@ -25956,7 +25940,7 @@ void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
     if (rows)
       row = ReadbackRow(row, copied, size_t(r.width) * r.texel_bytes);
     for (u32 x = 0; x < r.width; ++x) {
-      const u32 at = (tiled ? TiledOffset2D(x, y, pitch, 0) : y * pitch + x) ^ swap;
+      const u32 at = layout.At(x, y);
       const u8 v = ByteReadbackTexel(r, row + x * r.texel_bytes);
       guest[at] = v;
       span = std::max(span, at + 1);
@@ -25967,7 +25951,7 @@ void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
   if (g_byte_readbacks_done++ < 4 || (g_byte_readbacks_done & 0x3FF) == 0)
     RGPU_INFO("[renut] 8-bit resolve readback {}: {}x{} to guest {:08X} ({}, pitch {}, {} bytes a texel), {} texels "
               "not zero (renut_resolve_readback_r8)", g_byte_readbacks_done, r.width, r.height, r.guest_pa,
-              tiled ? "tiled" : "linear", pitch, r.texel_bytes, lit);
+              layout.tiled ? "tiled" : "linear", layout.pitch, r.texel_bytes, lit);
 }
 void CompleteByteReadbacksLocked(uint32_t slot) {
   std::vector<ByteReadback> &list = g_byte_readbacks[slot];
@@ -26553,21 +26537,29 @@ void CompleteMemExportsLocked(uint32_t slot) {
 } // namespace detail
 
 bool ResolveReadbackOverwrittenLocked(u32 guest_pa) {
-  bool written = detail::g_byte_readback_cpu_written.erase(guest_pa) != 0;
   auto it = detail::g_byte_readback_shadows.find(guest_pa);
-  if (!written && it != detail::g_byte_readback_shadows.end() &&
-      std::memcmp(GuestPhysicalPtr<u8>(guest_pa), it->second.data(), it->second.size()) != 0) {
-    detail::g_byte_readback_shadows.erase(it);
-    ++detail::g_byte_readback_cpu_writes[guest_pa];
-    written = true;
-  }
-  if (!written)
+  if (it == detail::g_byte_readback_shadows.end())
     return false;
+  const u8 *guest = GuestPhysicalPtr<u8>(guest_pa);
+  const bool flagged = detail::g_byte_readback_cpu_written.erase(guest_pa) != 0;
+  if (!flagged && std::memcmp(guest, it->second.data(), it->second.size()) == 0)
+    return false;
+  ++detail::g_byte_readback_cpu_writes[guest_pa];
+  it->second.assign(guest, guest + it->second.size());
   static uint64_t logged = 0;
   if (logged++ < 8)
     RGPU_INFO("[renut] 8-bit resolve destination at {:08X}: the CPU wrote its memory, read from there again "
               "(renut_resolve_readback_r8)", guest_pa);
   return true;
+}
+
+void NoteByteReadbackSourceLocked(const HostTexture &t) {
+  if (!detail::ByteReadbackShape(&t))
+    return;
+  const u32 guest_pa = t.base_page << 12;
+  const u8 *guest = GuestPhysicalPtr<u8>(guest_pa);
+  const detail::ByteReadbackLayout layout(t.desc[0], t.desc[1], t.width);
+  detail::g_byte_readback_shadows[guest_pa].assign(guest, guest + layout.Span(t.width, t.height));
 }
 
 // banjo-nx (2026-10-26, banjo_renut_diag_unleashed_census): see draw.h.
@@ -26958,7 +26950,7 @@ std::string WholeBuffersReport() {
               : std::string()) +
          SpecCensusReport() + PersistentVerifyReport() + KindWhyReport() + RangeCensusReport() + SteadyCensusReport() +
          "\n" + TargetPeersReport() + "; " + detail::ReadbackRowsReport() +
-         "; " + CardsShortReport() + "; " + SpecSlotsReport() + "; " + FillHotReport();
+         "; " + SpecSlotsReport() + "; " + FillHotReport();
 }
 
 std::string RepeatCensusReport() {
@@ -32169,9 +32161,6 @@ void RefreshGtavRenderKeysLocked() {
   k.fill_verify = k.fill && REXCVAR_GET(gtav_renut_fill_hot_verify);
   k.spec_slots = REXCVAR_GET(gtav_renut_spec_slots);
   k.spec_slots_verify = k.spec_slots && REXCVAR_GET(gtav_renut_spec_slots_verify);
-  k.pipeline_ways = REXCVAR_GET(gtav_renut_pipeline_ways);
-  k.cards = REXCVAR_GET(gtav_renut_cards_short) && CardGroupsOn() && !banjo::renut_gpu::StoreCardsVerifyOn();
-  k.cards_verify = k.cards && REXCVAR_GET(gtav_renut_cards_short_verify);
 }
 
 uint64_t CardsInterval() {

@@ -1143,6 +1143,7 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
       ++g_zero_marked;
   }
   banjo::renut_gpu::NoteWorkloadTexUpload(total_upload_bytes);  // deadpool-nx (deadpool_switch_profiler_counters)
+  NoteByteReadbackSourceLocked(t);
   return true;
 }
 

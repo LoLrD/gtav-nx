@@ -442,6 +442,7 @@ std::string DepthWordsCensusReport();
 // its words): its resolves are drawn from now on, and a resolve left out is drawn now.
 void DepthResolveReadLocked(HostTexture &dest, int path = 0);  // path: 0 slot, 1 alias, 2 words (the log)
 bool ResolveReadbackOverwrittenLocked(u32 guest_pa);
+void NoteByteReadbackSourceLocked(const HostTexture &t);
 
 void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *source_rect,
                         u32 dest_texture_va, const d3d::TextureFetchConstant *dest_format,

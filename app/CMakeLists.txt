@@ -463,9 +463,11 @@ set(RENUT_SOURCES
     src/gtav/gtav_cheats.cpp
     src/gtav/gtav_cutscene_audio_watch.cpp
     src/gtav/gtav_density.cpp
+    src/gtav/gtav_mip_chain.cpp
     src/gtav/gtav_native_rewrites.cpp
     src/gtav/gtav_pool_list_lock.cpp
     src/gtav/gtav_render_rates.cpp
+    src/gtav/gtav_scene_lists.cpp
     src/gtav/gtav_script_native.cpp
     src/gtav/gtav_traversal_polls.cpp
     src/gtav/gtav_work_budgets.cpp
