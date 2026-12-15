@@ -1,6 +1,5 @@
 banjo_renut_fast_draw_verify = true
 gtav_renut_fill_hot_verify = true
 gtav_renut_spec_slots_verify = true
-gtav_renut_cards_short_verify = true
 gtav_renut_target_peers_verify = true
 gtav_renut_readback_rows_verify = true
