@@ -797,6 +797,8 @@ bool WholeHash3D(const TextureFetch &fetch, const HostTexture &t) {
   return on && fetch.Dimension() == TextureDimension::Tex3D && !t.gpu_written && t.mip_levels == 1;
 }
 
+uint64_t CardsVerifyHash(const TextureFetch &fetch, const HostTexture &t, uint64_t hash);
+
 // The content check's hash (SampleHash of a tiled texture, ContentHash of a linear one), or the last one taken when
 // the cards prove the bytes unchanged since: then the bytes are those hashed, and so would the hash be.
 uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
@@ -827,6 +829,8 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
       t.lock_whole_known = true;
       t.last_hash = hash;
       t.hash_interval = cards ? CardsInterval() : UINT64_MAX;
+      if (cards && banjo::renut_gpu::StoreCardsVerifyOn())
+        t.cards_verify_hash = CardsVerifyHash(fetch, t, hash);
       const uint64_t n = g_lock_checks[0] + g_lock_checks[1];
       if ((n & (n - 1)) == 0 || (n & 0xFFFu) == 0)
         RGPU_INFO("[renut] texture checks after a CPU lock (renut_lock_whole_hash): {} with the bytes as at the last "
@@ -851,7 +855,8 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
     }
     if (banjo::renut_gpu::StoreCardsVerifyOn()) {
       const uint64_t hash = sampled ? SampleHash(fetch, t) : ContentHash(fetch, t);
-      if (hash != t.last_hash) {
+      const uint64_t verify = CardsVerifyHash(fetch, t, hash);
+      if (verify != t.cards_verify_hash) {
         static uint32_t logged = 0;
         if (logged++ < 32)
           RGPU_WARN("[cards] texture {:08X} (physical {:08X}, {} bytes) changed under clean cards: a writer of guest "
@@ -859,6 +864,7 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
                     t.guest_va, t.sample_pages[0] << 12, bytes);
         banjo::renut_gpu::CountTextureCards(bytes, 3);
         t.last_hash = hash;
+        t.cards_verify_hash = verify;
         return hash;
       }
     }
@@ -871,6 +877,8 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
   t.hash_interval = cards ? CardsInterval() : UINT64_MAX;
   if (cards)
     banjo::renut_gpu::CountTextureCards(0, 1);
+  if (cards && banjo::renut_gpu::StoreCardsVerifyOn())
+    t.cards_verify_hash = CardsVerifyHash(fetch, t, hash);
   return hash;
 }
 
@@ -953,6 +961,45 @@ void ReadLevel(const TextureFormatInfo &info, const TextureFetch &fetch, const L
   }
 }
 
+
+uint64_t CardsVerifyHash(const TextureFetch &fetch, const HostTexture &t, uint64_t hash) {
+  constexpr uint32_t kTexelBytes = 16 * 1024;
+  TextureFormatInfo info = t.info;
+  info.conversion = TexelConversion::Copy;
+  info.host_block_bytes = info.guest_block_bytes;
+  info.decoded_blocks = false;
+  u32 block_width, block_height;
+  FormatBlockSize(fetch.Format(), block_width, block_height);
+  const bool is_3d = fetch.Dimension() == TextureDimension::Tex3D;
+  const uint32_t slices = is_3d ? 1 : t.depth;
+  const uint32_t bs = info.block_size;
+  thread_local std::vector<uint8_t> t_texels(kTexelBytes);
+  uint32_t at = 0;
+  for (uint32_t level = 0; level < t.mip_levels; ++level) {
+    const TextureLevelLayout layout = GetTextureLevelLayout(fetch, level);
+    if (!layout.page)
+      continue;
+    const uint32_t blocks_w = (std::max(1u, t.width >> level) + bs - 1) / bs;
+    const uint32_t blocks_h = (std::max(1u, t.height >> level) + bs - 1) / bs;
+    const uint32_t d = is_3d ? std::max(1u, t.depth >> level) : 1;
+    const uint32_t row = blocks_w * info.guest_block_bytes;
+    const uint64_t level_bytes = uint64_t(row) * blocks_h * d;
+    if (at + level_bytes * slices > kTexelBytes)
+      return hash;
+    LevelSource src;
+    src.pitch_blocks = layout.pitch_texels / block_width;
+    src.height_blocks = layout.height / block_height;
+    src.x_blocks = layout.tail_x_blocks;
+    src.y_blocks = layout.tail_y_blocks;
+    src.z_offset = layout.tail_z;
+    for (uint32_t slice = 0; slice < slices; ++slice) {
+      src.base = GuestPhysicalPtr<const uint8_t>((layout.page << 12) + layout.offset + slice * layout.slice_bytes);
+      ReadLevel(info, fetch, src, blocks_w, blocks_h, d, t_texels.data() + at, row, row * blocks_h);
+      at += uint32_t(level_bytes);
+    }
+  }
+  return banjo::renut_gpu::ContentHash64(t_texels.data(), at);
+}
 
 // Port 171 (from fnxf_xiii, its notes of 2026-10-28 and 11-05; banjo_renut_untile_helpers): a large level untiled by
 // the render thread and two helpers (cores 0 and 2, the render thread's priority), in twelve bands taken in turn.
@@ -2505,6 +2552,7 @@ bool TakeParkedLocked(u32 va, std::unique_ptr<HostTexture> &slot, const u32 desc
     HostTexture &now = *slot;
     // The content check's state is the texture's now (the cards' interval of the hash just taken).
     back->last_hash = now.last_hash;
+    back->cards_verify_hash = now.cards_verify_hash;
     back->hash_interval = now.hash_interval;
     back->content_hash = hash;
     back->uploaded = true;
