@@ -1243,8 +1243,8 @@ inline uintptr_t ThreadKey() {  // pgr3-nx: this thread's, at least 64 bytes ali
 #if defined(__SWITCH__) && defined(__aarch64__)
   return ThreadRegion();
 #else
-  alignas(64) static thread_local char key;
-  return reinterpret_cast<uintptr_t>(&key);
+  static thread_local char key[128];
+  return (reinterpret_cast<uintptr_t>(key) + 63) & ~uintptr_t(63);
 #endif
 }
 inline bool RingRunOwnerIsMe() {
