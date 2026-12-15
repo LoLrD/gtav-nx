@@ -605,6 +605,12 @@ if(BANJO_RENUT_RENDERER)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/banjo_renut_gpu.cmake")
 endif()
 
+enable_language(C)
+add_library(gtav_xmem_lzx STATIC src/gtav/xmem_lzx.c)
+target_include_directories(gtav_xmem_lzx PRIVATE "${REXSDK_DIR}/thirdparty/libmspack/libmspack/mspack")
+target_compile_options(gtav_xmem_lzx PRIVATE -w)
+target_link_libraries(renut PRIVATE gtav_xmem_lzx)
+
 # dmc_devil-nx (DMC-12; its docs/dmc_devil-notes.md: "app/CMakeLists.txt omitted renut_NTJobCode from -ffp-contract=off
 # -fno-strict-aliasing -fno-math-errno, triggering strict-aliasing UB (700+ GCC 16 warnings) and FMA contraction in
 # sub_880103E0 (MorphTargetBlending) and sub_88011240 (CPUSkinningJob)"): a game's other modules (a library per
