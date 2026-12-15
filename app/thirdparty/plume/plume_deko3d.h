@@ -1640,6 +1640,11 @@ namespace plume {
         // sasrt-nx (2026-11-08, sasrt_gpu_read_wait_tracked): a move into a read layout waits only for a texture written
         // since the last fragment wait (Deko3DTexture::writtenWaitEpoch) or one whose cache drop is due.
         bool trackedReadWait = false;
+        // Port 774 (2026-12-14, from edge_of_time_nx 1.0.0, which has it from StevensND/nfsmw-nx; eot_deko3d_command_slack):
+        // 256 bytes at the end of each block of command memory that deko3d is not told about. deko3d 0.5.0's
+        // dkCmdBufBindVtxBuffers reserves 5 words a stream and writes 6: a bind that met the end of a block wrote up to 60
+        // bytes past it, into other memory, and the GPU was told to run them.
+        bool commandSlack = true;
         // sasrt-nx (2026-11-08, sasrt_deko3d_diag_barriers): count the barriers emitted by their causes
         // (Deko3DStats::barrierWhy, Deko3DBarrierWhy). A diagnostic: one array add per barrier.
         bool diagBarriers = false;

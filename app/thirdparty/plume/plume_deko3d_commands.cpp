@@ -113,6 +113,7 @@ namespace plume {
     static constexpr uint32_t TexSizeUboSlot = 3;  // banjo-nx (2026-10-19, txq)
     static constexpr uint32_t AddressWindowSlot = 15;
     static constexpr uint32_t CommandBlockSize = 1u << 20;
+    static constexpr uint32_t CommandBlockSlack = 256;  // port 774 (Deko3DOptions::commandSlack); 60 bytes are needed
     static constexpr uint32_t TransientBlockSize = 256u << 10;
     static const DkStage GraphicsStages[3] = {DkStage_Vertex, DkStage_Geometry, DkStage_Fragment};
     // Debug builds: the first operations of each kind, logged (what the frame is made of).
@@ -157,7 +158,10 @@ namespace plume {
     static bool g_cachedCommandsBad = false;
 
     void Deko3DCommandList::addMemory(size_t minimum) {
-        const uint32_t want = alignUp(uint32_t(std::max<size_t>(minimum, CommandBlockSize)), DK_MEMBLOCK_ALIGNMENT);
+        // Port 774 (edge_of_time_nx, nfsmw-nx; Deko3DOptions::commandSlack): deko3d is told 256 bytes less than a block
+        // holds, for the words its vertex buffer bind writes past what it reserved.
+        const uint32_t slack = Deko3DGetOptions().commandSlack ? CommandBlockSlack : 0;
+        const uint32_t want = alignUp(uint32_t(std::max<size_t>(minimum + slack, CommandBlockSize)), DK_MEMBLOCK_ALIGNMENT);
         if (cachedList) {
             if (cachedChunk)
                 cachedWritten.push_back({cachedChunk, Deko3DCmdPos(cmd)});  // the block deko3d leaves, as written
@@ -172,7 +176,7 @@ namespace plume {
                 GetDeko3DStats().commandBytes += want;
             }
             DkMemBlock block = memoryCached[memoryCachedUsed].first;
-            dkCmdBufAddMemory(cmd, block, 0, memoryCached[memoryCachedUsed].second);
+            dkCmdBufAddMemory(cmd, block, 0, memoryCached[memoryCachedUsed].second - slack);
             memoryCachedUsed++;
             cachedChunk = static_cast<uint8_t *>(dkMemBlockGetCpuAddr(block));
             if (Deko3DCmdPos(cmd) == cachedChunk)
@@ -196,7 +200,7 @@ namespace plume {
             memory.push_back({block, want});
             GetDeko3DStats().commandBytes += want;
         }
-        dkCmdBufAddMemory(cmd, memory[memoryUsed].first, 0, memory[memoryUsed].second);
+        dkCmdBufAddMemory(cmd, memory[memoryUsed].first, 0, memory[memoryUsed].second - slack);
         memoryUsed++;
     }
 
