@@ -610,6 +610,12 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     std::string name;
     in >> name;
     DumpScript(base, name);
+  } else if (cmd == "loadscript") {
+    std::string name;
+    in >> name;
+    Call(ctx, base, sub_82D28BB8, {ScratchString(ctx, base, name)});
+    REXLOG_INFO("[controls] loadscript {}: loaded {}", name,
+                Call(ctx, base, sub_82D28BD8, {ScratchString(ctx, base, name)}) & 0xFF);
   } else if (cmd == "stream" || cmd == "streamchain") {
     g_pending.chain_next.clear();
     in >> g_pending.stream >> g_pending.chain_next;
