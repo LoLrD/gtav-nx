@@ -1,0 +1,125 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+mark pier_off_a
+tp -1850 -1230 13 230
+wait 5
+cam 0 -8
+time 13
+wait 12
+clip pier_off_a 2
+wait 2
+set gtav_mip_chain_slot0 true
+tp 195 -933 31 351
+wait 8
+mark pier_on
+tp -1850 -1230 13 230
+wait 5
+cam 0 -8
+time 13
+wait 12
+clip pier_on 2
+wait 2
+set gtav_mip_chain_slot0 false
+tp 195 -933 31 351
+wait 8
+mark pier_off_b
+tp -1850 -1230 13 230
+wait 5
+cam 0 -8
+time 13
+wait 12
+clip pier_off_b 2
+wait 2
+mark lake_off_a
+tp 1747 3273 41.3 330
+wait 5
+cam 0 -2
+time 13
+wait 12
+clip lake_off_a 2
+wait 2
+set gtav_mip_chain_slot0 true
+tp 195 -933 31 351
+wait 8
+mark lake_on
+tp 1747 3273 41.3 330
+wait 5
+cam 0 -2
+time 13
+wait 12
+clip lake_on 2
+wait 2
+set gtav_mip_chain_slot0 false
+tp 195 -933 31 351
+wait 8
+mark lake_off_b
+tp 1747 3273 41.3 330
+wait 5
+cam 0 -2
+time 13
+wait 12
+clip lake_off_b 2
+wait 2
+set gtav_mip_chain_slot0 false
+tp 195 -933 31 351
+wait 8
+mark pan_off
+tp -1850 -1230 13 230
+wait 5
+cam -40 -8
+time 13
+wait 12
+clip pan_off 30
+wait 1
+cam -30 -8
+wait 1
+cam -20 -8
+wait 1
+cam -10 -8
+wait 1
+cam 0 -8
+wait 1
+cam 10 -8
+wait 1
+cam 20 -8
+wait 1
+cam 30 -8
+wait 1
+cam 40 -8
+wait 3
+set gtav_mip_chain_slot0 true
+tp 195 -933 31 351
+wait 8
+mark pan_on
+tp -1850 -1230 13 230
+wait 5
+cam -40 -8
+time 13
+wait 12
+clip pan_on 30
+wait 1
+cam -30 -8
+wait 1
+cam -20 -8
+wait 1
+cam -10 -8
+wait 1
+cam 0 -8
+wait 1
+cam 10 -8
+wait 1
+cam 20 -8
+wait 1
+cam 30 -8
+wait 1
+cam 40 -8
+wait 3
+mark end
+quit

@@ -4056,7 +4056,15 @@ bool GatherTargets(const GuestDevice &device, Targets &t) {
   ReadResolveTargets(device.Bytes(0), words);
   return GatherTargetsWords(words, t);
 }
+uint64_t g_targets_after_empty_rt0 = 0;
+uint64_t g_targets_unmade = 0;
 bool GatherTargetsWords(const u32 *words, Targets &t) {
+  if (!words[0] && (words[1] | words[2] | words[3])) [[unlikely]] {
+    static uint32_t logged = 0;
+    if (++g_targets_after_empty_rt0 && LogLimited(logged, 8))
+      RGPU_WARN("Draw binds no RT0 but later targets ({:08X} {:08X} {:08X}, depth {:08X}): only RT0 onwards are bound",
+                words[1], words[2], words[3], words[4]);
+  }
   for (u32 i = 0; i < d3d::kMaxRenderTargets; ++i) {
     const u32 va = words[i];
     if (!va)
@@ -9316,6 +9324,7 @@ void TrackIndices(const IndexKey &key, u32 lo, u32 max_index) {
   g_stream_cache_bytes += bytes;
 }
 
+u32 g_geometry_why = 0;
 bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &g) {
   const bool expand = call.primitive == kTriangleFan || call.primitive == kQuadList;
 
@@ -9335,14 +9344,18 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
       src = call.up_indices + size_t(call.start_index) * (is32 ? 4 : 2);
     } else {
       const auto *ib = GuestPtr<const d3d::IndexBuffer>(device.U32(d3d::kDeviceOffsetIndexBuffer));
-      if (!ib)
+      if (!ib) {
+        g_geometry_why = 1;
         return false;
+      }
       const u32 common = ib->resource.Common;
       is32 = (common & d3d::kIndexBufferCommon32Bit) != 0;
       endian = d3d::IndexBufferEndian(common);
       const u8 *base = AddressPtr(ib->Address);
-      if (!base)
+      if (!base) {
+        g_geometry_why = 2;
         return false;
+      }
       src = base + size_t(call.start_index) * (is32 ? 4 : 2);
       // Draw*IndexedPrimitiveUP indices are the game's own memory, only valid
       // during the call; these are an index buffer's.
@@ -9355,15 +9368,21 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
     u32 hi = 0;
     if (!is32 && !expand) {
       // banjo-nx (2026-10-23, batch 6): read and ranged in one NEON pass (ReadIndices16WithRange).
-      if (!ReadIndices16WithRange(src, call.count, endian, lo, hi))
+      if (!ReadIndices16WithRange(src, call.count, endian, lo, hi)) {
+        g_geometry_why = 3;
         return false;
+      }
     } else {
-      if (!ReadIndices(src, call.count, is32, endian))
+      if (!ReadIndices(src, call.count, is32, endian)) {
+        g_geometry_why = 3;
         return false;
+      }
       if (expand)
         ExpandIndices(call.primitive);
-      if (g_indices.empty())
+      if (g_indices.empty()) {
+        g_geometry_why = 4;
         return false;
+      }
       lo = UINT32_MAX;
       for (u32 index : g_indices) {
         lo = std::min(lo, index);
@@ -9386,17 +9405,23 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
         lo = std::min(lo, index);
         hi = std::max(hi, index);
       }
-      if (lo == UINT32_MAX)
+      if (lo == UINT32_MAX) {
+        g_geometry_why = 5;
         return false;  // markers only: nothing to draw
+      }
     }
-    if (hi - lo >= kMaxDrawVertices)
+    if (hi - lo >= kMaxDrawVertices) {
+      g_geometry_why = 6;
       return false;
+    }
     g.first_vertex = u32(int64_t(call.base_vertex) + lo);
     g.vertex_range = hi - lo + 1;
     max_index = hi - lo;
   } else {
-    if (!call.count || call.count > kMaxDrawVertices)
+    if (!call.count || call.count > kMaxDrawVertices) {
+      g_geometry_why = 7;
       return false;
+    }
     g.first_vertex = call.start_vertex;
     g.vertex_range = call.count;
     // bangaio-nx (2026-10-29, banjo_renut_quad_indices): a quad list's indices from the buffer made once. Under 4
@@ -9415,8 +9440,10 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
       for (u32 i = 0; i < call.count; ++i)
         g_indices[i] = i;
       ExpandIndices(call.primitive);
-      if (g_indices.empty())
+      if (g_indices.empty()) {
+        g_geometry_why = 4;
         return false;
+      }
       max_index = call.count - 1;
     } else {
       g.vertex_count = call.count;
@@ -9432,8 +9459,10 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
     const bool wide = max_index > 0xFFFE;
     const u32 bytes = u32(g_indices.size()) * (wide ? 4 : 2);
     UploadAllocation alloc = Video::UploadsLocked().Allocate(bytes, 16);
-    if (!alloc)
+    if (!alloc) {
+      g_geometry_why = 8;
       return false;
+    }
     // rr6-nx (2026-11-03, rr6_strip_markers): each marker becomes lo + the host marker, so the rebase below (index - lo, in
     // u32, then narrowed) leaves the host format's marker: 0xFFFF for 16-bit host indices (never a vertex: max_index is below
     // it); for 32-bit ones 0xFFFFFFFF, except on D3D12, whose cut value is 0xFFFF for every width. The cached copy
@@ -21476,6 +21505,18 @@ enum DropReason : uint32_t {
   kDropShaderRecord, kDropHostShader, kDropTargets, kDropGeometry, kDropStreams, kDropAllocation, kDropPipeline, kDropCount
 };
 uint64_t g_dropped_draws[kDropCount] = {};
+constexpr u32 kGeometryWhys = 10;
+uint64_t g_geometry_whys[kGeometryWhys] = {};
+void NoteGeometryDropLocked(const GuestDevice &device, const DrawCall &call, uint64_t vs_hash, uint64_t ps_hash) {
+  const u32 why = call.tessellation ? 9 : std::min(g_geometry_why, kGeometryWhys - 1);
+  static uint32_t logged[kGeometryWhys] = {};
+  if (++g_geometry_whys[why] && LogLimited(logged[why], 6))
+    RGPU_WARN("Draw dropped: geometry, case {} (primitive {}, {}, count {}, start vertex {}, start index {}, base vertex {}, "
+              "index buffer {:08X}, immediate {}{}, VS {:016X}, PS {:016X})",
+              why, call.primitive, call.indexed ? "indexed" : "not indexed", call.count, call.start_vertex, call.start_index,
+              call.base_vertex, device.U32(d3d::kDeviceOffsetIndexBuffer), call.up_vertices ? "vertices" : "none",
+              call.up_indices ? " and indices" : "", vs_hash, ps_hash);
+}
 std::string DroppedDrawsReport() {
   uint64_t all = 0;
   for (const uint64_t n : g_dropped_draws)
@@ -21488,7 +21529,20 @@ std::string DroppedDrawsReport() {
                                 g_dropped_draws[kDropTargets], g_dropped_draws[kDropGeometry],
                                 g_dropped_draws[kDropStreams], g_dropped_draws[kDropAllocation],
                                 g_dropped_draws[kDropPipeline]);
+  if (g_dropped_draws[kDropTargets])
+    out += fmt::format("; no targets with a target or depth set but no host surface for it: {}", g_targets_unmade);
+  if (g_targets_after_empty_rt0)
+    out += fmt::format("; {} draws with targets after an empty RT0", g_targets_after_empty_rt0);
+  g_targets_after_empty_rt0 = 0;
+  g_targets_unmade = 0;
+  if (g_dropped_draws[kDropGeometry]) {
+    out += "; geometry by case:";
+    for (u32 i = 0; i < kGeometryWhys; ++i)
+      if (g_geometry_whys[i])
+        out += fmt::format(" {}:{}", i, g_geometry_whys[i]);
+  }
   std::fill(std::begin(g_dropped_draws), std::end(g_dropped_draws), uint64_t(0));
+  std::fill(std::begin(g_geometry_whys), std::end(g_geometry_whys), uint64_t(0));
   return out;
 }
 
@@ -24360,11 +24414,13 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   } else {
     if (!GatherTargets(device, targets)) {
       ++g_dropped_draws[kDropTargets];
+      if (device.U32(d3d::kDeviceOffsetRenderTargets) | device.U32(d3d::kDeviceOffsetDepthStencil))
+        ++g_targets_unmade;
       static uint32_t no_targets_logged = 0;
       if (LogLimited(no_targets_logged, 8))
-        RGPU_WARN("Draw dropped: no render target or depth surface (RT0 {:08X}, depth {:08X}, {}, VS {:016X})",
+        RGPU_WARN("Draw dropped: no render target or depth surface (RT0 {:08X}, depth {:08X}, {}, VS {:016X}, PS {:016X})",
                   device.U32(d3d::kDeviceOffsetRenderTargets), device.U32(d3d::kDeviceOffsetDepthStencil),
-                  replay ? "replayed" : "immediate", vs->hash);
+                  replay ? "replayed" : "immediate", vs->hash, ps ? ps->hash : 0);
       g_targets_reuse.seq = 0;
       return false;
     }
@@ -24804,9 +24860,11 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       VerifyWholeGeometry(device, call, *vs, shader_strides, declaration->layout, geometry, whole_copies);
   } else {
     ++g_range_draws;
+    g_geometry_why = 0;
     if (call.tessellation ? !PrepareTessellation(device, call, geometry, tessellation)
                           : !PrepareGeometry(device, call, geometry)) {
       ++g_dropped_draws[kDropGeometry];
+      NoteGeometryDropLocked(device, call, vs->hash, ps ? ps->hash : 0);
       return false;
     }
   }

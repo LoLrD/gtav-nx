@@ -1,0 +1,100 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+mark city_off_a
+tp 195 -933 31 351
+wait 5
+cam 0 0
+time 13
+wait 12
+set banjo_renut_diag_draw_log_take 1
+wait 2
+clip city_off_a 2
+wait 2
+set gtav_mip_chain_slot0 true
+tp 1747 3273 41.3 180
+wait 8
+mark city_on
+tp 195 -933 31 351
+wait 5
+cam 0 0
+time 13
+wait 12
+set banjo_renut_diag_draw_log_take 2
+wait 2
+clip city_on 2
+wait 2
+set gtav_mip_chain_slot0 false
+tp 1747 3273 41.3 180
+wait 8
+mark city_off_b
+tp 195 -933 31 351
+wait 5
+cam 0 0
+time 13
+wait 12
+clip city_off_b 2
+wait 2
+mark field_off_a
+tp 1747 3273 41.3 180
+wait 5
+cam 0 0
+time 13
+wait 12
+set banjo_renut_diag_draw_log_take 3
+wait 2
+clip field_off_a 2
+wait 2
+set gtav_mip_chain_slot0 true
+tp 195 -933 31 351
+wait 8
+mark field_on
+tp 1747 3273 41.3 180
+wait 5
+cam 0 0
+time 13
+wait 12
+set banjo_renut_diag_draw_log_take 4
+wait 2
+clip field_on 2
+wait 2
+set gtav_mip_chain_slot0 false
+tp 195 -933 31 351
+wait 8
+mark field_off_b
+tp 1747 3273 41.3 180
+wait 5
+cam 0 0
+time 13
+wait 12
+clip field_off_b 2
+wait 2
+mark drive_off
+time 13
+tp 229.5 -980.5 29.5 352
+wait 3
+vehicle BLISTA
+wait 5
+autodrive -1600 -1000 13 18
+wait 10
+clip drive_off 40
+wait 12
+set gtav_mip_chain_slot0 true
+mark drive_on
+time 13
+tp 229.5 -980.5 29.5 352
+wait 3
+vehicle BLISTA
+wait 5
+autodrive -1600 -1000 13 18
+wait 10
+clip drive_on 40
+wait 12
+mark end
+quit
