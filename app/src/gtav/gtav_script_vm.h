@@ -123,7 +123,7 @@ inline uint32_t FloatMod(uint32_t dividend, uint32_t divisor) {
 
 template <class Probe>
 uint32_t Interpret(PPCContext& ctx, uint8_t* const base, const Run& run, Probe& probe, bool after_native) {
-  static const void* const kOps[256] = {
+  const void* const kOps[256] = {
       &&op_nop,          &&op_iadd,          &&op_isub,          &&op_imul,         &&op_idiv,
       &&op_imod,         &&op_inot,          &&op_ineg,          &&op_ieq,          &&op_ine,
       &&op_igt,          &&op_ige,           &&op_ilt,           &&op_ile,          &&op_fadd,
