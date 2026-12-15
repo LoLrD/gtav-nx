@@ -191,7 +191,7 @@ endif()
 if(REXGLUE_PLATFORM_SWITCH AND NOT REXGLUE_SWITCH_NVK)
     target_compile_definitions(banjo_renut_gpu PRIVATE BANJO_SWITCH_NO_VULKAN=1)
 endif()
-target_link_libraries(renut PRIVATE banjo_renut_gpu)
+target_link_libraries(renut PRIVATE banjo_renut_gpu renut_zstd)
 target_compile_definitions(renut PRIVATE BANJO_RENUT_RENDERER=1)
 # katamari-nx (2026-10-30): Renut's hooks at Beautiful Katamari's functions (tools/renut_hook_remap_katamari.py,
 # docs/katamari-notes.md) are registered in this build; OFF compiles them unregistered (banjo_renut_select.h).
