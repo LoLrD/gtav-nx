@@ -22,7 +22,7 @@
 #include <execinfo.h>
 #endif
 
-REXCVAR_DEFINE_BOOL(gtav_mip_chain_slot0, false, "GTAV",
+REXCVAR_DEFINE_BOOL(gtav_mip_chain_slot0, true, "GTAV",
                     "The game's mip chain builder (a render target's vtable +116) draws every level of the target into "
                     "the render target slot it is given and empties the other slots, RT0 among them. The renderer binds "
                     "targets from RT0 on, so a chain into slot 1-3 drew nothing (\"no targets\") and its resolves copied "
