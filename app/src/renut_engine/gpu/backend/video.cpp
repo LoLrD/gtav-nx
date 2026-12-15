@@ -1083,6 +1083,9 @@ public:
 
   // Every range up to 'ticket' (all of them for UINT64_MAX) is clean: those not started are cleaned here, and one the
   // thread is cleaning is waited for. (Tickets are in order: a range up to 'ticket' is queued, being cleaned, or done.)
+  // renut-ultimate (audit, 2026-12-15): two threads may wait at once (the render thread and the command stage): a job one
+  // of them took is in neither the queue nor working_, and the other went on before it was done (a range not clean yet
+  // at its submit). taken_ holds those jobs' tickets, and they are waited for too.
   void Wait(uint64_t ticket) {
     std::unique_lock lock(mutex_);
     if (ticket == UINT64_MAX)
@@ -1091,17 +1094,21 @@ public:
       while (!queue_.empty() && queue_.front().ticket <= ticket) {
         const Job job = queue_.front();
         queue_.pop_front();
+        taken_.push_back(job.ticket);
         lock.unlock();
         Clean(job.range);
         banjo::renut_gpu::CountKickSubmit(2);
         lock.lock();
+        taken_.erase(std::find(taken_.begin(), taken_.end(), job.ticket));
+        if (waiters_)
+          done_cv_.notify_all();
       }
-      if (working_ == 0 || working_ > ticket)
+      if (!BusyLocked(ticket))
         return;
       // sasrt-nx (2026-11-11, port 80, sasrt_ring_cleaner_take_over): the range in progress cleaned here too; every range
       // up to 'ticket' is then clean (the queue's were taken above; a later job of the thread has a later ticket).
       static const bool take_over = REXCVAR_GET(sasrt_ring_cleaner_take_over);
-      if (take_over) {
+      if (take_over && working_ != 0 && working_ <= ticket && !TakenLocked(ticket)) {
         const UploadRing::Range r = working_range_;
         lock.unlock();
         Clean(r);
@@ -1109,7 +1116,9 @@ public:
         return;
       }
       render_thread::WaitScope wait;
-      done_cv_.wait(lock, [&] { return working_ == 0 || working_ > ticket; });
+      ++waiters_;
+      done_cv_.wait(lock, [&] { return !BusyLocked(ticket); });
+      --waiters_;
     }
   }
 
@@ -1118,6 +1127,12 @@ private:
     UploadRing::Range range;
     uint64_t ticket;
   };
+
+  // Whether a waiting thread runs a job up to 'ticket' it took (taken_), and whether anyone runs one.
+  bool TakenLocked(uint64_t ticket) const {
+    return std::any_of(taken_.begin(), taken_.end(), [ticket](uint64_t t) { return t <= ticket; });
+  }
+  bool BusyLocked(uint64_t ticket) const { return (working_ != 0 && working_ <= ticket) || TakenLocked(ticket); }
 
   static void Clean(const UploadRing::Range &r) {
 #if defined(__aarch64__)
@@ -1195,6 +1210,8 @@ private:
   uint64_t last_ticket_ = 0, working_ = 0;  // working_: the ticket of the range being cleaned, 0 for none
   UploadRing::Range working_range_{};        // port 80: the range being cleaned (valid while working_ != 0)
   bool started_ = false;
+  std::vector<uint64_t> taken_;  // the tickets of the jobs waiting threads run now (Wait)
+  uint32_t waiters_ = 0;         // the threads in done_cv_
 };
 
 bool UseRingCleaner() {

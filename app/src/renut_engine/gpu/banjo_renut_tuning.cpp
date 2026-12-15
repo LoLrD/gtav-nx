@@ -1301,6 +1301,9 @@ uint64_t StageThreadTicks() {
 const char *AbName(int target) {
   switch (target) {
   case 1: return "banjo_renut_precise_barriers";
+  // pgr3-nx (2026-12-14): its per-draw batch's items on this base.
+  case 428: return "pgr3_viewport_skip";
+  case 430: return "pgr3_ring_prefetch_l2";
   case 2: return "render thread pin (banjo_ring_core)";
   case 3: return "banjo_renut_shared_dedupe";
   case 4: return "banjo_renut_push_point_only";

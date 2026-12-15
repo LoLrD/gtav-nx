@@ -115,6 +115,21 @@ REXCVAR_DEFINE_INT32(banjo_deko3d_swap_interval, 1, "Banjo/Enhancements",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // asura-nx (v1.0.0): Deko3DOptions::vtxStateChecked. Not measured: the base has measured render-thread trims of this
 // kind slower on the console (docs/off-by-default.md 3a), so off until an A/B.
+// Ports 774, 776 and 777 (2026-12-14, from edge_of_time_nx 1.0.0, github.com/boraeskicioglu/edge_of_time_nx,
+// GPL-3.0-or-later): Deko3DOptions::commandSlack, bindlessTracked and emptiedSlotSize (plume_deko3d.h).
+REXCVAR_DEFINE_BOOL(eot_deko3d_command_slack, true, "Banjo/Enhancements",
+                    "deko3d is told 256 bytes less than each block of command memory holds: its vertex buffer bind "
+                    "writes up to 60 bytes more than it reserves. false: the whole block, as before (port 774)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(eot_deko3d_bindless_tracked, true, "Banjo/Enhancements",
+                    "The skipped waits and texture cache drops (sasrt_gpu_texture_drop_tracked, _target_wait_tracked, "
+                    "_read_wait_tracked) know the images that the renderer's own passes sample. false: only the game's "
+                    "draws' textures, as before (port 776)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(eot_deko3d_emptied_slot_size, true, "Banjo/Enhancements",
+                    "An emptied texture slot has the size 0, as a query of it gives. false: the size of the texture that "
+                    "was there, as before (port 777)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(asura_deko3d_vtx_state_dedupe, false, "Banjo/Enhancements",
                     "deko3d (from asura-nx): vertex attribute and buffer state sent only when it differs from what the "
                     "list bound, with the strides each draw binds. false: as before. Read at start")
@@ -1183,6 +1198,9 @@ void InstallShaderCache() {
   options.descriptorCache = REXCVAR_GET(lo_deko3d_descriptor_cache);                       // port 59
   options.relaxedDescriptorCounters = REXCVAR_GET(lo_deko3d_relaxed_descriptor_counters);  // port 59
   options.vtxStateChecked = REXCVAR_GET(asura_deko3d_vtx_state_dedupe);  // asura-nx
+  options.commandSlack = REXCVAR_GET(eot_deko3d_command_slack);          // port 774 (edge_of_time_nx)
+  options.bindlessTracked = REXCVAR_GET(eot_deko3d_bindless_tracked);    // port 776
+  options.emptiedSlotSize = REXCVAR_GET(eot_deko3d_emptied_slot_size);   // port 777
   options.blendWordsNeeded = REXCVAR_GET(dmc_deko3d_blend_words_needed);  // dmc_devil-nx
   options.srgbRegisterKept = REXCVAR_GET(dmc_deko3d_srgb_register_kept);  // dmc_devil-nx
   options.nameThread = &banjo::renut_gpu::NameHostThread;  // port 431 (it reads renut_name_host_threads)

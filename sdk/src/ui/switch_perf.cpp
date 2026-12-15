@@ -40,6 +40,7 @@
  */
 
 #include <rex/sys_counters.h>  // game-code batch 4, idea 260
+#include <rex/perf/report_interval.h>  // port 792
 #include <algorithm>
 #include <atomic>
 #include <cinttypes>
@@ -806,8 +807,14 @@ void AddressCensus(FILE* f, const std::vector<Sample>& samples, const std::vecto
   }
 }
 
+// Port 792 (pgr3-nx's finding): the interval from the last read of the ticks and counters, not from the end of the
+// last report (rex/perf/report_interval.h); the key switch_profile_exact_interval = false gives the old figure.
+rex::perf::ReportInterval g_report_interval;
+bool g_report_exact_interval = true;
+
 void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
             const char* mode) {
+  elapsed_ticks = g_report_interval.Take(elapsed_ticks, armGetSystemTick(), g_report_exact_interval);
   const double seconds = double(elapsed_ticks) / double(tick_freq);
 
   u64 counters_now[kCounterCount];
@@ -1544,6 +1551,10 @@ void ProfilerMain(void*) {
     if (value == "true" || value == "1") sample_stacks = true;
   }
   g_stacks_active.store(sample_stacks, std::memory_order_relaxed);  // asura-nx (RexSwitchPerfStacksActive)
+  {  // port 792: the reports' interval from the last read (default), or from the end of the last report (false)
+    const std::string value = rex::cvar::GetFlagByName("switch_profile_exact_interval");
+    g_report_exact_interval = !(value == "false" || value == "0");
+  }
   {  // ssasr-nx (2026-11-27, loads batch M1): the address census (the title's cvar switch_profile_addresses)
     const std::string value = rex::cvar::GetFlagByName("switch_profile_addresses");
     g_addr_census = sample_stacks && (value == "true" || value == "1");
