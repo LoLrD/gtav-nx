@@ -170,6 +170,11 @@ struct HostTexture {
   // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the signature of the last resolve into it (render/draw.cpp), 0 once
   // anything else wrote it (an upload, a words copy).
   uint64_t resolve_signature = 0;
+  uint64_t cpu_stamp = 0;
+  uint64_t cpu_stamp_interval = UINT64_MAX;
+  uint64_t cpu_check_frame = UINT64_MAX;
+  uint32_t cpu_stamp_bytes = 0;
+  bool cpu_overwritten = false;
   // banjo-nx (2026-10-19, banjo_renut_depth_words_lazy): a depth resolve destination writes its words (the 8_8_8_8
   // view of its memory) only once something has read them, or in its first resolves (words_probe counts them);
   // words_current: the words are the last resolve's. The last resolve's source (its surface by generation, the writes
@@ -382,6 +387,7 @@ HostTexture *GetResolveTextureLocked(u32 texture_va, plume::RenderFormat format,
                                      const d3d::TextureFetchConstant *header_format = nullptr,
                                      uint32_t cover_pixels = 0);
 bool ResolveLevelsOn();
+void RestampResolveDestsLocked(u32 page);
 
 // The same for a depth resolve: a kDepthResolveFormat target plus the guest
 // words (kDepthResolveWordsFormat), which a texture of a 32-bit 8_8_8_8
