@@ -66,10 +66,10 @@ host_tools() {
   cp /usr/local/bin/spirv-cross out/deko3d_tools/spirv-cross-build/spirv-cross
   mkdir -p "$OUT/bin"
   local s=sdk/thirdparty m=sdk/thirdparty/libmspack/libmspack/mspack
-  clang -O2 -c "$m/lzxd.c" -I"$m" -o "$OUT/bin/lzxd.o"
+  clang -O2 -c app/src/gtav/xmem_lzx.c -I"$m" -Iapp/src/gtav -o "$OUT/bin/xmem_lzx.o"
   clang -O2 -c "$s/crypto/rijndael-alg-fst.c" -I"$s/crypto" -o "$OUT/bin/aes.o"
-  clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp "$OUT/bin/lzxd.o" "$OUT/bin/aes.o" \
-    -I"$m" -I"$s/crypto" -I"$s/xxHash" -o "$OUT/bin/gtav_shader_dump"
+  clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp "$OUT/bin/xmem_lzx.o" "$OUT/bin/aes.o" \
+    -Iapp/src/gtav -I"$s/crypto" -I"$s/xxHash" -o "$OUT/bin/gtav_shader_dump"
 }
 
 codegen_signature() {

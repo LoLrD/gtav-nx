@@ -10,10 +10,9 @@
 #include <vector>
 
 extern "C" {
-#include "lzx.h"
-#include "mspack.h"
 #include "rijndael-alg-fst.h"
 }
+#include "xmem_lzx.h"
 #define XXH_INLINE_ALL
 #include "xxhash.h"
 
@@ -82,73 +81,9 @@ void Decrypt(uint8_t* d, size_t n) {
   for (size_t i = 0; i + 16 <= n; i += 16) rijndaelDecrypt(g_rk, g_rounds, d + i, d + i);
 }
 
-struct MemFile {
-  uint8_t* buf;
-  off_t size;
-  off_t off;
-};
-
-int MemRead(mspack_file* f, void* b, int n) {
-  auto* m = reinterpret_cast<MemFile*>(f);
-  off_t r = m->size - m->off;
-  if (r > n) r = n;
-  if (r < 0) r = 0;
-  memcpy(b, m->buf + m->off, size_t(r));
-  m->off += r;
-  return int(r);
-}
-
-int MemWriteOut(mspack_file* f, void* b, int n) {
-  auto* m = reinterpret_cast<MemFile*>(f);
-  off_t r = m->size - m->off;
-  if (r > n) r = n;
-  if (r < 0) r = 0;
-  memcpy(m->buf + m->off, b, size_t(r));
-  m->off += r;
-  return int(r);
-}
-
-void* Alloc(mspack_system*, size_t n) { return calloc(n, 1); }
-void Free(void* p) { free(p); }
-void Copy(void* s, void* d, size_t n) { memcpy(d, s, n); }
-
-std::vector<uint8_t> StripXMem(const std::vector<uint8_t>& d) {
-  std::vector<uint8_t> raw;
-  size_t at = 0;
-  while (at + 2 <= d.size()) {
-    size_t size;
-    if (d[at] == 0xFF) {
-      if (at + 5 > d.size()) break;
-      size = size_t(d[at + 3]) << 8 | d[at + 4];
-      at += 5;
-    } else {
-      size = size_t(d[at]) << 8 | d[at + 1];
-      at += 2;
-    }
-    if (size == 0 || at + size > d.size()) break;
-    raw.insert(raw.end(), d.begin() + long(at), d.begin() + long(at + size));
-    at += size;
-  }
-  return raw;
-}
-
 bool Lzx(const std::vector<uint8_t>& packed, std::vector<uint8_t>& out, size_t full) {
-  std::vector<uint8_t> in = StripXMem(packed);
-  mspack_system sys{};
-  sys.read = MemRead;
-  sys.write = MemWriteOut;
-  sys.alloc = Alloc;
-  sys.free = Free;
-  sys.copy = Copy;
   out.assign(full, 0);
-  MemFile src{in.data(), off_t(in.size()), 0};
-  MemFile dst{out.data(), off_t(full), 0};
-  lzxd_stream* s = lzxd_init(&sys, reinterpret_cast<mspack_file*>(&src), reinterpret_cast<mspack_file*>(&dst), 16, 0,
-                             0x8000, off_t(full), 0);
-  if (!s) return false;
-  int r = lzxd_decompress(s, off_t(full));
-  lzxd_free(s);
-  return r == 0;
+  return gtav_xmem_lzx_unpack(packed.data(), packed.size(), out.data(), out.size()) == 0;
 }
 
 void WriteContainers(const std::vector<uint8_t>& d) {

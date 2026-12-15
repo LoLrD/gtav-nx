@@ -96,9 +96,9 @@ Then, in this order:
 
 ```bash
 tools/mac/build_app.sh
-clang -O2 -c sdk/thirdparty/libmspack/libmspack/mspack/lzxd.c -Isdk/thirdparty/libmspack/libmspack/mspack -o out/lzxd.o
+clang -O2 -c app/src/gtav/xmem_lzx.c -Isdk/thirdparty/libmspack/libmspack/mspack -Iapp/src/gtav -o out/xmem_lzx.o
 clang -O2 -c sdk/thirdparty/crypto/rijndael-alg-fst.c -Isdk/thirdparty/crypto -o out/aes.o
-clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp out/lzxd.o out/aes.o -Isdk/thirdparty/libmspack/libmspack/mspack \
+clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp out/xmem_lzx.o out/aes.o -Iapp/src/gtav \
   -Isdk/thirdparty/crypto -Isdk/thirdparty/xxHash -o out/gtav_shader_dump
 mkdir -p out/renut_shader_dump
 out/gtav_shader_dump out/renut_image.bin out/renut_shader_dump gtav-data/game/common.rpf gtav-data/update/update.rpf
