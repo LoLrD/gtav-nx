@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -27,6 +28,9 @@ REX_EXTERN(sub_82210EA0);
 REX_EXTERN(sub_8250EF70);
 REX_EXTERN(sub_826BD488);
 REX_EXTERN(sub_82764E20);
+REX_EXTERN(sub_827DCE10);
+REX_EXTERN(sub_8281C848);
+REX_EXTERN(sub_8281C9D0);
 REX_EXTERN(sub_8281CCF0);
 
 namespace {
@@ -38,20 +42,38 @@ constexpr uint32_t kGroup = 16;
 constexpr uint32_t kFirstBatch = 14001;
 constexpr uint32_t kWalkFrame = 208, kHandle = 80;
 constexpr uint32_t kRequests = 0x83925C30u, kRequestFlags = 0x83926590u;
-constexpr uint32_t kModules = 0x83DE00F4u;
+constexpr uint32_t kModules = 0x83DE00F4u, kModuleTables = 0x83DE01F0u, kModuleSlot = 0x83E11518u;
+constexpr uint32_t kViewport = 0x839FF25Cu;
+constexpr uint32_t kNearBias = 0x820010ECu, kNearCap = 0x8204D4B4u, kRoomBonus = 0x82039C00u;
+constexpr uint32_t kOtherRoom = 0x8201D984u, kOtherPortal = 0x82048EB4u, kInside = 0x82023AD4u, kUnseen = 0x820809CCu,
+                   kSeen = 0x8206FC18u;
+constexpr uint32_t kLooseLimit = 512;
 constexpr uint32_t kFrameStamp = 0x83B4F6E0u;
 constexpr uint32_t kListNew = 0x83E2B8FCu, kListReady = 0x83E2B904u, kListExtra = 0x83E2B90Cu;
 constexpr uint32_t kEntriesEnd = 112000;
 constexpr uint32_t kPhaseBits = 0xFFFFFF;
 
+enum RequestField : uint32_t {
+  kPending = 208,
+  kPendingCount = 212,
+  kPendingLimit = 216,
+  kLoose = 336,
+  kLooseCount = 2384,
+  kRoom = 2404,
+  kPortalRoom = 2408
+};
+
 enum EntityField : uint32_t {
+  kInfo = 16,
   kType = 20,
   kChanges = 21,
   kFlags = 24,
+  kPlace = 36,
   kHandler = 40,
   kExtension = 44,
   kModel = 48,
   kParent = 60,
+  kLights = 56,
   kRender = 64,
   kStamp = 84
 };
@@ -113,18 +135,167 @@ bool Removed(PPCContext& ctx, uint8_t* base, const Walk& walk, uint32_t entry, u
   return true;
 }
 
+inline float AsFloat(uint32_t v) { return std::bit_cast<float>(v); }
+inline uint32_t AsBits(float v) { return std::bit_cast<uint32_t>(v); }
+inline float Constant(uint8_t* base, uint32_t at) { return AsFloat(Get(Host(base, at))); }
+inline bool AtLeastZero(float v) { return AsBits(v) <= 0x7F800000u || AsBits(v) == 0x80000000u; }
+
+struct Place {
+  int32_t room;
+  uint32_t portal;
+};
+
+bool Locate(uint8_t* base, const uint8_t* o, Place& place) {
+  const uint32_t at = Get(o + kPlace);
+  if (at & 1 || !(at & ~1u)) {
+    place = {-1, 0x3FFF};
+    return true;
+  }
+  const uint8_t* q = Host(base, Get(Host(base, at & ~1u) + 12));
+  uint32_t value;
+  if (q[8] == 3)
+    value = Get(q + 20);
+  else if (q[8] == 4)
+    value = Get(q + 12);
+  else
+    return false;
+  place = {int32_t(int16_t(value >> 16)), value & 0xFFFF};
+  return true;
+}
+
+inline bool Portal(uint32_t portal) { return !(portal & 0x8000) && (portal & 0x3FFF) != 0x3FFF; }
+inline int32_t PortalRoom(uint32_t portal) { return int32_t(portal << 18) >> 18; }
+
+bool Score(PPCContext& ctx, uint8_t* base, const Walk& walk, uint32_t entry, uint32_t entity, float& score) {
+  const uint8_t* e = Host(base, entry);
+  const uint8_t* o = Host(base, entity);
+  const uint8_t* requests = Host(base, kRequests);
+  ctx.fpscr.disableFlushMode();
+  const float inverse = float(1.0 / double(AsFloat(Get(e + 4)) + Constant(base, kNearBias)));
+  const float cap = Constant(base, kNearCap);
+  float near = AtLeastZero(inverse - cap) ? cap : inverse;
+  const uint32_t shift = Get(Host(base, Get(Host(base, kViewport)) + 20));
+  const bool seen = ((shift & 32 ? 0u : 1u << (shift & 31)) & Get(e + 8) & kPhaseBits) != 0;
+  const int32_t room = int32_t(Get(requests + kRoom)), portal_room = int32_t(Get(requests + kPortalRoom));
+  const uint32_t mode = walk.flags | 2;
+  Place place;
+  const bool located = Locate(base, o, place);
+  if (!seen && room != -1) {
+    if (!located) return false;
+    float add = Constant(base, kSeen);
+    if (place.room != room)
+      add = Constant(base, kOtherRoom);
+    else if (Portal(place.portal) && PortalRoom(place.portal) != portal_room)
+      add = Constant(base, kOtherPortal);
+    score = near + add;
+    return true;
+  }
+  if (Get(e + 12) & 1u << 18) {
+    if (seen && mode & 4 && !located) return false;
+    ctx.r3.u64 = entry;
+    ctx.r4.u64 = entity;
+    sub_827DCE10(ctx, base);
+    ctx.fpscr.disableFlushMode();
+    if (ctx.r3.u8) {
+      score = near + Constant(base, kInside);
+      return true;
+    }
+    if (seen && mode & 4) {
+      if (place.room != room || (Portal(place.portal) && PortalRoom(place.portal) != portal_room)) {
+        score = near + Constant(base, kSeen);
+        return true;
+      }
+    }
+  }
+  if (!seen) {
+    score = near + Constant(base, kUnseen);
+    return true;
+  }
+  if (mode & 1) near = Constant(base, kRoomBonus + ((Get(o + kLights) >> 3) & 0x1C)) + near;
+  score = near + Constant(base, kSeen);
+  return true;
+}
+
 template <class Probe>
-bool Requested(uint8_t* base, const Walk& walk, const uint8_t* o, uint32_t handler, Probe& probe) {
-  if (o[kType] == 3 || o[kType] == 4) return true;
-  if (!handler) return false;
-  const uint32_t drawable = Get(Host(base, handler) + 8);
-  if (!drawable) return true;
-  uint8_t* d = Host(base, drawable);
-  probe.Write(d + 8, 4);
-  Put(d + 8, walk.stamp);
-  Mark(base, drawable + 8, 4);
-  const uint32_t module = Get(Host(base, kModules)) + (Get(d + 12) << 3);
-  return (Get(Host(base, module) + 4) & 0x71) != 0;
+void AddRequest(uint8_t* base, float score, uint32_t entity, uint32_t module, Probe& probe) {
+  uint8_t* requests = Host(base, kRequests);
+  const uint32_t count = Get(requests + kPendingCount);
+  if (count == Get(requests + kPendingLimit)) return;
+  probe.Write(requests + kPendingCount, 4);
+  Put(requests + kPendingCount, count + 1);
+  Mark(base, kRequests + kPendingCount, 4);
+  const uint32_t slot = Get(requests + kPending) + 12 * count;
+  uint8_t* p = Host(base, slot);
+  probe.Write(p, 12);
+  Put(p, AsBits(score));
+  Put(p + 4, entity);
+  Put(p + 8, module);
+  Mark(base, slot, 12);
+}
+
+template <class Probe>
+void AddLoose(uint8_t* base, uint32_t entity, Probe& probe) {
+  uint8_t* requests = Host(base, kRequests);
+  const uint32_t count = Get(requests + kLooseCount);
+  if (count == kLooseLimit) return;
+  uint8_t* p = requests + kLoose + 4 * count;
+  probe.Write(p, 4);
+  Put(p, entity);
+  probe.Write(requests + kLooseCount, 4);
+  Put(requests + kLooseCount, count + 1);
+  Mark(base, kRequests + kLoose + 4 * count, 4);
+  Mark(base, kRequests + kLooseCount, 4);
+}
+
+inline bool Resident(uint8_t* base, uint32_t index) {
+  return (Get(Host(base, Get(Host(base, kModules)) + (index << 3)) + 4) & 0x71) != 0;
+}
+
+template <class Probe>
+bool Request(PPCContext& ctx, uint8_t* base, const Walk& walk, uint32_t entry, uint32_t entity, uint32_t handler,
+             Probe& probe) {
+  const uint8_t* o = Host(base, entity);
+  const uint32_t type = o[kType];
+  if (type == 3 || type == 4) return true;
+  float score;
+  if (handler) {
+    const uint32_t drawable = Get(Host(base, handler) + 8);
+    if (!drawable) return true;
+    uint8_t* d = Host(base, drawable);
+    probe.Write(d + 8, 4);
+    Put(d + 8, walk.stamp);
+    Mark(base, drawable + 8, 4);
+    if (Resident(base, Get(d + 12))) return true;
+    if (!Score(ctx, base, walk, entry, entity, score)) return false;
+    AddRequest(base, score, entity, Get(d + 4), probe);
+    return true;
+  }
+  const uint32_t info = Get(o + kInfo);
+  if (!info || !(Get(Host(base, info) + 64) >> 1 & 1)) [[unlikely]] {
+    if constexpr (Probe::kStops) return false;
+    ctx.r3.u64 = kRequests;
+    ctx.r4.u64 = entry;
+    ctx.r5.u64 = entity;
+    ctx.r6.u64 = walk.flags;
+    ctx.r7.u64 = 0;
+    sub_8281C9D0(ctx, base);
+    return true;
+  }
+  if (type == 7 || type == 8 || type == 11 || type == 12) {
+    AddLoose(base, entity, probe);
+    return true;
+  }
+  const uint32_t table = Get(Host(base, Get(Host(base, kModuleTables)) + (Get(Host(base, kModuleSlot)) << 2)));
+  if (Resident(base, Get(Host(base, table) + 4) + Get16(Host(base, info) + 78))) {
+    AddLoose(base, entity, probe);
+    return true;
+  }
+  if (!Score(ctx, base, walk, entry, entity, score)) return false;
+  AddLoose(base, entity, probe);
+  ctx.r3.u64 = entity;
+  sub_8281C848(ctx, base);
+  AddRequest(base, score, entity, ctx.r3.u32, probe);
+  return true;
 }
 
 bool HasDrawable(uint8_t* base, const uint8_t* o) {
@@ -149,7 +320,7 @@ bool Visit(PPCContext& ctx, uint8_t* base, const Walk& walk, uint32_t entry, Pro
     if constexpr (Probe::kStops) return false;
     if (Removed(ctx, base, walk, entry, entity)) return true;
   }
-  if (!Requested(base, walk, o, handler, probe)) [[unlikely]] {
+  if (!Request(ctx, base, walk, entry, entity, handler, probe)) [[unlikely]] {
     if constexpr (Probe::kStops) return false;
     ctx.r3.u64 = kRequests;
     ctx.r4.u64 = entry;
@@ -190,7 +361,11 @@ void AskForGroup(uint8_t* base, uint32_t entry, uint32_t count) {
   uint32_t chased = 0;
   for (uint32_t i = 0; i < count; ++i) {
     const uint32_t type = at[i][kType], handler = Get(at[i] + kHandler);
-    if (!handler || type == 3 || type == 4) continue;
+    if (type == 3 || type == 4) continue;
+    if (!handler) {
+      if (const uint32_t info = Get(at[i] + kInfo)) Near(Host(base, info) + 64);
+      continue;
+    }
     at[chased] = Host(base, handler);
     Near(at[chased++]);
   }
