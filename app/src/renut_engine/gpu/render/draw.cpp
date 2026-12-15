@@ -1014,6 +1014,9 @@ struct Bound {
   // pgr4-nx (2026-12-10, A/B 590): the zero stream (zero_stream at kZeroStreamSlot) is bound in this list: only the
   // two zero binds use that slot, both with the same view.
   bool zero_bound = false;
+  // pgr3-nx (2026-12-02, its per-draw batch's #141; on this base 2026-12-14): raised by every change of the viewport state below
+  // (SetViewport's, and each reset of viewport_set); never back to a number a draw kept (ResetBound). See pgr3_viewport_skip.
+  uint32_t viewport_serial = 1;
   UploadAllocation zero_stream;
   UploadAllocation empty_stream;  // deadpool-nx (deadpool_whole_sparse_streams): kEmptyStreamSize zeros
   ConstantUpload vs_constants, ps_constants;
@@ -1147,12 +1150,14 @@ bool SasrtExpNoExports() {
                                                                      viewport};
     cmd->setViewports(viewports, count);
     g_bound.viewport = viewport;
+    ++g_bound.viewport_serial;  // pgr3-nx (#141)
   }
   if (!g_bound.viewport_set || more || r.left != scissor.left || r.top != scissor.top ||
       r.right != scissor.right || r.bottom != scissor.bottom) [[unlikely]] {
     const plume::RenderRect scissors[d3d::kMaxRenderTargets] = {scissor, scissor, scissor, scissor};
     cmd->setScissors(scissors, count);
     g_bound.scissor = scissor;
+    ++g_bound.viewport_serial;  // pgr3-nx (#141)
   }
   if (!g_bound.viewport_set || more) [[unlikely]]
     g_bound.viewport_count = count;
@@ -3323,11 +3328,13 @@ bool ZeroStreamOnceOn_slow_() {
                                             on && banjo::renut_gpu::g_ab_off_plain != 590);
 }
 [[gnu::cold, gnu::noinline]] void ResetBound(uint64_t generation) {
+  const uint32_t viewport_serial = g_bound.viewport_serial;  // pgr3-nx (#141)
   static const bool in_place = REXCVAR_GET(renut_reset_bound_in_place);
   if (in_place && banjo::renut_gpu::g_ab_off_plain != 585)
     ::new (static_cast<void *>(&g_bound)) Bound{};
   else
     g_bound = Bound{};
+  g_bound.viewport_serial = viewport_serial + 1;  // pgr3-nx (#141)
   g_bound.generation = generation;
 }
 [[gnu::always_inline]] inline void SyncBound(VideoState &s) {  // banjo-nx (2026-10-27): inline (a call a draw)
@@ -3715,7 +3722,7 @@ void UiDepthEnsureLocked(plume::RenderRect want) {
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
 }
 void UiDepthCompleteLocked() {
   if (g_uip.active) {
@@ -4156,7 +4163,7 @@ void DropSmallerDepth(const GuestDevice &device, Targets &t, uint64_t vs_hash, u
         g_bound.framebuffer = nullptr;
         g_bound.pipeline = nullptr;
         g_bound.layout = false;
-        g_bound.viewport_set = false;
+        g_bound.viewport_set = false, ++g_bound.viewport_serial;
         return;
       }
     }
@@ -4285,7 +4292,7 @@ bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mas
       g_bound.framebuffer = nullptr;
       g_bound.pipeline = nullptr;
       g_bound.layout = false;
-      g_bound.viewport_set = false;
+      g_bound.viewport_set = false, ++g_bound.viewport_serial;
     }
   }
   g_uip.draw_ok = false;
@@ -4585,7 +4592,7 @@ bool InheritEdramSurfaceLocked(HostSurface *target, bool from_view_sync = false)
     g_bound.framebuffer = nullptr;
     g_bound.pipeline = nullptr;
     g_bound.layout = false;
-    g_bound.viewport_set = false;
+    g_bound.viewport_set = false, ++g_bound.viewport_serial;
   }
   return true;
 }
@@ -4901,7 +4908,7 @@ void SampleGridInheritLocked(HostSurface *target) {
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   static u32 logged_views[8];
   static u32 logged = 0;
   const u32 logged_view = (u32(target->color_info_word) & 0xFFF) | u32(target->depth) << 12;
@@ -5076,7 +5083,7 @@ void CarryEdramBeforeDrawLocked(const Targets &t) {
     g_bound.framebuffer = nullptr;
     g_bound.pipeline = nullptr;
     g_bound.layout = false;
-    g_bound.viewport_set = false;
+    g_bound.viewport_set = false, ++g_bound.viewport_serial;
   }
 }
 
@@ -11026,6 +11033,18 @@ void MeshNextStep(MeshObject &e) {
     }
   }
 }
+// pgr3-nx (2026-12-02, its per-draw batch's #141; on this base 2026-12-14): see FastDrawLocked's SetViewport.
+REXCVAR_DEFINE_BOOL(pgr3_viewport_skip, true, "PGR3/Renderer",
+                    "Renut's fast draw path: SetViewport not called while its inputs and the list's viewport state are "
+                    "what its last call left (it would set nothing). Exact. In-run A/B 428")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+RENUT_SWITCH_HOT(Pgr3ViewportSkipOn, ::banjo::renut_gpu::kDsPgr3ViewportSkip)
+bool Pgr3ViewportSkipOn_slow_() {
+  static const bool on = REXCVAR_GET(pgr3_viewport_skip);
+  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsPgr3ViewportSkip,
+                                            on && banjo::renut_gpu::g_ab_off_plain != 428);
+}
+
 // pgr4-nx (2026-12-05, the user's 24 h render-thread task): see FastDrawLocked's prefetch of the index buffer header.
 REXCVAR_DEFINE_BOOL(renut_ib_header_prefetch, true, "Renut",
                     "Renut's renderer: the fast path prefetches an indexed draw's index buffer header (guest memory) as it "
@@ -18008,6 +18027,8 @@ struct KeyHot {
 };
 struct FastState {
   bool valid = false;
+  u8 vp_count = 0;    // pgr3-nx (#141): the colour target count and g_bound.viewport_serial after this path's last SetViewport
+  u32 vp_serial = 0;  // (0: the next fast draw sets it)
   uint64_t seq = 0;
   ShaderRecord *vs = nullptr, *ps = nullptr;  // ps: the device's, before the depth-only answer
   plume::RenderShader *host_vs = nullptr, *host_ps = nullptr;
@@ -18587,13 +18608,13 @@ void FlushResolveMipsLocked(HostTexture &t) {
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
 }
 
 // sasrt-nx (2026-10-20, sasrt_renut_deko3d_clear_new; surfaces.cpp): a new target was cleared with its own framebuffer.
 void ForgetBoundTargetsLocked() {
   g_bound.framebuffer = nullptr;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
 }
 
 // asura-nx: the bound framebuffer, pipeline, layout and viewport forgotten (textures.cpp CopyStackedResolve's draws).
@@ -18601,7 +18622,7 @@ void ForgetBoundGraphicsStateLocked() {
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
 }
 
 void InvalidateFastDrawLocked() {
@@ -20054,6 +20075,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
         RGPU_WARN("banjo_renut_fast_draw_verify: the kept viewport differs from the one computed");
     }
     f.viewport = viewport;
+    f.vp_serial = 0;  // pgr3-nx (#141): this draw sets it
     f.viewport_tiles = g_tiles.size();
     f.viewport_predication = g_replay_predication;
     SetShared(sc, sc.screen_space, u32(viewport.screen_space ? 1 : 0));
@@ -20889,7 +20911,14 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     plume::Deko3DPrefetchPipelineShaders(pipeline);  // banjo-nx (2026-10-27): while the viewport and layout go first
 #endif
   uint64_t steady_sub_t13 = steady_on ? SteadyTicks() : 0;  // renut_steady_census: viewport, pipeline and push binds
-  SetViewport(cmd, f.viewport.viewport, f.viewport.scissor, targets.color_count);
+  // pgr3-nx (#141, pgr3_viewport_skip, A/B 428): not called when the kept viewport and the target count are the last fast
+  // draw's and the list's viewport state is what that draw's call left: it would set nothing (its compares read Bound's
+  // viewport lines, 25 KB from the first).
+  if (f.vp_serial != g_bound.viewport_serial || f.vp_count != targets.color_count || !Pgr3ViewportSkipOn()) {
+    SetViewport(cmd, f.viewport.viewport, f.viewport.scissor, targets.color_count);
+    f.vp_serial = g_bound.viewport_serial;
+    f.vp_count = u8(targets.color_count);
+  }
   if (!g_bound.layout) {
     cmd->setGraphicsPipelineLayout(s.draw_layout.get());
     cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
@@ -21386,6 +21415,7 @@ void StoreFastStateLocked(const DrawCall &call, ShaderRecord *vs, ShaderRecord *
   f.surface_epoch = SurfaceEpochLocked();
   f.sasrt_write_seq = g_surface_write_seq;  // sasrt-nx (2026-10-29): the EDRAM depth restore (FastDrawLocked)
   f.viewport = viewport;
+  f.vp_serial = 0;  // pgr3-nx (#141): the next fast draw sets it
   f.viewport_tiles = g_tiles.size();
   f.viewport_predication = g_replay_predication;
   f.depth_only = depth_only;
@@ -22190,7 +22220,7 @@ bool SasrtCarryResolveContentLocked(HostTexture *from, HostTexture *to) {
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   return true;
 }
 
@@ -24073,7 +24103,7 @@ void EdramStencilFromColourLocked(const Targets &t) {
   // The draw binds its own layout, pipeline and viewport again (its targets stay bound).
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
 #else
   (void)t;
 #endif
@@ -25665,7 +25695,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       g_bound.framebuffer = nullptr;
       g_bound.pipeline = nullptr;
       g_bound.layout = false;
-      g_bound.viewport_set = false;
+      g_bound.viewport_set = false, ++g_bound.viewport_serial;
     }
   }
   // banjo-nx (2026-10-26, the record-time draw path): what the next draw's FastDrawLocked starts from; not after a draw
@@ -25784,6 +25814,7 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
           std::memcpy(guest + at, &v, 4);
         }
       }
+      RestampResolveDestsLocked(r.guest_pa >> 12);
       if (g_small_readbacks_done++ < 4 || (g_small_readbacks_done & 0x7FF) == 0) {
         u32 first;
         std::memcpy(&first, data + r.offset, 4);
@@ -25948,6 +25979,7 @@ void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
     }
   }
   shadow.assign(guest, guest + span);
+  RestampResolveDestsLocked(r.guest_pa >> 12);
   if (g_byte_readbacks_done++ < 4 || (g_byte_readbacks_done & 0x3FF) == 0)
     RGPU_INFO("[renut] 8-bit resolve readback {}: {}x{} to guest {:08X} ({}, pitch {}, {} bytes a texel), {} texels "
               "not zero (renut_resolve_readback_r8)", g_byte_readbacks_done, r.width, r.height, r.guest_pa,
@@ -26043,6 +26075,7 @@ void CompleteFixed16ReadbacksLocked(uint32_t slot) {
       for (u32 page = r.guest_pa >> 12; page <= (r.guest_pa + last) >> 12; ++page)
         BumpTexturePage(page);
       ++g_texture_epoch;
+      RestampResolveDestsLocked(r.guest_pa >> 12);
       if (g_fixed16_readbacks_done++ < 8 || (g_fixed16_readbacks_done & 0x3FF) == 0)
         RGPU_INFO("[renut] 16-bit fixed-point resolve readback {}: {}x{} at {},{} to guest {:08X} ({}, pitch {}, endian "
                   "{}) as the integers the target holds (gtav_renut_fixed16_integer_targets)",
@@ -26131,6 +26164,7 @@ void CompleteFloatReadbacksLocked(uint32_t slot) {
           std::memcpy(guest + at, &v, 4);
         }
       }
+      RestampResolveDestsLocked(r.guest_pa >> 12);
       if (g_float_readbacks_done++ < 4 || (g_float_readbacks_done & 0x3FF) == 0)
         RGPU_INFO("[renut] 32_FLOAT resolve readback {}: {}x{} to guest {:08X} ({}, pitch {}, endian {}), values {} to "
                   "{} (gtav_renut_resolve_readback_float)", g_float_readbacks_done, r.width, r.height, r.guest_pa,
@@ -26291,6 +26325,7 @@ void CompleteLevelReadbacksLocked(uint32_t slot) {
           std::memcpy(guest + at, &v, 4);
         }
       }
+      RestampResolveDestsLocked(r.guest_pa >> 12);
       if (g_level_readbacks_done++ < 16 || (g_level_readbacks_done & 0xFFF) == 0)
         RGPU_INFO("[renut] level resolve readback {}: level {} {}x{} (host {}x{}, format {}) to guest {:08X} at {},{} "
                   "({}, pitch {}, endian {}), texel 0 {:08X}, {} outside the level skipped (nier_resolve_level_readback)",
@@ -26422,6 +26457,7 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
           const u32 big = GuestEndianWord(bits[i], r.endian);
           std::memcpy(guest + i * 4, &big, 4);
         }
+        RestampResolveDestsLocked(r.guest_pa >> 12);
       }
       // S4ep2-XBLA-nx: every one in and after a capture frame (the value the CPU gets, by guest address).
       if (g_resolve_readbacks_done++ < 4 || (g_resolve_readbacks_done & 0x3FF) == 0 || s4cap::g_active ||
@@ -28174,7 +28210,7 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   return true;
 }
 
@@ -28968,7 +29004,7 @@ bool ResolveFixed16Locked(HostSurface *surface, HostTexture *dest, const plume::
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   return true;
 }
 
@@ -29046,7 +29082,7 @@ bool S4ep2Resolve7e3Locked(HostSurface *surface, HostTexture *dest, const plume:
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   return true;
 }
 
@@ -29296,7 +29332,7 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   return true;
 }
 
@@ -29393,7 +29429,7 @@ bool DrawSampleGridResolveLocked(HostSurface *grid, HostTexture *dest, const plu
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   return true;
 }
 
@@ -29466,7 +29502,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   return true;
 }
 
@@ -29664,7 +29700,7 @@ bool DrawMsResolveLocked(HostSurface *surface, HostTexture *dest, const plume::R
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   return true;
 #else
   (void)surface, (void)dest, (void)rect, (void)host_x, (void)host_y;
@@ -29862,7 +29898,7 @@ void SyncColorViewHalo3Locked(HostSurface *surface) {
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
 }
 
 // asura-nx (v1.0.0; asura_renut_view_sync_32bpp): every pair of the 32bpp EDRAM layouts (8_8_8_8, 2_10_10_10,
@@ -30036,7 +30072,7 @@ void SyncColorView32bppLocked(HostSurface *surface) {
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
 }
 
 // halo3-nx's pair as before, or asura-nx's every 32bpp pair (asura_renut_view_sync_32bpp, off).
@@ -30151,7 +30187,7 @@ bool DrawFusedEncodeResolveLocked(HostSurface *latest, HostTexture *dest, const 
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
   return true;
 }
 
@@ -30614,7 +30650,7 @@ void CascadeCopyOthersLocked() {
   g_bound.framebuffer = nullptr;
   g_bound.pipeline = nullptr;
   g_bound.layout = false;
-  g_bound.viewport_set = false;
+  g_bound.viewport_set = false, ++g_bound.viewport_serial;
 }
 
 // A whole clear of a target's depth (ClearTargetsLocked, before the clear): the target that draws the cascades takes the
@@ -31153,7 +31189,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
     g_bound.framebuffer = nullptr;
     g_bound.pipeline = nullptr;
     g_bound.layout = false;
-    g_bound.viewport_set = false;
+    g_bound.viewport_set = false, ++g_bound.viewport_serial;
   }
   if (TilingLastTileOn() && source < 4) [[unlikely]]
     TilingLastTileBeforeReadLocked(surface);
@@ -31852,7 +31888,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           // The draw path binds its own layout, pipeline and viewport again.
           g_bound.pipeline = nullptr;
           g_bound.layout = false;
-          g_bound.viewport_set = false;
+          g_bound.viewport_set = false, ++g_bound.viewport_serial;
         }
       }
       if (fits)

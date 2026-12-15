@@ -117,6 +117,12 @@ REXCVAR_DEFINE_BOOL(audio_xma_output_done_when_drained, false, "Audio",
 // loop). The guest's own change made during the decode (XMASetLoopData, or a loop's exit: the count set to 0) was undone
 // by storing the snapshot's count back, and the loop went on (as port 57 found for output_buffer_read_offset). A decode
 // and the guest that both change it in one pass: the decode's count, as before.
+// Port 775 (2026-12-14, from edge_of_time_nx 1.0.0): context.h, UpdateContextWord and PublishDecodeProgress.
+REXCVAR_DEFINE_BOOL(xma_context_word_updates, true, "Audio",
+                    "XMA: the game's calls and the decoder change only their own fields of a sound's context, each word "
+                    "at once. false: all 64 bytes read, changed and written back, as before (a change the other side "
+                    "made in between undone: a played buffer offered again, a read offset lost)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(xma_loop_count_guest_kept, true, "Audio",
                     "XMA: a decode stores its loop count back only when it changed it, so the game's own change made "
                     "during the decode (a loop's exit) stays (f3-nx). false: the decode's snapshot always stored back "
@@ -380,6 +386,11 @@ void ResetDumpXma(uint32_t context) {
 }  // namespace
 
 namespace rex::audio {
+
+bool ContextWordUpdates() {  // port 775 (context.h)
+  static const bool on = REXCVAR_GET(xma_context_word_updates);
+  return on;
+}
 
 using stream::BitStream;
 
@@ -1926,6 +1937,10 @@ kPacketInfo XmaContext::GetPacketInfo(uint8_t* packet, uint32_t frame_offset) {
 
 void XmaContext::StoreContextMerged(const XMA_CONTEXT_DATA& data,
                                     const XMA_CONTEXT_DATA& initial_data, uint8_t* context_ptr) {
+  if (ContextWordUpdates()) {  // port 775
+    PublishDecodeProgress(context_ptr, initial_data, data);
+    return;
+  }
   XMA_CONTEXT_DATA fresh(context_ptr);
 
   static const bool loop_count_guest_kept = REXCVAR_GET(xma_loop_count_guest_kept);  // port 613

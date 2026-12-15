@@ -86,6 +86,7 @@ run-time variant (stage 0, 68939 bytes, base 68734 bytes df4f9db2606696e2): 905 
 run-time variant (stage 0, 7406 bytes, base 7328 bytes eac992bff150dd6b): 905 3u;929 0u;
 run-time variant (stage 0, 74339 bytes, base 74132 bytes 680a021a275a5ac8): 905 127u;929 0u;932 5u;984 2107253671u;1403 1u;
 run-time variant (stage 0, 7485 bytes, base 7328 bytes eac992bff150dd6b): 905 3u;929 0u;932 5u;1403 1u;
+run-time variant (stage 0, 7712 bytes, base 7630 bytes d265f8426eab8092): 905 65603u;929 0u;
 run-time variant (stage 0, 7791 bytes, base 7630 bytes d265f8426eab8092): 905 65603u;929 0u;932 5u;1403 1u;
 run-time variant (stage 0, 8038 bytes, base 7956 bytes 309504e2d7962491): 905 65651u;929 0u;
 run-time variant (stage 0, 8117 bytes, base 7956 bytes 309504e2d7962491): 905 65651u;929 0u;932 5u;1403 1u;

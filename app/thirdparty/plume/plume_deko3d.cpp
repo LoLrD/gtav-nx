@@ -1389,7 +1389,8 @@ namespace plume {
                 Deko3DApplyImageTrack(track);
         }
         if (t == nullptr || !t->valid) {  // sasrt-nx (2026-11-08): an emptied slot names no texture
-            const Deko3DImageTrack track{this, descriptorIndex - imageFirst, nullptr, {0, 0, 0}, false};
+            // Port 777 (edge_of_time_nx; Deko3DOptions::emptiedSlotSize): and its size is 0.
+            const Deko3DImageTrack track{this, descriptorIndex - imageFirst, nullptr, {0, 0, 0}, g_deko3dOptions.emptiedSlotSize};
             if (!g_deko3dImageTrackHook || !g_deko3dImageTrackHook(track))
                 Deko3DApplyImageTrack(track);
         }
@@ -1740,11 +1741,12 @@ namespace plume {
     static uint64_t g_boostSince = 0;
 
     Deko3DDevice::~Deko3DDevice() {
+        bool threadsLeft = false;  // port 777
         {  // blur-nx (2026-11-18): the spare-chunk thread stopped first (it makes blocks and adds chunks)
             std::unique_lock<std::mutex> lock(spareMutex);
             spareStop = true;
             spareWake.notify_all();
-            spareDone.wait_for(lock, std::chrono::seconds(2), [this] { return !spareRunning; });
+            threadsLeft = !spareDone.wait_for(lock, std::chrono::seconds(2), [this] { return !spareRunning; });
         }
         {
             std::lock_guard<std::mutex> lock(g_boostMutex);  // banjo-nx (2026-10-23): never left in boost mode
@@ -1761,7 +1763,13 @@ namespace plume {
         compileWake.notify_all();
         {
             std::unique_lock<std::mutex> lock(compileMutex);
-            compileDone.wait_for(lock, std::chrono::seconds(2), [this] { return !compilerReady; });
+            threadsLeft |= !compileDone.wait_for(lock, std::chrono::seconds(2), [this] { return !compilerReady; });
+        }
+        // Port 777 (2026-12-14, edge_of_time_nx joins its threads here): one still in a compile, or making a block, after
+        // the two seconds still uses the device: its memory is left to the process's end, not freed under it.
+        if (threadsLeft) {
+            logf("device: a thread still works after 2 s; its memory stays until the process ends");
+            return;
         }
         collectRetired();
         for (Retired &r : retired) {
@@ -1775,6 +1783,8 @@ namespace plume {
             destroyBlock(c.first);
         if (pushBlock)
             destroyBlock(pushBlock);
+        if (texSizeBlock)  // port 777 (edge_of_time_nx)
+            destroyBlock(texSizeBlock);
         if (zeroBlock)
             destroyBlock(zeroBlock);
         if (queue)
@@ -2541,6 +2551,7 @@ namespace plume {
         usage.uboMask = uint32_t(strtoul(field("ubo=").c_str(), nullptr, 16));
         usage.ssboMask = uint32_t(strtoul(field("ssbo=").c_str(), nullptr, 16));
         usage.textures = field("tex=") == "1";
+        usage.texturesUnknown = usage.textures && field("msb=").empty() && ((usage.uboMask >> 2) & 1u);  // port 776 (UBO 2: shared)
         usage.txqMask = uint32_t(strtoul(field("txq=").c_str(), nullptr, 16));  // banjo-nx (2026-10-19)
         // ssasr-nx (2026-12-01): the bindings whose texel step reads entry 64 + k (passes scaledsize and rcptab)
         usage.tsxMask = uint32_t(strtoul(field("tsx=").c_str(), nullptr, 16));
@@ -3931,6 +3942,7 @@ namespace plume {
             if (p->tsxMask[i])
                 p->texLines |= 1u << (1356u / 64u);
             p->textures = p->textures || stages[i]->usage.textures;
+            p->texturesUnknown = p->texturesUnknown || stages[i]->usage.texturesUnknown;  // port 776
         }
         p->valid = ok;
         // banjo-nx (2026-10-28): counted once, before anyone has the pipeline (the destructor or the refresh that finds
@@ -4149,6 +4161,8 @@ namespace plume {
         if (shader) {
             p->shader = loadVariant(shader, desc.specConstants, desc.specConstantsCount);
             p->uboMask = shader->usage.uboMask;
+            p->textures = shader->usage.textures;  // port 776
+            p->texturesUnknown = shader->usage.texturesUnknown;
             p->ssboMask = shader->usage.ssboMask;
         }
         p->valid = p->shader != nullptr;

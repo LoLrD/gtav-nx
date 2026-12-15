@@ -155,7 +155,7 @@ struct WriteLog {
     uint8_t* const card = base + page;
     if (__builtin_expect(*(volatile const uint8_t*)card != 0, 0)) {
 #if defined(__SWITCH__) && defined(REX_QUIET_CARDS)
-      __asm__ volatile("adr x17, 1f\n\tb RexQuietCardMark_%w0\n1:" : : "r"(page << 12), "m"(*(const unsigned char(*)[])base) : "x17");
+      __asm__ volatile("adr x17, 1f\n\tb RexQuietCardMark_%w0\n1:" : : "r"(page << 12), "m"(*(const unsigned char(*)[])base) : "x16", "x17");
 #else
       *(volatile uint8_t*)card = 0;
 #if defined(__SWITCH__)
