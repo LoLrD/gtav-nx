@@ -27,6 +27,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <string>
@@ -335,6 +336,15 @@ void SaveGuestMemory(uint32_t at, uint32_t size) {
   REXLOG_INFO("[controls] savemem {:08X} {:X}: {}", at, size, ok ? file.string() : "unreadable");
 }
 
+void LoadGuestMemory(uint32_t at, const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  const std::vector<char> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  const auto size = uint32_t(std::min<size_t>(bytes.size(), 64u << 20));
+  const bool ok = size && GuestReadable(at, size);
+  if (ok) std::memcpy(rex::system::kernel_memory()->TranslateVirtual<char*>(at), bytes.data(), size);
+  REXLOG_INFO("[controls] loadmem {:08X} {}: {}", at, path, ok ? fmt::format("{:X} bytes", size) : "not written");
+}
+
 void FindWord(const uint8_t* base, uint32_t want) {
   std::string hits;
   int found = 0;
@@ -598,6 +608,10 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     std::string at, size;
     in >> at >> size;
     SaveGuestMemory(at.starts_with('@') ? Load32(base, ParseHex(at.substr(1))) : ParseHex(at), ParseHex(size));
+  } else if (cmd == "loadmem") {
+    std::string at, path;
+    in >> at >> path;
+    LoadGuestMemory(at.starts_with('@') ? Load32(base, ParseHex(at.substr(1))) : ParseHex(at), path);
   } else if (cmd == "find") {
     std::string word;
     in >> word;

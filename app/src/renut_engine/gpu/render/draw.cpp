@@ -25831,6 +25831,24 @@ bool ByteReadbackShape(const HostTexture *d) {
 bool ByteReadbackDestination(const HostTexture *d) {
   return d && d->texture && ByteReadbackShape(d) && !d->handed_from && !d->held_current;
 }
+struct ByteReadbackLayout {
+  u32 pitch, swap;
+  bool tiled;
+  ByteReadbackLayout(u32 desc0, u32 desc1, u32 width) {
+    static constexpr u32 kSwap[4] = {0, 1, 3, 2};
+    pitch = std::max<u32>(((desc0 >> 22) & 0x1FFu) * 32u, width);
+    swap = kSwap[(desc1 >> 6) & 3u];
+    tiled = (desc0 >> 31) != 0;
+  }
+  u32 At(u32 x, u32 y) const { return (tiled ? TiledOffset2D(x, y, pitch, 0) : y * pitch + x) ^ swap; }
+  u32 Span(u32 width, u32 height) const {
+    u32 span = 0;
+    for (u32 y = 0; y < height; ++y)
+      for (u32 x = 0; x < width; ++x)
+        span = std::max(span, At(x, y) + 1);
+    return span;
+  }
+};
 void QueueByteReadbackLocked(VideoState &s, HostTexture *dest) {
   std::vector<ByteReadback> &list = g_byte_readbacks[s.frame];
   const u32 guest_pa = dest->base_page << 12;
@@ -25901,7 +25919,6 @@ u8 ByteReadbackTexel(const ByteReadback &r, const u8 *texel) {
   return texel[r.texel_bytes == 4 ? r.channel : 0];
 }
 void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
-  static constexpr u32 kSwap[4] = {0, 1, 3, 2};
   u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
   u32 &cpu_writes = g_byte_readback_cpu_writes[r.guest_pa];
   if (r.cpu_writes != cpu_writes)
@@ -25909,15 +25926,12 @@ void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
   std::vector<u8> &shadow = g_byte_readback_shadows[r.guest_pa];
   if (!shadow.empty() && std::memcmp(guest, shadow.data(), shadow.size()) != 0) {
     g_byte_readback_cpu_written.insert(r.guest_pa);
-    g_byte_readback_shadows.erase(r.guest_pa);
     ++cpu_writes;
     ++g_texture_epoch;
     BumpTexturePage(r.guest_pa >> 12);
     return;
   }
-  const u32 pitch = std::max<u32>(((r.desc0 >> 22) & 0x1FFu) * 32u, r.width);
-  const bool tiled = (r.desc0 >> 31) != 0;
-  const u32 swap = kSwap[(r.desc1 >> 6) & 3u];
+  const ByteReadbackLayout layout(r.desc0, r.desc1, r.width);
   u32 span = 0, lit = 0;
   const bool rows = REXCVAR_GET(gtav_renut_readback_rows);
   alignas(64) u8 copied[kByteReadbackRow];
@@ -25926,7 +25940,7 @@ void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
     if (rows)
       row = ReadbackRow(row, copied, size_t(r.width) * r.texel_bytes);
     for (u32 x = 0; x < r.width; ++x) {
-      const u32 at = (tiled ? TiledOffset2D(x, y, pitch, 0) : y * pitch + x) ^ swap;
+      const u32 at = layout.At(x, y);
       const u8 v = ByteReadbackTexel(r, row + x * r.texel_bytes);
       guest[at] = v;
       span = std::max(span, at + 1);
@@ -25937,7 +25951,7 @@ void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
   if (g_byte_readbacks_done++ < 4 || (g_byte_readbacks_done & 0x3FF) == 0)
     RGPU_INFO("[renut] 8-bit resolve readback {}: {}x{} to guest {:08X} ({}, pitch {}, {} bytes a texel), {} texels "
               "not zero (renut_resolve_readback_r8)", g_byte_readbacks_done, r.width, r.height, r.guest_pa,
-              tiled ? "tiled" : "linear", pitch, r.texel_bytes, lit);
+              layout.tiled ? "tiled" : "linear", layout.pitch, r.texel_bytes, lit);
 }
 void CompleteByteReadbacksLocked(uint32_t slot) {
   std::vector<ByteReadback> &list = g_byte_readbacks[slot];
@@ -26523,21 +26537,29 @@ void CompleteMemExportsLocked(uint32_t slot) {
 } // namespace detail
 
 bool ResolveReadbackOverwrittenLocked(u32 guest_pa) {
-  bool written = detail::g_byte_readback_cpu_written.erase(guest_pa) != 0;
   auto it = detail::g_byte_readback_shadows.find(guest_pa);
-  if (!written && it != detail::g_byte_readback_shadows.end() &&
-      std::memcmp(GuestPhysicalPtr<u8>(guest_pa), it->second.data(), it->second.size()) != 0) {
-    detail::g_byte_readback_shadows.erase(it);
-    ++detail::g_byte_readback_cpu_writes[guest_pa];
-    written = true;
-  }
-  if (!written)
+  if (it == detail::g_byte_readback_shadows.end())
     return false;
+  const u8 *guest = GuestPhysicalPtr<u8>(guest_pa);
+  const bool flagged = detail::g_byte_readback_cpu_written.erase(guest_pa) != 0;
+  if (!flagged && std::memcmp(guest, it->second.data(), it->second.size()) == 0)
+    return false;
+  ++detail::g_byte_readback_cpu_writes[guest_pa];
+  it->second.assign(guest, guest + it->second.size());
   static uint64_t logged = 0;
   if (logged++ < 8)
     RGPU_INFO("[renut] 8-bit resolve destination at {:08X}: the CPU wrote its memory, read from there again "
               "(renut_resolve_readback_r8)", guest_pa);
   return true;
+}
+
+void NoteByteReadbackSourceLocked(const HostTexture &t) {
+  if (!detail::ByteReadbackShape(&t))
+    return;
+  const u32 guest_pa = t.base_page << 12;
+  const u8 *guest = GuestPhysicalPtr<u8>(guest_pa);
+  const detail::ByteReadbackLayout layout(t.desc[0], t.desc[1], t.width);
+  detail::g_byte_readback_shadows[guest_pa].assign(guest, guest + layout.Span(t.width, t.height));
 }
 
 // banjo-nx (2026-10-26, banjo_renut_diag_unleashed_census): see draw.h.
