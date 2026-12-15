@@ -3428,7 +3428,12 @@ bool ZstdStarts(uint8_t* base, uint32_t src) {
 std::optional<ZstdStream> ZstdFind(uint8_t* base, uint32_t xctx, uint32_t src, uint32_t avail) {
   std::lock_guard lock(g_zstd_mutex);
   const auto it = g_zstd_streams.find(xctx);
-  if (it == g_zstd_streams.end()) return {};
+  if (it == g_zstd_streams.end()) {
+    static uint32_t logged = 0;
+    if (avail >= 4 && ZstdStarts(base, src) && logged++ < 16)
+      REXLOG_ERROR("[zstd] stream of an unknown context {:08X}: {} bytes go to the LZX decoder", xctx, avail);
+    return {};
+  }
   ZstdStream& s = it->second;
   if (s.dctx || s.done) return s;
   if (avail < 4) return {};
@@ -3466,10 +3471,20 @@ int32_t ZstdDecode(uint8_t* base, uint32_t xctx, ZSTD_DCtx* dctx, uint32_t dst, 
     produced += uint32_t(out.pos);
     consumed += uint32_t(in.pos);
     if (!left) {
+      static uint32_t logged_rest = 0;
+      if (consumed < avail && logged_rest++ < 16)
+        REXLOG_ERROR("[zstd] context {:08X}: the frame ended with {} of {} bytes in still unread", xctx, avail - consumed,
+                     avail);
       ZstdFinish(xctx, dctx);
       return 0;
     }
-    if (!out.pos && !in.pos) return 0;
+    if (!out.pos && !in.pos) {
+      static uint32_t logged_stall = 0;
+      if (consumed < avail && produced < room && logged_stall++ < 16)
+        REXLOG_ERROR("[zstd] context {:08X}: no progress with {} bytes in and room for {} (asks for {} more)", xctx,
+                     avail - consumed, room - produced, left);
+      return 0;
+    }
   }
 }
 
@@ -3482,6 +3497,10 @@ bool XMemStream(PPCContext& ctx, uint8_t* base) {
     return false;
   }
   if (s->done) {
+    static uint32_t logged = 0;
+    if (consumed && logged++ < 16)
+      REXLOG_ERROR("[zstd] context {:08X} called again after its frame ended, with {} bytes in and room for {}", xctx,
+                   consumed, produced);
     produced = consumed = 0;
     ctx.r3.u64 = 0;
   } else {
