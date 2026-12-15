@@ -607,6 +607,92 @@ bool ExtentClean(HostTexture &t, uint64_t proven) {
   return clean;
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_resolve_cpu_check, true, "GTAV/Renut",
+                    "A resolve destination whose guest bytes the CPU wrote since the resolve is not sampled any more: "
+                    "a texture over that memory is made from it (GTA V streams textures into memory a ped headshot was "
+                    "resolved into: the face on roads and walls). Checked at its first bind of a frame by the store "
+                    "cards of its memory and, when a page was written, a hash of its bytes against the one taken at "
+                    "the resolve (and again after each readback into it). false: kept until made again, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool ResolveCpuCheckOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_resolve_cpu_check);
+  return on;
+}
+uint64_t g_resolve_cpu_written = 0, g_resolve_cpu_unmarked = 0, g_resolve_cpu_checks = 0, g_resolve_cpu_hashed = 0;
+
+uint32_t ResolveStampBytes(const TextureFetch &fetch, const HostTexture &t) {
+  const uint32_t extent = t.sample_sizes[0];
+  const uint32_t bytes = t.info.guest_block_bytes;
+  if (t.info.block_size != 1 || !bytes || (bytes & (bytes - 1)) || t.dimension != TextureDimension::Tex2D ||
+      t.stacked || !t.width || !t.height || uint64_t(t.width) * t.height > 1024)
+    return extent;
+  const uint32_t pitch = std::max(fetch.PitchTexels(), t.width);
+  const uint32_t log2_bytes = uint32_t(__builtin_ctz(bytes));
+  uint32_t span = 0;
+  for (uint32_t y = 0; y < t.height; ++y)
+    for (uint32_t x = 0; x < t.width; ++x)
+      span = std::max(span, (fetch.Tiled() ? TiledOffset2D(x, y, pitch, log2_bytes) : (y * pitch + x) << log2_bytes) +
+                                bytes);
+  return std::min(extent, (span + 7u) & ~7u);
+}
+
+uint64_t ResolveStampHash(const HostTexture &t) {
+  constexpr uint32_t kWhole = 16 * 1024, kChunk = 256, kChunks = 16;
+  const auto *data = GuestPhysicalPtr<const uint8_t>(t.sample_pages[0] << 12);
+  const uint32_t size = t.cpu_stamp_bytes;
+  if (!data || !size)
+    return 0;
+  if (size <= kWhole)
+    return banjo::renut_gpu::ContentHash64(data, size);
+  alignas(64) uint8_t gathered[kChunks * kChunk];
+  for (uint32_t i = 0; i < kChunks; ++i)
+    std::memcpy(gathered + i * kChunk, data + uint64_t(size - kChunk) * i / (kChunks - 1), kChunk);
+  return banjo::renut_gpu::ContentHash64(gathered, sizeof(gathered));
+}
+
+void StampResolveCpuLocked(HostTexture &t, const TextureFetch &fetch) {
+  if (!ResolveCpuCheckOn())
+    return;
+  if (!t.cpu_stamp_bytes) {
+    KnowGuestExtent(fetch, t);
+    t.cpu_stamp_bytes = ResolveStampBytes(fetch, t);
+  }
+  const bool kept = !t.cpu_overwritten && t.cpu_stamp_interval != UINT64_MAX && ExtentClean(t, t.cpu_stamp_interval);
+  t.cpu_overwritten = false;
+  if (!kept)
+    t.cpu_stamp = ResolveStampHash(t);
+  t.cpu_stamp_interval = CardsInterval();
+}
+
+bool ResolveCpuWrittenLocked(HostTexture &t, u32 bound_va) {
+  if (t.cpu_overwritten)
+    return true;
+  if (t.cpu_stamp_interval == UINT64_MAX || t.cpu_check_frame == g_frame)
+    return false;
+  t.cpu_check_frame = g_frame;
+  const bool clean = ExtentClean(t, t.cpu_stamp_interval);
+  const bool verify = banjo::renut_gpu::StoreCardsVerifyOn();
+  t.cpu_stamp_interval = CardsInterval();
+  if (const uint64_t n = ++g_resolve_cpu_checks; n >= 1024 && (n & (n - 1)) == 0)
+    RGPU_INFO("[renut] resolve destinations checked for CPU writes: {} checks, {} hashed, {} written since the resolve "
+              "(gtav_renut_resolve_cpu_check)", n, g_resolve_cpu_hashed, g_resolve_cpu_written + g_resolve_cpu_unmarked);
+  if (clean && !verify)
+    return false;
+  ++g_resolve_cpu_hashed;
+  if (ResolveStampHash(t) == t.cpu_stamp)
+    return false;
+  t.cpu_overwritten = true;
+  ++(clean ? g_resolve_cpu_unmarked : g_resolve_cpu_written);
+  const uint64_t n = g_resolve_cpu_written + g_resolve_cpu_unmarked;
+  if (n <= 32 || (n & 0xFF) == 0)
+    RGPU_INFO("[renut] resolve destination {:08X} ({}x{} format {}, physical {:08X}, {} bytes) bound through {:08X}: "
+              "the CPU wrote its memory since the resolve{}, sampled from memory now ({} so far, {} under clean "
+              "cards; gtav_renut_resolve_cpu_check)", t.guest_va, t.width, t.height, u32(t.guest_format),
+              t.sample_pages[0] << 12, t.cpu_stamp_bytes, bound_va, clean ? " under clean cards" : "", n,
+              g_resolve_cpu_unmarked);
+  return true;
+}
+
 // Port 447 (2026-11-30): see CheckedHash.
 REXCVAR_DEFINE_BOOL(renut_lock_check_kept, true, "Renut",
                     "renut_lock_whole_hash: the whole hash after a CPU lock is kept beside the sampled one, so a "
@@ -1182,6 +1268,20 @@ REXCVAR_DEFINE_BOOL(gtav_renut_resolve_levels, true, "GTAV/Renut",
 bool ResolveLevelsOn() {
   static const bool on = REXCVAR_GET(gtav_renut_resolve_levels);
   return on;
+}
+
+void RestampResolveDestsLocked(u32 page) {
+  if (!ResolveCpuCheckOn())
+    return;
+  const auto restamp = [](HostTexture *t) {
+    if (t && t->cpu_stamp_bytes && !t->cpu_overwritten)
+      t->cpu_stamp = ResolveStampHash(*t);
+  };
+  if (const auto it = g_resolve_targets.find(page); it != g_resolve_targets.end())
+    restamp(it->second);
+  if (const auto it = g_resolve_targets_previous.find(page); it != g_resolve_targets_previous.end())
+    for (HostTexture *t : it->second)
+      restamp(t);
 }
 
 namespace {
@@ -2087,6 +2187,7 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
     ++g_texture_epoch;  // banjo-nx (2026-10-19, render-thread proposal 3): ResolvedAlias's answer changes
     BumpTexturePage(fetch.BasePage());  // banjo-nx (2026-10-27)
   }
+  StampResolveCpuLocked(*slot, fetch);
   return slot.get();
 }
 
@@ -3015,7 +3116,10 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     if (linear_source->handed_from || linear_source->held_current)
       linear_source = nullptr;
   }
-  if (HostTexture *resolved = linear_source ? nullptr : ResolvedAlias(texture_va, fetch, desc)) {
+  HostTexture *resolved = linear_source ? nullptr : ResolvedAlias(texture_va, fetch, desc);
+  if (resolved && ResolveCpuWrittenLocked(*resolved, texture_va))
+    resolved = nullptr;
+  if (resolved) {
     resolved->used_frame = g_frame;
     if (resolved->words) {
       banjo::renut_gpu::CountDepthFloatSampled();  // banjo-nx (2026-10-18): a depth resolve's float target sampled
@@ -3096,6 +3200,10 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
   }
   if (slot && slot->gpu_written && slot->guest_format == GpuTextureFormat::Fmt8 &&
       ResolveReadbackOverwrittenLocked(slot->base_page << 12)) {
+    Retire(*slot);
+    slot.reset();
+  }
+  if (slot && slot->gpu_written && ResolveCpuWrittenLocked(*slot, texture_va)) {
     Retire(*slot);
     slot.reset();
   }
@@ -3403,7 +3511,9 @@ std::string CheckAheadReport() {
 bool RefreshCleanTextureLocked(HostTexture &t, const TextureFetch &device_fetch, const d3d::BaseTexture &header) {
   __builtin_prefetch(&t.lock_seen);
   t.used_frame = g_frame;
-  if (t.gpu_written || t.checked_frame == g_frame)
+  if (t.gpu_written)
+    return !ResolveCpuWrittenLocked(t, t.guest_va);
+  if (t.checked_frame == g_frame)
     return true;
   const u32 word0 = header.Format.dword[0], word5 = header.Format.dword[5];
   const auto is_volume = [](u32 word) { return TextureDimension((word >> 9) & 3) == TextureDimension::Tex3D; };
@@ -3438,6 +3548,8 @@ bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, cons
   if (!t || fx.depth_source || fx.words_viewed || fx.handover_surface || fx.handover_image || fx.transition[1])
     return false;
   t->used_frame = g_frame;
+  if (t->gpu_written && ResolveCpuWrittenLocked(*t, texture_va))
+    return false;
   // A resolve's alias, or a texture the GPU wrote: BindTextureLocked checks nothing for them.
   if (!fx.slot_texture || t->gpu_written || t->checked_frame == g_frame)
     return true;

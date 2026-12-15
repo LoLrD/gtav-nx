@@ -25784,6 +25784,7 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
           std::memcpy(guest + at, &v, 4);
         }
       }
+      RestampResolveDestsLocked(r.guest_pa >> 12);
       if (g_small_readbacks_done++ < 4 || (g_small_readbacks_done & 0x7FF) == 0) {
         u32 first;
         std::memcpy(&first, data + r.offset, 4);
@@ -25948,6 +25949,7 @@ void WriteByteReadbackLocked(const ByteReadback &r, const u8 *texels) {
     }
   }
   shadow.assign(guest, guest + span);
+  RestampResolveDestsLocked(r.guest_pa >> 12);
   if (g_byte_readbacks_done++ < 4 || (g_byte_readbacks_done & 0x3FF) == 0)
     RGPU_INFO("[renut] 8-bit resolve readback {}: {}x{} to guest {:08X} ({}, pitch {}, {} bytes a texel), {} texels "
               "not zero (renut_resolve_readback_r8)", g_byte_readbacks_done, r.width, r.height, r.guest_pa,
@@ -26043,6 +26045,7 @@ void CompleteFixed16ReadbacksLocked(uint32_t slot) {
       for (u32 page = r.guest_pa >> 12; page <= (r.guest_pa + last) >> 12; ++page)
         BumpTexturePage(page);
       ++g_texture_epoch;
+      RestampResolveDestsLocked(r.guest_pa >> 12);
       if (g_fixed16_readbacks_done++ < 8 || (g_fixed16_readbacks_done & 0x3FF) == 0)
         RGPU_INFO("[renut] 16-bit fixed-point resolve readback {}: {}x{} at {},{} to guest {:08X} ({}, pitch {}, endian "
                   "{}) as the integers the target holds (gtav_renut_fixed16_integer_targets)",
@@ -26131,6 +26134,7 @@ void CompleteFloatReadbacksLocked(uint32_t slot) {
           std::memcpy(guest + at, &v, 4);
         }
       }
+      RestampResolveDestsLocked(r.guest_pa >> 12);
       if (g_float_readbacks_done++ < 4 || (g_float_readbacks_done & 0x3FF) == 0)
         RGPU_INFO("[renut] 32_FLOAT resolve readback {}: {}x{} to guest {:08X} ({}, pitch {}, endian {}), values {} to "
                   "{} (gtav_renut_resolve_readback_float)", g_float_readbacks_done, r.width, r.height, r.guest_pa,
@@ -26291,6 +26295,7 @@ void CompleteLevelReadbacksLocked(uint32_t slot) {
           std::memcpy(guest + at, &v, 4);
         }
       }
+      RestampResolveDestsLocked(r.guest_pa >> 12);
       if (g_level_readbacks_done++ < 16 || (g_level_readbacks_done & 0xFFF) == 0)
         RGPU_INFO("[renut] level resolve readback {}: level {} {}x{} (host {}x{}, format {}) to guest {:08X} at {},{} "
                   "({}, pitch {}, endian {}), texel 0 {:08X}, {} outside the level skipped (nier_resolve_level_readback)",
@@ -26422,6 +26427,7 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
           const u32 big = GuestEndianWord(bits[i], r.endian);
           std::memcpy(guest + i * 4, &big, 4);
         }
+        RestampResolveDestsLocked(r.guest_pa >> 12);
       }
       // S4ep2-XBLA-nx: every one in and after a capture frame (the value the CPU gets, by guest address).
       if (g_resolve_readbacks_done++ < 4 || (g_resolve_readbacks_done & 0x3FF) == 0 || s4cap::g_active ||
