@@ -4,6 +4,8 @@
 
 #include <rex/system/lzx.h>
 
+#include <zstd.h>
+
 #include <cstring>
 #include <fstream>
 
@@ -15,6 +17,7 @@ constexpr uint32_t kDirectory = 0x7FFFFF00;
 constexpr uint32_t kBlock = 512;
 constexpr uint32_t kLzxWindow = 0x10000;
 constexpr uint64_t kMaxBlock = 0x7FFFFF;
+constexpr uint8_t kZstdMagic[4] = {0x28, 0xB5, 0x2F, 0xFD};
 
 uint32_t Be32(const uint8_t* p) {
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
@@ -146,8 +149,13 @@ std::optional<std::vector<uint8_t>> ReadRpfEntry(const RpfReader& read, const Rp
   if (!read(entry.data_at, data)) return {};
   if (entry.encrypted) DecryptBlocks(key, data.data(), data.size());
   if (!entry.packed) return data;
-  const std::vector<uint8_t> raw = StripXMemChunks(data);
   std::vector<uint8_t> out(entry.full);
+  if (data.size() >= 4 && std::memcmp(data.data(), kZstdMagic, 4) == 0) {
+    const size_t size = ZSTD_decompress(out.data(), out.size(), data.data(), data.size());
+    if (ZSTD_isError(size) || size != out.size()) return {};
+    return out;
+  }
+  const std::vector<uint8_t> raw = StripXMemChunks(data);
   if (lzx_decompress(raw.data(), raw.size(), out.data(), out.size(), kLzxWindow, nullptr, 0) != 0) return {};
   return out;
 }
