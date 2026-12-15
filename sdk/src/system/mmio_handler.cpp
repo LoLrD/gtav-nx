@@ -27,6 +27,11 @@
 #include <psapi.h>  // pokersmash-nx: K32GetModuleInformation (kernel32 since Windows 7)
 #include <string>
 #endif
+#if REX_PLATFORM_SWITCH
+#include <switch.h>
+
+#include <string>
+#endif
 
 // pokersmash-nx (2026-11-25): see LogHostStackModuleWords.
 REXCVAR_DEFINE_BOOL(pokersmash_av_host_stack_scan, false, "Kernel",
@@ -82,6 +87,40 @@ void LogHostStackModuleWords(HMODULE module, uint64_t stack_pointer) {
     }
   }
   REXLOG_ERROR("Host stack words in the module (from the top; llvm-symbolizer --obj=<exe> 0x140000000+offset):{}",
+               words.empty() ? std::string(" none") : words);
+}
+}  // namespace
+#endif
+
+#if REX_PLATFORM_SWITCH
+extern "C" char _start;
+namespace {
+void LogSwitchHostStack(uint64_t pc, uint64_t sp, uint64_t lr) {
+  const uint64_t text = uint64_t(reinterpret_cast<uintptr_t>(&_start));
+  MemoryInfo code = {};
+  u32 page_info = 0;
+  uint64_t text_end = text;
+  for (uint64_t at = text; R_SUCCEEDED(svcQueryMemory(&code, &page_info, at)) && (code.perm & Perm_X); at = code.addr + code.size) {
+    text_end = code.addr + code.size;
+  }
+  const auto in_text = [&](uint64_t w) { return w > text && w < text_end; };
+  std::string words;
+  int found = 0;
+  MemoryInfo stack = {};
+  if (R_SUCCEEDED(svcQueryMemory(&stack, &page_info, sp)) && (stack.perm & Perm_R)) {
+    const uint64_t stack_end = stack.addr + stack.size;
+    for (uint64_t at = sp & ~uint64_t(7); at + 8 <= stack_end && found < 64 && at < sp + 0x8000; at += 8) {
+      uint64_t w;
+      std::memcpy(&w, reinterpret_cast<const void*>(uintptr_t(at)), sizeof(w));
+      if (in_text(w)) {
+        words += fmt::format(" 0x{:X}", w - text);
+        ++found;
+      }
+    }
+  }
+  REXLOG_ERROR("Host text 0x{:X}..0x{:X}: pc +0x{:X}, lr +0x{:X}; stack words in the text (from the top, offsets in "
+               "renut.map):{}",
+               text, text_end, in_text(pc) ? pc - text : 0, in_text(lr) ? lr - text : 0,
                words.empty() ? std::string(" none") : words);
 }
 }  // namespace
@@ -500,6 +539,11 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
 #else
         REXLOG_ERROR("Unhandled guest access violation at host PC {:p}",
                      reinterpret_cast<const void*>(ex->pc()));
+#if REX_PLATFORM_SWITCH
+        if (ex->thread_context()) {
+          LogSwitchHostStack(ex->pc(), ex->thread_context()->sp, ex->thread_context()->x[30]);
+        }
+#endif
 #endif
       }
       return handled;
