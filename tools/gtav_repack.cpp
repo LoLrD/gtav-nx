@@ -22,10 +22,9 @@
 #include <vector>
 
 extern "C" {
-#include "lzx.h"
-#include "mspack.h"
 #include "rijndael-alg-fst.h"
 }
+#include "xmem_lzx.h"
 #include "zstd.h"
 
 namespace {
@@ -40,7 +39,6 @@ constexpr uint64_t kBlock = 512;
 constexpr uint64_t kMaxBlock = 0x7FFFFF;
 constexpr uint32_t kBig = 0xFFFFFF;
 constexpr uint32_t kHeader = 16;
-constexpr uint32_t kXMemFrame = 0x8000;
 constexpr int kLevel = 19;
 constexpr int kWindowLog = 17;
 constexpr uint8_t kZstdMagic[4] = {0x28, 0xB5, 0x2F, 0xFD};
@@ -127,67 +125,9 @@ void WriteAt(int fd, uint64_t at, const uint8_t* data, size_t n) {
 
 uint64_t Align(uint64_t v) { return (v + kBlock - 1) / kBlock * kBlock; }
 
-struct MemFile {
-  uint8_t* buf;
-  off_t size;
-  off_t off;
-};
-
-int MemRead(mspack_file* f, void* b, int n) {
-  auto* m = reinterpret_cast<MemFile*>(f);
-  off_t r = std::max<off_t>(0, std::min<off_t>(m->size - m->off, n));
-  memcpy(b, m->buf + m->off, size_t(r));
-  m->off += r;
-  return int(r);
-}
-
-int MemWrite(mspack_file* f, void* b, int n) {
-  auto* m = reinterpret_cast<MemFile*>(f);
-  off_t r = std::max<off_t>(0, std::min<off_t>(m->size - m->off, n));
-  memcpy(m->buf + m->off, b, size_t(r));
-  m->off += r;
-  return int(r);
-}
-
-void* Alloc(mspack_system*, size_t n) { return calloc(n, 1); }
-void Free(void* p) { free(p); }
-void Copy(void* s, void* d, size_t n) { memcpy(d, s, n); }
-
 bool UnpackLzx(const uint8_t* d, size_t n, std::vector<uint8_t>& out) {
-  std::vector<uint8_t> raw;
-  size_t full = 0, at = 0;
-  while (at + 2 <= n) {
-    size_t size, frame = kXMemFrame;
-    if (d[at] == 0xFF) {
-      if (at + 5 > n) return false;
-      frame = size_t(d[at + 1]) << 8 | d[at + 2];
-      size = size_t(d[at + 3]) << 8 | d[at + 4];
-      at += 5;
-    } else {
-      size = size_t(d[at]) << 8 | d[at + 1];
-      at += 2;
-    }
-    if (!size) break;
-    if (at + size > n) return false;
-    raw.insert(raw.end(), d + at, d + at + size);
-    full += frame;
-    at += size;
-  }
-  out.assign(full, 0);
-  mspack_system sys{};
-  sys.read = MemRead;
-  sys.write = MemWrite;
-  sys.alloc = Alloc;
-  sys.free = Free;
-  sys.copy = Copy;
-  MemFile src{raw.data(), off_t(raw.size()), 0};
-  MemFile dst{out.data(), off_t(out.size()), 0};
-  lzxd_stream* s = lzxd_init(&sys, reinterpret_cast<mspack_file*>(&src), reinterpret_cast<mspack_file*>(&dst), 16, 0,
-                             kXMemFrame, off_t(out.size()), 0);
-  if (!s) return false;
-  int r = lzxd_decompress(s, off_t(out.size()));
-  lzxd_free(s);
-  return r == 0;
+  out.assign(gtav_xmem_lzx_size(d, n), 0);
+  return !out.empty() && gtav_xmem_lzx_unpack(d, n, out.data(), out.size()) == 0;
 }
 
 bool IsZstd(const uint8_t* d, size_t n) { return n >= 4 && memcmp(d, kZstdMagic, 4) == 0; }

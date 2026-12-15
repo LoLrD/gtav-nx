@@ -19,23 +19,22 @@ JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 [ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
 
 SRC="$ROOT/tools/gtav_repack.cpp"
-if [ ! -x "$TOOL" ] || [ "$SRC" -nt "$TOOL" ] || [ "${BASH_SOURCE[0]}" -nt "$TOOL" ]; then
+if [ ! -x "$TOOL" ] || [ "$SRC" -nt "$TOOL" ] || [ "${BASH_SOURCE[0]}" -nt "$TOOL" ] ||
+  [ "$ROOT/app/src/gtav/xmem_lzx.c" -nt "$TOOL" ]; then
   Z="$ROOT/app/thirdparty/reblue-XenosRecomp/thirdparty/zstd/lib"
   M="$ROOT/sdk/thirdparty/libmspack/libmspack/mspack"
   C="$ROOT/sdk/thirdparty/crypto"
   OBJ="$ROOT/out/gtav_repack_obj"
   rm -rf "$OBJ"
   mkdir -p "$OBJ"
-  perl -0pe 's/\(lzx->block_type == LZX_BLOCKTYPE_UNCOMPRESSED\) &&\s*\(lzx->block_length & 1\)/0/' "$M/lzxd.c" \
-    > "$OBJ/lzxd_xmem.c"
-  grep -q "if (0)" "$OBJ/lzxd_xmem.c" || { echo "libmspack's lzxd.c changed: XMem's odd uncompressed blocks" >&2; exit 1; }
+  X="$ROOT/app/src/gtav"
   pids=()
-  for f in "$Z"/common/*.c "$Z"/compress/*.c "$Z"/decompress/*.c "$OBJ/lzxd_xmem.c" "$C/rijndael-alg-fst.c"; do
-    clang -O2 -DZSTD_DISABLE_ASM -c "$f" -I"$Z" -I"$M" -I"$C" -o "$OBJ/$(basename "$f" .c).o" &
+  for f in "$Z"/common/*.c "$Z"/compress/*.c "$Z"/decompress/*.c "$X/xmem_lzx.c" "$C/rijndael-alg-fst.c"; do
+    clang -O2 -DZSTD_DISABLE_ASM -c "$f" -I"$Z" -I"$M" -I"$C" -I"$X" -o "$OBJ/$(basename "$f" .c).o" &
     pids+=($!)
   done
   for p in "${pids[@]}"; do wait "$p"; done
-  clang++ -O2 -std=c++20 -pthread "$SRC" "$OBJ"/*.o -I"$Z" -I"$M" -I"$C" -o "$TOOL"
+  clang++ -O2 -std=c++20 -pthread "$SRC" "$OBJ"/*.o -I"$Z" -I"$C" -I"$X" -o "$TOOL"
 fi
 
 copy() {
