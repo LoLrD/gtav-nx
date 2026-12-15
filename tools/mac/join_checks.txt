@@ -1,0 +1,40 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 195 -933 31
+wait 20
+settle 60
+vehicle BLISTA
+wait 2
+mark drive_checked
+autodrive -1600 -1000 13 18
+wait 120
+pos
+set gtav_nr_check 0
+mark drive_fast
+autodrive 229.5 -980.5 29.5 18
+wait 90
+pos
+tp 1747 3273 41.3 180
+wait 15
+settle 60
+vehicle BLISTA
+wait 3
+mark sand
+autodrive 1735 3225 41 17 16777216
+wait 5
+autodrive 1775 3215 41 17 16777216
+wait 5
+autodrive 1790 3255 41 17 16777216
+wait 5
+autodrive 1755 3275 41 17 16777216
+wait 10
+pos
+mark sand_end
+quit
