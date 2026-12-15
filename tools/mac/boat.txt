@@ -1,0 +1,76 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 195 -933 31
+wait 10
+settle 60
+mark headshots
+headshots 8
+wait 15
+headshots 0
+wait 5
+vehicle BLISTA
+wait 3
+autodrive -1600 -1000 13 18
+wait 6
+mark city_drive
+clip city_drive 150
+wait 60
+pos
+mark city_drive_end
+leave
+wait 2
+tp -2000 -1400 1
+wait 10
+settle 60
+vehicle DINGHY
+wait 5
+cam 0 -10
+wait 3
+mark boat_idle
+clip boat_idle 150
+savemem @83AB731C 8
+savemem @83AB9670 8
+pos
+wait 2
+pos
+wait 2
+pos
+wait 2
+pos
+wait 2
+pos
+wait 2
+pos
+wait 2
+pos
+wait 2
+pos
+mark boat_idle_end
+autodrive -2400 -1700 1 8
+wait 4
+mark boat_drive
+clip boat_drive 150
+pos
+wait 2
+pos
+wait 2
+pos
+wait 2
+pos
+wait 2
+pos
+wait 2
+pos
+wait 2
+savemem @83AB731C 8
+savemem @83AB9670 8
+pos
+mark boat_drive_end
+quit
