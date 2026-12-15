@@ -175,6 +175,7 @@ struct HostTexture {
   uint64_t cpu_check_frame = UINT64_MAX;
   uint32_t cpu_stamp_bytes = 0;
   bool cpu_overwritten = false;
+  uint64_t cards_verify_hash = 0;
   // banjo-nx (2026-10-19, banjo_renut_depth_words_lazy): a depth resolve destination writes its words (the 8_8_8_8
   // view of its memory) only once something has read them, or in its first resolves (words_probe counts them);
   // words_current: the words are the last resolve's. The last resolve's source (its surface by generation, the writes
