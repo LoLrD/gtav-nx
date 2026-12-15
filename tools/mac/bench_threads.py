@@ -74,9 +74,9 @@ def scenes(run):
         if name.endswith("_end") or end is None:
             continue
         inside = [w for w in wins if w["end"] - w["len"] >= start - 1.0 and w["end"] <= end + 1.0]
-        if not inside:
-            continue
         frames = sum(w["fps"] * w["len"] for w in inside)
+        if not frames:
+            continue
         cpu = {g: sum(w["cpu"].get(g, 0.0) * w["len"] / 100.0 for w in inside) * 1000.0 / frames for g in GROUPS + ("other",)}
         cpu["all"] = sum(cpu.values())
         out[name] = {"fps": frames / sum(w["len"] for w in inside), "cpu": cpu, "windows": len(inside)}
