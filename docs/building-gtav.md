@@ -131,7 +131,8 @@ tools/gtav_repack.sh gtav-data gtav-data-zstd
 ```
 
 It writes a copy of the game folder with every archive packed again, compares each new archive with the original
-entry by entry, and leaves `gtav-data` as it was. Copy `gtav-data-zstd` to the SD card in section 3 instead of
+entry by entry, and leaves `gtav-data` as it was. `update/update.rpf` is copied as it is: the game checks that file
+whole, and a changed byte anywhere in it makes the game drop the title update's data and stop while it loads. Copy `gtav-data-zstd` to the SD card in section 3 instead of
 `gtav-data`. `JOBS=4 tools/gtav_repack.sh ...` uses fewer CPU cores. With Docker, mount an empty folder at `/out`:
 
 ```bash

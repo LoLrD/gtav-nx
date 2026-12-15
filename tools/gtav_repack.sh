@@ -47,6 +47,7 @@ OUT="$(cd "$OUT" && pwd -P)"
 (cd "$IN" && find . -type d) | while IFS= read -r dir; do mkdir -p "$OUT/$dir"; done
 (cd "$IN" && find . -type f ! -name .DS_Store | sort) | while IFS= read -r file; do
   case "$file" in
+    ./update/update.rpf) copy "$IN/$file" "$OUT/$file" ;;
     *.rpf)
       code=0
       "$TOOL" -j "$JOBS" "$IMAGE" "$IN/$file" "$OUT/$file" || code=$?
