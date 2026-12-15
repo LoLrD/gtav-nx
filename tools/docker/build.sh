@@ -139,6 +139,13 @@ if [ "${1:-}" = forwarder ]; then
   exit 0
 fi
 
+if [ "${1:-}" = repack ]; then
+  [ -d /out ] || { echo "mount an empty folder for the packed game at /out" >&2; exit 1; }
+  [ -f out/renut_image.bin ] || { echo "build the NRO first" >&2; exit 1; }
+  JOBS="$JOBS" bash tools/gtav_repack.sh "$DATA" /out/gtav-data
+  exit 0
+fi
+
 need game/default.xex
 need game/default.xexp
 need game/common.rpf
