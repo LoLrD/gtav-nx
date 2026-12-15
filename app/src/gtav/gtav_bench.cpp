@@ -850,6 +850,10 @@ REX_HOOK_RAW(sub_82CE41F8) { ForcePress(ctx, base, __imp__sub_82CE41F8); }
 REX_HOOK_RAW(sub_82CE9CA8) {
   const uint32_t call = ctx.r3.u32;
   __imp__sub_82CE9CA8(ctx, base);
+  if (gtav::cheats::WearReady() && !g_busy.exchange(true)) {
+    gtav::cheats::TickWear(ctx, base, Load32(base, Load32(base, call)));
+    g_busy = false;
+  }
   const auto now = std::chrono::steady_clock::now();
   if (now < g_next_step || g_busy.exchange(true)) return;
   g_next_step = now + std::chrono::milliseconds(4);

@@ -14,11 +14,15 @@
 #include <limits>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 REX_EXTERN(sub_824F5DF8);
 REX_EXTERN(sub_82C6DB48);
 REX_EXTERN(sub_82C77D10);
 REX_EXTERN(sub_82C77D60);
+REX_EXTERN(sub_82C78AA0);
+REX_EXTERN(sub_82C7A988);
+REX_EXTERN(sub_82C7B318);
 REX_EXTERN(sub_82C80038);
 REX_EXTERN(sub_82C80458);
 REX_EXTERN(sub_82C808C8);
@@ -26,40 +30,84 @@ REX_EXTERN(sub_82C816E0);
 REX_EXTERN(sub_82C81768);
 REX_EXTERN(sub_82C81A20);
 REX_EXTERN(sub_82C824D8);
+REX_EXTERN(sub_82C82E10);
+REX_EXTERN(sub_82C835F0);
+REX_EXTERN(sub_82C83660);
+REX_EXTERN(sub_82C87678);
 REX_EXTERN(sub_82C87798);
 REX_EXTERN(sub_82C88C78);
+REX_EXTERN(sub_82C91D08);
 REX_EXTERN(sub_82C9ADD8);
 REX_EXTERN(sub_82C9AF18);
+REX_EXTERN(sub_82C9BC60);
 REX_EXTERN(sub_82C9BE78);
+REX_EXTERN(sub_82C9BF30);
 REX_EXTERN(sub_82C9C000);
+REX_EXTERN(sub_82C9C068);
+REX_EXTERN(sub_82C9C078);
+REX_EXTERN(sub_82C9C088);
+REX_EXTERN(sub_82C9C280);
+REX_EXTERN(sub_82CA5198);
+REX_EXTERN(sub_82CACA20);
 REX_EXTERN(sub_82CD6E70);
+REX_EXTERN(sub_82CE3F60);
+REX_EXTERN(sub_82CE41B0);
+REX_EXTERN(sub_82CE60F0);
 REX_EXTERN(sub_82CE8B18);
 REX_EXTERN(sub_82CE8C10);
 REX_EXTERN(sub_82CE8CD0);
 REX_EXTERN(sub_82CE9818);
+REX_EXTERN(sub_82CE9928);
 REX_EXTERN(sub_82CE9A20);
+REX_EXTERN(sub_82CE9FF8);
 REX_EXTERN(sub_82CEA030);
+REX_EXTERN(sub_82CEBF80);
 REX_EXTERN(sub_82CF0A90);
 REX_EXTERN(sub_82CF0AE0);
 REX_EXTERN(sub_82CF0B50);
 REX_EXTERN(sub_82CF0CC0);
 REX_EXTERN(sub_82CF0D10);
+REX_EXTERN(sub_82CF11B0);
 REX_EXTERN(sub_82CF1220);
+REX_EXTERN(sub_82D0BE60);
 REX_EXTERN(sub_82D0BF30);
 REX_EXTERN(sub_82D0BF80);
 REX_EXTERN(sub_82D0C350);
+REX_EXTERN(sub_82D0C3C8);
 REX_EXTERN(sub_82D0C3D8);
 REX_EXTERN(sub_82D0C510);
+REX_EXTERN(sub_82D0C720);
+REX_EXTERN(sub_82D0C9A0);
+REX_EXTERN(sub_82D0CB88);
+REX_EXTERN(sub_82D0CD48);
+REX_EXTERN(sub_82D0E450);
+REX_EXTERN(sub_82D0F2F8);
+REX_EXTERN(sub_82D132E8);
 REX_EXTERN(sub_82D19448);
 REX_EXTERN(sub_82D197D0);
+REX_EXTERN(sub_82D1CD70);
 REX_EXTERN(sub_82D1FEC8);
+REX_EXTERN(sub_82D3D8B8);
 REX_EXTERN(sub_82D4E168);
+REX_EXTERN(sub_82D4EC90);
 REX_EXTERN(sub_82D4FCB8);
 REX_EXTERN(sub_82D503C8);
 REX_EXTERN(sub_82D503D8);
 REX_EXTERN(sub_82D50A58);
+REX_EXTERN(sub_82D574B8);
+REX_EXTERN(sub_82D574F8);
 REX_EXTERN(sub_82D575D0);
 REX_EXTERN(sub_82D575F0);
+REX_EXTERN(sub_82D577D8);
+REX_EXTERN(sub_82D57A40);
+REX_EXTERN(sub_82D57B90);
+REX_EXTERN(sub_82D57C80);
+REX_EXTERN(sub_82D57F58);
+REX_EXTERN(sub_82D57F70);
+REX_EXTERN(sub_82D5BFD0);
+REX_EXTERN(sub_82D5C080);
+REX_EXTERN(sub_82D5C0C8);
+REX_EXTERN(sub_82D5C118);
 REX_EXTERN(sub_82D5CBC8);
 
 namespace gtav::cheats {
@@ -78,6 +126,9 @@ using Clock = std::chrono::steady_clock;
 constexpr auto kClearWeatherTypePersist = sub_82C6DB48;
 constexpr auto kSetClockTime = sub_82C77D10;
 constexpr auto kPauseClock = sub_82C77D60;
+constexpr auto kIsCutscenePlaying = sub_82C78AA0;
+constexpr auto kGetNumDlcWeapons = sub_82C7A988;
+constexpr auto kDoesEntityExist = sub_82C7B318;
 constexpr auto kBeginTextCommandThefeedPost = sub_82C80038;
 constexpr auto kEndTextCommandThefeedPostTicker = sub_82C80458;
 constexpr auto kAddTextComponentSubstringTextLabel = sub_82C808C8;
@@ -85,40 +136,84 @@ constexpr auto kGetWaypointBlipEnumId = sub_82C816E0;
 constexpr auto kGetFirstBlipInfoId = sub_82C81768;
 constexpr auto kGetBlipInfoIdCoord = sub_82C81A20;
 constexpr auto kDoesBlipExist = sub_82C824D8;
+constexpr auto kIsHudComponentActive = sub_82C82E10;
+constexpr auto kIsPauseMenuActive = sub_82C835F0;
+constexpr auto kGetPauseMenuState = sub_82C83660;
+constexpr auto kGetGameTimer = sub_82C87678;
 constexpr auto kGetGroundZFor3dCoord = sub_82C87798;
 constexpr auto kHasCheatWithHashBeenActivated = sub_82C88C78;
+constexpr auto kGetDlcWeaponData = sub_82C91D08;
 constexpr auto kGetEntityCoords = sub_82C9ADD8;
 constexpr auto kGetEntityHeading = sub_82C9AF18;
+constexpr auto kFreezeEntityPosition = sub_82C9BC60;
 constexpr auto kSetVehicleAsNoLongerNeeded = sub_82C9BE78;
+constexpr auto kSetEntityCollision = sub_82C9BF30;
 constexpr auto kSetEntityCoordsNoOffset = sub_82C9C000;
+constexpr auto kSetEntityHeading = sub_82C9C068;
+constexpr auto kSetEntityHealth = sub_82C9C078;
+constexpr auto kSetEntityInvincible = sub_82C9C088;
+constexpr auto kSetEntityVisible = sub_82C9C280;
+constexpr auto kIsStuntJumpInProgress = sub_82CA5198;
+constexpr auto kSetEntityAsMissionEntity = sub_82CACA20;
 constexpr auto kStatSetCheatIsActive = sub_82CD6E70;
+constexpr auto kIsControlPressed = sub_82CE3F60;
+constexpr auto kIsDisabledControlPressed = sub_82CE41B0;
+constexpr auto kCreatePed = sub_82CE60F0;
 constexpr auto kClearPlayerWantedLevel = sub_82CE8B18;
 constexpr auto kGetPlayerWantedLevel = sub_82CE8C10;
 constexpr auto kIsPlayerPlaying = sub_82CE8CD0;
 constexpr auto kIsPlayerControlOn = sub_82CE9818;
+constexpr auto kIsPlayerBeingArrested = sub_82CE9928;
 constexpr auto kPlayerId = sub_82CE9A20;
+constexpr auto kIsSystemUiBeingDisplayed = sub_82CE9FF8;
 constexpr auto kSetPlayerInvincible = sub_82CEA030;
+constexpr auto kGetHashOfThisScriptName = sub_82CEBF80;
 constexpr auto kHasModelLoaded = sub_82CF0A90;
 constexpr auto kSetModelAsNoLongerNeeded = sub_82CF0AE0;
 constexpr auto kIsModelInCdimage = sub_82CF0B50;
 constexpr auto kRequestModel = sub_82CF0CC0;
 constexpr auto kRequestCollisionAtCoord = sub_82CF0D10;
+constexpr auto kIsSafeToStartPlayerSwitch = sub_82CF11B0;
 constexpr auto kIsPlayerSwitchInProgress = sub_82CF1220;
+constexpr auto kDeletePed = sub_82D0BE60;
 constexpr auto kIsPedInAnyVehicle = sub_82D0BF30;
 constexpr auto kIsPedInjured = sub_82D0BF80;
 constexpr auto kIsPedModel = sub_82D0C350;
+constexpr auto kSetPedArmour = sub_82D0C3C8;
 constexpr auto kSetPedIntoVehicle = sub_82D0C3D8;
 constexpr auto kGetVehiclePedIsIn = sub_82D0C510;
+constexpr auto kIsPedSittingInAnyVehicle = sub_82D0C720;
+constexpr auto kGetPedArmour = sub_82D0C9A0;
+constexpr auto kIsPedInParachuteFreeFall = sub_82D0CB88;
+constexpr auto kGetPedParachuteState = sub_82D0CD48;
+constexpr auto kIsPedInAnyTrain = sub_82D0E450;
+constexpr auto kIsPedRagdoll = sub_82D0F2F8;
+constexpr auto kChangePlayerPed = sub_82D132E8;
 constexpr auto kStatSetInt = sub_82D19448;
 constexpr auto kStatGetInt = sub_82D197D0;
+constexpr auto kSetBlockingOfNonTemporaryEvents = sub_82D1CD70;
 constexpr auto kGetNumberOfThreadsRunningTheScriptWithThisHash = sub_82D1FEC8;
+constexpr auto kClearPedTasksImmediately = sub_82D3D8B8;
 constexpr auto kSetVehicleOnGroundProperly = sub_82D4E168;
+constexpr auto kGetPedInVehicleSeat = sub_82D4EC90;
 constexpr auto kSetVehicleDirtLevel = sub_82D4FCB8;
 constexpr auto kSetVehicleFixed = sub_82D503C8;
 constexpr auto kSetVehicleDeformationFixed = sub_82D503D8;
 constexpr auto kSetVehicleEngineHealth = sub_82D50A58;
+constexpr auto kGetPedWeapontypeInSlot = sub_82D574B8;
+constexpr auto kGetAmmoInPedWeapon = sub_82D574F8;
 constexpr auto kSetPedInfiniteAmmoClip = sub_82D575D0;
 constexpr auto kGiveDelayedWeaponToPed = sub_82D575F0;
+constexpr auto kGetAmmoInClip = sub_82D577D8;
+constexpr auto kGetSelectedPedWeapon = sub_82D57A40;
+constexpr auto kGiveWeaponComponentToPed = sub_82D57B90;
+constexpr auto kHasPedGotWeaponComponent = sub_82D57C80;
+constexpr auto kSetPedWeaponTintIndex = sub_82D57F58;
+constexpr auto kGetPedWeaponTintIndex = sub_82D57F70;
+constexpr auto kSetCurrentPedWeapon = sub_82D5BFD0;
+constexpr auto kHasPedGotWeapon = sub_82D5C080;
+constexpr auto kGiveWeaponToPed = sub_82D5C0C8;
+constexpr auto kSetAmmoInClip = sub_82D5C118;
 constexpr auto kCreateVehicle = sub_82D5CBC8;
 
 constexpr uint32_t kScriptGlobals = 0x83DDD930;
@@ -128,6 +223,27 @@ constexpr uint32_t kCheatsOff = 79808;
 constexpr uint32_t kGameState = 81551;
 constexpr uint32_t kPhoneState = 10435;
 constexpr uint32_t kMissionDenied = 94706;
+constexpr uint32_t kCandidateCount = 30283;
+constexpr uint32_t kCandidates = 30289;
+constexpr int32_t kMaxCandidates = 8;
+constexpr uint32_t kAutosaveRequests = 81600;
+constexpr uint32_t kQuickSave = 1691;
+constexpr uint32_t kHeroWatch = 115976;
+constexpr uint32_t kWheel = 13112;
+constexpr uint32_t kWheelHudAllowed = kWheel + 4;
+constexpr uint32_t kWheelSkydiveAllowed = kWheel + 12;
+constexpr uint32_t kWheelOff[] = {kWheel + 5, kWheel + 6, kWheel + 11, kWheel + 17};
+constexpr uint32_t kWheelBlocks[] = {60775, 60783, 86849, 59699, 47382, 79598};
+constexpr uint32_t kWheelEvents = 81894;
+constexpr uint32_t kWheelState = 60769;
+constexpr uint32_t kWheelPause = 17866;
+constexpr uint32_t kWheelScripts[] = {0xAB140056, 0xFD0013B3};
+constexpr uint32_t kCharacterWheel = 19;
+constexpr uint32_t kWeaponWheelHud = 19;
+constexpr uint32_t kRadioWheelHud = 16;
+constexpr uint32_t kCreatedPedType = 26;
+constexpr int32_t kSeats = 8;
+constexpr uint32_t kDlcWeaponDataSize = 1024;
 constexpr int kAllCheats = 23;
 constexpr int kPlayerCheats = 21;
 constexpr int kWorldCheats = 22;
@@ -137,6 +253,65 @@ constexpr float kRadians = 0.0174532925f;
 
 struct Code {
   std::string_view name, buttons;
+};
+
+constexpr std::string_view kWeaponSlots[] = {
+    "SLOT_UNARMED",      "SLOT_KNIFE",         "SLOT_NIGHTSTICK",     "SLOT_HAMMER",         "SLOT_BAT",
+    "SLOT_CROWBAR",      "SLOT_GOLFCLUB",      "SLOT_STUNGUN",        "SLOT_PISTOL",         "SLOT_COMBATPISTOL",
+    "SLOT_APPISTOL",     "SLOT_MICROSMG",      "SLOT_SMG",            "SLOT_ASSAULTRIFLE",   "SLOT_CARBINERIFLE",
+    "SLOT_ADVANCEDRIFLE", "SLOT_MG",           "SLOT_COMBATMG",       "SLOT_PUMPSHOTGUN",    "SLOT_SAWNOFFSHOTGUN",
+    "SLOT_ASSAULTSHOTGUN", "SLOT_SNIPERRIFLE", "SLOT_HEAVYSNIPER",    "SLOT_GRENADELAUNCHER", "SLOT_RPG",
+    "SLOT_MINIGUN",      "SLOT_GRENADE",       "SLOT_STICKYBOMB",     "SLOT_SMOKEGRENADE",   "SLOT_MOLOTOV",
+    "SLOT_FIREEXTINGUISHER", "SLOT_PETROLCAN", "SLOT_PARACHUTE",      "SLOT_DIGISCANNER",    "SLOT_OBJECT",
+    "SLOT_ASSAULTSMG",   "SLOT_BULLPUPSHOTGUN", "SLOT_PISTOL50"};
+
+struct WeaponParts {
+  std::string_view weapon;
+  std::string_view components[7];
+};
+
+constexpr WeaponParts kWeaponParts[] = {
+    {"WEAPON_PISTOL", {"COMPONENT_PISTOL_CLIP_01", "COMPONENT_PISTOL_CLIP_02", "COMPONENT_AT_PI_FLSH", "COMPONENT_AT_PI_SUPP"}},
+    {"WEAPON_COMBATPISTOL",
+     {"COMPONENT_COMBATPISTOL_CLIP_01", "COMPONENT_COMBATPISTOL_CLIP_02", "COMPONENT_AT_PI_FLSH", "COMPONENT_AT_PI_SUPP"}},
+    {"WEAPON_APPISTOL",
+     {"COMPONENT_APPISTOL_CLIP_01", "COMPONENT_APPISTOL_CLIP_02", "COMPONENT_AT_PI_FLSH", "COMPONENT_AT_PI_SUPP"}},
+    {"WEAPON_PISTOL50",
+     {"COMPONENT_PISTOL50_CLIP_01", "COMPONENT_PISTOL50_CLIP_02", "COMPONENT_AT_PI_FLSH", "COMPONENT_AT_AR_SUPP_02"}},
+    {"WEAPON_MICROSMG",
+     {"COMPONENT_MICROSMG_CLIP_01", "COMPONENT_MICROSMG_CLIP_02", "COMPONENT_AT_PI_FLSH", "COMPONENT_AT_SCOPE_MACRO",
+      "COMPONENT_AT_AR_SUPP_02"}},
+    {"WEAPON_SMG",
+     {"COMPONENT_SMG_CLIP_01", "COMPONENT_SMG_CLIP_02", "COMPONENT_AT_AR_FLSH", "COMPONENT_AT_PI_SUPP",
+      "COMPONENT_AT_SCOPE_MACRO", "COMPONENT_AT_AR_AFGRIP"}},
+    {"WEAPON_ASSAULTSMG",
+     {"COMPONENT_ASSAULTSMG_CLIP_01", "COMPONENT_ASSAULTSMG_CLIP_02", "COMPONENT_AT_AR_FLSH", "COMPONENT_AT_SCOPE_MACRO",
+      "COMPONENT_AT_AR_SUPP_02"}},
+    {"WEAPON_COMBATPDW",
+     {"COMPONENT_COMBATPDW_CLIP_01", "COMPONENT_COMBATPDW_CLIP_02", "COMPONENT_AT_AR_FLSH", "COMPONENT_AT_SCOPE_SMALL",
+      "COMPONENT_AT_AR_AFGRIP"}},
+    {"WEAPON_ASSAULTRIFLE",
+     {"COMPONENT_ASSAULTRIFLE_CLIP_01", "COMPONENT_ASSAULTRIFLE_CLIP_02", "COMPONENT_AT_AR_AFGRIP",
+      "COMPONENT_AT_AR_FLSH", "COMPONENT_AT_SCOPE_MACRO", "COMPONENT_AT_AR_SUPP_02"}},
+    {"WEAPON_CARBINERIFLE",
+     {"COMPONENT_CARBINERIFLE_CLIP_01", "COMPONENT_CARBINERIFLE_CLIP_02", "COMPONENT_AT_RAILCOVER_01",
+      "COMPONENT_AT_AR_AFGRIP", "COMPONENT_AT_AR_FLSH", "COMPONENT_AT_SCOPE_MEDIUM", "COMPONENT_AT_AR_SUPP"}},
+    {"WEAPON_ADVANCEDRIFLE",
+     {"COMPONENT_ADVANCEDRIFLE_CLIP_01", "COMPONENT_ADVANCEDRIFLE_CLIP_02", "COMPONENT_AT_AR_FLSH",
+      "COMPONENT_AT_SCOPE_SMALL", "COMPONENT_AT_AR_SUPP"}},
+    {"WEAPON_MG", {"COMPONENT_MG_CLIP_01", "COMPONENT_MG_CLIP_02", "COMPONENT_AT_SCOPE_SMALL", "COMPONENT_AT_AR_AFGRIP"}},
+    {"WEAPON_COMBATMG",
+     {"COMPONENT_COMBATMG_CLIP_01", "COMPONENT_COMBATMG_CLIP_02", "COMPONENT_AT_AR_AFGRIP", "COMPONENT_AT_SCOPE_MEDIUM"}},
+    {"WEAPON_PUMPSHOTGUN", {"COMPONENT_AT_SR_SUPP", "COMPONENT_AT_AR_FLSH"}},
+    {"WEAPON_ASSAULTSHOTGUN",
+     {"COMPONENT_ASSAULTSHOTGUN_CLIP_01", "COMPONENT_ASSAULTSHOTGUN_CLIP_02", "COMPONENT_AT_AR_AFGRIP",
+      "COMPONENT_AT_AR_FLSH", "COMPONENT_AT_AR_SUPP"}},
+    {"WEAPON_BULLPUPSHOTGUN", {"COMPONENT_AT_AR_AFGRIP", "COMPONENT_AT_AR_FLSH", "COMPONENT_AT_AR_SUPP_02"}},
+    {"WEAPON_SNIPERRIFLE",
+     {"COMPONENT_SNIPERRIFLE_CLIP_01", "COMPONENT_AT_SCOPE_LARGE", "COMPONENT_AT_SCOPE_MAX", "COMPONENT_AT_AR_SUPP_02"}},
+    {"WEAPON_HEAVYSNIPER", {"COMPONENT_HEAVYSNIPER_CLIP_01", "COMPONENT_AT_SCOPE_LARGE", "COMPONENT_AT_SCOPE_MAX"}},
+    {"WEAPON_GRENADELAUNCHER", {"COMPONENT_AT_AR_AFGRIP", "COMPONENT_AT_AR_FLSH", "COMPONENT_AT_SCOPE_SMALL"}},
+    {"WEAPON_MINIGUN", {"COMPONENT_MINIGUN_CLIP_01"}},
 };
 
 constexpr Code kCodes[] = {
@@ -193,7 +368,15 @@ struct PendingVehicle {
   Clock::time_point until{};
 };
 
-enum class Rule { kTeleport, kInvincible, kAmmo, kWanted, kVehicle, kRepair, kMoney, kWorld };
+struct Character {
+  uint32_t want = 0;
+  Clock::time_point until{};
+  uint32_t hero = 0;
+  uint32_t ped = 0;
+  Clock::time_point wheel{};
+};
+
+enum class Rule { kTeleport, kInvincible, kAmmo, kWanted, kVehicle, kRepair, kMoney, kWorld, kCharacter };
 
 struct Toggle {
   std::atomic<bool> on{false};
@@ -202,6 +385,9 @@ struct Toggle {
 Waypoint g_waypoint;
 CodeCheck g_code_check;
 PendingVehicle g_vehicle;
+Character g_character;
+std::atomic<bool> g_wear_ready{false};
+uint32_t g_dlc_weapon_data = 0;
 Toggle g_god;
 Toggle g_ammo;
 Toggle g_never_wanted;
@@ -249,6 +435,54 @@ bool ScriptRunning(PPCContext& ctx, uint8_t* base, std::string_view name) {
   return Call(ctx, base, kGetNumberOfThreadsRunningTheScriptWithThisHash, {Joaat(name)}) > 0;
 }
 
+bool MissionType(int32_t type) {
+  return type == 0 || type == 2 || type == 3 || type == 4 || type == 8 || type == 9 || type == 10;
+}
+
+bool MissionComing() {
+  if (MissionType(Global(kMissionType)) || Global(kMissionDenied) != 0) return true;
+  const int32_t count = std::min(Global(kCandidateCount), kMaxCandidates);
+  for (int32_t i = 0; i < count; ++i)
+    if (MissionType(Global(kCandidates + 3 + 4 * uint32_t(i)))) return true;
+  return false;
+}
+
+bool SaveComing() { return Global(kAutosaveRequests) > 0 || Global(kQuickSave) != 0; }
+
+bool WheelOff() {
+  return std::any_of(std::begin(kWheelOff), std::end(kWheelOff), [](uint32_t at) { return Global(at) != 0; });
+}
+
+bool WheelBlocked(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  const uint32_t player = Call(ctx, base, kPlayerId, {});
+  const auto hud = [&](uint32_t component) {
+    return (Call(ctx, base, kIsHudComponentActive, {component}) & 0xFF) && !Global(kWheelHudAllowed);
+  };
+  const auto skydive = [&] {
+    return !Global(kWheelSkydiveAllowed) && ((Call(ctx, base, kIsPedInParachuteFreeFall, {ped}) & 0xFF) ||
+                                             int32_t(Call(ctx, base, kGetPedParachuteState, {ped})) != -1);
+  };
+  return (Call(ctx, base, kIsPedInjured, {ped}) & 0xFF) ||
+         (Call(ctx, base, kIsPlayerBeingArrested, {player, 1}) & 0xFF) ||
+         (Call(ctx, base, kIsPedRagdoll, {ped}) & 0xFF) ||
+         ((Call(ctx, base, kIsPedInAnyVehicle, {ped, 0}) & 0xFF) &&
+          !(Call(ctx, base, kIsPedSittingInAnyVehicle, {ped}) & 0xFF)) ||
+         !(Call(ctx, base, kIsSafeToStartPlayerSwitch, {}) & 0xFF) ||
+         (Call(ctx, base, kIsPlayerSwitchInProgress, {}) & 0xFF) || skydive() || WheelOff() ||
+         std::any_of(std::begin(kWheelBlocks), std::end(kWheelBlocks), [](uint32_t at) { return Global(at) != 0; }) ||
+         Global(kCheatsOff) == 1 || Global(kWheelEvents) > 0 || Global(kWheelState) == 4 ||
+         Global(kWheelState) == 5 || Global(kPhoneState) > 3 ||
+         std::any_of(std::begin(kWheelScripts), std::end(kWheelScripts),
+                     [&](uint32_t script) {
+                       return Call(ctx, base, kGetNumberOfThreadsRunningTheScriptWithThisHash, {script}) > 0;
+                     }) ||
+         int32_t(Call(ctx, base, kGetGameTimer, {})) <= Global(kWheelPause) + 100 ||
+         (Call(ctx, base, kIsCutscenePlaying, {}) & 0xFF) || (Call(ctx, base, kIsPauseMenuActive, {}) & 0xFF) ||
+         Call(ctx, base, kGetPauseMenuState, {}) != 0 || (Call(ctx, base, kIsSystemUiBeingDisplayed, {}) & 0xFF) ||
+         (Call(ctx, base, kIsStuntJumpInProgress, {}) & 0xFF) || hud(kWeaponWheelHud) || hud(kRadioWheelHud) ||
+         (Call(ctx, base, kIsPedInAnyTrain, {ped}) & 0xFF);
+}
+
 bool EnteringBlocked(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   const uint32_t player = Call(ctx, base, kPlayerId, {});
   const int32_t state = Global(kGameState);
@@ -264,8 +498,7 @@ const char* Denial(PPCContext& ctx, uint8_t* base, uint32_t ped, Rule rule, bool
     return ((blocks >> kAllCheats) | (blocks >> group) | (blocks >> bit)) & 1;
   };
   const int32_t type = Global(kMissionType);
-  const bool mission = type == 0 || type == 2 || type == 3 || type == 4 || type == 8 || type == 9 || type == 10 ||
-                       Global(kMissionDenied) != 0;
+  const bool mission = MissionType(type) || Global(kMissionDenied) != 0;
   const bool phone = entering && (ScriptRunning(ctx, base, "cellphone_flashhand") || Global(kPhoneState) > 3);
   const auto player_rule = [&](int bit) -> const char* {
     if (mission) return "CHEAT_MISSION_DENIED";
@@ -283,6 +516,12 @@ const char* Denial(PPCContext& ctx, uint8_t* base, uint32_t ped, Rule rule, bool
       return player_rule(15);
     case Rule::kMoney:
       return (blocks >> kAllCheats) & 1 ? "CHEAT_NOT_NOW" : player_rule(-1);
+    case Rule::kCharacter:
+      if (const char* why = player_rule(-1)) return why;
+      return ((blocks >> kAllCheats) | (blocks >> kPlayerCheats)) & 1 || MissionComing() || SaveComing() ||
+                     WheelBlocked(ctx, base, ped)
+                 ? "CHEAT_NOT_NOW"
+                 : nullptr;
     case Rule::kAmmo:
       return world_rule(4, false);
     case Rule::kWanted:
@@ -318,6 +557,7 @@ bool RuleOf(const std::string& cmd, bool turning_on, Rule& rule) {
   else if (cmd == "spawn" || cmd == "car") rule = Rule::kVehicle;
   else if (cmd == "repair") rule = Rule::kRepair;
   else if (cmd == "money") rule = Rule::kMoney;
+  else if (cmd == "character") rule = Rule::kCharacter;
   else if (cmd == "weather" || cmd == "weathergame" || cmd == "hour" || (cmd == "freezetime" && turning_on))
     rule = Rule::kWorld;
   else return false;
@@ -458,6 +698,203 @@ void Repair(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   REXLOG_INFO("[cheats] repair {:08X}", vehicle);
 }
 
+uint32_t HeroModel(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  for (std::string_view hero : {"player_zero", "player_one", "player_two"})
+    if (Call(ctx, base, kIsPedModel, {ped, Joaat(hero)}) & 0xFF) return Joaat(hero);
+  return 0;
+}
+
+bool PersistentScript(PPCContext& ctx, uint8_t* base) {
+  const uint32_t script = Call(ctx, base, kGetHashOfThisScriptName, {});
+  return script == Joaat("main") || script == Joaat("main_persistent");
+}
+
+int32_t Seat(PPCContext& ctx, uint8_t* base, uint32_t ped, uint32_t& vehicle) {
+  vehicle = 0;
+  if (!(Call(ctx, base, kIsPedInAnyVehicle, {ped, 0}) & 0xFF)) return 0;
+  vehicle = Call(ctx, base, kGetVehiclePedIsIn, {ped, 0});
+  for (int32_t seat = -1; seat < kSeats; ++seat)
+    if (Call(ctx, base, kGetPedInVehicleSeat, {vehicle, uint32_t(seat)}) == ped) return seat;
+  vehicle = 0;
+  return 0;
+}
+
+void Hide(PPCContext& ctx, uint8_t* base, uint32_t ped, bool hidden) {
+  Call(ctx, base, kSetEntityVisible, {ped, uint32_t(!hidden)});
+  Call(ctx, base, kSetEntityCollision, {ped, uint32_t(!hidden), 0});
+  Call(ctx, base, kFreezeEntityPosition, {ped, uint32_t(hidden)});
+  Call(ctx, base, kSetEntityInvincible, {ped, uint32_t(hidden)});
+  Call(ctx, base, kSetBlockingOfNonTemporaryEvents, {ped, uint32_t(hidden)});
+}
+
+void DeletePed(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  Call(ctx, base, kSetEntityAsMissionEntity, {ped, 1, 1});
+  const uint32_t handle = Scratch(ctx);
+  Store32(base, handle, ped);
+  Call(ctx, base, kDeletePed, {handle});
+}
+
+void GiveWeaponOf(PPCContext& ctx, uint8_t* base, uint32_t from, uint32_t to, uint32_t weapon) {
+  Call(ctx, base, kGiveWeaponToPed, {to, weapon, Call(ctx, base, kGetAmmoInPedWeapon, {from, weapon}), 0, 0});
+  const auto parts = std::find_if(std::begin(kWeaponParts), std::end(kWeaponParts),
+                                  [&](const WeaponParts& p) { return Joaat(p.weapon) == weapon; });
+  if (parts != std::end(kWeaponParts))
+    for (std::string_view component : parts->components)
+      if (!component.empty() && (Call(ctx, base, kHasPedGotWeaponComponent, {from, weapon, Joaat(component)}) & 0xFF))
+        Call(ctx, base, kGiveWeaponComponentToPed, {to, weapon, Joaat(component)});
+  Call(ctx, base, kSetPedWeaponTintIndex, {to, weapon, Call(ctx, base, kGetPedWeaponTintIndex, {from, weapon})});
+  const uint32_t clip = Scratch(ctx);
+  Store32(base, clip, 0);
+  if (Call(ctx, base, kGetAmmoInClip, {from, weapon, clip}) & 0xFF)
+    Call(ctx, base, kSetAmmoInClip, {to, weapon, Load32(base, clip)});
+}
+
+void CopyLoadout(PPCContext& ctx, uint8_t* base, uint32_t from, uint32_t to) {
+  Call(ctx, base, kSetPedArmour, {to, Call(ctx, base, kGetPedArmour, {from})});
+  for (std::string_view slot : kWeaponSlots) {
+    const uint32_t weapon = Call(ctx, base, kGetPedWeapontypeInSlot, {from, Joaat(slot)});
+    if (weapon && weapon != Joaat("WEAPON_UNARMED") && weapon != Joaat("OBJECT")) GiveWeaponOf(ctx, base, from, to, weapon);
+  }
+  if (!g_dlc_weapon_data) g_dlc_weapon_data = rex::system::kernel_memory()->SystemHeapAlloc(kDlcWeaponDataSize);
+  const uint32_t count = Call(ctx, base, kGetNumDlcWeapons, {});
+  for (uint32_t i = 0; i < count; ++i) {
+    if (!(Call(ctx, base, kGetDlcWeaponData, {i, g_dlc_weapon_data}) & 0xFF)) continue;
+    const uint32_t weapon = Load32(base, g_dlc_weapon_data + 4);
+    if (Call(ctx, base, kHasPedGotWeapon, {from, weapon, 0}) & 0xFF) GiveWeaponOf(ctx, base, from, to, weapon);
+  }
+  Call(ctx, base, kSetCurrentPedWeapon, {to, Call(ctx, base, kGetSelectedPedWeapon, {from}), 1});
+}
+
+void RequestCharacter(PPCContext& ctx, uint8_t* base, const std::string& name) {
+  Character& c = g_character;
+  const uint32_t model = Joaat(name);
+  if (!(Call(ctx, base, kIsModelInCdimage, {model}) & 0xFF)) {
+    REXLOG_WARN("[cheats] character {}: not in the game's data", name);
+    return;
+  }
+  if (c.want && c.want != model) Call(ctx, base, kSetModelAsNoLongerNeeded, {c.want});
+  c.want = model;
+  c.until = Clock::now() + std::chrono::seconds(15);
+  Call(ctx, base, kRequestModel, {model});
+  REXLOG_INFO("[cheats] character {}: requested", name);
+}
+
+void Wear(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  Character& c = g_character;
+  if (!c.hero && !HeroModel(ctx, base, ped)) {
+    REXLOG_INFO("[cheats] character: the player is none of the three");
+    Call(ctx, base, kSetModelAsNoLongerNeeded, {c.want});
+    c.want = 0;
+    return;
+  }
+  uint32_t xyz[3], vehicle = 0;
+  Call(ctx, base, kGetEntityCoords, {ped, 1}, xyz);
+  const int32_t seat = Seat(ctx, base, ped, vehicle);
+  const uint32_t next = Call(ctx, base, kCreatePed, {kCreatedPedType, c.want, xyz[0], xyz[1], xyz[2],
+                                                     Call(ctx, base, kGetEntityHeading, {ped}), 0, 0});
+  Call(ctx, base, kSetModelAsNoLongerNeeded, {c.want});
+  const uint32_t model = std::exchange(c.want, 0);
+  if (!next) {
+    REXLOG_WARN("[cheats] character {:08X}: the game made no ped", model);
+    return;
+  }
+  CopyLoadout(ctx, base, ped, next);
+  Call(ctx, base, kChangePlayerPed, {Call(ctx, base, kPlayerId, {}), next, 0, 0});
+  if (c.hero) {
+    DeletePed(ctx, base, ped);
+  } else {
+    c.hero = ped;
+    Call(ctx, base, kSetEntityAsMissionEntity, {ped, 1, 1});
+    Call(ctx, base, kClearPedTasksImmediately, {ped});
+    Hide(ctx, base, ped, true);
+  }
+  if (vehicle) Call(ctx, base, kSetPedIntoVehicle, {next, vehicle, uint32_t(seat)});
+  c.ped = next;
+  REXLOG_INFO("[cheats] character {:08X} on: ped {:08X}, the hero {:08X} kept{}", model, next, c.hero,
+              vehicle ? " (seat moved)" : "");
+}
+
+void ReturnHero(PPCContext& ctx, uint8_t* base, std::string_view why, bool dying) {
+  Character& c = g_character;
+  if (!(Call(ctx, base, kDoesEntityExist, {c.hero}) & 0xFF)) {
+    Store32(base, GlobalAddress(kHeroWatch), 1);
+    REXLOG_WARN("[cheats] hero ({}): the kept hero is gone, the game brings its own back", why);
+    c = {};
+    return;
+  }
+  uint32_t xyz[3], vehicle = 0;
+  Call(ctx, base, kGetEntityCoords, {c.ped, 1}, xyz);
+  const int32_t seat = Seat(ctx, base, c.ped, vehicle);
+  Hide(ctx, base, c.hero, false);
+  Call(ctx, base, kSetEntityCoordsNoOffset, {c.hero, xyz[0], xyz[1], xyz[2], 0, 0, 0});
+  Call(ctx, base, kSetEntityHeading, {c.hero, Call(ctx, base, kGetEntityHeading, {c.ped})});
+  Call(ctx, base, kChangePlayerPed, {Call(ctx, base, kPlayerId, {}), c.hero, 0, 0});
+  DeletePed(ctx, base, c.ped);
+  if (vehicle) Call(ctx, base, kSetPedIntoVehicle, {c.hero, vehicle, uint32_t(seat)});
+  if (dying) Call(ctx, base, kSetEntityHealth, {c.hero, 0});
+  REXLOG_INFO("[cheats] hero {:08X} back ({}){}", c.hero, why, dying ? ", dies in its place" : "");
+  c = {};
+}
+
+void RequestHero(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  Character& c = g_character;
+  if (c.want) {
+    Call(ctx, base, kSetModelAsNoLongerNeeded, {c.want});
+    c.want = 0;
+  }
+  if (c.ped) {
+    ReturnHero(ctx, base, "menu", false);
+  } else if (!HeroModel(ctx, base, ped)) {
+    Store32(base, GlobalAddress(kHeroWatch), 1);
+    REXLOG_INFO("[cheats] hero: the player is none of the three, the game brings its own back");
+  } else {
+    REXLOG_INFO("[cheats] hero: already on");
+  }
+}
+
+void TickCharacter(PPCContext& ctx, uint8_t* base, uint32_t ped, Clock::time_point now) {
+  Character& c = g_character;
+  if (c.ped && ped != c.ped) {
+    REXLOG_INFO("[cheats] character: the game changed the player to {:08X}, the kept hero {:08X} goes", ped, c.hero);
+    if (Call(ctx, base, kDoesEntityExist, {c.hero}) & 0xFF) DeletePed(ctx, base, c.hero);
+    c = {};
+  }
+  if (c.ped) {
+    const bool wheel = (Call(ctx, base, kIsControlPressed, {0, kCharacterWheel}) & 0xFF) ||
+                       (Call(ctx, base, kIsDisabledControlPressed, {0, kCharacterWheel}) & 0xFF);
+    if (!wheel)
+      c.wheel = {};
+    else if (c.wheel == Clock::time_point{})
+      c.wheel = now;
+    if (Call(ctx, base, kIsPedInjured, {ped}) & 0xFF)
+      ReturnHero(ctx, base, "death", true);
+    else if (Call(ctx, base, kIsPlayerBeingArrested, {Call(ctx, base, kPlayerId, {}), 1}) & 0xFF)
+      ReturnHero(ctx, base, "arrest", false);
+    else if (MissionComing())
+      ReturnHero(ctx, base, "a mission is coming", false);
+    else if (SaveComing())
+      ReturnHero(ctx, base, "a save is coming", false);
+    else if (WheelOff())
+      ReturnHero(ctx, base, "the game turned the character wheel off", false);
+    else if (wheel && now - c.wheel >= std::chrono::milliseconds(200))
+      ReturnHero(ctx, base, "the character wheel", false);
+    if (!c.ped) return;
+  }
+  if (!c.want) return;
+  const bool loaded = Call(ctx, base, kHasModelLoaded, {c.want}) & 0xFF;
+  const bool allowed = loaded && !WheelBlocked(ctx, base, ped) && !MissionComing() && !SaveComing();
+  g_wear_ready = allowed;
+  if (now < c.until) {
+    if (!loaded) Call(ctx, base, kRequestModel, {c.want});
+    return;
+  }
+  REXLOG_WARN("[cheats] character {:08X}: {}", c.want,
+              !loaded ? "not loaded in time" : allowed ? "no main script call in time" : "not allowed in time");
+  g_wear_ready = false;
+  Call(ctx, base, kSetModelAsNoLongerNeeded, {c.want});
+  c.want = 0;
+}
+
 void AddMoney(PPCContext& ctx, uint8_t* base, uint32_t ped, int64_t amount) {
   const char* stat = nullptr;
   if (Call(ctx, base, kIsPedModel, {ped, Joaat("player_zero")}) & 0xFF) stat = "SP0_TOTAL_CASH";
@@ -536,6 +973,13 @@ bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) 
     in >> name;
     RequestVehicle(ctx, base, name);
     if (cmd == "spawn") MarkCheat(ctx, base);
+  } else if (cmd == "character") {
+    std::string name;
+    in >> name;
+    RequestCharacter(ctx, base, name);
+    MarkCheat(ctx, base);
+  } else if (cmd == "hero") {
+    RequestHero(ctx, base, ped);
   } else if (cmd == "repair") {
     Repair(ctx, base, ped);
   } else if (cmd == "wanted") {
@@ -580,12 +1024,21 @@ bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) 
 
 void Tick(PPCContext& ctx, uint8_t* base, uint32_t ped, Clock::time_point now) {
   TickVehicle(ctx, base, ped, now);
+  TickCharacter(ctx, base, ped, now);
   TickWaypoint(ctx, base, ped, now);
   TickToggles(ctx, base, ped);
   TickCodeCheck(base, now);
 }
 
-bool Busy() { return g_vehicle.model || g_waypoint.active; }
+bool Busy() { return g_vehicle.model || g_waypoint.active || g_character.want; }
+
+bool WearReady() { return g_wear_ready; }
+
+void TickWear(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  if (!g_wear_ready || !g_character.want || !PersistentScript(ctx, base)) return;
+  g_wear_ready = false;
+  Wear(ctx, base, ped);
+}
 
 uint32_t GlobalAddress(uint32_t index) { return Guest32(kScriptGlobals + 4 * (index >> 18)) + 4 * (index & 0x3FFFF); }
 
