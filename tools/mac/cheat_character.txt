@@ -1,0 +1,161 @@
+40 settle 60
+money 0
+global 30322
+tp 195 -933 31 351
+wait 3
+settle 15
+code WEAPONS
+wait 2
+state
+pos
+mark menu_cop
+key F8
+wait 1
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key ENTER
+wait 1
+key ESCAPE
+wait 6
+money 0
+state
+pos
+mark walk
+walk 205 -905 30.6 2.0
+clip cop_walk 12
+wait 4
+mark shoot
+weapon
+wait 1
+shoot
+clip cop_shoot 12
+wait 2
+shoot
+wait 2
+state
+wanted
+wait 1
+mark car
+vehicle SULTAN
+wait 4
+state
+autodrive 250 -870 29 12
+wait 1
+clip cop_drive 12
+wait 3
+mark car_swap_moving
+character s_m_y_sheriff_01
+wait 4
+state
+clip sheriff_drive 6
+mark phone
+press 27 200
+wait 2
+scripts
+clip phone_open 3
+press 176 150
+wait 2
+scripts
+clip phone_app 3
+press 176 150
+wait 3
+scripts
+clip phone_call 3
+press 177 150
+wait 1
+press 177 150
+wait 1
+press 177 150
+wait 2
+mark menu_hero_moving
+autodrive 300 -800 29 12
+wait 2
+key F8
+wait 1
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key DOWN
+wait 0.3
+key ENTER
+wait 1
+key ESCAPE
+wait 3
+money 0
+state
+clip hero_car 6
+mark hero_to_cop_moving
+autodrive 350 -750 29 12
+wait 2
+character s_m_y_cop_01
+wait 4
+money 0
+state
+clip cop_car_again 6
+hero
+wait 2
+money 0
+state
+leave
+wait 4
+mark wheel
+character s_m_y_swat_01
+wait 6
+money 0
+press 19 900
+wait 5
+money 0
+state
+mark mission_rule
+character a_m_y_hipster_01
+wait 6
+global 30322 0
+wait 2
+money 0
+global 30322 12
+wait 2
+mark death
+character s_m_y_cop_01
+wait 6
+money 0
+pos
+kill
+wait 3
+money 0
+pos
+wait 20
+money 0
+state
+pos
+clip after_death 3
+wait 2
+mark save
+character s_m_y_cop_01
+wait 6
+money 0
+global 81600 1
+wait 25
+money 0
+global 81600
+scripts
+mark done
+quit
