@@ -25,7 +25,6 @@ mark all_on1_end
 set gtav_renut_fill_hot false
 set gtav_renut_cards_short false
 set gtav_renut_spec_slots false
-set gtav_renut_pipeline_ways false
 set gtav_renut_target_peers false
 set gtav_renut_readback_rows false
 wait 2
@@ -35,7 +34,6 @@ mark all_off1_end
 set gtav_renut_fill_hot true
 set gtav_renut_cards_short true
 set gtav_renut_spec_slots true
-set gtav_renut_pipeline_ways true
 set gtav_renut_target_peers true
 set gtav_renut_readback_rows true
 wait 2
@@ -45,7 +43,6 @@ mark all_on2_end
 set gtav_renut_fill_hot false
 set gtav_renut_cards_short false
 set gtav_renut_spec_slots false
-set gtav_renut_pipeline_ways false
 set gtav_renut_target_peers false
 set gtav_renut_readback_rows false
 wait 2
@@ -55,7 +52,6 @@ mark all_off2_end
 set gtav_renut_fill_hot true
 set gtav_renut_cards_short true
 set gtav_renut_spec_slots true
-set gtav_renut_pipeline_ways true
 set gtav_renut_target_peers true
 set gtav_renut_readback_rows true
 wait 2
@@ -148,34 +144,4 @@ mark spec_slots_off3
 wait 31
 mark spec_slots_off3_end
 set gtav_renut_spec_slots true
-wait 2
-mark pipeline_ways_on1
-wait 31
-mark pipeline_ways_on1_end
-set gtav_renut_pipeline_ways false
-wait 2
-mark pipeline_ways_off1
-wait 31
-mark pipeline_ways_off1_end
-set gtav_renut_pipeline_ways true
-wait 2
-mark pipeline_ways_on2
-wait 31
-mark pipeline_ways_on2_end
-set gtav_renut_pipeline_ways false
-wait 2
-mark pipeline_ways_off2
-wait 31
-mark pipeline_ways_off2_end
-set gtav_renut_pipeline_ways true
-wait 2
-mark pipeline_ways_on3
-wait 31
-mark pipeline_ways_on3_end
-set gtav_renut_pipeline_ways false
-wait 2
-mark pipeline_ways_off3
-wait 31
-mark pipeline_ways_off3_end
-set gtav_renut_pipeline_ways true
 quit
