@@ -1187,7 +1187,7 @@ void NtReleaseSemaphore_raw(PPCContext& ctx, uint8_t* base) {
   constexpr uint32_t kReasons = rex::kernel::kWaitGateNotReady | rex::kernel::kWaitGateCensus |
                                 rex::kernel::kWaitGateNotes;
   const uint32_t units = ctx.r4.u32;
-  if ((rex::kernel::g_wait_gate.load(std::memory_order_relaxed) & kReasons) == 0 &&
+  if ((rex::kernel::g_wait_gate.load(std::memory_order_acquire) & kReasons) == 0 &&
       units - 1u < rex::thread::SemaphoreWord::kMost) [[likely]] {
     int32_t previous = 0;
     if (REX_KERNEL_OBJECTS()->Peek(ctx.r3.u32, ctx.host_counters[PPCContext::kHandleStripeSlot],
