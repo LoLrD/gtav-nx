@@ -636,6 +636,21 @@ bool LockScanSinceOn() {
 // Port 407: whether a lock since the texture's last check overlapped its guest extent; takes the current serial. A
 // lock more than 64 locks old is not seen (the ring is that long): its texture was checked since, or the sampled hash
 // decides as before.
+bool LocksTouch(const HostTexture &t, uint64_t seen, uint64_t now) {
+  for (uint64_t s = std::max<uint64_t>(seen, now >= 64 ? now - 64 : 0) + 1; s <= now; ++s) {
+    const LockRange &r = g_lock_ranges[s & 63];
+    if (r.serial.load(std::memory_order_acquire) != s)
+      continue;
+    const uint32_t first = r.first.load(std::memory_order_relaxed), end = r.end.load(std::memory_order_relaxed);
+    for (u32 i = 0; i < 2; ++i) {
+      const uint32_t a = t.sample_pages[i] << 12, n = t.sample_sizes[i];
+      if (n && a < end && first < a + n)
+        return true;
+    }
+  }
+  return false;
+}
+
 bool LockedSinceCheck(HostTexture &t) {
   const uint64_t now = g_lock_serial.load(std::memory_order_acquire);
   if (now == t.lock_seen)
@@ -2602,6 +2617,7 @@ uint64_t g_depth_epoch = 1;    // banjo-nx (2026-10-19, render-thread proposal 3
 void AdvanceTextureFrameLocked() {
   ++g_frame;
   g_texture_frame = g_frame;
+  RefreshGtavRenderKeysLocked();
   ApplyUnlocksLocked();
   if (g_frame % kEvictCheckFrames == 0)
     EvictIdleTexturesLocked();
@@ -3381,6 +3397,37 @@ std::string CheckAheadReport() {
                                       g_check_ahead_asked, g_check_ahead_met, g_checks_last_count);
   g_check_ahead_asked = g_check_ahead_met = 0;
   return out;
+}
+
+bool RefreshCleanTextureLocked(HostTexture &t, const TextureFetch &device_fetch, const d3d::BaseTexture &header) {
+  __builtin_prefetch(&t.lock_seen);
+  t.used_frame = g_frame;
+  if (t.gpu_written || t.checked_frame == g_frame)
+    return true;
+  const u32 word0 = header.Format.dword[0], word5 = header.Format.dword[5];
+  const auto is_volume = [](u32 word) { return TextureDimension((word >> 9) & 3) == TextureDimension::Tex3D; };
+  if (!t.sample_known || !t.uploaded || !device_fetch.Tiled() || !device_fetch.IsTexture() || !(word0 >> 31) ||
+      is_volume(device_fetch.dword[5]) || is_volume(word5) || t.hash_interval == UINT64_MAX)
+    return false;
+  if (LockWholeHash()) {
+    const uint64_t now = g_lock_serial.load(std::memory_order_acquire);
+    if (now != t.lock_seen) {
+      if (LocksTouch(t, t.lock_seen, now))
+        return false;
+      t.lock_seen = now;
+    }
+  }
+  if (!ExtentClean(t, t.hash_interval))
+    return false;
+  t.hash_interval = CardsInterval();
+  if (t.last_hash != t.content_hash)
+    return false;
+  t.checked_frame = g_frame;
+  return true;
+}
+
+bool TextureBytesAsUploadedLocked(const TextureFetch &fetch, HostTexture &t) {
+  return t.gpu_written || !t.sample_known || SampleHash(fetch, t) == t.content_hash;
 }
 
 bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, const BindEffects &fx) {

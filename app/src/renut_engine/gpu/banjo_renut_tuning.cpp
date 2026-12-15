@@ -3544,9 +3544,22 @@ void BeforeDeviceDestroyed() {
 Latched g_latched;
 std::atomic<bool> g_latched_ready{false};
 
+void ReportFixedSwitches() {
+#if defined(GTAV_FIXED_SWITCHES)
+  std::string differ;
+  for (const FixedSwitch &s : kFixedSwitches)
+    if (const std::string asked = rex::cvar::GetFlagByName(s.key); !asked.empty() && asked != (s.on ? "true" : "false"))
+      differ += (differ.empty() ? "" : ", ") + std::string(s.key);
+  REXLOG_INFO("[renut] GTAV_FIXED_SWITCHES: {} draw switches are constants of this build", std::size(kFixedSwitches));
+  if (!differ.empty())
+    REXLOG_WARN("[renut] GTAV_FIXED_SWITCHES: the config asks otherwise for {}, which this build does not read", differ);
+#endif
+}
+
 void LatchTuning() {
   static std::once_flag once;
   std::call_once(once, [] {
+  ReportFixedSwitches();
   g_latched.bool_spec = ::renut::gpu::UsesVulkanBindings() && EnhancementActive(EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_bool_spec));
   g_latched.tess_grid = EnhancementActive(EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_tess_grid));
   g_latched.depth_only = EnhancementActive(EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_depth_only));
