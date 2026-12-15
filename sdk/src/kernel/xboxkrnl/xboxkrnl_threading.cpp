@@ -1168,7 +1168,7 @@ void NtWaitForSingleObjectEx_raw(PPCContext& ctx, uint8_t* base) {
       ctx.r5.u32 == 0) [[likely]] {
     // A wait that may block publishes the thread's open draw run first, a poll only when it finds nothing
     // (prototype_poll_keeps_draw_run), as the entry does. Zero is zero in either byte order.
-    if (ctx.r6.u32 == 0 || *rex::memory::GuestPtr<const uint64_t*>(base, ctx.r6.u32) != 0)
+    if (ctx.r6.u32 == 0 || (ctx.r6.u32 >= 0x10000u && *rex::memory::GuestPtr<const uint64_t*>(base, ctx.r6.u32) != 0))
       rex::kernel::RunGuestBlockHook();
     if (REX_KERNEL_OBJECTS()->Peek(ctx.r3.u32, ctx.host_counters[PPCContext::kHandleStripeSlot],
                                    [](XObject* object) {
