@@ -378,6 +378,11 @@ void StartWaypoint(PPCContext& ctx, uint8_t* base) {
 void TickWaypoint(PPCContext& ctx, uint8_t* base, uint32_t ped, Clock::time_point now) {
   Waypoint& w = g_waypoint;
   if (!w.active || now < w.next) return;
+  if (EnteringBlocked(ctx, base, ped)) {
+    w.active = false;
+    REXLOG_INFO("[cheats] waypoint: stopped, the player can no longer be moved");
+    return;
+  }
   const uint32_t entity = PlayerEntity(ctx, base, ped);
   if (w.probing) {
     const uint32_t out = Scratch(ctx);
