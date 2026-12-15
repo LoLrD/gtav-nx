@@ -8,7 +8,6 @@ weather EXTRASUNNY
 time 13
 wait 3
 set gtav_renut_fill_hot_verify false
-set gtav_renut_cards_short_verify false
 set gtav_renut_spec_slots_verify false
 set gtav_renut_target_peers_verify false
 set gtav_renut_readback_rows_verify false
@@ -23,7 +22,6 @@ mark all_on1
 wait 31
 mark all_on1_end
 set gtav_renut_fill_hot false
-set gtav_renut_cards_short false
 set gtav_renut_spec_slots false
 set gtav_renut_target_peers false
 set gtav_renut_readback_rows false
@@ -32,7 +30,6 @@ mark all_off1
 wait 31
 mark all_off1_end
 set gtav_renut_fill_hot true
-set gtav_renut_cards_short true
 set gtav_renut_spec_slots true
 set gtav_renut_target_peers true
 set gtav_renut_readback_rows true
@@ -41,7 +38,6 @@ mark all_on2
 wait 31
 mark all_on2_end
 set gtav_renut_fill_hot false
-set gtav_renut_cards_short false
 set gtav_renut_spec_slots false
 set gtav_renut_target_peers false
 set gtav_renut_readback_rows false
@@ -50,7 +46,6 @@ mark all_off2
 wait 31
 mark all_off2_end
 set gtav_renut_fill_hot true
-set gtav_renut_cards_short true
 set gtav_renut_spec_slots true
 set gtav_renut_target_peers true
 set gtav_renut_readback_rows true
@@ -84,36 +79,6 @@ mark fill_hot_off3
 wait 31
 mark fill_hot_off3_end
 set gtav_renut_fill_hot true
-wait 2
-mark cards_short_on1
-wait 31
-mark cards_short_on1_end
-set gtav_renut_cards_short false
-wait 2
-mark cards_short_off1
-wait 31
-mark cards_short_off1_end
-set gtav_renut_cards_short true
-wait 2
-mark cards_short_on2
-wait 31
-mark cards_short_on2_end
-set gtav_renut_cards_short false
-wait 2
-mark cards_short_off2
-wait 31
-mark cards_short_off2_end
-set gtav_renut_cards_short true
-wait 2
-mark cards_short_on3
-wait 31
-mark cards_short_on3_end
-set gtav_renut_cards_short false
-wait 2
-mark cards_short_off3
-wait 31
-mark cards_short_off3_end
-set gtav_renut_cards_short true
 wait 2
 mark spec_slots_on1
 wait 31

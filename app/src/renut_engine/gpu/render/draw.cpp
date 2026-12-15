@@ -2722,78 +2722,18 @@ uint64_t g_fetch_census_copies[8];
 #endif
 }
 bool PagesCleanImpl(const u8 *data, size_t bytes, uint64_t proven);
-REXCVAR_DEFINE_BOOL(gtav_renut_cards_short, true, "GTAV/Renut",
-                    "A range of guest memory is first asked of the store cards' group bytes and the newest serials of its "
-                    "256 and 16 pages in one short pass; only when that does not prove it unwritten is it gone through as "
-                    "before. The same answers. false: gone through at once");
-REXCVAR_DEFINE_BOOL(gtav_renut_cards_short_verify, false, "GTAV/Renut",
-                    "gtav_renut_cards_short: each range the short pass proves is gone through as well");
-uint64_t g_cards_short_proven = 0, g_cards_short_passed_on = 0, g_cards_short_differ = 0;
-[[gnu::always_inline]] inline bool CardGroupsProve(const u8 *data, size_t bytes, uint64_t proven) {
-  const u32 offset = PhysicalOf(data);
-  if (offset >= 0x20000000u || bytes - 1 >= 0x100000u)
-    return false;
-  const u32 last = u32((offset + bytes - 1) >> 12);
-  if (last >= 0x20000u)
-    return false;
-  const u32 first = offset >> 12, page = first - u32(first != 0);
-  const u8 *const groups = CardGroupBytes();
-  u8 set = 1;
-  for (u32 g = page >> 6; g <= last >> 6; ++g)
-    set &= __atomic_load_n(groups + 0x2800u + g, __ATOMIC_RELAXED) & __atomic_load_n(groups + 0x3000u + g, __ATOMIC_RELAXED);
-  for (u32 g = (page ? page - 1 : 0) >> 6; g <= (last ? last - 1 : 0) >> 6; ++g)
-    set &= __atomic_load_n(groups + 0x3800u + g, __ATOMIC_RELAXED);
-  if (page < 0x1000u)
-    for (u32 g = page >> 6; g <= std::min<u32>(last, 0xFFFu) >> 6; ++g)
-      set &= __atomic_load_n(groups + 0x1FC0u + g, __ATOMIC_RELAXED);
-  if (!set)
-    return false;
-  const u32 since = u32(proven);
-  bool older = true;
-  for (u32 s = page >> 8; s <= last >> 8; ++s)
-    older &= __atomic_load_n(&g_page_serial_super[s], __ATOMIC_RELAXED) < since;
-  if (older)
-    return true;
-  for (u32 g = page >> 4; g <= last >> 4; ++g)
-    if (__atomic_load_n(&g_page_serial_group[g], __ATOMIC_RELAXED) >= since)
-      return false;
-  return true;
-}
-[[gnu::always_inline]] inline bool PagesCleanShort(const u8 *data, size_t bytes, uint64_t proven) {
-  if (!g_gtav_keys.cards)
-    return PagesCleanImpl(data, bytes, proven);
-  if (!CardGroupsProve(data, bytes, proven)) {
-    ++g_cards_short_passed_on;
-    return PagesCleanImpl(data, bytes, proven);
-  }
-  ++g_cards_short_proven;
-  if (g_gtav_keys.cards_verify && !PagesCleanImpl(data, bytes, proven)) [[unlikely]] {
-    ++g_cards_short_differ;
-    static uint32_t logged = 0;
-    if (logged++ < 16)
-      RGPU_WARN("gtav_renut_cards_short_verify: physical {:08X}, {} bytes: proven by the groups, not by the whole check",
-                PhysicalOf(data), bytes);
-    return false;
-  }
-  return true;
-}
-std::string CardsShortReport() {
-  return fmt::format("card ranges (gtav_renut_cards_short): {} proven by the short pass, {} gone through; verify: {} differ",
-                     std::exchange(g_cards_short_proven, 0), std::exchange(g_cards_short_passed_on, 0),
-                     std::exchange(g_cards_short_differ, 0));
-}
 bool PagesClean(const u8 *data, size_t bytes, uint64_t proven) {
   // pgr4-nx (A/B 557): the census' switch from its byte of the table (FastDrawLocked stored it in g_cards_census at
   // every draw; the table has it once a fast draw asked SteadyCensusOn this half: a diagnostic's timer only).
-  const bool timed = g_cards_census || (banjo::renut_gpu::g_ab_off_plain != 557 &&
-                                        ::banjo::renut_gpu::g_draw_switches.v[::banjo::renut_gpu::kDsSteadyCensusOn] == 2);
-  const uint64_t t0 = timed ? CardTicks() : 0;
-  const bool clean = PagesCleanShort(data, bytes, proven);
-  if (timed) [[unlikely]] {
-    ++g_cards_census_calls;
-    g_cards_census_pages += (bytes + 4095) >> 12;
-    g_cards_census_ticks += CardTicks() - t0;
-  }
+  if (!g_cards_census && !(banjo::renut_gpu::g_ab_off_plain != 557 &&
+                           ::banjo::renut_gpu::g_draw_switches.v[::banjo::renut_gpu::kDsSteadyCensusOn] == 2)) [[likely]]
+    return PagesCleanImpl(data, bytes, proven);
+  const uint64_t t0 = CardTicks();
+  const bool clean = PagesCleanImpl(data, bytes, proven);
+  const uint64_t t1 = CardTicks();
+  ++g_cards_census_calls;
+  g_cards_census_pages += (bytes + 4095) >> 12;
+  g_cards_census_ticks += t1 - t0;
   return clean;
 }
 bool PagesCleanImpl(const u8 *data, size_t bytes, uint64_t proven) {
@@ -26930,7 +26870,7 @@ std::string WholeBuffersReport() {
               : std::string()) +
          SpecCensusReport() + PersistentVerifyReport() + KindWhyReport() + RangeCensusReport() + SteadyCensusReport() +
          "\n" + TargetPeersReport() + "; " + detail::ReadbackRowsReport() +
-         "; " + CardsShortReport() + "; " + SpecSlotsReport() + "; " + FillHotReport();
+         "; " + SpecSlotsReport() + "; " + FillHotReport();
 }
 
 std::string RepeatCensusReport() {
@@ -32141,8 +32081,6 @@ void RefreshGtavRenderKeysLocked() {
   k.fill_verify = k.fill && REXCVAR_GET(gtav_renut_fill_hot_verify);
   k.spec_slots = REXCVAR_GET(gtav_renut_spec_slots);
   k.spec_slots_verify = k.spec_slots && REXCVAR_GET(gtav_renut_spec_slots_verify);
-  k.cards = REXCVAR_GET(gtav_renut_cards_short) && CardGroupsOn() && !banjo::renut_gpu::StoreCardsVerifyOn();
-  k.cards_verify = k.cards && REXCVAR_GET(gtav_renut_cards_short_verify);
 }
 
 uint64_t CardsInterval() {
