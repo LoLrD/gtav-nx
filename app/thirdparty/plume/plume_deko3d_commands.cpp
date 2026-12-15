@@ -480,7 +480,7 @@ namespace plume {
             bufferBarriersCount == 0 && textureBarriersCount > 0 &&
             !(stages & (RenderBarrierStage::COPY | RenderBarrierStage::COMPUTE))) {
             const uint64_t now = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
-            bool unused = true;
+            bool unused = g_deko3dBindlessWaitEpoch.load(std::memory_order_relaxed) != now;  // port 776
             for (uint32_t i = 0; i < textureBarriersCount && unused; i++) {
                 const RenderTextureLayout l = textureBarriers[i].layout;
                 const Deko3DTexture *t = static_cast<const Deko3DTexture *>(textureBarriers[i].texture);
@@ -541,7 +541,9 @@ namespace plume {
                 // drop can have lines in the cache.
                 const Deko3DTexture *t = static_cast<const Deko3DTexture *>(textureBarriers[i].texture);
                 const bool drop = !Deko3DGetOptions().trackedImageInvalidate || !t ||
-                                  t->sampledEpoch == g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+                                  t->sampledEpoch == g_deko3dTexDropEpoch.load(std::memory_order_relaxed) ||
+                                  g_deko3dBindlessDropEpoch.load(std::memory_order_relaxed) ==
+                                      g_deko3dTexDropEpoch.load(std::memory_order_relaxed);  // port 776
                 if (drop)
                     invalidate |= DkInvalidateFlags_Image;
                 else
@@ -725,6 +727,11 @@ namespace plume {
             Deko3DTraceToken("X");
         dispatchSinceIdle = true;  // sasrt-nx (2026-11-08, leanBarrierSkip)
         workSinceFragmentWait = true;  // sasrt-nx (2026-11-08, leanBarrierSkip)
+        if (computePipeline->textures) {  // port 776
+            uint32_t words[sizeof(computePush) / 4];
+            memcpy(words, computePush, sizeof(computePush));
+            noteBindless(words, computePushSize / 4, computePipeline->texturesUnknown);
+        }
         dkCmdBufDispatchCompute(cmd, x, y, z);
     }
 
@@ -797,6 +804,22 @@ namespace plume {
     std::atomic<uint64_t> g_deko3dTexDropEpoch{1};
     // sasrt-nx (2026-11-08, Deko3DOptions::trackedTargetWait): the fragment waits (or stronger) recorded so far, + 1.
     std::atomic<uint64_t> g_deko3dWaitEpoch{1};
+    std::atomic<uint64_t> g_deko3dBindlessWaitEpoch{0}, g_deko3dBindlessDropEpoch{0};  // port 776
+
+    void Deko3DCommandList::noteBindless(const uint32_t *words, uint32_t count, bool unknown) {
+        if (!Deko3DGetOptions().bindlessTracked)
+            return;
+        if (unknown || !boundImageSetObj) {
+            g_deko3dBindlessWaitEpoch.store(g_deko3dWaitEpoch.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            g_deko3dBindlessDropEpoch.store(g_deko3dTexDropEpoch.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            return;
+        }
+        // A word that is something else (a small number) marks an image that nobody sampled: a wait or a drop too many.
+        for (uint32_t k = 0; k < count; k++) {
+            if (words[k] < boundImageSetObj->imageTextures.size())
+                markSampled(words[k]);
+        }
+    }
 
     void Deko3DCommandList::markSampled(uint32_t id) {
         const Deko3DDescriptorSet *set = boundImageSetObj;
@@ -1058,6 +1081,8 @@ namespace plume {
             dkCmdBufReplayCmds(cmd, &off, 1);
         }
         workSinceFragmentWait = true;  // sasrt-nx (2026-11-08, leanBarrierSkip)
+        if (graphicsPipeline->textures) [[unlikely]]  // port 776
+            noteBindless(pushWords, 64, graphicsPipeline->texturesUnknown);
         // sasrt-nx (2026-11-08, sasrt_gpu_export_list_topology): Deko3DSetNextPrimitive's, once
         const DkPrimitive drawPrim = nextPrimitive ? DkPrimitive(nextPrimitive - 1) : graphicsPipeline->primitive;
         nextPrimitive = 0;
@@ -1101,6 +1126,8 @@ namespace plume {
             dkCmdBufReplayCmds(cmd, &off, 1);
         }
         workSinceFragmentWait = true;  // sasrt-nx (2026-11-08, leanBarrierSkip)
+        if (graphicsPipeline->textures) [[unlikely]]  // port 776
+            noteBindless(pushWords, 64, graphicsPipeline->texturesUnknown);
         dkCmdBufDrawIndexed(cmd, prim, indexCount, instanceCount, startIndex, baseVertex, startInstance);
         if (discard) {
             const uint32_t on = (4u << 29) | (1u << 16) | (0u << 13) | 0x0DFu;
@@ -1458,6 +1485,8 @@ namespace plume {
         const uint32_t at = r.offset + offset;
         if (at + size > Deko3DDevice::PushSize)
             return;
+        if ((at & 3u) == 0)  // port 776: what the renderer's own passes take their images from
+            memcpy(reinterpret_cast<uint8_t *>(pushWords) + at, data, size);
         // Pipelined: draws before this one keep the old values (deko3d's push constants).
         dkCmdBufPushConstants(cmd, device->pushAddr, Deko3DDevice::PushSize, at, alignUp(size, 4), data);
     }

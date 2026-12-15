@@ -2541,6 +2541,7 @@ namespace plume {
         usage.uboMask = uint32_t(strtoul(field("ubo=").c_str(), nullptr, 16));
         usage.ssboMask = uint32_t(strtoul(field("ssbo=").c_str(), nullptr, 16));
         usage.textures = field("tex=") == "1";
+        usage.texturesUnknown = usage.textures && field("msb=").empty() && ((usage.uboMask >> 2) & 1u);  // port 776 (UBO 2: shared)
         usage.txqMask = uint32_t(strtoul(field("txq=").c_str(), nullptr, 16));  // banjo-nx (2026-10-19)
         // ssasr-nx (2026-12-01): the bindings whose texel step reads entry 64 + k (passes scaledsize and rcptab)
         usage.tsxMask = uint32_t(strtoul(field("tsx=").c_str(), nullptr, 16));
@@ -3931,6 +3932,7 @@ namespace plume {
             if (p->tsxMask[i])
                 p->texLines |= 1u << (1356u / 64u);
             p->textures = p->textures || stages[i]->usage.textures;
+            p->texturesUnknown = p->texturesUnknown || stages[i]->usage.texturesUnknown;  // port 776
         }
         p->valid = ok;
         // banjo-nx (2026-10-28): counted once, before anyone has the pipeline (the destructor or the refresh that finds
@@ -4149,6 +4151,8 @@ namespace plume {
         if (shader) {
             p->shader = loadVariant(shader, desc.specConstants, desc.specConstantsCount);
             p->uboMask = shader->usage.uboMask;
+            p->textures = shader->usage.textures;  // port 776
+            p->texturesUnknown = shader->usage.texturesUnknown;
             p->ssboMask = shader->usage.ssboMask;
         }
         p->valid = p->shader != nullptr;
