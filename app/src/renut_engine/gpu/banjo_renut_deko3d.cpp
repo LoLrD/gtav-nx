@@ -126,6 +126,10 @@ REXCVAR_DEFINE_BOOL(eot_deko3d_bindless_tracked, true, "Banjo/Enhancements",
                     "_read_wait_tracked) know the images that the renderer's own passes sample. false: only the game's "
                     "draws' textures, as before (port 776)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(eot_deko3d_emptied_slot_size, true, "Banjo/Enhancements",
+                    "An emptied texture slot has the size 0, as a query of it gives. false: the size of the texture that "
+                    "was there, as before (port 777)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(asura_deko3d_vtx_state_dedupe, false, "Banjo/Enhancements",
                     "deko3d (from asura-nx): vertex attribute and buffer state sent only when it differs from what the "
                     "list bound, with the strides each draw binds. false: as before. Read at start")
@@ -1196,6 +1200,7 @@ void InstallShaderCache() {
   options.vtxStateChecked = REXCVAR_GET(asura_deko3d_vtx_state_dedupe);  // asura-nx
   options.commandSlack = REXCVAR_GET(eot_deko3d_command_slack);          // port 774 (edge_of_time_nx)
   options.bindlessTracked = REXCVAR_GET(eot_deko3d_bindless_tracked);    // port 776
+  options.emptiedSlotSize = REXCVAR_GET(eot_deko3d_emptied_slot_size);   // port 777
   options.blendWordsNeeded = REXCVAR_GET(dmc_deko3d_blend_words_needed);  // dmc_devil-nx
   options.srgbRegisterKept = REXCVAR_GET(dmc_deko3d_srgb_register_kept);  // dmc_devil-nx
   options.nameThread = &banjo::renut_gpu::NameHostThread;  // port 431 (it reads renut_name_host_threads)

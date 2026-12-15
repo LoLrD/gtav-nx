@@ -1664,6 +1664,9 @@ namespace plume {
         // dkCmdBufBindVtxBuffers reserves 5 words a stream and writes 6: a bind that met the end of a block wrote up to 60
         // bytes past it, into other memory, and the GPU was told to run them.
         bool commandSlack = true;
+        // Port 777 (2026-12-14, from edge_of_time_nx 1.0.0; eot_deko3d_emptied_slot_size): an image id that is emptied has
+        // the size 0, as a texture query of it returns; before, the size of the texture that was there stayed.
+        bool emptiedSlotSize = true;
         // sasrt-nx (2026-11-08, sasrt_deko3d_diag_barriers): count the barriers emitted by their causes
         // (Deko3DStats::barrierWhy, Deko3DBarrierWhy). A diagnostic: one array add per barrier.
         bool diagBarriers = false;

@@ -1389,7 +1389,8 @@ namespace plume {
                 Deko3DApplyImageTrack(track);
         }
         if (t == nullptr || !t->valid) {  // sasrt-nx (2026-11-08): an emptied slot names no texture
-            const Deko3DImageTrack track{this, descriptorIndex - imageFirst, nullptr, {0, 0, 0}, false};
+            // Port 777 (edge_of_time_nx; Deko3DOptions::emptiedSlotSize): and its size is 0.
+            const Deko3DImageTrack track{this, descriptorIndex - imageFirst, nullptr, {0, 0, 0}, g_deko3dOptions.emptiedSlotSize};
             if (!g_deko3dImageTrackHook || !g_deko3dImageTrackHook(track))
                 Deko3DApplyImageTrack(track);
         }
@@ -1740,11 +1741,12 @@ namespace plume {
     static uint64_t g_boostSince = 0;
 
     Deko3DDevice::~Deko3DDevice() {
+        bool threadsLeft = false;  // port 777
         {  // blur-nx (2026-11-18): the spare-chunk thread stopped first (it makes blocks and adds chunks)
             std::unique_lock<std::mutex> lock(spareMutex);
             spareStop = true;
             spareWake.notify_all();
-            spareDone.wait_for(lock, std::chrono::seconds(2), [this] { return !spareRunning; });
+            threadsLeft = !spareDone.wait_for(lock, std::chrono::seconds(2), [this] { return !spareRunning; });
         }
         {
             std::lock_guard<std::mutex> lock(g_boostMutex);  // banjo-nx (2026-10-23): never left in boost mode
@@ -1761,7 +1763,13 @@ namespace plume {
         compileWake.notify_all();
         {
             std::unique_lock<std::mutex> lock(compileMutex);
-            compileDone.wait_for(lock, std::chrono::seconds(2), [this] { return !compilerReady; });
+            threadsLeft |= !compileDone.wait_for(lock, std::chrono::seconds(2), [this] { return !compilerReady; });
+        }
+        // Port 777 (2026-12-14, edge_of_time_nx joins its threads here): one still in a compile, or making a block, after
+        // the two seconds still uses the device: its memory is left to the process's end, not freed under it.
+        if (threadsLeft) {
+            logf("device: a thread still works after 2 s; its memory stays until the process ends");
+            return;
         }
         collectRetired();
         for (Retired &r : retired) {
@@ -1775,6 +1783,8 @@ namespace plume {
             destroyBlock(c.first);
         if (pushBlock)
             destroyBlock(pushBlock);
+        if (texSizeBlock)  // port 777 (edge_of_time_nx)
+            destroyBlock(texSizeBlock);
         if (zeroBlock)
             destroyBlock(zeroBlock);
         if (queue)
