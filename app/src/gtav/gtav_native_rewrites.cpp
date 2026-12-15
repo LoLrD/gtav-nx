@@ -1640,6 +1640,8 @@ inline float32x4_t CullArg(const PPCVRegister& r) {
   return vreinterpretq_f32_u32(vextq_u32(s, s, 2));
 }
 
+constexpr int32_t kCullRows = 448;
+
 inline float32x4_t CullMin(float32x4_t a, float32x4_t b) {
   const uint32x4_t n = vmvnq_u32(vandq_u32(vceqq_f32(a, a), vceqq_f32(b, b)));
   return vbslq_f32(n, vaddq_f32(a, b), vbslq_f32(vcltq_f32(a, b), a, b));
@@ -1855,7 +1857,7 @@ void Cull831665D8(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = lt_c ? 0 : 1;
   if (lt_c) return;
   const uint32_t sum = ctx.r5.u32 + ctx.r6.u32;
-  if (int32_t(sum) >= 448) return;
+  if (int32_t(sum) >= kCullRows) return;
   uint8_t* row = Host(base, (ctx.r5.u32 << 6) + ctx.r4.u32);
   CullStoreRow(row, v0g);
   CullStoreRow(row + 16, v63b);
@@ -1900,8 +1902,9 @@ REX_HOOK_RAW(sub_831665D8) {
   if (Enabled(REXCVAR_GET(gtav_nr_cull)) && !(ctx.r1.u32 & 15) && Flat((ctx.r5.u32 << 6) + ctx.r4.u32, 64)) {
     if (CheckNow()) [[unlikely]] {
       if (CullCheckable(ctx, base)) {
-        Differential(g_cull, ctx, base, __imp__sub_831665D8,
-                     {{ctx.r3.u32 & ~15u, 11120}, {(ctx.r5.u32 << 6) + ctx.r4.u32, 64}}, CullSameRegs, Cull831665D8);
+        std::vector<Region> regions{{ctx.r3.u32 & ~15u, 11120}};
+        if (ctx.r5.s32 + ctx.r6.s32 < kCullRows) regions.push_back({(ctx.r5.u32 << 6) + ctx.r4.u32, 64});
+        Differential(g_cull, ctx, base, __imp__sub_831665D8, regions, CullSameRegs, Cull831665D8);
         return;
       }
       __imp__sub_831665D8(ctx, base);
