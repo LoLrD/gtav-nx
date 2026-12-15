@@ -1,0 +1,70 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+mark stand
+tp 195 -933 31 351
+wait 5
+cam 0 0
+wait 25
+mark field
+tp 1747 3273 41.3 180
+wait 25
+mark night
+time 0
+tp 273.9 -1832.4 26.9 351
+wait 25
+mark phone
+time 13
+tp 229.5 -980.5 29.5 352
+wait 5
+press 27 150
+wait 8
+press 177 150
+wait 2
+press 177 150
+wait 3
+mark menu
+menu FE_MENU_VERSION_SP_PAUSE
+wait 8
+menu off
+wait 3
+mark headshots
+headshots 3
+wait 8
+headshots 0
+wait 3
+mark drive
+vehicle BLISTA
+wait 5
+autodrive -1600 -1000 13 18
+wait 40
+mark drive_end
+set gtav_mip_chain_slot0 true
+mark on_stand
+tp 195 -933 31 351
+wait 5
+cam 0 0
+wait 25
+mark on_field
+tp 1747 3273 41.3 180
+wait 25
+mark on_night
+time 0
+tp 273.9 -1832.4 26.9 351
+wait 25
+mark on_drive
+time 13
+tp 229.5 -980.5 29.5 352
+wait 3
+vehicle BLISTA
+wait 5
+autodrive -1600 -1000 13 18
+wait 30
+mark on_end
+quit
