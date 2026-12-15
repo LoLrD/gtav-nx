@@ -1,0 +1,224 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+state
+pos
+mark menu_aunt
+key F8
+wait 1
+key RIGHT
+wait 0.3
+key RIGHT
+wait 0.3
+key ENTER
+wait 1
+key ESCAPE
+wait 2
+settle 20
+wait 3
+pos
+clip tp_menu_aunt_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_menu_aunt_b 1
+wait 1
+mark menu_vinewood
+key F8
+wait 1
+key RIGHT
+wait 0.3
+key ENTER
+wait 1
+key ESCAPE
+wait 2
+settle 20
+wait 3
+pos
+clip tp_menu_vinewood_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_menu_vinewood_b 1
+wait 1
+mark michael
+go -820.0 177.0 71.7 290
+wait 2
+settle 20
+wait 3
+pos
+clip tp_michael_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_michael_b 1
+wait 1
+mark trevor
+go 1975.0 3812.3 32.5 30
+wait 2
+settle 20
+wait 3
+pos
+clip tp_trevor_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_trevor_b 1
+wait 1
+mark airport
+go -1336.0 -3044.0 13.9
+wait 2
+settle 20
+wait 3
+pos
+clip tp_airport_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_airport_b 1
+wait 1
+mark pier
+go -1670.7 -1125.0 13.0
+wait 2
+settle 20
+wait 3
+pos
+clip tp_pier_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_pier_b 1
+wait 1
+mark unicorn
+go 130.9 -1302.6 29.3 30
+wait 2
+settle 20
+wait 3
+pos
+clip tp_unicorn_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_unicorn_b 1
+wait 1
+mark elysian
+go 374.5 -2715.7 6.3 90
+wait 2
+settle 20
+wait 3
+pos
+clip tp_elysian_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_elysian_b 1
+wait 1
+mark chiliad
+go 425.4 5614.3 766.5
+wait 2
+settle 20
+wait 3
+pos
+clip tp_chiliad_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_chiliad_b 1
+wait 1
+mark zancudo
+go -2047.4 3132.1 32.8
+wait 2
+settle 20
+wait 3
+pos
+clip tp_zancudo_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_zancudo_b 1
+wait 1
+mark sandy
+go 1747.0 3273.7 41.1
+wait 2
+settle 20
+wait 3
+pos
+clip tp_sandy_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_sandy_b 1
+wait 1
+mark mckenzie
+go 2121.7 4796.3 41.1
+wait 2
+settle 20
+wait 3
+pos
+clip tp_mckenzie_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_mckenzie_b 1
+wait 1
+mark windfarm
+go 2354.0 1830.3 101.1
+wait 2
+settle 20
+wait 3
+pos
+clip tp_windfarm_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_windfarm_b 1
+wait 1
+mark chumash
+go -3192.6 1100.0 20.2
+wait 2
+settle 20
+wait 3
+pos
+clip tp_chumash_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_chumash_b 1
+wait 1
+mark waypoint
+setwaypoint 195 -933
+wait 1
+waypoint
+wait 2
+wait 2
+settle 20
+wait 3
+pos
+clip tp_waypoint_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_waypoint_b 1
+wait 1
+mark car
+vehicle ADDER
+wait 4
+state
+go 9.1 543.2 175.8 150
+wait 2
+settle 20
+wait 3
+pos
+clip tp_car_vinewood_f 1
+wait 1
+cam 180 -5
+wait 1
+clip tp_car_vinewood_b 1
+wait 1
+quit
