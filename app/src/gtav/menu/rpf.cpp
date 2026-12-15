@@ -1,8 +1,9 @@
 #include "rpf.h"
 
 #include "crypto/rijndael-alg-fst.h"
+#include "gtav/xmem_lzx.h"
 
-#include <rex/system/lzx.h>
+#include <zstd.h>
 
 #include <cstring>
 #include <fstream>
@@ -13,8 +14,8 @@ namespace {
 
 constexpr uint32_t kDirectory = 0x7FFFFF00;
 constexpr uint32_t kBlock = 512;
-constexpr uint32_t kLzxWindow = 0x10000;
 constexpr uint64_t kMaxBlock = 0x7FFFFF;
+constexpr uint8_t kZstdMagic[4] = {0x28, 0xB5, 0x2F, 0xFD};
 
 uint32_t Be32(const uint8_t* p) {
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
@@ -95,26 +96,6 @@ std::vector<uint8_t> EncryptedEntry(uint64_t word, uint32_t full, bool encrypted
 
 }  // namespace
 
-std::vector<uint8_t> StripXMemChunks(std::span<const uint8_t> data) {
-  std::vector<uint8_t> raw;
-  size_t at = 0;
-  while (at + 2 <= data.size()) {
-    size_t size;
-    if (data[at] == 0xFF) {
-      if (at + 5 > data.size()) break;
-      size = size_t(data[at + 3]) << 8 | data[at + 4];
-      at += 5;
-    } else {
-      size = size_t(data[at]) << 8 | data[at + 1];
-      at += 2;
-    }
-    if (size == 0 || at + size > data.size()) break;
-    raw.insert(raw.end(), data.begin() + at, data.begin() + at + size);
-    at += size;
-  }
-  return raw;
-}
-
 std::optional<RpfEntry> FindRpfEntry(const RpfReader& read, uint64_t base, std::string_view path,
                                      std::span<const uint8_t, 32> key) {
   const std::optional<Toc> toc = ReadToc(read, base, key);
@@ -146,9 +127,13 @@ std::optional<std::vector<uint8_t>> ReadRpfEntry(const RpfReader& read, const Rp
   if (!read(entry.data_at, data)) return {};
   if (entry.encrypted) DecryptBlocks(key, data.data(), data.size());
   if (!entry.packed) return data;
-  const std::vector<uint8_t> raw = StripXMemChunks(data);
   std::vector<uint8_t> out(entry.full);
-  if (lzx_decompress(raw.data(), raw.size(), out.data(), out.size(), kLzxWindow, nullptr, 0) != 0) return {};
+  if (data.size() >= 4 && std::memcmp(data.data(), kZstdMagic, 4) == 0) {
+    const size_t size = ZSTD_decompress(out.data(), out.size(), data.data(), data.size());
+    if (ZSTD_isError(size) || size != out.size()) return {};
+    return out;
+  }
+  if (gtav_xmem_lzx_unpack(data.data(), data.size(), out.data(), out.size()) != 0) return {};
   return out;
 }
 

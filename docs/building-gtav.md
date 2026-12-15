@@ -96,9 +96,9 @@ Then, in this order:
 
 ```bash
 tools/mac/build_app.sh
-clang -O2 -c sdk/thirdparty/libmspack/libmspack/mspack/lzxd.c -Isdk/thirdparty/libmspack/libmspack/mspack -o out/lzxd.o
+clang -O2 -c app/src/gtav/xmem_lzx.c -Isdk/thirdparty/libmspack/libmspack/mspack -Iapp/src/gtav -o out/xmem_lzx.o
 clang -O2 -c sdk/thirdparty/crypto/rijndael-alg-fst.c -Isdk/thirdparty/crypto -o out/aes.o
-clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp out/lzxd.o out/aes.o -Isdk/thirdparty/libmspack/libmspack/mspack \
+clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp out/xmem_lzx.o out/aes.o -Iapp/src/gtav \
   -Isdk/thirdparty/crypto -Isdk/thirdparty/xxHash -o out/gtav_shader_dump
 mkdir -p out/renut_shader_dump
 out/gtav_shader_dump out/renut_image.bin out/renut_shader_dump gtav-data/game/common.rpf gtav-data/update/update.rpf
@@ -119,6 +119,28 @@ BUILD_DIR=$PWD/app/out/switch-lto CONFIGURE_ARGS="$(cat tools/mac/switch_release
 The result is `app/out/switch-lto/renut.nro` (copy it to the SD card as `gtav-nx.nro`) and
 `out/sd/switch/gtav-nx/deko3d_shaders.bin`. A later build after `git pull` runs the same lines and redoes only what changed. `tools/mac/build_forwarder.sh` makes the HOME menu icon.
 
+## 2b. Pack the archives with zstd (recommended)
+
+The game streams models, textures, animations and the map from its archives while you play. The Xbox 360 packs them
+with LZX, which costs the Switch a good part of a CPU core whenever a new area loads. Packed again with zstd they
+unpack several times faster and take about 1.5 % more room. Run this once, after the build (it reads the archive key from
+`out/renut_image.bin`; about a quarter of an hour on a ten-core computer):
+
+```bash
+tools/gtav_repack.sh gtav-data gtav-data-zstd
+```
+
+It writes a copy of the game folder with every archive packed again, compares each new archive with the original
+entry by entry, and leaves `gtav-data` as it was. Copy `gtav-data-zstd` to the SD card in section 3 instead of
+`gtav-data`. `JOBS=4 tools/gtav_repack.sh ...` uses fewer CPU cores. With Docker, mount an empty folder at `/out`:
+
+```bash
+docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/gtav-data:/data:ro" -v "/path/to/empty folder:/out" gtav-nx-build repack
+```
+
+The packed folder is `gtav-data` inside it. Build from the original folder: `gtav_shader_dump` reads only LZX. The game
+reads both kinds of archive, so a folder that was never packed keeps working.
+
 ## 3. Install
 
 Copy to the SD card:
@@ -126,9 +148,9 @@ Copy to the SD card:
 ```
 sd:/switch/gtav-nx/gtav-nx.nro      the NRO you built
 sd:/switch/gtav-nx/deko3d_shaders.bin   the shader cache you built with it
-sd:/switch/gtav-nx/data/game/       gtav-data/game
-sd:/switch/gtav-nx/data/update/     gtav-data/update
-sd:/switch/gtav-nx/data/user/       gtav-data/user
+sd:/switch/gtav-nx/data/game/       gtav-data/game     (or gtav-data-zstd/game, section 2b)
+sd:/switch/gtav-nx/data/update/     gtav-data/update   (or gtav-data-zstd/update)
+sd:/switch/gtav-nx/data/user/       gtav-data/user     (or gtav-data-zstd/user)
 ```
 
 Start it from the Homebrew Menu. Launch the Homebrew Menu by holding R while starting a game (title takeover), not

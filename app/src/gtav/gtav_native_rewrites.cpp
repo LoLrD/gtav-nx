@@ -19,8 +19,10 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #if defined(__aarch64__)
@@ -29,6 +31,8 @@
 #if defined(__SWITCH__)
 #include <switch.h>
 #endif
+
+#include <zstd.h>
 
 #include "cpu/banjo_hot_common.h"
 
@@ -178,7 +182,8 @@ REXCVAR_DEFINE_INT32(gtav_nr_lzx_check, 0, "GTAV",
                      "Every Nth sub_837A0D88 call runs both the native and the original decoder on the same input "
                      "and compares the window bytes, the decoder state and the result (0 = off)");
 REXCVAR_DEFINE_BOOL(gtav_nr_lzx_stats, false, "GTAV",
-                    "Time every sub_837A0D88 call and log calls, bytes and ns per byte every 10 s");
+                    "Time every sub_837A0D88 call and every archive stream call of sub_8378FB80, LZX and zstd apart, "
+                    "and log calls, bytes and ns per byte every 10 s");
 
 REX_EXTERN(__imp__sub_8378DEF8);
 REX_EXTERN(__imp__sub_83773B60);
@@ -208,6 +213,11 @@ REX_EXTERN(__imp__sub_8358AE80);
 REX_EXTERN(__imp__sub_83442200);
 REX_EXTERN(__imp__sub_822F4E48);
 REX_EXTERN(__imp__sub_837A0D88);
+REX_EXTERN(__imp__sub_8378FB58);
+REX_EXTERN(__imp__sub_8378FB80);
+REX_EXTERN(__imp__sub_8378FBA8);
+REX_EXTERN(__imp__sub_8378FBD8);
+REX_EXTERN(__imp__sub_8378FC28);
 REX_EXTERN(__imp__sub_83811EF0);
 REX_EXTERN(__imp__sub_83811FC8);
 REX_EXTERN(__imp__sub_831BB3D8);
@@ -3298,7 +3308,7 @@ struct LzxTiming {
   std::atomic<uint64_t> calls{0}, bytes{0}, ns{0};
 };
 
-LzxTiming g_lzx_native, g_lzx_original;
+LzxTiming g_lzx_native, g_lzx_original, g_lzx_stream, g_zstd_stream;
 std::mutex g_lzx_report_mutex;
 Clock::time_point g_lzx_report_at = Clock::now();
 
@@ -3309,7 +3319,8 @@ void LzxReport() {
   const uint64_t wall = Ns(g_lzx_report_at, now);
   if (wall < 10'000'000'000ull) return;
   g_lzx_report_at = now;
-  for (auto [name, t] : {std::pair{"native", &g_lzx_native}, std::pair{"original", &g_lzx_original}}) {
+  for (auto [name, t] : {std::pair{"native", &g_lzx_native}, std::pair{"original", &g_lzx_original},
+                         std::pair{"stream", &g_lzx_stream}, std::pair{"zstd", &g_zstd_stream}}) {
     const uint64_t calls = t->calls.exchange(0, std::memory_order_relaxed);
     const uint64_t bytes = t->bytes.exchange(0, std::memory_order_relaxed);
     const uint64_t ns = t->ns.exchange(0, std::memory_order_relaxed);
@@ -3358,6 +3369,166 @@ REX_HOOK_RAW(sub_837A0D88) {
   t.calls.fetch_add(1, std::memory_order_relaxed);
   t.bytes.fetch_add(bytes, std::memory_order_relaxed);
   LzxReport();
+}
+
+namespace {
+
+constexpr uint8_t kZstdMagic[4] = {0x28, 0xB5, 0x2F, 0xFD};
+constexpr int kZstdWindowLog = 17;
+constexpr size_t kZstdIdle = 8;
+constexpr int32_t kXMemFailed = int32_t(0x80004005u);
+
+struct ZstdStream {
+  ZSTD_DCtx* dctx = nullptr;
+  bool done = false;
+};
+
+std::mutex g_zstd_mutex;
+std::unordered_map<uint32_t, ZstdStream> g_zstd_streams;
+std::vector<ZSTD_DCtx*> g_zstd_idle;
+
+void ZstdRelease(ZSTD_DCtx* dctx) {
+  if (!dctx) return;
+  if (g_zstd_idle.size() < kZstdIdle) {
+    g_zstd_idle.push_back(dctx);
+    return;
+  }
+  ZSTD_freeDCtx(dctx);
+}
+
+void ZstdFresh(uint32_t xctx) {
+  std::lock_guard lock(g_zstd_mutex);
+  ZstdStream& s = g_zstd_streams[xctx];
+  ZstdRelease(s.dctx);
+  s = {};
+}
+
+void ZstdForget(uint32_t xctx) {
+  std::lock_guard lock(g_zstd_mutex);
+  const auto it = g_zstd_streams.find(xctx);
+  if (it == g_zstd_streams.end()) return;
+  ZstdRelease(it->second.dctx);
+  g_zstd_streams.erase(it);
+}
+
+void ZstdFinish(uint32_t xctx, ZSTD_DCtx* dctx) {
+  std::lock_guard lock(g_zstd_mutex);
+  const auto it = g_zstd_streams.find(xctx);
+  if (it == g_zstd_streams.end() || it->second.dctx != dctx) return;
+  ZstdRelease(dctx);
+  it->second = {nullptr, true};
+}
+
+bool ZstdStarts(uint8_t* base, uint32_t src) {
+  for (uint32_t i = 0; i < 4; ++i)
+    if (*Host(base, src + i) != kZstdMagic[i]) return false;
+  return true;
+}
+
+std::optional<ZstdStream> ZstdFind(uint8_t* base, uint32_t xctx, uint32_t src, uint32_t avail) {
+  std::lock_guard lock(g_zstd_mutex);
+  const auto it = g_zstd_streams.find(xctx);
+  if (it == g_zstd_streams.end()) return {};
+  ZstdStream& s = it->second;
+  if (s.dctx || s.done) return s;
+  if (avail < 4) return {};
+  if (!ZstdStarts(base, src)) {
+    g_zstd_streams.erase(it);
+    return {};
+  }
+  if (g_zstd_idle.empty()) {
+    s.dctx = ZSTD_createDCtx();
+    ZSTD_DCtx_setParameter(s.dctx, ZSTD_d_windowLogMax, kZstdWindowLog);
+  } else {
+    s.dctx = g_zstd_idle.back();
+    g_zstd_idle.pop_back();
+    ZSTD_DCtx_reset(s.dctx, ZSTD_reset_session_only);
+  }
+  return s;
+}
+
+uint32_t FlatSpan(uint32_t a, uint32_t n) {
+  return Flat(a, n) ? n : 0xE0000000u - a;
+}
+
+int32_t ZstdDecode(uint8_t* base, uint32_t xctx, ZSTD_DCtx* dctx, uint32_t dst, uint32_t& produced, uint32_t src,
+                   uint32_t& consumed) {
+  const uint32_t room = produced, avail = consumed;
+  produced = consumed = 0;
+  while (true) {
+    ZSTD_outBuffer out{Host(base, dst + produced), FlatSpan(dst + produced, room - produced), 0};
+    ZSTD_inBuffer in{Host(base, src + consumed), FlatSpan(src + consumed, avail - consumed), 0};
+    const size_t left = ZSTD_decompressStream(dctx, &out, &in);
+    if (ZSTD_isError(left)) {
+      REXLOG_ERROR("[zstd] archive stream of context {:08X}: {}", xctx, ZSTD_getErrorName(left));
+      return kXMemFailed;
+    }
+    produced += uint32_t(out.pos);
+    consumed += uint32_t(in.pos);
+    if (!left) {
+      ZstdFinish(xctx, dctx);
+      return 0;
+    }
+    if (!out.pos && !in.pos) return 0;
+  }
+}
+
+bool XMemStream(PPCContext& ctx, uint8_t* base) {
+  const uint32_t xctx = ctx.r3.u32, dst = ctx.r4.u32, dst_size = ctx.r5.u32, src = ctx.r6.u32, src_size = ctx.r7.u32;
+  uint32_t produced = Be32(Host(base, dst_size), 0), consumed = Be32(Host(base, src_size), 0);
+  const std::optional<ZstdStream> s = ZstdFind(base, xctx, src, consumed);
+  if (!s) {
+    __imp__sub_8378FB80(ctx, base);
+    return false;
+  }
+  if (s->done) {
+    produced = consumed = 0;
+    ctx.r3.u64 = 0;
+  } else {
+    ctx.r3.s64 = ZstdDecode(base, xctx, s->dctx, dst, produced, src, consumed);
+  }
+  LzxStore32(Host(base, dst_size), 0, produced);
+  LzxStore32(Host(base, src_size), 0, consumed);
+  return true;
+}
+
+}  // namespace
+
+REX_HOOK_RAW(sub_8378FB80) {
+  if (!REXCVAR_GET(gtav_nr_lzx_stats)) {
+    XMemStream(ctx, base);
+    return;
+  }
+  const uint32_t dst_size = ctx.r5.u32;
+  const auto t0 = Clock::now();
+  LzxTiming& t = XMemStream(ctx, base) ? g_zstd_stream : g_lzx_stream;
+  t.ns.fetch_add(Ns(t0, Clock::now()), std::memory_order_relaxed);
+  t.calls.fetch_add(1, std::memory_order_relaxed);
+  t.bytes.fetch_add(Be32(Host(base, dst_size), 0), std::memory_order_relaxed);
+  LzxReport();
+}
+
+REX_HOOK_RAW(sub_8378FB58) {
+  const uint32_t xctx = ctx.r3.u32;
+  __imp__sub_8378FB58(ctx, base);
+  ZstdFresh(xctx);
+}
+
+REX_HOOK_RAW(sub_8378FBA8) {
+  const uint32_t buffer = ctx.r6.u32;
+  __imp__sub_8378FBA8(ctx, base);
+  ZstdFresh(buffer);
+}
+
+REX_HOOK_RAW(sub_8378FC28) {
+  const uint32_t out = ctx.r6.u32;
+  __imp__sub_8378FC28(ctx, base);
+  if (ctx.r3.s32 >= 0) ZstdFresh(Be32(Host(base, out), 0));
+}
+
+REX_HOOK_RAW(sub_8378FBD8) {
+  ZstdForget(ctx.r3.u32);
+  __imp__sub_8378FBD8(ctx, base);
 }
 
 namespace {

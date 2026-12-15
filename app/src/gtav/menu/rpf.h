@@ -25,7 +25,6 @@ struct RpfEntry {
 
 using RpfReader = std::function<bool(uint64_t offset, std::span<uint8_t> out)>;
 
-std::vector<uint8_t> StripXMemChunks(std::span<const uint8_t> data);
 std::optional<std::string> ReadRpfFile(const std::filesystem::path& rpf, std::string_view name,
                                        std::span<const uint8_t, 32> key);
 std::filesystem::path PauseMenuArchive(const std::filesystem::path& game_root, const std::filesystem::path& update_root);

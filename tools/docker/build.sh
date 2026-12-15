@@ -66,10 +66,10 @@ host_tools() {
   cp /usr/local/bin/spirv-cross out/deko3d_tools/spirv-cross-build/spirv-cross
   mkdir -p "$OUT/bin"
   local s=sdk/thirdparty m=sdk/thirdparty/libmspack/libmspack/mspack
-  clang -O2 -c "$m/lzxd.c" -I"$m" -o "$OUT/bin/lzxd.o"
+  clang -O2 -c app/src/gtav/xmem_lzx.c -I"$m" -Iapp/src/gtav -o "$OUT/bin/xmem_lzx.o"
   clang -O2 -c "$s/crypto/rijndael-alg-fst.c" -I"$s/crypto" -o "$OUT/bin/aes.o"
-  clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp "$OUT/bin/lzxd.o" "$OUT/bin/aes.o" \
-    -I"$m" -I"$s/crypto" -I"$s/xxHash" -o "$OUT/bin/gtav_shader_dump"
+  clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp "$OUT/bin/xmem_lzx.o" "$OUT/bin/aes.o" \
+    -Iapp/src/gtav -I"$s/crypto" -I"$s/xxHash" -o "$OUT/bin/gtav_shader_dump"
 }
 
 codegen_signature() {
@@ -136,6 +136,13 @@ if [ "${1:-}" = forwarder ]; then
   IN_BUILD_IMAGE=1 PYTHON="$PY" bash tools/mac/build_forwarder.sh --keys /keys/prod.keys \
     --nro out/sd/switch/gtav-nx/gtav-nx.nro --output out/sd/gtav-nx.nsp
   echo "NSP: out/sd/gtav-nx.nsp"
+  exit 0
+fi
+
+if [ "${1:-}" = repack ]; then
+  [ -d /out ] || { echo "mount an empty folder for the packed game at /out" >&2; exit 1; }
+  [ -f out/renut_image.bin ] || { echo "build the NRO first" >&2; exit 1; }
+  JOBS="$JOBS" bash tools/gtav_repack.sh "$DATA" /out/gtav-data
   exit 0
 fi
 
