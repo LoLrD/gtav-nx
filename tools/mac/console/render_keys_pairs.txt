@@ -1,0 +1,181 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+set gtav_renut_fill_hot_verify false
+set gtav_renut_cards_short_verify false
+set gtav_renut_spec_slots_verify false
+set gtav_renut_target_peers_verify false
+set gtav_renut_readback_rows_verify false
+tp 1747 3273 41.3 180
+wait 5
+cam 0 0
+wait 20
+settle 30
+wait 6
+wait 2
+mark all_on1
+wait 31
+mark all_on1_end
+set gtav_renut_fill_hot false
+set gtav_renut_cards_short false
+set gtav_renut_spec_slots false
+set gtav_renut_pipeline_ways false
+set gtav_renut_target_peers false
+set gtav_renut_readback_rows false
+wait 2
+mark all_off1
+wait 31
+mark all_off1_end
+set gtav_renut_fill_hot true
+set gtav_renut_cards_short true
+set gtav_renut_spec_slots true
+set gtav_renut_pipeline_ways true
+set gtav_renut_target_peers true
+set gtav_renut_readback_rows true
+wait 2
+mark all_on2
+wait 31
+mark all_on2_end
+set gtav_renut_fill_hot false
+set gtav_renut_cards_short false
+set gtav_renut_spec_slots false
+set gtav_renut_pipeline_ways false
+set gtav_renut_target_peers false
+set gtav_renut_readback_rows false
+wait 2
+mark all_off2
+wait 31
+mark all_off2_end
+set gtav_renut_fill_hot true
+set gtav_renut_cards_short true
+set gtav_renut_spec_slots true
+set gtav_renut_pipeline_ways true
+set gtav_renut_target_peers true
+set gtav_renut_readback_rows true
+wait 2
+mark fill_hot_on1
+wait 31
+mark fill_hot_on1_end
+set gtav_renut_fill_hot false
+wait 2
+mark fill_hot_off1
+wait 31
+mark fill_hot_off1_end
+set gtav_renut_fill_hot true
+wait 2
+mark fill_hot_on2
+wait 31
+mark fill_hot_on2_end
+set gtav_renut_fill_hot false
+wait 2
+mark fill_hot_off2
+wait 31
+mark fill_hot_off2_end
+set gtav_renut_fill_hot true
+wait 2
+mark fill_hot_on3
+wait 31
+mark fill_hot_on3_end
+set gtav_renut_fill_hot false
+wait 2
+mark fill_hot_off3
+wait 31
+mark fill_hot_off3_end
+set gtav_renut_fill_hot true
+wait 2
+mark cards_short_on1
+wait 31
+mark cards_short_on1_end
+set gtav_renut_cards_short false
+wait 2
+mark cards_short_off1
+wait 31
+mark cards_short_off1_end
+set gtav_renut_cards_short true
+wait 2
+mark cards_short_on2
+wait 31
+mark cards_short_on2_end
+set gtav_renut_cards_short false
+wait 2
+mark cards_short_off2
+wait 31
+mark cards_short_off2_end
+set gtav_renut_cards_short true
+wait 2
+mark cards_short_on3
+wait 31
+mark cards_short_on3_end
+set gtav_renut_cards_short false
+wait 2
+mark cards_short_off3
+wait 31
+mark cards_short_off3_end
+set gtav_renut_cards_short true
+wait 2
+mark spec_slots_on1
+wait 31
+mark spec_slots_on1_end
+set gtav_renut_spec_slots false
+wait 2
+mark spec_slots_off1
+wait 31
+mark spec_slots_off1_end
+set gtav_renut_spec_slots true
+wait 2
+mark spec_slots_on2
+wait 31
+mark spec_slots_on2_end
+set gtav_renut_spec_slots false
+wait 2
+mark spec_slots_off2
+wait 31
+mark spec_slots_off2_end
+set gtav_renut_spec_slots true
+wait 2
+mark spec_slots_on3
+wait 31
+mark spec_slots_on3_end
+set gtav_renut_spec_slots false
+wait 2
+mark spec_slots_off3
+wait 31
+mark spec_slots_off3_end
+set gtav_renut_spec_slots true
+wait 2
+mark pipeline_ways_on1
+wait 31
+mark pipeline_ways_on1_end
+set gtav_renut_pipeline_ways false
+wait 2
+mark pipeline_ways_off1
+wait 31
+mark pipeline_ways_off1_end
+set gtav_renut_pipeline_ways true
+wait 2
+mark pipeline_ways_on2
+wait 31
+mark pipeline_ways_on2_end
+set gtav_renut_pipeline_ways false
+wait 2
+mark pipeline_ways_off2
+wait 31
+mark pipeline_ways_off2_end
+set gtav_renut_pipeline_ways true
+wait 2
+mark pipeline_ways_on3
+wait 31
+mark pipeline_ways_on3_end
+set gtav_renut_pipeline_ways false
+wait 2
+mark pipeline_ways_off3
+wait 31
+mark pipeline_ways_off3_end
+set gtav_renut_pipeline_ways true
+quit
