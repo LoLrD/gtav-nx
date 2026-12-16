@@ -4,6 +4,8 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
 #include <rex/system/xthread.h>
 
 #include <algorithm>
@@ -27,11 +29,19 @@ REXCVAR_DEFINE_BOOL(gtav_diag_traversal_polls, false, "GTAV",
                     "how long after their push and who brought the pending count to 0; logged every 10 s as [polls] "
                     "and [jobs]")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_main_runs_own_scene_jobs, false, "GTAV",
+                    "While the main thread waits for an object's scene jobs, it takes the ones still queued for that "
+                    "object (the job and the parts it splits into) and runs them itself instead of yielding; another "
+                    "job it finds first goes back to the queue. Read on the fly; logged every 10 s as [main-helps]");
 #if REX_PLATFORM_SWITCH
 extern "C" char _start;
 #endif
 
 REX_EXTERN(__imp__sub_83585010);
+REX_EXTERN(sub_8321CF20);
+REX_EXTERN(sub_8321D180);
+REX_EXTERN(sub_8359C820);
+REX_EXTERN(sub_835A20E0);
 REX_EXTERN(__imp__sub_83587B50);
 REX_EXTERN(__imp__sub_832163E8);
 REX_EXTERN(__imp__sub_832163F0);
@@ -314,6 +324,92 @@ void CountOnThread(std::atomic<uint64_t> Worker::*counter) {
     (w->*counter).fetch_add(1, std::memory_order_relaxed);
 }
 
+constexpr uint32_t kScenePool = 0x83D27D60;
+constexpr uint32_t kSceneJob = 0x835A20E0;
+constexpr uint32_t kScenePart = 0x8359C820;
+constexpr uint32_t kScratchFlag = 0x10000;
+constexpr uint32_t kScratchBytes = 24576;
+
+struct Helps {
+  std::atomic<uint64_t> waits{0}, jobs{0}, parts{0}, ns{0}, put_back{0};
+  int64_t logged_at = 0;
+} g_helps;
+
+uint32_t g_scratch = 0;
+
+uint8_t GuestByte(uint8_t* base, uint32_t va) { return base[va + (va >= 0xE0000000u ? kPhysOffset : 0u)]; }
+
+void SetGuestWord(uint8_t* base, uint32_t va, uint32_t value) {
+  const uint32_t swapped = __builtin_bswap32(value);
+  __builtin_memcpy(base + va + (va >= 0xE0000000u ? kPhysOffset : 0u), &swapped, 4);
+}
+
+bool WaitedFor(uint8_t* base, uint32_t entry, uint32_t counter) {
+  if (GuestWord(base, entry + 40) || GuestWord(base, entry + 44)) return false;
+  const uint32_t fn = GuestWord(base, entry + 48);
+  if (fn == kSceneJob)
+    return GuestWord(base, entry + 24) == counter && !(GuestWord(base, entry + 56) & kScratchFlag);
+  if (fn == kScenePart) return GuestWord(base, entry + 16) == counter && GuestWord(base, entry + 60) <= kScratchBytes;
+  return false;
+}
+
+bool RunWaitedJob(PPCContext& ctx, uint8_t* base, uint32_t counter) {
+  ctx.r3.u64 = kScenePool;
+  sub_8321CF20(ctx, base);
+  const uint32_t entry = ctx.r3.u32;
+  if (!entry) return false;
+  if (!WaitedFor(base, entry, counter)) {
+    ctx.r3.u64 = GuestByte(base, entry + 95) >> 7;
+    ctx.r4.u64 = GuestByte(base, entry + 94);
+    ctx.r5.u64 = entry;
+    sub_8321D180(ctx, base);
+    g_helps.put_back.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  const bool part = GuestWord(base, entry + 48) == kScenePart;
+  if (GuestWord(base, entry + 56) & kScratchFlag) {
+    if (!g_scratch) g_scratch = rex::system::kernel_memory()->SystemHeapAlloc(kScratchBytes, 128);
+    SetGuestWord(base, entry, g_scratch);
+  }
+  ctx.r3.u64 = entry;
+  if (part)
+    sub_8359C820(ctx, base);
+  else
+    sub_835A20E0(ctx, base);
+  (part ? g_helps.parts : g_helps.jobs).fetch_add(1, std::memory_order_relaxed);
+  return true;
+}
+
+void LogHelps() {
+  const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(Clock::now().time_since_epoch()).count();
+  if (!g_helps.logged_at) g_helps.logged_at = now;
+  if (now - g_helps.logged_at < 10) return;
+  g_helps.logged_at = now;
+  REXLOG_INFO("[main-helps] 10 s: {} scene job waits, the main thread ran {} of the waited jobs and {} of their parts "
+              "itself ({:.1f} ms), {} other jobs put back (gtav_main_runs_own_scene_jobs)",
+              g_helps.waits.exchange(0, std::memory_order_relaxed), g_helps.jobs.exchange(0, std::memory_order_relaxed),
+              g_helps.parts.exchange(0, std::memory_order_relaxed),
+              double(g_helps.ns.exchange(0, std::memory_order_relaxed)) / 1e6,
+              g_helps.put_back.exchange(0, std::memory_order_relaxed));
+}
+
+void RunWaitedJobs(PPCContext& ctx, uint8_t* base) {
+  const PPCContext saved = ctx;
+  const uint32_t counter = ctx.r3.u32 + 172;
+  const int64_t from = NowNs();
+  g_helps.waits.fetch_add(1, std::memory_order_relaxed);
+  while (GuestWord(base, counter) && RunWaitedJob(ctx, base, counter)) {
+  }
+  g_helps.ns.fetch_add(uint64_t(NowNs() - from), std::memory_order_relaxed);
+  ctx = saved;
+  LogHelps();
+}
+
+void WaitForSceneJobs(PPCContext& ctx, uint8_t* base) {
+  if (REXCVAR_GET(gtav_main_runs_own_scene_jobs) && Who() == 0) RunWaitedJobs(ctx, base);
+  __imp__sub_83585010(ctx, base);
+}
+
 }  // namespace
 
 namespace gtav {
@@ -328,8 +424,8 @@ void NotePublisher() {
 
 REX_HOOK_RAW(sub_83585010) {
   if (!On())
-    return __imp__sub_83585010(ctx, base);
-  TimedWait(kJobs, ctx, base, __imp__sub_83585010);
+    return WaitForSceneJobs(ctx, base);
+  TimedWait(kJobs, ctx, base, WaitForSceneJobs);
 }
 
 REX_HOOK_RAW(sub_83587B50) {
