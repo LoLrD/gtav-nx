@@ -1,0 +1,415 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+wait 3
+tp 195 -933 31 171
+wait 3
+cam 0 0
+wait 15
+settle 30
+vehicle BLISTA
+go 192.8 -946.8 30.4 171
+vehicle BLISTA
+go 197.3 -947.5 30.4 171
+vehicle BLISTA
+go 188.4 -946.1 30.4 171
+vehicle BLISTA
+go 191.9 -952.8 30.4 171
+vehicle BLISTA
+go 196.3 -953.5 30.4 171
+vehicle BLISTA
+go 187.4 -952.0 30.4 171
+leave
+wait 4
+tp 195 -933 31 171
+wait 2
+cam 0 0
+neverwanted 1
+weapon
+code EXPLOSIVE_AMMO
+wait 3
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_silence_db -30
+set gtav_audio_controller_ms 33
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree true
+census
+mark blast_on
+tp 195 -933 31 171.0
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 188.8
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 153.2
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 171.0
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 183.7
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 158.3
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 171
+cam 0 0
+census
+wait 15
+census
+wait 15
+census
+mark blast_on_end
+code EXPLOSIVE_AMMO
+neverwanted 0
+wait 2
+wanted
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+tp -200.0 -542.0 35.1 344
+wait 3
+cam 0 0
+wait 10
+settle 20
+vehicle SULTAN
+wait 2
+nodrag
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+census
+autodrive -650 -950 20 30 786468
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark ab_off_1
+autodrive -540 -210 37 30 786468
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_off_1_end
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_silence_db -30
+set gtav_audio_controller_ms 33
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark ab_a12_1
+wait 5
+repair
+census
+pos
+wait 5
+autodrive 250 -300 50 30 786468
+wait 5
+repair
+census
+pos
+wait 5
+mark ab_a12_1_end
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree false
+mark ab_h5_1
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_h5_1_end
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree true
+mark ab_s6_1
+autodrive 430 -1000 29 30 786468
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_s6_1_end
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_silence_db -30
+set gtav_audio_controller_ms 33
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree true
+mark ab_on_1
+wait 5
+repair
+census
+pos
+wait 5
+autodrive -650 -950 20 30 786468
+wait 5
+repair
+census
+pos
+wait 5
+mark ab_on_1_end
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark ab_off_2
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_off_2_end
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_silence_db -30
+set gtav_audio_controller_ms 33
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark ab_a12_2
+autodrive -540 -210 37 30 786468
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_a12_2_end
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree false
+mark ab_h5_2
+wait 5
+repair
+census
+pos
+wait 5
+autodrive 250 -300 50 30 786468
+wait 5
+repair
+census
+pos
+wait 5
+mark ab_h5_2_end
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree true
+mark ab_s6_2
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_s6_2_end
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_silence_db -30
+set gtav_audio_controller_ms 33
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree true
+mark ab_on_2
+autodrive 430 -1000 29 30 786468
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_on_2_end
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark ab_off_3
+wait 5
+repair
+census
+pos
+wait 5
+autodrive -650 -950 20 30 786468
+wait 5
+repair
+census
+pos
+wait 5
+mark ab_off_3_end
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_silence_db -30
+set gtav_audio_controller_ms 33
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark ab_a12_3
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_a12_3_end
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree false
+mark ab_h5_3
+autodrive -540 -210 37 30 786468
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_h5_3_end
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree true
+mark ab_s6_3
+wait 5
+repair
+census
+pos
+wait 5
+autodrive 250 -300 50 30 786468
+wait 5
+repair
+census
+pos
+wait 5
+mark ab_s6_3_end
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_silence_db -30
+set gtav_audio_controller_ms 33
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree true
+mark ab_on_3
+wait 5
+repair
+census
+pos
+wait 10
+repair
+census
+pos
+wait 5
+mark ab_on_3_end
+set gtav_thread_audio_priority 56
+set gtav_engine_sounds_percent 60
+set gtav_audio_silence_db -36
+set gtav_audio_controller_ms 28
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+quit
