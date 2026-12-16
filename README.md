@@ -5,8 +5,9 @@ Grand Theft Auto V (Xbox 360, Title Update 27) statically recompiled to ARM64 wi
 Nintendo Switch. No emulator. Built on [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!WARNING]
-> **The project is not finished.** Version 0.1.0 is an early version: there are still many rendering bugs, the
-> performance is not where it should be yet, and the game can crash.
+> **The project is not finished.** Version 0.2.0 holds 30 fps in calm scenes and while driving in the benchmark, but
+> heavy moments (chases, explosions, dense traffic) still drop to about 20 fps, some rendering bugs remain, and the game
+> can crash.
 
 **No game is included, ever.** Not in this repository, not in any release, and there is no ready-made NRO. You bring
 your own Xbox 360 discs and Title Update 27, and build the NRO on your own computer with one Docker command
@@ -22,7 +23,7 @@ your own Xbox 360 discs and Title Update 27, and build the NRO on your own compu
 | Area | State |
 | --- | --- |
 | Story, free roam, driving | Playable; not every mission has been checked |
-| Picture | Works; a few rendering problems remain |
+| Picture | Works, rain and snow included; a few rendering problems remain |
 | Sound, saving | Work |
 | Menus | The game's own; the port's settings are rows in its pause menu |
 | Buttons | Switch button icons in hints and menus, a Switch on the controls screen |
@@ -35,36 +36,47 @@ In the pause menu, under Settings. They are kept in `gtav_settings.ini` next to 
 
 | Where | Row | What it does |
 | --- | --- | --- |
-| Graphics | Resolution | How sharp the 3D picture is in handheld mode: 768x432 (default), 1024x576 or 1280x720. Lower is faster. It changes after a restart. The menus and the HUD are always drawn at 720p. |
+| Graphics | Resolution | How sharp the 3D picture is in handheld mode: 768x432, 896x504 (default), 1024x576, 1152x648 or 1280x720. Lower is faster. It changes after a restart. The menus and the HUD are always drawn at 720p. |
 | Graphics | Density | How many people and cars are on the streets: 50% (default), 80% or 100% (as on the Xbox 360). Fewer is faster. |
-| Graphics | FSR (sharper picture) | A sharper upscale of the 3D picture. On by default. |
+| Graphics | FSR 1 | A sharper upscale of the 3D picture: Off, Lite (default) or Full. Full is sharper and costs a little more. |
 | Graphics | Full draw distance | Draws far objects and shadows as far as the Xbox 360 does. Off by default: shorter is faster. |
+| Graphics | World details | Full shadows, reflections and small props, as on the Xbox 360. Off by default: lighter is faster. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
 | Display | Language | The game's language. The game starts in the console's language. |
 
-**L + R + Minus** opens the port's own menu: the cheat menu (the game's cheat codes and a few more, refused during
-missions just as the game refuses its codes) and the achievements list.
+**L + R + Minus** opens the port's own menu: the cheat menu and the achievements list. The cheat menu has the game's
+cheat codes and a few more, refused during missions just as the game refuses its codes:
+
+- **Teleport:** the heroes' houses (both of Franklin's), well-known places and the map marker; you arrive at the front
+  door, facing it.
+- **Character:** play as one of 75 other people (law and army, gangs, city people and special ones). The hero waits
+  aside as he is, with his clothes and weapons, and comes back by itself before a mission, a save, an arrest or a
+  death, or with "Back to the hero".
 
 ## Performance
 
-Handheld, 768x432, 50% density, stock clocks (no overclock), started from the HOME menu icon, measured with the
-port's benchmark script (fixed places and a fixed drive). The 1% low is the frame rate of the slowest 1% of frames.
+Handheld, 896x504 (the default), 50% density, FSR 1 Lite, stock clocks (no overclock), archives packed with zstd,
+started from the HOME menu icon, measured with the port's benchmark script (fixed places and a fixed drive). The 1% low
+is the frame rate of the slowest 1% of frames.
 
 | Place | Median fps | 1% low |
 | --- | --- | --- |
-| Legion Square, standing | 30 | 26 |
-| Open country | 30 | 26 |
+| Legion Square, standing | 30 | 27 |
+| Open country | 30 | 27 |
 | A street at night | 30 | 26 |
-| Driving through Los Santos | 27 | 21 |
+| Driving through Los Santos | 30 | 24 |
+
+That is the benchmark. In real play the calm scenes hold 30, while heavy moments (chases, explosions, dense traffic)
+still drop to about 20 fps. While driving, the GPU is now close to its limit too.
 
 Started from its own HOME menu icon, the game gets the Switch's fourth CPU core. How to make the icon is in
 [docs/building-gtav.md](docs/building-gtav.md#the-home-menu-icon-recommended).
 
 ## Known problems
 
-- Rain is not shown.
-- Driving through the city stays below 30 fps, with dips.
+- Heavy moments (chases, explosions, dense traffic) drop to about 20 fps.
 - Some rendering bugs remain, and the game can crash.
+- Not every mission has been played through.
 
 ## Building and installing
 
@@ -77,7 +89,8 @@ docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/your/gtav-data:/data:ro" gtav-nx
 ```
 
 Then copy `out/sd/switch/gtav-nx/` (the NRO and its shader cache, `deko3d_shaders.bin`) and your game folder to the SD
-card. When you update, replace both files together. The whole guide, with how to make the game folder from your
+card. When you update, replace both files together. Recommended: pack the game's archives with zstd first (they load
+several times faster and take about 1.5% more room; `update.rpf` stays as it is); how, in section 2b of the guide. The whole guide, with how to make the game folder from your
 discs: [docs/building-gtav.md](docs/building-gtav.md).
 
 ## Credits
