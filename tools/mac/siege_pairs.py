@@ -13,8 +13,13 @@ log = run if os.path.isfile(run) else os.path.join(run, "renut.log")
 run = os.path.dirname(log)
 T = lambda s: datetime.datetime.strptime(s, "%Y-%m-%d %H:%M:%S.%f").timestamp()
 STAMP = re.compile(r"^\[(\S+ \S+)\]")
-marks, reps, scene, census = {}, [], [], []
+marks, reps, scene, census, converts = {}, [], [], [], []
+t = None
 for line in open(log, errors="replace"):
+    k = re.match(r"convert census \(gtav_renut_convert_census\): (.*?); the kicks' ranges", line)
+    if k and t is not None:
+        converts.append((t, sum(float(ms) for ms in re.findall(r"([\d.]+) ms", k.group(1)))))
+        continue
     m = STAMP.match(line)
     if not m:
         continue
@@ -23,10 +28,11 @@ for line in open(log, errors="replace"):
     if k:
         marks[k.group(1)] = t
         continue
-    k = re.search(r"\[renut\] ([\d.]+) s: (\d+) game frames .*?GPU ([\d.]+) ms a frame \(\d+ frames\); (\d+) draws", line)
+    k = re.search(r"\[renut\] ([\d.]+) s: (\d+) game frames .*?render thread busy ([\d.]+) ms a frame .*?GPU ([\d.]+) ms a "
+                  r"frame \(\d+ frames\); (\d+) draws", line)
     if k:
-        reps.append({"t": t, "len": float(k.group(1)), "frames": int(k.group(2)), "gpu": float(k.group(3)),
-                     "draws": int(k.group(4))})
+        reps.append({"t": t, "len": float(k.group(1)), "frames": int(k.group(2)), "render": float(k.group(3)),
+                     "gpu": float(k.group(4)), "draws": int(k.group(5))})
         continue
     k = re.search(r"\[scene\] ([\d.]+) s: people ([\d.]+) .*?cars ([\d.]+)", line)
     if k:
@@ -72,7 +78,10 @@ for name, start in sorted(marks.items(), key=lambda kv: kv[1]):
     secs = sum(r["len"] for r in inside)
     w = {"name": name, "set": name.split("_", 1)[1], "frame": 1000 * secs / frames, "fps": frames / secs,
          "gpu": sum(r["gpu"] * r["frames"] for r in inside) / frames,
+         "render": sum(r["render"] * r["frames"] for r in inside) / frames,
          "draws": sum(r["draws"] for r in inside) / frames}
+    cv = [c[1] for c in converts if settled - 0.5 <= c[0] <= end + 0.5]
+    w["convert"] = sum(cv) / (frames * len(cv) / len(inside)) if cv else float("nan")
     sc = [s for s in scene if s[0] - s[1] >= start - 0.5 and s[0] <= end + 0.5 and s[0] >= start + 15]
     w["cars"] = statistics.mean(s[3] for s in sc) if sc else float("nan")
     w["people"] = statistics.mean(s[2] for s in sc) if sc else float("nan")
@@ -86,11 +95,12 @@ for name, start in sorted(marks.items(), key=lambda kv: kv[1]):
     w["cpu"] = statistics.mean(p["all"] / 100 * 1000 / p["fps"] for p in pw) if pw else float("nan")
     windows.append(w)
 
-print(f"{'window':<10} {'fps':>5} {'frame':>6} {'main':>5} {'cpu':>6} {'gpu':>5} {'draws':>6} {'cars':>5} {'people':>6} "
-      f"{'fight':>5} {'police':>6} {'heli':>4}")
+print(f"{'window':<10} {'fps':>5} {'frame':>6} {'main':>5} {'cpu':>6} {'gpu':>5} {'render':>6} {'conv':>5} {'draws':>6} "
+      f"{'cars':>5} {'people':>6} {'fight':>5} {'police':>6} {'heli':>4}")
 for w in windows:
     print(f"{w['name']:<10} {w['fps']:5.1f} {w['frame']:6.1f} {w['main']:5.1f} {w['cpu']:6.1f} {w['gpu']:5.1f} "
-          f"{w['draws']:6.0f} {w['cars']:5.1f} {w['people']:6.1f} {w['fight']:5.1f} {w['police']:6.1f} {w['heli']:4d}"
+          f"{w['render']:6.1f} {w['convert']:5.2f} {w['draws']:6.0f} {w['cars']:5.1f} {w['people']:6.1f} {w['fight']:5.1f} "
+          f"{w['police']:6.1f} {w['heli']:4d}"
           f"{'  not in the siege' if w['bad'] else ''}")
 
 offs = [w for w in windows if w["set"] == "off"]
@@ -107,7 +117,7 @@ for x in sorted({w["set"] for w in windows} - {"off"}):
         nb = [windows[j] for j in (i - 1, i + 1) if 0 <= j < len(windows) and windows[j]["set"] == "off" and not windows[j]["bad"]]
         if not nb:
             continue
-        for key in ("frame", "main", "cpu", "draws", "cars", "fight"):
+        for key in ("frame", "main", "cpu", "render", "convert", "draws", "cars", "fight"):
             base = statistics.mean(n[key] for n in nb)
             diffs[key].append(w[key] - base)
             diffs[key + "%"].append(100 * (w[key] - base) / base if base else 0.0)
@@ -115,7 +125,7 @@ for x in sorted({w["set"] for w in windows} - {"off"}):
     if not n:
         continue
     print(f"== {x} against its off neighbours: {n} pairs")
-    for key in ("frame", "main", "cpu", "draws", "cars", "fight"):
+    for key in ("frame", "main", "cpu", "render", "convert", "draws", "cars", "fight"):
         v = [d for d in diffs[key] if d == d]
         p = [d for d in diffs[key + "%"] if d == d]
         if not v:
