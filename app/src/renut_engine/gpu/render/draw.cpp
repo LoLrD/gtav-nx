@@ -1346,6 +1346,8 @@ struct PendingStreamFill {
   u8 *host = nullptr;
   StreamKey key{};   // cacheable: the g_stream_cache entry
   bool cacheable = false;
+  u8 census_path = 0;
+  uint64_t census_vs = 0;
 };
 struct PendingCopy {
   const u8 *src = nullptr;
@@ -2422,6 +2424,170 @@ std::string RangeCensusReport() {
       c.conv[0], double(c.conv_bytes[0]) * mb, c.conv[1], double(c.conv_bytes[1]) * mb, c.conv[2],
       double(c.conv_bytes[2]) * mb, c.conv[3], double(c.conv_bytes[3]) * mb, c.conv[4], double(c.conv_bytes[4]) * mb,
       c.conv[5], double(c.conv_bytes[5]) * mb) + shaders;
+}
+
+REXCVAR_DEFINE_BOOL(gtav_renut_convert_census, false, "GTAV/Renut",
+                    "GTA V: a 10 s census of the render thread's vertex conversions: Begin*Vertices draws at the draw "
+                    "and the ranges at the kick (without a cache entry, with an entry and no copy, with a dynamic "
+                    "entry), by vertex shader and layout, with their vertices, bytes, time and how each converts. A "
+                    "measurement, not for play")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool ConvertCensusOn() {
+  static const bool on = REXCVAR_GET(gtav_renut_convert_census);
+  return on;
+}
+struct ConvertCensusEntry {
+  uint64_t vs = 0, formats = 0;
+  u32 path = 0, guest_stride = 0, host_stride = 0, kind = 0, decoded = 0;
+  uint64_t calls = 0, vertices = 0, bytes = 0, ticks = 0;
+};
+constexpr u32 kConvertCensusSlots = 256;
+ConvertCensusEntry g_convert_census[kConvertCensusSlots];
+uint64_t g_convert_census_paths[4][4];
+uint64_t g_convert_census_full = 0;
+uint64_t g_convert_census_overlap[4];
+constexpr const char *kConvertCensusPaths[4] = {"Begin*Vertices at the draw", "ranges at the kick without an entry",
+                                                "with an entry and no copy", "with a dynamic entry"};
+constexpr const char *kConvertCensusKinds[4] = {"one pass", "mixed halves", "chunked", "chunked and decoded"};
+[[gnu::noinline, gnu::cold]] void ConvertCensusAdd(u32 path, uint64_t vs, const HostVertexElement *elements,
+                                                   u32 element_count, u32 host_stride, u32 guest_stride, u32 vertices,
+                                                   uint64_t ticks) {
+  bool copy_only = true, finite = false, same = host_stride == guest_stride && guest_stride % 4 == 0;
+  bool all_halves = element_count != 0, all_copy32 = element_count != 0;
+  u32 decoded = 0;
+  uint64_t formats = 0;
+  for (u32 i = 0; i < element_count; ++i) {
+    const HostVertexElement &e = elements[i];
+    const bool f = e.conversion == ElementConversion::Copy32Finite;
+    finite |= f;
+    copy_only &= (e.conversion == ElementConversion::Copy32 || f) && !e.swap_halves;
+    same &= e.host_offset == e.guest_offset;
+    all_halves &= e.conversion == ElementConversion::Copy32 && e.swap_halves;
+    all_copy32 &= e.conversion == ElementConversion::Copy32 && e.host_offset % 4 == 0 && e.host_size % 4 == 0;
+    if (e.conversion == ElementConversion::ExpandFloat) {
+      ++decoded;
+      formats |= uint64_t(1) << (e.type.format & 63);
+    }
+  }
+  const u32 kind = ((all_halves && same) || (copy_only && same && !finite)) ? 0u
+                   : (all_copy32 && same && !finite && guest_stride <= 128) ? 1u
+                   : decoded ? 3u : 2u;
+  const uint64_t bytes = uint64_t(vertices) * guest_stride;
+  uint64_t *p = g_convert_census_paths[path];
+  ++p[0];
+  p[1] += vertices;
+  p[2] += bytes;
+  p[3] += ticks;
+  const uint64_t key = (vs ^ (uint64_t(path) << 62) ^ (uint64_t(guest_stride) << 40) ^ (uint64_t(host_stride) << 48) ^
+                        (formats * 0x9E3779B97F4A7C15ull) ^ kind) * 0xD6E8FEB86659FD93ull;
+  for (u32 probe = 0; probe < kConvertCensusSlots; ++probe) {
+    ConvertCensusEntry &c = g_convert_census[(u32(key >> 56) + probe) & (kConvertCensusSlots - 1)];
+    if (c.calls && (c.vs != vs || c.path != path || c.guest_stride != guest_stride || c.host_stride != host_stride ||
+                    c.kind != kind || c.formats != formats))
+      continue;
+    if (!c.calls) {
+      c.vs = vs;
+      c.path = path;
+      c.guest_stride = guest_stride;
+      c.host_stride = host_stride;
+      c.kind = kind;
+      c.decoded = decoded;
+      c.formats = formats;
+    }
+    ++c.calls;
+    c.vertices += vertices;
+    c.bytes += bytes;
+    c.ticks += ticks;
+    return;
+  }
+  ++g_convert_census_full;
+}
+struct ConvertCensusSpan {
+  uint64_t group;
+  const u8 *start, *end;
+  u32 stride;
+};
+[[gnu::noinline, gnu::cold]] void ConvertCensusOverlap(const PendingStreamFill *fills, size_t count) {
+  static std::vector<ConvertCensusSpan> spans;
+  spans.clear();
+  for (size_t i = 0; i < count; ++i) {
+    const PendingStreamFill &f = fills[i];
+    if (!f.stride || !f.count)
+      continue;
+    const uint64_t group = f.key.layout_hash ^ (uint64_t(f.key.stream) << 56) ^ (uint64_t(f.stride) << 40) ^
+                           (uint64_t(f.endian) << 32);
+    spans.push_back({group, f.guest, f.guest + size_t(f.count) * f.stride, f.stride});
+  }
+  std::sort(spans.begin(), spans.end(), [](const ConvertCensusSpan &a, const ConvertCensusSpan &b) {
+    return a.group != b.group ? a.group < b.group : a.start != b.start ? a.start < b.start : a.end > b.end;
+  });
+  uint64_t sum = 0, joined = 0, inside = 0;
+  for (size_t i = 0; i < spans.size();) {
+    const uint64_t group = spans[i].group;
+    const u8 *lo = spans[i].start, *hi = spans[i].end, *cover_start = spans[i].start;
+    for (; i < spans.size() && spans[i].group == group; ++i) {
+      const ConvertCensusSpan &s = spans[i];
+      sum += uint64_t(s.end - s.start);
+      if (s.start > hi) {
+        joined += uint64_t(hi - lo);
+        lo = s.start;
+        hi = s.end;
+        cover_start = s.start;
+        continue;
+      }
+      if (s.end <= hi && s.start != cover_start && uint64_t(s.start - cover_start) % s.stride == 0)
+        ++inside;
+      hi = std::max(hi, s.end);
+    }
+    joined += uint64_t(hi - lo);
+  }
+  g_convert_census_overlap[0] += sum;
+  g_convert_census_overlap[1] += joined;
+  g_convert_census_overlap[2] += inside;
+  g_convert_census_overlap[3] += spans.size();
+}
+double ConvertCensusTicksPerUs() {
+#if defined(__aarch64__)
+  uint64_t f;
+  asm volatile("mrs %0, cntfrq_el0" : "=r"(f));
+  return double(f) / 1e6;
+#else
+  return double(std::chrono::steady_clock::period::den) / double(std::chrono::steady_clock::period::num) / 1e6;
+#endif
+}
+std::string ConvertCensusReport() {
+  if (!ConvertCensusOn())
+    return {};
+  static const double per_us = ConvertCensusTicksPerUs();
+  std::string out = "\nconvert census (gtav_renut_convert_census):";
+  for (u32 k = 0; k < 4; ++k) {
+    uint64_t *p = g_convert_census_paths[k];
+    out += fmt::format("{} {} {} calls, {} vertices, {:.1f} MB, {:.1f} ms", k ? ";" : "", kConvertCensusPaths[k], p[0],
+                       p[1], double(p[2]) / 1048576.0, double(p[3]) / per_us / 1000.0);
+    p[0] = p[1] = p[2] = p[3] = 0;
+  }
+  std::vector<ConvertCensusEntry> list;
+  for (ConvertCensusEntry &c : g_convert_census) {
+    if (c.calls)
+      list.push_back(c);
+    c = ConvertCensusEntry{};
+  }
+  std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.ticks > b.ticks; });
+  uint64_t *o = g_convert_census_overlap;
+  out += fmt::format("; the kicks' ranges {} ({:.1f} MB), {:.1f} MB of them joined by layout, {} inside a span another "
+                     "began",
+                     o[3], double(o[0]) / 1048576.0, double(o[1]) / 1048576.0, o[2]);
+  o[0] = o[1] = o[2] = o[3] = 0;
+  out += fmt::format("; {} not counted by shader (the table full); by time:", std::exchange(g_convert_census_full, 0));
+  for (size_t i = 0; i < list.size() && i < 16; ++i) {
+    const ConvertCensusEntry &c = list[i];
+    out += fmt::format("{} VS {:016X} path {} {}->{} bytes {} ({} decoded, formats {:X}) {} calls {} vertices {:.1f} "
+                       "MB {:.2f} ms",
+                       i ? ";" : "", c.vs, c.path, c.guest_stride, c.host_stride, kConvertCensusKinds[c.kind],
+                       c.decoded, c.formats, c.calls, c.vertices, double(c.bytes) / 1048576.0,
+                       double(c.ticks) / per_us / 1000.0);
+  }
+  return out;
 }
 
 // The cache entry BindStreams reads a range through: null on its first sighting (no entry made). 'buffer': the
@@ -12321,7 +12487,11 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
         // A copy taken at the call (queued.cpp).
         if (::renut::gpu::host_batch::CensusOn())  // blur-nx (2026-11-18, the census's #12)
           ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kConvertUpBytes, uint64_t(count) * hs.host_stride);
+        const uint64_t census_t0 = ConvertCensusOn() ? CardTicks() : 0;
         ConvertVertices(hs, guest, src.stride, count, src.endian, static_cast<u8 *>(alloc.cpu));
+        if (ConvertCensusOn()) [[unlikely]]
+          ConvertCensusAdd(0, vs.hash, hs.elements.data(), u32(hs.elements.size()), hs.host_stride, src.stride, count,
+                           CardTicks() - census_t0);
       } else {
         PendingStreamFill fill;
         fill.host_stride = hs.host_stride;
@@ -12335,6 +12505,8 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
         fill.host = static_cast<u8 *>(alloc.cpu);
         fill.key = key;
         fill.cacheable = cached && !cached->dynamic;
+        fill.census_path = u8(cached ? (cached->dynamic ? 3 : 2) : 1);
+        fill.census_vs = vs.hash;
         g_stream_fills.push_back(fill);
         AddQueuedStream(key, alloc);
       }
@@ -17133,6 +17305,8 @@ void FlushVertexFillsLocked() {
   banjo::renut_gpu::CountKick();
   static uint32_t unreadable_logged = 0;  // dishonored-nx (2026-10-30; port 101)
   static const bool redeem = REXCVAR_GET(banjo_renut_stream_redeem);  // port 145 (tw2de_nx's), on by default
+  if (ConvertCensusOn()) [[unlikely]]
+    ConvertCensusOverlap(g_stream_fills.data(), g_stream_fills.size());
   for (const PendingStreamFill &f : g_stream_fills) {
     // sasrt-nx (2026-12-02, sasrt_renut_kick_stream_copies): the kick's copy of these bytes when there is one: the
     // conversion and the stream cache's tracking (its hash and its copy) read it, not the guest bytes, which may be the
@@ -17150,8 +17324,12 @@ void FlushVertexFillsLocked() {
         g_kick_fill_bytes_from_copies += fill_bytes;
         if (::renut::gpu::host_batch::CensusOn())  // port 514: counted as the guest path counts it (blur-nx's #12)
           ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kConvertRangeBytes, uint64_t(f.count) * f.host_stride);
+        const uint64_t census_t0 = ConvertCensusOn() ? CardTicks() : 0;
         ConvertVertices(g_fill_elements.data() + f.first_element, f.element_count, f.host_stride, copy, f.stride,
                         f.count, f.endian, f.host);
+        if (ConvertCensusOn()) [[unlikely]]
+          ConvertCensusAdd(f.census_path, f.census_vs, g_fill_elements.data() + f.first_element, f.element_count,
+                           f.host_stride, f.stride, f.count, CardTicks() - census_t0);
         if (f.cacheable)
           TrackConvertedStream(f, copy);
         else if (redeem && f.stride)
@@ -17188,10 +17366,13 @@ void FlushVertexFillsLocked() {
     // pgr4-nx (2026-12-08, the census, to size a GPU form of these conversions): their time and bytes at the kick, and
     // the stream cache's tracking after them.
     const bool convert_census = SteadyCensusOn();
-    const uint64_t convert_t0 = convert_census ? CardTicks() : 0;
+    const uint64_t convert_t0 = convert_census || ConvertCensusOn() ? CardTicks() : 0;
     ConvertVertices(g_fill_elements.data() + f.first_element, f.element_count, f.host_stride, f.guest, f.stride,
                     f.count, f.endian, f.host);
-    const uint64_t convert_t1 = convert_census ? CardTicks() : 0;
+    const uint64_t convert_t1 = convert_census || ConvertCensusOn() ? CardTicks() : 0;
+    if (ConvertCensusOn()) [[unlikely]]
+      ConvertCensusAdd(f.census_path, f.census_vs, g_fill_elements.data() + f.first_element, f.element_count,
+                       f.host_stride, f.stride, f.count, convert_t1 - convert_t0);
     if (f.cacheable)
       TrackConvertedStream(f);
     else if (redeem && f.stride)
@@ -26984,7 +27165,7 @@ std::string WholeBuffersReport() {
                             std::exchange(g_reuse_census[2], 0), std::exchange(g_reuse_census[3], 0),
                             std::exchange(g_reuse_census[4], 0), std::exchange(g_reuse_census[5], 0))
               : std::string()) +
-         SpecCensusReport() + PersistentVerifyReport() + KindWhyReport() + RangeCensusReport() + SteadyCensusReport() +
+         SpecCensusReport() + PersistentVerifyReport() + KindWhyReport() + RangeCensusReport() + ConvertCensusReport() + SteadyCensusReport() +
          "\n" + TargetPeersReport() + "; " + detail::ReadbackRowsReport() +
          "; " + SpecSlotsReport() + "; " + FillHotReport();
 }
