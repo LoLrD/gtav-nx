@@ -99,7 +99,7 @@ for key in ("draws", "fight", "cars"):
     if len(v) > 1:
         print(f"steadiness of the off windows, {key}: mean {statistics.mean(v):.1f}, spread {statistics.pstdev(v) / statistics.mean(v) * 100:.1f} %")
 
-for x in ("h5", "s6"):
+for x in sorted({w["set"] for w in windows} - {"off"}):
     diffs = collections.defaultdict(list)
     for i, w in enumerate(windows):
         if w["set"] != x or w["bad"]:
