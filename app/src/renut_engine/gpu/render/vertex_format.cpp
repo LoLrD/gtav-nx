@@ -14,9 +14,20 @@
 #include "renut_engine/gpu/ultimate.h"
 #include "shader_common.h"
 
+#include <atomic>
+
+#include <rex/cvar.h>
+
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
+
+REXCVAR_DEFINE_INT32(gtav_renut_vertex_decode_fast, 1, "GTAV/Renut",
+                     "GTA V: a vertex stream with decoded elements (packed normals and tangents: 10_11_11, 11_11_10, "
+                     "2_10_10_10, 8_8_8_8, 16_16, 16_16_16_16): 1 each decoded element built in registers with its "
+                     "swizzle, not through the stack, into the chunk copied out as before; 2 the same, written "
+                     "straight into upload memory (no chunk, no copy); 0 as before. The same bytes. Live")
+    .range(0, 2);
 
 namespace renut::gpu {
 
@@ -528,6 +539,137 @@ void ExpandElement(const HostVertexElement &e, const u8 *src, u32 src_stride, u8
   }
 }
 
+#if defined(__aarch64__)
+uint8x16_t SwizzleTable(const u8 swizzle[4], bool &identity) {
+  u8 bytes[16];
+  identity = true;
+  for (u32 i = 0; i < 4; ++i) {
+    const u32 pick = swizzle[i] < 6 ? swizzle[i] : 4;
+    identity &= pick == i;
+    for (u32 b = 0; b < 4; ++b)
+      bytes[i * 4 + b] = u8(pick * 4 + b);
+  }
+  return vld1q_u8(bytes);
+}
+
+template <bool kIdentity, typename Decode>
+void ExpandFastLoop(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 count, uint8x16_t table,
+                    Decode decode) {
+  static constexpr float kConstants[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+  const uint8x16_t constants = vreinterpretq_u8_f32(vld1q_f32(kConstants));
+  for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride) {
+    const uint8x16_t slots = vreinterpretq_u8_f32(decode(src));
+    if constexpr (kIdentity) {
+      vst1q_u8(dst, slots);
+    } else {
+      const uint8x16x2_t both = {slots, constants};
+      vst1q_u8(dst, vqtbl2q_u8(both, table));
+    }
+  }
+}
+
+template <typename Decode>
+void ExpandFast(const HostVertexElement &e, const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 count,
+                Decode decode) {
+  bool identity = false;
+  const uint8x16_t table = SwizzleTable(e.type.swizzle, identity);
+  if (identity)
+    ExpandFastLoop<true>(src, src_stride, dst, dst_stride, count, table, decode);
+  else
+    ExpandFastLoop<false>(src, src_stride, dst, dst_stride, count, table, decode);
+}
+
+inline float32x4_t Lanes(const float *a, const float *b, const float *c, const float *d) {
+  float32x2_t lo = vld1_dup_f32(a);
+  lo = vld1_lane_f32(b, lo, 1);
+  float32x2_t hi = vld1_dup_f32(c);
+  hi = vld1_lane_f32(d, hi, 1);
+  return vcombine_f32(lo, hi);
+}
+
+template <u32 kEndian>
+bool ExpandElementFast(const HostVertexElement &e, const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride,
+                       u32 count) {
+  static constexpr float kOne = 1.0f;
+  const DeclType &type = e.type;
+  switch (type.format) {
+  case k8_8_8_8: {
+    const float *t8 = PackedComponentTables().b8[TableIndex(type)];
+    ExpandFast(e, src, src_stride, dst, dst_stride, count, [t8](const u8 *p) {
+      const u32 w = LoadGuestWord<kEndian>(p);
+      return Lanes(t8 + (w & 0xFFu), t8 + ((w >> 8) & 0xFFu), t8 + ((w >> 16) & 0xFFu), t8 + (w >> 24));
+    });
+    return true;
+  }
+  case k2_10_10_10: {
+    const ComponentTables &t = PackedComponentTables();
+    const float *t10 = t.b10[TableIndex(type)], *t2 = t.b2[TableIndex(type)];
+    ExpandFast(e, src, src_stride, dst, dst_stride, count, [t10, t2](const u8 *p) {
+      const u32 w = LoadGuestWord<kEndian>(p);
+      return Lanes(t10 + (w & 0x3FFu), t10 + ((w >> 10) & 0x3FFu), t10 + ((w >> 20) & 0x3FFu), t2 + (w >> 30));
+    });
+    return true;
+  }
+  case k10_11_11: {
+    const ComponentTables &t = PackedComponentTables();
+    const float *t11 = t.b11[TableIndex(type)], *t10 = t.b10[TableIndex(type)];
+    ExpandFast(e, src, src_stride, dst, dst_stride, count, [t11, t10](const u8 *p) {
+      const u32 w = LoadGuestWord<kEndian>(p);
+      return Lanes(t11 + (w & 0x7FFu), t11 + ((w >> 11) & 0x7FFu), t10 + (w >> 22), &kOne);
+    });
+    return true;
+  }
+  case k11_11_10: {
+    const ComponentTables &t = PackedComponentTables();
+    const float *t11 = t.b11[TableIndex(type)], *t10 = t.b10[TableIndex(type)];
+    ExpandFast(e, src, src_stride, dst, dst_stride, count, [t11, t10](const u8 *p) {
+      const u32 w = LoadGuestWord<kEndian>(p);
+      return Lanes(t10 + (w & 0x3FFu), t11 + ((w >> 10) & 0x7FFu), t11 + (w >> 21), &kOne);
+    });
+    return true;
+  }
+  case k16_16:
+  case k16_16_16_16: {
+    if (!Neon16Exact())
+      return false;
+    const bool four = type.format == k16_16_16_16;
+    const auto run = [&]<u32 kMode>() {
+      if (four) {
+        ExpandFast(e, src, src_stride, dst, dst_stride, count, [](const u8 *p) {
+          return Decode16x4<kMode>(LoadGuestWord<kEndian>(p), LoadGuestWord<kEndian>(p + 4));
+        });
+      } else {
+        static constexpr float kTail[2] = {0.0f, 1.0f};
+        ExpandFast(e, src, src_stride, dst, dst_stride, count, [](const u8 *p) {
+          const u32 w = LoadGuestWord<kEndian>(p);
+          return vcombine_f32(vget_low_f32(Decode16x4<kMode>(w, w)), vld1_f32(kTail));
+        });
+      }
+    };
+    switch (TableIndex(type)) {
+    case 0: run.template operator()<0>(); break;
+    case 1: run.template operator()<1>(); break;
+    case 2: run.template operator()<2>(); break;
+    default: run.template operator()<3>(); break;
+    }
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+#endif
+
+template <u32 kEndian>
+void ExpandElementAs(const HostVertexElement &e, const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 count,
+                     bool fast) {
+#if defined(__aarch64__)
+  if (fast && ExpandElementFast<kEndian>(e, src, src_stride, dst, dst_stride, count))
+    return;
+#endif
+  ExpandElement<kEndian>(e, src, src_stride, dst, dst_stride, count);
+}
+
 } // namespace
 
 u32 BoundDeclType(u32 type) {
@@ -887,6 +1029,53 @@ void FiniteWords(u8 *dst, u32 dst_stride, u32 count) {
 
 // renut-ultimate (audit, 2026-11-07): no word FiniteWords would change in one element of 'count' guest vertices (the
 // element's first word at 'src'), read through the stream's endian mode.
+// One element of every vertex at a time, each in a loop with its format and endian mode fixed: deciding them per vertex
+// cost more than the conversion. A chunk of vertices is built in cache and then copied out in one go: the destination
+// is upload memory, write-combined, where the scattered writes of one element would be slow.
+void ConvertElements(std::span<const HostVertexElement> stream_elements, u32 host_stride, const u8 *guest,
+                     u32 guest_stride, u32 vertex_count, u32 endian, u8 *host, int32_t mode) {
+  const bool fast = mode >= 1, direct = mode == 2;
+  constexpr u32 kSwapHalves = 3;
+  constexpr u32 kChunkBytes = 16 * 1024;
+  alignas(64) u8 chunk[kChunkBytes];
+  if (!host_stride)
+    return;
+  const u32 per_chunk = std::max(1u, kChunkBytes / host_stride);
+  for (u32 first = 0; first < vertex_count; first += per_chunk) {
+    const u32 count = std::min(per_chunk, vertex_count - first);
+    const u8 *chunk_src = guest + size_t(first) * guest_stride;
+    u8 *const block = direct ? host + size_t(first) * host_stride : chunk;
+    for (const HostVertexElement &element : stream_elements) {
+      const u8 *src = chunk_src + element.guest_offset;
+      u8 *dst = block + element.host_offset;
+      if (element.conversion == ElementConversion::ExpandFloat) {
+        switch (endian & 3) {
+        case 1:
+          ExpandElementAs<1>(element, src, guest_stride, dst, host_stride, count, fast);
+          break;
+        case 2:
+          ExpandElementAs<2>(element, src, guest_stride, dst, host_stride, count, fast);
+          break;
+        case 3:
+          ExpandElementAs<3>(element, src, guest_stride, dst, host_stride, count, fast);
+          break;
+        default:
+          ExpandElementAs<0>(element, src, guest_stride, dst, host_stride, count, fast);
+          break;
+        }
+      } else {
+        // host little-endian words
+        CopyElementWords(src, guest_stride, dst, host_stride, count, element.host_size / 4,
+                         element.swap_halves ? endian ^ kSwapHalves : endian);
+        if (element.conversion == ElementConversion::Copy32Finite)  // vivapinata-nx (2026-11-03)
+          FiniteWords(dst, host_stride, count);
+      }
+    }
+    if (!direct)
+      std::memcpy(host + size_t(first) * host_stride, chunk, size_t(count) * host_stride);
+  }
+}
+
 bool ElementAllFinite(const u8 *src, u32 src_stride, u32 count, u32 endian) {
   u32 found = 0;
   for (u32 i = 0; i < count; ++i, src += src_stride) {
@@ -1001,47 +1190,26 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
     return;
   }
 #endif
-  // One element of every vertex at a time, each in a loop with its format and
-  // endian mode fixed: deciding them per vertex cost more than the conversion.
-  // A chunk of vertices is built in cache and then copied out in one go: the
-  // destination is upload memory, write-combined, where the scattered writes
-  // of one element would be slow.
-  constexpr u32 kChunkBytes = 16 * 1024;
-  alignas(64) u8 chunk[kChunkBytes];
-  const u32 host_stride = host_stride_in;
-  if (!host_stride)
-    return;
-  const u32 per_chunk = std::max(1u, kChunkBytes / host_stride);
-  for (u32 first = 0; first < vertex_count; first += per_chunk) {
-    const u32 count = std::min(per_chunk, vertex_count - first);
-    const u8 *chunk_src = guest + size_t(first) * guest_stride;
-    for (const HostVertexElement &element : stream_elements) {
-      const u8 *src = chunk_src + element.guest_offset;
-      u8 *dst = chunk + element.host_offset;
-      if (element.conversion == ElementConversion::ExpandFloat) {
-        switch (endian & 3) {
-        case 1:
-          ExpandElement<1>(element, src, guest_stride, dst, host_stride, count);
-          break;
-        case 2:
-          ExpandElement<2>(element, src, guest_stride, dst, host_stride, count);
-          break;
-        case 3:
-          ExpandElement<3>(element, src, guest_stride, dst, host_stride, count);
-          break;
-        default:
-          ExpandElement<0>(element, src, guest_stride, dst, host_stride, count);
-          break;
-        }
-      } else {
-        // host little-endian words
-        CopyElementWords(src, guest_stride, dst, host_stride, count, element.host_size / 4,
-                         element.swap_halves ? endian ^ kSwapHalves : endian);
-        if (element.conversion == ElementConversion::Copy32Finite)  // vivapinata-nx (2026-11-03)
-          FiniteWords(dst, host_stride, count);
-      }
-    }
-    std::memcpy(host + size_t(first) * host_stride, chunk, size_t(count) * host_stride);
+#if defined(__aarch64__)
+  const int32_t mode = REXCVAR_GET(gtav_renut_vertex_decode_fast);
+#else
+  const int32_t mode = 0;
+#endif
+  ConvertElements(stream_elements, host_stride_in, guest, guest_stride, vertex_count, endian, host, mode);
+  if (mode && banjo::renut_gpu::StoreCardsVerifyOn()) [[unlikely]] {
+    static std::vector<u8> scratch;
+    static std::atomic<uint64_t> checked{0}, differ{0};
+    scratch.assign(size_t(vertex_count) * host_stride_in, 0);
+    ConvertElements(stream_elements, host_stride_in, guest, guest_stride, vertex_count, endian, scratch.data(), 0);
+    const uint64_t n = checked.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (std::memcmp(scratch.data(), host, scratch.size()) != 0 &&
+        differ.fetch_add(1, std::memory_order_relaxed) < 8)
+      RGPU_WARN("gtav_renut_vertex_decode_fast {}: the conversion differs from mode 0's (banjo_renut_store_cards_verify)",
+                mode);
+    if ((n & 0xFFFF) == 0)
+      RGPU_INFO("gtav_renut_vertex_decode_fast: {} streams checked against mode 0's conversion, {} differ "
+                "(banjo_renut_store_cards_verify)",
+                n, differ.load(std::memory_order_relaxed));
   }
 }
 
