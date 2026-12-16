@@ -39,7 +39,7 @@ bool LatchGraphicsOptionsLocked();
 
 // The render scale of the target 'desc' describes, given the render
 // resolution's.
-RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution);
+RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution, bool &follows);
 
 // The host format of the color target 'desc' describes.
 plume::RenderFormat SurfaceColorFormat(const d3d::SurfaceDesc &desc);

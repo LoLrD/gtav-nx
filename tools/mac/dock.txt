@@ -1,0 +1,53 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+tp -50 -1780 31 135
+settle 30
+wait 5
+mark handheld
+clip handheld 20
+wait 3
+mark dock_old
+set gtav_renut_ui_twin_scene_only false
+set gtav_renut_mac_docked true
+wait 5
+clip docked_old 20
+wait 3
+mark dock_new
+set gtav_renut_ui_twin_scene_only true
+wait 5
+clip docked_new 20
+wait 3
+tp -1850 -1230 13 230
+settle 30
+wait 5
+mark pier_new
+clip pier_new 20
+wait 3
+mark pier_old
+set gtav_renut_ui_twin_scene_only false
+wait 5
+clip pier_old 20
+wait 3
+set gtav_renut_ui_twin_scene_only true
+mark undock
+set gtav_renut_mac_docked false
+wait 5
+clip undocked_pier 20
+wait 3
+mark dock_again
+set gtav_renut_mac_docked true
+wait 5
+clip docked_again 20
+wait 2
+press 27 150
+wait 3
+mark docked_phone
+clip docked_phone 6
+wait 2
+quit

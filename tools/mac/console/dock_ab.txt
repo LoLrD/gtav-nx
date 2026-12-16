@@ -1,0 +1,39 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+tp -50 -1780 31 135
+settle 30
+wait 5
+mark handheld
+wait 60
+mark scene_only_on
+wait 20
+set gtav_renut_ui_twin_scene_only false
+mark scene_only_off
+wait 20
+set gtav_renut_ui_twin_scene_only true
+mark scene_only_on2
+wait 20
+set gtav_renut_ui_twin_scene_only false
+mark scene_only_off2
+wait 20
+set gtav_renut_ui_twin_scene_only true
+mark scene_only_on3
+wait 20
+tp -1850 -1230 13 230
+settle 30
+wait 5
+mark pier_on
+wait 20
+set gtav_renut_ui_twin_scene_only false
+mark pier_off
+wait 20
+set gtav_renut_ui_twin_scene_only true
+mark pier_on2
+wait 20
+mark end
