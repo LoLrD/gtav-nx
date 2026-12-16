@@ -1,14 +1,27 @@
-// Game-code batch 4, idea 255 (2026-12-14): stress test of rex/thread/semaphore_word.h in the protocol of
-// sdk/src/core/threading_posix.cpp (PosixConditionBase::Wait with its slow section, WaitMultiple's poll, the semaphore's
-// FastRelease), which is built for the Switch only; the wait logic is repeated here around the real SemaphoreWord.
-//   C:\devkitPro\msys2\clang64\bin\clang++.exe -O2 -std=c++20 -Isdk/include tools/tests/semaphore_word_test.cpp -o out/semaphore_word_test.exe
+// Game-code batch 4, idea 255 (2026-12-14), and thread_semaphore_release_lockfree (2026-12-16): stress test of
+// rex/thread/semaphore_word.h in the protocol of sdk/src/core/threading_posix.cpp (PosixConditionBase::Wait with its slow
+// section, WaitMultiple's poll, the semaphore's FastRelease, LockfreeRelease and PlainWait), which is built for the
+// Switch and the Mac; the wait logic is repeated here around the real SemaphoreWord and SemaphoreSleepers.
+//   C:\devkitPro\msys2\clang64\bin\clang++.exe -O2 -std=c++20 -Isdk/include tools/tests/semaphore_word_test.cpp -o out/semaphore_word_test.exe -lsynchronization
+//   clang++ -O2 -std=c++20 -Isdk/include tools/tests/semaphore_word_test.cpp -o out/semaphore_word_test
 //   semaphore_word_test [seconds=4]
-// rules    the word alone: take, give, limit, empty, a slow section's refusals, against a plain model.
-// units    4 producers release 1-3 units at a time (and retry at the limit), 6 consumers take them by infinite waits, timed waits,
-//          polls, WaitAny {semaphore, one nobody releases} and WaitAll {two semaphores}: every unit given is taken once or
-//          left at the end, the count never passes the limit, and nobody sleeps while there is a unit (no progress for 2 s).
-// pingpong two threads hand one unit to and fro through two semaphores: a lost wake-up stops them.
+// rules    the word alone: take, give, limit, empty, a slow section's and a sleeper's refusals, against a plain model.
+// units    4 producers release 1-3 units at a time (and retry at the limit), 7 consumers take them by infinite waits, timed waits,
+//          polls, WaitAny {semaphore, one nobody releases}, WaitAll {two semaphores} and interrupted waits: every unit given is
+//          taken once or left at the end, the count never passes the limit, nobody sleeps while there is a unit (no
+//          progress for 2 s), no wait finds a unit or an interrupt only at its 100 ms re-check; the mutex way, the
+//          lock-free way and the two switched every 200 us.
+// pingpong two threads hand one unit to and fro through two semaphores: a lost wake-up stops them; each way.
+#if defined(_WIN32)
+#include <windows.h>
+#include <synchapi.h>
+#elif defined(__APPLE__)
+#include <os/os_sync_wait_on_address.h>
+#endif
+
+#include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -20,51 +33,129 @@
 
 #include <rex/thread/semaphore_word.h>
 
+using rex::thread::SemaphoreSleepers;
 using rex::thread::SemaphoreWord;
 using Clock = std::chrono::steady_clock;
 using ms = std::chrono::milliseconds;
 static int g_bad = 0;
 #define CHECK(x) do { if (!(x)) { std::printf("FAILED %s:%d %s\n", __FILE__, __LINE__, #x); ++g_bad; } } while (0)
 
+struct Arbiter {
+  static bool WaitIfEqual(std::atomic<uint32_t>* word, uint32_t value, int64_t ns) {
+#if defined(_WIN32)
+    uint32_t v = value;
+    if (WaitOnAddress(reinterpret_cast<volatile void*>(word), &v, sizeof(v), DWORD((ns + 999999) / 1000000))) return true;
+    return GetLastError() != ERROR_TIMEOUT;
+#else
+    const int result = os_sync_wait_on_address_with_timeout(word, value, sizeof(uint32_t), OS_SYNC_WAIT_ON_ADDRESS_NONE,
+                                                            OS_CLOCK_MACH_ABSOLUTE_TIME, uint64_t(std::max<int64_t>(ns, 1)));
+    return result >= 0 || errno != ETIMEDOUT;
+#endif
+  }
+  static void Wake(std::atomic<uint32_t>* word, int32_t count) {
+#if defined(_WIN32)
+    if (count == 1) WakeByAddressSingle(reinterpret_cast<void*>(word));
+    else WakeByAddressAll(reinterpret_cast<void*>(word));
+#else
+    if (count == 1) os_sync_wake_by_address_any(word, sizeof(uint32_t), OS_SYNC_WAKE_BY_ADDRESS_NONE);
+    else os_sync_wake_by_address_all(word, sizeof(uint32_t), OS_SYNC_WAKE_BY_ADDRESS_NONE);
+#endif
+  }
+};
+
+static constexpr int64_t kNetNs = 100'000'000;
+static std::atomic<bool> g_lockfree{false};
+static std::atomic<uint64_t> g_lockfree_locked{0}, g_nets{0}, g_sleeps{0}, g_locked_takes{0}, g_wakes{0};
+
 struct Sem {
   std::mutex m;
   std::condition_variable cv;
-  uint32_t waiters = 0;
+  std::atomic<uint32_t> waiters{0};
   SemaphoreWord word;
+  SemaphoreSleepers<Arbiter> sleepers;
   std::atomic<uint32_t> multi{0};
   static std::mutex mm;
   static std::condition_variable mcv;
   static std::atomic<uint64_t> mseq;
   Sem(uint32_t c, uint32_t max) : word(c, max) {}
 
-  bool Wait(ms timeout) {
-    if (word.TryTake()) return true;
-    if (timeout.count() == 0 && word.Empty()) return false;
-    word.Enter();
-    struct L { Sem* s; ~L() { s->word.Leave(); } } leave{this};
-    std::unique_lock<std::mutex> lock(m);
-    auto ready = [&] { return word.Count() > 0; };
-    bool ok = ready();
-    if (!ok) {
-      ++waiters;
-      if (timeout == ms::max()) { cv.wait(lock, ready); ok = true; } else ok = cv.wait_for(lock, timeout, ready);
-      --waiters;
-    }
-    if (!ok) return false;
-    if (word.TakeLocked() > 0 && waiters > 0) cv.notify_one();
+  struct Slow {
+    Sem* s;
+    explicit Slow(Sem* sem) : s(sem) { s->word.Enter(); }
+    ~Slow() { s->word.Leave(); }
+  };
+  void Post() {
+    if (word.TakeLocked() > 0 && waiters.load(std::memory_order_seq_cst) > 0) cv.notify_one();
+  }
+  bool LockedTake() {
+    Slow slow(this);
+    std::lock_guard<std::mutex> lock(m);
+    if (word.Count() == 0) return false;
+    Post();
     return true;
   }
+  bool Wait(ms timeout, const std::atomic<bool>* interrupt = nullptr) {
+    if (word.TryTake()) return true;
+    if (timeout.count() == 0 && word.Empty()) return false;
+    if (g_lockfree.load(std::memory_order_relaxed)) {
+      const bool infinite = timeout == ms::max();
+      const auto deadline = infinite ? Clock::time_point::max() : Clock::now() + timeout;
+      const auto out = sleepers.Wait(word, [this] { return LockedTake(); }, interrupt, infinite, deadline, kNetNs);
+      g_sleeps += out.slept;
+      g_locked_takes += out.locked_take;
+      g_nets += out.net;
+      return out.result == SemaphoreSleepers<Arbiter>::Result::kTaken;
+    }
+    Slow slow(this);
+    std::unique_lock<std::mutex> lock(m);
+    auto ready = [&] { return word.Count() > 0 || (interrupt && interrupt->load(std::memory_order_acquire)); };
+    bool ok = ready();
+    if (!ok) {
+      waiters.fetch_add(1, std::memory_order_seq_cst);
+      if (timeout == ms::max()) { cv.wait(lock, ready); ok = true; } else ok = cv.wait_for(lock, timeout, ready);
+      waiters.fetch_sub(1, std::memory_order_seq_cst);
+    }
+    if (!ok || word.Count() == 0) return false;
+    Post();
+    return true;
+  }
+  void NotifyMulti() {
+    if (multi.load(std::memory_order_seq_cst)) { std::lock_guard<std::mutex> l(mm); ++mseq; mcv.notify_all(); }
+  }
+  void WakeFor(uint32_t n, uint32_t w) {
+    for (uint32_t i = 0; i < n && i < w; ++i) cv.notify_one();
+  }
   bool Release(uint32_t n, int32_t* prev) {
+    if (g_lockfree.load(std::memory_order_relaxed)) {
+      uint64_t before;
+      if (!word.GiveAny(n, prev, &before)) return false;
+      if ((before >> 32) == 0) return true;
+      if (const uint32_t s = SemaphoreWord::Sleepers(before)) { ++g_wakes; sleepers.Wake(n, s); }
+      if (SemaphoreWord::Slow(before) != 0) {
+        if (const uint32_t w = waiters.load(std::memory_order_seq_cst)) {
+          { std::lock_guard<std::mutex> lock(m); }
+          ++g_lockfree_locked;
+          WakeFor(n, w);
+        }
+        NotifyMulti();
+      }
+      return true;
+    }
     switch (word.TryGive(n, prev)) {
       case SemaphoreWord::Give::kDone: return true;
       case SemaphoreWord::Give::kLimit: return false;
       case SemaphoreWord::Give::kSlow: break;
     }
     uint32_t w;
-    { std::lock_guard<std::mutex> lock(m); if (!word.GiveLocked(n, prev)) return false; w = waiters; }
-    for (uint32_t i = 0; i < n && i < w; ++i) cv.notify_one();
-    if (multi.load(std::memory_order_seq_cst)) { std::lock_guard<std::mutex> l(mm); ++mseq; mcv.notify_all(); }
+    { std::lock_guard<std::mutex> lock(m); if (!word.GiveLocked(n, prev)) return false; w = waiters.load(std::memory_order_seq_cst); }
+    WakeFor(n, w);
+    if (const uint32_t s = SemaphoreWord::Sleepers(word.Load())) { ++g_wakes; sleepers.Wake(n, s); }
+    NotifyMulti();
     return true;
+  }
+  void Interrupt() {
+    { std::lock_guard<std::mutex> lock(m); cv.notify_all(); }
+    sleepers.WakeAll();
   }
   // the index taken (any), 0 (all), or -1
   static int Multi(Sem** s, int n, bool all, ms timeout) {
@@ -85,7 +176,7 @@ struct Sem {
           for (int i = 0; i < n; ++i) if (all || i == first) {
             const uint32_t before = s[i]->word.Count();
             if (before == 0) { std::printf("FAILED: a unit went between the test and the take\n"); ++g_bad; }
-            if (s[i]->word.TakeLocked() > 0 && s[i]->waiters > 0) s[i]->cv.notify_one();
+            s[i]->Post();
           }
           got = all ? 0 : first;
           break;
@@ -107,11 +198,11 @@ std::atomic<uint64_t> Sem::mseq{0};
 static void Rules() {
   std::mt19937 r(7);
   for (uint32_t max : {1u, 2u, 5u, 1000u, 0x7FFFFFFFu}) {
-    uint32_t model = r() % (max < 1000 ? max + 1 : 1000), slow = 0;
+    uint32_t model = r() % (max < 1000 ? max + 1 : 1000), slow = 0, sleep = 0;
     SemaphoreWord w(model, max);
     for (int i = 0; i < 400000; ++i) {
       int32_t prev = -1;
-      switch (r() % 8) {
+      switch (r() % 11) {
         case 0: case 1: case 2: {
           const bool t = w.TryTake();
           CHECK(t == (slow == 0 && model > 0));
@@ -121,7 +212,7 @@ static void Rules() {
         case 3: case 4: {
           const uint32_t n = r() % 16 == 0 ? 0x7FFFFFFFu : 1 + r() % 3;
           const auto g = w.TryGive(n, &prev);
-          if (slow) CHECK(g == SemaphoreWord::Give::kSlow);
+          if (slow || sleep) CHECK(g == SemaphoreWord::Give::kSlow);
           else if (n > max - model) CHECK(g == SemaphoreWord::Give::kLimit);
           else { CHECK(g == SemaphoreWord::Give::kDone && prev == int32_t(model)); model += n; }
           break;
@@ -132,21 +223,57 @@ static void Rules() {
           if (r() & 1) { const uint32_t left = w.TakeLocked(); if (model) --model; CHECK(left == model); }
           else { const bool g = w.GiveLocked(2, &prev); CHECK(g == (2 <= max - model)); if (g) { CHECK(prev == int32_t(model)); model += 2; } }
           break;
+        case 8: if (sleep < 3) { w.EnterSleep(); ++sleep; } else { w.LeaveSleep(); --sleep; } break;
+        case 9: if (sleep) { w.LeaveSleep(); --sleep; } break;
+        case 10: {
+          const uint32_t n = r() % 16 == 0 ? 0x7FFFFFFFu : 1 + r() % 3;
+          uint64_t before = ~0ull;
+          const bool g = w.GiveAny(n, &prev, &before);
+          CHECK(g == (n <= max - model));
+          if (g) {
+            CHECK(prev == int32_t(model) && uint32_t(before) == model && SemaphoreWord::Slow(before) == slow &&
+                  SemaphoreWord::Sleepers(before) == sleep);
+            model += n;
+          }
+          break;
+        }
       }
-      CHECK(w.Empty() == (model == 0) && w.Count() == model);
+      const uint64_t s = w.Load();
+      CHECK(w.Empty() == (model == 0) && w.Count() == model && SemaphoreWord::Slow(s) == slow &&
+            SemaphoreWord::Sleepers(s) == sleep);
       if (g_bad > 5) return;
     }
   }
   std::printf("rules: %s\n", g_bad ? "FAILED" : "ok");
 }
 
-static void Units(int seconds) {
+static const char* ModeName(int mode) { return mode == 0 ? "mutex" : mode == 1 ? "lock-free" : "switched"; }
+
+struct Toggler {
+  std::atomic<bool> stop{false};
+  std::thread t;
+  explicit Toggler(int mode) {
+    g_lockfree = mode == 1;
+    if (mode == 2) t = std::thread([this] {
+      std::mt19937 r(9);
+      while (!stop) { g_lockfree = !g_lockfree.load(); std::this_thread::sleep_for(std::chrono::microseconds(50 + r() % 300)); }
+    });
+  }
+  ~Toggler() { stop = true; if (t.joinable()) t.join(); }
+};
+
+static void Units(int seconds, int mode) {
+  g_lockfree_locked = g_nets = g_sleeps = g_locked_takes = g_wakes = 0;
+  const int bad_before = g_bad;
   const uint32_t kMax = 40;
   Sem a(3, kMax), b(0, kMax), never(0, 1);
-  std::atomic<uint64_t> given{3}, taken{0}, progress{0};
-  std::atomic<int> producers{4};
+  std::atomic<uint64_t> given{3}, taken{0}, progress{0}, interrupted{0};
+  std::atomic<int64_t> worst_interrupt_us{0};
   std::atomic<bool> stop{false}, drain{false}, stalled{false};
-  std::atomic<uint64_t> kinds[6] = {};
+  std::atomic<uint64_t> kinds[7] = {};
+  std::atomic<bool> intr[7] = {};
+  std::atomic<int64_t> intr_at[7] = {};
+  Toggler toggler(mode);
   std::vector<std::thread> t;
   for (int p = 0; p < 4; ++p) t.emplace_back([&, p] {
     std::mt19937 r(100 + p);
@@ -157,20 +284,41 @@ static void Units(int seconds) {
       else std::this_thread::yield();
       if (r() % 64 == 0) std::this_thread::sleep_for(std::chrono::microseconds(r() % 200));
     }
-    --producers;
+  });
+  const auto now_us = [] { return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count(); };
+  t.emplace_back([&] {
+    std::mt19937 r(300);
+    while (!stop) {
+      const int k = r() % 7;
+      intr_at[k] = now_us();
+      intr[k].store(true, std::memory_order_seq_cst);
+      a.Interrupt();
+      b.Interrupt();
+      std::this_thread::sleep_for(std::chrono::microseconds(100 + r() % 500));
+    }
   });
   std::vector<std::thread> c;
-  for (int k = 0; k < 6; ++k) c.emplace_back([&, k] {
+  for (int k = 0; k < 7; ++k) c.emplace_back([&, k] {
     std::mt19937 r(200 + k);
     while (!drain) {
-      const int how = r() % 6;
+      const int how = k == 6 ? 6 : r() % 6;
       uint32_t got = 0;
       if (how == 0) got = a.Wait(ms(200));
       else if (how == 1) got = b.Wait(ms(1));
       else if (how == 2) got = a.Wait(ms(0));
       else if (how == 3) got = (r() & 1 ? a : b).Wait(ms(0));
       else if (how == 4) { Sem* s[] = {&never, r() & 1 ? &a : &b}; got = Sem::Multi(s, 2, false, ms(r() % 3)) >= 0; }
-      else { Sem* s[] = {&a, &b}; got = Sem::Multi(s, 2, true, ms(r() % 3)) >= 0 ? 2 : 0; }
+      else if (how == 5) { Sem* s[] = {&a, &b}; got = Sem::Multi(s, 2, true, ms(r() % 3)) >= 0 ? 2 : 0; }
+      else {
+        intr[k].store(false, std::memory_order_seq_cst);
+        got = (r() & 1 ? a : b).Wait(ms(2000), &intr[k]);
+        if (!got && intr[k].exchange(false)) {
+          ++interrupted;
+          const int64_t late = now_us() - intr_at[k].load();
+          int64_t worst = worst_interrupt_us.load();
+          while (late > worst && !worst_interrupt_us.compare_exchange_weak(worst, late)) {}
+        }
+      }
       taken += got; kinds[how] += got; progress += got != 0;
     }
   });
@@ -185,6 +333,7 @@ static void Units(int seconds) {
   stop = true;
   for (auto& x : t) x.join();
   drain = true;
+  for (int i = 0; i < 50; ++i) { for (auto& f : intr) f = true; a.Interrupt(); b.Interrupt(); std::this_thread::sleep_for(ms(1)); }
   for (auto& x : c) x.join();
   uint64_t left = 0;
   while (a.Wait(ms(0))) ++left;
@@ -192,28 +341,41 @@ static void Units(int seconds) {
   CHECK(!stalled);
   CHECK(given == taken + left);
   for (auto& k : kinds) CHECK(k > 0);
-  std::printf("units: %llu given, %llu taken (%llu %llu %llu %llu %llu %llu), %llu left%s\n", (unsigned long long)given, (unsigned long long)taken,
-              (unsigned long long)kinds[0], (unsigned long long)kinds[1], (unsigned long long)kinds[2], (unsigned long long)kinds[3],
-              (unsigned long long)kinds[4], (unsigned long long)kinds[5], (unsigned long long)left, stalled ? ", STALLED" : "");
+  CHECK(g_nets == 0);
+  CHECK(interrupted > 0 && worst_interrupt_us < 1000000);
+  if (mode == 1) CHECK(g_lockfree_locked == 0);
+  if (mode != 0) CHECK(g_sleeps > 0 && g_wakes > 0);
+  std::printf("units (%s): %llu given, %llu taken (%llu %llu %llu %llu %llu %llu %llu), %llu left; interrupts %llu (worst %lld us); "
+              "slept %llu, woken by address %llu, locked takes %llu, lock-free releases that took the mutex %llu, re-check finds %llu%s%s\n",
+              ModeName(mode), (unsigned long long)given, (unsigned long long)taken, (unsigned long long)kinds[0],
+              (unsigned long long)kinds[1], (unsigned long long)kinds[2], (unsigned long long)kinds[3], (unsigned long long)kinds[4],
+              (unsigned long long)kinds[5], (unsigned long long)kinds[6], (unsigned long long)left, (unsigned long long)interrupted,
+              (long long)worst_interrupt_us, (unsigned long long)g_sleeps, (unsigned long long)g_wakes,
+              (unsigned long long)g_locked_takes, (unsigned long long)g_lockfree_locked, (unsigned long long)g_nets,
+              stalled ? ", STALLED" : "", g_bad != bad_before ? ", FAILED" : "");
 }
 
-static void PingPong(int seconds) {
+static void PingPong(int seconds, int mode) {
+  g_nets = 0;
   Sem a(1, 1), b(0, 1);
   std::atomic<uint64_t> n{0};
   std::atomic<bool> stop{false};
+  Toggler toggler(mode);
   auto run = [&](Sem& mine, Sem& other) { while (!stop) { if (mine.Wait(ms(3000))) { ++n; CHECK(other.Release(1, nullptr)); } else if (!stop) { std::printf("FAILED: a lost wake-up\n"); ++g_bad; return; } } };
   std::thread x(run, std::ref(a), std::ref(b)), y(run, std::ref(b), std::ref(a));
   std::this_thread::sleep_for(std::chrono::seconds(seconds));
   stop = true;
   x.join(); y.join();
-  std::printf("pingpong: %llu hand-overs\n", (unsigned long long)n);
+  CHECK(g_nets == 0);
+  std::printf("pingpong (%s): %llu hand-overs, re-check finds %llu\n", ModeName(mode), (unsigned long long)n,
+              (unsigned long long)g_nets);
 }
 
 int main(int argc, char** argv) {
   const int seconds = argc > 1 ? std::atoi(argv[1]) : 4;
   Rules();
-  Units(seconds);
-  PingPong(seconds);
+  for (int mode = 0; mode < 3; ++mode) Units(seconds, mode);
+  for (int mode = 0; mode < 3; ++mode) PingPong(seconds, mode);
   std::printf(g_bad ? "FAILED\n" : "ALL OK\n");
   return g_bad != 0;
 }

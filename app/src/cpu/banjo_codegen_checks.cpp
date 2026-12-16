@@ -36,6 +36,7 @@
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/sys_counters.h>
+#include <rex/thread/semaphore_word.h>
 
 REXCVAR_DEFINE_STRING(banjo_diag_indirect_census, "", "Banjo/Enhancements",
                       "Diagnostic (PC): a file that gets, with every 10 s report, the census of the game's "
@@ -540,6 +541,24 @@ void RuntimeCensusReport(int seconds) {
   REXLOG_INFO("[census] threading per second: mutant waits {:.0f}, releases {:.0f} (thread_mutant_acquire_fast); "
               "PulseEvent {:.1f}, SignalObjectAndWait on an event {:.1f} (thread_event_pulse_exact)",
               mutant_wait, mutant_release, pulse, sigwait_event);
+  static uint64_t sem_last[rex::thread::kSemCounterEnd - rex::thread::kSemReleaseLocked] = {};
+  const auto sem_per_s = [&](unsigned id) {
+    const uint64_t now = rex::thread::SemaphoreCount(id);
+    const uint64_t d = now - sem_last[id - rex::thread::kSemReleaseLocked];
+    sem_last[id - rex::thread::kSemReleaseLocked] = now;
+    return double(d) / double(seconds);
+  };
+  const double sem_locked = sem_per_s(rex::thread::kSemReleaseLocked);
+  const double sem_blocked = sem_per_s(rex::thread::kSemReleaseBlocked);
+  const double sem_wake = sem_per_s(rex::thread::kSemReleaseWake), signal_idle = per_s(kSignalIdle);
+  const double sem_sleep = sem_per_s(rex::thread::kSemSleep), sem_locked_take = sem_per_s(rex::thread::kSemLockedTake);
+  const double sem_net = sem_per_s(rex::thread::kSemNet);
+  REXLOG_INFO("[census] semaphores per second (thread_semaphore_release_lockfree {}): releases that took the mutex "
+              "{:.0f}, found it taken {:.0f}, woke sleepers on the address {:.0f}; event and semaphore signals with "
+              "nobody blocked {:.0f} | waits that slept on the address {:.0f}, took a unit under the mutex {:.0f}, "
+              "found a unit or an interrupt only at the 100 ms re-check {:.0f}",
+              REXCVAR_QUERY(bool, thread_semaphore_release_lockfree), sem_locked, sem_blocked, sem_wake, signal_idle, sem_sleep,
+              sem_locked_take, sem_net);
 }
 
 }  // namespace

@@ -40,6 +40,7 @@
  */
 
 #include <rex/sys_counters.h>  // game-code batch 4, idea 260
+#include <rex/thread/semaphore_word.h>
 #include <rex/perf/report_interval.h>  // port 792
 #include <algorithm>
 #include <atomic>
@@ -154,7 +155,7 @@ constexpr u64 kStartDelayNs = 8000000000ULL;
 constexpr size_t kMaxSamples = 1 << 15;
 constexpr size_t kFrames = 10;
 // 0-32 renderer/audio counters (see RexSwitchPerfAdd); 40-55 host-runtime overhead (include/rex/sys_counters.h).
-constexpr unsigned kCounterCount = 64;
+constexpr unsigned kCounterCount = 96;
 }  // namespace
 extern "C" const char* RexAppBuildStamp(void);  // port 193: switch_crash_hooks.c (weak), app/src/build_stamp.cpp
 extern "C" void RexReadCensusDump(FILE* f);  // kanelynch-nx: exception_handler_switch.cpp
@@ -1066,6 +1067,13 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
                delta(48) / seconds, delta(49) / seconds, delta(50) / seconds, delta(51) / seconds,
                delta(52) / seconds, delta(53) / seconds, delta(54) / seconds, delta(55) / seconds,
                delta(56) / seconds, delta(60), delta(61), delta(62));
+  std::fprintf(f,
+               "     semaphores per second: releases that took the mutex %.0f, found it taken %.0f, woke sleepers on "
+               "the address %.0f | waits that slept on the address %.0f, took a unit under the mutex %.0f | waits "
+               "that found a unit or an interrupt only at the 100 ms re-check, in the window %.0f\n",
+               delta(rex::thread::kSemReleaseLocked) / seconds, delta(rex::thread::kSemReleaseBlocked) / seconds,
+               delta(rex::thread::kSemReleaseWake) / seconds, delta(rex::thread::kSemSleep) / seconds,
+               delta(rex::thread::kSemLockedTake) / seconds, delta(rex::thread::kSemNet));
   if (frames > 0) {
     std::fprintf(f,
                  "     per frame: %.0f draws | scissor %.1f screens | %.1f submits | "
