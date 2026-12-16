@@ -192,7 +192,7 @@ REXCVAR_DEFINE_BOOL(thread_semaphore_fast, true, "Threading",
                     "mutex at every wait and release, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_BOOL(thread_semaphore_release_lockfree, false, "Threading",
+REXCVAR_DEFINE_BOOL(thread_semaphore_release_lockfree, true, "Threading",
                     "A semaphore's release adds its units with one atomic operation and never takes the semaphore's "
                     "mutex: a thread that has to wait for a unit sleeps on an address of the semaphore's own, and a "
                     "release that finds such a thread wakes it there (one system call). Read at every wait and release, "
