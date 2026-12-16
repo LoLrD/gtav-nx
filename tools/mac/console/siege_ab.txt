@@ -1,0 +1,465 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_silence_db -30
+set gtav_audio_controller_ms 33
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+wait 3
+tp 229.5 -980.5 29.5 352
+wait 3
+cam 0 0
+wait 15
+settle 30
+vehicle SULTAN
+wait 2
+nodrag
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+cam 0 0
+census
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q01_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q01_off_end
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree false
+mark q02_h5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q02_h5_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q03_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q03_off_end
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree false
+mark q04_h5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q04_h5_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q05_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q05_off_end
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree false
+mark q06_h5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q06_h5_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q07_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q07_off_end
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree false
+mark q08_h5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q08_h5_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q09_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q09_off_end
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree false
+mark q10_h5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q10_h5_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q11_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q11_off_end
+set gtav_main_runs_own_scene_jobs true
+set thread_semaphore_release_lockfree false
+mark q12_h5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q12_h5_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q13_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q13_off_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree true
+mark q14_s6
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q14_s6_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q15_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q15_off_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree true
+mark q16_s6
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q16_s6_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q17_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q17_off_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree true
+mark q18_s6
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q18_s6_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q19_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q19_off_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree true
+mark q20_s6
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q20_s6_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q21_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q21_off_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree true
+mark q22_s6
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q22_s6_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q23_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q23_off_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree true
+mark q24_s6
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q24_s6_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+mark q25_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q25_off_end
+set gtav_main_runs_own_scene_jobs false
+set thread_semaphore_release_lockfree false
+census
+quit
