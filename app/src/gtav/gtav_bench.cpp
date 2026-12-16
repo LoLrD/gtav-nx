@@ -122,6 +122,19 @@ REX_EXTERN(sub_82C86F70);
 REX_EXTERN(sub_82CEA0B0);
 REX_EXTERN(sub_82CE8C10);
 REX_EXTERN(sub_82D0BF30);
+REX_EXTERN(sub_82D11650);
+REX_EXTERN(sub_82D11610);
+REX_EXTERN(sub_82D0E068);
+REX_EXTERN(sub_82D1CC70);
+REX_EXTERN(sub_82CB2690);
+REX_EXTERN(sub_82D31E28);
+REX_EXTERN(sub_82C9B7D0);
+REX_EXTERN(sub_82C7B728);
+REX_EXTERN(sub_82D0DB88);
+REX_EXTERN(sub_82C9AF98);
+REX_EXTERN(sub_82C9B270);
+REX_EXTERN(sub_82CE8B28);
+REX_EXTERN(sub_82CE9928);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
@@ -137,6 +150,11 @@ constexpr uint32_t kScriptThreads = 0x83DDD928;
 constexpr uint32_t kScriptStacks = 0x83DDDB38;
 constexpr uint32_t kScriptProgramVtable = 0x820C98C0;
 constexpr uint32_t kScanBlock = 0x10000;
+constexpr uint32_t kNearbyMax = 64;
+constexpr uint32_t kPedTypeCop = 6;
+constexpr uint32_t kPedTypeSwat = 27;
+constexpr uint32_t kPedTypeArmy = 29;
+constexpr float kFireRadius = 60.0f;
 
 using gtav::script::Call;
 using gtav::script::F;
@@ -418,6 +436,44 @@ void LogScriptStacks(const uint8_t* base) {
   std::string line;
   for (const auto& [size, ft] : sizes) line += fmt::format(" {}:{}/{}", size, ft.first, ft.second);
   REXLOG_INFO("[controls] stacks ({} entries, size:free/total):{}", count, line);
+}
+
+uint32_t g_nearby_list = 0;
+
+std::vector<uint32_t> Nearby(PPCContext& ctx, uint8_t* base, uint32_t ped, bool vehicles) {
+  if (!g_nearby_list) g_nearby_list = rex::system::kernel_memory()->SystemHeapAlloc(4 * (kNearbyMax + 1));
+  Store32(base, g_nearby_list, kNearbyMax);
+  const uint32_t found = vehicles ? Call(ctx, base, sub_82D11610, {ped, g_nearby_list})
+                                  : Call(ctx, base, sub_82D11650, {ped, g_nearby_list, uint32_t(-1)});
+  std::vector<uint32_t> list;
+  for (uint32_t i = 0; i < std::min(found, kNearbyMax); ++i) list.push_back(Load32(base, g_nearby_list + 4 * (i + 1)));
+  return list;
+}
+
+void Census(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  const uint32_t player = Call(ctx, base, sub_82CE9A20, {});
+  const std::vector<uint32_t> peds = Nearby(ctx, base, ped, false), vehicles = Nearby(ctx, base, ped, true);
+  int police = 0, dead = 0, helicopters = 0, wrecked = 0;
+  for (uint32_t p : peds) {
+    const uint32_t type = Call(ctx, base, sub_82D0E068, {p});
+    police += type == kPedTypeCop || type == kPedTypeSwat || type == kPedTypeArmy;
+    dead += Call(ctx, base, sub_82D1CC70, {p, 1}) & 0xFF;
+  }
+  for (uint32_t v : vehicles) {
+    helicopters += Call(ctx, base, sub_82D31E28, {Call(ctx, base, sub_82CB2690, {v})}) & 0xFF;
+    wrecked += Call(ctx, base, sub_82C9B7D0, {v}) & 0xFF;
+  }
+  uint32_t xyz[3];
+  Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
+  const uint32_t vehicle = (Call(ctx, base, sub_82D0BF30, {ped, 0}) & 0xFF) ? Call(ctx, base, sub_82D0C510, {ped, 0}) : 0;
+  REXLOG_INFO("[controls] census: wanted {}, fighting the player {}, people near {} (police {}, dead {}), cars near {} "
+              "(helicopters {}, wrecked {}), fires {}, health {}, {} at {:.1f} m/s, dead {}, arrested {}",
+              Call(ctx, base, sub_82CE8C10, {player}), Call(ctx, base, sub_82D0DB88, {ped}), peds.size(), police, dead,
+              vehicles.size(), helicopters, wrecked,
+              Call(ctx, base, sub_82C7B728, {xyz[0], xyz[1], xyz[2], F(kFireRadius)}),
+              int32_t(Call(ctx, base, sub_82C9AF98, {ped})), vehicle ? "in a car" : "on foot",
+              std::bit_cast<float>(Call(ctx, base, sub_82C9B270, {vehicle ? vehicle : ped})),
+              Call(ctx, base, sub_82CE8B28, {player}) & 0xFF, Call(ctx, base, sub_82CE9928, {player, 1}) & 0xFF);
 }
 
 void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) {
@@ -757,6 +813,8 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
                 Call(ctx, base, sub_82C86F70, {}) & 0xFF, Call(ctx, base, sub_82CEA0B0, {player}) & 0xFF,
                 Call(ctx, base, sub_82CE8C10, {player}), HasWeapon(ctx, base, ped, Joaat("WEAPON_RPG")),
                 Call(ctx, base, sub_82D0BF30, {ped, 0}) & 0xFF);
+  } else if (cmd == "census") {
+    Census(ctx, base, ped);
   } else if (cmd == "model") {
     in >> g_pending.model;
   } else if (cmd == "mission") {
