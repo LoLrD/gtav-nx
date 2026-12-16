@@ -1,0 +1,779 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+wait 3
+tp 195 -933 31 171
+wait 3
+cam 0 0
+wait 15
+settle 30
+vehicle BLISTA
+go 192.8 -946.8 30.4 171
+vehicle BLISTA
+go 197.3 -947.5 30.4 171
+vehicle BLISTA
+go 188.4 -946.1 30.4 171
+vehicle BLISTA
+go 191.9 -952.8 30.4 171
+vehicle BLISTA
+go 196.3 -953.5 30.4 171
+vehicle BLISTA
+go 187.4 -952.0 30.4 171
+leave
+wait 4
+tp 195 -933 31 171
+wait 2
+cam 0 0
+neverwanted 1
+weapon
+code EXPLOSIVE_AMMO
+wait 3
+census
+mark blast
+tp 195 -933 31 171.0
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 188.8
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 153.2
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 171.0
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 183.7
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 158.3
+shoot
+wait 1
+shoot
+wait 1
+shoot
+wait 1
+tp 195 -933 31 171
+cam 0 0
+census
+wait 15
+census
+wait 15
+census
+mark blast_end
+neverwanted 0
+tp 226.7 -1000.3 30.5 172
+wait 2
+cam 0 0
+weapon
+wait 2
+census
+mark explosions
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+boom 25 9
+wait 1
+census
+tp 226.7 -1000.3 30.5 82
+cam 0 0
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+boom 25 9
+wait 1
+census
+tp 226.7 -1000.3 30.5 262
+cam 0 0
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+boom 25 9
+wait 1
+census
+tp 226.7 -1000.3 30.5 202
+cam 0 0
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+boom 25 9
+wait 1
+census
+tp 226.7 -1000.3 30.5 142
+cam 0 0
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+boom 25 9
+wait 1
+census
+tp 226.7 -1000.3 30.5 172
+cam 0 0
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+shoot
+wait 1.2
+boom 25 9
+wait 1
+census
+mark explosions_end
+code EXPLOSIVE_AMMO
+wait 2
+wanted
+tp -200.0 -542.0 35.1 344
+wait 3
+cam 0 0
+wait 10
+settle 20
+vehicle SULTAN
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+census
+autodrive -650 -950 20 30 786468
+mark chase
+wait 15
+census
+pos
+repair
+wait 15
+census
+pos
+autodrive -540 -210 37 30 786468
+wait 15
+census
+pos
+repair
+wait 15
+census
+pos
+code WANTED_UP
+autodrive 250 -300 50 30 786468
+wait 15
+census
+pos
+repair
+wait 15
+census
+pos
+autodrive 430 -1000 29 30 786468
+wait 15
+census
+pos
+repair
+wait 15
+census
+pos
+autodrive -650 -950 20 30 786468
+wait 15
+census
+pos
+repair
+wait 15
+census
+pos
+mark chase_end
+wanted
+leave
+wait 4
+tp 195 -933 31 351
+wait 3
+cam 0 0
+wait 10
+settle 20
+weapon
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+tp 195 -933 31 81
+cam 0 0
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+census
+mark fight
+tp 195 -933 31 351
+cam 0 0
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+census
+tp 195 -933 31 81
+cam 0 0
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+census
+tp 195 -933 31 171
+cam 0 0
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+census
+tp 195 -933 31 261
+cam 0 0
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+census
+tp 195 -933 31 351
+cam 0 0
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+census
+tp 195 -933 31 81
+cam 0 0
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+shoot
+wait 0.5
+census
+mark fight_end
+quit
