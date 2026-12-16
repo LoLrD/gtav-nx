@@ -79,6 +79,12 @@ REXCVAR_DEFINE_BOOL(gtav_renut_mac_432, false, "GTAV/Renut",
                     "composite at 1280x720 over it, as the console's handheld mode. false: 480p is 2/3, 853x480, "
                     "HUD included. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_mac_docked, false, "GTAV/Renut",
+                    "PC back ends (Vulkan on the Mac): the console's docked mode as the renderer sees it: the 3D image "
+                    "at 1280x720 (1x), the HUD, menus and frames without the game's composite at 1920x1080 (1.5x), as "
+                    "banjo_renut_render_height_docked = 720 and banjo_renut_display_height_docked = 1080 make it. "
+                    "Applied from the next frame, so a test script's set docks and undocks while the game runs. false: "
+                    "renut_resolution and gtav_renut_mac_432 as before");
 REXCVAR_DEFINE_BOOL(gtav_renut_ui_twin_scene_only, true, "GTAV/Renut",
                     "After the game's composite only the targets that follow the internal resolution answer with a "
                     "twin at the HUD's scale. The targets kept at 1x whatever the resolution (the post-processing "
@@ -903,7 +909,12 @@ void LatchResolutionScaleLocked() {
 #endif
   }
 #if !defined(PLUME_DEKO3D)
-  else if (mac_432 && scale != RenderScale{}) {
+  else if (REXCVAR_GET(gtav_renut_mac_docked)) {
+    g_frames_without_composite = g_composite_seen ? 0 : std::min(g_frames_without_composite + 1, kMenuFrames);
+    g_composite_seen = false;
+    ui = RenderScale{2};
+    scale = g_frames_without_composite >= kMenuFrames ? ui : RenderScale{};
+  } else if (mac_432 && scale != RenderScale{}) {
     g_frames_without_composite = g_composite_seen ? 0 : std::min(g_frames_without_composite + 1, kMenuFrames);
     g_composite_seen = false;
     ui = RenderScale{};
