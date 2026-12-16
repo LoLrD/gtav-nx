@@ -135,6 +135,7 @@ REX_EXTERN(sub_82C9AF98);
 REX_EXTERN(sub_82C9B270);
 REX_EXTERN(sub_82CE8B28);
 REX_EXTERN(sub_82CE9928);
+REX_EXTERN(sub_82D0C470);
 
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
@@ -815,6 +816,9 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
                 Call(ctx, base, sub_82D0BF30, {ped, 0}) & 0xFF);
   } else if (cmd == "census") {
     Census(ctx, base, ped);
+  } else if (cmd == "nodrag") {
+    Call(ctx, base, sub_82D0C470, {ped, 0});
+    REXLOG_INFO("[controls] nodrag: the player cannot be dragged out of a car");
   } else if (cmd == "model") {
     in >> g_pending.model;
   } else if (cmd == "mission") {
