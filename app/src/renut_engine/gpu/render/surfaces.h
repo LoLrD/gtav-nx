@@ -208,6 +208,7 @@ struct HostSurface {
   uint64_t blur_inherit_checked = 0;
   HostSurface *ui_twin_of = nullptr;
   bool ui_twin_fill = false;
+  bool follows_resolution = false;
   uint64_t gtav_last_tile_checked = 0;
   uint64_t gtav_grid_key = UINT64_MAX;
   uint64_t gtav_grid_epoch = 0;

@@ -269,7 +269,8 @@ bool Fixed16IntegerTarget(u32 color_info) {
   return on && GpuColorFormat((color_info >> 16) & 0xF) == GpuColorFormat::Fmt16_16_16_16 && (color_info & 0x02000000u);
 }
 
-RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution) {
+RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution, bool &follows) {
+  follows = false;
   const u32 width = d3d::SurfaceWidth(desc.Size);
   const u32 height = d3d::SurfaceHeight(desc.Size);
   static const bool reflection_1x = REXCVAR_GET(gtav_renut_reflection_1x);
@@ -285,19 +286,24 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
     static const bool grid_scale = REXCVAR_GET(renut_msaa_view_grid_scale);
     if (grid_scale && msaa <= 2 && IsPostProcessBuffer(desc, msaa == 2 ? width * 2 : width, height * 2))
       return {};
+    follows = true;
     return resolution;  // multisampled: the scene's
   }
   if (!d3d::IsDepthFormat(desc.Format) && Fixed16IntegerTarget(u32(desc.ColorInfo)))
     return {};
-  if (IsShadowMap(desc, width, height))
-    return g_latched.shadow_follows_resolution ? resolution : g_latched.shadow_scale;
+  if (IsShadowMap(desc, width, height)) {
+    follows = g_latched.shadow_follows_resolution;
+    return follows ? resolution : g_latched.shadow_scale;
+  }
   static const bool minimap_1x = REXCVAR_GET(gtav_renut_minimap_1x);
   if (minimap_1x && width == 512 && height == 512 &&
       (d3d::IsDepthFormat(desc.Format) ? (u32(desc.Format) & 0x3F) == kFormatD24FS8
                                        : GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt8_8_8_8))
     return {};
-  if (g_latched.full_ambient_occlusion && IsAmbientOcclusion(desc, width, height))
+  if (g_latched.full_ambient_occlusion && IsAmbientOcclusion(desc, width, height)) {
+    follows = true;
     return resolution.Times(2);
+  }
   if (IsPostProcessBuffer(desc, width, height))
     return {};  // the console's
   static const bool data_targets_1x = REXCVAR_GET(gtav_renut_data_targets_1x);
@@ -315,6 +321,7 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
   if (IsDeko3D() && d3d::IsDepthFormat(desc.Format) && width * 4 <= GuestScreenWidth() &&
       height * 4 <= kGuestScreenHeight)
     return {};
+  follows = true;
   return resolution;
 }
 

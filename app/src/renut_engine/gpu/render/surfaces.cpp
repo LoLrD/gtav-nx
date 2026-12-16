@@ -79,6 +79,14 @@ REXCVAR_DEFINE_BOOL(gtav_renut_mac_432, false, "GTAV/Renut",
                     "composite at 1280x720 over it, as the console's handheld mode. false: 480p is 2/3, 853x480, "
                     "HUD included. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_ui_twin_scene_only, true, "GTAV/Renut",
+                    "After the game's composite only the targets that follow the internal resolution answer with a "
+                    "twin at the HUD's scale. The targets kept at 1x whatever the resolution (the post-processing "
+                    "buffers, the minimap, the reflections) stay themselves, as in handheld mode. Docked the 3D image "
+                    "is at 1x too and they took twins at 1.5x: the minimap's 768x768 twin over its 512x512 depth "
+                    "moved the HUD's one UI depth target to the minimap's depth and back to the scene's, each made "
+                    "again every frame. false: every target at the 3D image's scale, as before. Applied from the "
+                    "next frame");
 
 // ssasr-nx (2026-11-26, batch 4 #17): CaptureStackHeaders latches it (banjo_renut_tuning.cpp defines it).
 REXCVAR_DECLARE(bool, blur_renut_stack_surface_headers);  // banjo_renut_tuning.cpp
@@ -173,6 +181,7 @@ struct UiTwin {
 std::unordered_map<const HostSurface *, UiTwin> g_ui_twins;
 uint64_t g_ui_phase = 0;
 bool g_composite_seen = false;
+bool g_ui_twin_scene_only = true;
 uint32_t g_frames_without_composite = kMenuFrames;
 
 struct FramebufferKey {
@@ -678,6 +687,7 @@ void LatchResolutionScaleLocked() {
   // Port 540: the console's mode once a frame, before the level (which may be per mode): a dock or an undock then
   // changes the level at this frame, and the MSAA targets are made anew as for a menu change.
   banjo::renut_gpu::NoteConsoleMode(ConsoleDocked());
+  g_ui_twin_scene_only = REXCVAR_GET(gtav_renut_ui_twin_scene_only);
   if (const uint32_t level = banjo::renut_gpu::MsaaLevel(); level != g_msaa_latched) {
     if (g_msaa_latched != 0)
       RGPU_INFO("[renut] MSAA {}x from this frame (msaa_level, per mode with msaa_level_handheld / _docked; the MSAA targets made again)", level);
@@ -1990,7 +2000,8 @@ HostSurface *UiAnswerLocked(HostSurface *s) {
     return g_ui.surface.get();
   if (g_ui_depth.redirect && s == g_ui_depth.scene)
     return g_ui_depth.surface.get();
-  if (g_ui.redirect && !s->depth && s->texture && s->scale == g_resolution_scale && s->scale != g_ui_scale &&
+  if (g_ui.redirect && !s->depth && s->texture && (s->follows_resolution || !g_ui_twin_scene_only) &&
+      s->scale == g_resolution_scale && s->scale != g_ui_scale &&
       s->samples == plume::RenderSampleCount::COUNT_1)
     return UiTwinLocked(s);
   return s;
@@ -2214,7 +2225,8 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
   const bool depth = d3d::IsDepthFormat(desc->Format);
   plume::RenderFormat format = depth ? DepthTargetFormat(desc->Format) : SurfaceColorFormat(*desc);
   // The render resolution, or the finer one graphics_options gives it.
-  const RenderScale scale = SurfaceRenderScale(*desc, g_resolution_scale);
+  bool follows = false;
+  const RenderScale scale = SurfaceRenderScale(*desc, g_resolution_scale, follows);
   if (depth && banjo::renut_gpu::Depth24On()) {
     // banjo-nx (2026-10-19, banjo_deko3d_depth24): one view, one format (g_depth_view_formats).
     uint8_t &seen = g_depth_view_formats[TargetKey(*desc, true, plume::RenderFormat::UNKNOWN, scale)];
@@ -2262,6 +2274,7 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
     if (ColorInfoEpochChange(slot->color_info_word, desc->ColorInfo)) [[unlikely]]  // port 429 / 449: as above
       ++g_surface_epoch;
     slot->color_info_word = desc->ColorInfo;  // halo3-nx
+    slot->follows_resolution = follows;
     if (slot->width >= min_width && slot->height >= min_height && slot->scale == scale)
       return slot.get();
     // A larger surface over the view, or a larger tiling: grow it, keeping
@@ -2281,6 +2294,7 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
   ++g_sasrt_table_epoch;  // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54): a target built
   if (!BuildTarget(*slot, *desc, min_width, min_height, scale))
     return nullptr;
+  slot->follows_resolution = follows;
   // No defined content yet; D3D12 wants a new target discarded (or cleared)
   // before anything else uses it, and a resolve may read it before any draw.
   if (plume::RenderCommandList *cmd = Video::CommandListLocked()) {
