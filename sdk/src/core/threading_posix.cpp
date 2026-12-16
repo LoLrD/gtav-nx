@@ -37,6 +37,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <cstdio>
 
 #include <fcntl.h>
+#include <os/os_sync_wait_on_address.h>
 #endif
 #if defined(__SWITCH__)
 // Horizon has no sys/syscall.h. The shim provides affinity, priority, cpu_set_t
@@ -49,6 +50,9 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <sys/reent.h>
 #else
 #include <sys/syscall.h>
+#if REX_PLATFORM_LINUX
+#include <linux/futex.h>
+#endif
 #endif
 #include <sys/time.h>
 #include <sys/types.h>
@@ -188,6 +192,14 @@ REXCVAR_DEFINE_BOOL(thread_semaphore_fast, true, "Threading",
                     "mutex at every wait and release, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(thread_semaphore_release_lockfree, false, "Threading",
+                    "A semaphore's release adds its units with one atomic operation and never takes the semaphore's "
+                    "mutex: a thread that has to wait for a unit sleeps on an address of the semaphore's own, and a "
+                    "release that finds such a thread wakes it there (one system call). Read at every wait and release, "
+                    "so it can be switched while the game runs; needs thread_semaphore_fast and "
+                    "thread_mutant_release_lockfree. false = a release that finds a thread waiting takes the mutex and "
+                    "wakes it through the condition variable, as before");
+
 // Port 404 (2026-11-30; tekken6-nx 6b29114e / v1.0.1, its PulseEvent and armed SignalObjectAndWait of 2026-11-09;
 // OFF here until a console A/B): PosixCondition<Event>::PulseExact and SignalAndWait say how.
 REXCVAR_DEFINE_BOOL(thread_event_pulse_exact, false, "Threading",
@@ -209,6 +221,9 @@ bool MutantAcquireFast() {
   static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
   const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(thread_event_pulse_exact)); });
   return on;
+}
+bool SemaphoreLockfree() {
+  return __atomic_load_n(&REXCVAR_GET(thread_semaphore_release_lockfree), __ATOMIC_RELAXED) && MutantLockfree();
 }
 }  // namespace
 
@@ -556,6 +571,48 @@ struct WakePoint {
   }
   lock.lock();
 }
+
+namespace {
+std::atomic<uint64_t> g_semaphore_counts[kSemCounterEnd - kSemReleaseLocked];
+void CountSemaphore(unsigned id) {
+#if defined(__SWITCH__)
+  REX_SYS_COUNT(id, 1);
+#else
+  g_semaphore_counts[id - kSemReleaseLocked].fetch_add(1, std::memory_order_relaxed);
+#endif
+}
+}  // namespace
+
+uint64_t SemaphoreCount(unsigned id) {
+  return g_semaphore_counts[id - kSemReleaseLocked].load(std::memory_order_relaxed);
+}
+
+struct SleepArbiter {
+  static bool WaitIfEqual(std::atomic<uint32_t>* word, uint32_t value, int64_t ns) {
+#if defined(__SWITCH__)
+    return RexSwitchWaitIfEqual(reinterpret_cast<volatile uint32_t*>(word), value, ns);
+#elif defined(__APPLE__)
+    const int result = os_sync_wait_on_address_with_timeout(word, value, sizeof(uint32_t), OS_SYNC_WAIT_ON_ADDRESS_NONE,
+                                                             OS_CLOCK_MACH_ABSOLUTE_TIME, uint64_t(std::max<int64_t>(ns, 1)));
+    return result >= 0 || errno != ETIMEDOUT;
+#else
+    const timespec wait{time_t(ns / 1000000000), long(ns % 1000000000)};
+    return syscall(SYS_futex, word, FUTEX_WAIT_PRIVATE, value, &wait, nullptr, 0) == 0 || errno != ETIMEDOUT;
+#endif
+  }
+  static void Wake(std::atomic<uint32_t>* word, int32_t count) {
+#if defined(__SWITCH__)
+    RexSwitchWakeAddress(reinterpret_cast<volatile uint32_t*>(word), count);
+#elif defined(__APPLE__)
+    if (count == 1)
+      os_sync_wake_by_address_any(word, sizeof(uint32_t), OS_SYNC_WAKE_BY_ADDRESS_NONE);
+    else
+      os_sync_wake_by_address_all(word, sizeof(uint32_t), OS_SYNC_WAKE_BY_ADDRESS_NONE);
+#else
+    syscall(SYS_futex, word, FUTEX_WAKE_PRIVATE, count < 0 ? INT32_MAX : count, nullptr, nullptr, 0);
+#endif
+  }
+};
 
 class PosixConditionBase {
  public:
@@ -1212,7 +1269,9 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
   SemaphoreWord* fast_word() { return fast_ ? &word_ : nullptr; }
 
   bool Release(uint32_t release_count, int* out_previous_count) {
-    if (fast_) return FastRelease(release_count, out_previous_count);  // game-code batch 4, idea 255
+    if (fast_)  // game-code batch 4, idea 255
+      return SemaphoreLockfree() ? LockfreeRelease(release_count, out_previous_count)
+                                 : FastRelease(release_count, out_previous_count);
 #if defined(__SWITCH__)
     // blur-nx (2026-11-17, the Renut audit's #10, thread_semaphore_address_wait): port 65's address wait for
     // semaphores. Each unit released goes to a thread blocked in Wait if one is not yet released (a grant: the count
@@ -1264,7 +1323,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
   // blur-nx (2026-11-17, audit #10): the blocked part on address_ (address_event_core.h), as the event's.
   WaitResult Wait(std::chrono::milliseconds timeout, const std::atomic<bool>* interrupt = nullptr) override {
     if (!AddressWaitOn()) {
-      return PosixConditionBase::Wait(timeout, interrupt);
+      return PlainWait(timeout, interrupt);
     }
     const bool infinite = timeout == std::chrono::milliseconds::max();
     const auto deadline = infinite ? std::chrono::steady_clock::time_point::max()
@@ -1306,7 +1365,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
 
   void InterruptWaiters() override {
     if (!AddressWaitOn()) {
-      PosixConditionBase::InterruptWaiters();
+      PlainInterrupt();
       return;
     }
     int32_t wake;
@@ -1318,9 +1377,69 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
       address_.Wake(wake);
     }
   }
+#else
+  WaitResult Wait(std::chrono::milliseconds timeout, const std::atomic<bool>* interrupt = nullptr) override {
+    return PlainWait(timeout, interrupt);
+  }
+  void InterruptWaiters() override { PlainInterrupt(); }
 #endif
 
  private:
+  static constexpr int64_t kSleepNetNs = 100'000'000;
+  WaitResult PlainWait(std::chrono::milliseconds timeout, const std::atomic<bool>* interrupt) {
+    if (!fast_ || !SemaphoreLockfree()) return PosixConditionBase::Wait(timeout, interrupt);
+    if (word_.TryTake()) return WaitResult::kSuccess;
+    if (timeout.count() == 0 && word_.Empty()) return WaitResult::kTimeout;
+    const bool infinite = timeout == std::chrono::milliseconds::max();
+    const auto deadline = infinite ? std::chrono::steady_clock::time_point::max()
+                                   : std::chrono::steady_clock::now() + timeout;
+    const auto out = sleepers_.Wait(word_, [this] { return LockedTake(); }, interrupt, infinite, deadline, kSleepNetNs);
+    if (out.slept) CountSemaphore(kSemSleep);
+    if (out.locked_take) CountSemaphore(kSemLockedTake);
+    if (out.net) CountSemaphore(kSemNet);
+    return out.result == SemaphoreSleepers<SleepArbiter>::Result::kTaken ? WaitResult::kSuccess : WaitResult::kTimeout;
+  }
+  void PlainInterrupt() {
+    PosixConditionBase::InterruptWaiters();
+    if (fast_) sleepers_.WakeAll();
+  }
+  bool LockedTake() {
+    SlowSection section(this);
+    std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
+    LockConditionMutex(lock);
+    if (!signaled()) return false;
+    post_execution();
+    return true;
+  }
+  std::unique_lock<std::mutex> LockForRelease() {
+    CountSemaphore(kSemReleaseLocked);
+    std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
+    if (!lock.try_lock()) {
+      CountSemaphore(kSemReleaseBlocked);
+      LockConditionMutex(lock);
+    }
+    return lock;
+  }
+  bool LockfreeRelease(uint32_t release_count, int* out_previous_count) {
+    uint64_t before;
+    if (!word_.GiveAny(release_count, out_previous_count, &before)) return false;
+    if ((before >> 32) == 0) {
+      REX_SYS_COUNT(rex::syscount::kSignalIdle, 1);
+      return true;
+    }
+    if (const uint32_t sleeping = SemaphoreWord::Sleepers(before)) {
+      CountSemaphore(kSemReleaseWake);
+      sleepers_.Wake(release_count, sleeping);
+    }
+    if (SemaphoreWord::Slow(before) != 0) {
+      if (const uint32_t waiters = __atomic_load_n(&cond_waiters_, __ATOMIC_SEQ_CST)) {
+        { const auto held = LockForRelease(); }
+        WakeFor(release_count, waiters);
+      }
+      NotifyMulti();
+    }
+    return true;
+  }
   // Game-code batch 4, idea 255 (rex/thread/semaphore_word.h): the count in word_ instead of count_ while fast_ is set.
   void SlowEnter() override { word_.Enter(); }
   void SlowLeave() override { word_.Leave(); }
@@ -1338,12 +1457,15 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     }
     uint32_t waiters;
     {
-      auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
-      LockConditionMutex(lock);
+      auto lock = LockForRelease();
       if (!word_.GiveLocked(release_count, out_previous_count)) return false;
       waiters = cond_waiters_;
     }
     WakeFor(release_count, waiters);
+    if (const uint32_t sleeping = SemaphoreWord::Sleepers(word_.Load())) {
+      CountSemaphore(kSemReleaseWake);
+      sleepers_.Wake(release_count, sleeping);
+    }
     NotifyMulti();
     return true;
   }
@@ -1406,6 +1528,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
   const uint32_t maximum_count_;
   bool fast_ = false;  // game-code batch 4, idea 255: thread_semaphore_fast, read at creation
   SemaphoreWord word_;
+  SemaphoreSleepers<SleepArbiter> sleepers_;
 };
 
 // Port 403 (2026-11-30; tekken6-nx 6b29114e / v1.0.1, its thread_mutant_acquire_fast of 2026-11-21; key off by
