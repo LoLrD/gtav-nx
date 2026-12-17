@@ -16,14 +16,20 @@
 #include <vector>
 
 #include <fmt/format.h>  // blur-nx (2026-11-13): WaitReport
+#include <rex/cvar.h>
 #include <rex/platform.h>
 
 // Counter 0 of the console profiler: presented frames, which the Status Monitor overlay's FPS (SaltyNX) and the
 // profiler's "game N fps" are made from (sdk/src/ui/switch_perf.cpp; a stub on the PC, me_pc_stubs.cpp).
 extern "C" void RexSwitchPerfCount(unsigned id);
-// asura-nx: a game frame over 45 ms, its interval in system ticks, to the stack profile's "during the hitches"
-// section (sdk/src/ui/switch_perf.cpp; only Mass Effect's native renderer reported them before; a stub on the PC).
+// asura-nx: a game frame over gtav_stacks_hitch_ms (45 ms), its interval in system ticks, to the stack profile's
+// "during the hitches" section (sdk/src/ui/switch_perf.cpp; only Mass Effect's native renderer reported them before; a
+// stub on the PC).
 extern "C" void RexSwitchPerfHitch(uint64_t start, uint64_t end);
+REXCVAR_DEFINE_INT32(gtav_stacks_hitch_ms, 45, "GTAV/Renut",
+                     "With the stack profile (switch_profile_stacks): a game frame longer than this many ms goes to its "
+                     "\"during the hitches\" section, every thread's samples in it. Read at the first frame")
+    .range(20, 1000);
 #if REX_PLATFORM_SWITCH
 static inline uint64_t ReadSystemTick() {
   uint64_t tick;
@@ -190,7 +196,8 @@ void OnGameFrame() {
   if (s.last_frame != Clock::time_point{}) {
     const double ms = std::chrono::duration<double, std::milli>(now - s.last_frame).count();
 #if REX_PLATFORM_SWITCH
-    if (s.last_frame_tick != 0 && ms > 45.0) {
+    static const double hitch_ms = REXCVAR_GET(gtav_stacks_hitch_ms);
+    if (s.last_frame_tick != 0 && ms > hitch_ms) {
       RexSwitchPerfHitch(s.last_frame_tick, now_tick);
     }
 #endif

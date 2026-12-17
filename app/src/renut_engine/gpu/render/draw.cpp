@@ -1642,6 +1642,11 @@ REXCVAR_DEFINE_INT32(gtav_renut_kick_spans_max_kb, 4096, "GTAV/Renut",
                      "gtav_renut_kick_spans: the largest buffer, in KB of host vertices, given one allocation; the "
                      "ranges of a larger one convert on their own. Live")
     .range(64, 65536);
+REXCVAR_DEFINE_BOOL(gtav_renut_kick_spans_dynamic, true, "GTAV/Renut",
+                    "gtav_renut_kick_spans also takes the ranges whose cache entry turned dynamic (no copy, converted at "
+                    "every kick: the decals' pool in Trevor's shootout), as it takes those without an entry; each such "
+                    "range still counts towards its entry's return to the cache (banjo_renut_stream_redeem) at the "
+                    "kick. Live");
 struct KickSpan {
   const u8 *data = nullptr;
   uint64_t layout_hash = 0;
@@ -1666,6 +1671,7 @@ KickSpan g_kick_spans[kKickSpanSlots];
 KickSpanHint g_kick_span_hints[kKickSpanHints];
 std::vector<KickSpanRange> g_kick_span_ranges;
 std::vector<KickSpanRange> g_kick_span_checks;
+std::vector<PendingStreamFill> g_kick_span_redeems;
 uint64_t g_kick_span_census[9];
 uint64_t g_kick_span_max_bytes = 0;
 
@@ -2697,9 +2703,9 @@ std::string ConvertCensusReport() {
   uint64_t *k = g_kick_span_census;
   out += fmt::format("; kick spans (gtav_renut_kick_spans): {} made, {} ranges bound, {:.1f} MB drawn, {:.1f} MB "
                      "converted, the largest {} KB; {} buffers too big; {} unions not all readable; verify {} checked, "
-                     "{} differ",
+                     "{} differ; {} of the ranges bound with a dynamic entry (gtav_renut_kick_spans_dynamic)",
                      k[0], k[1], double(k[2]) / 1048576.0, double(k[3]) / 1048576.0, g_kick_span_max_bytes >> 10, k[6],
-                     k[7], k[4], k[5]);
+                     k[7], k[4], k[5], k[8]);
   for (uint64_t &v : g_kick_span_census)
     v = 0;
   g_kick_span_max_bytes = 0;
@@ -12607,7 +12613,8 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     if (!cached && fills && queued && !reused && RangeCensusOn()) [[unlikely]]
       RangeCensusConverted(key, vs.hash, hs);  // pgr4-nx (2026-12-07)
     UploadAllocation alloc;
-    const bool spanned = fills && queued && !reused && !cached && !src.held && !g.per_instance &&
+    const bool dynamic = cached && cached->dynamic && REXCVAR_GET(gtav_renut_kick_spans_dynamic);
+    const bool spanned = fills && queued && !reused && (!cached || dynamic) && !src.held && !g.per_instance &&
                          KickSpanTake(src.data, src.vertex_count, src.stride, src.endian, layout_hash, stream, hs, first,
                                       count, vs.hash, alloc);
     if (!spanned)
@@ -12619,6 +12626,15 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
       std::memset(alloc.cpu, 0, bytes);
     if (spanned) {
       AddQueuedStream(key, alloc);
+      if (dynamic) {
+        PendingStreamFill redeem;
+        redeem.guest = guest;
+        redeem.stride = src.stride;
+        redeem.count = count;
+        redeem.key = key;
+        g_kick_span_redeems.push_back(redeem);
+        ++g_kick_span_census[8];
+      }
     } else if (fills && !reused) {
       if (call.up_vertices && stream == 0) {
         // A copy taken at the call (queued.cpp).
@@ -17597,6 +17613,10 @@ void FlushVertexFillsLocked() {
   }
   if (!g_kick_span_checks.empty()) [[unlikely]]
     KickSpansVerify();
+  if (redeem)
+    for (const PendingStreamFill &f : g_kick_span_redeems)
+      RedeemQuietStream(f);
+  g_kick_span_redeems.clear();
   g_stream_fills.clear();
   g_fill_elements.clear();
   // sasrt-nx (2026-11-12, batch C/D, item D2; port 93): the ones only this list holds go to the pool (64 at most, up
