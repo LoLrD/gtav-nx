@@ -1631,6 +1631,127 @@ constexpr uint64_t kStreamCacheIdleFrames = 3600;
 constexpr uint64_t kStreamCacheMaxBytes = 768ull << 20;
 uint64_t g_stream_cache_bytes = 0;
 uint64_t g_stream_cache_frame = 0;
+REXCVAR_DEFINE_INT32(gtav_renut_kick_spans, 1, "GTAV/Renut",
+                     "GTA V: the vertex ranges of one buffer drawn without a cache entry in one kick (the decals' pool, "
+                     "whose draws' index ranges overlap) convert once, as the union of the ranges drawn, into one "
+                     "allocation for the whole buffer, each draw bound at its own first vertex: 1 for a buffer met with "
+                     "two or more such ranges in a kick lately, 2 for every such range (a check), 0 every range on its "
+                     "own as before. The same bytes: all of them are read from guest memory at the kick, as before. Live")
+    .range(0, 2);
+REXCVAR_DEFINE_INT32(gtav_renut_kick_spans_max_kb, 4096, "GTAV/Renut",
+                     "gtav_renut_kick_spans: the largest buffer, in KB of host vertices, given one allocation; the "
+                     "ranges of a larger one convert on their own. Live")
+    .range(64, 65536);
+struct KickSpan {
+  const u8 *data = nullptr;
+  uint64_t layout_hash = 0;
+  u32 vertex_count = 0, stride = 0, endian = 0, stream = 0;
+  uint64_t generation = 0;
+  UploadAllocation alloc;
+  u32 host_stride = 0, first_element = 0, element_count = 0;
+  uint64_t census_vs = 0;
+};
+struct KickSpanRange {
+  u32 span, first, count;
+};
+struct KickSpanHint {
+  uint64_t key = 0;
+  uint64_t frame = UINT64_MAX;
+};
+constexpr u32 kKickSpanSlots = 256;
+constexpr u32 kKickSpanProbe = 8;
+constexpr u32 kKickSpanHints = 1024;
+constexpr uint64_t kKickSpanHintFrames = 120;
+KickSpan g_kick_spans[kKickSpanSlots];
+KickSpanHint g_kick_span_hints[kKickSpanHints];
+std::vector<KickSpanRange> g_kick_span_ranges;
+std::vector<KickSpanRange> g_kick_span_checks;
+uint64_t g_kick_span_census[9];
+uint64_t g_kick_span_max_bytes = 0;
+
+uint64_t KickSpanKey(const u8 *data, uint64_t layout_hash, u32 vertex_count, u32 stride, u32 endian, u32 stream) {
+  uint64_t h = uint64_t(reinterpret_cast<uintptr_t>(data)) * 0x9E3779B97F4A7C15ull;
+  h ^= layout_hash + 0x632BE59BD9B4E019ull + (h << 6) + (h >> 2);
+  h ^= (uint64_t(stream) << 56 | uint64_t(endian) << 48 | uint64_t(stride) << 32 | vertex_count) + (h << 6) + (h >> 2);
+  return h * 0xD6E8FEB86659FD93ull | 1u;
+}
+
+KickSpanHint &KickSpanHintFor(uint64_t key) { return g_kick_span_hints[(key >> 40) & (kKickSpanHints - 1)]; }
+
+UploadAllocation KickSpanSlice(const UploadAllocation &a, uint64_t offset, u32 bytes) {
+  UploadAllocation s = a;
+  s.ref.offset += offset;
+  s.cpu = static_cast<u8 *>(a.cpu) + offset;
+  if (s.gpu_address)
+    s.gpu_address += offset;
+  s.size = bytes;
+  return s;
+}
+
+bool KickSpanTake(const u8 *data, u32 vertex_count, u32 stride, u32 endian, uint64_t layout_hash, u32 stream,
+                  const HostVertexStream &hs, u32 first, u32 count, uint64_t vs_hash, UploadAllocation &out) {
+  const int32_t mode = REXCVAR_GET(gtav_renut_kick_spans);
+  if (!mode || !data || !stride || !count || first + uint64_t(count) > vertex_count)
+    return false;
+  const uint64_t key = KickSpanKey(data, layout_hash, vertex_count, stride, endian, stream);
+  KickSpan *free_slot = nullptr;
+  u32 index = 0;
+  for (u32 i = 0; i < kKickSpanProbe; ++i) {
+    index = u32((key >> 8) + i) & (kKickSpanSlots - 1);
+    KickSpan &s = g_kick_spans[index];
+    if (s.generation != g_queued_generation) {
+      free_slot = &s;
+      break;
+    }
+    if (s.data == data && s.layout_hash == layout_hash && s.vertex_count == vertex_count && s.stride == stride &&
+        s.endian == endian && s.stream == stream) {
+      if (!s.alloc) {
+        KickSpanHintFor(key) = {key, g_stream_cache_frame};
+        return false;
+      }
+      out = KickSpanSlice(s.alloc, uint64_t(first) * s.host_stride, count * s.host_stride);
+      g_kick_span_ranges.push_back({index, first, count});
+      ++g_kick_span_census[1];
+      g_kick_span_census[2] += uint64_t(count) * stride;
+      return true;
+    }
+  }
+  if (!free_slot)
+    return false;
+  KickSpan &s = *free_slot;
+  s = KickSpan{};
+  s.data = data;
+  s.layout_hash = layout_hash;
+  s.vertex_count = vertex_count;
+  s.stride = stride;
+  s.endian = endian;
+  s.stream = stream;
+  s.generation = g_queued_generation;
+  const KickSpanHint &hint = KickSpanHintFor(key);
+  const bool hinted = hint.key == key && hint.frame != UINT64_MAX && g_stream_cache_frame - hint.frame <= kKickSpanHintFrames;
+  const uint64_t host_bytes = uint64_t(vertex_count) * hs.host_stride;
+  if (mode != 2 && !hinted)
+    return false;
+  if (host_bytes > uint64_t(REXCVAR_GET(gtav_renut_kick_spans_max_kb)) << 10) {
+    ++g_kick_span_census[6];
+    return false;
+  }
+  s.alloc = Video::UploadsLocked().Allocate(host_bytes, 16);
+  if (!s.alloc)
+    return false;
+  s.host_stride = hs.host_stride;
+  s.first_element = u32(g_fill_elements.size());
+  s.element_count = u32(hs.elements.size());
+  g_fill_elements.insert(g_fill_elements.end(), hs.elements.begin(), hs.elements.end());
+  s.census_vs = vs_hash;
+  ++g_kick_span_census[0];
+  g_kick_span_max_bytes = std::max(g_kick_span_max_bytes, host_bytes);
+  out = KickSpanSlice(s.alloc, uint64_t(first) * s.host_stride, count * s.host_stride);
+  g_kick_span_ranges.push_back({index, first, count});
+  ++g_kick_span_census[1];
+  g_kick_span_census[2] += uint64_t(count) * stride;
+  return true;
+}
 // sasrt-nx (2026-10-21, sasrt_renut_exports_held): written-back export results by physical base, the frame they were written
 // back, and the replaced or expired ones the pending fills may still point into (freed at the flush).
 struct HeldExport {
@@ -2573,6 +2694,15 @@ std::string ConvertCensusReport() {
     c = ConvertCensusEntry{};
   }
   std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.ticks > b.ticks; });
+  uint64_t *k = g_kick_span_census;
+  out += fmt::format("; kick spans (gtav_renut_kick_spans): {} made, {} ranges bound, {:.1f} MB drawn, {:.1f} MB "
+                     "converted, the largest {} KB; {} buffers too big; {} unions not all readable; verify {} checked, "
+                     "{} differ",
+                     k[0], k[1], double(k[2]) / 1048576.0, double(k[3]) / 1048576.0, g_kick_span_max_bytes >> 10, k[6],
+                     k[7], k[4], k[5]);
+  for (uint64_t &v : g_kick_span_census)
+    v = 0;
+  g_kick_span_max_bytes = 0;
   uint64_t *o = g_convert_census_overlap;
   out += fmt::format("; the kicks' ranges {} ({:.1f} MB), {:.1f} MB of them joined by layout, {} inside a span another "
                      "began",
@@ -12476,13 +12606,20 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     const bool reused = queued_alloc != nullptr;
     if (!cached && fills && queued && !reused && RangeCensusOn()) [[unlikely]]
       RangeCensusConverted(key, vs.hash, hs);  // pgr4-nx (2026-12-07)
-    UploadAllocation alloc = reused ? *queued_alloc : Video::UploadsLocked().Allocate(bytes, 16);
+    UploadAllocation alloc;
+    const bool spanned = fills && queued && !reused && !cached && !src.held && !g.per_instance &&
+                         KickSpanTake(src.data, src.vertex_count, src.stride, src.endian, layout_hash, stream, hs, first,
+                                      count, vs.hash, alloc);
+    if (!spanned)
+      alloc = reused ? *queued_alloc : Video::UploadsLocked().Allocate(bytes, 16);
     if (!alloc)
       return false;
     // Conversion writes every vertex; only an unfilled buffer needs zeros.
     if (!fills)
       std::memset(alloc.cpu, 0, bytes);
-    if (fills && !reused) {
+    if (spanned) {
+      AddQueuedStream(key, alloc);
+    } else if (fills && !reused) {
       if (call.up_vertices && stream == 0) {
         // A copy taken at the call (queued.cpp).
         if (::renut::gpu::host_batch::CensusOn())  // blur-nx (2026-11-18, the census's #12)
@@ -17300,11 +17437,84 @@ constexpr bool SteadyCensusOn() { return false; }
 [[gnu::always_inline]] inline bool SteadyCensusOn();
 #endif
 }
+void KickSpanFill(const KickSpan &s, u32 first, u32 count) {
+  PendingStreamFill fill;
+  fill.host_stride = s.host_stride;
+  fill.first_element = s.first_element;
+  fill.element_count = s.element_count;
+  fill.guest = s.data + size_t(first) * s.stride;
+  fill.stride = s.stride;
+  fill.count = count;
+  fill.endian = s.endian;
+  fill.host = static_cast<u8 *>(s.alloc.cpu) + size_t(first) * s.host_stride;
+  fill.census_path = 1;
+  fill.census_vs = s.census_vs;
+  g_stream_fills.push_back(fill);
+}
+
+void KickSpansToFills() {
+  std::sort(g_kick_span_ranges.begin(), g_kick_span_ranges.end(), [](const KickSpanRange &a, const KickSpanRange &b) {
+    return a.span != b.span ? a.span < b.span : a.first < b.first;
+  });
+  const bool verify = banjo::renut_gpu::StoreCardsVerifyOn();
+  for (size_t i = 0; i < g_kick_span_ranges.size();) {
+    const KickSpan &s = g_kick_spans[g_kick_span_ranges[i].span];
+    const u32 span = g_kick_span_ranges[i].span;
+    size_t j = i;
+    while (j < g_kick_span_ranges.size() && g_kick_span_ranges[j].span == span) {
+      const size_t start = j;
+      u32 lo = g_kick_span_ranges[j].first, hi = lo + g_kick_span_ranges[j].count;
+      for (++j; j < g_kick_span_ranges.size() && g_kick_span_ranges[j].span == span && g_kick_span_ranges[j].first <= hi;
+           ++j)
+        hi = std::max(hi, g_kick_span_ranges[j].first + g_kick_span_ranges[j].count);
+      const size_t bytes = size_t(hi - lo) * s.stride;
+      if (GuestReadablePrefix(s.data + size_t(lo) * s.stride, bytes) == bytes) {
+        KickSpanFill(s, lo, hi - lo);
+        g_kick_span_census[3] += bytes;
+        if (verify) [[unlikely]]
+          g_kick_span_checks.insert(g_kick_span_checks.end(), g_kick_span_ranges.begin() + start,
+                                    g_kick_span_ranges.begin() + j);
+      } else {
+        ++g_kick_span_census[7];
+        for (size_t k = start; k < j; ++k) {
+          KickSpanFill(s, g_kick_span_ranges[k].first, g_kick_span_ranges[k].count);
+          g_kick_span_census[3] += size_t(g_kick_span_ranges[k].count) * s.stride;
+        }
+      }
+    }
+    i = j;
+  }
+  g_kick_span_ranges.clear();
+}
+
+void KickSpansVerify() {
+  static std::vector<u8> scratch;
+  static uint64_t logged = 0;
+  for (const KickSpanRange &r : g_kick_span_checks) {
+    const KickSpan &s = g_kick_spans[r.span];
+    const size_t bytes = size_t(r.count) * s.host_stride;
+    scratch.resize(bytes);
+    ConvertVertices(g_fill_elements.data() + s.first_element, s.element_count, s.host_stride,
+                    s.data + size_t(r.first) * s.stride, s.stride, r.count, s.endian, scratch.data());
+    ++g_kick_span_census[4];
+    if (std::memcmp(scratch.data(), static_cast<const u8 *>(s.alloc.cpu) + size_t(r.first) * s.host_stride, bytes) != 0) {
+      ++g_kick_span_census[5];
+      if (logged++ < 8)
+        RGPU_WARN("gtav_renut_kick_spans: a range converted on its own differs from its span's bytes (first vertex {}, {} "
+                  "vertices, stride {}, banjo_renut_store_cards_verify)",
+                  r.first, r.count, s.stride);
+    }
+  }
+  g_kick_span_checks.clear();
+}
+
 void FlushVertexFillsLocked() {
   ++g_flush_serial;  // banjo-nx: banjo_renut_exact_streams' intervals
   banjo::renut_gpu::CountKick();
   static uint32_t unreadable_logged = 0;  // dishonored-nx (2026-10-30; port 101)
   static const bool redeem = REXCVAR_GET(banjo_renut_stream_redeem);  // port 145 (tw2de_nx's), on by default
+  if (!g_kick_span_ranges.empty())
+    KickSpansToFills();
   if (ConvertCensusOn()) [[unlikely]]
     ConvertCensusOverlap(g_stream_fills.data(), g_stream_fills.size());
   for (const PendingStreamFill &f : g_stream_fills) {
@@ -17385,6 +17595,8 @@ void FlushVertexFillsLocked() {
       g_kick_convert_census[4] += CardTicks() - convert_t1;
     }
   }
+  if (!g_kick_span_checks.empty()) [[unlikely]]
+    KickSpansVerify();
   g_stream_fills.clear();
   g_fill_elements.clear();
   // sasrt-nx (2026-11-12, batch C/D, item D2; port 93): the ones only this list holds go to the pool (64 at most, up
