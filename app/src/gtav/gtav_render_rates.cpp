@@ -146,7 +146,7 @@ REX_HOOK_RAW(sub_82748ED8) {
       int32_t(LoadBe32(base, phase + 20u)) != -1 && base[kCsmBase + 2209u] != 0 && base[kCsmBase + 2211u] == 0;
   const uint32_t num_cascades = LoadBe32(base, r29 + 4720u);
   const uint32_t draw_limit = LoadBe32(base, kCsmBase + 2692u);
-  if (!enabled || gtav::CutscenePlaying(base) || num_cascades != 4u || draw_limit < 4u) {
+  if (!enabled || gtav::CutsceneFullDetail(base) || num_cascades != 4u || draw_limit < 4u) {
     g_c3_valid = false;
     __imp__sub_82748ED8(ctx, base);
     return;
@@ -198,7 +198,7 @@ REX_HOOK_RAW(sub_82751A40) {
   const uint32_t viewport_obj = LoadBe32(base, phase + 996u);
   const bool active = !frozen && int32_t(LoadBe32(base, phase + 20u)) != -1 && viewport_obj != 0 &&
                       (base[viewport_obj + 1172u] & 0x80u) != 0;
-  if (!active || gtav::CutscenePlaying(base)) {
+  if (!active || gtav::CutsceneFullDetail(base)) {
     g_refl_primed = false;
     t_skip_reflection = false;
     __imp__sub_82751A40(ctx, base);
