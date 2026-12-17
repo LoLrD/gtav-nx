@@ -673,6 +673,32 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     std::string word;
     in >> word;
     FindWord(base, ParseHex(word));
+  } else if (cmd == "native") {
+    std::string at;
+    in >> at;
+    const uint32_t address = uint32_t(std::stoul(at, nullptr, 16));
+    ::PPCFunc* fn = rex::system::kernel_state()->function_dispatcher()->GetFunction(address);
+    std::vector<uint32_t> a;
+    for (std::string word; in >> word;) {
+      if (word.rfind("s:", 0) == 0)
+        a.push_back(ScratchString(ctx, base, word.substr(2)));
+      else if (word.rfind("f:", 0) == 0)
+        a.push_back(F(std::stof(word.substr(2))));
+      else
+        a.push_back(uint32_t(std::stoll(word, nullptr, 0)));
+    }
+    a.resize(std::max<size_t>(a.size(), 1));
+    uint32_t r = 0;
+    if (fn) {
+      switch (a.size()) {
+        case 1: r = Call(ctx, base, fn, {a[0]}); break;
+        case 2: r = Call(ctx, base, fn, {a[0], a[1]}); break;
+        case 3: r = Call(ctx, base, fn, {a[0], a[1], a[2]}); break;
+        case 4: r = Call(ctx, base, fn, {a[0], a[1], a[2], a[3]}); break;
+        default: r = Call(ctx, base, fn, {a[0], a[1], a[2], a[3], a[4]}); break;
+      }
+    }
+    REXLOG_INFO("[controls] native {:08X}: {} -> {:08X}", address, fn ? "called" : "no such function", r);
   } else if (cmd == "findtext") {
     std::string text;
     std::getline(in >> std::ws, text);
