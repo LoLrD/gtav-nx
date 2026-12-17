@@ -1,0 +1,66 @@
+1 mark ab_start
+set gtav_thread_main_priority 57
+mark q01_base
+wait 30
+mark q01_base_end
+set gtav_thread_main_priority 56
+mark q02_main
+wait 30
+mark q02_main_end
+set gtav_thread_main_priority 57
+mark q03_base
+wait 30
+mark q03_base_end
+set gtav_thread_main_priority 56
+mark q04_main
+wait 30
+mark q04_main_end
+set gtav_thread_main_priority 57
+mark q05_base
+wait 30
+mark q05_base_end
+set gtav_thread_main_priority 56
+mark q06_main
+wait 30
+mark q06_main_end
+set gtav_thread_main_priority 57
+mark q07_base
+wait 30
+mark q07_base_end
+set gtav_thread_main_priority 56
+mark q08_main
+wait 30
+mark q08_main_end
+set gtav_thread_main_priority 57
+mark q09_base
+wait 30
+mark q09_base_end
+set gtav_thread_main_priority 56
+mark q10_main
+wait 30
+mark q10_main_end
+set gtav_thread_main_priority 57
+mark q11_base
+wait 30
+mark q11_base_end
+set gtav_thread_main_priority 56
+mark q12_main
+wait 30
+mark q12_main_end
+set gtav_thread_main_priority 57
+mark q13_base
+wait 30
+mark q13_base_end
+set gtav_thread_main_priority 56
+mark q14_main
+wait 30
+mark q14_main_end
+set gtav_thread_main_priority 57
+mark q15_base
+wait 30
+mark q15_base_end
+set gtav_thread_main_priority 56
+mark q16_main
+wait 30
+mark q16_main_end
+set gtav_thread_main_priority 57
