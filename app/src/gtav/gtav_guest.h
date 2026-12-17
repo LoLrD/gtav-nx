@@ -51,14 +51,15 @@ struct Target {
   PPCFunc* function = nullptr;
 };
 
-constexpr uint32_t kTargets = 1024;
+constexpr uint32_t kTargets = 4096;
 inline std::array<Target, kTargets> g_targets;
 
 inline uint32_t TargetPlace(uint32_t guest) { return ((guest >> 2) ^ (guest >> 12)) & (kTargets - 1); }
 
 [[gnu::noinline]] inline PPCFunc* FindTarget(uint32_t guest) {
+  static PPCFunc* const missing = rex::runtime::ResolveIndirectFunction(0);
   PPCFunc* const function = rex::runtime::ResolveIndirectFunction(guest);
-  if (function != rex::runtime::ResolveIndirectFunction(0)) g_targets[TargetPlace(guest)] = {guest, function};
+  if (function != missing) g_targets[TargetPlace(guest)] = {guest, function};
   return function;
 }
 
