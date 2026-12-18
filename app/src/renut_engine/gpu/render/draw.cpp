@@ -26532,7 +26532,8 @@ void QueueFloatReadbackLocked(VideoState &s, HostTexture *dest) {
     return;
   plume::RenderBuffer *&buffer = g_float_readback_buffer[s.frame];
   if (!buffer)
-    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kFloatReadbackStride * kFloatReadbackCount))
+    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kFloatReadbackStride * kFloatReadbackCount,
+                                                                          plume::RenderBufferFlag::HOST_CACHED))
                  .release();
   if (!buffer)
     return;
@@ -26556,7 +26557,7 @@ void CompleteFloatReadbacksLocked(uint32_t slot) {
   if (list.empty())
     return;
   plume::RenderBuffer *buffer = g_float_readback_buffer[slot];
-  const plume::RenderRange range(0, uint64_t(kFloatReadbackStride) * kFloatReadbackCount);
+  const plume::RenderRange range(0, uint64_t(kFloatReadbackStride) * list.size());
   if (const auto *data = static_cast<const u8 *>(buffer->map(0, &range))) {
     for (const FloatReadback &r : list) {
       u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
