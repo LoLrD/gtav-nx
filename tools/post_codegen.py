@@ -340,6 +340,7 @@ def main():
     # sasrt-nx (2026-11-11, port 73; its machine-copy idea 43 B3): vupkd3d128 type 0 as one NEON table lookup (before
     # the copies, so they get it too; REX_VUPKD3D_LANES: the four lane lines).
     run(tool('vupkd3d_neon.py'), '--gen', gen)
+    run(tool('vpkd3d_neon.py'), '--gen', gen)
     # sasrt-nx (2026-11-11, port 72; its machine-copy idea 43 F1-F4): vrsqrtefp, vrefp, vlogefp, vmaddfp and vnmsubfp as
     # macros (their default is the expression the generator writes; CMake SASRT_VMX_FAST_ESTIMATES / SASRT_VMX_FUSED_MADD,
     # ON, give the faster AArch64 forms). Before the copies, so they get the macros too.
