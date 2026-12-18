@@ -86,6 +86,7 @@ extern "C" const bool g_banjo_card_groups = false;
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/system/xthread.h>  // ssasr-nx (2026-11-27): ssasr_diag_watch_hooks
+#include <rex/runahead.h>        // the redesign table's T14
 #include <rex/trail.h>           // port 779
 
 #include <array>
@@ -110,6 +111,28 @@ static constexpr auto kTrailFans = [] {
 #else
 [[maybe_unused]] static const bool g_writes_trail = (rex::trail::GameWrites(), true);
 #endif
+#endif
+#if defined(REX_PF_RUNS) && defined(RENUT_RUNAHEAD)
+// The redesign table's T14 (tools/prefetch_ahead.py's `run` rules, rex/runahead.h): the run-ahead helper's rules, in REX_PF_RUNS' order (a
+// post carries its rule's place in it + 1).
+static constexpr auto kRunRules = [] {
+  constexpr int at[][4 + rex::runahead::Rule::kOffsets + 1] = {
+#define REX_PF_RUN_AT(site, ...) {int(std::size({__VA_ARGS__})), __VA_ARGS__},
+      REX_PF_RUNS
+#undef REX_PF_RUN_AT
+  };
+  std::array<rex::runahead::Rule, std::size(at)> rules{};
+  static_assert(std::size(at) <= rex::runahead::Rule::kMost);
+  for (size_t k = 0; k < std::size(at); ++k) {
+    rex::runahead::Rule& r = rules[k];
+    const int n = at[k][0];
+    if (n < 5 || n - 4 > int(rex::runahead::Rule::kOffsets)) throw "a run rule with no offset or too many";
+    r.step = at[k][1], r.count = uint16_t(at[k][2]), r.skip = uint16_t(at[k][3]), r.mode = uint8_t(at[k][4]), r.offsets = uint8_t(n - 4);
+    for (int o = 0; o < n - 4; ++o) r.off[o] = int16_t(at[k][5 + o]);
+  }
+  return rules;
+}();
+[[maybe_unused]] static const bool g_runahead_rules = (rex::runahead::Rules(kRunRules.data(), uint32_t(kRunRules.size())), true);
 #endif
 
 #include "cpu/banjo_enhancements.h"

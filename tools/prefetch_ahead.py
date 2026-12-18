@@ -267,6 +267,28 @@ struct PPCContext;
 #define REX_PF_TRAIL(ea, site, ...) rex_pf_trail_(ctx, (u32)(ea) >> 6)
 // Port 787: an object's entry, rex::trail::FanEntry written out: its line, and above it which fan (its place in REX_PF_FANS) and which of the four rows.
 #define REX_PF_FAN(p, site, ...) rex_pf_trail_(ctx, (u32)(p) >> 6 | (1 + 4 * rex_pf_fan_(site) + ((u32)(p) >> 4 & 3)) << 26)
+// The redesign table's T14 (2026-12-17, rex/runahead.h): a `run` rule's post into the thread's run ring, the load's address and the rule's
+// number + 1, for the run-ahead helper; the trail write's four instructions (the ring lies on twice its 2 KB, so clearing bit 11 wraps).
+// Only with CMake RENUT_RUNAHEAD (and a game's `run` rules): nothing otherwise.
+#if defined(RENUT_RUNAHEAD) && defined(__SWITCH__) && defined(__aarch64__)  // (the table, REX_PF_RUNS, comes after: a post is only where a rule is)
+[[gnu::always_inline]] static inline void rex_pf_run_post_(PPCContext& c, unsigned long long word) {
+  unsigned long long p;
+  __asm__ __volatile__("ldr %0, [%1, %2]\\n\\tstr %3, [%0], #8\\n\\tand %0, %0, #0xfffffffffffff7ff\\n\\tstr %0, [%1, %2]"
+                       : "=&r"(p)
+                       : "r"(&c), "i"(__builtin_offsetof(PPCContext, run_box)), "r"(word));
+}
+#define REX_PF_RUN(ea, site, ...) rex_pf_run_post_(ctx, (unsigned long long)(u32)(ea) | (unsigned long long)(rex_pf_run_(site) + 1) << 32)
+#if defined(RENUT_RUNAHEAD_AB_POSTS)
+// 2026-12-18 (CMake RENUT_RUNAHEAD_AB_POSTS, a measurement build): no post while the in-run A/B has target 660 off (rex_runahead_ab_off_, banjo_renut_tuning.cpp), so
+// the A/B weighs the whole of T14 (the posts and the helper's asks) against nothing in one run. The test costs a load and a branch a
+// post in both halves.
+extern "C" int rex_runahead_ab_off_;
+#undef REX_PF_RUN
+#define REX_PF_RUN(ea, site, ...) (rex_runahead_ab_off_ ? (void)0 : rex_pf_run_post_(ctx, (unsigned long long)(u32)(ea) | (unsigned long long)(rex_pf_run_(site) + 1) << 32))
+#endif
+#else
+#define REX_PF_RUN(ea, site, ...) ((void)0)
+#endif
 // Port 798 (2026-12-15): an in-run A/B of rule groups, for a measurement build (CMake RENUT_PREFETCH_AB; the groups:
 // app/src/cpu/hot/prefetch_ab.txt). A grouped rule's statement is left out while the A/B has its group off (rex_pf_ab_off_,
 // targets 630 to 639); a rule in no group has no test. Without RENUT_PREFETCH_AB the statement alone, as before.
@@ -291,6 +313,7 @@ extern "C" int rex_pf_ab_off_;
 #define REX_PF_PATH3(ea, site, step, f1, f2, f3, ...) ((void)0)
 #define REX_PF_TRAIL(ea, site, ...) ((void)0)
 #define REX_PF_FAN(p, site, ...) ((void)0)
+#define REX_PF_RUN(ea, site, ...) ((void)0)
 #define REX_PF_LINES(p, site, ...) ((void)0)
 #define REX_PF_AHEAD(ea, site, ...) ((void)0)
 #define REX_PF_LIST(p, site, link, ...) ((void)0)
@@ -334,6 +357,10 @@ def block(rules, groups=None):
     if fans:      # (the app gives the helper the table, the statements take their fan's number from it)
         sites += ['#if defined(RENUT_PREFETCH_AHEAD)\n', '#define REX_PF_FANS \\\n' + ' \\\n'.join('  REX_PF_FAN_AT(0x%08Xu, %s)' % (at, ', '.join(map(str, num))) for at, num in fans) + '\n',
                   '[[nodiscard]] consteval u32 rex_pf_fan_(u32 at) {\n  u32 n = 0;\n#define REX_PF_FAN_AT(site, ...) if (at == site) return n; ++n;\n  REX_PF_FANS\n#undef REX_PF_FAN_AT\n  throw "no such fan";\n}\n', '#endif\n']
+    runs = [(at, num) for at in sorted(rules) for kind, num in rules[at] if kind == 'run']
+    if runs:      # T14 (rex/runahead.h): the app gives the run-ahead helper the table, the posts take their rule's number from it
+        sites += ['#if defined(RENUT_PREFETCH_AHEAD)\n', '#define REX_PF_RUNS \\\n' + ' \\\n'.join('  REX_PF_RUN_AT(0x%08Xu, %s)' % (at, ', '.join(map(str, num))) for at, num in runs) + '\n',
+                  '[[nodiscard]] consteval u32 rex_pf_run_(u32 at) {\n  u32 n = 0;\n#define REX_PF_RUN_AT(site, ...) if (at == site) return n; ++n;\n  REX_PF_RUNS\n#undef REX_PF_RUN_AT\n  throw "no such run";\n}\n', '#endif\n']
     if any(kind in ('trail', 'fan') for l in rules.values() for kind, _ in l):      # (the app tells the helper so: rex::trail::GameWrites)
         sites += ['#if defined(RENUT_PREFETCH_AHEAD)\n', '#define REX_PF_HAS_TRAIL 1\n', '#endif\n']
     for at in sorted(rules):
@@ -387,7 +414,8 @@ def write_pch(gen, text, check=False):
         open(pch, 'w', encoding='utf-8', newline='').write(new)
 
 
-IN_FRONT = ('ahead', 'trail', 'logat', 'array', 'rel', 'via', 'path2', 'path3')
+IN_FRONT = ('ahead', 'trail', 'logat', 'array', 'rel', 'via', 'path2', 'path3', 'run')
+MOST_RUNS = 64       # rex/runahead.h, Rule::kMost
 MOST_FANS = FAN_LINES = 15      # rex/trail.h
 
 
@@ -405,16 +433,20 @@ def load_rules(path):
             continue
         try:
             at, kind = int(q[0], 16), q[1]
-            own = {'lines': 0, 'ahead': 0, 'trail': -1, 'fan': 0, 'list': 1, 'log': 2, 'logat': 2, 'array': 1, 'rel': 1, 'via': 2, 'path2': 3, 'path3': 4}[kind]      # the numbers in front of the offsets
+            own = {'lines': 0, 'ahead': 0, 'trail': -1, 'fan': 0, 'list': 1, 'log': 2, 'logat': 2, 'array': 1, 'rel': 1, 'via': 2, 'path2': 3, 'path3': 4, 'run': 4}[kind]      # the numbers in front of the offsets
             num = [number(x, k >= own and kind != 'fan') for k, x in enumerate(q[2:])]
             assert len(num) > own
             assert kind != 'fan' or fan_fits(num) and not any(q == 'fan' for q, _ in rules.get(at, ()))
             assert not kind.startswith('log') or 1 <= num[0] <= 16 and 6 <= num[1] <= 16
             assert not kind.startswith('log') or not any(q.startswith('log') for q, _ in rules.get(at, ()))     # one log an address
+            assert kind != 'run' or (1 <= num[1] <= 64 and 0 <= num[2] <= 64 and num[3] in (0, 1) and 1 <= len(num) - 4 <= 12
+                                     and not any(q == 'run' for q, _ in rules.get(at, ())))       # T14: one run an address
             assert all(-65536 < (x[0] if isinstance(x, tuple) else x) < 65536 for x in num)
         except (ValueError, IndexError, KeyError, AssertionError):
             sys.exit(f'prefetch_ahead: {os.path.basename(path)}:{n}: not a rule: {raw.strip()}')
         rules.setdefault(at, []).append((kind, num))
+    if sum(kind == 'run' for l in rules.values() for kind, _ in l) > MOST_RUNS:
+        sys.exit(f'prefetch_ahead: {os.path.basename(path)}: more than {MOST_RUNS} runs')
     if sum(kind == 'fan' for l in rules.values() for kind, _ in l) > MOST_FANS:
         sys.exit(f'prefetch_ahead: {os.path.basename(path)}: more than {MOST_FANS} fans')
     return rules

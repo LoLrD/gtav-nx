@@ -1109,6 +1109,9 @@ REXCVAR_DEFINE_BOOL(renut_draw_round3_keeps, true, "Renut",
 // app/src/cpu/hot/prefetch_ab.txt), read by the rules of a RENUT_PREFETCH_AB build (tools/prefetch_ahead.py). 0: none.
 extern "C" {
 int rex_pf_ab_off_ = 0;
+// 2026-12-17 (the redesign table's T14): 1 while the in-run A/B has target 660 off: the run-ahead helper (sdk/src/core/runahead.cpp)
+// then reads the rings and asks for nothing.
+int rex_runahead_ab_off_ = 0;
 }
 
 namespace banjo::renut_gpu {
@@ -1606,6 +1609,9 @@ const char *AbName(int target) {
   case 620: return "a resolve's clear held while the next resolves read other strips (renut_resolve_clears_held, port 796)";
   case 621: return "the held strips joined into one resolve (renut_resolve_joins, port 796)";
   case 622: return "the held strip clears joined into one clear (renut_resolve_clear_joins, port 797)";
+  case 660: return "the run-ahead helper's asks (memory_runahead, T14)";
+  case 661: return "the SDK library natives ported from PGR4 (katamari_sdk_natives_off)";
+  case 662: return "the hand natives' 16-byte moves through NEON (T4; the off half: the memcpy form)";
   case 630: case 631: case 632: case 633: case 634: case 635: case 636: case 637: case 638: case 639:
     return "a group of the prefetch rules (app/src/cpu/hot/prefetch_ab.txt, a RENUT_PREFETCH_AB build; port 798)";
   default: {
@@ -1679,6 +1685,7 @@ void AbApply(int target, bool on) {
   g_ab_off.store(on ? 0 : target, std::memory_order_relaxed);
   g_ab_off_plain = on ? 0 : target;  // banjo-nx (2026-11-20, batch #3)
   rex_pf_ab_off_ = !on && target >= 630 && target <= 639 ? target - 629 : 0;  // port 798: a prefetch rule group
+  rex_runahead_ab_off_ = !on && target == 660 ? 1 : 0;                           // T14: the run-ahead helper's asks
 #else
   (void)target;
   (void)on;

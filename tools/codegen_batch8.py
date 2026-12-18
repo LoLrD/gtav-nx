@@ -215,6 +215,11 @@ _I310_NEW = ('struct RexR1U32 { u32 v; constexpr explicit operator u32() const n
              '#define REX_R1(x) (RexR1U32{(u32)(x)})\n'
              '#define REX_ADDR_D(r, d) (((int64_t)(d) < 0 && !rex_is_r1_v<decltype(r)>) ? base + (uint64_t)(u32)((u32)(r) + (u32)(int32_t)(d)) \\\n'
              '    : ({ auto rex_p_ = base + (uint64_t)(u32)(r); __asm__("" : "+r"(rex_p_)); rex_p_ + (int64_t)(d); }))')
+# The PC's and the Mac's branch of the pch (REX_PLATFORM_WIN32 || REX_PLATFORM_MAC && REX_ARCH_ARM64) builds D-form addresses as
+# (u32)(r) + d and has no REX_ADDR_D: REX_R1 there is the plain u32, the same address (pgr3-nx, 2026-12-18: without it every PC
+# build of a regenerated tree stopped at "use of undeclared identifier 'REX_R1'"). The Switch's code is unchanged.
+_I310_WIN_ANCHOR = '#define REX_LOAD_D_U8(r, d) REX_LOAD_U8((u32)(r) + (d))\n'
+_I310_WIN_DEF = '#define REX_R1(x) ((u32)(x))  // batch 8, idea 310: the PC\'s form (no shared base here)\n'
 _I310_SITE = re.compile(r'\b(REX_LOAD_D_[A-Z0-9_]+|BANJO_HOT_STORE_D_[A-Z0-9_]+|REX_STORE_D_[A-Z0-9_]+|REX_STACK_VEC)\(l_r1\.u32, (-\d+)(?=[,)])')
 
 
@@ -228,7 +233,10 @@ def i310_r1_neg_shared(t):
         if _I310_OLD not in s:
             log('i310: REX_ADDR_D not found in the pch, skipped')
             return 0
-        t.put(t.pch, s.replace(_I310_OLD, _I310_NEW, 1))
+        s = s.replace(_I310_OLD, _I310_NEW, 1)
+        t.put(t.pch, s)
+    if _I310_WIN_DEF not in s and _I310_WIN_ANCHOR in s:
+        t.put(t.pch, s.replace(_I310_WIN_ANCHOR, _I310_WIN_DEF + _I310_WIN_ANCHOR, 1))
 
     def sites(s):
         cnt = [0]
@@ -1281,6 +1289,7 @@ def i359_vec3_load_unaligned(t):
         k = 0
         for (b0, b1) in _function_bodies(lines):
             sym = _Sym()
+            spans = []  # the (first, last) lines rewritten in this function: a candidate that overlaps one is left as it was
             pend = {}   # register -> [kind, symbolic value of temp, its text, line of the statement, line of its temp, line of the rotation]
             tmpv = tmpx = None
             tmpi = None
@@ -1341,6 +1350,15 @@ def i359_vec3_load_unaligned(t):
                                         ok = False
                             if ok and any(re.match(r'^\s*loc_\w+:', lines[tt]) for tt in range(first, last + 1)):
                                 ok = False
+                            # pgr3-nx (2026-12-18): two interleaved loads were rewritten into nested scopes of the same names, the
+                            # outer one's REX_VEC3_LOAD then reading the inner one's address (a wrong result; its guard run caught
+                            # sub_821F1FB0). A stretch that overlaps one rewritten already stays as it was.
+                            if ok and any(first <= e and q <= last for q, e in spans):
+                                ok = False
+                            # and one that holds a vec3 load rewritten by an earlier run (its scope's lines are no candidates any more,
+                            # so the spans above do not see them): a second run would nest them the same way
+                            if ok and any('rex_a3_' in lines[tt] for tt in range(first, last + 1)):
+                                ok = False
                             if ok:
                                 out[first] = '{ const u32 rex_a3_ = (u32)(%s); const bool rex_f3_ = ((rex_a3_ & 0xFu) == 0) | ((rex_a3_ & 0xFu) >= 4); %s' % (addr, out[first].lstrip())
                                 for tt in (lp[3], rp[3], rp[5]):
@@ -1348,6 +1366,7 @@ def i359_vec3_load_unaligned(t):
                                         out[tt] = 'if (!rex_f3_) ' + out[tt].lstrip()
                                 out[i] = ('if (rex_f3_) simde_mm_store_si128((simde__m128i*)%s.u8, REX_VEC3_LOAD(rex_a3_)); else %s }  // vec3 load (idea 359)' % (vd, l.strip()))
                                 k += 1
+                                spans.append((first, last))
                     for v in (v1, v2, vd):
                         pend.pop(v, None)
                     sym.step(l)

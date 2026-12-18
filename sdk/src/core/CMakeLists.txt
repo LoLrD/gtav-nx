@@ -24,6 +24,7 @@ add_library(rexcore OBJECT
     threading.cpp
     timer_queue.cpp
     trail.cpp  # renut-ultimate (port 779): the memory predictor's helper thread
+    runahead.cpp  # the redesign table's T14: the run-ahead helper (rex/runahead.h)
     utf8.cpp
     vec128.cpp
 )

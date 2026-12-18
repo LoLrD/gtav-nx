@@ -327,6 +327,31 @@ option(RENUT_PREFETCH_FAR "The prefetch rules' far offsets (pldl2keep); OFF: lef
 if(NOT RENUT_PREFETCH_FAR)
     add_compile_definitions(RENUT_PREFETCH_NO_FAR)
 endif()
+#   - RENUT_RUNAHEAD (the redesign table's T14, 2026-12-17; ON at the user's word, 2026-12-18: "I want t14 on by default"; an existing
+#     build folder keeps its cached value: cmake -DRENUT_RUNAHEAD=ON <folder>): a game's `run` prefetch rules post where
+#     their loop is into a ring, and a helper thread on core 3 asks for the entries ahead of it (rex/runahead.h, sdk/src/core/runahead.cpp;
+#     the cvar memory_runahead turns the helper on). OFF: the posts are not there at all.
+option(RENUT_RUNAHEAD "Switch: the run-ahead helper's posts at a game's `run` rules (T14; exact: prefetches only)" ON)
+if(RENUT_RUNAHEAD)
+    add_compile_definitions(RENUT_RUNAHEAD)
+endif()
+#   - RENUT_RUNAHEAD_AB_POSTS (2026-12-18, a measurement build): no post while the in-run A/B has target 660 off, so the A/B weighs the
+#     whole of T14 (the posts and the helper's asks) against nothing in one run (a load and a branch a post in both halves).
+option(RENUT_RUNAHEAD_AB_POSTS "Measurement build: the run-ahead posts follow the in-run A/B's target 660" OFF)
+if(RENUT_RUNAHEAD AND RENUT_RUNAHEAD_AB_POSTS)
+    add_compile_definitions(RENUT_RUNAHEAD_AB_POSTS)
+endif()
+#   - RENUT_HAND_B16_NEON / RENUT_HAND_B16_AB (the redesign table's T4, 2026-12-18): Katamari's hand natives move 16 bytes at a time
+#     through a NEON q register instead of an inline memcpy (app/src/cpu/hot/banjo_hand_natives.h, detail::WithB16). _AB, a
+#     measurement build: the NEON form except in the off half of the in-run A/B's target 662. Both OFF: the memcpy form, as before.
+option(RENUT_HAND_B16_NEON "Katamari's hand natives: 16-byte moves through NEON q registers (T4)" OFF)
+option(RENUT_HAND_B16_AB "Measurement build: the T4 form follows the in-run A/B's target 662" OFF)
+if(RENUT_HAND_B16_NEON)
+    add_compile_definitions(RENUT_HAND_B16_NEON)
+endif()
+if(RENUT_HAND_B16_AB)
+    add_compile_definitions(RENUT_HAND_B16_AB)
+endif()
 option(RENUT_PREFETCH_AHEAD_L2 "RENUT_PREFETCH_AHEAD's lines into the L2 cache only" OFF)
 if(RENUT_PREFETCH_AHEAD_L2)
     add_compile_definitions(RENUT_PREFETCH_AHEAD_L2)

@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 #include <rex/latched_switch.h>
 #include <rex/ppc/context.h>
@@ -66,6 +67,7 @@
 #include <rex/latched_switch.h>  // port 459
 namespace banjo::renut_gpu {
 extern std::atomic<int> g_ab_off;
+extern int g_ab_off_plain;  // the same, a plain int (the T4 form's choice, A/B 662)
 }  // namespace banjo::renut_gpu
 #endif
 
@@ -111,30 +113,75 @@ uint8_t Init(uint32_t which);
 
 namespace detail {
 
-// 16 bytes through a register (any alignment; one NEON load or store on the A57).
-struct B16 {
+// 16 bytes through a register (any alignment). Two forms (the redesign table's T4, 2026-12-17/18): B16T<false>, an inline memcpy,
+// which GCC's Cortex-A57 tuning moves through two general registers each; B16T<true>, a NEON q register (vld1q_u8 / vst1q_u8; a
+// small compile of CopySmall + CopyMedium: 59 -> 43 instructions, 4 -> 0 stack accesses). The same bytes in the same order. Which
+// one the natives use: WithB16 below (the memcpy form unless the build says otherwise; in-run A/B 662 with RENUT_HAND_B16_AB).
+#if defined(__aarch64__) && !defined(RENUT_HAND_B16_MEMCPY)
+#define RENUT_HAND_B16_HAS_NEON 1
+#else
+#define RENUT_HAND_B16_HAS_NEON 0
+#endif
+template <bool Neon>
+struct B16T {
   uint8_t b[16];
 };
-[[gnu::always_inline]] inline B16 L16(const uint8_t* p) {
-  B16 v;
+template <bool Neon>
+[[gnu::always_inline]] inline B16T<Neon> L16(const uint8_t* p) {
+  B16T<Neon> v;
   std::memcpy(v.b, p, 16);
   return v;
 }
-[[gnu::always_inline]] inline void S16(uint8_t* p, const B16& v) { std::memcpy(p, v.b, 16); }
+template <bool Neon>
+[[gnu::always_inline]] inline void S16(uint8_t* p, const B16T<Neon>& v) { std::memcpy(p, v.b, 16); }
+template <bool Neon>
+[[gnu::always_inline]] inline B16T<Neon> Splat16(uint8_t x) {
+  B16T<Neon> v;
+  std::memset(v.b, x, 16);
+  return v;
+}
+#if RENUT_HAND_B16_HAS_NEON
+template <>
+struct B16T<true> {
+  uint8x16_t v;
+};
+template <>
+[[gnu::always_inline]] inline B16T<true> L16<true>(const uint8_t* p) { return B16T<true>{vld1q_u8(p)}; }
+template <>
+[[gnu::always_inline]] inline void S16<true>(uint8_t* p, const B16T<true>& v) { vst1q_u8(p, v.v); }
+template <>
+[[gnu::always_inline]] inline B16T<true> Splat16<true>(uint8_t x) { return B16T<true>{vdupq_n_u8(x)}; }
+#endif
+// The form a native's copy takes: f(std::true_type{}) for the NEON one, f(std::false_type{}) for the memcpy one. CMake
+// RENUT_HAND_B16_NEON: the NEON form; RENUT_HAND_B16_AB (a measurement build): the NEON form except in the off half of the in-run
+// A/B's target 662, chosen once a call.
+constexpr int kB16AbTarget = 662;
+template <class F>
+[[gnu::always_inline]] inline void WithB16(F&& f) {
+#if RENUT_HAND_B16_HAS_NEON && defined(RENUT_HAND_B16_AB) && !defined(SSASR_NO_AB)
+  if (::banjo::renut_gpu::g_ab_off_plain != kB16AbTarget) f(std::true_type{});
+  else f(std::false_type{});
+#elif RENUT_HAND_B16_HAS_NEON && defined(RENUT_HAND_B16_NEON)
+  f(std::true_type{});
+#else
+  f(std::false_type{});
+#endif
+}
 
 // 1 <= n <= 64; all loads before all stores (memmove semantics for dst <= src overlap).
+template <bool N = false>
 [[gnu::always_inline]] inline void CopySmall(uint8_t* d, const uint8_t* s, uint32_t n) {
   if (n >= 16) {
     if (n > 32) {
-      const B16 a = L16(s), b = L16(s + 16), c = L16(s + n - 32), e = L16(s + n - 16);
-      S16(d, a);
-      S16(d + 16, b);
-      S16(d + n - 32, c);
-      S16(d + n - 16, e);
+      const B16T<N> a = L16<N>(s), b = L16<N>(s + 16), c = L16<N>(s + n - 32), e = L16<N>(s + n - 16);
+      S16<N>(d, a);
+      S16<N>(d + 16, b);
+      S16<N>(d + n - 32, c);
+      S16<N>(d + n - 16, e);
     } else {
-      const B16 a = L16(s), e = L16(s + n - 16);
-      S16(d, a);
-      S16(d + n - 16, e);
+      const B16T<N> a = L16<N>(s), e = L16<N>(s + n - 16);
+      S16<N>(d, a);
+      S16<N>(d + n - 16, e);
     }
   } else if (n >= 8) {
     uint64_t a, e;
@@ -160,29 +207,30 @@ struct B16 {
 }
 
 // 64 < n <= 128; all loads before all stores. (Banjo's calls: a fifth are 64 to 127 bytes.)
+template <bool N = false>
 [[gnu::always_inline]] inline void CopyMedium(uint8_t* d, const uint8_t* s, uint32_t n) {
-  const B16 a = L16(s), b = L16(s + 16), c = L16(s + 32), e = L16(s + 48);
-  const B16 f = L16(s + n - 64), g = L16(s + n - 48), h = L16(s + n - 32), i = L16(s + n - 16);
-  S16(d, a);
-  S16(d + 16, b);
-  S16(d + 32, c);
-  S16(d + 48, e);
-  S16(d + n - 64, f);
-  S16(d + n - 48, g);
-  S16(d + n - 32, h);
-  S16(d + n - 16, i);
+  const B16T<N> a = L16<N>(s), b = L16<N>(s + 16), c = L16<N>(s + 32), e = L16<N>(s + 48);
+  const B16T<N> f = L16<N>(s + n - 64), g = L16<N>(s + n - 48), h = L16<N>(s + n - 32), i = L16<N>(s + n - 16);
+  S16<N>(d, a);
+  S16<N>(d + 16, b);
+  S16<N>(d + 32, c);
+  S16<N>(d + 48, e);
+  S16<N>(d + n - 64, f);
+  S16<N>(d + n - 48, g);
+  S16<N>(d + n - 32, h);
+  S16<N>(d + n - 16, i);
 }
 
 // 1 <= n <= 64, every byte = v.
+template <bool N = false>
 [[gnu::always_inline]] inline void FillSmall(uint8_t* d, uint8_t v, uint32_t n) {
   if (n >= 16) {
-    B16 x;
-    std::memset(x.b, v, 16);
-    S16(d, x);
-    S16(d + n - 16, x);
+    const B16T<N> x = Splat16<N>(v);
+    S16<N>(d, x);
+    S16<N>(d + n - 16, x);
     if (n > 32) {
-      S16(d + 16, x);
-      S16(d + n - 32, x);
+      S16<N>(d + 16, x);
+      S16<N>(d + n - 32, x);
     }
   } else {
     const uint64_t x = uint64_t(v) * 0x0101010101010101ull;
@@ -276,9 +324,9 @@ template <class S>
   uint8_t* d = ::banjo::hot::Raw(base, dst);
   const uint8_t* p = ::banjo::hot::Raw(base, src);
   if (n <= 64) {
-    detail::CopySmall(d, p, n);
+    detail::WithB16([&](auto neon) { detail::CopySmall<decltype(neon)::value>(d, p, n); });
   } else if (n <= 128) {
-    detail::CopyMedium(d, p, n);
+    detail::WithB16([&](auto neon) { detail::CopyMedium<decltype(neon)::value>(d, p, n); });
   } else if (uint32_t(src - dst) < n) {
     std::memmove(d, p, n);  // dst < src (or equal), overlapping: the forward copy is memmove
   } else {
@@ -311,7 +359,7 @@ template <class S>
   ::banjo::hot::Card(base, dst, n);
   uint8_t* d = ::banjo::hot::Raw(base, dst);
   if (n <= 64) {
-    detail::FillSmall(d, ctx.r4.u8, n);
+    detail::WithB16([&](auto neon) { detail::FillSmall<decltype(neon)::value>(d, ctx.r4.u8, n); });
   } else {
     std::memset(d, int(ctx.r4.u8), n);
   }
@@ -362,7 +410,7 @@ template <class S>
     if (count <= 8) {
       const uint8_t* const end = p + bytes;  // (a pointer cursor: no store here can alias the loop's bound)
       do {
-        detail::S16(d, detail::L16(p));
+        detail::S16<false>(d, detail::L16<false>(p));
         d += 16;
         p += 16;
       } while (p != end);
@@ -509,7 +557,7 @@ template <class S, uint32_t kUnit, uint32_t kFrame>
     d += 4;
     const uint8_t* p = shadow + size_t(bit) * kUnit;
     if (bytes <= 64) {
-      detail::CopySmall(d, p, bytes);
+      detail::WithB16([&](auto neon) { detail::CopySmall<decltype(neon)::value>(d, p, bytes); });
     } else {
       std::memcpy(d, p, bytes);
     }
@@ -1041,7 +1089,7 @@ template <class S>
   s.Hand(kMatCopy, 64);
   if (!s.Note(dst, 64)) [[unlikely]] return true;
   ::banjo::hot::Card(base, dst, 64);
-  detail::CopySmall(::banjo::hot::Raw(base, dst), p, 64);
+  detail::WithB16([&](auto neon) { detail::CopySmall<decltype(neon)::value>(::banjo::hot::Raw(base, dst), p, 64); });
   return true;
 }
 
@@ -1241,9 +1289,9 @@ template <class S>
   uint8_t* d = ::banjo::hot::Raw(base, dst);
   const uint8_t* p = ::banjo::hot::Raw(base, src);
   if (n <= 64)
-    detail::CopySmall(d, p, n);
+    detail::WithB16([&](auto neon) { detail::CopySmall<decltype(neon)::value>(d, p, n); });
   else if (n <= 128)
-    detail::CopyMedium(d, p, n);
+    detail::WithB16([&](auto neon) { detail::CopyMedium<decltype(neon)::value>(d, p, n); });
   else
     std::memmove(d, p, n);  // dst < src overlapping (the forward copy is memmove's then) or apart
   return true;

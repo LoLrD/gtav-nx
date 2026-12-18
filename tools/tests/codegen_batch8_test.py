@@ -124,6 +124,20 @@ LVX = 'simde_mm_store_si128((simde__m128i*)%s.u8, REX_BSWAP128(simde_mm_load_si1
 
 
 class TestEdits(Fixture):
+    def test_i310_pc_branch(self):
+        # pgr3-nx (2026-12-18): the pch's PC / Mac branch has no REX_ADDR_D; REX_R1 is the plain u32 there, added once
+        pch = ('#pragma once\n#if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64)\n' + cb._I310_WIN_ANCHOR +
+               '#else\n' + cb._I310_OLD + '\n#endif\n')
+        self.tree(func('r12.u64 = REX_LOAD_D_U32(l_r1.u32, -8);'), pch)
+        self.run_edits('i310')
+        got = self.read('renut_pch.h')
+        self.assertEqual(got.count(cb._I310_WIN_DEF), 1)
+        self.assertLess(got.index(cb._I310_WIN_DEF), got.index('#else'))   # in the PC branch
+        self.assertIn('#define REX_R1(x) (RexR1U32{(u32)(x)})', got)       # and the Switch's form in its own
+        os.remove(os.path.join(self.gen, cb.STAMP))
+        self.run_edits('i310')
+        self.assertEqual(self.read('renut_pch.h'), got)
+
     def test_i310_r1_negative_displacements(self):
         self.one('i310',
                  func('REX_DEAD_LR_SAVE(BANJO_HOT_STORE_D_U32(l_r1.u32, -8, r12.u32));',
@@ -273,6 +287,36 @@ class TestEdits(Fixture):
                            'if (rex_f3_) simde_mm_store_si128((simde__m128i*)l_v0.u8, REX_VEC3_LOAD(rex_a3_)); else ' + orr + ' }  // vec3 load (idea 359)',
                            '\t' + dead, '}', ''])
         self.one('i359', before, after, extra_pch=['#define REX_VEC3_LOAD(a)'])
+
+    def test_i359_interleaved_not_nested(self):
+        # pgr3-nx (2026-12-18): two interleaved vec3 loads were rewritten into nested scopes of the same names (the outer load then
+        # read the inner one's address). Now the inner one is rewritten and the outer one, which overlaps it, stays as it was.
+        def lvlx(v): return 'simde_mm_store_si128((simde__m128i*)%s.u8, REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(temp.u32 & ~0xF)), &VectorMaskL[(temp.u32 & 0xF) * 16]));' % v
+        def lvrx(v): return 'simde_mm_store_si128((simde__m128i*)%s.u8, temp.u32 & 0xF ? REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(temp.u32 & ~0xF)), &VectorMaskR[(temp.u32 & 0xF) * 16]) : simde_mm_setzero_si128());' % v
+        def rot(v): return 'simde_mm_store_si128((simde__m128i*)%s.u8, simde_mm_alignr_epi8(simde_mm_load_si128((simde__m128i*)%s.u8), simde_mm_load_si128((simde__m128i*)%s.u8), 12));' % (v, v, v)
+        def orr(d, a, b): return 'simde_mm_store_si128((simde__m128i*)%s.u8, simde_mm_or_si128(simde_mm_load_si128((simde__m128i*)%s.u8), simde_mm_load_si128((simde__m128i*)%s.u8)));' % (d, a, b)
+        dead = 'simde_mm_store_si128((simde__m128i*)l_v10.u8, simde_mm_load_si128((simde__m128i*)l_v11.u8));'
+        dead2 = 'simde_mm_store_si128((simde__m128i*)l_v12.u8, simde_mm_load_si128((simde__m128i*)l_v11.u8));'
+        before = func('l_r6.s64 = 12;',
+                      'temp.u32 = l_r8.u32;', lvlx('l_v10'), 'temp.u32 = l_r8.u32 + l_r6.u32;', lvrx('l_v0'),            # A begins
+                      'temp.u32 = l_r9.u32;', lvlx('l_v12'), 'temp.u32 = l_r9.u32 + l_r6.u32;', lvrx('l_v1'),           # B whole
+                      rot('l_v1'), orr('l_v1', 'l_v12', 'l_v1'),
+                      rot('l_v0'), orr('l_v0', 'l_v10', 'l_v0'),                                                         # A ends
+                      dead, dead2)
+        self.tree(before)
+        self.run_edits('i359')
+        got = self.read('hot/n_82000000.h')
+        self.assertEqual(got.count('{ const u32 rex_a3_'), 1, got)
+        depth = nested = 0
+        for line in got.split('\n'):
+            if '{ const u32 rex_a3_' in line:
+                nested += depth > 0
+                depth += 1
+            if '// vec3 load (idea 359)' in line:
+                depth -= 1
+        self.assertEqual(nested, 0)
+        self.assertIn('REX_VEC3_LOAD(rex_a3_)); else ' + orr('l_v1', 'l_v12', 'l_v1'), got)   # B, the inner one
+        self.assertIn('\t' + orr('l_v0', 'l_v10', 'l_v0'), got)                                    # A as it was
 
     def test_i361_shift16_masked(self):
         body = ('simde__m128i shift = simde_mm_and_si128(b, simde_mm_set1_epi16(0xF));\n'
@@ -582,8 +626,26 @@ class TestEquivalence(unittest.TestCase):
             a, b = tree_files(os.path.join(ref, 'app', 'generated')), tree_files(os.path.join(got, 'generated'))
             self.assertIsNotNone(b.pop(cb.STAMP, None), 'the run leaves its stamp')
             self.assertEqual(sorted(a), sorted(b))
-            differ = [k for k in a if open(a[k], 'rb').read() != open(b[k], 'rb').read()]
-            self.assertEqual(differ, [], 'files that differ: %s' % differ[:10])
+            # the one line the scripts never had: REX_R1 in the pch's PC branch (pgr3-nx's report, 2026-12-18; no Switch code)
+            win = cb._I310_WIN_DEF.encode('utf-8')
+            def body(path):
+                data = open(path, 'rb').read()
+                return data.replace(win, b'') if path.endswith('renut_pch.h') else data
+            def nested359(path):
+                depth = n = 0
+                for line in open(path, encoding='utf-8', errors='replace'):
+                    if '{ const u32 rex_a3_' in line:
+                        n += depth > 0
+                        depth += 1
+                    if '// vec3 load (idea 359)' in line:
+                        depth = max(0, depth - 1)
+                return n
+            differ = [k for k in a if body(a[k]) != body(b[k])]
+            # pgr3-nx (2026-12-18): the scripts nested two interleaved vec3 loads (idea 359), a wrong result; the tool leaves the outer
+            # one as it was. Only such files may differ, and the tool's have no nest.
+            wrong = [k for k in differ if not nested359(a[k])]
+            self.assertEqual(wrong, [], 'files that differ without a nest in the scripts\' output: %s' % wrong[:10])
+            self.assertEqual([k for k in b if k.endswith('.h') and nested359(b[k])], [], 'the tool nests a vec3 load')
             print('equivalence: %d files of app/generated compared, identical' % len(a))
             # the sources: the worktree's own text is what the scripts made of the pre-edit files
             src_ref, src_wt = tree_files(os.path.join(ref, 'app', 'src')), tree_files(os.path.join(WORKTREE, 'app', 'src'))

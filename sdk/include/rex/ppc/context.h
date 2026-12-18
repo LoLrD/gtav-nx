@@ -48,6 +48,15 @@ extern "C" uint32_t* rex_trail_idle_ring(void) noexcept;
 #else
 #define REX_TRAIL_IDLE_RING() nullptr
 #endif
+// The redesign table's T14 (2026-12-17, rex/runahead.h): the run-ahead ring of the threads nobody follows (never null on the Switch).
+#ifndef REX_RUNAHEAD_IDLE_BOX
+#if defined(__SWITCH__)
+extern "C" uint64_t* rex_runahead_idle_box(void) noexcept;
+#define REX_RUNAHEAD_IDLE_BOX() rex_runahead_idle_box()
+#else
+#define REX_RUNAHEAD_IDLE_BOX() nullptr
+#endif
+#endif
 
 namespace rex::ppc {
 
@@ -614,6 +623,9 @@ struct alignas(0x40) PPCContext {
   // renut-ultimate (2026-12-14, port 779; rex/trail.h): where this thread's next trail entry goes. Host scratch too.
   // Port 801: never null: a thread nobody follows writes into the shared idle ring (sdk/src/core/trail.cpp), so the write needs no test.
   uint32_t* trail = REX_TRAIL_IDLE_RING();
+  // The redesign table's T14 (2026-12-17, rex/runahead.h): where this thread's next run-ahead post goes (REX_PF_RUN). Never null on the
+  // Switch: a thread the helper does not follow posts into the shared idle ring.
+  uint64_t* run_box = REX_RUNAHEAD_IDLE_BOX();
 
   //--- Non-volatile register save/restore --------
   // Layout: r14-r31 (144) | f14-f31 (144) | v14-v31 (288) | v64-v127 (1024)
