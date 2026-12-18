@@ -14,6 +14,7 @@
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/ultimate.h"
+#include "renut_engine/gpu/backend/backend.h"  // port 899: IsDeko3D
 #include "shader_common.h"
 
 #if defined(__aarch64__)
