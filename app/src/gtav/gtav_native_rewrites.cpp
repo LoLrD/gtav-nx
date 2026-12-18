@@ -8,6 +8,7 @@
 #include <rex/ppc/intrinsics.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
+#include <rex/system/xthread.h>
 
 #include <algorithm>
 #include <array>
@@ -5862,6 +5863,9 @@ REXCVAR_DEFINE_BOOL(gtav_ptx_collision_skip, true, "GTAV",
                     "Particle collision: a particle whose sweep crosses no nearby polygon's plane (the game's own first "
                     "rejections, in the same arithmetic) skips the game's polygon tests, which change nothing for it; "
                     "any other particle runs them as before");
+REXCVAR_DEFINE_INT32(gtav_ptx_trace_us, 0, "GTAV",
+                     "Diagnostics: time every particle emitter update and the collision updates inside it, and log each "
+                     "emitter update longer than this many microseconds with its thread as [ptx-trace] (0 = off)");
 REXCVAR_DEFINE_INT32(gtav_ptx_collision_check, 0, "GTAV",
                      "Every Nth particle collision update runs the quick decision and then the game's own update, and "
                      "compares the particle's bytes before and after; logged every 10 s as [ptx-collision] (0 = off)");
@@ -5895,6 +5899,15 @@ void NoteCollisionCheck(bool skipped, bool changed, uint64_t fast_ns, uint64_t o
               g_ptx_mismatches.load(std::memory_order_relaxed),
               double(g_ptx_fast_ns.load(std::memory_order_relaxed)) / double(n),
               double(g_ptx_original_ns.load(std::memory_order_relaxed)) / double(n));
+}
+
+void NoteEmitter(uint32_t emitter, uint64_t ns, uint64_t collision_ns, uint32_t calls, uint32_t skipped) {
+  static std::atomic<uint64_t> logged{0};
+  if (ns < uint64_t(REXCVAR_GET(gtav_ptx_trace_us)) * 1000) return;
+  if (logged.fetch_add(1, std::memory_order_relaxed) >= 4000) return;
+  const rex::system::XThread* thread = rex::system::XThread::GetCurrentThread();
+  REXLOG_INFO("[ptx-trace] emitter {:08X} on {}: {} us, collision {} us in {} updates ({} skipped)", emitter,
+              thread ? thread->thread_name() : std::string("?"), ns / 1000, collision_ns / 1000, calls, skipped);
 }
 
 }  // namespace gtav::ptx
