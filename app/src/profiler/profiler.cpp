@@ -6,6 +6,7 @@
 #include <rex/platform.h>
 #include <rex/system/wait_registry.h>  // port 592: g_objects_on
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -63,6 +64,12 @@ REXCVAR_DEFINE_INT32(banjo_stall_watch_quiet_seconds, 0, "Nuts&Bolts/Profiler",
 REXCVAR_DEFINE_BOOL(rex_wait_census, false, "Diagnostics",
                     "Every 10 s: the threads that waited longest on events, semaphores, mutants and critical sections, "
                     "on which objects, for how long, and which threads signalled those objects. false: off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(rex_wait_census_all, false, "Diagnostics",
+                    "rex_wait_census lists every thread that waited 10 times a second or more (up to 64, the busiest "
+                    "first) with six objects each, not the 16 that waited longest")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(rex_wait_census_ms, 10000, "Diagnostics", "Period of the rex_wait_census report in milliseconds")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace banjo::profiler {
@@ -229,6 +236,9 @@ void Start() {
                                 REXCVAR_GET(banjo_stall_watch_waits));
 #endif
   if (REXCVAR_GET(rex_wait_census)) {
+    rex::system::waitreg::g_census_all.store(REXCVAR_GET(rex_wait_census_all), std::memory_order_relaxed);
+    rex::system::waitreg::g_census_period_ms.store(uint32_t(std::max(500, REXCVAR_GET(rex_wait_census_ms))),
+                                                   std::memory_order_relaxed);
     rex::system::waitreg::g_census_on.store(true, std::memory_order_relaxed);
     rex::system::waitreg::g_on.store(true, std::memory_order_relaxed);
   }

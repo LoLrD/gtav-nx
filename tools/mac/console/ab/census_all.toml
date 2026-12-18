@@ -1,0 +1,3 @@
+rex_wait_census = true
+rex_wait_census_all = true
+rex_wait_census_ms = 2000

@@ -29,6 +29,8 @@ extern std::atomic<bool> g_reads_on;  // the file reads (the quiet trigger needs
 extern std::atomic<bool> g_objects_on;
 
 extern std::atomic<bool> g_census_on;
+extern std::atomic<bool> g_census_all;
+extern std::atomic<uint32_t> g_census_period_ms;
 
 enum WaitKind : uint32_t { kWaitOne = 1, kWaitAny = 2, kWaitAll = 3, kSignalAndWait = 4 };
 constexpr uint32_t kCensusCriticalSection = 0x100;

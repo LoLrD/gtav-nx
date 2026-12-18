@@ -22,6 +22,8 @@ std::atomic<bool> g_on{false};
 std::atomic<bool> g_reads_on{false};
 std::atomic<bool> g_objects_on{false};  // port 592
 std::atomic<bool> g_census_on{false};
+std::atomic<bool> g_census_all{false};
+std::atomic<uint32_t> g_census_period_ms{10000};
 
 namespace {
 
@@ -339,12 +341,15 @@ void CensusReportLocked(uint64_t now) {
     const auto it = g_census_threads.find(id);
     return it != g_census_threads.end() && it->second.name.rfind("Main XThread", 0) == 0;
   };
+  const bool all = g_census_all.load(std::memory_order_relaxed);
   std::sort(waiters.begin(), waiters.end(), [&](const auto& a, const auto& b) {
     const bool ma = is_main(a.first), mb = is_main(b.first);
-    return ma != mb ? ma : a.second > b.second;
+    if (ma != mb) return ma;
+    return all ? waits_of[a.first] > waits_of[b.first] : a.second > b.second;
   });
+  const size_t thread_cap = all ? 64 : 16, key_cap = all ? 6 : 5;
   std::string out;
-  for (size_t i = 0; i < waiters.size() && i < 16; ++i) {
+  for (size_t i = 0; i < waiters.size() && i < thread_cap; ++i) {
     const uint32_t waiter = waiters[i].first;
     std::vector<std::pair<uint32_t, CensusWait>> keys;
     for (const auto& [k, w] : g_census_waits)
@@ -353,7 +358,7 @@ void CensusReportLocked(uint64_t now) {
     std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
     out += fmt::format("\n  {}: {:.0f} ms waiting in {} waits", CensusThreadName(waiter), double(waiters[i].second) / 1e6,
                        waits_of[waiter]);
-    for (size_t j = 0; j < keys.size() && j < 5; ++j) {
+    for (size_t j = 0; j < keys.size() && j < key_cap; ++j) {
       const auto& [key, w] = keys[j];
       std::vector<std::pair<uint32_t, uint64_t>> by;
       for (const auto& [sk, n] : g_census_signals)
@@ -379,7 +384,7 @@ void CensusTickLocked(uint64_t now) {
     g_census_since_ns = now;
     return;
   }
-  if (now - g_census_since_ns >= 10'000'000'000ull)
+  if (now - g_census_since_ns >= uint64_t(g_census_period_ms.load(std::memory_order_relaxed)) * 1'000'000ull)
     CensusReportLocked(now);
 }
 
