@@ -12581,6 +12581,12 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     const StreamSource src = sources ? sources[stream] : GetStreamSource(device, call, vs, shader_strides, stream);
     // A zero stride repeats one vertex for every index.
     const bool constant = src.stride == 0;
+    if (constant && src.data) {
+      static uint32_t logged = 0;
+      if (logged++ < 4)
+        RGPU_INFO("[renut] stride-0 stream {} of vs {:016X}: one vertex bound at stride 0 (pipeline stride {})", stream,
+                  vs.hash, hs.host_stride);
+    }
     const u32 first = constant ? 0 : g.first_vertex;
     u32 count = constant ? 1 : g.vertex_range;
     if (first < src.vertex_count)
