@@ -5857,3 +5857,44 @@ REX_HOOK_RAW(sub_832B26C8) {
 #endif
   __imp__sub_832B26C8(ctx, base);
 }
+
+REXCVAR_DEFINE_BOOL(gtav_ptx_collision_skip, true, "GTAV",
+                    "Particle collision: a particle whose sweep crosses no nearby polygon's plane (the game's own first "
+                    "rejections, in the same arithmetic) skips the game's polygon tests, which change nothing for it; "
+                    "any other particle runs them as before");
+REXCVAR_DEFINE_INT32(gtav_ptx_collision_check, 0, "GTAV",
+                     "Every Nth particle collision update runs the quick decision and then the game's own update, and "
+                     "compares the particle's bytes before and after; logged every 10 s as [ptx-collision] (0 = off)");
+
+namespace gtav::ptx {
+namespace {
+std::atomic<uint64_t> g_ptx_checks{0}, g_ptx_skips{0}, g_ptx_changed{0}, g_ptx_mismatches{0}, g_ptx_fast_ns{0},
+    g_ptx_original_ns{0};
+std::mutex g_ptx_log_mutex;
+std::chrono::steady_clock::time_point g_ptx_log_at = std::chrono::steady_clock::now();
+}  // namespace
+
+void NoteCollisionCheck(bool skipped, bool changed, uint64_t fast_ns, uint64_t original_ns) {
+  g_ptx_checks.fetch_add(1, std::memory_order_relaxed);
+  g_ptx_fast_ns.fetch_add(fast_ns, std::memory_order_relaxed);
+  g_ptx_original_ns.fetch_add(original_ns, std::memory_order_relaxed);
+  if (skipped) g_ptx_skips.fetch_add(1, std::memory_order_relaxed);
+  if (changed) g_ptx_changed.fetch_add(1, std::memory_order_relaxed);
+  if (skipped && changed && g_ptx_mismatches.fetch_add(1, std::memory_order_relaxed) < 16)
+    REXLOG_WARN("[ptx-collision] MISMATCH: the quick decision skipped a particle the game's update changed");
+  std::unique_lock lock(g_ptx_log_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - g_ptx_log_at < std::chrono::seconds(10)) return;
+  g_ptx_log_at = now;
+  const uint64_t n = g_ptx_checks.load(std::memory_order_relaxed);
+  if (!n) return;
+  REXLOG_INFO("[ptx-collision] {} checked: {} skipped, {} changed by the game, {} skipped yet changed (mismatches); "
+              "quick {:.0f} ns, game {:.0f} ns a call",
+              n, g_ptx_skips.load(std::memory_order_relaxed), g_ptx_changed.load(std::memory_order_relaxed),
+              g_ptx_mismatches.load(std::memory_order_relaxed),
+              double(g_ptx_fast_ns.load(std::memory_order_relaxed)) / double(n),
+              double(g_ptx_original_ns.load(std::memory_order_relaxed)) / double(n));
+}
+
+}  // namespace gtav::ptx

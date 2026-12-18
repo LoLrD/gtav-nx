@@ -8,6 +8,7 @@
 
 #include "cpu/banjo_hot_guest.h"
 #include "cpu/hot/banjo_hand_natives.h"
+#include "cpu/hot/gtav_hot_overrides.h"
 // sasrt-nx (2026-11-11, port 74; its idea 39): store-card runs in the bulk copies (tools/localize_native.py,
 // CARD_RUNS). A copy's function keeps the page of its run of stores (rex_card_run; 0xFFFFF: none pending) and marks a
 // page's card when the run moves to another page; REX_CARD_FLUSH marks the pending one (before calls, fences and
