@@ -6,7 +6,10 @@
 // are fitted to the console (Beautiful Katamari, the title and the demos, the main thread with five sets of prefetch rules: 30.5,
 // 27.0, 27.2, 25.9 and 25.2 % of a core; the model says 30.5, 26.9, 27.3, 26.0 and 25.1): the game's data gets 6 of the
 // L2's 16 ways (the renderer, the driver, the kernel and the code use the rest); a trip to the memory takes about 160 cycles at
-// 1,963 MHz (80 ns), an L2 hit 21 (measured there: 12 ns); about 10 lines can be on their way into the L1 and 8 into the L2 for prefetches.
+// 1,963 MHz (80 ns), an L2 hit 21 (measured there: 12 ns). About ten lines can be on their way into the L1 and eight into the L2 for
+// prefetches. Port 786 had five and six, fitted to the samples at prefetch instructions (6.9 % of a thread; the model said 0.7 %): with those the
+// model called a list of rules the better one (-2.6 %) that made the main thread 11.7 % slower on the console; with these it puts the two in
+// the right order, though only 1 % apart (2026-12-15, port 790). What a sample at a prefetch means is not only its price.
 // An access and the instructions around it take two or three cycles where nothing is late; the window is about 16
 // accesses (the load queue, more than the 128 instructions): a late load holds the thread up only once it is the oldest of those, and an access through a pointer that is
 // late itself starts when the pointer is there.
@@ -55,6 +58,19 @@ struct Stride {
   }
 };
 
+// Lines another core asked for on a thread's account (the trail's helper, tools/miss_replay.cpp): when they are in the L2.
+struct Helped {
+  static constexpr uint32_t kPlaces = 1 << 16;
+  uint32_t line[kPlaces];
+  uint64_t ready[kPlaces]{};
+  Helped() {
+    for (uint32_t& l : line) l = 0xFFFFFFFFu;
+  }
+  static uint32_t Place(uint32_t l) { return (l * 0x9E3779B1u) >> 16; }
+  void Set(uint32_t l, uint64_t when) { line[Place(l)] = l, ready[Place(l)] = when; }
+  uint64_t Get(uint32_t l) const { return line[Place(l)] == l ? ready[Place(l)] : 0; }
+};
+
 // One thread. Tag: what the caller wants to know again when the thread waits for an access.
 template <class Tag>
 struct Thread {
@@ -67,6 +83,7 @@ struct Thread {
   uint32_t now = 0;  // accesses so far
   uint64_t cycles = 0, waited = 0, prefetch_waited = 0, prefetches = 0;
   uint64_t fetched = 0;  // lines from the memory, asked for by the program or a prefetch: what the other threads pay for
+  const Helped* helped = nullptr;
 
   // The next access: the clock goes on, and wait(tag, cycles) says what the thread stood still for.
   template <class Wait>
@@ -106,6 +123,8 @@ struct Thread {
       return {c.line == line && c.ready > at ? c.ready : at, false, false};
     }
     const bool regular = stride.Miss(line), in_l2 = l2.Touch(line) || regular;  // on a stride: its own prefetcher had it there
+    if (in_l2 && helped)
+      if (const uint64_t r = helped->Get(line); r > at) at = r < at + kMemoryCycles ? r : at + kMemoryCycles;  // (later than its own request: that one)
     return {Fetch(line, at, in_l2, false), true, !in_l2};
   }
   // Another thread wrote the line: this one's copy is gone.

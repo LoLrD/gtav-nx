@@ -2,8 +2,8 @@
 // app/src/cpu/miss_census.h) run through the timing model of the Switch's caches again, with any set of prefetch rules: how
 // many cycles each thread would take. A second a set and a core, so tools/prefetch_tune.py can try thousands.
 //
-//   clang++ -std=c++23 -O3 -Iapp/src tools/miss_replay.cpp -o miss_replay.exe
-//   miss_replay TRACE.bin [TRACE.bin ...] --sets SETS [--ways 6] [--memory 160] [--l2 21] [--window 16] [--snoop 40] [--fills 10] [--far 8] [--jobs 16] [--loads SITE,SITE,...] [--drop THREAD,...]
+//   clang++ -std=c++23 -O3 -Iapp/src -Isdk/include tools/miss_replay.cpp -o miss_replay.exe
+//   miss_replay TRACE.bin [TRACE.bin ...] --sets SETS [--ways 6] [--memory 160] [--l2 21] [--window 16] [--snoop 40] [--fills 10] [--far 8] [--warm 0.4] [--jobs 16] [--loads SITE,SITE,...] [--drop THREAD,...]
 //       a line a set: name, all cycles, the lines from the memory, and each thread's: cycles, those it waited for loads, for prefetches, its prefetches
 //   miss_replay TRACE.bin [TRACE.bin ...] --sets SETS --census SITES OUT           the first set's waits, as the live census writes them
 //   in --serve also "mine|WAITS|OUT": WAITS names sites that wait (a number each); OUT gets what told their addresses beforehand:
@@ -14,12 +14,16 @@
 // SETS: "set NAME" and then its rules, a line each, as app/src/cpu/hot/prefetch_ahead.txt has them but with the site's number of
 // the trace for the address: "<site> lines 64 128f", "<site> ahead 128", "<site> list <link> ...", "<site> array <step> ...", "<site> via <step> <field> ...", "<site> path2 <step> <f1> <f2> ...", path3,
 // "<site> log <visits> <bits> ..." (what came that many visits later the last time), "<site> logat ..." (the same of the addresses themselves),
-// "<site> rel <step> ..." (pgr4-nx: a word that is added to a base before it is an address: --rel FILE says where that address is used).
+// "<site> rel <step> ..." (pgr4-nx: a word that is added to a base before it is an address: --rel FILE says where that address is used),
+// "<site> fan <off> ..." (port 787: the pointer the load got goes into the trail, and the helper asks for these places behind it),
+// "<site> trail" (port 779: the load writes its line into its thread's trail, and a helper on another core, which
+// has the trail of the round before, asks for what comes next into the shared L2: --trail-ahead 1024 --trail-delay 40000 --trail-cost 3 --trail-fills 10).
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <string>
 #include <thread>
@@ -27,6 +31,7 @@
 #include <vector>
 
 #include "cpu/miss_model.h"
+#include "rex/trail.h"
 
 using namespace renut::miss;
 
@@ -34,7 +39,7 @@ struct Access {
   uint32_t ea, value, what;  // what: the site (20 bits), 1 << 20 a store, 2 << 20 the game's own prefetch, the thread << 24
 };
 struct Rule {
-  enum Kind { kLines, kAhead, kList, kLog, kLogAt, kArray, kVia, kRel } kind;  // kVia: path2 and path3 too, with more fields
+  enum Kind { kLines, kAhead, kTrail, kFan, kList, kLog, kLogAt, kArray, kVia, kRel } kind;  // kVia: path2 and path3 too, with more fields
   int step = 0;
   std::vector<int> fields;
   int bits = 0;       // kLog, kLogAt: of its 2^bits words (step: how many visits ahead)
@@ -194,7 +199,66 @@ struct Relative {
 static std::vector<Relative> g_relative;              // by the word's site
 static std::vector<std::vector<uint32_t>> g_used_by;  // by the access's site: the words'
 
-static void Run(const std::vector<Access>& trace, const Values& values, uint32_t sites, const Set& set, int ways, Result& out, std::vector<Site>* census, Mine* mine = nullptr) {
+// Port 779, the trail (sdk/include/rex/trail.h, whose own Follower runs here): the game's thread writes an entry at each visit of a
+// `trail` load, and the helper on another core sees it trail_delay cycles later and asks for what came next the last time.
+static uint32_t g_trail_ahead = 1500, g_trail_lines = 2000, g_trail_near = 32, g_trail_fills = 6, g_trail_delay = 40000, g_trail_cost = 3;
+static bool g_trail_show = false;
+// renut-ultimate (2026-12-15): the share of each recording, its end, that runs before it without being counted (--warm). A recording has a few frames
+// (Beautiful Katamari's four), and a trail knows nothing in the first: counted cold, it lost a quarter of what it does in a game that has run for a while.
+static double g_warm = 0.4;
+struct Trail {
+  std::vector<uint32_t> ring = std::vector<uint32_t>(rex::trail::kSize);
+  rex::trail::Follower follower;
+  struct Entry {
+    uint64_t when;
+    uint32_t e;
+  };
+  std::deque<Entry> coming;  // written, and not yet seen by the helper
+  uint32_t w = rex::trail::kSize, seen = rex::trail::kSize, room = 0;  // w: entries written; seen: shown to the helper
+  bool left = false;
+  uint64_t clock = 0, fill[64]{}, busy = 0, fetched = 0;
+  Helped lines;
+  Trail() {
+    follower.Start(ring.data());
+    follower.ahead = g_trail_ahead;
+    follower.lines = g_trail_lines;
+    follower.near = g_trail_near;
+  }
+  // The helper's own time, up to `now`: an entry read and placed is about 14 cycles, a line asked for 6.
+  void Work(uint64_t now, L2& l2) {
+    for (;;) {
+      while (!coming.empty() && coming.front().when <= clock) {
+        ++seen;
+        coming.pop_front();
+      }
+      if (clock >= now) return;
+      const auto Want = [&](uint32_t l) {
+        clock += 6, busy += 6;
+        if (l2.Touch(l)) return;
+        ++fetched;
+        uint64_t* b = &fill[0];
+        for (uint32_t j = 1; j < g_trail_fills; ++j)
+          if (fill[j] < *b) b = &fill[j];
+        if (*b > clock) busy += *b - clock, clock = *b;
+        *b = clock + kMemoryCycles;
+        lines.Set(l, *b);
+      };
+      const uint32_t took = follower.Step(seen & rex::trail::kMask, 1, 8, Want, &left);
+      clock += 14 * took, busy += 14 * took;
+      if (took && !(follower.counts.entries & 15)) fetched += !l2.Touch(room + (uint32_t(follower.counts.entries >> 4) & (rex::trail::kMask >> 4)));  // the old round
+      if (took || left) continue;
+      const uint64_t next = coming.empty() ? now : coming.front().when;
+      clock = std::max(clock, std::min(next, now));
+    }
+  }
+  void Visit(uint32_t e, uint64_t now, L2& l2) {
+    if (!(w & 15)) fetched += !l2.Touch(room + (w >> 4 & (rex::trail::kMask >> 4)));  // a store: nobody waits for it
+    ring[w++ & rex::trail::kMask] = e;
+    coming.push_back({now + g_trail_delay, e});
+  }
+};
+
+static void Run(const std::vector<Access>& trace, const Values& values, uint32_t sites, const Set& set, int ways, Result& out, std::vector<Site>* all_census, Mine* all_mine = nullptr) {
   std::vector<std::vector<const Rule*>> at(sites + 1);
   for (const auto& r : set.rules)
     if (r.first <= sites) at[r.first].push_back(&r.second);
@@ -216,6 +280,18 @@ static void Run(const std::vector<Access>& trace, const Values& values, uint32_t
     bool on = false;
   };
   std::vector<Word> words(g_relative.size());
+  std::unique_ptr<Trail> trails[256];
+  std::vector<rex::trail::Fan> fans;  // four rows each
+  std::vector<uint32_t> fan_of(set.rules.size(), rex::trail::Fan::kMost);
+  for (size_t k = 0; k < set.rules.size(); ++k)
+    if (const Rule& r = set.rules[k].second; r.kind == Rule::kFan && !r.off.empty() && fans.size() < 4 * rex::trail::Fan::kMost) {
+      std::vector<int> d;
+      for (const auto& [off, far] : r.off) d.push_back(off);
+      rex::trail::Fan rows[4];
+      if (!rex::trail::FanRows(d.data(), uint32_t(d.size()), rows)) continue;
+      fan_of[k] = uint32_t(fans.size() / 4);
+      fans.insert(fans.end(), rows, rows + 4);
+    }
   uint32_t room = 0x10000000u;
   for (size_t k = 0; k < set.rules.size(); ++k)
     if (const Rule& r = set.rules[k].second; r.kind == Rule::kLog || r.kind == Rule::kLogAt) {
@@ -224,7 +300,23 @@ static void Run(const std::vector<Access>& trace, const Values& values, uint32_t
       logs[k].ea = room;
       room += (64u + (4u << r.bits) + (4u << (r.bits - 3)) + 63u) & ~63u;
     }
-  for (size_t i = 0; i < trace.size(); ++i) {
+  std::vector<Site>* census = nullptr;
+  Mine* mine = nullptr;
+  struct Before { uint64_t cycles = 0, fetched = 0, waited = 0, prefetch_waited = 0, prefetches = 0, trail = 0; };
+  std::vector<Before> before(256);
+  const size_t warm = size_t(double(trace.size()) * g_warm);
+  for (size_t step = trace.size() - warm; step < 2 * trace.size(); ++step) {
+    const size_t i = step < trace.size() ? step : step - trace.size();
+    if (step == trace.size()) {
+      census = all_census, mine = all_mine;
+      for (int k = 0; k < 256; ++k) {
+        if (threads[k]) {
+          const Thread<Tag>& t = threads[k]->time;
+          before[k] = {t.cycles, t.fetched, t.waited, t.prefetch_waited, t.prefetches, 0};
+        }
+        if (trails[k]) before[k].trail = trails[k]->fetched, trails[k]->follower.counts = {}, trails[k]->busy = 0;
+      }
+    }
     const Access& a = trace[i];
     const uint32_t site = a.what & 0xFFFFF, kind = (a.what >> 20 & 0xF) & ~uint32_t(site < g_loads.size() && g_loads[site]), th = a.what >> 24;
     if (!threads[th]) threads[th] = std::make_unique<GuestThread>();
@@ -311,8 +403,21 @@ static void Run(const std::vector<Access>& trace, const Values& values, uint32_t
       g.at[g.w++ & m] = p;
       Ask(rule, g.at[(g.r + uint32_t(rule.step) - 1) & m], was.ready);
     };
+    const auto Write = [&](uint32_t e, uint32_t cost) {
+      if (!trails[th]) {
+        trails[th] = std::make_unique<Trail>();
+        trails[th]->room = 0x3000000u + (th << 15);
+        trails[th]->follower.fans = fans.data();
+        trails[th]->follower.rows = uint32_t(fans.size());
+        t.helped = &trails[th]->lines;
+      }
+      t.cycles += cost;
+      trails[th]->Visit(e, t.cycles, *l2);
+    };
     for (const Rule* r : at[site])
       if (r->kind == Rule::kLogAt) Follow(*r, a.ea, 0);
+      else if (r->kind == Rule::kTrail) Write(a.ea >> 6, g_trail_cost);
+    if (trails[th]) trails[th]->Work(t.cycles, *l2);
     auto x = t.Access(*l2, stride[site], a.ea);
     const bool store = kind & 1;
     if (g_snoop) {
@@ -348,6 +453,7 @@ static void Run(const std::vector<Access>& trace, const Values& values, uint32_t
     if (!a.value) continue;
     if (late) t.Pointer(a.value);
     for (const Rule* r : at[site]) {
+      if (r->kind == Rule::kFan && fan_of[size_t(r->place)] < rex::trail::Fan::kMost) Write(rex::trail::FanEntry(a.value, fan_of[size_t(r->place)]), g_trail_cost + 1);
       if (r->kind == Rule::kLines) Ask(*r, a.value, x.ready);
       if (r->kind == Rule::kLog) Follow(*r, a.value, x.ready);
       if (r->kind == Rule::kList && Object(a.value)) Ask(*r, values.Get(a.value + uint32_t(r->step), uint32_t(i)), Read(a.value + uint32_t(r->step), x.ready));
@@ -383,13 +489,23 @@ static void Run(const std::vector<Access>& trace, const Values& values, uint32_t
     g.pointers.Add(a.value, t.now, site);
   }
   for (int k = 0; k < 256; ++k)
+    if (const Trail* q = trails[k].get()) {
+      out.fetched += q->fetched - before[k].trail;
+      if (g_trail_show)
+        std::fprintf(stderr, "  trail of thread %d: %zu visits, %.1f %% as the last time, %.1f %% found again, %.1f %% new; %llu lines asked for, %llu from the memory; %.2f M cycles on the helper's core against %.2f M\n",
+                     k, size_t(q->follower.counts.entries), 100.0 * q->follower.counts.same / q->follower.counts.entries, 100.0 * q->follower.counts.found / q->follower.counts.entries,
+                     100.0 * q->follower.counts.lost / q->follower.counts.entries, (unsigned long long)q->follower.counts.asked,
+                     (unsigned long long)(q->fetched - before[k].trail), q->busy / 1e6, (threads[k]->time.cycles - before[k].cycles) / 1e6);
+    }
+  for (int k = 0; k < 256; ++k)
     if (threads[k]) {
       const Thread<Tag>& t = threads[k]->time;
-      out.cycles[k] += t.cycles;
-      out.fetched += t.fetched;
-      out.waited[k] += t.waited;
-      out.prefetch_waited[k] += t.prefetch_waited;
-      out.prefetches[k] += t.prefetches;
+      const Before& b = before[k];
+      out.cycles[k] += t.cycles - b.cycles;
+      out.fetched += t.fetched - b.fetched;
+      out.waited[k] += t.waited - b.waited;
+      out.prefetch_waited[k] += t.prefetch_waited - b.prefetch_waited;
+      out.prefetches[k] += t.prefetches - b.prefetches;
     }
 }
 
@@ -417,7 +533,7 @@ static std::vector<Set> ReadSets(std::FILE* f, std::vector<std::string>* order) 
     }
     if (sets.empty()) sets.push_back({"rules", {}});
     const std::string k = w.size() > 1 ? w[1] : "";
-    Rule r{k == "lines" ? Rule::kLines : k == "ahead" ? Rule::kAhead : k == "list" ? Rule::kList : k == "array" ? Rule::kArray : k == "log" ? Rule::kLog : k == "logat" ? Rule::kLogAt : k == "rel" ? Rule::kRel : Rule::kVia};
+    Rule r{k == "lines" ? Rule::kLines : k == "ahead" ? Rule::kAhead : k == "list" ? Rule::kList : k == "array" ? Rule::kArray : k == "log" ? Rule::kLog : k == "logat" ? Rule::kLogAt : k == "rel" ? Rule::kRel : k == "trail" ? Rule::kTrail : k == "fan" ? Rule::kFan : Rule::kVia};
     size_t x = 2;
     if (r.kind >= Rule::kList) r.step = std::atoi(w.at(x++));
     if (r.kind == Rule::kLog || r.kind == Rule::kLogAt) {
@@ -473,6 +589,14 @@ int main(int argc, char** argv) {
     else if (a == "--fills") kFills = std::min(kMostFills, uint32_t(std::atoi(argv[++k])));
     else if (a == "--far") kFarFills = std::min(kMostFills, uint32_t(std::atoi(argv[++k])));
     else if (a == "--snoop") g_snoop = uint64_t(std::atoi(argv[++k]));
+    else if (a == "--trail-ahead") g_trail_ahead = uint32_t(std::atoi(argv[++k]));
+    else if (a == "--trail-lines") g_trail_lines = uint32_t(std::atoi(argv[++k]));
+    else if (a == "--trail-near") g_trail_near = uint32_t(std::atoi(argv[++k]));
+    else if (a == "--trail-delay") g_trail_delay = uint32_t(std::atoi(argv[++k]));
+    else if (a == "--trail-fills") g_trail_fills = uint32_t(std::clamp(std::atoi(argv[++k]), 1, 64));
+    else if (a == "--trail-cost") g_trail_cost = uint32_t(std::atoi(argv[++k]));
+    else if (a == "--trail-show") g_trail_show = true;
+    else if (a == "--warm") g_warm = std::clamp(std::atof(argv[++k]), 0.0, 1.0);
     else if (a == "--window") kWindow = uint32_t(std::atoi(argv[++k]));
     else if (a == "--jobs") jobs = std::atoi(argv[++k]);
     else if (a == "--census") names = argv[++k], census_path = argv[++k];

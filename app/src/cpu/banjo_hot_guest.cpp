@@ -86,6 +86,31 @@ extern "C" const bool g_banjo_card_groups = false;
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/system/xthread.h>  // ssasr-nx (2026-11-27): ssasr_diag_watch_hooks
+#include <rex/trail.h>           // port 779
+
+#include <array>
+#include <iterator>
+
+#if defined(REX_PF_HAS_TRAIL)
+// Port 779 (tools/prefetch_ahead.py): this game's code writes the trail, so its helper thread is worth having.
+#if defined(REX_PF_FANS)  // port 787: and which places of its objects the helper asks for
+static constexpr auto kTrailFans = [] {
+  constexpr int at[][1 + rex::trail::Fan::kLines * 4] = {
+#define REX_PF_FAN_AT(site, ...) {int(std::size({__VA_ARGS__})), __VA_ARGS__},
+      REX_PF_FANS
+#undef REX_PF_FAN_AT
+  };
+  std::array<rex::trail::Fan, 4 * std::size(at)> rows{};
+  static_assert(std::size(at) <= rex::trail::Fan::kMost);
+  for (size_t k = 0; k < std::size(at); ++k)
+    if (!rex::trail::FanRows(&at[k][1], uint32_t(at[k][0]), &rows[4 * k])) throw "a fan with too many lines";
+  return rows;
+}();
+[[maybe_unused]] static const bool g_writes_trail = (rex::trail::GameWrites(kTrailFans.data(), uint32_t(kTrailFans.size())), true);
+#else
+[[maybe_unused]] static const bool g_writes_trail = (rex::trail::GameWrites(), true);
+#endif
+#endif
 
 #include "cpu/banjo_enhancements.h"
 #include "me/me_verify.h"

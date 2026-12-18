@@ -23,6 +23,7 @@ add_library(rexcore OBJECT
     system_user.cpp
     threading.cpp
     timer_queue.cpp
+    trail.cpp  # renut-ultimate (port 779): the memory predictor's helper thread
     utf8.cpp
     vec128.cpp
 )

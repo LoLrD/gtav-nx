@@ -603,6 +603,8 @@ struct alignas(0x40) PPCContext {
   // this thread's last full wait, and its reader stripe in the handle table.
   static constexpr size_t kWaitGateSlot = 64, kHandleStripeSlot = 65;
   uint32_t host_counters[kHostCounters];
+  // renut-ultimate (2026-12-14, port 779; rex/trail.h): where this thread's next trail entry goes, or null. Host scratch too.
+  uint32_t* trail = nullptr;
 
   //--- Non-volatile register save/restore --------
   // Layout: r14-r31 (144) | f14-f31 (144) | v14-v31 (288) | v64-v127 (1024)

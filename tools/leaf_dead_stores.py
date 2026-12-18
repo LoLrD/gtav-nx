@@ -583,6 +583,11 @@ def address_taken(gen, image, starts, bodies):
         if os.environ.get('BLUR_LIVE_OUT_LISTS_NAMED', '0') != '1' and (
                 os.path.normcase(os.path.abspath(path)) in (NON_HOOK_LIST, NON_HOOK_LIST_NO_CACHE) or path.endswith('.draft.txt')):
             return []
+        # renut-ultimate (2026-12-14, port 779): the memory predictor's rules name loads, not calls; a function whose first
+        # instruction is such a load, or that a rule's comment names, is not called from here (162 of them with the trail's
+        # rules, 18 before). RENUT_RULE_FILES_NAMED=1: counted again.
+        if os.environ.get('RENUT_RULE_FILES_NAMED', '0') != '1' and os.path.basename(path) in ('prefetch_ahead.txt', 'silent_stores.txt'):
+            return []
         if not NAMES_ALL and os.path.normcase(os.path.abspath(path)) in NATIVE_LISTS:  # ssasr-nx (loads batch M3)
             return []
         try:

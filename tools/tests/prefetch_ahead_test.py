@@ -57,6 +57,105 @@ check('after its own load, in order', L[L.index('\tr11.u64 = REX_LOAD_D_U32(r31.
       L[L.index('\tr9.u64 = REX_LOAD_U32(r10.u32 + r11.u32);') - 1] == '\tREX_PF_ARRAY(r10.u32 + r11.u32, 0x82000008u, 8, 0, 64);' and
       L[L.index('\tr31.u64 = REX_LOAD_D_U32(r31.u32, 1500);') + 1:][:2] == ['\tREX_PF_LINES(r31.u32, 0x82000010u, 1840, -1840);',
                                                                          '\tREX_PF_LIST(r31.u32, 0x82000010u, 1500, 64);'])
+# port 779: a trail in front of its load, also of a float, and of a vector in front of its whole instruction
+VEC = '''DEFINE_REX_FUNC(sub_82000100) {
+\t// lvx128 v5,r0,r11
+\tea = (r11.u32) & ~0xF;
+\tsimde_mm_store_si128((simde__m128i*)ctx.v5.u8, REX_LOAD_VEC(ea));
+\t// lvlx v13,0,r4
+\ttemp.u32 = ctx.r4.u32;
+\tsimde_mm_store_si128((simde__m128i*)ctx.v13.u8, REX_LVLX(temp.u32));
+\t// lwz r9,4(r4)
+\tctx.r9.u64 = REX_LOAD_D_U32(ctx.r4.u32, 4);
+}
+'''
+there = set()
+V = pa.one(VEC, rules('82000100 trail\n82000104 trail\n82000108 trail\n82000108 lines 64\n'), there, False).split('\n')
+check('a trail: vectors and a plain load', there == {0x82000100, 0x82000104, 0x82000108} and
+      V[1] == '\tREX_PF_TRAIL((r11.u32) & ~0xF, 0x82000100u, 0);' and V[2].startswith('\t// lvx128') and
+      V[5] == '\tREX_PF_TRAIL(ctx.r4.u32, 0x82000104u, 0);' and V[6].startswith('\t// lvlx') and
+      V[V.index('\tctx.r9.u64 = REX_LOAD_D_U32(ctx.r4.u32, 4);') - 1:][:3:2] == ['\tREX_PF_TRAIL(ctx.r4.u32 + 4, 0x82000108u, 0);', '\tREX_PF_LINES(ctx.r9.u32, 0x82000108u, 64);'])
+check('and out again', pa.one('\n'.join(V), {}, set(), True) == VEC)
+# port 787: an object's places for the helper: the statement after the load, the table, its numbers, what is refused; and compiled with
+# rex/trail.h, the entry a statement writes is the one the follower reads
+FAN = rules('82000010 fan 0 100 1500\n82000010 trail\n8200000C trail\n82000108 fan -8 64\n')
+fan = pa.one(TEXT, FAN, set(), False)
+check('a fan after its load, a trail in front of it, whichever the rules name first', '\n\tREX_PF_TRAIL(r31.u32 + 1500, 0x82000010u, 0);\n\tr31.u64 = REX_LOAD_D_U32(r31.u32, 1500);\n\tREX_PF_FAN(r31.u32, 0x82000010u, 0, 100, 1500);\n' in fan)
+check('taken out again', pa.one(fan, {}, set(), True) == TEXT)
+B = pa.block(FAN)
+check('the table, by address, and the helper is wanted', '  REX_PF_FAN_AT(0x82000010u, 0, 100, 1500) \\\n  REX_PF_FAN_AT(0x82000108u, -8, 64)\n' in B and 'REX_PF_HAS_TRAIL 1' in B and '#define REX_PF_SITE_82000010(p) REX_PF_FAN((p), 0x82000010u, 0, 100, 1500)\n' in B)
+for name, text in (('16 lines', '82000010 fan ' + ' '.join(str(64 * i) for i in range(16))), ('15 lines that are 16 where the object starts late', '82000010 fan ' + ' '.join(str(64 * i) for i in range(15)) + ' 950'),
+                   ('a place too far away', '82000010 fan 8200'), ('an offset for the L2', '82000010 fan 64f'), ('two at one load', '82000010 fan 0\n82000010 fan 64'),
+                   ('16 fans', '\n'.join('820000%02X fan 0' % (4 * i) for i in range(16)))):
+    with tempfile.TemporaryDirectory() as tmp:
+        open(os.path.join(tmp, 'r.txt'), 'w').write(text + '\n')
+        try:
+            pa.load_rules(os.path.join(tmp, 'r.txt'))
+            check('refused: ' + name, False)
+        except SystemExit:
+            check('refused: ' + name, True)
+with tempfile.TemporaryDirectory() as tmp:
+    table = B[B.index('#define REX_PF_FANS'):]
+    open(os.path.join(tmp, 'f.cpp'), 'w').write('''#include <rex/trail.h>
+#include <array>
+#include <iterator>
+#include <cstdio>
+typedef uint32_t u32;
+''' + table[:table.index('#endif')] + '''
+static constexpr auto rows = [] {
+  constexpr int at[][61] = {
+#define REX_PF_FAN_AT(site, ...) {int(std::size({__VA_ARGS__})), __VA_ARGS__},
+      REX_PF_FANS
+#undef REX_PF_FAN_AT
+  };
+  std::array<rex::trail::Fan, 4 * std::size(at)> r{};
+  for (size_t k = 0; k < std::size(at); ++k)
+    if (!rex::trail::FanRows(&at[k][1], uint32_t(at[k][0]), &r[4 * k])) throw 1;
+  return r;
+}();
+static_assert(rows.size() == 8 && rex_pf_fan_(0x82000010u) == 0 && rex_pf_fan_(0x82000108u) == 1);
+#define ENTRY(p, site) ((u32)(p) >> 6 | (1 + 4 * rex_pf_fan_(site) + ((u32)(p) >> 4 & 3)) << 26)
+int main() {
+  int bad = 0;
+  for (u32 p = 0xA0000000u; p < 0xA0001000u; p += 4) {
+    const u32 e = ENTRY(p, 0x82000010u), f = ENTRY(p, 0x82000108u);
+    bad += e != rex::trail::FanEntry(p, 0) || f != rex::trail::FanEntry(p, 1);
+    const u32 q = p & ~15u;
+    for (const int o : {0, 100, 1500}) {
+      bool there = false;
+      for (int k = 0; k < rows[(e >> 26) - 1].count; ++k) there |= (e & rex::trail::kLine) + u32(rows[(e >> 26) - 1].line[k]) == (q + u32(o)) >> 6;
+      bad += !there;
+    }
+    for (const int o : {-8, 64}) {
+      bool there = false;
+      for (int k = 0; k < rows[(f >> 26) - 1].count; ++k) there |= (f & rex::trail::kLine) + u32(rows[(f >> 26) - 1].line[k]) == (q + u32(o)) >> 6;
+      bad += !there;
+    }
+  }
+  std::printf("%d wrong\\n", bad);
+  return bad != 0;
+}
+''')
+    env = dict(os.environ, PATH=os.path.dirname(CLANG) + ';' + os.environ['PATH'])
+    r = subprocess.run([CLANG, '-std=c++23', '-O2', '-static', '-I', os.path.join(ROOT, 'sdk', 'include'), os.path.join(tmp, 'f.cpp'), '-o', os.path.join(tmp, 'f.exe')], capture_output=True, text=True, env=env)
+    check('the table compiles with rex/trail.h', r.returncode == 0 or print(r.stderr[:2000]))
+    if not r.returncode:
+        r = subprocess.run([os.path.join(tmp, 'f.exe')], capture_output=True, text=True, env=env)
+        check('a statement\'s entry is the follower\'s, and its lines are the object\'s places', r.returncode == 0)
+F = pa.one(TEXT, rules('8200000C trail\n'), set(), False).split('\n')
+check('a trail at a float', F[F.index('\tf0.f64 = double(REX_LOAD_D_F32(r9.u32, 0));') - 1] == '\tREX_PF_TRAIL(r9.u32 + 0, 0x8200000Cu, 0);')
+# --retune: two rules of a kind at one load keep their own numbers, the same load in a copy gets both again, one that is gone goes
+with tempfile.TemporaryDirectory() as tmp:
+    os.makedirs(os.path.join(tmp, 'hot'))
+    two = pa.one(TEXT, rules('82000010 ahead 64\n82000010 ahead 128\n8200000C trail\n'), set(), False)
+    for f in ('x_pch.h', 'x_recomp.0.cpp', os.path.join('hot', 'n_82000000.h')):
+        open(os.path.join(tmp, f), 'w', newline='').write('' if f == 'x_pch.h' else two + (two if 'hot' in f else ''))
+    pa.retune(tmp, rules('82000010 ahead 192\n82000010 ahead 256\n8200000C trail\n'))
+    got = [re.findall(r'REX_PF_(\w+)\([^;]*?, (-?\d+)\);', open(os.path.join(tmp, f)).read()) for f in ('x_recomp.0.cpp', os.path.join('hot', 'n_82000000.h'))]
+    one_ = [('TRAIL', '0'), ('AHEAD', '192'), ('AHEAD', '256')]
+    check('retune: two of a kind at one load', got == [one_, one_ * 2])
+    pa.retune(tmp, rules('82000010 ahead 320\n8200000C trail\n'))
+    check('retune: one of the two gone', re.findall(r'AHEAD\([^;]*?, (-?\d+)\);', open(os.path.join(tmp, 'x_recomp.0.cpp')).read()) == ['320'])
 L2 = pa.one(TEXT.replace('r9.', 'll_r9.'), rules('82000008 lines 64\n'), set(), False)
 check('a load into a loop local', 'REX_PF_LINES(ll_r9.u32, 0x82000008u, 64);' in L2)
 check('a rule at anything but a 32-bit integer load is left out', 0x8200000C not in done and len(done) == 3)

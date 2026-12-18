@@ -20,6 +20,11 @@ game's own: app/src/cpu/hot/prefetch_ahead.txt, a line a rule, by the address of
                                                   frame's) and read back a round later
     <address> logat <visits> <bits> <offset> ...  the same for any plain load, of the addresses it reads: a table's places that
                                                   come in the same order frame after frame
+    <address> trail                               the load's line goes into its thread's trail, and a helper thread on another core
+                                                  asks for what came after it the last time (port 779, sdk/include/rex/trail.h)
+    <address> fan <offset> ...                    the loaded pointer goes into the trail, and the helper asks for these places in the
+                                                  objects that came after it (port 787): an object's lines without a prefetch on
+                                                  the game's own core. At most 15 fans a game, 15 lines each
     <address> path2 <step> <f1> <f2> <offset> ... and so on from there: the pointer at <f2> behind the one at <f1>; path3 too
 
 An offset with an f behind it (2032f) goes into the L2 cache only. The A57 has six line fill buffers for its L1 cache, and
@@ -45,7 +50,8 @@ reaches. It predicts well and loses nothing, but two runs of each build showed n
 are 1 to 2 % apart), so the search tries it only with --logs. docs/memory-predictor.md has the whole story.
 
 A hand native runs in its function's place, and a rule inside that function never would: each rule is there as a macro too,
-REX_PF_SITE_<address>(pointer), for the native to ask for (banjo_hand_natives.h's box test does).
+REX_PF_SITE_<address>(pointer), for the native to ask for (banjo_hand_natives.h's box test does; a fan's macro writes the trail of
+`ctx`, which a native has).
 
 A game without the file gets nothing. CMake RENUT_PREFETCH_AHEAD=OFF compiles the statements out. Runs first in
 tools/post_codegen.py, on the generated functions; idempotent (--restore).
@@ -65,7 +71,10 @@ NOTE = re.compile(r'^\t// [a-z][\w.]*(?: |$)')
 LOAD = re.compile(r'^\t((?:ctx\.|l_|ll_)?r\d+)\.u64 = REX_LOAD(?P<d>_D)?_U32\((?P<args>.+)\);\s*$')
 # Any plain load, for the rules that need its address only.
 FROM = re.compile(r'^\t[^/]*\bREX_LOAD(?P<d>_D)?_[UF](?:8|16|32|64)(?:_R)?\((?P<args>[^()]+(?:\([^()]*\)[^()]*)*)\)')
-OURS = re.compile(r'^\tREX_PF_(?:LINES|AHEAD|LIST|LOG|LOGAT|ARRAY|REL|VIA|PATH2|PATH3)\(.*\);\s*$')
+# A vector's load (lvx, lvlx, lvrx, ...): the statement in front of it that works out its address.
+VECTOR = re.compile(r'^\t// lv\w+ ')
+VECTOR_EA = re.compile(r'^\t(?:ea|temp\.u32) = (?P<ea>.+);\s*$')
+OURS = re.compile(r'^\tREX_PF_(?:LINES|AHEAD|TRAIL|FAN|LIST|LOG|LOGAT|ARRAY|REL|VIA|PATH2|PATH3)\(.*\);\s*$')
 MARKER = '// renut-ultimate: the lines a guest pointer\'s target is about to miss (tools/prefetch_ahead.py, game-code ideas 174-177)\n'
 END = '// (end of tools/prefetch_ahead.py)\n'
 BLOCK = MARKER + '''#if defined(RENUT_PREFETCH_AHEAD)
@@ -231,6 +240,22 @@ template <int VISITS, int BITS, class... O>
   rex_pf_lines_(base, q, off...);
 }
 // The second argument, the rule's address, is for tools/prefetch_ahead.py --retune only.
+// Port 779: an entry of the thread's trail (rex/trail.h), six instructions that nothing waits for. In assembly: the compiler need not
+// think that it writes the game's memory or registers. The ring is aligned to its size, so the pointer's low bits wrap.
+struct PPCContext;
+[[gnu::always_inline]] static inline void rex_pf_trail_([[maybe_unused]] PPCContext& c, [[maybe_unused]] u32 entry) {
+#if defined(__SWITCH__) && defined(__aarch64__)
+  uint64_t p, q;
+  __asm__ __volatile__("ldr %0, [%2, %3]\\n\\tcbz %0, 1f\\n\\tstr %w4, [%0]\\n\\tadd %1, %0, #4\\n\\tbfi %0, %1, #0, #19\\n\\tstr %0, [%2, %3]\\n1:"
+                       : "=&r"(p), "=&r"(q)
+                       : "r"(&c), "i"(__builtin_offsetof(PPCContext, trail)), "r"(entry));
+#elif defined(RENUT_MISS_CENSUS)
+  (void)entry;
+#endif
+}
+#define REX_PF_TRAIL(ea, site, ...) rex_pf_trail_(ctx, (u32)(ea) >> 6)
+// Port 787: an object's entry, rex::trail::FanEntry written out: its line, and above it which fan (its place in REX_PF_FANS) and which of the four rows.
+#define REX_PF_FAN(p, site, ...) rex_pf_trail_(ctx, (u32)(p) >> 6 | (1 + 4 * rex_pf_fan_(site) + ((u32)(p) >> 4 & 3)) << 26)
 #define REX_PF_LINES(p, site, ...) rex_pf_lines_(base, (p), __VA_ARGS__)
 #define REX_PF_AHEAD(ea, site, ...) rex_pf_lines_(base, (u32)(ea), __VA_ARGS__)
 #define REX_PF_LIST(p, site, link, ...) rex_pf_list_(base, (p), (link), __VA_ARGS__)
@@ -244,6 +269,8 @@ template <int VISITS, int BITS, class... O>
 #else
 #define REX_PF_PATH2(ea, site, step, f1, f2, ...) ((void)0)
 #define REX_PF_PATH3(ea, site, step, f1, f2, f3, ...) ((void)0)
+#define REX_PF_TRAIL(ea, site, ...) ((void)0)
+#define REX_PF_FAN(p, site, ...) ((void)0)
 #define REX_PF_LINES(p, site, ...) ((void)0)
 #define REX_PF_AHEAD(ea, site, ...) ((void)0)
 #define REX_PF_LIST(p, site, link, ...) ((void)0)
@@ -283,9 +310,15 @@ def block(rules):
                 sites.append('inline constinit RexPfLog<%d> rex_pf_log_0x%08Xu;\n' % (num[1], at))
     if sites:
         sites = ['#if defined(RENUT_PREFETCH_AHEAD)\n'] + sites + ['#endif\n']
+    fans = [(at, num) for at in sorted(rules) for kind, num in rules[at] if kind == 'fan']
+    if fans:      # (the app gives the helper the table, the statements take their fan's number from it)
+        sites += ['#if defined(RENUT_PREFETCH_AHEAD)\n', '#define REX_PF_FANS \\\n' + ' \\\n'.join('  REX_PF_FAN_AT(0x%08Xu, %s)' % (at, ', '.join(map(str, num))) for at, num in fans) + '\n',
+                  '[[nodiscard]] consteval u32 rex_pf_fan_(u32 at) {\n  u32 n = 0;\n#define REX_PF_FAN_AT(site, ...) if (at == site) return n; ++n;\n  REX_PF_FANS\n#undef REX_PF_FAN_AT\n  throw "no such fan";\n}\n', '#endif\n']
+    if any(kind in ('trail', 'fan') for l in rules.values() for kind, _ in l):      # (the app tells the helper so: rex::trail::GameWrites)
+        sites += ['#if defined(RENUT_PREFETCH_AHEAD)\n', '#define REX_PF_HAS_TRAIL 1\n', '#endif\n']
     for at in sorted(rules):
         for kind, num in rules[at]:
-            if kind not in ('ahead', 'logat', 'array', 'rel', 'via', 'path2', 'path3'):
+            if kind not in IN_FRONT:
                 sites.append('#define REX_PF_SITE_%08X(p) REX_PF_%s((p), 0x%08Xu, %s)\n' % (at, kind.upper(), at, ', '.join(map(spell, num))))
                 break
     return BLOCK[:-len(END)] + ''.join(sites) + END
@@ -305,6 +338,16 @@ def write_pch(gen, text, check=False):
         open(pch, 'w', encoding='utf-8', newline='').write(new)
 
 
+IN_FRONT = ('ahead', 'trail', 'logat', 'array', 'rel', 'via', 'path2', 'path3')
+MOST_FANS = FAN_LINES = 15      # rex/trail.h
+
+
+def fan_fits(offsets):
+    """rex::trail::FanRows: at most 15 lines wherever the object starts in its line, none further than 127 away"""
+    rows = [{(o + 16 * place) // 64 for o in offsets} for place in range(4)]
+    return all(len(r) <= FAN_LINES and min(r) >= -128 and max(r) <= 127 for r in rows)
+
+
 def load_rules(path):
     rules = {}
     for n, raw in enumerate(open(path, encoding='utf-8'), 1):
@@ -313,15 +356,18 @@ def load_rules(path):
             continue
         try:
             at, kind = int(q[0], 16), q[1]
-            own = {'lines': 0, 'ahead': 0, 'list': 1, 'log': 2, 'logat': 2, 'array': 1, 'rel': 1, 'via': 2, 'path2': 3, 'path3': 4}[kind]      # the numbers in front of the offsets
-            num = [number(x, k >= own) for k, x in enumerate(q[2:])]
+            own = {'lines': 0, 'ahead': 0, 'trail': -1, 'fan': 0, 'list': 1, 'log': 2, 'logat': 2, 'array': 1, 'rel': 1, 'via': 2, 'path2': 3, 'path3': 4}[kind]      # the numbers in front of the offsets
+            num = [number(x, k >= own and kind != 'fan') for k, x in enumerate(q[2:])]
             assert len(num) > own
+            assert kind != 'fan' or fan_fits(num) and not any(q == 'fan' for q, _ in rules.get(at, ()))
             assert not kind.startswith('log') or 1 <= num[0] <= 16 and 6 <= num[1] <= 16
             assert not kind.startswith('log') or not any(q.startswith('log') for q, _ in rules.get(at, ()))     # one log an address
             assert all(-65536 < (x[0] if isinstance(x, tuple) else x) < 65536 for x in num)
         except (ValueError, IndexError, KeyError, AssertionError):
             sys.exit(f'prefetch_ahead: {os.path.basename(path)}:{n}: not a rule: {raw.strip()}')
         rules.setdefault(at, []).append((kind, num))
+    if sum(kind == 'fan' for l in rules.values() for kind, _ in l) > MOST_FANS:
+        sys.exit(f'prefetch_ahead: {os.path.basename(path)}: more than {MOST_FANS} fans')
     return rules
 
 
@@ -409,18 +455,18 @@ def relative_file(raw, number, path):
 
 
 def statement(kind, num, reg, ea, at, plus=None):
-    n = ', '.join(spell(x) for x in num)
+    n = ', '.join(spell(x) for x in num) or '0'
     if kind == 'rel':
         return f'\tREX_PF_REL({ea}, {plus[3]}.u32, {plus[2]}, 0x{at:08X}u, {n});'
-    if kind == 'lines':
-        return f'\tREX_PF_LINES({reg}.u32, 0x{at:08X}u, {n});'
+    if kind in ('lines', 'fan'):
+        return f'\tREX_PF_{kind.upper()}({reg}.u32, 0x{at:08X}u, {n});'
     if kind in ('list', 'log'):
         return f'\tREX_PF_{kind.upper()}({reg}.u32, 0x{at:08X}u, {n});'
     return f'\tREX_PF_{kind.upper()}({ea}, 0x{at:08X}u, {n});'
 
 
 def one(text, rules, done, off):
-    out, func, k, pending = [], None, 0, None
+    out, func, k, note = [], None, 0, 0
     sums = {} if off or not any(kind == 'rel' for l in rules.values() for kind, _ in l) else relative([l for l in text.split('\n') if not OURS.match(l)])
     for l in text.split('\n'):
         if OURS.match(l):
@@ -429,17 +475,24 @@ def one(text, rules, done, off):
         if m:
             func, k = int(m.group(1), 16), 0
         elif func is not None and NOTE.match(l):
-            k += 1
+            k, note = k + 1, len(out)
         out.append(l)
         if func is None or off:
             continue
         at = func + 4 * (k - 1)
         if at in rules and at not in done:
-            if all(kind in ('ahead', 'logat') for kind, _ in rules[at]):
+            if all(kind in ('ahead', 'trail', 'logat') for kind, _ in rules[at]):
                 m, reg = FROM.match(l), ''
             else:
                 m = LOAD.match(l)
                 reg = m.group(1) if m else ''
+            if not m and all(kind == 'trail' for kind, _ in rules[at]) and len(out) == note + 2 and VECTOR.match(out[note]):
+                # in front of the whole instruction: the steps that join such loads look for its lines side by side
+                m = VECTOR_EA.match(l)
+                if m:
+                    out.insert(note, statement('trail', [], '', m.group('ea'), at))
+                    done.add(at)
+                continue
             if not m:
                 continue
             args = m.group('args')
@@ -449,9 +502,10 @@ def one(text, rules, done, off):
                 ea = f'{a} + {d}'
             if any(kind == 'rel' for kind, _ in rules[at]) and at not in sums:
                 continue        # no sum there in this code: named at the end, as a rule without a plain load is
-            for kind, num in rules[at]:
+            # (those in front of the load first: after one behind it, `the last line` is not the load any more)
+            for kind, num in sorted(rules[at], key=lambda r: r[0] not in IN_FRONT):
                 new = statement(kind, num, reg, ea, at, sums.get(at))
-                if kind in ('ahead', 'logat', 'array', 'rel', 'via', 'path2', 'path3'):     # in front of the load, which may overwrite its own index (lwzx r9,r9,r11)
+                if kind in IN_FRONT:     # in front of the load, which may overwrite its own index (lwzx r9,r9,r11)
                     out.insert(len(out) - 1, new)
                 else:
                     out.append(new)
@@ -459,7 +513,7 @@ def one(text, rules, done, off):
     return '\n'.join(out)
 
 
-TUNE = re.compile(r'^(\t*REX_PF_(LINES|AHEAD|LIST|LOG|LOGAT|ARRAY|REL|VIA|PATH2|PATH3)\(.*?, 0x([0-9A-F]{8})u, )[^()]*\);\s*$')
+TUNE = re.compile(r'^(\t*REX_PF_(LINES|AHEAD|TRAIL|FAN|LIST|LOG|LOGAT|ARRAY|REL|VIA|PATH2|PATH3)\(.*?, 0x([0-9A-F]{8})u, )[^()]*\);\s*$')
 
 
 def retune(gen, rules):
@@ -470,16 +524,19 @@ def retune(gen, rules):
         old = open(path, encoding='utf-8', newline='').read()
         if 'REX_PF_' not in old:
             continue
-        out = []
+        out, met = [], {}       # met: how many of an address's rules of a kind have had their statement here (two `ahead` stand side by side)
         for l in old.split('\n'):
             m = TUNE.match(l)
             if m:
                 at = int(m.group(3), 16)
                 seen.add(at)
                 num = [n for k, n in rules.get(at, ()) if k.upper() == m.group(2)]
-                if not num:
+                nth = met[at, m.group(2)] = met.get((at, m.group(2)), -1) + 1
+                if nth >= len(num):
                     continue
-                l = m.group(1) + ', '.join(map(spell, num[0])) + ');'
+                l = m.group(1) + (', '.join(map(spell, num[nth])) or '0') + ');'
+            elif met:
+                met = {}
             out.append(l)
         new = '\n'.join(out)
         if new != old:
