@@ -12,10 +12,10 @@ work (the base's form of them came from it).
     python tools/ult_port_sync.py --base <BASE_DIR> [--port <PORT_DIR>] PORTS.json [--dry-run] [--hand PREFIX ...]
     python tools/ult_port_sync.py --base <BASE_DIR> [--port <PORT_DIR>] --range A..B [--dry-run] [--skip N ...]
 
-PORTS.json: [[port number, commit], ...] in the order to apply. --range: the base's "Port N: ..." and "Ports N-M: ..."
-commits in A..B, oldest first (its "docs: port N" commits are docs/ only and skipped anyway); --skip leaves out port
-numbers (a "Ports N-M" commit by its first number). <PORT_DIR> is the current directory by default; the base is only
-read. Writes <PORT_DIR>/out/ult_port_sync.txt (what happened to each file).
+PORTS.json: [[port number, commit], ...] in the order to apply. --range: EVERY base commit in A..B, oldest first, numbered by
+its subject ("Port N", "Ports N-M"; 0 for one without a number): docs-only commits only add skip lines; --skip leaves out
+port numbers. <PORT_DIR> is the
+current directory by default; the base is only read. Writes <PORT_DIR>/out/ult_port_sync.txt (what happened to each file).
 A file with conflicts gets diff3 markers (<<<<<<< ours / ||||||| base before / ======= / >>>>>>> base port N) in place:
 resolve them by hand, then build and test.
 """
@@ -61,14 +61,25 @@ def name_status(base, c):
     return rows
 
 
+def port_number(subject):
+    """The port number a commit's subject names: "Port 906 fix: ...", "Ports 945-947: ...", "Ports 908 and 909: ..." give
+    906, 945 and 908; a commit with none ("Prompts: ...", a docs commit) gives 0."""
+    m = re.match(r'Ports? (\d+)\b', subject)
+    return int(m.group(1)) if m else 0
+
+
 def ports_in_range(base, rng, skip):
+    """Every commit in A..B, oldest first, with its port number (0: none). Every one is taken (the base's multi-port commits,
+    "Ports 945-947", and its fixes without a number were left out before 2026-12-18 and their ports silently missed); a
+    commit that changes only docs, Katamari's files or dist/ only adds "skip" lines. --skip leaves out port numbers."""
     out = git(base, 'log', '--reverse', '--format=%H %s', rng, text=True).stdout
     ports = []
     for line in out.splitlines():
         h, _, subject = line.partition(' ')
-        m = re.match(r'Ports? (\d+)(?:-\d+)?\b', subject)
-        if m and int(m.group(1)) not in skip:
-            ports.append([int(m.group(1)), h])
+        n = port_number(subject)
+        if n and n in skip:
+            continue
+        ports.append([n, h])
     return ports
 
 
@@ -81,7 +92,7 @@ def main():
     ap.add_argument('ports_json', nargs='?')
     ap.add_argument('--base', required=True, help='the ultimate base checkout (read only)')
     ap.add_argument('--port', default=os.getcwd(), help="the game's port checkout (default: the current directory)")
-    ap.add_argument('--range', help='base commits A..B: their "Port N:" and "Ports N-M:" commits, oldest first')
+    ap.add_argument('--range', help='base commits A..B: every one of them, oldest first (numbered by "Port N" / "Ports N-M")')
     ap.add_argument('--skip', type=int, nargs='*', default=[], help='port numbers to leave out (with --range)')
     ap.add_argument('--hand', nargs='*', help='path prefixes the port keeps in its own form (default: the per-XDK files)')
     ap.add_argument('--dry-run', action='store_true')
@@ -94,7 +105,7 @@ def main():
     totals = {'clean': 0, 'conflict': 0, 'copied': 0, 'same': 0, 'hand': 0, 'skipped': 0}
     for n, c in ports:
         for st, path, old in name_status(a.base, c):
-            tag = 'port %d %s' % (n, c[:9])
+            tag = ('port %d %s' % (n, c[:9])) if n else ('commit %s' % c[:9])
             if path.startswith(SKIP_PREFIX):
                 log.append('%s skip (docs / Katamari / dist) %s' % (tag, path))
                 totals['skipped'] += 1
