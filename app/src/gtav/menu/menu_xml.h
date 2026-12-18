@@ -31,7 +31,7 @@ inline constexpr std::array<MenuRow, 8> kMenuRows = {{
 
 inline constexpr std::array<int, 5> kResolutions = {432, 504, 576, 648, 720};
 inline constexpr std::array<int, 3> kDensities = {50, 80, 100};
-inline constexpr std::array<int, 3> kUpscaleFilters = {0, 5, 2};
+inline constexpr std::array<int, 4> kUpscaleFilters = {0, 5, 2, 6};
 
 struct Cvars {
   int resolution, density, gyro_mode, upscale_filter, full_details, lsfg_mode;

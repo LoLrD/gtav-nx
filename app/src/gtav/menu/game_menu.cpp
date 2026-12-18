@@ -86,7 +86,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 20> kLabels = {{
+constexpr std::array<Label, 21> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -100,10 +100,11 @@ constexpr std::array<Label, 20> kLabels = {{
     MakeLabel("GTAVNX_DENSITY_2", "100%", "100%"),
     MakeLabel("GTAVNX_GYRO", "Gyro aiming", "Прицеливание гироскопом"),
     MakeLabel("GTAVNX_GYRO_SENS", "Gyro sensitivity", "Чувствительность гироскопа"),
-    MakeLabel("GTAVNX_FSR", "FSR 1", "FSR 1"),
+    MakeLabel("GTAVNX_FSR", "Upscaling", "Масштабирование"),
     MakeLabel("GTAVNX_FSR_0", "Off", "Выкл."),
-    MakeLabel("GTAVNX_FSR_1", "Lite", "Lite"),
-    MakeLabel("GTAVNX_FSR_2", "Full", "Full"),
+    MakeLabel("GTAVNX_FSR_1", "FSR Lite", "FSR Lite"),
+    MakeLabel("GTAVNX_FSR_2", "FSR Full", "FSR Full"),
+    MakeLabel("GTAVNX_FSR_3", "MAKO", "MAKO"),
     MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
     MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
     MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)"),

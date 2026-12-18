@@ -152,7 +152,7 @@ int ToPref(int row, const Cvars& c) {
     case 1: return NearestStep(int(kDensities.size()), c.density, [](int i) { return double(kDensities[size_t(i)]); });
     case 2: return c.gyro_mode > 0;
     case 3: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
-    case 4: return c.upscale_filter == 2 ? 2 : c.upscale_filter == 5 ? 1 : 0;
+    case 4: return int(std::find(kUpscaleFilters.begin(), kUpscaleFilters.end(), c.upscale_filter) - kUpscaleFilters.begin()) % int(kUpscaleFilters.size());
     case 5: return c.draw_distance >= kFullDistance;
     case 6: return c.full_details != 0;
     default: return c.lsfg_mode > 0;
