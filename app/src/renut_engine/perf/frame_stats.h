@@ -46,7 +46,7 @@ void OnRenderThreadFrame(double busy_ms);
 // thread (Swap's frame pacing, fence waits), for the CPU time to leave out.
 // blur-nx (2026-11-13, #37 of Blur's docs/cpu-near-exact-50-1113.md: the census of the game thread's waits for the
 // renderer): 'source' 0 a fence (BlockOnFence), 1 Swap's frames-ahead limit, 2 the display's refresh; 2026-11-18: 3 the
-// frame limiter's sleep (profiler.cpp's RecordLimiterWait).
+// frame limiter's sleep (profiler.cpp's RecordLimiterWait); 4 the game's own limiter's sleeps (counted on the game thread only).
 void OnGameThreadWait(double ms, int source = 0);
 // The 10 s report's line of those waits (count and ms a second by source), and the window started again.
 std::string WaitReport();

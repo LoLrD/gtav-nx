@@ -125,7 +125,7 @@ struct Hist {
 // One of a window's slowest game frames: what the game thread waited on inside it (OnGameThreadWait's sources, the
 // game thread's own waits only), and the longest render thread and GPU frames reported while it ran.
 struct SlowFrame {
-  double ms = 0.0, at_s = 0.0, wait[4] = {}, render_ms = 0.0, gpu_ms = 0.0;
+  double ms = 0.0, at_s = 0.0, wait[5] = {}, render_ms = 0.0, gpu_ms = 0.0;
 };
 constexpr int kSlowKept = 5;
 
@@ -133,7 +133,7 @@ constexpr int kSlowKept = 5;
 struct FrameSample {
   float frame_ms = 0.0f;
   float cpu_active_ms = 0.0f;
-  float wait_ms[4] = {};
+  float wait_ms[5] = {};
   float render_ms = 0.0f;
   float gpu_ms = 0.0f;
 };
@@ -151,15 +151,15 @@ struct State {
   int gpu_n = 0, render_n = 0;
   // blur-nx (2026-11-13, #37's census): by source (OnGameThreadWait), since the last WaitReport. 2026-11-18: a fourth,
   // the frame limiter's sleep (profiler.cpp's RecordLimiterWait), which had been counted as a fence.
-  double source_ms[4] = {};
-  uint64_t source_n[4] = {};
+  double source_ms[5] = {};
+  uint64_t source_n[5] = {};
   Clock::time_point report_start = Clock::now();
   // blur-nx (2026-11-18, the frame pacing): the window's histograms and slowest frames (PacingReport starts them
   // again), the running frame's waits and longest render thread and GPU frames, the game thread (the one at Swap).
   Hist game, render, gpu;
   SlowFrame slow[kSlowKept];
   int slow_n = 0;
-  double frame_wait[4] = {}, frame_render = 0.0, frame_gpu = 0.0;
+  double frame_wait[5] = {}, frame_render = 0.0, frame_gpu = 0.0;
   double other_wait_ms = 0.0;  // waits reported by other threads (a fence a worker waited for)
   uint64_t other_wait_n = 0;
   std::thread::id game_thread{};
@@ -215,9 +215,10 @@ void OnGameFrame() {
     {
       FrameSample fs;
       fs.frame_ms = float(ms);
-      const double wait_total = s.frame_wait[0] + s.frame_wait[1] + s.frame_wait[2] + s.frame_wait[3];
+      const double wait_total =
+          s.frame_wait[0] + s.frame_wait[1] + s.frame_wait[2] + s.frame_wait[3] + s.frame_wait[4];
       fs.cpu_active_ms = float(std::max(0.0, ms - wait_total));
-      for (int i = 0; i < 4; ++i) fs.wait_ms[i] = float(s.frame_wait[i]);
+      for (int i = 0; i < 5; ++i) fs.wait_ms[i] = float(s.frame_wait[i]);
       fs.render_ms = float(s.frame_render);
       fs.gpu_ms = float(s.frame_gpu);
       s.pacing_ring[s.pacing_head] = fs;
@@ -228,7 +229,7 @@ void OnGameFrame() {
       SlowFrame f;
       f.ms = ms;
       f.at_s = std::chrono::duration<double>(now - s.first_frame).count();
-      std::copy(s.frame_wait, s.frame_wait + 4, f.wait);
+      std::copy(s.frame_wait, s.frame_wait + 5, f.wait);
       f.render_ms = s.frame_render;
       f.gpu_ms = s.frame_gpu;
       int i = std::min(s.slow_n, kSlowKept - 1);
@@ -246,7 +247,7 @@ void OnGameFrame() {
   s.last_frame_tick = now_tick;
 #endif
   s.game_thread = std::this_thread::get_id();
-  std::fill(s.frame_wait, s.frame_wait + 4, 0.0);
+  std::fill(s.frame_wait, s.frame_wait + 5, 0.0);
   s.frame_render = s.frame_gpu = 0.0;
   const double window = std::chrono::duration<double>(now - s.window_start).count();
   if (window >= 1.0 && s.window_frames) {
@@ -302,6 +303,15 @@ void OnRenderThreadFrame(double busy_ms) {
 void OnGameThreadWait(double ms, int source) {
   State& s = S();
   std::lock_guard lock(s.mutex);
+  if (source == 4) {
+    if (std::this_thread::get_id() != s.game_thread)
+      return;
+    s.wait_sum += ms;
+    s.source_ms[4] += ms;
+    ++s.source_n[4];
+    s.frame_wait[4] += ms;
+    return;
+  }
   s.wait_sum += ms;
   if (source >= 0 && source < 4) {  // blur-nx (2026-11-13, #37's census; 2026-11-18: 4, the limiter)
     s.source_ms[source] += ms;
@@ -324,11 +334,13 @@ std::string WaitReport() {
   const double seconds = std::max(1e-3, std::chrono::duration<double>(now - s.report_start).count());
   std::string out = fmt::format(
       "game thread's waits for the renderer per second (#37's census): fences {:.0f} ({:.1f} ms), Swap's frames-ahead "
-      "limit {:.0f} ({:.1f} ms), the display's refresh {:.0f} ({:.1f} ms), the frame limiter {:.0f} ({:.1f} ms)",
+      "limit {:.0f} ({:.1f} ms), the display's refresh {:.0f} ({:.1f} ms), the frame limiter {:.0f} ({:.1f} ms), the "
+      "game's own limiter {:.0f} ({:.1f} ms)",
       double(s.source_n[0]) / seconds, s.source_ms[0] / seconds, double(s.source_n[1]) / seconds,
       s.source_ms[1] / seconds, double(s.source_n[2]) / seconds, s.source_ms[2] / seconds,
-      double(s.source_n[3]) / seconds, s.source_ms[3] / seconds);
-  for (int i = 0; i < 4; ++i) {
+      double(s.source_n[3]) / seconds, s.source_ms[3] / seconds, double(s.source_n[4]) / seconds,
+      s.source_ms[4] / seconds);
+  for (int i = 0; i < 5; ++i) {
     s.source_ms[i] = 0.0;
     s.source_n[i] = 0;
   }
@@ -356,11 +368,12 @@ std::string PacingReport() {
       s.render.Percentile(0.99), s.render.worst, s.render.n, s.gpu.n ? s.gpu.sum / s.gpu.n : 0.0, s.gpu.Percentile(0.99),
       s.gpu.worst, s.gpu.n, s.other_wait_n, s.other_wait_ms);
   out += "\n[renut] frame pacing's slowest frames (ms at the race's second: the game thread's waits for fences / Swap's "
-         "frames-ahead limit / the display / the limiter; the longest render thread and GPU frames reported in it):";
+         "frames-ahead limit / the display / the limiter / the game's own limiter; the longest render thread and GPU "
+         "frames reported in it):";
   for (int i = 0; i < s.slow_n; ++i) {
     const SlowFrame &f = s.slow[i];
-    out += fmt::format(" {:.1f} at {:.1f} s (waits {:.1f} / {:.1f} / {:.1f} / {:.1f}; render {:.1f}, GPU {:.1f});", f.ms,
-                       f.at_s, f.wait[0], f.wait[1], f.wait[2], f.wait[3], f.render_ms, f.gpu_ms);
+    out += fmt::format(" {:.1f} at {:.1f} s (waits {:.1f} / {:.1f} / {:.1f} / {:.1f} / {:.1f}; render {:.1f}, GPU {:.1f});",
+                       f.ms, f.at_s, f.wait[0], f.wait[1], f.wait[2], f.wait[3], f.wait[4], f.render_ms, f.gpu_ms);
   }
   out += fmt::format("\n[renut] frame pacing's bins (a quarter ms each, bin:count): game {}; render {}; gpu {}",
                      g.Bins(), s.render.Bins(), s.gpu.Bins());

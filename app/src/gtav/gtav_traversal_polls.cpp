@@ -1,4 +1,5 @@
 #include "gtav_thread_roles.h"
+#include "gtav_work_budgets.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -350,12 +351,16 @@ REX_HOOK_RAW(sub_832163E8) {
 }
 
 REX_HOOK_RAW(sub_832163F0) {
-  if (!On())
+  if (!On() && !gtav::t_frame_tick)
     return __imp__sub_832163F0(ctx, base);
   const uintptr_t at = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
   const int longer = ctx.r3.u32 ? 1 : 0;
   const Clock::time_point from = Clock::now();
   __imp__sub_832163F0(ctx, base);
+  if (gtav::t_frame_tick)
+    gtav::t_frame_tick_sleep_ms += std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+  if (!On())
+    return;
   Add(g_polls.sleeps[Who()][longer], from);
   if (Who() == 0 && !longer && t_site == kElsewhere)
     NoteCaller(at, from);

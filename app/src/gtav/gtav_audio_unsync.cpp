@@ -2,6 +2,7 @@
 #include "gtav_thread_roles.h"
 #include "gtav_work_budgets.h"
 #include "menu/game_menu.h"
+#include "renut_engine/perf/frame_stats.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -19,6 +20,11 @@ namespace {
 constexpr uint32_t kAudioSyncTimedOut = 0x83D0D4CD;
 }  // namespace
 
+namespace gtav {
+thread_local bool t_frame_tick = false;
+thread_local double t_frame_tick_sleep_ms = 0.0;
+}  // namespace gtav
+
 REX_EXTERN(__imp__sub_827B5878);
 REX_HOOK_RAW(sub_827B5878) {
   if (REXCVAR_GET(gtav_audio_unsync_at_30)) base[kAudioSyncTimedOut] = 1;
@@ -28,5 +34,10 @@ REX_HOOK_RAW(sub_827B5878) {
 #if REX_PLATFORM_SWITCH
   gtav::UpdateGyroPause(base);
 #endif
+  gtav::t_frame_tick = true;
+  gtav::t_frame_tick_sleep_ms = 0.0;
   __imp__sub_827B5878(ctx, base);
+  gtav::t_frame_tick = false;
+  if (gtav::t_frame_tick_sleep_ms > 0.0)
+    renut::frame_stats::OnGameThreadWait(gtav::t_frame_tick_sleep_ms, 4);
 }
