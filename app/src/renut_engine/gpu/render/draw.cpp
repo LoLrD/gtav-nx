@@ -7529,7 +7529,7 @@ struct alignas(64) GeometryObject {
 static_assert(sizeof(GeometryAnswer) == 64 && sizeof(GeometryObject) == 192);
 extern uint64_t g_evict_last_frame;  // sasrt-nx (2026-12-03): EvictForRoomLocked's last pass (WholeStreamCopy reads it)
 bool DrawLogFrameLocked(uint64_t frame);  // below (port 608: the draw log's sampled textures)
-static bool GuestBytesReadable(const u8 *p, size_t len, bool memo);  // below (port 913: the fetch lead)
+static bool GuestBytesReadable(const u8 *p, size_t len);  // below (port 913: the fetch lead)
 namespace {
 // banjo-nx (2026-10-28, the heap): 32,768 (65,536): the d4 console run made 1,648 in twelve minutes of title and city,
 // and static tables come out of the heap a loader gives the NRO; the geometry objects below took the room.
@@ -13094,7 +13094,7 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
       static const bool lead_guard = REXCVAR_GET(renut_fetch_lead_guard);
       if (guest >= kFetchLeadBytes && c.size + kFetchLeadBytes <= kMaxFetchCopyBytes &&
           (!lead_guard || (guest & 0xFFFu) >= kFetchLeadBytes ||
-           GuestBytesReadable(c.src - kFetchLeadBytes, kFetchLeadBytes, true))) {
+           GuestBytesReadable(c.src - kFetchLeadBytes, kFetchLeadBytes))) {
         c.src -= kFetchLeadBytes;
         c.size += kFetchLeadBytes;
         c.lead = kFetchLeadBytes;
