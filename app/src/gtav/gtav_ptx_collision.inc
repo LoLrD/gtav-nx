@@ -105,6 +105,71 @@ bool SegmentHits(uint8_t* base, simde__m128 s, simde__m128 dir, simde__m128 p, s
   return !AllLanes(simde_mm_cmpgt_ps(simde_mm_add_ps(u2, v2b), adet2));
 }
 
+
+bool SphereMiss(uint8_t* base, simde__m128 p, uint32_t poly, uint32_t count, simde__m128 n, simde__m128 radius,
+                uint32_t constants) {
+  const simde__m128 zero = simde_mm_setzero_ps();
+  const simde__m128 dist = simde_mm_dp_ps(n, simde_mm_sub_ps(p, GuestVec(base, poly)), 0xEF);
+  const simde__m128 away =
+      simde_mm_castsi128_ps(simde_mm_andnot_si128(simde_mm_set1_epi32(int(0x80000000u)), simde_mm_castps_si128(dist)));
+  if (AllLanes(simde_mm_cmpgt_ps(away, radius))) return true;
+  const simde__m128 n9c = GTAV_PTX_SWIZZLE(n, 0x9C);
+  const simde__m128 n78 = GTAV_PTX_SWIZZLE(n, 0x78);
+  int32_t sides[4] = {0, 0, 0, 0};
+  bool inside = true;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t j = (i + 1) % count;
+    const simde__m128 vi = GuestVec(base, poly + i * 16);
+    const simde__m128 vj = GuestVec(base, poly + j * 16);
+    const simde__m128 rel = simde_mm_sub_ps(p, vi);
+    const simde__m128 edge = simde_mm_sub_ps(vj, vi);
+    const simde__m128 cross =
+        REX_VNMSUBFP(GTAV_PTX_SWIZZLE(edge, 0x9C), n78, simde_mm_mul_ps(n9c, GTAV_PTX_SWIZZLE(edge, 0x78)));
+    sides[i] = 0;
+    if (AllLanes(simde_mm_cmpge_ps(simde_mm_dp_ps(cross, rel, 0xEF), zero))) {
+      sides[i] = 1;
+      continue;
+    }
+    inside = false;
+    if (AllLanes(simde_mm_cmpgt_ps(zero, simde_mm_dp_ps(edge, rel, 0xEF)))) {
+      sides[i] = -1;
+      continue;
+    }
+    const simde__m128 relj = simde_mm_sub_ps(p, vj);
+    if (AllLanes(simde_mm_cmpgt_ps(simde_mm_dp_ps(edge, relj, 0xEF), zero))) {
+      sides[i] = -2;
+      continue;
+    }
+    if (AllLanes(simde_mm_cmpge_ps(zero, simde_mm_dp_ps(n, rel, 0xEF)))) continue;
+    const simde__m128 length2 = simde_mm_dp_ps(edge, edge, 0xEF);
+    const simde__m128 one = simde_mm_set1_ps(1.0f);
+    const simde__m128 a = simde_mm_dp_ps(rel, rel, 0xEF);
+    const simde__m128 b = simde_mm_dp_ps(relj, relj, 0xEF);
+    const simde__m128 r2 = simde_mm_mul_ps(radius, radius);
+    const simde__m128 two = rex::ppc::simde_mm_cvtepu32_ps_(simde_mm_set1_epi32(2));
+    const simde__m128 quarter = simde_mm_castsi128_ps(REX_LOAD_SPLAT(constants - 0x7E77Cu));
+    simde__m128 inv = REX_VREFP(length2);
+    const simde__m128 diff = simde_mm_sub_ps(a, b);
+    const simde__m128 sum = simde_mm_add_ps(a, b);
+    const simde__m128 corr = REX_VNMSUBFP(length2, inv, one);
+    const simde__m128 diff2 = simde_mm_mul_ps(diff, diff);
+    const simde__m128 twice = simde_mm_mul_ps(two, sum);
+    inv = REX_VMADDFP(inv, corr, inv);
+    const simde__m128 base2 = simde_mm_sub_ps(twice, length2);
+    const simde__m128 skew = simde_mm_mul_ps(diff2, inv);
+    const simde__m128 square = simde_mm_mul_ps(quarter, simde_mm_sub_ps(base2, skew));
+    return AllLanes(simde_mm_cmpgt_ps(square, r2));
+  }
+  if (inside) return false;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t j = (i + 1) % count;
+    const bool corner = sides[i] == -2 ? sides[i] != sides[j] : (sides[j] == -1 && sides[i] != sides[j]);
+    if (!corner) continue;
+    const simde__m128 rel = simde_mm_sub_ps(p, GuestVec(base, poly + j * 16));
+    return AllLanes(simde_mm_cmpgt_ps(simde_mm_dp_ps(rel, rel, 0xEF), simde_mm_mul_ps(radius, radius)));
+  }
+  return true;
+}
 }  // namespace
 
 bool NoHit(PPCContext& ctx, uint8_t* base, uint32_t constants) {
@@ -160,14 +225,11 @@ bool NoHit(PPCContext& ctx, uint8_t* base, uint32_t constants) {
     const simde__m128i w2 = simde_mm_shuffle_epi32(simde_mm_castps_si128(v2), 0x0);
     const simde__m128 n = simde_mm_castsi128_ps(simde_mm_unpackhi_epi32(w1, simde_mm_unpackhi_epi32(w2, w0)));
     if (AllLanes(simde_mm_cmpge_ps(simde_mm_dp_ps(heading, n, 0xEF), zero))) continue;
+    const bool quad = (uint32_t(REX_LOAD_D_U32(poly, 60)) & 0x100u) != 0;
     if (!swept) {
-      const simde__m128 dist = simde_mm_dp_ps(n, simde_mm_sub_ps(newp, v0), 0xEF);
-      const simde__m128 away =
-          simde_mm_castsi128_ps(simde_mm_andnot_si128(simde_mm_set1_epi32(int(0x80000000u)), simde_mm_castps_si128(dist)));
-      if (AllLanes(simde_mm_cmpgt_ps(away, radius))) continue;
+      if (SphereMiss(base, newp, poly, quad ? 4 : 3, n, radius, constants)) continue;
       return false;
     }
-    const bool quad = (uint32_t(REX_LOAD_D_U32(poly, 60)) & 0x100u) != 0;
     if (SegmentHits(base, oldp, unit, lead, n, v0, v1, v2, quad, poly, eps)) return false;
   }
   return true;
@@ -189,12 +251,8 @@ bool PolygonMiss(PPCContext& ctx, uint8_t* base, uint32_t constants) {
   const simde__m128i w2 = simde_mm_shuffle_epi32(simde_mm_castps_si128(v2), 0x0);
   const simde__m128 n = simde_mm_castsi128_ps(simde_mm_unpackhi_epi32(w1, simde_mm_unpackhi_epi32(w2, w0)));
   if (AllLanes(simde_mm_cmpge_ps(simde_mm_dp_ps(heading, n, 0xEF), simde_mm_setzero_ps()))) return true;
-  if ((ctx.r7.u32 & 0xFF) == 0) {
-    const simde__m128 dist = simde_mm_dp_ps(n, simde_mm_sub_ps(newp, v0), 0xEF);
-    const simde__m128 away =
-        simde_mm_castsi128_ps(simde_mm_andnot_si128(simde_mm_set1_epi32(int(0x80000000u)), simde_mm_castps_si128(dist)));
-    return AllLanes(simde_mm_cmpgt_ps(away, radius));
-  }
+  const bool quad = (uint32_t(REX_LOAD_D_U32(poly, 60)) & 0x100u) != 0;
+  if ((ctx.r7.u32 & 0xFF) == 0) return SphereMiss(base, newp, poly, quad ? 4 : 3, n, radius, constants);
   const simde__m128 half = REX_VCFUX_N(simde_mm_set1_epi32(1), 1);
   const simde__m128 moved = simde_mm_sub_ps(newp, oldp);
   const simde__m128 unit = simde_mm_mul_ps(moved, Refined(simde_mm_dp_ps(moved, moved, 0xEF), half));
@@ -204,7 +262,6 @@ bool PolygonMiss(PPCContext& ctx, uint8_t* base, uint32_t constants) {
       simde_mm_castsi128_ps(REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(ea & ~0xFu)),
                                               &VectorMaskL[(ea & 0xF) * 16])),
       0xFF);
-  const bool quad = (uint32_t(REX_LOAD_D_U32(poly, 60)) & 0x100u) != 0;
   return !SegmentHits(base, oldp, unit, lead, n, v0, v1, v2, quad, poly, eps);
 }
 
