@@ -77,6 +77,10 @@ REXCVAR_DEFINE_BOOL(nier_resolve_dest_levels, true, "Renut",
                     "into a level lands in it (with banjo_renut_host_mips off; nier-nx). false: one level, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(renut_border_w_to_max, false, "Renut",
+                    "A fetch constant's ForceBCWToMax bit (dword 5 bit 2, D3DSAMP_WHITEBORDERCOLORW) makes the transparent "
+                    "black border opaque black, as the Xbox 360 does (rexglue-sdk c05aad10). false: the bit is not read")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(renut_static_linear_textures, true, "Renut",
                     "A linear (CPU-written) texture whose whole guest data hashed the same at 60 checks in a row is "
                     "checked by its sampled hash (its ends and eight spans) each frame and by its whole hash every "
@@ -4575,12 +4579,21 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
     }
   }
   // BorderColor stores 0 for a zero colour and 1 (white) for any other.
+  static const bool border_w_to_max = REXCVAR_GET(renut_border_w_to_max);
+  const bool force_w = ((fetch.dword[5] >> 2) & 1u) != 0;
+  if (force_w && fetch.BorderColor() == 0) {
+    static uint32_t seen = 0;
+    if (seen++ < 4)
+      RGPU_INFO("[renut] sampler with a transparent black border and ForceBCWToMax: {} (renut_border_w_to_max)",
+                border_w_to_max ? "opaque black" : "left transparent");
+  }
   switch (fetch.BorderColor()) {
   case 1:
     desc.borderColor = plume::RenderBorderColor::OPAQUE_WHITE;
     break;
   case 0:
-    desc.borderColor = plume::RenderBorderColor::TRANSPARENT_BLACK;
+    desc.borderColor = border_w_to_max && force_w ? plume::RenderBorderColor::OPAQUE_BLACK
+                                                  : plume::RenderBorderColor::TRANSPARENT_BLACK;
     break;
   default:
     desc.borderColor = plume::RenderBorderColor::OPAQUE_BLACK;
