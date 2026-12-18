@@ -1,7 +1,6 @@
 #include "gtav_thread_roles.h"
 
 #include <rex/cvar.h>
-#include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/system/xobject.h>
@@ -18,7 +17,6 @@
 
 #if REX_PLATFORM_SWITCH
 #include <pthread.h>
-#include <switch.h>
 #include <threading_switch.h>
 #endif
 
@@ -40,10 +38,6 @@ REXCVAR_DEFINE_INT32(gtav_thread_render_priority, 0x39, "GTAV",
                      "Switch priority of the game's render thread (the one running sub_83586920; the game puts it at "
                      "its main thread's real-time priority at times)")
     .range(0x1C, 0x3B);
-REXCVAR_DEFINE_INT32(gtav_thread_particle_priority, 0, "GTAV",
-                     "Switch priority of the game's particle update thread, and of any game thread while it runs one of "
-                     "the particle update jobs that thread hands out; 0: their role's")
-    .range(0, 0x3B);
 REXCVAR_DEFINE_BOOL(gtav_thread_waited_raise, false, "GTAV",
                     "The game threads that run the jobs its main thread polls for (scene jobs sub_835A20E0, scene "
                     "traversal jobs sub_835A0950 and the traversal results they publish, sub_83587E50) get "
@@ -55,9 +49,8 @@ namespace {
 constexpr int kBasePriority = 0x3B;
 constexpr int32_t kTimeCritical = 16;
 constexpr uint32_t kRenderFunction = 0x83586920;
-constexpr uint32_t kParticleFunction = 0x82EEA5B0;
 
-enum class Role : uint8_t { kOther, kMain, kJob, kAudio, kRender, kParticles };
+enum class Role : uint8_t { kOther, kMain, kJob, kAudio, kRender };
 
 const char* RoleName(Role role) {
   switch (role) {
@@ -65,7 +58,6 @@ const char* RoleName(Role role) {
     case Role::kJob: return "job";
     case Role::kAudio: return "audio";
     case Role::kRender: return "render";
-    case Role::kParticles: return "particles";
     default: return "other";
   }
 }
@@ -95,7 +87,6 @@ uint32_t Load32(const uint8_t* base, uint32_t address) {
 Role RoleOf(bool main_thread, uint32_t function, int32_t peak) {
   if (main_thread) return Role::kMain;
   if (function == kRenderFunction) return Role::kRender;
-  if (function == kParticleFunction) return Role::kParticles;
   if (peak == kTimeCritical) return Role::kAudio;
   if (peak >= 1 && peak < kTimeCritical) return Role::kJob;
   return Role::kOther;
@@ -110,9 +101,6 @@ int Wanted(Role role, bool waited) {
     case Role::kJob: return REXCVAR_GET(gtav_thread_job_priority);
     case Role::kAudio: return REXCVAR_GET(gtav_thread_audio_priority);
     case Role::kRender: return REXCVAR_GET(gtav_thread_render_priority);
-    case Role::kParticles:
-      return REXCVAR_GET(gtav_thread_particle_priority) > 0 ? REXCVAR_GET(gtav_thread_particle_priority)
-                                                             : REXCVAR_GET(gtav_thread_job_priority);
     default: return kBasePriority;
   }
 }
@@ -198,19 +186,3 @@ void TickThreadRoles() {
 }
 
 }  // namespace gtav
-
-REX_EXTERN(__imp__sub_8319E308);
-
-REX_HOOK_RAW(sub_8319E308) {
-#if REX_PLATFORM_SWITCH
-  const int want = REXCVAR_GET(gtav_thread_particle_priority);
-  s32 before = 0;
-  if (want > 0 && R_SUCCEEDED(svcGetThreadPriority(&before, CUR_THREAD_HANDLE)) && before > want) {
-    svcSetThreadPriority(CUR_THREAD_HANDLE, want);
-    __imp__sub_8319E308(ctx, base);
-    svcSetThreadPriority(CUR_THREAD_HANDLE, before);
-    return;
-  }
-#endif
-  __imp__sub_8319E308(ctx, base);
-}
