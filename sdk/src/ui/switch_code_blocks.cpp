@@ -148,6 +148,15 @@ const u32 kStub[] = {
 
 char g_status[320] = "[code blocks] did not run";  // (ssasr-nx L24: 220 -> 320, the data's part)
 
+// Port 935 (mua2-nx d16a208d, 2026-12-14, the quit-to-main-menu crash; Atmosphere's report 01797208966: hbl + 0x4044, 2347-0024, its
+// svcUnmapProcessCodeMemory of the old NRO's text): port 205's relaunch returns to hbloader, which unmaps the text from
+// the loader's copy, so the swap made here has to be undone first (RexCodeBlocksRestore). What it needs is kept here.
+Handle g_swap_proc = INVALID_HANDLE;
+Args g_swap = {};      // the swap as it was made (va, the loader's copy, the aligned copy, size, permission)
+int g_swap_data = -1;  // the segment of the data and bss (copied back before the swap back), or -1
+bool g_swapped = false;
+void* g_back_page = nullptr;  // the stub's page for the swap back, set aside at start (Restore allocates nothing)
+
 struct CodePage {
   void* heap;
   void* va;
@@ -371,6 +380,16 @@ void Apply(Handle proc, bool with_data) {
   const u32 rc = reinterpret_cast<u32 (*)(Args*)>(stub.va)(&a);
   UnmapCodePage(proc, stub);
   if (rc != 0) return skip("the kernel refused the swap", rc);
+  g_swap_proc = proc;
+  g_swap = a;
+  g_swap_data = with_data ? static_cast<int>(a.count) - 1 : -1;
+  g_swapped = true;
+  g_back_page = memalign(kPage, kPage);
+  if (g_back_page) {
+    memset(g_back_page, 0, kPage);
+    memcpy(g_back_page, kStub, sizeof(kStub));
+    armDCacheFlush(g_back_page, kPage);
+  }
   snprintf(g_status, sizeof(g_status),
            "[code blocks] text %llu KB and read-only data %llu KB%s now on a copy in line with 2 MB blocks: room for %llu and "
            "%llu blocks%s (0x%llX, copy 0x%llX)",
@@ -406,5 +425,51 @@ __attribute__((constructor(101))) void RexCodeBlocksInit() {
 }  // namespace
 
 extern "C" const char* RexCodeBlocksStatus(void) { return g_status; }
+
+/*
+ * Port 935 (mua2-nx d16a208d, 2026-12-14): the swap undone, for an exit that returns to hbloader (port 205's relaunch, xam_info.cpp).
+ * hbloader unmaps the NRO's segments from its own copy at the start of the heap and aborts (2347-0024, the text) when
+ * they are mapped from another one. Each segment goes back to the loader's copy through the same stub, the data and bss
+ * first copied back there (the loader's pages are plain heap again since the swap: read and write). Run with the guest
+ * threads paused, right before the exit: nothing is allocated and no global written between the data's copy and the
+ * swap. 0: done (or nothing to undo); otherwise the kernel's result, and the segments stay where they were.
+ */
+extern "C" unsigned int RexCodeBlocksRestore(void) {
+  if (!g_swapped) return 0;
+  const u64 sp = reinterpret_cast<u64>(__builtin_frame_address(0));
+  if (g_swap_data >= 0) {
+    const Segment& d = g_swap.seg[g_swap_data];
+    if (sp >= d.va && sp < d.va + d.size) return 1;  // the stack in the data: never (a thread's stack is on the heap)
+  }
+  // (2026-12-14, second pass) the other threads are paused by now, one perhaps inside malloc: the stub's page was set
+  // aside at start, and it is mapped here without an allocation (and never freed: the loader takes the heap back).
+  if (!g_back_page) return 2;
+  virtmemLock();
+  void* stub_va = virtmemFindCodeMemory(kPage, kPage);
+  Result map_rc = stub_va ? svcMapProcessCodeMemory(g_swap_proc, reinterpret_cast<u64>(stub_va),
+                                                    reinterpret_cast<u64>(g_back_page), kPage)
+                          : 1;
+  virtmemUnlock();
+  if (R_FAILED(map_rc)) return 3;
+  if (R_FAILED(svcSetProcessMemoryPermission(g_swap_proc, reinterpret_cast<u64>(stub_va), kPage, Perm_Rx))) {
+    svcUnmapProcessCodeMemory(g_swap_proc, reinterpret_cast<u64>(stub_va), reinterpret_cast<u64>(g_back_page), kPage);
+    return 4;
+  }
+  Args back = g_swap;
+  for (u32 i = 0; i < back.count; ++i) {
+    back.seg[i].old_src = g_swap.seg[i].new_src;  // mapped from the aligned copy now
+    back.seg[i].new_src = g_swap.seg[i].old_src;  // back to the loader's
+  }
+  if (g_swap_data >= 0) {
+    const Segment& d = g_swap.seg[g_swap_data];
+    // The last thing before the swap back: the data as the code has it, into the loader's pages.
+    memcpy(reinterpret_cast<void*>(d.old_src), reinterpret_cast<const void*>(d.va), d.size);
+    armDCacheFlush(reinterpret_cast<void*>(d.old_src), d.size);
+  }
+  const u32 rc = reinterpret_cast<u32 (*)(Args*)>(stub_va)(&back);
+  svcUnmapProcessCodeMemory(g_swap_proc, reinterpret_cast<u64>(stub_va), reinterpret_cast<u64>(g_back_page), kPage);
+  if (rc == 0) g_swapped = false;
+  return rc;
+}
 
 #endif  // __SWITCH__

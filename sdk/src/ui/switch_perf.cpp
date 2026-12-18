@@ -2329,4 +2329,23 @@ void RexSwitchPerfSetThreadName(u32 handle, const char* name) {
   }
 }
 
+/*
+ * Port 935 (mua2-nx d16a208d, 2026-12-14, the second quit-to-main-menu crash; Atmosphere's report 01797272591: an Instruction Abort at
+ * renut + 0x0 of the reloaded NRO, 25 threads alive): port 205's relaunch paused the guest threads only, and the host's
+ * (renderer, audio, log writer, workers, this profiler) ran on while hbloader unmapped the NRO and mapped it again.
+ * Every thread created through threadCreate is in g_slots (the main thread too), plus this profiler's own: each one
+ * but the caller is paused. No lock is taken and nothing allocated (a paused thread may hold the allocator's lock).
+ * Returns how many were paused.
+ */
+unsigned int RexSwitchPauseOtherThreads(void) {
+  const Handle self = threadGetCurHandle();
+  unsigned int paused = 0;
+  const auto pause = [&](Handle h) {
+    if (h && h != self && R_SUCCEEDED(svcSetThreadActivity(h, ThreadActivity_Paused))) ++paused;
+  };
+  pause(g_thread.handle);
+  for (auto& s : g_slots) pause(s.handle.load(std::memory_order_relaxed));
+  return paused;
+}
+
 }  // extern "C"

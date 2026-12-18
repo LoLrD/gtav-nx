@@ -40,9 +40,23 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_float_depth_unorm24, false, "Banjo/Renut",
                     "lost: precision near the near plane of a non-reversed depth). false: 32-bit float, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Port 921 (evil_within-nx dbd9f88a, 2d6dd2be): off, not what the other games need.
+REXCVAR_DEFINE_BOOL(renut_format_565_xenos, false, "Banjo/Renut",
+                    "evil_within-nx (closer to the Xbox 360 for shaders that undo the expansion; costs memory): an unsigned "
+                    "5:6:5 texture is expanded at upload to RGBA16 UNORM with the Xenos' values (5 bits: v * 33 / 1024, 6 "
+                    "bits: v * 65 / 4096, the top value exactly 1.0) instead of the GPU's own RGB565 or RGBA8 (id Tech 5's "
+                    "shaders invert the 360's expansion with 31.03 and 63.02 before a floor). 4x the memory of RGB565, "
+                    "the CPU converts the texels. false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace renut::gpu {
 
 namespace {
+// Port 921: renut_format_565_xenos, read once.
+bool Format565Xenos() {
+  static const bool on = REXCVAR_GET(renut_format_565_xenos);
+  return on;
+}
 // Port 145: banjo_deko3d_native_16bit, read once.
 bool Native16Bit() {
   static const bool on = IsDeko3D() && REXCVAR_GET(banjo_deko3d_native_16bit);
@@ -123,9 +137,17 @@ plume::RenderFormat ColorTargetFormat(GpuColorFormat format) {
                                                   : plume::RenderFormat::R16G16B16A16_FLOAT;
   // sasrt-nx (2026-10-20, sasrt_renut_fixed16_float): Xenos' 16-bit fixed-point targets span -32..32; FP16 holds that
   // range, SNORM clipped it at 1.
+  // mua2-nx (2026-12-13, mua2_fixed16_fp32; port 938): FP32 holds every console value of those targets; FP16 rounded MUA2's
+  // variance shadow maps to 11 bits (speckled shadows on car hoods). Only with Fixed16FloatOn (the key's own test).
   case GpuColorFormat::Fmt16_16:
+    if (banjo::renut_gpu::Fixed16SnormOn())  // port 939 (mua2-nx, mua2_fixed16_snorm): the value / 32
+      return plume::RenderFormat::R16G16_SNORM;
+    if (banjo::renut_gpu::Fixed16Fp32On())
+      return plume::RenderFormat::R32G32_FLOAT;
     return banjo::renut_gpu::Fixed16FloatOn() ? plume::RenderFormat::R16G16_FLOAT : plume::RenderFormat::R16G16_SNORM;
   case GpuColorFormat::Fmt16_16_16_16:
+    if (banjo::renut_gpu::Fixed16Fp32On())
+      return plume::RenderFormat::R32G32B32A32_FLOAT;
     return banjo::renut_gpu::Fixed16FloatOn() ? plume::RenderFormat::R16G16B16A16_FLOAT : plume::RenderFormat::R16G16B16A16_SNORM;
   case GpuColorFormat::Fmt16_16_Float:
     return plume::RenderFormat::R16G16_FLOAT;
@@ -279,6 +301,8 @@ TextureFormatInfo GetTextureFormatInfo(GpuTextureFormat format, bool is_signed) 
   case T::Fmt1_5_5_5:
     return Native16Bit() && !is_signed ? plain(F::R5G5B5A1_UNORM, 2) : expand(F::R8G8B8A8_UNORM, C::R5G5B5A1, 2, 4);
   case T::Fmt5_6_5:
+    if (Format565Xenos() && !is_signed)  // port 921
+      return expand(F::R16G16B16A16_UNORM, C::R5G6B5Xenos, 2, 8);
     return Native16Bit() && !is_signed ? plain(F::R5G6B5_UNORM, 2) : expand(F::R8G8B8A8_UNORM, C::R5G6B5, 2, 4);
   case T::Fmt4_4_4_4:
     return Native16Bit() && !is_signed ? plain(F::R4G4B4A4_UNORM, 2) : expand(F::R8G8B8A8_UNORM, C::R4G4B4A4, 2, 4);
@@ -380,6 +404,26 @@ void ConvertTexels(TexelConversion conversion, const uint8_t *src, uint8_t *dst,
       dst[3] = 0xFF;
     }
     break;
+  case TexelConversion::R5G6B5Xenos: {
+    // Port 921: Xenos expands 5 and 6 bit UNORM as (v * 33) / 1024 and (v * 65) / 4096 of full scale; the top value is 1.0.
+    static const auto tables = [] {
+      struct T {
+        uint16_t five[32], six[64];
+      } t{};
+      for (uint32_t v = 0; v < 32; ++v)
+        t.five[v] = v == 31u ? 0xFFFFu : uint16_t((uint64_t(v) * 33u * 65535u + 1023u) / 1024u);
+      for (uint32_t v = 0; v < 64; ++v)
+        t.six[v] = v == 63u ? 0xFFFFu : uint16_t((uint64_t(v) * 65u * 65535u + 4095u) / 4096u);
+      return t;
+    }();
+    for (uint32_t i = 0; i < count; ++i, src += 2, dst += 8) {
+      uint16_t v;
+      std::memcpy(&v, src, 2);
+      const uint16_t out[4] = {tables.five[v & 0x1Fu], tables.six[(v >> 5) & 0x3Fu], tables.five[(v >> 11) & 0x1Fu], 0xFFFFu};
+      std::memcpy(dst, out, 8);
+    }
+    break;
+  }
   case TexelConversion::R5G5B5A1:
     for (uint32_t i = 0; i < count; ++i, src += 2, dst += 4) {
       uint16_t v;

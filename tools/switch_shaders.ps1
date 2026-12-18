@@ -14,12 +14,16 @@
 # /switch/katamari_nx/deko3d_glsl.bin), step 3 left out (the NRO's own shader cache stays the default set's).
 # pgr3-nx (2026-12-01): -Original writes the shaders as translated without tools/pgr3_no_fallthrough.py into
 # out/deko3d_shaders_original and packages nothing (the blown-up GLSL, for testing uam on it: docs/pgr3-notes.md).
-param([switch]$NoCentroid, [switch]$Original)
+# Port 918 (evil_within-nx dbd9f88a): -PcBuild <folder> = the PC build folder whose translator and shader cache tool are used (default
+# app\out\pc, as before); a build made elsewhere (another drive, a build server's copy) is given here. $py: $env:PY, else
+# C:\Python314 when it is there, else python from the path.
+param([switch]$NoCentroid, [switch]$Original, [string]$PcBuild = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 # mua-nx (2026-12-04): PY in the environment picks the Python (this PC has no 3.14; 3.11 has xxhash and zstandard).
-$py = if ($env:PY) { $env:PY } else { "C:\Python314\python.exe" }
-$exe = Join-Path $root "app\out\pc\xenos_recomp\build\XenosRecomp\XenosRecomp.exe"
+$py = if ($env:PY) { $env:PY } elseif (Test-Path "C:\Python314\python.exe") { "C:\Python314\python.exe" } else { "python" }
+$pcDir = if ($PcBuild) { $PcBuild } else { Join-Path $root "app\out\pc" }  # port 918
+$exe = Join-Path $pcDir "xenos_recomp\build\XenosRecomp\XenosRecomp.exe"
 $common = Join-Path $root "app\thirdparty\reblue-XenosRecomp\XenosRecomp\shader_common.h"
 $dump = Join-Path $root "out\renut_shader_dump"
 $work = Join-Path $root $(if ($Original) { "out\deko3d_shaders_original" } elseif ($NoCentroid) { "out\deko3d_shaders_nocentroid" } else { "out\deko3d_shaders" })
@@ -68,7 +72,7 @@ try {
     & $py tools\deko3d_shader_package.py --glsl (Join-Path $work "glsl_opt") --out $pkg
     if ($LASTEXITCODE -ne 0) { throw "deko3d_shader_package.py failed" }
     if (-not $NoCentroid) {
-        & $py tools\renut_switch_shader_cache.py --pc app\out\pc
+        & $py tools\renut_switch_shader_cache.py --pc $pcDir
         if ($LASTEXITCODE -ne 0) { throw "renut_switch_shader_cache.py failed" }
     }
 } finally { Pop-Location; Remove-Item Env:\BANJO_CENTROID -ErrorAction SilentlyContinue }

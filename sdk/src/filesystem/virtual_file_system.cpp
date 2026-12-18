@@ -50,6 +50,14 @@ REXCVAR_DEFINE_BOOL(vfs_open_canonical_path, true, "Filesystem",
                     "(titles open a directory as \"dir\\.\"): the parent, the name and a created path use the canonical "
                     "form. false: the path as given (\"dir\\.\" names a child called '.', which no device has)");
 
+// Port 911 (evil_within-nx dbd9f88a, 24a3b072 "save header VFS lookup"): a child the writable parent's cache does not list
+// (a file another path made on the host, a content header written after the folder was read) is looked up by the whole path
+// before OpenFile calls it missing.
+REXCVAR_DEFINE_BOOL(vfs_open_miss_resolve, true, "Filesystem",
+                    "OpenFile: when the parent folder of a writable device has no cached child of that name, the full "
+                    "path is resolved once more (which asks the host) before the file counts as missing (a save or "
+                    "content header made behind the cache). false: the cached listing alone, as before");
+
 namespace rex::filesystem {
 
 bool RepeatedFailureLogged(std::string_view path) {
@@ -333,6 +341,11 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
 
     auto file_name = rex::string::utf8_find_name_from_guest_path(open_path);
     entry = parent_entry->GetChild(file_name);
+    // Port 911: only with no root entry (a plain guest path), only below a writable parent (a read-only device's
+    // listing is complete: its miss is final), and once.
+    static const bool miss_resolve = REXCVAR_GET(vfs_open_miss_resolve);
+    if (!entry && miss_resolve && !root_entry && !parent_entry->is_read_only() && !file_name.empty())
+      entry = ResolvePath(open_path);
   } else {
     entry = !root_entry ? ResolvePath(open_path) : root_entry->GetChild(open_path);
   }

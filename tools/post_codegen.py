@@ -648,6 +648,21 @@ def stale(gen, inputs):
     return ''
 
 
+def generator_inputs(gen):
+    """The inputs of the generator's build step besides the manifest (codegen.d, and the generator itself). Port 917
+    (evil_within-nx dbd9f88a): the toml files the manifest includes (app/overrides.toml, app/perf_overrides.toml) are inputs
+    too: a file kept at its old time was never older than the newest of the others, but an edited overrides file made it so
+    and every build ran the generator again. RENUT_KEEP_TIMES_INCLUDES=0: the list as before."""
+    app = os.path.dirname(gen)
+    inputs = [os.path.join(app, 'renut_config.toml'), game_xex(),  # port 412
+              os.path.join(app, 'config', 'renut_funcs.toml'),
+              os.path.join(app, 'config', 'renut_hooks.toml')]
+    if os.environ.get('RENUT_KEEP_TIMES_INCLUDES', '1') != '0':
+        inputs += [os.path.join(app, 'overrides.toml'), os.path.join(app, 'perf_overrides.toml')]
+    inputs.append(os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out', 'win-amd64', 'rexglue.exe'))
+    return inputs
+
+
 def keep_unchanged_times(gen):
     """banjo-nx (2026-10-16): a CMake re-run (any new file under app/src) runs the code generator again, which writes
     every generated file anew; the steps above then give most of them exactly the text they had. A file whose text is
@@ -663,10 +678,7 @@ def keep_unchanged_times(gen):
     new = {}
     kept = 0
     # The inputs of the generator's build step besides the manifest (codegen.d, and the generator itself).
-    inputs = [os.path.join(os.path.dirname(gen), 'renut_config.toml'), game_xex(),  # port 412
-              os.path.join(os.path.dirname(gen), 'config', 'renut_funcs.toml'),
-              os.path.join(os.path.dirname(gen), 'config', 'renut_hooks.toml'),
-              os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out', 'win-amd64', 'rexglue.exe')]
+    inputs = generator_inputs(gen)  # port 917
     floor = max([os.stat(p).st_mtime_ns for p in inputs if os.path.isfile(p)] or [0])
     paths = []
     for folder in (gen, os.path.join(gen, 'hot')):

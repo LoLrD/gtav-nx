@@ -3,11 +3,13 @@
 #include "profiler/profiler.h"
 
 #include <rex/cvar.h>
+#include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/system/wait_registry.h>  // port 592: g_objects_on
 
 #include <algorithm>
 #include <array>
+#include <string>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -71,6 +73,23 @@ REXCVAR_DEFINE_BOOL(rex_wait_census_all, false, "Diagnostics",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(rex_wait_census_ms, 10000, "Diagnostics", "Period of the rex_wait_census report in milliseconds")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// Port 942 (mua2-nx d16a208d, 2026-12-08, out/pc_runs/soak1): once in three long PC runs the game's main thread stopped and another guest
+// thread kept calling Swap with nothing drawn (a green screen at 30 fps, no error). Frames like that are not game
+// frames: after this many seconds of them, every guest thread's call chain goes to the log once (PC and Switch), and
+// on the Switch the stall watchdog stops counting them, so it dumps the waits as for a stall (0 = off).
+// OFF here (mua2-nx has 2): it turns the wait registry on (a cost on every wait), and a game with seconds of draw-less frames (a
+// movie, a loading screen) would log a dump and trip the watchdog.
+REXCVAR_DEFINE_INT32(mua2_blank_frames_dump_seconds, 0, "Nuts&Bolts/Profiler",
+    "Frames presented with no draw for this many seconds: log every guest thread's call chain once (with the waits), and on "
+    "the Switch the stall watchdog treats them as no frame (0 = off; turns the wait registry on when set).")
+    .range(0, 60)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+extern "C" size_t RexGuestCallChains(char* out, size_t cap);
+namespace banjo::renut_gpu {
+extern uint64_t g_ab_draws;  // every draw so far (banjo_renut_tuning.h; the render thread counts them)
+}
 
 namespace banjo::profiler {
 namespace {
@@ -160,6 +179,58 @@ void FrameBoundary() {
   }
   g_lastFrame = now;
 
+  // mua2-nx (2026-12-08): frames with no draw (see mua2_blank_frames_dump_seconds). The render thread counts the draws
+  // a frame or two behind, so only a whole stretch of seconds with none counts. Only the Swap thread runs this.
+  bool blank = false;
+  if (static const int32_t blank_s = REXCVAR_GET(mua2_blank_frames_dump_seconds); blank_s > 0) {
+    static uint64_t last_draws = 0;
+    static Clock::time_point last_drawn{};
+    static bool dumped = false;
+    const uint64_t draws = reinterpret_cast<const volatile uint64_t&>(banjo::renut_gpu::g_ab_draws);
+    if (draws != last_draws) {
+      if (dumped)
+        REXLOG_INFO("[blank] frames draw again after {:.1f} s with no draw",
+                    std::chrono::duration<double>(now - last_drawn).count());
+      last_draws = draws;
+      last_drawn = now;
+      dumped = false;
+    } else if (last_drawn != Clock::time_point{} && now - last_drawn >= std::chrono::seconds(blank_s)) {
+      blank = true;
+      if (!dumped) {
+        dumped = true;
+        static char chains[16384];
+        const size_t len = RexGuestCallChains(chains, sizeof(chains));
+        REXLOG_WARN("[blank] {:.1f} s of frames with no draw (Swap on this thread); every guest thread's call chain "
+                    "(r1, then each frame's saved lr):\n{}",
+                    std::chrono::duration<double>(now - last_drawn).count(), len ? chains : "(none)");
+        // The guest waits blocked now, oldest first: the object, for how long, who waits (the guest LR and the
+        // callers above it, where the stack has them) and whether the object was set since the wait began.
+        namespace wr = rex::system::waitreg;
+        static wr::WaitView waits[128];
+        const size_t n = wr::CopyWaits(waits, 128);
+        std::sort(waits, waits + n, [](const wr::WaitView& a, const wr::WaitView& b) { return a.since_ns < b.since_ns; });
+        const uint64_t now_ns = wr::NowNs();
+        std::string out;
+        for (size_t i = 0; i < n; ++i) {
+          const wr::WaitView& w = waits[i];
+          const wr::SignalView s = wr::FindSignal(w.handle);
+          // The threads: the log's [tNNN] on the PC, libnx's handles on the Switch (banjo_profiler.log names them).
+          out += fmt::format(
+              "[blank]   t{} waits on 0x{:08X} (type {}, kind {}, {} objects, timeout {} ms) for {:.1f} s; guest LR "
+              "{:08X}, callers {:08X} {:08X} {:08X} {:08X}; last set by t{}; {}\n",
+              w.host_thread, w.handle, w.object_type, w.kind, w.count, w.timeout_ms,
+              now_ns > w.since_ns ? double(now_ns - w.since_ns) / 1e9 : 0.0, w.guest[0], w.guest[1], w.guest[2],
+              w.guest[3], w.guest[4], s.last_setter,
+              !s.seen ? std::string("never set or released since the start")
+                      : fmt::format("set or released {} times, the last {:.1f} s ago ({} the wait began), reset {} times",
+                                    s.sets, now_ns > s.last_set_ns ? double(now_ns - s.last_set_ns) / 1e9 : 0.0,
+                                    s.last_set_ns > w.since_ns ? "AFTER" : "before", s.resets));
+        }
+        REXLOG_WARN("[blank] guest waits blocked now: {}; file reads so far {}\n{}", n, wr::FileReads(), out);
+      }
+    }
+  }
+
 #if REX_PLATFORM_SWITCH
   if (!g_mainRegistered.exchange(true, std::memory_order_relaxed)) {
     // The thread that runs the game loop; the slow-frame report only times its frames.
@@ -168,7 +239,8 @@ void FrameBoundary() {
   // Unleashed marks the end of a frame's work at the start of Present and the next frame's start at its
   // end; here both happen where the game hands its frame over.
   os::switch_cpu_profiler::FrameWorkEnd();
-  os::switch_stall_watch::OnFrame();
+  if (!blank)  // mua2-nx (2026-12-08): a stretch of frames with no draw is a stall to the watchdog
+    os::switch_stall_watch::OnFrame();
   os::switch_cpu_profiler::FrameWorkStart();
 #endif
 }
@@ -242,6 +314,10 @@ void Start() {
     rex::system::waitreg::g_census_on.store(true, std::memory_order_relaxed);
     rex::system::waitreg::g_on.store(true, std::memory_order_relaxed);
   }
+  // mua2-nx (2026-12-08): the blank-frame dump lists the guest waits (the SDK's wait registry: off until a watchdog
+  // turns it on; the Switch's stall watchdog does with banjo_stall_watch_waits).
+  if (REXCVAR_GET(mua2_blank_frames_dump_seconds) > 0)
+    rex::system::waitreg::TurnOn(true, true);
 }
 
 }  // namespace banjo::profiler

@@ -12,9 +12,23 @@
 #include <rex/logging.h>
 #include <rex/system/xthread.h>
 
+#include <rex/thread.h>
+
 #if REX_PLATFORM_SWITCH
 #include <switch.h>
 #endif
+
+namespace {
+// mua2-nx (2026-12-08): who the waiter or setter is: libnx's handle on the Switch (the stall dumps name threads by
+// it), the OS thread id elsewhere (the log's [tNNN]).
+uint32_t HostThreadId() {
+#if REX_PLATFORM_SWITCH
+  return threadGetCurHandle();
+#else
+  return rex::thread::current_thread_system_id();
+#endif
+}
+}  // namespace
 
 namespace rex::system::waitreg {
 
@@ -24,6 +38,11 @@ std::atomic<bool> g_objects_on{false};  // port 592
 std::atomic<bool> g_census_on{false};
 std::atomic<bool> g_census_all{false};
 std::atomic<uint32_t> g_census_period_ms{10000};
+
+void TurnOn(bool waits, bool reads) {
+  if (waits) g_on.store(true, std::memory_order_relaxed);
+  if (reads) g_reads_on.store(true, std::memory_order_relaxed);
+}
 
 namespace {
 
@@ -55,6 +74,7 @@ struct Signal {
   std::atomic<uint32_t> resets{0};
   std::atomic<uint64_t> last_set_ns{0};
   std::atomic<uint64_t> last_reset_ns{0};
+  std::atomic<uint32_t> last_setter{0};  // mua2-nx (2026-12-08): HostThreadId() of the last set
   std::atomic<uint32_t> last_set_lr{0};      // Port 678 (prototype-nx, 2026-11-28): the guest LR of the last set / release
   std::atomic<uint32_t> last_set_thread{0};  // and its host thread (Switch: libnx's handle)
 };
@@ -88,11 +108,7 @@ Slot* MySlot() {
       uint32_t expected = 0;
       if (g_slots[i].owner.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
         t_slot.index = int(i);
-#if REX_PLATFORM_SWITCH
-        g_slots[i].host_thread.store(threadGetCurHandle(), std::memory_order_relaxed);
-#else
-        g_slots[i].host_thread.store(0, std::memory_order_relaxed);
-#endif
+        g_slots[i].host_thread.store(HostThreadId(), std::memory_order_relaxed);
         break;
       }
     }
@@ -173,6 +189,7 @@ void NoteSignalSlow(uint32_t handle, uint32_t kind) {
     e.resets.fetch_add(1, std::memory_order_relaxed);
   } else {
     e.last_set_ns.store(now, std::memory_order_relaxed);
+    e.last_setter.store(HostThreadId(), std::memory_order_relaxed);
     e.sets.fetch_add(1, std::memory_order_relaxed);
     uint32_t callers[5] = {};
     WaitGuestCallers(callers);
@@ -266,6 +283,7 @@ SignalView FindSignal(uint32_t handle) {
     v.resets = e.resets.load(std::memory_order_relaxed);
     v.last_set_ns = e.last_set_ns.load(std::memory_order_relaxed);
     v.last_reset_ns = e.last_reset_ns.load(std::memory_order_relaxed);
+    v.last_setter = e.last_setter.load(std::memory_order_relaxed);
     v.last_set_lr = e.last_set_lr.load(std::memory_order_relaxed);
     v.last_set_thread = e.last_set_thread.load(std::memory_order_relaxed);
     break;

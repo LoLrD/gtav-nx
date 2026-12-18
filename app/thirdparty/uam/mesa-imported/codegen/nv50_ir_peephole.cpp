@@ -2550,6 +2550,11 @@ static unsigned banjoFlags = 1471;
 } // namespace nv50_ir
 extern "C" void nv50_ir_set_banjo_flags(unsigned flags) { nv50_ir::banjoFlags = flags; }
 extern "C" unsigned nv50_ir_get_banjo_flags() { return nv50_ir::banjoFlags; }
+// Port 794 (renut-ultimate, 2026-12-15): a second word of switches, every bit of the first being taken. 2 (renut-ultimate, 2026-12-18,
+// uam patch 19 undone): TEXS and TLDS keep their f32 results under dk_h2op's packs (nv50_ir_lowering_gm107.cpp). 0 by default.
+static unsigned g_banjo_flags2 = 0;
+extern "C" void nv50_ir_set_banjo_flags2(unsigned flags) { g_banjo_flags2 = flags; }
+extern "C" unsigned nv50_ir_get_banjo_flags2() { return g_banjo_flags2; }
 namespace nv50_ir {
 
 // =============================================================================

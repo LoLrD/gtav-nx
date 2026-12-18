@@ -267,6 +267,32 @@ REXCVAR_DEFINE_BOOL(sasrt_renut_fixed16_clamp, true, "Banjo/Enhancements",
                     "From sasrt-nx: a resolve of a 16-bit fixed-point target (held as FP16) clamps to -32..32, the range the "
                     "console stores (unclamped, Sonic Transformed's highlights fed the bloom and exposure: pale and hazy)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 938 (mua2-nx d16a208d, 2026-12-13, the user's shadow speckle on car hoods; captures 2026-12-13_2100): MUA2's variance shadow
+// maps are k_16_16 targets of exp bias 5 (depth in R, depth squared in G, up to 32). FP16 keeps 11 bits there (a step of
+// 1/64 above 16, the console's is 1/1024), so depth squared minus depth squared is noise on surfaces near their caster.
+// OFF here (mua2-nx has it on): twice the memory and bandwidth of FP16 for every game's k_16_16 and k_16_16_16_16 targets.
+REXCVAR_DEFINE_BOOL(mua2_fixed16_fp32, false, "Banjo/Enhancements",
+                    "mua2-nx: with sasrt_renut_fixed16_float, Xenos' 16-bit fixed-point targets (and the textures resolved "
+                    "from them) as FP32 rather than FP16: every console value (steps of 1/1024 in -32..32) held, not "
+                    "rounded to 11 bits (MUA2's variance shadow maps: speckled shadows on car hoods). Near-exact: a "
+                    "little finer than the console, which rounds each write to its grid. Twice the memory of FP16. "
+                    "false: FP16, as before. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 939 (mua2-nx d16a208d, 2026-12-14, the busiest fight's GPU: 33 to 36 ms a frame, the shadow targets' resolves 3.5 to 3.9 ms with
+// FP32 against 1.8 with FP16): the same 16-bit fixed-point targets held as SNORM16, each value divided by 32 (the console's
+// -32..32 in -1..1, a step of 32/32767 where the console's is 32/32768), so half the memory traffic of FP32 at the
+// console's precision. The draw's colour exponent bias goes in less 5 (constant 925), a clear's colour divided by 32,
+// a resolve copies the target as it is into a destination of its format, and a fetch of that destination takes
+// 5 + the resolve's exponent bias more in its exponent (the shaders' per-binding exponent word): the shader reads
+// what it read from FP32. A resolve into a destination of another format scales by 2^(bias + 5) instead. k_16_16
+// only: a biased draw's alpha is saturated (shader_common.h banjoTrim) and an unbiased one's is not, so the four-channel
+// k_16_16_16_16 stays FP16 (or FP32 with mua2_fixed16_fp32). OFF here (mua2-nx has it on).
+REXCVAR_DEFINE_BOOL(mua2_fixed16_snorm, false, "Banjo/Enhancements",
+                    "mua2-nx: with sasrt_renut_fixed16_float, Xenos' two-channel 16-bit fixed-point targets (k_16_16) and "
+                    "the textures resolved from them as SNORM16 holding the value / 32 rather than FP16 or FP32: the console's precision "
+                    "(steps of 32/32767 where the console's are 1/1024) at half FP32's memory traffic (MUA2's shadow maps). "
+                    "Near-exact. Takes the place of mua2_fixed16_fp32 for k_16_16 when on. false: as before. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // sasrt-nx (2026-10-20). renut-ultimate (2026-11-20, port 202): OFF by default under the rule of 2026-11-11
 // (docs/off-by-default.md section 1). S4ep1-nx (github.com/FurryLilManChild/S4ep1-nx, GPL-3.0, its 36c65f40) found it
@@ -604,6 +630,14 @@ bool TargetBiasRgbOn() {  // blur-nx (2026-11-17)
 bool Fixed16FloatOn() {
   static const bool on = REXCVAR_GET(sasrt_renut_fixed16_float);
   return on;
+}
+bool Fixed16SnormOn() {
+  static const bool on = REXCVAR_GET(mua2_fixed16_snorm);
+  return on && Fixed16FloatOn();
+}
+bool Fixed16Fp32On() {
+  static const bool on = REXCVAR_GET(mua2_fixed16_fp32);
+  return on && Fixed16FloatOn();
 }
 bool Fixed16ClampOn() {
   static const bool on = REXCVAR_GET(sasrt_renut_fixed16_clamp);

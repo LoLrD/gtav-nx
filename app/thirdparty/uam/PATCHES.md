@@ -150,3 +150,15 @@ Every change to upstream files is marked `SwitchWakerHD patch N`.
 Check: `uam_dksh_test` (`-DWWHD_UAM_TEST=ON`) compiles a directory of GLSL files in one process and
 compares the DKSH bytes with reference files written by the `uam` tool (target `uam_tool`), one
 process per shader.
+
+19. **Packed halves from samples and texel loads** (renut-ultimate, 2026-12-18, the user: "yeah write the uam patch", for MAKO
+   Scaler's taps; `mesa-imported/codegen/nv50_ir_lowering_gm107.cpp`, `nv50_ir_emit_gm107.cpp`, `nv50_ir_ra.cpp`): patch 15's
+   fusion for bound 2D samples and texel loads too. The PACKs of a bound 2D `textureLod` / `texture` (TEXS) or `texelFetch`
+   (TLDS) result's components 0 1 (and 2 3), when they are all its uses, make it a TEXS.F16 / TLDS.F16: the first register
+   gets components 0 1 as halves, the second 2 3 (opcodes 1101000 and 1101001, bit 59 clear where the f32 forms 1101100 and
+   1101101 have it set; the layout as Ryujinx's TexsF16 / TldsF16 decode and write it, InstTable.cs and InstEmitTexture.cs
+   EmitTexs). 2D and RECT targets only, no shadow, no indirect handle; TEXS without offsets, TLDS with at most AOFFI (the short
+   forms' own rules); the f32 form's sources (handleScalarTexGM107's, whose 2D-array TLDS case never qualifies). Off with
+   `UAM_BANJO_FLAGS2` bit 2 (nv50_ir_get_banjo_flags2). Only a shader that PACKs such a result changes: the 60 host shaders'
+   DKSH were byte-identical before and after (the scratchpad's uam_same.py). MAKO's FP16 form
+   (`shaders/host/ui_upscale_mako_fp16_ps.deko3d.glsl`): 356 instructions to 292 (48 registers), eight TEXS.F16.

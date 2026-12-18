@@ -21,6 +21,7 @@
 #include <rex/types.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
 #include <rex/sys_counters.h>
 
@@ -264,7 +265,43 @@ u32 XAudioUnregisterRenderDriverClient_entry(mapped_void driver_ptr) {
   return X_ERROR_SUCCESS;
 }
 
+// Port 910 (evil_within-nx dbd9f88a, 378b793d): the guest thread that submits XAudio frames (and the one that kicks
+// XMA contexts, xma_decoder.cpp) moves to the system core, at banjo_system_core_mixer_priority, the first time it does
+// either. Four-core mode only (no system core: nothing changes, not even the priority). Off by default: it moves a
+// game's own thread.
+REXCVAR_DEFINE_BOOL(audio_guest_threads_system_core, false, "Audio",
+                    "Switch, four-core mode (banjo_system_core): the game's thread that submits XAudio frames or kicks "
+                    "XMA contexts is moved to the system core at banjo_system_core_mixer_priority (the first time it "
+                    "does), off the game cores. A game thread other than the main one only; without a system core "
+                    "nothing happens. false: the thread stays where the game put it")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+#if REX_PLATFORM_SWITCH
+extern "C" bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
+extern "C" int RexSwitchSystemCoreMixerPriority(void);
+extern "C" int RexSwitchSystemCore(void);
+
+// The one place that decides (ports 910): called from the submit entry below and from the XMA kick register write.
+extern "C" void RexAudioPromoteGuestThread(const char* what) {
+  thread_local bool done = false;
+  if (done || !REXCVAR_GET(audio_guest_threads_system_core))
+    return;
+  done = true;  // once a thread, whatever came of it
+  if (RexSwitchSystemCore() < 0)
+    return;  // no system core: the base's placement stays
+  auto* cur = rex::system::XThread::GetCurrentThread();
+  if (!cur || !cur->is_guest_thread() || cur->main_thread())
+    return;
+  const int prio = RexSwitchSystemCoreMixerPriority();
+  if (RexSwitchMoveCurrentThreadToSystemCore(prio))
+    REXLOG_INFO("[audio] promoted {} thread {:08X} to the system core, priority 0x{:X}", what, cur->thread_id(), prio);
+}
+#else
+extern "C" void RexAudioPromoteGuestThread(const char*) {}
+#endif
+
 u32 XAudioSubmitRenderDriverFrame_entry(mapped_void driver_ptr, mapped_void samples_ptr) {
+  RexAudioPromoteGuestThread("XAudio submit");
   assert_true((driver_ptr.guest_address() & 0xFFFF0000) == 0x41550000);
 
   static uint32_t submit_krnl_count = 0;

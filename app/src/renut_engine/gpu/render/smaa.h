@@ -15,6 +15,13 @@ bool SmaaAfterPs(uint64_t ps_hash);
 bool CompositePs(uint64_t ps_hash);
 // Port 821 (tekken6-nx): a composite draw counts only into a target as wide as banjo_renut_composite_min_width.
 bool CompositeTarget(const HostSurface *surface);
+// The user (2026-12-18, Katamari; banjo_renut_composite_after_ps): whether this pixel shader is a pair's earlier one; its
+// draw noted (the frame); whether a composite counts in this frame (true when it has no pair).
+bool CompositeEarlierPs(uint64_t ps_hash);
+void NoteCompositeEarlierLocked(uint64_t ps_hash);
+bool CompositeAfterOkLocked(uint64_t ps_hash);
+// The user (2026-12-18, Katamari): a final copy's pixel shader (banjo_renut_ui_follow_ps; surfaces.h FollowUiLocked).
+bool UiFollowPs(uint64_t ps_hash);
 // ssasr-nx (2026-12-01): whether it is a composite SMAA alone follows (banjo_renut_smaa_also_after_ps: the menus'), not
 // counted as gameplay.
 bool SmaaOnlyCompositePs(uint64_t ps_hash);

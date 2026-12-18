@@ -18,6 +18,8 @@ static constexpr std::string_view CUBE_OP_PLACEHOLDER = "renutCubeOp";
 static constexpr std::string_view CUBE_SLOTS_PLACEHOLDER = "//@renut_cube_slots@\n";
 // vivapinata-nx (2026-11-03): stands after renutVertexRegisters for the control points' read (fetchesControlPoints).
 static constexpr std::string_view CONTROL_POINTS_PLACEHOLDER = "/*renut control points*/";
+// Port 916: stands where gradH and gradV are declared, filled only for a shader that uses them (usesRegGradients).
+static constexpr std::string_view REG_GRADIENTS_PLACEHOLDER = "/*renut gradients*/";
 #endif
 
 static constexpr char SWIZZLES[] = 
@@ -152,6 +154,23 @@ static constexpr DeclUsageLocation USAGE_LOCATIONS[] =
 static bool DoWhileOn()
 {
     static const bool on = [] { const char* v = std::getenv("RENUT_RECOMP_DO_WHILE"); return !(v && v[0] == '0'); }();
+    return on;
+}
+
+// Port 915 (evil_within-nx dbd9f88a): a loop constant's count and start are unsigned bytes (see shader_common.h's
+// g_LoopConstant). RENUT_RECOMP_LOOP_UNSIGNED=0 in the translator's environment: signed bytes, as before.
+// Port 916 (evil_within-nx dbd9f88a): setGradientsH / setGradientsV and the fetches that use their gradients (useRegGradients).
+// RENUT_RECOMP_REG_GRADIENTS=0 in the translator's environment: the gradients are left out and such a fetch samples as a
+// plain one, as before.
+static bool RegGradientsOn()
+{
+    static const bool on = [] { const char* v = std::getenv("RENUT_RECOMP_REG_GRADIENTS"); return !(v && v[0] == '0'); }();
+    return on;
+}
+
+static bool LoopCountUnsigned()
+{
+    static const bool on = [] { const char* v = std::getenv("RENUT_RECOMP_LOOP_UNSIGNED"); return !(v && v[0] == '0'); }();
     return on;
 }
 
@@ -805,7 +824,10 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         shaderFlags |= 1u << (SHADER_FLAG_CUBE_SHIFT + instr.constIndex);
     if (instr.dimension == TextureDimension::TextureCube)
         hasCubeFetch = true;  // vivapinata-nx (2026-11-03): see CUBE_OP_PLACEHOLDER
-    if (!isPixelShader && instr.opcode != FetchOpcode::SetTextureLod && instr.dstRegister == 0)
+    if (!isPixelShader && instr.opcode != FetchOpcode::SetTextureLod &&
+        !(RegGradientsOn() && (instr.opcode == FetchOpcode::SetTextureGradientsHorz ||
+                               instr.opcode == FetchOpcode::SetTextureGradientsVert)) &&
+        instr.dstRegister == 0)
         vertexIndexOverwritten = true;  // see recompile(const AluInstruction&)
     // vivapinata-nx (2026-11-03, census): a fetch that names its own filters (3: as the fetch constant says). The host's sampler
     // comes from the fetch constant alone, so this says which shaders that gets wrong.
@@ -825,6 +847,21 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         if (instr.isPredicated)
             print("if ({}p0) ", instr.predCondition ? "" : "!");
         println("lod = r{}.{};", instr.srcRegister, SWIZZLES[instr.srcSwizzle & 0x3]);
+        return;
+    }
+
+    // Port 916: setGradientsH / setGradientsV store the explicit gradients a following useRegGradients fetch samples with.
+    if (RegGradientsOn() &&
+        (instr.opcode == FetchOpcode::SetTextureGradientsHorz || instr.opcode == FetchOpcode::SetTextureGradientsVert))
+    {
+        usesRegGradients = true;
+        indent();
+        if (instr.isPredicated)
+            print("if ({}p0) ", instr.predCondition ? "" : "!");
+        print("{} = r{}.", instr.opcode == FetchOpcode::SetTextureGradientsHorz ? "gradH" : "gradV", instr.srcRegister);
+        for (size_t i = 0; i < 3; i++)
+            out += SWIZZLES[(instr.srcSwizzle >> (i * 2)) & 0x3];
+        out += ";\n";
         return;
     }
 #endif
@@ -1031,14 +1068,21 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     static const bool xenosLod = [] { const char* v = std::getenv("RENUT_RECOMP_XENOS_LOD"); return !(v && v[0] == '0'); }();
     const bool isTextureFetch = instr.opcode == FetchOpcode::TextureFetch;
     const bool useCompLod = isPixelShader && instr.useCompLod;
-    const bool explicitLod = xenosLod ? (isTextureFetch && !useCompLod)
-                                      : (isTextureFetch && (!isPixelShader || instr.useRegLod));
+    // Port 916: register gradients stand in for the computed ones only; a fetch with an explicit (register) LOD keeps it, as
+    // on Xenos, where use_register_gradients matters only with use_computed_lod (hardened at the merge).
+    const bool explicitGrad = RegGradientsOn() && isTextureFetch && instr.useRegGradients && instr.useCompLod;
+    if (explicitGrad)
+        usesRegGradients = true;
+    const bool explicitLod = !explicitGrad && (xenosLod ? (isTextureFetch && !useCompLod)
+                                                        : (isTextureFetch && (!isPixelShader || instr.useRegLod)));
     // vivapinata-nx (2026-11-03): a fetch's own LOD bias, in 16ths, added to the computed LOD (xenia 8a64861). Its ground
     // layers (0F8483A3 and three more) ask for +2 on one texture; without it those stones were speckled with mips too sharp.
-    const bool biasedLod = xenosLod ? (isTextureFetch && useCompLod && (instr.useRegLod || instr.lodBias != 0))
-                                    : (isTextureFetch && isPixelShader && !instr.useRegLod && instr.useCompLod &&
-                                       instr.lodBias != 0 && instr.dimension == TextureDimension::Texture2D);
-    if (explicitLod)
+    const bool biasedLod = !explicitGrad && (xenosLod ? (isTextureFetch && useCompLod && (instr.useRegLod || instr.lodBias != 0))
+                                                      : (isTextureFetch && isPixelShader && !instr.useRegLod && instr.useCompLod &&
+                                                         instr.lodBias != 0 && instr.dimension == TextureDimension::Texture2D));
+    if (explicitGrad)
+        out += "Grad";
+    else if (explicitLod)
         out += "Level";
     else if (biasedLod)
         out += "Bias";
@@ -1110,7 +1154,52 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     }
 
 #ifdef RENUT_RECOMP
-    if (xenosLod && (explicitLod || biasedLod))
+    if (explicitGrad)
+    {
+        // Port 916: the stored gradients, in normalized units when the fetch's coordinates are texel ones, scaled by the
+        // register LOD and the instruction's bias as Xenos does (2^lod, 2^bias).
+        std::string gradScale;
+        if (instr.useRegLod && instr.lodBias != 0)
+            gradScale = fmt::format(" * exp2(lod + {:.4f})", instr.lodBias * 0.0625f);
+        else if (instr.useRegLod)
+            gradScale = " * exp2(lod)";
+        else if (instr.lodBias != 0)
+            gradScale = fmt::format(" * exp2({:.4f})", instr.lodBias * 0.0625f);
+
+        auto printGradVec = [&](const char* varName)
+        {
+            out += ", ";
+            if (instr.dimension == TextureDimension::Texture1D)
+            {
+                if (instr.texCoordDenorm)
+                    print("(float2({}.x, 0.0) / float2(getTexture2DSize({}_Texture2DDescriptorIndex).x, 1.0))", varName, constNamePtr);
+                else
+                    print("float2({}.x, 0.0)", varName);
+            }
+            else if (instr.dimension == TextureDimension::Texture2D)
+            {
+                if (instr.texCoordDenorm)
+                    print("({}.xy / getTexture2DSize({}_Texture2DDescriptorIndex))", varName, constNamePtr);
+                else
+                    print("{}.xy", varName);
+            }
+            else if (instr.dimension == TextureDimension::Texture3D)
+            {
+                if (instr.texCoordDenorm)
+                    print("({} / getTexture3DSize({}_Texture3DDescriptorIndex))", varName, constNamePtr);
+                else
+                    out += varName;
+            }
+            else
+            {
+                out += varName;
+            }
+            out += gradScale;
+        };
+        printGradVec("gradH");
+        printGradVec("gradV");
+    }
+    else if (xenosLod && (explicitLod || biasedLod))
     {
         // Port 417: the register LOD and the instruction's bias add up (explicit: the level; computed: the bias).
         const bool hasBias = instr.lodBias != 0;
@@ -3071,8 +3160,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
                 value = definition->values[i].get();
 
+                const bool unsignedCountStart = LoopCountUnsigned();  // port 915
                 println("\tint4 i{} = int4({}, {}, {}, {});",
-                    (definition->registerIndex - 8992) / 4 + i, x, y, z, w);
+                    (definition->registerIndex - 8992) / 4 + i, unsignedCountStart ? int(uint8_t(x)) : int(x),
+                    unsignedCountStart ? int(uint8_t(y)) : int(y), int(z), int(w));
 #ifdef RENUT_RECOMP
                 definedLoops.insert((definition->registerIndex - 8992) / 4 + i);
 #endif
@@ -3203,6 +3294,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     out += "\tfloat ps = 0.0;\n";
 #ifdef RENUT_RECOMP
     out += "\tfloat lod = 0.0;\n";
+    if (RegGradientsOn())
+        out += REG_GRADIENTS_PLACEHOLDER;  // port 916: gradH and gradV, when the shader uses them
     if (!isPixelShader)
     {
         // Export targets with no host output: point size and memexport address/data.
@@ -4513,7 +4606,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         for (uint32_t loop : usedLoops)
         {
             if (!definedLoops.count(loop))
-                declarations += fmt::format("\tint4 i{0} = g_LoopConstant({0});\n", loop);
+                declarations += fmt::format("\tint4 i{0} = {1}({0});\n", loop,
+                    LoopCountUnsigned() ? "g_LoopConstant" : "g_LoopConstantSigned");  // port 915
         }
         // Registers above the 32 declared below (Xenos has 128). Halo 3's largest shaders use r32 and r33.
         for (uint32_t reg = 32; reg < 128; reg++)
@@ -4575,6 +4669,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         if (size_t at = out.find(CUBE_SLOTS_PLACEHOLDER); at != std::string::npos)
             out.replace(at, CUBE_SLOTS_PLACEHOLDER.size(), slots);
     }
+    if (size_t at = out.find(REG_GRADIENTS_PLACEHOLDER); at != std::string::npos)  // port 916
+        out.replace(at, REG_GRADIENTS_PLACEHOLDER.size(), usesRegGradients ? "\tfloat3 gradH = 0.0;\n\tfloat3 gradV = 0.0;\n" : "");
     if (size_t at = out.find(CONTROL_POINTS_PLACEHOLDER); at != std::string::npos)
     {
         out.replace(at, CONTROL_POINTS_PLACEHOLDER.size(), fetchesControlPoints

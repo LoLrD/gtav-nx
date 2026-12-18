@@ -109,6 +109,10 @@ struct ShaderRecord {
     // ssasr-nx (2026-12-01): or of a composite SMAA alone follows (SmaaOnlyCompositePs, the menus'); 'composite' is set
     // for these too (the draws the hooks follow stay off the fast paths), and only the gameplay ones scale the HUD.
     bool smaa_only = false;
+    // The user (2026-12-18, Katamari): a banjo_renut_composite_after_ps pair's earlier shader (its draw is noted), and a
+    // banjo_renut_ui_follow_ps final copy. Both keep their draws off the fast paths, as 'composite' does.
+    bool composite_earlier = false;
+    bool ui_follow = false;
     bool skin_once = false;  // banjo-nx (2026-10-27): a vertex shader of banjo_deko3d_skin_once's (IsSkinOnceVs)
     bool known = false;
     bool has_literals = false;  // banjo-nx (2026-10-27): the cache entry's literalCount != 0 (known summaries)

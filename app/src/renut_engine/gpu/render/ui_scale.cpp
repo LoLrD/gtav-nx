@@ -42,6 +42,9 @@
 #include "host_shaders/fxaa_upscale_ps.spirv.h"
 #include "host_shaders/smaa_upscale_ps.spirv.h"
 #include "host_shaders/ui_upscale_bicubic_ps.spirv.h"
+#include "host_shaders/ui_upscale_mako_ps.spirv.h"
+#include "host_shaders/ui_upscale_mako_fast_ps.spirv.h"
+#include "host_shaders/ui_upscale_mako_fp16_ps.spirv.h"
 #include "host_shaders/ui_upscale_ps.spirv.h"
 #if defined(PLUME_DEKO3D)
 #include "host_shaders/fsr_easu_ps.deko3d.h"
@@ -52,6 +55,9 @@
 #include "host_shaders/fxaa_upscale_ps.deko3d.h"
 #include "host_shaders/smaa_upscale_ps.deko3d.h"
 #include "host_shaders/ui_upscale_bicubic_ps.deko3d.h"
+#include "host_shaders/ui_upscale_mako_ps.deko3d.h"
+#include "host_shaders/ui_upscale_mako_fast_ps.deko3d.h"
+#include "host_shaders/ui_upscale_mako_fp16_ps.deko3d.h"
 #include "host_shaders/ui_upscale_ps.deko3d.h"
 #endif
 #if defined(_WIN32)
@@ -63,6 +69,9 @@
 #include "host_shaders/fxaa_upscale_ps.dxil.h"
 #include "host_shaders/smaa_upscale_ps.dxil.h"
 #include "host_shaders/ui_upscale_bicubic_ps.dxil.h"
+#include "host_shaders/ui_upscale_mako_ps.dxil.h"
+#include "host_shaders/ui_upscale_mako_fast_ps.dxil.h"
+#include "host_shaders/ui_upscale_mako_fp16_ps.dxil.h"
 #include "host_shaders/ui_upscale_ps.dxil.h"
 #endif
 
@@ -75,6 +84,17 @@ struct UiScalePass {
   bool failed = false;
   std::unique_ptr<plume::RenderShader> vs, ps[4];
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines;  // by the target's format and filter
+  // The user (2026-12-18): MAKO Scaler (banjo_renut_upscale_filter 6, shaders/host/ui_upscale_mako_ps.hlsl) as filter
+  // kMakoFilter. Made when first asked for; failing its shader or a pipeline, the bilinear pass (said once), and the other
+  // filters go on as before (not 'failed').
+  std::unique_ptr<plume::RenderShader> mako_ps;
+  bool mako_failed = false;
+  // (the user, 2026-12-18: its fast form, renut_mako_fast, as kMakoFastFilter; failing it, the plain form)
+  std::unique_ptr<plume::RenderShader> mako_fast_ps;
+  bool mako_fast_failed = false;
+  // (and its FP16 sum, renut_mako_fp16, as kMakoFp16Filter; failing it, the FP32 fast form)
+  std::unique_ptr<plume::RenderShader> mako_fp16_ps;
+  bool mako_fp16_failed = false;
   // The UI target's framebuffer, for the surface and generation it was made for.
   const HostSurface *target = nullptr;
   uint64_t target_generation = 0;
@@ -107,9 +127,14 @@ struct UiScalePass {
   uint64_t fsr_ui_generation = 0;
 };
 UiScalePass g_pass;
+constexpr uint32_t kMakoFilter = 4;      // Pipeline's filter for MAKO Scaler (after the four of ps[])
+constexpr uint32_t kMakoFastFilter = 5;  // and for its fast form (the user, 2026-12-18; renut_mako_fast)
+constexpr uint32_t kMakoFp16Filter = 6;  // and for the fast form's FP16 sum (renut_mako_fp16; the key's three bits hold 0-7)
 
 plume::RenderPipeline *Pipeline(VideoState &s, plume::RenderFormat format, uint32_t filter) {
   UiScalePass &p = g_pass;
+  if (filter > kMakoFp16Filter)
+    return nullptr;
   // Port 740 (Project G.E.C.K., 2026-12): all five were made only while the vertex shader was missing, but DepthPipeline
   // and FsrPipeline make that one too: when either came first, the pixel shaders stayed null for the rest of the run and
   // the upscaled picture was black. Now each missing one is made.
@@ -126,12 +151,52 @@ plume::RenderPipeline *Pipeline(VideoState &s, plume::RenderFormat format, uint3
       return nullptr;
     }
   }
-  auto &pipeline = p.pipelines[uint32_t(format) << 2 | filter];
+  if (filter == kMakoFilter) {
+    if (p.mako_failed)
+      return nullptr;
+    if (!p.mako_ps) {
+      p.mako_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_mako_ps), "ui_upscale_mako_ps");
+      if (!p.mako_ps) {
+        p.mako_failed = true;
+        RGPU_WARN("[renut] MAKO Scaler's shader could not be made: the bilinear upscale instead");
+        return nullptr;
+      }
+    }
+  }
+  if (filter == kMakoFp16Filter) {
+    if (p.mako_fp16_failed)
+      return nullptr;
+    if (!p.mako_fp16_ps) {
+      p.mako_fp16_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_mako_fp16_ps), "ui_upscale_mako_fp16_ps");
+      if (!p.mako_fp16_ps) {
+        p.mako_fp16_failed = true;
+        RGPU_WARN("[renut] MAKO Scaler's FP16 shader could not be made: its FP32 fast form instead");
+        return nullptr;
+      }
+    }
+  }
+  if (filter == kMakoFastFilter) {
+    if (p.mako_fast_failed)
+      return nullptr;
+    if (!p.mako_fast_ps) {
+      p.mako_fast_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_upscale_mako_fast_ps), "ui_upscale_mako_fast_ps");
+      if (!p.mako_fast_ps) {
+        p.mako_fast_failed = true;
+        RGPU_WARN("[renut] MAKO Scaler's fast shader could not be made: its plain form instead");
+        return nullptr;
+      }
+    }
+  }
+  // (the user, 2026-12-18: five filters with MAKO's, so three bits; four took two)
+  auto &pipeline = p.pipelines[uint32_t(format) << 3 | filter];
   if (!pipeline) {
     plume::RenderGraphicsPipelineDesc desc;
     desc.pipelineLayout = s.utility_layout.get();
     desc.vertexShader = p.vs.get();
-    desc.pixelShader = p.ps[filter].get();
+    desc.pixelShader = filter == kMakoFp16Filter   ? p.mako_fp16_ps.get()
+                       : filter == kMakoFastFilter ? p.mako_fast_ps.get()
+                       : filter == kMakoFilter     ? p.mako_ps.get()
+                                                   : p.ps[filter].get();
     desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
     desc.cullMode = plume::RenderCullMode::NONE;
     desc.renderTargetCount = 1;
@@ -139,12 +204,30 @@ plume::RenderPipeline *Pipeline(VideoState &s, plume::RenderFormat format, uint3
     desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
     desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
     pipeline = s.device->createGraphicsPipeline(desc);
+    if (!pipeline && filter == kMakoFilter) {
+      p.mako_failed = true;
+      RGPU_WARN("[renut] MAKO Scaler's pipeline could not be made: the bilinear upscale instead");
+      return nullptr;
+    }
+    if (!pipeline && filter == kMakoFp16Filter) {
+      p.mako_fp16_failed = true;
+      RGPU_WARN("[renut] MAKO Scaler's FP16 pipeline could not be made: its FP32 fast form instead");
+      return nullptr;
+    }
+    if (!pipeline && filter == kMakoFastFilter) {
+      p.mako_fast_failed = true;
+      RGPU_WARN("[renut] MAKO Scaler's fast pipeline could not be made: its plain form instead");
+      return nullptr;
+    }
     if (!pipeline) {
       p.failed = true;
       RGPU_WARN("[renut] the upscale's pipeline could not be made: the HUD stays at the internal resolution");
       return nullptr;
     }
-    pipeline->setName("renut UI upscale");
+    pipeline->setName(filter == kMakoFp16Filter   ? "renut UI upscale (MAKO FP16)"
+                      : filter == kMakoFastFilter ? "renut UI upscale (MAKO fast)"
+                      : filter == kMakoFilter   ? "renut UI upscale (MAKO)"
+                                                : "renut UI upscale");
   }
   return pipeline.get();
 }
@@ -515,8 +598,26 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
   }
   const bool smaa = smaa_weights != kInvalidDescriptor;
   const int filter_key = fxaa || smaa ? 0 : banjo::renut_gpu::UpscaleFilter();
-  const uint32_t filter = fxaa ? 2u : smaa ? 3u : filter_key == 1 ? 1u : 0u;
+  // The user (2026-12-18): 6, MAKO Scaler, its fast form unless renut_mako_fast is off (failing the fast form's shader or
+  // pipeline, the plain form; failing that, the bilinear pass).
+  uint32_t filter = fxaa ? 2u : smaa ? 3u : filter_key == 1 ? 1u
+                    : filter_key == 6   ? (!banjo::renut_gpu::MakoFastOn() ? kMakoFilter
+                                           : banjo::renut_gpu::MakoFp16On() ? kMakoFp16Filter
+                                                                            : kMakoFastFilter)
+                                        : 0u;
   plume::RenderPipeline *pipeline = Pipeline(s, surface->format, filter);
+  if (!pipeline && filter == kMakoFp16Filter) {
+    filter = kMakoFastFilter;
+    pipeline = Pipeline(s, surface->format, filter);
+  }
+  if (!pipeline && filter == kMakoFastFilter) {
+    filter = kMakoFilter;
+    pipeline = Pipeline(s, surface->format, filter);
+  }
+  if (!pipeline && filter == kMakoFilter) {
+    filter = 0u;
+    pipeline = Pipeline(s, surface->format, filter);
+  }
   if (!pipeline)
     return false;
   HostSurface *ui = UiSurfaceLocked(surface);
@@ -611,8 +712,19 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
   static const uint32_t kDrawsLabel = gpu_profile::Label("UI upscale (draws)");
   static const uint32_t kFxaaLabel = gpu_profile::Label("FXAA + upscale");  // pgr4-nx (renut_fxaa_fused)
   static const uint32_t kSmaaLabel = gpu_profile::Label("SMAA blend + upscale");  // pgr4-nx (renut_smaa_fused)
+  static const uint32_t kMakoLabel = gpu_profile::Label("MAKO upscale");  // the user (2026-12-18): its own time
+  static const uint32_t kMakoFastLabel = gpu_profile::Label("MAKO upscale (fast)");
+  static const uint32_t kMakoFp16Label = gpu_profile::Label("MAKO upscale (FP16)");
+  // (the user, 2026-12-18: each pass counted too, the report's "draws a frame": the GPU time of one pass is the label's
+  // ms a frame over its passes a frame, MAKO's against FSR 1's EASU and RCAS)
+  const uint32_t plain_label = fxaa                        ? kFxaaLabel
+                               : smaa                      ? kSmaaLabel
+                               : filter == kMakoFp16Filter ? kMakoFp16Label
+                               : filter == kMakoFastFilter ? kMakoFastLabel
+                               : filter == kMakoFilter     ? kMakoLabel
+                                                           : kDrawsLabel;
   if (!easu)
-    gpu_profile::Mark(s, fxaa ? kFxaaLabel : smaa ? kSmaaLabel : kDrawsLabel);
+    gpu_profile::Mark(s, plain_label), gpu_profile::CountDraw(s, plain_label);
 
   UtilityPush push{};
   push.scale[0] = 1.0f / float(source_width);
@@ -623,6 +735,10 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
   push.sampler_index = filter_key == 3 ? kPointClampSamplerSlot : kLinearClampSamplerSlot;  // (3: nearest)
   if (smaa)
     std::memcpy(&push.param0, &smaa_weights, 4);  // smaa_upscale_ps.hlsl: the weights texture
+  if (filter == kMakoFilter || filter == kMakoFastFilter || filter == kMakoFp16Filter)
+    push.param0 = banjo::renut_gpu::MakoSharpness();  // ui_upscale_mako_ps.hlsl: 0 to 1
+  if (filter == kMakoFastFilter || filter == kMakoFp16Filter)
+    push.param1 = banjo::renut_gpu::MakoFlat();  // ui_upscale_mako_fast_ps: the flat threshold (0 none)
   if (fxaa) {  // FXAA's thresholds (fxaa.hlsli's)
     push.param0 = banjo::renut_gpu::FxaaThreshold();
     push.param1 = banjo::renut_gpu::FxaaThresholdMin();
@@ -668,7 +784,8 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
         rcas_masked = nullptr;
     }
     if (fsr_lite) {
-      gpu_profile::Mark(s, kEasuLabel);
+      // FSR 1 Lite: EASU into the UI target, as FSR 1 draws it into its texture.
+      gpu_profile::Mark(s, kEasuLabel), gpu_profile::CountDraw(s, kEasuLabel);
       cmd->setFramebuffer(p.framebuffer.get());
       cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
       cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
@@ -680,7 +797,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
       cmd->setGraphicsPushConstants(0, &easu_push, 0, sizeof(easu_push));
       cmd->drawInstanced(3, 1, 0, 0);
     } else if (rcas_masked) {
-      gpu_profile::Mark(s, kFlatLabel);
+      gpu_profile::Mark(s, kFlatLabel), gpu_profile::CountDraw(s, kFlatLabel);
       if (p.fsr_mask_layout != plume::RenderTextureLayout::DEPTH_WRITE) {
         const plume::RenderTextureBarrier to_depth(p.fsr_mask.get(), plume::RenderTextureLayout::DEPTH_WRITE);
         cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, &to_depth, 1);
@@ -693,7 +810,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
       BindUtilityTextures(cmd, easu_push, 1);
       cmd->setGraphicsPushConstants(0, &easu_push, 0, sizeof(easu_push));
       cmd->drawInstanced(3, 1, 0, 0);
-      gpu_profile::Mark(s, kEasuLabel);
+      gpu_profile::Mark(s, kEasuLabel), gpu_profile::CountDraw(s, kEasuLabel);  // where the mask is 1 (drawn at 0.75, LESS)
       cmd->setFramebuffer(p.fsr_mask_framebuffer.get());
       cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height), 0.75f, 0.75f));
       cmd->setPipeline(easu_masked);
@@ -703,7 +820,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
 #endif
       cmd->setGraphicsPushConstants(0, &easu_push, 0, sizeof(easu_push));
       cmd->drawInstanced(3, 1, 0, 0);
-      gpu_profile::Mark(s, kRcasLabel);
+      gpu_profile::Mark(s, kRcasLabel), gpu_profile::CountDraw(s, kRcasLabel);  // where it is 0.5 or 1 (drawn at 0.25, LESS)
       const plume::RenderTextureBarrier fsr_to_read(p.fsr.get(), plume::RenderTextureLayout::SHADER_READ);
       cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, &fsr_to_read, 1);
       p.fsr_layout = plume::RenderTextureLayout::SHADER_READ;
@@ -719,7 +836,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
       cmd->setGraphicsPushConstants(0, &rcas_push, 0, sizeof(rcas_push));
       cmd->drawInstanced(3, 1, 0, 0);
     } else {
-      gpu_profile::Mark(s, kEasuLabel);
+      gpu_profile::Mark(s, kEasuLabel), gpu_profile::CountDraw(s, kEasuLabel);
       cmd->setFramebuffer(p.fsr_framebuffer.get());
       cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
       cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
@@ -730,7 +847,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
 #endif
       cmd->setGraphicsPushConstants(0, &easu_push, 0, sizeof(easu_push));
       cmd->drawInstanced(3, 1, 0, 0);
-      gpu_profile::Mark(s, kRcasLabel);
+      gpu_profile::Mark(s, kRcasLabel), gpu_profile::CountDraw(s, kRcasLabel);
       const plume::RenderTextureBarrier to_read(p.fsr.get(), plume::RenderTextureLayout::SHADER_READ);
       cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, &to_read, 1);
       p.fsr_layout = plume::RenderTextureLayout::SHADER_READ;
@@ -750,8 +867,9 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
     cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
     cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
     cmd->setPipeline(pipeline);
-    if (fxaa || smaa)
-      BindUtilityTextures(cmd, push, smaa ? 2 : 1);
+    // (the user, 2026-12-18: MAKO's fast form too: its deko3d form reads the source bound)
+    if (fxaa || smaa || filter == kMakoFastFilter || filter == kMakoFp16Filter)
+      BindUtilityTextures(cmd, push, smaa ? 2 : 1);  // the deko3d forms read the source (and weights) bound
     cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
     cmd->drawInstanced(3, 1, 0, 0);
   }

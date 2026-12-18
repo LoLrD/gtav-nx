@@ -23,6 +23,9 @@ namespace rex::system::waitreg {
 
 extern std::atomic<bool> g_on;        // the waits and the signals
 extern std::atomic<bool> g_reads_on;  // the file reads (the quiet trigger needs only these)
+// mua2-nx (2026-12-08): turns both on from the app (its blank-frame dump, app/src/profiler/profiler.cpp). A function,
+// since the PC executable does not link the SDK's data symbols from the app side.
+void TurnOn(bool waits, bool reads);
 // Port 592 (Theft4-NX U45, ffaa3ac): with g_on, each blocking XObject::Wait also notes the waited object's guest
 // address and the waiting thread's KTHREAD (NoteObject), so a dump can show a critical section's owner by name. Set by
 // the app (banjo_stall_watch_critsec_owner).
@@ -83,7 +86,7 @@ uint64_t NowNs();
 void WaitGuestCallers(uint32_t out[5]);
 
 struct WaitView {
-  uint32_t host_thread;  // the host thread's handle (Switch: libnx's; 0 elsewhere)
+  uint32_t host_thread;  // the host thread's handle (Switch: libnx's; elsewhere the OS thread id, mua2-nx 2026-12-08)
   uint32_t handle;       // the (first) object's handle
   uint32_t object_type;  // XObject::Type
   uint32_t count;        // objects waited on
@@ -116,6 +119,8 @@ struct SignalView {
   uint64_t last_reset_ns = 0;
   uint32_t sets = 0;
   uint32_t resets = 0;
+  uint32_t last_setter = 0;    // mua2-nx (2026-12-08): the host thread of the last set (Switch: libnx's handle;
+                               // elsewhere the OS thread id, the log's [tNNN])
   uint32_t last_set_lr = 0;      // Port 678 (prototype-nx, 2026-11-28): the last set / release's guest LR (0: unknown)
   uint32_t last_set_thread = 0;  // and host thread
 };

@@ -203,13 +203,17 @@ class ContentManager {
   // The package file registered for 'data' (marketplace content only), if it is there; empty otherwise.
   std::filesystem::path PackageFileOf(const XCONTENT_AGGREGATE_DATA& data);
 
- private:
-  std::filesystem::path ResolvePackageRoot(uint64_t xuid, XContentType content_type,
-                                           uint32_t title_id = -1);
+  // Port 912 (evil_within-nx dbd9f88a; XamContentResolve): the content root, and where a package's folder and header file
+  // are on the host.
+  const std::filesystem::path& root_path() const { return root_path_; }
   std::filesystem::path ResolvePackagePath(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
   std::filesystem::path ResolvePackageHeaderPath(const std::string_view file_name, uint64_t xuid,
                                                  uint32_t title_id,
                                                  XContentType content_type) const;
+
+ private:
+  std::filesystem::path ResolvePackageRoot(uint64_t xuid, XContentType content_type,
+                                           uint32_t title_id = -1);
   // blur-nx 1.0.2 (SetAsideContent): where a save being written again waits, and the putting back of one whose
   // rewrite never closed (none while a package of that folder is open: its rewrite is still going on).
   static std::filesystem::path ResolveSetAsidePath(const std::filesystem::path& package_path);

@@ -42,6 +42,10 @@
 extern "C" unsigned int svcSetThreadActivity(unsigned int handle, unsigned int paused);
 // libnx: the next homebrew to load once this one exits (the homebrew loader), and this NRO's own argv.
 extern "C" unsigned int envSetNextLoad(const char* path, const char* argv);
+// Port 935 (mua2-nx): the code blocks' swap undone before the loader takes the NRO back (switch_code_blocks.cpp), and every
+// host thread paused (switch_perf.cpp).
+extern "C" unsigned int RexCodeBlocksRestore(void);
+extern "C" unsigned int RexSwitchPauseOtherThreads(void);
 extern "C" char** __system_argv;
 #endif
 
@@ -52,6 +56,17 @@ extern "C" char** __system_argv;
 REXCVAR_DEFINE_BOOL(xam_relaunch_self, true, "Kernel",
                     "Switch: a title's XamLoaderLaunchTitle of its own executable loads the NRO again with the launch "
                     "data (relaunch.bin beside the NRO; the homebrew loader's next load) instead of ending");
+
+// Port 935 (mua2-nx d16a208d, 2026-12-14; Atmosphere's reports 01797208966, hbl + 0x4044, 2347-0024, and 01797272591, an Instruction
+// Abort at the reloaded NRO's first byte): before the homebrew loader takes the NRO back, every host thread is paused too (the
+// renderer, audio, the log writer, workers ran on while the loader swapped the NRO), and the code blocks' swap
+// (switch_code_blocks.cpp) is undone (the loader unmaps the NRO from its own copy). false: neither, as before.
+REXCVAR_DEFINE_BOOL(xam_relaunch_pause_host_threads, true, "Kernel",
+                    "Switch: a title relaunch (xam_relaunch_self) pauses every host thread, not only the guest's, before the "
+                    "homebrew loader takes the NRO back. false: the guest threads only, as before");
+REXCVAR_DEFINE_BOOL(xam_relaunch_restore_code_blocks, true, "Kernel",
+                    "Switch: a title relaunch undoes the code blocks' swap (banjo_code_blocks) before the homebrew loader "
+                    "takes the NRO back, which it unmaps from its own copy. false: not, as before");
 
 // pgr3-nx (2026-12-01): another executable on the title's own disc that this program carries (generated beside the
 // main one; Project Gotham Racing 3's arcade cabinet starts GAME:\gw.xex, Geometry Wars: Retro Evolved, which goes
@@ -475,6 +490,10 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
     }
     REXKRNL_INFO("[loader] paused {} threads, loading the NRO again", paused);
     rex::FlushLogging();
+    // Port 935 (mua2-nx): every host thread paused too, then the code blocks' swap undone (each behind its key). Nothing is logged
+    // after the pause: the log writer is paused. A swap that cannot be undone (non-zero) leaves things as before this port.
+    if (REXCVAR_GET(xam_relaunch_pause_host_threads)) RexSwitchPauseOtherThreads();
+    if (REXCVAR_GET(xam_relaunch_restore_code_blocks)) RexCodeBlocksRestore();
     _exit(0);
   }
 #endif

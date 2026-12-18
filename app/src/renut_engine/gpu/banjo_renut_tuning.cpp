@@ -436,6 +436,26 @@ REXCVAR_DEFINE_INT32(banjo_renut_composite_min_width, 0, "Banjo/Enhancements",
                      "guest pixels wide (0 = any, the default). Tekken 6: 1280, the front target; its copy shader also "
                      "writes 1024x576 targets in some frames")
     .range(0, 8192);
+// The user (2026-12-18, "figure out how to hook SMAA, FXAA and upscaling for katamari"): Beautiful Katamari's frame (an emulator
+// draw log): the 3D scene into one target, two blur passes and the depth-of-field composite (464A90A8C7EB2388) into a second,
+// a copy of that (1A1FE07D0DD2A67A) back into the first, the HUD over it, and the same copy shader once more into the second
+// target, which goes to the front buffer. The copy shader is also the 2D menus' final copy: as the composite it counts only
+// after the depth-of-field composite (banjo_renut_composite_after_ps); and the final copy follows the redirect to the display's
+// resolution (banjo_renut_ui_follow_ps), or the frame went back to the internal resolution before the screen.
+REXCVAR_DEFINE_STRING(banjo_renut_composite_after_ps, "", "Banjo/Enhancements",
+                      "banjo_renut_smaa_after_ps: pairs COMPOSITE:EARLIER (16-digit hex pixel shader hashes, comma "
+                      "separated): the composite shader counts only in a frame where a draw by EARLIER came before it "
+                      "(a copy shader that other frames, 2D menus, also use). Empty (the default): every listed "
+                      "composite counts. Katamari: 1A1FE07D0DD2A67A:464A90A8C7EB2388")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_STRING(banjo_renut_ui_follow_ps, "", "Banjo/Enhancements",
+                      "Internal resolution: pixel shaders (hex hashes, comma separated) of a final copy. After the "
+                      "frame's composite has been scaled to the display's resolution, a draw by one of these into "
+                      "another target of the composite target's size and format (once a frame) gets a target at the "
+                      "display's resolution too, and the rest of the frame's lookups of that target answer it (the "
+                      "copy to the front buffer's target). The draw must write the whole target. Empty (the default): "
+                      "off. Katamari: 1A1FE07D0DD2A67A")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(banjo_renut_smaa_after_ps, "981A6A58F2ABFA42", "Banjo/Enhancements",
                       "banjo_renut_smaa: pixel shaders (16-digit hex hashes, comma separated) whose draw is the frame's "
                       "final composite; SMAA runs on its target right after it, once a frame. N&B: 981A6A58F2ABFA42, "
@@ -486,9 +506,33 @@ REXCVAR_DEFINE_INT32(banjo_renut_upscale_filter, 0, "Banjo/Enhancements",
                      "Resolution 1 (pgr4-nx 2026-12-11: EASU's edge-adaptive upscale, then RCAS's sharpening, "
                      "renut_fsr_sharpness; render/ui_scale.cpp), 3 = nearest (the nearest texel: the cheapest pass, "
                      "blocky), 4 = the Switch GPU's 2D engine scaling linearly (no shader), 5 = FSR 1 Lite (pgr4-nx "
-                     "2026-12-11: EASU alone, no RCAS: cheaper, a little softer). The game menu's Upscaling row: 3, 0, "
-                     "2 (FSR Full) or 5 (FSR Lite)")
-    .range(0, 5);
+                     "2026-12-11: EASU alone, no RCAS: cheaper, a little softer), 6 = MAKO Scaler (the user 2026-12-18: "
+                     "MAKO's one-pass sharpened cubic with anti-ringing and bounded sharpening, renut_mako_sharpness; "
+                     "shaders/host/ui_upscale_mako_ps.hlsl). The game menu's Upscaling row: 3, 0, 2 (FSR Full), 5 "
+                     "(FSR Lite) or 6 (MAKO)")
+    .range(0, 6);
+// The user (2026-12-18, "can we add mako spatial upscaling as an option to the base ... we don't need it's smaa"): MAKO Scaler's
+// sharpening (github.com/eugeniosegala/MAKO, GPL-3.0-or-later), with banjo_renut_upscale_filter 6.
+REXCVAR_DEFINE_DOUBLE(renut_mako_sharpness, 0.8, "Renut",
+                      "MAKO Scaler (banjo_renut_upscale_filter 6): its sharpening, 0 (none: the clamped cubic with "
+                      "anti-ringing alone) to 1; MAKO's own default 0.8")
+    .range(0.0, 1.0);
+// The user (2026-12-18, "I want it to be as cheap as FSR 1 full at minimum ... do all 4 on by default"): MAKO's fast form and
+// its flat test.
+REXCVAR_DEFINE_BOOL(renut_mako_fast, true, "Renut",
+                    "MAKO Scaler (banjo_renut_upscale_filter 6), its fast form: the middle of its nine taps from the four "
+                    "texels it loads anyway, and on the deko3d back end its source a bound texture (uam's short loads: "
+                    "304 instructions and 53 registers against 316 and 72); the same filter. false: the plain port "
+                    "(shaders/host/ui_upscale_mako_ps.hlsl)");
+REXCVAR_DEFINE_BOOL(renut_mako_fp16, true, "Renut",
+                    "MAKO Scaler's fast form on the deko3d back end: its eight samples summed in packed halves (TEXS.F16, uam "
+                    "patch 19): 292 instructions and 48 registers against 304 and 53; the sum to about 1/2048 of its size. "
+                    "false: the FP32 fast form. No effect on the PC back ends");
+REXCVAR_DEFINE_DOUBLE(renut_mako_flat, 1.0 / 32.0, "Renut",
+                      "MAKO Scaler's fast form: where the 2x2 texels around a pixel span less than this in R, G and B, "
+                      "their bilinear sample (as FSR 1's renut_fsr_flat; NOT exact: MAKO's result there differs from it by "
+                      "less than twice this); 0: every pixel filtered")
+    .range(0.0, 0.25);
 REXCVAR_DEFINE_DOUBLE(renut_fsr_flat, 1.0 / 32.0, "Renut",
                       "FSR 1 (banjo_renut_upscale_filter 2): a pixel whose neighbourhood's green spans less than this "
                       "takes the bilinear sample in EASU and no sharpening in RCAS (cheaper, the same picture where "
@@ -509,7 +553,8 @@ REXCVAR_DEFINE_BOOL(renut_fsr_masked, false, "Renut",
                     "FSR 1 (banjo_renut_upscale_filter 2) in three passes: a flat pass marks the pixels EASU and RCAS "
                     "change, then each runs there alone. The same image");
 REXCVAR_DEFINE_STRING(renut_diag_bench_cycle, "", "Renut/Diagnostics",
-                      "Diagnostics: settings in turn at the GPU profile's reports (aa:off|smaa|fxaa, up:N, msaa:N, fu:N, su:N, fc:N, fm:N, "
+                      "Diagnostics: settings in turn at the GPU profile's reports (aa:off|smaa|fxaa, up:N, msaa:N, fu:N, su:N, fc:N, fm:N, mf:N "
+                      "(MAKO: 0 plain, 1 fast, 2 fast without the flat test, 3 FP16), "
                       "separated by commas); empty off")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(renut_diag_bench_cycle_reports, 4, "Renut/Diagnostics",
@@ -2110,6 +2155,7 @@ void StatsGameFrame() {
                       case 3: return "nearest";
                       case 4: return "2D engine";
                       case 5: return "FSR 1 Lite";
+                      case 6: return "MAKO";
                       default: return "bilinear";
                     }
                   }(), scaled, full, depth, kept);
@@ -2436,12 +2482,15 @@ std::vector<BenchPhase> &BenchPhases() {
       else if (key == "up" || key == "msaa" || key == "fu" || key == "su" || key == "fc" || key == "fm")
         out.push_back({key == "up" ? 1 : key == "msaa" ? 2 : key == "fu" ? 3 : key == "su" ? 4 : key == "fc" ? 5 : 6,
                        std::atoi(val.c_str()), item});
+      else if (key == "mf")  // the user (2026-12-18): MAKO's form (MakoFastOn, MakoFlat)
+        out.push_back({7, std::atoi(val.c_str()), item});
     }
     return out;
   }();
   return phases;
 }
-std::atomic<int32_t> g_bench_aa{-1}, g_bench_up{-1}, g_bench_msaa{-1}, g_bench_fused{-1};  // (kind 3 "fu")
+std::atomic<int32_t> g_bench_aa{-1}, g_bench_up{-1}, g_bench_msaa{-1}, g_bench_fused{-1};
+std::atomic<int32_t> g_bench_mako{-1};  // the user (2026-12-18): "mf:N" (MakoFastOn, MakoFlat)  // (kind 3 "fu")
 std::atomic<int32_t> g_bench_smaa_fused{-1};  // (kind 4 "su")
 std::atomic<int32_t> g_bench_fxaa_copy{-1}, g_bench_fsr_masked{-1};  // (kind 5 "fc", 6 "fm")
 std::atomic<int32_t> g_bench_phase{-1};
@@ -2457,6 +2506,7 @@ void ApplyBenchPhase(int32_t index) {
   g_bench_smaa_fused.store(p.kind == 4 ? p.value : -1, std::memory_order_relaxed);
   g_bench_fxaa_copy.store(p.kind == 5 ? p.value : -1, std::memory_order_relaxed);
   g_bench_fsr_masked.store(p.kind == 6 ? p.value : -1, std::memory_order_relaxed);
+  g_bench_mako.store(p.kind == 7 ? p.value : -1, std::memory_order_relaxed);  // the user (2026-12-18)
   g_bench_phase.store(int32_t(size_t(index) % phases.size()), std::memory_order_relaxed);
 }
 }  // namespace
@@ -2503,6 +2553,27 @@ bool SmaaFusedOn() {
 }
 float FsrSharpnessLinear() { return float(std::exp2(-REXCVAR_GET(renut_fsr_sharpness))); }
 float FsrFlat() { return float(REXCVAR_GET(renut_fsr_flat)); }
+// The user (2026-12-18): MAKO Scaler's sharpness (renut_mako_sharpness), 0 to 1, as its shader takes it (param0).
+// The user (2026-12-18): MAKO's fast form, its FP16 sum and its flat threshold (renut_diag_bench_cycle "mf:N": 0 the plain port,
+// 1 the FP32 fast form, 2 the FP32 fast form with no flat test, 3 the FP16 fast form; g_bench_mako).
+bool MakoFastOn() {
+  const int32_t b = g_bench_mako.load(std::memory_order_relaxed);
+  return b >= 0 ? b != 0 : REXCVAR_GET(renut_mako_fast);
+}
+bool MakoFp16On() {
+  const int32_t b = g_bench_mako.load(std::memory_order_relaxed);
+  return b >= 0 ? b == 3 : REXCVAR_GET(renut_mako_fp16);
+}
+float MakoFlat() {
+  if (g_bench_mako.load(std::memory_order_relaxed) == 2)
+    return 0.0f;
+  const double v = REXCVAR_GET(renut_mako_flat);
+  return v >= 0.0 && v <= 0.25 ? float(v) : 0.0f;  // (a NaN or a value the range did not hold: every pixel filtered)
+}
+float MakoSharpness() {
+  const double v = REXCVAR_GET(renut_mako_sharpness);
+  return v >= 0.0 && v <= 1.0 ? float(v) : 0.8f;  // (a NaN or a value the range did not hold: MAKO's default)
+}
 float FxaaThreshold() { return float(REXCVAR_GET(renut_fxaa_threshold)); }
 float FxaaThresholdMin() { return float(REXCVAR_GET(renut_fxaa_threshold_min)); }
 // Unset renut_aa_* keys take SMAA's answer for their mode, so the game menu's rows show the mode in use.
@@ -2524,6 +2595,8 @@ bool SmaaOn() {
 int SmaaQuality() { return REXCVAR_GET(banjo_renut_smaa_quality); }
 double SmaaThreshold() { return REXCVAR_GET(banjo_renut_smaa_threshold); }
 std::string SmaaAfterPsList() { return REXCVAR_GET(banjo_renut_smaa_after_ps); }
+std::string CompositeAfterPsList() { return REXCVAR_GET(banjo_renut_composite_after_ps); }  // the user (2026-12-18)
+std::string UiFollowPsList() { return REXCVAR_GET(banjo_renut_ui_follow_ps); }              // the user (2026-12-18)
 int32_t CompositeMinWidth() { return REXCVAR_GET(banjo_renut_composite_min_width); }  // port 821
 std::string SmaaAlsoAfterPsList() { return REXCVAR_GET(banjo_renut_smaa_also_after_ps); }  // ssasr-nx (2026-12-01)
 int32_t SmaaCompareSeconds() { return REXCVAR_GET(banjo_renut_diag_smaa_compare_s); }

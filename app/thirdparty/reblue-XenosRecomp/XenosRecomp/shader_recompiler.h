@@ -111,6 +111,9 @@ struct ShaderRecompiler : StringBuffer
     // vivapinata-nx (2026-11-03): the vertex shader fetches by r1.y or r1.z: a tessellated list's control points, which the
     // host gives it through renutControlPoints (shader_common.h).
     bool fetchesControlPoints = false;
+    // Port 916 (hardened at the merge): a setGradientsH / setGradientsV or a fetch with register gradients; only such a shader
+    // declares gradH and gradV (REG_GRADIENTS_PLACEHOLDER), so the other shaders' text stays as it was.
+    bool usesRegGradients = false;
     // vivapinata-nx (2026-11-03): a cube instruction, and a cube fetch: without a fetch the shader reads the cube's numbers itself.
     bool hasCubeOp = false;
     bool hasCubeFetch = false;

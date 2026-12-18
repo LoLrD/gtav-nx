@@ -435,6 +435,10 @@ struct HostTexture;
 // banjo-nx (2026-10-19, banjo_renut_depth_words_lazy): 'dest' (a depth resolve destination) is read through its words:
 // writes them now if its last resolve did not (from the unchanged source), and from now on at every resolve.
 void EnsureDepthWordsLocked(HostTexture &dest);
+// Port 937 (mua2-nx, 2026-12-08, mua2_renut_lut_readback, draw.cpp): a colour resolve destination at this base page is read as a
+// texture of another dimension (MUA2's 1024x32 colour-grading LUT sampled as 32x32x32): its resolves are copied back
+// to guest memory from now on.
+void NoteLutAliasPage(u32 base_page);
 // renut-ultimate (2026-11-13, sasrt-nx's resolve project R1, sasrt_gpu_diag_depth_words): the 10 s line's text (empty
 // with the key off); it starts the counts again.
 std::string DepthWordsCensusReport();

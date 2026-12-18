@@ -6,6 +6,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
+#include <rex/input/switch/combo_also.h>  // port 934
 #include <rex/input/switch/slot_numbers.h>  // port 806
 #include <rex/input/switch/switch_input_driver.h>
 
@@ -107,6 +108,17 @@ REXCVAR_DEFINE_BOOL(input_lr_zl_ab_lap, false, "Input",  // (port 715: off by de
                     "L+R+ZL starts the GPU A/B test lap (development). false (the default): L+R+ZL goes to the game "
                     "only")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 934 (mua2-nx d16a208d, 2026-12-08, the user: "please change the port menu to open with + and -, as well"): a second set of
+// buttons that opens the game menu too, in the same form; empty: none (the default). While it is held its buttons do not
+// reach the game, and one of them pressed alone is held back from the game for input_menu_combo_also_wait_ms in case the
+// rest follows (+ is a game's pause: pressed a frame before -, it paused the game as the menu opened).
+REXCVAR_DEFINE_STRING(input_menu_combo_also, "", "Input",
+                      "A second set of Switch buttons that also opens the game menu, held together, in "
+                      "input_menu_combo's form (for example \"PLUS+MINUS\"); empty: none. Read at start");
+REXCVAR_DEFINE_INT32(input_menu_combo_also_wait_ms, 80, "Input",
+                     "One button of input_menu_combo_also pressed alone reaches the game this many ms late (0: at "
+                     "once), so pressing the combo's buttons a little apart does not also press them in the game")
+    .range(0, 250);
 // Port 806 (tekken6-nx, 2026-12-12, a player: after undocking, the console's own Joy-Cons were seen but did nothing in the game):
 // the handheld and No1 are both player 1 (input_switch_player_numbers), and the one that held it keeps it, so the pad
 // used on the TV stayed player 1 and the handheld became player 2. With this on, in handheld mode with the handheld pad
@@ -387,6 +399,8 @@ void BuildButtonTables() {
 
 // blur-nx (2026-11-18): the game menu's buttons (input_menu_combo; SetGameMenuCombo): 0 until Setup sets them.
 std::atomic<uint64_t> g_game_menu_combo{0};
+// Port 934 (mua2-nx): input_menu_combo_also's buttons (0: none).
+std::atomic<uint64_t> g_game_menu_combo_also{0};
 
 // "A+B+X+Y+L+R" -> their buttons; 0 when a name is unknown or there are fewer than two.
 uint64_t ParseMenuCombo(const std::string& text) {
@@ -704,6 +718,8 @@ struct SwitchInputDriver::Slot {
    * See DispatchMenuShortcuts.
    */
   uint64_t menu_shortcuts = 0;
+  // Port 934 (input_menu_combo_also): the state of the second set (rex/input/switch/combo_also.h).
+  rex::input::switchpad::ComboAlso combo_also;
   // Port 206 (sims3-nx's): ZL and ZR seen during the current L+R hold (the two trigger shortcuts below).
   uint64_t trigger_seen = 0;
 
@@ -1182,6 +1198,16 @@ X_STATUS SwitchInputDriver::Setup() {
                 REXCVAR_GET(input_menu_combo));
     SetGameMenuCombo("A+B+X+Y+L+R");
   }
+  // Port 934 (mua2-nx): the second set (input_menu_combo_also), read at start.
+  if (const std::string also = REXCVAR_GET(input_menu_combo_also); !also.empty()) {
+    const uint64_t mask = ParseMenuCombo(also);
+    g_game_menu_combo_also.store(mask, std::memory_order_relaxed);
+    if (mask)
+      REXLOG_INFO("game menu buttons, also: {} (a single one reaches the game {} ms late)", also,
+                  REXCVAR_GET(input_menu_combo_also_wait_ms));
+    else
+      REXLOG_WARN("input_menu_combo_also = \"{}\": not two or more known buttons; none", also);
+  }
   hidPermitVibration(true);
   initialized_ = true;
   return X_STATUS_SUCCESS;
@@ -1476,6 +1502,15 @@ void SwitchInputDriver::Poll(size_t index) {
     if (std::popcount(first) >= 2 && (held & first) == first)
       held &= ~(combo & ~first);
   }
+  // Port 934 (mua2-nx): input_menu_combo_also. Held whole, none of its buttons reaches the game until all are up again; one pressed
+  // alone reaches it input_menu_combo_also_wait_ms late, or never if the rest follows.
+  if (const uint64_t also = g_game_menu_combo_also.load(std::memory_order_relaxed); also != 0) {
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+    held = rex::input::switchpad::ApplyComboAlso(slot.combo_also, held, also, now_ms,
+                                                 REXCVAR_GET(input_menu_combo_also_wait_ms));
+  }
   X_INPUT_GAMEPAD gamepad{};
   ButtonTable table;  // blur-nx (2026-11-18): a copy (the game menu may rebuild the maps meanwhile)
   {
@@ -1707,7 +1742,9 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
    */
   const uint64_t kBitGameMenu = uint64_t(1) << 10;
   const uint64_t kGameMenu = g_game_menu_combo.load(std::memory_order_relaxed);  // input_menu_combo
-  const bool game_menu_now = kGameMenu != 0 && (held & kGameMenu) == kGameMenu;
+  const uint64_t kGameMenuAlso = g_game_menu_combo_also.load(std::memory_order_relaxed);  // port 934 (mua2-nx)
+  const bool game_menu_now = (kGameMenu != 0 && (held & kGameMenu) == kGameMenu) ||
+                             (kGameMenuAlso != 0 && (held & kGameMenuAlso) == kGameMenuAlso);
   const bool game_menu_before = (slot.menu_shortcuts & kBitGameMenu) != 0;
   // Port 182 (from blur-nx, its b3108d23 of 2026-11-18; RR6's finding in Ryujinx with three pads connected): one press
   // of the combo seen by several slots at once (the same buttons on more than one pad) sent F8 once per slot in the same

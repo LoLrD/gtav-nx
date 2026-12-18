@@ -41,6 +41,7 @@ REXCVAR_DEFINE_BOOL(audio_ffmpeg_simd, true, "Audio",
                     "Diagnostic: false = the FFmpeg XMA decoder uses C code only, without "
                     "NEON or SSE (to compare the audio)");
 REXCVAR_DECLARE(bool, audio_diag_critical_priority);  // defined in audio_system.cpp
+extern "C" void RexAudioPromoteGuestThread(const char* what);  // port 910: xboxkrnl_audio.cpp
 /*
  * On by default only on the Switch, like the server priority and the frame wait: there the game's
  * audio server thread runs at 0x2D, below the GPU ring (0x2C), and the ring preempts it in the middle
@@ -598,6 +599,7 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
   register_file_[r] = value;
 
   if (r >= XmaRegister::Context0Kick && r <= XmaRegister::Context9Kick) {
+    RexAudioPromoteGuestThread("XMA kick");  // port 910 (audio_guest_threads_system_core, off)
     // Context kick command.
     // This will kick off the given hardware contexts.
     // Basically, this kicks the SPU and says "hey, decode that audio!"

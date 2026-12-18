@@ -2942,12 +2942,12 @@ CodeEmitterGM107::emitTEXS()
    switch (insn->op) {
    case OP_TEX:
    case OP_TXL:
-      emitInsn (0xd8000000);
+      emitInsn (insn->tex.f16 ? 0xd0000000 : 0xd8000000);  // patch 19: TEXS.F16, bit 59 clear
       emitField(0x35, 4, getTEXSTarget(insn));
       emitField(0x32, 3, getTEXSMask(insn->tex.mask));
       break;
    case OP_TXF:
-      emitInsn (0xda000000);
+      emitInsn (insn->tex.f16 ? 0xd2000000 : 0xda000000);  // patch 19: TLDS.F16, bit 59 clear
       emitField(0x35, 4, getTLDSTarget(insn));
       emitField(0x32, 3, getTEXSMask(insn->tex.mask));
       break;

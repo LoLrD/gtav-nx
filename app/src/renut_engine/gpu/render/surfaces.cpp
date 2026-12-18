@@ -186,6 +186,18 @@ struct UiTwin {
 };
 std::unordered_map<const HostSurface *, UiTwin> g_ui_twins;
 uint64_t g_ui_phase = 0;
+// The user (2026-12-18, Katamari; banjo_renut_ui_follow_ps): a final copy's target after the redirect (FollowUiLocked).
+UiTarget g_ui_follow;
+uint64_t g_ui_follows = 0;
+// (diagnostic, banjo_renut_ui_follow_ps's refusals: how the frame's redirect ended before a final copy, 1 its composite
+// target retired, 2 the Swap; and the guest address of the retired one)
+uint32_t g_ui_redirect_end = 0;
+uint32_t g_ui_redirect_end_va = 0;
+}  // namespace
+bool DrawLogFrameLocked(uint64_t frame);  // render/draw.cpp (banjo_renut_diag_draw_log_s)
+namespace {
+// The draw log's frames also log the UI redirect's start, end and banjo_renut_ui_follow_ps's every decision, in order.
+bool UiTraceLocked() { return DrawLogFrameLocked(TextureFrameLocked()); }
 bool g_composite_seen = false;
 bool g_ui_twin_scene_only = true;
 uint32_t g_frames_without_composite = kMenuFrames;
@@ -318,8 +330,14 @@ uint64_t g_sasrt_table_epoch = 1;
 void RetireTarget(HostSurface &surface) {
   ++g_sasrt_table_epoch;  // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54)
   // banjo-nx (2026-10-21, internal resolution): the composite's target goes, and its UI target with it.
-  for (UiTarget *u : {&g_ui, &g_ui_depth}) {
+  for (UiTarget *u : {&g_ui, &g_ui_depth, &g_ui_follow}) {
     if (&surface == u->scene) {
+      if (u == &g_ui && u->redirect) {
+        g_ui_redirect_end = 1;
+        g_ui_redirect_end_va = surface.guest_va;
+        if (UiTraceLocked())
+          RGPU_INFO("[drawlog] UI redirect off: the composite's target {:08X} retired", surface.guest_va);
+      }
       u->scene = nullptr;
       u->redirect = false;
       if (u->surface && u->surface->texture)
@@ -653,7 +671,7 @@ void RetireIdleTargetsLocked(bool emergency = false) {
       limit = emergency ? 4 : stale;
     if (g_sasrt_frames - surface->sasrt_used_frame < uint64_t(limit))
       continue;
-    if (surface.get() == g_ui.scene || surface.get() == g_ui_depth.scene)
+    if (surface.get() == g_ui.scene || surface.get() == g_ui_depth.scene || surface.get() == g_ui_follow.scene)
       continue;
     bytes += target_bytes;
     RetireTarget(*surface);
@@ -923,7 +941,10 @@ void LatchResolutionScaleLocked() {
   }
 #endif
   // The frame's redirect to the UI target ends with it.
-  for (UiTarget *u : {&g_ui, &g_ui_depth}) {
+  g_ui_redirect_end = g_ui.redirect ? 2u : 0u;
+  if (g_ui.redirect && UiTraceLocked())
+    RGPU_INFO("[drawlog] UI redirect off at the Swap");
+  for (UiTarget *u : {&g_ui, &g_ui_depth, &g_ui_follow}) {
     if (u->redirect) {
       u->redirect = false;
       ++g_surface_epoch;
@@ -2011,6 +2032,8 @@ HostSurface *UiAnswerLocked(HostSurface *s) {
     return g_ui.surface.get();
   if (g_ui_depth.redirect && s == g_ui_depth.scene)
     return g_ui_depth.surface.get();
+  if (g_ui_follow.redirect && s == g_ui_follow.scene)  // the user (2026-12-18)
+    return g_ui_follow.surface.get();
   if (g_ui.redirect && !s->depth && s->texture && (s->follows_resolution || !g_ui_twin_scene_only) &&
       s->scale == g_resolution_scale && s->scale != g_ui_scale &&
       s->samples == plume::RenderSampleCount::COUNT_1)
@@ -2102,6 +2125,9 @@ void RedirectToUiSurfaceLocked() {
   if (g_ui.scene && g_ui.surface && g_ui.surface->texture && !g_ui.redirect) {
     g_ui.redirect = true;
     ++g_ui_phase;
+    g_ui_redirect_end = 0;
+    if (UiTraceLocked())
+      RGPU_INFO("[drawlog] UI redirect on: {:08X} answers its UI target", g_ui.scene->guest_va);
     ++g_surface_epoch;
   }
 }
@@ -2216,6 +2242,52 @@ HostSurface *MakeUiTarget(UiTarget &u, HostSurface *scene) {
 
 HostSurface *UiSurfaceLocked(HostSurface *scene) {
   return scene && !scene->depth ? MakeUiTarget(g_ui, scene) : nullptr;
+}
+
+// The user (2026-12-18, Katamari; banjo_renut_ui_follow_ps): see surfaces.h. Only after the frame's redirect, once a frame,
+// for a colour target other than the composite's of exactly its guest size, format and samples, still at the internal
+// resolution; anything else (or a UI target that cannot be made) leaves the draw as it was.
+bool FollowUiLocked(HostSurface *target) {
+  const HostSurface *scene = g_ui.scene;
+  // (the first refusals logged with their reason: a game's final copy that never follows says why)
+  const char *no = !g_ui.redirect ? (g_ui_redirect_end == 1 ? "the redirect ended: its composite target retired"
+                                      : g_ui_redirect_end == 2 ? "no redirect this frame (the last ended at a Swap)"
+                                                               : "no redirect yet")
+                   : g_ui_follow.redirect ? nullptr  // (followed already)
+                   : !scene ? "no composite target" : !target ? "no target"
+                   : target == scene || target == g_ui.surface.get() || target == g_ui_depth.surface.get() ? nullptr
+                   : target->depth ? "a depth target" : !target->texture ? "no image"
+                   : target->scale == g_ui_scale ? "already at the display's resolution"
+                   : target->width != scene->width || target->height != scene->height ? "another size"
+                   : target->format != scene->format ? "another format"
+                   : target->samples != scene->samples ? "other samples" : "";
+  if (!no || *no) {
+    // (each reason counted apart: the copy shader's first draw, before its own composite, refuses every frame)
+    static std::unordered_map<const char *, uint32_t> refused;
+    if (UiTraceLocked())
+      RGPU_INFO("[drawlog] follow {:08X}: {} (redirect {}, composite target {:08X})", target ? target->guest_va : 0u,
+                no ? no : "the composite's target itself", g_ui.redirect, scene ? scene->guest_va : 0u);
+    if (no) {
+      const uint32_t n = ++refused[no];
+      if (n <= 4 || (n & (n - 1)) == 0)
+        RGPU_INFO("[renut] banjo_renut_ui_follow_ps: the copy into {:08X} not followed: {} ({} so far; retired {:08X})",
+                  target ? target->guest_va : 0u, no, n, g_ui_redirect_end_va);
+    }
+    return false;
+  }
+  HostSurface *ui = MakeUiTarget(g_ui_follow, target);
+  if (!ui || !ui->texture)
+    return false;
+  g_ui_follow.redirect = true;
+  ++g_surface_epoch;
+  if (UiTraceLocked())
+    RGPU_INFO("[drawlog] follow {:08X}: followed (its UI target {}x{})", target->guest_va, ui->scale.Size(ui->width),
+              ui->scale.Size(ui->height));
+  const uint64_t n = ++g_ui_follows;
+  if (n <= 2 || (n & (n - 1)) == 0)
+    RGPU_INFO("[renut] banjo_renut_ui_follow_ps: the final copy into {:08X} drawn at the display's resolution ({} so far)",
+              target->guest_va, n);
+  return true;
 }
 
 HostSurface *UiDepthSurfaceLocked(HostSurface *scene_depth) {
@@ -2445,7 +2517,7 @@ HostSurface *SurfaceByGenerationLocked(uint64_t generation) {
   for (const auto &[key, surface] : g_targets)
     if (surface && surface->texture && surface->generation == generation)
       return surface.get();
-  for (const UiTarget *u : {&g_ui, &g_ui_depth})  // banjo-nx (2026-10-21): the UI targets are no view's
+  for (const UiTarget *u : {&g_ui, &g_ui_depth, &g_ui_follow})  // banjo-nx (2026-10-21): the UI targets are no view's
     if (u->surface && u->surface->texture && u->surface->generation == generation)
       return u->surface.get();
   return nullptr;
@@ -2462,7 +2534,7 @@ void SurfaceMemoryLocked(size_t &targets, uint64_t &bytes) {
     bytes += uint64_t(surface->scale.Size(surface->width)) * surface->scale.Size(surface->height) *
              texel * surface->samples;
   }
-  for (const UiTarget *u : {&g_ui, &g_ui_depth}) {  // banjo-nx (2026-10-21)
+  for (const UiTarget *u : {&g_ui, &g_ui_depth, &g_ui_follow}) {  // banjo-nx (2026-10-21)
     if (const HostSurface *ui = u->surface.get(); ui && ui->texture) {
       ++targets;
       bytes += uint64_t(ui->scale.Size(ui->width)) * ui->scale.Size(ui->height) *

@@ -197,6 +197,35 @@ REXCVAR_DEFINE_BOOL(thread_mutant_release_lockfree, true, "Threading",
                     "release, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Port 930 (mua2-nx d16a208d, 2026-12-15): port 727 (upstream ReXGlue v0.14.0's d48a36c, issue 719) as threading_posix.cpp has
+// it: a Resume to 0 posts the suspend semaphore only for a thread that suspended itself on it, and resumes with
+// svcSetThreadActivity only a thread paused that way (a stale token let a later self-suspension run on).
+REXCVAR_DEFINE_BOOL(thread_suspend_tokens, true, "Threading",
+                    "Switch: a Resume posts the suspend semaphore only for a thread that suspended itself on it, "
+                    "and resumes with svcSetThreadActivity only a thread paused that way. false: both on every "
+                    "resume to 0, as before (a stale token: a later self-suspension does not stop)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 931 (mua2-nx d16a208d, 2026-12-15): port 674 (prototype-nx's condition lock spin) went into threading_posix.cpp only, so a
+// build with REX_THREADING_HORIZON_WAITS (this file) never had it. The same key, default and form as there.
+REXCVAR_DEFINE_INT32(thread_condition_lock_spin, 64, "Threading",
+                     "Port 674 (prototype-nx, 2026-12-04): tries of a condition's taken mutex (an event's, a semaphore's, "
+                     "a mutant's) before blocking in the kernel, a CPU yield hint between tries; the same exclusion, only "
+                     "how a taken lock is waited for changes. 0 = block at once, as before")
+    .range(0, 1024)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 932 (mua2-nx d16a208d, 2026-12-15; runs D and E2: one semaphore of MUA2's job system, 18,500 blocking waits a second at about
+// 6 us each in the main thread's waits): a semaphore wait that finds no count watches the count this many CPU
+// yields with its mutex released before it blocks, as thread_event_spin does for an event. A
+// release during the watch finds nobody blocked and puts the unit in the count (no kernel wake on the releasing
+// thread); the watcher then takes the mutex and the count as any waiter does, and another thread may take the count
+// first, as without the watch. The same results; only CPU time and wake-ups change. 0 = block at once, as before.
+REXCVAR_DEFINE_INT32(thread_semaphore_spin, 0, "Threading",
+                     "mua2-nx (with thread_semaphore_address_wait): a semaphore wait that finds no count watches it this "
+                     "many CPU yields before it blocks, so a release soon after costs no sleep and "
+                     "wake on either side. 0: block at once, as before (an A/B: it trades CPU time)")
+    .range(0, 100000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace {
 // Port 146 (thread_mutant_release_lockfree), read once.
 bool MutantLockfree() {
@@ -205,6 +234,27 @@ bool MutantLockfree() {
   return on;
 }
 } // namespace
+
+// Port 674 (prototype-nx, 2026-12-04; run51: 5.6 % of main's time in pthread_mutex_lock inside a semaphore's Release),
+// as threading_posix.cpp has it, in this file by port 931: a condition's mutex is held for a few loads and stores, so a
+// lock that finds it taken tries again a bounded number of times (a CPU yield hint between tries) before the kernel's
+// arbitration, which costs a system call on each side. The same exclusion: only how a taken lock is waited for changes.
+[[gnu::always_inline]] inline void LockConditionMutex(std::unique_lock<std::mutex> &lock) {
+  if (lock.try_lock()) [[likely]]
+    return;
+  static std::atomic<int64_t> tries_latch{std::numeric_limits<int64_t>::min()};  // port 459
+  const int32_t tries = ::rex::LatchedInt(tries_latch, [&] { return int32_t(REXCVAR_GET(thread_condition_lock_spin)); });
+  for (int32_t i = 0; i < tries; ++i) {
+#if defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#elif defined(__x86_64__)
+    __builtin_ia32_pause();
+#endif
+    if (lock.try_lock())
+      return;
+  }
+  lock.lock();
+}
 
 REXCVAR_DEFINE_INT32(thread_alertable_slice_ms, 8, "Threading",
                      "With thread_wait_blocking: longest an alertable wait "
@@ -667,7 +717,7 @@ public:
                               : std::chrono::steady_clock::now() + timeout;
     std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
     if (timeout.count() > 0) {
-      lock.lock();
+      LockConditionMutex(lock);  // port 931 (674)
     } else {
       int32_t try_spin = 0;
       while (!lock.try_lock()) {
@@ -1123,7 +1173,8 @@ public:
     if (AddressWaitOn()) {
       int32_t wake;
       {
-        auto lock = std::unique_lock<std::mutex>(mutex_);
+        auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+        LockConditionMutex(lock);  // port 931 (674)
         wake = address_.SetLocked(manual_reset_, signal_);
       }
       if (wake) {
@@ -1137,7 +1188,8 @@ public:
 #endif
     uint32_t waiters;
     {
-      auto lock = std::unique_lock<std::mutex>(mutex_);
+      auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+      LockConditionMutex(lock);  // port 931 (674)
       __atomic_store_n(&signal_, true, __ATOMIC_SEQ_CST);
       waiters = cond_waiters_;
     }
@@ -1151,7 +1203,8 @@ public:
 
   void Reset() {
     // Port 483: no unlocked early return when already clear (see Signal).
-    auto lock = std::unique_lock<std::mutex>(mutex_);
+    auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+    LockConditionMutex(lock);  // port 931 (674)
     __atomic_store_n(&signal_, false, __ATOMIC_SEQ_CST);
   }
 
@@ -1186,7 +1239,7 @@ public:
                               : std::chrono::steady_clock::now() + timeout;
     std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
     if (timeout.count() > 0) {
-      lock.lock();
+      LockConditionMutex(lock);  // port 931 (674)
     } else {
       int32_t try_spin = 0;
       while (!lock.try_lock()) {
@@ -1293,7 +1346,8 @@ public:
     if (AddressWaitOn()) {
       int32_t wake = 0;
       {
-        auto lock = std::unique_lock<std::mutex>(mutex_);
+        auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+        LockConditionMutex(lock);  // port 931 (674)
         if (release_count > maximum_count_ - count_) {
           return false;
         }
@@ -1317,7 +1371,8 @@ public:
       return true;
     }
 #endif
-    auto lock = std::unique_lock<std::mutex>(mutex_);
+    auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+    LockConditionMutex(lock);  // port 931 (674)
     if (release_count > maximum_count_ - count_) {
       return false;
     }
@@ -1357,9 +1412,25 @@ public:
     const auto deadline = infinite
                               ? std::chrono::steady_clock::time_point::max()
                               : std::chrono::steady_clock::now() + timeout;
+    // Port 932 (mua2-nx, thread_semaphore_spin; thread_event_spin's form): with no count, the count is watched (no
+    // mutex held) this many yields before the locked path below; a unit released meanwhile goes to the count (nobody
+    // is blocked) and that path takes it as before. Bounded, so a timed wait overruns its deadline by the watch at
+    // most (microseconds; the deadline is checked again below before blocking).
+    static std::atomic<int64_t> spin_latch{std::numeric_limits<int64_t>::min()};  // port 459
+    const int32_t spin = int32_t(::rex::LatchedInt(spin_latch, [&] { return int32_t(REXCVAR_GET(thread_semaphore_spin)); }));
+    if (spin > 0 && timeout.count() != 0 && !LikelySignaled()) {
+      for (int32_t i = 0; i < spin; ++i) {
+#if defined(__aarch64__)
+        asm volatile("yield" ::: "memory");
+#endif
+        if (LikelySignaled() || (interrupt && interrupt->load(std::memory_order_acquire))) {
+          break;
+        }
+      }
+    }
     std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
     if (timeout.count() > 0) {
-      lock.lock();
+      LockConditionMutex(lock);  // port 931 (674)
     } else {
       int32_t try_spin = 0;
       while (!lock.try_lock()) {
@@ -1509,7 +1580,8 @@ public:
     if (owner_ == std::this_thread::get_id() && count_ > 0) {
       bool released = false;
       {
-        auto lock = std::unique_lock<std::mutex>(mutex_);
+        auto lock = std::unique_lock<std::mutex>(mutex_, std::defer_lock);
+        LockConditionMutex(lock);  // port 931 (674)
         --count_;
         // Free to be acquired by another thread
         released = count_ == 0;
@@ -2440,16 +2512,25 @@ public:
     if (suspend_count_ == 0 && state_ == State::kSuspended) {
       state_ = State::kRunning;
 #if defined(__SWITCH__)
+      // Port 930 (mua2-nx): port 727 as threading_posix.cpp has it (thread_suspend_tokens).
+      static std::atomic<int8_t> tokens_latch{0};  // port 459: latched without a guard
+      const bool tokens = ::rex::LatchedFlag(tokens_latch, [&] { return bool(REXCVAR_GET(thread_suspend_tokens)); });
       // Counterpart of RexSwitchPauseThread in Suspend(). The semaphore below
       // wakes a thread that suspended itself from WaitSuspended(); this call
       // resumes a thread that was paused from outside. Both are needed,
       // because they are two different suspension paths.
-      if (!pthread_equal(thread_, pthread_self()) && !HandleGone()) {
+      if ((!tokens || svc_paused_) && !pthread_equal(thread_, pthread_self()) && !HandleGone()) {
         RexSwitchResumeThread(thread_);
       }
-#endif
+      svc_paused_ = false;
+      if (!tokens || token_owed_) {
+        token_owed_ = false;
+        sem_post(suspend_sem_ptr());
+      }
+#else
       // Async-signal-safe wakeup for WaitSuspended() from signal handler path.
       sem_post(suspend_sem_ptr());
+#endif
     }
     state_signal_.notify_all();
     return true;
@@ -2468,6 +2549,11 @@ public:
       }
       state_ = State::kSuspended;
       ++suspend_count_;
+#if defined(__SWITCH__)
+      if (is_current_thread) {
+        token_owed_ = true;  // port 930 (727): the resume to 0 posts the semaphore this wait takes
+      }
+#endif
     }
 
     if (is_current_thread) {
@@ -2485,7 +2571,14 @@ public:
     // as random corruption.
     //
     // svcSetThreadActivity is the system's real mechanism.
-    return !HandleGone() && RexSwitchPauseThread(thread_) == 0;
+    if (HandleGone() || RexSwitchPauseThread(thread_) != 0) {
+      return false;
+    }
+    {
+      std::unique_lock<std::mutex> lock(state_mutex_);
+      svc_paused_ = true;  // port 930 (727): the resume to 0 resumes it with svcSetThreadActivity
+    }
+    return true;
 #else
     int result =
         pthread_kill(thread_, GetSystemSignal(SignalType::kThreadSuspend));
@@ -2593,6 +2686,10 @@ private:
   int exit_code_;
   State state_;            // Protected by state_mutex_
   uint32_t suspend_count_; // Protected by state_mutex_
+#if defined(__SWITCH__)
+  bool token_owed_ = false;  // port 930 (727): a self-suspension waits on the semaphore (state_mutex_)
+  bool svc_paused_ = false;  // port 930 (727): paused with svcSetThreadActivity (state_mutex_)
+#endif
 #if defined(__APPLE__)
   sem_t *suspend_sem_ = SEM_FAILED;
   sem_t *suspend_sem_ptr() { return suspend_sem_; }

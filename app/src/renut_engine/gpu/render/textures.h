@@ -34,6 +34,9 @@ struct HostSurface;
 
 struct HostTexture {
   u32 guest_va = 0;
+  // Port 939 (mua2-nx, 2026-12-14, mua2_fixed16_snorm): the powers of two a fetch of it takes more in its exponent (5 + the
+  // resolve's exponent bias: it holds a 16-bit fixed-point target's value / 32 as the target did). 0: none.
+  int8_t mua2_exp_offset = 0;
   u32 base_page = 0;  // banjo-nx (2026-10-27): its fetch constant's base page as made (BumpTextureBindings)
   u32 desc[6] = {};  // the header fetch constant bits that define the data
   // blur-nx (2026-11-17, audit #4, blur_renut_texture_pool): how Create made 'texture' (a render target only), and the
@@ -241,6 +244,7 @@ struct TextureBinding {
   // Port 569: the bound view's own host format (an integer number format's range, render/texture_int_rule.h); UNKNOWN for
   // a raw-words view, a depth hand-over and the null texture, which read no integer range.
   plume::RenderFormat host_format = plume::RenderFormat::UNKNOWN;
+  int8_t exp_offset = 0;  // port 939 (mua2-nx, mua2_fixed16_snorm): HostTexture::mua2_exp_offset of the bound texture
 };
 
 // Flags on a stacked texture's 3D descriptor index (RENUT_STACKED_TEXTURE,

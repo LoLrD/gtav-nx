@@ -6066,6 +6066,8 @@ bool IsSkinOnceVs(uint64_t hash);
     g.vs_input_locations = (SparseStreamsOn() && !r.pixel() && r.entry) ? vs_locs : ~0u;
     g.smaa_only = r.pixel() && SmaaOnlyCompositePs(r.hash);  // ssasr-nx (2026-12-01)
     g.composite = r.pixel() && (CompositePs(r.hash) || g.smaa_only);
+    g.composite_earlier = r.pixel() && CompositeEarlierPs(r.hash);  // the user (2026-12-18, Katamari)
+    g.ui_follow = r.pixel() && UiFollowPs(r.hash);                  // the user (2026-12-18, Katamari)
     g.skin_once = !r.pixel() && IsSkinOnceVs(r.hash);  // banjo-nx (2026-10-27)
     g.literal_runs = r.entry && r.entry->literalCount ? LiteralRunsOf(r.entry) : nullptr;
     g.has_literals = r.entry && r.entry->literalCount;  // banjo-nx (2026-10-27)
@@ -7527,6 +7529,7 @@ struct alignas(64) GeometryObject {
 static_assert(sizeof(GeometryAnswer) == 64 && sizeof(GeometryObject) == 192);
 extern uint64_t g_evict_last_frame;  // sasrt-nx (2026-12-03): EvictForRoomLocked's last pass (WholeStreamCopy reads it)
 bool DrawLogFrameLocked(uint64_t frame);  // below (port 608: the draw log's sampled textures)
+static bool GuestBytesReadable(const u8 *p, size_t len, bool memo);  // below (port 913: the fetch lead)
 namespace {
 // banjo-nx (2026-10-28, the heap): 32,768 (65,536): the d4 console run made 1,648 in twelve minutes of title and city,
 // and static tables come out of the heap a loader gives the NRO; the geometry objects below took the room.
@@ -8193,6 +8196,16 @@ void BindingWords(const TextureBinding &binding, const TextureFetch &fetch, u32 
   // dimension here: sasrt-nx copied a 2D texture scaled instead), plus, for a 3D, cube or stacked fetch, the range of an integer
   // number format (a 16- or 8-bit normalized format read as its integers).
   int exponent = banjo::renut_gpu::TextureExpAdjustOn() ? int(i32(fetch.dword[3] << 13) >> 26) : 0;
+  // Port 939 (mua2-nx d16a208d, 2026-12-14, mua2_fixed16_snorm): a texture resolved from a k_16_16 target held as the value / 32, read
+  // normalized: 2^(5 + the resolve's bias) more gives what the FP32 destination held (no integer range on top).
+  if (binding.exp_offset != 0) [[unlikely]] {
+    exponent = std::max(-32, std::min(31, exponent + int(binding.exp_offset)));
+    index |= u32(exponent & 63) << 20;
+    sampler = SamplerWord(SamplerSlotLocked(fetch, binding.lod_scale));
+    if (IsDeko3DSw())
+      sampler |= sign_flags;
+    return;
+  }
   // Port 569 (renut_texture_int_exact; render/texture_int_rule.h): an integer number format in every dimension, exactly:
   // 2^n in the exponent, and the field (the channels, n) that makes it 2^n - 1 in the shaders (renutSigns).
   u32 int_field = 0;
@@ -12914,6 +12927,15 @@ REXCVAR_DEFINE_BOOL(renut_fetch_lead_bytes, true, "Renut",
                     "past them, so a fetch at a small negative index reads what the console reads (Fable 2 NX's "
                     "particle trails). false: the buffer alone, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 913 (evil_within-nx dbd9f88a, 24a3b072 "Joseph fetch lead guard"): the lead is taken only when the 256 bytes before the
+// buffer can be read. A buffer in the first 256 bytes of a page has its lead in the page before, which can be unmapped or
+// without access; the copy's readable prefix is then 0 and the whole buffer, not only the lead, is filled with zeros.
+REXCVAR_DEFINE_BOOL(renut_fetch_lead_guard, true, "Renut",
+                    "renut_fetch_lead_bytes: the 256 lead bytes are taken only when they lie in the buffer's own page, or "
+                    "(when the buffer starts in the first 256 bytes of a page) the guest memory there is readable; "
+                    "otherwise the buffer is copied alone. Without it a lead in an unreadable page turned the whole "
+                    "vertex buffer into zeros. false: the lead always, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(gtav_renut_resolve_vertex_fetch, true, "GTAV/Renut",
                     "A vertex shader that reads a resolve destination's memory by address (GTA V's tiled lighting its "
@@ -13069,7 +13091,10 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
     if (fetch_lead && c.size && !c.exported && !cp_fetch && !(index == up_fetch_index && call.up_vertices)) {
       constexpr u32 kFetchLeadBytes = 256;
       const u32 guest = device.VertexFetchWord(index, 0) & ~3u;
-      if (guest >= kFetchLeadBytes && c.size + kFetchLeadBytes <= kMaxFetchCopyBytes) {
+      static const bool lead_guard = REXCVAR_GET(renut_fetch_lead_guard);
+      if (guest >= kFetchLeadBytes && c.size + kFetchLeadBytes <= kMaxFetchCopyBytes &&
+          (!lead_guard || (guest & 0xFFFu) >= kFetchLeadBytes ||
+           GuestBytesReadable(c.src - kFetchLeadBytes, kFetchLeadBytes, true))) {
         c.src -= kFetchLeadBytes;
         c.size += kFetchLeadBytes;
         c.lead = kFetchLeadBytes;
@@ -14573,6 +14598,11 @@ inline bool IsFixed16Surface(const HostSurface *s) {
   const u32 cf = (u32(s->color_info_word) >> 16) & 0xFu;
   return cf == 4u || cf == 5u;
 }
+// Port 939 (mua2-nx, 2026-12-14, mua2_fixed16_snorm; ultimate.cpp): a k_16_16 target held as SNORM16, the value / 32.
+inline bool Mua2ScaledFixed16(const HostSurface *s) {
+  return s && !s->depth && s->sasrt_fixed16 && s->format == plume::RenderFormat::R16G16_SNORM &&
+         banjo::renut_gpu::Fixed16SnormOn();
+}
 // ssasr-nx (2026-11-30, the shader census; A/B 306): sasrt_gpu_fetch_conversion_spec and _exp_3d_spec for fetch
 // constants 8-15 as well. SSASR's pixel shaders read fetch constant 12 (its stacked shadow texture, sampled about 25 times
 // a pixel) and 14-15, and each sample chose among the sign, gamma and exponent conversions at run time: 5,799 of its
@@ -15052,8 +15082,13 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
         (!AsuraSpecWrittenTargetsOn() || ((key.color_mask >> (4 * i)) & 0xFu))) {  // asura-nx
       if (((t.colors[i]->color_info_word >> 16) & 0xF) == 1)
         key.reserved |= 0x10u << i;
-      if (!Fixed16IntegerTarget(u32(t.colors[i]->color_info_word)))
-        key.reserved |= ((t.colors[i]->color_info_word >> 20) & 0x3Fu) << (8 + 6 * i);
+      if (!Fixed16IntegerTarget(u32(t.colors[i]->color_info_word))) {
+        u32 bias6 = (t.colors[i]->color_info_word >> 20) & 0x3Fu;
+        // Port 939 (mua2-nx, mua2_fixed16_snorm): the target holds the value / 32, so 5 less.
+        if (Mua2ScaledFixed16(t.colors[i])) [[unlikely]]
+          bias6 = u32((int32_t(bias6 << 26) >> 26) - 5) & 0x3Fu;
+        key.reserved |= bias6 << (8 + 6 * i);
+      }
     }
   }
   key.depth_format = t.depth ? t.depth->format : plume::RenderFormat::UNKNOWN;
@@ -18896,7 +18931,16 @@ static_assert(offsetof(FastPipeline, hot) == 64, "FastPipeline: line 0 the check
 // from one frame to the next, and they are more than 512.
 // banjo-nx (2026-10-28, per-draw night): 4,096 (1,024 kept evicting a city frame's ~3,200 pipelines: 7.5 % of the fast
 // draws made their key again in d4; 1.3 MB, kept at that for the heap's sake).
-constexpr u32 kFastPipelines = 4096;
+// Port 914 (evil_within-nx dbd9f88a, 378b793d: 16,384 there, ~4x the memory, a frame of a big scene found its pipelines
+// again): the count is the build's RENUT_FAST_PIPELINES (CMake cache variable, default 4096 = as before). A power of two
+// from 512 to 65,536, checked here whatever the build said.
+#ifndef RENUT_FAST_PIPELINES
+#define RENUT_FAST_PIPELINES 4096
+#endif
+static_assert(RENUT_FAST_PIPELINES >= 512 && RENUT_FAST_PIPELINES <= 65536 &&
+                  (RENUT_FAST_PIPELINES & (RENUT_FAST_PIPELINES - 1)) == 0,
+              "RENUT_FAST_PIPELINES: a power of two from 512 to 65536");
+constexpr u32 kFastPipelines = RENUT_FAST_PIPELINES;
 FastPipeline g_fast_pipelines[kFastPipelines];
 inline u32 FastPipelineIndex(uint64_t rs_epoch, const ShaderCacheEntry *vs, const ShaderCacheEntry *ps,
                              uint64_t layout_hash, u32 misc) {
@@ -19844,7 +19888,10 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (shaders_changed && !pk) {
     if (DrawSummaryOf(*vs).exports || (device_ps && DrawSummaryOf(*device_ps).exports))
       return FastMiss(kFastExports);
-    if ((device_ps && DrawSummaryOf(*device_ps).composite) || DrawSummaryOf(*vs).skin_once)
+    // (the user, 2026-12-18: a composite's earlier shader and a final copy too: DrawStateLocked's hooks must see them)
+    if ((device_ps && (DrawSummaryOf(*device_ps).composite || DrawSummaryOf(*device_ps).composite_earlier ||
+                       DrawSummaryOf(*device_ps).ui_follow)) ||
+        DrawSummaryOf(*vs).skin_once)
       return FastMiss(kFastSpecial);
     // renut-ultimate (2026-11-16, port 145; banjo_renut_fetch_filters, off by default): shaders whose fetches give
     // their own texture filters stay DrawStateLocked's, which applies them (FillTextures' filters).
@@ -21865,7 +21912,9 @@ void StoreFastStateLocked(const DrawCall &call, ShaderRecord *vs, ShaderRecord *
   f.declaration_from_va = declaration_from_va;
   {
     bool fast = !DrawSummaryOf(*vs).exports && !(device_ps && DrawSummaryOf(*device_ps).exports) &&
-                !(device_ps && DrawSummaryOf(*device_ps).composite) && !IsSkinOnceVs(vs->hash) &&
+                !(device_ps && (DrawSummaryOf(*device_ps).composite || DrawSummaryOf(*device_ps).composite_earlier ||
+                                DrawSummaryOf(*device_ps).ui_follow)) &&  // (the user, 2026-12-18)
+                !IsSkinOnceVs(vs->hash) &&
                 // Port 458 (the cache-key audit, gap 3): as FastDrawLocked's test at a shader change (port 145).
                 !(FetchFiltersOn() && (!vs->fetch_filters.Empty() || (device_ps && !device_ps->fetch_filters.Empty())));
     if (fast && device_ps) {
@@ -24934,6 +24983,16 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       g_targets_reuse.targets = targets;
     }
   }
+  // The user (2026-12-18, Katamari; banjo_renut_ui_follow_ps): after the frame's redirect, a final copy into another target of
+  // the composite target's size takes a UI target of its own (FollowUiLocked), so the frame reaches the front buffer at the
+  // display's resolution; the targets are gathered again (the lookup answers the new UI target now).
+  // (FollowUiLocked checks the redirect itself, and logs its first refusals with the reason)
+  if (ps && DrawSummaryOf(*ps).ui_follow && targets.color_count >= 1 && FollowUiLocked(targets.colors[0])) {
+    Targets made;
+    if (GatherTargets(device, made))
+      targets = made;
+    g_targets_reuse.seq = 0;  // (the reused ones were the internal resolution's)
+  }
   // banjo-nx (2026-10-21, internal resolution): after the composite the HUD draws into the UI target (the display's
   // resolution) with the scene's depth target still bound, at the internal resolution: smaller. A deko3d framebuffer is
   // as large as its smallest attachment, so it is left out when the draw neither tests nor writes depth or stencil
@@ -26134,8 +26193,21 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // sasrt-nx (2026-11-08, port 52): a composite with more targets too (Sonic Transformed's 2414CA963766CE4E writes two):
   // SMAA and the HUD scale on its first.
   // Port 821 (tekken6-nx, 2026-12-06): and only into a target as wide as the front one (banjo_renut_composite_min_width).
+  // The user (2026-12-18, Katamari; banjo_renut_composite_after_ps): an earlier shader's draw noted for the frame, and a
+  // composite with a pair counts only after its earlier shader's draw in the same frame.
+  if (ps && DrawSummaryOf(*ps).composite_earlier)
+    NoteCompositeEarlierLocked(ps->hash);
+  // (the draw log's frames: the composite hook's decision for a composite or earlier shader, with the target's scale)
+  if (ps && (DrawSummaryOf(*ps).composite || DrawSummaryOf(*ps).composite_earlier) && DrawLogFrameLocked(TextureFrameLocked())) {
+    const HostSurface *t0 = targets.color_count ? targets.colors[0] : nullptr;
+    RGPU_INFO("[drawlog] composite? ps {:016X} target {:08X} {}x{} scale {:.3g} (UI {:.3g}) samples {}: composite {} earlier {} "
+              "after-ok {} min-width-ok {} exports {}", ps->hash, t0 ? t0->guest_va : 0u, t0 ? t0->width : 0u, t0 ? t0->height : 0u,
+              t0 ? t0->scale.Factor() : 0.0, UiScale().Factor(), t0 ? int(t0->samples) : 0, DrawSummaryOf(*ps).composite,
+              DrawSummaryOf(*ps).composite_earlier, CompositeAfterOkLocked(ps->hash), t0 ? CompositeTarget(t0) : false,
+              export_count);
+  }
   if (ps && targets.color_count >= 1 && !export_count && DrawSummaryOf(*ps).composite &&
-      CompositeTarget(targets.colors[0])) {
+      CompositeTarget(targets.colors[0]) && CompositeAfterOkLocked(ps->hash)) {
     // sasrt-nx (2026-11-08, sasrt_gpu_handover_with_smaa): a texture still sharing the target's image gets its resolve
     // drawn before SMAA writes the image (the composite draw settled them already; this keeps SMAA safe on its own).
     const bool smaa_after = SmaaAfterPs(ps->hash);
@@ -26176,7 +26248,10 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // too (the only draws not pushed when pushing is on).
   const bool point_ring = !pushed && call.primitive == kPointList && s.point_sprite_gs && IsDeko3DSw() &&
                           banjo::renut_gpu::PushConstantsOn() && PointFastStateOn();
-  const bool fast_usable = (pushed || point_ring) && persistent_sc && !(ps && DrawSummaryOf(*ps).composite);
+  // (the user, 2026-12-18: and a composite's earlier shader and a final copy, whose draws the hooks above must see)
+  const bool fast_usable = (pushed || point_ring) && persistent_sc &&
+                           !(ps && (DrawSummaryOf(*ps).composite || DrawSummaryOf(*ps).composite_earlier ||
+                                    DrawSummaryOf(*ps).ui_follow));
   StoreFastStateLocked(call, vs, store_device_ps, store_depth_only, declaration, shader_strides, declaration_va != 0,
                        targets, viewport, key, pipeline, texture_mask, nullptr, sc.alpha_test_func,
                        geometry.per_instance, fast_usable);
@@ -26218,8 +26293,46 @@ REXCVAR_DEFINE_BOOL(ssasr_resolve_readback_small, true, "SSASR/GPU",
                     "copied back to guest memory when its frame's GPU work is done, where the game's CPU reads it (the "
                     "exposure; without it Icicle Valley's snow is white). false: kept on the host only")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 937 (mua2-nx d16a208d, 2026-12-08, mua2_renut_lut_readback; RenderDoc capture out/rdc/mua2_renut_gameplay_200s.rdc): Marvel:
+// Ultimate Alliance 2's colour grade renders its LUT into a 1024x32 8_8_8_8 target, resolves it into a 2D texture
+// (base 112AA000, 8in32) and samples the same memory as a 32x32x32 3D texture (dword 5 dimension 2). Renut kept the
+// resolve on the host, so the 3D texture was made from guest memory (zeros: "[flash] ... made from guest memory over
+// resolve destination") and the grade multiplied the whole 3D scene to black (the scene target itself was right; the
+// HUD, drawn after the grade, was too). A resolve destination whose memory a texture of another dimension is made
+// from (textures.cpp NoteLutAliasPage) is now copied back to guest memory as the small readbacks are (a frame or two
+// late, in the guest's layout and byte order), at most 1024x64; the 3D texture then reads the LUT through Renut's
+// normal upload (its hash changes; the store cards of the written pages are cleared for the console's card checks).
+REXCVAR_DEFINE_BOOL(mua2_renut_lut_readback, true, "MUA2/GPU",
+                    "A colour resolve whose memory the game samples as a texture of another dimension (MUA2's 1024x32 "
+                    "colour-grading LUT read as 32x32x32) is also copied back to guest memory when its frame's GPU "
+                    "work is done. false: kept on the host only (the 3D scene black)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+std::mutex g_lut_alias_mutex;
+std::unordered_set<u32> g_lut_alias_pages;
+std::atomic<u32> g_lut_alias_count{0};  // port 937: the fast path of LutAliasPage (no lock while nothing was noted)
+constexpr size_t kLutAliasPagesMax = 16;  // port 937: a game that reads many resolves as 3D stops being followed past this
+void NoteLutAliasPageImpl(u32 base_page) {
+  static const bool on = REXCVAR_GET(mua2_renut_lut_readback);
+  if (!on || !base_page)
+    return;
+  std::lock_guard<std::mutex> lock(g_lut_alias_mutex);
+  if (g_lut_alias_pages.size() >= kLutAliasPagesMax)
+    return;
+  if (g_lut_alias_pages.insert(base_page).second) {
+    g_lut_alias_count.store(u32(g_lut_alias_pages.size()), std::memory_order_release);
+    RGPU_INFO("[renut] resolve destination at page {:05X} read as a texture of another dimension: copied back to "
+              "guest memory from now on (mua2_renut_lut_readback)", base_page);
+  }
+}
+bool LutAliasPage(u32 base_page) {
+  if (g_lut_alias_count.load(std::memory_order_acquire) == 0)
+    return false;
+  std::lock_guard<std::mutex> lock(g_lut_alias_mutex);
+  return g_lut_alias_pages.count(base_page) != 0;
+}
 struct SmallReadback {
-  u32 guest_pa, offset, width, height, desc0, desc1;
+  u32 guest_pa, offset, width, height, desc0, desc1, row_pitch;
+  bool swap_red_blue;  // mua2-nx: a LUT entry whose host content is in render order (view_swap_red_blue)
 };
 u32 GuestEndianWord(u32 v, u32 endian) {
   switch (endian) {
@@ -26229,36 +26342,50 @@ u32 GuestEndianWord(u32 v, u32 endian) {
   default: return v;
   }
 }
-constexpr u32 kSmallReadbackStride = 16 * 256, kSmallReadbackCount = 4;  // 16 rows of 64 texels (256-byte rows)
+// Each entry at a 512-byte placement with 256-byte-aligned rows; the small ones take 16 x 256 bytes, a LUT 1024 x 4 x 32.
+constexpr u32 kSmallReadbackBytes = 1u << 20, kSmallReadbackCount = 8;
 std::vector<SmallReadback> g_small_readbacks[kFramesInFlight];
+u32 g_small_readback_used[kFramesInFlight] = {};
 plume::RenderBuffer *g_small_readback_buffer[kFramesInFlight] = {};  // kept until exit
 uint64_t g_small_readbacks_done = 0;
 bool SmallReadbackDestination(const HostTexture *d) {
   static const bool on = REXCVAR_GET(ssasr_resolve_readback_small);
-  return on && d && d->texture && d->dimension == TextureDimension::Tex2D && !d->stacked && d->width <= 16 &&
-         d->height <= 16 && !(d->width == 1 && d->height == 1) && d->guest_format == GpuTextureFormat::Fmt8_8_8_8 &&
-         d->host_format == plume::RenderFormat::R8G8B8A8_UNORM && d->scale.Factor() == 1.0f && d->base_page &&
-         !d->handed_from && !d->held_current;
+  if (!d || !d->texture || d->dimension != TextureDimension::Tex2D || d->stacked ||
+      d->guest_format != GpuTextureFormat::Fmt8_8_8_8 || d->host_format != plume::RenderFormat::R8G8B8A8_UNORM ||
+      d->scale.Factor() != 1.0f || !d->base_page || d->handed_from || d->held_current)
+    return false;
+  if (on && d->width <= 16 && d->height <= 16 && !(d->width == 1 && d->height == 1))
+    return true;
+  return d->width <= 1024 && d->height <= 64 && LutAliasPage(d->base_page);  // mua2-nx (mua2_renut_lut_readback)
 }
 void QueueSmallReadbackLocked(VideoState &s, HostTexture *dest) {
   std::vector<SmallReadback> &list = g_small_readbacks[s.frame];
-  if (list.size() >= kSmallReadbackCount)
+  if (list.empty())
+    g_small_readback_used[s.frame] = 0;
+  const u32 row_pitch = (dest->width * 4u + 255u) & ~255u;
+  const u32 offset = (g_small_readback_used[s.frame] + 511u) & ~511u;
+  if (list.size() >= kSmallReadbackCount || offset + row_pitch * dest->height > kSmallReadbackBytes)
     return;
   plume::RenderBuffer *&buffer = g_small_readback_buffer[s.frame];
   if (!buffer)
-    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kSmallReadbackStride * kSmallReadbackCount))
-                 .release();
+    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kSmallReadbackBytes)).release();
   if (!buffer)
     return;
-  const u32 offset = u32(list.size()) * kSmallReadbackStride;
+  g_small_readback_used[s.frame] = offset + row_pitch * dest->height;
   TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
   const plume::RenderBox box(0, 0, int32_t(dest->width), int32_t(dest->height));
   s.command_list->copyTextureRegion(
       plume::RenderTextureCopyLocation::PlacedFootprint(buffer, plume::RenderFormat::R8G8B8A8_UNORM, dest->width,
-                                                         dest->height, 1, 64, offset),
+                                                         dest->height, 1, row_pitch / 4u, offset),
       plume::RenderTextureCopyLocation::Subresource(dest->texture.get()), 0, 0, 0, &box);
   TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
-  list.push_back({dest->base_page << 12, offset, dest->width, dest->height, dest->desc[0], dest->desc[1]});
+  // mua2-nx (mua2_renut_lut_readback): a destination made with view_swap_red_blue (its X swizzle not X) holds the
+  // render order on the host, where the 360's resolve wrote red and blue exchanged into memory: the LUT entries put
+  // them back so (the first PC run without it had every LUT colour's red and blue exchanged: Iron Man blue). The
+  // small ssasr entries stay as they were.
+  const bool lut = !(dest->width <= 16 && dest->height <= 16);
+  list.push_back({dest->base_page << 12, offset, dest->width, dest->height, dest->desc[0], dest->desc[1], row_pitch,
+                  lut && dest->view_swap_red_blue});
   g_bound.framebuffer = nullptr;  // the copy ends any render pass
 }
 // Its texels into guest memory: the fetch constant's pitch (dword 0 bits 22-30, in 32 texels), tiling (bit 31) and
@@ -26268,7 +26395,7 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
   if (list.empty())
     return;
   plume::RenderBuffer *buffer = g_small_readback_buffer[slot];
-  const plume::RenderRange range(0, uint64_t(kSmallReadbackStride) * kSmallReadbackCount);
+  const plume::RenderRange range(0, uint64_t(kSmallReadbackBytes));
   if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
     for (const SmallReadback &r : list) {
       u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
@@ -26278,19 +26405,26 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
       for (u32 y = 0; guest && y < r.height; ++y) {
         for (u32 x = 0; x < r.width; ++x) {
           u32 v;
-          std::memcpy(&v, data + r.offset + y * 256u + x * 4u, 4);
+          std::memcpy(&v, data + r.offset + y * r.row_pitch + x * 4u, 4);
+          if (r.swap_red_blue)
+            v = (v & 0xFF00FF00u) | ((v & 0xFFu) << 16) | ((v >> 16) & 0xFFu);
           v = GuestEndianWord(v, endian);
           const u32 at = tiled ? TiledOffset2D(x, y, pitch, 2) : (y * pitch + x) * 4u;
           std::memcpy(guest + at, &v, 4);
         }
       }
       RestampResolveDestsLocked(r.guest_pa >> 12);
+      // mua2-nx (mua2_renut_lut_readback): the pages written, for Renut's own card checks of textures over them.
+      if (guest && (r.width > 16 || r.height > 16))
+        rex::memory::MarkStoreCardsAt(StoreCards(), 0xA0000000u + (r.guest_pa & 0x1FFFFFFFu),
+                                      pitch * ((r.height + 31u) & ~31u) * 4u);
       if (g_small_readbacks_done++ < 4 || (g_small_readbacks_done & 0x7FF) == 0) {
         u32 first;
         std::memcpy(&first, data + r.offset, 4);
         RGPU_INFO("[renut] small resolve readback {}: {}x{} to guest {:08X} ({}, pitch {}, endian {}), texel 0 "
-                  "{:08X} (ssasr_resolve_readback_small)", g_small_readbacks_done, r.width, r.height, r.guest_pa,
-                  tiled ? "tiled" : "linear", pitch, endian, first);
+                  "{:08X}{} (ssasr_resolve_readback_small / mua2_renut_lut_readback)", g_small_readbacks_done, r.width,
+                  r.height, r.guest_pa, tiled ? "tiled" : "linear", pitch, endian, first,
+                  r.swap_red_blue ? ", red and blue exchanged" : "");
       }
     }
     buffer->unmap();
@@ -28279,6 +28413,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
   plume::RenderCommandList *cmd = State().command_list;
   const plume::RenderRect host_rect = ScaleRect(rect, t.scale);
   const plume::RenderColor clear_color(color[0], color[1], color[2], color[3]);
+  // Port 939 (mua2-nx, mua2_fixed16_snorm): the colour of a k_16_16 target that holds the value / 32.
+  const plume::RenderColor mua2_scaled_clear(color[0] / 32.0f, color[1] / 32.0f, color[2] / 32.0f, color[3] / 32.0f);
   // banjo-nx (2026-10-19, render-thread proposal 20): scratch vectors kept between clears (render thread only).
   static std::vector<std::pair<HostSurface *, HostSurface *>> aliases;  // asura-nx: (alias, the target cleared)
   static std::vector<HostSurface *> found;
@@ -28322,7 +28458,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
     if (repeat)
       ++g_clear_repeats;
     else
-      cmd->clearColor(i, clear_color, &host_rect, 1);
+      cmd->clearColor(i, Mua2ScaledFixed16(c) ? mua2_scaled_clear : clear_color, &host_rect, 1);
     c->clear_known = is_whole;
     c->clear_generation = c->generation;
     c->clear_writes = c->writes;
@@ -28431,7 +28567,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
     NoteSiblingClear(*alias, alias_host);  // vivapinata-nx (2026-11-11, vivapinata_resolve_from_sibling)
     alias->clear_known = false;  // banjo-nx (banjo_renut_clear_repeat): not followed through aliases
     if (!aliases_32bpp) {
-      cmd->clearColor(0, clear_color, &alias_host, 1);
+      cmd->clearColor(0, Mua2ScaledFixed16(alias) ? mua2_scaled_clear : clear_color, &alias_host, 1);  // port 939 (mua2-nx)
     } else {
       // asura-nx: between the 32bpp layouts the alias gets the clear's bits as its own layout reads them.
       const int src_kind = Edram32Kind(src_c);
@@ -28439,7 +28575,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
       const bool is_whole_alias = whole(alias);
       if (src_kind >= 0 && dst_kind >= 0 && is_whole_alias) {
         if (src_kind == dst_kind || clear_is_zero) {
-          cmd->clearColor(0, clear_color, &alias_host, 1);
+          cmd->clearColor(0, Mua2ScaledFixed16(alias) ? mua2_scaled_clear : clear_color, &alias_host, 1);  // port 939 (mua2-nx)
         } else {
           float decoded[4];
           UnpackEdram32(dst_kind, PackEdram32(src_kind, color), decoded);
@@ -28450,7 +28586,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
         alias->synced_view = src_c;
         alias->synced_writes = src_c->writes;
       } else {
-        cmd->clearColor(0, clear_color, &alias_host, 1);
+        cmd->clearColor(0, Mua2ScaledFixed16(alias) ? mua2_scaled_clear : clear_color, &alias_host, 1);  // port 939 (mua2-nx)
         if (clear_is_zero && is_whole_alias) {
           alias->write_seq = src_c->write_seq;
           alias->synced_view = src_c;
@@ -29110,7 +29246,12 @@ bool HandOverResolveLocked(HostSurface *s, HostTexture *d, const ClearRect &src,
                                       !(IsFixed16Surface(s) && banjo::renut_gpu::Fixed16ClampOn()) &&  // its resolve clamps
                                       !(S4ep2ResolveClamp7e3On() && S4ep2Is7e3Surface(s)) &&  // S4ep2-XBLA-nx: so does this
                                       !detail::ReadbackDestination(d) &&  // the CPU reads it (sasrt_renut_resolve_readback)
-                                      !detail::ByteReadbackShape(d) && !detail::FloatReadbackShape(d);
+                                      !detail::ByteReadbackShape(d) && !detail::FloatReadbackShape(d) &&
+                                      // Port 937 (mua2-nx, 2026-12-08, console test 2: the 3D scene black on the Switch only): a
+                                      // LUT destination (mua2_renut_lut_readback) is copied back to guest memory by the
+                                      // resolve path, which a hand-over skips (0 readbacks on the console, 618 colour
+                                      // resolves a 10 s handed over; the PC, with no hand-over, read it back).
+                                      !(d->base_page && detail::LutAliasPage(d->base_page));
   // Port 466: a target that lost one is drawn from now on (colour and depth); a colour destination no resolve has
   // written yet is drawn once first.
   if (kind_on) {
@@ -30015,7 +30156,8 @@ bool SsasrResolveAsClearLocked(const HostSurface *surface, HostTexture *dest, co
   const plume::RenderRect r(int32_t(host_x), int32_t(host_y), int32_t(host_x) + (rect.right - rect.left),
                             int32_t(host_y) + (rect.bottom - rect.top));
   const float *c = surface->clear_color;
-  cmd->clearColor(0, plume::RenderColor(c[0], c[1], c[2], c[3]), &r, 1);
+  const float k = Mua2ScaledFixed16(surface) ? 1.0f / 32.0f : 1.0f;  // port 939 (mua2-nx, mua2_fixed16_snorm): the value / 32
+  cmd->clearColor(0, plume::RenderColor(c[0] * k, c[1] * k, c[2] * k, c[3] * k), &r, 1);
   ++g_ssasr_resolves_cleared;
   static uint32_t logged = 0;
   if (LogLimited(logged, 2))
@@ -31327,6 +31469,9 @@ std::string DepthWordsCensusReport() {
   return out;
 }
 
+// Port 937 (mua2-nx, 2026-12-08, mua2_renut_lut_readback): draw.h's entry for textures.cpp.
+void NoteLutAliasPage(u32 base_page) { detail::NoteLutAliasPageImpl(base_page); }
+
 void EnsureDepthWordsLocked(HostTexture &dest) {
   DepthResolveReadLocked(dest, 2);  // vivapinata-nx (2026-11-12, vivapinata_depth_resolve_skip_unread)
   DepthWordsCensusRead(dest);  // renut-ultimate (2026-11-13, sasrt-nx's R1)
@@ -31920,7 +32065,29 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
       // blur-nx (2026-11-10, port 76; its key 219: blur_renut_resolve_exp_bias): the colour's exponent bias, the Resolve
       // flags' top six bits, signed (D3DRESOLVE_EXPONENTBIAS; the game's D3D moves them to RB_COPY_DEST_INFO's
       // copy_dest_exp_bias).
-      const int exp_bias = banjo::renut_gpu::ResolveExpBiasOn() ? int(int32_t(flags) >> 26) : 0;
+      int exp_bias = banjo::renut_gpu::ResolveExpBiasOn() ? int(int32_t(flags) >> 26) : 0;
+      // Port 939 (mua2-nx d16a208d, 2026-12-14, mua2_fixed16_snorm): a k_16_16 target that holds the value / 32 is copied as it is into a
+      // destination of its own format, whose fetches take 5 + the bias more in their exponent; into another format, the
+      // copy scales by 2^(bias + 5).
+      int mua2_offset = 0;
+      if (Mua2ScaledFixed16(surface)) [[unlikely]] {
+        if (dest->host_format == surface->format) {
+          mua2_offset = 5 + exp_bias;
+          exp_bias = 0;
+        } else {
+          exp_bias += 5;
+        }
+      }
+      dest->mua2_exp_offset = int8_t(std::max(-64, std::min(63, mua2_offset)));
+      if (Mua2ScaledFixed16(surface)) [[unlikely]] {
+        static uint32_t logged = 0;
+        if (LogLimited(logged, 6))
+          RGPU_INFO("[mua2 fixed16] resolve of {:08X} ({}x{}, SNORM16 value / 32) into {:08X} ({}): {} (mua2_fixed16_snorm)",
+                    surface->guest_va, surface->width, surface->height, dest->guest_va,
+                    dest->host_format == surface->format ? "the same format" : "another format",
+                    mua2_offset ? fmt::format("copied, its fetches 2^{} more", mua2_offset)
+                                : fmt::format("scaled by 2^{}", exp_bias));
+      }
       const float exp_scale = std::ldexp(1.0f, exp_bias);
       uint64_t sig = fits ? ResolveSignature(surface, src, dest_x, dest_y, dest_level, dest_slice) : 0;
       if (sig && exp_bias)

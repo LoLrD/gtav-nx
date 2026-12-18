@@ -172,6 +172,7 @@ enum class TexelConversion : u8 {
   Depth24,       // Fmt24_8 / Fmt24_8_Float: depth in the high 24 bits, to R32_FLOAT
   CTX1,          // 4x4 blocks of two-component (normal map) data, decoded to R8G8
   DXT3A,         // vivapinata-nx: 4x4 blocks of 4-bit values (DXT3's alpha block alone), decoded to R8
+  R5G6B5Xenos,   // port 921 (renut_format_565_xenos): 5:6:5 expanded to RGBA16 UNORM as the Xenos does (v * 33 / 1024)
 };
 
 struct TextureFormatInfo {

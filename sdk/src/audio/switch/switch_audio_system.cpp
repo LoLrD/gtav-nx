@@ -19,6 +19,7 @@
 #include <rex/assert.h>
 #include <rex/audio/conversion.h>
 #include <rex/audio/flags.h>
+#include <rex/audio/output_limit.h>  // port 933
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
@@ -34,6 +35,15 @@ extern "C" void RexSwitchPerfMax(unsigned id, u64 value);
 extern "C" bool RexSwitchPerfAddOn(void);  // port 542: switch_perf.cpp, whether the counters are read by a report
 
 REXCVAR_DEFINE_BOOL(audio_mute, false, "Audio", "Mute audio output");
+// Port 933 (mua2-nx d16a208d, 2026-12-15, the user: "volume in this port is low ... it's just low across the board"): a gain on the
+// whole mix, with a soft limit above audio_output_knee so peaks the gain lifts over full scale round off instead of
+// clipping. 1 = as before (the limit then never acts: nothing above full scale was ever clipped quietly).
+REXCVAR_DEFINE_DOUBLE(audio_output_gain, 1.0, "Audio",
+                      "Gain on the whole output mix (1 = none; 2 = +6 dB), soft-limited near full scale; read once")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_DOUBLE(audio_output_knee, 0.75, "Audio",
+                      "Where audio_output_gain's soft limit starts (0.5 to 1 of full scale); read once")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Port 542 (wwe2k14-nx v1.0.1, its 0906b13f; hardened).
 REXCVAR_DEFINE_BOOL(audio_gap_counter, true, "Audio",
                     "Counts, for the profiler's audio line, the silent gaps (up to 256 ms) between sound in the game's "
@@ -413,6 +423,10 @@ void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
   // Snapshot once, so a change mid-buffer cannot split it across two mixes.
   const StereoFold fold = GetStereoFold();
   const float gain = GetOutputGain();
+  // Port 933: audio_output_gain is applied below, after the fold: the fold's conversion clamps each client's samples at
+  // full scale, so a gain passed into it would clip the loudest moments hard before the soft limit could round them off.
+  static const float output_gain = rex::audio::OutputGain(REXCVAR_GET(audio_output_gain));
+  static const float output_knee = rex::audio::OutputKnee(REXCVAR_GET(audio_output_knee));
   uint32_t frames_mixed = 0;
   uint32_t frames_missing = 0;
   // Port 542: one relaxed load per buffer; nothing below is done when no report reads the counters.
@@ -454,9 +468,12 @@ void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
         ++extra_non_finite;
         value = 0.0f;
       }
+      if (output_gain != 1.0f) [[unlikely]]
+        value *= output_gain;  // port 933
       const float magnitude = std::fabs(value);
       pico = std::max(pico, magnitude);
       saturated += magnitude > 1.0f ? 1 : 0;
+      value = rex::audio::SoftLimit(value, output_gain, output_knee);  // port 933 (a gain of 1 or less: unchanged)
       samples[i] = static_cast<s16>(std::lrint(std::clamp(value, -1.0f, 1.0f) * 32767.0f));
       pcm_nonzero |= samples[i] != 0;
     }
