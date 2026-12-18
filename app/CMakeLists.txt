@@ -306,6 +306,14 @@ option(RENUT_TRAIL_SHORT_WRITE "The trail entry without the null test (port 801)
 if(NOT RENUT_TRAIL_SHORT_WRITE)
     add_compile_definitions(REX_TRAIL_CBZ)
 endif()
+#   - RENUT_KATAMARI_SDK_NATIVES (2026-12-17, tools/port_natives.py): the XDK library natives of Project Gotham Racing 4 (C runtime,
+#     XAudio, XAudio2 / XMA, Direct3D's XGraphics) ported for the functions that are the same instructions here
+#     (app/src/cpu/hot/sdk/katamari_sdk_*_natives.h; their hand.txt lines come last). OFF: none of the headers is included, the
+#     wrappers decline and the recompiled originals run. Run time: toml key katamari_sdk_natives_off, a bit a group.
+option(RENUT_KATAMARI_SDK_NATIVES "The SDK library natives ported from PGR4 (tools/port_natives.py); OFF: not included" ON)
+if(RENUT_KATAMARI_SDK_NATIVES)
+    add_compile_definitions(RENUT_KATAMARI_SDK_NATIVES=1)
+endif()
 #   - RENUT_PREFETCH_AB (port 798): a measurement build: the rule groups of app/src/cpu/hot/prefetch_ab.txt switched off and on
 #     by the in-run A/B (targets 630 to 639, banjo_renut_ab_targets). A test of a global before each grouped rule; OFF: none.
 option(RENUT_PREFETCH_AB "Measurement build: the prefetch rule groups follow the in-run A/B (targets 630-639)" OFF)

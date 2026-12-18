@@ -383,6 +383,29 @@ void Checked(bool same, uint32_t e1) {
 }  // namespace banjo::hot::merged_loads
 #endif
 
+// Port of the SDK library natives of Project Gotham Racing 4 (tools/port_natives.py; cpu/hot/sdk/katamari_sdk_natives.h): their
+// group switch, a bit a group, set = off: 1 C runtime, 2 maths, 4 printf, 8 XAudio sample loops, 16 XAudio glue, 32 Direct3D-side.
+// The word is read at the first call of any of them (banjo_cpu_enhancements off turns them all off, as the other natives). The
+// whole set is also a build switch: CMake RENUT_KATAMARI_SDK_NATIVES.
+REXCVAR_DEFINE_INT32(katamari_sdk_natives_off, 0, "Katamari/Enhancements",
+                     "The XDK library natives ported from Project Gotham Racing 4 (C runtime, XAudio, XAudio2 / XMA, Direct3D's "
+                     "XGraphics: the functions that are the same instructions in this game), switched off a group a bit: 1 C "
+                     "runtime, 2 maths, 4 printf and parsing, 8 XAudio sample loops, 16 XAudio glue, 32 Direct3D-side (63: all). "
+                     "Checked by the guards of the hooks that contain them")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace banjo::renut_gpu {
+int g_katamari_sdk_off = -1;  // -1: not read yet
+int KatamariSdkInit() {
+  int word = int(REXCVAR_GET(katamari_sdk_natives_off)) & 63;
+  if (!banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, true)) word = 63;
+  if (g_katamari_sdk_off < 0) {
+    g_katamari_sdk_off = word;
+    REXLOG_INFO("[hot] SDK library natives ported from PGR4 (katamari_sdk_natives_off): groups off {:#x}", word);
+  }
+  return g_katamari_sdk_off;
+}
+}  // namespace banjo::renut_gpu
+
 namespace banjo::hand {
 
 uint8_t g_state[kNatives] = {};
@@ -688,6 +711,12 @@ void WriteCounts() {
 }
 
 }  // namespace
+
+// pgr4-nx (2026-12-16; blur-nx 2026-11-16): banjo_hot_guest.h. The natives the guard cannot compare decline while a guarded
+// call runs on this thread, so the guard compares the exact copy with the original and they run only outside the compares.
+#if BANJO_HOT_GUARD_FORMS
+bool GuardBusy() noexcept { return Thread().depth != 0; }
+#endif
 
 Hook::Hook(const char* name_, const char* key_, PPCFunc* orig_, void (*native_)(PPCContext&, uint8_t*),
            void (*native_logged_)(PPCContext&, uint8_t*, Logged&),

@@ -191,8 +191,9 @@ extern PPCFuncMapping PPCFuncMappings[];
 // positive displacement's address is made as base + r once, a pointer an empty asm hands back unchanged, plus d. The asm
 // keeps GCC from folding d into the index (base + (r + d)), so every access off one register shares the one add and
 // carries d as its load's or store's immediate. The same address as before. devkitA64 on a guest body: the old split
-// form 62 instructions, 891's 63, this with 891's negative wrap 62 (without it 53). Console (Beautiful Katamari, ABBA):
-// job pool -2.9 %, render -1.5 %, main the same. REX_ADDR_SHARED_OFF (compile definition of the port): 891's form.
+// form 62 instructions, 891's 63, this with 891's negative wrap 62 (without it 53). Console (Beautiful Katamari, ABBA
+// against 891's form): main -1.2 %, job pool -0.8 %, render +1.5 %, all threads the same. REX_ADDR_SHARED_OFF
+// (compile definition of the port): 891's form.
 #if defined(REX_NEG_DISP_SPLIT)
 #define REX_ADDR_D(r, d) (base + (uint64_t)(u32)(r) + (int64_t)(d))
 #elif defined(REX_ADDR_SHARED_OFF)

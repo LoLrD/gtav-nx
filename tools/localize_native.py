@@ -554,6 +554,8 @@ def member_temp(reg, type_name, changed, skip_mask, after_mask=None):
 CLOSURE_WHY = {}  # (2026-12-09) why each direct callee of a root stays a real call, counted per root
 CLOSURE_LEFT = []  # (2026-12-10) every (root, callee, why) of those, written to out/closure_left.json
 GUARD_SKIP_ALL_DEAD = os.environ.get('RENUT_GUARD_SKIP_ALL_DEAD', '1') != '0'  # (2026-12-10, b3poison's fix)
+# renut-ultimate (2026-12-17): the Calls_ structs of a copy header declared before any of them (see the hook's writer).
+CALLS_FORWARD = os.environ.get('RENUT_CALLS_FORWARD', '1') != '0'
 GUARD_REGS = (['r%d' % k for k in range(32)] + ['f%d' % k for k in range(32)] + ['v%d' % k for k in range(128)] +
               ['cr%d' % k for k in range(8)] + ['ctr', 'xer'])  # (xer: game-code idea 124)
 # renut-ultimate (2026-12-10, game-code idea 113; blur-nx's #240, docs/game-code-ideas.md): a register that only guest
@@ -3273,9 +3275,16 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
                        f'  ::{root}(ctx, base);\n#else\n{native_body}\n#endif')
         ROOT_IN_SYMBOL[0] += 1
     # blur-nx (2026-11-16): the guest calls of the natives that make any (hand.txt calls=), after the declarations.
-    for m in hand_members:
-        if hand[m].get('calls'):
-            declarations.extend([''] + calls_struct(hand[m], member_set, externs, hand, member_refs))
+    # renut-ultimate (2026-12-17, PGR4's SDK natives ported to Katamari): every struct declared first. A struct names the
+    # struct of a member with a native that makes calls of its own (calls_struct: Native<Calls_X>), and the structs come in
+    # the members' order: Katamari's sub_82533278 (its struct first) calls sub_82534508 and sub_82532EC0 (theirs after it),
+    # 'undeclared identifier'. The names inside are in member templates (instantiated at the end of the unit), so an
+    # incomplete struct is enough there, whatever the order, cycles included. RENUT_CALLS_FORWARD=0: as before.
+    with_calls = [m for m in hand_members if hand[m].get('calls')]
+    if CALLS_FORWARD and len(with_calls) > 1:
+        declarations.extend([''] + ['struct Calls_%s;' % hand[m]['id'] for m in with_calls])
+    for m in with_calls:
+        declarations.extend([''] + calls_struct(hand[m], member_set, externs, hand, member_refs))
     hand_note = ('' if not hand_members else
                  '\n// Hand-written natives in front of their copies (app/src/cpu/hot/banjo_hand_natives.h): '
                  + ', '.join(hand_members) + '.\n// Registers the guard does not compare for this hook (they leave '

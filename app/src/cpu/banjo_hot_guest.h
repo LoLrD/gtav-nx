@@ -161,6 +161,16 @@ struct InPlaceCopy {
 #define BANJO_HOT_GUARD_FORMS 1
 #endif
 #endif
+// pgr4-nx (2026-12-16; blur-nx 2026-11-16), ported with the SDK library natives (port of tools/port_natives.py): true while this
+// thread is inside a guarded call (banjo_hot_guest.cpp); the natives the guard cannot compare with their originals decline
+// then. Without the guard's forms there is no guarded call.
+namespace banjo::hot {
+#if BANJO_HOT_GUARD_FORMS
+bool GuardBusy() noexcept;
+#else
+[[gnu::always_inline]] constexpr bool GuardBusy() noexcept { return false; }
+#endif
+}  // namespace banjo::hot
 // The copy's entry, n_<ID>::Native (tools/localize_native.py writes "BANJO_HOT_NATIVE_SPEC inline void Native"): out of
 // line behind a hook (one body, the hook's paths around it), inlinable in place, so the compiler and LTO may put a copy
 // into its callers. Each header falls back to the hooked spec.
