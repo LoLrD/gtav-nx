@@ -1549,3 +1549,5 @@ extern "C" void RexCardWindowStore(unsigned ea) noexcept {
     REXLOG_WARN("[late forms] a store into the device registers' window, {:08X} (RENUT_CARD_BIT_TEST=OFF for this game)", ea);
 }
 #endif
+
+#include "gtav/gtav_ptx_collision.inc"
