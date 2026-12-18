@@ -23,6 +23,11 @@ PROGRAM = r'''
 #include <cstdio>
 typedef uint32_t u32;
 %s
+#if defined(REX_NEG_DISP_SPLIT)
+#define NEG_SPLIT 1
+#else
+#define NEG_SPLIT 0
+#endif
 static int failures = 0;
 static void Check(bool ok, const char* what) { if (!ok) { std::printf("FAIL: %%s\n", what); ++failures; } }
 int main() {
@@ -40,6 +45,25 @@ int main() {
 #if defined(REX_NEG_DISP_SPLIT)
   Check(EA(0, -4) == -4, "REX_NEG_DISP_SPLIT: the old split form below the window");
 #endif
+  // Port 904: whatever the form, the address of every (r, d) is the split form's for d >= 0 and the 32-bit wrap's for
+  // d < 0 (the split form's under REX_NEG_DISP_SPLIT). d is a literal in the generated code; a few literals here.
+  {
+    static const u32 regs[] = {0u, 1u, 2u, 4u, 0x1000u, 0x7FFFFFFFu, 0x80000000u, 0xFFFF8000u, 0xFFFFFFF0u, 0xFFFFFFFCu,
+                               0xFFFFFFFFu, 0x12345678u, 0x8000u, 0x7FFCu};
+    int bad = 0;
+    for (u32 r : regs) {
+#define ONE(d)                                                                                                  \
+  do {                                                                                                          \
+    long long want = (d) >= 0 ? (long long)r + (d) : (long long)(u32)(r + (u32)(int32_t)(d));                   \
+    long long split = (long long)r + (d);                                                                       \
+    long long got = EA(r, d);                                                                                   \
+    if (got != (NEG_SPLIT ? split : want)) ++bad;                                                               \
+  } while (0)
+      ONE(0); ONE(4); ONE(8); ONE(16); ONE(0x7FFC); ONE(0x7FFF); ONE(-4); ONE(-8); ONE(-0x8000); ONE(-1);
+#undef ONE
+    }
+    Check(bad == 0, "every register and displacement gives the expected address");
+  }
   std::printf("neg_disp_wrap_test: %%s\n", failures ? "FAILED" : "ok");
   return failures ? 1 : 0;
 }
@@ -63,9 +87,13 @@ def main():
     if not check_form:
         print('FAIL: the macro lost its negative-displacement branch')
         return 1
+    # Port 904: the default form makes base + r once behind an empty asm; REX_ADDR_SHARED_OFF gives 891's form.
+    if '#elif defined(REX_ADDR_SHARED_OFF)' not in macro or '__asm__("" : "+r"(rex_p_))' not in macro:
+        print('FAIL: port 904\'s shared-pointer form or its REX_ADDR_SHARED_OFF switch is missing')
+        return 1
     rc = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for extra in ([], ['-DREX_NEG_DISP_SPLIT']):
+        for extra in ([], ['-DREX_NEG_DISP_SPLIT'], ['-DREX_ADDR_SHARED_OFF']):
             src = os.path.join(tmp, 't.cpp')
             exe = os.path.join(tmp, 't.exe')
             open(src, 'w').write(PROGRAM % macro)

@@ -187,11 +187,20 @@ extern PPCFuncMapping PPCFuncMappings[];
 // d is a literal in every use, so the choice is made at compile time; a positive displacement keeps the split form
 // (one add shared by neighbours, the displacement in the instruction). Costs one 32-bit add per access with a negative
 // displacement. Defining REX_NEG_DISP_SPLIT (compile definition of the port) gives the old split form for every sign.
+// renut-ultimate port 904 (2026-12-17, the user: "891 ... adding a cost, try and optimise this so the cost is less"): a
+// positive displacement's address is made as base + r once, a pointer an empty asm hands back unchanged, plus d. The asm
+// keeps GCC from folding d into the index (base + (r + d)), so every access off one register shares the one add and
+// carries d as its load's or store's immediate. The same address as before. devkitA64 on a guest body: the old split
+// form 62 instructions, 891's 63, this with 891's negative wrap 62 (without it 53). Console (Beautiful Katamari, ABBA):
+// job pool -2.9 %, render -1.5 %, main the same. REX_ADDR_SHARED_OFF (compile definition of the port): 891's form.
 #if defined(REX_NEG_DISP_SPLIT)
 #define REX_ADDR_D(r, d) (base + (uint64_t)(u32)(r) + (int64_t)(d))
-#else
+#elif defined(REX_ADDR_SHARED_OFF)
 #define REX_ADDR_D(r, d) ((int64_t)(d) < 0 ? base + (uint64_t)(u32)((u32)(r) + (u32)(int32_t)(d)) \
                                            : base + (uint64_t)(u32)(r) + (int64_t)(d))
+#else
+#define REX_ADDR_D(r, d) ((int64_t)(d) < 0 ? base + (uint64_t)(u32)((u32)(r) + (u32)(int32_t)(d)) \
+    : ({ auto rex_p_ = base + (uint64_t)(u32)(r); __asm__("" : "+r"(rex_p_)); rex_p_ + (int64_t)(d); }))
 #endif
 #define REX_LOAD_D_U8(r, d) (*(volatile u8*)REX_ADDR_D(r, d))
 #define REX_LOAD_D_U16(r, d) __builtin_bswap16(*(volatile u16*)REX_ADDR_D(r, d))
