@@ -87,7 +87,7 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
   float lod = float(REXCVAR_GET(gtav_lod_scale));
   float cascade = float(REXCVAR_GET(gtav_shadow_cascade_scale));
   if (lod == 1.0f && cascade == 1.0f && applied_cascade == 1.0f && logged_lod == 1.0f) return;
-  if (CutsceneFullDetail(base)) {
+  if (CutscenePlaying(base)) {
     lod = 1.0f;
     cascade = 1.0f;
   }

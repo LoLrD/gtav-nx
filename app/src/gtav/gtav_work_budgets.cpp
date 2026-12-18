@@ -38,11 +38,6 @@ REXCVAR_DEFINE_BOOL(gtav_full_details, false, "GTAV",
                     "reflection map every frame, the reflection map's distances and the map's optional small objects as "
                     "the game has them. false: gtav_shadow_cascade3_every, gtav_reflection_every, "
                     "gtav_reflection_near_m, gtav_reflection_far_m and gtav_small_props as set");
-REXCVAR_DEFINE_BOOL(gtav_cutscene_cuts, false, "GTAV",
-                    "Cutscenes keep the detail the game is played with: gtav_lod_scale, gtav_shadow_cascade_scale, "
-                    "gtav_shadow_cascade3_every, gtav_reflection_every and the reflection map's distances stay as set "
-                    "instead of going back to the game's for the cutscene. false: a cutscene at the game's full "
-                    "detail. Live");
 REXCVAR_DEFINE_BOOL(gtav_diag_scene, false, "GTAV",
                     "Every 10 s: people and cars, time in cutscenes by the game's three flags, time with the reduced "
                     "draw distance; and each change of a cutscene flag");
@@ -147,8 +142,6 @@ void Diagnose(const uint8_t* base, Clock::time_point now) {
 
 }
 
-bool CutsceneFullDetail(const uint8_t* base) { return CutscenePlaying(base) && !REXCVAR_GET(gtav_cutscene_cuts); }
-
 void ApplyWorkBudgets(PPCContext& ctx, uint8_t* base) {
   const auto now = Clock::now();
   const bool cutscene = CutscenePlaying(base);
@@ -179,7 +172,7 @@ REX_HOOK_RAW(sub_82D850E8) {
 REX_HOOK_RAW(sub_82ED1BD8) {
   const uint32_t keyframe = ctx.r4.u32;
   __imp__sub_82ED1BD8(ctx, base);
-  if (gtav::CutsceneFullDetail(base) || REXCVAR_GET(gtav_full_details)) return;
+  if (gtav::CutscenePlaying(base) || REXCVAR_GET(gtav_full_details)) return;
   gtav::ClampDistance(base, keyframe + gtav::kReflectionNear, float(REXCVAR_GET(gtav_reflection_near_m)));
   gtav::ClampDistance(base, keyframe + gtav::kReflectionFar, float(REXCVAR_GET(gtav_reflection_far_m)));
 }
