@@ -51,11 +51,6 @@ note_uploaded() {
   mv "$UPLOADED.new" "$UPLOADED"
 }
 listed() { grep -qx "$1" "$TOML/names.txt"; }
-harvest_recipes() {
-  local file="$ROOT/shaders/gtav/runtime_variants.txt"
-  { cat "$file" 2> /dev/null || true; grep -h -o 'run-time variant (.*' "$@" 2> /dev/null || true; } | sort -u > "$file.new"
-  mv "$file.new" "$file"
-}
 rename() {
   curl -sS ${MODE[@]+"${MODE[@]}"} --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$FTP_BASE$SD_DIR/" -Q "RNFR $SD_DIR/$1" -Q "RNTO $SD_DIR/$2" -l -o /dev/null || true
   names | grep -qx "$2" || { echo "rename of $1 to $2 failed" >&2; exit 1; }
@@ -100,7 +95,6 @@ build_config() {
 build_cache() {
   heavy_lock "console cache $(basename "$ROOT")"
   [ -s "$CACHE/console_list.new.bin" ] && mv "$CACHE/console_list.new.bin" "$ROOT/shaders/gtav/pipeline_list_console.bin"
-  harvest_recipes "$ROOT"/out/console_runs/*/renut.log
   PYTHON=python3 bash "$ROOT/tools/gtav_shader_cache.sh" "$CACHE"
 }
 cache_stale() {
@@ -209,7 +203,6 @@ case "${1:-}" in
       get+=(--max-time 300 "$FTP_BASE$SD_DIR/logs/$diag" -o "$RUN/$diag" -Q "-DELE $SD_DIR/logs/$diag" ::)
     done
     batch "${get[@]}"
-    harvest_recipes "$RUN/renut.log"
     batch "$FTP_BASE/atmosphere/crash_reports/" -l -o "$RUN/crash_reports.raw" :: \
       "$FTP_BASE/atmosphere/fatal_reports/" -l -o "$RUN/fatal_reports.raw" 2> /dev/null || true
     for kind in crash_reports fatal_reports; do
