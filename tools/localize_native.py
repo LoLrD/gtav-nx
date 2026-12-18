@@ -65,6 +65,12 @@ import file_pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import reg_liveness as reg_liveness_mod  # noqa: E402  (sasrt-nx 2026-11-12, stage 1; port 121: tools/reg_liveness.py)
+# Port 833 (pes13-nx, 2026-12-12, GPL-3.0): the final tree's store-card runs (tools/gen_card_runs.py, game-code idea 16),
+# taken back when the index reads it (tools/switch_hot_bulk.py reads the final tree; post_codegen.py runs this tool on the
+# restored one). RENUT_LOCALIZE_CARD_RUNS=0: the lines as they are (the wraps then keep a function out of the copies'
+# closure forms, as before the port).
+import gen_card_runs as card_runs_mod  # noqa: E402
+CARD_RUNS_RESTORE = os.environ.get('RENUT_LOCALIZE_CARD_RUNS', '1') != '0'
 
 
 def gen_file(gen, suffix):
@@ -263,7 +269,7 @@ def live_out_keep(name):
 BULK_SLOT = 9999  # past PPCContext::host_counters: the guard's countdown is the hook's own (banjo_hot_guest.h)
 HAND = os.path.join(APP, 'src', 'cpu', 'hot', 'hand.txt')
 IMAGE_BASE = 0x82000000
-INDEX_FORMAT = 14  # raise when summarise() changes: the cached index is rebuilt (14: callees only promoted, game-code idea 101; 13: time-base reads admitted, game-code idea 82; 5: carded vector stores; 6, 7: inline leaves; 8: r1 mirror, 2026-10-23; 9: atomics, sasrt-nx 2026-11-10; 10: promoted fallbacks counted, blur-nx 2026-11-13; 12: rex::ppc::exact:: helpers and rex_spin_hint known, port 144)
+INDEX_FORMAT = 15  # raise when summarise() changes: the cached index is rebuilt (15: gen_card_runs wraps taken back, port 833; 14: callees only promoted, game-code idea 101; 13: time-base reads admitted, game-code idea 82; 5: carded vector stores; 6, 7: inline leaves; 8: r1 mirror, 2026-10-23; 9: atomics, sasrt-nx 2026-11-10; 10: promoted fallbacks counted, blur-nx 2026-11-13; 12: rex::ppc::exact:: helpers and rex_spin_hint known, port 144)
 # blur-nx (2026-11-13, M-25 of docs/cpu-moonshots-50-1113.md and its audit): a promoted indirect call (tools/
 # indirect_calls.py: `if (REX_PROMOTED_IS(ctr, T)) { sub_T(ctx, base); } else { REX_CALL_INDIRECT_FUNC_AT(..); }`) no
 # longer keeps a function out of a closure: its fallback is an open call like any other (the copy's running form
@@ -620,7 +626,11 @@ def site_after_union(index, members, member_set):
         for number, l in index.body(f):
             for cm in CALL.finditer(l):
                 b_ = base_name(cm.group(1)) if cm.group(1) else None
-                if b_ not in member_set or b_ == f or out.get(b_, 0) is None:
+                # Port 813 (mua-nx, 2026-12-13): a member's calls of itself count too. Skipping them (`b_ == f`) left a recursive
+                # member with only its outside callers' masks: sub_8245BAF8's outside caller sub_8217BD78 ignores its r3,
+                # its two recursive calls read it (mr r25,r3), so every return lost its r3 write-back and the recursion
+                # read a stale r3 (MUA Gold's startup crash: a handle from the object's vtable word, slot A29D5538).
+                if b_ not in member_set or (b_ == f and not MUA_FIXES) or out.get(b_, 0) is None:
                     continue
                 site = node_at[number - 1 - a0] if 0 <= number - 1 - a0 < len(node_at) else None
                 bm_ = re.match(r'^sub_([0-9A-F]{8})$', b_)  # (a save helper member, __savevmx_N: no row, unknown)
@@ -789,7 +799,24 @@ def plain_r1(line):
     return R1_MIRROR.sub('ctx.r1', R1_SYNC.sub('', line))
 
 
+def card_run_line(line):
+    """Port 833: a line the final tree's store-card runs changed (idea 16): the wrap `{ REX_CARD_FLUSH_G(); <statement> }`
+    is the statement again; a line that only carries the run's mark is None (it is no code of the function)."""
+    if not CARD_RUNS_RESTORE:
+        return line
+    if line.endswith(card_runs_mod.MARK):
+        return None
+    if card_runs_mod.WRAP_OPEN in line:
+        try:
+            return card_runs_mod.restore([line])[0]
+        except AssertionError:  # a wrap this tool cannot read: left as it is, the function is not made a copy of wrongly
+            return line
+    return line
+
+
 def plain_calls(line):
+    if CARD_RUNS_RESTORE and card_runs_mod.WRAP_OPEN in line:
+        line = card_run_line(line) or line
     line = plain_r1(line)
     if 'REX_MEM' in line:
         line = MEMCALL_WRAP.sub(r'\1;', line)
@@ -818,6 +845,11 @@ def unleaf_numbered(pairs):
         if re.match(r'\tREX_LEAF_LOCAL\(', l) or re.match(r'\t(?:REX_LEAF_(?:STORE|DEAD_R|DEAD_F)\(l_\w+, \w+\);\s?)+$', l):
             continue
         l = re.sub(r'\{ (?:REX_LEAF_(?:STORE|DEAD_R|DEAD_F)\(l_\w+, \w+\); )+return; \}', 'return;', l)
+        # Port 813 (mua-nx, 2026-12-13): port 709's inline card mark makes an exit "{ stores; { REX_CARD_FLUSH_G(); return; } }":
+        # the stores go as above and the flush and return stay.
+        if MUA_FIXES:
+            l = re.sub(r'\{ (?:REX_LEAF_(?:STORE|DEAD_R|DEAD_F)\(l_\w+, \w+\); )+(\{ REX_CARD_FLUSH_G\(\); return; \}) \}',
+                       r'\1', l)
         out.append((n, names.sub(lambda m: 'ctx.' + m.group(1), l)))
     if 'REX_LEAF_' in '\n'.join(l for _, l in out):
         sys.exit('localize_native: a leaf-local form this tool does not know (tools/leaf_locals.py changed?)')
@@ -910,7 +942,8 @@ def index_file(p):
         j = i + 1
         while j < len(lines) and lines[j] != '}':
             j += 1
-        code = unleaf([plain_calls(l) for l in lines[i + 1:j] if not l.lstrip().startswith('//')])
+        code = unleaf([plain_calls(l) for l in lines[i + 1:j]
+                       if not l.lstrip().startswith('//') and card_run_line(l) is not None])
         s = summarise(m.group(1), code)
         s['file'] = os.path.basename(p)
         s['at'] = [i + 1, j]
@@ -957,7 +990,7 @@ class Index:
         lines = self.files[f['file']]
         # (1-based line number in the generated file, text), comments left out.
         return unleaf_numbered([(k + 1, plain_calls(lines[k])) for k in range(a, b)
-                                if not lines[k].lstrip().startswith('//')])
+                                if not lines[k].lstrip().startswith('//') and card_run_line(lines[k]) is not None])
 
 
 def strip_comments(text, toml=False):
@@ -1493,6 +1526,9 @@ class Reach:
         return self.memo[root]
 
 
+# Port 813 (mua-nx 53c8f885): its four write-back fixes (a member's calls of itself count, the card flush in an exit, a label right
+# above a shared label). LOCALIZE_MUA_FIXES=0 puts the earlier rules back (for a comparison of two generated trees).
+MUA_FIXES = os.environ.get('LOCALIZE_MUA_FIXES', '1') != '0'
 ONLY_GOTO = re.compile(r'^\tgoto (loc_[0-9A-F]{8});$')
 ANY_GOTO = re.compile(r'\bgoto (loc_[0-9A-F]{8});')
 ONLY_RETURN = re.compile(r'^\t+(?:return;|\{ return; \})$')
@@ -1655,6 +1691,12 @@ def shared_returns(lines, dirty, writes, outs):
         if edges is None:
             continue
         prev = j - 1
+        # Port 813 (mua-nx, 2026-12-14): a label right above this one falls in too, carrying every path that reaches it. Left out
+        # (the test below skipped a label line), its registers were in no edge's set: sub_823BEE18's loop leaves by an
+        # empty exit label straight into the shared return, and f1 (changed by its member sub_823BECF8, stored only on
+        # the other edge) was never written back on that path. Such a label: no moved write-backs here.
+        if MUA_FIXES and prev >= 0 and outs[prev] is not None and LABEL.match(lines[prev]):
+            continue
         if prev >= 0 and outs[prev] is not None and not ONLY_GOTO.match(lines[prev]) and \
                 not ONLY_RETURN.match(lines[prev]) and not LABEL.match(lines[prev]) and lines[prev] != '\t}':
             edges.append(((prev, None), outs[prev]))
@@ -1709,6 +1751,10 @@ def call_joins(lines, dirty, writes, outs):
         if edges is None:
             continue
         prev = j - 1
+        # Port 813 (mua-nx, 2026-12-14): the same gap as shared_returns' (a label right above falls in with its own paths' dirty
+        # registers, which no edge's set held): no moved hand-overs at such a label.
+        if MUA_FIXES and prev >= 0 and outs[prev] is not None and LABEL.match(lines[prev]):
+            continue
         if prev >= 0 and outs[prev] is not None and not ONLY_GOTO.match(lines[prev]) and \
                 not ONLY_RETURN.match(lines[prev]) and not LABEL.match(lines[prev]) and lines[prev] != '\t}':
             edges.append(((prev, None), outs[prev]))

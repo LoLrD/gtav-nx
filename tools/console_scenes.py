@@ -77,7 +77,8 @@ def measure(path, a):
         names = sorted(t, key=t.get, reverse=True)[:5]
     sec = {n: sum(reports[k][0] * reports[k][2].get(n, 0.0) / 100 for k in use) for n in names}
     sec['all'] = sum(reports[k][0] * sum(reports[k][2].values()) / 100 for k in use)
-    return {'sec': sec, 'names': names + ['all'], 'use': use, 'scenes': found,
+    frames = sum(reports[k][0] * reports[k][1] for k in use)  # 2026-12-16: each report's seconds at its own fps
+    return {'sec': sec, 'frames': frames, 'names': names + ['all'], 'use': use, 'scenes': found,
             'fps': sum(reports[k][1] for s in found for k in s) / sum(map(len, found))}
 
 
@@ -88,6 +89,8 @@ def main():
     ap.add_argument('--busy', type=float, default=25.0, help='a scene is where the busiest game thread is over this %% of a core')
     ap.add_argument('--threads', default='', help='names to list, by commas; the five busiest without it')
     ap.add_argument('-v', action='store_true', help='which reports were taken')
+    ap.add_argument('--ms', action='store_true', help='also each thread in milliseconds a frame (its CPU seconds over the frames '
+                    'of the same reports, each report its seconds at its own fps)')
     a = ap.parse_args()
     first = None
     for path in a.runs:
@@ -101,6 +104,11 @@ def main():
             v, b = r['sec'].get(n, 0.0), first['sec'].get(n, 0.0)
             line += ' %14s' % ('%.2f' % v if r is first or not b else '%.2f %+.1f%%' % (v, 100 * (v / b - 1)))
         print(line + '   %4d  %5.1f' % (len(r['use']), r['fps']) + ('  ' + str(r['scenes']) if a.v else ''))
+        if a.ms and r['frames']:
+            ms = {n: 1000.0 * r['sec'].get(n, 0.0) / r['frames'] for n in first['names']}
+            fms = {n: 1000.0 * first['sec'].get(n, 0.0) / first['frames'] for n in first['names']}
+            print('%-34s' % '  ms a frame' + ''.join(' %14s' % ('%.2f' % ms[n] if r is first else '%.2f %+.2f' % (ms[n], ms[n] - fms[n]))
+                                                     for n in first['names']) + '   %5.0f frames' % r['frames'])
         if len(r['use']) != len(first['use']):
             print('  (%d reports against %d: a scene\'s edge fell into one more; the seconds still hold the same scenes)' % (len(r['use']), len(first['use'])))
     return 0

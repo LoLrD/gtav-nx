@@ -19,6 +19,7 @@
 #include <thread>
 #include <vector>
 
+#include <rex/kernel/xam/keyboard_rules.h>
 #include <rex/logging.h>
 #include <rex/string.h>
 
@@ -70,6 +71,20 @@ void WaitForButtonsReleased() {
 }
 
 }  // namespace
+
+// Port 830 (pes13-nx, f44d36ae): the free bytes of the System memory pool (the one `hid` draws on), or
+// kSystemPoolUnknown. The SVC is only called when this process may (envIsSyscallHinted: a forbidden SVC kills it).
+uint64_t SwitchSystemPoolFree() {
+  if (!envIsSyscallHinted(0x6F)) {  // svcGetSystemInfo
+    return kSystemPoolUnknown;
+  }
+  u64 total = 0, used = 0;
+  if (R_FAILED(svcGetSystemInfo(&total, SystemInfoType_TotalPhysicalMemorySize, INVALID_HANDLE, 2)) ||
+      R_FAILED(svcGetSystemInfo(&used, SystemInfoType_UsedPhysicalMemorySize, INVALID_HANDLE, 2))) {
+    return kSystemPoolUnknown;
+  }
+  return PoolFreeBytes(total, used);
+}
 
 // Shows the keyboard and waits for the player (the caller's thread blocks until the applet closes: the kernel's
 // dispatch thread, a host thread that holds no lock, while the game keeps running as on the 360). max_chars is the
@@ -137,6 +152,8 @@ SwitchKeyboardResult ShowSwitchKeyboard(const std::u16string& title, const std::
 }
 
 #else
+
+uint64_t SwitchSystemPoolFree() { return kSystemPoolUnknown; }
 
 SwitchKeyboardResult ShowSwitchKeyboard(const std::u16string&, const std::u16string&, const std::u16string&,
                                         uint32_t, uint32_t, std::u16string&) {

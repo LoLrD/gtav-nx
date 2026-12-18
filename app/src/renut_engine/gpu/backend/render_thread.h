@@ -35,6 +35,9 @@ void SetBeforePushHook(void (*hook)());
 // banjo-nx (2026-11-23, banjo_renut_tile_twin_merge): a second such hook, called before the first. pgr4-nx (2026-12-11,
 // A/B 611): 'armed', when given, is false whenever the hook would do nothing (the push then skips the call).
 void SetBeforePushHook2(void (*hook)(), const std::atomic<bool> *armed = nullptr);
+// Port 796 (queued.cpp's held resolve clears, renut_resolve_clears_held): a third such hook, called first; 'armed' false
+// whenever it would do nothing.
+void SetBeforePushHook3(void (*hook)(), const std::atomic<bool> *armed);
 // pgr4-nx (2026-12-11, A/B 611): the push's switches on one line, once a frame (queued.cpp's RefreshDrawHot).
 void RefreshPushHot();
 // banjo-nx (2026-11-23): one of the two hooks now (1: SetBeforePushHook's, 2: SetBeforePushHook2's), when set: work held

@@ -588,6 +588,10 @@ def address_taken(gen, image, starts, bodies):
         # rules, 18 before). RENUT_RULE_FILES_NAMED=1: counted again.
         if os.environ.get('RENUT_RULE_FILES_NAMED', '0') != '1' and os.path.basename(path) in ('prefetch_ahead.txt', 'silent_stores.txt'):
             return []
+        # Port 800's fix (2026-12-17): the hot roots' compiler options (banjo_hot_opt.inc) declare functions, they take no
+        # address and call nothing (read, they made 267 functions "taken": LiveOut everything). RENUT_HOT_OPT_NAMED=1: read.
+        if os.environ.get('RENUT_HOT_OPT_NAMED', '0') != '1' and os.path.basename(path) == 'banjo_hot_opt.inc':
+            return []
         if not NAMES_ALL and os.path.normcase(os.path.abspath(path)) in NATIVE_LISTS:  # ssasr-nx (loads batch M3)
             return []
         try:

@@ -68,7 +68,9 @@ def clip_inputs(text):
 
 def main():
     ap = argparse.ArgumentParser()
-    for k in ('dxc', 'spirv-cross', 'uam', 'profile', 'stem', 'src', 'out'):
+    # Port 837 (pes13-nx): --dxc takes a command (`wine dxc.exe` off Windows), not only a path.
+    ap.add_argument('--dxc', nargs='+', required=True)
+    for k in ('spirv-cross', 'uam', 'profile', 'stem', 'src', 'out'):
         ap.add_argument('--' + k, required=True)
     # pgr4-nx (2026-12-11): a hand-written deko3d GLSL (shaders/host/<stem>.deko3d.glsl) in place of the HLSL's DXC,
     # SPIRV-Cross and deko3d_glsl.py steps: written for uam (its banjo-dk line, bound textures, dk_h2op).
@@ -88,7 +90,7 @@ def main():
             if '// banjo-dk ' not in glsl:
                 sys.exit(f'deko3d_host_shader: {a.glsl} has no banjo-dk line')
         else:
-            r = subprocess.run([a.dxc, '-T', a.profile, '-E', 'main', '-HV', '2021', '-all-resources-bound',
+            r = subprocess.run([*a.dxc, '-T', a.profile, '-E', 'main', '-HV', '2021', '-all-resources-bound',
                                 '-Wno-ignored-attributes', '-spirv', '-fvk-use-dx-layout', '-DBANJO_DEKO3D', a.src,
                                 '-Fo', spv], capture_output=True, text=True)
             if r.returncode != 0:

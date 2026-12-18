@@ -123,6 +123,7 @@ static inline bool AsuraShadowDirtyRectOn() {
 // sasrt-nx (2026-11-08): renut-ultimate's keys this file reads (defined in gpu/ultimate.cpp).
 REXCVAR_DECLARE(bool, sasrt_renut_texture_memo_fetch_only);
 REXCVAR_DECLARE(bool, sasrt_renut_texture_memo_fetch_only_verify);
+REXCVAR_DECLARE(bool, renut_cube_twin);  // port 823 (render/textures.cpp)
 
 // banjo-nx (2026-10-17, a diagnostic for the deko3d renderer's missing river water): draws that read memexport results
 // as vertices take them through the CPU path (wait for the export, read it back) instead of stream_convert_cs.
@@ -7775,6 +7776,16 @@ bool TextureEpochPrefetchOn_slow_() {
 // the previous call's (the same slots, each slot's four words the same): g_texture_fills counts the calls.
 // banjo-nx (2026-10-26, Unleashed-style step 1, banjo_renut_persistent_shared): the draws' SharedConstants, kept
 // from one draw to the next, and what the last draws left in it beyond the words every draw sets.
+// Port 823 (tekken6-nx, 2026-11-25): the fetch slots the current draw's shaders sample as cubes (FillTextures' cube twins).
+// 0 with renut_cube_twin off, so FillTextures' pass below never runs.
+u32 g_draw_cube_mask = 0;
+inline u32 DrawCubeMask(const ShaderCacheEntry *vs, const ShaderCacheEntry *ps) {
+  static const bool on = REXCVAR_GET(renut_cube_twin);
+  if (!on)
+    return 0u;
+  return (vs ? ShaderCubeFetchMask(vs->shaderFlags) : 0u) | (ps ? ShaderCubeFetchMask(ps->shaderFlags) : 0u);
+}
+
 struct DrawSharedTrack {
   bool ready = false;
   u32 texture_slots = 0;  // FillTextures' last mask: the slots whose words may not be the defaults
@@ -8950,6 +8961,19 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
   }
   if (fill_timing) [[unlikely]]
     g_fill_t[2] += FillTicks() - fill_tick;  // pgr4-nx (renut_steady_census): the main pass
+  // Port 823 (tekken6-nx, 2026-11-25, Azazel's crystal body): a slot the draw's shaders sample as a cube (g_draw_cube_mask, from
+  // the shaders' kShaderFlagCubeShift bits) that holds a 2D texture gets that texture's cube twin (the image on all six
+  // faces, CubeTwinSlotLocked): Xenos reads the face's coordinates on the one image, the host cube read would get the
+  // null cube. Every path above ends with the slot's 2D word in place, so this pass covers them all.
+  for (u32 bits = g_draw_cube_mask & fetch_mask; bits; bits &= bits - 1) {
+    const u32 r = u32(std::countr_zero(bits));
+    const u32 index_2d = sc.texture_indices[0][r];
+    if (index_2d == kNullTextureSlot)
+      continue;  // a real cube (or nothing) is in the slot
+    const u32 cube = CubeTwinSlotLocked(index_2d, fetches[r]);
+    if (cube != sc.texture_indices[2][r])
+      SetShared(sc, sc.texture_indices[2][r], cube);
+  }
   if (by_base_met) [[unlikely]]
     FetchByBaseCount(by_base_met, by_base_could);  // port 544: the census (with the key or without it)
   // banjo-nx (2026-10-23, batch 6): see same_as_last. The slots outside the mask hold the defaults in both.
@@ -12487,7 +12511,11 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
     const plume::RenderInputSlot slot(stream, hs.host_stride, plume::RenderInputSlotClassification::PER_VERTEX_DATA);
     BindHashed(cmd, view, slot);
   }
-  if (!(g_bound.zero_bound && ZeroStreamOnceOn())) {  // pgr4-nx (A/B 590): once a list
+  // Port 899 (ncaa14_deko3d_zero_stream_slot): on deko3d the zero stream sits on a slot the layout leaves free, which a
+  // later layout may use for a real stream: bound at every draw (SetVertexBuffer skips a bind the slot already holds), and
+  // never taken for "bound once a list" (that holds for slot 16 alone, which no other bind uses).
+  const bool zero_fixed_slot = layout.zero_slot == kZeroStreamSlot;
+  if (!(zero_fixed_slot && g_bound.zero_bound && ZeroStreamOnceOn())) {  // pgr4-nx (A/B 590): once a list
     if (!g_bound.zero_stream) {
       g_bound.zero_stream = Video::UploadsLocked().Allocate(kZeroStreamSize, 16);
       if (!g_bound.zero_stream)
@@ -12495,9 +12523,9 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
       FillMissingInputDefaults(g_bound.zero_stream.cpu);  // keflings-nx (2026-10-30)
     }
     const plume::RenderVertexBufferView zero_view(g_bound.zero_stream.ref, kZeroStreamSize);
-    const plume::RenderInputSlot zero_slot(kZeroStreamSlot, 0);
+    const plume::RenderInputSlot zero_slot(layout.zero_slot, 0);
     SetVertexBuffer(cmd, zero_view, zero_slot);
-    g_bound.zero_bound = true;
+    g_bound.zero_bound = zero_fixed_slot;
   }
   if (place >= 0) {
     *vertex_offset = int32_t(place);
@@ -12672,7 +12700,11 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     BindHashed(cmd, view, slot);
   }
 
-  if (!(g_bound.zero_bound && ZeroStreamOnceOn())) {  // pgr4-nx (A/B 590): once a list
+  // Port 899 (ncaa14_deko3d_zero_stream_slot): on deko3d the zero stream sits on a slot the layout leaves free, which a
+  // later layout may use for a real stream: bound at every draw (SetVertexBuffer skips a bind the slot already holds), and
+  // never taken for "bound once a list" (that holds for slot 16 alone, which no other bind uses).
+  const bool zero_fixed_slot = layout.zero_slot == kZeroStreamSlot;
+  if (!(zero_fixed_slot && g_bound.zero_bound && ZeroStreamOnceOn())) {  // pgr4-nx (A/B 590): once a list
     if (!g_bound.zero_stream) {
       g_bound.zero_stream = Video::UploadsLocked().Allocate(kZeroStreamSize, 16);
       if (!g_bound.zero_stream)
@@ -12680,9 +12712,9 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
       FillMissingInputDefaults(g_bound.zero_stream.cpu);  // keflings-nx (2026-10-30)
     }
     const plume::RenderVertexBufferView zero_view(g_bound.zero_stream.ref, kZeroStreamSize);
-    const plume::RenderInputSlot zero_slot(kZeroStreamSlot, 0);
+    const plume::RenderInputSlot zero_slot(layout.zero_slot, 0);
     SetVertexBuffer(cmd, zero_view, zero_slot);
-    g_bound.zero_bound = true;
+    g_bound.zero_bound = zero_fixed_slot;
   }
   return true;
 }
@@ -17028,6 +17060,16 @@ void FinishRecordingLocked(VideoState &) {
 // at the end of a heap allocation, or a buffer freed between the draw and the kick): on the Xbox 360 the GPU reads
 // whatever is there, here the read faulted the render thread in ConvertVertices (dishonored-nx: guest 0x9192B000, its
 // rex_crash.log of 2026-10-29). Host memory (a draw's copied user-pointer vertices) is always readable.
+// Port 863 (watchdogs-nx 2026-12-05; rex/system/access_gen_rule.h): the generation an answer is kept under is the heap's
+// own, or for a range inside one 16 MiB chunk of the heap that chunk's, not the whole process's: a decommit or release
+// elsewhere (a streaming game's every few frames) no longer takes every kept answer with it. renut_readable_memo_chunks
+// false: g_page_access_generation, as before.
+REXCVAR_DEFINE_BOOL(renut_readable_memo_chunks, true, "Renut",
+                    "Renut's renderer: a range found readable (the vertex fills' check) is kept under its heap's, or for "
+                    "a range inside one 16 MiB chunk its chunk's, page-access generation instead of the whole process's, "
+                    "so a decommit, release or protect in another chunk keeps the answer (needs sasrt_rt2_readable_memo). "
+                    "The same answers. false: the process's generation, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 static bool GuestBytesReadable(const u8 *p, size_t len) {
   if (!p || !len)
     return true;
@@ -17069,24 +17111,35 @@ static bool GuestBytesReadable(const u8 *p, size_t len) {
     const rex::memory::BaseHeap *heap = nullptr;
     uint32_t lo = 0, hi = 0;
     uint64_t generation = 0;
+    uint8_t kind = 0;  // port 863: 0 the process's generation, 1 the heap's, 2 a chunk's (counters of their own)
   };
   static ReadableMemo memo[64];
+  static const bool chunks_on = REXCVAR_GET(renut_readable_memo_chunks);
   const uint32_t lo = uint32_t(address), hi = uint32_t(address + len - 1);
   const bool memo_on = sasrt::gpu_round::On(sasrt::gpu_round::kRt2ReadableMemo);
-  const uint64_t generation = rex::memory::g_page_access_generation.load(std::memory_order_acquire);
+  uint64_t generation;
+  uint8_t kind = 0;
+  if (chunks_on) {
+    uint32_t chunk = rex::memory::kAccessGenNone;
+    generation = heap->access_generation_for(lo, hi, &chunk);
+    kind = chunk == rex::memory::kAccessGenNone ? 1 : 2;
+  } else {
+    generation = rex::memory::g_page_access_generation.load(std::memory_order_acquire);
+  }
   ReadableMemo &m = memo[(lo >> 16) & 63u];
-  if (memo_on && m.heap == heap && m.generation == generation && m.lo <= lo && hi <= m.hi) {
+  if (memo_on && m.heap == heap && m.kind == kind && m.generation == generation && m.lo <= lo && hi <= m.hi) {
     sasrt::gpu_round::Count(sasrt::gpu_round::kRt2ReadableMemo);
     return true;
   }
   const bool readable = uint32_t(heap->QueryRangeAccess(lo, hi)) & uint32_t(rex::memory::PageAccess::kReadOnly);
   if (memo_on && readable) {
     sasrt::gpu_round::Count(sasrt::gpu_round::kRt2ReadableMemo, 1, 1);  // queried (the 10 s line's /n)
-    if (m.heap == heap && m.generation == generation && lo <= uint64_t(m.hi) + 1 && uint64_t(hi) + 1 >= m.lo) {
+    if (m.heap == heap && m.kind == kind && m.generation == generation && lo <= uint64_t(m.hi) + 1 &&
+        uint64_t(hi) + 1 >= m.lo) {
       m.lo = std::min(m.lo, lo);
       m.hi = std::max(m.hi, hi);
     } else {
-      m = {heap, lo, hi, generation};
+      m = {heap, lo, hi, generation, kind};
     }
   }
   return readable;
@@ -19967,6 +20020,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       ShadowCensusNote(targets, call);
   }
   // Round 4: the shaders' masks read only when the shaders or the depth-only answer changed.
+  g_draw_cube_mask = DrawCubeMask(vs->entry, ps ? ps->entry : nullptr);  // port 823 (tekken6-nx)
   // banjo-nx (2026-10-28, host packets): the packet's mask when its depth-only answer is this one (the same entries).
   const u32 texture_mask =
       !(entries_changed || depth_only != f.depth_only) ? f.draw_texture_mask
@@ -25010,6 +25064,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   }
   const u32 texture_mask =
       (vs->entry ? vs->entry->textureFetchMask : 0) | (ps && ps->entry ? ps->entry->textureFetchMask : 0);
+  g_draw_cube_mask = DrawCubeMask(vs->entry, ps ? ps->entry : nullptr);  // port 823 (tekken6-nx)
   g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);  // kameo-nx (2026-11-03)
   DmcFullscreenTakeLocked(device, targets, ps, call, u32(device.dev().m_ValuesPacket.ColorMask));  // dmc_devil-nx
   // ssasr-nx (2026-11-28, ssasr_handover_pingpong): a draw into a target holding a resolve, or whose outside-the-rect
@@ -26078,7 +26133,9 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // banjo-nx (2026-10-23, batch 6): the record's answer (DrawSummaryOf), not the list's scan at every draw.
   // sasrt-nx (2026-11-08, port 52): a composite with more targets too (Sonic Transformed's 2414CA963766CE4E writes two):
   // SMAA and the HUD scale on its first.
-  if (ps && targets.color_count >= 1 && !export_count && DrawSummaryOf(*ps).composite) {
+  // Port 821 (tekken6-nx, 2026-12-06): and only into a target as wide as the front one (banjo_renut_composite_min_width).
+  if (ps && targets.color_count >= 1 && !export_count && DrawSummaryOf(*ps).composite &&
+      CompositeTarget(targets.colors[0])) {
     // sasrt-nx (2026-11-08, sasrt_gpu_handover_with_smaa): a texture still sharing the target's image gets its resolve
     // drawn before SMAA writes the image (the composite draw settled them already; this keeps SMAA safe on its own).
     const bool smaa_after = SmaaAfterPs(ps->hash);

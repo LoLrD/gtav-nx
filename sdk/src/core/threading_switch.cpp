@@ -6,6 +6,7 @@
  * scheme, which is what decides whether the game stutters or not.
  */
 
+#include <rex/switch_forwarder_rule.h>  // port 805
 #include <rex/platform.h>
 
 #if REX_PLATFORM_SWITCH
@@ -74,7 +75,8 @@ REXCVAR_DEFINE_INT32(banjo_system_core_mixer_priority, 0x2D, "Banjo/Threads",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // banjo-nx (2026-10-27, the user's request): the forwarder whose NPDM Banjo writes (RexSwitchEnsureForwarderNpdm).
 REXCVAR_DEFINE_STRING(banjo_forwarder_program_id, "05D6EA1333487000", "Banjo/Threads",
-                      "Program id (16 hex digits) of the forwarder that launches Banjo. Running under that id, Banjo "
+                      "Program id (16 hex digits) of the forwarder that launches the game, or \"auto\" (any id outside the "
+                      "01... range of the system and retail titles). Running under that id, the game "
                       "writes sdmc:/atmosphere/contents/<id>/exefs/main.npdm (an NPDM granting CPU 0-3, Atmosphere's "
                       "ExeFS file replacement) when it is missing or different; the next launch of the forwarder gets "
                       "all four cores (banjo_system_core). Under any other id (a game's, through title takeover) "
@@ -810,12 +812,21 @@ static int ForwarderNpdm(bool four_cores) {
     g_npdm_status = "off (banjo_forwarder_program_id empty)";
     return 0;
   }
-  const u64 want = std::strtoull(want_text.c_str(), nullptr, 16);
   u64 program = 0;
+  const bool have_program = R_SUCCEEDED(svcGetInfo(&program, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0));
+  // Port 805 (tekken6-nx, 2026-11-27, for the release): "auto" takes whatever forwarder launched the game, so every player's
+  // forwarder gets the four cores without knowing its id. A forwarder is any id outside the 01xx... range of the
+  // system's and the retail games' programs: under title takeover (a game's id) nothing is written, as before.
+  const bool automatic = rex::switchrt::IsAutoSetting(want_text);
+  u64 want = automatic ? rex::switchrt::AutomaticForwarderTarget(have_program ? program : 0)
+                       : std::strtoull(want_text.c_str(), nullptr, 16);
   // renut-nx (2026-11-01, the public build): also a forwarder Sphaira made for this NRO (SphairaForwarderOfThisNro):
   // its id depends on the NRO's path, so a forwarder of the NRO in another folder works as well.
-  if (R_FAILED(svcGetInfo(&program, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0)) || want == 0 ||
-      (program != want && !SphairaForwarderOfThisNro(program))) {
+  // Port 805: "auto" with an id that cannot be a forwarder (a retail title's, or 0) writes nothing; a Sphaira forwarder of
+  // this NRO is taken as with a fixed id.
+  const bool sphaira = have_program && program != 0 && (automatic || program != want) && SphairaForwarderOfThisNro(program);
+  if (automatic && sphaira) want = program;  // its 01... id is a forwarder's too
+  if (!have_program || want == 0 || (program != want && !sphaira)) {
     char text[160];
     std::snprintf(text, sizeof(text), "not written: running as %016llX, not the forwarder %016llX",
                   (unsigned long long)program, (unsigned long long)want);

@@ -132,9 +132,80 @@ State& S() {
 
 // banjo-nx (2026-10-17): hbloader passes the process handle; an emulator (Ryujinx) runs NROs without a loader, so
 // there is none, and the current-process pseudo-handle stands in for it.
+/*
+ * Port 832 (pes13-nx, f44d36ae, 2026-12-10, GPL-3.0): without a loader the pseudo-handle is not enough on every emulator.
+ * Eden (like the real kernel, which resolves svcMapProcessMemory's handle without pseudo-handles) answered 0xE401 to
+ * every view map ("[gm diag] ... last result 0xE401, mapped 0 KB"), and the game wrote into an unmapped window. A real
+ * handle to this process comes from copying the pseudo-handle over IPC to ourselves: the kernel turns a copied
+ * pseudo-handle into a real one. Done once, from RexGmInit, before virtmemLock (threadCreate takes it too).
+ *
+ * REX_GM_SELF_HANDLE (0 by default: the build option for an emulator that needs it; Ryujinx runs with the pseudo-handle
+ * as before). Only without a loader (envGetOwnProcessHandle() is INVALID_HANDLE); any failure keeps the pseudo-handle.
+ * The helper thread waits at most kSelfHandleWaitNs and the client session is closed before it is waited for, so a
+ * kernel that does not support the IPC can neither hang the start nor leak a thread.
+ */
+#ifndef REX_GM_SELF_HANDLE
+#define REX_GM_SELF_HANDLE 0
+#endif
+Handle g_self_handle = INVALID_HANDLE;
+uint32_t g_self_handle_rc = 0xFFFFFFFFu;  /* not tried */
+
+#if REX_GM_SELF_HANDLE
+constexpr u64 kSelfHandleWaitNs = 2000000000ull;
+
+struct SelfHandleServer {
+    Handle server;
+    Handle got;
+    Result rc;
+};
+
+void SelfHandleServerMain(void* arg) {
+    auto* ctx = static_cast<SelfHandleServer*>(arg);
+    s32 idx = 0;
+    ctx->rc = svcReplyAndReceive(&idx, &ctx->server, 1, INVALID_HANDLE, kSelfHandleWaitNs);
+    if (R_FAILED(ctx->rc)) return;
+    const HipcParsedRequest req = hipcParseRequest(armGetTls());
+    if (req.meta.num_copy_handles == 1) ctx->got = req.data.copy_handles[0];
+    hipcMakeRequestInline(armGetTls(), .type = 0);
+    svcReplyAndReceive(&idx, &ctx->server, 0, ctx->server, 0);  /* the reply; its timeout result is expected */
+}
+
+void InitSelfHandle() {
+    if (g_self_handle_rc != 0xFFFFFFFFu) return;
+    if (envGetOwnProcessHandle() != INVALID_HANDLE) { g_self_handle_rc = 0; return; }
+    Handle server = INVALID_HANDLE, client = INVALID_HANDLE;
+    Result rc = svcCreateSession(&server, &client, false, 0);
+    if (R_FAILED(rc)) { g_self_handle_rc = rc; return; }
+    SelfHandleServer ctx{server, INVALID_HANDLE, 0};
+    Thread t;
+    rc = threadCreate(&t, SelfHandleServerMain, &ctx, nullptr, 0x4000, 0x2C, -2);
+    if (R_SUCCEEDED(rc)) {
+        rc = threadStart(&t);
+        if (R_SUCCEEDED(rc)) {
+            HipcRequest req = hipcMakeRequestInline(armGetTls(), .type = 4, .num_copy_handles = 1);
+            req.copy_handles[0] = CUR_PROCESS_HANDLE;
+            rc = svcSendSyncRequest(client);
+        }
+        svcCloseHandle(client);  /* also when the send failed: the server's wait ends (session closed) */
+        client = INVALID_HANDLE;
+        threadWaitForExit(&t);
+        threadClose(&t);
+    }
+    if (client != INVALID_HANDLE) svcCloseHandle(client);
+    svcCloseHandle(server);
+    if (R_SUCCEEDED(rc) && R_FAILED(ctx.rc)) rc = ctx.rc;
+    if (R_SUCCEEDED(rc) && ctx.got == INVALID_HANDLE) rc = REX_GM_ERR_NOMEM;  /* no handle came: any non-zero */
+    if (R_SUCCEEDED(rc)) g_self_handle = ctx.got;
+    g_self_handle_rc = R_SUCCEEDED(rc) ? 0 : rc;
+}
+#else
+void InitSelfHandle() {}
+#endif
+
 Handle Proc() {
   const Handle h = envGetOwnProcessHandle();
-  return h != INVALID_HANDLE ? h : CUR_PROCESS_HANDLE;
+  if (h != INVALID_HANDLE) return h;
+  return g_self_handle != INVALID_HANDLE ? g_self_handle : CUR_PROCESS_HANDLE;
 }
 
 /*
@@ -431,6 +502,7 @@ uint8_t* RexGmInit(size_t size) {
     State& s = S();
     std::lock_guard<std::mutex> lock(s.mutex);
     if (s.base) return s.base;
+    InitSelfHandle();  /* port 832: before virtmemLock (see Proc) */
 
     /*
      * kameo-nx (2026-11-05, found by the Torchlight port): the second argument of virtmemFindAslr is a guard, not an
@@ -529,6 +601,8 @@ int RexGmProtectionMode(void) {
         default: return 0;
     }
 }
+
+uint32_t RexGmSelfHandleResult(void) { return g_self_handle_rc; }
 
 uint32_t RexGmLastResult(void) {
     State& s = S();

@@ -34,7 +34,9 @@ def checked(command, work):
     """The build's command with the warnings on, its object and dependency file under 'work' at the same relative path (the
     profile's file is named by the object's path less -fprofile-prefix-path)."""
     command = command.replace(' -Wno-missing-profile', '').replace(' -Wno-coverage-mismatch', '')
-    command = re.sub(r'-fprofile-prefix-path=\S+', lambda m: '-fprofile-prefix-path=' + work, command)
+    # tekken6-nx: Ninja quotes the flag when the path has a space ("-fprofile-prefix-path=S:\\...\\Tekken 6\\...").
+    command = re.sub(r'"-fprofile-prefix-path=[^"]*"|-fprofile-prefix-path=\S+',
+                     lambda m: '"-fprofile-prefix-path=' + work + '"', command)
     return command.replace(' -o ', ' -Wmissing-profile -Wcoverage-mismatch -Wno-error=coverage-mismatch -o ', 1)
 
 

@@ -529,7 +529,13 @@ static bool is_function_boundary(u32 code, const Instruction& instr, guest_addr_
 namespace {
 // katamari-nx (2026-11-01): see FunctionScanner::setForcedIndirectCalls.
 std::unordered_set<uint32_t> g_forced_indirect_calls;
+// tekken6-nx: see RecompilerConfig::jumpTableRejectEarlierTarget.
+bool g_reject_earlier_target = false;
 }  // namespace
+
+void FunctionScanner::setRejectEarlierTarget(bool on) {
+  g_reject_earlier_target = on;
+}
 
 void FunctionScanner::setForcedIndirectCalls(const std::unordered_set<uint32_t>& addresses) {
   g_forced_indirect_calls = addresses;
@@ -1875,7 +1881,9 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
       REXCODEGEN_TRACE(
           "detectJumpTable: bctr=0x{:08X} entry[{}] target=0x{:08X} < funcStart=0x{:08X}", bctrAddr,
           i, target, funcStart);
-      if (jt.targets.empty())
+      // tekken6-nx (jump_table_reject_earlier_target): a prefix of in-function targets followed by an earlier function
+      // cannot be a local switch; keeping the prefix would turn the remaining selectors into a default trap.
+      if (g_reject_earlier_target || jt.targets.empty())
         return std::nullopt;
       break;
     }

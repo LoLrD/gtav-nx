@@ -21,6 +21,7 @@
  */
 
 #include "rex/ui/switch_saltynx.h"
+#include "rex/ui/switch_saltynx_rules.h"
 
 #if REX_PLATFORM_SWITCH
 
@@ -784,7 +785,65 @@ void Start() {
   }
 }
 
+/*
+ * Port 831 (pes13-nx, 2026-12-10, GPL-3.0; it found the fatal in `hid` when swkbd opened with the session cap raised and
+ * the overlay blocks mapped): `switch_saltynx = false` in the player's settings file turns all of this off, including
+ * raising the process session cap. This runs from the profiler thread before the cvars are loaded, so the line is read
+ * straight from the TOML next to the NRO (first call only). REX_SWITCH_CONFIG_NAME is the player's file of the build;
+ * renut.toml (the test builds' full one) is read too. A file that is missing, unreadable or too long to hold the key
+ * leaves the switch on, as before.
+ */
+#ifndef REX_SWITCH_CONFIG_NAME
+#define REX_SWITCH_CONFIG_NAME "katamari.toml"
+#endif
+extern "C" char** __system_argv;
+extern "C" int __system_argc;
+
+static bool ConfigTurnsItOff(const char* name) {
+  char path[768];
+  const size_t name_len = std::strlen(name);
+  if (name_len + 1 > sizeof(path)) {
+    return false;
+  }
+  std::memcpy(path, name, name_len + 1);
+  if (__system_argc > 0 && __system_argv && __system_argv[0]) {
+    const char* slash = std::strrchr(__system_argv[0], '/');
+    if (slash) {
+      const size_t dir = size_t(slash - __system_argv[0]) + 1;
+      if (dir + name_len + 1 <= sizeof(path)) {
+        std::memcpy(path, __system_argv[0], dir);
+        std::memcpy(path + dir, name, name_len + 1);
+      }
+    }
+  }
+  FILE* f = std::fopen(path, "rb");
+  if (!f) {
+    return false;
+  }
+  static char text[16384];
+  const size_t n = std::fread(text, 1, sizeof(text) - 1, f);
+  std::fclose(f);
+  text[n] = 0;
+  if (!KeyIsFalse(text, "switch_saltynx")) {
+    return false;
+  }
+  std::fprintf(stderr, "[saltynx] off: switch_saltynx = false in %s (session cap left alone)\n", path);
+  return true;
+}
+
+static void CheckConfigOnce() {
+  static bool checked = false;  // profiler thread only
+  if (checked) {
+    return;
+  }
+  checked = true;
+  if (ConfigTurnsItOff(REX_SWITCH_CONFIG_NAME) || ConfigTurnsItOff("renut.toml")) {
+    g_enabled.store(0, std::memory_order_relaxed);
+  }
+}
+
 void Update(double fps_second, double fps_average, uint32_t width, uint32_t height, uint64_t frames) {
+  CheckConfigOnce();
   // Remembered before publishing. If the block appears later (overlay opened afterwards, or SaltyNX
   // slow to hand out the memory), it is seeded with these values the moment it exists.
   const double cap = fps_second < 0.0 ? 0.0 : (fps_second > 255.0 ? 255.0 : fps_second);

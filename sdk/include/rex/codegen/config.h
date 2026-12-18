@@ -184,6 +184,11 @@ struct RecompilerConfig {
   // select for the signed overflow case, without a branch. Same results on every platform. A divisor the compiler
   // knows keeps the C expression (it turns that into a multiplication).
   bool divInline = false;
+  // tekken6-nx: jump_table_reject_earlier_target. A detected table whose entries, after a run of targets inside the
+  // function, reach an address before the function's start is rejected as a whole (the bctr dispatches through CTR).
+  // Off (the base's rule): the run before that entry is kept as the table, and the later selectors fall into the
+  // default trap. Tekken 6's tables that end in an earlier function need it on.
+  bool jumpTableRejectEarlierTarget = false;
   // futari-nx (2026-10-26; port 55, from feedingfrenzy2-nx's SDK): VMX float results as the Xbox 360 gives them,
   // where the code generator wrote x86's (simde emulates x86 on AArch64 too, so the PC and the Switch builds agreed
   // with each other and not with the 360). Each its own key, so one can be put back. The helpers are in

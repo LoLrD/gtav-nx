@@ -118,6 +118,22 @@ REXCVAR_DEFINE_BOOL(sd_renut_scale_ratio_keys, true, "Renut",
                     "Sleeping Dogs. false: the code alone, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// (port 823's keys at file scope, as draw.cpp declares renut_cube_twin: defined inside renut::gpu they did not link)
+// Port 823 (tekken6-nx, 2026-11-25): renut_cube_twin. A 2D texture a shader samples as a cube (a game binding a 2D texture to
+// a cube fetch: Xenos then reads the face's coordinates on the one image) gets a cube twin, its image on all six faces. Off
+// (the default): the slot keeps the null cube, as before.
+REXCVAR_DEFINE_BOOL(renut_cube_twin, false, "Banjo/Renut",
+                    "A 2D texture a shader samples as a cube (a game binds it to a cube fetch) is given a cube made of "
+                    "it (the image on all six faces) instead of the null cube (tekken6-nx: Azazel's crystal body). Needs "
+                    "a shader package made with the translator's cube flags (port 823); at most renut_cube_twin_max "
+                    "twins. false: the null cube, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(renut_cube_twin_max, 64, "Banjo/Renut",
+                     "renut_cube_twin: the most cube twins alive at once (each is a six-layer copy of its 2D texture); "
+                     "past it the null cube is kept")
+    .range(1, 1024)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace renut::gpu {
 
 // Port 482: sd_renut_scale_ratio_keys, latched.
@@ -159,6 +175,10 @@ constexpr u32 kDescMask[6] = {
 constexpr uint32_t kMaxTextureSize = 8192;
 
 std::unordered_map<u32, std::unique_ptr<HostTexture>> g_textures;
+// Port 823 (tekken6-nx, 2026-11-25): the texture (and fetch swizzle) behind each bindless slot of a texture made from guest data
+// or a swizzle view of it, for CubeTwinSlotLocked.
+std::unordered_map<uint32_t, std::pair<HostTexture *, u32>> g_slot_owner;
+uint32_t g_cube_twins_alive = 0;  // port 823: renut_cube_twin_max
 
 // Recent g_textures entries by VA: BindTextureLocked looks up every texture
 // of every draw. The map's nodes stay put until erased (ReleaseHostTextureLocked
@@ -529,6 +549,7 @@ uint32_t SlotForSwizzle(HostTexture &t, u32 swizzle, bool srgb = false) {
     return t.slot;
   }
   Video::SetTextureSlotLocked(v.slot, t.texture.get(), v.view.get());
+  g_slot_owner[v.slot] = {&t, swizzle};  // tekken6-nx (2026-11-25)
   t.swizzle_views.push_back(std::move(v));
   return t.swizzle_views.back().slot;
 }
@@ -1490,6 +1511,7 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   if (t.slot == kInvalidDescriptor)
     return false;
   Video::SetTextureSlotLocked(t.slot, t.texture.get(), t.view.get());
+  g_slot_owner[t.slot] = {&t, t.view_swizzle};  // tekken6-nx (2026-11-25)
   return true;
 }
 
@@ -1504,10 +1526,20 @@ void Retire(HostTexture &t) {
   BumpTextureBindings(t);  // banjo-nx (2026-10-27)
   DepthHandOverForgetLocked(t);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
   CascadeLayersForgetTextureLocked(t);  // ssasr-nx (2026-12-01, ssasr_cascade_layers)
-  if (t.slot != UINT32_MAX && t.slot != kInvalidDescriptor)
+  if (t.slot != UINT32_MAX && t.slot != kInvalidDescriptor) {
+    g_slot_owner.erase(t.slot);  // tekken6-nx (2026-11-25)
     Video::FreeTextureSlotLocked(t.slot);
+  }
   t.slot = UINT32_MAX;
+  if (t.cube_twin) {  // tekken6-nx (2026-11-25)
+    Retire(*t.cube_twin);
+    t.cube_twin.reset();
+    if (g_cube_twins_alive)
+      --g_cube_twins_alive;
+    t.cube_twin_content = UINT64_MAX;
+  }
   for (HostTexture::SwizzleView &v : t.swizzle_views) {
+    g_slot_owner.erase(v.slot);  // tekken6-nx (2026-11-25)
     Video::FreeTextureSlotLocked(v.slot);
     Video::RetireLocked(std::move(v.view));
   }
@@ -2947,6 +2979,130 @@ uint32_t RawViewSlotLocked(HostTexture &t) {
   Video::SetTextureSlotLocked(v.slot, t.texture.get(), v.view.get());
   t.swizzle_views.push_back(std::move(v));
   return t.swizzle_views.back().slot;
+}
+
+namespace {
+
+// tekken6-nx (2026-11-25): fills a cube twin's six faces from the 2D texture's guest bytes, through the same staging
+// upload every texture takes (Upload: buffer -> image). The first Switch build copied the 2D image to the faces on the
+// GPU (an image-to-image copy of a BC1 texture into a cubemap's layers) and the GPU hung at Azazel's fight; the
+// buffer -> image upload is the path every texture already uses on deko3d.
+bool UploadCubeTwinFaces(HostTexture &c, const TextureFetch &fetch) {
+  u32 block_width, block_height;
+  FormatBlockSize(fetch.Format(), block_width, block_height);
+  auto &s = State();
+  plume::RenderCommandList *cmd = s.command_list;
+  TransitionTextureLocked(&c, plume::RenderTextureLayout::COPY_DEST);
+  const uint32_t bs = c.info.block_size;
+  const bool vulkan = UsesVulkanBindings();
+  for (uint32_t level = 0; level < c.mip_levels; ++level) {
+    const uint32_t w = std::max(1u, c.width >> level);
+    const uint32_t h = std::max(1u, c.height >> level);
+    const uint32_t blocks_w = (w + bs - 1) / bs;
+    const uint32_t blocks_h = (h + bs - 1) / bs;
+    const TextureLevelLayout layout = GetTextureLevelLayout(fetch, level);
+    if (!layout.page)
+      continue;
+    LevelSource src;
+    src.pitch_blocks = layout.pitch_texels / block_width;
+    src.height_blocks = layout.height / block_height;
+    src.x_blocks = layout.tail_x_blocks;
+    src.y_blocks = layout.tail_y_blocks;
+    src.z_offset = layout.tail_z;
+    src.base = GuestPhysicalPtr<const uint8_t>((layout.page << 12) + layout.offset);
+    const uint32_t row_bytes = blocks_w * c.info.host_block_bytes;
+    const uint32_t row_align = c.info.decoded_blocks ? 256u * bs : 256u;
+    const uint32_t row_pitch = (row_bytes + row_align - 1) / row_align * row_align;
+    const uint32_t slice_pitch = row_pitch * blocks_h;
+    UploadAllocation staging = s.uploads[s.frame].Allocate(uint64_t(slice_pitch), 512);
+    if (!staging)
+      return false;
+    ReadLevel(c.info, fetch, src, blocks_w, blocks_h, 1, static_cast<uint8_t *>(staging.cpu), row_pitch, slice_pitch);
+    const uint32_t copy_w = std::min(blocks_w * bs, std::max(1u, c.alloc_width >> level));
+    const uint32_t copy_h = std::min(blocks_h * bs, std::max(1u, c.alloc_height >> level));
+    const plume::RenderBox level_box(0, 0, int32_t(copy_w), int32_t(copy_h), 0, 1);
+    const uint32_t row_texels = row_pitch / c.info.host_block_bytes * bs;
+    for (uint32_t face = 0; face < 6; ++face)
+      cmd->copyTextureRegion(
+          plume::RenderTextureCopyLocation::Subresource(c.texture.get(), level, face),
+          plume::RenderTextureCopyLocation::PlacedFootprint(staging.ref.ref, c.info.host, vulkan ? copy_w : blocks_w * bs,
+                                                            vulkan ? copy_h : blocks_h * bs, 1, row_texels,
+                                                            staging.ref.offset),
+          0, 0, 0, !vulkan && c.info.decoded_blocks ? &level_box : nullptr);
+  }
+  TransitionTextureLocked(&c, plume::RenderTextureLayout::SHADER_READ);
+  return true;
+}
+
+} // namespace
+
+uint32_t CubeTwinSlotLocked(uint32_t index_word, const TextureFetch &fetch) {
+  static const bool on = REXCVAR_GET(renut_cube_twin);
+  if (!on)
+    return kNullTextureCubeSlot;
+  if (index_word & kStackedTextureBit)
+    return kNullTextureCubeSlot;
+  const uint32_t slot = index_word & ((1u << kResolutionScaleShift) - 1u);
+  const auto owner = g_slot_owner.find(slot);
+  if (owner == g_slot_owner.end())
+    return kNullTextureCubeSlot;
+  HostTexture &t = *owner->second.first;
+  if (!t.texture || t.dimension != TextureDimension::Tex2D || t.stacked || t.render_target || t.gpu_written)
+    return kNullTextureCubeSlot;
+  plume::RenderCommandList *cmd = Video::CommandListLocked();
+  if (!cmd)
+    return kNullTextureCubeSlot;
+  if (!t.cube_twin) {
+    static const uint32_t max_twins = uint32_t(std::max(1, REXCVAR_GET(renut_cube_twin_max)));
+    if (g_cube_twins_alive >= max_twins)
+      return kNullTextureCubeSlot;
+    auto c = std::make_unique<HostTexture>();
+    c->dimension = TextureDimension::Cube;
+    c->guest_format = t.guest_format;
+    c->info = t.info;
+    c->width = t.width;
+    c->height = t.height;
+    c->depth = 6;
+    c->mip_levels = t.mip_levels;
+    c->host_format = t.host_format;
+    c->alloc_width = t.alloc_width;
+    c->alloc_height = t.alloc_height;
+    c->texture = Video::Device()->createTexture(plume::RenderTextureDesc::Texture(
+        plume::RenderTextureDimension::TEXTURE_2D, t.alloc_width, t.alloc_height, 1, t.mip_levels, 6, t.host_format,
+        plume::RenderTextureFlag::CUBE));
+    if (!c->texture)
+      return kNullTextureCubeSlot;
+    c->texture->setName("renut cube twin");
+    plume::RenderTextureViewDesc view_desc = plume::RenderTextureViewDesc::TextureCube(t.host_format);
+    view_desc.componentMapping = SwizzleMapping(owner->second.second, t.view_swap_red_blue, t.host_format);
+    c->view = c->texture->createTextureView(view_desc);
+    if (!c->view)
+      return kNullTextureCubeSlot;
+    c->layout = plume::RenderTextureLayout::UNKNOWN;
+    c->slot = Video::AllocateTextureSlotLocked();
+    if (c->slot == kInvalidDescriptor) {
+      c->slot = UINT32_MAX;
+      return kNullTextureCubeSlot;
+    }
+    Video::SetTextureSlotLocked(c->slot, c->texture.get(), c->view.get());
+    t.cube_twin = std::move(c);
+    ++g_cube_twins_alive;
+    t.cube_twin_content = UINT64_MAX;
+    static uint32_t logged = 0;
+    if (logged++ < 16)
+      RGPU_WARN("[cube] frame {}: a 2D texture ({}x{}, {} levels, host format {}) sampled as a cube: its cube twin "
+                "made (slot {})", g_frame, t.width, t.height, t.mip_levels, int(t.host_format), t.cube_twin->slot);
+  }
+  // Filled again when the 2D content may have changed: small textures every frame (a few KB of guest bytes), others
+  // when their content hash or upload state moves.
+  const bool small = uint64_t(t.alloc_width) * t.alloc_height <= 256u * 256u;
+  const uint64_t content = small ? g_frame : (t.content_hash ^ (uint64_t(t.uploaded) << 63));
+  if (t.cube_twin_content != content) {
+    if (!UploadCubeTwinFaces(*t.cube_twin, fetch))
+      return kNullTextureCubeSlot;
+    t.cube_twin_content = content;
+  }
+  return t.cube_twin->slot;
 }
 
 void ReleaseHostTextureLocked(u32 texture_va) {

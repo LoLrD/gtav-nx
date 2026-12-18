@@ -62,6 +62,26 @@ def strip_spirv(text):
     return text
 
 
+def keep_names(path):
+    """The shader names (lower case, no extension) a --keep file lists: a JSON file with "nro_shaders" ({kind: [names]}), or
+    (port 818, tekken6-nx 2026-11-27) a .txt list, one {vs|ps}_<xxh3>.bin (or .glsl) a line; blank lines and # comments are
+    skipped. A line that is no shader name stops the run (a mistyped list must not build a package without its shader)."""
+    if path.lower().endswith('.txt'):
+        names = set()
+        for number, line in enumerate(open(path, encoding='utf-8'), 1):
+            t = line.strip()
+            if not t or t.startswith('#'):
+                continue
+            stem = os.path.splitext(t)[0].lower()
+            if not re.fullmatch(r'(vs|ps)_[0-9a-f]{16}', stem):
+                sys.exit(f'renut_release_shaders: {path}:{number}: "{t}" is no {{vs|ps}}_<16 hex digits> shader name')
+            names.add(stem)
+        return sorted(names)
+    import json
+    lists = json.load(open(path, encoding='utf-8')).get('nro_shaders') or {}
+    return sorted({n.lower() for v in lists.values() for n in v})
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--glsl', default=os.path.join(ROOT, 'out', 'deko3d_shaders', 'glsl_opt'))
@@ -70,7 +90,7 @@ def main():
     # ssasr-nx (2026-11-25): the shaders the game compiles at run time (in no game file, so the installer cannot make
     # them): a JSON file whose "nro_shaders" lists them by name (tools/ssasr_shader_records.py). They are built into the
     # NRO as a raw package (no dictionary: the installer's page reads them out of the NRO for their variants).
-    ap.add_argument('--keep', default='', help='records JSON with "nro_shaders" (built into the NRO)')
+    ap.add_argument('--keep', default='', help='records JSON with "nro_shaders", or a .txt list of {vs|ps}_<xxh3>.bin (built into the NRO)')
     a = ap.parse_args()
     names = sorted(f for f in os.listdir(a.glsl) if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}\.glsl', f))
     if not names:
@@ -82,9 +102,7 @@ def main():
     if os.path.exists(built_in):
         os.remove(built_in)
     if a.keep:
-        import json
-        lists = json.load(open(a.keep, encoding='utf-8')).get('nro_shaders') or {}
-        keep = sorted({n.lower() for v in lists.values() for n in v})
+        keep = keep_names(a.keep)
         by_lower = {n[:-5].lower(): n for n in names}
         missing = [k for k in keep if k not in by_lower]
         if missing:

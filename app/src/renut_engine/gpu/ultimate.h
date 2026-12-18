@@ -49,6 +49,7 @@ bool VertexHalvesOnePassOn();  // renut_vertex_halves_one_pass (pgr4-nx, A/B 487
 bool EdramClearOverlapOn();  // vivapinata_edram_clear_overlap (vivapinata-nx)
 bool DepthCoversColourOn();  // rr6_depth_covers_colour (rr6-nx)
 bool MissingInputW1On();  // keflings_renut_missing_input_w1 (keflings-nx)
+bool Deko3DZeroStreamSlotOn();  // ncaa14_deko3d_zero_stream_slot (port 899; ncaa14-nx, 2026-12-09)
 RENUT_SWITCH_HOT(LoopConstantsOn, ::banjo::renut_gpu::kDsLoopConstantsOn)  // pgr4-nx (2026-12-09, the inlining pass)
 //  // halo3_renut_loop_constants (halo3-nx)
 RENUT_SWITCH_HOT(UserClipPlaneOn, ::banjo::renut_gpu::kDsUserClipPlane)  // pgr4-nx (2026-12-09)

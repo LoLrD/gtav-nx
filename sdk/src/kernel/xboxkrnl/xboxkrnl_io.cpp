@@ -26,6 +26,11 @@
 #include <rex/filesystem/devices/host_path_file.h>
 #include <rex/filesystem/guest_path_rules.h>  // port 566
 #include <rex/filesystem/read_filter.h>
+#include <rex/filesystem/repeat_log.h>  // port 804
+#include <rex/filesystem/utility_device_rules.h>  // port 897
+#include <rex/runtime.h>  // port 897: StfsCreateDevice (user_data_root)
+#include <filesystem>  // port 897
+#include <system_error>  // port 897
 #include <rex/kernel/xboxkrnl/io_hooks.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
@@ -71,6 +76,20 @@ REXCVAR_DEFINE_INT32(masseffect_io_warning_ms, 8, "Filesystem",
 REXCVAR_DEFINE_INT32(masseffect_io_us_per_kb, 0, "Filesystem",
                      "Diagnostic (Mac): every NtReadFile sleeps this many microseconds per KiB read after the read, to "
                      "emulate the Switch SD card (~100 = 13 ms per 128 KiB); 0 = off.");
+// Port 897 (upstream rexglue-sdk 3dcc18b, NCAAFootball14Recomp, via ncaa14-nx, 2026-12-07).
+REXCVAR_DEFINE_BOOL(stfs_create_device_utility, true, "Kernel",
+                    "StfsCreateDevice mounts the console's utility (cache) partition as \\Device\\cache<N>, a folder "
+                    "cache/cache<N> in the user data root (scratch space, not a content package), so a title that "
+                    "creates it and links cache: to it finds a device. false: the call only reports success, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 898 (ncaa14-nx, 2026-12-09, the white helmet shells): XFile::Read told the file's completion ports and signalled
+// the file before NtReadFile wrote the I/O status block (and set the event), so a waiter could wake to the status block
+// as the game left it (STATUS_PENDING written before an overlapped read). NT writes the status block first.
+REXCVAR_DEFINE_BOOL(ncaa14_io_complete_after_iosb, true, "Kernel",
+                    "NtReadFile tells the file's completion ports and signals the file after it has written the I/O "
+                    "status block and set the event, as NT does. false: inside the read, before the status block, as "
+                    "before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(masseffect_io_summary_s, 15, "Filesystem",
                      "How many seconds between [io] summaries (0 = never).");
 // Port 566 (fnv-nx, CypherNoodle/FNV-NX at e9e53ce): see NtCreateFile_entry and rex/filesystem/guest_path_rules.h.
@@ -757,11 +776,13 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   if (XFAILED(result)) {
     // Port 396 (Fable 2 NX, 2026-11-24): what was asked, and whether the folder resolved (action 3: not there).
     // Port 748 (Project G.E.C.K.): and the folder handle the path is relative to, if any.
-    REXKRNL_IMPORT_FAIL("NtCreateFile",
-                        "path='{}' -> {:#x} (access {:#x}, disposition {}, options {:#x}, action {}, relative to {})",
-                        target_path, result, (uint32_t)desired_access, (uint32_t)creation_disposition,
-                        (uint32_t)create_options, (uint32_t)file_action,
-                        root_entry ? root_entry->path() : std::string("no folder"));
+    // Port 804 (tekken6-nx): a path failing again and again at its 1st, 2nd, 4th... failure only (vfs_log_throttle).
+    if (rex::filesystem::RepeatedFailureLogged(target_path))
+      REXKRNL_IMPORT_FAIL("NtCreateFile",
+                          "path='{}' -> {:#x} (access {:#x}, disposition {}, options {:#x}, action {}, relative to {})",
+                          target_path, result, (uint32_t)desired_access, (uint32_t)creation_disposition,
+                          (uint32_t)create_options, (uint32_t)file_action,
+                          root_entry ? root_entry->path() : std::string("no folder"));
   } else {
     REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
   }
@@ -802,6 +823,9 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
   bool apc_queued = false;
 
   bool signal_event = false;
+  static const bool complete_after_iosb = REXCVAR_GET(ncaa14_io_complete_after_iosb);  // port 898
+  X_STATUS read_status = X_STATUS_SUCCESS;
+  uint32_t read_bytes = 0;
   auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
   if (event_handle && !ev) {
     result = X_STATUS_INVALID_HANDLE;
@@ -884,7 +908,10 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
       const uint64_t io_us_start = NowUs();
       result = file->Read(buffer.guest_address(), buffer_length,
                           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
-                          &bytes_read, apc_context.guest_address());
+                          &bytes_read, apc_context.guest_address(),
+                          /*notify_completion=*/!complete_after_iosb);  // port 898: told below, after the status block
+      read_status = result;
+      read_bytes = bytes_read;
       if (const int32_t us_kb = REXCVAR_GET(masseffect_io_us_per_kb); us_kb > 0 && bytes_read) {
         std::this_thread::sleep_for(std::chrono::microseconds(uint64_t(us_kb) * bytes_read / 1024));
       }
@@ -952,6 +979,11 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
 
   if (ev && signal_event) {
     ev->Set(0, false);
+  }
+  // Port 898: the completion ports told and the file signalled last, after the status block and the event, as NT's I/O
+  // manager completes a request (signal_event is set only by the synchronous branch that called Read above).
+  if (complete_after_iosb && signal_event && file) {
+    file->CompleteIo(apc_context.guest_address(), read_bytes, read_status);
   }
 
   // Log detailed completion info for debugging async IO issues
@@ -1460,8 +1492,40 @@ u32 IoSynchronousDeviceIoControlRequest_entry(u32 ioctl, mapped_void device_obje
 }
 
 u32 StfsCreateDevice_entry(mapped_void device_object, u32 flags, mapped_u32 out_device) {
-  REXKRNL_WARN("StfsCreateDevice - stub");
-  // if (out_device) *out_device = 0;
+  // Port 897: mounts the utility partition on a host folder. Every failure (no kernel state, no user data root, a
+  // folder that cannot be made, a mount that is refused, more than kMaxUtilityDevices calls) is logged and answered
+  // with success, as the stub did: the title is never made to fail by a partition it can do without.
+  static const bool mount_on = REXCVAR_GET(stfs_create_device_utility);
+  static std::atomic<int> utility_device_index{0};
+  if (!mount_on) {
+    REXKRNL_WARN("StfsCreateDevice - stub");
+    return X_STATUS_SUCCESS;
+  }
+  auto* kernel_state = REX_KERNEL_STATE();
+  if (!kernel_state || !kernel_state->emulator() || !kernel_state->file_system()) {
+    REXKRNL_WARN("StfsCreateDevice: no kernel state, nothing mounted");
+    return X_STATUS_SUCCESS;
+  }
+  const int index = utility_device_index.fetch_add(1);
+  const std::string mount_path = rex::filesystem::UtilityDeviceMountPath(index);
+  const auto host_path = rex::filesystem::UtilityDeviceHostFolder(kernel_state->emulator()->user_data_root(), index);
+  if (mount_path.empty() || host_path.empty()) {
+    REXKRNL_WARN("StfsCreateDevice: no user data root or too many calls (#{}), nothing mounted", index);
+    return X_STATUS_SUCCESS;
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(host_path, ec);
+  if (ec) {
+    REXKRNL_ERROR("StfsCreateDevice: cannot create {}: {}", host_path.string(), ec.message());
+    return X_STATUS_SUCCESS;
+  }
+  auto device = std::make_unique<rex::filesystem::HostPathDevice>(mount_path, host_path, /*read_only=*/false,
+                                                                  /*allow_share_delete=*/true);
+  if (!device->Initialize() || !kernel_state->file_system()->RegisterDevice(std::move(device))) {
+    REXKRNL_ERROR("StfsCreateDevice: failed to register {}", mount_path);
+    return X_STATUS_SUCCESS;
+  }
+  REXKRNL_INFO("StfsCreateDevice: mounted {} -> {} (flags={:08X})", mount_path, host_path.string(), uint32_t(flags));
   return X_STATUS_SUCCESS;
 }
 

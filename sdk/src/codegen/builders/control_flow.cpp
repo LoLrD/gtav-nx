@@ -9,6 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
+#include <rex/codegen/switch_selector.h>
 #include "builder_context.h"
 #include "helpers.h"
 
@@ -135,7 +136,10 @@ bool build_bctr(BuilderContext& ctx) {
   }
 
   if (jt) {
-    ctx.println("\tswitch ({}.u32) {{", ctx.r(jt->indexRegister));
+    if (jt->selectorMask == kNoSelectorMask)  // port 802: [[switch_tables]] selector_mask
+      ctx.println("\tswitch ({}.u32) {{", ctx.r(jt->indexRegister));
+    else
+      ctx.println("\tswitch ({}.u32 & 0x{:08X}) {{", ctx.r(jt->indexRegister), jt->selectorMask);
 
     for (size_t i = 0; i < jt->targets.size(); i++) {
       ctx.println("\tcase {}:", i);

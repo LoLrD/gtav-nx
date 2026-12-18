@@ -180,7 +180,19 @@ extern PPCFuncMapping PPCFuncMappings[];
 #define REX_STORE_D_U32(r, d, y) REX_STORE_U32((u32)(r) + (d), y)
 #define REX_STORE_D_U64(r, d, y) REX_STORE_U64((u32)(r) + (d), y)
 #else
+// renut-ultimate port 891 (ncaa14-nx, 2026-12-08; its finding 16): a NEGATIVE displacement wraps at 32 bits, as the 360
+// and the other branch above do: NCAA's sub_8247E128 loads -4(r9) from r9 near 0 (an array's last entry, read before
+// its count is tested): the 360 reads guest 0xFFFFFFFC (the 0xE0000000 view's last page, which wraps to physical page
+// 0: memory_switch.cpp, port 892), the split form read the 4 bytes below the guest window, a fault on the console too.
+// d is a literal in every use, so the choice is made at compile time; a positive displacement keeps the split form
+// (one add shared by neighbours, the displacement in the instruction). Costs one 32-bit add per access with a negative
+// displacement. Defining REX_NEG_DISP_SPLIT (compile definition of the port) gives the old split form for every sign.
+#if defined(REX_NEG_DISP_SPLIT)
 #define REX_ADDR_D(r, d) (base + (uint64_t)(u32)(r) + (int64_t)(d))
+#else
+#define REX_ADDR_D(r, d) ((int64_t)(d) < 0 ? base + (uint64_t)(u32)((u32)(r) + (u32)(int32_t)(d)) \
+                                           : base + (uint64_t)(u32)(r) + (int64_t)(d))
+#endif
 #define REX_LOAD_D_U8(r, d) (*(volatile u8*)REX_ADDR_D(r, d))
 #define REX_LOAD_D_U16(r, d) __builtin_bswap16(*(volatile u16*)REX_ADDR_D(r, d))
 #define REX_LOAD_D_U32(r, d) __builtin_bswap32(*(volatile u32*)REX_ADDR_D(r, d))

@@ -202,6 +202,10 @@ int RexGmProtectionMode(void);
  */
 uint32_t RexGmLastResult(void);
 
+/* port 832 (pes13-nx): how the real process handle was had without a loader (REX_GM_SELF_HANDLE=1): 0 = a real handle
+ * (the loader's, or the pseudo-handle copied over IPC to ourselves), else the failing result; 0xFFFFFFFF not tried. */
+uint32_t RexGmSelfHandleResult(void);
+
 /* port 56 (mk9-nx's boot-hang fallbacks): the waits of 100 ms for the kernel's memory blocks (RexGmCommit), the
  * chunks FaultIn mapped page by page, the unmaps done page by page and their failed pages, and the result of the first
  * chunk map that failed (1 when it was none recorded). memory_switch.cpp logs them when they change. */

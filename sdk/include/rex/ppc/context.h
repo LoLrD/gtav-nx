@@ -40,6 +40,14 @@ constexpr float kPack2101010_Max2 = std::bit_cast<float>(0x40400003u);
 // codegen option spin_hint_yield call this (sdk/src/system/xthread.cpp): the thread yields its core, so a spinning
 // thread lets the one it waits for run (the 360 had six hardware threads; the Switch gives a game three cores).
 extern "C" void rex_spin_hint(void);
+// Port 801 (sdk/src/core/trail.cpp): the trail ring of the threads nobody follows (half a megabyte on a megabyte; never null on the Switch).
+// Elsewhere (the PC, tools and tests, which write no trail) null, as before.
+#if defined(__SWITCH__)
+extern "C" uint32_t* rex_trail_idle_ring(void) noexcept;
+#define REX_TRAIL_IDLE_RING() rex_trail_idle_ring()
+#else
+#define REX_TRAIL_IDLE_RING() nullptr
+#endif
 
 namespace rex::ppc {
 
@@ -603,8 +611,9 @@ struct alignas(0x40) PPCContext {
   // this thread's last full wait, and its reader stripe in the handle table.
   static constexpr size_t kWaitGateSlot = 64, kHandleStripeSlot = 65;
   uint32_t host_counters[kHostCounters];
-  // renut-ultimate (2026-12-14, port 779; rex/trail.h): where this thread's next trail entry goes, or null. Host scratch too.
-  uint32_t* trail = nullptr;
+  // renut-ultimate (2026-12-14, port 779; rex/trail.h): where this thread's next trail entry goes. Host scratch too.
+  // Port 801: never null: a thread nobody follows writes into the shared idle ring (sdk/src/core/trail.cpp), so the write needs no test.
+  uint32_t* trail = REX_TRAIL_IDLE_RING();
 
   //--- Non-volatile register save/restore --------
   // Layout: r14-r31 (144) | f14-f31 (144) | v14-v31 (288) | v64-v127 (1024)

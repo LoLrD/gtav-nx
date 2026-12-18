@@ -21,6 +21,7 @@
 #include <rex/memory/utils.h>
 #include <rex/platform.h>  // port 655: REX_PLATFORM_SWITCH (the card groups)
 #include <rex/ppc/func.h>  // PPCFunc type
+#include <rex/system/access_gen_rule.h>  // port 863
 #include <rex/system/mmio_handler.h>
 #include <rex/thread/mutex.h>
 
@@ -231,6 +232,26 @@ class BaseHeap {
   // Type of specified heap
   HeapType heap_type() const { return heap_type_; }
 
+  // Port 863 (rex/system/access_gen_rule.h): this heap's page-access generation, raised by every operation on the heap
+  // that can take read access from a page, and one for each 16 MiB of it (the chunks the operation's pages lie in). The
+  // generation an answer "the bytes [lo, hi] of this heap are readable" is kept under: the chunk's when both ends are in
+  // one chunk of the heap (*chunk = its number), else the heap's (*chunk = kAccessGenNone). Raised at the start and the
+  // end of the operation, as g_page_access_generation is.
+  uint64_t page_access_generation() const { return page_access_generation_.load(std::memory_order_acquire); }
+  uint64_t access_generation_for(uint32_t lo, uint32_t hi, uint32_t* chunk) const {
+    *chunk = kAccessGenNone;
+    if (lo >= heap_base_ && hi >= lo && uint64_t(hi) - heap_base_ < heap_size_) {
+      *chunk = AccessGenChunkOf(uint64_t(lo) - heap_base_, uint64_t(hi) - heap_base_);
+    }
+    return *chunk == kAccessGenNone ? page_access_generation()
+                                    : chunk_access_gen_[*chunk].load(std::memory_order_acquire);
+  }
+  void RaiseAccessGenerations(uint32_t first_chunk, uint32_t last_chunk) {
+    page_access_generation_.fetch_add(1, std::memory_order_acq_rel);
+    for (uint32_t c = first_chunk; c <= last_chunk && c < kAccessGenChunks; ++c)
+      chunk_access_gen_[c].fetch_add(1, std::memory_order_acq_rel);
+  }
+
   // Offset added to the virtual addresses to convert them to host addresses
   // (not including membase).
   uint32_t host_address_offset() const { return host_address_offset_; }
@@ -358,6 +379,8 @@ class BaseHeap {
   // kept wherever a state goes to or from 0 (AllocFixed, AllocRange, Release, Restore, Reset); AllocRange searches it.
   std::vector<uint64_t> used_bits_;
   void RebuildUsedBits();
+  std::atomic<uint64_t> page_access_generation_{1};  // port 863
+  std::atomic<uint64_t> chunk_access_gen_[kAccessGenChunks];
 };
 
 // Normal heap allowing allocations from guest virtual address ranges.

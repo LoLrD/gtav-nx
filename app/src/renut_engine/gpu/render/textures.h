@@ -90,6 +90,10 @@ struct HostTexture {
     uint32_t slot = UINT32_MAX;
   };
   std::vector<SwizzleView> swizzle_views;
+  // tekken6-nx (2026-11-25): this 2D texture on all six faces of a cube, for shaders that sample it as a cube
+  // (CubeTwinSlotLocked), and the content it was last copied for.
+  std::unique_ptr<HostTexture> cube_twin;
+  uint64_t cube_twin_content = UINT64_MAX;
 
   // pgr4-nx (2026-12-08, the 16.5 ms goal): what a tiled texture's content check reads and writes at the texture's
   // first use in a frame (RefreshBindingLocked, CheckedHash, ExtentClean, LockedSinceCheck: ~174k a 10 s in PGR4's
@@ -413,6 +417,10 @@ void ForgetResolvedTextureVa(u32 texture_va);
 uint32_t RawViewSlotLocked(HostTexture &t);
 
 void ReleaseHostTextureLocked(u32 texture_va);
+// tekken6-nx (2026-11-25, Azazel's crystal body): the bindless cube slot of the 2D texture a texture index word names (its
+// image copied to all six faces of a host cube, made at the first call and copied again when the 2D content changes),
+// for a fetch slot a shader samples as a cube (FillTextures). kNullTextureCubeSlot when the word names no 2D texture.
+uint32_t CubeTwinSlotLocked(uint32_t index_word, const TextureFetch &fetch);
 // Port 506 (dmc_upload_ring_reclaim): UploadRing::AddChunk's callback when a chunk could not be made (render/textures.cpp).
 void ReclaimUploadMemoryLocked();
 

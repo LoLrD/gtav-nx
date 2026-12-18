@@ -12,6 +12,7 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <rex/system/xam/signin_rule.h>  // port 808
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -41,6 +42,23 @@
 #include <rex/system/xtypes.h>
 
 REXCVAR_DEFINE_UINT32(user_language, 1, "Kernel", "User's language ID");
+// Port 808 (tekken6-nx, 2026-11-27): every controller is signed in as the console's one profile. The guest user of a controller
+// is its player number, and only user 0 used to be signed in. Tekken 6 watches the sign-in state of the user whose
+// controller started the game: with the handheld as player 1 and a second controller (a Switch Lite with an external
+// pad, or a Switch with the Joy-Cons attached), pressing START on the second one made that user 2, never signed in,
+// and the game answered "the gamer profile has changed, returning to the title screen" in a loop. On an Xbox 360 the
+// system would have asked for a sign-in there. Users 1-3 now answer as user 0's profile (same name and XUID, so the
+// save is the same one whichever controller is used). On, the base's guests (users 1-3 with their own XUID) are not
+// made: a guest's other XUID is the same loop.
+REXCVAR_DEFINE_BOOL(xam_gamer_picture_transparent, false, "Kernel",
+                    "XamUserReadGamerTile with no picture to give (no own picture, no tile id) fills the tile with "
+                    "transparent black (tekken6-nx). false (the default): opaque white, as before. For a game that "
+                    "draws the tile beside the player's name (a white square otherwise)");
+REXCVAR_DEFINE_BOOL(xam_all_users_signed_in, false, "Kernel",
+                    "Users 1-3 are signed in as user 0's profile (any controller can start the game), and no guests "
+                    "are made (xam_guest_signin is not used). false (the default): only user 0 is signed in, and "
+                    "xam_guest_signin's guests as before. For a game that returns to its title screen when the "
+                    "controller that pressed START is not user 0 (Tekken 6)");
 // Port 159 (from fnxf_xiii): XamUserWriteProfileSettings keeps the INT32, INT64, DATETIME, DOUBLE, FLOAT and WSTRING
 // settings too (only BINARY and CONTENT were kept: a game's other saved options were lost, "Unimplemented data type").
 REXCVAR_DEFINE_BOOL(banjo_xam_profile_all_types, false, "Kernel",
@@ -192,7 +210,14 @@ namespace {
 // sponsor; it has no profile settings and no content of its own.
 std::atomic<uint32_t> g_guests{0};
 
+// tekken6-nx (xam_all_users_signed_in): the user indices that answer as user 0's profile: 0, or 0-3.
+bool IsSignedInUser(uint32_t user_index) {
+  static const bool all = REXCVAR_GET(xam_all_users_signed_in);
+  return rex::system::xam::IsSignedInUserIndex(user_index, all);
+}
+
 bool IsGuest(uint32_t user_index) {
+  if (!rex::system::xam::GuestsAllowed(REXCVAR_GET(xam_all_users_signed_in))) return false;  // port 808: users 1-3 are user 0
   return user_index >= 1 && user_index < 4 && ((g_guests.load(std::memory_order_relaxed) >> user_index) & 1);
 }
 
@@ -301,7 +326,7 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
   uint32_t result = X_E_NO_SUCH_USER;
   uint64_t xuid = 0;
   if (user_index < 4) {
-    if (user_index == 0) {
+    if (IsSignedInUser(user_index)) {
       const auto& user_profile = REX_KERNEL_STATE()->user_profile();
       auto type = user_profile->type() & type_mask;
       if (type & (2 | 4)) {
@@ -328,7 +353,7 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
 u32 XamUserGetSigninState_entry(u32 user_index) {
   uint32_t signin_state = 0;
   if (user_index < 4) {
-    if (user_index == 0) {
+    if (IsSignedInUser(user_index)) {
       const auto& user_profile = REX_KERNEL_STATE()->user_profile();
       signin_state = user_profile->signin_state();
     } else {
@@ -380,7 +405,7 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNI
     TraceUser("XamUserGetSigninInfo", user_index, X_E_SUCCESS, flags);
     return X_E_SUCCESS;
   }
-  if (user_index) {
+  if (!IsSignedInUser(user_index)) {
     TraceUser("XamUserGetSigninInfo", user_index, X_E_NO_SUCH_USER, flags);
     return X_E_NO_SUCH_USER;
   }
@@ -401,7 +426,7 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len) {
     rex::string::copy_truncating(buffer, GuestName(user_index), std::min(buffer_len, uint32_t(16)));
     return X_E_SUCCESS;
   }
-  if (user_index) {
+  if (!IsSignedInUser(user_index)) {
     // peggle1-nx (2026-10-21): Peggle's same-console duel lets controller 2 join without a sign-in and shows what
     // XUserGetName left in its stack buffer without looking at the result (sub_82645660): "S?ÿB" as player 2's name.
     // With xam_guest_signin, a connected controller without a profile is named as its guest would be.
@@ -425,7 +450,7 @@ u32 XamUserGetGamerTag_entry(u32 user_index, mapped_wstring buffer, u32 buffer_l
     return X_E_INVALIDARG;
   }
 
-  if (user_index && !IsGuest(user_index)) {
+  if (!IsSignedInUser(user_index) && !IsGuest(user_index)) {
     return X_E_NO_SUCH_USER;
   }
 
@@ -517,7 +542,7 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
   // them Peggle 2 made no game profile for a guest (its sign-in handler reads every signed-in user's settings), and in a
   // local duel player 2's turns then took player 1's controller (player 2's own did nothing; the lobby, which reads
   // the controllers directly, worked).
-  if (!xuids && user_index && !IsGuest(user_index)) {
+  if (!xuids && !IsSignedInUser(user_index) && !IsGuest(user_index)) {
     // Only support user 0 (and its guests).
     if (overlapped) {
       REX_KERNEL_STATE()->CompleteOverlappedImmediate(
@@ -614,7 +639,7 @@ u32 XamUserWriteProfileSettings_entry(u32 title_id, u32 user_index, u32 setting_
     return X_ERROR_INVALID_PARAMETER;
   }
 
-  if (user_index) {
+  if (!IsSignedInUser(user_index)) {
     // Only support user 0. ilomilo-nx (xam_guest_profiles): players 2 to 4 are profiles of their own, so their writes
     // succeed (not kept: only player 1's profile is stored).
     const X_RESULT result =
@@ -729,7 +754,7 @@ u32 XamUserCheckPrivilege_entry(u32 user_index, u32 mask, mapped_u32 out_value) 
       return X_ERROR_INVALID_PARAMETER;
     }
 
-    if (user_index && !IsGuest(user_index)) {
+    if (!IsSignedInUser(user_index) && !IsGuest(user_index)) {
       TraceUser("XamUserCheckPrivilege", user_index, X_ERROR_NO_SUCH_USER, mask);
       return X_ERROR_NO_SUCH_USER;
     }
@@ -742,7 +767,7 @@ u32 XamUserCheckPrivilege_entry(u32 user_index, u32 mask, mapped_u32 out_value) 
 }
 
 u32 XamUserContentRestrictionGetFlags_entry(u32 user_index, mapped_u32 out_flags) {
-  if (user_index && !IsGuest(user_index)) {
+  if (!IsSignedInUser(user_index) && !IsGuest(user_index)) {
     return X_ERROR_NO_SUCH_USER;
   }
 
@@ -753,7 +778,7 @@ u32 XamUserContentRestrictionGetFlags_entry(u32 user_index, mapped_u32 out_flags
 
 u32 XamUserContentRestrictionGetRating_entry(u32 user_index, u32 unk1, mapped_u32 out_unk2,
                                              mapped_u32 out_unk3) {
-  if (user_index) {
+  if (!IsSignedInUser(user_index)) {
     return X_ERROR_NO_SUCH_USER;
   }
 
@@ -784,7 +809,7 @@ u32 XamUserGetMembershipTier_entry(u32 user_index) {
   if (user_index >= 4) {
     return X_ERROR_INVALID_PARAMETER;
   }
-  if (user_index) {
+  if (!IsSignedInUser(user_index)) {
     return X_ERROR_NO_SUCH_USER;
   }
   return 6 /* 6 appears to be Gold */;
@@ -798,7 +823,7 @@ u32 XamUserAreUsersFriends_entry(u32 user_index, u32 unk1, u32 unk2, mapped_u32 
   if (user_index >= 4) {
     result = X_ERROR_INVALID_PARAMETER;
   } else {
-    if (user_index == 0) {
+    if (IsSignedInUser(user_index)) {
       const auto& user_profile = REX_KERNEL_STATE()->user_profile();
       if (user_profile->signin_state() == 0) {
         result = X_ERROR_NOT_LOGGED_ON;
@@ -1079,13 +1104,15 @@ u32 XamReadTileToTexture_entry(u32 unknown, u32 title_id, u64 tile_id, u32 user_
   // marked the picture not loaded and asked again the next frame, a new 64x64 texture (16 KB of physical memory)
   // each time and the last one never freed: about 240 a second with both players' pictures wanted.
   const bool own_picture = REXCVAR_GET(xam_own_gamer_picture) && unknown >= 2 && unknown <= 5 && user_index < 4 &&
-                           (user_index == 0 || IsGuest(user_index));
+                           (IsSignedInUser(user_index) || IsGuest(user_index));
   if (!tile_id && !own_picture) {
     return X_ERROR_INVALID_PARAMETER;
   }
 
   size_t size = size_t(stride) * size_t(height);
-  std::memset(buffer_ptr, 0xFF, size);
+  // Port 809 (tekken6-nx, 2026-11-03): no profile picture to read: a fully transparent tile, not a white one (Tekken 6
+  // draws it beside the player's name in the menus and the fights: the white square). xam_gamer_picture_transparent.
+  std::memset(buffer_ptr, REXCVAR_GET(xam_gamer_picture_transparent) ? 0x00 : 0xFF, size);
 
   // pokersmash-nx (2026-11-25, the user: the Switch user's icon in place of the white square): a gamer-picture tile
   // (types 2-5 and 9-12: the gamer tile, small, local, by image id, personal, by key; 0 achievement, 1 game icon, 6

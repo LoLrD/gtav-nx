@@ -429,6 +429,13 @@ REXCVAR_DEFINE_INT32(banjo_renut_smaa_quality, 1, "Banjo/Enhancements",
 REXCVAR_DEFINE_DOUBLE(banjo_renut_smaa_threshold, 0.1, "Banjo/Enhancements",
                       "banjo_renut_smaa's luma edge threshold (SMAA's presets: 0.15 low, 0.1 medium and high, 0.05 "
                       "ultra): lower finds more edges (and softens more texture detail)");
+// Port 821 (tekken6-nx, 2026-12-06): Tekken's copy shader also copies into 1024x576 targets earlier in some frames (dialog
+// screens); only a draw into a target at least this wide (guest pixels) is the final composite.
+REXCVAR_DEFINE_INT32(banjo_renut_composite_min_width, 0, "Banjo/Enhancements",
+                     "banjo_renut_smaa_after_ps: a composite draw counts only when its target is at least this many "
+                     "guest pixels wide (0 = any, the default). Tekken 6: 1280, the front target; its copy shader also "
+                     "writes 1024x576 targets in some frames")
+    .range(0, 8192);
 REXCVAR_DEFINE_STRING(banjo_renut_smaa_after_ps, "981A6A58F2ABFA42", "Banjo/Enhancements",
                       "banjo_renut_smaa: pixel shaders (16-digit hex hashes, comma separated) whose draw is the frame's "
                       "final composite; SMAA runs on its target right after it, once a frame. N&B: 981A6A58F2ABFA42, "
@@ -1098,6 +1105,12 @@ REXCVAR_DEFINE_BOOL(renut_draw_round3_keeps, true, "Renut",
                     "A/B 550, 553, 555, 556, 561, 567 and 570 each")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Port 798 (2026-12-15): the prefetch rule group the in-run A/B has off this half (targets 630 to 639: groups 1 to 10 of
+// app/src/cpu/hot/prefetch_ab.txt), read by the rules of a RENUT_PREFETCH_AB build (tools/prefetch_ahead.py). 0: none.
+extern "C" {
+int rex_pf_ab_off_ = 0;
+}
+
 namespace banjo::renut_gpu {
 
 bool DrawRound3KeepsOn_slow_() {  // port 659
@@ -1590,6 +1603,11 @@ const char *AbName(int target) {
   case 611: return "the draw push's switches from one line, the tile twin hook only when armed (renut_push_hot_line)";
   case 612: return "the drawing device's slot and bytes from the setter line in DeviceAt (renut_setter_device_cached)";
   case 613: return "the multisampled colour resolves drawn, not the 2D engine's (renut_ms_resolve_draw, port 752)";
+  case 620: return "a resolve's clear held while the next resolves read other strips (renut_resolve_clears_held, port 796)";
+  case 621: return "the held strips joined into one resolve (renut_resolve_joins, port 796)";
+  case 622: return "the held strip clears joined into one clear (renut_resolve_clear_joins, port 797)";
+  case 630: case 631: case 632: case 633: case 634: case 635: case 636: case 637: case 638: case 639:
+    return "a group of the prefetch rules (app/src/cpu/hot/prefetch_ab.txt, a RENUT_PREFETCH_AB build; port 798)";
   default: {
     // sasrt-nx (2026-11-08): the GPU round's items (sasrt_gpu_round.h: 90 and up).
     const char *name = sasrt::gpu_round::AbName(target);
@@ -1660,6 +1678,7 @@ void AbApply(int target, bool on) {
 #if !defined(SSASR_NO_AB)
   g_ab_off.store(on ? 0 : target, std::memory_order_relaxed);
   g_ab_off_plain = on ? 0 : target;  // banjo-nx (2026-11-20, batch #3)
+  rex_pf_ab_off_ = !on && target >= 630 && target <= 639 ? target - 629 : 0;  // port 798: a prefetch rule group
 #else
   (void)target;
   (void)on;
@@ -2498,6 +2517,7 @@ bool SmaaOn() {
 int SmaaQuality() { return REXCVAR_GET(banjo_renut_smaa_quality); }
 double SmaaThreshold() { return REXCVAR_GET(banjo_renut_smaa_threshold); }
 std::string SmaaAfterPsList() { return REXCVAR_GET(banjo_renut_smaa_after_ps); }
+int32_t CompositeMinWidth() { return REXCVAR_GET(banjo_renut_composite_min_width); }  // port 821
 std::string SmaaAlsoAfterPsList() { return REXCVAR_GET(banjo_renut_smaa_also_after_ps); }  // ssasr-nx (2026-12-01)
 int32_t SmaaCompareSeconds() { return REXCVAR_GET(banjo_renut_diag_smaa_compare_s); }
 void CountExpAdjust(int adjust) {

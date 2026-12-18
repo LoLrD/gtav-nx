@@ -242,6 +242,17 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
   return result;
 }
 
+// Port 898: see xfile.h. Read's own notify ran before NtReadFile wrote the status block, so a thread waiting on the file
+// or a completion port could wake to a status block not yet written.
+void XFile::CompleteIo(uint32_t apc_context, uint32_t num_bytes, X_STATUS status) {
+  XIOCompletion::IONotification notify;
+  notify.apc_context = apc_context;
+  notify.num_bytes = num_bytes;
+  notify.status = status;
+  NotifyIOCompletionPorts(notify);
+  async_event_->Set();
+}
+
 X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, uint64_t byte_offset,
                             uint32_t* out_bytes_read, uint32_t apc_context) {
   std::lock_guard<std::mutex> lock(file_lock_);

@@ -35,6 +35,11 @@ ok(check.count(text) == (1, 1, False), 'the warnings counted: %s' % (check.count
 ok(check.count('') == (0, 0, False), 'no warnings')
 c = check.checked('g++ -fprofile-use=P -fprofile-prefix-path=X -Wno-missing-profile -Wno-coverage-mismatch -o o.obj -c s', 'W')
 ok('-Wno-missing-profile' not in c and '-fprofile-prefix-path=W' in c and '-Wmissing-profile' in c and '-o o.obj' in c, c)
+# Port 817 (tekken6-nx): Ninja quotes the flag when the path has a space; the quoted one is replaced whole (no stray quote).
+c = check.checked('g++ "-fprofile-prefix-path=S:\\\\Tekken 6\\\\src" -fprofile-use=P -o o.obj -c s', 'W X')
+ok(c.count('-fprofile-prefix-path=') == 1 and '"-fprofile-prefix-path=W X"' in c and 'Tekken' not in c and '"S:' not in c, c)
+c = check.checked('g++ -fprofile-prefix-path=S:/a/b -fprofile-use=P -o o.obj -c s', 'W')
+ok(c.count('-fprofile-prefix-path=') == 1 and 'S:/a/b' not in c, c)
 
 if os.name == 'nt':
     for args in ([], ['D'], ['D:', os.path.join(ROOT, 'no-such-folder'), 'cmd'], [ROOT[:2], ROOT, 'cmd']):

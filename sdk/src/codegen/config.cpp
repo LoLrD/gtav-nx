@@ -20,6 +20,7 @@
 #include <fmt/format.h>
 
 #include <rex/codegen/config.h>
+#include <rex/codegen/switch_selector.h>
 #include <rex/logging.h>
 
 #include "codegen_logging.h"
@@ -133,6 +134,8 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
             hasBool("fp_copy_only_functions"), "fp_copy_only_functions");
   MergeBool(cfg.dcbtPrefetch, toml["dcbt_prefetch"].value_or(false), hasBool("dcbt_prefetch"), "dcbt_prefetch");
   MergeBool(cfg.divInline, toml["div_inline"].value_or(false), hasBool("div_inline"), "div_inline");
+  MergeBool(cfg.jumpTableRejectEarlierTarget, toml["jump_table_reject_earlier_target"].value_or(false),
+            hasBool("jump_table_reject_earlier_target"), "jump_table_reject_earlier_target");  // tekken6-nx
   MergeBool(cfg.vmxExactMinMax, toml["vmx_exact_minmax"].value_or(false), hasBool("vmx_exact_minmax"),
             "vmx_exact_minmax");
   MergeBool(cfg.vmxFusedMadd, toml["vmx_fused_madd"].value_or(false), hasBool("vmx_fused_madd"), "vmx_fused_madd");
@@ -333,6 +336,7 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
 
       auto address_opt = (*table)["address"].value<uint32_t>();
       auto register_opt = (*table)["register"].value<uint32_t>();
+      auto selector_mask_opt = (*table)["selector_mask"].value<int64_t>();  // port 802 (tekken6-nx)
       auto labels_array = (*table)["labels"].as_array();
 
       if (!address_opt) {
@@ -350,7 +354,8 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       // Keys other than these are not read. The usual cause is a [functions] line appended to a file whose last
       // table is a [[switch_tables]] entry: TOML puts the key in that entry and the function is never declared.
       for (const auto& [key, value] : *table) {
-        if (key.str() != "address" && key.str() != "register" && key.str() != "labels") {
+        if (key.str() != "address" && key.str() != "register" && key.str() != "labels" &&
+            key.str() != "selector_mask") {
           REXCODEGEN_WARN(
               "Ignored key '{}' in the [[switch_tables]] entry for 0x{:08X} ({}): a [functions] line placed after "
               "a [[switch_tables]] header belongs to that switch table",
@@ -362,6 +367,11 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       jt.bctrAddress = *address_opt;
       jt.tableAddress = 0;
       jt.indexRegister = static_cast<uint8_t>(*register_opt);
+      if (!SelectorMaskIsValid(selector_mask_opt)) {
+        REXCODEGEN_WARN("[[switch_tables]] 0x{:08X} ({}): selector_mask {} is not a mask of 1 to 32 bits; ignored", *address_opt,
+                        filePath, *selector_mask_opt);
+      }
+      jt.selectorMask = SelectorMaskOf(selector_mask_opt);
 
       for (auto& label : *labels_array) {
         if (auto label_val = label.value<int64_t>()) {

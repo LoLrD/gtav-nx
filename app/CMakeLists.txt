@@ -299,6 +299,26 @@ option(RENUT_SILENT_STORES "Stores that mostly change nothing: compared first (e
 if(NOT RENUT_SILENT_STORES)
     add_compile_definitions(REX_SILENT_STORES_OFF)
 endif()
+#   - RENUT_TRAIL_SHORT_WRITE (port 801, 2026-12-17): the trail entry in four instructions and no branch (tools/prefetch_ahead.py,
+#     rex_pf_trail_): a thread nobody follows writes into the idle ring (sdk/src/core/trail.cpp) instead of testing a null pointer, and
+#     the rings lie on a megabyte so clearing bit 19 wraps. OFF: REX_TRAIL_CBZ, the six instructions with the test, as before.
+option(RENUT_TRAIL_SHORT_WRITE "The trail entry without the null test (port 801); OFF: the test, as before" ON)
+if(NOT RENUT_TRAIL_SHORT_WRITE)
+    add_compile_definitions(REX_TRAIL_CBZ)
+endif()
+#   - RENUT_PREFETCH_AB (port 798): a measurement build: the rule groups of app/src/cpu/hot/prefetch_ab.txt switched off and on
+#     by the in-run A/B (targets 630 to 639, banjo_renut_ab_targets). A test of a global before each grouped rule; OFF: none.
+option(RENUT_PREFETCH_AB "Measurement build: the prefetch rule groups follow the in-run A/B (targets 630-639)" OFF)
+if(RENUT_PREFETCH_AB)
+    add_compile_definitions(RENUT_PREFETCH_AB)
+endif()
+#   - RENUT_PREFETCH_FAR (2026-12-16, a measurement of the memory model): the rules' far offsets (into the L2 only, pldl2keep).
+#     OFF: those left out (RENUT_PREFETCH_NO_FAR; the near offsets and the trail as they are). The P7 groups with far offsets
+#     (g1, g3, g4, g5) gained nothing on the console, where the model says the far offsets are 11 % of the main thread.
+option(RENUT_PREFETCH_FAR "The prefetch rules' far offsets (pldl2keep); OFF: left out, a measurement" ON)
+if(NOT RENUT_PREFETCH_FAR)
+    add_compile_definitions(RENUT_PREFETCH_NO_FAR)
+endif()
 option(RENUT_PREFETCH_AHEAD_L2 "RENUT_PREFETCH_AHEAD's lines into the L2 cache only" OFF)
 if(RENUT_PREFETCH_AHEAD_L2)
     add_compile_definitions(RENUT_PREFETCH_AHEAD_L2)
@@ -448,6 +468,29 @@ foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
     endif()
     list(APPEND BANJO_HOT_SHARD_FILES src/cpu/banjo_hot_shard_${_shard}.cpp)
 endforeach()
+# renut-ultimate (2026-12-16, the codegen predictor's flag sweep; the user's OK for flags on the hot units that keep results
+# exact): options after the build's own for the hot units alone (banjo_hot_guest.cpp and its shards), e.g. -O2. The predictor
+# put -O2 at main -1.4 %, draw -1.7 % against -O3 (in copies of tens of thousands of instructions -O3's extra loop work costs
+# instructions and registers). Empty (the default): as before.
+set(RENUT_HOT_OPT "" CACHE STRING "Extra options for the hot units after the build's own (e.g. -O2); empty: none")
+# The hand-written natives keep -O3 whatever RENUT_HOT_OPT says (a #pragma GCC optimize region around their header): on the console
+# -O2 made Beautiful Katamari's n_82277E70::Registers 40 % dearer (9.4 -> 13.3 % of the main thread), while the generated copies
+# got a little cheaper. OFF: the natives take the units' options.
+option(RENUT_HOT_NATIVES_O3 "The hand-written natives at -O3 whatever the hot units' options" OFF)
+if(RENUT_HOT_NATIVES_O3)
+    add_compile_definitions(RENUT_HOT_NATIVES_O3)
+endif()
+# Port 800: app/src/cpu/hot/banjo_hot_opt.inc, a game's own roots at other options (an optimize attribute a root, GCC only; Beautiful
+# Katamari's: its job threads' 267 roots at -O2 -fno-tree-pre, on the console all threads -2.5 % of CPU). OFF: no list.
+option(RENUT_HOT_OPT_ROOTS "The hot roots of app/src/cpu/hot/banjo_hot_opt.inc at the options it gives them" ON)
+if(NOT RENUT_HOT_OPT_ROOTS)
+    add_compile_definitions(RENUT_HOT_OPT_ROOTS_OFF)
+endif()
+if(NOT RENUT_HOT_OPT STREQUAL "")
+    separate_arguments(_renut_hot_opt UNIX_COMMAND "${RENUT_HOT_OPT}")
+    set_source_files_properties(src/cpu/banjo_hot_guest.cpp ${BANJO_HOT_SHARD_FILES} PROPERTIES COMPILE_OPTIONS "${_renut_hot_opt}")
+    message(STATUS "hot units: ${RENUT_HOT_OPT}")
+endif()
 
 set(RENUT_SOURCES
     src/main.cpp
@@ -1516,7 +1559,16 @@ if(REXGLUE_PLATFORM_SWITCH)
             if(NOT _renut_hot_result EQUAL 0)
                 message(FATAL_ERROR "RENUT_HOT_DATA: ${_renut_hot_text}")
             endif()
-            string(REPLACE "${CMAKE_MATCH_0}" "-T ${_renut_hot_out}" _renut_specs "${_renut_specs}")
+            # Port 825 (tekken6-nx, 2026-12-14): a build folder with a space in its path ("S:/Proyectos/Tekken 6/...") split the
+            # specs' -T argument and ld read "S:/Proyectos/Tekken" as a script. The link runs in the build folder, so such a
+            # path is given by its name alone. RENUT_HOT_LD_BY_NAME=OFF: always the full path, as before. A path without a
+            # space is never changed.
+            option(RENUT_HOT_LD_BY_NAME "Switch: switch-hot.ld by name in switch.specs when the build folder's path has a space" ON)
+            set(_renut_hot_ref "${_renut_hot_out}")
+            if(RENUT_HOT_LD_BY_NAME AND _renut_hot_out MATCHES " ")
+                set(_renut_hot_ref "switch-hot.ld")
+            endif()
+            string(REPLACE "${CMAKE_MATCH_0}" "-T ${_renut_hot_ref}" _renut_specs "${_renut_specs}")
             file(WRITE "${CMAKE_BINARY_DIR}/switch.specs" "${_renut_specs}")
             set_property(TARGET renut APPEND PROPERTY LINK_DEPENDS "${_renut_hot_out}")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/config/hot_data.txt")

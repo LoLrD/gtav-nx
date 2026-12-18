@@ -27,6 +27,8 @@
 
 #include <malloc.h>
 
+#include <cstdlib>
+
 #include <algorithm>
 #include <cstring>
 #include <memory>
@@ -73,8 +75,18 @@ REXCVAR_DEFINE_INT32(memory_trail_judge_pairs, 12, "Memory",
 REXCVAR_DEFINE_INT32(memory_trail_judge_every_s, 300, "Memory",
                      "Switch: seconds between two of memory_trail_judge's looks (10-3600; the first is half a minute after the start)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(memory_trail_judge_gain, 5, "Memory",
-                     "Switch: how much less CPU a visit memory_trail_judge wants with the asks, in tenths of a percent (0-200; 5: 0.5 %)")
+REXCVAR_DEFINE_BOOL(memory_trail_choose_by_gain, true, "Memory",
+                    "Switch: memory_trail follows the threads its asks are worth most to, their CPU share times the judge's last measured "
+                    "saving (rex/trail.h, Judge::Worth; unjudged threads as 3 %). false: by CPU share alone (as before)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 838 (2026-12-17, the user: "check for any bugs in the prefetcher that may be holding back performance"): 15, was 5. At 0.5 %
+// the judge kept trails on noise: Beautiful Katamari's job thread F8000078 measured -1.1, -0.5, -0.0, -0.1, -0.3 % in five runs
+// of the same demos, kept in two, and a kept one asked up to 396 K lines a second (the main thread's trail 125 K): the job pool
+// 2.5 % slower in those runs (8.10 against 7.90 ms a frame) and the helper 7 s more CPU a run. The judge times only the thread it
+// judges, not what its asks cost the others in the shared L2. The main thread's trail measures -5.7 to -7.4 %: kept either way.
+REXCVAR_DEFINE_INT32(memory_trail_judge_gain, 15, "Memory",
+                     "Switch: how much less CPU a visit memory_trail_judge wants with the asks, in tenths of a percent (0-200; 15: "
+                     "1.5 %, port 838; 5 was the old bar, which kept trails worth no more than the noise)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex::trail {
@@ -90,6 +102,7 @@ struct GameThread {
   u64 ticks = 0;     // its CPU time at the last look
   double share = 0;  // of a core, over some seconds
   int trail = -1;
+  float paid = -1;  // what the asks saved it a visit at its last verdict (1 - the median ratio); below 0: never judged
   char name[32]{};
 };
 struct One {
@@ -99,6 +112,8 @@ struct One {
   std::atomic<bool> looked{false};        // the helper is at it: the context must not go
   std::atomic<bool> follow{false};
   Follower::Counts said;
+  uint32_t last_end = 0;      // port 801: where the helper last saw the writer (the helper's thread only)
+  uint32_t handed_again = 0;  // port 801: hand-overs a write under way undid, made again
   // Port 792, the judge's (the helper's thread only, under g_mutex)
   Handle handle = 0;
   bool quiet = false;            // judged: the asks did not pay, and the thread writes no trail until the next look
@@ -119,8 +134,12 @@ constinit std::atomic<bool> g_game_writes{false};
 constinit const Fan* g_fans = nullptr;  // set before any game thread starts
 constinit uint32_t g_fan_rows = 0;
 
+constexpr double kPrior = 0.03;  // an unjudged thread's saving, for Judge::Worth
+bool g_by_gain = false;           // memory_trail_choose_by_gain, read once by the helper before its first choice
+
 double Weight(const GameThread& t) {
-  return t.share * (t.trail >= 0 && g_trails[t.trail]->follow.load(std::memory_order_relaxed) ? 1.33 : 1.0);
+  const bool followed = t.trail >= 0 && g_trails[t.trail]->follow.load(std::memory_order_relaxed);
+  return g_by_gain ? Judge::Worth(t.share, t.paid, followed, kPrior) : t.share * (followed ? 1.33 : 1.0);
 }
 
 // A trail anew: the ring emptied, the follower made again where it lies (it has 96 KB, and assigned from a new one it was first built on this
@@ -134,6 +153,7 @@ void Begin(One& one) {
   one.follower.fans = g_fans;
   one.follower.rows = g_fan_rows;
   one.follower.Start(one.ring);
+  one.last_end = 0;
   one.said = {};
   one.quiet = false;
   one.judged = nullptr;
@@ -175,7 +195,7 @@ void Choose(u64 passed) {
       if (k == kMostTrails) continue;
       if (!g_trails[k]) {
         One* one = new (std::nothrow) One;
-        uint32_t* ring = one ? static_cast<uint32_t*>(memalign(kSize * 4, kSize * 4)) : nullptr;  // (the writer wraps by its low bits)
+        uint32_t* ring = one ? static_cast<uint32_t*>(memalign(kSize * 8, kSize * 4)) : nullptr;  // (port 801: on a megabyte: the writer clears bit 19 to wrap)
         if (!ring) {
           delete one;
           continue;
@@ -197,8 +217,8 @@ void Choose(u64 passed) {
   // Port 792: a quiet thread's trail stays off (a visit under way when it was turned off writes the pointer back)
   for (One* one : g_trails)
     if (PPCContext* ctx = one && one->quiet ? one->ctx.load(std::memory_order_relaxed) : nullptr)
-      if (std::atomic_ref<uint32_t*>(ctx->trail).load(std::memory_order_relaxed))
-        std::atomic_ref<uint32_t*>(ctx->trail).store(nullptr, std::memory_order_relaxed);
+      if (std::atomic_ref<uint32_t*>(ctx->trail).load(std::memory_order_relaxed) != rex_trail_idle_ring())
+        std::atomic_ref<uint32_t*>(ctx->trail).store(rex_trail_idle_ring(), std::memory_order_relaxed);
 }
 
 // Port 792, the judge. A look starts: the quiet threads write their trails again (anew: the look's first phase is not timed, a round to learn).
@@ -243,11 +263,15 @@ void PhaseEnds(int32_t phase) {
 // The look's end: each followed thread's verdict.
 void LookEnds(uint32_t pairs, double gain) {
   std::lock_guard lock(g_mutex);
-  for (const GameThread& t : g_threads) {
-    if (!t.ctx || t.trail < 0) continue;
+  for (GameThread& t : g_threads) {
+    if (!t.ctx) continue;
+    // (choose_by_gain: a verdict older than this look counts half as much again, so a thread left out comes back in time to be judged anew)
+    if (t.paid >= 0.0f) t.paid = float(0.5 * (double(t.paid) + kPrior));
+    if (t.trail < 0) continue;
     One& one = *g_trails[t.trail];
     if (one.ctx.load(std::memory_order_relaxed) != t.ctx || one.quiet) continue;
     const int keep = Judge::Keep(one.ratios, one.pairs, pairs / 2, gain);
+    if (keep >= 0) t.paid = std::max(0.0f, 1.0f - Judge::Median(one.ratios, one.pairs));
     if (keep < 0) {
       if (one.pairs || one.follow.load(std::memory_order_relaxed))
         REXLOG_INFO("[trail] judged {}: {} pairs of {} timed, too few to say; it goes on asking", t.name, one.pairs, pairs);
@@ -258,7 +282,7 @@ void LookEnds(uint32_t pairs, double gain) {
                 keep ? "they go on" : "no trail until the next look");
     if (!keep) {
       one.quiet = true;
-      std::atomic_ref<uint32_t*>(t.ctx->trail).store(nullptr, std::memory_order_relaxed);
+      std::atomic_ref<uint32_t*>(t.ctx->trail).store(rex_trail_idle_ring(), std::memory_order_relaxed);
     }
   }
 }
@@ -285,6 +309,7 @@ void Main(void*) {
   u64 worked = armGetSystemTick(), chosen = worked, said = worked;
   // Port 792, the judge: phase -1 is a warm-up (the trails woken again learn a round), 0 to 2 * pairs - 1 are timed; kIdle between looks.
   const bool judge = REXCVAR_GET(memory_trail_judge);
+  g_by_gain = judge && REXCVAR_GET(memory_trail_choose_by_gain);  // (before the first Choose; only the helper reads it, under g_mutex)
   const u64 phase_len = u64(std::clamp(int(REXCVAR_GET(memory_trail_judge_ms)), 100, 10000)) * second / 1000;
   const uint32_t pairs = uint32_t(std::clamp(int(REXCVAR_GET(memory_trail_judge_pairs)), 4, int(Judge::kMostPairs)));
   const u64 every = u64(std::clamp(int(REXCVAR_GET(memory_trail_judge_every_s)), 10, 3600));
@@ -301,8 +326,18 @@ void Main(void*) {
       one->looked.store(true, std::memory_order_seq_cst);
       if (PPCContext* ctx = one->ctx.load(std::memory_order_seq_cst)) {
         const uint32_t* at = std::atomic_ref<uint32_t*>(ctx->trail).load(std::memory_order_acquire);
+        // Port 801: the pointer is never null. One outside this ring is the idle ring's: the thread's write under way when the ring
+        // was handed to it stored its old place back (four instructions wide; the null test of before could not lose a hand-over).
+        // The ring is handed over again where the helper last saw its writer, so the follower goes on.
+        const uintptr_t into = uintptr_t(at) - uintptr_t(one->ring);
+        if (into >= uintptr_t(kSize) * 4) {
+          std::atomic_ref<uint32_t*>(ctx->trail).store(one->ring + one->last_end, std::memory_order_release);
+          ++one->handed_again;
+          at = nullptr;
+        }
         if (at) {
           const uint32_t end = uint32_t(at - one->ring) & kMask;
+          one->last_end = end;
           bool left = false;
           // (without the asks it follows the same: the look's two sides differ by the PRFMs alone)
           const uint32_t n = asking ? one->follower.Step(end, 1024, 256, Ask, &left)
@@ -379,7 +414,7 @@ void ThreadEnds(PPCContext* ctx) {
   std::lock_guard lock(g_mutex);
   for (GameThread& t : g_threads) {
     if (t.ctx != ctx) continue;
-    std::atomic_ref<uint32_t*>(ctx->trail).store(nullptr, std::memory_order_release);  // (this thread's own: nothing is written after it)
+    std::atomic_ref<uint32_t*>(ctx->trail).store(rex_trail_idle_ring(), std::memory_order_release);  // (this thread's own: nothing is written after it)
     if (t.trail >= 0) {
       One& one = *g_trails[t.trail];
       one.ctx.store(nullptr, std::memory_order_seq_cst);
@@ -399,3 +434,19 @@ void GameWrites(const Fan*, uint32_t) {}
 #endif
 
 }  // namespace rex::trail
+
+// Port 801 (2026-12-17): the ring of every thread nobody follows. The trail write has no null test any more (tools/prefetch_ahead.py,
+// rex_pf_trail_): PPCContext::trail starts here, and the helper puts a thread back here instead of null. Half a megabyte on a megabyte,
+// as the real rings, so the write's wrap (bit 19 cleared) holds; nobody reads it. Made once, by the first context (thread-safe static).
+extern "C" uint32_t* rex_trail_idle_ring(void) noexcept {
+#if defined(__SWITCH__)
+  static uint32_t* const ring = [] {
+    void* p = memalign(rex::trail::kSize * 8, rex::trail::kSize * 4);
+    if (!p) std::abort();  // half a megabyte at the first thread's start: there is no game without it
+    return static_cast<uint32_t*>(p);
+  }();
+  return ring;
+#else
+  return nullptr;  // (the PC writes no trail: rex_pf_trail_ is the Switch's alone)
+#endif
+}

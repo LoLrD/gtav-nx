@@ -24,6 +24,7 @@
 // edges", "SMAA weights", "SMAA blend"). The same pixels each time: banjo_renut_diag_smaa_compare_s also runs SMAA itself
 // in its frames (its own edge detection, the full-screen weights and blending) and counts the pixels where they differ.
 #include "renut_engine/gpu/render/smaa.h"
+#include "renut_engine/gpu/render/composite_rule.h"  // port 821
 
 #include <bit>
 #include <chrono>
@@ -652,6 +653,11 @@ bool CompositePs(uint64_t ps_hash) {
     if (h == ps_hash)
       return true;
   return false;
+}
+
+// Port 821 (tekken6-nx): banjo_renut_composite_min_width.
+bool CompositeTarget(const HostSurface *surface) {
+  return surface && banjo::renut_gpu::CompositeWidthOk(surface->width, banjo::renut_gpu::CompositeMinWidth());
 }
 
 bool SmaaOnlyCompositePs(uint64_t ps_hash) {

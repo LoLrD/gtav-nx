@@ -6,6 +6,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
+#include <rex/input/switch/slot_numbers.h>  // port 806
 #include <rex/input/switch/switch_input_driver.h>
 
 #include <algorithm>
@@ -105,6 +106,19 @@ REXCVAR_DEFINE_BOOL(input_lr_dpad_menus, false, "Input",
 REXCVAR_DEFINE_BOOL(input_lr_zl_ab_lap, false, "Input",  // (port 715: off by default)
                     "L+R+ZL starts the GPU A/B test lap (development). false (the default): L+R+ZL goes to the game "
                     "only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 806 (tekken6-nx, 2026-12-12, a player: after undocking, the console's own Joy-Cons were seen but did nothing in the game):
+// the handheld and No1 are both player 1 (input_switch_player_numbers), and the one that held it keeps it, so the pad
+// used on the TV stayed player 1 and the handheld became player 2. With this on, in handheld mode with the handheld pad
+// connected, the handheld is player 1 and No1-No3 are players 2-4 (docked the handheld pad is not connected: as before).
+REXCVAR_DEFINE_BOOL(input_handheld_player_one, false, "Input",
+                    "In handheld mode with the console's own Joy-Cons attached, they are player 1 and the wireless "
+                    "controllers No1-No3 players 2-4. false: the handheld and No1 are both player 1 (the one that "
+                    "held it keeps it), as before");
+// Port 807 (tekken6-nx, 2026-12-12, a player: L / R / ZL / ZR mapped to combos, and mashing them opened the controller
+// screen over the fight): L+R+ZR's controller applet can be turned off (the game menu's Controllers row is not in the base).
+REXCVAR_DEFINE_BOOL(input_lr_zr_controllers, true, "Input",
+                    "L+R+ZR (ZR let go) opens the system's controller applet. false: L+R+ZR goes to the game only")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(input_achievements_zl_zr_right, false, "Input",
                     "ZL+ZR+Right opens the achievements list (F7), once per press; the buttons still reach the game "
@@ -653,6 +667,8 @@ extern "C" void rex_input_show_controller_applet() {
   if (SwitchInputDriver* driver = g_rex_switch_input_driver.load(std::memory_order_acquire))
     driver->RequestControllerApplet();
 }
+static_assert(rex::input::switchpad::kNoNumber == rex::input::DeviceInfo::kNoPlayerNumber);  // port 806
+
 struct SwitchInputDriver::Slot {
   HidNpadIdType npad_id = HidNpadIdType_No1;
   PadState pad{};
@@ -1666,6 +1682,8 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
     } else if (seen == HidNpadButton_ZL) {
       RexSwitchPerfToggleAb();
       REXLOG_INFO("menu shortcut: GPU A/B tests");
+    } else if (seen == HidNpadButton_ZR && !REXCVAR_GET(input_lr_zr_controllers)) {
+      // Port 807 (tekken6-nx, input_lr_zr_controllers = false): L+R+ZR goes to the game.
     } else if (seen == HidNpadButton_ZR) {
       REXLOG_INFO("menu shortcut: controllers");
       if (pairing_plan_) {  // port 694: planned by the console mode; Poll holds mutex_ here
@@ -1871,13 +1889,17 @@ void SwitchInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
     mode = UpdateConsoleModeLocked();
     mode_to_wireless = was_known && prev_mode == ConsoleMode::kHandheld && mode != ConsoleMode::kHandheld;
   }
+  // tekken6-nx (2026-12-12, input_handheld_player_one): decided after slot 0 (the handheld) is polled below.
+  bool handheld_first = false;
   for (size_t i = 0; i < kSlotCount; ++i) {
     if (!pairing_plan_) Poll(i);
     const Slot& slot = *slots_[i];
+    if (i == 0 && !pairing_plan_ && slot.connected && REXCVAR_GET(input_handheld_player_one))
+      handheld_first = appletGetOperationMode() == AppletOperationMode_Handheld;
     if (!slot.connected) {
       continue;
     }
-    uint32_t player_num = i == 0 ? 0u : uint32_t(i - 1);
+    uint32_t player_num = rex::input::switchpad::PlayerNumberOfSlot(i, handheld_first);  // port 806
     if (pairing_plan_) {  // port 694: the mode's own numbers (a slot the mode leaves out is no device)
       player_num = AssignPlayerNumber(mode, i);
       if (player_num == UINT32_MAX) {
@@ -1904,7 +1926,8 @@ void SwitchInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
     info.synthetic = false;
     // ilomilo-nx (2026-11-25): the Switch's own player number (the handheld and No1 player 1, NoN player N), which
     // InputSystem makes the guest user (input_switch_player_numbers).
-    if (REXCVAR_GET(input_switch_player_numbers) && !(i == 0 && REXCVAR_GET(input_switch_handheld_last)))  // port 748
+    if (REXCVAR_GET(input_switch_player_numbers) && !(i == 0 && REXCVAR_GET(input_switch_handheld_last)) &&  // port 748
+        player_num != rex::input::switchpad::kNoNumber)  // port 806: No4 with the handheld first has none
       info.player_number = player_num;
     out.push_back(std::move(info));
   }

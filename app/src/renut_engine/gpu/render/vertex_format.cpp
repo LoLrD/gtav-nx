@@ -2,8 +2,10 @@
  * @file    gpu/render/vertex_format.cpp
  */
 #include "renut_engine/gpu/render/vertex_format.h"
+#include "renut_engine/gpu/render/zero_stream_rule.h"  // port 899
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -29,6 +31,7 @@ enum DeclUsage : u8 {
   BlendIndices = 2,
   Normal = 3,
   PSize = 4,
+  PointSize = 4,  // mua-nx (2026-12-04): the translator's name, for shader_common.h's PSIZE rows
   TexCoord = 5,
   Tangent = 6,
   Binormal = 7,
@@ -643,6 +646,17 @@ HostVertexLayout BuildHostVertexLayout(const GuestVertexElement *elements, u32 c
     s.host_stride = offset;
   }
 
+  // Port 899 (ncaa14-nx, ncaa14_deko3d_zero_stream_slot; its finding 23): deko3d has vertex buffers 0-15 only, and plume
+  // leaves an element on slot 16 a constant zero, so the missing-input stream's (0, 0, 0, 1) never reached its shaders
+  // (NCAA's facemasks: blend weights their declaration lacks, so every skinned position zero). There it takes the
+  // highest stream the layout leaves free; with all sixteen used, slot 16 as before.
+  layout.zero_slot = ZeroStreamSlotFor(layout.used_mask, IsDeko3D(), banjo::renut_gpu::Deko3DZeroStreamSlotOn(), kZeroStreamSlot);
+  if (layout.zero_slot != kZeroStreamSlot) {
+    static uint32_t logged = 0;
+    if (logged++ < 4)
+      RGPU_INFO("[renut] missing-input stream on vertex buffer {} (streams used {:04X}; ncaa14_deko3d_zero_stream_slot)",
+                layout.zero_slot, layout.used_mask);
+  }
   // D3D12 rejects a pipeline whose vertex shader reads an input the layout
   // lacks, and which inputs a shader reads is not known here, so every other
   // location reads zeros from a stride-0 stream.
@@ -662,7 +676,7 @@ HostVertexLayout BuildHostVertexLayout(const GuestVertexElement *elements, u32 c
                     [&](const plume::RenderInputElement &e) { return e.location == row.location; });
     if (!present) {
       layout.input_elements.emplace_back(UsageSemantic(row.usage), row.index, row.location,
-                                         plume::RenderFormat::R32G32B32A32_FLOAT, kZeroStreamSlot,
+                                         plume::RenderFormat::R32G32B32A32_FLOAT, layout.zero_slot,
                                          0);
     }
   }

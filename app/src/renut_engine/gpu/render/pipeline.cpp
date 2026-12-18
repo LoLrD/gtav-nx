@@ -741,7 +741,16 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
                                    : plume::RenderInputSlotClassification::PER_VERTEX_DATA);
     }
   }
-  slots[slot_count++] = plume::RenderInputSlot(kZeroStreamSlot, 0);
+  // Port 899 (ncaa14_deko3d_zero_stream_slot): the missing-input stream's slot is the one its elements name that no used
+  // stream has (HostVertexLayout::zero_slot; from the elements, so a layout decoded from the pipeline list, which keeps
+  // no zero_slot, has it too). All of them name the same one; none: kZeroStreamSlot, as before.
+  uint32_t zero_slot = kZeroStreamSlot;
+  for (const plume::RenderInputElement &e : layout.input_elements)
+    if (e.slotIndex < kMaxVertexStreams && !layout.streams[e.slotIndex].used) {
+      zero_slot = e.slotIndex;
+      break;
+    }
+  slots[slot_count++] = plume::RenderInputSlot(zero_slot, 0);
   desc.inputSlots = slots;
   desc.inputSlotsCount = slot_count;
   desc.inputElements = layout.input_elements.data();

@@ -880,6 +880,9 @@ void WakeForWaitLocked() {
 std::atomic<void (*)()> g_before_push{nullptr};
 // banjo-nx (2026-11-23, banjo_renut_tile_twin_merge): a second one (queued.cpp's held tile twin), called first.
 std::atomic<void (*)()> g_before_push2{nullptr};
+// Port 796 (queued.cpp's held resolve clears): a third, called before the other two, armed only while a clear is held.
+std::atomic<void (*)()> g_before_push3{nullptr};
+const std::atomic<bool> *g_before_push3_armed = nullptr;
 
 // pgr4-nx (2026-12-11, the main game thread's host code; renut_push_hot_line, A/B 611): every plain push read
 // ssasr_host50's #1 and its latch, LockfreeOn's config, RingDrawRunsOn's and RingRunLimit's flags and the A/B word
@@ -898,6 +901,7 @@ struct alignas(64) PushHot {
   bool runs = false;        // RingDrawRunsOn() (A/B 530's half in it)
   bool hook1 = false;       // g_before_push set (SetBeforePushHook)
   bool hook2 = false;       // g_before_push2 set (SetBeforePushHook2)
+  bool hook3 = false;       // port 796: g_before_push3 set (SetBeforePushHook3)
   uint32_t run_limit = 12;  // RingRunLimit() (A/B 531's half in it)
   const std::atomic<bool> *hook2_armed = nullptr;  // SetBeforePushHook2's 'armed'
 };
@@ -906,6 +910,9 @@ PushHot g_push_hot;
 // call at every push on the Switch, __aarch64_read_tp, for two hooks that are null in a race). The same calls.
 [[gnu::always_inline]] inline void BeforePush() {
   const PushHot &ph = g_push_hot;
+  // Port 796: the held resolve clears first (their hook returns at once unless armed; set only with the key on).
+  if (ph.hook3 && g_before_push3_armed->load(std::memory_order_relaxed) && !t_render_thread) [[unlikely]]
+    g_before_push3.load(std::memory_order_relaxed)();
   if (ph.on) {
     // (A/B 611) hook 2 unarmed would return at once: as if no hook were set
     if (!ph.hook1 && !(ph.hook2 && (!ph.hook2_armed || ph.hook2_armed->load(std::memory_order_relaxed)))) [[likely]]
@@ -1747,6 +1754,12 @@ std::string SubmitWorkerReport() {
 void SetBeforePushHook(void (*hook)()) {
   g_push_hot.hook1 = hook != nullptr;  // pgr4-nx (2026-12-11, A/B 611)
   g_before_push.store(hook, std::memory_order_relaxed);
+}
+
+void SetBeforePushHook3(void (*hook)(), const std::atomic<bool> *armed) {  // port 796
+  g_before_push3_armed = armed;
+  g_before_push3.store(hook, std::memory_order_relaxed);
+  g_push_hot.hook3 = hook != nullptr && armed != nullptr;
 }
 
 void SetBeforePushHook2(void (*hook)(), const std::atomic<bool> *armed) {

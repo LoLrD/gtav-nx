@@ -14,6 +14,8 @@
 // made a broken archive with exit 0), paths as wide strings (a game folder with non-ASCII names), the arguments checked
 // (level 1-9, block 4-4096 KB and a power of two), at least one thread and no more threads than blocks in a round, and
 // --lz4: version-1 blocks (LZ4 HC) instead of ZXC. The ZXC output is the same as before.
+// Port 837 (pes13-nx f44d36ae, 2026-12-16, GPL-3.0): builds with a plain main() off Windows (ordinary paths, fseeko /
+// ftello): the Docker builder on Linux and macOS. The Windows build, the output and the arguments are the same.
 // Game data: never commit or share what it writes.
 #include <zxc.h>
 #include <lz4hc.h>
@@ -32,6 +34,7 @@
 static void Put32(std::vector<uint8_t> &v, uint32_t x) { for (int i = 0; i < 4; ++i) v.push_back(uint8_t(x >> (8 * i))); }
 static void Put64(std::vector<uint8_t> &v, uint64_t x) { Put32(v, uint32_t(x)); Put32(v, uint32_t(x >> 32)); }
 
+#ifdef _WIN32
 int wmain(int argc, wchar_t **argv) {
   if (argc < 3 || argc > 6 || (argc == 6 && std::wcscmp(argv[5], L"--lz4") != 0)) {
     std::fprintf(stderr, "zxcb_pack IN OUT [level] [block KB] [--lz4]\n");
@@ -51,6 +54,27 @@ int wmain(int argc, wchar_t **argv) {
   const uint32_t count = uint32_t((size + block - 1) / block);
   FILE *out = _wfopen(argv[2], L"wb");
   if (!out) return 1;
+#else
+int main(int argc, char **argv) {
+  if (argc < 3 || argc > 6 || (argc == 6 && std::strcmp(argv[5], "--lz4") != 0)) {
+    std::fprintf(stderr, "zxcb_pack IN OUT [level] [block KB] [--lz4]\n");
+    return 2;
+  }
+  const bool lz4 = argc == 6;
+  const int level = argc > 3 ? int(std::strtol(argv[3], nullptr, 10)) : 7;
+  const long block_kb = argc > 4 ? std::strtol(argv[4], nullptr, 10) : 512;
+  if (block_kb < 4 || block_kb > 4096 || (block_kb & (block_kb - 1)) || level < 1 || level > 9) return 2;
+  const size_t block = size_t(block_kb) << 10;
+  FILE *in = std::fopen(argv[1], "rb");
+  if (!in) return 1;
+  if (fseeko(in, 0, SEEK_END) != 0) return 1;
+  const auto end = ftello(in);
+  if (end < 0 || fseeko(in, 0, SEEK_SET) != 0) return 1;
+  const uint64_t size = uint64_t(end);
+  const uint32_t count = uint32_t((size + block - 1) / block);
+  FILE *out = std::fopen(argv[2], "wb");
+  if (!out) return 1;
+#endif
   std::vector<uint8_t> head = {'R', 'X', 'L', 'Z', '4', 'B', 'L', 'K'};
   Put32(head, lz4 ? 1 : 2); Put32(head, uint32_t(block)); Put64(head, size); Put32(head, count); Put32(head, 0);
   if (std::fwrite(head.data(), 1, head.size(), out) != head.size()) return 1;
@@ -106,9 +130,16 @@ int wmain(int argc, wchar_t **argv) {
   if (std::fwrite(tail.data(), 1, tail.size(), out) != tail.size() || std::fclose(out) != 0) return 1;
   std::fclose(in);
   const uint64_t total = at + tail.size();
+#ifdef _WIN32
   std::wprintf(L"%ls -> %ls: %llu -> %llu bytes (%.2f %%), %u blocks of %zu KB, %ls %d, %.1f s\n", argv[1], argv[2],
               (unsigned long long)size, (unsigned long long)total, 100.0 * double(total) / double(std::max<uint64_t>(size, 1)),
               count, block >> 10, lz4 ? L"LZ4 HC" : L"ZXC", level,
               std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+#else
+  std::printf("%s -> %s: %llu -> %llu bytes (%.2f %%), %u blocks of %zu KB, %s %d, %.1f s\n", argv[1], argv[2],
+              (unsigned long long)size, (unsigned long long)total, 100.0 * double(total) / double(std::max<uint64_t>(size, 1)),
+              count, block >> 10, lz4 ? "LZ4 HC" : "ZXC", level,
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+#endif
   return 0;
 }

@@ -796,6 +796,13 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 {
 #ifdef RENUT_RECOMP
     textureFetchMask |= 1u << (instr.constIndex & 31);
+    // tekken6-nx (2026-11-25, Azazel's crystal body): the fetch constants this shader samples as cubes, in shaderFlags
+    // bits 4.. (SHADER_FLAG_CUBE_SHIFT; kShaderFlagCubeShift in renut's shader_cache.h). A game can bind a 2D texture
+    // to a cube fetch (Xenos then reads the face's coordinates on the one image); the renderer gives such a slot a cube
+    // made of the 2D texture.
+    if (instr.dimension == TextureDimension::TextureCube && instr.opcode != FetchOpcode::SetTextureLod &&
+        instr.constIndex < 28)
+        shaderFlags |= 1u << (SHADER_FLAG_CUBE_SHIFT + instr.constIndex);
     if (instr.dimension == TextureDimension::TextureCube)
         hasCubeFetch = true;  // vivapinata-nx (2026-11-03): see CUBE_OP_PLACEHOLDER
     if (!isPixelShader && instr.opcode != FetchOpcode::SetTextureLod && instr.dstRegister == 0)
@@ -818,6 +825,58 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         if (instr.isPredicated)
             print("if ({}p0) ", instr.predCondition ? "" : "!");
         println("lod = r{}.{};", instr.srcRegister, SWIZZLES[instr.srcSwizzle & 0x3]);
+        return;
+    }
+#endif
+
+#ifdef RENUT_RECOMP
+    // renut-ultimate port 890 (ncaa14-nx 14df6486, 2026-12-08; finding 10, the jersey numbers): getGradients writes the
+    // screen-space gradients of its source's first two components, (ddx(s.x), ddy(s.x), ddx(s.y), ddy(s.y)), coarse, as
+    // Xenia's translators do (sdk/.../dxbc_translator_fetch.cpp, spirv_translator_fetch.cpp); zeros in a vertex shader (no
+    // derivatives there). Before it was not translated and its destination kept what the register held (a shader that
+    // fades by 1 - sat(|gradient| sum) got its texture coordinates in place of the gradients: faint numbers).
+    // RENUT_RECOMP_GRADIENTS=0 in the translator's environment leaves it out, as before. Only the written components
+    // are assigned; the constant 0 / 1 swizzles of the destination are written as for the other fetches.
+    static const bool gradients = [] { const char* v = std::getenv("RENUT_RECOMP_GRADIENTS"); return !(v && v[0] == '0'); }();
+    if (instr.opcode == FetchOpcode::GetTextureGradients && gradients)
+    {
+        if (instr.isPredicated)
+        {
+            indent();
+            println("if ({}p0)", instr.predCondition ? "" : "!");
+        }
+        indent();
+        out += "{\n";
+        ++indentation;
+        indent();
+        print("float2 gradSrc = r{}.", instr.srcRegister);
+        for (size_t i = 0; i < 2; i++)
+            out += SWIZZLES[((instr.srcSwizzle >> (i * 2))) & 0x3];
+        out += ";\n";
+        indent();
+        if (isPixelShader)
+            out += "float4 grad = float4(ddx_coarse(gradSrc.x), ddy_coarse(gradSrc.x), ddx_coarse(gradSrc.y), ddy_coarse(gradSrc.y));\n";
+        else
+            out += "float4 grad = float4(0.0, 0.0, 0.0, 0.0);\n";
+        bool any = false;
+        for (size_t i = 0; i < 4; i++)
+        {
+            const auto swizzle = getDestSwizzle(instr.dstSwizzle, i);
+            any = any || (swizzle >= FetchDestinationSwizzle::X && swizzle <= FetchDestinationSwizzle::W);
+        }
+        if (any)
+        {
+            indent();
+            print("r{}.", instr.dstRegister);
+            printDstSwizzle(instr.dstSwizzle, false);
+            out += " = grad.";
+            printDstSwizzle(instr.dstSwizzle, true);
+            out += ";\n";
+        }
+        printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+        --indentation;
+        indent();
+        out += "}\n";
         return;
     }
 #endif

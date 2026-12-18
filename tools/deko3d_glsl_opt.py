@@ -1303,13 +1303,21 @@ def _fc_id(r):
     return 950 + r if r < 8 else 1300 + r
 
 
+# Port 861 (watchdogs-nx 6382280f, its `_fc_raw_uses_ok`): the allowed-use patterns below began with '^', and Pattern.match(text, pos)
+# does not treat pos as a line start: '^' holds only at the text's start or after a newline, so after a variable's name it
+# never did, and a raw >> 16u / >> 13u read with ANY use was refused (the fold of the unmasked forms ran only for a read
+# nobody used). RENUT_GLSL_FETCHCONV_RAW=0: the old answer (refuse when there is any use) for a package made as before.
+FETCHCONV_RAW = os.environ.get('RENUT_GLSL_FETCHCONV_RAW', '1') != '0'
+_FC_RAW_ALLOW_SIGNS = re.compile(r'(?: & (?:15|1|2|4|8)u\b| >> [123]u\) & 1u)')
+_FC_RAW_ALLOW_GAMMA = re.compile(r'(?: & (?:7|1|2|4)u\b| >> [12]u\) & 1u)')
+
+
 def _fc_raw_uses_ok(text, decl_end, var, is_signs):
     """Ensure raw shifted variable only has its low 4 (signs) or low 3 (gamma) bits read."""
     pat = re.compile(r'\b' + re.escape(var) + r'\b')
-    allow = (re.compile(r'^(?: & (?:15|1|2|4|8)u\b| >> [123]u\) & 1u)') if is_signs else
-             re.compile(r'^(?: & (?:7|1|2|4)u\b| >> [12]u\) & 1u)'))
+    allow = _FC_RAW_ALLOW_SIGNS if is_signs else _FC_RAW_ALLOW_GAMMA
     for u in pat.finditer(text, decl_end):
-        if not allow.match(text, u.end()):
+        if not FETCHCONV_RAW or not allow.match(text, u.end()):
             return False
     return True
 
@@ -3777,6 +3785,92 @@ def pass_dmc_pwl_fast(text):
     return text
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# pass: pwl_exact - watchdogs-nx 3c02292f (its Wave 11, "0-ULP PWL"): the same PWL gamma blocks as dmc_pwl_fast, as the
+# equal expressions the shader's own arithmetic allows, so the answer is bit for bit the console's (what this pass keeps
+# and dmc_pwl_fast does not).
+#   decode: the block's x * 261120 * scale + offset is fl(x * 255) * m + off with m = 1, 2, 4, 8 and off = 0, -64, -256, -1024
+#   (261120 = 255 * 1024 and the scales are m / 1024: powers of two, exact), and the four lines meet at the thresholds
+#   (x255 = 64, 96, 192), so their largest is the segment's value: max(x255, fma(x255, 2, -64), fma(x255, 4, -256),
+#   fma(x255, 8, -1024)); trunc(t * s) is 0 below 256, 1 up to 512 and t / 128 above.
+#   encode: mix(mix(mix(t, (t + 64) / 2, t >= 64), (t + 256) / 4, t >= 128), (t + 1024) / 8, t >= 512) is the smallest of
+#   t, (t + 64) / 2, (t + 256) / 4, (t + 1024) / 8 (concave), each the one fma(t, 1/2^k, 32 * 2^k...) rounds once.
+# Checked over EVERY float of [0, 1] (tools/tests/pwl_exact_check.py --full: 0 of 1,065,353,217 differ, decode and encode).
+# On unless RENUT_GLSL_PWL_EXACT=0 when the package is made (every PWL shader's text changes: its DKSH keys with it).
+PWL_EXACT = os.environ.get('RENUT_GLSL_PWL_EXACT', '1') != '0'
+_PWL_DEC_EXACT_FN = (
+    'float dk_pwl_dec_exact(float v)\n'
+    '{\n'
+    '    float x = clamp(v, 0.0, 1.0);\n'
+    '    float x255 = x * 255.0;\n'
+    '    float t = max(max(x255, fma(x255, 2.0, -64.0)), max(fma(x255, 4.0, -256.0), fma(x255, 8.0, -1024.0)));\n'
+    '    float tr = dk_sel(t >= 512.0, trunc(t * 0.0078125), dk_sel(t >= 256.0, 1.0, 0.0));\n'
+    '    return (t + tr) * 0.000977517105638980865478515625;\n'
+    '}\n\n'
+)
+_PWL_ENC_EXACT_FN = (
+    'vec3 dk_pwl_enc_exact(vec3 v)\n'
+    '{\n'
+    '    vec3 t = clamp(v, vec3(0.0), vec3(1.0)) * 1024.0;\n'
+    '    vec3 r = min(min(t, fma(t, vec3(0.5), vec3(32.0))), min(fma(t, vec3(0.25), vec3(64.0)), '
+    'fma(t, vec3(0.125), vec3(128.0))));\n'
+    '    return r * vec3(0.0039215688593685626983642578125);\n'
+    '}\n\n'
+)
+_PWL_ENC_RE = re.compile(
+    r'vec3 (_\d+) = clamp\(([^;]+), vec3\(0\.0\), vec3\(1\.0\)\) \* 1024\.0;\s*'
+    r'vec3 (_\d+) = mix\(mix\(mix\(\1, \(\1 \+ vec3\(64\.0\)\) \* vec3\(0\.5\), greaterThanEqual\(\1, vec3\(64\.0\)\)\), '
+    r'\(\1 \+ vec3\(256\.0\)\) \* vec3\(0\.25\), greaterThanEqual\(\1, vec3\(128\.0\)\)\), '
+    r'\(\1 \+ vec3\(1024\.0\)\) \* vec3\(0\.125\), greaterThanEqual\(\1, vec3\(512\.0\)\)\) \* '
+    r'vec3\(0\.0039215688593685626983642578125\);'
+)
+
+
+def _only_in(text, name, times):
+    """True when the temporary `name` occurs exactly `times` times in the whole shader (all inside the block replaced)."""
+    return len(re.findall(r'\b' + re.escape(name) + r'\b', text)) == times
+
+
+def pass_pwl_exact(text):
+    """Bit-exact branchless PWL gamma decode (the texture-fetch block of renutPWLGammaToLinear) and encode, in place of the
+    blocks' nested selects. A block is replaced only when every temporary it defines is used inside it and nowhere else
+    (a clamp or compare another statement reads would be left undefined). RENUT_GLSL_PWL_EXACT=0: the shader as it was."""
+    if not PWL_EXACT:
+        return text
+    dec_done = enc_done = False
+    original = text
+    if '261120.0' in text and 'dk_pwl_dec_exact' not in text and 'dk_pwl_srgb' not in text:
+        for m in list(_PWL_BLOCK_RE.finditer(text)):
+            v_clamp, v_in, v_b3, v_b4, v_b5, v_s, v_t = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6), m.group(7)
+            use_pat = f'(({v_t} + trunc({v_t} * {v_s})) * 0.000977517105638980865478515625)'
+            if use_pat not in text:
+                continue
+            # the clamp: decl + three compares + the offset line's product = 5; each bool: decl + scale + offset = 3
+            if not (_only_in(text, v_clamp, 5) and _only_in(text, v_b3, 3) and _only_in(text, v_b4, 3) and
+                    _only_in(text, v_b5, 3) and _only_in(text, v_s, 3) and _only_in(text, v_t, 3)):
+                continue
+            text = text.replace(m.group(0), f'float {v_t} = dk_pwl_dec_exact({v_in});', 1)
+            text = text.replace(use_pat, v_t, 1)
+            dec_done = True
+    if ('greaterThanEqual(' in text and '0.0039215688593685626983642578125' in text and 'dk_pwl_enc_exact' not in text):
+        snapshot = text
+
+        def _enc_sub(m):
+            nonlocal enc_done
+            v_tmp, v_in, v_out = m.group(1), m.group(2), m.group(3)
+            if not _only_in(snapshot, v_tmp, 8):
+                return m.group(0)
+            enc_done = True
+            return f'vec3 {v_out} = dk_pwl_enc_exact({v_in});'
+
+        text = _PWL_ENC_RE.sub(_enc_sub, text)
+    if not dec_done and not enc_done:
+        return original
+    helpers = (_PWL_DEC_EXACT_FN if dec_done else '') + (_PWL_ENC_EXACT_FN if enc_done else '')
+    with_fn = insert_before_main(text, helpers)
+    return with_fn if with_fn != text else original
+
+
 # ssasr-nx (2026-12-01, the Sunshine Tour shader work; the user: "do 1 and 4 ... also come up with 3 other exact ones to do
 # with translator overhead"): passes layers (A/B 330), fltneg (331), scaledsize (332) and rcptab (333). Each reads a
 # constant render/draw.cpp SasrtSpecWordsOf sets only where it is exact; 0 (the default) keeps the shader as it was.
@@ -5173,6 +5267,7 @@ PASSES = [
     ('selconst', pass_selconst),  # port 538 (pgr3-nx): exact but +0.63 % pixel code: not in DEFAULT
     ('clamp7e3', pass_clamp7e3),  # dishonored-nx (2026-10-31; port 106): constant 990, the last pixel pass
     ('nan7e3', pass_nan7e3),  # port 538 (pgr3-nx): after clamp7e3
+    ('pwl_exact', pass_pwl_exact),  # watchdogs-nx 3c02292f: bit-exact PWL decode / encode (RENUT_GLSL_PWL_EXACT=0: off)
     ('dmc_pwl_fast', pass_dmc_pwl_fast),  # dmc_devil-nx: DMC_GLSL_PWL_FAST=1 only (NOT exact), no constant
     ('invariant', pass_invariant),  # dishonored-nx (2026-10-30; port 100): vertex shaders, no constant
 ]
@@ -5190,6 +5285,7 @@ if _GLSL_OFF:
 # fetches through constant 975, render/draw.cpp SasrtPlainFetchMask's vs_entry).
 STAGE_OF = {'earlykill': 'frag', 'noearly': 'frag', 'facesign': 'frag', 'clipspec': 'vert', 'nofxaa': 'frag',
             'vsepi': 'vert', 'expwin': 'vert', 'expparts': 'vert', 'stack3d': 'frag', 'fetchendian': 'vert', 'expfmt': 'vert', 'skinonce': 'vert', 'bonesel': 'vert', 'aw4': 'vert', 'lightbranch': 'frag', 'nullps': 'frag', 'gpr32': 'frag', 'earlyz': 'frag', 'txq': 'frag', 'alpha': 'frag', 'alphamask': 'frag', 'earlyhoist': 'frag', 'tess': 'vert', 'vsout': 'vert', 'vszero': 'vert', 'pszero': 'frag', 'fixed16bias': 'frag'}
+STAGE_OF['pwl_exact'] = 'frag'  # watchdogs-nx 3c02292f
 STAGE_OF['invariant'] = 'vert'  # dishonored-nx (port 100)
 STAGE_OF['clamp7e3'] = 'frag'  # dishonored-nx (port 106)
 STAGE_OF['twinsel'] = 'frag'  # banjo-nx (2026-11-23)

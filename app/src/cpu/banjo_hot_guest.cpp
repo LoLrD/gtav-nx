@@ -115,7 +115,14 @@ static constexpr auto kTrailFans = [] {
 #include "cpu/banjo_enhancements.h"
 #include "me/me_verify.h"
 
+#if defined(RENUT_HOT_NATIVES_O3)  // (2026-12-16) the hand-written natives at -O3 whatever the hot units' options (CMake RENUT_HOT_NATIVES_O3)
+#pragma GCC push_options
+#pragma GCC optimize("O3", "tree-pre")
+#endif
 #include "cpu/hot/banjo_hand_natives.h"  // the hand-written natives the copies ask first (hot/hand.txt)
+#if defined(RENUT_HOT_NATIVES_O3)
+#pragma GCC pop_options
+#endif
 #include "cpu/hot/banjo_merged_loads.h"  // port 438: the merged vector loads' helpers (and their PC check)
 // Game-code idea 4 (2026-12-09): the hand-picked copies mark their store cards per run of stores to a page, as the
 // bulk shards do (cpu/banjo_hot_card_runs.h; CMake RENUT_HAND_CARD_RUNS, on with SASRT_HOT_CARD_RUNS). They are

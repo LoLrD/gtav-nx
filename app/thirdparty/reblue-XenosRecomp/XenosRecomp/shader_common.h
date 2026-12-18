@@ -117,6 +117,29 @@
 #define RENUT_VERTEX_INPUTS_POSITION5_6_ROWS(X)
 #endif
 
+// Port 820 (mua-nx 53c8f885, 2026-12-04): PSIZE0-2, which Marvel: Ultimate Alliance's particle vertex shader
+// (vs_a20bfb80aaf6c745, shaders/particle.igb) reads as vertex inputs: with no rows they had no vk::location and DXC refused
+// the SPIR-V (the pgr3-nx failure above), so the shader was left out of the cache and its particle draws were skipped.
+// Locations 29-31, free while POSITION5-7, NORMAL2, POSITION5_6, COLORS and MORPH are off. A port switch like those, OFF
+// by default here (every pipeline would get three more zero-stream attributes; mua-nx defines it 1); the host binds the
+// rows (render/vertex_format.cpp reads this table; PointSize is its name for usage PSIZE). With another set that takes 29-31
+// on it is an error, not a silent drop of the rows (the shader would then be left out as before).
+#ifndef RENUT_VERTEX_INPUT_PSIZE
+#define RENUT_VERTEX_INPUT_PSIZE 0
+#endif
+#if RENUT_VERTEX_INPUT_PSIZE && (defined(RENUT_VERTEX_INPUTS_MORPH) || RENUT_VERTEX_INPUTS_POSITION5_7 || \
+                                 RENUT_VERTEX_INPUT_NORMAL2 || RENUT_VERTEX_INPUTS_POSITION5_6 || RENUT_VERTEX_INPUTS_COLORS)
+#error "RENUT_VERTEX_INPUT_PSIZE shares its locations (29-31) with MORPH, POSITION5_7, NORMAL2, POSITION5_6 and COLORS"
+#endif
+#if RENUT_VERTEX_INPUT_PSIZE
+#define RENUT_VERTEX_INPUT_PSIZE_ROWS(X) \
+    X(PointSize, 0, 29) \
+    X(PointSize, 1, 30) \
+    X(PointSize, 2, 31)
+#else
+#define RENUT_VERTEX_INPUT_PSIZE_ROWS(X)
+#endif
+
 // Port 609: RENUT_VERTEX_INPUTS_COLORS takes 23-27 and 29-31, which the other port sets take too.
 #if RENUT_VERTEX_INPUTS_COLORS && (defined(RENUT_VERTEX_INPUTS_MORPH) || RENUT_VERTEX_INPUTS_POSITION5_7 || \
                                    RENUT_VERTEX_INPUT_NORMAL2 || RENUT_VERTEX_INPUTS_POSITION5_6)
@@ -154,7 +177,8 @@
     X(Tangent,   1, 28)  /* rr6-nx (23 there) */ \
     RENUT_VERTEX_INPUTS_29_31(X) \
     RENUT_VERTEX_INPUT_NORMAL2_ROW(X) \
-    RENUT_VERTEX_INPUTS_POSITION5_6_ROWS(X)
+    RENUT_VERTEX_INPUTS_POSITION5_6_ROWS(X) \
+    RENUT_VERTEX_INPUT_PSIZE_ROWS(X)
 
 // SPEC_CONSTANTS_ONLY keeps the HLSL below out of host C++ TUs, which IntelliSense would otherwise parse.
 #if (!defined(__cplusplus) || defined(__INTELLISENSE__)) && !defined(SHADER_COMMON_SPEC_CONSTANTS_ONLY)

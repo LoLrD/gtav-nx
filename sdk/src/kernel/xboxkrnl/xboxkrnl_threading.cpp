@@ -1042,6 +1042,10 @@ uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason, uint32_
     assert_always();
     return X_STATUS_ABANDONED_WAIT_0;
   }
+  // mua-nx (2026-12-04, kevent_guest_reset): a reset the game wrote into the event's header by hand.
+  if (object->type() == XObject::Type::Event) {
+    static_cast<XEvent*>(object.get())->SyncGuestReset();
+  }
 
   X_STATUS result = object->Wait(wait_reason, processor_mode, alertable, timeout_ptr);
 
@@ -1233,6 +1237,9 @@ u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_t
     auto object_ref = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
     if (!object_ref) {
       return X_STATUS_INVALID_PARAMETER;
+    }
+    if (object_ref->type() == XObject::Type::Event) {  // mua-nx (2026-12-04): kevent_guest_reset
+      static_cast<XEvent*>(object_ref.get())->SyncGuestReset();
     }
 
     objects[n] = std::move(object_ref);

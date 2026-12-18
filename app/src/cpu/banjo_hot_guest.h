@@ -359,3 +359,14 @@ template <auto NativeFn>
     BANJO_HOT_POISON(ID);                                                                                        \
   }
 #endif  // BANJO_HOT_IN_PLACE
+
+// renut-ultimate (2026-12-16, the codegen predictor's flag sweep; the user's OK for flags on the hot units that keep results exact):
+// per-root options. app/src/cpu/hot/banjo_hot_opt.inc (a game's own list) gives roots an optimize attribute on a declaration before
+// their definitions (GCC applies a declaration's attribute to the definition; the always_inline members still inline). Beautiful
+// Katamari's: the 267 roots its job threads run (88 % of those threads' hot visits, 2.5 % of the main thread's) at -O2 -fno-tree-pre:
+// on the console all hot units at -O2 -fno-tree-pre made the job pool 4.3 % and the renderer 4.5 % cheaper but the main thread
+// 3.3 % dearer; this list alone (ABBA, 2026-12-16): main -0.75 %, job pool -1.0 %, render -4.3 %, all threads -2.5 % of CPU.
+// GCC only (clang ignores optimize with a warning a root). CMake RENUT_HOT_OPT_ROOTS OFF (RENUT_HOT_OPT_ROOTS_OFF): no list.
+#if !defined(RENUT_HOT_OPT_ROOTS_OFF) && defined(__GNUC__) && !defined(__clang__) && __has_include("hot/banjo_hot_opt.inc")
+#include "hot/banjo_hot_opt.inc"
+#endif

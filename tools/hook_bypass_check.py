@@ -31,6 +31,11 @@ def hooked(src):
         for fn in files:
             if not fn.endswith(('.cpp', '.h', '.inc')):
                 continue
+            # Port 800's fix (2026-12-17): app/src/cpu/hot/banjo_hot_opt.inc declares roots with REX_FUNC to give them compiler
+            # options; it defines no hook. Read, its 267 declarations took Beautiful Katamari's job roots out of the bulk copies
+            # (tools/localize_native.py, port 291's check). RENUT_HOT_OPT_NAMED=1: read, as before the fix.
+            if fn == 'banjo_hot_opt.inc' and os.environ.get('RENUT_HOT_OPT_NAMED', '0') != '1':
+                continue
             path = os.path.join(dirpath, fn)
             # renut-ultimate (port 291's hardening): one entry per open #if, True while its branch is an `#if 0`'s; its
             # #else / #elif branch counts (before, a hook in the #else of an #if 0 was missed). Other conditions are not

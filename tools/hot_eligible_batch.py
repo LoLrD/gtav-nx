@@ -42,6 +42,9 @@ def main():
     sizes = ln.addresses(ln.GEN)
     text = open(path, encoding='utf-8').read()
     bulk = set('sub_' + m for m in re.findall(r'^([0-9A-F]{8})\b', text, re.M))
+    # mua-nx (2026-12-07): a "# out: ADDR" line (a guard difference) keeps ADDR off the batch too, as switch_hot_bulk.py
+    # does; without this the batch put sub_8282A150 back and the guard found its known difference again (hotguard5).
+    bulk |= set('sub_' + m for m in re.findall(r'^#\s*out:\s*([0-9A-F]{8})\b', text, re.M))
 
     def raw_ok(sub):
         for _, l in index.body(sub):

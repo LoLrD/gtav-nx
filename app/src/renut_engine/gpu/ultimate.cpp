@@ -165,6 +165,14 @@ REXCVAR_DEFINE_BOOL(keflings_renut_missing_input_w1, true, "Banjo/Enhancements",
                     "declare). Off: zeros, as Renut had it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Port 899 (ncaa14-nx, 2026-12-09, finding 23).
+REXCVAR_DEFINE_BOOL(ncaa14_deko3d_zero_stream_slot, true, "Banjo/Renut",
+                    "deko3d renderer: the missing-input stream (keflings_renut_missing_input_w1's (0, 0, 0, 1)) on the "
+                    "highest of vertex buffers 0-15 its layout leaves free, instead of slot 16, which deko3d does not "
+                    "have: its elements were left a constant zero there (NCAA's facemasks, skinned by blend weights "
+                    "their declaration lacks, collapsed). Off: slot 16, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 // halo3-nx (2026-11-02, ca6c7fc8).
 REXCVAR_DEFINE_BOOL(halo3_renut_loop_constants, true, "Banjo/Enhancements",
                     "From halo3-nx: the device's loop constants (i0-i31) reach the shaders (shared constants 1360-1487), "
@@ -539,6 +547,10 @@ bool DepthCoversColourOn() {
 }
 bool MissingInputW1On() {
   static const bool on = REXCVAR_GET(keflings_renut_missing_input_w1);
+  return on;
+}
+bool Deko3DZeroStreamSlotOn() {
+  static const bool on = REXCVAR_GET(ncaa14_deko3d_zero_stream_slot);
   return on;
 }
 bool LoopConstantsOn_slow_() {  // pgr4-nx (2026-12-09, the inlining pass): LoopConstantsOn inline in ultimate.h

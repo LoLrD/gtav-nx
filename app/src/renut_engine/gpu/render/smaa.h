@@ -13,6 +13,8 @@ bool SmaaAfterPs(uint64_t ps_hash);
 // banjo-nx (2026-10-21): whether it is the frame's final composite (banjo_renut_smaa_after_ps), SMAA on or not (the
 // internal resolution's upscale follows it: render/ui_scale.cpp).
 bool CompositePs(uint64_t ps_hash);
+// Port 821 (tekken6-nx): a composite draw counts only into a target as wide as banjo_renut_composite_min_width.
+bool CompositeTarget(const HostSurface *surface);
 // ssasr-nx (2026-12-01): whether it is a composite SMAA alone follows (banjo_renut_smaa_also_after_ps: the menus'), not
 // counted as gameplay.
 bool SmaaOnlyCompositePs(uint64_t ps_hash);

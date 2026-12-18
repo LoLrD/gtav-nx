@@ -7,6 +7,8 @@
 // 9: no more lines than `lines` are on their way. 10: FanRows: places in one line count once, too many lines or too far away are refused; an entry
 // of a fan nobody gave is passed over.
 // Port 790: 11: without fans a shorter loop asks (its table fetched early): the same lines in the same order as the general one, over rounds that change.
+// Port 801: 13: the short write's wrap (store, advance by 4, bit 19 cleared) on a ring on a megabyte walks the same places as the old one's
+// (low 19 bits of the next place) and never leaves the ring.
 // Port 792: 12: the judge's phases (each pair has one of each, the order turns), its median, and its verdicts; and the follower without asks keeps
 // the same place as with them.
 //
@@ -271,6 +273,15 @@ int main() {
     float many[80];
     for (int i = 0; i < 80; ++i) many[i] = i < 64 ? 0.9f : 2.0f;  // only the first 64 count
     bad += Judge::Median(many, 80) != 0.9f;
+    // Judge::Worth (2026-12-16): Beautiful Katamari's main thread (a fifth of a core, 6.9 % saved) is worth more than a pool thread as busy
+    // and never judged, and that more than one judged at 1 %; the followed third; the clamps; no prior: share alone
+    const double main_t = Judge::Worth(0.20, 0.069f, false, 0.03), pool_new = Judge::Worth(0.22, -1.0f, false, 0.03),
+                 pool_1 = Judge::Worth(0.25, 0.01f, true, 0.03);
+    bad += !(main_t > pool_new && pool_new > pool_1);
+    bad += std::abs(Judge::Worth(0.2, -1.0f, true, 0.03) - 0.2 * 1.33) > 1e-12;
+    bad += std::abs(Judge::Worth(0.2, 0.0f, false, 0.03) - 0.02) > 1e-12;   // nothing saved: a tenth
+    bad += std::abs(Judge::Worth(0.2, 0.5f, false, 0.03) - 0.8) > 1e-12;    // at most four times
+    bad += std::abs(Judge::Worth(0.2, 0.05f, false, 0.0) - 0.2) > 1e-12;     // no prior: the share
     // without the asks the follower keeps the same place: the next asking look asks for the same lines as one that asked throughout
     std::vector<uint32_t> ring(kSize);
     auto a = std::make_unique<Follower>(), b = std::make_unique<Follower>();
@@ -297,6 +308,22 @@ int main() {
     }
     std::printf("  12: the judge's phases, medians and verdicts: %d wrong; after rounds without asks, %d looks that differ\n", bad, differ);
     if (bad || differ) ++failures;
+  }
+  {
+    // 13: three rings at megabyte places, each walked three times round from its start, and from a place in its middle
+    int bad = 0;
+    for (const uint64_t ring : {uint64_t(0x80000000ull), uint64_t(0x7f12300000ull), uint64_t(0x100000ull)}) {
+      for (const uint64_t from : {ring, ring + 4 * 77777}) {
+        uint64_t p = from, q = from;
+        for (uint32_t k = 0; k < 3 * kSize; ++k) {
+          p = (p + 4) & ~(uint64_t(1) << 19);                          // the short write: str [p], #4 then and
+          q = (q & ~uint64_t(0x7FFFF)) | ((q + 4) & uint64_t(0x7FFFF));  // the old one: add then bfi #0, #19
+          if (p != q || p < ring || p >= ring + 4ull * kSize) ++bad;
+        }
+      }
+    }
+    std::printf("  13: the short write's wrap on rings on a megabyte: %d places wrong\n", bad);
+    if (bad) ++failures;
   }
   std::printf("trail_test: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
   return failures != 0;

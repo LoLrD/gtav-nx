@@ -63,10 +63,28 @@ def body_of(fn, report=False):
     return body, lines
 
 
+# Port 900 (ncaa14-nx, 2026-12-09; its tools/ssasr_native_gen.py): every element view of a PPCVRegister. The element
+# writes knew u8 / u32 / f32 only, so a vpkd3d128 (float16 pack: `l_v63.u16[3] = ...`) between an lvx and an stvx of the same
+# register did not end the raw copy, and the stvx stored the loaded bytes, not the packed ones (NCAA's sub_82A82A58: a
+# float's half written as 00 00 for 3C 00), and a vctsxs (`simde_mm_store_si128((simde__m128i*)l_v63.s32, ...)`) the same
+# (sub_8246B6C8: the floats stored for their integers; 46 such spans in 38 of its 4,436 bulk copies). Exact: the raw rule
+# is only taken when nothing writes the register between. SSASR_NATIVE_VEC_VIEWS=0 in the environment: the three views the
+# tool knew before.
+VEC_VIEWS_ALL = r'(?:u8|s8|u16|s16|u32|s32|u64|s64|f32|f64)'
+VEC_VIEWS_OLD = r'(?:u8|u32|f32|u16)'  # the store form's own list (the element form's was u8|u32|f32)
+VEC_VIEWS_ON = os.environ.get('SSASR_NATIVE_VEC_VIEWS', '1') != '0'
+VEC_CASTS = r'(?:\(simde__m128i\*\)|\(simde__m128d?\*\)|\(float\*\)|\(double\*\))?'
+
+
 def writes_vector(line, v):
-    return re.search(r'simde_mm_store_(?:si128|ps)\((?:\(simde__m128i\*\))?' + re.escape(v) + r'\.(?:u8|u32|f32|u16), ', line) \
-        is not None or re.search(r'\b' + re.escape(v) + r' = ', line) is not None or \
-        re.search(r'\b' + re.escape(v) + r'\.(?:u8|u32|f32)\[', line) is not None and '=' in line.split(v)[1][:20]
+    if VEC_VIEWS_ON:
+        store = r'simde_mm_store_(?:si128|ps|pd)\(' + VEC_CASTS + re.escape(v) + r'\.' + VEC_VIEWS_ALL + r', '
+        element = r'\b' + re.escape(v) + r'\.' + VEC_VIEWS_ALL + r'\['
+    else:
+        store = r'simde_mm_store_(?:si128|ps)\((?:\(simde__m128i\*\))?' + re.escape(v) + r'\.' + VEC_VIEWS_OLD + r', '
+        element = r'\b' + re.escape(v) + r'\.(?:u8|u32|f32)\['
+    return re.search(store, line) is not None or re.search(r'\b' + re.escape(v) + r' = ', line) is not None or \
+        re.search(element, line) is not None and '=' in line.split(v)[1][:20]
 
 
 SPLAT = re.compile(r'^(\s*)simde_mm_store_si128\(\(simde__m128i\*\)(\w+)\.u32, simde_mm_set1_epi32\(int\(((?:0x)?[0-9A-Fa-f]+)\)\)\);(.*)$')

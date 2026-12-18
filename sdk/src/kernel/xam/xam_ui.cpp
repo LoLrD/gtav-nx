@@ -35,9 +35,23 @@ REXCVAR_DEFINE_BOOL(xam_keyboard_cancel_result, true, "Kernel",
                     "A cancelled keyboard (XamShowKeyboardUI) completes its overlapped with ERROR_CANCELLED as the "
                     "result as well as the extended error, as the console does. false: the result ERROR_SUCCESS with "
                     "the extended error only (as before)");
+// Port 830 (pes13-nx f44d36ae, 2026-12-10, GPL-3.0): the system keyboard (swkbd) takes `hid` down with a fatal (0x10801,
+// LimitReached) when the System memory pool has too little free: failed with 3.2 and 3.375 MB free, worked with 3.6 MB
+// and more (pes13-nx's console; the threshold lies between). Below this many bytes free the game's keyboard is the ImGui
+// one (switch_pad_keyboard). 0 = always the system keyboard, as before the port.
+REXCVAR_DEFINE_UINT32(switch_software_keyboard_min_system_free, 3800000, "Kernel",
+                      "Switch: the system keyboard is only opened when the System memory pool has at least this many "
+                      "bytes free (it brings the console down otherwise, fatal in hid); below that the game's ImGui "
+                      "keyboard is used. 0 = always the system keyboard. A pool that cannot be read counts as enough");
+// Port 830 (pes13-nx): the ImGui keyboard on the Switch has no keys to type with; this one the controller drives.
+REXCVAR_DEFINE_BOOL(switch_pad_keyboard, true, "Kernel",
+                    "Switch: the ImGui keyboard (used when switch_software_keyboard is off or the System pool is too "
+                    "low) is an on-screen grid the controller drives (D-pad / left stick move, A types, B erases, X "
+                    "space, Y changes layer, + accepts, - cancels; touch works). false = ImGui's text box, as before");
 REXCVAR_DEFINE_DOUBLE(switch_software_keyboard_test, 0.0, "Kernel",
                       "Test: this many seconds after the game first reads a controller, open the keyboard once as "
                       "the game does (XamShowKeyboardUI with an overlapped) and log the result. 0 = off");
+#include <rex/kernel/xam/keyboard_rules.h>
 #include <rex/kernel/xam/private.h>
 #include <rex/hook.h>
 #include <rex/types.h>
@@ -460,8 +474,9 @@ u32 XamShowMessageBoxUI_entry(u32 user_index, mapped_wstring title_ptr, mapped_w
 class KeyboardInputDialog : public XamDialog {
  public:
   KeyboardInputDialog(rex::ui::ImGuiDrawer* imgui_drawer, std::string title,
-                      std::string description, std::string default_text, size_t max_length)
+                      std::string description, std::string default_text, size_t max_length, bool pad = false)
       : XamDialog(imgui_drawer),
+        pad_(pad),
         title_(title),
         description_(description),
         default_text_(default_text),
@@ -484,6 +499,10 @@ class KeyboardInputDialog : public XamDialog {
   bool cancelled() const { return cancelled_; }
 
   void DrawScaled(ImGuiIO& io) override {  // port 195
+    if (pad_) {
+      DrawPad(io);
+      return;
+    }
     bool first_draw = false;
     if (!has_opened_) {
       ImGui::OpenPopup(title_.c_str());
@@ -524,7 +543,125 @@ class KeyboardInputDialog : public XamDialog {
     }
   }
 
+
+  // Port 830 (pes13-nx, 2026-12-10): the on-screen keyboard the controller drives (switch_pad_keyboard). The layout has
+  // the accents Spanish and Portuguese names need. Three layers: lower case, upper case, accents and symbols.
+  static constexpr int kLayers = 3;
+  static const std::vector<std::u16string>& Rows(int layer) {
+    static const std::vector<std::u16string> kLayout[kLayers] = {
+        {u"1234567890", u"qwertyuiop", u"asdfghjkl\u00f1", u"zxcvbnm,.-"},
+        {u"1234567890", u"QWERTYUIOP", u"ASDFGHJKL\u00d1", u"ZXCVBNM;:_"},
+        {u"\u00e1\u00e9\u00ed\u00f3\u00fa\u00e0\u00e8\u00f2\u00fc\u00e7",
+         u"\u00c1\u00c9\u00cd\u00d3\u00da\u00c0\u00c8\u00d2\u00dc\u00c7", u"@#$%&*()+=",
+         u"!?'\"/\u00e3\u00f5\u00e2\u00ea\u00f4"}};
+    return kLayout[layer >= 0 && layer < kLayers ? layer : 0];
+  }
+  size_t PadMaxChars() const { return rex::kernel::xam::PadKeyboardMaxChars(max_length_); }
+  void PadFinish(bool accepted) {
+    text_ = accepted ? rex::string::to_utf8(typed_) : std::string();
+    cancelled_ = !accepted;
+    ImGui::CloseCurrentPopup();
+    Close();
+  }
+
+  void DrawPad(ImGuiIO& io) {
+    bool first_draw = false;
+    if (!has_opened_) {
+      ImGui::OpenPopup(title_.c_str());
+      has_opened_ = true;
+      first_draw = true;
+      typed_ = rex::string::to_utf16(default_text_);
+      if (typed_.size() > PadMaxChars()) {
+        typed_.resize(PadMaxChars());
+      }
+    }
+    if (!ImGui::BeginPopupModal(title_.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      Close();
+      return;
+    }
+    if (description_.size()) {
+      ImGui::TextWrapped("%s", description_.c_str());
+    }
+    const std::string shown = rex::string::to_utf8(typed_) + "_";
+    ImGui::Text("%s", shown.c_str());
+    ImGui::Separator();
+    const std::vector<std::u16string>& rows = Rows(layer_);
+    // The special row (after the letter rows): layer, space, erase, accept, cancel.
+    const int special = int(rows.size());
+    static const char* const kSpecial[] = {"Y: Aa/\u00e1@", "X: Space", "B: Erase", "+: OK", "-: Cancel"};
+    constexpr int kSpecialCount = 5;
+    const auto row_size = [&](int r) { return r == special ? kSpecialCount : int(rows[size_t(r)].size()); };
+    row_ = std::clamp(row_, 0, special);
+    if (!first_draw) {
+      using rex::kernel::xam::PadKeyboardWrap;
+      const auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, true); };
+      if (pressed(ImGuiKey_GamepadDpadUp) || pressed(ImGuiKey_GamepadLStickUp)) row_ = PadKeyboardWrap(row_, -1, special + 1);
+      if (pressed(ImGuiKey_GamepadDpadDown) || pressed(ImGuiKey_GamepadLStickDown)) row_ = PadKeyboardWrap(row_, 1, special + 1);
+      if (pressed(ImGuiKey_GamepadDpadLeft) || pressed(ImGuiKey_GamepadLStickLeft)) {
+        col_ = PadKeyboardWrap(col_, -1, row_size(row_));
+      }
+      if (pressed(ImGuiKey_GamepadDpadRight) || pressed(ImGuiKey_GamepadLStickRight)) {
+        col_ = PadKeyboardWrap(col_, 1, row_size(row_));
+      }
+    }
+    col_ = std::clamp(col_, 0, row_size(row_) - 1);
+    const bool a = !first_draw && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
+    const float unit = ImGui::GetFontSize() * 2.0f;
+    for (int r = 0; r < special; ++r) {
+      for (int c = 0; c < int(rows[size_t(r)].size()); ++c) {
+        const bool here = (r == row_ && c == col_);
+        if (here) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        ImGui::PushID(r * 32 + c);
+        const std::string label = rex::string::to_utf8(std::u16string(1, rows[size_t(r)][size_t(c)]));
+        if (ImGui::Button(label.c_str(), ImVec2(unit, unit)) || (here && a)) {
+          row_ = r;
+          col_ = c;
+          if (typed_.size() < PadMaxChars()) typed_.push_back(rows[size_t(r)][size_t(c)]);
+        }
+        ImGui::PopID();
+        if (here) ImGui::PopStyleColor();
+        ImGui::SameLine();
+      }
+      ImGui::NewLine();
+    }
+    int action = -1;
+    for (int c = 0; c < kSpecialCount; ++c) {
+      const bool here = (row_ == special && c == col_);
+      if (here) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+      ImGui::PushID(1000 + c);
+      if (ImGui::Button(kSpecial[c]) || (here && a)) {
+        row_ = special;
+        col_ = c;
+        action = c;
+      }
+      ImGui::PopID();
+      if (here) ImGui::PopStyleColor();
+      ImGui::SameLine();
+    }
+    ImGui::NewLine();
+    if (!first_draw) {
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)) action = 0;
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false)) action = 1;
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, true)) action = 2;
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) action = 3;
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadBack, false)) action = 4;
+    }
+    switch (action) {
+      case 0: layer_ = (layer_ + 1) % kLayers; break;
+      case 1: if (typed_.size() < PadMaxChars()) typed_.push_back(u' '); break;
+      case 2: if (!typed_.empty()) typed_.pop_back(); break;
+      case 3: PadFinish(true); break;
+      case 4: PadFinish(false); break;
+      default: break;
+    }
+    ImGui::EndPopup();
+  }
+
+
  private:
+  bool pad_ = false;
+  std::u16string typed_;
+  int row_ = 1, col_ = 0, layer_ = 0;
   bool has_opened_ = false;
   std::string title_;
   std::string description_;
@@ -537,6 +674,8 @@ class KeyboardInputDialog : public XamDialog {
 
 // banjo-nx (2026-10-21): xam_ui_switch.cpp.
 enum class SwitchKeyboardResult { kAccepted, kCancelled, kUnavailable };
+// Port 830 (pes13-nx): the System pool's free bytes, or kSystemPoolUnknown (xam_ui_switch.cpp).
+uint64_t SwitchSystemPoolFree();
 SwitchKeyboardResult ShowSwitchKeyboard(const std::u16string& title, const std::u16string& description,
                                         const std::u16string& default_text, uint32_t flags, uint32_t max_chars,
                                         std::u16string& out_text);
@@ -690,7 +829,19 @@ u32 XamShowKeyboardUI_entry(u32 user_index, u32 flags, mapped_wstring default_te
   assert_true(overlapped.guest_address() != 0);
 
 #if REX_PLATFORM_SWITCH
-  if (REXCVAR_GET(switch_software_keyboard) && !REXCVAR_GET(headless)) {
+  // Port 830 (pes13-nx): the system keyboard only with enough free in the System pool (switch_software_keyboard_min_system_free).
+  const bool switch_keyboard = REXCVAR_GET(switch_software_keyboard) && !REXCVAR_GET(headless);
+  bool system_keyboard_ok = true;
+  if (switch_keyboard) {
+    const uint64_t system_free = SwitchSystemPoolFree();
+    system_keyboard_ok =
+        rex::kernel::xam::SystemKeyboardAllowed(system_free, REXCVAR_GET(switch_software_keyboard_min_system_free));
+    if (!system_keyboard_ok) {
+      REXKRNL_WARN("XamShowKeyboardUI: only {} bytes free in the System pool (the system keyboard needs {}): ImGui keyboard",
+                   system_free, uint32_t(REXCVAR_GET(switch_software_keyboard_min_system_free)));
+    }
+  }
+  if (switch_keyboard && system_keyboard_ok) {
     return XamShowKeyboardUISwitch(user_index, flags, default_text, title, description, buffer, buffer_length,
                                    overlapped);
   }
@@ -752,9 +903,14 @@ u32 XamShowKeyboardUI_entry(u32 user_index, u32 flags, mapped_wstring default_te
 
     if (imgui_drawer) {
       uint32_t buffer_length_safe = buffer_length + 1;  // +1 for null terminator, just in case
+#if REX_PLATFORM_SWITCH
+      const bool pad_keyboard = REXCVAR_GET(switch_pad_keyboard);  // port 830
+#else
+      const bool pad_keyboard = false;
+#endif
       result = xeXamDispatchDialogEx<KeyboardInputDialog>(
           new KeyboardInputDialog(imgui_drawer, title_str, desc_str, def_text_str,
-                                  buffer_length_safe),
+                                  buffer_length_safe, pad_keyboard),
           close, overlapped.guest_address());
     } else {
       // Fallback to headless

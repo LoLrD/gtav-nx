@@ -16,6 +16,7 @@
 
 #include <rex/filesystem/devices/host_path_entry.h>
 #include <rex/filesystem/guest_path_rules.h>  // port 562
+#include <rex/filesystem/repeat_log.h>  // port 804
 
 // Port 726 (upstream ReXGlue v0.14.0, its 4b75f4e, "resolve a path through the longest matching mount and link"):
 // a path took the FIRST link (an unordered map: in no set order) and the first device (in mount order) whose name
@@ -38,7 +39,25 @@ REXCVAR_DEFINE_BOOL(allow_game_relative_writes, false, "Filesystem",
                     "relative to game://. Used for "
                     "generating test data to compare with original hardware.");
 
+REXCVAR_DEFINE_BOOL(vfs_log_throttle, true, "Filesystem",
+                    "tekken6-nx (port 804): a path that fails to resolve or open again and again is logged at its 1st, 2nd, "
+                    "4th, 8th... failure only (a game that probes a missing drive every second filled the log, and the SD "
+                    "card's writes held its thread). false: every failure is logged, as before");
+
+// Port 895 (upstream rexglue-sdk 3dcc18b, via ncaa14-nx, 2026-12-07): OpenFile looks its path up in canonical form.
+REXCVAR_DEFINE_BOOL(vfs_open_canonical_path, true, "Filesystem",
+                    "OpenFile resolves '.' and '..' in a path before it looks anything up, as NT's object namespace does "
+                    "(titles open a directory as \"dir\\.\"): the parent, the name and a created path use the canonical "
+                    "form. false: the path as given (\"dir\\.\" names a child called '.', which no device has)");
+
 namespace rex::filesystem {
+
+bool RepeatedFailureLogged(std::string_view path) {
+  static const bool on = REXCVAR_GET(vfs_log_throttle);
+  if (!on) return true;
+  static RepeatLogThrottle throttle;
+  return throttle.Allow(path);
+}
 
 VirtualFileSystem::VirtualFileSystem() {}
 
@@ -185,11 +204,13 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
     }
   }
   if (it == devices_.cend()) {
-    REXFS_WARN("VFS: '{}' -> [no device]", path);
-    // Supress logging the error for ShaderDumpxe:\CompareBackEnds as this is
-    // not an actual problem nor something we care about.
-    if (path != "ShaderDumpxe:\\CompareBackEnds") {
-      REXFS_ERROR("ResolvePath({}) failed - device not found", path);
+    if (RepeatedFailureLogged(path)) {  // port 804 (tekken6-nx)
+      REXFS_WARN("VFS: '{}' -> [no device]", path);
+      // Supress logging the error for ShaderDumpxe:\CompareBackEnds as this is
+      // not an actual problem nor something we care about.
+      if (path != "ShaderDumpxe:\\CompareBackEnds") {
+        REXFS_ERROR("ResolvePath({}) failed - device not found", path);
+      }
     }
     return nullptr;
   }
@@ -294,7 +315,11 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
   Entry* parent_entry = nullptr;
   Entry* entry = nullptr;
 
-  auto base_path = rex::string::utf8_find_base_guest_path(path);
+  // Port 895: the lookups and the create below use the canonical form ('path' stays the caller's, for the log lines).
+  static const bool canonical_on = REXCVAR_GET(vfs_open_canonical_path);
+  const std::string canonical_path = canonical_on ? rex::string::utf8_canonicalize_guest_path(path) : std::string();
+  const std::string_view open_path = canonical_on ? std::string_view(canonical_path) : path;
+  auto base_path = rex::string::utf8_find_base_guest_path(open_path);
   if (!base_path.empty()) {
     parent_entry = !root_entry ? ResolvePath(base_path) : root_entry->ResolvePath(base_path);
     if (!parent_entry) {
@@ -306,10 +331,10 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
       return X_STATUS_NO_SUCH_FILE;
     }
 
-    auto file_name = rex::string::utf8_find_name_from_guest_path(path);
+    auto file_name = rex::string::utf8_find_name_from_guest_path(open_path);
     entry = parent_entry->GetChild(file_name);
   } else {
-    entry = !root_entry ? ResolvePath(path) : root_entry->GetChild(path);
+    entry = !root_entry ? ResolvePath(open_path) : root_entry->GetChild(open_path);
   }
 
   if (entry) {
@@ -415,7 +440,7 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
   }
   if (!entry) {
     // Create if needed (either new or as a replacement).
-    entry = CreatePath(path, !is_directory ? kFileAttributeNormal : kFileAttributeDirectory);
+    entry = CreatePath(open_path, !is_directory ? kFileAttributeNormal : kFileAttributeDirectory);
     if (!entry) {
       return X_STATUS_ACCESS_DENIED;
     }

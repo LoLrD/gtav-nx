@@ -48,7 +48,13 @@ if(NOT REXGLUE_SWITCH_NVK AND NOT TARGET rex::nvk)
     if(EXISTS "${DEVKITPRO}/portlibs/switch/lib/libzstd.a")
         target_link_libraries(rexglue_switch_nvk INTERFACE zstd)
     endif()
-    target_link_libraries(rexglue_switch_nvk INTERFACE z nx stdc++ m)
+    # Port 901 (ncaa14-nx, 2026-12-08): libz the same way (only with the switch-zlib portlib): without NVK nothing links
+    # zlib, and a devkitPro without switch-zlib stopped the link at "cannot find -lz". With the portlib it is linked as
+    # before; without it, a link that really needed zlib says "undefined reference" instead of "-lz".
+    if(EXISTS "${DEVKITPRO}/portlibs/switch/lib/libz.a")
+        target_link_libraries(rexglue_switch_nvk INTERFACE z)
+    endif()
+    target_link_libraries(rexglue_switch_nvk INTERFACE nx stdc++ m)
     target_link_options(rexglue_switch_nvk INTERFACE -pthread)
 endif()
 if(NOT TARGET rex::nvk)

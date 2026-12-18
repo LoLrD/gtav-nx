@@ -720,6 +720,7 @@ bool ConsoleModeDocked();  // that latched mode (asked directly before the first
 int SmaaQuality();
 double SmaaThreshold();
 std::string SmaaAfterPsList();
+int32_t CompositeMinWidth();  // port 821: banjo_renut_composite_min_width
 std::string SmaaAlsoAfterPsList();  // ssasr-nx (2026-12-01): banjo_renut_smaa_also_after_ps
 int32_t SmaaCompareSeconds();  // banjo_renut_diag_smaa_compare_s
 void CountSkinOnce(uint32_t kind);

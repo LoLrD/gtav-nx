@@ -178,7 +178,11 @@ if(PLUME_PLATFORM_SWITCH)
         if(EXISTS "${PLUME_SWITCH_PORTLIBS_ROOT}/portlibs/switch/lib/libzstd.a")
             target_link_libraries(plume PUBLIC zstd)
         endif()
-        target_link_libraries(plume PUBLIC z nx)
+        # Port 901 (ncaa14-nx, 2026-12-08): libz the same way (only when the switch-zlib portlib is installed).
+        if(EXISTS "${PLUME_SWITCH_PORTLIBS_ROOT}/portlibs/switch/lib/libz.a")
+            target_link_libraries(plume PUBLIC z)
+        endif()
+        target_link_libraries(plume PUBLIC nx)
     endif()
 
     # banjo-nx (2026-10-17): the deko3d back end (plume_deko3d*.cpp, banjo-nx docs/deko3d-renderer.md): devkitPro's

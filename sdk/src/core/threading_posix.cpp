@@ -35,10 +35,14 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 
 #if defined(__APPLE__)
 #include <cstdio>
+#include <string>
 
 #include <fcntl.h>
 #include <os/os_sync_wait_on_address.h>
 #endif
+
+#include <rex/thread_pulse_latch.h>  // port 803
+#include <string>
 #if defined(__SWITCH__)
 // Horizon has no sys/syscall.h. The shim provides affinity, priority, cpu_set_t
 // and the thread id. See core/threading_switch.h.
@@ -1093,14 +1097,20 @@ class PosixCondition<Event> : public PosixConditionBase {
       return false;
     }
     int32_t wake;
+    uint64_t latched = 0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       wake = address_.PulseLocked(manual_reset_);
+      // Port 803 (tekken6-nx, thread_pulse_latch_names): nobody blocked or armed: the pulse is latched.
+      if (!wake) latched = latch_.NotePulseWithoutWaiter();
     }
     if (wake) {
       address_.Wake(wake);
     } else {
       REX_SYS_COUNT(rex::syscount::kSignalIdle, 1);
+      if (latched && latch_hook_) {
+        latch_hook_(latch_name_.c_str(), 0, latched);
+      }
     }
     return true;
 #else
@@ -1180,6 +1190,16 @@ class PosixCondition<Event> : public PosixConditionBase {
     if (armed && address_.TakeGrantLocked(armed_gen)) {
       return WaitResult::kSuccess;  // a Set or pulse released it before it blocked
     }
+    // Port 803 (tekken6-nx, thread_pulse_latch_names): a pulse that found nobody waiting was latched; this wait
+    // takes it and returns at once. A zero-timeout poll does not take it (XEvent::Query / Save poll that way).
+    if (const uint64_t consumed = latch_.TakeForWait(timeout.count() == 0)) {
+      if (armed) address_.LeaveLocked();
+      lock.unlock();
+      if (latch_hook_) {
+        latch_hook_(latch_name_.c_str(), 1, consumed);
+      }
+      return WaitResult::kSuccess;
+    }
     if (signal_) {
       if (armed) address_.LeaveLocked();
       post_execution();
@@ -1248,6 +1268,20 @@ class PosixCondition<Event> : public PosixConditionBase {
   }
   bool signal_;
   const bool manual_reset_;
+
+ public:
+  // Port 803 (tekken6-nx, thread_pulse_latch_names). All under mutex_; the name and hook are written once.
+  void EnablePulseLatch(const char* name, Event::PulseLatchHook hook) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    latch_name_ = name ? name : "";
+    latch_hook_ = hook;
+    latch_.on = true;
+  }
+
+ private:
+  rex::thread::PulseLatch latch_;
+  std::string latch_name_;
+  Event::PulseLatchHook latch_hook_ = nullptr;
 };
 
 template <>
@@ -3053,6 +3087,7 @@ class PosixEvent : public PosixConditionHandle<Event> {
   ~PosixEvent() override = default;
   void Set() override { handle_.Signal(); }
   void Reset() override { handle_.Reset(); }
+  void EnablePulseLatch(const char* name, PulseLatchHook hook) override { handle_.EnablePulseLatch(name, hook); }
   void Pulse() override {
     if (handle_.PulseExact()) {
       return;  // port 404 (thread_event_pulse_exact)

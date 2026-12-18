@@ -32,6 +32,8 @@ import tempfile
 SKIP_PREFIX = ('docs/', 'dist/', 'pgo/', 'pgo-inplace/', 'app/katamari', 'app/src/katamari', 'README.md',
                'THIRD_PARTY_NOTICES.md', 'app/indirect_promotions', 'app/indirect_no_cache', 'app/src/cpu/hot/prefetch_ahead.txt', 'app/src/cpu/hot/silent_stores.txt', 'app/config/hot_edges.txt',
                'app/config/hot_functions.txt', 'app/src/cpu/hot/localized', 'app/src/cpu/hot/hand.txt',
+               'app/src/cpu/hot/banjo_hot_opt.inc',  # port 800: Katamari's job-thread roots (a port makes its own list)
+               'app/src/cpu/hot/prefetch_ab.txt',  # port 798: Katamari's rule groups for the in-run A/B
                'LICENSE', 'app/renut_manifest.toml')
 # Files a port at another XDK keeps in its own form (docs/xdk-notes.md): their fixes are carried by hand.
 DEFAULT_HAND = ('app/src/renut_engine/gpu/d3d/hooks/', 'app/src/renut_engine/gpu/d3d/d3d.h',

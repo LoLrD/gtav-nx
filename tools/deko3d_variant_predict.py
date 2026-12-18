@@ -315,6 +315,75 @@ class Predictor:
         return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in sorted(best.items(), key=lambda x: -x[1])
                 if sc >= min_score]
 
+    # mua-nx (2026-12-06): the boolean constants. A pixel stage's record also carries the game's boolean shader constants
+    # it declares (spec constants 1000 + b; MUA: 1128-1149), set per draw by the game, not by the shader's fetch mask
+    # or the draw state the predictor moves between shaders. In MUA's stock run every record the cache lacked (21 of 327)
+    # equalled a known record but for these words. Two ways to fill them in, both offline:
+    #   - swaps: every known record (the sample's and the predicted) with each of the --bool-swaps most common whole
+    #     boolean vectors the sample has (projected onto the shader's own booleans);
+    #   - the independent group (--bool-independent, e.g. MUA's per-light enables 1132-1140): for the sample's own
+    #     records, every combination of the group's bits the shader declares, with each observed pattern of its other
+    #     booleans. Combinations no run drew (the light 1-0-1-0-0-0 that missed) come from here.
+    BOOL_RANGE = range(1000, 1300)
+
+    def bool_ids(self, ps):
+        text = self.glsl('ps', ps)
+        return frozenset(c for c, _ in dvc.spec_defaults(text) if c in self.BOOL_RANGE) if text else frozenset()
+
+    def predict_bools(self, pipelines, predicted, swaps=8, independent=()):
+        vecs = collections.Counter()
+        for (vs, ps), spec in pipelines:
+            v = tuple(sorted((c, x) for c, x in spec.items() if c in self.BOOL_RANGE))
+            if v:
+                vecs[v] += 1
+        sample_full = [((vs, ps), spec) for (vs, ps), spec in pipelines if ps != ZERO and is_full(spec)]
+        known = {(vs, ps, tuple(sorted(s.items()))) for (vs, ps), s in sample_full}
+        known |= {(vs, ps, tuple(sorted(s.items()))) for (vs, ps), s, _ in predicted}
+        known |= self.sample
+        out = {}
+
+        def add(vs, ps, base, words):
+            s = dict(base)
+            s.update(words)
+            key = (vs, ps, tuple(sorted(s.items())))
+            if key not in known and key not in out:
+                out[key] = 0.01
+
+        def projected(ids, skip=()):
+            c = collections.Counter()
+            need = [i for i in ids if i not in skip]
+            for v, n in vecs.items():
+                pv = tuple((i, x) for i, x in v if i in ids and i not in skip)
+                if len(pv) == len(need):
+                    c[pv] += n
+            return c
+
+        cache = {}
+        for (vs, ps), spec, _ in [(h, s, 1.0) for h, s in sample_full] + list(predicted):
+            if ps == ZERO or not is_full(spec):
+                continue
+            ids = self.bool_ids(ps)
+            if not ids:
+                continue
+            base = {k: v for k, v in spec.items() if k not in self.BOOL_RANGE}
+            if ('w', ids) not in cache:
+                cache['w', ids] = [pv for pv, _ in projected(ids).most_common(swaps)]
+            for pv in cache['w', ids]:
+                add(vs, ps, base, pv)
+        group = tuple(independent)
+        for (vs, ps), spec in sample_full:
+            ids = self.bool_ids(ps)
+            bits = [i for i in group if i in ids]
+            if not bits:
+                continue
+            base = {k: v for k, v in spec.items() if k not in self.BOOL_RANGE}
+            if ('o', ids) not in cache:
+                cache['o', ids] = list(projected(ids, set(group))) or [()]
+            for other in cache['o', ids]:
+                for n in range(1 << len(bits)):
+                    add(vs, ps, base, other + tuple((b, n >> j & 1) for j, b in enumerate(bits)))
+        return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in out.items()]
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
@@ -329,13 +398,25 @@ def main():
                     help='pixel input sets a vertex shader no sample record has is paired with')
     ap.add_argument('--no-extra-for-seen', action='store_true',
                     help='no predicted draw states for the pixel shaders the sample drew (only the ones it did not)')
+    ap.add_argument('--bool-swaps', type=int, default=0,
+                    help="the sample's N most common boolean-constant vectors swapped into every known record (0: none)")
+    ap.add_argument('--bool-independent', default='',
+                    help='boolean constants that combine freely (e.g. 1132-1140): every combination for the sample\'s records')
     a = ap.parse_args()
+    group = []
+    for part in filter(None, a.bool_independent.split(',')):
+        lo, _, hi = part.partition('-')
+        group += range(int(lo), int(hi or lo) + 1)
     pipes = []
     for path in a.sample:
         pipes += dvc.read_list(path, False, (), primary_only=True)
     p = Predictor(read_table(a.table), a.glsl, a.neighbours, vs_groups=a.vs_pairings)
     p.fit(pipes)
     pred = p.predict(not a.no_extra_for_seen, a.min_score)
+    if a.bool_swaps or group:
+        extra = p.predict_bools(pipes, pred, a.bool_swaps, group)
+        print(f'deko3d_variant_predict: {len(extra)} pipelines with other boolean constants (score 0.01)')
+        pred += extra
     with open(a.out, 'w', encoding='utf-8', newline='\n') as f:
         for (vs, ps), spec, sc in pred:
             f.write(f'vs {vs} ps {ps} score={sc:.4f} ' + ' '.join(f'{k}={v}' for k, v in sorted(spec.items())) + '\n')
