@@ -22,6 +22,10 @@ REXCVAR_DEFINE_INT32(gtav_resolution, 504, "GTAV",
     .range(432, 720);
 REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_handheld);
+#if REX_PLATFORM_SWITCH
+REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
+void BlurSetFrameCapLive(int fps);
+#endif
 
 namespace gtav::settings {
 
@@ -37,6 +41,7 @@ constexpr std::string_view kSettings[] = {
 #if REX_PLATFORM_SWITCH
     "input_gyro",
     "input_gyro_sensitivity",
+    "renut_lsfg_mode",
 #endif
 };
 
@@ -65,6 +70,9 @@ void Save() {
 void Load() {
   if (REXCVAR_GET(gtav_settings_file)) Read();
   REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_resolution));
+#if REX_PLATFORM_SWITCH
+  if (REXCVAR_GET(renut_lsfg_mode) > 0) BlurSetFrameCapLive(0);
+#endif
   REXLOG_INFO("[settings] 3D picture {} lines in handheld mode, population density {} %", REXCVAR_GET(gtav_resolution),
               REXCVAR_GET(gtav_density));
 }

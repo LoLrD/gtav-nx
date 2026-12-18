@@ -35,6 +35,8 @@ REXCVAR_DECLARE(double, gtav_shadow_cascade_scale);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
+REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
+void BlurSetFrameCapLive(int fps);
 #endif
 
 namespace gtav::menu {
@@ -84,7 +86,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 19> kLabels = {{
+constexpr std::array<Label, 20> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -104,6 +106,7 @@ constexpr std::array<Label, 19> kLabels = {{
     MakeLabel("GTAVNX_FSR_2", "Full", "Full"),
     MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
     MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
+    MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)"),
 }};
 
 std::filesystem::path g_game_root;
@@ -133,9 +136,11 @@ Cvars ReadCvars() {
 #if REX_PLATFORM_SWITCH
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
+  c.lsfg_mode = REXCVAR_GET(renut_lsfg_mode);
 #else
   c.gyro_mode = 0;
   c.gyro_sensitivity = 1.0;
+  c.lsfg_mode = 0;
 #endif
   return c;
 }
@@ -150,6 +155,10 @@ void WriteCvars(const Cvars& c) {
 #if REX_PLATFORM_SWITCH
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
+  if (c.lsfg_mode != REXCVAR_GET(renut_lsfg_mode)) {
+    REXCVAR_SET(renut_lsfg_mode, c.lsfg_mode);
+    BlurSetFrameCapLive(c.lsfg_mode > 0 ? 0 : -2);
+  }
 #endif
 }
 
