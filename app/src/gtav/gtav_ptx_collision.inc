@@ -173,4 +173,39 @@ bool NoHit(PPCContext& ctx, uint8_t* base, uint32_t constants) {
   return true;
 }
 
+
+bool PolygonMiss(PPCContext& ctx, uint8_t* base, uint32_t constants) {
+  const uint32_t poly = ctx.r6.u32;
+  ctx.fpscr.enableFlushMode();
+  const simde__m128 newp = simde_mm_load_ps(ctx.v1.f32);
+  const simde__m128 oldp = simde_mm_load_ps(ctx.v2.f32);
+  const simde__m128 heading = simde_mm_load_ps(ctx.v3.f32);
+  const simde__m128 radius = simde_mm_load_ps(ctx.v4.f32);
+  const simde__m128 v0 = GuestVec(base, poly);
+  const simde__m128 v1 = GuestVec(base, poly + 16);
+  const simde__m128 v2 = GuestVec(base, poly + 32);
+  const simde__m128i w0 = simde_mm_shuffle_epi32(simde_mm_castps_si128(v0), 0x0);
+  const simde__m128i w1 = simde_mm_shuffle_epi32(simde_mm_castps_si128(v1), 0x0);
+  const simde__m128i w2 = simde_mm_shuffle_epi32(simde_mm_castps_si128(v2), 0x0);
+  const simde__m128 n = simde_mm_castsi128_ps(simde_mm_unpackhi_epi32(w1, simde_mm_unpackhi_epi32(w2, w0)));
+  if (AllLanes(simde_mm_cmpge_ps(simde_mm_dp_ps(heading, n, 0xEF), simde_mm_setzero_ps()))) return true;
+  if ((ctx.r7.u32 & 0xFF) == 0) {
+    const simde__m128 dist = simde_mm_dp_ps(n, simde_mm_sub_ps(newp, v0), 0xEF);
+    const simde__m128 away =
+        simde_mm_castsi128_ps(simde_mm_andnot_si128(simde_mm_set1_epi32(int(0x80000000u)), simde_mm_castps_si128(dist)));
+    return AllLanes(simde_mm_cmpgt_ps(away, radius));
+  }
+  const simde__m128 half = REX_VCFUX_N(simde_mm_set1_epi32(1), 1);
+  const simde__m128 moved = simde_mm_sub_ps(newp, oldp);
+  const simde__m128 unit = simde_mm_mul_ps(moved, Refined(simde_mm_dp_ps(moved, moved, 0xEF), half));
+  const simde__m128 lead = REX_VMADDFP(unit, radius, newp);
+  const uint32_t ea = constants;
+  const simde__m128 eps = GTAV_PTX_SWIZZLE(
+      simde_mm_castsi128_ps(REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(ea & ~0xFu)),
+                                              &VectorMaskL[(ea & 0xF) * 16])),
+      0xFF);
+  const bool quad = (uint32_t(REX_LOAD_D_U32(poly, 60)) & 0x100u) != 0;
+  return !SegmentHits(base, oldp, unit, lead, n, v0, v1, v2, quad, poly, eps);
+}
+
 }  // namespace gtav::ptx

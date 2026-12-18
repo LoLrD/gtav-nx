@@ -5866,6 +5866,9 @@ REXCVAR_DEFINE_BOOL(gtav_ptx_collision_skip, true, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_ptx_trace_us, 0, "GTAV",
                      "Diagnostics: time every particle emitter update and the collision updates inside it, and log each "
                      "emitter update longer than this many microseconds with its thread as [ptx-trace] (0 = off)");
+REXCVAR_DEFINE_INT32(gtav_ptx_polygon_check, 0, "GTAV",
+                     "Every Nth particle polygon test the quick test answers also runs the game's own test on a copy "
+                     "of the registers and compares the answers; logged every 10 s as [ptx-polygon] (0 = off)");
 REXCVAR_DEFINE_INT32(gtav_ptx_collision_check, 0, "GTAV",
                      "Every Nth particle collision update runs the quick decision and then the game's own update, and "
                      "compares the particle's bytes before and after; logged every 10 s as [ptx-collision] (0 = off)");
@@ -5899,6 +5902,24 @@ void NoteCollisionCheck(bool skipped, bool changed, uint64_t fast_ns, uint64_t o
               g_ptx_mismatches.load(std::memory_order_relaxed),
               double(g_ptx_fast_ns.load(std::memory_order_relaxed)) / double(n),
               double(g_ptx_original_ns.load(std::memory_order_relaxed)) / double(n));
+}
+
+void NotePolygonCheck(bool miss, bool original_miss) {
+  static std::atomic<uint64_t> checks{0}, misses{0}, original_misses{0}, wrong{0};
+  static std::mutex log_mutex;
+  static std::chrono::steady_clock::time_point log_at = std::chrono::steady_clock::now();
+  checks.fetch_add(1, std::memory_order_relaxed);
+  if (miss) misses.fetch_add(1, std::memory_order_relaxed);
+  if (original_miss) original_misses.fetch_add(1, std::memory_order_relaxed);
+  if (miss && !original_miss && wrong.fetch_add(1, std::memory_order_relaxed) < 16)
+    REXLOG_WARN("[ptx-polygon] MISMATCH: the quick test called a polygon missed that the game's test hit");
+  std::unique_lock lock(log_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - log_at < std::chrono::seconds(10)) return;
+  log_at = now;
+  REXLOG_INFO("[ptx-polygon] {} checked: quick miss {}, game miss {}, mismatches {}", checks.load(), misses.load(),
+              original_misses.load(), wrong.load());
 }
 
 void NoteEmitter(uint32_t emitter, uint64_t ns, uint64_t collision_ns, uint32_t calls, uint32_t skipped) {

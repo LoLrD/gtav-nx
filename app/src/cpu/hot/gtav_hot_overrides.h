@@ -9,13 +9,16 @@
 REXCVAR_DECLARE(bool, gtav_ptx_collision_skip);
 REXCVAR_DECLARE(int32_t, gtav_ptx_collision_check);
 REXCVAR_DECLARE(int32_t, gtav_ptx_trace_us);
+REXCVAR_DECLARE(int32_t, gtav_ptx_polygon_check);
 
 REX_EXTERN(__imp__sub_83192868);
+REX_EXTERN(__imp__sub_831804F0);
 
 namespace gtav::ptx {
 
 void NoteCollisionCheck(bool skipped, bool changed, uint64_t fast_ns, uint64_t original_ns);
 void NoteEmitter(uint32_t emitter, uint64_t ns, uint64_t collision_ns, uint32_t calls, uint32_t skipped);
+void NotePolygonCheck(bool miss, bool original_miss);
 
 struct Trace {
   uint64_t collision_ns = 0;
@@ -28,6 +31,7 @@ constexpr uint32_t kParticleBytes = 256;
 inline constexpr uint32_t kConstants = 0x820A9ADCu;
 
 bool NoHit(PPCContext& ctx, uint8_t* base, uint32_t constants);
+bool PolygonMiss(PPCContext& ctx, uint8_t* base, uint32_t constants);
 
 inline bool CheckNow() {
   thread_local uint32_t tick = 0;
@@ -53,6 +57,25 @@ inline bool Checked(PPCContext& ctx, uint8_t* base) {
 }
 
 }  // namespace gtav::ptx
+
+namespace banjo::hand::n_831804F0 {
+template <class S>
+[[gnu::always_inline]] inline bool Native(PPCContext& __restrict ctx, uint8_t* base, [[maybe_unused]] S& s) {
+  if (!REXCVAR_GET(gtav_ptx_collision_skip)) return false;
+  const bool miss = gtav::ptx::PolygonMiss(ctx, base, gtav::ptx::kConstants);
+  if (const int32_t every = REXCVAR_GET(gtav_ptx_polygon_check); every > 0) [[unlikely]] {
+    thread_local uint32_t tick = 0;
+    if (++tick % uint32_t(every) == 0) {
+      PPCContext original = ctx;
+      __imp__sub_831804F0(original, base);
+      gtav::ptx::NotePolygonCheck(miss, original.r3.u32 == 0);
+    }
+  }
+  if (!miss) return false;
+  ctx.r3.u64 = 0;
+  return true;
+}
+}  // namespace banjo::hand::n_831804F0
 
 namespace banjo::hot::n_83192868 {
 inline void Native(PPCContext& ctx, uint8_t* base);
