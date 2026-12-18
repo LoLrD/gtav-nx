@@ -695,6 +695,29 @@ target_include_directories(gtav_xmem_lzx PRIVATE "${REXSDK_DIR}/thirdparty/libms
 target_compile_options(gtav_xmem_lzx PRIVATE -w)
 target_link_libraries(renut PRIVATE gtav_xmem_lzx)
 
+# pgr4-nx (2026-12-11, the user: "please add this" (blacklight_reswitch's LSFG frame generation), "this will be another
+# option in the user menu through button combination"): lsfg-deko3d (PalindromicBreadLoaf, GPL-3.0-or-later; its runtime
+# subset, as blacklight_reswitch and celosia-nx carry it) and blacklight_reswitch's frame generator at Renut's present
+# (src/renut_engine/gpu/backend/lsfg_present.cpp). The shader cache is made from the player's own Lossless.dll on their
+# PC and lives only on their SD (<the port's folder>/lsfg/Cache, the web installer's): never in this tree.
+if(BANJO_RENUT_RENDERER AND PLUME_DEKO3D)
+    set(_lsfg_dir "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lsfg-deko3d")
+    add_library(lsfg_deko3d STATIC
+        "${_lsfg_dir}/src/binding.cpp" "${_lsfg_dir}/src/cache_format.cpp" "${_lsfg_dir}/src/cache_load.cpp"
+        "${_lsfg_dir}/src/cache_store.cpp" "${_lsfg_dir}/src/dksh.cpp" "${_lsfg_dir}/src/error.cpp"
+        "${_lsfg_dir}/src/image_graph.cpp" "${_lsfg_dir}/src/layout.cpp" "${_lsfg_dir}/src/pe_resources.cpp"
+        "${_lsfg_dir}/src/schedule.cpp" "${_lsfg_dir}/src/sha256.cpp" "${_lsfg_dir}/src/shader_set.cpp"
+        "${_lsfg_dir}/src/spirv_module.cpp")
+    target_include_directories(lsfg_deko3d PUBLIC "${_lsfg_dir}/include")
+    target_compile_features(lsfg_deko3d PUBLIC cxx_std_20)
+    target_link_libraries(banjo_renut_gpu PRIVATE lsfg_deko3d)
+    target_sources(banjo_renut_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/renut_engine/gpu/backend/lsfg_present.cpp")
+    target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_LSFG=1)
+    # Link only: the game executable compiles nothing of it, so its compile commands (and the recompiled code's hour
+    # of objects) stay as they were.
+    target_link_libraries(renut PRIVATE "$<LINK_ONLY:lsfg_deko3d>")
+endif()
+
 # dmc_devil-nx (DMC-12; its docs/dmc_devil-notes.md: "app/CMakeLists.txt omitted renut_NTJobCode from -ffp-contract=off
 # -fno-strict-aliasing -fno-math-errno, triggering strict-aliasing UB (700+ GCC 16 warnings) and FMA contraction in
 # sub_880103E0 (MorphTargetBlending) and sub_88011240 (CPUSkinningJob)"): a game's other modules (a library per

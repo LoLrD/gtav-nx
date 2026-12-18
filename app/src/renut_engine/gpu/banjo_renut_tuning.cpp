@@ -1654,6 +1654,14 @@ const char *AbName(int target) {
   case 620: return "a resolve's clear held while the next resolves read other strips (renut_resolve_clears_held, port 796)";
   case 621: return "the held strips joined into one resolve (renut_resolve_joins, port 796)";
   case 622: return "the held strip clears joined into one clear (renut_resolve_clear_joins, port 797)";
+  // LSFG GPU round (2026-12-17; backend/lsfg_present.cpp, whose "[lsfg A/B]" lines carry LSFG's own GPU time).
+  case 640: return "LSFG's dispatches in waves (renut_lsfg_waves)";
+  case 641: return "LSFG's last pass straight into the display image (renut_lsfg_direct_out)";
+  case 642: return "LSFG's real frame shown from the history image (renut_lsfg_real_from_history)";
+  case 649: return "LSFG's generated frame scaled by the present thread's blit (renut_lsfg_scale_at_present)";
+  case 650: return "LSFG's picture drawn straight into the history image (renut_lsfg_draw_into_history)";
+  case 652: return "LSFG's picture drawn into a kept target the real frame is shown from (renut_lsfg_draw_into_slot)";
+  case 653: return "LSFG's same-format copies through the 2D engine's blit (renut_lsfg_blit_copies)";
   case 660: return "the run-ahead helper's asks (memory_runahead, T14)";
   case 661: return "the SDK library natives ported from PGR4 (katamari_sdk_natives_off)";
   case 662: return "the hand natives' 16-byte moves through NEON (T4; the off half: the memcpy form)";

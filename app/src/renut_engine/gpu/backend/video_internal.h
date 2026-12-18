@@ -39,6 +39,9 @@ void SubmitAndWaitLocked(VideoState &s);
 void WaitSlotLocked(VideoState &s, uint32_t slot);
 // banjo-nx (2026-11-21, item 5): whether the slot's last submit was the command stage's (banjo_deko3d_stage_submit).
 bool SubmitWasStaged(uint32_t slot);
+// LSFG GPU round (2026-12-17): whether the open list's end and submit will be the command stage's (a call that must
+// come before that submit is then a StageCall).
+bool StageSubmitPlanned(VideoState &s);
 // pgr4-nx (2026-12-05, A/B 253's fix): waits until the command stage has made the last kick submit handed to it
 // (StageKickCall), before the render thread uses the queue itself (the swap chain's acquire: dkQueueAcquireImage).
 void WaitStagedKicksLocked();

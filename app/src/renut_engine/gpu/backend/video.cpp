@@ -1326,6 +1326,8 @@ plume::RenderCommandList *SlotList(VideoState &s, uint32_t slot) {
 
 // banjo-nx (2026-11-21, item 5): video_internal.h.
 bool SubmitWasStaged(uint32_t slot) { return g_stage_submit[slot] != 0; }
+// LSFG GPU round (2026-12-17): StageSubmitOn for present.cpp.
+bool StageSubmitPlanned(VideoState &s) { return StageSubmitOn(s); }
 // pgr4-nx (2026-12-05): video_internal.h.
 void WaitStagedKicksLocked() {
   if (g_last_kick_call) {
