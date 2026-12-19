@@ -127,7 +127,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
   text.replace(pane, kFacebookPane.size(), "<cTextId>GTAVNX_PANE_GFX</cTextId>");
 
   if (!ReplaceList(text, kMenuRows[0], kResolutions.size()) || !ReplaceList(text, kMenuRows[1], kDensities.size()) ||
-      !ReplaceList(text, kMenuRows[4], kUpscaleFilters.size()))
+      !ReplaceList(text, kMenuRows[4], kUpscaleFilters.size()) || !ReplaceList(text, kMenuRows[5], kAaModes.size()))
     return {};
 
   const size_t screen = FindOnce(text, kGraphicsScreen);
@@ -153,8 +153,9 @@ int ToPref(int row, const Cvars& c) {
     case 2: return c.gyro_mode > 0;
     case 3: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
     case 4: return int(std::find(kUpscaleFilters.begin(), kUpscaleFilters.end(), c.upscale_filter) - kUpscaleFilters.begin()) % int(kUpscaleFilters.size());
-    case 5: return c.draw_distance >= kFullDistance;
-    case 6: return c.full_details != 0;
+    case 5: return std::clamp(c.aa_mode, 0, int(kAaModes.size()) - 1);
+    case 6: return c.draw_distance >= kFullDistance;
+    case 7: return c.full_details != 0;
     default: return c.lsfg_mode > 0;
   }
 }
@@ -166,8 +167,9 @@ void FromPref(int row, int value, Cvars& c) {
     case 2: c.gyro_mode = value ? std::max(c.gyro_mode, 1) : 0; break;
     case 3: c.gyro_sensitivity = GyroSensitivity(std::clamp(value, 0, kSliderTop)); break;
     case 4: c.upscale_filter = kUpscaleFilters[size_t(std::clamp(value, 0, int(kUpscaleFilters.size()) - 1))]; break;
-    case 5: c.draw_distance = value ? 1.0 : kShortDistance; break;
-    case 6: c.full_details = value != 0; break;
+    case 5: c.aa_mode = std::clamp(value, 0, int(kAaModes.size()) - 1); break;
+    case 6: c.draw_distance = value ? 1.0 : kShortDistance; break;
+    case 7: c.full_details = value != 0; break;
     default: c.lsfg_mode = value ? 1 : 0; break;
   }
 }

@@ -15,12 +15,15 @@
 #include <rex/system/xam/user_profile.h>
 #include <rex/system/xmemory.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <cstring>
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 
 REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
@@ -32,6 +35,8 @@ REXCVAR_DECLARE(int32_t, banjo_renut_upscale_filter);
 REXCVAR_DECLARE(double, gtav_lod_scale);
 REXCVAR_DECLARE(bool, gtav_full_details);
 REXCVAR_DECLARE(double, gtav_shadow_cascade_scale);
+REXCVAR_DECLARE(std::string, renut_aa_handheld);
+REXCVAR_DECLARE(std::string, renut_aa_docked);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
@@ -86,7 +91,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 21> kLabels = {{
+constexpr std::array<Label, 24> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -105,6 +110,9 @@ constexpr std::array<Label, 21> kLabels = {{
     MakeLabel("GTAVNX_FSR_1", "FSR Lite", "FSR Lite"),
     MakeLabel("GTAVNX_FSR_2", "FSR Full", "FSR Full"),
     MakeLabel("GTAVNX_FSR_3", "MAKO", "MAKO"),
+    MakeLabel("GTAVNX_AA", "Anti-aliasing", "Сглаживание"),
+    MakeLabel("GTAVNX_AA_0", "Off", "Выкл."),
+    MakeLabel("GTAVNX_AA_1", "SMAA", "SMAA"),
     MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
     MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
     MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)"),
@@ -127,11 +135,19 @@ void StoreBe32(uint8_t* p, uint32_t v) {
   p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v);
 }
 
+int AaIndex(std::string_view value) {
+  const auto same = [](char a, char b) { return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b)); };
+  for (size_t i = 0; i < kAaModes.size(); ++i)
+    if (std::ranges::equal(value, std::string_view(kAaModes[i]), same)) return int(i);
+  return 0;
+}
+
 Cvars ReadCvars() {
   Cvars c;
   c.resolution = REXCVAR_GET(gtav_resolution);
   c.density = REXCVAR_GET(gtav_density);
   c.upscale_filter = REXCVAR_GET(banjo_renut_upscale_filter);
+  c.aa_mode = AaIndex(REXCVAR_GET(renut_aa_handheld));
   c.draw_distance = REXCVAR_GET(gtav_lod_scale);
   c.full_details = REXCVAR_GET(gtav_full_details);
 #if REX_PLATFORM_SWITCH
@@ -150,6 +166,10 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_resolution, c.resolution);
   REXCVAR_SET(gtav_density, c.density);
   REXCVAR_SET(banjo_renut_upscale_filter, c.upscale_filter);
+  if (c.aa_mode != AaIndex(REXCVAR_GET(renut_aa_handheld))) {
+    REXCVAR_SET(renut_aa_handheld, std::string(kAaModes[size_t(c.aa_mode)]));
+    REXCVAR_SET(renut_aa_docked, std::string(kAaModes[size_t(c.aa_mode)]));
+  }
   REXCVAR_SET(gtav_lod_scale, c.draw_distance);
   REXCVAR_SET(gtav_shadow_cascade_scale, c.draw_distance);
   REXCVAR_SET(gtav_full_details, c.full_details != 0);
