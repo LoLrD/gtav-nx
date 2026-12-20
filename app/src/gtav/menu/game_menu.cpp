@@ -26,6 +26,16 @@
 REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
                     "Pause menu: the language row, the port's Graphics screen and gyro rows, no online tabs (read "
                     "when the game starts)");
+#if REX_PLATFORM_SWITCH
+constexpr bool kSwitchAcceptCancelDefault = true;
+#else
+constexpr bool kSwitchAcceptCancelDefault = false;
+#endif
+REXCVAR_DEFINE_BOOL(gtav_switch_accept_cancel, kSwitchAcceptCancelDefault, "GTAV",
+                    "When input_xbox_layout is true, swap frontend accept/cancel via standard_accept_cancel.meta so "
+                    "the right button (Switch A) confirms and the bottom button (Switch B) goes back (read when the "
+                    "game starts)");
+REXCVAR_DECLARE(bool, input_xbox_layout);
 REXCVAR_DECLARE(int32_t, gtav_resolution);
 REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_upscale_filter);
@@ -45,6 +55,10 @@ constexpr uint32_t kMenuPath = 0x820096E4;
 constexpr uint32_t kMenuPathPage = 0x82009000;
 constexpr std::string_view kOriginalPath = "common:/data/ui/pausemenu.xml";
 constexpr std::string_view kPatchedPath = "game:/gtav_nx/pausemenu.xml";
+constexpr uint32_t kAcceptCancelPath = 0x82036734;
+constexpr uint32_t kAcceptCancelPage = 0x82036000;
+constexpr std::string_view kOriginalAcceptCancel = "common:/data/control/standard_accept_cancel.meta";
+constexpr std::string_view kPatchedAcceptCancel = "game:/gtav_nx/standard_accept_cancel.meta";
 constexpr uint32_t kRpfKey = 0x83D2FEF8;
 constexpr uint32_t kPreferences = 0x839F6138;
 constexpr uint32_t kPreferenceCount = 59;
@@ -195,6 +209,94 @@ bool FindPreferences() {
   return true;
 }
 
+bool InstallAcceptCancel(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
+  if (!REXCVAR_GET(gtav_switch_accept_cancel) || !REXCVAR_GET(input_xbox_layout)) return false;
+
+  auto* memory = REX_KERNEL_MEMORY();
+  char* path = memory->TranslateVirtual<char*>(kAcceptCancelPath);
+  if (std::string_view(path, kOriginalAcceptCancel.size() + 1) !=
+      std::string_view(kOriginalAcceptCancel.data(), kOriginalAcceptCancel.size() + 1)) {
+    REXLOG_WARN("[menu] standard_accept_cancel.meta path mismatch: left as it is");
+    return false;
+  }
+
+  const std::array<uint8_t, 32> key = ArchiveKey();
+  const auto update = update_root / "update.rpf";
+  std::error_code error;
+  std::optional<std::string> meta;
+  std::string source;
+  if (std::filesystem::exists(update, error)) {
+    meta = ReadRpfFile(update, "standard_accept_cancel.meta", key);
+    source = update.filename().string();
+  }
+  if (!meta) {
+    const auto common = game_root / "common.rpf";
+    meta = ReadRpfFile(common, "standard_accept_cancel.meta", key);
+    source = common.filename().string();
+  }
+  if (!meta) {
+    REXLOG_WARN("[menu] standard_accept_cancel.meta not found in update.rpf or common.rpf: left as it is");
+    return false;
+  }
+
+  constexpr std::string_view kDown = "<Item>RDOWN</Item>";
+  constexpr std::string_view kRight = "<Item>RRIGHT</Item>";
+  const std::string_view input = *meta;
+  std::string patched;
+  patched.reserve(input.size());
+  size_t down_count = 0;
+  size_t right_count = 0;
+  size_t pos = 0;
+  size_t copied = 0;
+  while ((pos = input.find("<Item>", pos)) != std::string_view::npos) {
+    const auto tail = input.substr(pos);
+    if (tail.starts_with(kDown)) {
+      patched.append(input.substr(copied, pos - copied));
+      patched.append(kRight);
+      pos += kDown.size();
+      copied = pos;
+      ++down_count;
+    } else if (tail.starts_with(kRight)) {
+      patched.append(input.substr(copied, pos - copied));
+      patched.append(kDown);
+      pos += kRight.size();
+      copied = pos;
+      ++right_count;
+    } else {
+      pos += std::string_view("<Item>").size();
+    }
+  }
+  if (!down_count || !right_count) {
+    REXLOG_WARN("[menu] standard_accept_cancel.meta from {} missing RDOWN or RRIGHT entries: left as it is", source);
+    return false;
+  }
+  patched.append(input.substr(copied));
+
+  const auto file = game_root / "gtav_nx" / "standard_accept_cancel.meta";
+  std::filesystem::create_directories(file.parent_path(), error);
+  std::ofstream out(file, std::ios::binary);
+  out.write(patched.data(), std::streamsize(patched.size()));
+  out.close();
+  if (!out) {
+    REXLOG_WARN("[menu] cannot write {}: left as it is", file.string());
+    return false;
+  }
+  if (!REX_KERNEL_FS()->RefreshPath("game:\\gtav_nx\\standard_accept_cancel.meta")) {
+    REXLOG_WARN("[menu] the game does not see {}: left as it is", file.string());
+    return false;
+  }
+
+  auto* heap = memory->LookupHeap(kAcceptCancelPath);
+  uint32_t old = 0;
+  heap->Protect(kAcceptCancelPage, 0x1000, rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, &old);
+  std::memset(path, 0, kOriginalAcceptCancel.size() + 1);
+  std::memcpy(path, kPatchedAcceptCancel.data(), kPatchedAcceptCancel.size());
+  heap->Protect(kAcceptCancelPage, 0x1000, old);
+  REXLOG_INFO("[menu] standard_accept_cancel.meta from {} ({} bytes, {} swaps) redirected to Switch A=accept/B=cancel",
+              source, patched.size(), down_count + right_count);
+  return true;
+}
+
 void Install(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
   auto* memory = REX_KERNEL_MEMORY();
   char* path = memory->TranslateVirtual<char*>(kMenuPath);
@@ -211,7 +313,8 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
     REXLOG_WARN("[menu] pausemenu.xml not read from {}: the game's pause menu is left as it is", source);
     return;
   }
-  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows);
+  const bool swap_accept_cancel = REXCVAR_GET(gtav_switch_accept_cancel) && REXCVAR_GET(input_xbox_layout);
+  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows, swap_accept_cancel);
   if (!patched) {
     REXLOG_WARN("[menu] pausemenu.xml from {} is not the expected one: the game's pause menu is left as it is", source);
     return;
@@ -302,6 +405,23 @@ void ApplySavedLanguage() {
 }
 
 }  // namespace gtav::menu
+
+REX_EXTERN(__imp__sub_827D1778);
+REX_HOOK_RAW(sub_827D1778) {
+  if (ctx.r4.u32 == gtav::menu::kAcceptCancelPath && REXCVAR_GET(gtav_switch_accept_cancel) &&
+      REXCVAR_GET(input_xbox_layout)) {
+    static std::atomic<bool> installed{false};
+    static std::mutex install_mutex;
+
+    if (!installed.load(std::memory_order_acquire)) {
+      std::lock_guard lock(install_mutex);
+      if (!installed.load(std::memory_order_relaxed) &&
+          gtav::menu::InstallAcceptCancel(gtav::menu::g_game_root, gtav::menu::g_update_root))
+        installed.store(true, std::memory_order_release);
+    }
+  }
+  __imp__sub_827D1778(ctx, base);
+}
 
 REX_EXTERN(__imp__sub_822C29A0);
 REX_HOOK_RAW(sub_822C29A0) {
