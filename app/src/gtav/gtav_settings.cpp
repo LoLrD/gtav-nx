@@ -34,6 +34,8 @@ constexpr std::string_view kSettings[] = {
     "gtav_lod_scale",
     "gtav_shadow_cascade_scale",
     "gtav_full_details",
+    "gtav_radar_scale",
+    "gtav_subtitle_scale",
 #if REX_PLATFORM_SWITCH
     "input_gyro",
     "input_gyro_sensitivity",

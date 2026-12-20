@@ -127,11 +127,28 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
   text.replace(pane, kFacebookPane.size(), "<cTextId>GTAVNX_PANE_GFX</cTextId>");
 
   if (!ReplaceList(text, kMenuRows[0], kResolutions.size()) || !ReplaceList(text, kMenuRows[1], kDensities.size()) ||
-      !ReplaceList(text, kMenuRows[4], kUpscaleFilters.size()))
+      !ReplaceList(text, kMenuRows[4], kUpscaleFilters.size()) || !ReplaceList(text, kMenuRows[7], kRadarScales.size()) ||
+      !ReplaceList(text, kMenuRows[8], kSubtitleScales.size()))
     return {};
 
   const size_t screen = FindOnce(text, kGraphicsScreen);
   if (screen == std::string::npos || !ReplaceBetween(text, screen, "<MenuItems>", "</MenuItems>", GraphicsItems()))
+    return {};
+
+  constexpr std::string_view kDisplayScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_DISPLAY</MenuScreen>";
+  const size_t display = FindOnce(text, kDisplayScreen);
+  if (display == std::string::npos) return {};
+  const auto insert_after_pref = [&](std::string_view pref_tag, const MenuRow& row) {
+    const size_t items_end = text.find("</MenuItems>", display);
+    const size_t pref = text.find(pref_tag, display);
+    if (items_end == std::string::npos || pref == std::string::npos || pref > items_end) return false;
+    const size_t item_end = text.find("</Item>", pref);
+    if (item_end == std::string::npos || item_end > items_end) return false;
+    text.insert(item_end + std::string_view("</Item>").size(), "\n\t\t\t\t" + RowItem(row));
+    return true;
+  };
+  if (!insert_after_pref("<MenuPref>PREF_RADAR_MODE</MenuPref>", kMenuRows[7]) ||
+      !insert_after_pref("<MenuPref>PREF_SUBTITLES</MenuPref>", kMenuRows[8]))
     return {};
 
   if (gyro_rows) {
@@ -154,7 +171,10 @@ int ToPref(int row, const Cvars& c) {
     case 3: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
     case 4: return c.upscale_filter == 2 ? 2 : c.upscale_filter == 5 ? 1 : 0;
     case 5: return c.draw_distance >= kFullDistance;
-    default: return c.full_details != 0;
+    case 6: return c.full_details != 0;
+    case 7: return NearestStep(int(kRadarScales.size()), c.radar_scale, [](int i) { return kRadarScales[size_t(i)]; });
+    default:
+      return NearestStep(int(kSubtitleScales.size()), c.subtitle_scale, [](int i) { return kSubtitleScales[size_t(i)]; });
   }
 }
 
@@ -166,7 +186,9 @@ void FromPref(int row, int value, Cvars& c) {
     case 3: c.gyro_sensitivity = GyroSensitivity(std::clamp(value, 0, kSliderTop)); break;
     case 4: c.upscale_filter = kUpscaleFilters[size_t(std::clamp(value, 0, int(kUpscaleFilters.size()) - 1))]; break;
     case 5: c.draw_distance = value ? 1.0 : kShortDistance; break;
-    default: c.full_details = value != 0; break;
+    case 6: c.full_details = value != 0; break;
+    case 7: c.radar_scale = kRadarScales[size_t(std::clamp(value, 0, int(kRadarScales.size()) - 1))]; break;
+    default: c.subtitle_scale = kSubtitleScales[size_t(std::clamp(value, 0, int(kSubtitleScales.size()) - 1))]; break;
   }
 }
 
