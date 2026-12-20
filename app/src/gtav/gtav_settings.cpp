@@ -37,6 +37,7 @@ constexpr std::string_view kSettings[] = {
 #if REX_PLATFORM_SWITCH
     "input_gyro",
     "input_gyro_sensitivity",
+    "input_rumble_strength",
 #endif
 };
 
