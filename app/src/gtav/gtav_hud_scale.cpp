@@ -32,8 +32,8 @@ namespace {
 constexpr uint32_t kMiniMapArray = 0x839F8088;
 constexpr uint32_t kMiniMapStride = 120;
 constexpr uint32_t kMiniMapPosXOffset = 100;
-constexpr uint32_t kGameStreamPos = 0x839F7EF0;  // frontend.xml <GameStream><position> (posX, posY, sizeX, sizeY)
-constexpr std::array<uint32_t, 3> kScaledMiniMapIndices = {0, 6, 7};  // minimap, minimap_mask_16_9, minimap_mask_4_3
+constexpr uint32_t kGameStreamPos = 0x839F7EF0;
+constexpr std::array<uint32_t, 3> kScaledMiniMapIndices = {0, 6, 7};
 
 constexpr double kBaseSubtitleFontSize = 20.0;
 constexpr uint32_t kSubtitleBufSize = 4096;
@@ -86,15 +86,12 @@ void ApplyRadarScaleLocked(uint8_t* base) {
   const float scale = float(std::clamp(REXCVAR_GET(gtav_radar_scale), 1.0, 1.5));
   const float extra = scale - 1.0f;
   const float t = std::clamp(extra / 0.5f, 0.0f, 1.0f);
-  // Nudge scaled minimap toward the bottom-left corner to reclaim default safezone margin.
   const float edge_shift_x = -0.032f * t;
   const float edge_shift_y = +0.028f * t;
   for (size_t i = 0; i < kScaledMiniMapIndices.size(); ++i) {
     uint8_t* entry = base + kMiniMapArray + kScaledMiniMapIndices[i] * kMiniMapStride + kMiniMapPosXOffset;
     const MiniMapRect& orig = g_orig_minimap[i];
     const bool is_mask = (i != 0);
-    // Tuck the scaled mask ~1.8 px behind the opaque 4-6 px left/right/top border of minimap.gfx
-    // so fractional viewport rounding at any scale > 1.0 never exposes a 1 px sky gap.
     const bool pad = is_mask && extra > 0.01f;
     const float mask_pad_x = pad ? 0.0014f : 0.0f;
     const float mask_pad_y = pad ? 0.0025f : 0.0f;
