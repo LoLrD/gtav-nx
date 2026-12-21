@@ -104,6 +104,11 @@ discs: [docs/building-gtav.md](docs/building-gtav.md).
 - [plume](https://github.com/renderbag/plume), [XenosRecomp](https://github.com/hedge-dev/XenosRecomp),
   [devkitPro](https://devkitpro.org) and deko3d.
 
+## Support
+
+The port is free and stays free. If you'd like to say thanks, you can [buy me a coffee on Ko-fi](https://ko-fi.com/lolrd).
+Nothing is sold there: no builds, no game files, no early access.
+
 ## Keeping it clean: rules for forks and downstream releases
 
 This project only works because it **never distributes Rockstar Games' or Microsoft's work**. Every player builds
