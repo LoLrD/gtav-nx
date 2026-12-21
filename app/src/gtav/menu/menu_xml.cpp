@@ -101,7 +101,7 @@ int NearestStep(int count, double target, F step) {
 
 }  // namespace
 
-std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) {
+std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, bool swap_accept_cancel) {
   constexpr std::string_view kLanguagePref = "<MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>";
   constexpr std::string_view kFinal = " <Contexts>*NONE*,Final</Contexts>";
   constexpr std::string_view kFacebookPane = "<cTextId>PM_PANE_FB</cTextId>";
@@ -167,6 +167,31 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
     }
   }
   if (!RemoveOnlineTabs(text)) return {};
+  if (swap_accept_cancel) {
+    constexpr std::string_view kPrefix = "<ButtonInput>BUTTON_";
+    constexpr std::string_view kBtnA = "<ButtonInput>BUTTON_A</ButtonInput>";
+    constexpr std::string_view kBtnB = "<ButtonInput>BUTTON_B</ButtonInput>";
+    static_assert(kBtnA.size() == kBtnB.size());
+
+    size_t count_a = 0;
+    size_t count_b = 0;
+    size_t pos = 0;
+    while ((pos = text.find(kPrefix, pos)) != std::string::npos) {
+      const auto tag = std::string_view(text).substr(pos, kBtnA.size());
+      if (tag == kBtnA) {
+        text[pos + kPrefix.size()] = 'B';
+        ++count_a;
+      } else if (tag == kBtnB) {
+        text[pos + kPrefix.size()] = 'A';
+        ++count_b;
+      } else {
+        pos += kPrefix.size();
+        continue;
+      }
+      pos += kBtnA.size();
+    }
+    if (!count_a || !count_b) return {};
+  }
   return text;
 }
 

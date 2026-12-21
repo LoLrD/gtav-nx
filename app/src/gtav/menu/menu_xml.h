@@ -49,6 +49,6 @@ void FromPref(int row, int value, Cvars& c);
 int ChangedRow(const RowValues& shown, const RowValues& now);
 std::optional<uint32_t> ProfileLanguage(std::span<const uint8_t> profile);
 
-std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows);
+std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, bool swap_accept_cancel = false);
 
 }  // namespace gtav::menu

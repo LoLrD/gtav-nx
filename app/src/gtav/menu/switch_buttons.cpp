@@ -32,6 +32,7 @@ constexpr bool kSwitchButtonsDefault = false;
 
 REXCVAR_DEFINE_BOOL(gtav_switch_buttons, kSwitchButtonsDefault, "GTAV",
                     "Switch button glyphs in the game's prompts and texts (read when the game starts)");
+REXCVAR_DECLARE(bool, input_xbox_layout);
 
 namespace gtav::menu {
 
@@ -74,7 +75,7 @@ std::optional<std::vector<ReadPatch>> BuildPatches(rex::filesystem::Entry& entry
                 entry.path());
     return {};
   }
-  std::optional<std::vector<uint8_t>> restyled = SwitchButtonsMovie(*original);
+  std::optional<std::vector<uint8_t>> restyled = SwitchButtonsMovie(*original, REXCVAR_GET(input_xbox_layout));
   if (!restyled) {
     REXLOG_WARN("[buttons] font_lib_efigs_360.gfx is not the expected one: the game's buttons are left as they are");
     return {};
