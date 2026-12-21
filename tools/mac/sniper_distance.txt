@@ -5,240 +5,41 @@ killscript restrictedareas
 killscript prologue1
 freeroam
 weather EXTRASUNNY
-time 13
+time 22
 wait 3
-words 8200E700
 native 82D5C0C8 2 0x05FC3C11 9999 0 1
 native 82D5C080 2 0x05FC3C11 0
-native 82D572C0 0x05FC3C11
-native 82D572C0 0x0C472FE2
-native 82D572C0 0xC734385A
-go 1397 2924 60 315
+native 82C9C088 2 1
+go 1397 2924 41 315
 wait 3
-settle 20
+settle 15
 pos
 weapon
-wait 3
+wait 10
 native 82D5BFD0 2 0x05FC3C11 1
 wait 8
 native 82D57A40 2
-mark a_idle
-native 82CF1510
-wait 15
-mark a_scope
+mark g_on
 native 82D13508 0 1
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-clip a_z1 1
-mark a_zoom4
-native 82C77110 f:4
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-clip a_z4 1
-mark a_zoom10
-native 82C77110 f:10
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-clip a_z10 1
-wait 3
-mark a_exit
-native 82D13508 0 0
-native 82C77110 f:1
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-wait 10
-mark a_reenter
-native 82D13508 0 1
-wait 3
-native 82D13508 0 0
 wait 2
-native 82D13508 0 1
 native 82CF1510
 native 82C770B0
 native 82C77388
 native 82C770F8
 wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82D13508 0 0
-wait 8
-set gtav_scope_full_distance false
-mark b_idle
-native 82CF1510
-wait 15
-mark b_scope
-native 82D13508 0 1
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-clip b_z1 1
-mark b_zoom4
-native 82C77110 f:4
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-clip b_z4 1
-mark b_zoom10
 native 82C77110 f:10
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-clip b_z10 1
 wait 3
-mark b_exit
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+mark g_on_exit
 native 82D13508 0 0
 native 82C77110 f:1
 native 82CF1510
@@ -252,100 +53,31 @@ native 82CF1510
 wait 0.5
 native 82CF1510
 wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-wait 10
-set gtav_scope_full_distance true
+wait 2
 set gtav_lod_scale 1.0
 set gtav_shadow_cascade_scale 1.0
-mark c_idle
-native 82CF1510
-wait 15
-mark c_scope
+wait 12
+mark g_full
 native 82D13508 0 1
+wait 2
 native 82CF1510
 native 82C770B0
 native 82C77388
 native 82C770F8
 wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-clip c_z1 1
-mark c_zoom4
-native 82C77110 f:4
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-clip c_z4 1
-mark c_zoom10
 native 82C77110 f:10
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-native 82CF1510
-wait 0.5
-clip c_z10 1
 wait 3
-mark c_exit
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+mark g_full_exit
 native 82D13508 0 0
 native 82C77110 f:1
 native 82CF1510
@@ -359,36 +91,29 @@ native 82CF1510
 wait 0.5
 native 82CF1510
 wait 0.5
-native 82CF1510
-native 82C770B0
-native 82C77388
-native 82C770F8
-wait 0.5
-native 82CF1510
-wait 0.5
-wait 10
+wait 2
 set gtav_lod_scale 0.75
 set gtav_shadow_cascade_scale 0.75
-weapon
-wait 3
-mark d_carbine
+wait 2
+go 1397 2924 70 315
+native 82C9BC60 2 1
+native 82C76A08 f:-3.5 f:1
+settle 10
+pos
+native 82D0CBC8 2
+native 82D57A40 2
+mark air_idle
+native 82CF1510
+clip air_idle 1
+wait 2
+mark air_on
 native 82D13508 0 1
 wait 2
-native 82C770B0
-native 82C8FF98
 native 82CF1510
-wait 3
 native 82C770B0
-native 82CF1510
-native 82D13508 0 0
-wait 3
-time 22
-native 82D5BFD0 2 0x05FC3C11 1
-wait 8
-set gtav_scope_full_distance true
-mark e_on
-native 82D13508 0 1
-wait 2
+native 82C77388
+native 82C770F8
+wait 0.5
 native 82C77110 f:10
 wait 3
 native 82CF1510
@@ -401,15 +126,75 @@ native 82C770B0
 native 82C77388
 native 82C770F8
 wait 0.5
-clip e_on_z10 1
+clip air_on 1
 wait 1
+mark air_on_exit
 native 82D13508 0 0
 native 82C77110 f:1
-wait 4
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+wait 2
+set gtav_lod_scale 1.0
+set gtav_shadow_cascade_scale 1.0
+wait 12
+mark air_full
+native 82D13508 0 1
+wait 2
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+native 82C77110 f:10
+wait 3
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+clip air_full 1
+wait 1
+mark air_full_exit
+native 82D13508 0 0
+native 82C77110 f:1
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+wait 2
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 0.75
+wait 2
 set gtav_scope_full_distance false
-mark e_off
+mark air_off
 native 82D13508 0 1
 wait 2
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
 native 82C77110 f:10
 wait 3
 native 82CF1510
@@ -422,11 +207,24 @@ native 82C770B0
 native 82C77388
 native 82C770F8
 wait 0.5
-clip e_off_z10 1
+clip air_off 1
 wait 1
+mark air_off_exit
 native 82D13508 0 0
 native 82C77110 f:1
-wait 4
+native 82CF1510
+native 82C770B0
+native 82C77388
+native 82C770F8
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+wait 2
 set gtav_scope_full_distance true
+wait 5
 mark end
 quit
