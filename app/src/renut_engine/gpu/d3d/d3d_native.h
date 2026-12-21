@@ -125,9 +125,11 @@ static_assert(kTouchFetchBegin + 32 * 24 == kTouchFetchEnd);
 inline bool g_tags_narrow = false;
 inline uint64_t g_narrow_tags = 0;         // the state tags (word 2's bits) that have a narrowed set
 inline uint64_t g_narrow_chunks[64] = {};  // per tag: its chunks
-inline uint64_t TagChunks(uint64_t states, uint64_t fetch, uint64_t misc) {
+// renut-ultimate (2026-12-18, A/B 728): 'narrow_off' says g_tags_narrow was found off (it is never turned on again
+// once off), so it is not read: the same answer.
+inline uint64_t TagChunks(uint64_t states, uint64_t fetch, uint64_t misc, bool narrow_off = false) {
   uint64_t chunks;
-  if (g_tags_narrow && (states & ~g_narrow_tags) == 0 && (misc | (fetch >> 32)) == 0) {
+  if (!narrow_off && g_tags_narrow && (states & ~g_narrow_tags) == 0 && (misc | (fetch >> 32)) == 0) {
     chunks = 0;
     for (uint64_t bits = states; bits; bits &= bits - 1)
       chunks |= g_narrow_chunks[std::countr_zero(bits)];
@@ -249,10 +251,23 @@ struct alignas(64) SetterHot {
   bool dev_on = false;
   bool batch = false;
   bool batch_verify = false;
+  // renut-ultimate (2026-12-18, Katamari's draw thread): set once a frame (queued.cpp's RefreshDrawHot); the struct
+  // stays one line (64 bytes).
+  uint8_t round3 = 0;           // renut-ultimate (2026-12-18): the third round's setter switches (kRound3*), once a frame
   u32 dev_va = 0, dev_slot = 0;
+  uint8_t round4 = 0;           // renut-ultimate (2026-12-18): the fourth round's kept setter switch (kRound4ListLines)
   u8 *dev_bytes = nullptr;
 };
+static_assert(sizeof(SetterHot) == 64, "the setter line stays one line");
 inline SetterHot g_setter_hot;
+// renut-ultimate (2026-12-18, renut_host_round3): SetterHot::round3's bits, each its in-run A/B.
+constexpr uint8_t kRound3Blend = 1, kRound3SsFilter = 2, kRound3Viewport = 4, kRound3Scissor = 8, kRound3SurfaceInfo = 16,
+                  kRound3Predication = 32, kRound3StreamWords = 64;  // A/B 735, 736, 740, 741, 742, 743, 744
+// renut-ultimate (2026-12-18, renut_host_round4): SetterHot::round4's bits, each its in-run A/B.
+constexpr uint8_t kRound4ListLines = 16;  // A/B 758
+// A setter's grouped write (Device::SetWordsCompared) may stand for its SetW calls: compare-on-set on, and the device
+// not the setter log's (SetWordsCompared logs nothing); as SetTexture's batch (A/B 607) asks.
+[[gnu::always_inline]] inline bool GroupedWritesOk(const struct Device &d, uint8_t bit);
 inline void SyncSetterHot() {
   SetterHot &h = g_setter_hot;
   h.touch_compare = g_touch_compare;
@@ -412,6 +427,10 @@ struct Device {
   }
 };
 static_assert(sizeof(Device) == 16);
+[[gnu::always_inline]] inline bool GroupedWritesOk(const Device &d, uint8_t bit) {
+  return (g_setter_hot.round3 & bit) && SetterField(g_setter_hot.touch_compare, g_touch_compare) &&
+         d.slot != SetterField(g_setter_hot.log_slot, g_log_slot);
+}
 
 struct BatchDevice : Device {
   uint64_t marks = 0;
@@ -618,6 +637,9 @@ void SetFence(u32 device_va);
 // D3DDevice_CreateSurface(Width, Height, D3DFORMAT, D3DMULTISAMPLE_TYPE,
 //     const D3DSURFACE_PARAMETERS*): the new surface, or 0.
 u32 CreateSurface(u32 width, u32 height, u32 format, u32 multisample, u32 parameters_va);
+// Port 951: D3DDevice_CreateTexture(Width, Height, Depth, Levels, Usage, D3DFORMAT, D3DPOOL, D3DRESOURCETYPE): the new texture, or 0
+// (the automatic front buffer; hooks/resource.cpp).
+u32 CreateTexture(u32 width, u32 height, u32 depth, u32 levels, u32 usage, u32 format, u32 pool, u32 type);
 // D3DResource_AddRef (a texture level's first reference is one on its texture).
 u32 AddRefResource(u32 resource);
 
@@ -665,6 +687,7 @@ void TagResourceFence(Device device, u32 resource, bool read_fence);
 // pgr4-nx (2026-12-10, A/B 598): the setters' header sequence turns over (this frame's becomes the last frame's), at
 // the Swap, on the thread that draws (d3d_native_state.cpp, renut_header_prefetch_ahead).
 void HeaderSeqFrame();
+void RefSeqFrame();  // d3d/hooks/resource.cpp (renut-ultimate, 2026-12-18, A/B 701 / 703)
 // D3D's InvalidateConstants (0x82634B90) and its waiting variant (0x82640010,
 // D3DDevice_BlockUntilIdle).
 void InvalidateConstants(Device device);

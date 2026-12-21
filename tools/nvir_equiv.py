@@ -30,7 +30,7 @@ import numpy as np
 np.seterr(all="ignore")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam.exe')
+UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam.exe' if os.name == 'nt' else 'uam')  # port 956
 TYPES = {'f32', 'f64', 'u32', 's32', 'u16', 's16', 'u8', 's8', 'b32', 'b64', 'b96', 'b128', 'u64', 's64', 'f16'}
 CCS = {'lt', 'le', 'gt', 'ge', 'eq', 'ne', 'ltu', 'leu', 'gtu', 'geu', 'equ', 'neu', 'num', 'nan', 'never', 'always'}
 F32_MIN_NORMAL = np.float32(1.17549435e-38)

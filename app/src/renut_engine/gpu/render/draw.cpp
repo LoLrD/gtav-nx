@@ -4,6 +4,7 @@
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/oob_triangles.h"  // ssasr-nx (ssasr_oob_triangles; port 394)
 #include "renut_engine/gpu/render/texture_layout.h"  // ssasr-nx (2026-11-28): TiledOffset2D (small readbacks)
+#include "renut_engine/gpu/render/lut_shape.h"  // port 971: the tall LUT strip
 #include "renut_engine/gpu/render/texture_int_rule.h"  // port 569
 #include "renut_engine/gpu/render/render_thread_rules.h"  // ports 570-572 (pgr4-nx)
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
@@ -26313,6 +26314,16 @@ REXCVAR_DEFINE_BOOL(mua2_renut_lut_readback, true, "MUA2/GPU",
                     "colour-grading LUT read as 32x32x32) is also copied back to guest memory when its frame's GPU "
                     "work is done. false: kept on the host only (the 3D scene black)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 971 (spacemarine-nx 5b0e4333; docs/ultimate-fixes.md): Space Marine's colour grade is a 32x32x32 LUT drawn as a 32x1024
+// strip (the slices one above the other), resolved into a 2D texture and sampled as 3D: port 937's case turned on its side,
+// which its 1024x64 limit left out (the 3D grade read zeros and the scene took the wrong colours on the console). With the key
+// on a destination noted by NoteLutAliasPage that is at most 64 wide and 1024 high (render/lut_shape.h) takes the same
+// copy-back. Nothing is added for any destination no 3D fetch was noted over.
+REXCVAR_DEFINE_BOOL(spacemarine_renut_lut_tall, true, "SpaceMarine/GPU",
+                    "The colour-grading LUT copy-back (mua2_renut_lut_readback) also takes a tall strip (at most 64 wide "
+                    "and 1024 high: Space Marine's 32x1024 LUT read as 32x32x32). false: only the 1024x64 strips of "
+                    "port 937, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 std::mutex g_lut_alias_mutex;
 std::unordered_set<u32> g_lut_alias_pages;
 std::atomic<u32> g_lut_alias_count{0};  // port 937: the fast path of LutAliasPage (no lock while nothing was noted)
@@ -26361,6 +26372,9 @@ bool SmallReadbackDestination(const HostTexture *d) {
       d->scale.Factor() != 1.0f || !d->base_page || d->handed_from || d->held_current)
     return false;
   if (on && d->width <= 16 && d->height <= 16 && !(d->width == 1 && d->height == 1))
+    return true;
+  static const bool tall = REXCVAR_GET(spacemarine_renut_lut_tall);  // port 971
+  if (tall && LutTallShape(d->width, d->height) && LutAliasPage(d->base_page))
     return true;
   return d->width <= 1024 && d->height <= 64 && LutAliasPage(d->base_page);  // mua2-nx (mua2_renut_lut_readback)
 }
@@ -27520,10 +27534,10 @@ std::string WholeBuffersReport() {
                      "dropped {:.1f} MB; ranges because: kind {}, stream source {}, stream in an export window {}, "
                      "stream dynamic {}, stream written lately {}, stream cache full {}, stream copy dropped {}, "
                      "index range {}, index in an export window {}, index dynamic {}, index written lately {}, index "
-                     "cache full {}, index copy dropped {}, no memory {}",
+                     "cache full {}, index copy dropped {}, no memory {}, stream overlap {}",
                      whole, range, 100.0 * double(whole) / double(whole + range), base_draws, merged_draws, merged_ops, fetch_fill_mb, fetch_kept, literals_resident,
                      double(g_stream_cache_bytes) / 1048576.0, made_mb, dropped_mb, w[0], w[1], w[2], w[3], w[4], w[5],
-                     w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13]) +
+                     w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[kWhyStreamOverlap]) +
          // pgr4-nx (2026-12-07, A/B 479-481): the whole ranges' card reads and the range lookups left out.
          fmt::format("; whole ranges not read again in their interval {} ({} pages; renut_whole_recheck_once, A/B 479), "
                      "in a written stream's wait {} ({} pages; {} waits begun; renut_whole_written_backoff, A/B 480); "
