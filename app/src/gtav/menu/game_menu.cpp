@@ -95,7 +95,6 @@ constexpr uint32_t Joaat(std::string_view text, bool fold_case) {
   return h;
 }
 
-// Pause menu screen IDs handled by sub_822D0210 (22 = audio, 23 = display, 24 = controls).
 constexpr uint32_t kRestoreControlsScreen = 24;
 #if REX_PLATFORM_SWITCH
 constexpr bool kGyroRows = true;
