@@ -62,6 +62,8 @@ Two more keys can be added at the top of `gtav.toml`, next to the NRO:
 - `gtav_dynamic_resolution` (false by default): in handheld mode the 3D picture goes down to 768x432 at the lowest while
   the GPU is too slow, and back up to the Resolution row's height. It needs a restart. Not tried on the console yet.
 
+All the speed changes of this branch, and what was checked: [docs/gtav-speed-changes.md](docs/gtav-speed-changes.md).
+
 ## Performance
 
 Handheld, 896x504 (the default), 50% density, FSR 1 Lite, stock clocks (no overclock), archives packed with zstd,
