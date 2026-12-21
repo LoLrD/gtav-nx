@@ -656,6 +656,15 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
       if (!value.empty()) Store32(base, at, uint32_t(std::stoll(value)));
       REXLOG_INFO("[controls] static {} {}[{}] = {}", ThreadName(base, t), id, index, int32_t(Load32(base, at)));
     });
+  } else if (cmd == "timera") {
+    std::string who;
+    uint32_t ms = 0;
+    in >> who >> ms;
+    ForEachScriptThreadObject(base, [&](uint32_t t) {
+      if (ThreadName(base, t) != who) return;
+      Store32(base, t + 28, ms);
+      REXLOG_INFO("[controls] timera {} {} = {} ms", who, Load32(base, t + 4), ms);
+    });
   } else if (cmd == "stacks") {
     LogScriptStacks(base);
   } else if (cmd == "words") {
