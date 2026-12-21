@@ -1,4 +1,5 @@
 #include "gtav_cards.h"
+#include "gtav_changed_vectors.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -258,6 +259,7 @@ constexpr uint32_t kPhysOffset = 0;
 #endif
 
 using gtav::MarkCards;
+using gtav::StoreVectorsIfChanged;
 
 constexpr uint32_t kGuard = 64;
 constexpr uint32_t kMaxChecked = 1u << 20;
@@ -515,17 +517,6 @@ inline uint64_t Load64At(uint8_t* base, uint32_t a) {
 inline void Store64At(uint8_t* base, uint32_t a, uint64_t v) {
   v = __builtin_bswap64(v);
   std::memcpy(Host(base, a), &v, 8);
-}
-
-template <uint32_t Vectors>
-[[gnu::always_inline]] inline bool StoreVectorsIfChanged(uint8_t* to, const uint8_t* from) {
-  uint64_t now[Vectors * 2], next[Vectors * 2], differ = 0;
-  std::memcpy(now, to, sizeof(now));
-  std::memcpy(next, from, sizeof(next));
-  for (uint32_t i = 0; i < Vectors * 2; ++i) differ |= now[i] ^ next[i];
-  if (!differ) return false;
-  std::memcpy(to, next, sizeof(next));
-  return true;
 }
 
 [[gnu::always_inline]] inline uint64_t StoreChangedGroups(uint8_t* to, const uint8_t* from, uint32_t first,
@@ -4347,20 +4338,20 @@ uint32_t MixTarget(uint8_t* base, uint32_t voice, uint32_t route, uint32_t& entr
 
 struct MixPlan {
   bool runnable = true, checkable = true;
-  std::vector<Region> regions;
 };
 
-MixPlan PlanMix(uint8_t* base, uint32_t voice) {
+// 'regions' (the memory the mix writes) is for the check alone; the plan of every voice does not collect it.
+MixPlan PlanMix(uint8_t* base, uint32_t voice, std::vector<Region>* regions = nullptr) {
   MixPlan p;
   const uint32_t src = (Load32(base, voice + 304) << 10) + Load32(base, Load32(base, kMixState + 17488) + 1040);
   const uint32_t buffers = Load32(base, Load32(base, kMixState + 17488) + 1040);
   if ((src & 15) || (buffers & 15) || !Flat(src, 1024)) p.runnable = false;
-  p.regions = {{kMixScratch, 1024}, {voice + 16, 32}, {voice + 64, 256}};
+  if (regions) *regions = {{kMixScratch, 1024}, {voice + 16, 32}, {voice + 64, 256}};
   for (uint32_t r = 0; r < 8; ++r) {
     uint32_t entry = 0;
     const uint32_t target = MixTarget(base, voice, r, entry);
     if (!target) continue;
-    p.regions.push_back({target + 180, 4});
+    if (regions) regions->push_back({target + 180, 4});
     if (!Host(base, target + 200)[0]) p.checkable = false;
     const uint32_t channels = ((Load32(base, entry + 4) >> 3) & 7) + 1;
     const uint32_t n = Load32(base, target + 192) != 1 ? 4 : channels == 1 ? 1 : channels == 2 ? 2 : channels < 6 ? 4 : 6;
@@ -4369,7 +4360,7 @@ MixPlan PlanMix(uint8_t* base, uint32_t voice) {
       if (!Flat(dst, 1024) || (uint64_t(dst) < uint64_t(src) + 1024 && uint64_t(src) < uint64_t(dst) + 1024) ||
           (uint64_t(dst) < uint64_t(kMixScratch) + 1024 && uint64_t(kMixScratch) < uint64_t(dst) + 1024))
         p.runnable = false;
-      p.regions.push_back({dst, 1024});
+      if (regions) regions->push_back({dst, 1024});
     }
   }
   return p;
@@ -4532,7 +4523,9 @@ void NativeMix(PPCContext& ctx, uint8_t* base) {
     const MixPlan plan = PlanMix(base, ctx.r3.u32);
     if (plan.runnable) {
       if (plan.checkable && CheckNow()) [[unlikely]] {
-        Differential(g_mix, ctx, base, __imp__sub_831CAF88, plan.regions, SameResult, MixNative);
+        std::vector<Region> regions;
+        PlanMix(base, ctx.r3.u32, &regions);
+        Differential(g_mix, ctx, base, __imp__sub_831CAF88, regions, SameResult, MixNative);
         return;
       }
       ctx.r3.u64 = Mix831CAF88(ctx, base);
