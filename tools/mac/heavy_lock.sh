@@ -1,5 +1,6 @@
 HEAVY_LOCK_DIR="${HEAVY_LOCK_DIR:-$HOME/work/gtav/heavy.lock}"
 HEAVY_QUEUE_DIR="${HEAVY_QUEUE_DIR:-$HOME/work/gtav/heavy.queue}"
+HEAVY_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 heavy_first_in_queue() {
   local ticket
@@ -34,6 +35,7 @@ heavy_lock() {
   done
   rm -f "$HEAVY_QUEUE_DIR/$ticket"
   printf '%s\npid %s\nsince %s\n' "$1" "$$" "$(date '+%m-%d %H:%M')" > "$HEAVY_LOCK_DIR/owner"
-  export HEAVY_LOCK_HELD=1
-  trap 'rm -rf "$HEAVY_LOCK_DIR"' EXIT
+  export HEAVY_LOCK_HELD=1 HEAVY_JOB="$ticket" PATH="$HEAVY_TOOLS/heavy_docker:$PATH"
+  python3 "$HEAVY_TOOLS/heavy_watch.py" "$$" "$HEAVY_LOCK_DIR" "$ticket" "$1" < /dev/null > /dev/null &
+  trap 'if [ -f "$HEAVY_LOCK_DIR/stall" ]; then cat "$HEAVY_LOCK_DIR/stall" >&2; fi; rm -rf "$HEAVY_LOCK_DIR"' EXIT
 }
