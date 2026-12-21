@@ -16,6 +16,10 @@
 #include <windows.h>
 #include <psapi.h>
 #endif
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <malloc/malloc.h>
+#endif
 #if defined(__SWITCH__)
 #include <malloc.h>
 #include <switch.h>
@@ -72,6 +76,8 @@ struct ProcessMemory {
   bool valid = false;
   uint64_t private_bytes = 0;
   uint64_t resident_bytes = 0;
+  uint64_t malloc_in_use = 0;
+  uint64_t malloc_allocated = 0;
 };
 
 ProcessMemory QueryProcessMemory() {
@@ -100,6 +106,18 @@ ProcessMemory QueryProcessMemory() {
     std::fclose(status);
     memory.valid = memory.resident_bytes != 0;
   }
+#elif defined(__APPLE__)
+  task_vm_info_data_t info{};
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS) {
+    memory.valid = true;
+    memory.private_bytes = info.phys_footprint;
+    memory.resident_bytes = info.resident_size;
+  }
+  malloc_statistics_t stats{};
+  malloc_zone_statistics(nullptr, &stats);
+  memory.malloc_in_use = stats.size_in_use;
+  memory.malloc_allocated = stats.size_allocated;
 #endif
   return memory;
 }
@@ -146,6 +164,10 @@ void MaybeReportMemory() {
             "MB, shared {:.0f}/{:.0f} MB)",
             Mb(process.private_bytes), Mb(process.resident_bytes), gpu.valid ? "used/budget" : "n/a",
             Mb(gpu.local_used), Mb(gpu.local_budget), Mb(gpu.shared_used), Mb(gpu.shared_budget));
+#if defined(__APPLE__)
+  RGPU_INFO("Memory: host malloc {:.0f} MB in use of {:.0f} MB taken by its zones", Mb(process.malloc_in_use),
+            Mb(process.malloc_allocated));
+#endif
 #if defined(__SWITCH__)
   // banjo-nx (2026-10-17): the Switch's malloc heap is fixed (__nx_heap_size, or the loader's), the guest's memory in
   // it: what the process line above cannot show there. (deko3d's memory blocks are in it too: since h10 in the GPU
