@@ -80,9 +80,11 @@ REXCVAR_DEFINE_BOOL(gtav_renut_mac_432, false, "GTAV/Renut",
                     "HUD included. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_mac_docked, false, "GTAV/Renut",
-                    "PC back ends (Vulkan on the Mac): the console's docked mode as the renderer sees it: the 3D image "
-                    "at 1280x720 (1x), the HUD, menus and frames without the game's composite at 1920x1080 (1.5x), as "
-                    "banjo_renut_render_height_docked = 720 and banjo_renut_display_height_docked = 1080 make it. "
+                    "PC back ends (Vulkan on the Mac): the console's docked mode as the renderer sees it: the HUD, menus "
+                    "and frames without the game's composite at 1920x1080 (1.5x), as banjo_renut_display_height_docked "
+                    "= 1080 makes it, and the 3D image at banjo_renut_render_height_docked's scale where the Mac's "
+                    "shaders have it: 720 at 1x, 1080 at 1.5x; above 720 at 4/3 (1707x960) and below at "
+                    "renut_resolution 480p's scale, the nearest the Mac has. The game menu sees the docked mode too. "
                     "Applied from the next frame, so a test script's set docks and undocks while the game runs. false: "
                     "renut_resolution and gtav_renut_mac_432 as before");
 REXCVAR_DEFINE_BOOL(gtav_renut_ui_twin_scene_only, true, "GTAV/Renut",
@@ -931,7 +933,9 @@ void LatchResolutionScaleLocked() {
     g_frames_without_composite = g_composite_seen ? 0 : std::min(g_frames_without_composite + 1, kMenuFrames);
     g_composite_seen = false;
     ui = RenderScale{2};
-    scale = g_frames_without_composite >= kMenuFrames ? ui : RenderScale{};
+    const int32_t height = banjo::renut_gpu::RenderHeightDocked();
+    const RenderScale render{height == 1080 ? 2u : height > 720 ? 7u : height < 720 ? 1u : 0u};
+    scale = g_frames_without_composite >= kMenuFrames ? ui : render;
   } else if (mac_432 && scale != RenderScale{}) {
     g_frames_without_composite = g_composite_seen ? 0 : std::min(g_frames_without_composite + 1, kMenuFrames);
     g_composite_seen = false;
@@ -2165,7 +2169,7 @@ bool ConsoleDocked() {
 #endif
   return docked;
 #else
-  return false;
+  return REXCVAR_GET(gtav_renut_mac_docked);
 #endif
 }
 
