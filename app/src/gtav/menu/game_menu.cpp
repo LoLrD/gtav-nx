@@ -1,5 +1,6 @@
 #include "game_menu.h"
 
+#include "../gtav_hud_scale.h"
 #include "../gtav_settings.h"
 #include "menu_xml.h"
 #include "rpf.h"
@@ -47,6 +48,8 @@ REXCVAR_DECLARE(bool, gtav_full_details);
 REXCVAR_DECLARE(double, gtav_shadow_cascade_scale);
 REXCVAR_DECLARE(std::string, renut_aa_handheld);
 REXCVAR_DECLARE(std::string, renut_aa_docked);
+REXCVAR_DECLARE(double, gtav_radar_scale);
+REXCVAR_DECLARE(double, gtav_subtitle_scale);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
@@ -109,7 +112,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 25> kLabels = {{
+constexpr std::array<Label, 30> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -135,6 +138,11 @@ constexpr std::array<Label, 25> kLabels = {{
     MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
     MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)"),
     MakeLabel("GTAVNX_RUMBLE_STR", "Rumble strength", "Сила вибрации"),
+    MakeLabel("GTAVNX_RADAR", "Radar size", "Размер радара"),
+    MakeLabel("GTAVNX_RADAR_0", "Normal", "Обычный"),
+    MakeLabel("GTAVNX_RADAR_1", "Large", "Крупный"),
+    MakeLabel("GTAVNX_RADAR_2", "Extra Large", "Очень крупный"),
+    MakeLabel("GTAVNX_SUBSIZE", "Subtitle size", "Размер субтитров"),
 }};
 
 std::filesystem::path g_game_root;
@@ -143,6 +151,9 @@ std::atomic<bool> g_installed{false};
 std::mutex g_sync_mutex;
 RowValues g_shown{};
 std::array<uint32_t, kMenuRows.size()> g_pref_index{};
+uint32_t g_sentinel_index = 0;
+bool g_shown_valid = false;
+constexpr uint32_t kSentinelValue = 0x5A5A;
 std::mutex g_labels_mutex;
 std::array<std::array<uint32_t, 2>, kLabels.size()> g_label_guest{};
 
@@ -169,6 +180,8 @@ Cvars ReadCvars() {
   c.aa_mode = AaIndex(REXCVAR_GET(renut_aa_handheld));
   c.draw_distance = REXCVAR_GET(gtav_lod_scale);
   c.full_details = REXCVAR_GET(gtav_full_details);
+  c.radar_scale = REXCVAR_GET(gtav_radar_scale);
+  c.subtitle_scale = REXCVAR_GET(gtav_subtitle_scale);
 #if REX_PLATFORM_SWITCH
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
@@ -194,6 +207,8 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_lod_scale, c.draw_distance);
   REXCVAR_SET(gtav_shadow_cascade_scale, c.draw_distance);
   REXCVAR_SET(gtav_full_details, c.full_details != 0);
+  REXCVAR_SET(gtav_radar_scale, c.radar_scale);
+  REXCVAR_SET(gtav_subtitle_scale, c.subtitle_scale);
 #if REX_PLATFORM_SWITCH
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
@@ -244,6 +259,12 @@ bool FindPreferences() {
     }
     g_pref_index[row] = *index;
   }
+  const std::optional<uint32_t> sentinel = PreferenceIndex(names, "PREF_SIXAXIS_AFTERTOUCH");
+  if (!sentinel) {
+    REXLOG_WARN("[menu] the game does not know PREF_SIXAXIS_AFTERTOUCH: the game's pause menu is left as it is");
+    return false;
+  }
+  g_sentinel_index = *sentinel;
   return true;
 }
 
@@ -390,6 +411,8 @@ void ShowRows(uint8_t* prefs, const Cvars& cvars) {
 #if REX_PLATFORM_SWITCH
   StoreBe32(prefs + 4 * kPrefVibration, cvars.rumble_strength > 0 ? 1u : 0u);
 #endif
+  StoreBe32(prefs + 4 * g_sentinel_index, kSentinelValue);
+  g_shown_valid = true;
 }
 
 void RestoreGyroDefaults(uint8_t* base) {
@@ -409,21 +432,26 @@ void SyncPreferences(uint8_t* base) {
   std::lock_guard lock(g_sync_mutex);
   uint8_t* prefs = base + kPreferences;
   Cvars cvars = ReadCvars();
-  if (base[kPauseFlags[0]] || base[kPauseFlags[1]]) {
-    RowValues now;
-    for (size_t row = 0; row < now.size(); ++row) now[row] = int(Be32(prefs + 4 * g_pref_index[row]));
-    const int changed = ChangedRow(g_shown, now);
-    if (changed < 0 && now == g_shown) return;
-    if (changed < 0) {
-      REXLOG_INFO("[menu] the game rewrote several port rows at once: the port settings are kept");
+  if (g_shown_valid && (base[kPauseFlags[0]] || base[kPauseFlags[1]])) {
+    if (Be32(prefs + 4 * g_sentinel_index) != kSentinelValue) {
+      REXLOG_INFO("[menu] the game reloaded profile preferences: the port settings are kept");
     } else {
-      FromPref(changed, now[size_t(changed)], cvars);
-      WriteCvars(cvars);
-      settings::Save();
-      REXLOG_INFO("[menu] {} = {}", kMenuRows[size_t(changed)].label, now[size_t(changed)]);
+      RowValues now;
+      for (size_t row = 0; row < now.size(); ++row) now[row] = int(Be32(prefs + 4 * g_pref_index[row]));
+      const int changed = ChangedRow(g_shown, now);
+      if (changed < 0 && now == g_shown) return;
+      if (changed < 0) {
+        REXLOG_INFO("[menu] the game rewrote several port rows at once: the port settings are kept");
+      } else {
+        FromPref(changed, now[size_t(changed)], cvars);
+        WriteCvars(cvars);
+        settings::Save();
+        REXLOG_INFO("[menu] {} = {}", kMenuRows[size_t(changed)].label, now[size_t(changed)]);
+      }
     }
   }
   ShowRows(prefs, cvars);
+  hud::ApplyRadarScale(base);
 }
 
 void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
