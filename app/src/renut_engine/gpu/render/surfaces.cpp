@@ -100,12 +100,6 @@ REXCVAR_DEFINE_BOOL(gtav_renut_ui_twin_scene_only, true, "GTAV/Renut",
                     "moved the HUD's one UI depth target to the minimap's depth and back to the scene's, each made "
                     "again every frame. false: every target at the 3D image's scale, as before. Applied from the "
                     "next frame");
-REXCVAR_DEFINE_BOOL(gtav_renut_dock_drop_old_set, true, "GTAV/Renut",
-                    "A dock or an undock does not keep the other mode's 3D targets as the 3D's previous set for "
-                    "sasrt_retire_idle_targets_frames (10 s): they go after sasrt_retire_stale_frames unused, so both "
-                    "modes' sets are not in memory together (docked at 1080 lines the two are 4.6 times the handheld "
-                    "504's). false: kept, as before. Read at start")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // ssasr-nx (2026-11-26, batch 4 #17): CaptureStackHeaders latches it (banjo_renut_tuning.cpp defines it).
 REXCVAR_DECLARE(bool, blur_renut_stack_surface_headers);  // banjo_renut_tuning.cpp
@@ -781,11 +775,7 @@ void LatchResolutionScaleLocked() {
   // key has it), the old ones retired as idle targets are.
   // Port 540: the console's mode once a frame, before the level (which may be per mode): a dock or an undock then
   // changes the level at this frame, and the MSAA targets are made anew as for a menu change.
-  const bool docked_now = ConsoleDocked();
-  static bool docked_before = docked_now;
-  const bool docked_changed = docked_now != docked_before;
-  docked_before = docked_now;
-  banjo::renut_gpu::NoteConsoleMode(docked_now);
+  banjo::renut_gpu::NoteConsoleMode(ConsoleDocked());
   g_ui_twin_scene_only = REXCVAR_GET(gtav_renut_ui_twin_scene_only);
   if (const uint32_t level = banjo::renut_gpu::MsaaLevel(); level != g_msaa_latched) {
     if (g_msaa_latched != 0)
@@ -816,7 +806,7 @@ void LatchResolutionScaleLocked() {
   // docked docked) for the HUD and the swapchain, banjo_renut_render_height_handheld / _docked for the 3D image of
   // gameplay frames (those with the final composite within the last kMenuFrames frames). renut_resolution is not taken.
   if (IsDeko3D()) {
-    const bool docked = docked_now;
+    const bool docked = ConsoleDocked();
     const int32_t display = docked ? banjo::renut_gpu::DisplayHeightDocked() : 720;
     const int32_t render =
         docked ? banjo::renut_gpu::RenderHeightDocked() : banjo::renut_gpu::RenderHeightHandheld();
@@ -1035,9 +1025,8 @@ void LatchResolutionScaleLocked() {
   if (!g_resolution_latched || scale != g_resolution_scale) {
     RGPU_INFO("Render resolution {}x{} ({:.3g}x)", scale.Size(GuestScreenWidth()), scale.Size(720),
               scale.Factor());
-    static const bool drop_old_set = REXCVAR_GET(gtav_renut_dock_drop_old_set);
-    if (g_resolution_latched)  // sasrt-nx (2026-11-09 night; port 58)
-      g_prev_resolution_scale = docked_changed && drop_old_set ? scale : g_resolution_scale;
+    if (g_resolution_latched)
+      g_prev_resolution_scale = g_resolution_scale;  // sasrt-nx (2026-11-09 night; port 58)
     g_resolution_scale = scale;
     ++g_surface_epoch;
     g_resolution_latched = true;
