@@ -8,7 +8,6 @@
 #include <rex/logging.h>
 #include <rex/hook.h>
 
-#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -34,10 +33,11 @@ REXCVAR_DEFINE_DOUBLE(gtav_shadow_cascade_scale, 1.0, "GTAV",
                       "the game, off); set back to 1 for a cutscene");
 
 REXCVAR_DEFINE_BOOL(gtav_scope_full_distance, true, "GTAV",
-                    "With gtav_lod_scale below 1: through a first-person weapon scope (IS_FIRST_PERSON_AIM_CAM_ACTIVE, "
-                    "the sniper rifles) OVERRIDE_LODSCALE_THIS_FRAME gets the game's own scale for the zoom, "
-                    "max(1, tan 22.5 / tan(GET_FINAL_RENDERED_CAM_FOV / 2)), as with the full draw distance. Every "
-                    "frame, so the game's 10 s blend back after an override does not start. Shadows stay as they are");
+                    "With gtav_lod_scale below 1: through a zoomed first-person weapon scope "
+                    "(IS_FIRST_PERSON_AIM_CAM_ACTIVE, the sniper rifles) OVERRIDE_LODSCALE_THIS_FRAME gets the game's "
+                    "own scale for the zoom, tan 22.5 / tan(GET_FINAL_RENDERED_CAM_FOV / 2), as with the full draw "
+                    "distance, while it is above 1; the scope's widest view keeps gtav_lod_scale. Every frame, so the "
+                    "game's 10 s blend back after an override does not start. Shadows stay as they are");
 
 REX_EXTERN(sub_82CE6270);
 REX_EXTERN(sub_82CE6280);
@@ -65,7 +65,7 @@ bool ScopeActive(PPCContext& ctx, uint8_t* base) { return script::Call(ctx, base
 float GameZoom(PPCContext& ctx, uint8_t* base) {
   const float fov = std::bit_cast<float>(script::Call(ctx, base, sub_82C77388, {}));
   const float half = fov * kDegreesToRadians * 0.5f;
-  return std::max(1.0f, kGameZoomTan / float(std::tan(double(half))));
+  return kGameZoomTan / float(std::tan(double(half)));
 }
 
 }  // namespace
@@ -122,8 +122,10 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("[draw-distance] LOD scale {}, cascade bounds scale {}", lod, cascade);
   logged_lod = lod;
   NoteDrawDistance(lod < 1.0f);
-  const bool scope = lod < 1.0f && REXCVAR_GET(gtav_scope_full_distance) && ScopeActive(ctx, base);
-  if (scope) lod = GameZoom(ctx, base);
+  const bool in_scope = lod < 1.0f && REXCVAR_GET(gtav_scope_full_distance) && ScopeActive(ctx, base);
+  const float zoom = in_scope ? GameZoom(ctx, base) : 1.0f;
+  const bool scope = zoom > 1.0f;
+  if (scope) lod = zoom;
   if (scope != logged_scope) REXLOG_INFO("[draw-distance] scope {}: LOD scale {}", scope ? "on" : "off", lod);
   logged_scope = scope;
   if (lod != 1.0f || scope) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
