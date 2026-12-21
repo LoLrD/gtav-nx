@@ -1,0 +1,53 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+tp -50 -1780 31 135
+settle 30
+wait 5
+mark roof_1080
+wait 30
+set banjo_renut_render_height_docked 900
+mark roof_900
+wait 30
+set banjo_renut_render_height_docked 720
+mark roof_720
+wait 30
+set banjo_renut_render_height_docked 1080
+tp 195 -933 31
+wait 10
+settle 30
+vehicle BLISTA
+wait 2
+autodrive -1600 -1000 13 18
+wait 5
+mark drive_1080
+wait 40
+set banjo_renut_render_height_docked 900
+mark drive_900
+wait 40
+set banjo_renut_render_height_docked 720
+mark drive_720
+wait 40
+set banjo_renut_render_height_docked 1080
+tp -1850 -1230 13 230
+settle 30
+mark undock1
+wait 40
+tp -50 -1780 31 135
+settle 30
+mark dock1
+wait 40
+tp -1850 -1230 13 230
+settle 30
+mark undock2
+wait 40
+tp -50 -1780 31 135
+settle 30
+mark dock2
+wait 40
+mark end
