@@ -23,13 +23,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ON = os.environ.get('RENUT_PGO_COLD_COPIES', '1') != '0'
 
 
+# banjo-nx (2026-12-19): a copy of a named function (N&B's code keeps names: n_rex_MainFrameLoop_8220B5E8.h) is the
+# generated function of that name; n_<ADDRESS>.h is sub_<ADDRESS>'s, as before.
+def CopyName(path):
+    stem = os.path.splitext(os.path.basename(path))[0][2:]
+    return 'sub_' + stem if re.fullmatch(r'[0-9A-F]{8}', stem) else stem
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
     ap.add_argument('--pgo', default=os.path.join(ROOT, 'pgo-inplace'))
     a = ap.parse_args()
     hot = os.path.join(a.gen, 'hot')
-    copies = sorted('sub_' + re.search(r'n_([0-9A-F]{8})\.h$', f).group(1) for f in glob.glob(os.path.join(hot, 'n_*.h')))
+    copies = sorted(CopyName(f) for f in glob.glob(os.path.join(hot, 'n_*.h')))
     cold, why = [], 'no copies'
     if copies and ON and os.path.isdir(a.pgo) and glob.glob(os.path.join(a.pgo, '*.gcda')):
         act, matched, _ = pgo_activity.activity(a.pgo, a.gen)

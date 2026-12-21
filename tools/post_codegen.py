@@ -404,10 +404,10 @@ def main():
     # 80(r1); its PC self-check, RexCallFwdMismatch, found 4,650 wrong forwards at start-up). Beautiful Katamari calls
     # only __savevmx / __restvmx by name and none of its 520 forwards crosses one, but the rule is general.
     # Port 976 (2026-12-19): call_reloads.py now sees every call (named functions summarised, unknown names and named hooks
-    # as ALL; RENUT_CALL_RELOADS_NAMED). Katamari's output is byte-identical; N&B's strtol forwards are gone. It stays off
-    # here until a game with named functions shows 0 differences in its PC self-check (REX_STACK_FWD_VERIFY).
-    # SSASR_CALL_RELOADS=1: run.
-    if os.environ.get('SSASR_CALL_RELOADS', '0') == '1':
+    # as ALL; RENUT_CALL_RELOADS_NAMED). Katamari's output is byte-identical; N&B's strtol forwards are gone.
+    # Port 977 (2026-12-19, the user: "Turn it on by default with the fix"): ON by default again, with port 976's tool.
+    # SSASR_CALL_RELOADS=0: not run.
+    if os.environ.get('SSASR_CALL_RELOADS', '1') != '0':
         run(tool('call_reloads.py'), '--gen', gen)
     if not scratch:
         # sasrt-nx (2026-11-12, its calling-convention stages 1-1d; port 121): whole-program liveness with the vector

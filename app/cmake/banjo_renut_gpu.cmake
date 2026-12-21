@@ -90,7 +90,9 @@ if(REXGLUE_PLATFORM_SWITCH)
                                 "tools/renut_switch_shader_cache.py (Renut's XenosRecomp runs on the host)")
         endif()
         target_sources(${TARGET} PRIVATE "${BANJO_RENUT_SHADER_CACHE_CPP}")
-        set_source_files_properties("${BANJO_RENUT_SHADER_CACHE_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        # Port 981: its .incbin names the SPIR-V blob relative to app/ (tools/renut_switch_shader_cache.py).
+        set_source_files_properties("${BANJO_RENUT_SHADER_CACHE_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+                                    COMPILE_OPTIONS "-Wa,-I${CMAKE_SOURCE_DIR}")
     endfunction()
 else()
     option(BANJO_DEKO3D_HOST_SHADERS_HOST "Also make the deko3d host shader blobs, for a Switch build's BANJO_PREBUILT_HOST_SHADERS" OFF)
@@ -129,7 +131,9 @@ if(REXGLUE_PLATFORM_SWITCH)
     target_sources(banjo_renut_gpu PRIVATE "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_deko3d.cpp")
     if(EXISTS "${BANJO_DEKO3D_GLSL_CPP}")
         target_sources(banjo_renut_gpu PRIVATE "${BANJO_DEKO3D_GLSL_CPP}")
-        set_source_files_properties("${BANJO_DEKO3D_GLSL_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        # Port 981: its .incbin names deko3d_glsl.bin relative to app/ (tools/deko3d_shader_package.py).
+        set_source_files_properties("${BANJO_DEKO3D_GLSL_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+                                    COMPILE_OPTIONS "-Wa,-I${CMAKE_SOURCE_DIR}")
     elseif(BANJO_RENUT_RELEASE_SHADERS)
         message(STATUS "banjo: no GLSL package in the NRO (BANJO_RENUT_RELEASE_SHADERS): deko3d_glsl.bin beside it")
     else()

@@ -74,6 +74,14 @@ REXCVAR_DEFINE_BOOL(kernel_suspend_counts_exact, true, "Kernel",
                     "the base's 8-bit count wrapped to 0), NtSuspendThread writes the count only when it succeeds, and "
                     "KeResumeThread returns the previous count, not a status. false: as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(kernel_suspend_counts_signed, true, "Kernel",
+                    "Port 978 (rr6-nx's sync, 2026-12-19; with kernel_suspend_counts_exact): the 8-bit suspend count read "
+                    "as signed. On Windows a resume of a running thread takes the count below 0 (255 = -1: a resume "
+                    "waiting); a suspend from there is allowed and stops the thread only when the count becomes positive, "
+                    "and a resume wakes the host thread only when the count was positive. Before, the count stuck at 127 "
+                    "or 255 and a worker resumed by itself slept for good (Ridge Racer 6's PC 'Now Loading' hang, about "
+                    "one run in four). The Switch's counts never go below 0. false: port 579 as taken")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(kernel_release_counts_exact, true, "Kernel",
                     "Port 579 (upstream f668146): NtReleaseSemaphore writes the previous count only when it succeeds, and "
                     "NtCancelTimer writes its state as the one byte the caller gave (the base wrote 4 bytes, 3 of them "

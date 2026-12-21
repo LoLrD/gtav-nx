@@ -14668,6 +14668,10 @@ bool SsasrSizeRoundTripOn_slow_() {
 // 1,905 of SSASR's pixel shaders) subtracts the draw's pixel origin (pixel_origin: a draw predicated to one tile has the
 // tile's corner), (0, 0) for every other draw. Constant 1378 = 1 says so (tools/deko3d_glsl_opt.py pass porigin): x -
 // 0.0 is x for every x, so the subtractions go. About one instruction a variant that reads it.
+// Port 979 (banjo-nx's sync, 2026-12-19): a game that draws in predicated tiles has the tile's corner as the origin for every
+// tile but the first, and tools/deko3d_variant_cache.py gives a pipeline list made before version 8 (no pixel origin words)
+// every pixel variant with 1378 = 1: N&B's first Ryujinx minute missed 599 variants, 590 of them by 1378 alone. Such a game
+// turns this key off in its toml and makes its cache with --drop 1378 (or from a version 8 list).
 REXCVAR_DEFINE_BOOL(ssasr_gpu_pixel_origin_spec, true, "SSASR/GPU",
                     "deko3d renderer: a draw's pixel origin known (0, 0) in its pixel shader (constant 1378; same "
                     "pixels, A/B 313). false: read at run time")
