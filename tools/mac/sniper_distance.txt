@@ -1,0 +1,339 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+words 8200E700
+native 82D5C0C8 2 0x05FC3C11 9999 0 1
+native 82D5C080 2 0x05FC3C11 0
+native 82D572C0 0x05FC3C11
+native 82D572C0 0x0C472FE2
+native 82D572C0 0xC734385A
+go 1397 2924 60 315
+wait 3
+settle 20
+pos
+native 82D5BFD0 2 0x05FC3C11 1
+native 82D57A40 2
+wait 5
+mark a_idle
+native 82CF1510
+wait 20
+mark a_scope
+native 82D13508 0 1
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+clip a_scope_1s 1
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+clip a_scope_11s 1
+wait 10
+mark a_exit
+native 82D13508 0 0
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+wait 17
+mark a_reenter
+native 82D13508 0 1
+wait 3
+native 82D13508 0 0
+wait 2
+native 82D13508 0 1
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82D13508 0 0
+wait 8
+set gtav_scope_full_distance false
+mark b_idle
+native 82CF1510
+wait 20
+mark b_scope
+native 82D13508 0 1
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+clip b_scope_1s 1
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+clip b_scope_11s 1
+wait 10
+mark b_exit
+native 82D13508 0 0
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+wait 17
+set gtav_scope_full_distance true
+set gtav_lod_scale 1.0
+set gtav_shadow_cascade_scale 1.0
+mark c_idle
+native 82CF1510
+wait 20
+mark c_scope
+native 82D13508 0 1
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+clip c_scope_1s 1
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+clip c_scope_11s 1
+wait 10
+mark c_exit
+native 82D13508 0 0
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+wait 0.5
+native 82CF1510
+native 82C770B0
+native 82C77388
+wait 0.5
+native 82CF1510
+wait 0.5
+wait 17
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 0.75
+weapon
+wait 3
+mark d_carbine
+native 82D13508 0 1
+wait 2
+native 82C770B0
+native 82C8FF98
+native 82CF1510
+wait 3
+native 82C770B0
+native 82CF1510
+native 82D13508 0 0
+wait 3
+time 22
+native 82D5BFD0 2 0x05FC3C11 1
+wait 8
+mark e_night_on
+native 82D13508 0 1
+wait 3
+native 82CF1510
+clip e_night_on 1
+wait 2
+native 82D13508 0 0
+wait 3
+set gtav_scope_full_distance false
+mark e_night_off
+native 82D13508 0 1
+wait 3
+native 82CF1510
+clip e_night_off 1
+wait 2
+native 82D13508 0 0
+set gtav_scope_full_distance true
+wait 3
+mark end
+quit
