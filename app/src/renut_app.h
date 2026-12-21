@@ -40,6 +40,7 @@
 #include "gtav/gtav_settings.h"
 #include "gtav/menu/game_menu.h"
 #include "gtav/gtav_cheat_menu.h"
+#include "gtav/gtav_hang_watch.h"
 #include "gtav/menu/switch_buttons.h"
 namespace blur::small_alloc {
 void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur_small_alloc.cpp, after setup
@@ -310,6 +311,7 @@ public:
         banjo::pc_profiler::Start();
         // Switch: per-thread CPU accounting, the optional sampler and the stall watchdog.
         banjo::profiler::Start();
+        gtav::hang_watch::Start();
         // PNG captures of the game image for testing (nfsmw_captura_cada_s = N seconds; 0 = off). Taken from
         // the presenter, so no overlay or window can cover them.
 #if BANJO_RENUT_RENDERER

@@ -392,6 +392,10 @@ option(RENUT_GUEST_CAS_FIXED "Guest compare-and-swap: the relaxed form fixed (no
 if(NOT RENUT_GUEST_CAS_FIXED)
     add_compile_definitions(REX_GUEST_CAS_RUNTIME_SWITCH)
 endif()
+option(RENUT_GUEST_CAS_ORDERED "Guest compare-and-swap: sequentially consistent, with dmb ish after it while banjo_cpu_guest_cas_no_barrier is false; no interlocked pairs. OFF: the relaxed form, under which the game's wake-ups are lost on ARM and its threads stop" ON)
+if(RENUT_GUEST_CAS_ORDERED)
+    add_compile_definitions(REX_GUEST_CAS_SEQ_CST)
+endif()
 option(RENUT_GUEST_FENCES_FIXED "Guest fences: the split forms fixed (no run-time test)" ON)
 if(NOT RENUT_GUEST_FENCES_FIXED)
     add_compile_definitions(REX_GUEST_FENCES_RUNTIME_SWITCH)
@@ -548,6 +552,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_traversal_polls.cpp
     src/gtav/gtav_work_budgets.cpp
     src/gtav/gtav_sound_pool_watch.cpp
+    src/gtav/gtav_hang_watch.cpp
     src/gtav/gtav_crash_guards.cpp
     src/gtav/gtav_settings.cpp
     src/gtav/gtav_thread_roles.cpp
