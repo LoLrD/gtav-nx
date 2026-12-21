@@ -1,0 +1,50 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+set gtav_adaptive 0
+tp 229.5 -980.5 29.5 352
+wait 20
+settle 30
+vehicle BLISTA
+wait 12
+autodrive -1600 -1000 13 18
+mark adaptive_off1
+wait 120
+mark adaptive_off1_end
+set gtav_adaptive 3
+tp 229.5 -980.5 29.5 352
+wait 20
+settle 30
+vehicle BLISTA
+wait 12
+autodrive -1600 -1000 13 18
+mark adaptive_on1
+wait 120
+mark adaptive_on1_end
+set gtav_adaptive 3
+tp 229.5 -980.5 29.5 352
+wait 20
+settle 30
+vehicle BLISTA
+wait 12
+autodrive -1600 -1000 13 18
+mark adaptive_on2
+wait 120
+mark adaptive_on2_end
+set gtav_adaptive 0
+tp 229.5 -980.5 29.5 352
+wait 20
+settle 30
+vehicle BLISTA
+wait 12
+autodrive -1600 -1000 13 18
+mark adaptive_off2
+wait 120
+mark adaptive_off2_end
+quit

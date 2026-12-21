@@ -1,3 +1,4 @@
+#include "gtav_adaptive.h"
 #include "gtav_gyro.h"
 #include "gtav_thread_roles.h"
 #include "gtav_work_budgets.h"
@@ -23,6 +24,7 @@ REX_EXTERN(__imp__sub_827B5878);
 REX_HOOK_RAW(sub_827B5878) {
   if (REXCVAR_GET(gtav_audio_unsync_at_30)) base[kAudioSyncTimedOut] = 1;
   gtav::NextFrame();
+  gtav::adaptive::Frame(base);
   gtav::menu::SyncPreferences(base);
   gtav::TickThreadRoles();
 #if REX_PLATFORM_SWITCH

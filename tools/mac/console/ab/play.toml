@@ -8,3 +8,4 @@ switch_perf_count_calls = false
 banjo_renut_draw_counts = false
 gtav_settings_file = true
 gtav_diag_scene = true
+gtav_adaptive = 3

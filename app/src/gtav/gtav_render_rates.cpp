@@ -1,3 +1,5 @@
+#include "gtav_adaptive.h"
+#include "gtav_adaptive_rule.h"
 #include "gtav_cards.h"
 #include "gtav_cutscene.h"
 #include "gtav_work_budgets.h"
@@ -53,6 +55,10 @@ bool SkipThisFrame(int32_t every, uint32_t phase, uint32_t& age) {
   const uint32_t n = uint32_t(every);
   if (gtav::FrameIndex() % n == phase % n) return false;
   return ++age < 2 * n;
+}
+
+int32_t RateNow(int32_t configured) {
+  return REXCVAR_GET(gtav_full_details) ? 1 : gtav::adaptive::Every(configured, gtav::adaptive::Level());
 }
 
 float LoadBeF32(const uint8_t* p) {
@@ -133,7 +139,7 @@ void MaybeLogStats() {
 }
 
 REX_HOOK_RAW(sub_82748ED8) {
-  const int32_t every = REXCVAR_GET(gtav_full_details) ? 1 : REXCVAR_GET(gtav_shadow_cascade3_every);
+  const int32_t every = RateNow(REXCVAR_GET(gtav_shadow_cascade3_every));
   if (every <= 1) {
     g_c3_valid = false;
     __imp__sub_82748ED8(ctx, base);
@@ -186,7 +192,7 @@ REX_HOOK_RAW(sub_82748ED8) {
 }
 
 REX_HOOK_RAW(sub_82751A40) {
-  const int32_t every = REXCVAR_GET(gtav_full_details) ? 1 : REXCVAR_GET(gtav_reflection_every);
+  const int32_t every = RateNow(REXCVAR_GET(gtav_reflection_every));
   if (every <= 1) {
     g_refl_primed = false;
     t_skip_reflection = false;

@@ -1,5 +1,7 @@
 #include "gtav_work_budgets.h"
 
+#include "gtav_adaptive.h"
+#include "gtav_adaptive_rule.h"
 #include "gtav_cutscene.h"
 #include "gtav_script_call.h"
 
@@ -72,7 +74,7 @@ bool g_reduced_distance = false;
 uint32_t Share(uint32_t value, int32_t percent) { return std::max(1u, (value * uint32_t(percent) + 50u) / 100u); }
 
 void ApplyPeds(uint8_t* base, bool cutscene) {
-  const int32_t key = cutscene ? 0 : REXCVAR_GET(gtav_ped_full_updates);
+  const int32_t key = cutscene ? 0 : adaptive::PedUpdates(REXCVAR_GET(gtav_ped_full_updates), adaptive::Level());
   const uint32_t want = script::F(key > 0 ? float(key) : kGamePedLimit);
   if (Load32(base, kPedUpdateLimit) != want) Store32(base, kPedUpdateLimit, want);
 }
@@ -161,7 +163,8 @@ uint64_t FrameIndex() { return g_frame.load(std::memory_order_relaxed); }
 
 REX_HOOK_RAW(sub_82D850E8) {
   __imp__sub_82D850E8(ctx, base);
-  const int32_t percent = REXCVAR_GET(gtav_vehicle_budget_percent);
+  const int32_t percent =
+      gtav::adaptive::VehicleBudget(REXCVAR_GET(gtav_vehicle_budget_percent), gtav::adaptive::Level());
   if (percent >= 100 || gtav::CutscenePlaying(base)) return;
   for (int i = 0; i < 3; ++i)
     if (gtav::Load32(base, gtav::kVehicleBudgets[i]) != gtav::kGameVehicleBudgets[i]) return;

@@ -53,6 +53,15 @@ cheat codes and a few more, refused during missions just as the game refuses its
   aside as he is, with his clothes and weapons, and comes back by itself before a mission, a save, an arrest or a
   death, or with "Back to the hero".
 
+Two more keys can be added at the top of `gtav.toml`, next to the NRO:
+
+- `gtav_adaptive` (3 by default, 0 = off): while the game misses 30 fps, the far shadows and the reflections update less
+  often, fewer distant people and cars get full updates, then the draw distance and the density go down; all of it comes
+  back once the game holds 30. A setting at the Xbox 360's own value (100% density, full draw distance, world details)
+  is not touched. Not measured on the console yet.
+- `gtav_dynamic_resolution` (false by default): in handheld mode the 3D picture goes down to 768x432 at the lowest while
+  the GPU is too slow, and back up to the Resolution row's height. It needs a restart. Not tried on the console yet.
+
 ## Performance
 
 Handheld, 896x504 (the default), 50% density, FSR 1 Lite, stock clocks (no overclock), archives packed with zstd,

@@ -1,5 +1,7 @@
 #include "gtav_density.h"
 
+#include "gtav_adaptive.h"
+#include "gtav_adaptive_rule.h"
 #include "gtav_cutscene.h"
 #include "gtav_script_call.h"
 #include "gtav_work_budgets.h"
@@ -52,7 +54,7 @@ void ApplyDensity(PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("[density] pedestrians and cars at {} %", percent);
   }
   if (percent >= 100) return;
-  const uint32_t d = script::F(float(percent) / 100.0f);
+  const uint32_t d = script::F(float(adaptive::Density(percent, adaptive::Level())) / 100.0f);
   script::Call(ctx, base, sub_82CE6270, {d});
   script::Call(ctx, base, sub_82CE6280, {d, d});
   script::Call(ctx, base, sub_82D315C0, {d});
@@ -83,7 +85,7 @@ void ApplyAmbientTraffic(PPCContext& ctx, uint8_t* base) {
 }
 
 void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
-  static float applied_cascade = 1.0f, logged_lod = 1.0f;
+  static float applied_cascade = 1.0f, logged_lod = 1.0f, logged_cascade = 1.0f;
   float lod = float(REXCVAR_GET(gtav_lod_scale));
   float cascade = float(REXCVAR_GET(gtav_shadow_cascade_scale));
   if (lod == 1.0f && cascade == 1.0f && applied_cascade == 1.0f && logged_lod == 1.0f) return;
@@ -91,10 +93,13 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
     lod = 1.0f;
     cascade = 1.0f;
   }
-  if (lod != logged_lod || cascade != applied_cascade)
+  if (lod != logged_lod || cascade != logged_cascade)
     REXLOG_INFO("[draw-distance] LOD scale {}, cascade bounds scale {}", lod, cascade);
   logged_lod = lod;
+  logged_cascade = cascade;
   NoteDrawDistance(lod < 1.0f);
+  if (lod < 1.0f) lod *= adaptive::DistanceFactor();
+  if (cascade < 1.0f) cascade *= adaptive::DistanceFactor();
   if (lod != 1.0f) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
   if (cascade != 1.0f || applied_cascade != 1.0f) script::Call(ctx, base, sub_82C7D360, {script::F(cascade)});
   applied_cascade = cascade;

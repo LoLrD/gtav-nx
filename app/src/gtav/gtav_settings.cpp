@@ -20,7 +20,16 @@ REXCVAR_DEFINE_INT32(gtav_resolution, 504, "GTAV",
                      "(1024x576), 648 (1152x648) or 720 (1280x720). Applied when the game starts: it sets "
                      "banjo_renut_render_height_handheld")
     .range(432, 720);
+REXCVAR_DEFINE_BOOL(gtav_dynamic_resolution, false, "GTAV",
+                    "Handheld mode: lower the 3D picture's height down to gtav_dynamic_resolution_low while the GPU "
+                    "takes longer than banjo_renut_dynamic_gpu_ms a frame; gtav_resolution is the highest. Applied "
+                    "when the game starts");
+REXCVAR_DEFINE_INT32(gtav_dynamic_resolution_low, 432, "GTAV",
+                     "gtav_dynamic_resolution: the lowest height of the 3D picture, in lines (a multiple of 9)")
+    .range(360, 720);
 REXCVAR_DECLARE(int32_t, gtav_density);
+REXCVAR_DECLARE(int32_t, banjo_renut_dynamic_handheld_high);
+REXCVAR_DECLARE(int32_t, banjo_renut_dynamic_handheld_low);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_handheld);
 
 namespace gtav::settings {
@@ -65,6 +74,13 @@ void Save() {
 void Load() {
   if (REXCVAR_GET(gtav_settings_file)) Read();
   REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_resolution));
+  if (REXCVAR_GET(gtav_dynamic_resolution) && REXCVAR_GET(gtav_dynamic_resolution_low) < REXCVAR_GET(gtav_resolution)) {
+    REXCVAR_SET(banjo_renut_dynamic_handheld_low, REXCVAR_GET(gtav_dynamic_resolution_low));
+    REXCVAR_SET(banjo_renut_dynamic_handheld_high, REXCVAR_GET(gtav_resolution));
+    rex::cvar::SetFlagByName("banjo_renut_dynamic_resolution_handheld", "true");
+    REXLOG_INFO("[settings] dynamic resolution in handheld mode: {} to {} lines",
+                REXCVAR_GET(gtav_dynamic_resolution_low), REXCVAR_GET(gtav_resolution));
+  }
   REXLOG_INFO("[settings] 3D picture {} lines in handheld mode, population density {} %", REXCVAR_GET(gtav_resolution),
               REXCVAR_GET(gtav_density));
 }
