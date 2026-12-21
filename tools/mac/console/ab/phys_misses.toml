@@ -1,0 +1,3 @@
+switch_profile_stacks = true
+switch_profile_stacks_thread = "Main"
+switch_profile_addresses = true
