@@ -42,6 +42,7 @@ REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
 REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
 void BlurSetFrameCapLive(int fps);
+REXCVAR_DECLARE(int32_t, input_rumble_strength);
 #endif
 
 namespace gtav::menu {
@@ -57,6 +58,9 @@ constexpr uint32_t kPreferences = 0x839F6138;
 constexpr uint32_t kPreferenceCount = 59;
 constexpr uint32_t kPreferenceNames = 0x838D5B88;
 constexpr uint32_t kPreferenceNameCount = 64;
+#if REX_PLATFORM_SWITCH
+constexpr int kPrefVibration = 1;
+#endif
 constexpr int kPrefLanguage = 28;
 constexpr int kLanguageRussian = 7;
 constexpr uint32_t kPauseFlags[] = {0x839F64F1, 0x839F64DB};
@@ -91,7 +95,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 24> kLabels = {{
+constexpr std::array<Label, 25> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -116,6 +120,7 @@ constexpr std::array<Label, 24> kLabels = {{
     MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
     MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
     MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)"),
+    MakeLabel("GTAVNX_RUMBLE_STR", "Rumble strength", "Сила вибрации"),
 }};
 
 std::filesystem::path g_game_root;
@@ -154,10 +159,12 @@ Cvars ReadCvars() {
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
   c.lsfg_mode = REXCVAR_GET(renut_lsfg_mode);
+  c.rumble_strength = REXCVAR_GET(input_rumble_strength);
 #else
   c.gyro_mode = 0;
   c.gyro_sensitivity = 1.0;
   c.lsfg_mode = 0;
+  c.rumble_strength = 100;
 #endif
   return c;
 }
@@ -180,6 +187,7 @@ void WriteCvars(const Cvars& c) {
     REXCVAR_SET(renut_lsfg_mode, c.lsfg_mode);
     BlurSetFrameCapLive(c.lsfg_mode > 0 ? 0 : -2);
   }
+  REXCVAR_SET(input_rumble_strength, c.rumble_strength);
 #endif
 }
 
@@ -276,12 +284,16 @@ void ShowRows(uint8_t* prefs, const Cvars& cvars) {
     g_shown[row] = ToPref(int(row), cvars);
     StoreBe32(prefs + 4 * g_pref_index[row], uint32_t(g_shown[row]));
   }
+#if REX_PLATFORM_SWITCH
+  StoreBe32(prefs + 4 * kPrefVibration, cvars.rumble_strength > 0 ? 1u : 0u);
+#endif
 }
 
 void RestoreGyroDefaults(uint8_t* base) {
   std::lock_guard lock(g_sync_mutex);
   rex::cvar::ResetToDefault("input_gyro");
   rex::cvar::ResetToDefault("input_gyro_sensitivity");
+  rex::cvar::ResetToDefault("input_rumble_strength");
   ShowRows(base + kPreferences, ReadCvars());
   settings::Save();
   REXLOG_INFO("[menu] gyro restored to the defaults");

@@ -44,6 +44,7 @@ constexpr std::string_view kSettings[] = {
     "input_gyro",
     "input_gyro_sensitivity",
     "renut_lsfg_mode",
+    "input_rumble_strength",
 #endif
 };
 

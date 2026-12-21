@@ -18,7 +18,8 @@ struct MenuRow {
   Screen screen;
 };
 
-inline constexpr std::array<MenuRow, 9> kMenuRows = {{
+inline constexpr size_t kRumbleRow = 9;
+inline constexpr std::array<MenuRow, 10> kMenuRows = {{
     {"GTAVNX_RES", "PREF_MP_CAMERA_ZOOM_ON_FOOT", "MENU_OPTION_DISPLAY_GPS_SPEECH", Screen::kGraphics},
     {"GTAVNX_DENSITY", "PREF_MP_CAMERA_ZOOM_IN_VEHICLE", "MENU_OPTION_DISPLAY_SWHEADSET", Screen::kGraphics},
     {"GTAVNX_GYRO", "PREF_SIXAXIS_CALIBRATION", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kControls},
@@ -28,6 +29,7 @@ inline constexpr std::array<MenuRow, 9> kMenuRows = {{
     {"GTAVNX_DIST", "PREF_MP_CAMERA_ZOOM_IN_HELI", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kGraphics},
     {"GTAVNX_DETAILS", "PREF_MP_CAMERA_ZOOM_IN_BOAT", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kGraphics},
     {"GTAVNX_LSFG", "PREF_MP_CAMERA_ZOOM_IN_AIRCRAFT", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kGraphics},
+    {"GTAVNX_RUMBLE_STR", "PREF_SIXAXIS_RELOAD", "MENU_OPTION_SLIDER", Screen::kControls},
 }};
 
 inline constexpr std::array<int, 5> kResolutions = {432, 504, 576, 648, 720};
@@ -36,7 +38,7 @@ inline constexpr std::array<int, 4> kUpscaleFilters = {0, 5, 2, 6};
 inline constexpr std::array<const char*, 2> kAaModes = {"Off", "SMAA"};
 
 struct Cvars {
-  int resolution, density, gyro_mode, upscale_filter, aa_mode, full_details, lsfg_mode;
+  int resolution, density, gyro_mode, upscale_filter, aa_mode, full_details, lsfg_mode, rumble_strength;
   double gyro_sensitivity, draw_distance;
 };
 

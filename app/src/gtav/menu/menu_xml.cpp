@@ -63,8 +63,9 @@ std::string GraphicsItems() {
 
 std::string ControlItems() {
   std::string items;
-  for (const MenuRow& row : kMenuRows)
-    if (row.screen == Screen::kControls) items += RowItem(row) + "\n\t\t\t\t";
+  for (size_t i = 0; i < kMenuRows.size(); ++i)
+    if (kMenuRows[i].screen == Screen::kControls && i != kRumbleRow)
+      items += RowItem(kMenuRows[i]) + "\n\t\t\t\t";
   return items;
 }
 
@@ -140,7 +141,30 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows) 
     const size_t items_end = text.find("</MenuItems>", controls);
     const size_t restore = text.find(kControlsRestore, controls);
     if (items_end == std::string::npos || restore == std::string::npos || restore > items_end) return {};
-    text.insert(text.rfind("<Item>", restore), ControlItems());
+    constexpr std::string_view kVibPref = "<MenuPref>PREF_VIBRATION</MenuPref>";
+    constexpr std::string_view kItemEnd = "</Item>";
+    const size_t restore_start = text.rfind("<Item>", restore);
+    if (restore_start == std::string::npos || restore_start < controls) return {};
+
+    const size_t vib_end_limit = items_end;
+    const size_t vib = text.find(kVibPref, controls);
+    if (vib == std::string::npos || vib >= vib_end_limit) return {};
+
+    const size_t item_start = text.rfind("<Item>", vib);
+    const size_t item_end = text.find(kItemEnd, vib);
+    if (item_start == std::string::npos || item_start < controls || item_end == std::string::npos ||
+        item_end >= vib_end_limit || text.find(kItemEnd, item_start) != item_end || text.find("<Item>", vib) < item_end)
+      return {};
+
+    if (restore_start > item_end) {
+      text.insert(restore_start, ControlItems());
+      text.replace(item_start, item_end + kItemEnd.size() - item_start, RowItem(kMenuRows[kRumbleRow]));
+    } else if (restore_start < item_start) {
+      text.replace(item_start, item_end + kItemEnd.size() - item_start, RowItem(kMenuRows[kRumbleRow]));
+      text.insert(restore_start, ControlItems());
+    } else {
+      return {};
+    }
   }
   if (!RemoveOnlineTabs(text)) return {};
   return text;
@@ -156,8 +180,10 @@ int ToPref(int row, const Cvars& c) {
     case 5: return std::clamp(c.aa_mode, 0, int(kAaModes.size()) - 1);
     case 6: return c.draw_distance >= kFullDistance;
     case 7: return c.full_details != 0;
-    default: return c.lsfg_mode > 0;
+    case 8: return c.lsfg_mode > 0;
+    case kRumbleRow: return std::clamp((c.rumble_strength + 5) / 10, 0, kSliderTop);
   }
+  return 0;
 }
 
 void FromPref(int row, int value, Cvars& c) {
@@ -170,7 +196,8 @@ void FromPref(int row, int value, Cvars& c) {
     case 5: c.aa_mode = std::clamp(value, 0, int(kAaModes.size()) - 1); break;
     case 6: c.draw_distance = value ? 1.0 : kShortDistance; break;
     case 7: c.full_details = value != 0; break;
-    default: c.lsfg_mode = value ? 1 : 0; break;
+    case 8: c.lsfg_mode = value ? 1 : 0; break;
+    case kRumbleRow: c.rumble_strength = std::clamp(value, 0, kSliderTop) * 10; break;
   }
 }
 
