@@ -1562,6 +1562,13 @@ namespace plume {
         // read on the uam thread (ahead of the compiles, with no rest after it) while the draw uses the generic
         // variant, as for one that compiles. Same pixels.
         bool asyncCacheReads = false;
+        // Port 986 (spacemarine-nx's pull request 4, BanhMi93P; reworked here): the wider generic variant. With it, the
+        // run-time constants of the third to fifth GPU rounds and the census (926, 932-944, 950-973, 1300-1355, 1403) are
+        // dropped from a generic variant too, so a variant that differs only in them is droppable (compiled in the
+        // background, drawn with a generic one meanwhile) where it compiled on the drawing thread before (Space Marine:
+        // 721 ms and 530 ms frames). The generic one used is the wide one when it is at hand (loaded, or in the cache
+        // file), else the one the classic list makes (a cache made before), and only when neither is, the wide one compiled.
+        bool genericDropsWide = false;
         // rr6-nx (2026-11-05, ported into renut-ultimate): Maxwell's SET_USER_CLIP_ENABLE (method 0x544, register 0x1510),
         // written at the start of every command list. deko3d never writes it (libdeko3d disassembled; no API), so on the
         // console every clip slot acts as enabled and a vertex shader that writes gl_ClipDistance[0] alone has slots 1-7

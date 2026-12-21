@@ -18925,8 +18925,12 @@ struct FastPipeline {
   uint64_t rs_epoch = 0, layout_hash = 0, prebuild_epoch = 0, generation = 0;
   const ShaderCacheEntry *vs = nullptr, *ps = nullptr;
   u32 misc = 0;
-  bool blend_used = true;  // banjo-nx (2026-10-27): BlendConstantUsed(key)
-  bool provisional = true;  // banjo-nx (2026-10-28): the answer holds only for its prebuild epoch (LastPipelineProvisional)
+  // Port 985 (spacemarine-nx's pull request 4, BanhMi93P, 2026-12-19): both false by default, so g_fast_pipelines is all
+  // zero and goes to .bss: 2.39 MB less NRO for Katamari's 4,096 entries (6-18 MB at Space Marine's sizes), the same RAM.
+  // Never read on an entry before it is made: answers() and keep_key go through same_inputs (e.pipeline set), and a new
+  // entry makes its key, which sets blend_used, and the pipeline, which sets provisional.
+  bool blend_used = false;  // banjo-nx (2026-10-27): BlendConstantUsed(key)
+  bool provisional = false;  // banjo-nx (2026-10-28): the answer holds only for its prebuild epoch (LastPipelineProvisional)
   uint8_t stamp = 0;  // blur-nx (2026-11-18, #16): g_fast_pipeline_stamp at its last use (the older way is replaced)
   KeyHot hot;
   // pgr4-nx (2026-12-09, A/B 559): the spec keep and its answers' number the key's spec part (fetch_pad, the clip bit,
