@@ -39,7 +39,6 @@ REXCVAR_DEFINE_BOOL(gtav_switch_accept_cancel, kSwitchAcceptCancelDefault, "GTAV
                     "When input_xbox_layout is true, swap frontend accept/cancel via standard_accept_cancel.meta so "
                     "the right button (Switch A) confirms and the bottom button (Switch B) goes back (read when the "
                     "game starts)");
-REXCVAR_DECLARE(bool, input_xbox_layout);
 REXCVAR_DECLARE(int32_t, gtav_resolution);
 REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_upscale_filter);
@@ -51,6 +50,7 @@ REXCVAR_DECLARE(std::string, renut_aa_docked);
 REXCVAR_DECLARE(double, gtav_radar_scale);
 REXCVAR_DECLARE(double, gtav_subtitle_scale);
 #if REX_PLATFORM_SWITCH
+REXCVAR_DECLARE(bool, input_xbox_layout);
 REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
 REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
@@ -268,8 +268,16 @@ bool FindPreferences() {
   return true;
 }
 
+bool SwapAcceptCancel() {
+#if REX_PLATFORM_SWITCH
+  return REXCVAR_GET(gtav_switch_accept_cancel) && REXCVAR_GET(input_xbox_layout);
+#else
+  return false;
+#endif
+}
+
 bool InstallAcceptCancel(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
-  if (!REXCVAR_GET(gtav_switch_accept_cancel) || !REXCVAR_GET(input_xbox_layout)) return false;
+  if (!SwapAcceptCancel()) return false;
 
   auto* memory = REX_KERNEL_MEMORY();
   char* path = memory->TranslateVirtual<char*>(kAcceptCancelPath);
@@ -372,8 +380,7 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
     REXLOG_WARN("[menu] pausemenu.xml not read from {}: the game's pause menu is left as it is", source);
     return;
   }
-  const bool swap_accept_cancel = REXCVAR_GET(gtav_switch_accept_cancel) && REXCVAR_GET(input_xbox_layout);
-  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows, swap_accept_cancel);
+  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows, SwapAcceptCancel());
   if (!patched) {
     REXLOG_WARN("[menu] pausemenu.xml from {} is not the expected one: the game's pause menu is left as it is", source);
     return;
@@ -478,8 +485,7 @@ void ApplySavedLanguage() {
 
 REX_EXTERN(__imp__sub_827D1778);
 REX_HOOK_RAW(sub_827D1778) {
-  if (ctx.r4.u32 == gtav::menu::kAcceptCancelPath && REXCVAR_GET(gtav_switch_accept_cancel) &&
-      REXCVAR_GET(input_xbox_layout)) {
+  if (ctx.r4.u32 == gtav::menu::kAcceptCancelPath && gtav::menu::SwapAcceptCancel()) {
     static std::atomic<bool> installed{false};
     static std::mutex install_mutex;
 
