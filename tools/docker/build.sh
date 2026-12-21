@@ -134,7 +134,7 @@ if [ "${1:-}" = forwarder ]; then
   [ -f /keys/prod.keys ] || { echo "mount the folder with your console's prod.keys at /keys" >&2; exit 1; }
   [ -f out/sd/switch/gtav-nx/gtav-nx.nro ] || { echo "build the NRO first" >&2; exit 1; }
   IN_BUILD_IMAGE=1 PYTHON="$PY" bash tools/mac/build_forwarder.sh --keys /keys/prod.keys \
-    --nro out/sd/switch/gtav-nx/gtav-nx.nro --output out/sd/gtav-nx.nsp
+    --nro out/sd/switch/gtav-nx/gtav-nx.nro --output out/sd/gtav-nx.nsp "${@:2}"
   echo "NSP: out/sd/gtav-nx.nsp"
   exit 0
 fi
