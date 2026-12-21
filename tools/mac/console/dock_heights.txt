@@ -27,6 +27,11 @@ tp -50 -1780 31 135
 settle 30
 mark dock2
 wait 40
+mark pause_1080
+menu FE_MENU_VERSION_SP_PAUSE
+wait 15
+menu off
+wait 5
 set banjo_renut_render_height_docked 900
 mark roof_900
 wait 30
