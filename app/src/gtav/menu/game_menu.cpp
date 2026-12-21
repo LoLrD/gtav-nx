@@ -71,7 +71,6 @@ constexpr uint32_t Joaat(std::string_view text, bool fold_case) {
 }
 
 constexpr uint32_t kRestoreControls = Joaat("RESTORE_DEFAULTS_CONTROLS", true);
-constexpr uint32_t kRestoreDisplay = Joaat("RESTORE_DEFAULTS_DISPLAY", true);
 #if REX_PLATFORM_SWITCH
 constexpr bool kGyroRows = true;
 #else
@@ -284,16 +283,6 @@ void RestoreGyroDefaults(uint8_t* base) {
   REXLOG_INFO("[menu] gyro restored to the defaults");
 }
 
-void RestoreDisplayDefaults(uint8_t* base) {
-  std::lock_guard lock(g_sync_mutex);
-  rex::cvar::ResetToDefault("gtav_radar_scale");
-  rex::cvar::ResetToDefault("gtav_subtitle_scale");
-  hud::ApplyRadarScale(base);
-  ShowRows(base + kPreferences, ReadCvars());
-  settings::Save();
-  REXLOG_INFO("[menu] display HUD scales restored to the defaults");
-}
-
 }  // namespace
 
 void SyncPreferences(uint8_t* base) {
@@ -314,7 +303,6 @@ void SyncPreferences(uint8_t* base) {
       } else {
         FromPref(changed, now[size_t(changed)], cvars);
         WriteCvars(cvars);
-        if (changed == 7) hud::ApplyRadarScale(base);
         settings::Save();
         REXLOG_INFO("[menu] {} = {}", kMenuRows[size_t(changed)].label, now[size_t(changed)]);
       }
@@ -360,7 +348,6 @@ REX_HOOK_RAW(sub_822CD8D8) {
   __imp__sub_822CD8D8(ctx, base);
   if (!gtav::menu::g_installed.load(std::memory_order_acquire)) return;
   if (gtav::menu::kGyroRows && action == gtav::menu::kRestoreControls) gtav::menu::RestoreGyroDefaults(base);
-  if (action == gtav::menu::kRestoreDisplay) gtav::menu::RestoreDisplayDefaults(base);
 }
 
 REX_EXTERN(__imp__sub_82EE1CA8);

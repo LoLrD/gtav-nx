@@ -32,6 +32,7 @@ namespace {
 constexpr uint32_t kMiniMapArray = 0x839F8088;
 constexpr uint32_t kMiniMapStride = 120;
 constexpr uint32_t kMiniMapPosXOffset = 100;
+constexpr uint32_t kGameStreamPos = 0x839F7EF0;  // frontend.xml <GameStream><position> (posX, posY, sizeX, sizeY)
 constexpr std::array<uint32_t, 3> kScaledMiniMapIndices = {0, 6, 7};  // minimap, minimap_mask_16_9, minimap_mask_4_3
 
 constexpr double kBaseSubtitleFontSize = 20.0;
@@ -47,6 +48,11 @@ struct MiniMapRect {
 std::mutex g_minimap_mutex;
 bool g_minimap_ready = false;
 std::array<MiniMapRect, kScaledMiniMapIndices.size()> g_orig_minimap{};
+bool g_feed_ready = false;
+float g_orig_feed_pos_x = 0.0f;
+float g_orig_feed_pos_y = 0.0f;
+float g_orig_feed_size_x = 0.0f;
+float g_orig_feed_size_y = 0.0f;
 
 std::mutex g_subtitle_mutex;
 uint32_t g_subtitle_guest_buf = 0;
@@ -96,6 +102,23 @@ void ApplyRadarScaleLocked(uint8_t* base) {
     StoreBeFloat(entry + 4, orig.pos_y * scale + edge_shift_y);
     StoreBeFloat(entry + 8, orig.size_x * scale + 2.0f * mask_pad_x);
     StoreBeFloat(entry + 12, orig.size_y * scale + mask_pad_y);
+  }
+  uint8_t* feed = base + kGameStreamPos;
+  if (!g_feed_ready && LoadBeFloat(feed + 8) > 0.05f) {
+    g_orig_feed_pos_x = LoadBeFloat(feed + 0);
+    g_orig_feed_pos_y = LoadBeFloat(feed + 4);
+    g_orig_feed_size_x = LoadBeFloat(feed + 8);
+    g_orig_feed_size_y = LoadBeFloat(feed + 12);
+    g_feed_ready = true;
+  }
+  if (g_feed_ready) {
+    const MiniMapRect& orig_map = g_orig_minimap[0];
+    const float delta_pos_x = orig_map.pos_x * extra + edge_shift_x;
+    const float delta_pos_y = orig_map.pos_y * extra + edge_shift_y;
+    StoreBeFloat(feed + 0, g_orig_feed_pos_x + delta_pos_x);
+    StoreBeFloat(feed + 4, g_orig_feed_pos_y + delta_pos_y);
+    StoreBeFloat(feed + 8, g_orig_feed_size_x * scale);
+    StoreBeFloat(feed + 12, g_orig_feed_size_y * scale);
   }
 }
 
