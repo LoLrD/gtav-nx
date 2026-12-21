@@ -7,11 +7,13 @@ OUT="${1:-$ROOT/out/sd/switch/gtav-nx}"
 WORK="$ROOT/out/deko3d_shaders"
 LISTS="$ROOT/shaders/gtav"
 TMP="$ROOT/out/shader_cache_build"
+HOST="${BUILD_DIR:-$ROOT/app/out/mac}/renut_gpu/host_shaders"
 
 [ -f "$WORK/shader_cache_deko3d.cpp" ] && [ -d "$WORK/glsl_opt" ] || {
   echo "no translated shaders in $WORK: run the shader step (tools/mac/switch_shaders.sh) first" >&2
   exit 1
 }
+[ -d "$HOST" ] || { echo "no host shaders in $HOST: build the Mac app first" >&2; exit 1; }
 mkdir -p "$OUT" "$TMP"
 cd "$ROOT"
 lists=()
@@ -21,7 +23,7 @@ for list in "$LISTS"/*.bin; do
   samples+=(--sample "$list")
 done
 variants=("${lists[@]}" --predicted "$TMP/predicted.txt" --predicted-min-score 0 --shipped-only --generic
-  --code-copy 4:6 --res-copies --res-odd-heights --prune --recipes "$LISTS/runtime_variants.txt" --jobs "${JOBS:-6}")
+  --code-copy 4:6 --res-copies --res-odd-heights --prune --recipes "$LISTS/runtime_variants.txt" --host-shaders "$HOST" --jobs "${JOBS:-6}")
 "$PY" tools/deko3d_variant_predict.py "${samples[@]}" --table "$WORK/shader_cache_deko3d.cpp" --glsl "$WORK/glsl_opt" \
   --out "$TMP/predicted.txt"
 reuse=()
