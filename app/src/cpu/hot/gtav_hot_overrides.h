@@ -79,10 +79,12 @@ template <class S>
 
 namespace banjo::hot::n_83192868 {
 inline void Native(PPCContext& ctx, uint8_t* base);
+inline void Entry(PPCContext& ctx, uint8_t* base);
 }
 
 namespace banjo::hot::n_8319D268 {
 inline void Native(PPCContext& ctx, uint8_t* base);
+inline void Entry(PPCContext& ctx, uint8_t* base);
 }
 
 namespace banjo::hot {
@@ -94,7 +96,7 @@ template <>
     using Clock = std::chrono::steady_clock;
     const Clock::time_point t0 = Clock::now();
     const bool skipped = gtav::ptx::NoHit(ctx, base, gtav::ptx::kConstants);
-    if (!skipped) n_83192868::Native(ctx, base);
+    if (!skipped) n_83192868::Entry(ctx, base);
     gtav::ptx::t_trace.collision_ns +=
         uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
     ++gtav::ptx::t_trace.calls;
@@ -111,7 +113,7 @@ template <>
   const uint32_t emitter = ctx.r3.u32;
   const gtav::ptx::Trace before = gtav::ptx::t_trace;
   const Clock::time_point t0 = Clock::now();
-  n_8319D268::Native(ctx, base);
+  n_8319D268::Entry(ctx, base);
   const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
   const gtav::ptx::Trace& after = gtav::ptx::t_trace;
   gtav::ptx::NoteEmitter(emitter, ns, after.collision_ns - before.collision_ns, after.calls - before.calls,
