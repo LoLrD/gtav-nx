@@ -11,6 +11,7 @@
 
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
+#include "renut_engine/gpu/render/packed_vertex.h"
 #include "renut_engine/gpu/ultimate.h"
 #include "shader_common.h"
 
@@ -178,7 +179,8 @@ plume::RenderFormat PassthroughFormat(const DeclType &type, const FormatInfo &in
   }
 }
 
-u32 SwapDword(u32 value, u32 endian) {
+// Inline in every loop: the mode is a constant there, and a call for a byte reverse was not.
+[[gnu::always_inline]] inline u32 SwapDword(u32 value, u32 endian) {
   switch (endian) {
   case 1: // 8in16
     return ((value & 0x00FF00FFu) << 8) | ((value >> 8) & 0x00FF00FFu);
@@ -195,7 +197,7 @@ u32 SwapDword(u32 value, u32 endian) {
 // Guest words are stored big-endian in memory; the fetch constant's endian
 // mode describes the swap from that storage to the GPU's word value.
 template <u32 kEndian>
-u32 LoadGuestWord(const u8 *p) {
+[[gnu::always_inline]] inline u32 LoadGuestWord(const u8 *p) {
   u32 raw;
   std::memcpy(&raw, p, 4);  // host (little-endian) view of the stored bytes
   return SwapDword(raw, kEndian);
@@ -368,52 +370,38 @@ void ExpandElement(const HostVertexElement &e, const u8 *src, u32 src_stride, u8
                    u32 dst_stride, u32 count) {
   const DeclType &type = e.type;
   auto word = [](const u8 *p, u32 i) { return LoadGuestWord<kEndian>(p + i * 4); };
+  const auto load = [](const u8 *p) { return LoadGuestWord<kEndian>(p); };
   auto expand = [&](auto decode) {
     ExpandLoop(src, src_stride, dst, dst_stride, count, type.swizzle, decode);
   };
   switch (type.format) {
-  // banjo-nx (2026-10-23, batch 6): the packed formats from PackedComponentTables (DecodeComponent's own results).
+  // banjo-nx (2026-10-23, batch 6): the packed formats from PackedComponentTables (DecodeComponent's own results), each
+  // float stored where it belongs at once (packed_vertex.h).
   case k8_8_8_8: {
     const float *t8 = PackedComponentTables().b8[TableIndex(type)];
-    expand([&](const u8 *p, float c[6]) {
-      const u32 w = word(p, 0);
-      for (u32 i = 0; i < 4; ++i)
-        c[i] = t8[(w >> (i * 8)) & 0xFFu];
-    });
+    const float *const tables[4] = {t8, t8, t8, t8};
+    packed_vertex::Expand<packed_vertex::k8888>(tables, type.swizzle, src, src_stride, dst, dst_stride, count, load);
     break;
   }
   case k2_10_10_10: {
     const ComponentTables &t = PackedComponentTables();
     const float *t10 = t.b10[TableIndex(type)], *t2 = t.b2[TableIndex(type)];
-    expand([&](const u8 *p, float c[6]) {
-      const u32 w = word(p, 0);
-      c[0] = t10[w & 0x3FFu];
-      c[1] = t10[(w >> 10) & 0x3FFu];
-      c[2] = t10[(w >> 20) & 0x3FFu];
-      c[3] = t2[w >> 30];
-    });
+    const float *const tables[4] = {t10, t10, t10, t2};
+    packed_vertex::Expand<packed_vertex::k2101010>(tables, type.swizzle, src, src_stride, dst, dst_stride, count, load);
     break;
   }
   case k10_11_11: {
     const ComponentTables &t = PackedComponentTables();
     const float *t11 = t.b11[TableIndex(type)], *t10 = t.b10[TableIndex(type)];
-    expand([&](const u8 *p, float c[6]) {
-      const u32 w = word(p, 0);
-      c[0] = t11[w & 0x7FFu];
-      c[1] = t11[(w >> 11) & 0x7FFu];
-      c[2] = t10[w >> 22];
-    });
+    const float *const tables[4] = {t11, t11, t10, nullptr};
+    packed_vertex::Expand<packed_vertex::k101111>(tables, type.swizzle, src, src_stride, dst, dst_stride, count, load);
     break;
   }
   case k11_11_10: {
     const ComponentTables &t = PackedComponentTables();
     const float *t11 = t.b11[TableIndex(type)], *t10 = t.b10[TableIndex(type)];
-    expand([&](const u8 *p, float c[6]) {
-      const u32 w = word(p, 0);
-      c[0] = t10[w & 0x3FFu];
-      c[1] = t11[(w >> 10) & 0x7FFu];
-      c[2] = t11[w >> 21];
-    });
+    const float *const tables[4] = {t10, t11, t11, nullptr};
+    packed_vertex::Expand<packed_vertex::k111110>(tables, type.swizzle, src, src_stride, dst, dst_stride, count, load);
     break;
   }
   case k16_16:
