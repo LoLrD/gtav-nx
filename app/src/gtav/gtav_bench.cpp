@@ -187,6 +187,7 @@ struct PendingPress {
 };
 PendingPress g_press;
 std::chrono::steady_clock::time_point g_wheel_until{};
+bool g_invincible = false;
 
 void ForcePress(PPCContext& ctx, uint8_t* base, gtav::script::Handler original) {
   const uint32_t call = ctx.r3.u32;
@@ -800,6 +801,10 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     Call(ctx, base, sub_82CF1930, {at});
     REXLOG_INFO("[controls] phone {}: at {:.2f} {:.2f} {:.2f}", what, std::bit_cast<float>(Load32(base, at)),
                 std::bit_cast<float>(Load32(base, at + 4)), std::bit_cast<float>(Load32(base, at + 8)));
+  } else if (cmd == "invincible") {
+    in >> g_invincible;
+    gtav::cheats::SetPlayerInvincible(ctx, base, g_invincible);
+    REXLOG_INFO("[controls] invincible {}, past the game's cheat rules", g_invincible);
   } else if (cmd == "wheel") {
     double seconds = 3.0;
     in >> seconds;
@@ -988,6 +993,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     if (line.empty() && commands && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
     if (!line.empty()) RunCommand(ctx, base, ped, line);
     gtav::cheats::Tick(ctx, base, ped, now);
+    if (g_invincible) gtav::cheats::SetPlayerInvincible(ctx, base, true);
     RunPendingLoads(ctx, base, now);
   }
   g_busy = false;
