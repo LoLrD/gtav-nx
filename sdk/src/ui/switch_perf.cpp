@@ -964,7 +964,7 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
       has_clkrst = true;
       for (unsigned i = 0; i < 3; ++i) {
         static ClkrstSession session{};
-        if (R_SUCCEEDED(clkrstOpenSession(&session, modules[i], 3)) {
+        if (R_SUCCEEDED(clkrstOpenSession(&session, modules[i], 3))) {
           clkrstGetClockRate(&session, &hz[i]);
           clkrstCloseSession(&session);
         }
