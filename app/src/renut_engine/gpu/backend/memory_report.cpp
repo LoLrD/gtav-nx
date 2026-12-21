@@ -25,6 +25,7 @@ extern "C" char *fake_heap_start, *fake_heap_end;  // libnx: the malloc heap's b
 // banjo-nx (2026-11-01): the guest memory core (sdk guest_memory_switch.cpp): the backing committed from the heap.
 extern "C" size_t RexGmCommittedBytes(void);
 extern "C" size_t RexGmChunkCount(void);
+extern "C" size_t RexSwitchLargestFreePiece(void);
 #endif
 
 #include <rex/cvar.h>
@@ -159,11 +160,14 @@ void MaybeReportMemory() {
     if (every > 0 && reports++ % uint32_t(every) == 0) {
       const auto walk_start = std::chrono::steady_clock::now();
       const struct mallinfo mi = mallinfo();
+      const size_t largest = RexSwitchLargestFreePiece();
       const double walk_ms =
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - walk_start).count();
       RGPU_INFO("Memory: heap {:.0f} MB in use of {:.0f} MB ({:.0f} MB taken from it so far, {:.0f} MB of that free in "
-                "{} pieces; the walk took {:.1f} ms, every {} reports, banjo_renut_heap_walk_every)",
-                Mb(mi.uordblks), Mb(heap), Mb(mi.arena), Mb(mi.fordblks), size_t(mi.ordblks), walk_ms, every);
+                "{} pieces, the largest {:.2f} MB; the walk took {:.1f} ms, every {} reports, "
+                "banjo_renut_heap_walk_every)",
+                Mb(mi.uordblks), Mb(heap), Mb(mi.arena), Mb(mi.fordblks), size_t(mi.ordblks), Mb(largest), walk_ms,
+                every);
     } else {
       const char *top = static_cast<const char *>(sbrk(0));
       const uint64_t room = (top && fake_heap_end > top) ? uint64_t(fake_heap_end - top) : 0;
