@@ -31,12 +31,14 @@ inline constexpr std::array<MenuRow, 9> kMenuRows = {{
 }};
 
 inline constexpr std::array<int, 5> kResolutions = {432, 504, 576, 648, 720};
+inline constexpr std::array<int, kResolutions.size()> kDockedResolutions = {504, 648, 720, 900, 1080};
 inline constexpr std::array<int, 3> kDensities = {50, 80, 100};
 inline constexpr std::array<int, 4> kUpscaleFilters = {0, 5, 2, 6};
 inline constexpr std::array<const char*, 2> kAaModes = {"Off", "SMAA"};
 
 struct Cvars {
-  int resolution, density, gyro_mode, upscale_filter, aa_mode, full_details, lsfg_mode;
+  int resolution, resolution_docked, density, gyro_mode, upscale_filter, aa_mode, full_details, lsfg_mode;
+  bool docked;
   double gyro_sensitivity, draw_distance;
 };
 
