@@ -74,9 +74,19 @@ VEC_VIEWS_ALL = r'(?:u8|s8|u16|s16|u32|s32|u64|s64|f32|f64)'
 VEC_VIEWS_OLD = r'(?:u8|u32|f32|u16)'  # the store form's own list (the element form's was u8|u32|f32)
 VEC_VIEWS_ON = os.environ.get('SSASR_NATIVE_VEC_VIEWS', '1') != '0'
 VEC_CASTS = r'(?:\(simde__m128i\*\)|\(simde__m128d?\*\)|\(float\*\)|\(double\*\))?'
+# Port 974 (rr6-nx's sync, 2026-12-19; its commit 40e87c8b): a macro that writes the register by name. tools/stack_forward.py's
+# REX_STACK_FWD4(vd, ...) (game-code idea 274) rebuilds vd from words just stored to the frame; writes_vector() did not see
+# it, so in "lvx v0 (object) -> stvx to the frame -> words changed there -> REX_STACK_FWD4(l_v0, ...) -> stvx v0 (object)"
+# the copy stored rraw_l_v0, the bytes first loaded (RR6's sub_820E7E20: a race object's position written back unscaled,
+# the attract race's world never drawn; the PC's guard hid it, the Switch has none). Exact: the raw rule is only taken when
+# nothing writes the register between. RENUT_RAW_MACRO_WRITES=0 in the environment: as before. The rule leaves a line
+# already /*raw*/ alone: copies made with the old rule need making afresh, not only these rewrites run again.
+MACRO_WRITES = os.environ.get('RENUT_RAW_MACRO_WRITES', '1') != '0'
 
 
 def writes_vector(line, v):
+    if MACRO_WRITES and re.search(r'\bREX_[A-Z0-9_]+\(\s*' + re.escape(v) + r'\s*,', line):
+        return True
     if VEC_VIEWS_ON:
         store = r'simde_mm_store_(?:si128|ps|pd)\(' + VEC_CASTS + re.escape(v) + r'\.' + VEC_VIEWS_ALL + r', '
         element = r'\b' + re.escape(v) + r'\.' + VEC_VIEWS_ALL + r'\['
