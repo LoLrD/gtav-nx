@@ -73,7 +73,16 @@ WIDTH = {'U8': 1, 'U16': 2, 'U32': 4, 'U64': 8, 'F32': 4, 'F64': 8, 'F32ANY': 4,
 MAX_ENTRIES = 48
 ALL = 'ALL'
 
-HEAD = re.compile(r'^DEFINE_REX_FUNC\((sub_[0-9A-F]{8})\) \{$')
+# Port 976 (2026-12-19; banjo-nx's sync found the bug, port 975 turned this tool off): every call seen. The patterns knew
+# sub_<ADDRESS> only, so in a game whose code generation names functions (Banjo-Kazooie: Nuts & Bolts: rex_strtoxl,
+# meInternalFree, ... 4,390 of them) a named function had no summary and a call of one was no call at all: a value read
+# before it was used after it (N&B's sub_82C8AC28: strtol's end pointer written through r4 into 80(r1); its PC self-check
+# found 4,650 wrong forwards). Now every DEFINE_REX_FUNC is summarised, sub_ or not; every `NAME(ctx, base)` is a call;
+# a name the tree does not define (a host function, a macro) or one an app source names (a hook: REX_HOOK_RAW(rex_x),
+# or its address) writes anything (ALL); a line with two calls takes both. RENUT_CALL_RELOADS_NAMED=0: as before.
+NAMED = os.environ.get('RENUT_CALL_RELOADS_NAMED', '1') != '0'
+SUB_NAME = re.compile(r'sub_[0-9A-F]{8}')
+HEAD = re.compile(r'^DEFINE_REX_FUNC\(([A-Za-z_]\w*)\) \{$' if NAMED else r'^DEFINE_REX_FUNC\((sub_[0-9A-F]{8})\) \{$')
 LABEL = re.compile(r'^loc_[0-9A-F]{8}:')
 VAR = r'(?:ctx\.)?[A-Za-z_]\w*'
 LOAD_D = re.compile(r'^\t(' + VAR + r')\.(u64|s64|u32|s32) = REX_LOAD_D_(U8|U16|U32|U64)\((' + VAR + r')\.u32, (-?\d+)\);$')
@@ -83,7 +92,7 @@ STORE_EA = re.compile(r'REX_STORE_(U8|U16|U32|U64|F32ANY|F32|F64ANY|F64)(?:_C)?\
 EA_DEF = re.compile(r'^\tea = (.+);$')
 ASSIGN = re.compile(r'(?:^\t|;\s*|\{\s*)(' + VAR + r')\.(?:u64|s64|u32|s32|u16|s16|u8|s8)\s*[-+*/|&^]?=(?!=)')
 LEAF_STORE = re.compile(r'REX_LEAF_STORE\(\w+, (r\d+)\)')
-CALL = re.compile(r'\b(__imp__)?(sub_[0-9A-F]{8})\(ctx, base\)')
+CALL = re.compile(r'\b(__imp__)?([A-Za-z_]\w*)\(ctx, base\)' if NAMED else r'\b(__imp__)?(sub_[0-9A-F]{8})\(ctx, base\)')
 KILL_ALL = re.compile(r'REX_GUEST_(?:CAS|\w*SYNC|EIEIO|FENCE)|REX_CALL_INDIRECT|REX_PROMOTED|__imp__(?!sub_)[A-Za-z]|'
                       r'REX_DCBZ|REX_STV[LR]X|REX_MM_STORE|simde_mm_store|_mm_store|memcpy|memset|memmove|'
                       r'__sync|__atomic|REX_LWARX|REX_STWCX|REX_LDARX|REX_STDCX|REX_RESERVE|longjmp|setjmp')
@@ -109,6 +118,37 @@ def functions(path):
             i = j
         i += 1
     return lines, out
+
+
+def hooked_named(gen, files, hooked, direct_calls):
+    """Port 976: the named functions (not sub_<ADDRESS>) an app hook may replace: those whose name any hook source names
+    (REX_HOOK_RAW(rex_x), a call of it, a table: any mention counts) or whose address is hooked (the function table,
+    <project>_init.cpp: `{ 0x82XXXXXX, name },`)."""
+    named = set()
+    for p in files:
+        for line in open(p, encoding='utf-8', errors='ignore'):
+            m = HEAD.match(line.rstrip('\r\n'))
+            if m and not SUB_NAME.fullmatch(m.group(1)):
+                named.add(m.group(1))
+    if not named:
+        return set()
+    out = set()
+    for p in glob.glob(os.path.join(gen, '*_init.cpp')):
+        for m in re.finditer(r'\{ 0x([0-9A-Fa-f]{8}), ([A-Za-z_]\w*) \}', open(p, encoding='utf-8', errors='ignore').read()):
+            if m.group(2) in named and 'sub_' + m.group(1).upper() in hooked:
+                out.add(m.group(2))
+    for root in direct_calls.SOURCES:
+        paths = [root] if os.path.isfile(root) else [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs
+                                                      if f.endswith(direct_calls.CODE_SUFFIXES + ('.toml', '.txt'))]
+        for path in paths:
+            try:
+                text = open(path, encoding='utf-8', errors='ignore').read()
+            except OSError:
+                continue
+            if path.endswith(direct_calls.CODE_SUFFIXES):
+                text = direct_calls.CodeOnly(text)
+            out |= named & set(re.findall(r'[A-Za-z_]\w*', text))
+    return out
 
 
 def mmio_value(v):
@@ -297,9 +337,9 @@ def forward(body, summaries, hooked, counter, why=None):
                 for key in records:
                     killed[key] = 'a store through ea or another form'
                 records.clear()
-        # calls
-        cm = CALL.search(line)
-        if cm:
+        # calls (port 976: every call on the line; before, the first)
+        first = CALL.search(line)
+        for cm in (list(CALL.finditer(line)) if NAMED else [first] if first else []):
             callee = cm.group(2)
             s = summaries.get(callee, ALL) if (cm.group(1) or callee not in hooked) else ALL
             if s == ALL:
@@ -425,6 +465,8 @@ def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import direct_calls
     hooked = {h for h in direct_calls.hooked(a.gen)}
+    if NAMED:
+        hooked |= hooked_named(a.gen, files, hooked, direct_calls)
     # 1. summaries
     texts = {}
     own = {}
