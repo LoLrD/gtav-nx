@@ -95,7 +95,8 @@ constexpr uint32_t Joaat(std::string_view text, bool fold_case) {
   return h;
 }
 
-constexpr uint32_t kRestoreControls = Joaat("RESTORE_DEFAULTS_CONTROLS", true);
+// Pause menu screen IDs handled by sub_822D0210 (22 = audio, 23 = display, 24 = controls).
+constexpr uint32_t kRestoreControlsScreen = 24;
 #if REX_PLATFORM_SWITCH
 constexpr bool kGyroRows = true;
 #else
@@ -507,12 +508,13 @@ REX_HOOK_RAW(sub_822C29A0) {
   __imp__sub_822C29A0(ctx, base);
 }
 
-REX_EXTERN(__imp__sub_822CD8D8);
-REX_HOOK_RAW(sub_822CD8D8) {
-  const uint32_t action = ctx.r5.u32;
-  __imp__sub_822CD8D8(ctx, base);
-  if (!gtav::menu::g_installed.load(std::memory_order_acquire)) return;
-  if (gtav::menu::kGyroRows && action == gtav::menu::kRestoreControls) gtav::menu::RestoreGyroDefaults(base);
+REX_EXTERN(__imp__sub_822D0210);
+REX_HOOK_RAW(sub_822D0210) {
+  const uint32_t screen = ctx.r3.u32;
+  if (gtav::menu::g_installed.load(std::memory_order_acquire) && gtav::menu::kGyroRows &&
+      screen == gtav::menu::kRestoreControlsScreen)
+    gtav::menu::RestoreGyroDefaults(base);
+  __imp__sub_822D0210(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_82EE1CA8);
