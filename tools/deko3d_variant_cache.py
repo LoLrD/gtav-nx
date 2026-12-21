@@ -103,6 +103,7 @@ def variant_text(glsl, defines):
 
 
 RECIPE_RE = re.compile(r'(\w+(?: \w+)*): (.*)')
+UAM_STAGES = {0: 'vert', 3: 'geom', 4: 'frag', 5: 'comp'}
 
 
 def recipe_spec(tail):
@@ -114,6 +115,21 @@ def recipe_spec(tail):
         last = int(parts[0])
         spec[last] = c_strtoul(parts[1])
     return spec
+
+
+def host_shaders(folder):
+    if not folder:
+        return {}
+    out = {}
+    for name in sorted(os.listdir(folder)):
+        m = re.fullmatch(r'(\w+)\.deko3d\.h', name)
+        if not m:
+            continue
+        body = open(os.path.join(folder, name), encoding='utf-8').read().partition('{')[2]
+        blob = bytes(int(x, 16) for x in re.findall(r'0x([0-9A-Fa-f]{2})', body))
+        stage, size = struct.unpack_from('<II', blob, 4)
+        out[m.group(1)] = (UAM_STAGES[stage], blob[16:16 + size].decode('utf-8'))
+    return out
 
 
 import threading
@@ -916,8 +932,11 @@ def main():
                          '(constant 932 = 5, the register cap of the listed pixel shaders): lists made before them')
     ap.add_argument('--recipes', default=None,
                     help="run-time variants to make, a line each: '<shader> [<shader> ...]: <id> <value>u;...' (a vs_/ps_ "
-                         "GLSL file's name), or a console's run-time variant line, which the file is then rewritten to "
-                         "name by the shaders whose text is its base; a line no shader has is kept as it is")
+                         "GLSL file's name or a --host-shaders stem), or a console's run-time variant line, which the "
+                         "file is then rewritten to name by the shaders whose text is its base; a line no shader has is "
+                         "kept as it is")
+    ap.add_argument('--host-shaders', default=None,
+                    help="the Mac build's deko3d host shader headers (renut_gpu/host_shaders): recipes of a host shader")
     ap.add_argument('--prune', action='store_true',
                     help='keep only the variants of these lists (a merged cache gives its compiled code, not its other '
                          'entries): for a package')
@@ -1167,14 +1186,20 @@ def main():
     rt_added = rt_unmatched = rt_known = 0
     recipes = a.recipes if a.recipes and os.path.isfile(a.recipes) else None
     kept = set()
+    host_keys = set()
     if a.runtime_log or recipes:
+        host = host_shaders(a.host_shaders)
         by_size = {}
         for name in os.listdir(a.glsl):
             if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}\.glsl', name):
                 by_size.setdefault(os.path.getsize(os.path.join(a.glsl, name)), []).append(name[:-5])
+        for stem, (_, text) in host.items():
+            by_size.setdefault(len(text.encode('utf-8')), []).append(stem)
         fnv_of = {}
 
         def shader(name):
+            if name in host:
+                return host[name]
             got = glsl_of(name[:2], name[3:]) if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}', name) else None
             return ('vert' if name[:2] == 'vs' else 'frag', got[0]) if got else None
 
@@ -1194,6 +1219,8 @@ def main():
                 return
             todo[key] = (key, stage, lambda g=text, d=defines: variant_text(g, d).encode('utf-8'))
             names[key] = f'{name}.glsl {defines}'
+            if name in host:
+                host_keys.add(key)
             rt_added += 1
 
         rt_re = re.compile(r'run-time variant \(stage (\d+), \d+ bytes, base (\d+) bytes ([0-9a-f]{16})\): (.*)$')
@@ -1233,6 +1260,8 @@ def main():
         define_re = re.compile(r'#define SPIRV_CROSS_CONSTANT_ID_(\d+) (\d+)u\n')
         lines_out = []
         for key in sorted(todo):
+            if key in host_keys:
+                continue
             name = names.get(key)
             if name is None:
                 sys.exit(f'deko3d_variant_cache: --export-variants: no name for {key:016X}')

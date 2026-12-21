@@ -100,8 +100,8 @@ build_cache() {
 cache_stale() {
   [ ! -s "$CACHE/deko3d_shaders.bin" ] && return 0
   [ -n "$(find "$ROOT/shaders/gtav" "$CACHE/shader_cache_deko3d.cpp" "$ROOT/tools/deko3d_variant_cache.py" \
-    "$ROOT/tools/deko3d_variant_predict.py" "$ROOT/tools/gtav_shader_cache.sh" -type f \
-    -newer "$CACHE/deko3d_shaders.bin" -print -quit)" ]
+    "$ROOT/tools/deko3d_variant_predict.py" "$ROOT/tools/gtav_shader_cache.sh" \
+    "${BUILD_DIR:-$ROOT/app/out/mac}/renut_gpu/host_shaders" -type f -newer "$CACHE/deko3d_shaders.bin" -print -quit)" ]
 }
 cache_part() {
   CACHE_PART=()
