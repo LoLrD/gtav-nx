@@ -197,13 +197,13 @@ class Predictor:
                 key = state_key(spec)
                 if key not in best:
                     best[key] = (q, vs, spec)
-            for key in {state_key(spec) for _, spec in self.seen[q]}:
+            for key in dict.fromkeys(state_key(spec) for _, spec in self.seen[q]):
                 score[key] += sim
         total = sum(score.values()) or 1.0
         scored = {key: s / total for key, s in score.items()}
         for key, share in self.global_states:
             if key not in scored:
-                q = max(self.with_state[key], key=lambda x: self.similarity(ps, x))
+                q = max(sorted(self.with_state[key]), key=lambda x: self.similarity(ps, x))
                 best[key] = (q,) + next((vs, spec) for vs, spec in self.seen[q] if state_key(spec) == key)
                 scored[key] = 0.25 * share
         out = []
@@ -308,7 +308,7 @@ class Predictor:
                 continue
             for vs, spec, sc in self.predict_shader(ps):
                 add(vs, ps, spec, sc)
-        known = [((vs, ps), dict(items)) for vs, ps, items in self.sample]
+        known = [((vs, ps), dict(items)) for vs, ps, items in sorted(self.sample)]
         known += [((vs, ps), dict(items)) for (vs, ps, items), sc in best.items() if sc >= max(min_score, 0.1)]
         for (vs, ps), spec, sc in self.predict_vertex_shaders(known, self.vs_groups):
             add(vs, ps, spec, sc)

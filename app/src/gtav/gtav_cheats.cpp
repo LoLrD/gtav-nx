@@ -1079,4 +1079,8 @@ bool ToggleOn(std::string_view command) {
   return false;
 }
 
+void SetPlayerInvincible(PPCContext& ctx, uint8_t* base, bool on) {
+  Call(ctx, base, kSetPlayerInvincible, {Call(ctx, base, kPlayerId, {}), uint32_t(on)});
+}
+
 }  // namespace gtav::cheats

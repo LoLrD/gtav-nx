@@ -821,6 +821,16 @@ int XmaContext::DecodeXmoFrame(const uint8_t* packet, uint32_t frame_offset, boo
 XmaContext::XmaContext()
     : work_completion_event_(rex::thread::Event::CreateAutoResetEvent(false)) {}
 
+namespace {
+std::atomic<int32_t> g_live_codec_contexts{0};
+
+void FreeCodecContext(AVCodecContext*& context) {
+  if (!context) return;
+  avcodec_free_context(&context);
+  g_live_codec_contexts.fetch_sub(1, std::memory_order_relaxed);
+}
+}  // namespace
+
 XmaContext::~XmaContext() {
   if (xmo_) {  // culdcept-nx (2026-11-20)
     XmoStoreRelease(static_cast<XmoPcmStore*>(xmo_->chain));  // pgr4-nx (2026-12-10)
@@ -830,9 +840,7 @@ XmaContext::~XmaContext() {
   if (av_packet_) {
     av_packet_free(&av_packet_);  // port 767 (upstream ReXGlue v0.15.0): with its 128 KB buffer
   }
-  if (av_context_) {
-    avcodec_free_context(&av_context_);
-  }
+  FreeCodecContext(av_context_);
   if (av_frame_) {
     av_frame_free(&av_frame_);
   }
@@ -1158,11 +1166,12 @@ static std::string XmaFrameCacheReport() {
   std::string out = fmt::format(
       "XMA frame cache (banjo_xma_frame_cache): {} frames answered, {} decoded ({:.1f} % answered), {} decoded again "
       "to catch the codec up (one a run), {} decoded unkeyed (after an error); verify {} checked, {} differ; chain "
-      "verify {} checked, {} differ; {} nodes, {:.1f} MB, {} evicted; {} new sounds, {} codecs opened; key collisions "
-      "{} (cumulative{})",
+      "verify {} checked, {} differ; {} nodes, {:.1f} MB, {} evicted; {} new sounds, {} codecs opened, {} codec "
+      "contexts alive; key collisions {} (cumulative{})",
       c.answered, c.decoded, 100.0 * double(c.answered) / double(c.answered + c.decoded), c.caught_up, c.unkeyed,
       c.verified, c.differ, c.chain_verified, c.chain_differ, c.live, double(c.bytes) / 1048576.0, c.evicted,
-      c.fresh, c.opens.exchange(0, std::memory_order_relaxed), c.collisions,
+      c.fresh, c.opens.exchange(0, std::memory_order_relaxed), g_live_codec_contexts.load(std::memory_order_relaxed),
+      c.collisions,
       REXCVAR_GET(banjo_xma_frame_cache_hash_only) ? "; hash only: not compared" : "");
   c.answered = c.decoded = c.caught_up = c.unkeyed = c.verified = c.differ = c.chain_verified = c.chain_differ = 0;
   c.evicted = c.fresh = 0;
@@ -1339,7 +1348,6 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
   // Allocate ffmpeg stuff:
   av_packet_ = av_packet_alloc();
   assert_not_null(av_packet_);
-  av_packet_->buf = av_buffer_alloc(128 * 1024);
 
   // find the XMA2 audio decoder
   av_codec_ = avcodec_find_decoder(AV_CODEC_ID_XMAFRAMES);
@@ -1347,16 +1355,6 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
     REXAPU_ERROR("XmaContext {}: Codec not found", id);
     return 1;
   }
-
-  av_context_ = avcodec_alloc_context3(av_codec_);
-  if (!av_context_) {
-    REXAPU_ERROR("XmaContext {}: Couldn't allocate context", id);
-    return 1;
-  }
-
-  // Initialize these to 0. They'll actually be set later.
-  av_context_->channels = 0;
-  av_context_->sample_rate = 0;
 
   av_frame_ = av_frame_alloc();
   if (!av_frame_) {
@@ -1706,6 +1704,9 @@ void XmaContext::ResetDecoderState() {
   // blur-nx (2026-11-13, M-05 lazy open): the format PrepareDecoder compares is codec_rate_ / codec_channels_.
   codec_rate_ = 0;
   codec_channels_ = 0;
+  FreeCodecContext(av_context_);
+  av_buffer_unref(&av_packet_->buf);
+  codec_stale_ = true;
   raw_frame_.fill(0);
   decoder_stale_ = false;
   set_quiet(false);
@@ -2076,13 +2077,15 @@ int XmaContext::PrepareDecoder(int sample_rate, bool is_two_channel) {
 // The codec opened fresh for codec_rate_ / codec_channels_ when PrepareDecoder made a new one (codec_stale_).
 bool XmaContext::OpenCodec() {
   if (!codec_stale_) return true;
-  avcodec_free_context(&av_context_);
+  FreeCodecContext(av_context_);
   av_context_ = avcodec_alloc_context3(av_codec_);
   if (!av_context_) {
     REXAPU_ERROR("XmaContext {}: Couldn't allocate context", id());
     codec_rate_ = codec_channels_ = 0;  // (the next frame tries again)
     return false;
   }
+  g_live_codec_contexts.fetch_add(1, std::memory_order_relaxed);
+  if (!av_packet_->buf) av_packet_->buf = av_buffer_alloc(128 * 1024);
   av_context_->sample_rate = codec_rate_;
   av_context_->channels = codec_channels_;
   av_context_->flags2 |= AV_CODEC_FLAG2_SKIP_MANUAL;

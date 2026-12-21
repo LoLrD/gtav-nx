@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$SELF" | paste -sd: -)"
+LABEL=(--label "gtav.heavy=${HEAVY_JOB:-}")
+case "${1:-} ${2:-}" in
+  "container run" | "container create") exec docker "$1" "$2" "${LABEL[@]}" "${@:3}" ;;
+  "run "* | "create "*) exec docker "$1" "${LABEL[@]}" "${@:2}" ;;
+esac
+exec docker "$@"

@@ -22,6 +22,7 @@
 
 #include <cxxabi.h>
 #include <malloc.h>
+#include <sys/reent.h>
 #include <unistd.h>
 
 #include <cstdint>
@@ -36,6 +37,21 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
 extern "C" {
 extern char *fake_heap_start, *fake_heap_end;  // libnx: the malloc heap's bounds (plume's GPU region lowers the end)
 extern void* __malloc_av_[];                   // newlib: [2] is malloc's top chunk (plume reads it the same way)
+size_t rex_switch_failed_new_bytes = 0;
+size_t RexSwitchLargestFreePiece(void) {
+  __malloc_lock(_REENT);
+  size_t largest = 0;
+  for (size_t i = 1; i < 128; ++i) {
+    char* const bin = reinterpret_cast<char*>(&__malloc_av_[2 * i + 2]) - 2 * sizeof(size_t);
+    for (char* p = static_cast<char*>(__malloc_av_[2 * i + 2]); p != bin;
+         p = *reinterpret_cast<char**>(p + 2 * sizeof(size_t))) {
+      const size_t size = *reinterpret_cast<size_t*>(p + sizeof(size_t)) & ~size_t(3);
+      if (size > largest) largest = size;
+    }
+  }
+  __malloc_unlock(_REENT);
+  return largest;
+}
 }
 
 namespace {
@@ -65,14 +81,16 @@ void AppendHeapFigures(char* reason, size_t cap) {
       (top && brk) ? (long long)((top + mi.keepcost) - brk) : 0;
   const double region = (g_heap_initial_end && g_heap_initial_end > end) ? double(g_heap_initial_end - end) * mb : 0.0;
   const double whole = (g_heap_initial_end && fake_heap_start) ? double(g_heap_initial_end - fake_heap_start) * mb : 0.0;
+  const size_t largest = RexSwitchLargestFreePiece();
   const size_t used = std::strlen(reason);
   if (used + 1 >= cap) return;
   std::snprintf(reason + used, cap - used,
                 "\nheap at the failure: room %.1f MB (the heap's end minus the break); malloc's arena %.1f MB, in use "
-                "%.1f MB, free pieces %.1f MB, top chunk %.1f MB ending at the break %+lld bytes; GPU region %.1f MB "
-                "of the heap's %.1f MB",
-                room, double(mi.arena) * mb, double(mi.uordblks) * mb, double(mi.fordblks) * mb,
-                double(mi.keepcost) * mb, top_end_vs_break, region, whole);
+                "%.1f MB, free pieces %.1f MB in %zu, the largest %.2f MB, top chunk %.1f MB ending at the break %+lld "
+                "bytes; the request %zu bytes; GPU region %.1f MB of the heap's %.1f MB",
+                room, double(mi.arena) * mb, double(mi.uordblks) * mb, double(mi.fordblks) * mb, size_t(mi.ordblks),
+                double(largest) * mb, double(mi.keepcost) * mb, top_end_vs_break, rex_switch_failed_new_bytes, region,
+                whole);
 }
 
 /*
