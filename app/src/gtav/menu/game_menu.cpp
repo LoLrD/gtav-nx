@@ -40,6 +40,7 @@ REXCVAR_DEFINE_BOOL(gtav_switch_accept_cancel, kSwitchAcceptCancelDefault, "GTAV
                     "the right button (Switch A) confirms and the bottom button (Switch B) goes back (read when the "
                     "game starts)");
 REXCVAR_DECLARE(int32_t, gtav_resolution);
+REXCVAR_DECLARE(int32_t, gtav_resolution_docked);
 REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_upscale_filter);
 REXCVAR_DECLARE(double, gtav_lod_scale);
@@ -57,6 +58,10 @@ REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
 void BlurSetFrameCapLive(int fps);
 REXCVAR_DECLARE(int32_t, input_rumble_strength);
 #endif
+
+namespace banjo::renut_gpu {
+bool ConsoleModeDocked();
+}
 
 namespace gtav::menu {
 
@@ -145,17 +150,30 @@ constexpr std::array<Label, 30> kLabels = {{
     MakeLabel("GTAVNX_SUBSIZE", "Subtitle size", "Размер субтитров"),
 }};
 
+constexpr size_t LabelIndex(std::string_view name) {
+  for (size_t i = 0; i < kLabels.size(); ++i)
+    if (kLabels[i].hash == Joaat(name, true)) return i;
+  return kLabels.size();
+}
+
+constexpr size_t kFirstResolutionLabel = LabelIndex("GTAVNX_RES_0");
+constexpr std::array<const char*, kDockedResolutions.size()> kDockedResolutionLabels = {
+    "896x504", "1152x648", "1280x720", "1600x900", "1920x1080"};
+static_assert(LabelIndex("GTAVNX_RES_4") == kFirstResolutionLabel + kDockedResolutionLabels.size() - 1);
+
 std::filesystem::path g_game_root;
 std::filesystem::path g_update_root;
 std::atomic<bool> g_installed{false};
 std::mutex g_sync_mutex;
 RowValues g_shown{};
+bool g_shown_docked = false;
 std::array<uint32_t, kMenuRows.size()> g_pref_index{};
 uint32_t g_sentinel_index = 0;
 bool g_shown_valid = false;
 constexpr uint32_t kSentinelValue = 0x5A5A;
 std::mutex g_labels_mutex;
 std::array<std::array<uint32_t, 2>, kLabels.size()> g_label_guest{};
+std::array<uint32_t, kDockedResolutionLabels.size()> g_docked_label_guest{};
 
 uint32_t Be32(const uint8_t* p) {
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
@@ -175,6 +193,8 @@ int AaIndex(std::string_view value) {
 Cvars ReadCvars() {
   Cvars c;
   c.resolution = REXCVAR_GET(gtav_resolution);
+  c.resolution_docked = REXCVAR_GET(gtav_resolution_docked);
+  c.docked = banjo::renut_gpu::ConsoleModeDocked();
   c.density = REXCVAR_GET(gtav_density);
   c.upscale_filter = REXCVAR_GET(banjo_renut_upscale_filter);
   c.aa_mode = AaIndex(REXCVAR_GET(renut_aa_handheld));
@@ -198,6 +218,7 @@ Cvars ReadCvars() {
 
 void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_resolution, c.resolution);
+  REXCVAR_SET(gtav_resolution_docked, c.resolution_docked);
   REXCVAR_SET(gtav_density, c.density);
   REXCVAR_SET(banjo_renut_upscale_filter, c.upscale_filter);
   if (c.aa_mode != AaIndex(REXCVAR_GET(renut_aa_handheld))) {
@@ -220,18 +241,23 @@ void WriteCvars(const Cvars& c) {
 #endif
 }
 
-uint32_t GuestLabel(uint8_t* base, size_t index) {
-  const int language = Be32(base + kPreferences + 4 * kPrefLanguage) == kLanguageRussian ? 1 : 0;
-  std::lock_guard lock(g_labels_mutex);
-  uint32_t& at = g_label_guest[index][size_t(language)];
+uint32_t GuestText(uint32_t& at, const char* text) {
   if (!at) {
-    const char* text = language ? kLabels[index].russian : kLabels[index].english;
     const size_t size = std::strlen(text) + 1;
     auto* memory = REX_KERNEL_MEMORY();
     at = memory->SystemHeapAlloc(uint32_t(size));
     std::memcpy(memory->TranslateVirtual<uint8_t*>(at), text, size);
   }
   return at;
+}
+
+uint32_t GuestLabel(uint8_t* base, size_t index) {
+  const int language = Be32(base + kPreferences + 4 * kPrefLanguage) == kLanguageRussian ? 1 : 0;
+  std::lock_guard lock(g_labels_mutex);
+  const size_t docked = index - kFirstResolutionLabel;
+  if (docked < kDockedResolutionLabels.size() && banjo::renut_gpu::ConsoleModeDocked())
+    return GuestText(g_docked_label_guest[docked], kDockedResolutionLabels[docked]);
+  return GuestText(g_label_guest[index][size_t(language)], language ? kLabels[index].russian : kLabels[index].english);
 }
 
 std::array<uint8_t, 32> ArchiveKey() {
@@ -415,6 +441,7 @@ void ShowRows(uint8_t* prefs, const Cvars& cvars) {
     g_shown[row] = ToPref(int(row), cvars);
     StoreBe32(prefs + 4 * g_pref_index[row], uint32_t(g_shown[row]));
   }
+  g_shown_docked = cvars.docked;
 #if REX_PLATFORM_SWITCH
   StoreBe32(prefs + 4 * kPrefVibration, cvars.rumble_strength > 0 ? 1u : 0u);
 #endif
@@ -439,7 +466,7 @@ void SyncPreferences(uint8_t* base) {
   std::lock_guard lock(g_sync_mutex);
   uint8_t* prefs = base + kPreferences;
   Cvars cvars = ReadCvars();
-  if (g_shown_valid && (base[kPauseFlags[0]] || base[kPauseFlags[1]])) {
+  if (g_shown_valid && (base[kPauseFlags[0]] || base[kPauseFlags[1]]) && cvars.docked == g_shown_docked) {
     if (Be32(prefs + 4 * g_sentinel_index) != kSentinelValue) {
       REXLOG_INFO("[menu] the game reloaded profile preferences: the port settings are kept");
     } else {

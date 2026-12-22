@@ -1,0 +1,78 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+tp -50 -1780 31 135
+settle 30
+wait 5
+mark dock_start
+clip dock_start 20
+wait 10
+mark handheld
+set gtav_renut_mac_docked false
+wait 12
+clip handheld 20
+wait 3
+mark dock_1080
+set gtav_renut_mac_docked true
+wait 12
+clip dock_1080 20
+wait 3
+mark dock_900
+set banjo_renut_render_height_docked 900
+wait 12
+clip dock_900 20
+wait 3
+mark dock_720
+set banjo_renut_render_height_docked 720
+wait 12
+clip dock_720 20
+wait 3
+mark dock_504
+set banjo_renut_render_height_docked 504
+wait 12
+clip dock_504 20
+wait 3
+set banjo_renut_render_height_docked 1080
+tp 195 -933 31
+wait 10
+settle 30
+vehicle BLISTA
+wait 2
+autodrive -1600 -1000 13 18
+wait 8
+mark drive_1080
+clip drive_1080 20
+wait 4
+mark drive_900
+set banjo_renut_render_height_docked 900
+wait 6
+clip drive_900 20
+wait 4
+mark drive_undock
+set gtav_renut_mac_docked false
+wait 6
+clip drive_handheld 20
+wait 4
+mark drive_redock
+set banjo_renut_render_height_docked 1080
+set gtav_renut_mac_docked true
+wait 6
+clip drive_redock 20
+wait 4
+mark phone
+press 27 150
+wait 3
+clip phone 6
+wait 2
+mark pause
+menu FE_MENU_VERSION_SP_PAUSE
+wait 4
+clip pause 6
+menu off
+wait 3
+quit

@@ -214,7 +214,11 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
 
 int ToPref(int row, const Cvars& c) {
   switch (row) {
-    case 0: return NearestStep(int(kResolutions.size()), c.resolution, [](int i) { return double(kResolutions[size_t(i)]); });
+    case 0: {
+      const auto& heights = c.docked ? kDockedResolutions : kResolutions;
+      return NearestStep(int(heights.size()), c.docked ? c.resolution_docked : c.resolution,
+                         [&](int i) { return double(heights[size_t(i)]); });
+    }
     case 1: return NearestStep(int(kDensities.size()), c.density, [](int i) { return double(kDensities[size_t(i)]); });
     case 2: return c.gyro_mode > 0;
     case 3: return NearestStep(kSliderTop + 1, c.gyro_sensitivity, GyroSensitivity);
@@ -233,7 +237,11 @@ int ToPref(int row, const Cvars& c) {
 
 void FromPref(int row, int value, Cvars& c) {
   switch (row) {
-    case 0: c.resolution = kResolutions[size_t(std::clamp(value, 0, int(kResolutions.size()) - 1))]; break;
+    case 0: {
+      const size_t step = size_t(std::clamp(value, 0, int(kResolutions.size()) - 1));
+      (c.docked ? c.resolution_docked : c.resolution) = (c.docked ? kDockedResolutions : kResolutions)[step];
+      break;
+    }
     case 1: c.density = kDensities[size_t(std::clamp(value, 0, int(kDensities.size()) - 1))]; break;
     case 2: c.gyro_mode = value ? std::max(c.gyro_mode, 1) : 0; break;
     case 3: c.gyro_sensitivity = GyroSensitivity(std::clamp(value, 0, kSliderTop)); break;

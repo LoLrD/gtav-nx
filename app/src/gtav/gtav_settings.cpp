@@ -20,8 +20,15 @@ REXCVAR_DEFINE_INT32(gtav_resolution, 504, "GTAV",
                      "(1024x576), 648 (1152x648) or 720 (1280x720). Applied when the game starts: it sets "
                      "banjo_renut_render_height_handheld")
     .range(432, 720);
+REXCVAR_DEFINE_INT32(gtav_resolution_docked, 720, "GTAV",
+                     "Height of the 3D picture in docked mode, in lines: 504 (896x504), 648 (1152x648), 720 "
+                     "(1280x720), 900 (1600x900) or 1080 (1920x1080). Applied when the game starts: it sets "
+                     "banjo_renut_render_height_docked once the pause menu or gtav_settings.ini has set it, the "
+                     "config's banjo_renut_render_height_docked is kept until then")
+    .range(360, 1080);
 REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_handheld);
+REXCVAR_DECLARE(int32_t, banjo_renut_render_height_docked);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
 void BlurSetFrameCapLive(int fps);
@@ -33,6 +40,7 @@ namespace {
 
 constexpr std::string_view kSettings[] = {
     "gtav_resolution",
+    "gtav_resolution_docked",
     "gtav_density",
     "banjo_renut_upscale_filter",
     "renut_aa_handheld",
@@ -75,11 +83,15 @@ void Save() {
 void Load() {
   if (REXCVAR_GET(gtav_settings_file)) Read();
   REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_resolution));
+  if (rex::cvar::GetFlagSource("gtav_resolution_docked") == rex::cvar::Source::kDefault)
+    REXCVAR_SET(gtav_resolution_docked, REXCVAR_GET(banjo_renut_render_height_docked));
+  else
+    REXCVAR_SET(banjo_renut_render_height_docked, REXCVAR_GET(gtav_resolution_docked));
 #if REX_PLATFORM_SWITCH
   if (REXCVAR_GET(renut_lsfg_mode) > 0) BlurSetFrameCapLive(0);
 #endif
-  REXLOG_INFO("[settings] 3D picture {} lines in handheld mode, population density {} %", REXCVAR_GET(gtav_resolution),
-              REXCVAR_GET(gtav_density));
+  REXLOG_INFO("[settings] 3D picture {} lines in handheld mode, {} docked, population density {} %",
+              REXCVAR_GET(gtav_resolution), REXCVAR_GET(banjo_renut_render_height_docked), REXCVAR_GET(gtav_density));
 }
 
 }  // namespace gtav::settings

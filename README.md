@@ -36,7 +36,7 @@ In the pause menu, under Settings. They are kept in `gtav_settings.ini` next to 
 
 | Where | Row | What it does |
 | --- | --- | --- |
-| Graphics | Resolution | How sharp the 3D picture is in handheld mode: 768x432, 896x504 (default), 1024x576, 1152x648 or 1280x720. Lower is faster. It changes after a restart. The menus and the HUD are always drawn at 720p. |
+| Graphics | Resolution | How sharp the 3D picture is. Handheld: 768x432, 896x504 (default), 1024x576, 1152x648 or 1280x720; the menus and the HUD at 720p. Docked: 896x504, 1152x648, 1280x720 (default), 1600x900 or 1920x1080; the menus and the HUD at 1080p. The row shows the current mode's choices and each mode keeps its own. Lower is faster. It changes after a restart. |
 | Graphics | Density | How many people and cars are on the streets: 50% (default), 80% or 100% (as on the Xbox 360). Fewer is faster. |
 | Graphics | FSR 1 | A sharper upscale of the 3D picture: Off, Lite (default) or Full. Full is sharper and costs a little more. |
 | Graphics | Full draw distance | Draws far objects and shadows as far as the Xbox 360 does. Off by default: shorter is faster. |
