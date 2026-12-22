@@ -30612,7 +30612,7 @@ REXCVAR_DEFINE_BOOL(dmc_renut_view_sync_write_seq, false, "Banjo/Renut",
                     "one bound last: a depth-only clear or a bind without draws no longer counts). false: as before. "
                     "Read at start")
     .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
-void SyncColorViewHalo3Locked(HostSurface *surface) {
+HostSurface *LatestViewLocked(const HostSurface *surface) {
   static std::vector<HostSurface *> aliases;
   ColorAliasesLocked(surface, aliases);
   HostSurface *latest = nullptr;
@@ -30625,6 +30625,11 @@ void SyncColorViewHalo3Locked(HostSurface *surface) {
       latest = alias;
     }
   }
+  return latest;
+}
+
+void SyncColorViewHalo3Locked(HostSurface *surface) {
+  HostSurface *const latest = LatestViewLocked(surface);
   if (!latest || (surface->synced_view == latest && surface->synced_writes == latest->writes)) {
     if (EdramInheritViewSyncOn())
       InheritEdramSurfaceLocked(surface, true);  // deadpool-nx
@@ -30932,6 +30937,49 @@ HostSurface *FusedEncodeSourceLocked(HostSurface *surface, const HostTexture *de
       latest->samples != plume::RenderSampleCount::COUNT_1 || latest->scale.Factor() != surface->scale.Factor() ||
       latest->width < surface->width || latest->height < surface->height)
     return nullptr;
+  return latest;
+}
+
+REXCVAR_DEFINE_BOOL(gtav_renut_scene_encode_direct, true, "GTAV/Renut",
+                    "GTA V reads its 7e3 scene three times a frame through a 2_10_10_10 view of the same EDRAM. The words "
+                    "are encoded straight into the resolve's texture instead of into the view's target, whose image still "
+                    "held the resolve before and had to be copied out into the very texture about to be overwritten. Only "
+                    "a whole resolve into a texture of the view's own format: the same bits. false: through the view");
+uint64_t g_scene_encodes = 0;
+
+HostSurface *SceneEncodeSourceLocked(HostSurface *surface, HostTexture *dest, const ClearRect *rect, u32 flags, i32 dest_x,
+                                     i32 dest_y, u32 dest_level, u32 dest_slice) {
+  constexpr u32 kFormat2_10_10_10_Float_Edram = 0x3F, kFormat2_10_10_10_As_16 = 0x36;
+  if ((surface->format_word & 0x3F) != kFormat2_10_10_10_As_16 || !REXCVAR_GET(gtav_renut_scene_encode_direct) ||
+      AsuraViewSync32bppOn() || !State().view_fp10_encode_ps)
+    return nullptr;
+  const bool whole = dest_x == 0 && dest_y == 0 && dest_level == 0 && dest_slice == 0 &&
+                     dest->width == surface->width && dest->height == surface->height &&
+                     (!rect || (rect->x1 <= 0 && rect->y1 <= 0 && rect->x2 >= i32(surface->width) &&
+                                rect->y2 >= i32(surface->height)));
+  if (!whole || (i32(flags) >> 26) != 0 || !dest->texture || !dest->render_target || dest->host_format != surface->format ||
+      !(dest->scale == surface->scale) || dest->dimension != TextureDimension::Tex2D || dest->stacked ||
+      dest->extra_levels || dest->mip_levels != 1 || dest->has_stacked_alias || dest->has_linear_alias ||
+      surface->samples != plume::RenderSampleCount::COUNT_1)
+    return nullptr;
+  if (surface->handed && (surface->handed != 1 || dest->handed_from != surface))
+    return nullptr;
+  HostSurface *const latest = LatestViewLocked(surface);
+  if (!latest || (surface->synced_view == latest && surface->synced_writes == latest->writes) ||
+      (latest->format_word & 0x3F) != kFormat2_10_10_10_Float_Edram || !latest->texture ||
+      latest->samples != plume::RenderSampleCount::COUNT_1 || !(latest->scale == surface->scale) ||
+      latest->width < surface->width || latest->height < surface->height)
+    return nullptr;
+  RestoreLeftOutReadLocked(latest, "a view's copy");
+  UnhandLocked(*dest);
+  if (dest->held_current) {
+    dest->held_current = false;
+    ++g_texture_epoch;
+    BumpTextureBindings(*dest);
+  }
+  if (++g_scene_encodes % 4096 == 0)
+    RGPU_INFO("[gtav] {} resolves of the scene encoded straight into their texture (gtav_renut_scene_encode_direct)",
+              g_scene_encodes);
   return latest;
 }
 
@@ -32237,6 +32285,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
       // Port 507 (gears_fused_fp10_resolve, off): a 2_10_10_10 view whose newer 7e3 view is encoded straight into dest
       // below is not carried first (never while a frame capture records the carried source).
       HostSurface *fused_from = S4CaptureActive() ? nullptr : FusedEncodeSourceLocked(surface, dest, dest_level, dest_slice);
+      if (!fused_from && !S4CaptureActive())
+        fused_from = SceneEncodeSourceLocked(surface, dest, source_rect, flags, dest_x, dest_y, dest_level, dest_slice);
       if (!fused_from)
         SyncColorViewLocked(surface);  // halo3-nx (2026-11-03)
       if (S4CaptureActive()) [[unlikely]]
