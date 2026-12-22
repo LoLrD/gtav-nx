@@ -544,6 +544,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_cutscene_audio_watch.cpp
     src/gtav/gtav_density.cpp
     src/gtav/gtav_mip_chain.cpp
+    src/gtav/gtav_movie_audio.cpp
     src/gtav/gtav_native_rewrites.cpp
     src/gtav/gtav_nr_r1.cpp
     src/gtav/gtav_pool_list_lock.cpp
