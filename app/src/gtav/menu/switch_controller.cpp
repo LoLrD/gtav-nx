@@ -1,5 +1,7 @@
 #include "switch_controller.h"
 
+#include "switch_buttons.h"
+
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/ui/image_decode.h>
@@ -145,7 +147,9 @@ const std::vector<std::vector<uint8_t>>& SwitchController() {
   std::call_once(once, [] {
     int width = 0, height = 0;
     std::vector<uint8_t> rgba =
-        rex::ui::DecodeImageRGBA(kSwitchControllerPng, sizeof(kSwitchControllerPng), width, height);
+        ButtonsByPosition()
+            ? rex::ui::DecodeImageRGBA(kSwitchControllerXboxPng, sizeof(kSwitchControllerXboxPng), width, height)
+            : rex::ui::DecodeImageRGBA(kSwitchControllerPng, sizeof(kSwitchControllerPng), width, height);
     if (rgba.empty() || uint32_t(width) != kSize || uint32_t(height) != kSize) {
       REXLOG_WARN("[buttons] the Switch controller picture does not decode to {}x{}", kSize, kSize);
       return;
