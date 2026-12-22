@@ -78,7 +78,9 @@ forecast() {
 step_if_changed() {
   local name="$1" sum
   sum="$(inputs_sum "$1")"
-  if [ "${SHADERS:-}" = 1 ] || { [ -z "${SHADERS:-}" ] && ! up_to_date "$name" "$sum"; }; then
+  if [ "$PLAN$name" = 1cache ] && [[ " ${STEPS[*]-} " = *" shaders "* ]]; then
+    step "$@"
+  elif [ "${SHADERS:-}" = 1 ] || { [ -z "${SHADERS:-}" ] && ! up_to_date "$name" "$sum"; }; then
     step "$@"
   fi
 }

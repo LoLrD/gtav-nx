@@ -20,15 +20,19 @@ shaders_inputs() {
     sed -n '/^rm -rf/,/renut_switch_shader_cache/p' tools/mac/switch_shaders.sh
     ls -l out/renut_shader_dump/ | awk '{print $5, $NF}'
     cat "$MAC_BUILD/xenos_recomp/build/XenosRecomp/XenosRecomp" app/thirdparty/reblue-XenosRecomp/XenosRecomp/shader_common.h \
-      tools/pgr3_no_fallthrough_hashes.txt $(tool_files tools/mac/switch_shaders.sh | sort -u)
+      out/deko3d_tools/spirv-cross-build/spirv-cross out/deko3d_tools/uam-build/uam tools/pgr3_no_fallthrough_hashes.txt $(tool_files tools/mac/switch_shaders.sh | sort -u)
   )
 }
 
 cache_inputs() {
+  [ -s "$SHADER_WORK/shader_cache_deko3d.cpp" ] || return 0
   (
     cd "$ROOT"
-    shaders_inputs
-    cat shaders/gtav/* "$MAC_BUILD"/renut_gpu/host_shaders/* tools/gtav_shader_cache.sh $(tool_files tools/gtav_shader_cache.sh | sort -u)
+    env | grep '^GTAV_' | sort || true
+    sed "s#$ROOT/##g" "$SHADER_WORK/shader_cache_deko3d.cpp"
+    (cd "$SHADER_WORK/glsl_opt" && ls && find . -type f | sort | xargs cat)
+    cat shaders/gtav/* "$MAC_BUILD"/renut_gpu/host_shaders/* out/deko3d_tools/uam-build/uam \
+      tools/gtav_shader_cache.sh $(tool_files tools/gtav_shader_cache.sh | sort -u)
   )
 }
 
