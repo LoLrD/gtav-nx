@@ -192,6 +192,14 @@ def module_passes():
     return found
 
 
+def game_text(gen):
+    h = hashlib.sha256()
+    for name in sorted(os.listdir(gen)):
+        if re.fullmatch(r'\w+_(?:recomp\.\d+|init)\.cpp', name):
+            h.update(name.encode() + b'\0' + hashlib.sha256(open(os.path.join(gen, name), 'rb').read()).digest())
+    return h.hexdigest()
+
+
 def tool(name):
     return os.path.join(ROOT, 'tools', name)
 
@@ -411,6 +419,7 @@ def main():
     # SSASR_CALL_RELOADS=0: not run.
     if os.environ.get('SSASR_CALL_RELOADS', '1') != '0':
         run(tool('call_reloads.py'), '--gen', gen)
+    proven = None
     if not scratch:
         # sasrt-nx (2026-11-12, its calling-convention stages 1-1d; port 121): whole-program liveness with the vector
         # registers, right before the copies are made from this same text (localize_native.py checks the stamp):
@@ -437,6 +446,7 @@ def main():
         if os.environ.get('RENUT_LOCALIZE_R1_ASSUMED', '1') != '0':
             run(tool('r1_preserve.py'), '--gen', gen, '--out',
                 os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'assumed_early'), '--indirect-preserve')
+            proven = game_text(gen)
         # renut-ultimate (2026-12-13, game-code ideas 174 to 178): the lines a guest pointer's target is about to miss, asked
         # for at the pointer's load (app/src/cpu/hot/prefetch_ahead.txt, a game's own, from its cache-miss census). Here, so
         # that the liveness below and the copies see the statements.
@@ -482,12 +492,18 @@ def main():
     # cpu_aggressive E: r1 as a local mirror in the functions where it compiles cheaper (app/config/r1_local_choice.json),
     # on the whole-program proof that callees return with r1 unchanged. REX_R1_CHECK (PC verify) tests the assumed
     # calls, REX_R1_STRICT reloads after them, REX_R1_LOCAL_OFF is the original code.
-    run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(proofs, 'strict'))
     # blur-nx (2026-11-13, near-exact #9): with BLUR_NX_R1_ASSUME=1 in the environment, the assumed proof also takes a
     # function as preserving unless its own body fails (r1_preserve.py --near-exact); the strict one stays a proof, so
     # REX_R1_CHECK (PC) tests every call the assumption covers.
-    run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(proofs, 'assumed'), '--indirect-preserve',
-        *(['--near-exact'] if os.environ.get('BLUR_NX_R1_ASSUME') == '1' else []))
+    near_exact = ['--near-exact'] if os.environ.get('BLUR_NX_R1_ASSUME') == '1' else []
+    if proven == game_text(gen) and not near_exact:
+        os.makedirs(os.path.join(proofs, 'assumed'), exist_ok=True)
+        shutil.copyfile(os.path.join(proofs, 'assumed_early', 'r1_preserve.json'),
+                        os.path.join(proofs, 'assumed', 'r1_preserve.json'))
+        print('post_codegen: r1_preserve.py: the text it proved before the copies has not changed: its proofs kept')
+    else:
+        run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(proofs, 'strict'))
+        run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(proofs, 'assumed'), '--indirect-preserve', *near_exact)
     if per_game_list('r1_local_choice.json', 'r1_local.py'):  # port 747
         run(tool('r1_local.py'), '--gen', gen, '--proof-strict', os.path.join(proofs, 'strict', 'r1_preserve.json'),
             '--proof-assumed', os.path.join(proofs, 'assumed', 'r1_preserve.json'),
