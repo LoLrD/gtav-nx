@@ -809,7 +809,7 @@ REX_EXPORT_STUB(__imp__XampSetOmnitureCallbackFunction);
 REX_EXPORT_STUB(__imp__XampSetSamplingRandomValue);
 REX_EXPORT_STUB(__imp__XampSystemInput);
 REX_EXPORT_STUB(__imp__XampWebInstrumentationSetProfileCounts);
-REX_EXPORT_STUB(__imp__XampXAuthGetTitleBuffer);
+REX_EXPORT_STUB_RETURN(__imp__XampXAuthGetTitleBuffer, 0);
 REX_EXPORT_STUB(__imp__XampXAuthIsLocalSocketAllowed);
 REX_EXPORT_STUB(__imp__XampXAuthShutdown);
 REX_EXPORT_STUB(__imp__XampXAuthStartup);
