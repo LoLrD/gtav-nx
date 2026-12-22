@@ -1000,8 +1000,6 @@ bool PropagateImpulse(PPCContext& ctx, uint8_t* base) {
   return PropagateThrough(ctx, base);
 }
 
-bool BoxAgainstBox(PPCContext&, uint8_t*) { return false; }
-
 }  // namespace gtav::physics
 #else
 namespace gtav::physics {
@@ -1011,7 +1009,6 @@ bool OctreeFirst(PPCContext&, uint8_t*) { return false; }
 bool BoxAgainstTree(PPCContext&, uint8_t*) { return false; }
 bool SeeLeaf(PPCContext&, uint8_t*) { return false; }
 bool PropagateImpulse(PPCContext&, uint8_t*) { return false; }
-bool BoxAgainstBox(PPCContext&, uint8_t*) { return false; }
 
 }  // namespace gtav::physics
 #endif
