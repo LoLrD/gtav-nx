@@ -1,62 +1,109 @@
-# The roadblock, parked: 4 ms a frame of another thread at the audio engine's priority and at the background one, 6 windows of 20 s
-# No stack sampling: it takes the main thread's core about 800 times a second
+# Siege: the price of 8 ms on another thread and the job pool's wake rule, 7 windows of 20 s
+# AB="heavy pool_jobs"; summary: tools/mac/siege_sets.py <run>, [pool-waits] in renut.log
 8 settle 20
 killscript flow_controller
 killscript replay_controller
 killscript restrictedareas
 killscript prologue1
 freeroam
-ipl plg_01 prologue01 prologue01_lod prologue01c prologue01c_lod prologue01d prologue01d_lod prologue01e
-ipl prologue01e_lod prologue01f prologue01f_lod prologue01g prologue01h prologue01h_lod prologue01i prologue01i_lod
-ipl prologue01j prologue01j_lod prologue01k prologue01k_lod prologue01z prologue01z_lod plg_02 prologue02
-ipl prologue02_lod plg_03 prologue03 prologue03_lod prologue03b prologue03b_lod prologue03_grv_dug prologue03_grv_dug_lod
-ipl prologue_grv_torch plg_04 prologue04 prologue04_lod prologue04b prologue04b_lod prologue04_cover des_protree_end
-ipl des_protree_start des_protree_start_lod plg_05 prologue05 prologue05_lod prologue05b prologue05b_lod plg_06
-ipl prologue06 prologue06_lod prologue06b prologue06b_lod prologue06_int prologue06_int_lod prologue06_pannel prologue06_pannel_lod
-ipl prologue_m2_door prologue_m2_door_lod plg_occl_00 prologue_occl plg_rd prologuerd prologuerdb prologuerd_lod
-weather SNOWLIGHT
-time 10
-invincible 1
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
 wait 0.96
-tp 3360.19 -4849.67 111.8
+tp 229.5 -980.5 29.5 352
 wait 2.96
-settle 40
 cam 0 0
-killscript prologue1
-global 81551 9
-global 81553 4
-global 76615 0
-mission prologue1
-wait 9.79
-global 81546 6
-wait 2.93
-global 81546 6
-wait 2.93
-global 81546 6
-wait 2.93
-global 81546 6
-wait 2.93
-global 81546 6
-static prologue1 1227
-autodrive 3560 -4888 111 20
-wait 7.96
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-static prologue1 1227
+settle 25
+vehicle SULTAN
+wait 1.97
+nodrag
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+cam 0 0
+wait 0.36
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
 set gtav_ballast_ms 0
 set gtav_ballast_priority 57
+set gtav_pool_wake_queued 0
 mark q01_off
 words 83DDDBE8
-wait 0.79
+wait 0.30
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -66,8 +113,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -77,7 +125,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
+wait 0.33
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -87,7 +137,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -98,14 +150,12 @@ words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 mark q01_off_end
-static prologue1 1227
-set gtav_ballast_ms 4
-set gtav_ballast_priority 57
-mark q02_b39
+set gtav_pool_wake_queued 1
+mark q02_wake1
 words 83DDDBE8
-wait 0.79
-words 83DDDBE8
-wait 0.93
+wait 0.30
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -113,8 +163,11 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -124,7 +177,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
+wait 0.33
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -134,7 +189,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -144,13 +201,17 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-mark q02_b39_end
-static prologue1 1227
-set gtav_ballast_ms 4
+mark q02_wake1_end
+set gtav_ballast_ms 8
 set gtav_ballast_priority 59
-mark q03_b3b
+set gtav_pool_wake_queued 0
+mark q03_load3b
 words 83DDDBE8
-wait 0.79
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -158,10 +219,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
-words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -171,7 +231,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
+wait 0.33
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -181,34 +243,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q03_b3b_end
-static prologue1 1227
-set gtav_ballast_ms 4
-set gtav_ballast_priority 59
-mark q04_b3b
-words 83DDDBE8
-wait 0.79
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -218,44 +255,25 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q04_b3b_end
-static prologue1 1227
-set gtav_ballast_ms 4
+mark q03_load3b_end
 set gtav_ballast_priority 57
-mark q05_b39
+mark q04_load39
 words 83DDDBE8
-wait 0.79
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
+wait 0.30
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -265,7 +283,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
+wait 0.33
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -275,7 +295,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -285,13 +307,69 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-mark q05_b39_end
-static prologue1 1227
+mark q04_load39_end
+set gtav_ballast_priority 59
+mark q05_load3b
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q05_load3b_end
 set gtav_ballast_ms 0
 set gtav_ballast_priority 57
-mark q06_off
+set gtav_pool_wake_queued 1
+mark q06_wake1
 words 83DDDBE8
-wait 0.79
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -299,10 +377,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
-words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -312,7 +389,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
+wait 0.33
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -322,7 +401,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -332,7 +413,57 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-mark q06_off_end
-set gtav_ballast_ms 0
-set gtav_ballast_priority 57
+mark q06_wake1_end
+set gtav_pool_wake_queued 0
+mark q07_off
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q07_off_end
 quit

@@ -1,63 +1,117 @@
-# The roadblock, parked: the main thread's cores and priority, 12 windows of 10 s (off, cores 0 and 2, the same above the game's other threads)
-# No stack sampling: it takes the main thread's core about 800 times a second
+# Siege: the main thread's cores and priority, and this week's native code switched off, 7 windows of 20 s
+# AB=heavy; summary: tools/mac/siege_sets.py <run>
 8 settle 20
 killscript flow_controller
 killscript replay_controller
 killscript restrictedareas
 killscript prologue1
 freeroam
-ipl plg_01 prologue01 prologue01_lod prologue01c prologue01c_lod prologue01d prologue01d_lod prologue01e
-ipl prologue01e_lod prologue01f prologue01f_lod prologue01g prologue01h prologue01h_lod prologue01i prologue01i_lod
-ipl prologue01j prologue01j_lod prologue01k prologue01k_lod prologue01z prologue01z_lod plg_02 prologue02
-ipl prologue02_lod plg_03 prologue03 prologue03_lod prologue03b prologue03b_lod prologue03_grv_dug prologue03_grv_dug_lod
-ipl prologue_grv_torch plg_04 prologue04 prologue04_lod prologue04b prologue04b_lod prologue04_cover des_protree_end
-ipl des_protree_start des_protree_start_lod plg_05 prologue05 prologue05_lod prologue05b prologue05b_lod plg_06
-ipl prologue06 prologue06_lod prologue06b prologue06b_lod prologue06_int prologue06_int_lod prologue06_pannel prologue06_pannel_lod
-ipl prologue_m2_door prologue_m2_door_lod plg_occl_00 prologue_occl plg_rd prologuerd prologuerdb prologuerd_lod
-weather SNOWLIGHT
-time 10
-invincible 1
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
 wait 0.96
-tp 3360.19 -4849.67 111.8
+tp 229.5 -980.5 29.5 352
 wait 2.96
-settle 40
 cam 0 0
-killscript prologue1
-global 81551 9
-global 81553 4
-global 76615 0
-mission prologue1
-wait 9.79
-global 81546 6
-wait 2.93
-global 81546 6
-wait 2.93
-global 81546 6
-wait 2.93
-global 81546 6
-wait 2.93
-global 81546 6
-static prologue1 1227
-autodrive 3560 -4888 111 20
-wait 7.96
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-wait 7.93
-static prologue1 1227
-static prologue1 1227
+settle 25
+vehicle SULTAN
+wait 1.97
+nodrag
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+cam 0 0
+wait 0.36
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
 set gtav_thread_main_cores 0
 set gtav_thread_main_priority 57
 set gtav_thread_waited_priority 0
+set gtav_nr_physics_octree true
+set gtav_nr_physics_bvh true
+set gtav_nr_physics_box true
+set gtav_nr_physics_impulse true
+set gtav_nr_expr true
+set gtav_nr_83165cd0 true
+set gtav_audio_ahead true
+set gtav_audio_filter_batch true
 mark q01_off
 words 83DDDBE8
-wait 0.76
+wait 0.30
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -67,8 +121,33 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -79,52 +158,26 @@ words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 mark q01_off_end
-static prologue1 1227
-set gtav_thread_main_cores 5
-set gtav_thread_main_priority 57
-set gtav_thread_waited_priority 0
-mark q02_cores
-words 83DDDBE8
-wait 0.76
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-census
-wait 0.90
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q02_cores_end
-static prologue1 1227
 set gtav_thread_main_cores 5
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
-mark q03_top
+mark q02_top
 words 83DDDBE8
-wait 0.76
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
+wait 0.30
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -134,14 +187,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-mark q03_top_end
-static prologue1 1227
-set gtav_thread_main_cores 5
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-mark q04_top
-words 83DDDBE8
-wait 0.76
+wait 0.33
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -151,8 +199,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -162,14 +211,134 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-mark q04_top_end
-static prologue1 1227
-set gtav_thread_main_cores 5
+mark q02_top_end
 set gtav_thread_main_priority 57
 set gtav_thread_waited_priority 0
+mark q03_cores
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q03_cores_end
+set gtav_thread_main_cores 0
+set gtav_nr_physics_octree false
+set gtav_nr_physics_bvh false
+set gtav_nr_physics_box false
+set gtav_nr_physics_impulse false
+set gtav_nr_expr false
+set gtav_nr_83165cd0 false
+set gtav_audio_ahead false
+set gtav_audio_filter_batch false
+mark q04_old
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q04_old_end
+set gtav_thread_main_cores 5
+set gtav_nr_physics_octree true
+set gtav_nr_physics_bvh true
+set gtav_nr_physics_box true
+set gtav_nr_physics_impulse true
+set gtav_nr_expr true
+set gtav_nr_83165cd0 true
+set gtav_audio_ahead true
+set gtav_audio_filter_batch true
 mark q05_cores
 words 83DDDBE8
-wait 0.76
+wait 0.30
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -179,8 +348,33 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -191,15 +385,13 @@ words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 mark q05_cores_end
-static prologue1 1227
-set gtav_thread_main_cores 0
-set gtav_thread_main_priority 57
-set gtav_thread_waited_priority 0
-mark q06_off
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark q06_top
 words 83DDDBE8
-wait 0.76
-words 83DDDBE8
-wait 0.93
+wait 0.30
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -207,8 +399,11 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -218,14 +413,39 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-mark q06_off_end
-static prologue1 1227
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q06_top_end
 set gtav_thread_main_cores 0
 set gtav_thread_main_priority 57
 set gtav_thread_waited_priority 0
 mark q07_off
 words 83DDDBE8
-wait 0.76
+wait 0.30
+repair
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -235,8 +455,33 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.33
 census
-wait 0.90
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -247,147 +492,4 @@ words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 mark q07_off_end
-static prologue1 1227
-set gtav_thread_main_cores 5
-set gtav_thread_main_priority 57
-set gtav_thread_waited_priority 0
-mark q08_cores
-words 83DDDBE8
-wait 0.76
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-census
-wait 0.90
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q08_cores_end
-static prologue1 1227
-set gtav_thread_main_cores 5
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-mark q09_top
-words 83DDDBE8
-wait 0.76
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-census
-wait 0.90
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q09_top_end
-static prologue1 1227
-set gtav_thread_main_cores 5
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-mark q10_top
-words 83DDDBE8
-wait 0.76
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-census
-wait 0.90
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q10_top_end
-static prologue1 1227
-set gtav_thread_main_cores 5
-set gtav_thread_main_priority 57
-set gtav_thread_waited_priority 0
-mark q11_cores
-words 83DDDBE8
-wait 0.76
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-census
-wait 0.90
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q11_cores_end
-static prologue1 1227
-set gtav_thread_main_cores 0
-set gtav_thread_main_priority 57
-set gtav_thread_waited_priority 0
-mark q12_off
-words 83DDDBE8
-wait 0.76
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-census
-wait 0.90
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q12_off_end
-set gtav_thread_main_cores 0
-set gtav_thread_main_priority 57
-set gtav_thread_waited_priority 0
 quit

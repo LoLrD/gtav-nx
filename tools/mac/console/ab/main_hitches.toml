@@ -1,0 +1,6 @@
+gtav_diag_scene = true
+deadpool_frame_diag_at_s = 0.0
+switch_profile_stacks = true
+switch_profile_stacks_thread = "Main"
+switch_profile_addresses = false
+gtav_stacks_hitch_ms = 40
