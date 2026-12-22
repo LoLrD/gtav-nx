@@ -421,6 +421,10 @@ function(renut_gpu_setup TARGET)
         ${RENUT_GPU_DIR}/render/textures.cpp
         ${RENUT_GPU_DIR}/render/upload_ring.cpp
         ${RENUT_GPU_DIR}/render/vertex_format.cpp)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        set_source_files_properties("${RENUT_GPU_DIR}/render/draw.cpp" PROPERTIES
+                                    COMPILE_OPTIONS "-freorder-blocks-and-partition")
+    endif()
 
     renut_host_shader(${TARGET} overlay_vs vs_6_0)
     renut_host_shader(${TARGET} overlay_ps ps_6_0)
