@@ -5227,44 +5227,12 @@ REXCVAR_DEFINE_BOOL(renut_resolve_joins, true, "Renut",
                     "one source into one texture side by side are resolved as one (Katamari: 2 colour resolves a frame through "
                     "the copy engine instead of 8). Same pixels. Off: each resolve as it comes")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(gtav_renut_strip_joins, false, "GTAV/Renut",
-                    "GTA V resolves its G-buffer in two strips, each target cleared after its strip. A resolve also passes a "
-                    "held clear of a target that shares no EDRAM tile with its own (renut_resolve_clears_held asked for "
-                    "rects apart), and a held clear joins any held strip of its target: the two strips are one resolve and "
-                    "one clear of the whole target, which the deko3d renderer hands over without a copy. Same pixels. "
-                    "false: as before");
 namespace {
 constexpr u32 kMostHeldClears = 16;
-
-struct EdramRange {
-  u32 base = 0, tiles = 0;
-  bool Apart(const EdramRange &o) const {
-    constexpr u32 kTiles = 2048;
-    return tiles && o.tiles && tiles + o.tiles <= kTiles && ((o.base - base) & (kTiles - 1)) >= tiles &&
-           ((base - o.base) & (kTiles - 1)) >= o.tiles;
-  }
-};
-
-EdramRange EdramRangeOf(u32 surface_va) {
-  constexpr u32 kBytesPerTile = 5120;
-  const auto *surface = GuestPtr<const d3d::Surface>(surface_va);
-  if (!surface)
-    return {};
-  const auto &desc = reinterpret_cast<const d3d::SurfaceDesc &>(surface->word);
-  return {u32(desc.ColorInfo) & 0xFFFu, u32(desc.EdramSize) / kBytesPerTile};
-}
-
-EdramRange StripTargetRange(const u32 *targets, u32 flags) {
-  const u32 source = flags & 7u;
-  const bool colour_alone = source < 4 && !(flags & 0x200u);
-  return colour_alone && REXCVAR_GET(gtav_renut_strip_joins) ? EdramRangeOf(targets[source]) : EdramRange{};
-}
-
 struct HeldClears {
   u32 device_va = 0;
   u32 count = 0;
   DrawCapture *args[kMostHeldClears]{};
-  EdramRange range[kMostHeldClears]{};
   // Port 796, second form: the resolves that passed are held too, and a strip next to a held one of the same source, flags and
   // destination (its offset the same) is joined to it: one resolve of the union, the same pixels.
   u32 copies = 0;
@@ -5304,16 +5272,10 @@ void FlushHeldClears() {
   // Port 797: the held clears joined, each strip to the one before it when they are next to each other (renut_resolve_clear_joins)
   static const bool clear_joins_key = REXCVAR_GET(renut_resolve_clear_joins);
   u32 clears = h.count;
-  bool strip_joins = REXCVAR_GET(gtav_renut_strip_joins);
-  for (u32 i = 0; i < h.count; ++i)
-    strip_joins = strip_joins && h.range[i].tiles;
-  if ((clear_joins_key || strip_joins) && banjo::renut_gpu::g_ab_off_plain != 622 && h.count > 1) {
+  if (clear_joins_key && banjo::renut_gpu::g_ab_off_plain != 622 && h.count > 1) {
     clears = 1;
     for (u32 i = 1; i < h.count; ++i) {
-      bool joined = false;
-      for (u32 j = strip_joins ? 0 : clears - 1; j < clears && !joined; ++j)
-        joined = JoinClear(*h.args[j], *h.args[i]);
-      if (joined) {
+      if (JoinClear(*h.args[clears - 1], *h.args[i])) {
         g_capture_pool.Give(h.args[i]);  // (this thread's give-back)
         g_resolve_clears_joined.fetch_add(1, std::memory_order_relaxed);
       } else {
@@ -5402,9 +5364,6 @@ void QueueResolve(u32 device_va, u32 flags, const ClearRect *source_rect, u32 de
     return on;
   }();
   bool passes = false;
-  u32 resolve_targets[kResolveTargetWords];
-  ReadResolveTargets(device, resolve_targets);
-  const EdramRange range = StripTargetRange(resolve_targets, flags);
   // (in-run A/B 620: its off half holds nothing, as before the port)
   if (hold_key && banjo::renut_gpu::g_ab_off_plain != 620 && source_rect && source_rect->x2 > source_rect->x1 &&
       source_rect->y2 > source_rect->y1) {
@@ -5412,7 +5371,7 @@ void QueueResolve(u32 device_va, u32 flags, const ClearRect *source_rect, u32 de
     const HeldClears &h = g_held_clears;
     passes = (h.count == 0 || h.device_va == device_va) && h.count < kMostHeldClears;
     for (u32 i = 0; passes && i < h.count; ++i)
-      passes = RectsApart(*source_rect, h.args[i]->rect) || range.Apart(h.range[i]);
+      passes = RectsApart(*source_rect, h.args[i]->rect);
   }
   if (!passes)
     FlushHeldClears();  // (the push below would do it too: here before this resolve's capture reads anything)
@@ -5512,7 +5471,6 @@ void QueueResolve(u32 device_va, u32 flags, const ClearRect *source_rect, u32 de
     std::lock_guard lock(g_held_clears_mutex);
     HeldClears &h = g_held_clears;
     h.device_va = device_va;
-    h.range[h.count] = range;
     h.args[h.count++] = held;
     g_held_clears_armed.store(true, std::memory_order_release);
     const uint64_t n = g_resolve_clears_held.fetch_add(1, std::memory_order_relaxed) + 1;

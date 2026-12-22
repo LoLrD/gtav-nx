@@ -10,7 +10,7 @@ HEAD = re.compile(STAMP + r'.*GPU profile: ([\d.]+) ms per frame over (\d+) fram
 ITEM = re.compile(r'^\s+([\d.]+) ms  (.*)$')
 GUARD = re.compile(r'hand-over lost|read after all|reads target .* restore was left out|quarantined|UI depth in parts|'
                    r'hand-over \(banjo_deko3d_color_handover\)|left out so far')
-STATES = {'off': (), 'four': ('off',), 'alias': ('four',), 'ui': ('four',), 'strips': ('four',), 'all': ('off',)}
+STATES = {'off': (), 'four': ('off',), 'alias': ('four',), 'ui': ('four',), 'all': ('off',)}
 GROUPS = {
     'light tiles': re.compile(r'PS (2BEC04EC|8B0BCF23|5F690C52|AD6CF366|6C26E1A7|573D4BDC|5654D726|CDF6F8AF)'),
     'depth restores': re.compile(r'PS (7AFFD9F0|225C8A00|F1490AFF)'),
