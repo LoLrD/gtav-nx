@@ -22,4 +22,5 @@ if [ ! -f "$BUILD/CMakeCache.txt" ]; then
 fi
 export POST_CODEGEN_JOBS="${POST_CODEGEN_JOBS:-$(sysctl -n hw.ncpu)}"
 export CODEGEN_CACHE="${CODEGEN_CACHE-$(cd "$ROOT/.." && pwd)/codegen-cache}"
+source "$ROOT/tools/mac/dxc_cache.sh"
 cmake --build "$BUILD" -j "${JOBS:-6}" "$@"
