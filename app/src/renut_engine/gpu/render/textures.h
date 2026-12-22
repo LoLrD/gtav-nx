@@ -183,6 +183,7 @@ struct HostTexture {
   uint64_t cpu_check_frame = UINT64_MAX;
   uint32_t cpu_stamp_bytes = 0;
   bool cpu_overwritten = false;
+  uint64_t texel_hash = 0;
   uint64_t cards_verify_hash = 0;
   // banjo-nx (2026-10-19, banjo_renut_depth_words_lazy): a depth resolve destination writes its words (the 8_8_8_8
   // view of its memory) only once something has read them, or in its first resolves (words_probe counts them);
@@ -315,6 +316,7 @@ struct alignas(64) GtavRenderKeys {
 extern GtavRenderKeys g_gtav_keys;
 void RefreshGtavRenderKeysLocked();
 bool RefreshCleanTextureLocked(HostTexture &t, const TextureFetch &device_fetch, const d3d::BaseTexture &header);
+bool TextureMarkedSinceLocked(HostTexture &t);
 bool TextureBytesAsUploadedLocked(const TextureFetch &fetch, HostTexture &t);
 // banjo-nx (2026-10-27, render thread night, A/B 35): what g_texture_epoch counts, by the fetch's base page and by the
 // header's address (hashed into 4,096 buckets each): a texture made or retired, a resolve destination or depth words
