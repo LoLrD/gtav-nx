@@ -28,6 +28,8 @@
 #include <rex/system/xthread.h>
 #include <rex/thread.h>
 
+#include "console_years.h"
+
 REXCVAR_DEFINE_STRING(game_data_root, "", "Runtime", "Override game data path");
 REXCVAR_DEFINE_STRING(user_data_root, "", "Runtime", "Override user data path");
 REXCVAR_DEFINE_STRING(update_data_root, "", "Runtime", "Override update data path");
@@ -40,6 +42,20 @@ namespace filesystem {
 void SetReadOnlyGameRoot(const std::filesystem::path& root);  // core/filesystem_posix.cpp (port 203)
 }  // namespace filesystem
 #endif
+
+namespace {
+
+uint64_t GuestSystemTimeAtStart() {
+  const uint64_t host = chrono::Clock::QueryHostSystemTime();
+  const uint64_t guest = REXCVAR_GET(clock_no_scaling) ? host : system::WithinConsoleYears(host);
+  if (guest != host) {
+    REXSYS_WARN("[clock] the system clock says {}: the game gets the same day of {}", system::YearOfFileTime(host),
+                system::YearOfFileTime(guest));
+  }
+  return guest;
+}
+
+}  // namespace
 
 // Static instance for global access
 Runtime* Runtime::instance_ = nullptr;
@@ -111,7 +127,7 @@ X_STATUS Runtime::Setup(RuntimeConfig config) {
 
   // Initialize clock
   chrono::Clock::set_guest_tick_frequency(50000000);
-  chrono::Clock::set_guest_system_time_base(chrono::Clock::QueryHostSystemTime());
+  chrono::Clock::set_guest_system_time_base(GuestSystemTimeAtStart());
   chrono::Clock::set_guest_time_scalar(1.0);
 
   // Enable threading affinity configuration
