@@ -88,7 +88,7 @@ codegen() {
     return 0
   fi
   (cd app && REXGLUE_DUMP_IMAGE="$ROOT/out/renut_image.bin" "$rexglue" codegen renut_manifest.toml)
-  REXSDK_DIR="$ROOT/sdk" REXGLUE="$rexglue" "$PY" tools/post_codegen.py
+  POST_CODEGEN_JOBS="${POST_CODEGEN_JOBS:-$JOBS}" REXSDK_DIR="$ROOT/sdk" REXGLUE="$rexglue" "$PY" tools/post_codegen.py
   "$PY" tools/codegen_keep_mtimes.py app/generated
   touch app/generated/codegen.build.stamp
   echo "$sig" > "$OUT/codegen.sig"

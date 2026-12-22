@@ -1878,10 +1878,10 @@ def pgo_callee_activity():
     global _pgo_callee_activity
     if _pgo_callee_activity is None:
         _pgo_callee_activity = {}
-        if CLOSURE_PGO and os.path.isdir(PGO_DIR):
+        if CLOSURE_PGO and os.path.isfile(PGO_LIST):
             try:
                 import pgo_activity
-                _pgo_callee_activity = pgo_activity.activity(PGO_DIR, GEN)[0]
+                _pgo_callee_activity = pgo_activity.read_list(PGO_LIST)
             except Exception as e:  # (a PGO run of another tree: the text's order)
                 print('localize_native: no PGO order for the closures (%s)' % e)
         # renut-ultimate (2026-12-10, game-code idea 117; docs/game-code-ideas.md): the PGO run's gaps filled from the
@@ -1916,10 +1916,10 @@ def closure_of(index, hooks, root, max_lines, max_member):
     memo = {}
     callees = list(index.funcs[root]['callees'])
     # renut-ultimate (2026-12-09, game-code idea 95; docs/game-code-ideas.md): the closure's budget spent on the busiest
-    # callees first (their activity in the PGO run, pgo-inplace/), not in the order the root's text calls them: a cold
-    # callee early in a function took lines a hot one further down then lacked (64 of the 75 hot roots with both had a
-    # real-call callee busier than one of their members). Only the order of the choice; the members are copies as
-    # before. RENUT_LOCALIZE_CLOSURE_PGO=0: the text's order.
+    # callees first (their activity in the PGO run, app/config/pgo_activity.txt), not in the order the root's text
+    # calls them: a cold callee early in a function took lines a hot one further down then lacked (64 of the 75 hot
+    # roots with both had a real-call callee busier than one of their members). Only the order of the choice; the
+    # members are copies as before. RENUT_LOCALIZE_CLOSURE_PGO=0: the text's order.
     act = pgo_callee_activity()
     if act:
         callees.sort(key=lambda w: -act.get(base_name(w), 0))
@@ -2150,11 +2150,11 @@ def r1_preserving():
     return _r1_preserving
 
 
-# game-code idea 80: the busiest copies of a PGO run (pgo-inplace/, tools/pgo_activity.py) all in shard 0, so the
-# code that runs most lies together in one object's .text.hot instead of among twelve. RENUT_LOCALIZE_PGO_SHARD=N:
-# how many (0: the size balance alone, as before).
+# game-code idea 80: the busiest copies of a PGO run (app/config/pgo_activity.txt, tools/pgo_activity.py) all in
+# shard 0, so the code that runs most lies together in one object's .text.hot instead of among twelve.
+# RENUT_LOCALIZE_PGO_SHARD=N: how many (0: the size balance alone, as before).
 PGO_SHARD = int(os.environ.get('RENUT_LOCALIZE_PGO_SHARD', '96'))
-PGO_DIR = os.path.join(ROOT, 'pgo-inplace')
+PGO_LIST = os.path.join(APP, 'config', 'pgo_activity.txt')
 EXIT_ABI_CR_REGS = ('ctr', 'xer', 'cr0', 'cr1', 'cr5', 'cr6', 'cr7')
 MEMBER_LOCALS = os.environ.get('RENUT_LOCALIZE_MEMBER_LOCALS', '1') != '0'  # game-code idea 58
 MEMBER_LOCALS_STATS = [0, 0, 0]  # functions, registers made their own locals, (idea 137) call sites in loops
@@ -3425,10 +3425,10 @@ def write_list(entries, out_dir, bulk=()):
     shards = [[0, []] for _ in range(SHARDS)]
     # Game-code idea 80: the PGO run's busiest copies first, all into shard 0 (in the order of their activity).
     pinned = []
-    if PGO_SHARD > 0 and SHARDS > 1 and os.path.isdir(PGO_DIR):
+    if PGO_SHARD > 0 and SHARDS > 1 and os.path.isfile(PGO_LIST):
         try:
             import pgo_activity
-            act, _, _ = pgo_activity.activity(PGO_DIR, GEN)
+            act = pgo_activity.read_list(PGO_LIST)
             pinned = [e for e in sorted(bulk, key=lambda e: -act.get(e[0], 0)) if act.get(e[0], 0) > 0][:PGO_SHARD]
         except (OSError, ValueError):
             pinned = []

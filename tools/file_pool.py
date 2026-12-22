@@ -2,13 +2,16 @@ import gc
 import multiprocessing
 import multiprocessing.connection
 import os
+import sys
 import traceback
+from concurrent.futures.process import BrokenProcessPool, ProcessPoolExecutor
 
 _job = None
+_worker = False
 
 
 def jobs():
-    if multiprocessing.current_process().daemon:
+    if _worker or multiprocessing.current_process().daemon:
         return 1
     return max(1, int(os.environ.get('POST_CODEGEN_JOBS') or os.cpu_count() or 1))
 
@@ -17,6 +20,11 @@ def spans(count, parts=None):
     parts = max(1, min(count, parts or jobs() * 4))
     edges = [count * k // parts for k in range(parts + 1)]
     return [(edges[k], edges[k + 1]) for k in range(parts)]
+
+
+def _start_worker():
+    global _worker
+    _worker = True
 
 
 def _call(item):
@@ -44,8 +52,11 @@ def pool_map(func, items, *args):
         return [func(item, *args) for item in items]
     _job = (func, args)
     try:
-        with multiprocessing.get_context('fork').Pool(workers) as pool:
-            out = pool.map(_call, items, max(1, len(items) // (workers * 32)))
+        with ProcessPoolExecutor(workers, multiprocessing.get_context('fork'), _start_worker) as pool:
+            out = list(pool.map(_call, items, chunksize=max(1, len(items) // (workers * 32))))
+    except BrokenProcessPool:
+        raise SystemExit(f'{os.path.basename(sys.argv[0])}: one of {workers} worker processes died (out of memory?); '
+                         'run with fewer jobs: JOBS (POST_CODEGEN_JOBS)') from None
     finally:
         _job = None
     return _results(out)
