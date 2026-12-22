@@ -5,6 +5,8 @@
 #include <rex/ppc.h>
 #include <rex/system/xthread.h>
 
+#include "gtav_frame_log.h"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -196,6 +198,7 @@ REX_EXTERN(__imp__sub_831DD310);
 REX_HOOK_RAW(sub_831DD310) {
   static const bool on = REXCVAR_GET(gtav_watch_sound_pool);
   const uint32_t pool = ctx.r3.u32, size = ctx.r4.u32, bucket = ctx.r5.u32;
+  gtav::g_sound_slots.fetch_add(1, std::memory_order_relaxed);
   if (!on || !Watched(base, pool)) {
     __imp__sub_831DD310(ctx, base);
     return;
