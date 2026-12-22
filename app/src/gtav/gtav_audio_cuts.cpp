@@ -28,6 +28,8 @@
 namespace gtav {
 void NativeResample(PPCContext& ctx, uint8_t* base);
 bool TryNativeMix(PPCContext& ctx, uint8_t* base);
+void FilterVoices(PPCContext& ctx, uint8_t* base, uint32_t mixer, const uint32_t* voices, uint32_t count);
+void ForgetFilteredVoices();
 }
 
 REXCVAR_DEFINE_BOOL(gtav_audio_skip_silent, true, "GTAV",
@@ -55,10 +57,12 @@ REXCVAR_DEFINE_INT32(gtav_audio_controller_ms, 0, "GTAV",
     .range(0, 33);
 REXCVAR_DEFINE_STRING(gtav_audio_ab_file, "", "GTAV",
                       "Diagnostic: while this file exists, the settings it names (quiet, loop, controller, filters, "
-                      "silence, batch, compact, float, ahead; all when empty) are ignored (A/B runs)");
+                      "silence, batch, compact, float, ahead, batchfilters; all when empty) are ignored (A/B runs)");
 REXCVAR_DEFINE_BOOL(gtav_audio_ahead, true, "GTAV",
                     "Ask for the memory of the next voices and sources before the audio engine reaches them (same work, "
                     "same samples)");
+REXCVAR_DEFINE_BOOL(gtav_audio_filter_batch, true, "GTAV",
+                    "Run the low and high pass filters of the voices to mix four or eight at a time (same samples)");
 REXCVAR_DECLARE(bool, gtav_audio_diag);
 
 namespace {
@@ -95,10 +99,12 @@ std::array<std::atomic<uint64_t>, 64> g_route_dest{};
 std::chrono::steady_clock::time_point g_report = std::chrono::steady_clock::now();
 std::chrono::steady_clock::time_point g_ab_check = std::chrono::steady_clock::now();
 constexpr uint32_t kAbQuiet = 1, kAbLoop = 2, kAbFilters = 8, kAbSilence = 16, kAbBatch = 32, kAbCompact = 64,
-                   kAbFloat = 128, kAbAhead = 256;
+                   kAbFloat = 128, kAbAhead = 256, kAbBatchFilters = 512;
 std::atomic<uint32_t> g_ab_off{0};
 
 bool AbOff(uint32_t what) { return (g_ab_off.load(std::memory_order_relaxed) & what) != 0; }
+
+bool FilterBatch() { return REXCVAR_GET(gtav_audio_filter_batch) && !AbOff(kAbBatchFilters); }
 
 bool Ahead() { return REXCVAR_GET(gtav_audio_ahead) && !AbOff(kAbAhead); }
 
@@ -173,8 +179,9 @@ void CheckAb() {
              : word == "compact"    ? kAbCompact
              : word == "float"      ? kAbFloat
              : word == "ahead"      ? kAbAhead
+             : word == "batchfilters" ? kAbBatchFilters
                                     : 0;
-    if (!off) off = kAbQuiet | kAbLoop | kAbFilters | kAbSilence | kAbBatch | kAbCompact | kAbFloat | kAbAhead;
+    if (!off) off = kAbQuiet | kAbLoop | kAbFilters | kAbSilence | kAbBatch | kAbCompact | kAbFloat | kAbAhead | kAbBatchFilters;
   }
   if (off != g_ab_off.exchange(off)) REXLOG_INFO("[audio-ab] off {}", off);
 }
@@ -350,6 +357,22 @@ void NextVoiceAhead(const uint8_t* base, uint32_t voice) {
   if (buf < kBuffers && g_buffers[buf].state == 2) gtav::AudioSamplesAhead(base, buf);
 }
 
+bool MixSkipped(const uint8_t* base, uint32_t voice) {
+  const uint32_t buf = L32(base, voice + 304);
+  return REXCVAR_GET(gtav_audio_skip_silent) && buf < 0xFFFF && (VoiceSilent(base, voice) || Culled(buf));
+}
+
+void FilterMixedVoices(PPCContext& ctx, uint8_t* base, uint32_t mixer) {
+  std::array<uint32_t, kVoices> mixed;
+  uint32_t n = 0;
+  const uint32_t voices = std::min<uint32_t>(L32(base, mixer + 46376), kVoices);
+  for (uint32_t i = 0; i < voices; ++i) {
+    const uint32_t v = mixer + 6688 + 336 * i;
+    if (L32(base, v + 324) == 1 && (base[v + 332] & 0x30) && !MixSkipped(base, v)) mixed[n++] = v;
+  }
+  gtav::FilterVoices(ctx, base, mixer, mixed.data(), n);
+}
+
 void BuildFrameState(uint8_t* base, uint32_t mixer) {
   for (uint32_t i = 0; i < g_marked_n; ++i) g_buffers[g_marked[i]].state = 0;
   g_marked_n = 0;
@@ -401,8 +424,10 @@ REX_HOOK_RAW(sub_831C4708) {
   const auto start = Now();
   const bool batch = REXCVAR_GET(gtav_audio_batch_kicks) && !AbOff(kAbBatch);
   if (batch) rex::audio::XmaDecoder::SetDeferWake(true);
+  const uint32_t mixer = ctx.r3.u32;
   __imp__sub_831C4708(ctx, base);
   if (batch) rex::audio::XmaDecoder::WakeDeferred();
+  if (FilterBatch()) FilterMixedVoices(ctx, base, mixer);
   AddTime(g_ns_sources, start);
 }
 
@@ -522,12 +547,12 @@ REX_EXTERN(__imp__sub_831CAF88);
 REX_HOOK_RAW(sub_831CAF88) {
   const uint32_t v = ctx.r3.u32;
   if (Ahead()) NextVoiceAhead(base, v);
-  if (!REXCVAR_GET(gtav_audio_skip_silent) || L32(base, v + 304) >= 0xFFFF ||
-      (!VoiceSilent(base, v) && !Culled(L32(base, v + 304)))) {
+  if (!MixSkipped(base, v)) {
     Count(g_mix_run);
     CountRoutes(base, v);
     const auto start = Now();
     if (!gtav::TryNativeMix(ctx, base)) {
+      gtav::ForgetFilteredVoices();
       std::array<Compacted, 8> done;
       const uint32_t n = REXCVAR_GET(gtav_audio_compact_channels) && !AbOff(kAbCompact) &&
                                  L32(base, v + 304) < 0xFFFF
