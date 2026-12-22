@@ -11,28 +11,22 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
 
-REXCVAR_DEFINE_INT32(gtav_pool_wake_queued, 0, "GTAV",
-                     "Wake as many idle workers of the game's job pool as jobs are queued past the awake ones: 0 = the "
-                     "game's own rule, 1 = for the main thread's jobs, 2 = for every thread's");
 REXCVAR_DEFINE_BOOL(gtav_diag_pool_jobs, false, "GTAV",
                     "Diagnostics: how long the main thread waits for the job pool and the task manager, what its waits for "
                     "a scene scan are made of and how long the job pool's jobs run, logged every 10 s as [pool-waits] and "
                     "[pool-jobs]")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-REX_EXTERN(__imp__sub_8321D180);
 REX_EXTERN(__imp__sub_8321CF20);
 REX_EXTERN(__imp__sub_83216200);
 REX_EXTERN(__imp__sub_8321CEE0);
 REX_EXTERN(__imp__sub_8321E5A8);
-REX_EXTERN(__imp__sub_8378F988);
 
 namespace {
 using namespace gtav::guest;
@@ -41,14 +35,9 @@ using gtav::PoolWait;
 constexpr uint32_t Data(uint32_t high, uint32_t low) { return (high << 16) + low; }
 
 constexpr uint32_t kPool = Data(0x83D2, 0x7D60);
-constexpr uint32_t kQueued = 0x8020;
-constexpr uint32_t kAwake = 0x8024;
-constexpr uint32_t kEvents = 0x802C;
 constexpr uint32_t kScanStart = Data(0x835A, 0x20E0);
 constexpr uint32_t kScanPart = Data(0x8359, 0xC820);
 constexpr uint32_t kWorkers = 4;
-constexpr uint32_t kAllAwake = (1u << kWorkers) - 1;
-constexpr uint32_t kPushSlots = 4096;
 constexpr uint32_t kRing = 256;
 constexpr uint32_t kFunctions = 64;
 
@@ -81,14 +70,9 @@ struct Worker {
   std::atomic<int64_t> taken{0};
 };
 
-struct PushSlot {
-  std::atomic<uint32_t> entry{0};
-  std::atomic<int64_t> at{0};
-};
-
 struct FunctionStat {
   std::atomic<uint32_t> function{0};
-  std::atomic<uint64_t> jobs{0}, run_ns{0}, longest_ns{0}, delay_ns{0};
+  std::atomic<uint64_t> jobs{0}, run_ns{0}, longest_ns{0};
 };
 
 struct WaitStat {
@@ -101,11 +85,9 @@ struct ScanStat {
 
 std::array<Worker, kWorkers> g_workers;
 std::atomic<uint32_t> g_worker_count{0};
-std::array<PushSlot, kPushSlots> g_pushes;
 std::array<FunctionStat, kFunctions> g_functions;
 std::array<WaitStat, size_t(PoolWait::kKinds)> g_waits;
 ScanStat g_scan;
-std::atomic<uint64_t> g_main_pushes{0}, g_other_pushes{0}, g_added_wakes{0};
 std::atomic<int64_t> g_logged_at{0};
 
 thread_local Worker* t_worker = nullptr;
@@ -127,15 +109,6 @@ FunctionStat* StatOf(uint32_t function) {
   return nullptr;
 }
 
-PushSlot& SlotOf(uint32_t entry) { return g_pushes[(entry >> 5) % kPushSlots]; }
-
-void NotePush(uint32_t entry) {
-  PushSlot& slot = SlotOf(entry);
-  slot.at.store(Now(), std::memory_order_relaxed);
-  slot.entry.store(entry, std::memory_order_release);
-  (OnMain() ? g_main_pushes : g_other_pushes).fetch_add(1, std::memory_order_relaxed);
-}
-
 uint32_t CounterOf(uint8_t* base, uint32_t entry, uint32_t function) {
   if (function == kScanStart) return Get(Host(base, entry + 24));
   if (function == kScanPart) return Get(Host(base, entry + 16));
@@ -146,10 +119,6 @@ void TakeJob(uint8_t* base, uint32_t entry) {
   if (!entry) return;
   const uint32_t function = Get(Host(base, entry + 48));
   t_job = {function, CounterOf(base, entry, function), Now(), 0};
-  const PushSlot& slot = SlotOf(entry);
-  if (slot.entry.load(std::memory_order_acquire) == entry)
-    if (FunctionStat* s = StatOf(function))
-      s->delay_ns.fetch_add(uint64_t(t_job.taken - slot.at.load(std::memory_order_relaxed)), std::memory_order_relaxed);
   if (!t_worker || !t_job.counter) return;
   t_worker->taken.store(t_job.taken, std::memory_order_relaxed);
   t_worker->counter.store(t_job.counter, std::memory_order_release);
@@ -197,17 +166,14 @@ void LogPool() {
   for (FunctionStat& s : g_functions) {
     const uint32_t function = s.function.load(std::memory_order_relaxed);
     const uint64_t jobs = take(s.jobs);
-    const double run = ms(s.run_ns), longest = ms(s.longest_ns), delay = ms(s.delay_ns);
+    const double run = ms(s.run_ns), longest = ms(s.longest_ns);
     if (function && jobs)
-      lines.emplace_back(run, fmt::format(" {:08X} {} jobs {:.1f} ms, longest {:.2f}, taken after {:.3f} ms;", function,
-                                          jobs, run, longest, delay / double(jobs)));
+      lines.emplace_back(run, fmt::format(" {:08X} {} jobs {:.1f} ms, longest {:.2f};", function, jobs, run, longest));
   }
   std::sort(lines.rbegin(), lines.rend());
   std::string all;
   for (const auto& [run, line] : lines) all += line;
-  REXLOG_INFO("[pool-jobs] 10 s, {} pushes by the main thread, {} by others, {} added wakes (gtav_pool_wake_queued {}); by "
-              "the function a worker took from the queue:{}", take(g_main_pushes), take(g_other_pushes), take(g_added_wakes),
-              REXCVAR_GET(gtav_pool_wake_queued), all);
+  REXLOG_INFO("[pool-jobs] 10 s, by the function a worker took from the queue:{}", all);
 }
 
 void SplitScanWait(uint32_t counter, int64_t from, int64_t to) {
@@ -233,22 +199,6 @@ void SplitScanWait(uint32_t counter, int64_t from, int64_t to) {
   g_scan.woken_ns.fetch_add(uint64_t(to - done), std::memory_order_relaxed);
 }
 
-void WakeForQueued(PPCContext& ctx, uint8_t* base) {
-  const uint32_t awake = Get(Host(base, kPool + kAwake)) & kAllAwake;
-  const uint32_t queued = Get(Host(base, kPool + kQueued)), awake_count = uint32_t(std::popcount(awake));
-  if (queued <= awake_count || awake == kAllAwake) return;
-  uint32_t wanted = queued - awake_count;
-  const PPCContext saved = ctx;
-  for (uint32_t i = 0; i < kWorkers && wanted; ++i) {
-    if (awake & (1u << i)) continue;
-    --wanted;
-    ctx.r3.u64 = Get(Host(base, kPool + kEvents + 4 * i));
-    __imp__sub_8378F988(ctx, base);
-    g_added_wakes.fetch_add(1, std::memory_order_relaxed);
-  }
-  ctx = saved;
-}
-
 }  // namespace
 
 namespace gtav {
@@ -268,14 +218,6 @@ MainPoolWait::~MainPoolWait() {
 }
 
 }  // namespace gtav
-
-REX_HOOK_RAW(sub_8321D180) {
-  const uint32_t pool = ctx.r3.u32;
-  if (On() && pool == 0) NotePush(ctx.r5.u32);
-  __imp__sub_8321D180(ctx, base);
-  const int32_t wake = REXCVAR_GET(gtav_pool_wake_queued);
-  if (wake && pool == 0 && (wake > 1 || OnMain())) WakeForQueued(ctx, base);
-}
 
 REX_HOOK_RAW(sub_8321CF20) {
   if (!On() || ctx.r3.u32 != kPool) return __imp__sub_8321CF20(ctx, base);
