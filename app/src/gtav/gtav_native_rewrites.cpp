@@ -914,6 +914,7 @@ inline uint16_t Load16(uint8_t* base, uint32_t a) {
 inline float32x4_t MulAdd(float32x4_t a, float32x4_t b, float32x4_t c) { return NrFma(a, b, c); }
 
 void Curve3(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t out = ctx.r3.u32, curves = ctx.r4.u32, src = ctx.r5.u32;
   const uint32_t n = Load32(base, curves + 4), knots = Load32(base, curves + 8);
   const uint32_t values = Load32(base, src), table = Load32(base, src + 4);
@@ -1247,6 +1248,7 @@ __attribute__((noinline)) void NrVolumeRows(uint8_t* base, uint32_t cell, const 
 }
 
 void Native8315B8D0(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t keys = ctx.r3.u32, entries = ctx.r5.u32, grid = ctx.r6.u32;
   const int32_t count = ctx.r4.s32;
   NrStore32(base, ctx.r1.u32 + 36, entries);
@@ -1421,6 +1423,7 @@ inline bool QuatRunnable(uint8_t* base, const PPCContext& ctx) {
 }
 
 void Quat83420D18(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t out = ctx.r3.u32, curves = ctx.r4.u32, src = ctx.r5.u32;
   const uint32_t n = Load32(base, curves + 4), knots = Load32(base, curves + 8);
   const uint32_t values = Load32(base, src), table = Load32(base, src + 4);
@@ -1739,6 +1742,7 @@ inline uint32x4_t CullLoadU(uint8_t* base, uint32_t a) { return vreinterpretq_u3
 inline void CullStoreRow(uint8_t* p, float32x4_t v) { vst1q_u8(p, vrev32q_u8(vreinterpretq_u8_f32(v))); }
 
 void Cull831665D8(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t s = ctx.r3.u32;
   const float32x4_t a = CullArg(ctx.v1), b = CullArg(ctx.v2), c = CullArg(ctx.v3);
   const float32x4_t zero = vreinterpretq_f32_u32(vdupq_n_u32(0));
@@ -2054,6 +2058,7 @@ inline float32x4_t BlendNorm(float32x4_t q, float32x4_t a, float32x4_t b, float3
 }
 
 void Blend83441C48(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t st = ctx.r3.u32;
   const BlendCounts n = BlendCount(ctx, base);
   const uint32_t w_at = Load32(base, st + 8), b_at = Load32(base, st + 4);
@@ -2180,7 +2185,10 @@ void Bound83585DE8(PPCContext& ctx, uint8_t* base) {
     hit = (ctx.r3.u32 & 0xFF) != 0;
     flags = Load32(base, self + 268);
   }
-  if ((flags & 2) && !hit) hit = BoundOverlap(base, self, box);
+  if ((flags & 2) && !hit) {
+    ctx.fpscr.enableFlushMode();
+    hit = BoundOverlap(base, self, box);
+  }
   ctx.lr = uint32_t(lr);
   ctx.r3.u64 = hit ? 0 : 1;
 }
@@ -3113,6 +3121,7 @@ void Pow822F4E48(PPCContext& ctx, uint8_t* base) {
   std::memcpy(&yb, &fy, 4);
   BoundStore32(base, ctx.r1.u32 + 28, yb);
   BoundStore32(base, ctx.r1.u32 + 20, xb);
+  ctx.fpscr.enableFlushMode();
   const simde__m128 x = simde_mm_castsi128_ps(simde_mm_set1_epi32(int(xb)));
   const simde__m128 y = simde_mm_castsi128_ps(simde_mm_set1_epi32(int(yb)));
   const simde__m128 zero = simde_mm_setzero_ps();
@@ -3663,6 +3672,7 @@ const MatQuatConsts& MatQuatTables(uint8_t* base) {
 }
 
 inline uint64_t MatQuat8221E350(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const MatQuatConsts& k = MatQuatTables(base);
   const MatQuatValues o =
       MatQuatCompute(k, vld1q_f32(ctx.v1.f32), vld1q_f32(ctx.v2.f32), vld1q_f32(ctx.v3.f32));
