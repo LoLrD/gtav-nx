@@ -160,7 +160,8 @@ for kind in [a.base] + kinds:
     for ms in sorted(total):
         seen += total[ms]
         if seen >= 0.99 * count:
-            print(f"   {kind}: p99 {ms:.1f} ms, over 45 ms {100 * sum(n for v, n in total.items() if v > 45) / count:.1f} %, "
+            print(f"   {kind}: p99 {ms:.1f} ms, over 40 ms {100 * sum(n for v, n in total.items() if v >= 40) / count:.1f} %, "
+                  f"over 45 ms {100 * sum(n for v, n in total.items() if v >= 45) / count:.1f} %, "
                   f"at the limiter (33.0-33.75 ms) {100 * sum(n for v, n in total.items() if 33 <= v <= 33.5) / count:.0f} % of {count} frames")
             break
 print(f"   sound: {audio[0]} requests without data, {audio[1]} silent gaps, {audio[2]} wakes with every buffer released")

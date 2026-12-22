@@ -1,4 +1,4 @@
-# Siege: the price of 8 ms on another thread and the job pool's wake rule, 12 windows of 12 s
+# Siege: the price of 8 ms on another thread and the job pool's wake rule, 7 windows of 20 s
 # AB="heavy pool_jobs"; summary: tools/mac/siege_sets.py <run>, [pool-waits] in renut.log
 8 settle 20
 killscript flow_controller
@@ -117,11 +117,29 @@ wait 0.33
 census
 wait 0.53
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
 wait 0.33
 repair
 wait 0.53
 words 83DDDBE8
 wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -151,11 +169,29 @@ wait 0.33
 census
 wait 0.53
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
 wait 0.33
 repair
 wait 0.53
 words 83DDDBE8
 wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -187,11 +223,29 @@ wait 0.33
 census
 wait 0.53
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
 wait 0.33
 repair
 wait 0.53
 words 83DDDBE8
 wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -221,11 +275,29 @@ wait 0.33
 census
 wait 0.53
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
 wait 0.33
 repair
 wait 0.53
 words 83DDDBE8
 wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
@@ -236,43 +308,8 @@ words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 mark q04_load39_end
-set gtav_ballast_ms 0
-mark q05_off
-words 83DDDBE8
-wait 0.30
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q05_off_end
-set gtav_ballast_ms 8
 set gtav_ballast_priority 59
-mark q06_load3b
+mark q05_load3b
 words 83DDDBE8
 wait 0.30
 repair
@@ -290,6 +327,14 @@ wait 0.33
 census
 wait 0.53
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
 wait 0.33
 repair
 wait 0.53
@@ -302,13 +347,23 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-mark q06_load3b_end
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q05_load3b_end
 set gtav_ballast_ms 0
 set gtav_ballast_priority 57
 set gtav_pool_wake_queued 1
-mark q07_wake1
+mark q06_wake1
 words 83DDDBE8
 wait 0.30
 repair
@@ -326,6 +381,14 @@ wait 0.33
 census
 wait 0.53
 words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
 wait 0.33
 repair
 wait 0.53
@@ -338,11 +401,21 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-mark q07_wake1_end
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q06_wake1_end
 set gtav_pool_wake_queued 0
-mark q08_off
+mark q07_off
 words 83DDDBE8
 wait 0.30
 repair
@@ -360,28 +433,6 @@ wait 0.33
 census
 wait 0.53
 words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q08_off_end
-set gtav_ballast_ms 8
-mark q09_load39
-words 83DDDBE8
-wait 0.30
-repair
-wait 0.53
-words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 wait 0.93
@@ -391,29 +442,6 @@ words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q09_load39_end
-set gtav_ballast_ms 0
-set gtav_pool_wake_queued 1
-mark q10_wake1
-words 83DDDBE8
-wait 0.30
 repair
 wait 0.53
 words 83DDDBE8
@@ -429,10 +457,6 @@ wait 0.33
 census
 wait 0.53
 words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
 wait 0.93
 words 83DDDBE8
 wait 0.93
@@ -441,78 +465,5 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q10_wake1_end
-set gtav_ballast_ms 8
-set gtav_ballast_priority 59
-set gtav_pool_wake_queued 0
-mark q11_load3b
-words 83DDDBE8
-wait 0.30
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q11_load3b_end
-set gtav_ballast_ms 0
-set gtav_ballast_priority 57
-mark q12_off
-words 83DDDBE8
-wait 0.30
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q12_off_end
+mark q07_off_end
 quit
