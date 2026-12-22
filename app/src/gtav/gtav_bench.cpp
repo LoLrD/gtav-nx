@@ -456,6 +456,16 @@ std::vector<uint32_t> Nearby(PPCContext& ctx, uint8_t* base, uint32_t ped, bool 
   return list;
 }
 
+uint32_t ScriptStatic(uint8_t* base, const std::string& what) {
+  const size_t colon = what.find(':');
+  const uint32_t index = uint32_t(std::stoul(what.substr(colon + 1)));
+  uint32_t value = 0;
+  ForEachScriptThreadObject(base, [&](uint32_t t) {
+    if (ThreadName(base, t) == what.substr(0, colon)) value = Load32(base, Load32(base, t + 84) + 4 * index);
+  });
+  return value;
+}
+
 void Census(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   const uint32_t player = Call(ctx, base, sub_82CE9A20, {});
   const std::vector<uint32_t> peds = Nearby(ctx, base, ped, false), vehicles = Nearby(ctx, base, ped, true);
@@ -698,6 +708,8 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
         a.push_back(ScratchString(ctx, base, word.substr(2)));
       else if (word.rfind("f:", 0) == 0)
         a.push_back(F(std::stof(word.substr(2))));
+      else if (word.rfind("st:", 0) == 0)
+        a.push_back(ScriptStatic(base, word.substr(3)));
       else
         a.push_back(uint32_t(std::stoll(word, nullptr, 0)));
     }

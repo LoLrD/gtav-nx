@@ -399,6 +399,12 @@ bool RexSwitchSetCurrentThreadAnyCore(unsigned mask) {
   return m != 0 && R_SUCCEEDED(__real_svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, m));
 }
 
+long long RexSwitchCurrentThreadNs(void) {
+  u64 ticks = 0;
+  svcGetInfo(&ticks, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, UINT64_MAX);
+  return static_cast<long long>(armTicksToNs(ticks));
+}
+
 /*
  * Preferred core of the current thread.
  *

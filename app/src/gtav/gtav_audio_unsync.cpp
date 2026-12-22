@@ -1,3 +1,4 @@
+#include "gtav_frame_log.h"
 #include "gtav_gyro.h"
 #include "gtav_thread_roles.h"
 #include "gtav_work_budgets.h"
@@ -31,6 +32,7 @@ REX_HOOK_RAW(sub_827B5878) {
   gtav::NextFrame();
   gtav::menu::SyncPreferences(base);
   gtav::TickThreadRoles();
+  gtav::TickBallast(base);
 #if REX_PLATFORM_SWITCH
   gtav::UpdateGyroPause(base);
 #endif

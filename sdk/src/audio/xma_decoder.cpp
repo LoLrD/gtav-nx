@@ -794,4 +794,9 @@ void XmaDecoder::Resume() {
   resume_fence_.Signal();
 }
 
+void ReadXmaKicks(uint64_t& contexts, uint64_t& ns) {
+  contexts = g_measurement_xma.kick_contexts.load(std::memory_order_relaxed);
+  ns = g_measurement_xma.kick_ns.load(std::memory_order_relaxed);
+}
+
 }  // namespace rex::audio

@@ -564,6 +564,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_hud_scale.cpp
     src/gtav/gtav_settings.cpp
     src/gtav/gtav_thread_roles.cpp
+    src/gtav/gtav_frame_log.cpp
     src/gtav/menu/game_menu.cpp
     src/gtav/menu/gfx_movie.cpp
     src/gtav/menu/menu_xml.cpp
