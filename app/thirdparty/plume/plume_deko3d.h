@@ -1316,6 +1316,11 @@ namespace plume {
         uint64_t freeBottom = 0, reserveRefused = 0;
     };
     void Deko3DGpuRegionFigures(Deko3DGpuRegionInfo &out);
+    struct Deko3DGpuRegionBlock {
+        const char *what = "";
+        uint64_t size = 0, above = 0;
+    };
+    std::vector<Deko3DGpuRegionBlock> Deko3DGpuRegionLowest(size_t count);
     // sasrt-nx 1.0.1 (2026-11-24, SASRT's docked bad_alloc: the region grew down to newlib's last 32 MB, then the game's
     // own allocation failed with 0.6 MB of heap left): the room the GPU side leaves to newlib. The region does not lower
     // newlib's end closer than this above its break, and a GPU block the region could not place does not take newlib's

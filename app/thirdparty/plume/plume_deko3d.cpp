@@ -196,7 +196,12 @@ namespace plume {
     static constexpr uint64_t kRegionNewlibSlack = 32ull << 20, kRegionGiveBackAt = 32ull << 20, kRegionKeep = 16ull << 20;
     static std::mutex g_regionMutex;
     static GpuRegionRanges g_region;
-    static std::unordered_map<DkMemBlock, std::pair<uintptr_t, uint64_t>> g_regionBlocks;
+    struct RegionBlock {
+        uintptr_t at = 0;
+        uint64_t size = 0;
+        const char *what = "";
+    };
+    static std::unordered_map<DkMemBlock, RegionBlock> g_regionBlocks;
     static uint64_t g_regionRefused = 0;
 
     // sasrt-nx 1.0.1 (2026-11-24): the room left to newlib (plume_deko3d.h, Deko3DSetRegionCpuReserve); kRegionNewlibSlack
@@ -271,6 +276,21 @@ namespace plume {
         out.refused = g_regionRefused;
         out.freeBottom = g_region.freeBottom();  // sasrt-nx 1.0.1
         out.reserveRefused = g_regionReserveRefused.load(std::memory_order_relaxed);
+    }
+
+    std::vector<Deko3DGpuRegionBlock> Deko3DGpuRegionLowest(size_t count) {
+        std::vector<Deko3DGpuRegionBlock> blocks;
+        {
+            std::lock_guard<std::mutex> lock(g_regionMutex);
+            blocks.reserve(g_regionBlocks.size());
+            for (const auto &[block, b] : g_regionBlocks)
+                blocks.push_back({b.what, b.size, uint64_t(b.at - g_region.low)});
+        }
+        count = std::min(count, blocks.size());
+        std::partial_sort(blocks.begin(), blocks.begin() + count, blocks.end(),
+                          [](const auto &a, const auto &b) { return a.above < b.above; });
+        blocks.resize(count);
+        return blocks;
     }
 
     // FNV-1a 64: the variant cache key (tools/deko3d_shaders.py computes the same over the same text).
@@ -1580,7 +1600,10 @@ namespace plume {
             blocks.reserve(targetCache.size());
             for (const CachedBlock &c : targetCache) {
                 const auto it = g_regionBlocks.find(c.block);
-                blocks.push_back(it != g_regionBlocks.end() ? it->second : std::pair<uintptr_t, uint64_t>{});
+                if (it != g_regionBlocks.end())
+                    blocks.emplace_back(it->second.at, it->second.size);
+                else
+                    blocks.emplace_back(0, 0);
             }
             count = g_region.releasesToFit(alignUp64(size, kRegionGrain), blocks);
         }
@@ -1939,7 +1962,7 @@ namespace plume {
                 blockMade(block, what);
                 std::lock_guard<std::mutex> lock(g_regionMutex);
                 if (block)
-                    g_regionBlocks.emplace(block, std::make_pair(at, span));
+                    g_regionBlocks.emplace(block, RegionBlock{at, span, what});
                 else
                     g_region.release(at, span, kRegionGiveBackAt, kRegionKeep, kRegionStep,
                                      [](uintptr_t low) { return regionMoveHeapEnd(low, false); });
@@ -2025,7 +2048,7 @@ namespace plume {
             return;
         // banjo-nx (2026-10-28, h10): a GPU region block's range goes back after deko3d has let it go; taken out of the
         // table first (the block's handle may be made again by another thread once destroyed).
-        std::pair<uintptr_t, uint64_t> range{0, 0};
+        RegionBlock range;
         {
             std::lock_guard<std::mutex> lock(g_regionMutex);
             if (auto it = g_regionBlocks.find(block); it != g_regionBlocks.end()) {
@@ -2037,9 +2060,9 @@ namespace plume {
         dkMemBlockDestroy(block);
         g_blocksLive.fetch_sub(1, std::memory_order_relaxed);
         g_blocksLiveBytes.fetch_sub(bytes, std::memory_order_relaxed);
-        if (range.second) {
+        if (range.size) {
             std::lock_guard<std::mutex> lock(g_regionMutex);
-            g_region.release(range.first, range.second, kRegionGiveBackAt, kRegionKeep, kRegionStep,
+            g_region.release(range.at, range.size, kRegionGiveBackAt, kRegionKeep, kRegionStep,
                              [](uintptr_t low) { return regionMoveHeapEnd(low, false); });
         }
 #if defined(PLUME_DEKO3D_GUARDS)

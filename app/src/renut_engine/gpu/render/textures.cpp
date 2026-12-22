@@ -36,6 +36,7 @@
 #include <functional>
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/graphics_options.h"
+#include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/backend/video.h"
 #include <rex/cvar.h>
 #if defined(PLUME_DEKO3D)
@@ -4593,6 +4594,17 @@ TextureMemory TextureMemoryLocked() {
       ++usage.resolve_targets;
       usage.resolve_bytes += bytes;
     }
+    if (const DepthImage *held = t->held.get(); held && held->texture) {
+      ++usage.held;
+      usage.held_bytes += uint64_t(held->host_width) * held->host_height * plume::RenderFormatSize(held->format) *
+                          uint32_t(held->samples);
+    }
+  }
+  for (const auto &[va, t] : g_resolve_other_scale) {
+    if (!t || !t->texture)
+      continue;
+    ++usage.other_scale;
+    usage.other_scale_bytes += HostTextureBytes(*t);
   }
   return usage;
 }

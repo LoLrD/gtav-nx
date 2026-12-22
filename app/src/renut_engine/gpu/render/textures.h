@@ -487,6 +487,10 @@ struct TextureMemory {
   uint64_t bytes = 0;
   size_t resolve_targets = 0;
   uint64_t resolve_bytes = 0;
+  size_t other_scale = 0;
+  uint64_t other_scale_bytes = 0;
+  size_t held = 0;
+  uint64_t held_bytes = 0;
 };
 TextureMemory TextureMemoryLocked();
 void ReleaseResolveCopiesOfOldModeLocked();
