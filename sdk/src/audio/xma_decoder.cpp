@@ -10,6 +10,7 @@
  */
 
 #include <rex/audio/xma/context.h>
+#include <rex/audio/xma/ahead.h>
 #include <rex/audio/xma/decoder.h>
 #include <rex/cvar.h>
 #include <rex/dbg.h>
@@ -63,6 +64,9 @@ REXCVAR_DEFINE_BOOL(audio_xma_kick_wake_idle_only, false, "Audio",
                     "worker finds the kick's marks in its next pass (no wake is lost: a handshake on the marks). The "
                     "same decodes, fewer signals")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(audio_xma_ahead, false, "Audio",
+                    "XMA: a thread below the game's decodes the next frames of a sound met for the first time; the kick "
+                    "takes them when their bytes are the ones it needs. Read at the start");
 REXCVAR_DEFINE_INT32(audio_xma_in_worker, REX_XMA_IN_WORKER_BY_DEFAULT, "Audio",
                      "Who decodes the XMA when a kick arrives (XMAEnableContext): 0 = the requesting thread, "
                      "as before; 1 = the XMA Decoder thread, which on the Switch runs at 0x2B and is not preempted by "
@@ -169,6 +173,8 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
   }
   register_file_[XmaRegister::NextContextIndex] = 1;
   context_bitmap_.Resize(kContextCount);
+
+  if (REXCVAR_GET(audio_xma_ahead)) ahead_ = std::make_unique<XmaAhead>();
 
   worker_running_ = true;
   instance_ = this;

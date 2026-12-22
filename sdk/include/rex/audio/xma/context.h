@@ -298,6 +298,8 @@ uint32_t XmaEnabledWord(uint32_t word);
 size_t LimitXmaFrameCache(uint32_t percent);
 size_t XmaFrameCacheBytes();
 
+struct XmaAheadRun;
+
 class XmaContext {
  public:
   static const uint32_t kBytesPerPacket = 2048;
@@ -316,6 +318,14 @@ class XmaContext {
   static const uint32_t kOutputBytesPerBlock = 256;
   static const uint32_t kOutputMaxSizeBytes = 31 * kOutputBytesPerBlock;
   static const uint32_t kMaxFrameSizeinBits = 0x4000 - kBitsPerPacketHeader;
+
+  static constexpr size_t kXmaPacketMaxBytes = 1 + 4097;
+  static constexpr size_t kXmaPacketPadding = 64;
+
+  static kPacketInfo GetPacketInfo(uint8_t* packet, uint32_t frame_offset);
+  static uint32_t CutFrame(uint8_t* joined, uint32_t relative_offset, uint32_t frame_bits, uint8_t* out,
+                           size_t capacity);
+  static void ConvertFrame(const uint8_t** samples, bool is_two_channel, uint8_t* output_buffer);
 
   explicit XmaContext();
   ~XmaContext();
@@ -355,7 +365,6 @@ class XmaContext {
   static int16_t GetPacketNumber(size_t size, size_t bit_offset);
   static uint32_t GetCurrentInputBufferSize(XMA_CONTEXT_DATA* data);
 
-  kPacketInfo GetPacketInfo(uint8_t* packet, uint32_t frame_offset);
   uint32_t GetAmountOfBitsToRead(uint32_t remaining_stream_bits, uint32_t frame_size);
   const uint8_t* GetNextPacket(XMA_CONTEXT_DATA* data, uint32_t next_packet_index,
                                uint32_t current_input_packet_count);
@@ -372,14 +381,11 @@ class XmaContext {
 
   memory::RingBuffer PrepareOutputRingBuffer(XMA_CONTEXT_DATA* data);
   int PrepareDecoder(int sample_rate, bool is_two_channel);
-  void PreparePacket(uint32_t frame_size, uint32_t frame_padding);
   // pgr3-nx (2026-12-02): the frame by reference: one found written by something else is replaced (DecodePacket).
   bool DecodePacket(AVCodecContext* av_context, const AVPacket* av_packet, AVFrame*& av_frame);
 
   void StoreContextMerged(const XMA_CONTEXT_DATA& data, const XMA_CONTEXT_DATA& initial_data,
                           uint8_t* context_ptr);
-
-  static void ConvertFrame(const uint8_t** samples, bool is_two_channel, uint8_t* output_buffer);
 
   memory::Memory* memory_ = nullptr;
 
@@ -408,8 +414,6 @@ class XmaContext {
   // pgr3-nx (2026-12-02, the XMA worker's crash): the largest packet PreparePacket makes is the padding byte and 4097
   // data bytes (a 32,767-bit frame from bit 7 of its first byte; the array had 4096, so such a frame wrote one byte past
   // it), then FFmpeg's AV_INPUT_BUFFER_PADDING_SIZE bytes, which its bit reader may read and ProcessFrame zeroes.
-  static constexpr size_t kXmaPacketMaxBytes = 1 + 4097;
-  static constexpr size_t kXmaPacketPadding = 64;  // AV_INPUT_BUFFER_PADDING_SIZE (static_assert in xma_context.cpp)
   std::array<uint8_t, kXmaPacketMaxBytes + kXmaPacketPadding> xma_frame_;
   // Conversion buffer for up to 2-channel frame
   std::array<uint8_t, kBytesPerFrameChannel * 2> raw_frame_;
@@ -456,6 +460,14 @@ class XmaContext {
   bool codec_open_failed_ = false;
   bool DecodeSamples(const uint8_t* data, int size, bool stereo, uint8_t* pcm);
   bool DecodeFrame(int prepared, int sample_rate, bool stereo);
+
+  XmaAheadRun* ahead_ = nullptr;
+  uint32_t ahead_index_ = 0;
+  bool ahead_wanted_ = false;
+  const uint8_t* TakeAhead(int sample_rate, bool stereo, uint32_t prev_size);
+  void PostAhead(XMA_CONTEXT_DATA data);
+  void DropAhead();
+
   // blur-nx (2026-11-13, M-01's proof: banjo_xma_frame_cache_chain_verify): a second codec decoding every frame of
   // the context (the full chain), whose samples every frame the first one decodes or the cache answers is compared
   // with.
