@@ -6,21 +6,23 @@
 // app/src/cpu/hot/localized.txt): the recompiled function's own statements with its context registers in C++ locals.
 //
 // THE GUARD. For the first banjo_hot_guard_calls calls of each thread, one call in banjo_hot_guard_period afterwards
-// and EVERY call with banjo_cpu_verify, a call is answered like this:
+// and EVERY call with banjo_cpu_verify, a call is answered like this (steps 1-5 on the Mac in a shadow of the guest
+// memory, banjo_hot_shadow.h, so no other thread sees them; elsewhere in the memory itself, put back after each):
 //   1. the copy's logged form runs on a copy of the registers: every guest store is recorded with the bytes it
-//      replaces; the memory is rolled back from that log;
-//   2. the ORIGINAL statements' logged form runs the same way and is rolled back;
+//      replaces; the memory is put back;
+//   2. the ORIGINAL statements' logged form runs the same way and is put back;
 //      (if either reached a call it cannot repeat - anything outside the copy: an indirect call, a kernel import, a
 //      hooked function - the call is "not comparable": the recompiled original answers it in verify mode, the copy
 //      otherwise, and it is counted;)
-//   3. the bytes either of them wrote are the compare set: they are saved, the real copy runs on a copy of the
-//      registers, its bytes are taken and the saved ones put back;
-//   4. the recompiled original runs for real;
+//   3. the bytes either of them wrote are the compare set: the real copy runs on a copy of the registers and its
+//      bytes are taken;
+//   4. the recompiled original runs the same way;
 //   5. every register of the context, the written bytes and the host's flush mode are compared, and so are the
-//      registers of the two logged runs.
+//      registers of the two logged runs;
+//   6. the recompiled original runs once for real.
 // A difference that repeats when the whole pass is made again from the same inputs (three passes in a row) logs
 // "[hot] DIFFERENCE ...", counts as a difference of the verify session (me::native::VerifyDifference) and switches
-// that hook off for the rest of the run: the original had already produced the state. One that does not repeat came
+// that hook off for the rest of the run: the original produces the state. One that does not repeat came
 // from another thread changing the inputs between the runs; it is counted apart ("did not repeat").
 // A hook also stays off unless the loaded guest code is byte for byte the code its copy was made from.
 //
@@ -137,6 +139,7 @@ static constexpr auto kRunRules = [] {
 #endif
 
 #include "cpu/banjo_enhancements.h"
+#include "cpu/banjo_hot_shadow.h"
 #include "me/me_verify.h"
 
 #if defined(RENUT_HOT_NATIVES_O3)  // (2026-12-16) the hand-written natives at -O3 whatever the hot units' options (CMake RENUT_HOT_NATIVES_O3)
@@ -521,9 +524,9 @@ struct Scratch {
   std::vector<Region> ranges;
   std::vector<uint8_t> before;
   std::vector<uint8_t> native_out;
+  std::vector<uint8_t> original_out;
   Written native_logged;
   Written reference_logged;
-  PPCContext in;  // the registers the call came with
   size_t bytes = 0;
 };
 struct ThreadScratch {
@@ -553,6 +556,7 @@ struct ScratchFrame {
     if (scratch.ranges.capacity() * sizeof(Region) > kKeepBytes) std::vector<Region>().swap(scratch.ranges);
     if (scratch.before.capacity() > kKeepBytes) std::vector<uint8_t>().swap(scratch.before);
     if (scratch.native_out.capacity() > kKeepBytes) std::vector<uint8_t>().swap(scratch.native_out);
+    if (scratch.original_out.capacity() > kKeepBytes) std::vector<uint8_t>().swap(scratch.original_out);
     if (scratch.native_logged.bytes.capacity() > kKeepBytes) scratch.native_logged = {};
     if (scratch.reference_logged.bytes.capacity() > kKeepBytes) scratch.reference_logged = {};
   }
@@ -1196,22 +1200,49 @@ bool PrefixRepeat() {
   return on;
 }
 
-// One pass of the guard (the steps at the top of this file). kEqual and kDifferent: the recompiled original has run
-// for real and `diff` says what differed. kNotComparable / kPathsDiffer / kPrefixDiffer: nothing has run for real yet
-// (kPrefixDiffer: `diff` says where the stores before the stop differ).
-Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string& diff) {
+struct Trial {
+  uint8_t* const live;
+  Shadow shadow;
+  uint8_t* const base;
+
+  explicit Trial(uint8_t* memory) : live(memory), shadow(memory), base(Shadow::Supported() ? shadow.base() : memory) {}
+  bool Whole() const { return base == live || shadow.whole(); }
+  void Undo(WriteLog& log) {
+    if (base == live)
+      log.RollBack();
+    else
+      shadow.Reset();
+  }
+  void Undo(const std::vector<Region>& ranges, const std::vector<uint8_t>& before) {
+    if (base != live) return shadow.Reset();
+    size_t off = 0;
+    for (const Region& r : ranges) {
+      std::memcpy(Raw(base, r.addr), before.data() + off, r.len);
+      off += r.len;
+    }
+  }
+};
+
+[[gnu::noinline]] void RunLogged(void (*form)(PPCContext&, uint8_t*, Logged&), PPCContext& ctx, uint8_t* base,
+                                 WriteLog& log) {
+  log.Reset(base);
+  if (setjmp(log.out)) return;
+  Logged s{log};
+  form(ctx, base, s);
+}
+
+// One pass of the guard (the steps at the top of this file). Nothing has run for real after it: `diff` says what differed.
+Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* live, Scratch& t, std::string& diff) {
+  Trial trial(live);
+  uint8_t* const base = trial.base;
+  if (!base) return Outcome::kNotComparable;
   const uint32_t hw_before = ctx.fpscr.getcsr();
   const uint32_t csr_before = ctx.fpscr.csr;
   t.ranges.clear();
-  t.in = ctx;
 
-  // 1 and 2: what would be written? Both logged forms, each rolled back.
+  // 1 and 2: what would be written? Both logged forms, each put back.
   PPCContext logged_native = ctx;
-  t.log.Reset(base);
-  {
-    Logged s{t.log};
-    h.native_logged(logged_native, base, s);
-  }
+  RunLogged(h.native_logged, logged_native, base, t.log);
   const bool native_stopped = t.log.stopped;
   bool overflow = t.log.overflow;
   AddRanges(t.log, t.ranges);
@@ -1219,24 +1250,21 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
   static thread_local Written native_written, reference_written;
   if (prefix && native_stopped && !t.log.overflow) CaptureWritten(t.log, base, native_written);
   if (!native_stopped) CaptureWritten(t.log, base, t.native_logged);
-  t.log.RollBack();
+  trial.Undo(t.log);
   ctx.fpscr.setcsr(hw_before);
 
   PPCContext logged_reference = ctx;
-  t.log.Reset(base);
-  {
-    Logged s{t.log};
-    h.reference_logged(logged_reference, base, s);
-  }
+  RunLogged(h.reference_logged, logged_reference, base, t.log);
   const bool reference_stopped = t.log.stopped;
   overflow |= t.log.overflow;
   AddRanges(t.log, t.ranges);
   if (prefix && reference_stopped && !overflow) CaptureWritten(t.log, base, reference_written);
   if (!reference_stopped) CaptureWritten(t.log, base, t.reference_logged);
-  t.log.RollBack();
+  trial.Undo(t.log);
   ctx.fpscr.setcsr(hw_before);
   ctx.fpscr.csr = csr_before;
 
+  if (!trial.Whole()) return Outcome::kNotComparable;
   if (native_stopped || reference_stopped) {
     // A call the guard cannot repeat, or a log past its limit. One of the two stopping and the other not means
     // they took different paths.
@@ -1265,7 +1293,7 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
     return Outcome::kNotComparable;
   }
 
-  // 3: the compare set, saved; the real copy on a copy of the registers; its bytes out, the saved ones back.
+  // 3: the compare set, saved; the real copy on a copy of the registers; its bytes out.
   Merge(t.ranges);
   size_t total = 0;
   for (const Region& r : t.ranges) total += r.len;
@@ -1283,18 +1311,28 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
   off = 0;
   for (const Region& r : t.ranges) {
     std::memcpy(t.native_out.data() + off, Raw(base, r.addr), r.len);
-    std::memcpy(Raw(base, r.addr), t.before.data() + off, r.len);
     off += r.len;
   }
+  trial.Undo(t.ranges, t.before);
   ctx.fpscr.setcsr(hw_before);
-  ctx.fpscr.csr = csr_before;
 
-  // 4: the call for real. (It may contain guarded calls of its own: they use the next scratch frame.)
-  h.orig(ctx, base);
-  const uint32_t hw_orig = ctx.fpscr.getcsr();
+  // 4: the recompiled original, the same way.
+  PPCContext run = ctx;
+  h.orig(run, base);
+  const uint32_t hw_orig = run.fpscr.getcsr();
+  std::vector<uint8_t>& original = t.original_out;
+  original.resize(total);
+  off = 0;
+  for (const Region& r : t.ranges) {
+    std::memcpy(original.data() + off, Raw(base, r.addr), r.len);
+    off += r.len;
+  }
+  trial.Undo(t.ranges, t.before);
+  ctx.fpscr.setcsr(hw_before);
+  if (!trial.Whole()) return Outcome::kNotComparable;
 
   // 5: compare.
-  diff = CompareRegisters(nat, ctx, *h.skip);
+  diff = CompareRegisters(nat, run, *h.skip);
   if (diff.empty() &&
       (hw_native & rex::ppc::FPSCRRegister::GuestMask) != (hw_orig & rex::ppc::FPSCRRegister::GuestMask))
     diff = fmt::format("host flush mode copy={:#x} original={:#x}", hw_native, hw_orig);
@@ -1302,7 +1340,7 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
   uint32_t differ_at = 0;
   off = 0;
   for (const Region& r : t.ranges) {
-    const uint8_t* now = Raw(base, r.addr);
+    const uint8_t* now = original.data() + off;
     if (std::memcmp(now, t.native_out.data() + off, r.len) != 0) {
       uint32_t k = 0;
       while (now[k] == t.native_out[off + k]) ++k;
@@ -1317,20 +1355,17 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
   }
   const bool runs_differ = !diff.empty();
   if (diff.empty()) {
-    diff = CompareRegisters(logged_native, ctx, *h.skip);
+    diff = CompareRegisters(logged_native, run, *h.skip);
     if (!diff.empty()) diff = "the copy's logged form: " + diff;
   }
   if (diff.empty()) {
     // (The skip set here too: the recompiled original that just ran reaches the hand-written natives through the
     // hooks of their functions, so it has their registers, not the original statements'.)
-    diff = CompareRegisters(logged_reference, ctx, *h.skip);
+    diff = CompareRegisters(logged_reference, run, *h.skip);
     if (!diff.empty()) diff = "the original statements' logged form: " + diff;
   }
   if (diff.empty()) return Outcome::kEqual;
-  std::vector<uint8_t> original;
-  original.reserve(t.bytes);
-  for (const Region& r : t.ranges) original.insert(original.end(), Raw(base, r.addr), Raw(base, r.addr) + r.len);
-  const std::string own_original = OwnRun(t, t.reference_logged, original.data(), logged_reference, ctx, *h.skip);
+  const std::string own_original = OwnRun(t, t.reference_logged, original.data(), logged_reference, run, *h.skip);
   if (!runs_differ || own_original.empty()) return Outcome::kDifferent;
   const std::string own_copy = OwnRun(t, t.native_logged, t.native_out.data(), logged_native, nat, *h.skip);
   diff += fmt::format("; the original against its statements' logged run: {}; the copy against its logged run: {}",
@@ -1373,6 +1408,10 @@ bool KeptByGuard(const Hook& h) {
 }  // namespace
 
 void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
+  if (Shadow::Holds(base)) {
+    h.native(ctx, base);
+    return;
+  }
   // The next guarded call of this thread: at once while it is still in its first guard_calls (or in verify mode),
   // else after `period` calls. The counter word: banjo_hot_guest.h.
   const uint32_t phase = counter >> kCountdownBits;
@@ -1394,13 +1433,11 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
 
   ScratchFrame frame(Thread());
   Scratch& t = frame.scratch;
-  const uint32_t hw_entry = ctx.fpscr.getcsr();
   std::string diff;
   // A difference must repeat to count. The copy and the original are functions of the registers and of guest
   // memory; when another thread changes memory they read between the guard's runs (the audio threads read buffers
-  // the decoder is filling), the runs differ without either being wrong. So on a difference the inputs are put back
-  // (the registers the call came with, the bytes it wrote) and the whole pass is made again, twice at most: a wrong
-  // copy differs every time, a race does not.
+  // the decoder is filling), the runs differ without either being wrong. So on a difference the whole pass is made
+  // again, twice at most: a wrong copy differs every time, a race does not.
   constexpr int kAttempts = kGuardPasses;
   // Port 439 (2026-11-30; Theft4-NX's U12 8056393): a prefix difference (kPrefixDiffer, banjo_hot_guard_prefix_repeat)
   // is made again like a difference: nothing has run for real, so the next pass starts from the same registers and the
@@ -1444,26 +1481,15 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
       h.compared.fetch_add(1, std::memory_order_relaxed);
       ::me::native::g_verify_native_checks.fetch_add(1, std::memory_order_relaxed);  // the "[verify]" line
       if (differed) h.not_repeated.fetch_add(1, std::memory_order_relaxed);  // port 439: was attempt > 1
+      h.orig(ctx, base);
       return;
     }
     differed = true;
     if (outcome == Outcome::kInputsChanged) changed = diff;
-    if (attempt < kAttempts) {
-      if (outcome == Outcome::kDifferent ||
-          outcome == Outcome::kInputsChanged) {  // the original has run: put its inputs back
-        ctx = t.in;
-        size_t off = 0;
-        for (const Region& r : t.ranges) {
-          std::memcpy(Raw(base, r.addr), t.before.data() + off, r.len);
-          off += r.len;
-        }
-        ctx.fpscr.setcsr(hw_entry);
-      }
-      continue;
-    }
+    if (attempt < kAttempts) continue;
     if (prefix_seen) {  // port 439: not a difference in every pass; not comparable, as the first prefix one made it
       h.not_comparable.fetch_add(1, std::memory_order_relaxed);
-      if (outcome == Outcome::kPathsDiffer) h.orig(ctx, base);  // nothing has run for real yet (kDifferent: it has)
+      h.orig(ctx, base);
       return;
     }
     if (!changed.empty()) {
@@ -1475,6 +1501,7 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
                     "statements' logged run (the inputs changed between the guard's runs, or that form is built wrong): "
                     "not counted, the copy stays on: {}",
                     h.name, h.key, kAttempts, changed);
+      h.orig(ctx, base);
       return;
     }
     // It repeated.
@@ -1485,18 +1512,18 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
       // blur-nx (2026-11-16): on banjo_hot_guard_keep: logged (the first three of this hook), the copy stays on.
       if (nth <= 3)
         REXLOG_WARN("[hot] difference in {} ({}), kept on (banjo_hot_guard_keep): {}", h.name, h.key, diff);
-      if (outcome == Outcome::kPathsDiffer) h.orig(ctx, base);  // nothing has run for real yet
+      h.orig(ctx, base);
       return;
     }
     h.state.store(kOff, std::memory_order_relaxed);
     ::me::native::VerifyDifference();
-    const PPCContext& in = t.in;
+    const PPCContext& in = ctx;
     REXLOG_ERROR("[hot] DIFFERENCE {} ({}): {} ({} passes in a row); inputs r3={:#x} r4={:#x} r5={:#x} r6={:#x} "
                  "r7={:#x} f1={:#x} f2={:#x}; {} bytes in {} written ranges; native copy switched off for the rest of "
                  "the run",
                  h.name, h.key, diff, kAttempts, in.r3.u64, in.r4.u64, in.r5.u64, in.r6.u64, in.r7.u64, in.f1.u64,
                  in.f2.u64, t.bytes, t.ranges.size());
-    if (outcome == Outcome::kPathsDiffer) h.orig(ctx, base);  // nothing has run for real yet
+    h.orig(ctx, base);
     return;
   }
 }
