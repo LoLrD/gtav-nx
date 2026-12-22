@@ -1,3 +1,4 @@
+#include "gtav_check_scope.h"
 #include "gtav_cards.h"
 
 #include <rex/cvar.h>
@@ -346,7 +347,7 @@ const Clock::time_point g_started = Clock::now();
 
 inline bool CheckNow() {
   const int32_t every = REXCVAR_GET(gtav_nr_check);
-  return every > 0 && ++t_tick % uint32_t(every) == 0 &&
+  return every > 0 && !gtav::t_checks_running && ++t_tick % uint32_t(every) == 0 &&
          Clock::now() - g_started >= std::chrono::seconds(REXCVAR_GET(gtav_nr_check_delay));
 }
 
@@ -812,6 +813,7 @@ void PutRegions(uint8_t* base, const std::vector<Region>& regions, const std::ve
 template <class Native>
 void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, const std::vector<Region>& asked,
                   RegsEqual same, Native native, bool repeatable = false) {
+  const gtav::CheckScope scope;
   thread_local std::vector<uint8_t> before, after_native, after_original, again;
   thread_local std::vector<Region> regions;
   regions.clear();
@@ -6059,6 +6061,7 @@ void CheckDrawModel(PPCContext& ctx, uint8_t* base) {
   __imp__sub_832B26C8(ctx, base);
   const auto t3 = Clock::now();
   t_submit_trace.submits = nullptr;
+  if (!Checking()) return;
   std::string what;
   if (mine != theirs) {
     what = fmt::format("model {:08X} submits {} and {}", model, theirs.size(), mine.size());
