@@ -17,7 +17,8 @@ T = lambda s: datetime.datetime.strptime(s, "%Y-%m-%d %H:%M:%S.%f").timestamp()
 STAMP = re.compile(r"^\[(\S+ \S+)\]")
 LIMITS = re.compile(r"game thread's waits for the renderer per second .*?the display's refresh \d+ \(([\d.]+) ms\), the frame limiter "
                     r"\d+ \(([\d.]+) ms\), the game's own limiter \d+ \(([\d.]+) ms\)")
-marks, reps, scene, census, converts, limits = {}, [], [], [], [], []
+BINS = re.compile(r"frame pacing's bins \(a quarter ms each, bin:count\): game ((?:\d+:\d+ ?)+)")
+marks, reps, scene, census, converts, limits, bins = {}, [], [], [], [], [], []
 t = None
 for line in open(log, errors="replace"):
     k = re.match(r"convert census \(gtav_renut_convert_census\): (.*?); the kicks' ranges", line)
@@ -30,6 +31,10 @@ for line in open(log, errors="replace"):
     k = LIMITS.search(line)
     if k and t is not None:
         limits.append((t, sum(float(v) for v in k.groups())))
+        continue
+    k = BINS.search(line)
+    if k and t is not None:
+        bins.append((t, [(int(b) / 4, int(n)) for b, n in re.findall(r"(\d+):(\d+)", k.group(1))]))
         continue
     if not m:
         continue
@@ -94,6 +99,17 @@ for name, start in sorted(marks.items(), key=lambda kv: kv[1]):
     cv = [c[1] for c in converts if settled - 0.5 <= c[0] <= end + 0.5]
     lw = [v for at, v in limits if settled + 1.0 <= at <= end + 0.5]
     w["work"] = w["frame"] - statistics.mean(lw) / w["fps"] if lw else float("nan")
+    hist = collections.Counter()
+    for at, h in bins:
+        if settled + 1.0 <= at <= end + 0.5:
+            hist.update(dict(h))
+    count, seen = sum(hist.values()), 0
+    w["p99"], w["slow"] = float("nan"), 100 * sum(n for ms, n in hist.items() if ms > 45) / count if count else float("nan")
+    for ms, n in sorted(hist.items()):
+        seen += n
+        if seen >= 0.99 * count:
+            w["p99"] = ms
+            break
     w["convert"] = sum(cv) / (frames * len(cv) / len(inside)) if cv else float("nan")
     sc = [s for s in scene if s[0] - s[1] >= start - 0.5 and s[0] <= end + 0.5 and s[0] >= start + 15]
     w["cars"] = statistics.mean(s[3] for s in sc) if sc else float("nan")
@@ -108,10 +124,10 @@ for name, start in sorted(marks.items(), key=lambda kv: kv[1]):
     w["cpu"] = statistics.mean(p["all"] / 100 * 1000 / p["fps"] for p in pw) if pw else float("nan")
     windows.append(w)
 
-print(f"{'window':<10} {'fps':>5} {'frame':>6} {'work':>5} {'main':>5} {'cpu':>6} {'gpu':>5} {'render':>6} {'conv':>5} {'draws':>6} "
+print(f"{'window':<10} {'fps':>5} {'frame':>6} {'work':>5} {'p99':>5} {'>45%':>5} {'main':>5} {'cpu':>6} {'gpu':>5} {'render':>6} {'conv':>5} {'draws':>6} "
       f"{'cars':>5} {'people':>6} {'fight':>5} {'police':>6} {'heli':>4}")
 for w in windows:
-    print(f"{w['name']:<10} {w['fps']:5.1f} {w['frame']:6.1f} {w['work']:5.1f} {w['main']:5.1f} {w['cpu']:6.1f} {w['gpu']:5.1f} "
+    print(f"{w['name']:<10} {w['fps']:5.1f} {w['frame']:6.1f} {w['work']:5.1f} {w['p99']:5.1f} {w['slow']:5.1f} {w['main']:5.1f} {w['cpu']:6.1f} {w['gpu']:5.1f} "
           f"{w['render']:6.1f} {w['convert']:5.2f} {w['draws']:6.0f} {w['cars']:5.1f} {w['people']:6.1f} {w['fight']:5.1f} "
           f"{w['police']:6.1f} {w['heli']:4d}"
           f"{'  not in the siege' if w['bad'] else ''}")
@@ -131,7 +147,7 @@ for x in sorted({w["set"] for w in windows} - {"off", "t_off"}):
         nb = [windows[j] for j in (i - 1, i + 1) if 0 <= j < len(windows) and windows[j]["set"] == off and not windows[j]["bad"]]
         if not nb:
             continue
-        for key in ("frame", "work", "main", "cpu", "render", "convert", "draws", "cars", "fight"):
+        for key in ("frame", "work", "p99", "slow", "main", "cpu", "render", "convert", "draws", "cars", "fight"):
             base = statistics.mean(n[key] for n in nb)
             diffs[key].append(w[key] - base)
             diffs[key + "%"].append(100 * (w[key] - base) / base if base else 0.0)
@@ -139,7 +155,7 @@ for x in sorted({w["set"] for w in windows} - {"off", "t_off"}):
     if not n:
         continue
     print(f"== {x} against its off neighbours: {n} pairs")
-    for key in ("frame", "work", "main", "cpu", "render", "convert", "draws", "cars", "fight"):
+    for key in ("frame", "work", "p99", "slow", "main", "cpu", "render", "convert", "draws", "cars", "fight"):
         v = [d for d in diffs[key] if d == d]
         p = [d for d in diffs[key + "%"] if d == d]
         if not v:
