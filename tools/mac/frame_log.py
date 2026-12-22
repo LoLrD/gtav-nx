@@ -13,15 +13,25 @@ a = ap.parse_args()
 rows, names = [], []
 for line in open(os.path.join(a.run, "rex_frames.log"), errors="replace"):
     if line.startswith("columns "):
-        head, tail = line.split(" free0 ", 1)
-        threads = re.findall(r'"([^"]*)"', head)
-        taken = re.findall(r'"([^"]*)"', tail.split("taken:")[1].split(" system unknown")[0])
-        names = (["thread " + t for t in threads] + [f"core {k} without our threads" for k in range(3)] + ["core 3: idle and system"]
-                 + ["took main's core: " + t for t in taken + ["system", "unknown"]] + ["sounds", "xma contexts", "xma us", "bodies"])
+        if " idle0 " not in line:
+            raise SystemExit("rex_frames.log is of a build before the idle time of the cores: its thread times are zeros")
+        names = re.findall(r'"([^"]*)"', line)
     elif names and re.match(r"^[\d.]+ [\d.]+ ", line):
-        values = [float(v) for v in line.replace("|", " ").split()]
-        if len(values) == len(names) + 2:
-            rows.append((values[0], values[1], dict(zip(names, values[2:]))))
+        head, idle, taken, app = [[float(v) for v in part.split()] for part in line.split("|")]
+        frame, threads = head[1], head[2:]
+        if len(threads) != len(names):
+            continue
+        row = {}
+        for name, v in zip(names, threads):
+            row["thread " + name] = row.get("thread " + name, 0.0) + v
+        row["all our threads"] = sum(threads)
+        if min(idle) >= 0:
+            row.update({f"core {k} idle": v for k, v in enumerate(idle)})
+            row["all cores idle"] = sum(idle)
+            row["the system and threads not listed"] = 4 * frame - sum(threads) - sum(idle)
+        row["taken from main"] = taken[0]
+        row.update(zip(("sounds", "xma contexts", "xma us", "bodies"), app))
+        rows.append((head[0], frame, row))
 rows = sorted({r[0]: r for r in rows}.values(), key=lambda r: r[0])
 if not rows:
     raise SystemExit("no frames in rex_frames.log")
@@ -29,7 +39,7 @@ if not rows:
 
 def mean(part):
     keys = {k for r in part for k in r[2]}
-    return {k: statistics.mean(r[2].get(k, 0.0) for r in part) for k in keys}
+    return {k: statistics.mean(r[2][k] for r in part if k in r[2]) for k in keys}
 
 
 calm = [r for r in rows if r[1] <= a.calm]
