@@ -584,19 +584,24 @@ bool Occlusion(PPCContext& ctx, uint8_t* base) {
 }  // namespace
 #endif
 
-REX_HOOK_RAW(sub_833CF8A0) {
+namespace gtav {
+bool TryNative833CF8A0(PPCContext& ctx, uint8_t* base) {
 #if defined(__aarch64__)
-  if (REXCVAR_GET(gtav_nr_833cf8a0) && REXCVAR_GET(gtav_native_rewrites) && Dispatch(ctx, base)) return;
+  if (REXCVAR_GET(gtav_nr_833cf8a0) && REXCVAR_GET(gtav_native_rewrites) && Dispatch(ctx, base)) return true;
 #endif
-  __imp__sub_833CF8A0(ctx, base);
+  return false;
 }
 
-REX_HOOK_RAW(sub_83165CD0) {
+bool TryNative83165CD0(PPCContext& ctx, uint8_t* base) {
 #if defined(__aarch64__)
   if (REXCVAR_GET(gtav_nr_83165cd0) && REXCVAR_GET(gtav_native_rewrites) && Runnable(ctx, base)) [[likely]] {
-    if (Sample<0x83165CD0>()) return CheckOcclusion(ctx, base);
-    if (Occlusion(ctx, base)) return;
+    if (Sample<0x83165CD0>()) {
+      CheckOcclusion(ctx, base);
+      return true;
+    }
+    if (Occlusion(ctx, base)) return true;
   }
 #endif
-  __imp__sub_83165CD0(ctx, base);
+  return false;
 }
+}  // namespace gtav
