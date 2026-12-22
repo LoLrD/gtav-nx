@@ -58,8 +58,6 @@ if [ -f "$MAIN/app/generated/post_codegen.stamp" ] && [ -f "$DEST/tools/codegen_
     echo "generated tree: the inputs differ from $MAIN, the build brings it up to date"
   fi
 else
-  mkdir -p "$DEST/app/generated"
-  [ ! -f "$MAIN/app/generated/codegen.partition.json" ] || cp -c -p "$MAIN/app/generated/codegen.partition.json" "$DEST/app/generated/"
   echo "generated tree: $MAIN has no processed tree with a stamp, the build generates it"
 fi
 

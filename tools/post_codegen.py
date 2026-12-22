@@ -58,6 +58,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import code_files  # noqa: E402
 import codegen_cache  # noqa: E402
 import codegen_signature  # noqa: E402
 import codegen_stamp  # noqa: E402  (port 762)
@@ -239,6 +240,8 @@ def main():
         print(f'post_codegen: {reason}: a fresh codegen, then every step')
         if os.path.exists(STAMP):
             os.remove(STAMP)
+        if code_files.restore(GEN):
+            print('post_codegen: every function goes back to its file in app/config/code_files.txt')
         if codegen_cache.available() and not (_POST_FROM or _POST_TO or modules_named()):
             CACHE = codegen_cache.connect(ROOT)
             CACHE.generate(generator(), fresh_codegen)
