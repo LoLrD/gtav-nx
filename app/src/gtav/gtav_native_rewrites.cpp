@@ -1189,18 +1189,15 @@ inline uint32x4_t NrCell(float32x4_t q, float32x4_t x, float32x4_t y, float32x4_
 
 inline void NrVolumeCell(uint8_t* base, uint32_t at, float32x4_t x, float32x4_t y, float32x4_t z, float32x4_t w,
                          float32x4_t a0, float32x4_t a1, float32x4_t a2, float32x4_t a3) {
-  const uint32x4_t m_xyz = vandq_u32(vandq_u32(NrGt(x, a0), NrGt(y, a1)), NrGt(z, a2));
-  if (vmaxvq_u32(m_xyz) == 0) return;
   uint8_t* p = Host(base, at);
   const float32x4_t c = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(p)));
   const float32x4_t q = vsubq_f32(w, a3);
-  const uint32x4_t m = vandq_u32(m_xyz, NrGt(q, c));
-  if (vmaxvq_u32(m) == 0) return;
+  const uint32x4_t m = vandq_u32(vandq_u32(NrGt(x, a0), NrGt(y, a1)), vandq_u32(NrGt(z, a2), NrGt(q, c)));
   vst1q_u8(p, vrev32q_u8(vreinterpretq_u8_f32(vbslq_f32(m, q, c))));
 }
 
-__attribute__((noinline)) void NrVolumeRows8(uint8_t* base, uint32_t cell, const float32x4_t* rows, float32x4_t a0,
-                                             float32x4_t a1, float32x4_t a2, float32x4_t a3, float32x4x4_t d) {
+__attribute__((noinline)) void NrVolumeRows(uint8_t* base, uint32_t cell, const float32x4_t* rows, float32x4_t a0, float32x4_t a1,
+                         float32x4_t a2, float32x4_t a3, float32x4x4_t d) {
   const float32x4_t x0 = vdupq_laneq_f32(rows[0], 0), y0 = vdupq_laneq_f32(rows[0], 1), z0 = vdupq_laneq_f32(rows[0], 2),
                     w0 = vdupq_laneq_f32(rows[0], 3);
   const float32x4_t x1 = vdupq_laneq_f32(rows[1], 0), y1 = vdupq_laneq_f32(rows[1], 1), z1 = vdupq_laneq_f32(rows[1], 2),
@@ -1209,27 +1206,11 @@ __attribute__((noinline)) void NrVolumeRows8(uint8_t* base, uint32_t cell, const
                     w2 = vdupq_laneq_f32(rows[2], 3);
   const float32x4_t x3 = vdupq_laneq_f32(rows[3], 0), y3 = vdupq_laneq_f32(rows[3], 1), z3 = vdupq_laneq_f32(rows[3], 2),
                     w3 = vdupq_laneq_f32(rows[3], 3);
-  const float32x4_t x4 = vdupq_laneq_f32(rows[4], 0), y4 = vdupq_laneq_f32(rows[4], 1), z4 = vdupq_laneq_f32(rows[4], 2),
-                    w4 = vdupq_laneq_f32(rows[4], 3);
-  const float32x4_t x5 = vdupq_laneq_f32(rows[5], 0), y5 = vdupq_laneq_f32(rows[5], 1), z5 = vdupq_laneq_f32(rows[5], 2),
-                    w5 = vdupq_laneq_f32(rows[5], 3);
-  const float32x4_t x6 = vdupq_laneq_f32(rows[6], 0), y6 = vdupq_laneq_f32(rows[6], 1), z6 = vdupq_laneq_f32(rows[6], 2),
-                    w6 = vdupq_laneq_f32(rows[6], 3);
-  const float32x4_t x7 = vdupq_laneq_f32(rows[7], 0), y7 = vdupq_laneq_f32(rows[7], 1), z7 = vdupq_laneq_f32(rows[7], 2),
-                    w7 = vdupq_laneq_f32(rows[7], 3);
   for (int t = 0; t < 6; ++t, cell += 512) {
-    if (t < 5) {
-      __builtin_prefetch(Host(base, cell + 512), 1, 1);
-      __builtin_prefetch(Host(base, cell + 576), 1, 1);
-    }
     NrVolumeCell(base, cell, x0, y0, z0, w0, a0, a1, a2, a3);
     NrVolumeCell(base, cell + 16, x1, y1, z1, w1, a0, a1, a2, a3);
     NrVolumeCell(base, cell + 32, x2, y2, z2, w2, a0, a1, a2, a3);
     NrVolumeCell(base, cell + 48, x3, y3, z3, w3, a0, a1, a2, a3);
-    NrVolumeCell(base, cell + 64, x4, y4, z4, w4, a0, a1, a2, a3);
-    NrVolumeCell(base, cell + 80, x5, y5, z5, w5, a0, a1, a2, a3);
-    NrVolumeCell(base, cell + 96, x6, y6, z6, w6, a0, a1, a2, a3);
-    NrVolumeCell(base, cell + 112, x7, y7, z7, w7, a0, a1, a2, a3);
     a0 = vaddq_f32(a0, d.val[0]);
     a1 = vaddq_f32(a1, d.val[1]);
     a2 = vaddq_f32(a2, d.val[2]);
@@ -1330,7 +1311,8 @@ void Native8315B8D0(PPCContext& ctx, uint8_t* base) {
                                    NrFma(v4, six, r0),
                                    NrFma(v4, seven, r0)};
       const uint32_t cell = (grid & ~15u) + 3072u * (j >> 2) + 128u * (j & 3);
-      NrVolumeRows8(base, cell, rows, v127, v126, v125, v124, steps);
+      NrVolumeRows(base, cell, rows, v127, v126, v125, v124, steps);
+      NrVolumeRows(base, cell + 64, rows + 4, v127, v126, v125, v124, steps);
     }
   }
 }
