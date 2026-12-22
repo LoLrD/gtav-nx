@@ -69,7 +69,8 @@ every step and prints each as it finishes:
 The result is `out/sd/switch/gtav-nx/`: `gtav-nx.nro` and `deko3d_shaders.bin`. Each step's log is in `out/docker/logs/`. A failed step prints the
 end of its log. After `git pull`, run the second command again: it redoes only what changed.
 
-`JOBS=4` (`docker run -e JOBS=4 ...`) uses fewer CPU cores, for a computer with less than 16 GB of memory.
+`JOBS=4` (`docker run -e JOBS=4 ...`) uses fewer CPU cores and fewer post-codegen processes, for a computer with less than 16 GB
+of memory.
 
 ## 2a. Build on macOS with the project's scripts
 
@@ -179,4 +180,5 @@ Install `out/sd/gtav-nx.nsp` with DBI or Sphaira (it needs sigpatches). Never sh
 
 - **"missing ... in the game folder"**: the folder given to `/data` does not have the layout of step 1.
 - **"is not GTA V's TU 27 image"**: `game/default.xexp` is not Title Update 27.
-- **The build stops with "Killed" or the computer freezes**: not enough memory; run with `-e JOBS=4` or lower.
+- **The build stops with "Killed", "worker processes died" or the computer freezes**: not enough memory; run with
+  `-e JOBS=4` or lower.

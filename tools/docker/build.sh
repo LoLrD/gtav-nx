@@ -88,7 +88,7 @@ codegen() {
     return 0
   fi
   (cd app && REXGLUE_DUMP_IMAGE="$ROOT/out/renut_image.bin" "$rexglue" codegen renut_manifest.toml)
-  REXSDK_DIR="$ROOT/sdk" REXGLUE="$rexglue" "$PY" tools/post_codegen.py
+  POST_CODEGEN_JOBS="${POST_CODEGEN_JOBS:-$JOBS}" REXSDK_DIR="$ROOT/sdk" REXGLUE="$rexglue" "$PY" tools/post_codegen.py
   "$PY" tools/codegen_keep_mtimes.py app/generated
   touch app/generated/codegen.build.stamp
   echo "$sig" > "$OUT/codegen.sig"
@@ -134,7 +134,7 @@ if [ "${1:-}" = forwarder ]; then
   [ -f /keys/prod.keys ] || { echo "mount the folder with your console's prod.keys at /keys" >&2; exit 1; }
   [ -f out/sd/switch/gtav-nx/gtav-nx.nro ] || { echo "build the NRO first" >&2; exit 1; }
   IN_BUILD_IMAGE=1 PYTHON="$PY" bash tools/mac/build_forwarder.sh --keys /keys/prod.keys \
-    --nro out/sd/switch/gtav-nx/gtav-nx.nro --output out/sd/gtav-nx.nsp
+    --nro out/sd/switch/gtav-nx/gtav-nx.nro --output out/sd/gtav-nx.nsp "${@:2}"
   echo "NSP: out/sd/gtav-nx.nsp"
   exit 0
 fi

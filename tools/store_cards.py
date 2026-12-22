@@ -280,7 +280,14 @@ def stack_ea(lines, k):
 STACK_DERIVED = os.environ.get('SASRT_CARDS_STACK_DERIVED', '1') != '0'
 REG_USE = re.compile(r'(?<![\w.])((?:ctx\.)?(?:l{1,2}_)?r\d+)\.(?:u32|s32|u64|s64)\b')
 STRAIGHT_END = re.compile(r'^loc_|\(ctx, base|REX_CALL|REX_LOOP_|REX_LR_|[{}]')
+# Port 973 (spacemarine-nx 5b0e4333): the register may be set to r1 itself (`mr r31, r1`: no constant), and a D-form store
+# (REX_STORE_D_*, BANJO_HOT_STORE_D_*: the base register is the first argument) through a register set that way on its
+# straight line is a stack store too, as an `ea` computed from it already was. SPACEMARINE_CARDS_DFORM_DERIVED=0: the
+# D-form stores keep the plain r1 test and the frame pointers (game-code idea 8), and R1_PLUS wants its constant, as
+# before. Only with STACK_DERIVED (SASRT_CARDS_STACK_DERIVED, on), whose scan it is.
+DFORM_DERIVED = os.environ.get('SPACEMARINE_CARDS_DFORM_DERIVED', '1') != '0'
 R1_PLUS = re.compile(r'\s*(?:ctx\.)?(?:l{1,2}_)?r1\.(?:s64|u64|u32|s32) \+ -?\d+\s*')
+R1_PLUS_OR_BARE = re.compile(r'\s*(?:ctx\.)?(?:l{1,2}_)?r1\.(?:s64|u64|u32|s32)(?:\s*\+\s*-?\d+)?\s*')
 
 
 # renut-ultimate (2026-12-09, game-code idea 8; docs/game-code-ideas.md): a function's frame pointer. A local register
@@ -390,7 +397,7 @@ def derived_from_r1(lines, j, expr):
             return False
         d = define.match(line)
         if d:
-            return R1_PLUS.fullmatch(d.group(1)) is not None
+            return (R1_PLUS_OR_BARE if DFORM_DERIVED else R1_PLUS).fullmatch(d.group(1)) is not None
         if other_write.search(line):
             return False  # written some other way: not known
     return False
@@ -476,7 +483,8 @@ def stack_arg(arg, lines, k):
     m = re.fullmatch(r'(r\d+)\.u32', arg)
     if m and frame_pointer(m.group(1), k):  # game-code idea 8
         return True
-    return bool(R1.search(arg))
+    # Port 973 (spacemarine-nx): a register set to r1 (plus a constant) earlier on the same straight line.
+    return bool(R1.search(arg)) or (DFORM_DERIVED and STACK_DERIVED and derived_from_r1(lines, k, arg))
 
 
 def call_end(line, open_paren):

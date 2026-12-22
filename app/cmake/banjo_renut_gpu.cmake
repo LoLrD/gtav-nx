@@ -50,9 +50,15 @@ if(REXGLUE_PLATFORM_SWITCH)
     set(PLUME_DEKO3D ON CACHE BOOL "deko3d back end (Switch)" FORCE)
     # The host shaders' deko3d blobs (gpu.cmake renut_host_shader) need the PC tools tools/deko3d_build_tools.sh builds.
     set(BANJO_DEKO3D_HOST_SHADERS ON)
-    set(BANJO_DEKO3D_SPIRV_CROSS "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/spirv-cross-build/spirv-cross.exe" CACHE FILEPATH
+    # Port 956 (hydro-thunder-nx 92606f50): the PC tools carry .exe only on a Windows host (a Linux host builds them without).
+    if(CMAKE_HOST_WIN32)
+        set(_banjo_host_exe ".exe")
+    else()
+        set(_banjo_host_exe "")
+    endif()
+    set(BANJO_DEKO3D_SPIRV_CROSS "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/spirv-cross-build/spirv-cross${_banjo_host_exe}" CACHE FILEPATH
         "SPIRV-Cross for the deko3d host shaders (tools/deko3d_build_tools.sh)")
-    set(BANJO_DEKO3D_UAM "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/uam-build/uam.exe" CACHE FILEPATH
+    set(BANJO_DEKO3D_UAM "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/uam-build/uam${_banjo_host_exe}" CACHE FILEPATH
         "uam (thirdparty/uam built for the PC) for the deko3d host shaders (tools/deko3d_build_tools.sh)")
     set(BANJO_PREBUILT_HOST_SHADERS "" CACHE PATH
         "Host shader headers made by a Mac build with BANJO_DEKO3D_HOST_SHADERS_HOST (its renut_gpu/host_shaders)")
@@ -84,7 +90,9 @@ if(REXGLUE_PLATFORM_SWITCH)
                                 "tools/renut_switch_shader_cache.py (Renut's XenosRecomp runs on the host)")
         endif()
         target_sources(${TARGET} PRIVATE "${BANJO_RENUT_SHADER_CACHE_CPP}")
-        set_source_files_properties("${BANJO_RENUT_SHADER_CACHE_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        # Port 981: its .incbin names the SPIR-V blob relative to app/ (tools/renut_switch_shader_cache.py).
+        set_source_files_properties("${BANJO_RENUT_SHADER_CACHE_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+                                    COMPILE_OPTIONS "-Wa,-I${CMAKE_SOURCE_DIR}")
     endfunction()
 else()
     option(BANJO_DEKO3D_HOST_SHADERS_HOST "Also make the deko3d host shader blobs, for a Switch build's BANJO_PREBUILT_HOST_SHADERS" OFF)
@@ -123,7 +131,9 @@ if(REXGLUE_PLATFORM_SWITCH)
     target_sources(banjo_renut_gpu PRIVATE "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_deko3d.cpp")
     if(EXISTS "${BANJO_DEKO3D_GLSL_CPP}")
         target_sources(banjo_renut_gpu PRIVATE "${BANJO_DEKO3D_GLSL_CPP}")
-        set_source_files_properties("${BANJO_DEKO3D_GLSL_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        # Port 981: its .incbin names deko3d_glsl.bin relative to app/ (tools/deko3d_shader_package.py).
+        set_source_files_properties("${BANJO_DEKO3D_GLSL_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+                                    COMPILE_OPTIONS "-Wa,-I${CMAKE_SOURCE_DIR}")
     elseif(BANJO_RENUT_RELEASE_SHADERS)
         message(STATUS "banjo: no GLSL package in the NRO (BANJO_RENUT_RELEASE_SHADERS): deko3d_glsl.bin beside it")
     else()

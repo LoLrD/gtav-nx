@@ -1,5 +1,8 @@
 // Ports 579-584: sdk/include/rex/system/kernel_exact_rules.h.
 //  - SuspendAllowed: up to 126 suspends allowed, the 127th refused (the console's limit), never a wrap;
+//  - PendingResume, SuspendStops, ResumeWakes (rr6-nx, 2026-12-19): the count read as signed (Windows' resume wraps 0 to
+//    255): above 127 a resume waiting, not a suspension at the cap; a suspend stops the thread only when the count
+//    becomes positive, a resume wakes it only when the count was positive;
 //  - HasDuplicatePointer: one object named twice in a wait for all;
 //  - PageBase: the page holding an address (4 KB and 64 KB pages);
 //  - XexHeaderPatchLength: the whole delta list up to the descriptor's size, never past the header; the old form;
@@ -28,6 +31,12 @@ void Check(bool ok, const char *what) {
 int main() {
   Check(SuspendAllowed(0) && SuspendAllowed(126), "suspends up to the 127th allowed");
   Check(!SuspendAllowed(127) && !SuspendAllowed(255), "the 127th refused, never a wrap");
+  Check(PendingResume(255) && PendingResume(128), "a count above 127 is a resume waiting");
+  Check(!PendingResume(127) && !PendingResume(0) && !PendingResume(126), "0 to 127 are suspensions");
+  Check(SuspendStops(1) && SuspendStops(127), "a suspend to a positive count stops the thread");
+  Check(!SuspendStops(0) && !SuspendStops(255), "a suspend that only takes back a waiting resume does not (-1 -> 0, -2 -> -1)");
+  Check(ResumeWakes(1) && ResumeWakes(127), "a resume of a suspended thread wakes it");
+  Check(!ResumeWakes(0) && !ResumeWakes(255), "a resume of a running thread is remembered, wakes nothing");
 
   int a, b, c;
   const void *distinct[] = {&a, &b, &c};

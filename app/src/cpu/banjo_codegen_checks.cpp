@@ -37,6 +37,7 @@
 #include <rex/platform.h>
 #include <rex/sys_counters.h>
 #include <rex/thread/semaphore_word.h>
+#include <rex/thread/wait_spin.h>
 
 REXCVAR_DEFINE_STRING(banjo_diag_indirect_census, "", "Banjo/Enhancements",
                       "Diagnostic (PC): a file that gets, with every 10 s report, the census of the game's "
@@ -559,6 +560,23 @@ void RuntimeCensusReport(int seconds) {
               "found a unit or an interrupt only at the 100 ms re-check {:.0f}",
               REXCVAR_QUERY(bool, thread_semaphore_release_lockfree), sem_locked, sem_blocked, sem_wake, signal_idle, sem_sleep,
               sem_locked_take, sem_net);
+  static uint64_t spin_last[rex::thread::kSpinCounterEnd - rex::thread::kSpinMainSpun] = {};
+  const auto spin_per_s = [&](unsigned id) {
+    const uint64_t now = rex::thread::WaitSpinCount(id);
+    const uint64_t d = now - spin_last[id - rex::thread::kSpinMainSpun];
+    spin_last[id - rex::thread::kSpinMainSpun] = now;
+    return double(d) / double(seconds);
+  };
+  const double main_spun = spin_per_s(rex::thread::kSpinMainSpun), main_seen = spin_per_s(rex::thread::kSpinMainSeen);
+  const double main_ms = spin_per_s(rex::thread::kSpinMainNs) / 1e6;
+  const double worker_spun = spin_per_s(rex::thread::kSpinWorkerSpun);
+  const double worker_seen = spin_per_s(rex::thread::kSpinWorkerSeen);
+  const double worker_ms = spin_per_s(rex::thread::kSpinWorkerNs) / 1e6;
+  REXLOG_INFO("[census] wait spin per second (thread_wait_spin_main_us {}, thread_wait_spin_worker_us {}): main thread "
+              "{:.0f} spun, {:.0f} saw the signal, {:.2f} ms spinning | task workers {:.0f} spun, {:.0f} saw the signal, "
+              "{:.2f} ms spinning",
+              REXCVAR_QUERY(int32_t, thread_wait_spin_main_us), REXCVAR_QUERY(int32_t, thread_wait_spin_worker_us),
+              main_spun, main_seen, main_ms, worker_spun, worker_seen, worker_ms);
 }
 
 }  // namespace

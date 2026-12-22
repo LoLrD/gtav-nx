@@ -44,6 +44,13 @@ namespace renut::gpu {
 // halo3-nx (2026-11-03, banjo_renut_recorded_binds; d3d/hooks/shader.cpp): a game thread, at a draw: the id of the
 // D3DVertexShader_Bind its shader has now (0: none). The render thread, before that draw: the shader record takes it.
 u32 LastBindingOf(u32 shader_va);
+// renut-ultimate (2026-12-18, A/B 705): the same answer, the table's probes relaxed when 'relaxed' (d3d/hooks/shader.cpp).
+u32 LastBindingOfProbes(u32 shader_va, bool relaxed, int8_t known = -1, bool id_only = false);
+// ('id_only': the caller keeps the id alone, which the render thread resolves through its own acquire: no fence after
+// relaxed probes. renut-ultimate, A/B 705)
+// renut-ultimate (2026-12-18, A/B 724): LastBindingOf's two switches now (bit 0 recorded binds, bit 1 lock-free), for
+// a caller that passes them as 'known' (-1: LastBindingOf reads them itself).
+int8_t BindingSwitchesNow();
 // ssasr-nx (2026-11-27, batch 5 H9): raised when a shader's last binding may have changed (d3d/hooks/shader.cpp).
 extern std::atomic<uint32_t> g_last_binding_gen;
 void NoteDrawBindingsChanged();  // pgr4-nx (2026-12-11, A/B 606): raised with it (backend/queued.cpp)

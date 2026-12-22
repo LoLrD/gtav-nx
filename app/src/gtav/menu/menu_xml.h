@@ -9,7 +9,7 @@
 
 namespace gtav::menu {
 
-enum class Screen { kGraphics, kControls };
+enum class Screen { kGraphics, kControls, kDisplay };
 
 struct MenuRow {
   const char* label;
@@ -18,7 +18,8 @@ struct MenuRow {
   Screen screen;
 };
 
-inline constexpr std::array<MenuRow, 9> kMenuRows = {{
+inline constexpr size_t kRumbleRow = 9;
+inline constexpr std::array<MenuRow, 12> kMenuRows = {{
     {"GTAVNX_RES", "PREF_MP_CAMERA_ZOOM_ON_FOOT", "MENU_OPTION_DISPLAY_GPS_SPEECH", Screen::kGraphics},
     {"GTAVNX_DENSITY", "PREF_MP_CAMERA_ZOOM_IN_VEHICLE", "MENU_OPTION_DISPLAY_SWHEADSET", Screen::kGraphics},
     {"GTAVNX_GYRO", "PREF_SIXAXIS_CALIBRATION", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kControls},
@@ -28,6 +29,9 @@ inline constexpr std::array<MenuRow, 9> kMenuRows = {{
     {"GTAVNX_DIST", "PREF_MP_CAMERA_ZOOM_IN_HELI", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kGraphics},
     {"GTAVNX_DETAILS", "PREF_MP_CAMERA_ZOOM_IN_BOAT", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kGraphics},
     {"GTAVNX_LSFG", "PREF_MP_CAMERA_ZOOM_IN_AIRCRAFT", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kGraphics},
+    {"GTAVNX_RUMBLE_STR", "PREF_SIXAXIS_RELOAD", "MENU_OPTION_SLIDER", Screen::kControls},
+    {"GTAVNX_RADAR", "PREF_SIXAXIS_BOAT", "MENU_OPTION_CAMERA_ZOOM", Screen::kDisplay},
+    {"GTAVNX_SUBSIZE", "PREF_SIXAXIS_BIKE", "MENU_OPTION_CAMERA_ZOOM", Screen::kDisplay},
 }};
 
 inline constexpr std::array<int, 5> kResolutions = {432, 504, 576, 648, 720};
@@ -35,11 +39,13 @@ inline constexpr std::array<int, kResolutions.size()> kDockedResolutions = {504,
 inline constexpr std::array<int, 3> kDensities = {50, 80, 100};
 inline constexpr std::array<int, 4> kUpscaleFilters = {0, 5, 2, 6};
 inline constexpr std::array<const char*, 2> kAaModes = {"Off", "SMAA"};
+inline constexpr std::array<double, 3> kRadarScales = {1.0, 1.25, 1.5};
+inline constexpr std::array<double, 3> kSubtitleScales = {1.0, 1.3, 1.6};
 
 struct Cvars {
-  int resolution, resolution_docked, density, gyro_mode, upscale_filter, aa_mode, full_details, lsfg_mode;
+  int resolution, resolution_docked, density, gyro_mode, upscale_filter, aa_mode, full_details, lsfg_mode, rumble_strength;
   bool docked;
-  double gyro_sensitivity, draw_distance;
+  double gyro_sensitivity, draw_distance, radar_scale, subtitle_scale;
 };
 
 using RowValues = std::array<int, kMenuRows.size()>;
@@ -49,6 +55,6 @@ void FromPref(int row, int value, Cvars& c);
 int ChangedRow(const RowValues& shown, const RowValues& now);
 std::optional<uint32_t> ProfileLanguage(std::span<const uint8_t> profile);
 
-std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows);
+std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, bool swap_accept_cancel = false);
 
 }  // namespace gtav::menu

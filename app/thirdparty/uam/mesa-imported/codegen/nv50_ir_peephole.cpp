@@ -2551,7 +2551,8 @@ static unsigned banjoFlags = 1471;
 extern "C" void nv50_ir_set_banjo_flags(unsigned flags) { nv50_ir::banjoFlags = flags; }
 extern "C" unsigned nv50_ir_get_banjo_flags() { return nv50_ir::banjoFlags; }
 // Port 794 (renut-ultimate, 2026-12-15): a second word of switches, every bit of the first being taken. 2 (renut-ultimate, 2026-12-18,
-// uam patch 19 undone): TEXS and TLDS keep their f32 results under dk_h2op's packs (nv50_ir_lowering_gm107.cpp). 0 by default.
+// uam patch 19 undone): TEXS and TLDS keep their f32 results under dk_h2op's packs (nv50_ir_lowering_gm107.cpp). 4 (renut-ultimate,
+// 2026-12-18): the colour-output check after allocation does not fail a compile (nv50_ir.cpp). 0 by default.
 static unsigned g_banjo_flags2 = 0;
 extern "C" void nv50_ir_set_banjo_flags2(unsigned flags) { g_banjo_flags2 = flags; }
 extern "C" unsigned nv50_ir_get_banjo_flags2() { return g_banjo_flags2; }
@@ -5082,7 +5083,9 @@ PressureSink::visit(BasicBlock *bb)
             break;
          // Port 163 (fnxf_xiii's fix of 2026-11-17): nothing sinks past a write of a fixed register (the colour
          // outputs; banjoWritesFixedGpr).
-         if (banjoWritesFixedGpr(j))
+         // renut-ultimate (2026-12-18): UAM_TEST_HOIST_FIXED (the PC tool's test only) takes this guard away too
+         static const bool testUnguarded = getenv("UAM_TEST_HOIST_FIXED") != nullptr;
+         if (banjoWritesFixedGpr(j) && !testUnguarded)
             break;
       }
       if (!first || first == i->next)
@@ -5155,7 +5158,10 @@ PressureHoist::visit(BasicBlock *bb)
          continue;
       // Port 163: a fixed register's write is not moved up: what follows it could be given its register
       // (banjoWritesFixedGpr; fnxf_xiii's PressureHoist moved it with 32768).
-      if (banjoWritesFixedGpr(i))
+      // renut-ultimate (2026-12-18): UAM_TEST_HOIST_FIXED set (the PC tool's test only) takes this guard away, as in the
+      // uam the user's report came from, so the colour-output check after allocation can be seen to catch it.
+      static const bool testUnguarded = getenv("UAM_TEST_HOIST_FIXED") != nullptr;
+      if (banjoWritesFixedGpr(i) && !testUnguarded)
          continue;
       // the earliest place: after the last instruction of this block that computes one of its sources (or after the
       // block's phis), and not above a barrier for what may not pass one
@@ -5865,6 +5871,55 @@ Remat::run(Function *fn)
       }
    }
    return true;
+}
+
+// renut-ultimate (2026-12-18, the user's report: "This only happens for shaders that use more than 56 registers"): after
+// register allocation, a fragment shader's colour outputs intact. Each output is a "mov $rN" (MOV_FINAL, from EXPORT) that
+// the hardware reads at EXIT; nothing reads $rN after it as far as the allocator sees, so a register write placed after
+// one may be given $rN and overwrite the colour. The rescue compile's passes (GlobalSink put an alpha computation at the
+// top of the last block, PressureHoist the colour moves above it) made that: a red or black pixel where the colour was.
+// Counted here, whatever pass placed it: the number of register writes after a MOV_FINAL, in its block, that overlap its
+// register. nv50_ir_generate_code fails such a compile when the pressure passes are on (flag 2048) and the check is not
+// turned off (flags2 4): DekoCompiler then keeps (or makes) the compile without them. UAM_FINAL_CHECK set: each one on
+// stderr (the PC tool).
+int
+banjoFinalOutputsClobbered(Program *prog)
+{
+   extern const char *operationStr[];
+   static const bool dump = getenv("UAM_FINAL_CHECK") != nullptr;
+   int bad = 0;
+   if (!prog || prog->getType() != Program::TYPE_FRAGMENT)
+      return 0;
+   for (ArrayList::Iterator fi = prog->allFuncs.iterator(); !fi.end(); fi.next()) {
+      Function *fn = reinterpret_cast<Function *>(fi.get());
+      for (ArrayList::Iterator bi = fn->allBBlocks.iterator(); !bi.end(); bi.next()) {
+         BasicBlock *bb = BasicBlock::get(bi);
+         struct Final { int lo, hi; const Instruction *mov; };
+         std::vector<Final> finals;
+         for (Instruction *i = bb->getFirst(); i; i = i->next) {
+            for (int d = 0; i->defExists(d) && !finals.empty(); ++d) {
+               const Value *v = i->def(d).rep();
+               if (!v || v->reg.file != FILE_GPR || v->reg.data.id < 0)
+                  continue;
+               const int lo = v->reg.data.id, hi = lo + std::max(1, (int)(v->reg.size + 3) / 4);
+               for (const Final &f : finals) {
+                  if (lo < f.hi && f.lo < hi) {
+                     ++bad;
+                     if (dump)
+                        fprintf(stderr, "UAM_FINAL_CHECK: $r%d written by %s (serial %d) after the colour output "
+                                "mov $r%d (serial %d)\n", lo, operationStr[i->op], i->serial, f.lo, f.mov->serial);
+                  }
+               }
+            }
+            if (i->op == OP_MOV && i->subOp == NV50_IR_SUBOP_MOV_FINAL && i->defExists(0)) {
+               const Value *v = i->def(0).rep();
+               if (v && v->reg.file == FILE_GPR && v->reg.data.id >= 0)
+                  finals.push_back({v->reg.data.id, v->reg.data.id + std::max(1, (int)(v->reg.size + 3) / 4), i});
+            }
+         }
+      }
+   }
+   return bad;
 }
 
 // fnxf_xiii (2026-10-22, tooling): UAM_VERIFY set: every register source defined before it is read (in its block,

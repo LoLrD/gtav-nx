@@ -13,6 +13,22 @@ constexpr uint8_t kMaxSuspendCount = 0x7F;
 constexpr bool SuspendAllowed(uint8_t previous) {
   return previous < kMaxSuspendCount;
 }
+// rr6-nx (2026-12-19): on Windows XThread::Resume takes one off a thread's 8-bit count unconditionally, so resumes that
+// reach a running thread leave it below zero (0xFF = -1, 0xFE = -2: resumes waiting): the emulator remembers early
+// resumes, where the console would drop them, and a game whose worker is resumed by others and by itself (Ridge Racer 6's
+// 82207690) relies on that. Read as signed, the count is a semaphore: a count above 127 is a resume waiting, not a
+// suspension near the cap (its suspend is allowed; the 127 cap holds for 0..126); a suspend stops the thread only when
+// the count becomes positive; a resume wakes the host thread only when the count was positive. Before, a suspend from -2
+// to -1 stopped the thread with a resume still owed, and no wake came.
+constexpr bool PendingResume(uint8_t previous) {
+  return previous > kMaxSuspendCount;
+}
+constexpr bool SuspendStops(uint8_t count_after) {
+  return static_cast<int8_t>(count_after) > 0;
+}
+constexpr bool ResumeWakes(uint8_t previous) {
+  return static_cast<int8_t>(previous) > 0;
+}
 
 // Port 579: a wait for all may not name one object twice (by any handle): STATUS_INVALID_PARAMETER_MIX. O(n^2) over at
 // most 64 objects (the console's MAXIMUM_WAIT_OBJECTS).

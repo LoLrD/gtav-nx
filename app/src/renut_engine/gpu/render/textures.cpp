@@ -4,6 +4,7 @@
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/render/resolved_va_table.h"  // port 618
 #include "renut_engine/gpu/render/untile_row.h"  // port 530
+#include "renut_engine/gpu/render/alt_resolve_rule.h"  // port 972
 #include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
@@ -136,6 +137,16 @@ REXCVAR_DEFINE_INT32(renut_cube_twin_max, 64, "Banjo/Renut",
                      "renut_cube_twin: the most cube twins alive at once (each is a six-layer copy of its 2D texture); "
                      "past it the null cube is kept")
     .range(1, 1024)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// Port 972 (spacemarine-nx c6c5d7a5, its "alt-format resolve cache"; hardened; docs/ultimate-fixes.md): OFF by default (not
+// measured alone, not run on the console from here). A resolve destination that alternates between two host formats at one
+// address (Space Marine: R16F, then R8G8B8A8; 227-1,096 remakes in 10 s) is parked, not retired, when the format changes, and
+// taken back when it changes again: no new image and no barrier drain. At most 16 textures and 48 MB (render/alt_resolve_rule.h).
+REXCVAR_DEFINE_BOOL(spacemarine_renut_resolve_alt_cache, false, "SpaceMarine/GPU",
+                    "A resolve destination remade only because its host format changed (the same address, description, "
+                    "scale and size) is parked and taken back when its format comes round again, instead of retired and "
+                    "made again (at most 16 textures, 48 MB). Off by default, not measured alone. false: remade, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
@@ -2097,6 +2108,120 @@ void CountRtRelease(const HostTexture *t, std::atomic<uint64_t> &n) {
     n.fetch_add(1, std::memory_order_relaxed);
 }
 
+// Port 972 (spacemarine-nx c6c5d7a5; rules in render/alt_resolve_rule.h): the alternate-format resolve destinations parked at
+// their addresses. Parked as ParkLocked parks (the bound sets and memo made again, the hand-over let go, no resolve pointer
+// left at it), taken back as TakeParkedLocked takes (it becomes the slot's texture, and the one it replaces is parked in
+// its turn). Everything parked goes when the parked textures do (DropParkedTexturesLocked) and an address's when its
+// host texture is released (ReleaseHostTextureLocked).
+uint64_t HostTextureBytes(const HostTexture &t);  // further down
+struct AltResolveTexture {
+  u32 va = 0;
+  plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
+  uint64_t bytes = 0;
+  std::unique_ptr<HostTexture> t;
+};
+std::vector<AltResolveTexture> g_rt_alt;
+uint64_t g_rt_alt_bytes = 0;
+uint64_t g_rt_alt_parked = 0, g_rt_alt_taken = 0;
+
+bool AltResolveOn() {
+  static const bool on = REXCVAR_GET(spacemarine_renut_resolve_alt_cache);
+  return on;
+}
+
+void UnlinkResolvePointersLocked(const HostTexture &t) {
+  std::erase_if(g_resolve_targets, [&t](const auto &entry) { return entry.second == &t; });
+  for (auto it = g_resolve_targets_previous.begin(); it != g_resolve_targets_previous.end();) {
+    auto &p = it->second;
+    if (p[1] == &t)
+      p[1] = nullptr;
+    if (p[0] == &t) {
+      p[0] = p[1];
+      p[1] = nullptr;
+    }
+    it = p[0] ? std::next(it) : g_resolve_targets_previous.erase(it);
+  }
+}
+
+void EvictAltResolveAtLocked(size_t i, bool retire) {
+  if (i >= g_rt_alt.size())
+    return;
+  if (retire && g_rt_alt[i].t)
+    Retire(*g_rt_alt[i].t);
+  g_rt_alt_bytes -= std::min(g_rt_alt_bytes, g_rt_alt[i].bytes);
+  g_rt_alt.erase(g_rt_alt.begin() + std::ptrdiff_t(i));
+}
+
+void DrainAltResolveLocked() {
+  while (!g_rt_alt.empty())
+    EvictAltResolveAtLocked(g_rt_alt.size() - 1, true);
+}
+
+void DropAltResolveForVaLocked(u32 va) {
+  for (size_t i = g_rt_alt.size(); i-- > 0;) {
+    if (g_rt_alt[i].va == va)
+      EvictAltResolveAtLocked(i, true);
+  }
+}
+
+// 'slot' leaves its address (null after): parked when its bytes may be, retired when not.
+void ParkAltResolveLocked(u32 va, std::unique_ptr<HostTexture> &slot) {
+  const uint64_t bytes = HostTextureBytes(*slot);
+  if (!AltResolveMayPark(bytes)) {
+    Retire(*slot);
+    slot.reset();
+    return;
+  }
+  slot->mips_pending = false;  // nothing reads them now (as Retire)
+  ++g_texture_epoch;
+  BumpTextureBindings(*slot);
+  DepthHandOverForgetLocked(*slot);
+  UnlinkResolvePointersLocked(*slot);
+  if (TextureMemo &memo = TextureMemoFor(va); memo.va == va)
+    memo = {};
+  AltResolveTexture entry;
+  entry.va = va;
+  entry.format = slot->host_format;
+  entry.bytes = bytes;
+  entry.t = std::move(slot);
+  g_rt_alt_bytes += entry.bytes;
+  g_rt_alt.push_back(std::move(entry));
+  ++g_rt_alt_parked;
+  while (!g_rt_alt.empty() && AltResolveOverBudget(g_rt_alt.size(), g_rt_alt_bytes))
+    EvictAltResolveAtLocked(0, true);  // the oldest first
+}
+
+// The parked destination of 'va' in 'format' (the same description, scale and size), put in 'slot', whose texture is
+// parked in its turn. False: none, nothing changed.
+bool TakeAltResolveLocked(u32 va, plume::RenderFormat format, RenderScale scale, const u32 desc[6],
+                          std::unique_ptr<HostTexture> &slot) {
+  if (g_rt_alt.empty() || !slot)
+    return false;
+  for (size_t i = g_rt_alt.size(); i-- > 0;) {
+    AltResolveTexture &e = g_rt_alt[i];
+    if (!e.t || !AltResolveMatches(e.va, va, e.format == format, e.t->texture != nullptr, e.t->render_target,
+                                   e.t->scale == scale,
+                                   e.t->alloc_width == scale.Size(e.t->width) &&
+                                       e.t->alloc_height == scale.Size(e.t->height),
+                                   std::memcmp(e.t->desc, desc, 6 * sizeof(u32)) == 0))
+      continue;
+    std::unique_ptr<HostTexture> back = std::move(e.t);
+    EvictAltResolveAtLocked(i, false);
+    ParkAltResolveLocked(va, slot);  // the current one (retired when it may not be parked): slot is null after
+    slot = std::move(back);
+    slot->used_frame = g_frame;
+    ++g_texture_epoch;
+    BumpTextureBindings(*slot);
+    if (TextureMemo &memo = TextureMemoFor(va); memo.va == va)
+      memo = {};
+    if ((++g_rt_alt_taken & (g_rt_alt_taken - 1)) == 0)
+      RGPU_INFO("[renut] {} alternate-format resolve destinations taken back, {} parked so far (spacemarine_renut_"
+                "resolve_alt_cache)", g_rt_alt_taken, g_rt_alt_parked);
+    return true;
+  }
+  return false;
+}
+
 // GetResolveTextureLocked; 'fetch' receives the header's fetch constant.
 HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderScale scale,
                            const d3d::TextureFetchConstant *header_format, bool depth,
@@ -2155,6 +2280,16 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
   bool carry_words = false, carried_wanted = false;
   uint32_t carried_probe = 0;
   std::unique_ptr<HostTexture> carry_from;  // sasrt-nx (2026-11-21, sasrt_resolve_remake_carry; port 257)
+  // Port 972 (spacemarine-nx): a destination that would be made again for its host format alone is parked, and the parked
+  // one of the new format (if any) taken back: the remake's conditions below are then false for it.
+  const bool alt_eligible =
+      slot && AltResolveEligible(AltResolveOn(), depth, keep_other_format, slot->render_target, slot->texture != nullptr,
+                                 slot->words != nullptr, std::memcmp(slot->desc, desc, sizeof(desc)) == 0,
+                                 slot->host_format != format, slot->scale == scale,
+                                 slot->alloc_width == scale.Size(slot->width) &&
+                                     slot->alloc_height == scale.Size(slot->height));
+  if (alt_eligible)
+    TakeAltResolveLocked(texture_va, format, scale, desc, slot);
   {  // blur-nx (2026-11-17, audit #5): the reason a destination is made (ResolveRemakeReport)
     uint32_t why = 0;
     if (!slot)
@@ -2212,8 +2347,12 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
         slot->extra_levels == 0)
       carry_from = std::move(slot);
     if (slot) {
-      Retire(*slot);
-      slot.reset();
+      if (alt_eligible && slot->host_format != format)
+        ParkAltResolveLocked(texture_va, slot);  // port 972 (slot is null after)
+      else {
+        Retire(*slot);
+        slot.reset();
+      }
     }
   }
   if (!slot) {
@@ -2813,6 +2952,7 @@ bool TakeParkedLocked(u32 va, std::unique_ptr<HostTexture> &slot, const u32 desc
 void DropParkedTexturesLocked() {
   while (!g_parked.empty())
     UnparkAtLocked(g_parked.size() - 1, true);
+  DrainAltResolveLocked();  // port 972
 }
 
 // Port 599 (BigTheftNX-4 beta 1, Theft4-NX's U46 TX1): with the bindless table three quarters full (and memory fine)
@@ -3306,6 +3446,7 @@ uint32_t CubeTwinSlotLocked(uint32_t index_word, const TextureFetch &fetch) {
 }
 
 void ReleaseHostTextureLocked(u32 texture_va) {
+  DropAltResolveForVaLocked(texture_va);  // port 972
   // Port 614: a texture's own-address depth read (its slot | 2) goes with it.
   if (!(texture_va & 3))
     ReleaseHostTextureLocked(texture_va | 2);
@@ -4650,6 +4791,14 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
   auto sampler = s.device->createSampler(desc);
   if (!sampler)
     return made_at_another_ratio(kLinearClampSamplerSlot);  // port 482
+  // Port 954 (hydro-thunder-nx): the sampler census above reports the guest's requests, before the AF floor and the format
+  // checks; this is what was made (renut_diag_formats, the first four).
+  if (min_anisotropy > 1 && desc.anisotropyEnabled && banjo::renut_gpu::DiagFormatsOn()) {
+    static unsigned logged = 0;
+    if (logged++ < 4)
+      RGPU_INFO("[formats] sampler {} created with {}x AF (guest format {}, mips {}..{})", slot, desc.maxAnisotropy,
+                u32(fetch.Format()), fetch.MinMipLevel(), fetch.MaxMipLevel());
+  }
   s.sampler_slot_used[slot] = true;
   s.sampler_set->setSampler(slot, sampler.get());
   for (uint32_t v = 1; v < kSamplerVariants; ++v) {

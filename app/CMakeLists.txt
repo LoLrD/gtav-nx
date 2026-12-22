@@ -392,6 +392,10 @@ option(RENUT_GUEST_CAS_FIXED "Guest compare-and-swap: the relaxed form fixed (no
 if(NOT RENUT_GUEST_CAS_FIXED)
     add_compile_definitions(REX_GUEST_CAS_RUNTIME_SWITCH)
 endif()
+option(RENUT_GUEST_CAS_ORDERED "Guest compare-and-swap: sequentially consistent, with dmb ish after it while banjo_cpu_guest_cas_no_barrier is false; no interlocked pairs. OFF: the relaxed form, under which the game's wake-ups are lost on ARM and its threads stop" ON)
+if(RENUT_GUEST_CAS_ORDERED)
+    add_compile_definitions(REX_GUEST_CAS_SEQ_CST)
+endif()
 option(RENUT_GUEST_FENCES_FIXED "Guest fences: the split forms fixed (no run-time test)" ON)
 if(NOT RENUT_GUEST_FENCES_FIXED)
     add_compile_definitions(REX_GUEST_FENCES_RUNTIME_SWITCH)
@@ -548,7 +552,9 @@ set(RENUT_SOURCES
     src/gtav/gtav_traversal_polls.cpp
     src/gtav/gtav_work_budgets.cpp
     src/gtav/gtav_sound_pool_watch.cpp
+    src/gtav/gtav_hang_watch.cpp
     src/gtav/gtav_crash_guards.cpp
+    src/gtav/gtav_hud_scale.cpp
     src/gtav/gtav_settings.cpp
     src/gtav/gtav_thread_roles.cpp
     src/gtav/menu/game_menu.cpp
@@ -1658,7 +1664,10 @@ if(REXGLUE_PLATFORM_SWITCH)
             if(RENUT_HOT_LD_BY_NAME AND _renut_hot_out MATCHES " ")
                 set(_renut_hot_ref "switch-hot.ld")
             endif()
-            string(REPLACE "${CMAKE_MATCH_0}" "-T ${_renut_hot_ref}" _renut_specs "${_renut_specs}")
+            # (2026-12-19, SASRT's sync: the MATCHES above overwrites CMAKE_MATCH_0 with " ", and the REPLACE then put
+            # "-T switch-hot.ld" at every space of the specs: the link failed on a path with a space, port 825's own case.
+            # The REGEX MATCH's own result, the whole "-T <path>.ld", is what goes.)
+            string(REPLACE "${_renut_hot_match}" "-T ${_renut_hot_ref}" _renut_specs "${_renut_specs}")
             file(WRITE "${CMAKE_BINARY_DIR}/switch.specs" "${_renut_specs}")
             set_property(TARGET renut APPEND PROPERTY LINK_DEPENDS "${_renut_hot_out}")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/config/hot_data.txt")

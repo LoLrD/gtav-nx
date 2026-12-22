@@ -82,6 +82,9 @@ std::string SubmitWorkerReport();  // "; submit worker: ..." for the 10 s report
 // with CallbacksRun, which writes the fence completions that waited for it.
 void QueueCallbackMarker(uint64_t seq);
 uint64_t CallbacksReached();
+// renut-ultimate (2026-12-18, A/B 702): CallbacksReached without the lock: the value as last stored, never more than
+// the locked look's (a look a moment old).
+uint64_t CallbacksReachedSoFar();
 void CallbacksRun(uint64_t seq);
 
 // Waits up to 'timeout' for the render thread to complete another fence or

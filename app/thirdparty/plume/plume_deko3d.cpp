@@ -3479,6 +3479,20 @@ namespace plume {
                id == 909 || (id >= 920 && id <= 923) || id == 929;
     }
 
+    // Port 986: the constants the wider generic variant drops as well (Deko3DOptions::genericDropsWide). Each one's default
+    // leaves the shader reading the value at run time, which is the rule above (tools/deko3d_glsl_opt.py: plainfetch and
+    // onex 926; vsepi 932; stack3d 934-936; fetchendian 937-939; expfmt 940-943; expwin 944; fetchconv 950-957 and
+    // 1308-1315, its 3D / cube exponents 958-973 and 1324-1347; scalespec 1350-1355; fltneg 1403, the same bits either
+    // way; 933, 1300-1307, 1316-1323, 1332-1339 and 1348-1349 are set by nothing). Not 945 (the export experiments: its
+    // values draw differently on purpose). tools/deko3d_variant_cache.py's generic_drops_wide is the same list.
+    static bool genericDropsWideOnly(uint32_t id) {
+        return id == 926 || (id >= 932 && id <= 944) || (id >= 950 && id <= 973) || (id >= 1300 && id <= 1355) || id == 1403;
+    }
+
+    static bool genericDropsActive(uint32_t id) {
+        return genericDrops(id) || (g_deko3dOptions.genericDropsWide && genericDropsWideOnly(id));
+    }
+
     void Deko3DSetBackgroundThread(bool background) { t_backgroundThread = background; }
     void Deko3DSetDrawVariants(bool draw) { t_drawVariants = draw; }
     void Deko3DSetUrgentVariants(bool urgent) { t_urgentVariants = urgent; }
@@ -3599,16 +3613,38 @@ namespace plume {
         if (pendingKey) {
             for (const SpecDefault &d : shader->specDefaults) {
                 for (uint32_t i = 0; i < specConstantsCount && !droppable; i++)
-                    droppable = specConstants[i].index == d.id && specConstants[i].value != d.value && genericDrops(d.id);
+                    droppable = specConstants[i].index == d.id && specConstants[i].value != d.value && genericDropsActive(d.id);
             }
         }
-        auto generic = [&]() -> const DkShader * {
+        // Port 986: the constants a generic variant keeps, by the classic list or the wide one.
+        auto keptBy = [&](bool wide) {
             std::vector<RenderSpecConstant> kept;
             for (uint32_t i = 0; i < specConstantsCount; i++) {
-                if (!genericDrops(specConstants[i].index))
+                const uint32_t id = specConstants[i].index;
+                if (!genericDrops(id) && !(wide && genericDropsWideOnly(id)))
                     kept.push_back(specConstants[i]);
             }
+            return kept;
+        };
+        // Port 986: the generic variant at hand without a compile: the wide one, else the classic one (a cache made
+        // before the wide list has those). nullptr when neither is loaded or in the cache file.
+        auto genericAtHand = [&]() -> const DkShader * {
+            std::vector<RenderSpecConstant> kept = keptBy(g_deko3dOptions.genericDropsWide);
+            if (const DkShader *s = loadVariant(base, kept.data(), uint32_t(kept.size()), nullptr, true))
+                return s;
+            if (g_deko3dOptions.genericDropsWide) {
+                std::vector<RenderSpecConstant> classic = keptBy(false);
+                // (the classic list dropping nothing: that 'generic' is this variant itself, not a fallback)
+                if (classic.size() != kept.size() && classic.size() != specConstantsCount)
+                    return loadVariant(base, classic.data(), uint32_t(classic.size()), nullptr, true);
+            }
+            return nullptr;
+        };
+        auto generic = [&]() -> const DkShader * {
             g_deko3dStats.variantFallbacks++;
+            if (const DkShader *s = genericAtHand())
+                return s;
+            std::vector<RenderSpecConstant> kept = keptBy(g_deko3dOptions.genericDropsWide);
             return loadVariant(base, kept.data(), uint32_t(kept.size()), nullptr);
         };
         bool failed = false;
@@ -3665,12 +3701,7 @@ namespace plume {
             // (the first batch-5 emulator run: a missing generic variant compiled on the render thread for minutes).
             if (!have && droppable && !t_urgentVariants && g_deko3dOptions.asyncVariants && g_deko3dOptions.asyncCacheReads && g_cacheContains &&
                 g_cacheContains(key)) {
-                std::vector<RenderSpecConstant> kept;
-                for (uint32_t i = 0; i < specConstantsCount; i++) {
-                    if (!genericDrops(specConstants[i].index))
-                        kept.push_back(specConstants[i]);
-                }
-                if (const DkShader *fallback = loadVariant(base, kept.data(), uint32_t(kept.size()), nullptr, true)) {
+                if (const DkShader *fallback = genericAtHand()) {  // port 986: the wide one, else the classic one
                     pending->key = key;
                     pending->glsl = shader->glsl;
                     pending->defines = defines;

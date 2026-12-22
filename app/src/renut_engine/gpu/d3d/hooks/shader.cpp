@@ -89,6 +89,11 @@ REXCVAR_DEFINE_BOOL(banjo_renut_recorded_binds, true, "Banjo/Renut",
                     "so at a replay the last bind queued may be another mesh's layout. Off: the last bind queued")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// renut-ultimate (2026-12-18, A/B 705): read by backend/queued.cpp (RefreshDrawHot).
+REXCVAR_DEFINE_BOOL(renut_binding_probes_relaxed, true, "Renut",
+                    "Renut's renderer: the vertex shader binding table's probes as plain loads with one acquire fence "
+                    "after them. Exact. In-run A/B 705")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 namespace {
 
 // banjo-nx (2026-10-23, batch 6, banjo_renut_shader_reuse): host shaders of destroyed shader records, by their cache
@@ -701,22 +706,46 @@ u32 InternBinding(u32 shader_va, const VertexDeclarationRecord &declaration, con
 }
 }  // namespace
 
-u32 LastBindingOf(u32 shader_va) {
+u32 LastBindingOfImpl(u32 shader_va, bool relaxed, int8_t known, bool id_only);
+u32 LastBindingOf(u32 shader_va) { return LastBindingOfImpl(shader_va, false, -1, false); }
+u32 LastBindingOfProbes(u32 shader_va, bool relaxed, int8_t known, bool id_only) {
+  return LastBindingOfImpl(shader_va, relaxed, known, id_only);
+}
+bool RecordedBindsOnLatched() {
   static std::atomic<int8_t> on_latched{0};  // ssasr-nx (loads batch L107): its guard was 4 samples in loadsA
-  const bool on = LatchedSwitch(on_latched, [] { return bool(REXCVAR_GET(banjo_renut_recorded_binds)); });
+  return LatchedSwitch(on_latched, [] { return bool(REXCVAR_GET(banjo_renut_recorded_binds)); });
+}
+int8_t BindingSwitchesNow() { return int8_t((RecordedBindsOnLatched() ? 1 : 0) | (BindingsLockFree() ? 2 : 0)); }
+u32 LastBindingOfImpl(u32 shader_va, bool relaxed, int8_t known, bool id_only) {
+  // renut-ultimate (2026-12-18, A/B 724): the two switches as the caller read them once a frame ('known'), else here.
+  const bool on = known >= 0 ? (known & 1) != 0 : RecordedBindsOnLatched();
   if (!on || !shader_va)
     return 0;
   // blur-nx (2026-11-17, blur_renut_bindings_lockfree): the table's answer, the map's as of the read.
-  if (BindingsLockFree() && !g_last_binding_fast_full.load(std::memory_order_acquire)) {
+  // renut-ultimate (2026-12-18, Katamari's draw thread: LastBindingOf's samples half on these acquire loads;
+  // renut_binding_probes_relaxed, A/B 705; 'relaxed' from QueueDraw, LastBindingOfProbes): the probes as plain loads, one
+  // acquire fence after them. Each entry is stored with release after its binding exists (NoteLastBindingFast); a fence
+  // after relaxed loads orders what follows as their acquire loads would have. The answer is the same entry.
+  const std::memory_order probe = relaxed ? std::memory_order_relaxed : std::memory_order_acquire;
+  const bool fence_after = relaxed && !id_only;  // (a caller keeping the id alone needs no order after the probes)
+  if ((known >= 0 ? (known & 2) != 0 : BindingsLockFree()) && !g_last_binding_fast_full.load(probe)) {
     for (u32 i = 0, slot = (shader_va * 2654435761u) >> 18; i < kLastBindingSlots;
          ++i, slot = (slot + 1) & (kLastBindingSlots - 1)) {
-      const uint64_t e = g_last_binding_fast[slot].load(std::memory_order_acquire);
-      if (e == 0)
+      const uint64_t e = g_last_binding_fast[slot].load(probe);
+      if (e == 0) {
+        if (fence_after)
+          std::atomic_thread_fence(std::memory_order_acquire);
         return 0;
-      if (u32(e >> 32) == shader_va)
+      }
+      if (u32(e >> 32) == shader_va) {
+        if (fence_after)
+          std::atomic_thread_fence(std::memory_order_acquire);
         return u32(e);
+      }
     }
   }
+  if (relaxed)
+    std::atomic_thread_fence(std::memory_order_acquire);
   std::lock_guard lock(g_bindings_mutex);
   const auto it = g_last_binding.find(shader_va);
   return it != g_last_binding.end() ? it->second : 0;

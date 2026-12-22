@@ -746,7 +746,21 @@ bool DmcWideAlphaOnRead() {  // dmc_devil-nx: only with the bias on the colour t
 
 // pgr4-nx (2026-12-05): ultimate.h's inline switches, latched once.
 UltLatched g_ult;
+// Port 960 (renut-ultimate, 2026-12-19; Table Tennis's console finding): the Switch exception handler commits guest
+// physical memory on its first touch inside the guest window too (sdk/src/core/commit_first_touch_rule.h): before it,
+// such a touch was fatal on the console (Table Tennis 4 s in, a stray read through the heap's 0xCD fill). The
+// handler's switch is on from the start; this key can only turn it off, from the render thread's start.
+REXCVAR_DEFINE_BOOL(switch_commit_on_first_touch, true, "Kernel",
+                    "Switch: the first touch of guest physical memory not committed yet commits it (a 4 MB chunk) and "
+                    "retries, inside the guest window too, as xmemory.cpp meant. false: such a touch is fatal, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+#if defined(__SWITCH__)
+extern "C" uint32_t g_rex_commit_first_touch;  // sdk/src/core/exception_handler_switch.cpp
+#endif
 void LatchUltimateSwitches() {
+#if defined(__SWITCH__)
+  g_rex_commit_first_touch = REXCVAR_GET(switch_commit_on_first_touch) ? 1u : 0u;  // port 960
+#endif
   g_ult.const_nan_flush = ConstNanFlushOnRead();
   g_ult.texture_scale_size_check = TextureScaleSizeCheckOnRead();
   g_ult.fetch3d_on_2d = Fetch3DOn2DOnRead();
