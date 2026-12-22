@@ -26,6 +26,7 @@ extern "C" void RexSwitchPerfCount(unsigned id);
 // "during the hitches" section (sdk/src/ui/switch_perf.cpp; only Mass Effect's native renderer reported them before; a
 // stub on the PC).
 extern "C" void RexSwitchPerfHitch(uint64_t start, uint64_t end);
+extern "C" void RexSwitchPerfFrame(uint64_t start, uint64_t end);
 REXCVAR_DEFINE_INT32(gtav_stacks_hitch_ms, 45, "GTAV/Renut",
                      "With the stack profile (switch_profile_stacks): a game frame longer than this many ms goes to its "
                      "\"during the hitches\" section, every thread's samples in it. Read at the first frame")
@@ -200,6 +201,7 @@ void OnGameFrame() {
     if (s.last_frame_tick != 0 && ms > hitch_ms) {
       RexSwitchPerfHitch(s.last_frame_tick, now_tick);
     }
+    if (s.last_frame_tick != 0) RexSwitchPerfFrame(s.last_frame_tick, now_tick);
 #endif
     Snapshot& snap = s.snap;
     if (snap.history_count < Snapshot::kHistory) {

@@ -58,6 +58,8 @@
 
 // banjo-nx (2026-10-27): the system core (core/threading_switch.cpp; its header clashes with switch.h).
 extern "C" int RexSwitchSystemCore(void);
+extern "C" void RexAppFrameCounters(uint32_t out[4]);
+extern "C" __attribute__((weak)) void RexAppFrameCounters(uint32_t*) {}
 extern "C" int RexSwitchApplyNamedPriority(unsigned handle, const char* name);  // blur-nx: switch_thread_priorities
 extern "C" int RexSwitchSystemCoreMode(void);
 extern "C" unsigned RexSwitchAppCoreMask(void);
@@ -235,6 +237,35 @@ struct Taker {
   char name[32]{};
   u64 ticks = 0;
 };
+u64 g_taken_total[kTakers + 2]{};
+
+constexpr size_t kFrameThreads = 24;
+constexpr size_t kFrameRows = 1024;
+struct FrameRow {
+  u64 end;
+  u32 ticks;
+  u32 thread[kFrameThreads];
+  u32 core[4];
+  u32 taken[kTakers + 2];
+  u32 app[4];
+};
+struct FrameColumn {
+  u32 handle = 0;
+  char name[32]{};
+  u64 core_ticks[4]{};
+};
+struct FrameLog {
+  bool on = false;
+  std::atomic<u32> generation{0};
+  FrameColumn columns[kFrameThreads];
+  std::atomic<u32> column_count{0};
+  u64 taken[kTakers + 2]{};
+  std::atomic<u64> rows{0};
+  u64 written = 0;
+} g_frame_log;
+FrameRow g_frame_rows[kFrameRows];
+Mutex g_frame_mutex;
+
 struct PreemptionCensus {
   bool on = false;
   Taker takers[kTakers];
@@ -631,12 +662,80 @@ void NotePreemption(u32 handle, bool in_code, Sample& out) {
     out.lost_ticks = u32(elapsed - ran);
     out.lost_core = u8(core);
     out.taker = most * 4 >= out.lost_ticks ? taker : core == RexSwitchSystemCore() ? kTakerSystem : kTakerUnknown;
+    g_taken_total[out.taker == kTakerSystem ? kTakers : out.taker == kTakerUnknown ? kTakers + 1 : out.taker] += out.lost_ticks;
   }
   p.handle = handle;
   p.own = own;
   p.at = now;
   p.core = core;
   p.in_code = in_code;
+}
+
+void ChooseFrameColumns(const std::vector<size_t>& order) {
+  mutexLock(&g_frame_mutex);
+  size_t n = 0;
+  for (size_t i : order) {
+    const Slot& s = g_slots[i];
+    const u32 h = s.handle.load();
+    if (!h || s.cpu < 0.2 || n == kFrameThreads) continue;
+    FrameColumn& c = g_frame_log.columns[n++];
+    c.handle = h;
+    std::memcpy(c.name, s.name, sizeof(c.name));
+    for (int k = 0; k < 4; ++k) c.core_ticks[k] = ThreadTicks(h, u64(k));
+  }
+  g_frame_log.column_count.store(u32(n), std::memory_order_relaxed);
+  g_frame_log.written = g_frame_log.rows.load(std::memory_order_relaxed) + 1;
+  mutexUnlock(&g_frame_mutex);
+}
+
+void WriteFrameLog(u64 tick_freq) {
+  mutexLock(&g_frame_mutex);
+  const u64 last = g_frame_log.rows.load(std::memory_order_relaxed);
+  const u64 first = std::max(g_frame_log.written, last > kFrameRows ? last - kFrameRows : 0);
+  const size_t columns = g_frame_log.column_count.load(std::memory_order_relaxed);
+  std::vector<FrameRow> rows;
+  for (u64 i = first; i < last; ++i) rows.push_back(g_frame_rows[i % kFrameRows]);
+  mutexUnlock(&g_frame_mutex);
+  if (rows.empty() || !columns) return;
+  const auto ms = [&](u64 ticks) { return double(ticks) * 1000.0 / double(tick_freq); };
+  std::vector<bool> keep(rows.size());
+  u64 centre[2]{};
+  for (int pass = 0; pass < 2; ++pass) {
+    double worst = 0.0;
+    size_t from = 0, at = rows.size();
+    for (size_t to = 0; to < rows.size(); ++to) {
+      while (rows[to].end - rows[from].end > tick_freq) ++from;
+      if (rows[to].end - rows[0].end < tick_freq) continue;
+      if (pass == 1 && std::max(rows[to].end, centre[0]) - std::min(rows[to].end, centre[0]) < tick_freq) continue;
+      const double mean = ms(rows[to].end - rows[from].end) / double(std::max<size_t>(to - from, 1));
+      if (mean > worst) worst = mean, at = to;
+    }
+    if (at == rows.size()) break;
+    centre[pass] = rows[at].end;
+    for (size_t i = 0; i < rows.size(); ++i)
+      if (rows[i].end + 5 * tick_freq / 4 > rows[at].end && rows[i].end < rows[at].end + tick_freq / 4) keep[i] = true;
+  }
+  const std::string path = std::string(RexSwitchLogDir()) + "rex_frames.log";
+  FILE* f = std::fopen(path.c_str(), "a");
+  if (!f) return;
+  std::fprintf(f, "\ncolumns end_ms frame");
+  for (size_t c = 0; c < columns; ++c) std::fprintf(f, " \"%s\"", g_frame_log.columns[c].name);
+  std::fprintf(f, " free0 free1 free2 rest3 taken:");
+  for (size_t k = 0; k < g_preemption.count; ++k) std::fprintf(f, " \"%s\"", g_preemption.takers[k].name);
+  std::fprintf(f, " system unknown app: sounds xma_contexts xma_us bodies\n");
+  for (size_t i = 0; i < rows.size(); ++i) {
+    if (!keep[i]) continue;
+    const FrameRow& r = rows[i];
+    std::fprintf(f, "%.1f %.1f", ms(r.end), ms(r.ticks));
+    for (size_t c = 0; c < columns; ++c) std::fprintf(f, " %.2f", ms(r.thread[c]));
+    std::fprintf(f, " |");
+    for (int k = 0; k < 4; ++k) std::fprintf(f, " %.2f", ms(r.ticks > r.core[k] ? r.ticks - r.core[k] : 0));
+    std::fprintf(f, " |");
+    for (size_t k = 0; k < g_preemption.count; ++k) std::fprintf(f, " %.2f", ms(r.taken[k]));
+    std::fprintf(f, " %.2f %.2f | %u %u %u %u\n", ms(r.taken[kTakers]), ms(r.taken[kTakers + 1]), r.app[0], r.app[1], r.app[2],
+                 r.app[3]);
+  }
+  std::fclose(f);
 }
 
 struct Count {
@@ -956,6 +1055,10 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
   }
   std::sort(order.begin(), order.end(),
             [](size_t a, size_t b) { return g_slots[a].cpu > g_slots[b].cpu; });
+  if (g_frame_log.on) {
+    WriteFrameLog(tick_freq);
+    ChooseFrameColumns(order);
+  }
 
   FILE* f = g_write_reports ? std::fopen(ReportPath().c_str(), "a") : nullptr;  // banjo-nx (port 230)
   if (!f) {
@@ -1701,6 +1804,11 @@ void ProfilerMain(void*) {
     const std::string value = rex::cvar::GetFlagByName("switch_profile_preemption");
     g_preemption.on = sample_stacks && !sample_thread.empty() && (value == "true" || value == "1");
   }
+  {
+    const std::string value = rex::cvar::GetFlagByName("switch_frame_log");
+    g_frame_log.on = value == "true" || value == "1";
+    if (g_frame_log.on) std::remove((std::string(RexSwitchLogDir()) + "rex_frames.log").c_str());
+  }
 
   u64 counters_last[kCounterCount]{};
   for (unsigned i = 0; i < kCounterCount; ++i) {
@@ -2360,6 +2468,32 @@ void RexSwitchPerfHitch(u64 start, u64 end) {
   if (i < kMaxHitches) {
     g_hitches[i] = {start, end};
   }
+}
+
+void RexSwitchPerfFrame(u64 start, u64 end) {
+  if (!g_frame_log.on || !mutexTryLock(&g_frame_mutex)) return;
+  const u64 at = g_frame_log.rows.load(std::memory_order_relaxed);
+  FrameRow& r = g_frame_rows[at % kFrameRows];
+  r = {};
+  r.end = end;
+  r.ticks = u32(end - start);
+  const size_t columns = g_frame_log.column_count.load(std::memory_order_relaxed);
+  for (size_t c = 0; c < columns; ++c) {
+    FrameColumn& column = g_frame_log.columns[c];
+    for (int k = 0; k < 4; ++k) {
+      const u64 ticks = ThreadTicks(column.handle, u64(k)), ran = ticks > column.core_ticks[k] ? ticks - column.core_ticks[k] : 0;
+      column.core_ticks[k] = ticks;
+      r.thread[c] += u32(ran);
+      r.core[k] += u32(ran);
+    }
+  }
+  for (size_t k = 0; k < kTakers + 2; ++k) {
+    r.taken[k] = u32(g_taken_total[k] - g_frame_log.taken[k]);
+    g_frame_log.taken[k] = g_taken_total[k];
+  }
+  RexAppFrameCounters(r.app);
+  g_frame_log.rows.store(at + 1, std::memory_order_relaxed);
+  mutexUnlock(&g_frame_mutex);
 }
 
 void RexSwitchPerfExclusiveCore(int core) {
