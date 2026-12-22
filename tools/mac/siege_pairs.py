@@ -8,7 +8,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_threads as bt
 
-run = sys.argv[1]
+args = [x for x in sys.argv[1:] if not x.startswith("--")]
+any_scene = "--any-scene" in sys.argv[1:]
+run = args[0]
 log = run if os.path.isfile(run) else os.path.join(run, "renut.log")
 run = os.path.dirname(log)
 T = lambda s: datetime.datetime.strptime(s, "%Y-%m-%d %H:%M:%S.%f").timestamp()
@@ -24,7 +26,7 @@ for line in open(log, errors="replace"):
     if not m:
         continue
     t = T(m.group(1))
-    k = re.search(r"\[bench\] MARK (q\d+_\w+?)$", line.rstrip())
+    k = re.search(r"\[bench\] MARK ([qt]\d+_\w+?)$", line.rstrip())
     if k:
         marks[k.group(1)] = t
         continue
@@ -46,12 +48,20 @@ for line in open(log, errors="replace"):
 
 WIN = re.compile(r"^==== ([\d.]+) s .*?game ([\d.]+) fps")
 TH = re.compile(r'^-- thread \d+ "([^"]*)": CPU ([\d.]+)%')
+SPIN = re.compile(r"wait spin per second .*?: main thread ([\d.]+) spun, ([\d.]+) saw the signal, [\d.]+ ms spinning \| "
+                  r"task workers ([\d.]+) spun, ([\d.]+) saw the signal")
 prof, at = [], 0.0
 for line in (open(os.path.join(run, "rex_profile.log"), errors="replace") if os.path.isfile(os.path.join(run, "rex_profile.log")) else []):
     m = WIN.match(line)
     if m:
         at += float(m.group(1))
-        prof.append({"end": at, "len": float(m.group(1)), "fps": float(m.group(2)), "main": 0.0, "all": 0.0})
+        prof.append({"end": at, "len": float(m.group(1)), "fps": float(m.group(2)), "main": 0.0, "all": 0.0,
+                     "mseen": float("nan"), "wseen": float("nan")})
+        continue
+    m = SPIN.search(line)
+    if m and prof:
+        prof[-1]["mseen"] = float(m.group(2)) / max(float(m.group(1)), 1.0) * 100
+        prof[-1]["wseen"] = float(m.group(4)) / max(float(m.group(3)), 1.0) * 100
         continue
     m = TH.match(line)
     if m and prof:
@@ -70,13 +80,15 @@ for name, start in sorted(marks.items(), key=lambda kv: kv[1]):
     if name.endswith("_end") or name + "_end" not in marks:
         continue
     end = marks[name + "_end"]
-    inside = sorted([r for r in reps if r["t"] - r["len"] >= start - 0.5 and r["t"] <= end + 0.5], key=lambda r: r["t"])[1:]
+    inside = sorted([r for r in reps if r["t"] - r["len"] >= start - 0.5 and r["t"] <= end + 0.5], key=lambda r: r["t"])
+    if name.startswith("q"):
+        inside = inside[1:]
     if not inside:
         continue
     settled = inside[0]["t"] - inside[0]["len"]
     frames = sum(r["frames"] for r in inside)
     secs = sum(r["len"] for r in inside)
-    w = {"name": name, "set": name.split("_", 1)[1], "frame": 1000 * secs / frames, "fps": frames / secs,
+    w = {"name": name, "set": ("t_" if name.startswith("t") else "") + name.split("_", 1)[1], "frame": 1000 * secs / frames, "fps": frames / secs,
          "gpu": sum(r["gpu"] * r["frames"] for r in inside) / frames,
          "render": sum(r["render"] * r["frames"] for r in inside) / frames,
          "draws": sum(r["draws"] for r in inside) / frames}
@@ -89,32 +101,35 @@ for name, start in sorted(marks.items(), key=lambda kv: kv[1]):
     w["fight"] = statistics.mean(c[2] for c in ce) if ce else float("nan")
     w["police"] = statistics.mean(c[3] for c in ce) if ce else float("nan")
     w["heli"] = max((c[5] for c in ce), default=0)
-    w["bad"] = any(c[7] or c[8] or c[6] != "in a car" or c[1] < 5 for c in ce)
+    w["bad"] = not any_scene and any(c[7] or c[8] or c[6] != "in a car" or c[1] < 5 for c in ce)
     pw = [p for p in prof if p["end"] - p["len"] >= settled - 1.0 and p["end"] <= end + 1.0] if have_prof else []
     w["main"] = statistics.mean(p["main"] / 100 * 1000 / p["fps"] for p in pw) if pw else float("nan")
     w["cpu"] = statistics.mean(p["all"] / 100 * 1000 / p["fps"] for p in pw) if pw else float("nan")
+    w["mseen"] = statistics.mean(p["mseen"] for p in pw) if pw else float("nan")
+    w["wseen"] = statistics.mean(p["wseen"] for p in pw) if pw else float("nan")
     windows.append(w)
 
 print(f"{'window':<10} {'fps':>5} {'frame':>6} {'main':>5} {'cpu':>6} {'gpu':>5} {'render':>6} {'conv':>5} {'draws':>6} "
-      f"{'cars':>5} {'people':>6} {'fight':>5} {'police':>6} {'heli':>4}")
+      f"{'cars':>5} {'people':>6} {'fight':>5} {'police':>6} {'heli':>4} {'mseen%':>6} {'wseen%':>6}")
 for w in windows:
     print(f"{w['name']:<10} {w['fps']:5.1f} {w['frame']:6.1f} {w['main']:5.1f} {w['cpu']:6.1f} {w['gpu']:5.1f} "
           f"{w['render']:6.1f} {w['convert']:5.2f} {w['draws']:6.0f} {w['cars']:5.1f} {w['people']:6.1f} {w['fight']:5.1f} "
-          f"{w['police']:6.1f} {w['heli']:4d}"
+          f"{w['police']:6.1f} {w['heli']:4d} {w['mseen']:6.1f} {w['wseen']:6.1f}"
           f"{'  not in the siege' if w['bad'] else ''}")
 
-offs = [w for w in windows if w["set"] == "off"]
+offs = [w for w in windows if w["set"] in ("off", "t_off")]
 for key in ("draws", "fight", "cars"):
     v = [w[key] for w in offs if w[key] == w[key]]
     if len(v) > 1:
         print(f"steadiness of the off windows, {key}: mean {statistics.mean(v):.1f}, spread {statistics.pstdev(v) / statistics.mean(v) * 100:.1f} %")
 
-for x in sorted({w["set"] for w in windows} - {"off"}):
+for x in sorted({w["set"] for w in windows} - {"off", "t_off"}):
+    off = "t_off" if x.startswith("t_") else "off"
     diffs = collections.defaultdict(list)
     for i, w in enumerate(windows):
         if w["set"] != x or w["bad"]:
             continue
-        nb = [windows[j] for j in (i - 1, i + 1) if 0 <= j < len(windows) and windows[j]["set"] == "off" and not windows[j]["bad"]]
+        nb = [windows[j] for j in (i - 1, i + 1) if 0 <= j < len(windows) and windows[j]["set"] == off and not windows[j]["bad"]]
         if not nb:
             continue
         for key in ("frame", "main", "cpu", "render", "convert", "draws", "cars", "fight"):

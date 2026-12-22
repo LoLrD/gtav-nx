@@ -1377,6 +1377,7 @@ namespace plume {
     // kRegionGiveBackAt there is free); the bytes given. The region is carved from the heap's top and blocks pack at its
     // top, so its bottom is where freed GPU memory can become the CPU side's again.
     uint64_t Deko3DRegionGiveBack();
+    uint64_t Deko3DFreeRetiredNow();
     // banjo-nx (2026-10-28, render-thread round): how many graphics pipelines are provisional now (made at creation,
     // dropped when refreshPipeline finds every variant or the pipeline goes), and whether a draw may take a zero count
     // as its answer (Deko3DSetProvisionalCount; Banjo's A/B 68). Every draw asked its pipeline (a line of the pipeline

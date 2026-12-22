@@ -85,6 +85,11 @@ REXCVAR_DEFINE_BOOL(gtav_renut_mac_docked, false, "GTAV/Renut",
                     "banjo_renut_render_height_docked = 720 and banjo_renut_display_height_docked = 1080 make it. "
                     "Applied from the next frame, so a test script's set docks and undocks while the game runs. false: "
                     "renut_resolution and gtav_renut_mac_432 as before");
+REXCVAR_DEFINE_BOOL(gtav_renut_mode_change_release, true, "GTAV/Renut",
+                    "At a dock or an undock the render targets of the other mode's scales are released before the new "
+                    "mode's are made: the frames in flight are waited for, the target block cache, the image pool and "
+                    "the texture pool are emptied and the GPU region's free bottom goes back to the heap. false: the "
+                    "old set goes after sasrt_retire_idle_targets_frames, kept in the caches and the region");
 REXCVAR_DEFINE_BOOL(gtav_renut_ui_twin_scene_only, true, "GTAV/Renut",
                     "After the game's composite only the targets that follow the internal resolution answer with a "
                     "twin at the HUD's scale. The targets kept at 1x whatever the resolution (the post-processing "
@@ -630,6 +635,11 @@ bool DockedStartTop() {
   return on;
 }
 
+uint64_t TargetBytes(const HostSurface &surface) {
+  return uint64_t(surface.scale.Size(surface.width)) * surface.scale.Size(surface.height) *
+         plume::RenderFormatSize(surface.format) * surface.samples;
+}
+
 void RetireIdleTargetsLocked(bool emergency = false) {
   static const int32_t set = REXCVAR_GET(sasrt_retire_idle_targets_frames);
   // every 10 frames, and at once in an emergency
@@ -652,8 +662,7 @@ void RetireIdleTargetsLocked(bool emergency = false) {
   for (auto &[key, surface] : g_targets) {
     if (!surface || !surface->texture)
       continue;
-    const uint64_t target_bytes = uint64_t(surface->scale.Size(surface->width)) * surface->scale.Size(surface->height) *
-                                  plume::RenderFormatSize(surface->format) * surface->samples;
+    const uint64_t target_bytes = TargetBytes(*surface);
     if (surface->scale == g_resolution_scale)
       current_bytes += target_bytes;  // sasrt_dynamic_up_memory's figure
     const bool current = surface->scale == g_resolution_scale || surface->scale == g_ui_scale;
@@ -684,6 +693,60 @@ void RetireIdleTargetsLocked(bool emergency = false) {
               "stale set{}): {:.1f} MB (sasrt_retire_idle_targets_frames, sasrt_retire_stale_sets)",
               count, g_resolution_scale.Factor(), g_ui_scale.Factor(), idle, emergency ? 4 : stale,
               emergency ? ", an emergency" : "", double(bytes) / 1048576.0);
+}
+
+bool LatchedModeDocked() {
+#if defined(PLUME_DEKO3D)
+  return ConsoleDocked();
+#else
+  return REXCVAR_GET(gtav_renut_mac_docked);
+#endif
+}
+
+void ReleaseSetsAtModeChangeLocked() {
+  static int last = -1;
+  const int docked = LatchedModeDocked() ? 1 : 0;
+  const bool changed = last >= 0 && docked != last;
+  last = docked;
+  if (!changed || !REXCVAR_GET(gtav_renut_mode_change_release))
+    return;
+#if defined(PLUME_DEKO3D)
+  plume::Deko3DGpuRegionInfo before{};
+  plume::Deko3DGpuRegionFigures(before);
+  const uint64_t room_before = plume::Deko3DHeapRoomBytes();
+#endif
+  g_prev_resolution_scale = g_resolution_scale;
+  uint32_t count = 0;
+  uint64_t bytes = 0;
+  for (auto &[key, surface] : g_targets) {
+    if (!surface || !surface->texture || surface->scale == g_resolution_scale || surface->scale == g_ui_scale)
+      continue;
+    if (surface.get() == g_ui.scene || surface.get() == g_ui_depth.scene || surface.get() == g_ui_follow.scene)
+      continue;
+    bytes += TargetBytes(*surface);
+    RetireTarget(*surface);
+    ++count;
+  }
+  const bool freed = Video::FreeRetiredNowLocked();
+#if defined(PLUME_DEKO3D)
+  const uint64_t given = freed ? plume::Deko3DFreeRetiredNow() : 0;
+  plume::Deko3DGpuRegionInfo after{};
+  plume::Deko3DGpuRegionFigures(after);
+  RGPU_INFO("[renut] {} mode: {} render targets of other scales released ({:.1f} MB), {}; the GPU region {} -> {} MB "
+            "({} -> {} MB free, the bottom {} -> {} MB), {} MB of it given back; the heap's room {} -> {} MB "
+            "(gtav_renut_mode_change_release)",
+            docked ? "docked" : "handheld", count, double(bytes) / 1048576.0,
+            freed ? "freed before the new set (frames in flight waited for, the target block cache and the pools "
+                    "emptied)"
+                  : "left to their frame (draws recorded already)",
+            before.size >> 20, after.size >> 20, before.freeBytes >> 20, after.freeBytes >> 20, before.freeBottom >> 20,
+            after.freeBottom >> 20, given >> 20, room_before >> 20, plume::Deko3DHeapRoomBytes() >> 20);
+#else
+  RGPU_INFO("[renut] {} mode: {} render targets of other scales released ({:.1f} MB), {} (gtav_renut_mode_change_release)",
+            docked ? "docked" : "handheld", count, double(bytes) / 1048576.0,
+            freed ? "freed before the new set (frames in flight waited for, the texture pool emptied)"
+                  : "left to their frame (draws recorded already)");
+#endif
 }
 
 RenderScale ResolutionScale() {
@@ -964,6 +1027,7 @@ void LatchResolutionScaleLocked() {
     ++g_surface_epoch;
     g_resolution_latched = true;
   }
+  ReleaseSetsAtModeChangeLocked();
   ++g_sasrt_frames;  // sasrt-nx (2026-11-09; port 58): once a frame (the Swap's latch)
 #if defined(PLUME_DEKO3D)
   // sasrt-nx (2026-11-09 night, sasrt_memory_emergency; port 58): a texture or a block plume could not make since the

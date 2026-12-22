@@ -964,12 +964,8 @@ bool BuildSwapChainTargets(VideoState &s) {
 namespace {
 // banjo-nx (2026-11-21, batch 2): WaitSlotLocked waited for the slot's submitted frame (DrainSlot's RetiredFreeScope).
 bool g_slot_played[kFramesInFlight] = {};
-}  // namespace
 
-void DrainSlot(VideoState &s, uint32_t slot) {
-  // banjo-nx (2026-11-21, batch 2, banjo_deko3d_stage_retired_free): see WaitSlotLocked.
-  const banjo::renut_gpu::record::RetiredFreeScope retired_free(g_slot_played[slot]);
-  g_slot_played[slot] = false;
+void FreeRetiredImagesLocked(VideoState &s, uint32_t slot) {
   s.retired_framebuffers[slot].clear();
   s.retired_views[slot].clear();
   s.retired_textures[slot].clear();
@@ -996,15 +992,9 @@ void DrainSlot(VideoState &s, uint32_t slot) {
     s.texture_pool_kept.store(s.texture_pool.size(), std::memory_order_relaxed);
     s.texture_pool_kept_bytes.store(s.texture_pool_bytes, std::memory_order_relaxed);
   }
-#if defined(__APPLE__)
-  std::move(s.retired_buffers[slot].begin(), s.retired_buffers[slot].end(), std::back_inserter(s.held_buffers));
-#endif
-  s.retired_buffers[slot].clear();
-  s.retired_sets[slot].clear();
-  ReleaseCacheCopiesLocked(slot);
-  s.exported_streams_used[slot] = 0;
-  s.gpu_fetch_data_used[slot] = 0;
-  s.memexport_scratch_used[slot] = 0;
+}
+
+void FreeRetiredTextureSlotsLocked(VideoState &s, uint32_t slot) {
   for (uint32_t index : s.retired_texture_slots[slot]) {
     if (index >= kFirstDynamicTextureSlot && index < kTextureDescriptorCount) {
       if (S4SlotTableOn()) [[unlikely]]
@@ -1022,6 +1012,24 @@ void DrainSlot(VideoState &s, uint32_t slot) {
     }
   }
   s.retired_texture_slots[slot].clear();
+}
+}  // namespace
+
+void DrainSlot(VideoState &s, uint32_t slot) {
+  // banjo-nx (2026-11-21, batch 2, banjo_deko3d_stage_retired_free): see WaitSlotLocked.
+  const banjo::renut_gpu::record::RetiredFreeScope retired_free(g_slot_played[slot]);
+  g_slot_played[slot] = false;
+  FreeRetiredImagesLocked(s, slot);
+#if defined(__APPLE__)
+  std::move(s.retired_buffers[slot].begin(), s.retired_buffers[slot].end(), std::back_inserter(s.held_buffers));
+#endif
+  s.retired_buffers[slot].clear();
+  s.retired_sets[slot].clear();
+  ReleaseCacheCopiesLocked(slot);
+  s.exported_streams_used[slot] = 0;
+  s.gpu_fetch_data_used[slot] = 0;
+  s.memexport_scratch_used[slot] = 0;
+  FreeRetiredTextureSlotsLocked(s, slot);
   s.uploads[slot].Reset();
 }
 
@@ -2155,6 +2163,18 @@ size_t Video::DropTexturePoolLocked() {
   s.texture_pool_kept.store(0, std::memory_order_relaxed);
   s.texture_pool_kept_bytes.store(0, std::memory_order_relaxed);
   return n;
+}
+
+bool Video::FreeRetiredNowLocked() {
+  auto &s = State();
+  if (s.list_open || s.kick_lists_used[s.frame])
+    return false;
+  detail::WaitStagedKicksLocked();
+  detail::WaitAllSubmitted(s);
+  detail::FreeRetiredImagesLocked(s, s.frame);
+  detail::FreeRetiredTextureSlotsLocked(s, s.frame);
+  DropTexturePoolLocked();
+  return true;
 }
 
 std::string Video::TexturePoolReportLocked() {

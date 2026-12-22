@@ -10,6 +10,7 @@ the run took, once per time): not instructions, but it ranks the functions of on
 header (magic, version, stamp, checksum), an all-zero counter record has a negative length and no payload.
 
   python tools/pgo_activity.py pgo-inplace [--gen app/generated] [--top 40]
+  python tools/pgo_activity.py pgo-inplace --out app/config/pgo_activity.txt
 """
 import argparse
 import glob
@@ -18,6 +19,7 @@ import re
 import struct
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIST = os.path.join(ROOT, 'app', 'config', 'pgo_activity.txt')
 TAG_FUNCTION = 0x01000000
 TAG_ARCS = 0x01A10000
 
@@ -91,16 +93,34 @@ def activity(pgo_dir, gen):
     return act, matched, other
 
 
+def read_list(path=LIST):
+    act = {}
+    for line in open(path, encoding='utf-8'):
+        sub, value = line.split()
+        act[sub] = int(value)
+    return act
+
+
+def write_list(act, path):
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.writelines(f'{sub} {act[sub]}\n' for sub in sorted(act))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('pgo')
     ap.add_argument('--gen', default=os.path.join(ROOT, 'app', 'generated'))
     ap.add_argument('--top', type=int, default=40)
+    ap.add_argument('--out')
     a = ap.parse_args()
     act, matched, other = activity(a.pgo, a.gen)
     total = sum(act.values()) or 1
     print('pgo_activity: %d records of generated functions (%d others), %d functions ran' %
           (matched, other, sum(1 for v in act.values() if v)))
+    if a.out:
+        write_list(act, a.out)
+        print('pgo_activity: %d functions written to %s' % (len(act), a.out))
+        return
     for sub, v in sorted(act.items(), key=lambda kv: -kv[1])[:a.top]:
         print('  %s %12d  %6.3f %%' % (sub, v, 100.0 * v / total))
 

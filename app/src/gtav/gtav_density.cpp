@@ -8,7 +8,10 @@
 #include <rex/logging.h>
 #include <rex/hook.h>
 
+#include <algorithm>
+#include <bit>
 #include <chrono>
+#include <cmath>
 
 REXCVAR_DEFINE_INT32(gtav_density, 50, "GTAV",
                      "Pedestrians and cars on the streets, in percent of the game's own number (50, 80 or 100). Below "
@@ -30,6 +33,12 @@ REXCVAR_DEFINE_DOUBLE(gtav_shadow_cascade_scale, 1.0, "GTAV",
                       "Sun shadow reach: CASCADE_SHADOWS_SET_CASCADE_BOUNDS_SCALE every frame with this scale (1 = as "
                       "the game, off); set back to 1 for a cutscene");
 
+REXCVAR_DEFINE_BOOL(gtav_scope_full_distance, true, "GTAV",
+                    "With gtav_lod_scale below 1: through a first-person weapon scope (IS_FIRST_PERSON_AIM_CAM_ACTIVE, "
+                    "the sniper rifles) OVERRIDE_LODSCALE_THIS_FRAME gets the game's own scale for the zoom, "
+                    "max(1, tan 22.5 / tan(GET_FINAL_RENDERED_CAM_FOV / 2)), as with the full draw distance. Every "
+                    "frame, so the game's 10 s blend back after an override does not start. Shadows stay as they are");
+
 REX_EXTERN(sub_82CE6270);
 REX_EXTERN(sub_82CE6280);
 REX_EXTERN(sub_82D315C0);
@@ -41,8 +50,25 @@ REX_EXTERN(sub_82D31918);
 REX_EXTERN(sub_82D314C8);
 REX_EXTERN(sub_82CF1528);
 REX_EXTERN(sub_82C7D360);
+REX_EXTERN(sub_82C770B0);
+REX_EXTERN(sub_82C77388);
 
 namespace gtav {
+
+namespace {
+
+constexpr float kGameZoomTan = 0.41421357f;
+constexpr float kDegreesToRadians = 0.0174532924f;
+
+bool ScopeActive(PPCContext& ctx, uint8_t* base) { return script::Call(ctx, base, sub_82C770B0, {}) & 0xFF; }
+
+float GameZoom(PPCContext& ctx, uint8_t* base) {
+  const float fov = std::bit_cast<float>(script::Call(ctx, base, sub_82C77388, {}));
+  const float half = fov * kDegreesToRadians * 0.5f;
+  return std::max(1.0f, kGameZoomTan / float(std::tan(double(half))));
+}
+
+}  // namespace
 
 void ApplyDensity(PPCContext& ctx, uint8_t* base) {
   const int32_t percent = REXCVAR_GET(gtav_density);
@@ -84,6 +110,7 @@ void ApplyAmbientTraffic(PPCContext& ctx, uint8_t* base) {
 
 void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
   static float applied_cascade = 1.0f, logged_lod = 1.0f;
+  static bool logged_scope = false;
   float lod = float(REXCVAR_GET(gtav_lod_scale));
   float cascade = float(REXCVAR_GET(gtav_shadow_cascade_scale));
   if (lod == 1.0f && cascade == 1.0f && applied_cascade == 1.0f && logged_lod == 1.0f) return;
@@ -95,7 +122,11 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("[draw-distance] LOD scale {}, cascade bounds scale {}", lod, cascade);
   logged_lod = lod;
   NoteDrawDistance(lod < 1.0f);
-  if (lod != 1.0f) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
+  const bool scope = lod < 1.0f && REXCVAR_GET(gtav_scope_full_distance) && ScopeActive(ctx, base);
+  if (scope) lod = GameZoom(ctx, base);
+  if (scope != logged_scope) REXLOG_INFO("[draw-distance] scope {}: LOD scale {}", scope ? "on" : "off", lod);
+  logged_scope = scope;
+  if (lod != 1.0f || scope) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
   if (cascade != 1.0f || applied_cascade != 1.0f) script::Call(ctx, base, sub_82C7D360, {script::F(cascade)});
   applied_cascade = cascade;
 }

@@ -108,6 +108,7 @@ REXCVAR_DEFINE_INT32(blur_nv_stress_image, 0, "Blur/Debug",
 
 extern "C" {
 extern char *fake_heap_start, *fake_heap_end;
+extern size_t rex_switch_failed_new_bytes;
 }
 
 namespace {
@@ -281,7 +282,10 @@ void* SystemNew(size_t n) {
   for (;;) {
     if (void* p = std::malloc(n ? n : 1)) return p;
     std::new_handler h = std::get_new_handler();
-    if (!h) throw std::bad_alloc();
+    if (!h) {
+      rex_switch_failed_new_bytes = n;
+      throw std::bad_alloc();
+    }
     h();
   }
 }

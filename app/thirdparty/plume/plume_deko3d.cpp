@@ -1578,6 +1578,22 @@ namespace plume {
         return d->releaseEmptyChunksLocked();
     }
 
+    uint64_t Deko3DFreeRetiredNow() {
+        Deko3DDevice *d = g_imageDevice;
+        if (!d)
+            return 0;
+        d->noteSubmission();
+        dkQueueFlush(d->queue);
+        dkQueueWaitIdle(d->queue);
+        d->collectRetired();
+        d->dropImagePool();
+        {
+            std::lock_guard<std::mutex> heap(d->heapMutex);
+            d->releaseEmptyChunksLocked();
+        }
+        return Deko3DRegionGiveBack();
+    }
+
     // Port 699 (Street12-NX v0.91.0, 2026-12-05, GPL-3.0; the match start's stutter: ~30 dedicated target blocks made in its
     // first frames, 20-80 ms each and 3.6 and 15.5 s once, on the render thread with the image heap's lock held). Off until the
     // application asks (Deko3DTrackTargetPeak): the peak is then noted at each dedicated block, and the blocks of a recorded

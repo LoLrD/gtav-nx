@@ -522,10 +522,11 @@ class Restyler {
     }
   }
 
-  bool Run() {
+  bool Run(bool swap_face_buttons) {
     for (int button : {30, 31, 32, 33, 38, 39})
       if (!ReplaceShape(button)) return false;
     if (!RenameShoulders()) return false;
+    if (swap_face_buttons && !SwapFaceSprites()) return false;
     if (next_id_ > 0xFFFF) return false;
     movie_.tags.insert(movie_.tags.begin() + std::ptrdiff_t(first_sprite_), added_.begin(), added_.end());
     return true;
@@ -644,6 +645,21 @@ class Restyler {
     return true;
   }
 
+  bool SwapFaceSprites() {
+    constexpr std::array<std::pair<int, int>, 2> kPairs = {{{30, 31}, {32, 33}}};
+    for (const auto& [first_num, second_num] : kPairs) {
+      size_t idx_a = 0, idx_b = 0;
+      Tag* a = Button(first_num, &idx_a);
+      Tag* b = Button(second_num, &idx_b);
+      if (!a || !b || a == b || a->data.size() < 2 || b->data.size() < 2) return false;
+      std::swap(a->data, b->data);
+      std::swap(a->data[0], b->data[0]);
+      std::swap(a->data[1], b->data[1]);
+      std::swap(a->long_form, b->long_form);
+    }
+    return true;
+  }
+
   Movie& movie_;
   std::map<std::string, uint16_t> exports_;
   std::map<uint16_t, size_t> index_;
@@ -654,11 +670,11 @@ class Restyler {
 
 }  // namespace
 
-std::optional<std::vector<uint8_t>> SwitchButtonsMovie(std::span<const uint8_t> gfx) {
+std::optional<std::vector<uint8_t>> SwitchButtonsMovie(std::span<const uint8_t> gfx, bool swap_face_buttons) {
   std::optional<Movie> movie = ParseMovie(gfx);
   if (!movie) return {};
   Restyler restyler(*movie);
-  if (!restyler.Run()) return {};
+  if (!restyler.Run(swap_face_buttons)) return {};
   return WriteMovie(*movie);
 }
 
