@@ -54,6 +54,7 @@ extern "C" {
 #pragma warning(disable : 4101 4244 5033)
 #endif
 #include "libavcodec/avcodec.h"
+#include "libavcodec/xmaframes.h"
 #include "libavutil/error.h"
 #if REX_COMPILER_MSVC
 #pragma warning(pop)
@@ -95,11 +96,6 @@ REXCVAR_DEFINE_BOOL(banjo_xma_frame_cache, true, "Banjo/Audio",
 REXCVAR_DEFINE_BOOL(banjo_xma_frame_cache_verify, false, "Banjo/Debug",
                     "XMA frame cache: decode every frame anyway and compare the cached samples with FFmpeg's; the log "
                     "counts the answers and the differences every 10 s");
-// blur-nx (2026-11-13, M-05 of docs/cpu-moonshots-50-1113.md): PrepareDecoder / OpenCodec.
-REXCVAR_DEFINE_BOOL(banjo_xma_codec_lazy_open, true, "Banjo/Audio",
-                    "XMA, with the frame cache on: a new sound's codec is opened before its first decode, not at its "
-                    "first frame (a sound the cache answers whole never opens one; exact: the codec is opened fresh "
-                    "before it decodes anything of the sound)");
 // blur-nx (2026-11-13, M-01 of docs/cpu-moonshots-50-1113.md): the proof of the one-frame catch-up.
 REXCVAR_DEFINE_BOOL(banjo_xma_frame_cache_chain_verify, false, "Banjo/Debug",
                     "Diagnostic (M-01): a second FFmpeg codec per context decodes every frame, the ones the frame cache "
@@ -818,17 +814,67 @@ int XmaContext::DecodeXmoFrame(const uint8_t* packet, uint32_t frame_offset, boo
   return 1;
 }
 
-XmaContext::XmaContext() = default;
-
 namespace {
-std::atomic<int32_t> g_live_codec_contexts{0};
+class XmaCodecPool {
+ public:
+  AVCodecContext* Take(const AVCodec* codec, int sample_rate, int channels) {
+    std::vector<AVCodecContext*>& idle = idle_[SlotOf(sample_rate, channels)];
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!idle.empty()) {
+        AVCodecContext* context = idle.back();
+        idle.pop_back();
+        return context;
+      }
+    }
+    return Open(codec, sample_rate, channels);
+  }
 
-void FreeCodecContext(AVCodecContext*& context) {
-  if (!context) return;
-  avcodec_free_context(&context);
-  g_live_codec_contexts.fetch_sub(1, std::memory_order_relaxed);
+  void Give(AVCodecContext* context) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    idle_[SlotOf(context->sample_rate, context->channels)].push_back(context);
+  }
+
+  uint64_t TakeOpens() { return opens_.exchange(0, std::memory_order_relaxed); }
+  int32_t live() const { return live_.load(std::memory_order_relaxed); }
+
+ private:
+  static size_t SlotOf(int sample_rate, int channels) {
+    const auto rate = std::find(std::begin(kIdToSampleRate), std::end(kIdToSampleRate), sample_rate);
+    return size_t(rate - std::begin(kIdToSampleRate)) * 2 + size_t(channels - 1);
+  }
+
+  AVCodecContext* Open(const AVCodec* codec, int sample_rate, int channels) {
+    AVCodecContext* context = avcodec_alloc_context3(codec);
+    if (!context) {
+      REXAPU_ERROR("XMA: couldn't allocate a codec for {} Hz, {} channels", sample_rate, channels);
+      return nullptr;
+    }
+    context->sample_rate = sample_rate;
+    context->channels = channels;
+    if (avcodec_open2(context, codec, nullptr) < 0) {
+      REXAPU_ERROR("XMA: failed to open a codec for {} Hz, {} channels", sample_rate, channels);
+      avcodec_free_context(&context);
+      return nullptr;
+    }
+    opens_.fetch_add(1, std::memory_order_relaxed);
+    live_.fetch_add(1, std::memory_order_relaxed);
+    return context;
+  }
+
+  std::mutex mutex_;
+  std::array<std::vector<AVCodecContext*>, std::size(kIdToSampleRate) * 2> idle_;
+  std::atomic<uint64_t> opens_{0};
+  std::atomic<int32_t> live_{0};
+};
+
+XmaCodecPool& CodecPool() {
+  static XmaCodecPool pool;
+  return pool;
 }
 }  // namespace
+
+XmaContext::XmaContext() = default;
 
 XmaContext::~XmaContext() {
   if (xmo_) {  // culdcept-nx (2026-11-20)
@@ -837,11 +883,7 @@ XmaContext::~XmaContext() {
     delete xmo_;
   }
   if (av_packet_) {
-    av_packet_free(&av_packet_);  // port 767 (upstream ReXGlue v0.15.0): with its 128 KB buffer
-  }
-  FreeCodecContext(av_context_);
-  if (av_frame_) {
-    av_frame_free(&av_frame_);
+    av_packet_free(&av_packet_);
   }
   if (chain_context_) {
     avcodec_free_context(&chain_context_);  // blur-nx (2026-11-13): banjo_xma_frame_cache_chain_verify's codec
@@ -915,10 +957,7 @@ struct FrameCache {
   size_t live = 0;  // nodes
   // The 10 s counts (the XMA decoder's report).
   uint64_t answered = 0, decoded = 0, caught_up = 0, unkeyed = 0, verified = 0, differ = 0, evicted = 0;
-  // blur-nx (2026-11-13, M-05 lazy open): new sounds (under the lock), and codecs really opened (OpenCodec, which runs
-  // outside it)
   uint64_t fresh = 0;
-  std::atomic<uint64_t> opens{0};
   uint64_t chain_verified = 0, chain_differ = 0;  // blur-nx (2026-11-13): banjo_xma_frame_cache_chain_verify
   uint64_t collisions = 0;  // blur-nx (2026-11-13, #12's census): key, format and sizes equal, bytes not
 };
@@ -1169,7 +1208,7 @@ static std::string XmaFrameCacheReport() {
       "contexts alive; key collisions {} (cumulative{})",
       c.answered, c.decoded, 100.0 * double(c.answered) / double(c.answered + c.decoded), c.caught_up, c.unkeyed,
       c.verified, c.differ, c.chain_verified, c.chain_differ, c.live, double(c.bytes) / 1048576.0, c.evicted,
-      c.fresh, c.opens.exchange(0, std::memory_order_relaxed), g_live_codec_contexts.load(std::memory_order_relaxed),
+      c.fresh, CodecPool().TakeOpens(), CodecPool().live(),
       c.collisions,
       REXCVAR_GET(banjo_xma_frame_cache_hash_only) ? "; hash only: not compared" : "");
   c.answered = c.decoded = c.caught_up = c.unkeyed = c.verified = c.differ = c.chain_verified = c.chain_differ = 0;
@@ -1201,17 +1240,7 @@ bool XmaContext::DecodeFrame(int prepared, int sample_rate, bool stereo) {
     cache_prev_ = CachePrev::kFresh;
     cache_behind_ = false;
   }
-  auto decode = [&]() {
-    if (!OpenCodec()) {
-      codec_open_failed_ = true;  // (ProcessFrame: error_status 4, as PrepareDecoder's failure was)
-      return false;
-    }
-    if (!DecodePacket(av_context_, av_packet_, av_frame_)) return false;
-    ConvertFrame(reinterpret_cast<const uint8_t**>(&av_frame_->data), stereo, raw_frame_.data());
-    // pgr3-nx (2026-12-02): released as soon as its samples are copied (DecodePacket says why).
-    av_frame_unref(av_frame_);
-    return true;
-  };
+  auto decode = [&] { return DecodeSamples(av_packet_->data, av_packet_->size, stereo, raw_frame_.data()); };
   if (!on) return decode();
   // banjo_xma_frame_cache_chain_verify: the second codec, opened when the first one is (the same fresh chain), decodes
   // every frame, answered or not.
@@ -1292,12 +1321,8 @@ bool XmaContext::DecodeFrame(int prepared, int sample_rate, bool stereo) {
   if (cache_behind_) {
     // The codec catches up with the last frame the cache answered (its samples are already out; the state after it
     // depends on it alone, above): the context's copy of its packet, output discarded.
-    av_packet_->data = cache_prev_packet_.data();
-    av_packet_->size = int(cache_prev_size_);
-    const bool ok = OpenCodec() && DecodePacket(av_context_, av_packet_, av_frame_);
-    av_frame_unref(av_frame_);  // pgr3-nx (2026-12-02): its output is discarded (DecodePacket)
-    av_packet_->data = data;
-    av_packet_->size = size;
+    const bool ok = DecodeSamples(cache_prev_packet_.data(), int(cache_prev_size_), stereo, nullptr);
+    codec_open_failed_ = false;
     cache_behind_ = false;
     caught_up = true;
     if (!ok) cache_prev_ = CachePrev::kUnknown;  // (it was decoded before: then this frame is not added)
@@ -1355,11 +1380,7 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
     return 1;
   }
 
-  av_frame_ = av_frame_alloc();
-  if (!av_frame_) {
-    REXAPU_ERROR("XmaContext {}: Couldn't allocate frame", id);
-    return 1;
-  }
+  codec_state_ = std::make_unique<FFXmaFramesState>();
 
   // FYI: We're purposely not opening the codec here. That is done later.
   return 0;
@@ -1700,11 +1721,8 @@ void XmaContext::ResetDecoderState() {
   // flush callback, so the call never reaches the code clearing channel[].out.
   // Invalidating the cached format makes PrepareDecoder reopen the codec on the
   // next decode, which does discard the history.
-  // blur-nx (2026-11-13, M-05 lazy open): the format PrepareDecoder compares is codec_rate_ / codec_channels_.
   codec_rate_ = 0;
   codec_channels_ = 0;
-  FreeCodecContext(av_context_);
-  av_buffer_unref(&av_packet_->buf);
   codec_stale_ = true;
   raw_frame_.fill(0);
   decoder_stale_ = false;
@@ -2048,14 +2066,6 @@ uint32_t XmaContext::Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DA
   return written;
 }
 
-// blur-nx (2026-11-13, M-05 of docs/cpu-moonshots-50-1113.md, as a lazy open): a new format (or a new sound:
-// ResetDecoderState) makes a fresh codec, 1, as before; with the frame cache on, it is opened by OpenCodec before its
-// first decode instead of here. The frame cache v2 answers most frames of a sound it has met (the first frame's key is
-// the format and its own packet), and a sound whose frames are all answered never needs the codec: per new sound, an
-// avcodec_alloc_context3 (a zeroed ~140 KB WMA Pro context) and decode_init's set-up no longer run (the moonshot's
-// 0.2-0.4 ms a frame of the audio thread). Exact: the codec is opened fresh before it decodes anything of the sound,
-// and a codec behind by answered frames is caught up by M-01's one-frame decode, whose state does not depend on what
-// the codec held before (DecodeFrame). With the cache off (or its key off): opened here, as before.
 int XmaContext::PrepareDecoder(int sample_rate, bool is_two_channel) {
   sample_rate = GetSampleRate(sample_rate);
 
@@ -2066,35 +2076,36 @@ int XmaContext::PrepareDecoder(int sample_rate, bool is_two_channel) {
     codec_rate_ = sample_rate;
     codec_channels_ = channels;
     codec_stale_ = true;
-    static const bool lazy = REXCVAR_GET(banjo_xma_frame_cache) && REXCVAR_GET(banjo_xma_codec_lazy_open);
-    if (!lazy && !OpenCodec()) return -1;
     return 1;
   }
   return 0;
 }
 
-// The codec opened fresh for codec_rate_ / codec_channels_ when PrepareDecoder made a new one (codec_stale_).
-bool XmaContext::OpenCodec() {
-  if (!codec_stale_) return true;
-  FreeCodecContext(av_context_);
-  av_context_ = avcodec_alloc_context3(av_codec_);
-  if (!av_context_) {
-    REXAPU_ERROR("XmaContext {}: Couldn't allocate context", id());
-    codec_rate_ = codec_channels_ = 0;  // (the next frame tries again)
-    return false;
-  }
-  g_live_codec_contexts.fetch_add(1, std::memory_order_relaxed);
-  if (!av_packet_->buf) av_packet_->buf = av_buffer_alloc(128 * 1024);
-  av_context_->sample_rate = codec_rate_;
-  av_context_->channels = codec_channels_;
-  av_context_->flags2 |= AV_CODEC_FLAG2_SKIP_MANUAL;
-  if (avcodec_open2(av_context_, av_codec_, NULL) < 0) {
-    REXAPU_ERROR("XmaContext: Failed to reopen FFmpeg context");
+bool XmaContext::DecodeSamples(const uint8_t* data, int size, bool stereo, uint8_t* pcm) {
+  AVCodecContext* codec = codec_rate_ ? CodecPool().Take(av_codec_, codec_rate_, codec_channels_) : nullptr;
+  if (!codec) {
     codec_rate_ = codec_channels_ = 0;
+    codec_open_failed_ = true;
     return false;
   }
-  codec_stale_ = false;
-  Cache().opens.fetch_add(1, std::memory_order_relaxed);  // (the 10 s report)
+  if (codec_stale_) {
+    ff_xmaframes_state_reset(codec_state_.get());
+    codec_stale_ = false;
+  }
+  alignas(32) float left[kSamplesPerFrame];
+  alignas(32) float right[kSamplesPerFrame];
+  float* const planes[2] = {left, right};
+  const int ret = ff_xmaframes_decode(codec, codec_state_.get(), data, size, planes);
+  CodecPool().Give(codec);
+  if (ret < 0) {
+    REXAPU_ERROR("XmaContext {}: a frame of {} bytes did not decode ({})", id(), size, ret);
+    return false;
+  }
+  if (ret == 0) return false;
+  if (pcm) {
+    const uint8_t* samples[2] = {reinterpret_cast<const uint8_t*>(left), reinterpret_cast<const uint8_t*>(right)};
+    ConvertFrame(samples, stereo, pcm);
+  }
   return true;
 }
 
@@ -2383,15 +2394,10 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
     decoder_stale_ = false;
   }
   const int prepared = PrepareDecoder(data->sample_rate, bool(data->is_stereo));
-  if (prepared < 0) {
-    data->error_status = 4;
-    return;
-  }
   PreparePacket(packet_info.current_frame_size_, padding_start);
   // banjo-nx (2026-10-27, #4): decoded, or answered by the frame cache (DecodeFrame converts it into raw_frame_).
   decoded = DecodeFrame(prepared, GetSampleRate(data->sample_rate), bool(data->is_stereo));
   if (codec_open_failed_) {
-    // blur-nx (2026-11-13, M-05 lazy open): the codec failed to open (PrepareDecoder's -1 before).
     codec_open_failed_ = false;
     data->error_status = 4;
     return;
