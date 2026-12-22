@@ -4762,6 +4762,13 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
 
 void MixNative(PPCContext& ctx, uint8_t* base) { ctx.r3.u64 = Mix831CAF88(ctx, base); }
 
+void CountFilteredMix(uint8_t* base, uint32_t voice) {
+  static std::atomic<uint64_t> filtered{0};
+  if (!(Host(base, voice + 332)[0] & 0x30) || !FindFiltered(base, voice, Load32(base, voice + 304))) return;
+  const uint64_t n = filtered.fetch_add(1, std::memory_order_relaxed) + 1;
+  if ((n & (n - 1)) == 0) REXLOG_INFO("[native-rewrites] voice mix: {} checks used a voice filtered in a group", n);
+}
+
 }  // namespace
 
 #endif
@@ -4806,6 +4813,7 @@ bool TryNativeMix(PPCContext& ctx, uint8_t* base) {
       const MixPlan plan = PlanMix(base, ctx.r3.u32);
       if (plan.runnable) {
         if (plan.checkable) {
+          CountFilteredMix(base, ctx.r3.u32);
           Differential(g_mix, ctx, base, __imp__sub_831CAF88, plan.regions, SameResult, MixNative);
           return true;
         }
