@@ -16,7 +16,6 @@ TOOL="$ROOT/out/gtav_repack"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 [ -f "$IMAGE" ] || { echo "$IMAGE is missing: build the game first (docs/building-gtav.md)" >&2; exit 1; }
 [ -f "$IN/game/default.xex" ] || { echo "$IN is not the game folder of docs/building-gtav.md" >&2; exit 1; }
-[ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
 
 SRC="$ROOT/tools/gtav_repack.cpp"
 if [ ! -x "$TOOL" ] || [ "$SRC" -nt "$TOOL" ] || [ "${BASH_SOURCE[0]}" -nt "$TOOL" ] ||
@@ -38,29 +37,33 @@ if [ ! -x "$TOOL" ] || [ "$SRC" -nt "$TOOL" ] || [ "${BASH_SOURCE[0]}" -nt "$TOO
 fi
 
 copy() {
-  cp -c "$1" "$2" 2> /dev/null || cp --reflink=auto "$1" "$2" 2> /dev/null || cp "$1" "$2"
+  cp -c "$IN/$1" "$OUT/$1.part" 2> /dev/null || cp --reflink=auto "$IN/$1" "$OUT/$1.part" 2> /dev/null || cp "$IN/$1" "$OUT/$1.part"
 }
 
 started=$SECONDS
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
-(cd "$IN" && find . -type d) | while IFS= read -r dir; do mkdir -p "$OUT/$dir"; done
-(cd "$IN" && find . -type f ! -name .DS_Store | sort) | while IFS= read -r file; do
+(cd "$IN" && find game update user -type d) | while IFS= read -r dir; do mkdir -p "$OUT/$dir"; done
+(cd "$IN" && find game update user -type f ! -name .DS_Store | sort) | while IFS= read -r file; do
+  if [ -f "$OUT/$file" ] && [ ! "$OUT/$file" -ot "$IN/$file" ]; then
+    continue
+  fi
   case "$file" in
-    ./update/update.rpf) copy "$IN/$file" "$OUT/$file" ;;
+    update/update.rpf) copy "$file" ;;
     *.rpf)
       code=0
-      "$TOOL" -j "$JOBS" "$IMAGE" "$IN/$file" "$OUT/$file" || code=$?
+      "$TOOL" -j "$JOBS" "$IMAGE" "$IN/$file" "$OUT/$file.part" || code=$?
       if [ "$code" = 3 ]; then
-        copy "$IN/$file" "$OUT/$file"
+        copy "$file"
       elif [ "$code" = 0 ]; then
-        "$TOOL" -j "$JOBS" --verify "$IMAGE" "$IN/$file" "$OUT/$file"
+        "$TOOL" -j "$JOBS" --verify "$IMAGE" "$IN/$file" "$OUT/$file.part"
       else
         echo "failed: $file" >&2
         exit 1
       fi
       ;;
-    *) copy "$IN/$file" "$OUT/$file" ;;
+    *) copy "$file" ;;
   esac
+  mv "$OUT/$file.part" "$OUT/$file"
 done
 echo "$OUT ready in $(( (SECONDS - started + 30) / 60 )) min: $(du -sh "$OUT" | cut -f1)"
