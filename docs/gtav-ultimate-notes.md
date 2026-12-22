@@ -25,7 +25,7 @@
 | `heap_free_bitmap` | true | `heap_used_bitmap` | не читает, форма базы |
 | `guest_sleep_zero_us` | 0 | `switch_yield_backoff*` | не читает, форма базы |
 | `switch_guest_audio_threads`, `switch_guest_core3_threads` | 8321B728, 837C5368 | хук старта потока (порт 424), `banjo_system_core` | пересаживается через хук |
-| `audio_output_gain_db` | 4.6 | — | не читает (выбор игрока, список c) |
+| `audio_output_gain_db` | 4.6 | свёртка 5.1 в стерео без общего ослабления (`SetStereoFold`), сверх неё `audio_output_gain` | не читает, форма базы |
 | `gtav_audio_native_filters`, `gtav_audio_float_filters`, `gtav_audio_silence_db`, `gtav_audio_compact_channels` | вкл. | те же ключи (0ba3cb5e) | читает |
 | `gtav_audio_quiet_xma`, `gtav_audio_quiet_loop_every`, `gtav_audio_batch_kicks` | вкл. | те же ключи (5e147dbd, 21b5620a: тихие kick и отложенное пробуждение в XMA-декодере базы) | читает |
 | `xma_direct_decode`, `xma_flush_streams`, `xma_frame_cache_mb` | true, true, 96 | XMA базы, `banjo_xma_frame_cache_mb = 96` (d217c5a4; шаблон Katamari кэш выключал) | не читает, форма базы |
