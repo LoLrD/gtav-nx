@@ -515,7 +515,8 @@ HostSurface *UiDepthPassLocked(HostSurface *depth, bool begin, const plume::Rend
   plume::RenderCommandList *cmd = s.command_list;
   plume::RenderTextureBarrier barriers[2];
   uint32_t count = 0;
-  if (depth->layout != plume::RenderTextureLayout::SHADER_READ) {
+  const bool fills = !rects || rect_count != 0;
+  if (fills && depth->layout != plume::RenderTextureLayout::SHADER_READ) {
     barriers[count++] = plume::RenderTextureBarrier(depth->texture.get(), plume::RenderTextureLayout::SHADER_READ);
     depth->layout = plume::RenderTextureLayout::SHADER_READ;
   }

@@ -3993,6 +3993,11 @@ REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_handover, false, "GTAV/Renut",
                     "deko3d renderer: a clear carried into another view of the same EDRAM gives a resolve still held in "
                     "that view's image to its texture when it fills the whole view, as the cleared target itself does. "
                     "Same pixels, one full-screen copy less a view. false: the resolve is copied out first");
+REXCVAR_DEFINE_BOOL(gtav_renut_ui_depth_tested, false, "GTAV/Renut",
+                    "The interface's depth target takes the scene's depth only where a draw compares with depth or "
+                    "writes it (ssasr_ui_depth_partial, without the draws and clears that use the stencil alone): GTA V's "
+                    "HUD masks with the stencil and never tests depth, so nothing is copied. Same pixels. false: all of "
+                    "it at the first draw");
 REXCVAR_DEFINE_BOOL(ssasr_ui_depth_partial, false, "SSASR/GPU",
                     "deko3d renderer: the UI depth target is filled from the scene's depth only where the draws after "
                     "the composite test or write it (same pixels; A/B 319). false: all of it at the first such draw")
@@ -4007,7 +4012,7 @@ struct UiDepthPartial {
 } g_uip;
 bool SsasrUiDepthPartialOn() {
   static const bool on = REXCVAR_GET(ssasr_ui_depth_partial) && IsDeko3DSw();
-  return on && banjo::renut_gpu::g_ab_off_plain != 319 && banjo::renut_gpu::g_ab_off_plain != 327;
+  return (on || REXCVAR_GET(gtav_renut_ui_depth_tested)) && banjo::renut_gpu::g_ab_off_plain != 319 && banjo::renut_gpu::g_ab_off_plain != 327;
 }
 // Fills what of 'want' (host pixels) is not filled yet.
 void UiDepthEnsureLocked(plume::RenderRect want) {
@@ -4071,7 +4076,10 @@ void UiDepthCompleteLocked() {
 // A draw with the UI depth target bound, before its targets are bound: its rect filled when it tests or writes depth or
 // stencil (depth control bits 0-2).
 void UiDepthBeforeDrawLocked(u32 depth_control, const plume::RenderViewport &v, const plume::RenderRect &sc) {
-  if (depth_control & 7u) {
+  const bool compares = ((depth_control >> 4) & 7u) != 7u, writes = (depth_control & 4u) != 0;
+  const bool uses = REXCVAR_GET(gtav_renut_ui_depth_tested) ? (depth_control & 2u) && (compares || writes)
+                                                            : (depth_control & 7u) != 0;
+  if (uses) {
     const int32_t l = std::max(int32_t(std::floor(std::min(v.x, v.x + v.width))) - 2, sc.left);
     const int32_t tp = std::max(int32_t(std::floor(std::min(v.y, v.y + v.height))) - 2, sc.top);
     const int32_t r = std::min(int32_t(std::ceil(std::max(v.x, v.x + v.width))) + 2, sc.right);
@@ -28602,6 +28610,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
     clear_t.depth->stencil_used = true;
     SasrtWarnStencilOnD32f(clear_t.depth, true, first_stencil);  // a clear
   }
+  if (g_uip.active && clear_t.depth == g_uip.ui && !(flags & 0x10) && REXCVAR_GET(gtav_renut_ui_depth_tested))
+    g_uip.draw_ok = true;
   if (!BindTargets(clear_t, binds_cleared_only ? (flags & 0x30) != 0 : true))
     return;
   plume::RenderCommandList *cmd = State().command_list;
