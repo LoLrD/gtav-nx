@@ -3837,6 +3837,36 @@ inline void PingPongNoteDrawWrite(HostSurface *c) {
 // bind for a draw writing depth or stencil, 8 a draw sampling it with its target bound, 9 other.
 int g_materialise_cause = 9;
 int g_materialise_site = 0;
+uint64_t g_bound_serial = 0;
+
+struct RestoreLeftOut {
+  const HostSurface *surface = nullptr;
+  uint64_t generation = 0;
+};
+std::vector<RestoreLeftOut> g_restores_left_out;
+uint64_t g_restores_read = 0;
+
+void ForgetRestoreLeftOutLocked(const HostSurface *surface) {
+  if (!g_restores_left_out.empty()) [[unlikely]]
+    std::erase_if(g_restores_left_out, [surface](const RestoreLeftOut &r) { return r.surface == surface; });
+}
+
+[[gnu::noinline]] void RestoreLeftOutReadSlowLocked(const HostSurface *surface, const char *reader) {
+  const auto it = std::find_if(g_restores_left_out.begin(), g_restores_left_out.end(), [surface](const RestoreLeftOut &r) {
+    return r.surface == surface && r.generation == surface->generation;
+  });
+  if (it == g_restores_left_out.end())
+    return;
+  g_restores_left_out.erase(it);
+  if (g_restores_read++ == 0)
+    RGPU_WARN("[gtav] {} reads target {:08X} ({}x{}) whose depth restore was left out: restores are drawn from now on "
+              "(gtav_renut_skip_depth_restore)", reader, surface->guest_va, surface->width, surface->height);
+}
+
+inline void RestoreLeftOutReadLocked(const HostSurface *surface, const char *reader) {
+  if (surface && !g_restores_left_out.empty()) [[unlikely]]
+    RestoreLeftOutReadSlowLocked(surface, reader);
+}
 struct MaterialiseSite {
   int prev;
   explicit MaterialiseSite(int site) : prev(g_materialise_site) { g_materialise_site = site; }
@@ -3959,6 +3989,15 @@ void UiDepthDiagFrameEnd() {
 // clear of all of its depth leaves nothing to fill. Every pixel a draw tests is the same nearest texel of the same scene
 // depth as before (nothing else writes the scene's depth target once the lookups are redirected; checked by its
 // generation and writes): the same pixels.
+REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_handover, false, "GTAV/Renut",
+                    "deko3d renderer: a clear carried into another view of the same EDRAM gives a resolve still held in "
+                    "that view's image to its texture when it fills the whole view, as the cleared target itself does. "
+                    "Same pixels, one full-screen copy less a view. false: the resolve is copied out first");
+REXCVAR_DEFINE_BOOL(gtav_renut_ui_depth_tested, false, "GTAV/Renut",
+                    "The interface's depth target takes the scene's depth only where a draw compares with depth or "
+                    "writes it (ssasr_ui_depth_partial, without the draws and clears that use the stencil alone): GTA V's "
+                    "HUD masks with the stencil and never tests depth, so nothing is copied. Same pixels. false: all of "
+                    "it at the first draw");
 REXCVAR_DEFINE_BOOL(ssasr_ui_depth_partial, false, "SSASR/GPU",
                     "deko3d renderer: the UI depth target is filled from the scene's depth only where the draws after "
                     "the composite test or write it (same pixels; A/B 319). false: all of it at the first such draw")
@@ -3973,7 +4012,7 @@ struct UiDepthPartial {
 } g_uip;
 bool SsasrUiDepthPartialOn() {
   static const bool on = REXCVAR_GET(ssasr_ui_depth_partial) && IsDeko3DSw();
-  return on && banjo::renut_gpu::g_ab_off_plain != 319 && banjo::renut_gpu::g_ab_off_plain != 327;
+  return (on || REXCVAR_GET(gtav_renut_ui_depth_tested)) && banjo::renut_gpu::g_ab_off_plain != 319 && banjo::renut_gpu::g_ab_off_plain != 327;
 }
 // Fills what of 'want' (host pixels) is not filled yet.
 void UiDepthEnsureLocked(plume::RenderRect want) {
@@ -4037,7 +4076,10 @@ void UiDepthCompleteLocked() {
 // A draw with the UI depth target bound, before its targets are bound: its rect filled when it tests or writes depth or
 // stencil (depth control bits 0-2).
 void UiDepthBeforeDrawLocked(u32 depth_control, const plume::RenderViewport &v, const plume::RenderRect &sc) {
-  if (depth_control & 7u) {
+  const bool compares = ((depth_control >> 4) & 7u) != 7u, writes = (depth_control & 4u) != 0;
+  const bool uses = REXCVAR_GET(gtav_renut_ui_depth_tested) ? (depth_control & 2u) && (compares || writes)
+                                                            : (depth_control & 7u) != 0;
+  if (uses) {
     const int32_t l = std::max(int32_t(std::floor(std::min(v.x, v.x + v.width))) - 2, sc.left);
     const int32_t tp = std::max(int32_t(std::floor(std::min(v.y, v.y + v.height))) - 2, sc.top);
     const int32_t r = std::min(int32_t(std::ceil(std::max(v.x, v.x + v.width))) + 2, sc.right);
@@ -4676,10 +4718,9 @@ bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mas
     return false;
   // halo3-nx (2026-11-03): which of the formats over an EDRAM view was bound last (SyncColorViewLocked).
   if (g_bound.framebuffer != framebuffer) {
-    static uint64_t serial = 0;
-    ++serial;
+    ++g_bound_serial;
     for (uint32_t i = 0; i < t.color_count; ++i)
-      t.colors[i]->bound_serial = serial;
+      t.colors[i]->bound_serial = g_bound_serial;
   }
   if (banjo::renut_gpu::ResolveTraceOn() && g_bound.framebuffer != framebuffer) {
     RGPU_INFO("[trace] targets: {} draws before; now {} colour {:08X} {:08X} ({}x{} fmt {} samples {}), depth {:08X} "
@@ -5060,6 +5101,7 @@ void TilingLastTileBeforeReadLocked(HostSurface *view) {
                   "(gtav_renut_tiling_last_tile)", view->width, height, base, source_base);
       continue;
     }
+    RestoreLeftOutReadLocked(source, "the last tile's copy");
     const u32 n = CopyLastTilesLocked(source, view, row, height);
     copies += n;
     static u32 logged = 0;
@@ -5192,6 +5234,7 @@ void SampleGridInheritLocked(HostSurface *target) {
   HostSurface *view = SampleGridViewLocked(target);
   if (!view || view->write_seq <= target->write_seq || !view->texture)
     return;
+  RestoreLeftOutReadLocked(view, "the sample grid's copy");
   if (target->handed)
     DepthHandOverAtLocked(4, target, nullptr, 0);
   if (!(view->samples == plume::RenderSampleCount::COUNT_1 ? SampleGridCopyLocked(view, target)
@@ -22467,6 +22510,11 @@ uint64_t g_frame_splits = 0;
 namespace native {
 extern bool g_occlusion_query_open;  // port 395 (Gears-NX): d3d/hooks/state.cpp, renut_occlusion_real
 }
+REXCVAR_DEFINE_BOOL(gtav_renut_inert_stencil_faces, true, "GTAV/Renut",
+                    "sasrt_gpu_skip_inert_draws: the back face's stencil operations are read from their own bits of "
+                    "RB_DEPTHCONTROL and only when the back face has a state of its own, so a draw whose stencil keeps "
+                    "everything is seen as writing nothing (GTA V: four a frame into the half-size depth). Same pixels. "
+                    "false: the bits as before");
 [[gnu::noinline]] bool SasrtInertDrawLocked(const u8 *device_state, bool allow_vs_exports = false) {
   const GuestDevice device(device_state);
   if (!device.valid())
@@ -22478,8 +22526,13 @@ extern bool g_occlusion_query_open;  // port 395 (Gears-NX): d3d/hooks/state.cpp
     return false;
   if (u32(dev.m_ValuesPacket.ColorMask) & 0xFFFF)
     return false;
-  if ((dc & 1) && (((dc >> 11) & 0x1FF) != 0 || ((dc >> 20) & 0x1FF) != 0))  // STENCIL_ENABLE with an operation
+  if (REXCVAR_GET(gtav_renut_inert_stencil_faces)) {
+    const u32 front = (dc >> 11) & 0x1FF, back = (dc & 0x80) ? (dc >> 23) & 0x1FF : 0;
+    if ((dc & 1) && (front | back))
+      return false;
+  } else if ((dc & 1) && (((dc >> 11) & 0x1FF) != 0 || ((dc >> 20) & 0x1FF) != 0)) {
     return false;
+  }
   const auto exports = [](const ShaderRecord *r) {
     if (!r->entry)
       return true;
@@ -24640,6 +24693,125 @@ void EdramStencilFromColourLocked(const Targets &t) {
 #endif
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_skip_depth_restore, true, "GTAV/Renut",
+                    "GTA V copies the scene's depth back into the EDRAM of its depth target by drawing the depth words "
+                    "through colour targets laid over it (21 strips of 1280x32 and a full-screen copy a frame). Here the "
+                    "depth target has an image of its own that nothing else overwrites, and no pass reads those colour "
+                    "targets: the draws are left out, their EDRAM writes still noted. If one is read after all, the draws "
+                    "come back for the rest of the run and the log says who read it. Same pixels. false: drawn");
+REXCVAR_DEFINE_BOOL(gtav_renut_skip_empty_light_tiles, true, "GTAV/Renut",
+                    "GTA V lights the screen with eight passes over the same 80x45 tiles, and each vertex shader keeps "
+                    "only its own class of tile. The tile classes are made here with every tile on the per-pixel shadow "
+                    "path (tools/gtav_tile_penumbra_all.py, tools/gtav_tile_sky_all.py), so the other classes hold no "
+                    "tile: their passes are not drawn. Same pixels. false: drawn, every tile dropped by the vertex shader");
+
+namespace {
+constexpr u32 kFullScreenVertices = 3;
+constexpr u32 kLightTileVertices = 80 * 45 * 3;
+constexpr float kLightTilePenumbraMin = 0.0625f;
+constexpr float kLightTileShadowMin = 64.0f;
+constexpr uint64_t kPsLightTileClasses = 0xD258EBE32001470Cull;
+
+uint64_t g_light_tile_classes_frame = ~0ull;
+
+struct LeftOutDraws {
+  uint64_t light_tiles = 0;
+  uint64_t depth_restores = 0;
+} g_left_out;
+
+[[gnu::noinline]] void LeftOutReport() {
+  static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next)
+    return;
+  next = now + std::chrono::seconds(10);
+  RGPU_INFO("[gtav] left out so far: {} empty light tile passes (gtav_renut_skip_empty_light_tiles), {} depth restores, "
+            "{} read after all (gtav_renut_skip_depth_restore)", g_left_out.light_tiles, g_left_out.depth_restores,
+            g_restores_read);
+}
+
+float ShaderLiteralW(const ShaderRecord &r, u32 reg) {
+  for (u32 i = 0; r.entry && i < r.entry->literalCount; ++i) {
+    const ShaderLiteral &l = g_activeShaderLiterals[r.entry->literalOffset + i];
+    if (l.reg == reg)
+      return std::bit_cast<float>(l.value[3]);
+  }
+  return std::numeric_limits<float>::infinity();
+}
+
+bool LightTileClassEmpty(const ShaderRecord &vs, const FloatConstants &constants) {
+  constexpr u32 kShadowLimitRegister = 244, kSpecularLimitRegister = 251;
+  switch (vs.hash) {
+  case 0x9D95AFE4876F2BE0ull:
+  case 0x7D6BD6B042813091ull:
+  case 0x383EE75A1F46908Bull:
+  case 0x18F44A3BF66CD106ull:
+    return true;
+  case 0x7D3F00F238DD2FF5ull:
+  case 0x84F8C01D21FEE8F2ull:
+    return ShaderLiteralW(vs, kSpecularLimitRegister) < kLightTilePenumbraMin;
+  case 0xE43FC991314379AEull: {
+    u32 word;
+    std::memcpy(&word, constants.Register(kShadowLimitRegister), sizeof(word));
+    return std::bit_cast<float>(__builtin_bswap32(word)) <= kLightTileShadowMin;
+  }
+  default:
+    return false;
+  }
+}
+
+bool IsDepthRestorePs(uint64_t hash) {
+  constexpr uint64_t kShaders[] = {0x7AFFD9F0F46AECFCull, 0xF1490AFF1455E54Full, 0x225C8A007B9B325Dull,
+                                   0xB7EA82984BD01EAEull, 0xD9CC92F0DB20140Cull, 0x59E3BD5055AE9ED3ull};
+  return std::find(std::begin(kShaders), std::end(kShaders), hash) != std::end(kShaders);
+}
+
+bool LeaveOutDepthRestoreLocked(const GuestDevice &device) {
+  if (!REXCVAR_GET(gtav_renut_skip_depth_restore) || g_restores_read || DepthRestoreSw() || EsOn() ||
+      banjo::renut_gpu::EdramInheritOn())
+    return false;
+  const u32 depth_control = u32(device.dev().m_ControlPacket.DepthControl);
+  if ((depth_control & 1) || (depth_control & 6) == 6)
+    return false;
+  Targets targets;
+  if (!GatherTargets(device, targets) || targets.color_count != 1)
+    return false;
+  HostSurface *target = targets.colors[0];
+  target->bound_serial = ++g_bound_serial;
+  target->write_seq = ++g_surface_write_seq;
+  target->blur_draw_seq = g_surface_write_seq;
+  g_blur_color_write_last = g_surface_write_seq;
+  g_bound.framebuffer = nullptr;
+  ForgetRestoreLeftOutLocked(target);
+  g_restores_left_out.push_back({target, target->generation});
+  ++g_left_out.depth_restores;
+  return true;
+}
+
+bool LeaveOutRectDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
+  if (call.primitive != kRectangleList || call.indexed || native::g_occlusion_query_open)
+    return false;
+  const GuestDevice device(device_state);
+  if (!device.valid())
+    return false;
+  if (call.count == kFullScreenVertices) {
+    const ShaderRecord *ps = FindShaderLocked(device.U32(d3d::kDeviceOffsetPixelShader), RecordKind::PixelShader);
+    if (ps && ps->hash == kPsLightTileClasses)
+      g_light_tile_classes_frame = TextureFrameLocked();
+    return ps && IsDepthRestorePs(ps->hash) && LeaveOutDepthRestoreLocked(device);
+  }
+  if (call.count != kLightTileVertices || g_light_tile_classes_frame != TextureFrameLocked() ||
+      !REXCVAR_GET(gtav_renut_skip_empty_light_tiles) || !REXCVAR_GET(gtav_renut_resolve_vertex_fetch))
+    return false;
+  const ShaderRecord *vs = FindShaderLocked(device.U32(d3d::kDeviceOffsetVertexShader), RecordKind::VertexShader);
+  if (!vs || !LightTileClassEmpty(*vs, DrawFloatConstants(device_state, replay, false)))
+    return false;
+  ++g_left_out.light_tiles;
+  LeftOutReport();
+  return true;
+}
+}  // namespace
+
 bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kDrawState);  // blur-nx (2026-11-17)
   if (TileTwinsDiagOn()) [[unlikely]]  // banjo-nx (2026-11-23): before the fast path, every draw
@@ -24672,6 +24844,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       return true;
     }
   }
+  if (LeaveOutRectDrawLocked(device_state, call, replay)) [[unlikely]]
+    return true;
   static const size_t split_chunks = [] {
     const int mb = banjo::renut_gpu::SplitFrameMb();
     return mb > 0 && IsDeko3DSw() ? std::max<size_t>(size_t(mb) / 16, 1) : ~size_t(0);
@@ -28436,6 +28610,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
     clear_t.depth->stencil_used = true;
     SasrtWarnStencilOnD32f(clear_t.depth, true, first_stencil);  // a clear
   }
+  if (g_uip.active && clear_t.depth == g_uip.ui && !(flags & 0x10) && REXCVAR_GET(gtav_renut_ui_depth_tested))
+    g_uip.draw_ok = true;
   if (!BindTargets(clear_t, binds_cleared_only ? (flags & 0x30) != 0 : true))
     return;
   plume::RenderCommandList *cmd = State().command_list;
@@ -28487,6 +28663,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
       ++g_clear_repeats;
     else
       cmd->clearColor(i, Mua2ScaledFixed16(c) ? mua2_scaled_clear : clear_color, &host_rect, 1);
+    if (is_whole)
+      ForgetRestoreLeftOutLocked(c);
     c->clear_known = is_whole;
     c->clear_generation = c->generation;
     c->clear_writes = c->writes;
@@ -28586,6 +28764,9 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
         std::min(rect.left, int32_t(alias->width)), std::min(rect.top, int32_t(alias->height)),
         std::min(rect.right, int32_t(alias->width)), std::min(rect.bottom, int32_t(alias->height)));
     const uint64_t prev_bound_serial = alias->bound_serial;
+    if (alias->handed && alias_rect.right > alias_rect.left && alias_rect.bottom > alias_rect.top &&
+        REXCVAR_GET(gtav_renut_alias_clear_handover)) [[unlikely]]
+      DepthHandOverAtLocked(9, alias, &alias_rect, 1u);
     if (alias_rect.right <= alias_rect.left || alias_rect.bottom <= alias_rect.top || !BindTargets(a))
       continue;
     if (aliases_32bpp)
@@ -28594,6 +28775,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
     ++alias->writes;  // banjo-nx (banjo_renut_resolve_skip)
     NoteSiblingClear(*alias, alias_host);  // vivapinata-nx (2026-11-11, vivapinata_resolve_from_sibling)
     alias->clear_known = false;  // banjo-nx (banjo_renut_clear_repeat): not followed through aliases
+    if (whole(alias))
+      ForgetRestoreLeftOutLocked(alias);
     if (!aliases_32bpp) {
       cmd->clearColor(0, Mua2ScaledFixed16(alias) ? mua2_scaled_clear : clear_color, &alias_host, 1);  // port 939 (mua2-nx)
     } else {
@@ -30446,7 +30629,7 @@ REXCVAR_DEFINE_BOOL(dmc_renut_view_sync_write_seq, false, "Banjo/Renut",
                     "one bound last: a depth-only clear or a bind without draws no longer counts). false: as before. "
                     "Read at start")
     .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
-void SyncColorViewHalo3Locked(HostSurface *surface) {
+HostSurface *LatestViewLocked(const HostSurface *surface) {
   static std::vector<HostSurface *> aliases;
   ColorAliasesLocked(surface, aliases);
   HostSurface *latest = nullptr;
@@ -30459,6 +30642,11 @@ void SyncColorViewHalo3Locked(HostSurface *surface) {
       latest = alias;
     }
   }
+  return latest;
+}
+
+void SyncColorViewHalo3Locked(HostSurface *surface) {
+  HostSurface *const latest = LatestViewLocked(surface);
   if (!latest || (surface->synced_view == latest && surface->synced_writes == latest->writes)) {
     if (EdramInheritViewSyncOn())
       InheritEdramSurfaceLocked(surface, true);  // deadpool-nx
@@ -30478,6 +30666,7 @@ void SyncColorViewHalo3Locked(HostSurface *surface) {
     return;
   }
   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the encode writes the image.
+  RestoreLeftOutReadLocked(latest, "a view's copy");
   if (surface->handed)
     DepthHandOverAtLocked(11, surface, nullptr, 0);
   const uint32_t source_slot = SurfaceSampleSlotLocked(latest);
@@ -30765,6 +30954,49 @@ HostSurface *FusedEncodeSourceLocked(HostSurface *surface, const HostTexture *de
       latest->samples != plume::RenderSampleCount::COUNT_1 || latest->scale.Factor() != surface->scale.Factor() ||
       latest->width < surface->width || latest->height < surface->height)
     return nullptr;
+  return latest;
+}
+
+REXCVAR_DEFINE_BOOL(gtav_renut_scene_encode_direct, true, "GTAV/Renut",
+                    "GTA V reads its 7e3 scene three times a frame through a 2_10_10_10 view of the same EDRAM. The words "
+                    "are encoded straight into the resolve's texture instead of into the view's target, whose image still "
+                    "held the resolve before and had to be copied out into the very texture about to be overwritten. Only "
+                    "a whole resolve into a texture of the view's own format: the same bits. false: through the view");
+uint64_t g_scene_encodes = 0;
+
+HostSurface *SceneEncodeSourceLocked(HostSurface *surface, HostTexture *dest, const ClearRect *rect, u32 flags, i32 dest_x,
+                                     i32 dest_y, u32 dest_level, u32 dest_slice) {
+  constexpr u32 kFormat2_10_10_10_Float_Edram = 0x3F, kFormat2_10_10_10_As_16 = 0x36;
+  if ((surface->format_word & 0x3F) != kFormat2_10_10_10_As_16 || !REXCVAR_GET(gtav_renut_scene_encode_direct) ||
+      AsuraViewSync32bppOn() || !State().view_fp10_encode_ps)
+    return nullptr;
+  const bool whole = dest_x == 0 && dest_y == 0 && dest_level == 0 && dest_slice == 0 &&
+                     dest->width == surface->width && dest->height == surface->height &&
+                     (!rect || (rect->x1 <= 0 && rect->y1 <= 0 && rect->x2 >= i32(surface->width) &&
+                                rect->y2 >= i32(surface->height)));
+  if (!whole || (i32(flags) >> 26) != 0 || !dest->texture || !dest->render_target || dest->host_format != surface->format ||
+      !(dest->scale == surface->scale) || dest->dimension != TextureDimension::Tex2D || dest->stacked ||
+      dest->extra_levels || dest->mip_levels != 1 || dest->has_stacked_alias || dest->has_linear_alias ||
+      surface->samples != plume::RenderSampleCount::COUNT_1)
+    return nullptr;
+  if (surface->handed && (surface->handed != 1 || dest->handed_from != surface))
+    return nullptr;
+  HostSurface *const latest = LatestViewLocked(surface);
+  if (!latest || (surface->synced_view == latest && surface->synced_writes == latest->writes) ||
+      (latest->format_word & 0x3F) != kFormat2_10_10_10_Float_Edram || !latest->texture ||
+      latest->samples != plume::RenderSampleCount::COUNT_1 || !(latest->scale == surface->scale) ||
+      latest->width < surface->width || latest->height < surface->height)
+    return nullptr;
+  RestoreLeftOutReadLocked(latest, "a view's copy");
+  UnhandLocked(*dest);
+  if (dest->held_current) {
+    dest->held_current = false;
+    ++g_texture_epoch;
+    BumpTextureBindings(*dest);
+  }
+  if (++g_scene_encodes % 4096 == 0)
+    RGPU_INFO("[gtav] {} resolves of the scene encoded straight into their texture (gtav_renut_scene_encode_direct)",
+              g_scene_encodes);
   return latest;
 }
 
@@ -31835,6 +32067,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
     g_bound.layout = false;
     g_bound.viewport_set = false, ++g_bound.viewport_serial;
   }
+  if (dest_texture_va)
+    RestoreLeftOutReadLocked(surface, "a resolve");
   if (TilingLastTileOn() && source < 4) [[unlikely]]
     TilingLastTileBeforeReadLocked(surface);
   if (SampleGridInheritOn() && surface)
@@ -32068,6 +32302,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
       // Port 507 (gears_fused_fp10_resolve, off): a 2_10_10_10 view whose newer 7e3 view is encoded straight into dest
       // below is not carried first (never while a frame capture records the carried source).
       HostSurface *fused_from = S4CaptureActive() ? nullptr : FusedEncodeSourceLocked(surface, dest, dest_level, dest_slice);
+      if (!fused_from && !S4CaptureActive())
+        fused_from = SceneEncodeSourceLocked(surface, dest, source_rect, flags, dest_x, dest_y, dest_level, dest_slice);
       if (!fused_from)
         SyncColorViewLocked(surface);  // halo3-nx (2026-11-03)
       if (S4CaptureActive()) [[unlikely]]
@@ -32206,6 +32442,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           grid_alias = SampleGridAliasLocked(surface);
           if (grid_alias && grid_alias->blur_draw_seq <= surface->blur_draw_seq)
             grid_alias = nullptr;
+          RestoreLeftOutReadLocked(grid_alias, "a sample grid's resolve");
         }
         const uint32_t grid_x = guest_msaa == 2 ? 2u : 1u;
         // ssasr-nx (2026-12-01, ssasr_resolve_dirty_rect): the rect this resolve must copy: all of it, or (the same
