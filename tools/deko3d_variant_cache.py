@@ -1139,7 +1139,8 @@ def main():
                                ps_shader[0] if ps_shader else None, not no_ps)
             sspecs = list(round_vs_specs(prefix, config_specs(prefix, shader[1], sspec)))
             if at in predicted_at or a.shipped_only:
-                sspecs = sspecs[:1]  # config_specs' first: the shipped configuration's (the others are A/B halves)
+                # config_specs' first, the shipped configuration's, and its FXAA copy (the others are A/B halves)
+                sspecs = [s for s in sspecs if {**s, 930: 0} == {**sspecs[0], 930: 0}]
             if a.generic:
                 # port 253 (rr6-nx, 2026-11-22, its synced build's console run cache1): with --generic, each pipeline's
                 # own generic variant too: its constants without the ones plume drops for it (genericDrops), what the
