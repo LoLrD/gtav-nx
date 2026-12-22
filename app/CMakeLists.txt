@@ -549,6 +549,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_movie_audio.cpp
     src/gtav/gtav_named_targets.cpp
     src/gtav/gtav_native_rewrites.cpp
+    src/gtav/gtav_nr_physics.cpp
     src/gtav/gtav_nr_r1.cpp
     src/gtav/gtav_free_lists.cpp
     src/gtav/gtav_render_rates.cpp
