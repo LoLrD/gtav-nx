@@ -118,47 +118,33 @@ struct Average {
 
 struct PedSteps {
   static constexpr float kBands[3] = {10.0f, 25.0f, 45.0f};
-  static constexpr double kRates[3] = {14.0, 10.0, 6.0};
-  static constexpr double kFps[4] = {30.0, 27.0, 24.0, 20.0};
   uint64_t frames = 0;
   uint64_t people[4] = {};
-  uint64_t every_frame[4] = {};
-  double updates = 0.0;
-  double at_fps[4] = {};
-
-  static double Step(double fps, int band) {
-    return band == 0 ? 1.0 : std::max(1.0, std::floor(fps / kRates[band - 1] + 0.5));
-  }
+  double updates[4] = {};
 
   void Add(const uint8_t* base) {
     ++frames;
     const uint32_t records = Load32(base, kPedRecords);
     const uint32_t count = uint32_t(base[kPedCount]) << 8 | base[kPedCount + 1];
-    const bool spread = Load32(base, kPedUpdateLevels) > 1;
     for (uint32_t i = 0; i < count; ++i) {
       const uint32_t record = records + i * kPedRecordSize;
       const uint32_t ped = Load32(base, record);
       if (!ped) continue;
-      const float range = std::bit_cast<float>(Load32(base, record + kPedRecordRange));
-      const uint32_t step = std::max(1u, uint32_t(base[ped + kPedStep]) >> 1);
+      const float metres = std::sqrt(std::bit_cast<float>(Load32(base, record + kPedRecordRange)));
       int band = 0;
-      while (band < 3 && range >= kBands[band]) ++band;
-      const bool forced = spread && step == 1;
+      while (band < 3 && metres >= kBands[band]) ++band;
       ++people[band];
-      every_frame[band] += step == 1;
-      updates += 1.0 / step;
-      for (int k = 0; k < 4; ++k) at_fps[k] += forced ? 1.0 : 1.0 / Step(kFps[k], band);
+      updates[band] += 1.0 / std::max(1u, uint32_t(base[ped + kPedStep]) >> 1);
     }
   }
 
-  void Report() {
+  void Report(const uint8_t* base) {
     const double n = frames ? double(frames) : 1.0;
-    REXLOG_INFO("[people] {} frames: updates a frame {:.2f}; people nearer than 10 m {:.1f}, 25 m {:.1f}, 45 m {:.1f}, farther "
-                "{:.1f}, of them updated every frame {:.1f}, {:.1f}, {:.1f}, {:.1f}; updates a frame at 30 fps {:.2f}, 27 fps "
-                "{:.2f}, 24 fps {:.2f}, 20 fps {:.2f}",
-                frames, updates / n, people[0] / n, people[1] / n, people[2] / n, people[3] / n, every_frame[0] / n,
-                every_frame[1] / n, every_frame[2] / n, every_frame[3] / n, at_fps[0] / n, at_fps[1] / n, at_fps[2] / n,
-                at_fps[3] / n);
+    REXLOG_INFO("[people] {} frames: updates a frame {:.2f} (the game spreads them down to {:.0f}); people nearer than 10 m {:.1f}, "
+                "25 m {:.1f}, 45 m {:.1f}, farther {:.1f}; their updates a frame {:.2f}, {:.2f}, {:.2f}, {:.2f}",
+                frames, (updates[0] + updates[1] + updates[2] + updates[3]) / n, std::bit_cast<float>(Load32(base, kPedUpdateLimit)),
+                people[0] / n, people[1] / n, people[2] / n, people[3] / n, updates[0] / n, updates[1] / n, updates[2] / n,
+                updates[3] / n);
     *this = {};
   }
 };
@@ -189,7 +175,7 @@ void Diagnose(const uint8_t* base, Clock::time_point now) {
   REXLOG_INFO("[scene] {:.1f} s: people {:.1f} (max {}, update rates {:.1f}), cars {:.1f} (max {}), cutscene playing {:.1f} s, loaded "
               "{:.1f} s, running {:.1f} s, reduced draw distance {:.1f} s",
               s, peds.Mean(), peds.max, levels.Mean(), cars.Mean(), cars.max, playing, loaded, running, reduced);
-  steps.Report();
+  steps.Report(base);
   peds = cars = levels = {};
   playing = loaded = running = reduced = 0;
   report = now;
