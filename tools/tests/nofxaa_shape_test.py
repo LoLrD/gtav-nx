@@ -72,6 +72,46 @@ src = shader(279, 278, 1236).replace('textureLod(dk_tex_b0', 'textureLod(dk_tex_
 check(opt.pass_nofxaa(src, NAME) == src, 'no centre fetch from b0: left alone')
 check(opt.pass_nofxaa(shader(279, 278, 1236), None) == shader(279, 278, 1236), 'no name: left alone')
 
+
+def gtav_shader(centre=331, fetch=168, out=1400, inline_brace=True):
+    open_line = f'{{    vec4 _{fetch} = textureLod(dk_tex_b0, DK_IN_in_var_TEXCOORD0.xy, 0.0);' if inline_brace else '{'
+    lines = [
+        '#version 460',
+        'layout(binding = 0) uniform sampler2D dk_tex_b0;',
+        '',
+        'void main()',
+        open_line,
+    ]
+    if not inline_brace:
+        lines.append(f'    vec4 _{fetch} = textureLod(dk_tex_b0, DK_IN_in_var_TEXCOORD0.xy, 0.0);')
+    lines += [
+        f'    vec4 _{centre};',
+        '    if (_182)',
+        '    {',
+        f'        _{centre} = vec4(1.0);',
+        '    }',
+        '    else',
+        '    {',
+        f'        _{centre} = _{fetch};',
+        '    }',
+        f'    vec4 _{out} = mix(_1367, mix(_1394, mix(_705, mix(_1385, _1394, greaterThan(_1391.xxxx, vec4(0.0))), _687), greaterThan(_1391.yyyy, vec4(0.0))), _687);',
+        f'    out_color = _{out};',
+        '}',
+        '',
+    ]
+    return '\n'.join(lines)
+
+
+for name in ('040C1B12B017260A', '4C26D99693228D0F'):
+    for inline in (True, False):
+        src = gtav_shader(inline_brace=inline)
+        got = opt.pass_nofxaa(src, name)
+        want = '    vec4 _1400 = (g_sasrtNoFxaa != 0u) ? _331 : mix(_1367, mix(_1394, mix(_705, mix(_1385, _1394, greaterThan(_1391.xxxx, vec4(0.0))), _687), greaterThan(_1391.yyyy, vec4(0.0))), _687);'
+        check(want in got, f'gtav {name} inline={inline}: select with centre sample')
+        check(got.count('const uint g_sasrtNoFxaa') == 1, f'gtav {name} inline={inline}: constant declared once')
+        check(opt.pass_nofxaa(got, name) == got, f'gtav {name} inline={inline}: second run idempotent')
+        check(opt.pass_nofxaa(src, name.lower()) == got, f'gtav {name} inline={inline}: lowercase name works')
+
 if failures:
     sys.exit(1)
 print('nofxaa_shape: all pass')

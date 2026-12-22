@@ -579,6 +579,10 @@ REXCVAR_DEFINE_STRING(renut_aa_handheld, "", "Renut",
 REXCVAR_DEFINE_STRING(renut_aa_docked, "", "Renut",
                       "TV mode's (docked) anti-aliasing of the game's 3D image: Off, SMAA or FXAA (cheaper than SMAA). "
                       "Unset: SMAA as banjo_renut_smaa_docked (or banjo_renut_smaa) says. Applied at once");
+REXCVAR_DEFINE_BOOL(gtav_native_fxaa, false, "GTAV/Graphics",
+                    "Use GTA V's native Xbox 360 FXAA shader (constant 930 = 0) instead of Renut's host FXAA pass when "
+                    "anti-aliasing is set to FXAA. Avoids double-FXAA; read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(banjo_renut_diag_smaa_compare_s, 0, "Banjo/Diagnostics",
                      "banjo_renut_smaa comparison pictures (2026-10-21): every N seconds the same frame's 3D image "
                      "before and after SMAA (the HUD not drawn yet) as capturas/smaa_NNN_off.tga and _on.tga next to "
@@ -2608,6 +2612,10 @@ int32_t AaMode() {
   return m >= 0 ? m : AaModeNow(ConsoleModeDocked());
 }
 bool FxaaOn() { return AaMode() == kAaFxaa; }
+bool GtavNativeFxaaOn() {
+  static const bool on = REXCVAR_GET(gtav_native_fxaa);
+  return on;
+}
 bool FxaaFusedOn() {
   if (UpscaleFilter() != 0)
     return false;  // (the bilinear upscale only)
