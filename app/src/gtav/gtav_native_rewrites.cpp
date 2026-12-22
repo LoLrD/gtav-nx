@@ -3781,6 +3781,7 @@ float32x4_t AnimScale(uint8_t* base, uint32_t m, float32x4_t threshold) {
 }
 
 void AnimCopy83449860(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t job = ctx.r3.u32;
   const uint32_t out = Load32(base, job), table = Load32(base, job + 4), parents = Load32(base, job + 8),
                  first = Load32(base, job + 12), count = Load32(base, job + 16), fill = Load32(base, job + 60);
