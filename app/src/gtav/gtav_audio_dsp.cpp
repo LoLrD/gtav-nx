@@ -124,6 +124,7 @@ void BiquadF(uint8_t* samples, uint8_t* state, uint32_t n, const Coefs& c) {
 
 void CascadeF(uint8_t* samples, uint8_t* state, uint32_t n, const Coefs& c) {
   const float b0 = float(c.b0), b1 = float(c.b1), b2 = float(c.b2), a1 = float(c.a1), a2 = float(c.a2);
+  if (b0 == 1.0f && b1 == 0.0f && b2 == 0.0f && a1 == 0.0f && a2 == 0.0f) return;
   float s1a = LoadF(state), s2a = LoadF(state + 4), s1b = LoadF(state + 8), s2b = LoadF(state + 12);
   for (uint32_t i = 0; i < n; ++i) {
     uint8_t* p = samples + 4 * i;
