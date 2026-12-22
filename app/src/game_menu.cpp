@@ -2,7 +2,7 @@
 #include "game_menu.h"
 
 #include <algorithm>
-#include <atomic>  // pgr4-nx (2026-12-11): g_renut_game_menu_open
+#include <atomic>  // pgr4-nx (2026-12-11): g_lsfg_pause
 #include <cfloat>
 #include <cmath>
 #include <string>
@@ -814,9 +814,16 @@ void GameMenuDialog::Toggle() {
     BeginClose();
 }
 
-// pgr4-nx (2026-12-11, blacklight_reswitch's): the menu open, for frame generation's pause
+// pgr4-nx (2026-12-11, blacklight_reswitch's): the menus open, for frame generation's pause
 // (renut_engine/gpu/backend/lsfg_present.cpp); the overlay always has a frame of its own, so its draws cannot tell.
-std::atomic<bool> g_renut_game_menu_open{false};
+std::atomic<uint32_t> g_lsfg_pause{0};
+
+void SetLsfgPause(LsfgPause who, bool on) {
+  if (on)
+    g_lsfg_pause.fetch_or(who, std::memory_order_relaxed);
+  else
+    g_lsfg_pause.fetch_and(~uint32_t(who), std::memory_order_relaxed);
+}
 
 void GameMenuDialog::Open() {
   // The menu's language: the game's (the language key's choice, "System" the console's), as the game shows it: its own
@@ -831,7 +838,7 @@ void GameMenuDialog::Open() {
   LoadValues();
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
-  g_renut_game_menu_open.store(true, std::memory_order_relaxed);
+  SetLsfgPause(kLsfgPausePortMenu, true);
   scroll_to_row_ = true;
   draws_since_open_ = 0;  // port 436
   REXLOG_INFO("game menu: open");
@@ -844,7 +851,7 @@ void GameMenuDialog::BeginClose() {
       Apply(s);
   Save();
   state_ = State::kClosing;
-  g_renut_game_menu_open.store(false, std::memory_order_relaxed);
+  SetLsfgPause(kLsfgPausePortMenu, false);
   REXLOG_INFO("game menu: closed");
 }
 

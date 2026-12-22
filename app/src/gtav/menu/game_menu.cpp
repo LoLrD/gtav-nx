@@ -465,12 +465,14 @@ void RestoreControlDefaults(uint8_t* base) {
 
 }  // namespace
 
+bool PauseMenuOpen(const uint8_t* base) { return base[kPauseFlags[0]] || base[kPauseFlags[1]]; }
+
 void SyncPreferences(uint8_t* base) {
   if (!g_installed.load(std::memory_order_acquire)) return;
   std::lock_guard lock(g_sync_mutex);
   uint8_t* prefs = base + kPreferences;
   Cvars cvars = ReadCvars();
-  if (g_shown_valid && (base[kPauseFlags[0]] || base[kPauseFlags[1]]) && cvars.docked == g_shown_docked) {
+  if (g_shown_valid && PauseMenuOpen(base) && cvars.docked == g_shown_docked) {
     if (Be32(prefs + 4 * g_sentinel_index) != kSentinelValue) {
       REXLOG_INFO("[menu] the game reloaded profile preferences: the port settings are kept");
     } else {

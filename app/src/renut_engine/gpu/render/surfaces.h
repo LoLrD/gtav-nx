@@ -263,6 +263,7 @@ bool FollowUiLocked(HostSurface *target);
 bool UiRedirectedLocked();
 // The frame's final composite was drawn (gameplay: the 3D image is at the internal resolution next frame).
 void NoteCompositeLocked();
+bool SceneFramesLocked();
 // The console's mode on the Switch (Reverse-NX obeyed); false elsewhere.
 bool ConsoleDocked();
 // banjo-nx (2026-10-21): the internal heights of handheld and docked mode as the shaders read them (SharedConstants

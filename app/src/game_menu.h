@@ -42,6 +42,9 @@ class ImmediateDrawer;
 
 namespace blur {
 
+enum LsfgPause : uint32_t { kLsfgPausePortMenu = 1, kLsfgPauseGameMenu = 2 };
+void SetLsfgPause(LsfgPause who, bool on);
+
 // The menu's fonts (the console's own shared font at two sizes, on the Switch); from the app's OnConfigureFonts.
 void AddGameMenuFonts(ImFontAtlas* atlas);
 

@@ -27,6 +27,7 @@
 #include "renut_engine/gpu/backend/gpu_profile.h"
 #include "renut_engine/gpu/backend/native_window.h"  // port 717: the window the keyboard pause quiesces
 #include "renut_engine/gpu/render/draw.h"
+#include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/log.h"
 #if defined(PLUME_DEKO3D)
@@ -1138,7 +1139,7 @@ void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0) 
   {
     const bool has_image = image && image->texture && image->descriptor != kInvalidDescriptor;
     const bool generated =
-        has_image && IsDeko3D() && lsfg_present::Planned(false, s.swap_chain->getTextureCount());
+        has_image && IsDeko3D() && SceneFramesLocked() && lsfg_present::Planned(false, s.swap_chain->getTextureCount());
     RexSwitchPerfShownApart(generated);
     if (generated) {
       PresentGeneratedLocked(s, *image);

@@ -181,13 +181,13 @@ REXCVAR_DEFINE_DOUBLE(renut_lsfg_check, 0.0, "Renut",
 // Port 761 (NFSMW-Renut, c7a35ed7): for a port that builds neither game_menu.cpp nor the frame cap's file: no menu to pause
 // for, no cap. renut_lsfg_mode alone turns LSFG on.
 namespace blur {
-inline std::atomic<bool> g_renut_game_menu_open{false};
+inline std::atomic<uint32_t> g_lsfg_pause{0};
 }
 static int BlurFrameCapNow() { return 0; }
 inline std::atomic<int> g_renut_lsfg_hold_fps{0};
 #else
 namespace blur {
-extern std::atomic<bool> g_renut_game_menu_open;  // game_menu.cpp: Renut's menu open (LSFG pauses)
+extern std::atomic<uint32_t> g_lsfg_pause;  // game_menu.cpp: who has a menu open (LSFG pauses)
 }
 // katamari_keys.cpp: the frame cap in force (frames a second; 0 none; "Game" the game's own interval, PGR4's 30).
 int BlurFrameCapNow();
@@ -1167,7 +1167,7 @@ uint32_t Planned(bool, uint32_t swap_images) {
     logged = true;
     REXLOG_INFO("[lsfg] mode {}, {} swap images", mode, swap_images);
   }
-  if (mode <= 0 || blur::g_renut_game_menu_open.load(std::memory_order_relaxed)) {
+  if (mode <= 0 || blur::g_lsfg_pause.load(std::memory_order_relaxed)) {
     g_renut_lsfg_hold_fps.store(0, std::memory_order_relaxed);  // port 742
     return 0;
   }
