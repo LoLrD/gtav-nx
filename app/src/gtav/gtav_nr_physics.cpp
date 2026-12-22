@@ -935,6 +935,8 @@ inline void StorePush(uint8_t* p, const Push& v) {
 
 inline Push Sum(const Push& a, const Push& b) { return {vaddq_f32(a.turn, b.turn), vaddq_f32(a.move, b.move)}; }
 
+inline Mask Numbers(const Push& p) { return vandq_u32(vceqq_f32(p.turn, p.turn), vceqq_f32(p.move, p.move)); }
+
 inline V Word(const uint8_t* p) { return SplatBits(Get(p)); }
 
 struct Chain {
@@ -950,13 +952,13 @@ template <uint32_t Table>
 inline Push Through(const uint8_t* joint, uint8_t kind, Push p) {
   if (kind == 1) {
     const V arm = LoadV(joint + 640), arm1 = Yzxw(arm), arm2 = Zxyw(arm);
-    p.move = Fnms(arm1, Zxyw(p.turn), Fma(Yzxw(p.turn), arm2, p.move));
+    p.move = Nmsub(arm1, Zxyw(p.turn), Fma(Yzxw(p.turn), arm2, p.move));
     const uint8_t* const own = joint + (Table == 0 ? 544 : 592);
     const uint8_t* const other = joint + (Table == 0 ? 448 : 496);
     const V turned = Rows3(p.turn, LoadV(own), LoadV(own + 16), LoadV(own + 32));
     const V moved = Rows3(p.move, LoadV(other), LoadV(other + 16), LoadV(other + 32));
     p.turn = vsubq_f32(p.turn, vaddq_f32(moved, turned));
-    p.move = Fnms(Yzxw(p.turn), arm2, Fma(arm1, Zxyw(p.turn), p.move));
+    p.move = Nmsub(Yzxw(p.turn), arm2, Fma(arm1, Zxyw(p.turn), p.move));
     return p;
   }
   const uint8_t* const table = joint + (Table == 0 ? 448 : 416);
@@ -987,12 +989,12 @@ struct Route {
 };
 
 template <class Up>
-uint32_t Climb(const Chain& c, Route& r, std::array<int32_t, 128>& path, Up up) {
-  uint32_t n = 0;
+bool Climb(const Chain& c, Route& r, std::array<int32_t, 128>& path, uint32_t& n, Up up) {
+  n = 0;
   while (r.to != r.from) {
     if (r.to > r.from) {
       const uint32_t parent = Get(c.parents + (r.to + 1) * 4);
-      up(r.to, int32_t(parent));
+      if (!up(r.to, int32_t(parent))) return false;
       r.to = int32_t(parent);
       r.name = parent;
     } else {
@@ -1000,7 +1002,7 @@ uint32_t Climb(const Chain& c, Route& r, std::array<int32_t, 128>& path, Up up) 
       r.from = int32_t(Get(c.parents + (r.from + 1) * 4));
     }
   }
-  return n;
+  return true;
 }
 
 bool PropagateThrough(PPCContext& ctx, uint8_t* base) {
@@ -1012,33 +1014,53 @@ bool PropagateThrough(PPCContext& ctx, uint8_t* base) {
     return true;
   }
   ctx.fpscr.enableFlushMode();
+  const int32_t start = r.from;
   std::array<int32_t, 128> path;
-  uint32_t n = Climb(c, r, path, [&](int32_t link, int32_t parent) {
+  uint32_t n;
+  const bool climbed = Climb(c, r, path, n, [&](int32_t link, int32_t parent) {
     const uint32_t own = c.Slot(196, link), at = c.Joint(link);
     uint8_t* const joint = Host(base, at);
     const Push p = Through<0>(joint, KindOf(base, joint), LoadPush(Host(base, own)));
-    const uint32_t total = c.Slot(188, parent), next = c.Slot(196, parent);
-    for (const uint32_t a : {at + 32, total, next}) {
-      StorePush(Host(base, a), Sum(LoadPush(Host(base, a)), p));
-      banjo::hot::Card(base, a, 32);
+    const uint32_t places[3] = {at + 32, c.Slot(188, parent), c.Slot(196, parent)};
+    Push sums[3];
+    Mask numbers = vdupq_n_u32(~0u);
+    for (uint32_t i = 0; i < 3; ++i) {
+      sums[i] = Sum(LoadPush(Host(base, places[i])), p);
+      numbers = vandq_u32(numbers, Numbers(sums[i]));
+    }
+    if (!vminvq_u32(numbers)) [[unlikely]] return false;
+    for (uint32_t i = 0; i < 3; ++i) {
+      StorePush(Host(base, places[i]), sums[i]);
+      banjo::hot::Card(base, places[i], 32);
     }
     StorePush(Host(base, own), {Splat(0.0f), Splat(0.0f)});
     banjo::hot::Card(base, own, 32);
+    return true;
   });
+  ctx.r4.s64 = start;
+  ctx.r5.u64 = r.name;
+  if (!climbed) return false;
   if (n) {
     const uint32_t totals = Get(body + 188);
+    std::array<Push, 128> sums;
     Push sum = LoadPush(Host(base, totals + uint32_t(r.to) * 32));
-    while (n) {
-      const int32_t link = path[--n];
-      const uint32_t at = c.Joint(link), own = totals + uint32_t(link) * 32;
-      uint8_t* const joint = Host(base, at);
+    const Push first = sum;
+    Mask numbers = vdupq_n_u32(~0u);
+    for (uint32_t i = n; i-- > 0;) {
+      const uint8_t* const joint = Host(base, c.Joint(path[i]));
       const Push seen = LoadPush(joint + 32);
       const Push p = Through<1>(joint, KindOf(base, joint),
                                 {vsubq_f32(sum.turn, seen.turn), vsubq_f32(sum.move, seen.move)});
-      StorePush(joint + 32, sum);
-      banjo::hot::Card(base, at + 32, 32);
-      sum = Sum(LoadPush(Host(base, own)), p);
-      StorePush(Host(base, own), sum);
+      sum = Sum(LoadPush(Host(base, totals + uint32_t(path[i]) * 32)), p);
+      sums[i] = sum;
+      numbers = vandq_u32(numbers, Numbers(sum));
+    }
+    if (!vminvq_u32(numbers)) [[unlikely]] return false;
+    for (uint32_t i = n; i-- > 0;) {
+      const uint32_t at = c.Joint(path[i]) + 32, own = totals + uint32_t(path[i]) * 32;
+      StorePush(Host(base, at), i + 1 == n ? first : sums[i + 1]);
+      banjo::hot::Card(base, at, 32);
+      StorePush(Host(base, own), sums[i]);
       banjo::hot::Card(base, own, 32);
     }
   }
@@ -1085,9 +1107,11 @@ bool PropagateThrough(PPCContext& ctx, uint8_t* base) {
   std::vector<uint8_t*> touched;
   if (r.Clamp(c)) {
     std::array<int32_t, 128> path;
-    uint32_t n = Climb(c, r, path, [&](int32_t link, int32_t parent) {
+    uint32_t n;
+    Climb(c, r, path, n, [&](int32_t link, int32_t parent) {
       for (const uint32_t a : {c.Joint(link) + 32, c.Slot(188, parent), c.Slot(196, parent), c.Slot(196, link)})
         touched.push_back(Host(base, a));
+      return true;
     });
     while (n) {
       const int32_t link = path[--n];
@@ -1101,10 +1125,11 @@ bool PropagateThrough(PPCContext& ctx, uint8_t* base) {
   };
   const std::vector<uint8_t> before = save();
   PPCContext mine = ctx;
-  PropagateThrough(mine, base);
+  const bool ran = PropagateThrough(mine, base);
   ctx.fpscr.csr = mine.fpscr.csr;
   const std::vector<uint8_t> after = save();
   for (size_t i = 0; i < touched.size(); ++i) std::memcpy(touched[i], before.data() + 32 * i, 32);
+  if (!ran) return false;
   kPropagateImpulse(ctx, base);
   Judge(t, mine.r3.u64 == ctx.r3.u64 && save() == after, ctx, mine.r3.u64, "impulses");
   return true;
