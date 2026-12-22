@@ -2212,8 +2212,9 @@ inline uint32x4_t PackHalf(uint16x4_t h16) {
   const uint32x4_t h = vmovl_u16(h16);
   const uint32x4_t e = vandq_u32(h, vdupq_n_u32(0x7C00u));
   const uint32x4_t sign = vshlq_n_u32(vandq_u32(h, vdupq_n_u32(0x8000u)), 16);
-  const uint32x4_t cvt = vreinterpretq_u32_f32(vcvt_f32_f16(vreinterpret_f16_u16(h16)));
-  return vbslq_u32(vceqq_u32(e, vdupq_n_u32(0)), sign, cvt);
+  const uint32x4_t full = vorrq_u32(vorrq_u32(sign, vshlq_n_u32(vaddq_u32(e, vdupq_n_u32(0x1C000u)), 13)),
+                                    vshlq_n_u32(vandq_u32(h, vdupq_n_u32(0x3FFu)), 13));
+  return vbslq_u32(vceqq_u32(e, vdupq_n_u32(0)), sign, full);
 }
 
 inline uint16x8_t PackHalves(uint8_t* base, uint32_t a) {
