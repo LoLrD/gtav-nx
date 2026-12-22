@@ -2274,9 +2274,8 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
 
   uint8_t* current_input_buffer = GetCurrentInputBuffer(data);
 
-  // blur-nx (2026-11-13, M-03): no whole fill of input_buffer_ here. Its first half is always copied over before it is
-  // read (below); its second half is copied over when a frame runs into the next packet, and zeroed below otherwise, as
-  // the fill left it.
+  // blur-nx (2026-11-13, M-03): no whole fill of input_buffer_ here. A frame inside its packet is cut from the packet
+  // itself; one that ends in the packet's last 8 bytes or runs into the next packet, from input_buffer_ (below).
   bool input_second_half = false;
 
   // Loop-end frame: decode it here (output limited to loop_subframe_end),
@@ -2436,14 +2435,16 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
     return;
   }
 
-  std::memcpy(input_buffer_.data(), packet + kBytesPerPacketHeader, kBytesPerPacketData);
-  if (!input_second_half)
-    std::memset(input_buffer_.data() + kBytesPerPacketData, 0, kBytesPerPacketData);  // M-03: as the fill left it
-
   const bool quiet = is_quiet();
   if (!quiet) {
+    uint8_t* joined = packet + kBytesPerPacketHeader;
+    if (input_second_half || relative_offset + packet_info.current_frame_size_ + 64 > kBitsPerPacket) {
+      joined = input_buffer_.data();
+      std::memcpy(joined, packet + kBytesPerPacketHeader, kBytesPerPacketData);
+      if (!input_second_half) std::memset(joined + kBytesPerPacketData, 0, kBytesPerPacketData);
+    }
     av_packet_->data = xma_frame_.data();
-    av_packet_->size = int(CutFrame(input_buffer_.data(), relative_offset, packet_info.current_frame_size_,
+    av_packet_->size = int(CutFrame(joined, relative_offset, packet_info.current_frame_size_,
                                     xma_frame_.data(), xma_frame_.size()));
   }
 
