@@ -1178,15 +1178,18 @@ inline uint32x4_t NrCell(float32x4_t q, float32x4_t x, float32x4_t y, float32x4_
 
 inline void NrVolumeCell(uint8_t* base, uint32_t at, float32x4_t x, float32x4_t y, float32x4_t z, float32x4_t w,
                          float32x4_t a0, float32x4_t a1, float32x4_t a2, float32x4_t a3) {
+  const uint32x4_t m_xyz = vandq_u32(vandq_u32(NrGt(x, a0), NrGt(y, a1)), NrGt(z, a2));
+  if (vmaxvq_u32(m_xyz) == 0) return;
   uint8_t* p = Host(base, at);
   const float32x4_t c = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(p)));
   const float32x4_t q = vsubq_f32(w, a3);
-  const uint32x4_t m = vandq_u32(vandq_u32(NrGt(x, a0), NrGt(y, a1)), vandq_u32(NrGt(z, a2), NrGt(q, c)));
+  const uint32x4_t m = vandq_u32(m_xyz, NrGt(q, c));
+  if (vmaxvq_u32(m) == 0) return;
   vst1q_u8(p, vrev32q_u8(vreinterpretq_u8_f32(vbslq_f32(m, q, c))));
 }
 
-__attribute__((noinline)) void NrVolumeRows(uint8_t* base, uint32_t cell, const float32x4_t* rows, float32x4_t a0, float32x4_t a1,
-                         float32x4_t a2, float32x4_t a3, float32x4x4_t d) {
+__attribute__((noinline)) void NrVolumeRows8(uint8_t* base, uint32_t cell, const float32x4_t* rows, float32x4_t a0,
+                                             float32x4_t a1, float32x4_t a2, float32x4_t a3, float32x4x4_t d) {
   const float32x4_t x0 = vdupq_laneq_f32(rows[0], 0), y0 = vdupq_laneq_f32(rows[0], 1), z0 = vdupq_laneq_f32(rows[0], 2),
                     w0 = vdupq_laneq_f32(rows[0], 3);
   const float32x4_t x1 = vdupq_laneq_f32(rows[1], 0), y1 = vdupq_laneq_f32(rows[1], 1), z1 = vdupq_laneq_f32(rows[1], 2),
@@ -1195,11 +1198,27 @@ __attribute__((noinline)) void NrVolumeRows(uint8_t* base, uint32_t cell, const 
                     w2 = vdupq_laneq_f32(rows[2], 3);
   const float32x4_t x3 = vdupq_laneq_f32(rows[3], 0), y3 = vdupq_laneq_f32(rows[3], 1), z3 = vdupq_laneq_f32(rows[3], 2),
                     w3 = vdupq_laneq_f32(rows[3], 3);
+  const float32x4_t x4 = vdupq_laneq_f32(rows[4], 0), y4 = vdupq_laneq_f32(rows[4], 1), z4 = vdupq_laneq_f32(rows[4], 2),
+                    w4 = vdupq_laneq_f32(rows[4], 3);
+  const float32x4_t x5 = vdupq_laneq_f32(rows[5], 0), y5 = vdupq_laneq_f32(rows[5], 1), z5 = vdupq_laneq_f32(rows[5], 2),
+                    w5 = vdupq_laneq_f32(rows[5], 3);
+  const float32x4_t x6 = vdupq_laneq_f32(rows[6], 0), y6 = vdupq_laneq_f32(rows[6], 1), z6 = vdupq_laneq_f32(rows[6], 2),
+                    w6 = vdupq_laneq_f32(rows[6], 3);
+  const float32x4_t x7 = vdupq_laneq_f32(rows[7], 0), y7 = vdupq_laneq_f32(rows[7], 1), z7 = vdupq_laneq_f32(rows[7], 2),
+                    w7 = vdupq_laneq_f32(rows[7], 3);
   for (int t = 0; t < 6; ++t, cell += 512) {
+    if (t < 5) {
+      __builtin_prefetch(Host(base, cell + 512), 1, 1);
+      __builtin_prefetch(Host(base, cell + 576), 1, 1);
+    }
     NrVolumeCell(base, cell, x0, y0, z0, w0, a0, a1, a2, a3);
     NrVolumeCell(base, cell + 16, x1, y1, z1, w1, a0, a1, a2, a3);
     NrVolumeCell(base, cell + 32, x2, y2, z2, w2, a0, a1, a2, a3);
     NrVolumeCell(base, cell + 48, x3, y3, z3, w3, a0, a1, a2, a3);
+    NrVolumeCell(base, cell + 64, x4, y4, z4, w4, a0, a1, a2, a3);
+    NrVolumeCell(base, cell + 80, x5, y5, z5, w5, a0, a1, a2, a3);
+    NrVolumeCell(base, cell + 96, x6, y6, z6, w6, a0, a1, a2, a3);
+    NrVolumeCell(base, cell + 112, x7, y7, z7, w7, a0, a1, a2, a3);
     a0 = vaddq_f32(a0, d.val[0]);
     a1 = vaddq_f32(a1, d.val[1]);
     a2 = vaddq_f32(a2, d.val[2]);
@@ -1300,8 +1319,7 @@ void Native8315B8D0(PPCContext& ctx, uint8_t* base) {
                                    NrFma(v4, six, r0),
                                    NrFma(v4, seven, r0)};
       const uint32_t cell = (grid & ~15u) + 3072u * (j >> 2) + 128u * (j & 3);
-      NrVolumeRows(base, cell, rows, v127, v126, v125, v124, steps);
-      NrVolumeRows(base, cell + 64, rows + 4, v127, v126, v125, v124, steps);
+      NrVolumeRows8(base, cell, rows, v127, v126, v125, v124, steps);
     }
   }
 }
@@ -2194,9 +2212,8 @@ inline uint32x4_t PackHalf(uint16x4_t h16) {
   const uint32x4_t h = vmovl_u16(h16);
   const uint32x4_t e = vandq_u32(h, vdupq_n_u32(0x7C00u));
   const uint32x4_t sign = vshlq_n_u32(vandq_u32(h, vdupq_n_u32(0x8000u)), 16);
-  const uint32x4_t full = vorrq_u32(vorrq_u32(sign, vshlq_n_u32(vaddq_u32(e, vdupq_n_u32(0x1C000u)), 13)),
-                                    vshlq_n_u32(vandq_u32(h, vdupq_n_u32(0x3FFu)), 13));
-  return vbslq_u32(vceqq_u32(e, vdupq_n_u32(0)), sign, full);
+  const uint32x4_t cvt = vreinterpretq_u32_f32(vcvt_f32_f16(vreinterpret_f16_u16(h16)));
+  return vbslq_u32(vceqq_u32(e, vdupq_n_u32(0)), sign, cvt);
 }
 
 inline uint16x8_t PackHalves(uint8_t* base, uint32_t a) {
@@ -2204,6 +2221,7 @@ inline uint16x8_t PackHalves(uint8_t* base, uint32_t a) {
 }
 
 inline uint16x4_t PackLvlxHalves(uint8_t* base, uint32_t ea) {
+  if ((ea & 15) <= 8) return vreinterpret_u16_u8(vrev16_u8(vld1_u8(Host(base, ea))));
   static const uint8_t kIota[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
   const uint8x16_t block = vld1q_u8(Host(base, ea & ~15u));
   const uint8x16_t shifted = vqtbl1q_u8(block, vaddq_u8(vld1q_u8(kIota), vdupq_n_u8(uint8_t(ea & 15))));
@@ -2373,25 +2391,23 @@ void PackRun(PPCContext& ctx, uint8_t* base) {
     if constexpr (kLengths) MarkCards(base, lengths & ~15u, uint32_t(n) * 16u);
   };
   if (PackApart(loop, out, uint32_t(n))) {
-    uint32_t group = 0;
-    uint8_t* dst = Host(base, out & ~15u);
-    uint8x16_t acc = vld1q_u8(dst);
-    for (int32_t i = 0; i < n; ++i) {
-      const uint32_t step = uint32_t(i);
-      if ((step >> 5) != group) {
-        vst1q_u8(dst, acc);
-        group = step >> 5;
-        dst = Host(base, (out + (group << 4)) & ~15u);
-        acc = vld1q_u8(dst);
+    const uint8_t* const masks = Host(base, kPackMaskTable & ~15u);
+    const uint32_t total = uint32_t(n);
+    for (uint32_t base_step = 0, group = 0; base_step < total; base_step += 32, ++group) {
+      uint8_t* dst = Host(base, (out + (group << 4)) & ~15u);
+      uint8x16_t acc = vld1q_u8(dst);
+      const uint32_t end_k = std::min<uint32_t>(32u, total - base_step);
+      for (uint32_t k = 0; k < end_k; ++k) {
+        const uint32_t step = base_step + k;
+        const uint8x16_t mask = vld1q_u8(masks + (k << 4));
+        const PackStep s = PackEval(base, loop, step);
+        acc = vbslq_u8(mask, vreinterpretq_u8_u32(s.cull), acc);
+        if constexpr (kLengths)
+          vst1q_u8(Host(base, (lengths + (step << 4)) & ~15u),
+                   vrev32q_u8(vreinterpretq_u8_f32(PackLength(s.dist, floor))));
       }
-      const uint8x16_t mask = vld1q_u8(Host(base, (kPackMaskTable + ((step & 31) << 4)) & ~15u));
-      const PackStep s = PackEval(base, loop, step);
-      acc = vbslq_u8(mask, vreinterpretq_u8_u32(s.cull), acc);
-      if constexpr (kLengths)
-        vst1q_u8(Host(base, (lengths + (step << 4)) & ~15u),
-                 vrev32q_u8(vreinterpretq_u8_f32(PackLength(s.dist, floor))));
+      vst1q_u8(dst, acc);
     }
-    vst1q_u8(dst, acc);
     mark();
     return;
   }
@@ -4597,7 +4613,7 @@ inline simde__m128 HizAbs(simde__m128 v) {
 }
 
 void Hiz83161530(PPCContext& ctx, uint8_t* base) {
-  const uint32_t tiles = ctx.r3.u32, a_at = ctx.r4.u32, b_at = ctx.r5.u32, sp = ctx.r1.u32 - 1056;
+  const uint32_t tiles = ctx.r3.u32, a_at = ctx.r4.u32, b_at = ctx.r5.u32;
   const simde__m128 in1 = simde_mm_load_ps(ctx.v1.f32), in2 = simde_mm_load_ps(ctx.v2.f32);
   const simde__m128 zero = simde_mm_setzero_ps(), half = simde_mm_set1_ps(0.5f), one = simde_mm_set1_ps(1.0f);
   ctx.fpscr.enableFlushMode();
@@ -4617,9 +4633,8 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   const simde__m128i rect = rex::ppc::simde_mm_vctsxs(clamped);
   const simde__m128 ea = MixAdd(na1, c8, MixAdd(a0, c9, a2));
   const simde__m128 eb = MixAdd(nb1, c8, MixAdd(b0, c9, b2));
-  ScanPutGuestPs(base, sp + 16, simde_mm_castsi128_ps(rect));
-  const int32_t x0 = int32_t(Load32(base, sp + 16)), x1 = int32_t(Load32(base, sp + 20));
-  const int32_t y0 = int32_t(Load32(base, sp + 24)), y1 = int32_t(Load32(base, sp + 28));
+  const int32_t x0 = simde_mm_extract_epi32(rect, 3), x1 = simde_mm_extract_epi32(rect, 2);
+  const int32_t y0 = simde_mm_extract_epi32(rect, 1), y1 = simde_mm_extract_epi32(rect, 0);
   const simde__m128 quarter = simde_mm_set1_ps(0.25f);
   const simde__m128 bias_a = ScanGuestPs(base, kHizBiasA), bias_b = ScanGuestPs(base, kHizBiasB);
   const simde__m128 edges = simde_mm_sub_ps(ea, da);
@@ -4656,7 +4671,6 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   simde__m128 column_ok[kHizMaxColumns];
   for (int32_t i = 0; i < columns; ++i) {
     column_ok[i] = simde_mm_cmpge_ps(reach_x, HizAbs(col));
-    ScanPutGuestPs(base, sp + 32 + 16 * uint32_t(i), column_ok[i]);
     col = simde_mm_add_ps(col, one);
   }
   simde__m128 r48 = simde_mm_sub_ps(zero, g29), r47 = simde_mm_sub_ps(zero, g28), r46 = simde_mm_sub_ps(zero, g31);
@@ -4667,27 +4681,29 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   uint32_t line = tiles + ((((uint32_t(y0) << 6) + uint32_t(x0)) << 4) & ~15u);
   for (int32_t y = 0; y < rows && !visible; ++y, line += 1024) {
     const simde__m128 row_ok = simde_mm_cmpge_ps(reach_y, HizAbs(row));
-    simde__m128 t63 = r48, t62 = r47, t61 = r46, t60 = r45, t59 = r44, t58 = r43;
-    for (int32_t i = 0; i < columns; ++i) {
-      const simde__m128 tile = ScanGuestPs(base, line + 16 * uint32_t(i));
-      simde__m128 m = simde_mm_and_ps(column_ok[i], row_ok);
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e55, t63));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e54, t62));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e53, t61));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e52, t60));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e51, t59));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e50, t58));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(depth, tile));
-      if (simde_mm_movemask_ps(m)) {
-        visible = true;
-        break;
+    if (vmaxvq_u32(vreinterpretq_u32_f32(simde__m128_to_neon_f32(row_ok))) != 0) {
+      simde__m128 t63 = r48, t62 = r47, t61 = r46, t60 = r45, t59 = r44, t58 = r43;
+      for (int32_t i = 0; i < columns; ++i) {
+        const simde__m128 tile = ScanGuestPs(base, line + 16 * uint32_t(i));
+        simde__m128 m = simde_mm_and_ps(column_ok[i], row_ok);
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e55, t63));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e54, t62));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e53, t61));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e52, t60));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e51, t59));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e50, t58));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(depth, tile));
+        if (vmaxvq_u32(vreinterpretq_u32_f32(simde__m128_to_neon_f32(m))) != 0) {
+          visible = true;
+          break;
+        }
+        t63 = simde_mm_sub_ps(t63, step11);
+        t62 = simde_mm_sub_ps(t62, step9);
+        t61 = simde_mm_sub_ps(t61, step12);
+        t60 = simde_mm_sub_ps(t60, step6);
+        t59 = simde_mm_sub_ps(t59, step5);
+        t58 = simde_mm_sub_ps(t58, step10);
       }
-      t63 = simde_mm_sub_ps(t63, step11);
-      t62 = simde_mm_sub_ps(t62, step9);
-      t61 = simde_mm_sub_ps(t61, step12);
-      t60 = simde_mm_sub_ps(t60, step6);
-      t59 = simde_mm_sub_ps(t59, step5);
-      t58 = simde_mm_sub_ps(t58, step10);
     }
     row = simde_mm_add_ps(row, one);
     r48 = simde_mm_sub_ps(r48, dy42);
