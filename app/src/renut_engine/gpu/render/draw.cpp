@@ -9141,7 +9141,7 @@ REXCVAR_DEFINE_BOOL(gtav_renut_fill_hot_verify, false, "GTAV/Renut",
                     "store card marked, which the whole way takes as unchanged too)");
 uint8_t g_memo_way_hint[kTextureMemoEntries];
 uint64_t g_fill_hot_calls = 0, g_fill_hot_last = 0, g_fill_hot_memo = 0, g_fill_hot_clean = 0, g_fill_hot_left = 0,
-         g_fill_hot_checked = 0, g_fill_hot_differ = 0, g_fill_hot_hashed = 0, g_fill_hot_unmarked = 0;
+         g_fill_hot_checked = 0, g_fill_hot_differ = 0, g_fill_hot_hashed = 0, g_fill_hot_unmarked = 0, g_fill_hot_marked_late = 0;
 bool FillHotPossible() {
   bool on = banjo::renut_gpu::CpuMemosOn() && TextureMemo4WayOn() && TextureMemo16kOn() && MemoMatchFirstOn() &&
             DrawSmallKeepsOn() && !MemoBindGenOn() && !TextureEpochPrefetchOn() && !FetchByBaseKeeping() &&
@@ -9175,11 +9175,16 @@ bool FillHotPossible() {
   ++g_fill_hot_hashed;
   if (TextureBytesAsUploadedLocked(fetch, *fx.transition[0]))
     return;
+  if (TextureMarkedSinceLocked(*fx.transition[0])) {
+    ++g_fill_hot_marked_late;
+    return;
+  }
   ++g_fill_hot_unmarked;
   static uint32_t logged = 0;
   if (logged++ < 16)
-    RGPU_WARN("gtav_renut_fill_hot_verify: texture {:08X} (data at {:08X}) changed under clean store cards", va,
-              fetch.BasePage() << 12);
+    RGPU_WARN("gtav_renut_fill_hot_verify: texture {:08X} (data at {:08X}, {}x{} format {}, {} levels) changed under "
+              "clean store cards", va, fetch.BasePage() << 12, fx.transition[0]->width, fx.transition[0]->height,
+              u32(fx.transition[0]->guest_format), fx.transition[0]->mip_levels);
 }
 [[gnu::noinline]] u32 FillTexturesHot(const GuestDevice &device, u32 mask, u32 keep_mask, SharedConstants &sc,
                                       BindEffects *slot_fx, const TextureFetch *fetches) {
@@ -9321,12 +9326,12 @@ bool FillHotPossible() {
 std::string FillHotReport() {
   return fmt::format("short texture path (gtav_renut_fill_hot): {} fills, slots by their last answer {}, by the memo {}, "
                      "proven unchanged for the frame {}, left to FillTextures {}; verify {} checked, {} differ; {} hashed, {} changed "
-                     "under clean cards",
+                     "under clean cards, {} caught between a writer's bytes and its cards",
                      std::exchange(g_fill_hot_calls, 0), std::exchange(g_fill_hot_last, 0),
                      std::exchange(g_fill_hot_memo, 0), std::exchange(g_fill_hot_clean, 0),
                      std::exchange(g_fill_hot_left, 0), std::exchange(g_fill_hot_checked, 0),
                      std::exchange(g_fill_hot_differ, 0), std::exchange(g_fill_hot_hashed, 0),
-                     std::exchange(g_fill_hot_unmarked, 0));
+                     std::exchange(g_fill_hot_unmarked, 0), std::exchange(g_fill_hot_marked_late, 0));
 }
 inline u32 last_dim(const SharedConstants &sc, u32 r) {
   return sc.texture_indices[1][r] != kNullTexture3DSlot ? 1u : sc.texture_indices[2][r] != kNullTextureCubeSlot ? 2u : 0u;

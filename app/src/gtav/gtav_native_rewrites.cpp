@@ -1,3 +1,4 @@
+#include "gtav_check_scope.h"
 #include "gtav_cards.h"
 
 #include <rex/cvar.h>
@@ -346,7 +347,7 @@ const Clock::time_point g_started = Clock::now();
 
 inline bool CheckNow() {
   const int32_t every = REXCVAR_GET(gtav_nr_check);
-  return every > 0 && ++t_tick % uint32_t(every) == 0 &&
+  return every > 0 && !gtav::t_checks_running && ++t_tick % uint32_t(every) == 0 &&
          Clock::now() - g_started >= std::chrono::seconds(REXCVAR_GET(gtav_nr_check_delay));
 }
 
@@ -812,6 +813,7 @@ void PutRegions(uint8_t* base, const std::vector<Region>& regions, const std::ve
 template <class Native>
 void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, const std::vector<Region>& asked,
                   RegsEqual same, Native native, bool repeatable = false) {
+  const gtav::CheckScope scope;
   thread_local std::vector<uint8_t> before, after_native, after_original, again;
   thread_local std::vector<Region> regions;
   regions.clear();
@@ -4759,6 +4761,13 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
 
 void MixNative(PPCContext& ctx, uint8_t* base) { ctx.r3.u64 = Mix831CAF88(ctx, base); }
 
+void CountFilteredMix(uint8_t* base, uint32_t voice) {
+  static std::atomic<uint64_t> filtered{0};
+  if (!(Host(base, voice + 332)[0] & 0x30) || !FindFiltered(base, voice, Load32(base, voice + 304))) return;
+  const uint64_t n = filtered.fetch_add(1, std::memory_order_relaxed) + 1;
+  if ((n & (n - 1)) == 0) REXLOG_INFO("[native-rewrites] voice mix: {} checks used a voice filtered in a group", n);
+}
+
 }  // namespace
 
 #endif
@@ -4803,6 +4812,7 @@ bool TryNativeMix(PPCContext& ctx, uint8_t* base) {
       const MixPlan plan = PlanMix(base, ctx.r3.u32);
       if (plan.runnable) {
         if (plan.checkable) {
+          CountFilteredMix(base, ctx.r3.u32);
           Differential(g_mix, ctx, base, __imp__sub_831CAF88, plan.regions, SameResult, MixNative);
           return true;
         }
@@ -6058,6 +6068,7 @@ void CheckDrawModel(PPCContext& ctx, uint8_t* base) {
   __imp__sub_832B26C8(ctx, base);
   const auto t3 = Clock::now();
   t_submit_trace.submits = nullptr;
+  if (!Checking()) return;
   std::string what;
   if (mine != theirs) {
     what = fmt::format("model {:08X} submits {} and {}", model, theirs.size(), mine.size());
