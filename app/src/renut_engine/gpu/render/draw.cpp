@@ -33297,8 +33297,21 @@ bool GuestRangeCardsClean(const u8 *data, size_t bytes, uint64_t proven) {
   return PagesClean(data, bytes, proven);
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_full_draws, false, "GTAV/Renut",
+                    "Test: every draw takes the full path, none the fast one (banjo_renut_fast_draw, read at start, can "
+                    "be left out while the game runs), so one frozen frame shows whether both paths draw the same");
+static void ApplyFullDraws() {
+  constexpr u8 kFastDrawsOff = 1;
+  u8 &config = ::banjo::renut_gpu::g_draw_switches.v[::banjo::renut_gpu::kDsFdlConfig];
+  if (REXCVAR_GET(gtav_renut_full_draws))
+    config = kFastDrawsOff;
+  else if (config == kFastDrawsOff)
+    config = 0;
+}
+
 GtavRenderKeys g_gtav_keys;
 void RefreshGtavRenderKeysLocked() {
+  ApplyFullDraws();
   GtavRenderKeys &k = g_gtav_keys;
   k.fill = REXCVAR_GET(gtav_renut_fill_hot) && FillHotPossible();
   k.fill_verify = k.fill && REXCVAR_GET(gtav_renut_fill_hot_verify);
