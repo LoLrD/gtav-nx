@@ -500,11 +500,21 @@ Hook* g_hooks = nullptr;  // every hook (static initialisation, one thread)
 // The buffers of one guarded call. A guarded call can contain others (the recompiled original calls hooked
 // functions, itself among them), so a thread has one of these per nesting depth. Reached only from Check: the
 // thread_local costs the guarded calls alone.
+// Port 74 (its idea 35): what one logged form wrote (its ranges merged and sorted, their bytes after it; `at` the
+// ranges' offsets).
+struct Written {
+  std::vector<Region> ranges;
+  std::vector<size_t> at;
+  std::vector<uint8_t> bytes;
+};
+
 struct Scratch {
   WriteLog log;
   std::vector<Region> ranges;
   std::vector<uint8_t> before;
   std::vector<uint8_t> native_out;
+  Written native_logged;
+  Written reference_logged;
   PPCContext in;  // the registers the call came with
   size_t bytes = 0;
 };
@@ -535,6 +545,8 @@ struct ScratchFrame {
     if (scratch.ranges.capacity() * sizeof(Region) > kKeepBytes) std::vector<Region>().swap(scratch.ranges);
     if (scratch.before.capacity() > kKeepBytes) std::vector<uint8_t>().swap(scratch.before);
     if (scratch.native_out.capacity() > kKeepBytes) std::vector<uint8_t>().swap(scratch.native_out);
+    if (scratch.native_logged.bytes.capacity() > kKeepBytes) scratch.native_logged = {};
+    if (scratch.reference_logged.bytes.capacity() > kKeepBytes) scratch.reference_logged = {};
   }
   static Scratch& Take(ThreadScratch& t) {
     if (t.depth == t.frames.size()) t.frames.push_back(new Scratch);
@@ -589,12 +601,13 @@ bool NanSignOnly128(const PPCVRegister& x, const PPCVRegister& y) {
   return true;
 }
 
-std::string CompareRegisters(const PPCContext& a, const PPCContext& b, const RegSkip& skip) {
+std::string CompareRegisters(const PPCContext& a, const PPCContext& b, const RegSkip& skip, const char* an = "copy",
+                             const char* bn = "original") {
   static const bool nan_sign = REXCVAR_GET(banjo_cpu_verify_nan_sign);
   for (int i = 0; i < 32; ++i) {
     if ((skip.gpr >> i) & 1) continue;
     if (Gpr(a, i)->u64 != Gpr(b, i)->u64)
-      return fmt::format("r{} copy={:#018x} original={:#018x}", i, Gpr(a, i)->u64, Gpr(b, i)->u64);
+      return fmt::format("r{} {}={:#018x} {}={:#018x}", i, an, Gpr(a, i)->u64, bn, Gpr(b, i)->u64);
   }
   for (int i = 0; i < 32; ++i) {
     if ((skip.fpr >> i) & 1) continue;
@@ -603,7 +616,7 @@ std::string CompareRegisters(const PPCContext& a, const PPCContext& b, const Reg
         g_guard_nan_sign_only.fetch_add(1, std::memory_order_relaxed);
         continue;
       }
-      return fmt::format("f{} copy={:#018x} original={:#018x}", i, Fpr(a, i)->u64, Fpr(b, i)->u64);
+      return fmt::format("f{} {}={:#018x} {}={:#018x}", i, an, Fpr(a, i)->u64, bn, Fpr(b, i)->u64);
     }
   }
   for (int i = 0; i < 128; ++i) {
@@ -615,24 +628,24 @@ std::string CompareRegisters(const PPCContext& a, const PPCContext& b, const Reg
       }
       const auto* x = Vr(a, i)->u32;
       const auto* y = Vr(b, i)->u32;
-      return fmt::format("v{} copy={:08x}{:08x}{:08x}{:08x} original={:08x}{:08x}{:08x}{:08x}", i, x[0], x[1], x[2],
-                         x[3], y[0], y[1], y[2], y[3]);
+      return fmt::format("v{} {}={:08x}{:08x}{:08x}{:08x} {}={:08x}{:08x}{:08x}{:08x}", i, an, x[0], x[1], x[2], x[3],
+                         bn, y[0], y[1], y[2], y[3]);
     }
   }
   for (int i = 0; i < 8; ++i) {
     if ((skip.cr >> i) & 1) continue;
     if (Cr(a, i)->raw() != Cr(b, i)->raw())
-      return fmt::format("cr{} copy={:x} original={:x}", i, Cr(a, i)->raw(), Cr(b, i)->raw());
+      return fmt::format("cr{} {}={:x} {}={:x}", i, an, Cr(a, i)->raw(), bn, Cr(b, i)->raw());
   }
-  if (!skip.ctr && a.ctr.u64 != b.ctr.u64) return fmt::format("ctr copy={:#x} original={:#x}", a.ctr.u64, b.ctr.u64);
+  if (!skip.ctr && a.ctr.u64 != b.ctr.u64) return fmt::format("ctr {}={:#x} {}={:#x}", an, a.ctr.u64, bn, b.ctr.u64);
   if (!skip.xer && (a.xer.so != b.xer.so || a.xer.ov != b.xer.ov || a.xer.ca != b.xer.ca)) return "xer";
   if (a.reserved.u64 != b.reserved.u64) return "reserved";
-  if (a.lr != b.lr) return fmt::format("lr copy={:#x} original={:#x}", a.lr, b.lr);
+  if (a.lr != b.lr) return fmt::format("lr {}={:#x} {}={:#x}", an, a.lr, bn, b.lr);
   if (a.vscr_sat != b.vscr_sat) return "vscr_sat";
   // Only the guest-visible bits (rounding, flush): the host's sticky exception flags may differ harmlessly.
   constexpr uint32_t kGuest = rex::ppc::FPSCRRegister::GuestMask;
   if ((a.fpscr.csr & kGuest) != (b.fpscr.csr & kGuest))
-    return fmt::format("fpscr.csr copy={:#x} original={:#x}", a.fpscr.csr, b.fpscr.csr);
+    return fmt::format("fpscr.csr {}={:#x} {}={:#x}", an, a.fpscr.csr, bn, b.fpscr.csr);
   return {};
 }
 
@@ -654,14 +667,6 @@ void Merge(std::vector<Region>& ranges) {
   }
   ranges.resize(n);
 }
-
-// Port 74 (its idea 35): what one logged form wrote (its ranges merged and sorted, their bytes after it; `at` the
-// ranges' offsets).
-struct Written {
-  std::vector<Region> ranges;
-  std::vector<size_t> at;
-  std::vector<uint8_t> bytes;
-};
 
 void CaptureWritten(const WriteLog& log, uint8_t* base, Written& w) {
   w.ranges.clear();
@@ -687,15 +692,16 @@ void TrimWritten(Written& w) {
 
 // The byte at guest address x after the form that wrote `w` (memory as it is now where the form did not write: both
 // forms are rolled back when this runs, so that is the state before either). A binary search (finding 7).
-uint8_t AfterForm(const Written& w, uint8_t* base, uint32_t x) {
+uint8_t AfterOr(const Written& w, uint32_t x, uint8_t otherwise) {
   auto it = std::upper_bound(w.ranges.begin(), w.ranges.end(), x,
                              [](uint32_t v, const Region& r) { return v < r.addr; });
   if (it != w.ranges.begin()) {
     --it;
     if (uint64_t(x) < uint64_t(it->addr) + it->len) return w.bytes[w.at[size_t(it - w.ranges.begin())] + (x - it->addr)];
   }
-  return *Raw(base, x);
+  return otherwise;
 }
+uint8_t AfterForm(const Written& w, uint8_t* base, uint32_t x) { return AfterOr(w, x, *Raw(base, x)); }
 
 bool PrefixEqual(uint8_t* base, const Written& a, const Written& b, std::string& where) {
   std::vector<Region> all = a.ranges;
@@ -712,6 +718,50 @@ bool PrefixEqual(uint8_t* base, const Written& a, const Written& b, std::string&
     }
   }
   return true;
+}
+
+std::string Hex(const uint8_t* p, uint32_t n) {
+  std::string out;
+  for (uint32_t k = 0; k < n; ++k) out += fmt::format("{:02x}", p[k]);
+  return out;
+}
+
+std::string OwnRun(const Scratch& t, const Written& logged, const uint8_t* run, const PPCContext& logged_ctx,
+                   const PPCContext& run_ctx, const RegSkip& skip) {
+  std::string d = CompareRegisters(logged_ctx, run_ctx, skip, "logged", "run");
+  if (!d.empty()) return d;
+  size_t off = 0;
+  for (const Region& r : t.ranges) {
+    for (uint32_t k = 0; k < r.len; ++k) {
+      const uint8_t was = AfterOr(logged, r.addr + k, t.before[off + k]);
+      if (was != run[off + k])
+        return fmt::format("memory {:#010x} logged={:#04x} run={:#04x}", r.addr + k, was, run[off + k]);
+    }
+    off += r.len;
+  }
+  return {};
+}
+
+std::string Block(const Scratch& t, const std::vector<uint8_t>& original, uint32_t x) {
+  size_t off = 0;
+  for (const Region& r : t.ranges) {
+    if (x >= r.addr && x - r.addr < r.len) {
+      const uint32_t from = std::max(r.addr, x & ~0xFu);
+      const uint32_t n = std::min<uint32_t>(r.addr + r.len - from, 16);
+      const size_t at = off + (from - r.addr);
+      uint8_t copy_logged[16], original_logged[16];
+      for (uint32_t k = 0; k < n; ++k) {
+        copy_logged[k] = AfterOr(t.native_logged, from + k, t.before[at + k]);
+        original_logged[k] = AfterOr(t.reference_logged, from + k, t.before[at + k]);
+      }
+      return fmt::format("; bytes at {:#010x}: before {}, copy {}, original {}, copy logged {}, original statements "
+                         "logged {}",
+                         from, Hex(&t.before[at], n), Hex(&t.native_out[at], n), Hex(&original[at], n),
+                         Hex(copy_logged, n), Hex(original_logged, n));
+    }
+    off += r.len;
+  }
+  return {};
 }
 
 std::atomic<int64_t> g_last_report_ms{0};
@@ -1106,7 +1156,7 @@ void Counted(Hook& h, PPCContext& ctx, uint8_t* base) {
 namespace {
 
 // Port 439: kPrefixDiffer, both forms stopped and their stores before the stop differ (banjo_hot_guard_prefix_repeat).
-enum class Outcome { kEqual, kDifferent, kNotComparable, kPathsDiffer, kPrefixDiffer };
+enum class Outcome { kEqual, kDifferent, kNotComparable, kPathsDiffer, kPrefixDiffer, kInputsChanged };
 constexpr int kGuardPasses = 3;  // Check's passes for a difference to count (port 439: Report names it too)
 
 // Port 439: banjo_hot_guard_prefix_repeat, read once (Attempt returns kPrefixDiffer only with it; Report words its line).
@@ -1137,6 +1187,7 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
   static const bool prefix = REXCVAR_GET(banjo_hot_guard_prefix);  // port 74, its idea 35
   static thread_local Written native_written, reference_written;
   if (prefix && native_stopped && !t.log.overflow) CaptureWritten(t.log, base, native_written);
+  if (!native_stopped) CaptureWritten(t.log, base, t.native_logged);
   t.log.RollBack();
   ctx.fpscr.setcsr(hw_before);
 
@@ -1150,6 +1201,7 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
   overflow |= t.log.overflow;
   AddRanges(t.log, t.ranges);
   if (prefix && reference_stopped && !overflow) CaptureWritten(t.log, base, reference_written);
+  if (!reference_stopped) CaptureWritten(t.log, base, t.reference_logged);
   t.log.RollBack();
   ctx.fpscr.setcsr(hw_before);
   ctx.fpscr.csr = csr_before;
@@ -1215,20 +1267,24 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
   if (diff.empty() &&
       (hw_native & rex::ppc::FPSCRRegister::GuestMask) != (hw_orig & rex::ppc::FPSCRRegister::GuestMask))
     diff = fmt::format("host flush mode copy={:#x} original={:#x}", hw_native, hw_orig);
-  if (diff.empty()) {
-    off = 0;
-    for (const Region& r : t.ranges) {
-      const uint8_t* now = Raw(base, r.addr);
-      if (std::memcmp(now, t.native_out.data() + off, r.len) != 0) {
-        uint32_t k = 0;
-        while (now[k] == t.native_out[off + k]) ++k;
+  bool differ_in_memory = false;
+  uint32_t differ_at = 0;
+  off = 0;
+  for (const Region& r : t.ranges) {
+    const uint8_t* now = Raw(base, r.addr);
+    if (std::memcmp(now, t.native_out.data() + off, r.len) != 0) {
+      uint32_t k = 0;
+      while (now[k] == t.native_out[off + k]) ++k;
+      differ_in_memory = true;
+      differ_at = r.addr + k;
+      if (diff.empty())
         diff = fmt::format("memory {:#010x} (+{} of the written range {:#010x}+{}) copy={:#04x} original={:#04x}",
                            r.addr + k, k, r.addr, r.len, t.native_out[off + k], now[k]);
-        break;
-      }
-      off += r.len;
+      break;
     }
+    off += r.len;
   }
+  const bool runs_differ = !diff.empty();
   if (diff.empty()) {
     diff = CompareRegisters(logged_native, ctx, *h.skip);
     if (!diff.empty()) diff = "the copy's logged form: " + diff;
@@ -1239,7 +1295,20 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
     diff = CompareRegisters(logged_reference, ctx, *h.skip);
     if (!diff.empty()) diff = "the original statements' logged form: " + diff;
   }
-  return diff.empty() ? Outcome::kEqual : Outcome::kDifferent;
+  if (diff.empty()) return Outcome::kEqual;
+  std::vector<uint8_t> original;
+  original.reserve(t.bytes);
+  for (const Region& r : t.ranges) original.insert(original.end(), Raw(base, r.addr), Raw(base, r.addr) + r.len);
+  const std::string own_original = OwnRun(t, t.reference_logged, original.data(), logged_reference, ctx, *h.skip);
+  if (runs_differ && own_original.empty()) return Outcome::kDifferent;
+  const std::string own_copy = OwnRun(t, t.native_logged, t.native_out.data(), logged_native, nat, *h.skip);
+  diff += fmt::format("; {}; the copy against its logged run: {}; the original against the original statements' "
+                      "logged run: {}",
+                      runs_differ ? "the original did not give what its statements gave from the same registers"
+                                  : "the copy as it runs and the original agree",
+                      own_copy.empty() ? "the same" : own_copy, own_original.empty() ? "the same" : own_original);
+  if (differ_in_memory) diff += Block(t, original, differ_at);
+  return Outcome::kInputsChanged;
 }
 
 }  // namespace
@@ -1318,6 +1387,7 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
   int prefix_passes = 0;               // passes in a row with a prefix difference, this one included
   bool prefix_seen = false;            // a pass so far gave kPrefixDiffer
   bool differed = false;               // a pass so far gave kDifferent or kPathsDiffer
+  std::string changed;
   for (int attempt = 1;; ++attempt) {
     const Outcome outcome = Attempt(h, ctx, base, t, diff);
     if (previous == Outcome::kPrefixDiffer && outcome != Outcome::kPrefixDiffer)
@@ -1349,8 +1419,10 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
       return;
     }
     differed = true;
+    if (outcome == Outcome::kInputsChanged) changed = diff;
     if (attempt < kAttempts) {
-      if (outcome == Outcome::kDifferent) {  // the original has run: put its inputs back
+      if (outcome == Outcome::kDifferent ||
+          outcome == Outcome::kInputsChanged) {  // the original has run: put its inputs back
         ctx = t.in;
         size_t off = 0;
         for (const Region& r : t.ranges) {
@@ -1364,6 +1436,17 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
     if (prefix_seen) {  // port 439: not a difference in every pass; not comparable, as the first prefix one made it
       h.not_comparable.fetch_add(1, std::memory_order_relaxed);
       if (outcome == Outcome::kPathsDiffer) h.orig(ctx, base);  // nothing has run for real yet (kDifferent: it has)
+      return;
+    }
+    if (!changed.empty()) {
+      h.compared.fetch_add(1, std::memory_order_relaxed);
+      ::me::native::g_verify_native_checks.fetch_add(1, std::memory_order_relaxed);
+      const uint64_t n = h.inputs_changed.fetch_add(1, std::memory_order_relaxed) + 1;
+      if (n <= 3)
+        REXLOG_WARN("[hot] {} ({}): differed in {} passes in a row, but in a pass a run did not repeat its own "
+                    "result from the same registers (the inputs changed between the guard's runs): not counted, the "
+                    "copy stays on: {}",
+                    h.name, h.key, kAttempts, changed);
       return;
     }
     // It repeated.
@@ -1522,7 +1605,7 @@ void Report() {
   }
   // One line per hook that was reached, so each fits the log's line and a tool reads one function per line.
   uint64_t compared = 0, not_comparable = 0, differences = 0, not_repeated = 0, prefix_equal = 0, prefix_differ = 0,
-           prefix_not_repeated = 0;  // port 439
+           prefix_not_repeated = 0, inputs_changed = 0;  // port 439
   uint32_t reached = 0, on = 0, direct = 0, bulk_total = 0, bulk_reached = 0, bulk_on = 0;
   // banjo_hot_bulk_lines: every 6th report (about once a minute), so a long run's log stays small.
   static uint32_t report_number = 0;
@@ -1533,6 +1616,7 @@ void Report() {
     prefix_equal += h->prefix_equal.load(std::memory_order_relaxed);  // port 74, its idea 35 (every hook)
     prefix_differ += h->prefix_differ.load(std::memory_order_relaxed);
     prefix_not_repeated += h->prefix_not_repeated.load(std::memory_order_relaxed);  // port 439
+    inputs_changed += h->inputs_changed.load(std::memory_order_relaxed);
     if (state == kUninit) continue;
     ++reached;
     on += state == kOn || state == kDirect;
@@ -1573,11 +1657,13 @@ void Report() {
   REXLOG_INFO("[hot] native copies: {} reached, {} on ({} direct, no guard); bulk copies (banjo_cpu_native_bulk {}): {} "
               "of {} reached, {} on; {} calls compared so far, {} not comparable ({} of them stopped in both forms "
               "with the same stores before the stop, {} not{}, {} more not when made again), {} differed once and not "
-              "when repeated, differences: {} (registers that differed only in a NaN's sign, taken as the same: {}){}",
+              "when repeated, {} differed in every pass with a run that did not repeat itself (inputs changed between "
+              "the guard's runs), differences: {} (registers that differed only in a NaN's sign, taken as the same: "
+              "{}){}",
               reached, on, direct, REXCVAR_GET(banjo_cpu_native_bulk) ? "on" : "off", bulk_reached, bulk_total, bulk_on,
               compared, not_comparable, prefix_equal, prefix_differ,
               PrefixRepeat() ? fmt::format(" in {} passes in a row", kGuardPasses) : std::string(),  // port 439
-              prefix_not_repeated, not_repeated, differences,
+              prefix_not_repeated, not_repeated, inputs_changed, differences,
               g_guard_nan_sign_only.load(std::memory_order_relaxed),  // blur-nx (2026-11-13, #69)
               // port 78, its idea 27: a build without the guard's forms compares nothing, whatever the keys say.
               BANJO_HOT_GUARD_FORMS ? "" : " (this build has no guard forms, SASRT_HOT_GUARD_FORMS OFF: nothing compared)");

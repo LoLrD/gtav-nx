@@ -86,6 +86,7 @@ struct Hook {
   std::atomic<uint64_t> not_comparable{0};  // guarded calls that reached a call the guard cannot repeat
   std::atomic<uint64_t> differences{0};
   std::atomic<uint64_t> not_repeated{0};    // guarded calls that differed once and compared equal when repeated
+  std::atomic<uint64_t> inputs_changed{0};
   // sasrt-nx (2026-11-11, port 74; its idea 35, banjo_hot_guard_prefix): calls both forms stopped in (an atomic, or a
   // call outside the copy) whose stores before the stop were the same / not.
   std::atomic<uint64_t> prefix_equal{0};
