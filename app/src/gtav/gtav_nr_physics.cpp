@@ -29,8 +29,8 @@ REXCVAR_DEFINE_INT32(gtav_nr_physics_check, 0, "GTAV",
                      "Every Nth call of a native physics function also runs the original and compares the results "
                      "(0 = off)");
 REXCVAR_DEFINE_BOOL(gtav_nr_physics_impulse_time, false, "GTAV",
-                    "Diagnostics: the native impulse and the machine copy take turns every 0.4 s and every 8th call is "
-                    "timed; [impulse-time] logs both means by the joints passed every 10 s");
+                    "Diagnostics: the native impulse and the machine copy take turns every 0.4 s and one call in "
+                    "about 8, picked at random, is timed; [impulse-time] logs both means by the joints passed every 10 s");
 
 #if defined(__aarch64__)
 #define GTAV_PHYSICS_HOOK(NAME, HIGH, LOW) \
@@ -935,7 +935,6 @@ uint32_t CountJoints(uint8_t* base, uint32_t body, Route r) {
 enum Way : uint32_t { kNobody, kCopy, kNative, kEmpty, kWays };
 
 constexpr uint32_t kLengths = 10;
-constexpr uint32_t kTimedEvery = 8;
 constexpr uint32_t kTurnBits = 23;
 
 struct Timed {
@@ -943,7 +942,7 @@ struct Timed {
 };
 
 Timed g_timed[kWays][kLengths];
-std::atomic<uint64_t> g_timed_dropped{0}, g_timed_logged{0};
+std::atomic<uint64_t> g_timed_dropped{0}, g_timed_given_up{0}, g_timed_logged{0};
 
 inline uint64_t Ticks() {
   uint64_t t;
@@ -969,31 +968,48 @@ void LogTimed(uint64_t now, uint64_t second) {
     return n ? double(g_timed[way][length].ticks.load(std::memory_order_relaxed)) * 1e9 / double(second) / double(n) : 0.0;
   };
   const double empty = mean(kEmpty, 0);
-  double copy = 0, native = 0, calls = 0;
+  struct Sum {
+    double calls = 0, copy = 0, native = 0;
+    std::string Text() const {
+      return calls ? fmt::format("the copy {:.1f} ns, the native {:.1f} ns ({:+.1f} %), {:.0f} calls", copy / calls, native / calls,
+                                 100 * (native / copy - 1), calls)
+                   : std::string("none");
+    }
+  } all, moving;
   std::string lengths;
   for (uint32_t i = 0; i < kLengths; ++i) {
     const uint64_t c = g_timed[kCopy][i].calls.load(std::memory_order_relaxed);
     const uint64_t n = g_timed[kNative][i].calls.load(std::memory_order_relaxed);
     if (!c || !n) continue;
     const double both = double(c + n), of_copy = mean(kCopy, i) - empty, of_native = mean(kNative, i) - empty;
-    calls += both;
-    copy += both * of_copy;
-    native += both * of_native;
+    for (Sum* sum : {&all, &moving}) {
+      if (sum == &moving && !i) continue;
+      sum->calls += both;
+      sum->copy += both * of_copy;
+      sum->native += both * of_native;
+    }
     lengths += fmt::format("; {} joints: {} calls {:.0f} ns, {} calls {:.0f} ns", i, c, of_copy, n, of_native);
   }
-  if (!calls) return;
-  REXLOG_INFO("[impulse-time] the copy {:.1f} ns a call, the native {:.1f} ns ({:+.1f} %), {:.0f} calls timed, {} dropped as "
-              "interrupted, {:.1f} ns of the timer itself taken off{}",
-              copy / calls, native / calls, 100 * (native / copy - 1), calls,
-              g_timed_dropped.load(std::memory_order_relaxed), empty, lengths);
+  if (!empty) return;
+  REXLOG_INFO("[impulse-time] with joints: {}; every call: {}; left out: {} interrupted, {} the native gave to the copy; {:.1f} ns "
+              "of the timer itself taken off{}",
+              moving.Text(), all.Text(), g_timed_dropped.load(std::memory_order_relaxed),
+              g_timed_given_up.load(std::memory_order_relaxed), empty, lengths);
 }
 
 [[gnu::noinline]] bool TimeImpulse(PPCContext& ctx, uint8_t* base) {
   static thread_local Way inside = kNobody, way = kCopy;
-  static thread_local uint32_t count = 0;
+  static thread_local uint32_t left = 1, random = 1;
+  static thread_local bool gave_up = false;
   if (inside == kEmpty) return true;
-  if (inside != kNobody) return inside == kNative && PropagateThrough(ctx, base);
-  if (++count % kTimedEvery) return way == kNative && PropagateThrough(ctx, base);
+  if (inside == kCopy) return false;
+  if (inside == kNative) {
+    gave_up = !PropagateThrough(ctx, base);
+    return !gave_up;
+  }
+  if (--left) return way == kNative && PropagateThrough(ctx, base);
+  random = random * 1664525 + 1013904223;
+  left = 1 + (random >> 28);
   static const uint64_t second = TicksPerSecond();
   const uint64_t now = Ticks();
   way = (now >> kTurnBits) & 1 ? kNative : kCopy;
@@ -1016,8 +1032,12 @@ void LogTimed(uint64_t now, uint64_t second) {
   const uint32_t body = ctx.r3.u32;
   const Route route{ctx.r4.s32, ctx.r5.s32, ctx.r5.u64};
   keep(kEmpty, 0, time(kEmpty));
+  gave_up = false;
   const uint64_t took = time(way);
-  keep(way, std::min(CountJoints(base, body, route), kLengths - 1), took);
+  if (gave_up)
+    g_timed_given_up.fetch_add(1, std::memory_order_relaxed);
+  else
+    keep(way, std::min(CountJoints(base, body, route), kLengths - 1), took);
   LogTimed(now, second);
   return true;
 }
