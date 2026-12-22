@@ -189,6 +189,7 @@ wait 0.86
 pos
 static prologue1 1227
 wait 0.86
+native 82C9BC60 st:prologue1:650 1
 pos
 wait 0.93
 pos
@@ -201,6 +202,7 @@ static prologue1 1227
 census
 static prologue1 25
 wait 0.83
+native 82C9BC60 st:prologue1:650 1
 pos
 wait 0.93
 pos
@@ -211,6 +213,7 @@ wait 0.93
 pos
 static prologue1 1227
 wait 0.90
+native 82C9BC60 st:prologue1:650 1
 pos
 census
 static prologue1 25
