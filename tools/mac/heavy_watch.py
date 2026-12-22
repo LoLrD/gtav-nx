@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import ctypes
+import functools
 import http.client
 import json
 import os
+import select
 import shutil
 import signal
 import socket
@@ -53,6 +55,11 @@ LIBC = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
 TIMEBASE = TimebaseInfo()
 LIBC.mach_timebase_info(ctypes.byref(TIMEBASE))
 TICK_SECONDS = TIMEBASE.numer / TIMEBASE.denom / 1e9
+CHILDREN = (ctypes.c_int * 4096)()
+
+
+class Asked(Exception):
+    pass
 
 
 def run(args: list[str]) -> str:
@@ -62,6 +69,7 @@ def run(args: list[str]) -> str:
         return ""
 
 
+@functools.cache
 def docker_socket() -> str | None:
     host = os.environ.get("DOCKER_HOST", "")
     if not host and shutil.which("docker"):
@@ -69,11 +77,8 @@ def docker_socket() -> str | None:
     return host[len("unix://"):] if host.startswith("unix://") else None
 
 
-DOCKER_SOCKET = docker_socket()
-
-
 def docker(method: str, path: str) -> object | None:
-    connection = DockerConnection(DOCKER_SOCKET)
+    connection = DockerConnection(docker_socket())
     try:
         connection.request(method, path)
         response = connection.getresponse()
@@ -88,7 +93,7 @@ def docker(method: str, path: str) -> object | None:
 
 
 def containers(job: str) -> list[dict]:
-    if DOCKER_SOCKET is None:
+    if docker_socket() is None:
         return []
     query = urllib.parse.quote(json.dumps({"label": [f"{LABEL_KEY}={job}"]}))
     return docker("GET", f"/containers/json?filters={query}") or []
@@ -120,18 +125,31 @@ def owner_pid(lock: Path) -> int | None:
     return None
 
 
-def tree(root: int, skip: int) -> list[int]:
-    children: dict[int, list[int]] = {}
-    for line in run(["ps", "-A", "-o", "pid=,ppid="]).splitlines():
-        pid, ppid = (int(field) for field in line.split())
-        children.setdefault(ppid, []).append(pid)
-    found, todo = [], [root]
+def started(pid: int) -> int | None:
+    sample = usage(pid)
+    return sample[0] if sample else None
+
+
+def in_session(pid: int, session: int) -> bool:
+    try:
+        return os.getsid(pid) == session
+    except ProcessLookupError:
+        return False
+
+
+def refresh(members: dict[int, int], root: int, session: int) -> None:
+    todo = [pid for pid, start in members.items() if started(pid) == start and (pid == root or in_session(pid, session))]
+    found: dict[int, int] = {}
     while todo:
         pid = todo.pop()
-        if pid != skip:
-            found.append(pid)
-            todo.extend(children.get(pid, []))
-    return found
+        start = started(pid)
+        if pid in found or start is None:
+            continue
+        found[pid] = start
+        count = LIBC.proc_listchildpids(pid, CHILDREN, ctypes.sizeof(CHILDREN))
+        todo.extend(CHILDREN[:max(count, 0)])
+    members.clear()
+    members.update(found)
 
 
 def cpu_by_key(pids: list[int], boxes: list[dict]) -> dict[str, float]:
@@ -206,42 +224,86 @@ def signal_pid(pid: int, number: int) -> None:
         pass
 
 
-def stop(root: int, lock: Path, job: str, me: int) -> list[int]:
-    for box in containers(job):
-        docker("POST", f"/containers/{box['Id']}/kill")
-    targets = {}
-    for pid in tree(root, me):
-        sample = usage(pid)
-        if sample is not None:
-            targets[pid] = sample[0]
-    for pid in targets:
-        signal_pid(pid, signal.SIGTERM)
+def stop(root: int, lock: Path, job: str, members: dict[int, int], session: int, spare_root: bool) -> list[int]:
+    refresh(members, root, session)
+    root_start = members.pop(root, None)
+    if not spare_root:
+        signal_pid(root, signal.SIGTERM)
+    targets: dict[int, int] = {}
     deadline = time.monotonic() + GRACE
-    alive = list(targets)
-    while alive and time.monotonic() < deadline:
-        time.sleep(0.5)
-        alive = [pid for pid in alive if (usage(pid) or (None,))[0] == targets[pid]]
+    while True:
+        for pid in members.keys() - targets.keys():
+            targets[pid] = members[pid]
+            signal_pid(pid, signal.SIGTERM)
+        boxes = containers(job)
+        for box in boxes:
+            docker("POST", f"/containers/{box['Id']}/kill")
+        alive = [pid for pid, start in targets.items() if started(pid) == start]
+        if not alive and not boxes or time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
+        refresh(members, root, session)
     for pid in alive:
         signal_pid(pid, signal.SIGKILL)
-    if alive and owner_pid(lock) == root:
+    if owner_pid(lock) == root:
         shutil.rmtree(lock, ignore_errors=True)
+    while not spare_root and started(root) == root_start and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if not spare_root and root_start is not None and started(root) == root_start:
+        signal_pid(root, signal.SIGKILL)
+        alive.append(root)
     return alive
 
 
-def main() -> None:
-    root, lock, job, label = int(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
-    if STALL_SECONDS <= 0:
-        return
-    me = os.getpid()
+def detach() -> None:
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    print(os.getpid(), flush=True)
+    null = os.open(os.devnull, os.O_RDWR)
+    for stream in (0, 1, 2):
+        os.dup2(null, stream)
+
+
+def asked(*_: object) -> None:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise Asked
+
+
+def follow(events: select.kqueue, pid: int) -> bool:
+    try:
+        events.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                                      select.KQ_NOTE_EXIT | select.KQ_NOTE_FORK)], 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def watch(root: int, lock: Path, job: str, label: str, members: dict[int, int], session: int) -> bool:
+    events = select.kqueue()
+    if not follow(events, root):
+        return True
+    followed = set(members.items())
     previous: dict[str, float] = {}
     previous_files: dict[str, tuple[int, int]] = {}
     last = idle_since = time.monotonic()
     spent_idle = 0.0
     while True:
-        time.sleep(EVERY)
-        if usage(root) is None or owner_pid(lock) != root:
-            return
-        pids = tree(root, me)
+        seen = events.control(None, 64, 1.0)
+        refresh(members, root, session)
+        for pid, _ in members.items() - followed:
+            follow(events, pid)
+        followed = set(members.items())
+        if any(event.ident == root and event.fflags & select.KQ_NOTE_EXIT for event in seen):
+            return True
+        if owner_pid(lock) != root:
+            return False
+        if STALL_SECONDS <= 0 or time.monotonic() - last < EVERY:
+            time.sleep(0.05)
+            continue
+        pids = list(members)
         boxes = containers(job)
         cpu = cpu_by_key(pids, boxes)
         files = written_files(pids)
@@ -258,10 +320,24 @@ def main() -> None:
     (lock / "stall").write_text(text)
     with open(lock.parent / "heavy.stalls.log", "a") as log:
         log.write(text)
-    alive = stop(root, lock, job, me)
+    alive = stop(root, lock, job, members, session, spare_root=False)
     if alive:
         with open(lock.parent / "heavy.stalls.log", "a") as log:
             log.write(f"killed after {GRACE} s: {' '.join(map(str, alive))}\n")
+    return False
+
+
+def main() -> None:
+    root, lock, job, label = int(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+    session, members = os.getsid(root), {root: started(root)}
+    detach()
+    try:
+        signal.signal(signal.SIGTERM, asked)
+        over = watch(root, lock, job, label, members, session)
+    except Asked:
+        over = True
+    if over:
+        stop(root, lock, job, members, session, spare_root=True)
 
 
 if __name__ == "__main__":

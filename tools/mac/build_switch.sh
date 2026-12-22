@@ -40,7 +40,7 @@ if [ "$ROOT" != "$CONT_ROOT" ]; then
 fi
 
 docker run --rm -v "$ROOT:$CONT_ROOT" ${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} -w "$CONT_ROOT" -e ROOT="$CONT_ROOT" -e BUILD="$CONT_BUILD" -e JOBS="$JOBS" \
-  -e HOST_SHADERS="$CONT_HOST_SHADERS" -e CONFIGURE_ARGS="$CONFIGURE_ARGS" "$IMAGE" bash -euo pipefail -c '
+  -e HOST_SHADERS="$CONT_HOST_SHADERS" -e CONFIGURE_ARGS="$CONFIGURE_ARGS" -e OBJECTS_ONLY="${OBJECTS_ONLY:-0}" "$IMAGE" bash -euo pipefail -c '
     if [ ! -f "$BUILD/CMakeCache.txt" ]; then
       cmake -S app -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" -DDEVKITPRO=/opt/devkitpro \
@@ -48,6 +48,9 @@ docker run --rm -v "$ROOT:$CONT_ROOT" ${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} -w
         -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator -DBANJO_PREBUILT_HOST_SHADERS="$HOST_SHADERS" \
         $CONFIGURE_ARGS
     fi
+    if [ "$OBJECTS_ONLY" = 1 ]; then
+      set -- --target $(ninja -C "$BUILD" -t inputs renut | grep -E "^[^/].*\.(obj|a)$")
+    fi
     cmake --build "$BUILD" -j "$JOBS" "$@"
   ' bash "$@"
-ls -la "$BUILD"/*.nro
+[ $# -gt 0 ] || [ "${OBJECTS_ONLY:-0}" = 1 ] || ls -la "$BUILD"/*.nro
