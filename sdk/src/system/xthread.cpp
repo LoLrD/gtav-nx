@@ -206,6 +206,8 @@ extern "C" void rex_spin_hint(void) { rex::thread::MaybeYield(); }
 extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint8_t* base, const char* name,
                                           uint32_t game_cpu);
 extern "C" __attribute__((weak)) void RexAppGuestThreadStarting(uint32_t, uint32_t, uint8_t*, const char*, uint32_t) {}
+extern "C" void RexAppGuestThreadWaiting();
+extern "C" __attribute__((weak)) void RexAppGuestThreadWaiting() {}
 
 namespace rex::system {
 
@@ -1348,6 +1350,7 @@ void SetGuestWaitHook(void (*hook)()) { g_guest_wait_hook.store(hook, std::memor
 void ApplyGuestCoreLayoutAtWait() {
   if (t_guest_wait_hook_ok) {
     if (auto* hook = g_guest_wait_hook.load(std::memory_order_acquire)) hook();
+    RexAppGuestThreadWaiting();
   }
 #if REX_PLATFORM_SWITCH
   if (t_layout_locked) [[unlikely]]  // asura-nx: placed by the title (RexSwitchSetCustomGuestThreadPlacement)

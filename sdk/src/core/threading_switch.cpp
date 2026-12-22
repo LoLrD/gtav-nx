@@ -394,6 +394,11 @@ bool RexSwitchSetCurrentThreadCores(int preferred, unsigned mask) {
   return R_SUCCEEDED(__real_svcSetThreadCoreMask(CUR_THREAD_HANDLE, preferred, m));
 }
 
+bool RexSwitchSetCurrentThreadAnyCore(unsigned mask) {
+  const u32 m = u32(mask) & RexSwitchProcessCoreMask();
+  return m != 0 && R_SUCCEEDED(__real_svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, m));
+}
+
 /*
  * Preferred core of the current thread.
  *
