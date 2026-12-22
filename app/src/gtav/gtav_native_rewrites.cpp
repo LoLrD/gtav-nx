@@ -4415,6 +4415,8 @@ MixPlan PlanMix(uint8_t* base, uint32_t voice) {
   const uint32_t buffers = Load32(base, Load32(base, kMixState + 17488) + 1040);
   if ((src & 15) || (buffers & 15) || !Flat(src, 1024)) p.runnable = false;
   p.regions = {{kMixScratch, 1024}, {voice + 16, 32}, {voice + 64, 256}};
+  alignas(16) float32x4_t src_le[64];
+  bool src_le_ready = false;
   for (uint32_t r = 0; r < 8; ++r) {
     uint32_t entry = 0;
     const uint32_t target = MixTarget(base, voice, r, entry);
