@@ -329,7 +329,7 @@ void NotePublisher() {
 }  // namespace gtav
 
 REX_HOOK_RAW(sub_83585010) {
-  const gtav::MainPoolWait wait(gtav::PoolWait::kScene);
+  const gtav::MainPoolWait wait(gtav::PoolWait::kScene, ctx.r3.u32 + 172);
   if (!On())
     return __imp__sub_83585010(ctx, base);
   TimedWait(kJobs, ctx, base, __imp__sub_83585010);
