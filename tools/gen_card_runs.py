@@ -268,7 +268,12 @@ def quiet_functions(files, copies):
 
 def copy_names(gen):
     """The machine copies in place (their headers in <gen>/hot)."""
-    return {'sub_' + re.search(r'n_([0-9A-F]{8})\.h$', f).group(1) for f in glob.glob(os.path.join(gen, 'hot', 'n_*.h'))}
+    # banjo-nx (2026-12-19): a named function's copy (n_rex_<name>.h) is that function's; n_<ADDRESS>.h sub_<ADDRESS>'s.
+    out = set()
+    for f in glob.glob(os.path.join(gen, 'hot', 'n_*.h')):
+        stem = os.path.splitext(os.path.basename(f))[0][2:]
+        out.add('sub_' + stem if re.fullmatch(r'[0-9A-F]{8}', stem) else stem)
+    return out
 
 
 def restore(lines):

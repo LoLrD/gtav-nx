@@ -66,6 +66,7 @@ extern "C" const bool g_banjo_card_groups = false;
 #include <algorithm>
 #include <atomic>
 #include <cctype>  // blur-nx (2026-11-16): banjo_hot_guard_keep
+#include "native_off_ranges.h"  // port 982
 #include <chrono>
 #include <cmath>    // port 72: the VMX fuzz's absolute error
 #include <cstdio>
@@ -215,6 +216,13 @@ REXCVAR_DEFINE_INT32(sasrt_test_vmx_fuzz, 0, "Banjo/Enhancements",
 REXCVAR_DEFINE_STRING(ssasr_diag_watch_hooks, "", "SSASR/Diagnostics",
                       "Diagnostics (PC builds): native copies (sub_ names, comma-separated) whose calls are watched: "
                       "each guest thread's first call logged, and any call made while another thread is inside it")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 982 (rr6-nx's sync, 2026-12-19): copies switched off by address range, one key for a test that needs many off (a
+// toml with ~1,700 per-copy keys made Ridge Racer 6 crawl in Ryujinx). app/src/cpu/native_off_ranges.h reads it.
+REXCVAR_DEFINE_STRING(banjo_cpu_native_off_ranges, "", "Banjo/Enhancements",
+                      "Native copies switched off by the guest address of their function: comma-separated LO-HI ranges "
+                      "(both ends included) or single addresses, hexadecimal (0x / sub_ allowed). Empty: none (each copy's "
+                      "own key decides, as before)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(banjo_hot_guard_keep, "", "Banjo/Enhancements",
                       "The guard: functions (comma-separated guest addresses or sub_ names) whose native copy it never "
@@ -1021,12 +1029,35 @@ void Watched(HookWatch& w, Hook& h, PPCContext& ctx, uint8_t* base) {
   w.inside.fetch_sub(1, std::memory_order_acq_rel);
 }
 
+namespace {
+// Port 982: banjo_cpu_native_off_ranges: is this hook's function in a listed range? (The list read once.) The function's
+// address: its sub_ name, else (a named function) the first guest code range the copy was made from.
+bool OffByRange(const Hook& h) {
+  static const OffRanges ranges = [] {
+    OffRanges r = ParseOffRanges(REXCVAR_GET(banjo_cpu_native_off_ranges));
+    if (!r.ranges.empty() || r.skipped)
+      REXLOG_INFO("[hot] banjo_cpu_native_off_ranges: {} range(s), {} item(s) that did not read", r.ranges.size(),
+                  r.skipped);
+    return r;
+  }();
+  if (ranges.ranges.empty()) return false;
+  uint32_t address = 0;
+  if (h.name && std::string_view(h.name).rfind("sub_", 0) == 0) {
+    OffRanges one = ParseOffRanges(h.name);
+    if (!one.ranges.empty()) address = one.ranges[0].first;
+  }
+  if (!address && h.code && h.code_ranges) address = h.code[0].address;
+  return address && InOffRanges(ranges, address);
+}
+}  // namespace
+
 uint8_t InitHook(Hook& h, uint8_t* base) {
   StartVmxFuzzOnce();
   g_poison_dead.store(REXCVAR_GET(banjo_hot_poison_dead), std::memory_order_relaxed);  // sasrt-nx (2026-11-12; port 121)
   // May run on several threads at once for the first call: every one of them stores the same values.
   bool on = banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, h.own());
   if (on && h.bulk && !REXCVAR_GET(banjo_cpu_native_bulk)) on = false;
+  if (on && OffByRange(h)) on = false;  // port 982
   if (on && !GuestCodeMatches(h, base)) on = false;
   const bool verify = REXCVAR_GET(banjo_cpu_verify);
   // pokersmash-nx (2026-11-25, its handoff): the poison follows only an unguarded run of a copy (the hook's direct and

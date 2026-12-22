@@ -18,7 +18,8 @@ import sys
 
 FUNC = re.compile(r'^DEFINE_REX_FUNC\((sub_[0-9A-F]{8})\) \{')
 INSN = re.compile(r'^\s*// ([a-z][\w.+-]*(?: .*)?)$')
-BIND = re.compile(r'\b(\w*HOOK\w*)\(\s*(sub_[0-9A-F]{8})')
+# banjo-nx (2026-12-19): a hook of a named function too (N&B: REX_HOOK_RAW(rex_WmvideoC9DecDecode)).
+BIND = re.compile(r'\b(\w*HOOK\w*)\(\s*(sub_[0-9A-F]{8}|[A-Za-z_]\w*)')
 # macros that take an address and leave the game's own function running: _UNHOOKED_, native copies, the censuses, the recorder, the question
 NOT_BOUND = re.compile(r'UNHOOK|_HOT_|CENSUS|RECORD|_RUNS$')
 

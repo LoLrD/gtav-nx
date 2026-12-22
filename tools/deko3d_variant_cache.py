@@ -376,6 +376,17 @@ def generic_drops(cid):
     return 1000 <= cid <= 1255 or cid in (900, 901, 903, 904, 905, 906, 909, 915, 916, 929) or 920 <= cid <= 923
 
 
+# Port 986 (spacemarine-nx's pull request 4, BanhMi93P; reworked): plume's wider generic variant (genericDropsWideOnly,
+# renut_deko3d_generic_drops_wide): these constants dropped too. Keep the two lists the same. With --generic each
+# pipeline's wide generic variant is made beside its classic one (nothing made before is left out), so a cache holds the
+# generic variant the runtime asks for first. RENUT_GENERIC_DROPS_WIDE=0: the classic ones only, as before.
+GENERIC_WIDE = os.environ.get('RENUT_GENERIC_DROPS_WIDE', '1') != '0'
+
+
+def generic_drops_wide(cid):
+    return generic_drops(cid) or cid == 926 or 932 <= cid <= 944 or 950 <= cid <= 973 or 1300 <= cid <= 1355 or cid == 1403
+
+
 # 2026-10-18: alpha functions (constant 903 = function + 1) assumed for a list pipeline that records none (a version 3
 # list, or a record converted from one): 8 (no alpha test) and 7 (>=, the alpha-to-coverage test at 0.5), the two the
 # Ryujinx runs saw 161 of 164 times, and 5 (>, 103 of the 183 variants run 47 compiled during play); the console builds
@@ -1137,8 +1148,12 @@ def main():
                 # wide generic below is not: without it the prebuild compiled it, blocking, and every specialised
                 # pipeline queued behind it (one took 354 s on core 3 in a race, 3 draws a frame on the generic pipeline
                 # meanwhile).
-                sspecs += [g for g in ({k: v for k, v in s.items() if not generic_drops(k)} for s in sspecs)
-                           if g not in sspecs]
+                gens = [{k: v for k, v in s.items() if not generic_drops(k)} for s in sspecs]
+                if GENERIC_WIDE:  # port 986: the wide generic variants too
+                    gens += [{k: v for k, v in s.items() if not generic_drops_wide(k)} for s in sspecs]
+                for g in gens:
+                    if g not in sspecs:
+                        sspecs.append(g)
             for sspec in sspecs:
                 defines = variant_defines(shader[1], sspec)
                 if (prefix, h, defines) in seen:

@@ -50,7 +50,8 @@ check('a resolve that cannot be joined or held never passes a held one; a full h
 check('a joined capture goes back to the pool as the game thread\'s (Give(.., true) is the render thread\'s own list)',
       'g_capture_pool.Give(args);' in qr and 'Give(args, true)' not in qr)
 check('the held resolves go before the held clears, in their order',
-      flush.index('h.copy[i]') < flush.index('h.args[i]'))
+      flush.index('PushResolve(h.copy[i])') < flush.index('PushResolve(h.args[i])'))  # (port 979: the pushes; port 797's join
+      # loop reads h.args[i] before them, banjo-nx's sync)
 check('a held clear keeps the targets, rect, values and stack headers of its resolve, and copies nothing',
       all(k in qr for k in ('ReadResolveTargets(device, held->resolve_targets)', 'held->rect = *source_rect', 'held->dest_texture_va = 0',
                             'held->depth = clear_depth', 'held->stencil = clear_stencil', 'held->stack_headers = args->stack_headers',

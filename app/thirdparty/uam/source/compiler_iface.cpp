@@ -679,6 +679,10 @@ void DekoCompiler::GenerateHeaders()
 
 extern "C" unsigned nv50_ir_get_banjo_flags();
 extern "C" void nv50_ir_set_banjo_flags(unsigned flags);
+extern "C" int nv50_ir_banjo_last_final_clobbered();  // renut-ultimate (2026-12-18): nv50_ir.cpp
+// renut-ultimate (2026-12-18): every pressure and rescue flag (port 163's 2048-524288, dmc_devil-nx's 8388608).
+static constexpr unsigned kBanjoPressureFlags = 2048u | 4096u | 8192u | 16384u | 32768u | 65536u | 131072u | 262144u |
+	524288u | 8388608u;
 
 extern "C" void nv50_ir_set_banjo_gpr_cap(int cap);
 
@@ -691,9 +695,23 @@ std::unique_ptr<DekoCompiler> DekoCompiler::CompileBest(pipeline_stage stage, co
 		~Cap() { nv50_ir_set_banjo_gpr_cap(0); }
 	} cap(glsl);
 	std::unique_ptr<DekoCompiler> best(new DekoCompiler(stage, optLevel));
-	if (!best->CompileGlsl(glsl))
-		return nullptr;
 	const unsigned flags = nv50_ir_get_banjo_flags();
+	if (!best->CompileGlsl(glsl))
+	{
+		// renut-ultimate (2026-12-18): a colour output overwritten after its final move (nv50_ir.cpp,
+		// banjoFinalOutputsClobbered) failed the compile with the pressure passes on: the shader as a compile without
+		// them makes it (every pressure and rescue flag off), its whole choice included (the drops below): CompileBest
+		// again with those flags (its first compile cannot fail the check: no 2048). (2026-12-19, SASRT's sync: the
+		// first form took that compile's first try only, so two of its shaders came out as another variant.)
+		if (!nv50_ir_banjo_last_final_clobbered() || !(flags & 2048u))
+			return nullptr;
+		uam_logf("uam: %d colour output writes overwritten with the pressure passes: compiled without them\n",
+			nv50_ir_banjo_last_final_clobbered());
+		nv50_ir_set_banjo_flags(flags & ~kBanjoPressureFlags);
+		std::unique_ptr<DekoCompiler> plain = CompileBest(stage, glsl, optLevel);
+		nv50_ir_set_banjo_flags(flags);
+		return plain;
+	}
 	if (stage != pipeline_stage_fragment || !(flags & 16))
 		return TryRescue(std::move(best), stage, optLevel, flags, glsl);  // port 163 (nothing without flag 2048)
 	static const unsigned drops[] = { 8, 32, 40, 512 };
