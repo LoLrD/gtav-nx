@@ -130,7 +130,7 @@ void Start() {
   const int seconds = REXCVAR_GET(gtav_hang_watch_seconds);
   if (seconds <= 0) return;
   rex::system::waitreg::TurnOn(true, false);
-  std::thread(Watch, seconds).detach();
+  new std::thread(Watch, seconds);
 }
 
 }  // namespace gtav::hang_watch
