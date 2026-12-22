@@ -1,6 +1,7 @@
 #include "gtav_density.h"
 
 #include "gtav_cutscene.h"
+#include "gtav_ground_distance.h"
 #include "gtav_script_call.h"
 #include "gtav_work_budgets.h"
 
@@ -126,6 +127,7 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
   if (scope) lod = GameZoom(ctx, base);
   if (scope != logged_scope) REXLOG_INFO("[draw-distance] scope {}: LOD scale {}", scope ? "on" : "off", lod);
   logged_scope = scope;
+  KeepGroundDistance(base, std::min(1.0f, float(REXCVAR_GET(gtav_lod_scale))), std::min(1.0f, lod));
   if (lod != 1.0f || scope) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
   if (cascade != 1.0f || applied_cascade != 1.0f) script::Call(ctx, base, sub_82C7D360, {script::F(cascade)});
   applied_cascade = cascade;
