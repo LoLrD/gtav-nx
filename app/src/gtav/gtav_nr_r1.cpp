@@ -59,8 +59,6 @@ void Report(bool ok, const char* part = "dispatch", size_t offset = 0) {
   if ((n & (n - 1)) == 0) REXLOG_INFO("[nr-r1] {:08X} {} checked, {} mismatches", Address, n, bad);
 }
 
-// The handlers may consume a node. Check the PPC setup independently at the call boundary
-// so that a sampled dispatch still invokes each handler exactly once.
 [[gnu::noinline]] bool CheckDispatch(const PPCContext& c, uint8_t* base, uint64_t owner, uint64_t out, uint32_t index,
                                      uint64_t old_sp, bool tagged) {
   const auto* src = Host(base, uint32_t(owner));
@@ -123,7 +121,6 @@ bool Dispatch(PPCContext& ctx, uint8_t* base) {
   Put(stack + 104, uint32_t(ctx.lr));
 #endif
 #if !defined(REX_NV_SAVES_ELIDE)
-  // r30 and r31 are zero-initialized locals in this generated entry.
   vst1q_u8(stack + 88, vdupq_n_u8(0));
 #endif
   Put(stack, uint32_t(sp));
@@ -191,7 +188,6 @@ void Write(PPCVRegister& r, V x) {
   vst1q_f32(r.f32, x);
 }
 
-// lvx/stvx reverse all sixteen bytes. PPC X,Y,Z,W occupy native lanes 3,2,1,0.
 uint8x16_t Reverse(uint8x16_t x) {
   x = vrev64q_u8(x);
   return vextq_u8(x, x, 8);
@@ -217,7 +213,6 @@ V Max(V a, V b) {
   return simde__m128_to_neon_f32(rex::ppc::vmx_max_ps(simde__m128_from_neon_f32(a), simde__m128_from_neon_f32(b)));
 }
 
-// Keep tools/vmx_float_macros.py's exact rounding, sign flip and estimate steps.
 V Madd(V a, V b, V c) {
 #if defined(REX_VMX_FUSED_MADD)
   return vfmaq_f32(c, a, b);
@@ -264,8 +259,6 @@ V Constant([[maybe_unused]] uint8_t* base) {
 #endif
 }
 
-// Batch four independent W reciprocals. The two guest refinements follow vrefp
-// even when the estimate itself already includes Newton steps.
 struct Projection {
   V point[8], lo, hi;
   V raw5, w, error, first, correction, inverse;
@@ -302,19 +295,14 @@ bool Project(Projection& p, PPCContext& ctx, uint8_t* base) {
       const V point = vcombine_f32(vget_high_f32(vmulq_f32(z, scale)), vget_high_f32(vmulq_f32(t[j], inv[j])));
       magnitude = vmaxq_u32(magnitude, vreinterpretq_u32_f32(vabsq_f32(point)));
       p.point[i + j] = point;
-      // FMIN/FMAX agree with VMX for finite lanes, including opposite zeros.
       p.lo = vminq_f32(point, p.lo);
       p.hi = vmaxq_f32(point, p.hi);
     }
   }
-  // Leave exceptional projections (including W flushed to zero) to the original
-  // before publishing any register or guest stack writes.
   return vmaxvq_u32(magnitude) < 0x7F800000u;
 }
 
 void PublishProjection(PPCContext& ctx, const Projection& p) {
-  // v26..v63, CR, CTR and XER are local to the generated function. The last
-  // three projections leave these intermediate results in the shared registers.
   Write(ctx.v0, Splat<3>(p.inverse));
   Write(ctx.v1, p.lo);
   Write(ctx.v2, p.hi);
@@ -329,7 +317,6 @@ void PublishProjection(PPCContext& ctx, const Projection& p) {
   Write(ctx.v13, Splat<3>(p.w));
 }
 
-// The two groups of four directed edges passed to the existing HiZ hook.
 struct Edges {
   V y, dx, dy, product, cross;
 };
@@ -344,7 +331,6 @@ Edges MakeEdges(V a, V b, V c, V d) {
 
 void Polygon(PPCContext& ctx, uint8_t* base, uint64_t sp, uint64_t tiles, V bounds) {
   auto* stack = Host(base, uint32_t(sp));
-  // r5 and r6 are the post-call values (normally zero and one).
   const uint32_t a = ctx.r5.u32, b = ctx.r6.u32;
   const uint32_t fan[4][7] = {
       {a, b, 2, a, b, 2, a}, {a, b, 2, 3, a, b, 2}, {a, b, 2, 3, 4, a, b}, {a, b, 2, 3, 4, 5, a}};
@@ -390,8 +376,6 @@ V And(V v, Mask m) {
   return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(v), m));
 }
 
-// Each iteration tests a 2x2 block of four-lane depth vectors. The second
-// row masks the X extent only. In particular, 0 >= abs(0) still passes there.
 bool Scan(uint8_t* base, uint32_t start, uint32_t rows, uint32_t cols, V x, V y, V extent, V depth, V one,
           Mask abs_mask) {
   const V two = vdupq_n_f32(2), rx = Splat<3>(extent), ry = Splat<2>(extent);
@@ -458,7 +442,6 @@ void Rectangle(PPCContext& ctx, uint8_t* base, uint64_t sp, uint64_t tiles) {
   if (int32_t(y1 - y0) > 0) {
     const uint32_t rows = (y1 - y0 + 1) >> 1;
     const uint32_t start = ctx.r10.u32;
-    // Even on an early hit, publish the values at the end of the full nested loop.
     ctx.r8.u64 = ctx.r10.u64 + 1024 + uint64_t(rows) * 2048;
     ctx.r5.u64 = 0;
     ctx.r6.s64 = -1008;
@@ -484,8 +467,6 @@ bool Runnable(const PPCContext& ctx, uint8_t* base) {
       Overlaps(sp, kFrame, ctx.r3.u32, 64) || Overlaps(sp, kFrame, ctx.r5.u32, 128) ||
       Overlaps(sp, kFrame, ctx.r6.u32, n))
     return false;
-  // Keep the first-use global initialization on the original path. Bound the
-  // 64-vector row stride including the possible extra row/column of a 2x2 read.
   if ((Get(Host(base, kBounds + 32)) & 3) != 3 || Get(Host(base, 0x82001A6C)) > 0x42800000 ||
       Get(Host(base, 0x820450A8)) > 0x42800000 || !Flat(ctx.r4.u32, 66 * 1024))
     return false;
@@ -507,14 +488,11 @@ bool Occlusion(PPCContext& ctx, uint8_t* base) {
   const V hi = Min(Max(p.hi, floor), ceiling), lo = Min(Max(p.lo, floor), ceiling);
   const V view = Read(ctx.v3), z = Splat<1>(p.lo);
   const Mask outside = vorrq_u32(vcgtq_f32(hi, vextq_f32(view, view, 2)), vcgtq_f32(view, lo));
-  // vpkd3d of all ones clears the low two words. CR6.lt requires all four lanes.
   const bool reject = vgetq_lane_u64(vreinterpretq_u64_u32(outside), 1) || vminvq_u32(vcgtq_f32(Read(ctx.v4), z));
   const bool clipped = vmaxvq_u32(p.clipped) != 0;
   V distance = vdupq_n_f32(0);
   if (!reject && !clipped) {
     distance = Max(vsubq_f32(z, Read(ctx.v2)), distance);
-    // A zero divisor creates 0 * infinity in the rectangle refinement. Let the
-    // original choose the NaN sign before any guest stores or helper calls.
     if (!vminvq_u32(vcgtq_f32(distance, vdupq_n_f32(0))) || vmaxvq_u32(vreinterpretq_u32_f32(distance)) >= 0x7F800000u)
       return false;
   }
@@ -556,8 +534,6 @@ bool Occlusion(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// This test and its two depth helpers use private guest stack scratch. Keep the
-// original's result, including every byte of its frame and the host FP mode.
 [[gnu::noinline]] void CheckOcclusion(PPCContext& ctx, uint8_t* base) {
   auto* frame = Host(base, ctx.r1.u32 - kFrame);
   uint8_t before[kFrame], after[kFrame];
