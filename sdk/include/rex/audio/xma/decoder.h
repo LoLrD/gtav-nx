@@ -27,6 +27,7 @@ class FunctionDispatcher;
 
 namespace rex::audio {
 
+class XmaAhead;
 struct XMA_CONTEXT_DATA;
 
 class XmaDecoder {
@@ -49,6 +50,9 @@ class XmaDecoder {
   uint32_t ReadRegister(uint32_t addr);
   void WriteRegister(uint32_t addr, uint32_t value);
 
+  static void TouchContext(uint32_t id) {
+    if (instance_ && id < kContextCount) instance_->contexts_[id].Touch();
+  }
   static void SetQuietKicks(bool quiet) { tls_quiet_kicks_ = quiet; }
   static void ResetKickCount() {
     tls_kicks_ = 0;
@@ -94,6 +98,8 @@ class XmaDecoder {
   std::atomic<bool> paused_ = false;
   rex::thread::Fence pause_fence_;   // Signaled when worker paused.
   rex::thread::Fence resume_fence_;  // Signaled when resume requested.
+
+  std::unique_ptr<XmaAhead> ahead_;
 
   XmaRegisterFile register_file_;
 

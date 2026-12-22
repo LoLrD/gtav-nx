@@ -10,6 +10,7 @@
  */
 
 #include <rex/audio/xma/context.h>
+#include <rex/audio/xma/ahead.h>
 #include <rex/audio/xma/decoder.h>
 #include <rex/cvar.h>
 #include <rex/dbg.h>
@@ -24,6 +25,7 @@
 #include <rex/system/xthread.h>
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #if defined(__SWITCH__)
 #include <switch.h>  // blur-nx (2026-11-13, M-37): armGetSystemTick
@@ -62,6 +64,9 @@ REXCVAR_DEFINE_BOOL(audio_xma_kick_wake_idle_only, false, "Audio",
                     "worker finds the kick's marks in its next pass (no wake is lost: a handshake on the marks). The "
                     "same decodes, fewer signals")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(audio_xma_ahead, false, "Audio",
+                    "XMA: a thread below the game's decodes the next frames of a sound met for the first time; the kick "
+                    "takes them when their bytes are the ones it needs. Read at the start");
 REXCVAR_DEFINE_INT32(audio_xma_in_worker, REX_XMA_IN_WORKER_BY_DEFAULT, "Audio",
                      "Who decodes the XMA when a kick arrives (XMAEnableContext): 0 = the requesting thread, "
                      "as before; 1 = the XMA Decoder thread, which on the Switch runs at 0x2B and is not preempted by "
@@ -168,6 +173,8 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
   }
   register_file_[XmaRegister::NextContextIndex] = 1;
   context_bitmap_.Resize(kContextCount);
+
+  if (REXCVAR_GET(audio_xma_ahead)) ahead_ = std::make_unique<XmaAhead>();
 
   worker_running_ = true;
   instance_ = this;
@@ -297,6 +304,11 @@ bool AnyPending() {
 // (cntpct, 19.2 MHz; armTicksToNs is a multiply and a division by a constant), where steady_clock::now() went through
 // clock_gettime per kick, per lock and per context a pass (0.15 ms a frame of samples, all at its entry). The same
 // monotonic time base.
+template <class F>
+void ForEachBit(uint32_t bits, F&& f) {
+  for (; bits; bits &= bits - 1) f(uint32_t(std::countr_zero(bits)));
+}
+
 int64_t NowNs() {
 #if defined(__SWITCH__)
   return int64_t(armTicksToNs(armGetSystemTick()));
@@ -408,7 +420,6 @@ void XmaDecoder::WorkerThreadMain() {
         const bool worked = context.Work();
         const uint64_t ns = FromNs(before);
         if (worked) {
-          context.SignalWorkDone();
           PROFILE_XMA_FRAME_DECODED();
           WorkerPeriod();  // blur-nx (2026-11-13, M-39): the worker's own counters
           AddOwn(g_measurement_xma_worker.contexts_worker, 1);
@@ -451,7 +462,6 @@ void XmaDecoder::WorkerThreadMain() {
 #endif
           bool worked = context.Work();
           if (worked) {
-            context.SignalWorkDone();
             PROFILE_XMA_FRAME_DECODED();
           }
           did_work = did_work || worked;
@@ -608,17 +618,13 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
     // The context ID is a bit in the range of the entire context array.
     uint32_t base_context_id = (r - XmaRegister::Context0Kick) * 32;
     uint32_t kicked_value = value;
-    for (int i = 0; value && i < 32; ++i, value >>= 1) {
-      if (value & 1) {
-        uint32_t context_id = base_context_id + i;
-        auto& context = contexts_[context_id];
-        ++tls_kicks_;
-        tls_kicks_looping_ +=
-            XMA_CONTEXT_DATA(memory()->TranslateVirtual(context.guest_ptr())).loop_count == 255;
-        context.set_quiet(tls_quiet_kicks_);
-        context.Enable();
-      }
-    }
+    ForEachBit(value, [&](uint32_t i) {
+      auto& context = contexts_[base_context_id + i];
+      ++tls_kicks_;
+      tls_kicks_looping_ += ContextLoopCount(memory()->TranslateVirtual(context.guest_ptr())) == 255;
+      context.set_quiet(tls_quiet_kicks_);
+      context.Enable();
+    });
     /*
      * Who decodes (measured on the console).
      *
@@ -635,23 +641,14 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
     const int64_t kick_before = NowNs();
     uint64_t kick_contexts = 0;
     if ((worker_mode == 1 || worker_mode == 2) && tls_quiet_kicks_) {
-      for (int i = 0; kicked_value && i < 32; ++i, kicked_value >>= 1) {
-        if (kicked_value & 1) {
-          auto& context = contexts_[base_context_id + i];
-          if (context.Work()) {
-            context.SignalWorkDone();
-          }
-          ++kick_contexts;
-        }
-      }
+      ForEachBit(kicked_value, [&](uint32_t i) {
+        contexts_[base_context_id + i].Work();
+        ++kick_contexts;
+      });
+      kicked_value = 0;
     }
     if ((worker_mode == 1 || worker_mode == 2) && kicked_value) {
-      uint32_t marked = kicked_value;
-      for (int i = 0; marked && i < 32; ++i, marked >>= 1) {
-        if (marked & 1) {
-          MarkPending(base_context_id + i);
-        }
-      }
+      ForEachBit(kicked_value, [&](uint32_t i) { MarkPending(base_context_id + i); });
       g_pending_from_ns.store(NowNs(), std::memory_order_release);
       // blur-nx (2026-11-13, #65): a worker that is not waiting finds the marks itself (g_worker_waiting).
       static const bool idle_only = REXCVAR_GET(audio_xma_kick_wake_idle_only);
@@ -663,26 +660,18 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
         g_kick_wakes_skipped.fetch_add(1, std::memory_order_relaxed);
       }
     }
-    for (int i = 0; kicked_value && i < 32; ++i, kicked_value >>= 1) {
-      if (kicked_value & 1) {
-        uint32_t context_id = base_context_id + i;
-        auto& context = contexts_[context_id];
-        // Mode 1: the worker does everything. Mode 2: only what the worker has not already taken is
-        // finished here, without waiting for it (useful on the PC, where it has priority over nobody).
-        if (worker_mode == 1) {
-          continue;
-        }
-        if (worker_mode == 2 && !TakePending(context_id)) {
-          continue;  // the worker has taken it
-        }
-        ++kick_contexts;
-        if (worker_mode == 1 || worker_mode == 2) {
+    // Mode 1: the worker does everything. Mode 2: only what the worker has not already taken is
+    // finished here, without waiting for it (useful on the PC, where it has priority over nobody).
+    if (worker_mode != 1) {
+      ForEachBit(kicked_value, [&](uint32_t i) {
+        const uint32_t context_id = base_context_id + i;
+        if (worker_mode == 2) {
+          if (!TakePending(context_id)) return;  // the worker has taken it
           g_measurement_xma.contexts_backup.fetch_add(1, std::memory_order_relaxed);
         }
-        if (context.Work()) {
-          context.SignalWorkDone();
-        }
-      }
+        ++kick_contexts;
+        contexts_[context_id].Work();
+      });
     }
     // Measurement only: how much decoding right here costs the thread requesting the kick.
     const uint64_t kick_ns = FromNs(kick_before);
@@ -705,27 +694,22 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
     const int64_t lock_before = NowNs();
     const int32_t worker_mode = REXCVAR_GET(audio_xma_in_worker);
     uint64_t lock_contexts = 0;
-    for (int i = 0; value && i < 32; ++i, value >>= 1) {
-      if (value & 1) {
-        uint32_t context_id = base_context_id + i;
-        auto& context = contexts_[context_id];
-        ++lock_contexts;
-        if (worker_mode == 1 || worker_mode == 2) {
-          // Drain any pending kick before Disable() clears is_enabled_, including when the
-          // worker just took the pending bit but hasn't acquired context.lock_ yet.
-          const bool took = TakePending(context_id);
-          if (context.Work()) {
-            context.SignalWorkDone();
-            if (took) {
-              g_measurement_xma.contexts_backup.fetch_add(1, std::memory_order_relaxed);
-            }
-          }
+    ForEachBit(value, [&](uint32_t i) {
+      const uint32_t context_id = base_context_id + i;
+      auto& context = contexts_[context_id];
+      ++lock_contexts;
+      if (worker_mode == 1 || worker_mode == 2) {
+        // Drain any pending kick before Disable() clears is_enabled_, including when the
+        // worker just took the pending bit but hasn't acquired context.lock_ yet.
+        const bool took = TakePending(context_id);
+        if (context.Work() && took) {
+          g_measurement_xma.contexts_backup.fetch_add(1, std::memory_order_relaxed);
         }
-        context.Disable();
-        // [XMA fix] Wait for any in-flight decode on the worker thread before returning.
-        context.Block(false);
       }
-    }
+      context.Disable();
+      // [XMA fix] Wait for any in-flight decode on the worker thread before returning.
+      context.Block(false);
+    });
     // Measurement only: how long the thread requesting the lock waits for the worker to release the
     // context.
     const uint64_t lock_ns = FromNs(lock_before);
