@@ -20,9 +20,9 @@ using gtav::script::Load32;
 using gtav::script::Store32;
 
 void RouteMoviesThroughMixer(PPCContext& ctx, uint8_t* base) {
-  if (!Load32(base, kGameMixer) || Load32(base, kMovieSoundSystem) == kMixerSoundSystem) return;
-  const PPCContext saved = ctx;
   const uint32_t tracks = Load32(base, kOpenMovieTracks);
+  if (!tracks || !Load32(base, kGameMixer) || Load32(base, kMovieSoundSystem) == kMixerSoundSystem) return;
+  const PPCContext saved = ctx;
   Store32(base, kOpenMovieTracks, 0);
   ctx.r1.u32 = (ctx.r1.u32 - kStackGap) & ~15u;
   sub_8312FDA8(ctx, base);
