@@ -17,7 +17,7 @@
 #endif
 
 REXCVAR_DECLARE(bool, gtav_native_rewrites);
-REXCVAR_DEFINE_BOOL(gtav_nr_833cf8a0, true, "GTAV",
+REXCVAR_DEFINE_BOOL(gtav_nr_833cf8a0, false, "GTAV",
                     "Native step of the physics octree iterator: node lookup and handler dispatch");
 REXCVAR_DEFINE_BOOL(gtav_nr_83165cd0, true, "GTAV",
                     "Native occlusion test of a projected eight-corner box against the depth tiles");
