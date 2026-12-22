@@ -37,4 +37,5 @@ env -u CODEGEN_CACHE REXSDK_DIR="$WORK/sdk" REXGLUE="${REXGLUE:-$ROOT/sdk/out/ma
   echo "the full generation failed: $ROOT/out/codegen_verify.log" >&2
   exit 1
 }
+cat "$WORK/out/post_codegen_times.jsonl" >> "$ROOT/out/post_codegen_times.jsonl"
 "$PY" "$ROOT/tools/codegen_cache.py" --compare "$ROOT/app/generated" "$WORK/app/generated"

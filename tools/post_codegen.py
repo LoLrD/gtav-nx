@@ -62,6 +62,7 @@ import code_files  # noqa: E402
 import codegen_cache  # noqa: E402
 import codegen_signature  # noqa: E402
 import codegen_stamp  # noqa: E402  (port 762)
+import codegen_times  # noqa: E402
 
 
 def gen_file(gen, suffix):
@@ -127,6 +128,7 @@ LR_WRITE_SAME_ALL = os.environ.get('RENUT_LR_WRITE_SAME_ALL', '1') != '0'  # gam
 # RENUT_POST_TO=N: the run ends after step #N; RENUT_POST_FRESH=1: the --restore steps are left out (a tree straight from
 # the generator has nothing of theirs to take back). None set: every step, as before.
 _STEP = [0]
+_TIMES = []
 _POST_FROM = int(os.environ.get('RENUT_POST_FROM', '0') or 0)
 _POST_TO = int(os.environ.get('RENUT_POST_TO', '0') or 0)
 _POST_FRESH = os.environ.get('RENUT_POST_FRESH') == '1'
@@ -144,9 +146,11 @@ def run(*args):
         return
     start = time.monotonic()
     if CACHE:
-        CACHE.run(n, args)
+        how = CACHE.run(n, args)
+        _TIMES.append((codegen_times.label(args), how, time.monotonic() - start))
         return
     result = subprocess.run([sys.executable, *args], cwd=ROOT)
+    _TIMES.append((codegen_times.label(args), 'run', time.monotonic() - start))
     print(f'post_codegen: step #{n} {name} {time.monotonic() - start:.1f} s', flush=True)
     if result.returncode != 0:
         sys.exit(f'post_codegen: {os.path.basename(args[0])} failed ({result.returncode})')
@@ -673,6 +677,7 @@ def main():
     if CACHE:
         print(f'post_codegen: {CACHE.summary()}')
         CACHE.clean()
+    codegen_times.report(ROOT, _TIMES)
     print('post_codegen: optimised codegen steps done')
     if tree == 'other':
         print(codegen_stamp.WARNING, flush=True)
