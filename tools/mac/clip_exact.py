@@ -13,9 +13,13 @@ LEAST = 2
 LATE = 0.3
 
 
-def frames(path):
+def frames(path, skip):
     width, height = map(int, path.with_suffix('.txt').read_text().split()[:2])
-    return np.fromfile(path, np.uint8).reshape(-1, height, width, 4)[..., :3]
+    clip = np.fromfile(path, np.uint8).reshape(-1, height, width, 4)[..., :3]
+    if skip:
+        left, top, right, bottom = skip
+        clip[:, top:bottom, left:right] = 0
+    return clip
 
 
 def difference(a, b):
@@ -81,6 +85,9 @@ def main():
                                              'of the camera, as anything one frame old would. The first line says how '
                                              'much of the picture has something in it: a black or foggy one proves nothing')
     ap.add_argument('folder', type=pathlib.Path)
+    ap.add_argument('--skip', type=int, nargs=4, metavar=('LEFT', 'TOP', 'RIGHT', 'BOTTOM'),
+                    help='a part of the picture to leave out: 60 550 250 680 is the radar, which flashes by itself while '
+                         'the player is wanted')
     args = ap.parse_args()
     moments = collections.defaultdict(dict)
     for path in sorted(args.folder.glob('clip_*.rgba'), key=lambda p: p.stat().st_mtime):
@@ -90,7 +97,7 @@ def main():
         off = [v for v in variants if v.startswith('off')]
         if len(off) < 2:
             continue
-        clips = {v: frames(p) for v, p in variants.items()}
+        clips = {v: frames(p, args.skip) for v, p in variants.items()}
         still = len(clips[off[0]]) <= SHORT
         first = clips[off[0]][0]
         print(f'{moment:10} {detail(first):.0f} % of the picture has detail')

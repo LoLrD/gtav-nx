@@ -1,0 +1,98 @@
+# Two frozen moments of Trevor's stage four seconds apart: one picture each with the settings as they are, with
+# gtav_renut_alias_clear_handover, with every draw on the full path, and as they are again. Every state holds until its
+# picture is on the card. AB=gpu_pictures; clip_exact.py on the run's capturas with --skip 60 550 250 680 (the radar)
+20 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+ipl plg_01 prologue01 prologue01_lod prologue01c prologue01c_lod prologue01d prologue01d_lod prologue01e
+ipl prologue01e_lod prologue01f prologue01f_lod prologue01g prologue01h prologue01h_lod prologue01i prologue01i_lod
+ipl prologue01j prologue01j_lod prologue01k prologue01k_lod prologue01z prologue01z_lod plg_02 prologue02
+ipl prologue02_lod plg_03 prologue03 prologue03_lod prologue03b prologue03b_lod prologue03_grv_dug prologue03_grv_dug_lod
+ipl prologue_grv_torch plg_04 prologue04 prologue04_lod prologue04b prologue04b_lod prologue04_cover des_protree_end
+ipl des_protree_start des_protree_start_lod plg_05 prologue05 prologue05_lod prologue05b prologue05b_lod plg_06
+ipl prologue06 prologue06_lod prologue06b prologue06b_lod prologue06_int prologue06_int_lod prologue06_pannel prologue06_pannel_lod
+ipl prologue_m2_door prologue_m2_door_lod plg_occl_00 prologue_occl plg_rd prologuerd prologuerdb prologuerd_lod
+weather SNOWLIGHT
+time 10
+invincible 1
+wait 1
+tp 3360.19 -4849.67 111.8
+wait 3
+settle 30
+cam 0 0
+killscript prologue1
+global 81551 9
+global 81553 5
+global 76615 0
+mission prologue1
+wait 10
+global 81546 6
+timera prologue1 0
+wait 3.4
+global 81546 6
+timera prologue1 0
+wait 3.4
+global 81546 6
+timera prologue1 0
+wait 3.4
+native 82C76758 0
+wait 1
+census
+pause 1
+wait 1
+wait 2
+mark fight
+set gtav_renut_alias_clear_handover false
+set gtav_renut_full_draws false
+wait 0.4
+clip fight_off1 1
+wait_clips
+set gtav_renut_alias_clear_handover true
+set gtav_renut_full_draws false
+wait 0.4
+clip fight_onalias 1
+wait_clips
+set gtav_renut_alias_clear_handover false
+set gtav_renut_full_draws true
+wait 0.4
+clip fight_onfull 1
+wait_clips
+set gtav_renut_alias_clear_handover false
+set gtav_renut_full_draws false
+wait 0.4
+clip fight_off2 1
+wait_clips
+pause 0
+wait 3
+global 81546 6
+timera prologue1 0
+native 82C76758 0
+wait 1
+pause 1
+wait 2.5
+mark later
+set gtav_renut_alias_clear_handover false
+set gtav_renut_full_draws false
+wait 0.4
+clip later_off1 1
+wait_clips
+set gtav_renut_alias_clear_handover true
+set gtav_renut_full_draws false
+wait 0.4
+clip later_onalias 1
+wait_clips
+set gtav_renut_alias_clear_handover false
+set gtav_renut_full_draws true
+wait 0.4
+clip later_onfull 1
+wait_clips
+set gtav_renut_alias_clear_handover false
+set gtav_renut_full_draws false
+wait 0.4
+clip later_off2 1
+wait_clips
+pause 0
+quit

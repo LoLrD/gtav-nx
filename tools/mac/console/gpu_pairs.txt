@@ -1,5 +1,5 @@
-# GPU keys in pairs on a frozen frame at the start of Trevor's stage, then the same with the world moving
-# AB=gpu_pairs; at the end of the frozen part pictures of every state, the last ones with every draw on the full path
+# GPU keys in pairs on a frozen frame at the start of Trevor's stage, then on one of the cutscene after it (cut_off, cut_all), then
+# all of them with the world moving. AB=gpu_pairs; the pictures are gpu_pictures.txt
 20 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
@@ -86,6 +86,7 @@ set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
 mark off3
 wait 11
+mark off3_end
 pause 0
 wait 3
 global 81546 6
@@ -94,7 +95,7 @@ native 82C76758 0
 wait 1
 pause 1
 wait 1
-mark off4
+mark cut_off
 wait 11
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
@@ -102,109 +103,9 @@ set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_alias_clear_handover true
 set gtav_renut_ui_depth_tested true
-mark all2
+mark cut_all
 wait 11
 mark frozen_end
-set gtav_renut_skip_empty_light_tiles false
-set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
-set gtav_renut_scene_encode_direct false
-set gtav_renut_alias_clear_handover false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_full_draws false
-wait 0.3
-clip frozen_off1 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_alias_clear_handover false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_full_draws false
-wait 0.3
-clip frozen_onfour 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles false
-set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
-set gtav_renut_scene_encode_direct false
-set gtav_renut_alias_clear_handover false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_full_draws false
-wait 0.3
-clip frozen_off2 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_alias_clear_handover true
-set gtav_renut_ui_depth_tested false
-set gtav_renut_full_draws false
-wait 0.3
-clip frozen_onalias 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_alias_clear_handover false
-set gtav_renut_ui_depth_tested true
-set gtav_renut_full_draws false
-wait 0.3
-clip frozen_onui 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles false
-set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
-set gtav_renut_scene_encode_direct false
-set gtav_renut_alias_clear_handover false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_full_draws false
-wait 0.3
-clip frozen_off3 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_alias_clear_handover true
-set gtav_renut_ui_depth_tested true
-set gtav_renut_full_draws false
-wait 0.3
-clip frozen_onall 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_alias_clear_handover true
-set gtav_renut_ui_depth_tested true
-set gtav_renut_full_draws true
-wait 0.3
-clip frozen_onallfull 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles false
-set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
-set gtav_renut_scene_encode_direct false
-set gtav_renut_alias_clear_handover false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_full_draws true
-wait 0.3
-clip frozen_onfull 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles false
-set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
-set gtav_renut_scene_encode_direct false
-set gtav_renut_alias_clear_handover false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_full_draws false
-wait 0.3
-clip frozen_off4 2
-wait 0.8
 pause 0
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true

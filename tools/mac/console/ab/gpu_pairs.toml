@@ -4,4 +4,3 @@ banjo_renut_diag_gpu_shaders = true
 sasrt_gpu_diag_profile_vs = true
 gtav_diag_scene = true
 deadpool_frame_diag_at_s = 0.0
-banjo_video_clips = true
