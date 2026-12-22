@@ -55,3 +55,5 @@ set banjo_renut_render_height_docked 720
 mark drive_720
 wait 40
 mark end
+wait 3
+quit
