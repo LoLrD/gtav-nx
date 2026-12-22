@@ -19,6 +19,9 @@
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/banjo_renut_checks.h"  // banjo-nx (package 27c)
 #include "renut_engine/gpu/host30_ab.h"  // renut-ultimate (2026-12-18): group A/B targets 695-699
+#if defined(SSASR_NO_AB)
+#include "renut_engine/gpu/ssasr_no_ab.h"
+#endif
 
 // banjo-nx (2026-10-20, from sa2-nx): see g_waiting.
 REXCVAR_DEFINE_BOOL(banjo_renut_callbacks_fast, true, "Banjo/Enhancements",
@@ -50,9 +53,11 @@ REXCVAR_DEFINE_BOOL(renut_callbacks_front_seq, true, "Renut",
                     "Renut's renderer: with a GPU callback waiting, the hooks compare the render thread's progress "
                     "with the first callback's number before taking the callbacks' lock. Exact. In-run A/B 702")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+#if !defined(SSASR_NO_AB)
 namespace banjo::renut_gpu {
 extern int g_ab_off_plain;
 }  // namespace banjo::renut_gpu
+#endif
 
 namespace renut::gpu {
 
