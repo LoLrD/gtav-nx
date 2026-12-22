@@ -1,0 +1,45 @@
+# One place in the city, 20 seconds of each: frame generation off, Performance, Quality (flow 1/2), Quality with flow 1/1,
+# and off again. AB=lsfg_modes; "GPU .. ms a frame" is the game's own work, "[lsfg gpu]" the generation's on top of it,
+# "[lsfg] last 10 s" the real and the shown frames. Needs both sets of files in config/lsfg/Cache/Deko3D
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 195 -933 31 351
+wait 5
+cam 0 0
+wait 20
+settle 30
+wait 6
+mark lsfg_off
+wait 20
+mark lsfg_off_end
+set renut_lsfg_performance true
+set renut_lsfg_flow 4
+set renut_lsfg_mode 1
+wait 3
+mark lsfg_performance
+wait 20
+mark lsfg_performance_end
+set renut_lsfg_performance false
+set renut_lsfg_flow 2
+wait 3
+mark lsfg_quality_half
+wait 20
+mark lsfg_quality_half_end
+set renut_lsfg_flow 1
+wait 3
+mark lsfg_quality_full
+wait 20
+mark lsfg_quality_full_end
+set renut_lsfg_mode 0
+wait 3
+mark lsfg_off2
+wait 20
+mark lsfg_off2_end
+quit
