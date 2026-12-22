@@ -452,6 +452,12 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
     }
   }
 
+  if (const std::string problem = GameDataProblem(); !problem.empty()) {
+    REXLOG_ERROR("{}", problem);
+    rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, problem);
+    return false;
+  }
+
   status = runtime_->LoadXexImage(xex_image);
   if (XFAILED(status)) {
     auto msg = fmt::format("Failed to load XEX ({}): {:08X}", xex_image, status);

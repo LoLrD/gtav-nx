@@ -44,6 +44,9 @@ How to fill it from your own copies:
 - **Title Update 27**: extract the package (any Xbox 360 package tool, or `python3 tools/stfs_extract.py
   tu00000009_00000000 tu27`), then copy `default.xexp` into `gtav-data/game/` and `update.rpf` into `gtav-data/update/`.
 
+`python3 tools/check_game_data.py gtav-data` checks the folder in a second: every file is there and `update.rpf` is the one
+from Title Update 27 (56,389,632 bytes), byte for byte. The game accepts no other. The Docker build runs the same check first.
+
 ## 2. Build
 
 From the repository's folder:
@@ -178,7 +181,10 @@ Install `out/sd/gtav-nx.nsp` with DBI or Sphaira (it needs sigpatches). Never sh
 
 ## Problems
 
-- **"missing ... in the game folder"**: the folder given to `/data` does not have the layout of step 1.
+- **"The game folder is not complete"**: the lines below it name what is missing or wrong in the folder given to `/data`; its
+  layout is in step 1.
+- **The Switch shows "A game file is missing", "was not copied whole" or "not the update.rpf of Title Update 27"**: copy the
+  file it names to the SD card again and eject the card before you take it out.
 - **"is not GTA V's TU 27 image"**: `game/default.xexp` is not Title Update 27.
 - **The build stops with "Killed", "worker processes died" or the computer freezes**: not enough memory; run with
   `-e JOBS=4` or lower.

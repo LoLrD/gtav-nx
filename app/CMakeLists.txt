@@ -542,6 +542,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_cheat_menu.cpp
     src/gtav/gtav_cheats.cpp
     src/gtav/gtav_cutscene_audio_watch.cpp
+    src/gtav/gtav_data_check.cpp
     src/gtav/gtav_density.cpp
     src/gtav/gtav_ground_distance.cpp
     src/gtav/gtav_mip_chain.cpp

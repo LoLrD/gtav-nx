@@ -163,6 +163,8 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
   /// Use this for data patches and recomp-specific achievement registration.
   virtual void OnPostLoadXexImage() {}
 
+  virtual std::string GameDataProblem() { return {}; }
+
   /// Called immediately before the main guest thread is created.
   /// Everything is set up -- last chance to patch guest memory/code.
   virtual void OnPreLaunchModule() {}
