@@ -1,5 +1,6 @@
-# GPU keys in pairs on a frozen frame at the start of Trevor's stage, then the same with the world moving
-# AB=gpu_pairs; at the end of the frozen part pictures of every state, the last ones with every draw on the full path
+# GPU keys in pairs on a frozen frame at the start of Trevor's stage, on the same frame gtav_renut_vertex_keep and
+# gtav_renut_halves_decode in pairs, then pictures of every GPU state and the same with the world moving
+# AB=gpu_pairs; gpu_pairs.py for the GPU keys, siege_pairs.py --any-scene for the vertices
 20 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
@@ -7,6 +8,8 @@ set gtav_renut_scene_encode_direct false
 set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
 set gtav_renut_strip_joins false
+set gtav_renut_vertex_keep false
+set gtav_renut_halves_decode false
 settle 20
 killscript flow_controller
 killscript replay_controller
@@ -113,6 +116,53 @@ set gtav_renut_strip_joins true
 mark all2
 wait 11
 mark frozen_end
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_alias_clear_handover false
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+set renut_gpu_profile 10
+set gtav_renut_vertex_keep false
+set gtav_renut_halves_decode false
+wait 1
+mark t01_off
+wait 21
+mark t01_off_end
+set gtav_renut_vertex_keep true
+set gtav_renut_halves_decode false
+wait 1
+mark t02_on
+wait 21
+mark t02_on_end
+set gtav_renut_vertex_keep false
+set gtav_renut_halves_decode false
+wait 1
+mark t03_off
+wait 21
+mark t03_off_end
+set gtav_renut_vertex_keep false
+set gtav_renut_halves_decode true
+wait 1
+mark t04_on
+wait 21
+mark t04_on_end
+set gtav_renut_vertex_keep false
+set gtav_renut_halves_decode false
+wait 1
+mark t05_off
+wait 21
+mark t05_off_end
+set gtav_renut_vertex_keep true
+set gtav_renut_halves_decode true
+wait 1
+mark t06_on
+wait 21
+mark t06_on_end
+set gtav_renut_vertex_keep false
+set gtav_renut_halves_decode false
+set renut_gpu_profile 5
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
