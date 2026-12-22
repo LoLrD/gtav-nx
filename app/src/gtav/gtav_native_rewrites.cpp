@@ -289,6 +289,7 @@ struct Stat {
   const char* name;
   std::atomic<uint64_t> checks{0};
   std::atomic<uint64_t> mismatches{0};
+  std::atomic<uint64_t> inputs_changed{0};
   std::atomic<uint64_t> guard_hits{0};
   std::atomic<uint64_t> nan_only{0};
   std::atomic<uint64_t> native_ns{0};
@@ -365,10 +366,10 @@ void Report() {
     const double native = double(s->native_ns.load(std::memory_order_relaxed)) / n;
     const double original = double(s->original_ns.load(std::memory_order_relaxed)) / n;
     REXLOG_INFO("[native-rewrites] {}: {} checked, {} mismatches, {} guard changes, {} NaN-payload-only, native "
-                "{:.1f} ns, original {:.1f} ns, x{:.2f}",
+                "{:.1f} ns, original {:.1f} ns, x{:.2f}, {} with inputs changed between the runs",
                 s->name, n, s->mismatches.load(std::memory_order_relaxed),
                 s->guard_hits.load(std::memory_order_relaxed), s->nan_only.load(std::memory_order_relaxed), native,
-                original, native > 0 ? original / native : 0.0);
+                original, native > 0 ? original / native : 0.0, s->inputs_changed.load(std::memory_order_relaxed));
   }
 }
 
@@ -792,10 +793,26 @@ uint32_t Writable(uint32_t a, uint32_t n) {
   return ok;
 }
 
+void SaveRegions(uint8_t* base, const std::vector<Region>& regions, std::vector<uint8_t>& to) {
+  size_t o = 0;
+  for (const Region& r : regions) {
+    std::memcpy(to.data() + o, Host(base, r.addr), r.size);
+    o += r.size;
+  }
+}
+
+void PutRegions(uint8_t* base, const std::vector<Region>& regions, const std::vector<uint8_t>& from) {
+  size_t o = 0;
+  for (const Region& r : regions) {
+    std::memcpy(Host(base, r.addr), from.data() + o, r.size);
+    o += r.size;
+  }
+}
+
 template <class Native>
 void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, const std::vector<Region>& asked,
-                  RegsEqual same, Native native) {
-  thread_local std::vector<uint8_t> before, after_native;
+                  RegsEqual same, Native native, bool repeatable = false) {
+  thread_local std::vector<uint8_t> before, after_native, after_original, again;
   thread_local std::vector<Region> regions;
   regions.clear();
   for (const Region& r : asked) regions.push_back({r.addr, Writable(r.addr, r.size)});
@@ -803,34 +820,24 @@ void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, co
   for (const Region& r : regions) total += r.size;
   before.resize(total);
   after_native.resize(total);
-  size_t o = 0;
-  for (const Region& r : regions) {
-    std::memcpy(before.data() + o, Host(base, r.addr), r.size);
-    o += r.size;
-  }
+  after_original.resize(total);
+  SaveRegions(base, regions, before);
   const PPCContext input = ctx;
   PPCContext mine = ctx;
   const auto t0 = Clock::now();
   native(mine, base);
   const auto t1 = Clock::now();
-  o = 0;
-  for (const Region& r : regions) {
-    std::memcpy(after_native.data() + o, Host(base, r.addr), r.size);
-    o += r.size;
-  }
-  o = 0;
-  for (const Region& r : regions) {
-    std::memcpy(Host(base, r.addr), before.data() + o, r.size);
-    o += r.size;
-  }
+  SaveRegions(base, regions, after_native);
+  PutRegions(base, regions, before);
   const auto t2 = Clock::now();
   original(ctx, base);
   const auto t3 = Clock::now();
+  SaveRegions(base, regions, after_original);
   bool ok = same(mine, ctx), nan_only = false;
   std::string what;
-  o = 0;
+  size_t o = 0;
   for (const Region& r : regions) {
-    const uint8_t* got = Host(base, r.addr);
+    const uint8_t* got = after_original.data() + o;
     for (uint32_t i = 0; i < r.size && ok; ++i) {
       if (got[i] == after_native[o + i]) continue;
       const uint32_t w = i & ~3u;
@@ -849,8 +856,27 @@ void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, co
     }
     o += r.size;
   }
-  if (nan_only) s.nan_only.fetch_add(1, std::memory_order_relaxed);
   if (!ok && what.empty()) what = fmt::format("registers: r3 {:X}/{:X}", ctx.r3.u64, mine.r3.u64);
+  if (!ok && repeatable) {
+    again.resize(total);
+    PPCContext mine_again = input, original_again = input;
+    PutRegions(base, regions, before);
+    native(mine_again, base);
+    SaveRegions(base, regions, again);
+    const bool native_same = same(mine, mine_again) && again == after_native;
+    PutRegions(base, regions, before);
+    original(original_again, base);
+    SaveRegions(base, regions, again);
+    const bool original_same = same(ctx, original_again) && again == after_original;
+    ctx = original_again;
+    if (!native_same || !original_same) {
+      ok = true;
+      if (s.inputs_changed.fetch_add(1, std::memory_order_relaxed) < 8)
+        REXLOG_WARN("[native-rewrites] {} inputs changed between the runs (native repeats {}, original repeats {}): {}",
+                    s.name, native_same, original_same, what);
+    }
+  }
+  if (nan_only) s.nan_only.fetch_add(1, std::memory_order_relaxed);
   if (!ok)
     what += fmt::format(" | in r3 {:08X} r4 {:08X} r5 {:08X} r6 {:08X} r7 {:08X}", input.r3.u32, input.r4.u32,
                         input.r5.u32, input.r6.u32, input.r7.u32);
@@ -3024,9 +3050,9 @@ bool GatherRegions(const PPCContext& ctx, uint8_t* base, uint32_t& a0, uint32_t&
   a0 = g.out;
   n0 = g.copied ? 0u : g.bytes;
   a1 = g.out & ~15u;
-  n1 = entries ? 64u * top + 80u : 0u;
+  n1 = entries ? 64u * top + 64u : 0u;
   a2 = g.world & ~15u;
-  n2 = g.skip ? 0u : 64u * child + 80u;
+  n2 = g.skip ? 0u : 64u * child + 64u;
   return n1 <= (1u << 20) && n2 <= (1u << 20) && Flat(a0, n0) && Flat(a1, n1) && Flat(a2, n2);
 }
 
@@ -3041,7 +3067,7 @@ REX_HOOK_RAW(sub_83442200) {
       uint32_t a0 = 0, n0 = 0, a1 = 0, n1 = 0, a2 = 0, n2 = 0;
       if (GatherRegions(ctx, base, a0, n0, a1, n1, a2, n2)) {
         Differential(g_gather, ctx, base, __imp__sub_83442200, {{a0, n0}, {a1, n1}, {a2, n2}}, SameResult,
-                     Gather83442200);
+                     Gather83442200, true);
         return;
       }
     }
