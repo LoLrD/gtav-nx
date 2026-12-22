@@ -39,6 +39,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import leaf_dead_stores as lds  # noqa: E402
 import dead_ctx_defs as dcd  # noqa: E402
+import file_pool  # noqa: E402
 
 DFORM = re.compile(r'^(-?\d+)\((r\d+)\)$')
 ASSIGN = re.compile(r'^(?:REX_DEAD_DEF\()?((?:ctx\.)?[rf]\d+)\.(?:u64|s64|u32|s32|u8|u16|s8|s16|f64)\s*=')
@@ -205,60 +206,89 @@ def main():
     hooked = dcd.hooked_names(set(named))
     bodies = dcd.all_functions(a.gen, named)
     names = {v: k for k, v in named.items()}
-    parsed = {}
-    plain = []
-    for addr, (path, lines) in bodies.items():
-        nodes = lds.parse_function(lines)
-        chunks = dcd.chunks_of(lines)
-        dcd.fix_named_calls(nodes, chunks, named, hooked)
-        parsed[addr] = (nodes, instructions(lines), chunks)
-        if any(re.match(r'^\tctx\.lr = (?:ctx\.)?r\d+\.u64;', l) for l in lines):
-            plain.append(names.get(addr, 'sub_%08X' % addr))
-    callers = collections.defaultdict(set)
-    for addr, (nodes, _, _) in parsed.items():
-        for nd in nodes:
-            if nd.call:
-                callers[nd.call[0]].add(addr)
-            for t, _ in getattr(nd, 'extra', ()):
-                callers[t].add(addr)
+    order = list(bodies)
+    index = {addr: k for k, addr in enumerate(order)}
+    everything = set(bodies)
+    cache = {}
 
-    def fixpoint(assume):
-        pres = set(parsed)
-        work = set(parsed)
+    def prepared(addr):
+        if addr not in cache:
+            lines = bodies[addr][1]
+            nodes = lds.parse_function(lines)
+            chunks = dcd.chunks_of(lines)
+            dcd.fix_named_calls(nodes, chunks, named, hooked)
+            calls = [t for nd in nodes for t in ((nd.call,) if nd.call else ()) + tuple(getattr(nd, 'extra', ()))]
+            cache[addr] = (nodes, instructions(lines), chunks), calls, list(dict.fromkeys(t for t, kn in calls if kn))
+        return cache[addr]
+
+    def evaluate(item):
+        addr, assume, values = item
+        parts, calls, known = prepared(addr)
+        if values is not None:
+            return flow(*parts, dict(zip(known, values)).__getitem__, assume)
+        is_plain = any(re.match(r'^\tctx\.lr = (?:ctx\.)?r\d+\.u64;', l) for l in bodies[addr][1])
+        return calls, known, is_plain, flow(*parts, everything.__contains__, assume)
+
+    plain = []
+    callers = collections.defaultdict(set)
+    calls_of, known_of, flows = {}, {}, {}
+
+    def fixpoint(shards, assume):
+        pres = set(bodies)
+        work = set(bodies)
+        stale = set()
         while work:
             addr = work.pop()
             if addr not in pres:
                 continue
-            ok, _, _ = flow(*parsed[addr], lambda x: x in pres, assume)
-            if not ok:
+            key = (addr, assume, tuple(x in pres for x in known_of[addr]))
+            if key not in flows:
+                batch = [key]
+                for other in stale & work & pres:
+                    other_key = (other, assume, tuple(x in pres for x in known_of[other]))
+                    if other_key not in flows:
+                        batch.append(other_key)
+                stale.clear()
+                flows.update(zip(batch, shards.map(batch)))
+            if not flows[key][0]:
                 pres.discard(addr)
                 work |= callers[addr]
+                stale |= callers[addr]
         return pres
 
-    pres = fixpoint(a.assume_indirect)
-    if a.assume_indirect and a.validate_indirect:
-        taken = lds.address_taken(a.gen, a.validate_indirect, set(bodies), bodies)
-        hooked_bodies = set()
-        for nodes, _, _ in parsed.values():
-            for nd in nodes:
-                for t, kn in ((nd.call,) if nd.call else ()) + tuple(getattr(nd, 'extra', ())):
-                    if not kn and t in parsed:
-                        hooked_bodies.add(t)
-        need = (set(taken) | hooked_bodies) & set(parsed)
-        bad = sorted(need - pres)
-        if bad:
-            print('lr_preserve: %d functions reached through a pointer or a hook do not preserve ctx.lr (%s%s): the '
-                  'proof without the assumption (game-code idea 93)' % (
-                      len(bad), ', '.join(names.get(x, 'sub_%08X' % x) for x in bad[:6]), ' ...' if len(bad) > 6 else ''))
-            a.assume_indirect = False
-            pres = fixpoint(False)
-        else:
-            print('lr_preserve: all %d functions reached through a pointer or a hook preserve ctx.lr: the assumption '
-                  'holds (game-code idea 93)' % len(need))
+    with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
+        first = shards.map((addr, a.assume_indirect, None) for addr in order)
+        for addr, (calls, known, is_plain, result) in zip(order, first):
+            if is_plain:
+                plain.append(names.get(addr, 'sub_%08X' % addr))
+            for callee, _ in calls:
+                callers[callee].add(addr)
+            calls_of[addr], known_of[addr] = calls, known
+            flows[(addr, a.assume_indirect, tuple(x in everything for x in known))] = result
+        pres = fixpoint(shards, a.assume_indirect)
+        if a.assume_indirect and a.validate_indirect:
+            taken = lds.address_taken(a.gen, a.validate_indirect, everything, bodies)
+            hooked_bodies = {t for calls in calls_of.values() for t, kn in calls if not kn and t in everything}
+            need = (set(taken) | hooked_bodies) & everything
+            bad = sorted(need - pres)
+            if bad:
+                print('lr_preserve: %d functions reached through a pointer or a hook do not preserve ctx.lr (%s%s): the '
+                      'proof without the assumption (game-code idea 93)' % (
+                          len(bad), ', '.join(names.get(x, 'sub_%08X' % x) for x in bad[:6]), ' ...' if len(bad) > 6 else ''))
+                a.assume_indirect = False
+                flows.update(zip([(addr, False, tuple(x in everything for x in known_of[addr])) for addr in order],
+                                 shards.map((addr, False, tuple(x in everything for x in known_of[addr])) for addr in order)))
+                pres = fixpoint(shards, False)
+            else:
+                print('lr_preserve: all %d functions reached through a pointer or a hook preserve ctx.lr: the assumption '
+                      'holds (game-code idea 93)' % len(need))
+        keys = [(addr, a.assume_indirect, tuple(x in pres for x in known_of[addr])) for addr in order]
+        missing = [key for key in keys if key not in flows]
+        flows.update(zip(missing, shards.map(missing)))
     proven, unproven = {}, {}
     np = nu = 0
-    for addr in parsed:
-        _, p, u = flow(*parsed[addr], lambda x: x in pres, a.assume_indirect)
+    for addr, key in zip(order, keys):
+        _, p, u = flows[key]
         nm = names.get(addr, 'sub_%08X' % addr)
         if p:
             proven[nm] = p
@@ -266,10 +296,11 @@ def main():
         if u:
             unproven[nm] = u
             nu += len(u)
-    json.dump({'preserving': sorted(names.get(x, 'sub_%08X' % x) for x in pres), 'proven_sites': proven,
-               'unproven_sites': unproven, 'plain_writers': plain}, open(os.path.join(a.out, 'lr_preserve.json'), 'w'))
+    with open(os.path.join(a.out, 'lr_preserve.json'), 'w') as f:
+        f.write(json.dumps({'preserving': sorted(names.get(x, 'sub_%08X' % x) for x in pres), 'proven_sites': proven,
+                            'unproven_sites': unproven, 'plain_writers': plain}))
     print('lr_preserve: %d functions, %d preserve ctx.lr; REX_LR_WRITE sites proven %d, not %d; %d functions with a '
-          'plain ctx.lr = register write' % (len(parsed), len(pres), np, nu, len(plain)))
+          'plain ctx.lr = register write' % (len(order), len(pres), np, nu, len(plain)))
     if a.rewrite:
         if a.only_file:
             keep = set(json.load(open(a.only_file)))
@@ -298,6 +329,23 @@ extern "C" volatile unsigned long long g_rex_lr_write_checked;
 '''
 
 
+def rewrite_file(item):
+    path, items = item
+    want = dict(items)
+    text = open(path, encoding='utf-8').read().split('\n')
+    done = 0
+    for i, line in enumerate(text):
+        m = re.match(r'^DEFINE_REX_FUNC\((?:__imp__)?(\w+)\) \{$', line)
+        for k in want.get(m.group(1), ()) if m else ():
+            j = i + 1 + k
+            if re.match(r'^\tREX_LR_WRITE\(((?:ctx\.)?r\d+)\);$', text[j]):
+                text[j] = text[j].replace('REX_LR_WRITE(', 'REX_LR_WRITE_SAME(')
+                done += 1
+    if done:
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(text))
+    return done
+
+
 def rewrite(gen, bodies, names, proven):
     """REX_LR_WRITE(reg) -> REX_LR_WRITE_SAME(reg) at the proven sites; the macros into the pch."""
     by_file = collections.defaultdict(list)
@@ -305,27 +353,7 @@ def rewrite(gen, bodies, names, proven):
         nm = names.get(addr, 'sub_%08X' % addr)
         if nm in proven:
             by_file[path].append((nm, set(proven[nm])))
-    done = 0
-    for path, items in by_file.items():
-        text = open(path, encoding='utf-8').read().split('\n')
-        want = dict(items)
-        i = 0
-        changed = False
-        while i < len(text):
-            m = re.match(r'^DEFINE_REX_FUNC\((?:__imp__)?(\w+)\) \{$', text[i])
-            if not m or m.group(1) not in want:
-                i += 1
-                continue
-            sites = want[m.group(1)]
-            for k in sites:
-                j = i + 1 + k
-                if re.match(r'^\tREX_LR_WRITE\(((?:ctx\.)?r\d+)\);$', text[j]):
-                    text[j] = text[j].replace('REX_LR_WRITE(', 'REX_LR_WRITE_SAME(')
-                    done += 1
-                    changed = True
-            i += 1
-        if changed:
-            open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(text))
+    done = sum(file_pool.pool_map(rewrite_file, list(by_file.items())))
     pch = [f for f in os.listdir(gen) if f.endswith('_pch.h')][0]
     p = os.path.join(gen, pch)
     t = open(p, encoding='utf-8').read()
