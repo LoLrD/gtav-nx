@@ -71,9 +71,11 @@ REXCVAR_DEFINE_BOOL(ilomilo_physical_census, false, "Nuts&Bolts/Debug",
                     "Diagnostic: every 10 s, the D3D physical allocations still live, by size and the game's caller "
                     "(a leak's caller grows)");
 
+#if !defined(SSASR_NO_AB)
 namespace banjo::renut_gpu {
 extern int g_ab_off_plain;  // (renut-ultimate, A/B 701 / 703)
 }  // namespace banjo::renut_gpu
+#endif
 
 namespace {
 
