@@ -1,3 +1,4 @@
-banjo_renut_smaa = true
+renut_aa_handheld = "SMAA"
+renut_aa_docked = "SMAA"
 banjo_renut_ab_target = 19
 banjo_renut_ab_s = 10

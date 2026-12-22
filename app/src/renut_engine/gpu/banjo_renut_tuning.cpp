@@ -331,14 +331,14 @@ REXCVAR_DEFINE_INT32(banjo_renut_portrait_fur_shells_percent, 100, "Banjo/Enhanc
                      "targets of 128 x 128 or less (the dialogue portrait, 96 x 96): 50 draws every other shell (11 of "
                      "21, the first always). 100: the same share as the rest of the fur")
     .range(25, 100);
-// renut-ultimate (2026-11-12, port 118, the user's choice): MSAA off by default in the base (1), SMAA on
-// (banjo_renut_smaa) smooths the edges instead. A game sets 4 (its own) or 2 in its toml.
+// renut-ultimate (2026-11-12, port 118, the user's choice): MSAA off by default in the base (1),
+// SMAA smooths the edges instead. A game sets 4 (its own) or 2 in its toml.
 REXCVAR_DEFINE_INT32(msaa_level, 1, "Katamari/Graphics",
                      "Samples per pixel of the game's MSAA targets: 1 (off, the base's default: SMAA smooths the edges "
                      "instead), 2 or 4 (the game's own). Fewer: rougher edges, less GPU work");
-// Port 540 (pgr3-nx's 2026-12-03 hand-off; hardened): each console mode its own MSAA and SMAA, for a game that wants
-// 4x on the TV and none handheld. A key's default is the single key's (msaa_level 1, banjo_renut_smaa true), so a config
-// that sets none of them is unchanged. A config that sets only msaa_level / banjo_renut_smaa still means both modes
+// Port 540 (pgr3-nx's 2026-12-03 hand-off; hardened): each console mode its own MSAA, for a game that wants
+// 4x on the TV and none handheld. A key's default is the single key's (msaa_level 1), so a config
+// that sets none of them is unchanged. A config that sets only msaa_level still means both modes
 // (SplitModeKeys, decided once from where the keys' values came from). The mode is the one latched at each frame
 // (NoteConsoleMode, from surfaces.cpp's latch): a dock or an undock remakes the MSAA targets at that frame, as a menu
 // change of msaa_level does.
@@ -346,11 +346,10 @@ namespace renut::gpu {
 bool ConsoleDocked();  // render/surfaces.cpp
 }  // namespace renut::gpu
 REXCVAR_DEFINE_BOOL(renut_msaa_smaa_per_mode, true, "Katamari/Graphics",
-                    "Port 540 (pgr3-nx): MSAA and SMAA can differ between handheld and docked: msaa_level_handheld / "
-                    "msaa_level_docked and banjo_renut_smaa_handheld / banjo_renut_smaa_docked rule (their defaults are "
-                    "the single keys', so nothing changes for a config that sets none), except for a config that sets "
-                    "only msaa_level / banjo_renut_smaa, which stays both modes'. false: only msaa_level and "
-                    "banjo_renut_smaa, as before. Read at start")
+                    "Port 540 (pgr3-nx): MSAA can differ between handheld and docked: msaa_level_handheld / "
+                    "msaa_level_docked rule (their defaults are the single key's, so nothing changes for a config that "
+                    "sets none), except for a config that sets only msaa_level, which stays both modes'. false: only "
+                    "msaa_level, as before. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(msaa_level_handheld, 1, "Katamari/Graphics",
                      "Handheld mode: samples per pixel of the game's MSAA targets, 1 (off), 2 or 4 (the game's own). "
@@ -358,11 +357,6 @@ REXCVAR_DEFINE_INT32(msaa_level_handheld, 1, "Katamari/Graphics",
 REXCVAR_DEFINE_INT32(msaa_level_docked, 1, "Katamari/Graphics",
                      "TV mode (docked): samples per pixel of the game's MSAA targets, 1 (off), 2 or 4 (the game's own). "
                      "msaa_level's, for this mode; applied at once (the game menu's row)");
-REXCVAR_DEFINE_BOOL(banjo_renut_smaa_handheld, true, "Banjo/Enhancements",
-                    "Handheld mode: SMAA 1x on the game's 3D image (banjo_renut_smaa's, for this mode). Applied at once");
-REXCVAR_DEFINE_BOOL(banjo_renut_smaa_docked, true, "Banjo/Enhancements",
-                    "TV mode (docked): SMAA 1x on the game's 3D image (banjo_renut_smaa's, for this mode). Applied at "
-                    "once");
 REXCVAR_DEFINE_INT32(banjo_renut_portrait_msaa_samples, 0, "Banjo/Enhancements",
                      "NOT exact, the user's call (2026-10-21): the samples of the colour and depth targets of 128 x 128 "
                      "or less that the game makes with MSAA (the dialogue portrait's 96 x 96 box, 4x). 0 as the game; 2: "
@@ -415,25 +409,13 @@ REXCVAR_DEFINE_BOOL(dmc_deko3d_uam_rescue_40, false, "Banjo/Enhancements",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_renut_diag_null_ps, false, "Banjo/Diagnostics",
                     "Diagnostic (2026-10-20): the fur family's pixel shaders (tools/nullps_shaders.txt) discard at once, so the GPU profile shows their draws' vertex and rasterisation cost alone. The fur vanishes: a measurement, not a picture (configs/banjo_renut_diag_fur_vertex_only.toml)");
-// renut-ultimate (2026-11-12, port 118, the user's choice): on by default in the base. It acts only in a game whose
-// final composite pixel shader is in banjo_renut_smaa_after_ps (N&B's by default): a game that has not set its own runs
-// SMAA on no frame (the 10 s "SMAA ... frames" line says 0), and while SMAA is on the colour hand-over is off unless
-// sasrt_gpu_handover_with_smaa is on.
-REXCVAR_DEFINE_BOOL(banjo_renut_smaa, true, "Banjo/Enhancements",
-                    "SMAA 1x (2026-10-21, the user's request; Jimenez et al.'s SMAA, MIT: app/thirdparty/smaa): "
-                    "anti-aliasing of the game's 3D image right after its final composite (a draw with one of the pixel "
-                    "shaders of banjo_renut_smaa_after_ps), before the HUD is drawn over it, so the HUD and its text stay "
-                    "as they are. A copy and three full-screen passes at the target's size (luma edges, blending "
-                    "weights, neighbourhood blending; render/smaa.cpp); the in-run A/B target 19 measures its GPU time. "
-                    "It smooths the 3D image's edges: not the game's own picture. On by default in the base; a game "
-                    "lists its own composite in banjo_renut_smaa_after_ps, or SMAA runs on no frame");
 REXCVAR_DEFINE_INT32(banjo_renut_smaa_quality, 1, "Banjo/Enhancements",
-                     "banjo_renut_smaa's preset: 1 = SMAA's medium (8 search steps, no diagonal or corner detection), "
+                     "SMAA's preset: 1 = SMAA's medium (8 search steps, no diagonal or corner detection), "
                      "2 = high (16 search steps, diagonal search of 8, corner rounding 25: smoother diagonals, more GPU "
                      "time)")
     .range(1, 2);
 REXCVAR_DEFINE_DOUBLE(banjo_renut_smaa_threshold, 0.1, "Banjo/Enhancements",
-                      "banjo_renut_smaa's luma edge threshold (SMAA's presets: 0.15 low, 0.1 medium and high, 0.05 "
+                      "SMAA's luma edge threshold (SMAA's presets: 0.15 low, 0.1 medium and high, 0.05 "
                       "ultra): lower finds more edges (and softens more texture detail)");
 // Port 821 (tekken6-nx, 2026-12-06): Tekken's copy shader also copies into 1024x576 targets earlier in some frames (dialog
 // screens); only a draw into a target at least this wide (guest pixels) is the final composite.
@@ -463,7 +445,7 @@ REXCVAR_DEFINE_STRING(banjo_renut_ui_follow_ps, "", "Banjo/Enhancements",
                       "off. Katamari: 1A1FE07D0DD2A67A")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(banjo_renut_smaa_after_ps, "981A6A58F2ABFA42", "Banjo/Enhancements",
-                      "banjo_renut_smaa: pixel shaders (16-digit hex hashes, comma separated) whose draw is the frame's "
+                      "SMAA: pixel shaders (16-digit hex hashes, comma separated) whose draw is the frame's "
                       "final composite; SMAA runs on its target right after it, once a frame. N&B: 981A6A58F2ABFA42, "
                       "the bloom and depth-of-field composite before the HUD (emulator trace of 2026-10-21)");
 // ssasr-nx (2026-12-01, for 1.0.1; the user: "make SMAA apply to 3d menu elements which it currently doesn"): composites
@@ -473,7 +455,7 @@ REXCVAR_DEFINE_STRING(banjo_renut_smaa_after_ps, "981A6A58F2ABFA42", "Banjo/Enha
 // listed there would draw the menus at the race's resolution; listed here, SMAA alone runs after it (once a frame, before
 // the menu's 2D, as after the race's).
 REXCVAR_DEFINE_STRING(banjo_renut_smaa_also_after_ps, "", "Banjo/Enhancements",
-                      "banjo_renut_smaa: more pixel shaders (16-digit hex hashes, comma separated) whose draw is a "
+                      "SMAA: more pixel shaders (16-digit hex hashes, comma separated) whose draw is a "
                       "composite SMAA runs after (the menus' own), without counting the frame as gameplay as "
                       "banjo_renut_smaa_after_ps does (no internal resolution or HUD upscale). SSASR: D6F2FBF7B8B8BD8C");
 // banjo-nx (2026-10-21, internal resolution, the user's request; sa2-nx and Peggle 2 switch resolution by mode too).
@@ -580,7 +562,7 @@ REXCVAR_DEFINE_STRING(renut_aa_docked, "FXAA", "Renut",
                       "TV mode's (docked) anti-aliasing of the game's 3D image: Off, FXAA (the game's own pass, as on "
                       "the Xbox 360) or SMAA. Applied at once");
 REXCVAR_DEFINE_INT32(banjo_renut_diag_smaa_compare_s, 0, "Banjo/Diagnostics",
-                     "banjo_renut_smaa comparison pictures (2026-10-21): every N seconds the same frame's 3D image "
+                     "SMAA comparison pictures (2026-10-21): every N seconds the same frame's 3D image "
                      "before and after SMAA (the HUD not drawn yet) as capturas/smaa_NNN_off.tga and _on.tga next to "
                      "the NRO, at full size (0 = off; render/smaa.cpp)");
 // Port 164 (from fnxf_xiii, its note of 2026-11-05): backend/video.cpp detail::PieceDraws.
@@ -2189,13 +2171,10 @@ void StatsGameFrame() {
                 g_depth_resolve_skip[0].exchange(0, std::memory_order_relaxed),
                 g_depth_resolve_skip[1].exchange(0, std::memory_order_relaxed),
                 g_depth_resolve_skip[2].exchange(0, std::memory_order_relaxed));
-  // banjo-nx (2026-10-21): how many frames had SMAA (banjo_renut_smaa), against the game frames of the line above.
-  // Port 540: per mode when the per-mode keys rule (the line then names both modes' values and the mode now).
-  if (SmaaPerMode() ? (REXCVAR_GET(banjo_renut_smaa_handheld) || REXCVAR_GET(banjo_renut_smaa_docked))
-                    : REXCVAR_GET(banjo_renut_smaa))
-    REXLOG_INFO("[renut] SMAA (banjo_renut_smaa{}, handheld {}, docked {}, now {}; quality {}, threshold {:.3f}): {} frames",
-                SmaaPerMode() ? "_handheld / _docked" : "", SmaaPerMode() ? REXCVAR_GET(banjo_renut_smaa_handheld) : REXCVAR_GET(banjo_renut_smaa),
-                SmaaPerMode() ? REXCVAR_GET(banjo_renut_smaa_docked) : REXCVAR_GET(banjo_renut_smaa),
+  // banjo-nx (2026-10-21): how many frames had SMAA, against the game frames of the line above.
+  if (AaMode() == kAaSmaa)
+    REXLOG_INFO("[renut] SMAA (renut_aa_handheld {}, renut_aa_docked {}, now {}; quality {}, threshold {:.3f}): {} frames",
+                REXCVAR_GET(renut_aa_handheld), REXCVAR_GET(renut_aa_docked),
                 ConsoleModeDocked() ? "docked" : "handheld", SmaaQuality(), SmaaThreshold(),
                 g_smaa_runs.exchange(0, std::memory_order_relaxed));
   if (MsaaPerMode())
@@ -2498,21 +2477,13 @@ bool MsaaPerMode() {
   static const bool split = SplitKeys("msaa_level_handheld", "msaa_level_docked", "msaa_level");
   return split;
 }
-bool SmaaPerMode() {
-  static const bool split = SplitKeys("banjo_renut_smaa_handheld", "banjo_renut_smaa_docked", "banjo_renut_smaa");
-  return split;
-}
 // Port 540: the console's mode, read once a frame (surfaces.cpp's latch, which asks ConsoleDocked() for the resolution
 // anyway) so the per-draw SmaaOn() stays an atomic load: -1 before the first latch (then asked directly), 0 handheld,
 // 1 docked.
 static std::atomic<int32_t> g_mode_docked{-1};
-// pgr4-nx (2026-12-11): the anti-aliasing in use (renut_aa_handheld / _docked, or SMAA's keys where those are unset),
+// pgr4-nx (2026-12-11): the anti-aliasing in use (renut_aa_handheld / _docked),
 // worked out once a frame with the console's mode (its keys are strings, and SmaaOn is asked at every draw): -1 before.
 static std::atomic<int32_t> g_aa_mode{-1};
-static bool SmaaKeyFor(bool docked) {
-  return ::renut::gpu::PickByMode<bool>(SmaaPerMode(), SmaaPerMode() && docked, REXCVAR_GET(banjo_renut_smaa),
-                                        REXCVAR_GET(banjo_renut_smaa_handheld), REXCVAR_GET(banjo_renut_smaa_docked));
-}
 static bool SameText(const std::string &a, const char *b) {
   size_t i = 0;
   for (; i < a.size() && b[i]; ++i)
@@ -2649,14 +2620,6 @@ float MakoSharpness() {
 }
 float FxaaThreshold() { return float(REXCVAR_GET(renut_fxaa_threshold)); }
 float FxaaThresholdMin() { return float(REXCVAR_GET(renut_fxaa_threshold_min)); }
-// Unset renut_aa_* keys take SMAA's answer for their mode, so the game menu's rows show the mode in use.
-static void LatchAaKeys() {
-  for (const bool docked : {false, true}) {
-    const char *key = docked ? "renut_aa_docked" : "renut_aa_handheld";
-    if (rex::cvar::GetFlagByName(key).empty())
-      rex::cvar::SetFlagByName(key, SmaaKeyFor(docked) ? "SMAA" : "Off");
-  }
-}
 bool ConsoleModeDocked() {
   const int32_t m = g_mode_docked.load(std::memory_order_relaxed);
   return m >= 0 ? m != 0 : ::renut::gpu::ConsoleDocked();
@@ -3607,7 +3570,6 @@ void BeforeDeviceCreated() {
   renut::gpu::native::g_touch_compare = REXCVAR_GET(banjo_renut_touch_compare);  // banjo-nx (2026-10-26)
   renut::gpu::native::g_tags_apart = REXCVAR_GET(banjo_renut_tags_apart);
   renut::gpu::native::SyncSetterHot();  // pgr4-nx (2026-12-11, A/B 610): the setter line's copies
-  LatchAaKeys();  // pgr4-nx (2026-12-11): renut_aa_* shown as SMAA's keys say where unset
   LoadTagsNarrowMap();  // ssasr-nx (941eac99, N18; port 388)
   // The two rules outside the enhancement table (no master switch), stated once.
   REXLOG_INFO("[renut] banjo_renut_exact_streams {}; banjo_renut_keep_gpu_written {}{}; banjo_renut_memory_policy {}{}",

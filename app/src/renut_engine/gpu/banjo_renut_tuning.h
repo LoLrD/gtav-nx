@@ -716,12 +716,11 @@ float FsrFlat();
 bool FsrMaskedOn();
 float FxaaThreshold();
 float FxaaThresholdMin();
-// Port 540 (pgr3-nx): MSAA and SMAA per console mode. MsaaPerMode / SmaaPerMode: the per-mode keys (msaa_level_handheld /
-// _docked, banjo_renut_smaa_handheld / _docked) rule (decided once; false for a config that sets only msaa_level /
-// banjo_renut_smaa, or with renut_msaa_smaa_per_mode off); the game menu shows a row for each mode then.
+// Port 540 (pgr3-nx): MSAA per console mode. MsaaPerMode: the per-mode keys (msaa_level_handheld / _docked) rule (decided
+// once; false for a config that sets only msaa_level, or with renut_msaa_smaa_per_mode off); the game menu shows a row for
+// each mode then.
 // NoteConsoleMode: the console's mode as latched at this frame (render/surfaces.cpp), so SmaaOn stays a load.
 bool MsaaPerMode();
-bool SmaaPerMode();
 void NoteConsoleMode(bool docked);
 bool ConsoleModeDocked();  // that latched mode (asked directly before the first latch)
 int SmaaQuality();
