@@ -1,0 +1,513 @@
+# Siege: the task manager's threads level with the job pool (0x39) against below it (0x3A), the main thread at 0x38, 7 windows of 20 s
+# AB="heavy pool_jobs"; summary: tools/mac/siege_sets.py <run> --base top, [pool-waits] in renut.log
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+wait 0.96
+tp 229.5 -980.5 29.5 352
+wait 2.96
+cam 0 0
+settle 25
+vehicle SULTAN
+wait 1.97
+nodrag
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+cam 0 0
+wait 0.36
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+set gtav_thread_main_cores 5
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 58
+mark q01_top
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q01_top_end
+set gtav_thread_job_priority 57
+mark q02_jobs
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q02_jobs_end
+set gtav_thread_job_priority 58
+mark q03_top
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q03_top_end
+set gtav_thread_job_priority 57
+mark q04_jobs
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q04_jobs_end
+set gtav_thread_job_priority 58
+mark q05_top
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q05_top_end
+set gtav_thread_job_priority 57
+mark q06_jobs
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q06_jobs_end
+set gtav_thread_job_priority 58
+mark q07_top
+words 83DDDBE8
+wait 0.30
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+mark q07_top_end
+set gtav_thread_main_cores 0
+set gtav_thread_main_priority 57
+set gtav_thread_waited_priority 0
+quit

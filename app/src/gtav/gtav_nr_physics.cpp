@@ -1,6 +1,7 @@
 #include "gtav_nr_physics.h"
 
 #include "gtav_nr_physics_math.h"
+#include "gtav_race.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -12,7 +13,6 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
-#include <string>
 #include <vector>
 
 REXCVAR_DECLARE(bool, gtav_native_rewrites);
@@ -22,21 +22,17 @@ REXCVAR_DEFINE_BOOL(gtav_nr_physics_octree, true, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_nr_physics_box, true, "GTAV",
                     "Native walk of a quantized bounding volume tree with an oriented box or the boxes of a compound "
                     "body: the place of each part is worked out once a call");
-REXCVAR_DEFINE_BOOL(gtav_nr_physics_impulse, true, "GTAV",
-                    "Native propagation of an impulse through the joints of an articulated body, the running impulse "
-                    "kept in registers from joint to joint");
 REXCVAR_DEFINE_INT32(gtav_nr_physics_check, 0, "GTAV",
                      "Every Nth call of a native physics function also runs the original and compares the results "
                      "(0 = off)");
-REXCVAR_DEFINE_BOOL(gtav_nr_physics_impulse_time, false, "GTAV",
-                    "Diagnostics: the native impulse and the machine copy take turns every 0.4 s and one call in "
-                    "about 8, picked at random, is timed; [impulse-time] logs both means by the joints passed every 10 s");
 
 #if defined(__aarch64__)
 #define GTAV_PHYSICS_HOOK(NAME, HIGH, LOW) \
   REX_EXTERN(sub_##HIGH##LOW);             \
   static PPCFunc* const NAME = sub_##HIGH##LOW;
-GTAV_PHYSICS_HOOK(kImpulseHook, 833F, 0D00)
+GTAV_PHYSICS_HOOK(kOctreeNextHook, 833D, 1CF0)
+GTAV_PHYSICS_HOOK(kOctreeFirstHook, 833D, 2A28)
+GTAV_PHYSICS_HOOK(kBoxHook, 833C, 35C8)
 #undef GTAV_PHYSICS_HOOK
 
 namespace gtav::physics {
@@ -723,152 +719,6 @@ bool SweepBox(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-struct Push {
-  V turn, move;
-};
-
-inline Push LoadPush(const uint8_t* p) { return {LoadV(p), LoadV(p + 16)}; }
-
-inline void StorePush(uint8_t* p, const Push& v) {
-  StoreV(p, v.turn);
-  StoreV(p + 16, v.move);
-}
-
-inline Push Sum(const Push& a, const Push& b) { return {vaddq_f32(a.turn, b.turn), vaddq_f32(a.move, b.move)}; }
-
-inline Mask Numbers(const Push& p) { return vandq_u32(vceqq_f32(p.turn, p.turn), vceqq_f32(p.move, p.move)); }
-
-inline V Word(const uint8_t* p) { return SplatBits(Get(p)); }
-
-struct Chain {
-  uint8_t* base;
-  const uint8_t* body;
-  const uint8_t* parents;
-
-  uint32_t Slot(uint32_t array, int32_t link) const { return Get(body + array) + uint32_t(link) * 32; }
-  uint32_t Joint(int32_t link) const { return Get(body + (link + 24) * 4); }
-};
-
-template <uint32_t Table>
-inline Push Through(const uint8_t* joint, uint8_t kind, Push p) {
-  if (kind == 1) {
-    const V arm = LoadV(joint + 640), arm1 = Yzxw(arm), arm2 = Zxyw(arm);
-    p.move = Nmsub(arm1, Zxyw(p.turn), Fma(Yzxw(p.turn), arm2, p.move));
-    const uint8_t* const own = joint + (Table == 0 ? 544 : 592);
-    const uint8_t* const other = joint + (Table == 0 ? 448 : 496);
-    const V turned = Rows3(p.turn, LoadV(own), LoadV(own + 16), LoadV(own + 32));
-    const V moved = Rows3(p.move, LoadV(other), LoadV(other + 16), LoadV(other + 32));
-    p.turn = vsubq_f32(p.turn, vaddq_f32(moved, turned));
-    p.move = Nmsub(Yzxw(p.turn), arm2, Fma(arm1, Zxyw(p.turn), p.move));
-    return p;
-  }
-  const uint8_t* const table = joint + (Table == 0 ? 448 : 416);
-  const V along = vaddq_f32(Dot3(LoadV(table), p.move), Dot3(LoadV(table + 16), p.turn));
-  const V loss = vsubq_f32(Splat(0.0f), vmulq_f32(along, Word(joint + (Table == 0 ? 484 : 480))));
-  if (kind == 0) p.turn = Fma(LoadV(joint + 384), loss, p.turn);
-  p.move = Fma(LoadV(joint + 400), loss, p.move);
-  return p;
-}
-
-inline uint8_t KindOf(uint8_t* base, const uint8_t* joint) { return Host(base, Get(joint + 16))[13]; }
-
-struct Route {
-  int32_t from, to;
-  uint64_t name;
-
-  bool Clamp(const Chain& c) {
-    const int32_t last = int32_t(c.parents[116]) - 1;
-    if (from > last || to > last) {
-      from = std::min(from, last);
-      if (to > last) {
-        to = last;
-        name = uint64_t(int64_t(last));
-      }
-    }
-    return to != -1;
-  }
-};
-
-template <class Up>
-bool Climb(const Chain& c, Route& r, std::array<int32_t, 128>& path, uint32_t& n, Up up) {
-  n = 0;
-  while (r.to != r.from) {
-    if (r.to > r.from) {
-      const uint32_t parent = Get(c.parents + (r.to + 1) * 4);
-      if (!up(r.to, int32_t(parent))) return false;
-      r.to = int32_t(parent);
-      r.name = parent;
-    } else {
-      path[n++] = r.from;
-      r.from = int32_t(Get(c.parents + (r.from + 1) * 4));
-    }
-  }
-  return true;
-}
-
-bool PropagateThrough(PPCContext& ctx, uint8_t* base) {
-  const uint8_t* const body = Host(base, ctx.r3.u32);
-  const Chain c{base, body, Host(base, Get(body))};
-  Route r{ctx.r4.s32, ctx.r5.s32, ctx.r5.u64};
-  if (!r.Clamp(c)) {
-    ctx.r3.u64 = ~uint64_t(0);
-    return true;
-  }
-  ctx.fpscr.enableFlushMode();
-  const int32_t start = r.from;
-  std::array<int32_t, 128> path;
-  uint32_t n;
-  const bool climbed = Climb(c, r, path, n, [&](int32_t link, int32_t parent) {
-    const uint32_t own = c.Slot(196, link), at = c.Joint(link);
-    uint8_t* const joint = Host(base, at);
-    const Push p = Through<0>(joint, KindOf(base, joint), LoadPush(Host(base, own)));
-    const uint32_t places[3] = {at + 32, c.Slot(188, parent), c.Slot(196, parent)};
-    Push sums[3];
-    Mask numbers = vdupq_n_u32(~0u);
-    for (uint32_t i = 0; i < 3; ++i) {
-      sums[i] = Sum(LoadPush(Host(base, places[i])), p);
-      numbers = vandq_u32(numbers, Numbers(sums[i]));
-    }
-    if (!vminvq_u32(numbers)) [[unlikely]] return false;
-    for (uint32_t i = 0; i < 3; ++i) {
-      StorePush(Host(base, places[i]), sums[i]);
-      banjo::hot::Card(base, places[i], 32);
-    }
-    StorePush(Host(base, own), {Splat(0.0f), Splat(0.0f)});
-    banjo::hot::Card(base, own, 32);
-    return true;
-  });
-  ctx.r4.s64 = start;
-  ctx.r5.u64 = r.name;
-  if (!climbed) return false;
-  if (n) {
-    const uint32_t totals = Get(body + 188);
-    std::array<Push, 128> sums;
-    Push sum = LoadPush(Host(base, totals + uint32_t(r.to) * 32));
-    const Push first = sum;
-    Mask numbers = vdupq_n_u32(~0u);
-    for (uint32_t i = n; i-- > 0;) {
-      const uint8_t* const joint = Host(base, c.Joint(path[i]));
-      const Push seen = LoadPush(joint + 32);
-      const Push p = Through<1>(joint, KindOf(base, joint),
-                                {vsubq_f32(sum.turn, seen.turn), vsubq_f32(sum.move, seen.move)});
-      sum = Sum(LoadPush(Host(base, totals + uint32_t(path[i]) * 32)), p);
-      sums[i] = sum;
-      numbers = vandq_u32(numbers, Numbers(sum));
-    }
-    if (!vminvq_u32(numbers)) [[unlikely]] return false;
-    for (uint32_t i = n; i-- > 0;) {
-      const uint32_t at = c.Joint(path[i]) + 32, own = totals + uint32_t(path[i]) * 32;
-      StorePush(Host(base, at), i + 1 == n ? first : sums[i + 1]);
-      banjo::hot::Card(base, at, 32);
-      StorePush(Host(base, own), sums[i]);
-      banjo::hot::Card(base, own, 32);
-    }
-  }
-  ctx.r3.u64 = r.name;
-  return true;
-}
-
 [[gnu::noinline]] bool CheckCursor(Tally& t, PPCContext& ctx, uint8_t* base, Native native, PPCFunc* original) {
   constexpr uint32_t kCursor = 176;
   uint8_t* const it = Host(base, ctx.r4.u32);
@@ -881,164 +731,6 @@ bool PropagateThrough(PPCContext& ctx, uint8_t* base) {
   std::memcpy(it, before, kCursor);
   original(ctx, base);
   Judge(t, mine.r3.u64 == ctx.r3.u64 && std::memcmp(after, it, kCursor) == 0, ctx, mine.r3.u64, "cursor");
-  return true;
-}
-
-[[gnu::noinline]] bool CheckImpulse(Tally& t, PPCContext& ctx, uint8_t* base) {
-  const uint8_t* const body = Host(base, ctx.r3.u32);
-  const Chain c{base, body, Host(base, Get(body))};
-  Route r{ctx.r4.s32, ctx.r5.s32, ctx.r5.u64};
-  std::vector<uint8_t*> touched;
-  if (r.Clamp(c)) {
-    std::array<int32_t, 128> path;
-    uint32_t n;
-    Climb(c, r, path, n, [&](int32_t link, int32_t parent) {
-      for (const uint32_t a : {c.Joint(link) + 32, c.Slot(188, parent), c.Slot(196, parent), c.Slot(196, link)})
-        touched.push_back(Host(base, a));
-      return true;
-    });
-    while (n) {
-      const int32_t link = path[--n];
-      for (const uint32_t a : {c.Joint(link) + 32, c.Slot(188, link)}) touched.push_back(Host(base, a));
-    }
-  }
-  const auto save = [&] {
-    std::vector<uint8_t> v;
-    for (const uint8_t* p : touched) v.insert(v.end(), p, p + 32);
-    return v;
-  };
-  const std::vector<uint8_t> before = save();
-  PPCContext mine = ctx;
-  const bool ran = PropagateThrough(mine, base);
-  ctx.fpscr.csr = mine.fpscr.csr;
-  const std::vector<uint8_t> after = save();
-  for (size_t i = 0; i < touched.size(); ++i) std::memcpy(touched[i], before.data() + 32 * i, 32);
-  if (!ran) return false;
-  kPropagateImpulse(ctx, base);
-  Judge(t, mine.r3.u64 == ctx.r3.u64 && save() == after, ctx, mine.r3.u64, "impulses");
-  return true;
-}
-
-uint32_t CountJoints(uint8_t* base, uint32_t body, Route r) {
-  const uint8_t* const at = Host(base, body);
-  const Chain c{base, at, Host(base, Get(at))};
-  if (!r.Clamp(c)) return 0;
-  std::array<int32_t, 128> path;
-  uint32_t down, up = 0;
-  Climb(c, r, path, down, [&](int32_t, int32_t) {
-    ++up;
-    return true;
-  });
-  return up + down;
-}
-
-enum Way : uint32_t { kNobody, kCopy, kNative, kEmpty, kWays };
-
-constexpr uint32_t kLengths = 10;
-constexpr uint32_t kTurnBits = 23;
-
-struct Timed {
-  std::atomic<uint64_t> calls{0}, ticks{0};
-};
-
-Timed g_timed[kWays][kLengths];
-std::atomic<uint64_t> g_timed_dropped{0}, g_timed_given_up{0}, g_timed_logged{0};
-
-inline uint64_t Ticks() {
-  uint64_t t;
-#if defined(__SWITCH__)
-  asm volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(t) : : "memory");
-#else
-  asm volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(t) : : "memory");
-#endif
-  return t;
-}
-
-inline uint64_t TicksPerSecond() {
-  uint64_t f;
-  asm volatile("mrs %0, cntfrq_el0" : "=r"(f));
-  return f;
-}
-
-void LogTimed(uint64_t now, uint64_t second) {
-  uint64_t last = g_timed_logged.load(std::memory_order_relaxed);
-  if (now - last < 10 * second || !g_timed_logged.compare_exchange_strong(last, now, std::memory_order_relaxed)) return;
-  const auto mean = [&](Way way, uint32_t length) {
-    const uint64_t n = g_timed[way][length].calls.load(std::memory_order_relaxed);
-    return n ? double(g_timed[way][length].ticks.load(std::memory_order_relaxed)) * 1e9 / double(second) / double(n) : 0.0;
-  };
-  const double empty = mean(kEmpty, 0);
-  struct Sum {
-    double calls = 0, copy = 0, native = 0;
-    std::string Text() const {
-      return calls ? fmt::format("the copy {:.1f} ns, the native {:.1f} ns ({:+.1f} %), {:.0f} calls", copy / calls, native / calls,
-                                 100 * (native / copy - 1), calls)
-                   : std::string("none");
-    }
-  } all, moving;
-  std::string lengths;
-  for (uint32_t i = 0; i < kLengths; ++i) {
-    const uint64_t c = g_timed[kCopy][i].calls.load(std::memory_order_relaxed);
-    const uint64_t n = g_timed[kNative][i].calls.load(std::memory_order_relaxed);
-    if (!c || !n) continue;
-    const double both = double(c + n), of_copy = mean(kCopy, i) - empty, of_native = mean(kNative, i) - empty;
-    for (Sum* sum : {&all, &moving}) {
-      if (sum == &moving && !i) continue;
-      sum->calls += both;
-      sum->copy += both * of_copy;
-      sum->native += both * of_native;
-    }
-    lengths += fmt::format("; {} joints: {} calls {:.0f} ns, {} calls {:.0f} ns", i, c, of_copy, n, of_native);
-  }
-  if (!empty) return;
-  REXLOG_INFO("[impulse-time] with joints: {}; every call: {}; left out: {} interrupted, {} the native gave to the copy; {:.1f} ns "
-              "of the timer itself taken off{}",
-              moving.Text(), all.Text(), g_timed_dropped.load(std::memory_order_relaxed),
-              g_timed_given_up.load(std::memory_order_relaxed), empty, lengths);
-}
-
-[[gnu::noinline]] bool TimeImpulse(PPCContext& ctx, uint8_t* base) {
-  static thread_local Way inside = kNobody, way = kCopy;
-  static thread_local uint32_t left = 1, random = 1;
-  static thread_local bool gave_up = false;
-  if (inside == kEmpty) return true;
-  if (inside == kCopy) return false;
-  if (inside == kNative) {
-    gave_up = !PropagateThrough(ctx, base);
-    return !gave_up;
-  }
-  if (--left) return way == kNative && PropagateThrough(ctx, base);
-  random = random * 1664525 + 1013904223;
-  left = 1 + (random >> 28);
-  static const uint64_t second = TicksPerSecond();
-  const uint64_t now = Ticks();
-  way = (now >> kTurnBits) & 1 ? kNative : kCopy;
-  const auto time = [&](Way what) {
-    inside = what;
-    const uint64_t from = Ticks();
-    kImpulseHook(ctx, base);
-    const uint64_t took = Ticks() - from;
-    inside = kNobody;
-    return took;
-  };
-  const auto keep = [&](Way what, uint32_t length, uint64_t took) {
-    if (took > second / 50000) {
-      g_timed_dropped.fetch_add(1, std::memory_order_relaxed);
-      return;
-    }
-    g_timed[what][length].calls.fetch_add(1, std::memory_order_relaxed);
-    g_timed[what][length].ticks.fetch_add(took, std::memory_order_relaxed);
-  };
-  const uint32_t body = ctx.r3.u32;
-  const Route route{ctx.r4.s32, ctx.r5.s32, ctx.r5.u64};
-  keep(kEmpty, 0, time(kEmpty));
-  gave_up = false;
-  const uint64_t took = time(way);
-  if (gave_up)
-    g_timed_given_up.fetch_add(1, std::memory_order_relaxed);
-  else
-    keep(way, std::min(CountJoints(base, body, route), kLengths - 1), took);
-  LogTimed(now, second);
   return true;
 }
 
@@ -1091,6 +783,10 @@ bool OctreeNext(PPCContext& ctx, uint8_t* base) {
   static Tally tally{"octree next"};
   if (!On(REXCVAR_GET(gtav_nr_physics_octree))) return false;
   if (Due()) [[unlikely]] return CheckCursor(tally, ctx, base, Iterate<false>, kOctreeNext);
+  if (REXCVAR_GET(gtav_nr_race)) [[unlikely]] {
+    static Race race{"octree next", "the copy", Race::kWall};
+    return race.Run(ctx, base, kOctreeNextHook, Iterate<false>);
+  }
   return Iterate<false>(ctx, base);
 }
 
@@ -1098,6 +794,10 @@ bool OctreeFirst(PPCContext& ctx, uint8_t* base) {
   static Tally tally{"octree first"};
   if (!On(REXCVAR_GET(gtav_nr_physics_octree))) return false;
   if (Due()) [[unlikely]] return CheckCursor(tally, ctx, base, Iterate<true>, kOctreeFirst);
+  if (REXCVAR_GET(gtav_nr_race)) [[unlikely]] {
+    static Race race{"octree first", "the copy", Race::kWall};
+    return race.Run(ctx, base, kOctreeFirstHook, Iterate<true>);
+  }
   return Iterate<true>(ctx, base);
 }
 
@@ -1107,6 +807,10 @@ bool BoxAgainstTree(PPCContext& ctx, uint8_t* base) {
   static Tally tally{"box against tree"};
   if (Due()) [[unlikely]] return CheckBox(tally, ctx, base);
 #endif
+  if (REXCVAR_GET(gtav_nr_race)) [[unlikely]] {
+    static Race race{"box against tree", "the copy", Race::kThread};
+    return race.Run(ctx, base, kBoxHook, SweepBox);
+  }
   return SweepBox(ctx, base);
 }
 
@@ -1126,14 +830,6 @@ bool SeeLeaf([[maybe_unused]] PPCContext& ctx, [[maybe_unused]] uint8_t* base) {
   return false;
 }
 
-bool PropagateImpulse(PPCContext& ctx, uint8_t* base) {
-  static Tally tally{"impulse"};
-  if (!On(REXCVAR_GET(gtav_nr_physics_impulse))) return false;
-  if (REXCVAR_GET(gtav_nr_physics_impulse_time)) [[unlikely]] return TimeImpulse(ctx, base);
-  if (Due()) [[unlikely]] return CheckImpulse(tally, ctx, base);
-  return PropagateThrough(ctx, base);
-}
-
 }  // namespace gtav::physics
 #else
 namespace gtav::physics {
@@ -1142,7 +838,6 @@ bool OctreeNext(PPCContext&, uint8_t*) { return false; }
 bool OctreeFirst(PPCContext&, uint8_t*) { return false; }
 bool BoxAgainstTree(PPCContext&, uint8_t*) { return false; }
 bool SeeLeaf(PPCContext&, uint8_t*) { return false; }
-bool PropagateImpulse(PPCContext&, uint8_t*) { return false; }
 
 }  // namespace gtav::physics
 #endif

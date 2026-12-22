@@ -51,8 +51,6 @@ inline V Fnms(V a, V b, V c) {
 #endif
 }
 
-inline V Nmsub(V a, V b, V c) { return vnegq_f32(Fma(a, b, vnegq_f32(c))); }
-
 inline V Reciprocal(V x) {
 #if defined(REX_VMX_FAST_ESTIMATES)
   V e = vrecpeq_f32(x);
@@ -75,16 +73,6 @@ inline V Dot3(V a, V b) {
   return vdupq_lane_f32(vpadd_f32(sums, sums), 0);
 }
 
-inline V Yzxw(V v) {
-  static constexpr uint8_t kOrder[16] = {4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 12, 13, 14, 15};
-  return vreinterpretq_f32_u8(vqtbl1q_u8(vreinterpretq_u8_f32(v), vld1q_u8(kOrder)));
-}
-
-inline V Zxyw(V v) {
-  static constexpr uint8_t kOrder[16] = {8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15};
-  return vreinterpretq_f32_u8(vqtbl1q_u8(vreinterpretq_u8_f32(v), vld1q_u8(kOrder)));
-}
-
 inline V SumSquares(const V3& d) {
   return vaddq_f32(vmulq_f32(d.z, d.z), vaddq_f32(vmulq_f32(d.x, d.x), vmulq_f32(d.y, d.y)));
 }
@@ -96,12 +84,6 @@ inline V4 Transpose(V a, V b, V c, V d) {
   const float64x2_t r = vreinterpretq_f64_f32(vtrn1q_f32(c, d)), s = vreinterpretq_f64_f32(vtrn2q_f32(c, d));
   return {vreinterpretq_f32_f64(vtrn1q_f64(p, r)), vreinterpretq_f32_f64(vtrn1q_f64(q, s)),
           vreinterpretq_f32_f64(vtrn2q_f64(p, r)), vreinterpretq_f32_f64(vtrn2q_f64(q, s))};
-}
-
-inline V Rows3(V v, V a, V b, V c) {
-  const V p = vmulq_f32(v, b);
-  const V4 t = Transpose(vmulq_f32(v, a), p, vmulq_f32(v, c), p);
-  return vaddq_f32(vaddq_f32(vdupq_n_f32(0.0f), t.z), vaddq_f32(t.y, t.x));
 }
 
 inline uint32_t LaneBits(Mask m) {

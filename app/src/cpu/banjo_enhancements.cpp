@@ -236,12 +236,12 @@ REXCVAR_DEFINE_STRING(switch_profile_stacks_thread, "", "Banjo/Enhancements",
                       "empty: from all in turn. A diagnostic")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(switch_profile_preemption, false, "Banjo/Enhancements",
-                    "Switch: with switch_profile_stacks_thread, rex_profile.log also gets each thread's time by core and the time "
-                    "taken from the sampled thread inside its code, by the thread that took it, a diagnostic")
+                    "Switch: with switch_profile_stacks_thread, rex_profile.log also gets the time taken from the sampled thread "
+                    "inside its code, the sampler's own pauses left out, a diagnostic")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(switch_frame_log, false, "Banjo/Enhancements",
                     "Switch: rex_frames.log gets the frames around the two slowest seconds of every report: each thread's time, the "
-                    "cores' time without our threads, who took the main thread's core (with switch_profile_preemption), sounds, XMA "
+                    "idle time of each core, the time taken from the main thread (with switch_profile_preemption), sounds, XMA "
                     "decoding and active bodies, a diagnostic")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // ssasr-nx (2026-11-27, loads batch M1: L30 with L28, L48, L78): read by name by the SDK's sampler too.
