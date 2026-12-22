@@ -21,6 +21,11 @@ cd "$BUILD"
 export DYLD_LIBRARY_PATH="$BUILD/vulkan/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 export VK_DRIVER_FILES="$BUILD/vulkan/share/vulkan/icd.d/MoltenVK_icd.json"
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+if [ "${SWITCH_SETTINGS:-1}" = 1 ]; then
+  while IFS= read -r -d '' setting; do
+    export "$setting"
+  done < <(python3 "$ROOT/tools/mac/switch_env.py")
+fi
 ./gtav "--log_file=$RUN/$NAME.log" --audio_mute=true --headless=true --fullscreen=false \
   "--window_hidden=${WINDOW_HIDDEN:-true}" "--game_data_root=$DATA/game" \
   "--update_data_root=$DATA/update" "--user_data_root=$DATA/user" --log_file_writer=false \
