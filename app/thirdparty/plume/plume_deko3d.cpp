@@ -1568,6 +1568,34 @@ namespace plume {
         return freed;
     }
 
+    void Deko3DDevice::releaseTargetCacheToFitLocked(uint64_t size) {
+        if (targetCache.empty())
+            return;
+        size_t count = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_regionMutex);
+            if (!g_regionOn || !g_region.high)
+                return;
+            std::vector<std::pair<uintptr_t, uint64_t>> blocks;
+            blocks.reserve(targetCache.size());
+            for (const CachedBlock &c : targetCache) {
+                const auto it = g_regionBlocks.find(c.block);
+                blocks.push_back(it != g_regionBlocks.end() ? it->second : std::pair<uintptr_t, uint64_t>{});
+            }
+            count = g_region.releasesToFit(alignUp64(size, kRegionGrain), blocks);
+        }
+        if (!count)
+            return;
+        for (size_t i = 0; i < count; i++) {
+            destroyBlock(targetCache[i].block);
+            targetCacheBytes -= targetCache[i].size;
+        }
+        targetCache.erase(targetCache.begin(), targetCache.begin() + count);
+        g_targetCacheReleased.fetch_add(count, std::memory_order_relaxed);
+        g_targetCacheBytesNow.store(targetCacheBytes, std::memory_order_relaxed);
+        g_targetCacheBlocks.store(uint32_t(targetCache.size()), std::memory_order_relaxed);
+    }
+
     Deko3DDevice::Deko3DDevice() { g_imageDevice = this; }
 
     uint64_t Deko3DReleaseEmptyImageChunks() {  // sasrt-nx (2026-11-09; port 58): plume_deko3d.h
@@ -1867,6 +1895,10 @@ namespace plume {
         // banjo-nx (2026-10-28, h10): the GPU region first (see g_region); this storage is zeroed here.
         if (g_regionOn && m.size >= kRegionMinBlock) {
             const uint64_t span = alignUp64(m.size, kRegionGrain);
+            if (!t_inImageAlloc && g_targetCacheBlocks.load(std::memory_order_relaxed)) {
+                std::lock_guard<std::mutex> heap(heapMutex);
+                releaseTargetCacheToFitLocked(span);
+            }
             uintptr_t at = 0, startedAt = 0;
             uint32_t growths = 0;
             bool grew = false;
@@ -2171,6 +2203,10 @@ namespace plume {
             DkMemBlock block = nullptr;
             const uint64_t t0 = armGetSystemTick();
             if (!heapRoomShort() && g_imageSpare.load(std::memory_order_relaxed)) {
+                if (g_targetCacheBlocks.load(std::memory_order_relaxed)) {
+                    std::lock_guard<std::mutex> heap(heapMutex);
+                    releaseTargetCacheToFitLocked(ImageChunkSize);
+                }
                 t_inImageAlloc = true;  // no empty chunks given back to make a spare one
                 block = makeBlock(ImageChunkSize, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "image heap chunk (ahead)");
                 t_inImageAlloc = false;
@@ -2255,8 +2291,10 @@ namespace plume {
             if (block)
                 own = cachedSize;
             t_inImageAlloc = true;
-            if (!block)
+            if (!block) {
+                releaseTargetCacheToFitLocked(own);
                 block = makeBlock(own, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "render target (own chunk)");
+            }
             if (!block) {
                 releaseEmptyChunksLocked();
                 block = makeBlock(own, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "render target (own chunk)");
@@ -2361,6 +2399,7 @@ namespace plume {
                 uint32_t chunkSize = std::max(ImageChunkSize, alignUp(size + alignment, DK_MEMBLOCK_ALIGNMENT));
                 Chunk c;
                 const uint64_t made_at = armGetSystemTick();  // blur-nx (2026-11-18): how long this thread waited
+                releaseTargetCacheToFitLocked(chunkSize);
                 t_inImageAlloc = true;  // banjo-nx (2026-10-28): makeBlock leaves the image heap to this thread
                 c.block = makeBlock(chunkSize, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "image heap chunk");
                 // banjo-nx (2026-10-28, the console's OOM): the empty chunks back, then the image's own size.

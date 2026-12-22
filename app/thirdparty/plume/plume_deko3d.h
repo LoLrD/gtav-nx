@@ -882,6 +882,7 @@ namespace plume {
         void cacheTargetBlockLocked(DkMemBlock block, uint32_t size);
         DkMemBlock takeCachedTargetBlockLocked(uint32_t size, uint32_t &blockSize);
         uint64_t releaseTargetCacheLocked();
+        void releaseTargetCacheToFitLocked(uint64_t size);
 
         // Shader code: blocks, bump allocated.
         std::mutex codeMutex;

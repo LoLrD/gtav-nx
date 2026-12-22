@@ -6,10 +6,13 @@
 // Build: clang++ -std=c++20 -O1 -I app/thirdparty/plume tools/test_gpu_region.cpp -o test_gpu_region.exe
 #include "plume_deko3d_region.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <random>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -141,6 +144,72 @@ void Run(uint64_t seed, int steps) {
                 r.growths, r.givebacks, (unsigned long long)(r.givenBack >> 20));
 }
 
+void RunCache(uint64_t seed, int steps) {
+    std::mt19937_64 rng(seed);
+    Heap heap;
+    plume::GpuRegionRanges r;
+    r.low = r.high = heap.end;
+    std::map<uintptr_t, uint64_t> blocks;
+    std::vector<std::pair<uintptr_t, uint64_t>> cache;
+    uint64_t releases = 0, kept = 0;
+    const auto lower = [&](uintptr_t n) {
+        if (n < heap.brk + kSlack)
+            return false;
+        heap.end = n;
+        return true;
+    };
+    const auto raise = [&](uintptr_t n) {
+        heap.end = n;
+        return true;
+    };
+    for (int i = 0; i < steps; ++i) {
+        const int op = int(rng() % 100);
+        if (op < 50 || blocks.size() == cache.size()) {
+            const uint64_t size = RandomSize(rng);
+            const size_t count = r.releasesToFit(size, cache);
+            CHECK(count <= cache.size(), "more releases than cached blocks");
+            const bool fitted = r.largestFree() >= size;
+            CHECK(!fitted || count == 0, "a release though a free range fits");
+            plume::GpuRegionRanges after;
+            after.free = r.free;
+            for (size_t k = 0; k < cache.size(); ++k) {
+                CHECK(k >= count || after.largestFree() < size, "more blocks released than needed");
+                after.insert(cache[k].first, cache[k].second);
+                CHECK(k + 1 != count || after.largestFree() >= size, "no room after the releases");
+            }
+            CHECK(count || fitted || after.largestFree() < size, "room in the cache not found");
+            for (size_t k = 0; k < count; ++k) {
+                r.release(cache[k].first, cache[k].second, UINT64_MAX, kKeep, kStep, raise);
+                blocks.erase(cache[k].first);
+            }
+            cache.erase(cache.begin(), cache.begin() + long(count));
+            releases += count;
+            kept += !count && !fitted && !cache.empty();
+            const uint32_t growths = r.growths;
+            const uintptr_t at = r.alloc(size, kStep, lower);
+            CHECK(!count || (at && r.growths == growths), "the region grew though the releases made room");
+            if (at)
+                blocks.emplace(at, size);
+        } else {
+            auto it = blocks.begin();
+            std::advance(it, rng() % blocks.size());
+            const auto same = [&](const auto &c) { return c.first == it->first; };
+            if (std::find_if(cache.begin(), cache.end(), same) != cache.end())
+                continue;
+            if (it->second <= (17ull << 20) && op < 80) {
+                cache.push_back(*it);
+            } else {
+                r.release(it->first, it->second, kGiveBackAt, kKeep, kStep, raise);
+                blocks.erase(it);
+            }
+        }
+        Check(r, blocks, heap);
+    }
+    std::printf("cache seed %llu: %llu blocks released to fit, the cache kept %llu times; region %llu MB\n",
+                (unsigned long long)seed, (unsigned long long)releases, (unsigned long long)kept,
+                (unsigned long long)((r.high - r.low) >> 20));
+}
+
 }  // namespace
 
 int main() {
@@ -164,6 +233,8 @@ int main() {
     }
     for (uint64_t seed = 1; seed <= 40; ++seed)
         Run(seed, 20000);
+    for (uint64_t seed = 1; seed <= 10; ++seed)
+        RunCache(seed, 5000);
     std::printf(failures ? "FAILED (%d)\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
