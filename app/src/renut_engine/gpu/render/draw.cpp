@@ -24640,6 +24640,89 @@ void EdramStencilFromColourLocked(const Targets &t) {
 #endif
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_skip_empty_light_tiles, true, "GTAV/Renut",
+                    "GTA V lights the screen with eight passes over the same 80x45 tiles, and each vertex shader keeps "
+                    "only its own class of tile. The tile classes are made here with every tile on the per-pixel shadow "
+                    "path (tools/gtav_tile_penumbra_all.py, tools/gtav_tile_sky_all.py), so the other classes hold no "
+                    "tile: their passes are not drawn. Same pixels. false: drawn, every tile dropped by the vertex shader");
+
+namespace {
+constexpr u32 kFullScreenVertices = 3;
+constexpr u32 kLightTileVertices = 80 * 45 * 3;
+constexpr float kLightTilePenumbraMin = 0.0625f;
+constexpr float kLightTileShadowMin = 64.0f;
+constexpr uint64_t kPsLightTileClasses = 0xD258EBE32001470Cull;
+
+uint64_t g_light_tile_classes_frame = ~0ull;
+
+struct LeftOutDraws {
+  uint64_t light_tiles = 0;
+} g_left_out;
+
+[[gnu::noinline]] void LeftOutReport() {
+  static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next)
+    return;
+  next = now + std::chrono::seconds(10);
+  RGPU_INFO("[gtav] left out so far: {} empty light tile passes (gtav_renut_skip_empty_light_tiles)",
+            g_left_out.light_tiles);
+}
+
+float ShaderLiteralW(const ShaderRecord &r, u32 reg) {
+  for (u32 i = 0; r.entry && i < r.entry->literalCount; ++i) {
+    const ShaderLiteral &l = g_activeShaderLiterals[r.entry->literalOffset + i];
+    if (l.reg == reg)
+      return std::bit_cast<float>(l.value[3]);
+  }
+  return std::numeric_limits<float>::infinity();
+}
+
+bool LightTileClassEmpty(const ShaderRecord &vs, const FloatConstants &constants) {
+  constexpr u32 kShadowLimitRegister = 244, kSpecularLimitRegister = 251;
+  switch (vs.hash) {
+  case 0x9D95AFE4876F2BE0ull:
+  case 0x7D6BD6B042813091ull:
+  case 0x383EE75A1F46908Bull:
+  case 0x18F44A3BF66CD106ull:
+    return true;
+  case 0x7D3F00F238DD2FF5ull:
+  case 0x84F8C01D21FEE8F2ull:
+    return ShaderLiteralW(vs, kSpecularLimitRegister) < kLightTilePenumbraMin;
+  case 0xE43FC991314379AEull: {
+    u32 word;
+    std::memcpy(&word, constants.Register(kShadowLimitRegister), sizeof(word));
+    return std::bit_cast<float>(__builtin_bswap32(word)) <= kLightTileShadowMin;
+  }
+  default:
+    return false;
+  }
+}
+
+bool LeaveOutRectDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
+  if (call.primitive != kRectangleList || call.indexed || native::g_occlusion_query_open)
+    return false;
+  const GuestDevice device(device_state);
+  if (!device.valid())
+    return false;
+  if (call.count == kFullScreenVertices) {
+    const ShaderRecord *ps = FindShaderLocked(device.U32(d3d::kDeviceOffsetPixelShader), RecordKind::PixelShader);
+    if (ps && ps->hash == kPsLightTileClasses)
+      g_light_tile_classes_frame = TextureFrameLocked();
+    return false;
+  }
+  if (call.count != kLightTileVertices || g_light_tile_classes_frame != TextureFrameLocked() ||
+      !REXCVAR_GET(gtav_renut_skip_empty_light_tiles) || !REXCVAR_GET(gtav_renut_resolve_vertex_fetch))
+    return false;
+  const ShaderRecord *vs = FindShaderLocked(device.U32(d3d::kDeviceOffsetVertexShader), RecordKind::VertexShader);
+  if (!vs || !LightTileClassEmpty(*vs, DrawFloatConstants(device_state, replay, false)))
+    return false;
+  ++g_left_out.light_tiles;
+  LeftOutReport();
+  return true;
+}
+}  // namespace
+
 bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kDrawState);  // blur-nx (2026-11-17)
   if (TileTwinsDiagOn()) [[unlikely]]  // banjo-nx (2026-11-23): before the fast path, every draw
@@ -24672,6 +24755,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       return true;
     }
   }
+  if (LeaveOutRectDrawLocked(device_state, call, replay)) [[unlikely]]
+    return true;
   static const size_t split_chunks = [] {
     const int mb = banjo::renut_gpu::SplitFrameMb();
     return mb > 0 && IsDeko3DSw() ? std::max<size_t>(size_t(mb) / 16, 1) : ~size_t(0);
