@@ -559,6 +559,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_scene_lists.cpp
     src/gtav/gtav_script_native.cpp
     src/gtav/gtav_traversal_polls.cpp
+    src/gtav/gtav_own_tasks.cpp
     src/gtav/gtav_worker_pool.cpp
     src/gtav/gtav_work_budgets.cpp
     src/gtav/gtav_sound_pool_watch.cpp
