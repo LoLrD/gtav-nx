@@ -31,7 +31,6 @@ REXCVAR_DECLARE(int32_t, banjo_renut_render_height_handheld);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_docked);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
-void BlurSetFrameCapLive(int fps);
 #endif
 
 namespace gtav::settings {
@@ -88,9 +87,6 @@ void Load() {
     REXCVAR_SET(gtav_resolution_docked, REXCVAR_GET(banjo_renut_render_height_docked));
   else
     REXCVAR_SET(banjo_renut_render_height_docked, REXCVAR_GET(gtav_resolution_docked));
-#if REX_PLATFORM_SWITCH
-  if (REXCVAR_GET(renut_lsfg_mode) > 0) BlurSetFrameCapLive(0);
-#endif
   REXLOG_INFO("[settings] 3D picture {} lines in handheld mode, {} docked, population density {} %",
               REXCVAR_GET(gtav_resolution), REXCVAR_GET(banjo_renut_render_height_docked), REXCVAR_GET(gtav_density));
 }

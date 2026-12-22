@@ -57,7 +57,6 @@ REXCVAR_DECLARE(bool, input_xbox_layout);
 REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
 REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
-void BlurSetFrameCapLive(int fps);
 REXCVAR_DECLARE(int32_t, input_rumble_strength);
 #endif
 
@@ -242,10 +241,7 @@ void WriteCvars(const Cvars& c) {
 #if REX_PLATFORM_SWITCH
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
-  if (c.lsfg_mode != REXCVAR_GET(renut_lsfg_mode)) {
-    REXCVAR_SET(renut_lsfg_mode, c.lsfg_mode);
-    BlurSetFrameCapLive(c.lsfg_mode > 0 ? 0 : -2);
-  }
+  REXCVAR_SET(renut_lsfg_mode, c.lsfg_mode);
   REXCVAR_SET(input_rumble_strength, c.rumble_strength);
   REXCVAR_SET(input_xbox_layout, c.xbox_buttons);
 #endif
