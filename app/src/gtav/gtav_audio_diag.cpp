@@ -28,22 +28,14 @@ void NativeRamp(PPCContext& ctx, uint8_t* base);
 }
 
 REX_HOOK_RAW(sub_831B5F98) {
-  bool silent = true;
-  for (int i = 0; i < 4; ++i) silent &= ctx.v1.u32[i] == 0 && ctx.v2.u32[i] == 0;
   if (REXCVAR_GET(gtav_audio_diag)) {
+    bool silent = true;
+    for (int i = 0; i < 4; ++i) silent &= ctx.v1.u32[i] == 0 && ctx.v2.u32[i] == 0;
     g_mix.fetch_add(1, std::memory_order_relaxed);
     if (silent) g_mix_silent.fetch_add(1, std::memory_order_relaxed);
     Report();
   }
-  if (!silent) {
-    gtav::NativeRamp(ctx, base);
-    return;
-  }
-  ctx.v0 = ctx.v1;
-  ctx.r9.u64 = 16;
-  ctx.r10.u64 = ctx.r3.u64 + 256;
-  ctx.r11.u64 = ctx.r4.u64 + 1024;
-  ctx.ctr.u64 = 0;
+  gtav::NativeRamp(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_831FBD48);

@@ -4311,7 +4311,7 @@ inline simde__m128 MixGains(simde__m128i halves, bool high) {
 void MixChannel(uint8_t* base, const float32x4_t* src_le, uint32_t dst, float start, float end) {
   uint8_t* out = Host(base, dst);
   if (start == end) {
-    const float32x4_t g = vdupq_n_f32(start);
+    const float32x4_t g = vdupq_n_f32(start + 0.0f);
     for (int i = 0; i < 64; i += 2) {
       const int off = i * 16;
       const float32x4_t y0 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + off)));
@@ -4740,7 +4740,6 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
         const uint32_t n = channels == 1 ? 1 : channels == 2 ? 2 : channels < 6 ? 4 : 6;
         for (uint32_t c = 0; c < n; ++c) {
           MixBufferWritten(Load16(base, target + 148 + 2 * c));
-          if (start[c] == 0.0f && end[c] == 0.0f) continue;
           if (!src_le_ready) {
             const uint8_t* in = Host(base, src);
             for (int i = 0; i < 64; ++i)
