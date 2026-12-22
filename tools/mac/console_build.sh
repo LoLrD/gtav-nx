@@ -23,6 +23,7 @@ BUILDS="$ROOT/out/console_builds"
 TIMES="$BUILDS/timings.csv"
 SUMS="$ROOT/out/deko3d_shaders"
 PLAN=1
+FULL=0
 STEPS=()
 USUAL=0
 LONGEST=0
@@ -51,20 +52,27 @@ step() {
 }
 
 forecast() {
-  local name usual longest
+  local name builds usual longest
   for name in "${STEPS[@]}"; do
+    builds=5
+    case "$FULL $name" in "1 recomp" | "1 objects" | "1 nro") builds=1000 ;; esac
     read -r usual longest <<< "$(awk -F, -v kind="$KIND" -v step="$name" \
-      '$4 == step && ($3 == kind || step !~ /^(recomp|objects|nro)$/) {print $5, $6}' "$TIMES" | tail -n 5 | sort -n \
+      '$4 == step && ($3 == kind || step !~ /^(recomp|objects|nro)$/) {print $5, $6}' "$TIMES" | tail -n "$builds" | sort -n \
       | awk '{most = $1} $2 == 0 {good[++n] = $1} END {if (NR) print (n ? good[int(n / 2) + 1] : most), most}')"
     if [ -z "$usual" ]; then
       echo "  $name: no past builds"
       continue
     fi
+    [ "$builds" = 5 ] || usual="$longest"
     echo "  $name: usually $(minutes "$usual"), at most $(minutes "$longest")"
     USUAL=$((USUAL + usual))
     LONGEST=$((LONGEST + longest))
   done
-  echo "expected by the last 5 builds: $(minutes "$USUAL"), at most $(minutes "$LONGEST")"
+  if [ "$FULL" = 1 ]; then
+    echo "expected for a full build, by the longest past ones: $(minutes "$USUAL"), at most $(minutes "$LONGEST")"
+  else
+    echo "expected by the last 5 builds: $(minutes "$USUAL"), at most $(minutes "$LONGEST")"
+  fi
 }
 
 tool_files() {
@@ -105,6 +113,7 @@ drop_old_profile() {
   profile="$(git rev-parse HEAD:pgo-inplace)"
   built="$(cat "$BUILD_DIR/profile.tree" 2> /dev/null || git rev-parse "$(built_commit):pgo-inplace")"
   if [ "$profile" != "$built" ]; then
+    FULL=1
     echo "a new PGO profile: every object is built again"
     [ "$PLAN" = 1 ] || find "$BUILD_DIR" -name '*.obj' -delete
   fi
@@ -114,6 +123,10 @@ drop_old_profile() {
 built_commit() { grep -a -o -m1 -E 'switch build [0-9a-f]+' "$BUILD_DIR/renut.nro" | sed 's/.* //'; }
 
 build() {
+  if [ "$PLAN" = 1 ] && [ ! -f "$BUILD_DIR/.ninja_log" ]; then
+    FULL=1
+    echo "no .ninja_log in $BUILD_DIR: every object is built again"
+  fi
   if [ -f "$BUILD_DIR/renut.nro" ]; then
     step symbols tools/mac/switch_symbols.sh
     [ "$KIND" != use ] || drop_old_profile
