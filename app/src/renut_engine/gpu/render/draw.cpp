@@ -22,6 +22,7 @@
 #include <chrono>
 #include <atomic>
 #include <bit>
+#include <bitset>
 #include <cfenv>  // ssasr-nx (2026-12-01): PushPreshaderLocked's rounding mode
 #include <cmath>
 #include <condition_variable>
@@ -2572,7 +2573,7 @@ bool ConvertCensusOn() {
 struct ConvertCensusEntry {
   uint64_t vs = 0, formats = 0;
   u32 path = 0, guest_stride = 0, host_stride = 0, kind = 0, decoded = 0;
-  uint64_t calls = 0, vertices = 0, bytes = 0, ticks = 0;
+  uint64_t calls = 0, vertices = 0, bytes = 0, ticks = 0, unchanged = 0;
 };
 constexpr u32 kConvertCensusSlots = 256;
 ConvertCensusEntry g_convert_census[kConvertCensusSlots];
@@ -2582,7 +2583,41 @@ uint64_t g_convert_census_overlap[4];
 constexpr const char *kConvertCensusPaths[4] = {"Begin*Vertices at the draw", "ranges at the kick without an entry",
                                                 "with an entry and no copy", "with a dynamic entry"};
 constexpr const char *kConvertCensusKinds[4] = {"one pass", "mixed halves", "chunked", "chunked and decoded"};
-[[gnu::noinline, gnu::cold]] void ConvertCensusAdd(u32 path, uint64_t vs, const HostVertexElement *elements,
+struct ConvertCensusPage {
+  std::array<u32, 1024> words{};
+  std::bitset<1024> seen;
+};
+[[gnu::noinline, gnu::cold]] u32 ConvertCensusUnchanged(const u8 *guest, u32 stride, u32 vertices) {
+  static std::unordered_map<uintptr_t, ConvertCensusPage> pages;
+  if (!stride || (stride & 3) || (reinterpret_cast<uintptr_t>(guest) & 3))
+    return 0;
+  u32 unchanged = 0;
+  for (u32 v = 0; v < vertices; ++v) {
+    bool same = true;
+    for (u32 o = 0; o < stride; o += 4) {
+      const u8 *at = guest + size_t(v) * stride + o;
+      const uintptr_t address = reinterpret_cast<uintptr_t>(at);
+      ConvertCensusPage &page = pages[address >> 12];
+      const u32 slot = (address & 0xFFF) >> 2;
+      u32 word;
+      std::memcpy(&word, at, sizeof(word));
+      same &= page.seen[slot] && page.words[slot] == word;
+      page.words[slot] = word;
+      page.seen[slot] = true;
+    }
+    unchanged += same;
+  }
+  return unchanged;
+}
+[[gnu::noinline, gnu::cold]] u32 ConvertCensusRepeated(const u8 *data, u32 stride, u32 vertices) {
+  static std::unordered_map<uint64_t, uint64_t> drawn;
+  const uint64_t frame = TextureFrameLocked();
+  uint64_t &last = drawn.try_emplace(XXH3_64bits(data, size_t(vertices) * stride), ~0ull).first->second;
+  const bool repeated = last != ~0ull && last + 2 >= frame;
+  last = frame;
+  return repeated ? vertices : 0;
+}
+[[gnu::noinline, gnu::cold]] void ConvertCensusAdd(u32 path, uint64_t vs, const u8 *data, const HostVertexElement *elements,
                                                    u32 element_count, u32 host_stride, u32 guest_stride, u32 vertices,
                                                    uint64_t ticks) {
   bool copy_only = true, finite = false, same = host_stride == guest_stride && guest_stride % 4 == 0;
@@ -2631,6 +2666,8 @@ constexpr const char *kConvertCensusKinds[4] = {"one pass", "mixed halves", "chu
     c.vertices += vertices;
     c.bytes += bytes;
     c.ticks += ticks;
+    c.unchanged += path ? ConvertCensusUnchanged(data, guest_stride, vertices)
+                        : ConvertCensusRepeated(data, guest_stride, vertices);
     return;
   }
   ++g_convert_census_full;
@@ -2724,10 +2761,11 @@ std::string ConvertCensusReport() {
   for (size_t i = 0; i < list.size() && i < 16; ++i) {
     const ConvertCensusEntry &c = list[i];
     out += fmt::format("{} VS {:016X} path {} {}->{} bytes {} ({} decoded, formats {:X}) {} calls {} vertices {:.1f} "
-                       "MB {:.2f} ms",
+                       "MB {:.2f} ms, {:.0f} % of the vertices unchanged",
                        i ? ";" : "", c.vs, c.path, c.guest_stride, c.host_stride, kConvertCensusKinds[c.kind],
                        c.decoded, c.formats, c.calls, c.vertices, double(c.bytes) / 1048576.0,
-                       double(c.ticks) / per_us / 1000.0);
+                       double(c.ticks) / per_us / 1000.0,
+                       100.0 * double(c.unchanged) / double(std::max<uint64_t>(c.vertices, 1)));
   }
   return out;
 }
@@ -12787,7 +12825,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
         const uint64_t census_t0 = ConvertCensusOn() ? CardTicks() : 0;
         ConvertVertices(hs, guest, src.stride, count, src.endian, static_cast<u8 *>(alloc.cpu));
         if (ConvertCensusOn()) [[unlikely]]
-          ConvertCensusAdd(0, vs.hash, hs.elements.data(), u32(hs.elements.size()), hs.host_stride, src.stride, count,
+          ConvertCensusAdd(0, vs.hash, guest, hs.elements.data(), u32(hs.elements.size()), hs.host_stride, src.stride, count,
                            CardTicks() - census_t0);
       } else {
         PendingStreamFill fill;
@@ -17749,7 +17787,7 @@ void FlushVertexFillsLocked() {
         ConvertVertices(g_fill_elements.data() + f.first_element, f.element_count, f.host_stride, copy, f.stride,
                         f.count, f.endian, f.host);
         if (ConvertCensusOn()) [[unlikely]]
-          ConvertCensusAdd(f.census_path, f.census_vs, g_fill_elements.data() + f.first_element, f.element_count,
+          ConvertCensusAdd(f.census_path, f.census_vs, f.guest, g_fill_elements.data() + f.first_element, f.element_count,
                            f.host_stride, f.stride, f.count, CardTicks() - census_t0);
         if (f.cacheable)
           TrackConvertedStream(f, copy);
@@ -17792,7 +17830,7 @@ void FlushVertexFillsLocked() {
                     f.count, f.endian, f.host);
     const uint64_t convert_t1 = convert_census || ConvertCensusOn() ? CardTicks() : 0;
     if (ConvertCensusOn()) [[unlikely]]
-      ConvertCensusAdd(f.census_path, f.census_vs, g_fill_elements.data() + f.first_element, f.element_count,
+      ConvertCensusAdd(f.census_path, f.census_vs, f.guest, g_fill_elements.data() + f.first_element, f.element_count,
                        f.host_stride, f.stride, f.count, convert_t1 - convert_t0);
     if (f.cacheable)
       TrackConvertedStream(f);
