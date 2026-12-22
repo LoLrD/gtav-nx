@@ -17373,7 +17373,8 @@ REXCVAR_DEFINE_BOOL(sasrt_renut_kick_stream_copies, false, "Banjo/Enhancements",
                     "the dynamic vertex streams its draws since the last kick bound, and the render thread converts "
                     "those draws' vertices from the copies, not from guest memory the game may already have rewritten "
                     "for the next frame (the skinned meshes' explosions one frame ahead). Exact. Nothing at 0 frames "
-                    "ahead")
+                    "ahead. Do not turn on: GuestBytesReadable's memo is then shared by the game and render threads "
+                    "without a lock")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Port 536 (sasrt-nx's patch 7; hardened): the two holes patch 7 closed, each with a key of its own (both on: exact, and
 // nothing unless sasrt_renut_kick_stream_copies is on with frames ahead).
