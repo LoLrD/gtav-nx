@@ -30,10 +30,6 @@ step() {
   echo "   done in $(( (SECONDS - start + 30) / 60 )) min"
 }
 
-need() {
-  [ -f "$DATA/$1" ] || { echo "missing $1 in the game folder: see docs/building-gtav.md" >&2; exit 1; }
-}
-
 assets() {
   if [ ! -f app/assets/default.xex ]; then
     mkdir -p app/assets
@@ -146,10 +142,7 @@ if [ "${1:-}" = repack ]; then
   exit 0
 fi
 
-need game/default.xex
-need game/default.xexp
-need game/common.rpf
-need update/update.rpf
+"$PY" tools/check_game_data.py "$DATA"
 
 step assets assets
 step tools host_tools
