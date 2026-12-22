@@ -450,8 +450,8 @@ def main():
         # (-DBANJO_LAZY_LOG10_ON=0) or the key banjo_cpu_native_sub_82B6A678.
         if os.path.isfile(os.path.join(gen, 'hot', 'n_82B6A678.h')):
             run(tool('limiter_lazy_log10.py'), '--hot', os.path.join(gen, 'hot'))
-        # renut-ultimate (2026-12-09, game-code idea 25): the copies the PGO run (pgo-inplace/) never entered stay out
-        # of .text.hot (app/generated/hot/banjo_hot_cold.h; RENUT_PGO_COLD_COPIES=0: none).
+        # renut-ultimate (2026-12-09, game-code idea 25): the copies the PGO run (app/config/pgo_activity.txt) never
+        # entered stay out of .text.hot (app/generated/hot/banjo_hot_cold.h; RENUT_PGO_COLD_COPIES=0: none).
         run(tool('pgo_cold_copies.py'), '--gen', gen)
     # cpu_aggressive C: the script interpreters' jump-table dispatch threaded into each handler (computed gotos, GCC
     # cross-jumping off for these functions only). Switch back: REX_SWITCH_THREAD_OFF / REX_SWITCH_GOTO_OFF.
