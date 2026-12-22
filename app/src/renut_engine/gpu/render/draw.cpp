@@ -4037,7 +4037,7 @@ REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_handover, false, "GTAV/Renut",
                     "deko3d renderer: a clear carried into another view of the same EDRAM gives a resolve still held in "
                     "that view's image to its texture when it fills the whole view, as the cleared target itself does. "
                     "Same pixels, one full-screen copy less a view. false: the resolve is copied out first");
-REXCVAR_DEFINE_BOOL(gtav_renut_ui_depth_tested, false, "GTAV/Renut",
+REXCVAR_DEFINE_BOOL(gtav_renut_ui_depth_tested, true, "GTAV/Renut",
                     "The interface's depth target takes the scene's depth only where a draw compares with depth or "
                     "writes it (ssasr_ui_depth_partial, without the draws and clears that use the stencil alone): GTA V's "
                     "HUD masks with the stencil and never tests depth, so nothing is copied. Same pixels. false: all of "
