@@ -107,6 +107,10 @@ build() {
     [ "$KIND" != use ] || drop_old_profile
   fi
   step codegen env -u BUILD_DIR JOBS=5 tools/mac/build_app.sh --target renut_codegen
+  if [ "$PLAN" = 0 ] && [ "$KIND" = use ]; then
+    out/venv/bin/python tools/code_files.py --check pgo-inplace
+    out/venv/bin/python tools/hot_shards.py --check pgo-inplace
+  fi
   if [ "${MAC:-0}" = 1 ]; then
     step mac env -u BUILD_DIR JOBS=5 tools/mac/build_app.sh
   else
