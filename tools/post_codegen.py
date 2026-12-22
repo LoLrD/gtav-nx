@@ -52,6 +52,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -205,7 +206,7 @@ def per_game_list(name, step):
 
 
 def main():
-    global IMAGE
+    global IMAGE, _POST_FRESH
     gen = sys.argv[sys.argv.index('--gen') + 1] if '--gen' in sys.argv else GEN
     scratch = os.path.abspath(gen) != os.path.abspath(GEN)  # a copy for measurements: no flavour file
     inputs = None
@@ -219,6 +220,7 @@ def main():
         if os.path.exists(STAMP):
             os.remove(STAMP)
         fresh_codegen()
+        _POST_FRESH = True
     module_run = '--image' in sys.argv
     if module_run:
         IMAGE = os.path.abspath(sys.argv[sys.argv.index('--image') + 1])
@@ -627,6 +629,8 @@ def main():
 
 
 def fresh_codegen():
+    if os.path.isdir(os.path.join(GEN, 'hot')):
+        shutil.rmtree(os.path.join(GEN, 'hot'))
     rexglue = os.environ.get('REXGLUE') or os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out',
                                                        'mac-arm64', 'rexglue')
     result = subprocess.run([rexglue, 'codegen', '--ignore-stamp', os.path.join(APP, 'renut_manifest.toml')], cwd=APP,
