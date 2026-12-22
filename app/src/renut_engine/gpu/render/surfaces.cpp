@@ -90,8 +90,9 @@ REXCVAR_DEFINE_BOOL(gtav_renut_mac_docked, false, "GTAV/Renut",
 REXCVAR_DEFINE_BOOL(gtav_renut_mode_change_release, true, "GTAV/Renut",
                     "At a dock or an undock the render targets of the other mode's scales are released before the new "
                     "mode's are made: the frames in flight are waited for, the target block cache, the image pool and "
-                    "the texture pool are emptied and the GPU region's free bottom goes back to the heap. false: the "
-                    "old set goes after sasrt_retire_idle_targets_frames, kept in the caches and the region");
+                    "the texture pool are emptied and the GPU region's free bottom goes back to the heap, and once more "
+                    "90 frames later, when the new mode's images are made. false: the old set goes after "
+                    "sasrt_retire_idle_targets_frames, kept in the caches and the region");
 REXCVAR_DEFINE_BOOL(gtav_renut_ui_twin_scene_only, true, "GTAV/Renut",
                     "After the game's composite only the targets that follow the internal resolution answer with a "
                     "twin at the HUD's scale. The targets kept at 1x whatever the resolution (the post-processing "
@@ -705,18 +706,45 @@ bool LatchedModeDocked() {
 #endif
 }
 
-void ReleaseSetsAtModeChangeLocked() {
-  static int last = -1;
-  const int docked = LatchedModeDocked() ? 1 : 0;
-  const bool changed = last >= 0 && docked != last;
-  last = docked;
-  if (!changed || !REXCVAR_GET(gtav_renut_mode_change_release))
-    return;
+constexpr uint32_t kModeSettleFrames = 90;
+
+void FreeOldModeMemoryLocked(const std::string &what) {
 #if defined(PLUME_DEKO3D)
   plume::Deko3DGpuRegionInfo before{};
   plume::Deko3DGpuRegionFigures(before);
   const uint64_t room_before = plume::Deko3DHeapRoomBytes();
 #endif
+  Video::FreeRetiredNowLocked();
+#if defined(PLUME_DEKO3D)
+  const uint64_t given = plume::Deko3DFreeRetiredNow();
+  plume::Deko3DGpuRegionInfo after{};
+  plume::Deko3DGpuRegionFigures(after);
+  RGPU_INFO("[renut] {} (frames in flight waited for, the target block cache and the pools emptied); the GPU region {} -> "
+            "{} MB ({} -> {} MB free, the bottom {} -> {} MB), {} MB of it given back; the heap's room {} -> {} MB "
+            "(gtav_renut_mode_change_release)",
+            what, before.size >> 20, after.size >> 20, before.freeBytes >> 20, after.freeBytes >> 20,
+            before.freeBottom >> 20, after.freeBottom >> 20, given >> 20, room_before >> 20,
+            plume::Deko3DHeapRoomBytes() >> 20);
+#else
+  RGPU_INFO("[renut] {} (frames in flight waited for, the texture pool emptied) (gtav_renut_mode_change_release)", what);
+#endif
+}
+
+void ReleaseSetsAtModeChangeLocked() {
+  static int last = -1;
+  static uint32_t settle = 0;
+  const int docked = LatchedModeDocked() ? 1 : 0;
+  const bool changed = last >= 0 && docked != last;
+  last = docked;
+  if (!REXCVAR_GET(gtav_renut_mode_change_release))
+    return;
+  const char *const mode = docked ? "docked" : "handheld";
+  if (!changed) {
+    if (settle && --settle == 0)
+      FreeOldModeMemoryLocked(fmt::format("{} mode: the old mode's images freed after {} frames", mode, kModeSettleFrames));
+    return;
+  }
+  settle = kModeSettleFrames;
   g_prev_resolution_scale = g_resolution_scale;
   ReleaseResolveCopiesOfOldModeLocked();
   uint32_t count = 0;
@@ -730,23 +758,8 @@ void ReleaseSetsAtModeChangeLocked() {
     RetireTarget(*surface);
     ++count;
   }
-  Video::FreeRetiredNowLocked();
-#if defined(PLUME_DEKO3D)
-  const uint64_t given = plume::Deko3DFreeRetiredNow();
-  plume::Deko3DGpuRegionInfo after{};
-  plume::Deko3DGpuRegionFigures(after);
-  RGPU_INFO("[renut] {} mode: {} render targets of other scales released ({:.1f} MB), freed before the new set (frames "
-            "in flight waited for, the target block cache and the pools emptied); the GPU region {} -> {} MB "
-            "({} -> {} MB free, the bottom {} -> {} MB), {} MB of it given back; the heap's room {} -> {} MB "
-            "(gtav_renut_mode_change_release)",
-            docked ? "docked" : "handheld", count, double(bytes) / 1048576.0,
-            before.size >> 20, after.size >> 20, before.freeBytes >> 20, after.freeBytes >> 20, before.freeBottom >> 20,
-            after.freeBottom >> 20, given >> 20, room_before >> 20, plume::Deko3DHeapRoomBytes() >> 20);
-#else
-  RGPU_INFO("[renut] {} mode: {} render targets of other scales released ({:.1f} MB), freed before the new set (frames "
-            "in flight waited for, the texture pool emptied) (gtav_renut_mode_change_release)",
-            docked ? "docked" : "handheld", count, double(bytes) / 1048576.0);
-#endif
+  FreeOldModeMemoryLocked(fmt::format("{} mode: {} render targets of other scales released ({:.1f} MB), freed before the "
+                                      "new set", mode, count, double(bytes) / 1048576.0));
 }
 
 RenderScale ResolutionScale() {
