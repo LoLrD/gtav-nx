@@ -69,7 +69,6 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <rex/sys_counters.h>
 #include <rex/thread/semaphore_word.h>  // game-code batch 4, idea 255
 #include <rex/thread/timer_queue.h>
-#include <rex/thread/wait_spin.h>
 
 #include <sched.h>
 
@@ -147,14 +146,6 @@ REXCVAR_DEFINE_INT32(thread_event_spin, 0, "Threading",
                      "soon after costs no sleep and wake. 0: block at once, as before (an A/B: it trades CPU time)")
     .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(thread_wait_spin_main_us, 0, "Threading",
-                     "The game's main thread watches an unsignalled event or an empty semaphore this many microseconds "
-                     "before it sleeps (a wait with a timeout), so a signal within that time costs it no sleep and "
-                     "wake, and its signaller no kernel call; the wait then goes on as before and takes the signal the "
-                     "same way. Read at every wait. 0: sleep at once, as before");
-REXCVAR_DEFINE_INT32(thread_wait_spin_worker_us, 0, "Threading",
-                     "The same as thread_wait_spin_main_us for the game's task workers (the threads of its task queues, "
-                     "the particle workers among them), mostly on their queue's semaphore. 0: sleep at once, as before");
 REXCVAR_DEFINE_BOOL(thread_signal_skip_idle, true, "Threading",
                     "Setting an event or releasing a semaphore that no thread is blocked on does not call the "
                     "condition variable's notify (on Horizon always a syscall, svcSignalProcessWideKey, even with "
@@ -598,59 +589,6 @@ void CountSemaphore(unsigned id) {
 
 uint64_t SemaphoreCount(unsigned id) {
   return g_semaphore_counts[id - kSemReleaseLocked].load(std::memory_order_relaxed);
-}
-
-namespace {
-thread_local WaitSpinRole g_wait_spin_role = WaitSpinRole::kNone;
-std::atomic<uint64_t> g_wait_spin_counts[kSpinCounterEnd - kSpinMainSpun];
-
-void CountWaitSpin(unsigned id, uint64_t n) {
-#if defined(__SWITCH__)
-  REX_SYS_COUNT(id, n);
-#else
-  g_wait_spin_counts[id - kSpinMainSpun].fetch_add(n, std::memory_order_relaxed);
-#endif
-}
-
-int64_t WaitSpinNs() {
-  switch (g_wait_spin_role) {
-    case WaitSpinRole::kMain:
-      return int64_t(std::clamp(REXCVAR_GET(thread_wait_spin_main_us), 0, 200)) * 1000;
-    case WaitSpinRole::kWorker:
-      return int64_t(std::clamp(REXCVAR_GET(thread_wait_spin_worker_us), 0, 200)) * 1000;
-    default:
-      return 0;
-  }
-}
-
-template <typename Ready>
-bool SpinUntil(int64_t ns, Ready ready) {
-  const auto start = std::chrono::steady_clock::now();
-  const auto end = start + std::chrono::nanoseconds(ns);
-  auto now = start;
-  bool seen = false;
-  while (!seen && now < end) {
-    for (int i = 0; i < 16 && !(seen = ready()); ++i) {
-#if defined(__aarch64__)
-      __asm__ __volatile__("yield" ::: "memory");
-#elif defined(__x86_64__)
-      __builtin_ia32_pause();
-#endif
-    }
-    now = std::chrono::steady_clock::now();
-  }
-  const unsigned spun = g_wait_spin_role == WaitSpinRole::kMain ? kSpinMainSpun : kSpinWorkerSpun;
-  CountWaitSpin(spun, 1);
-  if (seen) CountWaitSpin(spun + 1, 1);
-  CountWaitSpin(spun + 2, uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now - start).count()));
-  return seen;
-}
-}  // namespace
-
-void SetWaitSpinRole(WaitSpinRole role) { g_wait_spin_role = role; }
-
-uint64_t WaitSpinCount(unsigned id) {
-  return g_wait_spin_counts[id - kSpinMainSpun].load(std::memory_order_relaxed);
 }
 
 struct SleepArbiter {
@@ -1180,12 +1118,6 @@ class PosixCondition<Event> : public PosixConditionBase {
 #endif
   }
 
-  void SpinForSignal(std::chrono::milliseconds timeout) {
-    if (timeout.count() == 0 || __atomic_load_n(&signal_, __ATOMIC_ACQUIRE)) return;
-    if (const int64_t ns = WaitSpinNs())
-      SpinUntil(ns, [this] { return __atomic_load_n(&signal_, __ATOMIC_ACQUIRE); });
-  }
-
 #if defined(__SWITCH__)
   // sasrt-nx (2026-11-10; port 65, thread_event_address_wait): the blocked part on address_ (address_event_core.h).
   WaitResult Wait(std::chrono::milliseconds timeout, const std::atomic<bool>* interrupt = nullptr) override {
@@ -1239,7 +1171,6 @@ class PosixCondition<Event> : public PosixConditionBase {
 #endif
       }
     }
-    if (!armed) SpinForSignal(timeout);
     const bool infinite = timeout == std::chrono::milliseconds::max();
     const auto deadline = infinite ? std::chrono::steady_clock::time_point::max()
                                    : std::chrono::steady_clock::now() + timeout;
@@ -1309,11 +1240,6 @@ class PosixCondition<Event> : public PosixConditionBase {
     if (wake) {
       address_.Wake(wake);
     }
-  }
-#else
-  WaitResult Wait(std::chrono::milliseconds timeout, const std::atomic<bool>* interrupt = nullptr) override {
-    SpinForSignal(timeout);
-    return PosixConditionBase::Wait(timeout, interrupt);
   }
 #endif
 
@@ -1498,10 +1424,6 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     if (!fast_ || !SemaphoreLockfree()) return PosixConditionBase::Wait(timeout, interrupt);
     if (word_.TryTake()) return WaitResult::kSuccess;
     if (timeout.count() == 0 && word_.Empty()) return WaitResult::kTimeout;
-    if (timeout.count() != 0) {
-      if (const int64_t ns = WaitSpinNs(); ns && SpinUntil(ns, [this] { return !word_.Empty(); }) && word_.TryTake())
-        return WaitResult::kSuccess;
-    }
     const bool infinite = timeout == std::chrono::milliseconds::max();
     const auto deadline = infinite ? std::chrono::steady_clock::time_point::max()
                                    : std::chrono::steady_clock::now() + timeout;
