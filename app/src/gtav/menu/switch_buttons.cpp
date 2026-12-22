@@ -37,8 +37,8 @@ REXCVAR_DEFINE_BOOL(gtav_switch_buttons, kSwitchButtonsDefault, "GTAV",
                     "Switch button glyphs in the game's prompts and texts (read when the game starts)");
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(bool, input_xbox_layout);
-#endif
 REXCVAR_DECLARE(bool, gtav_switch_accept_cancel);
+#endif
 
 namespace gtav::menu {
 
@@ -159,6 +159,14 @@ uint8_t* WritableGuestRange(uint32_t address, uint32_t size) {
 }
 
 }  // namespace
+
+bool SwapButtonIcons() {
+#if REX_PLATFORM_SWITCH
+  return REXCVAR_GET(gtav_switch_buttons) && REXCVAR_GET(input_xbox_layout) && REXCVAR_GET(gtav_switch_accept_cancel);
+#else
+  return false;
+#endif
+}
 
 template <typename Fn>
 void PatchWarningButton(uint8_t* base, uint32_t button, uint32_t movie, Fn&& call) {
@@ -332,7 +340,7 @@ void PatchScriptButtons(uint8_t* base, uint32_t program) {
 
 REX_EXTERN(__imp__sub_822AA510);
 REX_HOOK_RAW(sub_822AA510) {
-  if (REXCVAR_GET(gtav_switch_buttons) && REXCVAR_GET(input_xbox_layout) && REXCVAR_GET(gtav_switch_accept_cancel)) {
+  if (gtav::menu::SwapButtonIcons()) {
     const uint32_t button = ctx.r3.u32;
     const uint32_t movie = ctx.r5.u32;
     gtav::menu::PatchWarningButton(base, button, movie, [&]() { __imp__sub_822AA510(ctx, base); });
@@ -345,8 +353,7 @@ REX_EXTERN(__imp__sub_83525190);
 REX_HOOK_RAW(sub_83525190) {
   const uint32_t program = ctx.r3.u32;
   __imp__sub_83525190(ctx, base);
-  if (ctx.r3.u32 && REXCVAR_GET(gtav_switch_buttons) && REXCVAR_GET(input_xbox_layout) &&
-      REXCVAR_GET(gtav_switch_accept_cancel)) {
+  if (ctx.r3.u32 && gtav::menu::SwapButtonIcons()) {
     gtav::menu::PatchScriptButtons(base, program);
   }
 }
