@@ -13,12 +13,36 @@ namespace rex::kernel {
 
 inline std::atomic<void (*)()> g_guest_block_hook{nullptr};
 
+// renut-ultimate (2026-12-18, the draw thread's host code; renut_host_round3, A/B 745 / 746): one line for the kernel
+// imports' fast paths: the object table, once known (kernel_state() is a call, and object_table() a load behind it, at
+// every NtWaitForSingleObjectEx / NtReleaseSemaphore), and a copy of g_guest_block_hook (kept beside it by
+// SetGuestBlockHook). 'off' bit 0: A/B 745's off half (the call), bit 1: 746's (the hook's own line); set by the app
+// once a frame. The same table and the same hook either way.
+struct alignas(64) KernelFastLine {
+  std::atomic<void *> table{nullptr};
+  std::atomic<void (*)()> hook{nullptr};
+  std::atomic<uint32_t> off{0};
+};
+inline KernelFastLine g_kernel_fast;
+
 inline void SetGuestBlockHook(void (*hook)()) {
   g_guest_block_hook.store(hook, std::memory_order_relaxed);
+  g_kernel_fast.hook.store(hook, std::memory_order_relaxed);
 }
 
 [[gnu::always_inline]] inline void RunGuestBlockHook() {
   if (void (*hook)() = g_guest_block_hook.load(std::memory_order_relaxed)) [[unlikely]]
+    hook();
+}
+
+// (A/B 746) the same from the kernel fast line.
+[[gnu::always_inline]] inline void RunGuestBlockHookFast() {
+  const KernelFastLine &k = g_kernel_fast;
+  if (k.off.load(std::memory_order_relaxed) & 2u) [[unlikely]] {
+    RunGuestBlockHook();
+    return;
+  }
+  if (void (*hook)() = k.hook.load(std::memory_order_relaxed)) [[unlikely]]
     hook();
 }
 

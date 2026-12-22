@@ -1664,7 +1664,10 @@ if(REXGLUE_PLATFORM_SWITCH)
             if(RENUT_HOT_LD_BY_NAME AND _renut_hot_out MATCHES " ")
                 set(_renut_hot_ref "switch-hot.ld")
             endif()
-            string(REPLACE "${CMAKE_MATCH_0}" "-T ${_renut_hot_ref}" _renut_specs "${_renut_specs}")
+            # (2026-12-19, SASRT's sync: the MATCHES above overwrites CMAKE_MATCH_0 with " ", and the REPLACE then put
+            # "-T switch-hot.ld" at every space of the specs: the link failed on a path with a space, port 825's own case.
+            # The REGEX MATCH's own result, the whole "-T <path>.ld", is what goes.)
+            string(REPLACE "${_renut_hot_match}" "-T ${_renut_hot_ref}" _renut_specs "${_renut_specs}")
             file(WRITE "${CMAKE_BINARY_DIR}/switch.specs" "${_renut_specs}")
             set_property(TARGET renut APPEND PROPERTY LINK_DEPENDS "${_renut_hot_out}")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/config/hot_data.txt")

@@ -15,6 +15,7 @@
 #if defined(SSASR_NO_AB)
 #include "renut_engine/gpu/ssasr_no_ab.h"
 #endif
+#include "renut_engine/gpu/host30_ab.h"  // renut-ultimate (2026-12-18): group A/B targets 695-699
 
 #include <algorithm>
 #include <array>
@@ -107,6 +108,16 @@ u32 BlendControl(u32 blend, bool separate_alpha) {
 }
 
 void StoreBlendControl(Device d, u32 value, bool separate_order) {
+  // renut-ultimate (2026-12-18, A/B 735): the four words (1-3 contiguous, 0 on the line before) as two grouped compares:
+  // the same final words in either order below, the same lines marked (only those holding a change).
+  if (GroupedWritesOk(d, kRound3Blend)) {
+    const u32 three[3] = {value, value, value};
+    d.SetWordsCompared(off::BlendControl1, three);
+    const u32 one[1] = {value};
+    d.SetWordsCompared(off::BlendControl0, one);
+    d.Dirty(kPendingStates, 0x400 | 4 | 2 | 1);
+    return;
+  }
   // The two orders N&B's setters store in; the values are the same.
   if (separate_order) {
     d.SetW(off::BlendControl0, value);
@@ -617,9 +628,16 @@ struct SsFilterMemo {
   bool valid = false;
 };
 SsFilterMemo g_ssfilter_memo[kTouchSlots][2][26];
+// renut-ultimate (2026-12-18, A/B 736): the drawing device's own memo (a sink slot, so N61 left it out: a sink's slot may
+// be another device's too). Its test compares the device's current words with the result it stored, so a hit is the
+// computation's own answer whichever device wrote it; this one is the drawing thread's.
+SsFilterMemo g_ssfilter_memo_draw[2][26];
 void SsFilter(Device d, u32 s, u32 v, bool mag) {  // 0x821FE308 / 0x821FE3D0
   const bool memo_on = ::ssasr::host50::On(::ssasr::host50::N(61)) && d.slot - 1 < kTouchSlots - 1 && s < 26;  // (a slot of its own)
   SsFilterMemo *memo = memo_on ? &g_ssfilter_memo[d.slot][mag ? 1 : 0][s] : nullptr;
+  if (!memo && (g_setter_hot.round3 & kRound3SsFilter) && d.va && d.va == g_setter_hot.dev_va && s < 26 &&
+      ::ssasr::host50::On(::ssasr::host50::N(61)))
+    memo = &g_ssfilter_memo_draw[mag ? 1 : 0][s];
   if (memo && memo->valid && memo->v == v && memo->dword4 == d.W(Fetch(s, 4)) && memo->dword3 == d.W(Fetch(s, 3)) &&
       memo->aniso == d.B(kMaxAnisotropy + s) && memo->z == d.B(kZFilter + s)) {
 #if defined(__SWITCH__)
@@ -1158,6 +1176,7 @@ void TagResourceFence(Device device, u32 resource, bool read_fence) {
 }  // namespace renut::gpu::native
 REXCVAR_DECLARE(bool, renut_header_prefetch_ahead);  // (defined with renut_stream_prev_prefetch, below)
 REXCVAR_DECLARE(bool, renut_stream_prev_prefetch);
+REXCVAR_DECLARE(bool, renut_header_prefetch_two);  // renut-ultimate (2026-12-18, A/B 719)
 REXCVAR_DECLARE(bool, renut_set_texture_batch);
 REXCVAR_DECLARE(bool, renut_setter_hot_line);
 REXCVAR_DECLARE(bool, renut_setter_device_cached);
@@ -1200,6 +1219,7 @@ struct alignas(64) HeaderSeq {
   int8_t texture_batch = -1;  // renut_set_texture_batch, less A/B 607's (SetTexture)
   int8_t h72 = -1;            // ssasr_renut_host50 H72 (SetTexture)
   bool positions = false;
+  int8_t two = 0;             // renut-ultimate (2026-12-18): renut_header_prefetch_two, less A/B 719's off half
   alignas(64) u32 a[kMax] = {};
   u32 b[kMax] = {};
   static constexpr u32 kPositions = 8192;
@@ -1271,6 +1291,8 @@ template <class F>
   s.texture_batch = REXCVAR_GET(renut_set_texture_batch) && ab != 607 ? 1 : 0;
   s.h72 = ::ssasr::host50::On(::ssasr::host50::H(72)) ? 1 : 0;
   s.positions = REXCVAR_GET(gtav_renut_header_positions);
+  static const bool two_key = REXCVAR_GET(renut_header_prefetch_two);
+  s.two = two_key && !::banjo::renut_gpu::H30AbOff(ab, 719) ? 1 : 0;  // renut-ultimate (2026-12-18, A/B 719)
   RefreshSetterHot();  // pgr4-nx (2026-12-11, A/B 610)
 }
 [[gnu::always_inline]] inline const HeaderSeq &SetterLatches() {
@@ -1297,8 +1319,11 @@ template <class F>
   if (s.n < HeaderSeq::kMax) {
     // pgr4-nx (2026-12-10): the two lists' lines 16 entries on asked for (the last frame's read in order, this one's
     // written in order: e152's SetTexture waited on those loads at a new line every 16 calls).
-    __builtin_prefetch(s.cur + s.n + 16, 1);
-    __builtin_prefetch(s.prev + s.at + 16);
+    // renut-ultimate (2026-12-18, A/B 758): at a new line of each list only (sixteen entries a line), not at every call.
+    if (!(g_setter_hot.round4 & kRound4ListLines) || (s.n & 15u) == 0)
+      __builtin_prefetch(s.cur + s.n + 16, 1);
+    if (!(g_setter_hot.round4 & kRound4ListLines) || (s.at & 15u) == 0)
+      __builtin_prefetch(s.prev + s.at + 16);
     s.cur[s.n++] = va;
   }
   if (s.prefetch <= 0) {  // (A/B 598's off half folded in: RefreshSetterLatches)
@@ -1322,6 +1347,14 @@ template <class F>
     if (const auto *next = GuestPtr<const u8>(s.prev[i + 1])) {
       __builtin_prefetch(next);       // the fence words (+8) and a buffer's address words (+24)
       __builtin_prefetch(next + 48);  // a texture's fetch words end at +52 (a header may cross a line)
+    }
+  }
+  // renut-ultimate (2026-12-18, Katamari's draw thread; renut_header_prefetch_two, A/B 719): the call after the next one's
+  // header too (a draw's setters come close together: one ahead can land late). A hint.
+  if (s.two > 0 && i + 2 < s.prev_n) {
+    if (const auto *next2 = GuestPtr<const u8>(s.prev[i + 2])) {
+      __builtin_prefetch(next2);
+      __builtin_prefetch(next2 + 48);
     }
   }
 }
@@ -1440,6 +1473,10 @@ REXCVAR_DEFINE_BOOL(renut_stream_prev_prefetch, true, "Renut",
                     "Renut's renderer: SetStreamSource asks for the previous vertex buffer's header line before it "
                     "reads the new one's, so the fence update's miss overlaps. A hint only. In-run A/B 595")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(renut_header_prefetch_two, true, "Renut",
+                    "Renut's renderer: renut_header_prefetch_ahead asks for the next two setter calls' headers. A hint. "
+                    "In-run A/B 719")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(renut_header_prefetch_ahead, true, "Renut",
                     "Renut's renderer: each texture, vertex buffer and index buffer setter on the drawing device asks "
                     "for the guest header the next such call will read, from the last frame's sequence of them. A hint "
@@ -1490,8 +1527,13 @@ template <class D>
   if (const auto *buffer = GuestPtr<const be_u32>(vertex_buffer)) {
     // Stream n is VertexFetch[17 - n], in fetch constant (95 - n) / 3.
     const u32 fetch = off::VertexFetch + (17 - stream) * 8;
-    device.SetW(fetch, GpuAddress(u32(buffer[6]) + offset));
-    device.SetW(fetch + 4, u32(buffer[7]) - offset);
+    if (GroupedWritesOk(device, kRound3StreamWords)) {  // renut-ultimate (2026-12-18, A/B 744): one grouped compare
+      const u32 words[2] = {GpuAddress(u32(buffer[6]) + offset), u32(buffer[7]) - offset};
+      device.SetWordsCompared(fetch, words);
+    } else {
+      device.SetW(fetch, GpuAddress(u32(buffer[6]) + offset));
+      device.SetW(fetch + 4, u32(buffer[7]) - offset);
+    }
     device.Dirty(kPendingFetch, FetchBit((95 - stream) / 3));
   }
   const u32 previous = device.W(off::StreamSources + stream * 4);
@@ -1575,10 +1617,16 @@ template <class D>
   i32 y1 = TruncateToI32(device.F(kViewport + 4));
   const i32 width = TruncateToI32(device.F(kViewport + 8));
   const i32 height = TruncateToI32(device.F(kViewport + 12));
-  device.SetW(off::ScissorRect, u32(left));
-  device.SetW(off::ScissorRect + 4, u32(top));
-  device.SetW(off::ScissorRect + 8, u32(right));
-  device.SetW(off::ScissorRect + 12, u32(bottom));
+  const bool grouped = GroupedWritesOk(device, kRound3Scissor);  // renut-ultimate (2026-12-18, A/B 741): 4 + 2 words
+  if (grouped) {
+    const u32 rect[4] = {u32(left), u32(top), u32(right), u32(bottom)};
+    device.SetWordsCompared(off::ScissorRect, rect);
+  } else {
+    device.SetW(off::ScissorRect, u32(left));
+    device.SetW(off::ScissorRect + 4, u32(top));
+    device.SetW(off::ScissorRect + 8, u32(right));
+    device.SetW(off::ScissorRect + 12, u32(bottom));
+  }
   i32 x2 = width + x1;
   i32 y2 = height + y1;
   if (device.W(kScissorTestEnable)) {
@@ -1597,8 +1645,13 @@ template <class D>
   br = Insert(br, u32(y2), 16, 15);
   tl = Insert(tl, u32(x1), 0, 15);
   br = Insert(br, u32(x2), 0, 15);
-  device.SetW(off::WindowScissorTL, tl);
-  device.SetW(off::WindowScissorBR, br);
+  if (grouped) {
+    const u32 window[2] = {tl, br};
+    device.SetWordsCompared(off::WindowScissorTL, window);  // TL, BR (contiguous)
+  } else {
+    device.SetW(off::WindowScissorTL, tl);
+    device.SetW(off::WindowScissorBR, br);
+  }
   // SetSurfaceClip (0x821F2460) then writes the clip into the ring only.
 }
 void SetScissorRect(Device device, i32 left, i32 top, i32 right, i32 bottom) {
@@ -1645,23 +1698,40 @@ template <class D>
   }
   const float fw = float(clamped_width);
   const float fh = float(clamped_height);
-  device.SetF(kViewport, x);
-  device.SetF(kViewport + 4, y);
-  device.SetF(kViewport + 16, min_z);
-  device.SetF(kViewport + 20, max_z);
-  device.SetF(kViewport + 12, fh);
-  device.SetW(kViewport + 24, 0);
-  device.SetF(kViewport + 8, fw);
+  // renut-ultimate (2026-12-18, A/B 740): the seven viewport words and the six scale / offset words (each contiguous, one
+  // line each) as two grouped compares: the same words, in the same place in the order (before / after the scissor),
+  // the same lines marked.
+  const bool grouped = GroupedWritesOk(device, kRound3Viewport);
+  if (grouped) {
+    const u32 words[7] = {std::bit_cast<u32>(x),     std::bit_cast<u32>(y),     std::bit_cast<u32>(fw), std::bit_cast<u32>(fh),
+                          std::bit_cast<u32>(min_z), std::bit_cast<u32>(max_z), 0u};
+    device.SetWordsCompared(kViewport, words);
+  } else {
+    device.SetF(kViewport, x);
+    device.SetF(kViewport + 4, y);
+    device.SetF(kViewport + 16, min_z);
+    device.SetF(kViewport + 20, max_z);
+    device.SetF(kViewport + 12, fh);
+    device.SetW(kViewport + 24, 0);
+    device.SetF(kViewport + 8, fw);
+  }
   SetScissorRectOn(device, i32(device.W(off::ScissorRect)), i32(device.W(off::ScissorRect + 4)),
                  i32(device.W(off::ScissorRect + 8)), i32(device.W(off::ScissorRect + 12)));
-  device.SetF(kVportZScale, max_z - min_z);
-  device.SetF(kVportZScale + 4, min_z);
   const float half_width = fw * 0.5f;
   const float half_height = fh * 0.5f;
-  device.SetF(kVportXScale, half_width);
-  device.SetF(kVportXScale + 4, half_width + x);
-  device.SetF(kVportXScale + 8, -half_height);
-  device.SetF(kVportXScale + 12, half_height + y);
+  if (grouped) {
+    const u32 words[6] = {std::bit_cast<u32>(half_width),  std::bit_cast<u32>(half_width + x),
+                          std::bit_cast<u32>(-half_height), std::bit_cast<u32>(half_height + y),
+                          std::bit_cast<u32>(max_z - min_z), std::bit_cast<u32>(min_z)};
+    device.SetWordsCompared(kVportXScale, words);  // XScale, XOffset, YScale, YOffset, ZScale (+0x10), ZOffset
+  } else {
+    device.SetF(kVportZScale, max_z - min_z);
+    device.SetF(kVportZScale + 4, min_z);
+    device.SetF(kVportXScale, half_width);
+    device.SetF(kVportXScale + 4, half_width + x);
+    device.SetF(kVportXScale + 8, -half_height);
+    device.SetF(kVportXScale + 12, half_height + y);
+  }
   device.Dirty(kPendingStates, 0x07E00000);
 }
 void SetViewport(Device device, float x, float y, float width, float height, float min_z,
@@ -1692,10 +1762,15 @@ void SetSurfaceInfo(Device device, u32 surface) {
   device.SetW(off::SurfaceInfo, info);
   device.Dirty(kPendingStates, Bit(57));
   device.Dirty(kPendingMisc, Bit(36));
-  device.SetW(off::ScissorRect, 0);
-  device.SetW(off::ScissorRect + 4, 0);
-  device.SetW(off::ScissorRect + 8, 0xFFFF);
-  device.SetW(off::ScissorRect + 12, 0xFFFF);
+  if (GroupedWritesOk(device, kRound3SurfaceInfo)) {  // renut-ultimate (2026-12-18, A/B 742): one grouped compare
+    const u32 rect[4] = {0u, 0u, 0xFFFFu, 0xFFFFu};
+    device.SetWordsCompared(off::ScissorRect, rect);
+  } else {
+    device.SetW(off::ScissorRect, 0);
+    device.SetW(off::ScissorRect + 4, 0);
+    device.SetW(off::ScissorRect + 8, 0xFFFF);
+    device.SetW(off::ScissorRect + 12, 0xFFFF);
+  }
   SetViewport(device, 0.0f, 0.0f, 65535.0f, 65535.0f, 0.0f, 1.0f);  // unk_820018DC
 }
 
@@ -1766,6 +1841,20 @@ void SetDepthStencilSurface(Device device, u32 surface) {
 void SetPredication(Device device, u32 mask) {
   if (!device)
     return;
+  // renut-ultimate (2026-12-18, A/B 743): Predication, RunPredicationState, PredicationSet (contiguous) and
+  // TilePredication, RunPredication (contiguous) as two grouped compares. UpdateTilePredicated reads PredicationSet (set
+  // before it, as before) and none of the others; the flags byte as before.
+  if (GroupedWritesOk(device, kRound3Predication)) {
+    const u32 first[3] = {mask ? mask : ~0u, 0u, mask ? 1u : 0u};
+    device.SetWordsCompared(off::Predication, first);
+    if (!mask)
+      UpdateTilePredicated(device);
+    else
+      device.SetB(off::Flags, device.B(off::Flags) & 0xFE);
+    const u32 second[2] = {mask, 0u};
+    device.SetWordsCompared(off::TilePredication, second);
+    return;
+  }
   if (!mask) {
     device.SetW(off::PredicationSet, 0);
     UpdateTilePredicated(device);

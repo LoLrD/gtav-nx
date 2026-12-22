@@ -22,7 +22,14 @@ Copy-Item $built $nro -Force
 # ilomilo-nx (2026-11-25; renut-ultimate port 291): the SD's own toml is put back after the run.
 $sdToml = Join-Path $sd "katamari.toml"
 $savedToml = Join-Path $root "out\emu_sd_toml_saved.toml"
-if ($Toml) { if (Test-Path $sdToml) { Copy-Item $sdToml $savedToml -Force } else { Remove-Item $savedToml -ErrorAction SilentlyContinue }; Copy-Item $Toml $sdToml -Force }
+# Port 983 (tools/emu_toml_check.py): a test toml with keys inside an [input_pN] table (after its header, so not read) is
+# refused before the SD's toml changes; renut_prefetch_selftest = false goes above its first table unless it sets the key.
+$checkedToml = Join-Path $root "out\emu_toml_checked.toml"
+if ($Toml) {
+    python (Join-Path $PSScriptRoot "emu_toml_check.py") $Toml $checkedToml
+    if ($LASTEXITCODE -ne 0) { Write-Output "the test toml was refused (above): not starting"; exit 5 }
+}
+if ($Toml) { if (Test-Path $sdToml) { Copy-Item $sdToml $savedToml -Force } else { Remove-Item $savedToml -ErrorAction SilentlyContinue }; Copy-Item $checkedToml $sdToml -Force }
 # renut-ultimate (2026-11-11, port 78; sasrt-nx's idea 27): an NRO without the copies' guard forms (the everyday and
 # release builds) calls every native copy directly whatever the toml's guard keys say: say so before the run.
 $cache = Join-Path $root "app\out\$Build\CMakeCache.txt"

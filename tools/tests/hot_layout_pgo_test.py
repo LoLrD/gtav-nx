@@ -17,7 +17,9 @@ def main():
     if not names:
         print('hot_layout_pgo_test: OK (no list)')
         return
-    bad = [n for n in names if not re.fullmatch(r'sub_[0-9A-F]{8}', n)]
+    # Port 979 (banjo-nx's sync): a game whose generated functions keep names (N&B: debugHookCall, meInternalAlloc)
+    # lists them by name; any C name is a function's (sub_<ADDRESS> or not).
+    bad = [n for n in names if not re.fullmatch(r'[A-Za-z_]\w*', n)]
     if bad:
         sys.exit('FAIL: not a generated function: %s' % bad[:3])
     if len(set(names)) != len(names):

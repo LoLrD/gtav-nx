@@ -161,6 +161,25 @@ def pch_add(t, marker, block):
     t.put(t.pch, s + marker + '\n' + block.strip('\n') + '\n// end of ' + marker.lstrip('/ ') + '\n')
 
 
+# Port 987 (spacemarine-nx's pull request 4, BanhMi93P; reworked): REX_LOAD_UNALIGNED, which ideas 355, 358 and 359 write,
+# comes from tools/vec_unaligned_loads.py, which leaves it out when it is off (RENUT_VEC_UNALIGNED=0): Space Marine's build
+# then failed where idea 355 matched. The same definition here, when one of them wrote it and the pch lacks it: token for token
+# the same as that tool's (a second identical #define is no error and no warning), with its PC view-border handling
+# (rex::ppc::LoadBlockUnaligned), under #ifndef. RENUT_BATCH8_LOAD_UNALIGNED=0: not added, as before.
+_M_LU = "// batch 8: REX_LOAD_UNALIGNED (tools/vec_unaligned_loads.py's own, when that tool did not define it)"
+_B_LU = """#include <rex/ppc/vec_unaligned_loads.h>
+#ifndef REX_LOAD_UNALIGNED
+#define REX_LOAD_UNALIGNED(ea) REX_BSWAP128(rex::ppc::LoadBlockUnaligned(base, (u32)(ea)))
+#endif"""
+
+
+def need_load_unaligned(t, n):
+    # only when the pch has no definition: with tools/vec_unaligned_loads.py on (the base's default) the pch is unchanged
+    if n and os.environ.get('RENUT_BATCH8_LOAD_UNALIGNED', '1') != '0' and '#define REX_LOAD_UNALIGNED' not in t.text(t.pch):
+        pch_add(t, _M_LU, _B_LU)
+    return n
+
+
 def each_hot(t, pattern, fn):
     """fn(text) -> (new text, places) on each hot file; the file is written when it has places and the text changed.
     Returns the places of the files that were written."""
@@ -1012,7 +1031,7 @@ def i355_lvsl_pair_unaligned_load(t):
             out[j] = '%ssimde_mm_store_si128((simde__m128i*)%s.u8, REX_LOAD_UNALIGNED(%s));  // was a vperm of lvx(%s), lvx(%s + %d) by lvsl(%s) (idea 355)' % (ind, vd, R, R, R, kval, R)
             k += 1
         return out, k
-    return each_hot_lines(t, '*.h', fn)
+    return need_load_unaligned(t, each_hot_lines(t, '*.h', fn))  # port 987
 
 
 # --- i356: the 16-byte reversal of a vector load as two permutes (no mask register) -----------------------------------------
@@ -1175,7 +1194,7 @@ def i358_unaligned_copy_loop(t):
                     out[j] = '%ssimde_mm_store_si128((simde__m128i*)%s.u8, REX_LOAD_UNALIGNED(%s.u32 - %d));  // was a vperm of the next two blocks by the lvsl of the loop head (idea 358)' % (ind, vd, rname, delta)
                     k += 1
         return out, k
-    return each_hot_lines(t, '*.h', fn)
+    return need_load_unaligned(t, each_hot_lines(t, '*.h', fn))  # port 987
 
 
 # --- i359: the vec3 load (lvlx A | vsldoi(lvrx A + 12, 4)) as one unaligned load -----------------------------------------------
@@ -1382,7 +1401,7 @@ def i359_vec3_load_unaligned(t):
     n = each_hot_lines(t, '*.h', fn)
     if n:
         pch_add(t, _M360, _B360)
-    return n
+    return need_load_unaligned(t, n)  # port 987: REX_VEC3_LOAD reads with REX_LOAD_UNALIGNED
 
 
 # --- i361 / i362: the variable halfword and byte shifts after the generator's own mask --------------------------------------

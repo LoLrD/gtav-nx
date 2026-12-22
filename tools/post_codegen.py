@@ -396,7 +396,16 @@ def main():
     # cannot reach that address (REX_CALL_FWD_<T>; REX_CALL_FWD_OFF: the loads; checked with REX_STACK_FWD_VERIFY in the
     # hooked builds). Last before the liveness and the copies, so the copies take the same form. SSASR_CALL_RELOADS=0:
     # not run. renut-ultimate: only with SSASR_CALL_RELOADS=1 (exact, but 103 sites and no measured gain in ssasr-nx).
-    # Game-code idea 6 (2026-12-09, batch 1; docs/game-code-ideas.md): on by default (exact, the user's rule);
+    # Game-code idea 6 (2026-12-09, batch 1; docs/game-code-ideas.md): was on by default.
+    # Port 975 (banjo-nx's sync, 2026-12-19, the user: "turn it off, it is incorrect codegen"): OFF by default again.
+    # call_reloads.py's CALL pattern knows sub_<ADDRESS> calls only, so a call of a NAMED generated function (rex_<name>,
+    # a game whose code generation names functions: N&B has thousands) is invisible to summarise() and forward(), and a
+    # value read before it is used after it (N&B's sub_82C8AC28: the end pointer rex_strtoxl writes through r4 into
+    # 80(r1); its PC self-check, RexCallFwdMismatch, found 4,650 wrong forwards at start-up). Beautiful Katamari calls
+    # only __savevmx / __restvmx by name and none of its 520 forwards crosses one, but the rule is general.
+    # Port 976 (2026-12-19): call_reloads.py now sees every call (named functions summarised, unknown names and named hooks
+    # as ALL; RENUT_CALL_RELOADS_NAMED). Katamari's output is byte-identical; N&B's strtol forwards are gone.
+    # Port 977 (2026-12-19, the user: "Turn it on by default with the fix"): ON by default again, with port 976's tool.
     # SSASR_CALL_RELOADS=0: not run.
     if os.environ.get('SSASR_CALL_RELOADS', '1') != '0':
         run(tool('call_reloads.py'), '--gen', gen)

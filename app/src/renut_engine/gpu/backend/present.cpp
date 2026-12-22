@@ -37,6 +37,8 @@
 #include "renut_engine/gpu/banjo_renut_record.h"  // banjo-nx (2026-11-21, item 5): the stage's present
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/backend/render_thread.h"
+#include "renut_engine/gpu/backend/rcas_rule.h"  // port 952
+#include "renut_engine/display_sync.h"  // port 957
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/backend/video_internal.h"
 #include "renut_engine/gpu/banjo_renut_capture.h"
@@ -401,6 +403,14 @@ void PrepareGameGammaLocked(VideoState &s) {
   }
 }
 
+// Port 952 (hydro-thunder-nx, 2026-12-15): see backend/rcas_rule.h. A sharper picture, not the game's own, so off.
+REXCVAR_DEFINE_BOOL(renut_rcas, false, "Renut",
+                    "Sharpen a frame shown one to one (no upscale: the render height is the display's) with AMD FidelityFX "
+                    "RCAS as it is presented. Not with FSR Full (its RCAS has run). false: as before");
+REXCVAR_DEFINE_DOUBLE(renut_rcas_stops, 1.0, "Renut",
+                      "renut_rcas's attenuation in stops: 0 is the strongest, each stop halves it (1: half, 2: a quarter)")
+    .range(0.0, 2.0);
+
 // ssasr-nx (2026-12-01, the present work): RecordScanOut in two: what it draws (PlanScanOut: the fit, the push block, the
 // pipeline, whether through the gamma table) and the drawing (RecordPlannedScanOut), so PresentLocked can make the table's
 // scan-out with the compute engine instead (ComputeScanOutLocked) under the same conditions.
@@ -445,6 +455,23 @@ ScanOutPlan PlanScanOut(VideoState &s, const PresentImage &image, uint32_t out_w
   if (push.param1 != 0.0f && g_gamma.identity && sasrt::gpu_round::On(sasrt::gpu_round::kIdentityRamp)) {
     push.param1 = std::bit_cast<float>(1u);
     sasrt::gpu_round::Count(sasrt::gpu_round::kIdentityRamp);
+  }
+  // Port 952 (hydro-thunder-nx): RCAS on a frame loaded one to one. The texel load reads neither scale nor translate, so they carry
+  // the source's last texel (the border RCAS clamps its taps to) and RCAS's weight scale and flat test; the sampler index's lowest
+  // bit clear tells present_ps.hlsl. The shader's gamma parameters stay as they are. Not the gamma table's scan-out (below): it needs
+  // the plain texel load.
+  if (banjo::renut_gpu::RcasApplies(REXCVAR_GET(renut_rcas), push.sampler_index, image.gamma > 0.0f,
+                                    banjo::renut_gpu::UpscaleFilter(), src_w, src_h)) {
+    push.sampler_index = banjo::renut_gpu::kPresentRcasSampler;
+    push.scale[0] = float(src_w - 1);
+    push.scale[1] = float(src_h - 1);
+    push.translate[0] = banjo::renut_gpu::RcasScale(REXCVAR_GET(renut_rcas_stops));
+    push.translate[1] = banjo::renut_gpu::RcasFlat(banjo::renut_gpu::FsrFlat());
+    static bool logged = false;
+    if (!logged) {
+      REXLOG_INFO("[renut] standalone RCAS at {}x{}, strength {:.3f} (renut_rcas, port 952)", src_w, src_h, push.translate[0]);
+      logged = true;
+    }
   }
   // vivapinata-nx (2026-11-12, vivapinata_present_lut): the ramp texture's lookups (param1 its slot, not 0 or the identity's
   // 1) of an 8-bit frame loaded at one to one with no pow: the table made from the same ramp version instead.
@@ -899,6 +926,7 @@ struct StagePresentArgs {
   plume::RenderCommandSemaphore *wait;
   std::atomic<bool> *resize_requested;
   plume::RenderCommandFence *fence;  // the frame's (the present fence's copy)
+  uint64_t swap;                     // port 957: the guest's Swap ordinal for the cadence hold, 0 none
 };
 void StagePresentCall(const void *a);
 uint64_t g_last_present_call = 0;
@@ -1074,7 +1102,7 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
 #endif
 
 // Records the back-buffer pass and presents. Caller holds s.mutex.
-void PresentLocked(VideoState &s, const PresentImage *image) {
+void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0) {  // port 957: swap
   g_present_staged = false;
   // Logs, once, why the GPU stopped if an earlier submission faulted.
   ReportDeviceLost(s.device.get());
@@ -1213,7 +1241,7 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   if (detail::SubmitWasStaged(submitted)) {
     // banjo-nx (2026-11-21, item 5): the stage presents after its submit; the render thread goes on.
     StagePresentArgs args{s.swap_chain.get(), image_index, 0, present_semaphore, &s.resize_requested,
-                          s.fences[submitted].get()};
+                          s.fences[submitted].get(), swap};
     g_last_present_call = banjo::renut_gpu::record::StageCall(&StagePresentCall, &args, sizeof(args));
     banjo::renut_gpu::record::Hand();
     g_present_staged = true;
@@ -1224,6 +1252,8 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   {
     // With vsync the present can hold until the display takes a frame.
     render_thread::WaitScope wait;
+    if (swap)
+      banjo::display_sync::HoldPresentForCadence(swap);  // port 957
     presented = s.swap_chain->present(image_index, waits, 1);
   }
   if (!presented)
@@ -1389,6 +1419,8 @@ void StagePresentCall(const void *a) {
   StagePresentArgs args;
   std::memcpy(&args, a, sizeof(args));
   plume::RenderCommandSemaphore *waits[] = {args.wait};
+  if (args.swap)
+    banjo::display_sync::HoldPresentForCadence(args.swap);  // port 957
   if (!args.swap_chain->present(args.image_index, waits, 1))
     args.resize_requested->store(true, std::memory_order_release);
   NotePresentFence(args.fence);
@@ -1466,14 +1498,14 @@ void Video::NoteGameGamma(const uint8_t *ramp, bool piecewise) {
   }
 }
 
-void Video::Present(const PresentImage *image) {
+void Video::Present(const PresentImage *image, uint64_t swap) {
   auto &s = State();
   if (s.shutting_down.load(std::memory_order_acquire))
     return;
   std::lock_guard lock(s.mutex);
   if (!s.host_ready || s.shutting_down.load(std::memory_order_acquire))
     return;
-  PresentLocked(s, image);
+  PresentLocked(s, image, swap);
   s.last_guest_present_ms.store(NowMs(), std::memory_order_release);
   detail::LatencyTrimLocked(s);  // banjo-nx (2026-10-20, input latency, banjo_deko3d_latency_trim)
   // The frame just submitted: the slot before the one SubmitAndAdvance moved to. (The stage's present records it

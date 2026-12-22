@@ -143,6 +143,15 @@ REXCVAR_DEFINE_BOOL(dmc_deko3d_blend_words_needed, true, "Banjo/Enhancements",
                     "whose alpha destination factor differs from the colour one (deko3d 0.5.0's FuncAlphaDst fault). "
                     "The same state. false: every target's again, as before. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 986 (spacemarine-nx's pull request 4, BanhMi93P; reworked): plume's wider generic variant (Deko3DOptions::
+// genericDropsWide). Same pixels: each constant it drops reads the value at run time at its default. A DKSH cache made by
+// tools/deko3d_variant_cache.py --generic since port 986 holds the wide generic variants; an older one the classic ones,
+// which plume falls back to before it compiles.
+REXCVAR_DEFINE_BOOL(renut_deko3d_generic_drops_wide, true, "Banjo/Enhancements",
+                    "deko3d: a variant that differs from the generic one only in the run-time constants of the GPU rounds "
+                    "(926, 932-944, 950-973, 1300-1355, 1403) is compiled in the background and drawn with a generic one "
+                    "meanwhile, not compiled on the drawing thread. Same pixels. false: the classic list, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(dmc_deko3d_srgb_register_kept, true, "Banjo/Enhancements",
                     "deko3d (from dmc_devil-nx): the framebuffer sRGB register written at a framebuffer bind only when "
                     "it changes within the command list. The same state. false: at every bind, as before. Read at start")
@@ -1203,6 +1212,7 @@ void InstallShaderCache() {
   options.emptiedSlotSize = REXCVAR_GET(eot_deko3d_emptied_slot_size);   // port 777
   options.blendWordsNeeded = REXCVAR_GET(dmc_deko3d_blend_words_needed);  // dmc_devil-nx
   options.srgbRegisterKept = REXCVAR_GET(dmc_deko3d_srgb_register_kept);  // dmc_devil-nx
+  options.genericDropsWide = REXCVAR_GET(renut_deko3d_generic_drops_wide);  // port 986 (spacemarine-nx's PR 4)
   options.nameThread = &banjo::renut_gpu::NameHostThread;  // port 431 (it reads renut_name_host_threads)
   plume::Deko3DSetOptions(options);
   // Port 433 (2026-11-30; Theft4-NX's U30: a launch set banjo_deko3d_copy_run_barriers and no line could confirm it).
