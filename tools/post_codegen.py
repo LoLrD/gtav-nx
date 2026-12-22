@@ -57,9 +57,9 @@ import subprocess
 import sys
 import time
 
-import codegen_cache
-import codegen_signature
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import codegen_cache  # noqa: E402
+import codegen_signature  # noqa: E402
 import codegen_stamp  # noqa: E402  (port 762)
 
 
