@@ -1,5 +1,5 @@
-# The GPU keys off and on: two frames of the intro, turns of the camera in the city by day and by night and at Trevor's stage with the
-# world almost stopped, and the frozen frame of console/gpu_pairs.txt
+# The GPU keys off and on: turns of the camera in the city by day and by night and at Trevor's stage with the
+# world almost stopped, the frozen frame of console/gpu_pairs.txt and three of a cutscene
 40 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
@@ -8,85 +8,6 @@ set gtav_renut_ui_depth_tested false
 set gtav_renut_strip_joins false
 settle 20
 wait 2
-pause 1
-wait 0.6
-set gtav_renut_skip_empty_light_tiles false
-set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
-set gtav_renut_scene_encode_direct false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
-wait 0.3
-clip intro1_off1 2
-wait 0.5
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
-wait 0.3
-clip intro1_onfour 2
-wait 0.5
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
-wait 0.3
-clip intro1_onall 2
-wait 0.5
-set gtav_renut_skip_empty_light_tiles false
-set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
-set gtav_renut_scene_encode_direct false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
-wait 0.3
-clip intro1_off2 2
-wait 0.5
-pause 0
-wait 6
-pause 1
-wait 0.6
-set gtav_renut_skip_empty_light_tiles false
-set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
-set gtav_renut_scene_encode_direct false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
-wait 0.3
-clip intro2_off1 2
-wait 0.5
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
-wait 0.3
-clip intro2_onfour 2
-wait 0.5
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
-wait 0.3
-clip intro2_onall 2
-wait 0.5
-set gtav_renut_skip_empty_light_tiles false
-set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
-set gtav_renut_scene_encode_direct false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
-wait 0.3
-clip intro2_off2 2
-wait 0.5
-pause 0
 killscript flow_controller
 killscript replay_controller
 killscript restrictedareas
@@ -138,19 +59,7 @@ cam 34 0
 wait 0.15
 cam 38 0
 wait 0.15
-cam 34 0
-wait 0.15
-cam 28 0
-wait 0.15
-cam 22 0
-wait 0.15
-cam 16 0
-wait 0.15
-cam 10 0
-wait 0.15
-cam 4 0
-wait 0.15
-cam 0 0
+cam 20 0
 wait 0.15
 wait 2
 set gtav_renut_skip_empty_light_tiles true
@@ -188,19 +97,7 @@ cam 34 0
 wait 0.15
 cam 38 0
 wait 0.15
-cam 34 0
-wait 0.15
-cam 28 0
-wait 0.15
-cam 22 0
-wait 0.15
-cam 16 0
-wait 0.15
-cam 10 0
-wait 0.15
-cam 4 0
-wait 0.15
-cam 0 0
+cam 20 0
 wait 0.15
 wait 2
 set gtav_renut_skip_empty_light_tiles false
@@ -238,19 +135,7 @@ cam 34 0
 wait 0.15
 cam 38 0
 wait 0.15
-cam 34 0
-wait 0.15
-cam 28 0
-wait 0.15
-cam 22 0
-wait 0.15
-cam 16 0
-wait 0.15
-cam 10 0
-wait 0.15
-cam 4 0
-wait 0.15
-cam 0 0
+cam 20 0
 wait 0.15
 wait 2
 timescale 1
@@ -334,19 +219,7 @@ cam 34 0
 wait 0.15
 cam 38 0
 wait 0.15
-cam 34 0
-wait 0.15
-cam 28 0
-wait 0.15
-cam 22 0
-wait 0.15
-cam 16 0
-wait 0.15
-cam 10 0
-wait 0.15
-cam 4 0
-wait 0.15
-cam 0 0
+cam 20 0
 wait 0.15
 wait 2
 set gtav_renut_skip_empty_light_tiles true
@@ -384,19 +257,7 @@ cam 34 0
 wait 0.15
 cam 38 0
 wait 0.15
-cam 34 0
-wait 0.15
-cam 28 0
-wait 0.15
-cam 22 0
-wait 0.15
-cam 16 0
-wait 0.15
-cam 10 0
-wait 0.15
-cam 4 0
-wait 0.15
-cam 0 0
+cam 20 0
 wait 0.15
 wait 2
 set gtav_renut_skip_empty_light_tiles false
@@ -434,19 +295,7 @@ cam 34 0
 wait 0.15
 cam 38 0
 wait 0.15
-cam 34 0
-wait 0.15
-cam 28 0
-wait 0.15
-cam 22 0
-wait 0.15
-cam 16 0
-wait 0.15
-cam 10 0
-wait 0.15
-cam 4 0
-wait 0.15
-cam 0 0
+cam 20 0
 wait 0.15
 wait 2
 timescale 1
@@ -610,6 +459,128 @@ wait 0.8
 pause 0
 global 81546 6
 timera prologue1 0
+wait 1
+cam 0 0
+timescale 0.001
+wait 1.5
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.4
+clip trevorhold_off1 90
+wait 0.2
+cam 0.5 0
+wait 0.15
+cam 1 0
+wait 0.15
+cam 1.5 0
+wait 0.15
+cam 2 0
+wait 0.15
+cam 6 0
+wait 0.15
+cam 10 0
+wait 0.15
+cam 14 0
+wait 0.15
+cam 18 0
+wait 0.15
+cam 22 0
+wait 0.15
+cam 26 0
+wait 0.15
+cam 30 0
+wait 0.15
+cam 34 0
+wait 0.15
+cam 38 0
+wait 0.15
+cam 20 0
+wait 0.15
+wait 2
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_ui_depth_tested true
+set gtav_renut_strip_joins true
+wait 0.4
+clip trevorhold_on2 90
+wait 0.2
+cam 0.5 0
+wait 0.15
+cam 1 0
+wait 0.15
+cam 1.5 0
+wait 0.15
+cam 2 0
+wait 0.15
+cam 6 0
+wait 0.15
+cam 10 0
+wait 0.15
+cam 14 0
+wait 0.15
+cam 18 0
+wait 0.15
+cam 22 0
+wait 0.15
+cam 26 0
+wait 0.15
+cam 30 0
+wait 0.15
+cam 34 0
+wait 0.15
+cam 38 0
+wait 0.15
+cam 20 0
+wait 0.15
+wait 2
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.4
+clip trevorhold_off2 90
+wait 0.2
+cam 0.5 0
+wait 0.15
+cam 1 0
+wait 0.15
+cam 1.5 0
+wait 0.15
+cam 2 0
+wait 0.15
+cam 6 0
+wait 0.15
+cam 10 0
+wait 0.15
+cam 14 0
+wait 0.15
+cam 18 0
+wait 0.15
+cam 22 0
+wait 0.15
+cam 26 0
+wait 0.15
+cam 30 0
+wait 0.15
+cam 34 0
+wait 0.15
+cam 38 0
+wait 0.15
+cam 20 0
+wait 0.15
+wait 2
+timescale 1
+wait 0.5
+global 81546 6
+timera prologue1 0
 wait 3.4
 global 81546 6
 timera prologue1 0
@@ -656,19 +627,7 @@ cam 34 0
 wait 0.15
 cam 38 0
 wait 0.15
-cam 34 0
-wait 0.15
-cam 28 0
-wait 0.15
-cam 22 0
-wait 0.15
-cam 16 0
-wait 0.15
-cam 10 0
-wait 0.15
-cam 4 0
-wait 0.15
-cam 0 0
+cam 20 0
 wait 0.15
 wait 2
 set gtav_renut_skip_empty_light_tiles true
@@ -706,19 +665,7 @@ cam 34 0
 wait 0.15
 cam 38 0
 wait 0.15
-cam 34 0
-wait 0.15
-cam 28 0
-wait 0.15
-cam 22 0
-wait 0.15
-cam 16 0
-wait 0.15
-cam 10 0
-wait 0.15
-cam 4 0
-wait 0.15
-cam 0 0
+cam 20 0
 wait 0.15
 wait 2
 set gtav_renut_skip_empty_light_tiles false
@@ -756,21 +703,141 @@ cam 34 0
 wait 0.15
 cam 38 0
 wait 0.15
-cam 34 0
-wait 0.15
-cam 28 0
-wait 0.15
-cam 22 0
-wait 0.15
-cam 16 0
-wait 0.15
-cam 10 0
-wait 0.15
-cam 4 0
-wait 0.15
-cam 0 0
+cam 20 0
 wait 0.15
 wait 2
 timescale 1
 wait 0.5
+killscript prologue1
+freeroam
+tp 3360.19 -4849.67 111.8
+wait 4
+native 82C78558 s:pro_mcs_5 8
+wait 5
+settle 40
+wait 5
+native 82C78608
+native 82C78860 0
+mark cutscene
+wait 6
+pause 1
+wait 0.6
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.3
+clip cut1_off1 2
+wait 0.5
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.3
+clip cut1_onfour 2
+wait 0.5
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_ui_depth_tested true
+set gtav_renut_strip_joins true
+wait 0.3
+clip cut1_onall 2
+wait 0.5
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.3
+clip cut1_off2 2
+wait 0.5
+pause 0
+wait 6
+pause 1
+wait 0.6
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.3
+clip cut2_off1 2
+wait 0.5
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.3
+clip cut2_onfour 2
+wait 0.5
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_ui_depth_tested true
+set gtav_renut_strip_joins true
+wait 0.3
+clip cut2_onall 2
+wait 0.5
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.3
+clip cut2_off2 2
+wait 0.5
+pause 0
+wait 6
+pause 1
+wait 0.6
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.3
+clip cut3_off1 2
+wait 0.5
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.3
+clip cut3_onfour 2
+wait 0.5
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_ui_depth_tested true
+set gtav_renut_strip_joins true
+wait 0.3
+clip cut3_onall 2
+wait 0.5
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_ui_depth_tested false
+set gtav_renut_strip_joins false
+wait 0.3
+clip cut3_off2 2
+wait 0.5
+pause 0
+mark cutscene_end
 quit
