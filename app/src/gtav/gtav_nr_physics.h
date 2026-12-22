@@ -8,7 +8,6 @@
 REX_EXTERN(__imp__sub_833D1CF0);
 REX_EXTERN(__imp__sub_833D2A28);
 REX_EXTERN(__imp__sub_833C35C8);
-REX_EXTERN(__imp__sub_833F0D00);
 REX_EXTERN(__imp__sub_833A0858);
 REX_EXTERN(__imp__sub_8339B740);
 REX_EXTERN(__imp__sub_83773440);
@@ -26,7 +25,6 @@ constexpr uint32_t kSkin = 0x8399F870u;
 inline PPCFunc* const kOctreeNext = __imp__sub_833D1CF0;
 inline PPCFunc* const kOctreeFirst = __imp__sub_833D2A28;
 inline PPCFunc* const kBoxAgainstTree = __imp__sub_833C35C8;
-inline PPCFunc* const kPropagateImpulse = __imp__sub_833F0D00;
 
 inline void TouchExact(PPCContext& ctx, uint8_t* base) { __imp__sub_833A0858(ctx, base); }
 inline void ListParts(PPCContext& ctx, uint8_t* base) { __imp__sub_8339B740(ctx, base); }
@@ -38,6 +36,5 @@ bool OctreeNext(PPCContext& ctx, uint8_t* base);
 bool OctreeFirst(PPCContext& ctx, uint8_t* base);
 bool BoxAgainstTree(PPCContext& ctx, uint8_t* base);
 bool SeeLeaf(PPCContext& ctx, uint8_t* base);
-bool PropagateImpulse(PPCContext& ctx, uint8_t* base);
 
 }  // namespace gtav::physics

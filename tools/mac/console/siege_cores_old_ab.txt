@@ -101,7 +101,6 @@ set gtav_thread_main_priority 57
 set gtav_thread_waited_priority 0
 set gtav_nr_physics_octree true
 set gtav_nr_physics_box true
-set gtav_nr_physics_impulse true
 set gtav_nr_expr true
 set gtav_nr_83165cd0 true
 set gtav_audio_ahead true
@@ -267,7 +266,6 @@ mark q03_cores_end
 set gtav_thread_main_cores 0
 set gtav_nr_physics_octree false
 set gtav_nr_physics_box false
-set gtav_nr_physics_impulse false
 set gtav_nr_expr false
 set gtav_nr_83165cd0 false
 set gtav_audio_ahead false
@@ -326,7 +324,6 @@ mark q04_old_end
 set gtav_thread_main_cores 5
 set gtav_nr_physics_octree true
 set gtav_nr_physics_box true
-set gtav_nr_physics_impulse true
 set gtav_nr_expr true
 set gtav_nr_83165cd0 true
 set gtav_audio_ahead true
