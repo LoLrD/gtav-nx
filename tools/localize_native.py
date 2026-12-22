@@ -3588,6 +3588,9 @@ def write_list(entries, out_dir, bulk=()):
     pinned_roots = {e[0] for e in pinned}
     rest = sorted((e for e in bulk if e[0] not in pinned_roots),
                   key=lambda e: -os.path.getsize(os.path.join(out_dir, f'n_{identifier(e[0])}.h')))
+    if fixed:
+        place = {identifier(e[0]): e for e in bulk}
+        pinned, rest = [], [place[rid] for rid in hot_shards.queue(place, fixed)]
     if pinned:
         print(f'localize_native: the {len(pinned)} busiest copies of the PGO run in shard 0 (game-code idea 80)')
     for k_order, (root, opts, what) in enumerate(pinned + rest):

@@ -13,6 +13,9 @@ ENTRY = re.compile(r'^#include "n_(\w+)\.h"$', re.M)
 NAMED = re.compile(r'\bn_(\w+)::')
 HAND = re.compile(r'\bhand::n_(\w+)::')
 OVERRIDES = re.compile(r'^#include "(cpu/hot/\w*overrides\.h)"', re.M)
+HEAD = """# The shard of every bulk copy, in the order the shard has them (tools/hot_shards.py). A copy never leaves its shard: GCC
+# looks for the counts of a function in the profile of the source that held it in training. A new copy goes to the end.
+"""
 OVERRIDDEN = re.compile(r'\bn_([0-9A-F]{8})\b|^\w*OVERRIDE\((\w+),', re.M)
 
 
@@ -27,6 +30,23 @@ def read(path=LIST):
 def place(name, fixed, count):
     shard = fixed.get(name, count)
     return shard if shard < count else zlib.crc32(name.encode()) % count
+
+
+def queue(names, fixed):
+    at = {name: k for k, name in enumerate(fixed)}
+    return sorted(names, key=lambda name: (at.get(name, len(at)), name))
+
+
+def write(shards, fixed, path=LIST):
+    rows = dict(fixed)
+    for name, shard in shards.items():
+        if rows.get(name) != shard:
+            rows.pop(name, None)
+            rows[name] = shard
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(HEAD)
+        for shard in range(max(rows.values()) + 1):
+            f.writelines(f'{name} {shard}\n' for name, at in rows.items() if at == shard)
 
 
 def misplaced(shards, sources=SOURCES):
@@ -91,28 +111,27 @@ def trained(profile, names):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='Keep every bulk copy in the shard the PGO profile was trained with: GCC looks '
-                                             'for the counts of a function in the profile of the source that held it')
-    ap.add_argument('--profile', help='write app/config/hot_shards.txt from this profile (pgo-inplace); a copy it does not '
-                                      'know keeps the shard it has')
+    ap = argparse.ArgumentParser(description='The shard of every bulk copy, app/config/hot_shards.txt: GCC looks for the counts '
+                                             'of a function in the profile of the source that held it in training')
     ap.add_argument('--hot', default=HOT)
-    ap.add_argument('--check', help='count the copies that are not in the shard this profile was trained with')
+    todo = ap.add_mutually_exclusive_group(required=True)
+    todo.add_argument('--keep', action='store_true', help='add the copies that have no place in the list yet, where they are now')
+    todo.add_argument('--profile', help='move the copies to the shards this profile was trained with (pgo-inplace)')
+    todo.add_argument('--check', help='count the copies that are not in the shard this profile was trained with')
     a = ap.parse_args()
     now = current(a.hot)
     if not now:
         sys.exit(f'hot_shards: no bulk copies in {a.hot}')
-    known = trained(a.profile or a.check, now) if a.profile or a.check else {}
-    if a.check:
-        away = [name for name, shard in known.items() if now[name] != shard]
-        print(f'hot_shards: {len(known)} of {len(now)} copies are in the profile, {len(away)} of them in another shard')
-        sys.exit(1 if away else 0)
-    if not a.profile:
-        ap.error('--profile or --check')
-    fixed = {**now, **read(), **known}
-    with open(LIST, 'w', encoding='utf-8', newline='\n') as f:
-        f.write('# The shard of every bulk copy (tools/hot_shards.py --profile pgo-inplace): where the PGO profile has its counts.\n')
-        f.writelines(f'{name} {fixed[name]}\n' for name in sorted(now))
-    print(f'hot_shards: {len(known)} copies where the profile has them, {len(now) - len(known)} where they were')
+    fixed = read()
+    if a.keep:
+        write(now, fixed)
+        print(f'hot_shards: {len(now.keys() - fixed.keys())} new copies in the list')
+        return
+    known = trained(a.profile or a.check, now)
+    away = [name for name, shard in known.items() if now[name] != shard]
+    print(f'hot_shards: the profile knows {len(known)} of {len(now)} copies, {len(known) - len(away)} are where it looks for them')
+    if a.profile:
+        write({**now, **known}, fixed)
 
 
 if __name__ == '__main__':

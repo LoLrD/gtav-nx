@@ -46,6 +46,16 @@ class HotShardsTest(unittest.TestCase):
         self.assertEqual(hot_shards.place('82000001', {'82000001': 7}, 12), 7)
         self.assertEqual(hot_shards.place('82000001', {'82000001': 12}, 12), hot_shards.place('82000001', {}, 12))
 
+    def test_a_new_copy_comes_after_those_with_a_place(self):
+        fixed = {'82000003': 0, '82000001': 0}
+        self.assertEqual(hot_shards.queue(['82000001', '82000000', '82000003', '82000002'], fixed),
+                         ['82000003', '82000001', '82000000', '82000002'])
+
+    def test_the_list_keeps_the_places_it_has(self):
+        path = os.path.join(self.hot, 'list.txt')
+        hot_shards.write({'82000001': 0, '82000002': 1}, {'82000009': 1, '82000001': 0}, path)
+        self.assertEqual(list(hot_shards.read(path).items()), [('82000001', 0), ('82000009', 1), ('82000002', 1)])
+
     def test_every_copy_is_in_one_part_and_stays_there(self):
         before = hot_parts.parts(self.src, self.hot, 5)
         for name in sum(self.shards, []):
