@@ -64,12 +64,16 @@ The step does not take its own work back out (no --restore): post_codegen.py run
 written (the PC build re-runs the generator before every post_codegen run).
 """
 import argparse
+import fnmatch
 import glob
 import hashlib
 import os
 import re
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import file_pool  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------------------------------------
 # The tree: every file read once, every edit works on the text in memory, the changed files written at the end
@@ -92,20 +96,28 @@ def find_pch(gen):
     return os.path.join(gen, 'renut_pch.h')
 
 
+PIECE = 200
+
+
 class Tree:
     """app/generated as text. raw() is a file's characters as they are, text() is what a text-mode read gives (the
     batch's edits read both ways: the card and trail edits keep a file's line ends, the others read as text and write
     LF). put() replaces a file; flush() writes the files whose text is not the one read."""
 
-    def __init__(self, gen):
+    def __init__(self, gen, part=None):
         self.gen = os.path.abspath(gen)
+        self.part = part
         self.pch = find_pch(self.gen)
         self._orig = {}
         self._cur = {}
         self._journal = None
+        self._seen = self.raw(self.pch) if self.has_pch() else ''
+        self.added = []
 
     def hot(self, pattern):
         """The hot copies' files, in the order the batch's scripts walked them."""
+        if self.part is not None:
+            return [p for p in self.part if fnmatch.fnmatchcase(os.path.basename(p), pattern)]
         return sorted(glob.glob(os.path.join(self.gen, 'hot', pattern)))
 
     def has_pch(self):
@@ -141,18 +153,31 @@ class Tree:
             self._cur[path] = old
         self._journal = None
 
-    def flush(self):
-        n = 0
-        for path, s in self._cur.items():
-            if s != self._orig[path]:
-                with open(path, 'w', encoding='utf-8', newline='') as f:
-                    f.write(s)
-                n += 1
-        return n
+    def pch_change(self):
+        now = self.raw(self.pch) if self.has_pch() else ''
+        before, self._seen = self._seen, now
+        added, self.added = tuple(self.added), []
+        if added or now == before:
+            return added or None
+        head = len(os.path.commonprefix([before, now]))
+        tail = min(len(os.path.commonprefix([before[::-1], now[::-1]])), len(before) - head, len(now) - head)
+        head, tail = max(0, head - PIECE), max(0, tail - PIECE)
+        return before[head:len(before) - tail], now[head:len(now) - tail]
+
+    def changed(self):
+        return [path for path, s in self._cur.items() if s != self._orig[path]]
+
+    def flush(self, suffix=''):
+        paths = self.changed()
+        for path in paths:
+            with open(path + suffix, 'w', encoding='utf-8', newline='') as f:
+                f.write(self._cur[path])
+        return len(paths)
 
 
 def pch_add(t, marker, block):
     """Append a block of macros to the pch once (the marker comment identifies it)."""
+    t.added.append((marker, block))
     s = t.text(t.pch)
     if marker in s:
         return
@@ -2237,6 +2262,75 @@ def _read_stamp(gen):
         return None
 
 
+def run_edits(t, edits, write):
+    rows = []
+    for number, name, _line, fn in edits:
+        start = time.monotonic()
+        t.begin()
+        try:
+            n, failure = fn(t), ''
+        except Exception as exc:   # an unexpected shape of the text: the edit is skipped whole
+            t.rollback()
+            n, failure = None, '%s: %s' % (type(exc).__name__, exc)
+        t.commit()
+        rows.append((number, name, n, failure, time.monotonic() - start, None if write else t.pch_change()))
+    return rows, t.flush() if write else 0
+
+
+PART = '.batch8'
+
+
+def run_part(span, gen, paths, edits):
+    t = Tree(gen, paths[span[0]:span[1]])
+    rows, _ = run_edits(t, edits, False)
+    if t.has_pch():
+        t.put(t.pch, t._orig[t.pch])
+    paths = t.changed()
+    t.flush(PART)
+    return rows, paths
+
+
+def merge_pch(t, rows):
+    for changes in zip(*([row[5] for row in part] for part in rows)):
+        kinds = set(changes) - {None}
+        if not kinds:
+            continue
+        change = kinds.pop()
+        if kinds:
+            return False
+        if isinstance(change[0], tuple):
+            for marker, block in change:
+                pch_add(t, marker, block)
+        elif None in changes or t.raw(t.pch).count(change[0]) != 1:
+            return False
+        else:
+            t.put(t.pch, t.raw(t.pch).replace(*change))
+    return True
+
+
+def apply_parts(t, edits):
+    paths = t.hot('*.h')
+    if file_pool.jobs() <= 1 or len(paths) < 100:
+        return None
+    parts = file_pool.pool_map(run_part, file_pool.spans(len(paths)), t.gen, paths, edits)
+    written = [path for _, part in parts for path in part]
+    t.begin()
+    if not merge_pch(t, [rows for rows, _ in parts]) or any(row[3] for rows, _ in parts for row in rows):
+        t.rollback()
+        for path in written:
+            os.remove(path + PART)
+        return None
+    for path in written:
+        os.replace(path + PART, path)
+    t.commit()
+    rows = []
+    for k, (number, name, *_) in enumerate(parts[0][0]):
+        places = [rows_[k][2] or 0 for rows_, _ in parts]
+        of_pch = parts[0][0][k][5] and len(set(places)) == 1
+        rows.append((number, name, places[0] if of_pch else sum(places), '', sum(rows_[k][4] for rows_, _ in parts), None))
+    return rows, len(written) + t.flush()
+
+
 def apply(gen, edits=None, verbose=True):
     """Run the edits on the generated folder `gen` (all of them by default); returns {name: places}. The files are written
     at the end, only those whose text changed. An edit that raises is taken back whole and reported (the rest still run).
@@ -2259,27 +2353,18 @@ def apply(gen, edits=None, verbose=True):
             return {}
         sys.exit('codegen_batch8: this tree holds the output of a run with other switches (%s): generate the code again '
                  'first (or put the switches back)' % stamp[0])
-    done = {}
-    for number, name, _line, fn in edits:
-        start = time.monotonic()
-        t.begin()
-        try:
-            n = fn(t)
-        except Exception as exc:   # an unexpected shape of the text: the edit is skipped whole
-            t.rollback()
-            log('i%d %s FAILED, taken back: %s: %s' % (number, name, type(exc).__name__, exc))
-            done[name] = None
-            continue
-        t.commit()
-        done[name] = n
-        if verbose:
-            log('i%d %s: %s places (%.1f s)' % (number, name, n, time.monotonic() - start))
-    written = t.flush()
+    rows, written = apply_parts(t, edits) or run_edits(t, edits, True)
+    done = {name: n for _, name, n, *_ in rows}
+    for number, name, n, failure, seconds, _ in rows:
+        if failure:
+            log('i%d %s FAILED, taken back: %s' % (number, name, failure))
+        elif verbose:
+            log('i%d %s: %s places (%.1f s)' % (number, name, n, seconds))
     if verbose:
         log('%d files written' % written)
     if written and all(v is not None for v in done.values()):
         with open(os.path.join(t.gen, STAMP), 'w', encoding='utf-8', newline='\n') as f:
-            f.write('edits: %s\ndigest: %s\n' % (names, _digest(t)))
+            f.write('edits: %s\ndigest: %s\n' % (names, _digest(Tree(gen))))
     return done
 
 
