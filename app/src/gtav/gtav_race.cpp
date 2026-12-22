@@ -19,8 +19,6 @@ REXCVAR_DEFINE_BOOL(gtav_nr_race, false, "GTAV",
 namespace gtav {
 namespace {
 
-constexpr uint32_t kTurnBits = 23;
-
 bool OnMain() {
   thread_local const bool main = [] {
     const rex::system::XThread* thread = rex::system::XThread::GetCurrentThread();
@@ -53,6 +51,11 @@ uint64_t TicksPerSecond() {
 #endif
 }
 
+uint64_t TurnAt(uint64_t ticks) {
+  static const uint64_t length = TicksPerSecond() * 2 / 5;
+  return ticks / length;
+}
+
 uint64_t ThreadNs() {
 #if REX_PLATFORM_SWITCH
   return uint64_t(RexSwitchCurrentThreadNs());
@@ -80,7 +83,7 @@ thread_local std::array<Race::State, Race::kRaces> Race::t_states;
 Race::Race(const char* name, const char* old_name, Clock clock)
     : name_(name), old_name_(old_name), clock_(clock), index_(NextRace() % kRaces) {}
 
-Race::Side Race::Turn(uint32_t bit) { return Ticks() >> (kTurnBits + bit) & 1 ? kNew : kOld; }
+Race::Side Race::Turn(uint32_t bit) { return TurnAt(Ticks()) >> bit & 1 ? kNew : kOld; }
 
 uint64_t Race::Now(Clock clock) { return clock == kWall ? Ticks() : ThreadNs(); }
 
@@ -111,10 +114,8 @@ bool Race::Run(PPCContext& ctx, uint8_t* base, PPCFunc* hook, Native native) {
   s.gave_up = false;
   const uint32_t calls = s.left;
   const uint64_t took = time(s.side);
-  if (s.gave_up)
-    g.given_up.fetch_add(1, std::memory_order_relaxed);
-  else
-    Keep(s.side, took, calls);
+  if (s.gave_up) g.given_up.fetch_add(1, std::memory_order_relaxed);
+  Keep(s.side, took, calls);
   return true;
 }
 
@@ -122,7 +123,7 @@ void Race::Keep(Side side, uint64_t took, uint32_t calls) {
   static const uint64_t second = TicksPerSecond();
   Group& g = groups_[OnMain() ? 0 : 1];
   g.all_calls.fetch_add(calls, std::memory_order_relaxed);
-  const uint64_t now = Ticks(), turn = now >> kTurnBits;
+  const uint64_t now = Ticks(), turn = TurnAt(now);
   uint64_t first = 0;
   if (first_turn_.compare_exchange_strong(first, turn, std::memory_order_relaxed)) {
     first = turn;
@@ -131,8 +132,8 @@ void Race::Keep(Side side, uint64_t took, uint32_t calls) {
   }
   if (clock_ == kWall && took > second / 50000) {
     g.dropped.fetch_add(1, std::memory_order_relaxed);
-  } else if (turn - first < kTurns / 2) {
-    Totals& t = g.turns[(turn - first) * 2 + (side == kNew)];
+  } else {
+    Totals& t = g.turns[(turn - first) % (kTurns / 2) * 2 + (side == kNew)];
     t.calls.fetch_add(1, std::memory_order_relaxed);
     t.took.fetch_add(took, std::memory_order_relaxed);
   }
@@ -176,12 +177,12 @@ void Race::Report(uint64_t now) {
     const double change = after.value - before.value, error = std::hypot(before.error, after.error);
     const double calls = double(g.all_calls.load(std::memory_order_relaxed)) / seconds;
     text += fmt::format("{}{}: {} {:.0f} ± {:.0f} ns, the new code {:.0f} ± {:.0f} ns ({:+.1f} ± {:.1f} %), {} timed, {:.0f} calls a second, "
-                        "the new code adds {:+.2f} ± {:.2f} ms a second; left out: {} interrupted, {} the new code gave back; {:.0f} ns "
-                        "of the timer taken off",
+                        "the new code adds {:+.2f} ± {:.2f} ms a second; {} the new code gave back, timed with the old code after it; left "
+                        "out: {} interrupted; {:.0f} ns of the timer taken off",
                         text.empty() ? "" : "; ", main ? "main thread" : "other threads", old_name_, before.value, before.error,
                         after.value, after.error, 100 * change / before.value, 100 * error / before.value,
                         before.calls + after.calls, calls, change * calls / 1e6, error * calls / 1e6,
-                        g.dropped.load(std::memory_order_relaxed), g.given_up.load(std::memory_order_relaxed), empty);
+                        g.given_up.load(std::memory_order_relaxed), g.dropped.load(std::memory_order_relaxed), empty);
   }
   if (!text.empty()) REXLOG_INFO("[race] {}, {}", name_, text);
 }
