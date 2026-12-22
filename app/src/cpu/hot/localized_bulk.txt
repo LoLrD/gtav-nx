@@ -679,7 +679,7 @@
 831C4BD0 3 console samples, 146 instructions, 2 direct callees
 82F1DE58 3 console samples, 242 instructions, 11 direct callees
 82F2B670 3 console samples, 294 instructions, 6 direct callees
-82E37B50 3 console samples, 530 instructions, 7 direct callees
+82E37B50 off guard difference on the Mac 16.12, 3 console samples, 530 instructions, 7 direct callees
 825C3730 3 console samples, 68 instructions, 0 direct callees
 82877918 3 console samples, 860 instructions, 7 direct callees
 833D3FF8 3 console samples, 146 instructions, 0 direct callees
@@ -705,7 +705,7 @@
 831983C8 closure=24000 member=4800 3 console samples, 342 instructions, 12 direct callees
 8318E700 3 console samples, 52 instructions, 4 direct callees
 8261C9C0 3 console samples, 66 instructions, 1 direct callees
-834088C0 3 console samples, 192 instructions, 0 direct callees
+834088C0 off guard difference on the Mac 15.12, 3 console samples, 192 instructions, 0 direct callees
 83170F28 3 console samples, 56 instructions, 4 direct callees
 833CB450 3 console samples, 192 instructions, 4 direct callees
 831FF5F0 3 console samples, 66 instructions, 3 direct callees
@@ -1543,7 +1543,7 @@
 835DD0B0 1 console samples, 60 instructions, 7 direct callees
 8252BBB0 1 console samples, 96 instructions, 1 direct callees
 823C4F90 1 console samples, 84 instructions, 2 direct callees
-82E56FA0 1 console samples, 182 instructions, 7 direct callees
+82E56FA0 off guard difference on the Mac 22.12, 1 console samples, 182 instructions, 7 direct callees
 83407DC8 1 console samples, 44 instructions, 0 direct callees
 82A9C698 1 console samples, 122 instructions, 2 direct callees
 82ACEDD8 1 console samples, 118 instructions, 2 direct callees
