@@ -176,6 +176,10 @@ struct XMA_CONTEXT_DATA {
 };
 static_assert_size(XMA_CONTEXT_DATA, 64);
 
+inline uint32_t ContextLoopCount(const void* context_be) {
+  return rex::byte_swap(*static_cast<const uint32_t*>(context_be)) >> 12 & 0xFF;
+}
+
 // Port 463 (2026-12-01, from rr6-nx; XMASetLoopData, kernel/xboxkrnl/xboxkrnl_audio_xma.cpp): a context's loop fields in
 // guest memory (big-endian words) set to these values, each word with one atomic update, so what the decoder writes to
 // the same words at that moment (buffer valid flags, read offsets) is kept. Only the loop fields' bits change. From
@@ -343,17 +347,6 @@ class XmaContext {
   void SetEnabledBit();
   void ClearEnabledBit();
 
-  void SignalWorkDone() {
-    if (work_completion_event_) {
-      work_completion_event_->Set();
-    }
-  }
-  void WaitForWorkDone() {
-    if (work_completion_event_) {
-      rex::thread::Wait(work_completion_event_.get(), false);
-    }
-  }
-
  private:
   static void SwapInputBuffer(XMA_CONTEXT_DATA* data);
   static int GetSampleRate(int id);
@@ -387,7 +380,6 @@ class XmaContext {
   static void ConvertFrame(const uint8_t** samples, bool is_two_channel, uint8_t* output_buffer);
 
   memory::Memory* memory_ = nullptr;
-  std::unique_ptr<rex::thread::Event> work_completion_event_;
 
   uint32_t id_ = 0;
   uint32_t guest_ptr_ = 0;

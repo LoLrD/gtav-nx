@@ -818,8 +818,7 @@ int XmaContext::DecodeXmoFrame(const uint8_t* packet, uint32_t frame_offset, boo
   return 1;
 }
 
-XmaContext::XmaContext()
-    : work_completion_event_(rex::thread::Event::CreateAutoResetEvent(false)) {}
+XmaContext::XmaContext() = default;
 
 namespace {
 std::atomic<int32_t> g_live_codec_contexts{0};
