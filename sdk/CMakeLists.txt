@@ -130,7 +130,7 @@ if(NOT WIN32)
         # Large code model on Linux x86_64 for linking with very large recompiled executables (35MB+).
         # macOS uses small: the ld64 linker on macOS 15+ rejects text relocations produced
         # by -mcmodel=large, and macOS maps binaries in the low address space so ±2GB is sufficient.
-        add_compile_options(-mcmodel=large)
+        add_compile_options(-mcmodel=large -msse4.1)
     else()
         add_compile_options(-mcmodel=small)
     endif()

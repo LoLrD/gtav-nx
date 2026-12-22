@@ -244,3 +244,4 @@ audio_xma_in_worker = 3
 
 input_xbox_layout = false
 input_menu_combo = "L+R+MINUS"
+input_rumble_shaped = true
