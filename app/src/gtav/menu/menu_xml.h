@@ -38,7 +38,7 @@ inline constexpr std::array<int, 5> kResolutions = {432, 504, 576, 648, 720};
 inline constexpr std::array<int, kResolutions.size()> kDockedResolutions = {504, 648, 720, 900, 1080};
 inline constexpr std::array<int, 3> kDensities = {50, 80, 100};
 inline constexpr std::array<int, 4> kUpscaleFilters = {0, 5, 2, 6};
-inline constexpr std::array<const char*, 2> kAaModes = {"Off", "SMAA"};
+inline constexpr std::array<const char*, 3> kAaModes = {"Off", "FXAA", "SMAA"};
 inline constexpr std::array<double, 3> kRadarScales = {1.0, 1.25, 1.5};
 inline constexpr std::array<double, 3> kSubtitleScales = {1.0, 1.3, 1.6};
 
