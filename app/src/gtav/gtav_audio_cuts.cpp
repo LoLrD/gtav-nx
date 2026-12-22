@@ -1,3 +1,4 @@
+#include "gtav_audio_ahead.h"
 #include "gtav_cutscene.h"
 
 #include <rex/audio/xma/decoder.h>
@@ -54,7 +55,10 @@ REXCVAR_DEFINE_INT32(gtav_audio_controller_ms, 0, "GTAV",
     .range(0, 33);
 REXCVAR_DEFINE_STRING(gtav_audio_ab_file, "", "GTAV",
                       "Diagnostic: while this file exists, the settings it names (quiet, loop, controller, filters, "
-                      "silence, batch, compact, float, waves; all when empty) are ignored (A/B runs)");
+                      "silence, batch, compact, float, ahead; all when empty) are ignored (A/B runs)");
+REXCVAR_DEFINE_BOOL(gtav_audio_ahead, true, "GTAV",
+                    "Ask for the memory of the next voices and sources before the audio engine reaches them (same work, "
+                    "same samples)");
 REXCVAR_DECLARE(bool, gtav_audio_diag);
 
 namespace {
@@ -67,21 +71,19 @@ constexpr uint32_t kSynthFxVtable = 0x820AC10C;
 constexpr uint32_t kBuffers = 4096;
 constexpr uint32_t kVoices = 128;
 
-std::array<uint8_t, kBuffers> g_state{};
-std::array<uint16_t, kBuffers> g_loud{};
-std::array<uint32_t, kBuffers> g_kept{};
-std::array<uint32_t, kBuffers> g_culled{};
+struct Buffer {
+  uint32_t kept, culled, owner, seen, called;
+  uint16_t loud, run;
+  uint8_t state;
+  bool looping;
+};
+std::array<Buffer, kBuffers> g_buffers{};
 std::array<uint16_t, kVoices> g_marked{};
 uint32_t g_marked_n = 0;
 std::array<uint32_t, 8> g_killed{};
 uint32_t g_killed_n = 0;
 bool g_wave_silent = false;
 uint32_t g_frame = 0;
-std::array<uint32_t, kBuffers> g_wave_owner{};
-std::array<uint32_t, kBuffers> g_wave_seen{};
-std::array<uint16_t, kBuffers> g_wave_run{};
-std::array<uint32_t, kBuffers> g_wave_called{};
-std::array<bool, kBuffers> g_wave_looping{};
 
 std::atomic<uint64_t> g_synth_run{0}, g_synth_skip{0}, g_mix_run{0}, g_mix_skip{0}, g_resample_skip{0}, g_feed_skip{0},
     g_wave_loud{0}, g_wave_quiet{0}, g_wave_skip{0}, g_controller{0}, g_ns_sources{0}, g_ns_loud{0}, g_ns_quiet{0},
@@ -93,10 +95,12 @@ std::array<std::atomic<uint64_t>, 64> g_route_dest{};
 std::chrono::steady_clock::time_point g_report = std::chrono::steady_clock::now();
 std::chrono::steady_clock::time_point g_ab_check = std::chrono::steady_clock::now();
 constexpr uint32_t kAbQuiet = 1, kAbLoop = 2, kAbFilters = 8, kAbSilence = 16, kAbBatch = 32, kAbCompact = 64,
-                   kAbFloat = 128;
+                   kAbFloat = 128, kAbAhead = 256;
 std::atomic<uint32_t> g_ab_off{0};
 
 bool AbOff(uint32_t what) { return (g_ab_off.load(std::memory_order_relaxed) & what) != 0; }
+
+bool Ahead() { return REXCVAR_GET(gtav_audio_ahead) && !AbOff(kAbAhead); }
 
 uint32_t L32(const uint8_t* base, uint32_t a) {
   uint32_t v;
@@ -168,8 +172,9 @@ void CheckAb() {
              : word == "batch"      ? kAbBatch
              : word == "compact"    ? kAbCompact
              : word == "float"      ? kAbFloat
+             : word == "ahead"      ? kAbAhead
                                     : 0;
-    if (!off) off = kAbQuiet | kAbLoop | kAbFilters | kAbSilence | kAbBatch | kAbCompact | kAbFloat;
+    if (!off) off = kAbQuiet | kAbLoop | kAbFilters | kAbSilence | kAbBatch | kAbCompact | kAbFloat | kAbAhead;
   }
   if (off != g_ab_off.exchange(off)) REXLOG_INFO("[audio-ab] off {}", off);
 }
@@ -216,16 +221,17 @@ void Report() {
 }
 
 bool LongSilent(uint32_t player, uint16_t id, bool silent) {
-  const bool same = g_wave_owner[id] == player;
-  if (!same || g_wave_seen[id] != g_frame) {
-    if (!same) g_wave_looping[id] = false;
-    const uint32_t run = same && g_wave_seen[id] + 1 == g_frame ? g_wave_run[id] : 0u;
-    g_wave_run[id] = silent ? uint16_t(std::min<uint32_t>(run + 1u, 0xFFFF)) : 0;
-    g_wave_owner[id] = player;
-    g_wave_seen[id] = g_frame;
+  Buffer& b = g_buffers[id];
+  const bool same = b.owner == player;
+  if (!same || b.seen != g_frame) {
+    if (!same) b.looping = false;
+    const uint32_t run = same && b.seen + 1 == g_frame ? b.run : 0u;
+    b.run = silent ? uint16_t(std::min<uint32_t>(run + 1u, 0xFFFF)) : 0;
+    b.owner = player;
+    b.seen = g_frame;
   }
   const int32_t after = REXCVAR_GET(gtav_audio_quiet_xma);
-  return after > 0 && !AbOff(kAbQuiet) && g_wave_run[id] >= uint32_t(after);
+  return after > 0 && !AbOff(kAbQuiet) && b.run >= uint32_t(after);
 }
 
 bool VoiceSilent(const uint8_t* base, uint32_t v) {
@@ -285,23 +291,24 @@ uint16_t VoiceLoudness(const uint8_t* base, uint32_t v) {
 }
 
 void MarkBuffer(uint32_t buf, uint16_t loud) {
-  if (g_state[buf] == 0) {
+  Buffer& b = g_buffers[buf];
+  if (b.state == 0) {
     g_marked[g_marked_n++] = uint16_t(buf);
-    g_state[buf] = loud ? 2 : 1;
-    g_loud[buf] = loud;
+    b.state = loud ? 2 : 1;
+    b.loud = loud;
     return;
   }
-  if (loud) g_state[buf] = 2;
-  g_loud[buf] = std::max(g_loud[buf], loud);
+  if (loud) b.state = 2;
+  b.loud = std::max(b.loud, loud);
 }
 
 void CountLoudness() {
   uint64_t audible = 0;
   for (uint32_t i = 0; i < g_marked_n; ++i) {
-    const uint16_t buf = g_marked[i];
-    if (g_state[buf] != 2) continue;
+    const Buffer& b = g_buffers[g_marked[i]];
+    if (b.state != 2) continue;
     ++audible;
-    const uint16_t loud = g_loud[buf];
+    const uint16_t loud = b.loud;
     const uint32_t bin = loud >= 16423 ? 0 : loud >= 8231 ? 1 : loud >= 2067 ? 2 : loud >= 519 ? 3 : loud >= 130 ? 4 : 5;
     g_loud_db[bin].fetch_add(1, std::memory_order_relaxed);
   }
@@ -314,26 +321,43 @@ void CullQuiet() {
   if (db >= 0 || AbOff(kAbSilence)) return;
   const uint32_t below = uint32_t(32768.0 * std::pow(10.0, db / 20.0));
   for (uint32_t i = 0; i < g_marked_n; ++i) {
-    const uint16_t buf = g_marked[i];
-    if (g_state[buf] != 2) continue;
-    if (g_loud[buf] >= (g_kept[buf] + 1 == g_frame ? below / 2 : below)) {
-      g_kept[buf] = g_frame;
+    Buffer& b = g_buffers[g_marked[i]];
+    if (b.state != 2) continue;
+    if (b.loud >= (b.kept + 1 == g_frame ? below / 2 : below)) {
+      b.kept = g_frame;
       continue;
     }
-    g_state[buf] = 1;
-    g_culled[buf] = g_frame;
+    b.state = 1;
+    b.culled = g_frame;
     Count(g_cull);
   }
 }
 
-bool Culled(uint32_t buf) { return buf < kBuffers && g_culled[buf] == g_frame; }
+bool Culled(uint32_t buf) { return buf < kBuffers && g_buffers[buf].culled == g_frame; }
+
+bool LoopRests(uint16_t id) {
+  const int32_t every = REXCVAR_GET(gtav_audio_quiet_loop_every), after = REXCVAR_GET(gtav_audio_quiet_xma);
+  if (every <= 1 || id >= kBuffers) return false;
+  const Buffer& b = g_buffers[id];
+  return b.looping && g_frame - b.called < uint32_t(every) &&
+         (b.culled == g_frame || (b.state == 1 && after > 0 && b.run + 1 >= after));
+}
+
+void NextVoiceAhead(const uint8_t* base, uint32_t voice) {
+  const uint32_t next = gtav::AudioNextVoice(base, L32(base, kMixerPtr), voice);
+  if (!next) return;
+  const uint32_t buf = L32(base, next + 304);
+  if (buf < kBuffers && g_buffers[buf].state == 2) gtav::AudioSamplesAhead(base, buf);
+}
 
 void BuildFrameState(uint8_t* base, uint32_t mixer) {
-  for (uint32_t i = 0; i < g_marked_n; ++i) g_state[g_marked[i]] = 0;
+  for (uint32_t i = 0; i < g_marked_n; ++i) g_buffers[g_marked[i]].state = 0;
   g_marked_n = 0;
   const uint32_t voices = std::min<uint32_t>(L32(base, mixer + 46376), kVoices);
+  const bool ahead = Ahead();
   for (uint32_t i = 0; i < voices; ++i) {
     const uint32_t v = mixer + 6688 + 336 * i;
+    if (ahead && i + 3 < voices) gtav::AudioGainsAhead(base, v + 3 * 336);
     const uint32_t buf = L32(base, v + 304);
     if (L32(base, v + 324) != 1 || buf >= kBuffers) continue;
     MarkBuffer(buf, VoiceLoudness(base, v));
@@ -360,6 +384,12 @@ bool GtavAudioFiltersAbOff() { return AbOff(kAbFilters); }
 
 bool GtavAudioFloatAbOff() { return AbOff(kAbFloat); }
 
+REX_EXTERN(__imp__sub_831CDF70);
+REX_HOOK_RAW(sub_831CDF70) {
+  if (Ahead()) gtav::AudioTickStarts(base, ctx.r3.u32);
+  __imp__sub_831CDF70(ctx, base);
+}
+
 REX_EXTERN(__imp__sub_831C4708);
 REX_HOOK_RAW(sub_831C4708) {
   ++g_frame;
@@ -367,6 +397,7 @@ REX_HOOK_RAW(sub_831C4708) {
   CheckAb();
   BuildFrameState(base, ctx.r3.u32);
   Report();
+  if (Ahead()) gtav::AudioSourcesStart(base, ctx.r3.u32, LoopRests);
   const auto start = Now();
   const bool batch = REXCVAR_GET(gtav_audio_batch_kicks) && !AbOff(kAbBatch);
   if (batch) rex::audio::XmaDecoder::SetDeferWake(true);
@@ -378,13 +409,14 @@ REX_HOOK_RAW(sub_831C4708) {
 REX_EXTERN(__imp__sub_83215AE8);
 REX_HOOK_RAW(sub_83215AE8) {
   const uint32_t src = ctx.r3.u32;
+  if (Ahead()) gtav::AudioSourceStarts(base, src);
   const uint32_t core = src + 24;
   const uint8_t outs = base[core + 282];
   bool skip = REXCVAR_GET(gtav_audio_skip_silent) && outs && !base[core + 283] && !base[core + 284] &&
               !base[core + 285];
   for (uint32_t i = 0; skip && i < outs; ++i) {
     const uint16_t id = L16(base, src + 4 + 2 * i);
-    skip = id < kBuffers && g_state[id] == 1;
+    skip = id < kBuffers && g_buffers[id].state == 1;
   }
   if (!skip) {
     Count(g_synth_run);
@@ -489,6 +521,7 @@ void Restore(uint8_t* base, const std::array<Compacted, 8>& done, uint32_t n) {
 REX_EXTERN(__imp__sub_831CAF88);
 REX_HOOK_RAW(sub_831CAF88) {
   const uint32_t v = ctx.r3.u32;
+  if (Ahead()) NextVoiceAhead(base, v);
   if (!REXCVAR_GET(gtav_audio_skip_silent) || L32(base, v + 304) >= 0xFFFF ||
       (!VoiceSilent(base, v) && !Culled(L32(base, v + 304)))) {
     Count(g_mix_run);
@@ -555,11 +588,13 @@ REX_HOOK_RAW(sub_831C1018) {
 
 REX_EXTERN(__imp__sub_831C9008);
 REX_HOOK_RAW(sub_831C9008) {
+  if (Ahead()) gtav::AudioSourceStarts(base, ctx.r3.u32);
   const uint16_t id = L16(base, ctx.r3.u32 + 4);
-  const bool silent = id < kBuffers && g_state[id] == 1;
+  const bool silent = id < kBuffers && g_buffers[id].state == 1;
   const bool quiet = id < kBuffers && (LongSilent(ctx.r3.u32, id, silent) || Culled(id));
   const int32_t every = REXCVAR_GET(gtav_audio_quiet_loop_every);
-  if (quiet && every > 1 && !AbOff(kAbLoop) && g_wave_looping[id] && g_frame - g_wave_called[id] < uint32_t(every)) {
+  if (quiet && every > 1 && !AbOff(kAbLoop) && g_buffers[id].looping &&
+      g_frame - g_buffers[id].called < uint32_t(every)) {
     Count(g_wave_skip);
     std::memset(base + Pool(base) + (uint32_t(id) << 10), 0, 1024);
     return;
@@ -574,9 +609,9 @@ REX_HOOK_RAW(sub_831C9008) {
   rex::audio::XmaDecoder::SetQuietKicks(false);
   g_wave_silent = false;
   if (id < kBuffers) {
-    g_wave_called[id] = g_frame;
+    g_buffers[id].called = g_frame;
     if (rex::audio::XmaDecoder::kicks())
-      g_wave_looping[id] = rex::audio::XmaDecoder::kicks() == rex::audio::XmaDecoder::kicks_looping();
+      g_buffers[id].looping = rex::audio::XmaDecoder::kicks() == rex::audio::XmaDecoder::kicks_looping();
   }
 }
 

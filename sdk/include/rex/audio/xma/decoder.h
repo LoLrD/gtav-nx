@@ -50,6 +50,9 @@ class XmaDecoder {
   uint32_t ReadRegister(uint32_t addr);
   void WriteRegister(uint32_t addr, uint32_t value);
 
+  static void TouchContext(uint32_t id) {
+    if (instance_ && id < kContextCount) instance_->contexts_[id].Touch();
+  }
   static void SetQuietKicks(bool quiet) { tls_quiet_kicks_ = quiet; }
   static void ResetKickCount() {
     tls_kicks_ = 0;
