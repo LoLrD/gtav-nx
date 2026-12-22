@@ -1,29 +1,134 @@
 # Building GTA V for the Switch
 
-You build the NRO yourself, from your own copy of the game. Nothing made from the game ever leaves your computer: see
+You build the game yourself, from your own copy. Nothing made from it ever leaves your computer: see
 [Keeping it clean](../README.md#keeping-it-clean-rules-for-forks-and-downstream-releases).
 
-There are two ways:
-
-- **Docker** (section 2): one image, the same steps on Windows, Linux and macOS. **Not tested from start to finish
-  yet**: if a step fails, please open an issue with the end of its log.
-- **macOS with the project's scripts** (section 2a): how the project's own builds are made, tested on every release.
+One command does everything: it checks your files, builds the game and makes a folder for the SD card.
 
 ## What you need
 
 - Your own Xbox 360 GTA V: the **Install disc** (disc 1), the **Play disc** (disc 2) and **Title Update 27**
   (`tu00000009_00000000`, the last update the Xbox 360 got).
-- **Docker**: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows or macOS (on macOS,
-  [OrbStack](https://orbstack.dev) works too), Docker Engine on Linux. On Windows, use Docker Desktop's WSL 2 back end
-  and keep this repository inside WSL (for example `\\wsl$\Ubuntu\home\you\gtav-nx`): building from a Windows folder
-  works but is several times slower.
-- About **40 GB** of free disk space and **16 GB** of memory. The first build takes 1-3 hours, mostly the
-  Switch link; later builds reuse what did not change.
+- A computer with Windows, Linux or macOS, **16 GB** of memory and about **50 GB** of free disk space (35 GB if your
+  game is already unpacked).
+- **Docker**, installed and running: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows and
+  macOS ([OrbStack](https://orbstack.dev) works too on macOS), [Docker Engine](https://docs.docker.com/engine/install/)
+  on Linux.
 - A Switch with Atmosphère and the Homebrew Menu, and about 16 GB free on its SD card.
 
-## 1. The game folder
+## Your game files
 
-Make one folder (called `gtav-data` here) with this layout:
+Put them in one folder, any name, anywhere. Either of these works:
+
+- **The discs as they are**: two disc images (`.iso`) and the title update file. The names do not matter, the script
+  looks inside.
+- **The game already unpacked**: the folders `game`, `update` and `user`
+  ([how they look](#the-game-folder-by-hand)).
+
+## Build
+
+Get this repository (`git clone https://github.com/LoLrD/gtav-nx.git`, or Code > Download ZIP on its page and unpack
+it), open a terminal in its folder and run one command with the path to your game files.
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1 "D:\my game files"
+```
+
+Linux and macOS:
+
+```bash
+./build.sh "/path/to/my game files"
+```
+
+That is all. The script:
+
+1. checks Docker, your files and the free space, and says in plain words what is wrong;
+2. prepares the build tools (once);
+3. builds the game and shows how far it is and about how long is left;
+4. packs the game's archives so that they load faster on the Switch.
+
+The first build takes 1 to 3 hours. You can stop it with Ctrl+C or turn the computer off: the same command goes on from
+where it stopped.
+
+When it says "Ready", the folder for the SD card is `out/sd/switch`. To put it on another disk, write a second folder after
+the first one: `./build.sh "/path/to/my game files" "/path/to/another disk"`.
+
+### After an update of this repository
+
+`git pull`, then the same command again. It redoes only what changed. Copy the two files from `out/sd/switch/gtav-nx/`
+to the SD card again, **both together**; the `data` folder stays as it is.
+
+### Free the disk space again
+
+What the build keeps for the next time (about 10 GB, or 25 GB when it unpacked your discs) is inside Docker. If you do
+not plan to build again:
+
+```bash
+docker volume rm gtav-nx-work
+```
+
+```bash
+docker image rm gtav-nx-build
+```
+
+## Install
+
+Copy the folder `out/sd/switch` to the root of the SD card. It holds:
+
+```
+switch/gtav-nx/gtav-nx.nro          the game's program
+switch/gtav-nx/deko3d_shaders.bin   its shader cache
+switch/gtav-nx/data/                your game files, packed for the Switch
+```
+
+Start it from the Homebrew Menu. Launch the Homebrew Menu by holding R while starting a game (title takeover), not
+from the album: the album gives a homebrew far less memory. The game writes `gtav.toml` and `gtav_settings.ini` next
+to the NRO on its first start.
+
+**Update `gtav-nx.nro` and `deko3d_shaders.bin` together.** With an older cache the console compiles the missing shaders
+while you play, and the game stutters until it has them.
+
+## The HOME menu icon (recommended)
+
+Started from an icon of its own on the HOME menu, the game also gets the Switch's fourth CPU core (about 10 % faster).
+The icon is a small NSP that starts the NRO above, so a new build only replaces the NRO and its cache. It needs your
+own console's `prod.keys` (only two of its keys are read, and the file is never copied). After the build, from the
+repository's folder (in PowerShell write `"${PWD}:/gtav-nx"` instead of `"$PWD:/gtav-nx"`):
+
+```bash
+docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/folder/with/prod.keys:/keys:ro" gtav-nx-build forwarder
+```
+
+Install `out/sd/gtav-nx.nsp` with DBI or Sphaira (it needs sigpatches). Never share the NSP or the keys.
+
+## Problems
+
+The script names most problems itself. A few need more words:
+
+- **"not enough memory for Docker"**: Docker on Windows and macOS gets only a part of the computer's memory.
+  - macOS: Docker Desktop > Settings > Resources, set at least 8 GB (12 GB is better).
+  - Windows: make a text file `.wslconfig` in your user folder (`C:\Users\you`) with the two lines below, run
+    `wsl --shutdown` and start Docker Desktop again.
+
+    ```
+    [wsl2]
+    memory=12GB
+    ```
+- **The computer freezes or slows to a crawl while building**: let the build do fewer things at once. Linux and macOS:
+  `JOBS=2 ./build.sh "/path/to/my game files"`. PowerShell: `$env:JOBS = 2`, then the usual command.
+- **A step failed**: the end of its log is on the screen, the whole log is in `out/logs/`. Run the command again; if it fails
+  at the same place, open an issue with that log.
+- **"is not GTA V's TU 27 image"** in a log: `default.xex` or `default.xexp` is not the right one.
+- **The Switch shows "A game file is missing", "was not copied whole" or "not the update.rpf of Title Update 27"**: copy the
+  file it names to the SD card again and eject the card before you take it out.
+
+# By hand
+
+The one command above does all of this for you. The steps are here for those who want to run them one by one.
+
+## The game folder by hand
 
 ```
 gtav-data/
@@ -35,8 +140,6 @@ gtav-data/
              545408A700000002/part2.rpf, 545408A700000003/part3.rpf
 ```
 
-How to fill it from your own copies:
-
 - **game/**: extract the Play disc image (any Xbox 360 ISO tool, or `python3 tools/extract_iso.py "Play disc.iso" -o
   gtav-data/game`).
 - **user/...**: extract the Install disc image the same way and copy its four `545408A70000000N` folders into
@@ -45,21 +148,24 @@ How to fill it from your own copies:
   tu00000009_00000000 tu27`), then copy `default.xexp` into `gtav-data/game/` and `update.rpf` into `gtav-data/update/`.
 
 `python3 tools/check_game_data.py gtav-data` checks the folder in a second: every file is there and `update.rpf` is the one
-from Title Update 27 (56,389,632 bytes), byte for byte. The game accepts no other. The Docker build runs the same check first.
+from Title Update 27 (56,389,632 bytes), byte for byte. The game accepts no other.
 
-## 2. Build
+## Docker by hand
 
 From the repository's folder:
 
 ```bash
 docker build -t gtav-nx-build tools/docker
+```
+
+```bash
 docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/gtav-data:/data:ro" gtav-nx-build
 ```
 
-On Windows PowerShell, write the folders as `-v "${PWD}:/gtav-nx" -v "D:\gtav-data:/data:ro"`.
+In PowerShell write `"${PWD}:/gtav-nx"` instead of `"$PWD:/gtav-nx"`.
 
-The image (the first command) is built once: it holds devkitPro, clang, DXC and SPIRV-Cross. The second command runs
-every step and prints each as it finishes:
+Unlike the one command, this builds inside the repository's folder. On Windows, keep the repository inside WSL for it (for
+example `\\wsl$\Ubuntu\home\you\gtav-nx`): a Windows folder works but is several times slower.
 
 | Step | What it does |
 | --- | --- |
@@ -69,13 +175,12 @@ every step and prints each as it finishes:
 | nro | builds the Switch program with the repository's PGO profile |
 | cache | compiles the shader variants the game will ask for (`deko3d_shaders.bin`), so the console does not compile them while you play |
 
-The result is `out/sd/switch/gtav-nx/`: `gtav-nx.nro` and `deko3d_shaders.bin`. Each step's log is in `out/docker/logs/`. A failed step prints the
-end of its log. After `git pull`, run the second command again: it redoes only what changed.
+The result is `out/sd/switch/gtav-nx/`: `gtav-nx.nro` and `deko3d_shaders.bin`, without the game's files: copy
+`gtav-data/game`, `update` and `user` to `sd:/switch/gtav-nx/data/` yourself, or the packed ones (below). Each step's log is
+in `out/docker/logs/`. By default it runs one job for every 2.5 GB of Docker's memory; `docker run -e JOBS=2 ...` sets the
+number.
 
-`JOBS=4` (`docker run -e JOBS=4 ...`) uses fewer CPU cores and fewer post-codegen processes, for a computer with less than 16 GB
-of memory.
-
-## 2a. Build on macOS with the project's scripts
+## macOS with the project's scripts
 
 On a Mac with Apple silicon: the Xcode command line tools, [Homebrew](https://brew.sh) (`brew install cmake ninja
 python git`) and Docker ([OrbStack](https://orbstack.dev) or Docker Desktop) for the Switch build. The scripts build
@@ -123,12 +228,13 @@ BUILD_DIR=$PWD/app/out/switch-lto CONFIGURE_ARGS="$(cat tools/mac/switch_release
 The result is `app/out/switch-lto/renut.nro` (copy it to the SD card as `gtav-nx.nro`) and
 `out/sd/switch/gtav-nx/deko3d_shaders.bin`. A later build after `git pull` runs the same lines and redoes only what changed. `tools/mac/build_forwarder.sh` makes the HOME menu icon.
 
-## 2b. Pack the archives with zstd (recommended)
+## Pack the archives by hand
 
 The game streams models, textures, animations and the map from its archives while you play. The Xbox 360 packs them
 with LZX, which costs the Switch a good part of a CPU core whenever a new area loads. Packed again with zstd they
-unpack several times faster and take about 1.5 % more room. Run this once, after the build (it reads the archive key from
-`out/renut_image.bin`; about a quarter of an hour on a ten-core computer):
+unpack several times faster and take about 1.5 % more room. The one command does it for you; by hand,
+run this once after the build (it reads the archive key from `out/renut_image.bin`; about a quarter of an hour on a
+ten-core computer):
 
 ```bash
 tools/gtav_repack.sh gtav-data gtav-data-zstd
@@ -136,8 +242,9 @@ tools/gtav_repack.sh gtav-data gtav-data-zstd
 
 It writes a copy of the game folder with every archive packed again, compares each new archive with the original
 entry by entry, and leaves `gtav-data` as it was. `update/update.rpf` is copied as it is: the game checks that file
-whole, and a changed byte anywhere in it makes the game drop the title update's data and stop while it loads. Copy `gtav-data-zstd` to the SD card in section 3 instead of
-`gtav-data`. `JOBS=4 tools/gtav_repack.sh ...` uses fewer CPU cores. With Docker, mount an empty folder at `/out`:
+whole, and a changed byte anywhere in it makes the game drop the title update's data and stop while it loads. Copy
+`gtav-data-zstd` to the SD card instead of `gtav-data`. If it is interrupted, the same command goes on with the archives
+that are left. `JOBS=4 tools/gtav_repack.sh ...` uses fewer CPU cores. With Docker, mount an empty folder at `/out`:
 
 ```bash
 docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/gtav-data:/data:ro" -v "/path/to/empty folder:/out" gtav-nx-build repack
@@ -145,46 +252,3 @@ docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/gtav-data:/data:ro" -v "/path/to
 
 The packed folder is `gtav-data` inside it. Build from the original folder: `gtav_shader_dump` reads only LZX. The game
 reads both kinds of archive, so a folder that was never packed keeps working.
-
-## 3. Install
-
-Copy to the SD card:
-
-```
-sd:/switch/gtav-nx/gtav-nx.nro      the NRO you built
-sd:/switch/gtav-nx/deko3d_shaders.bin   the shader cache you built with it
-sd:/switch/gtav-nx/data/game/       gtav-data/game     (or gtav-data-zstd/game, section 2b)
-sd:/switch/gtav-nx/data/update/     gtav-data/update   (or gtav-data-zstd/update)
-sd:/switch/gtav-nx/data/user/       gtav-data/user     (or gtav-data-zstd/user)
-```
-
-Start it from the Homebrew Menu. Launch the Homebrew Menu by holding R while starting a game (title takeover), not
-from the album: the album gives a homebrew far less memory. The game writes `gtav.toml` and `gtav_settings.ini` next
-to the NRO on its first start.
-
-**Update the NRO and `deko3d_shaders.bin` together.** The cache is made for its own NRO's shaders: with an older one
-the console compiles the missing shader variants while you play, and the game stutters until it has them. The cache
-covers the variants the game asks for in nearly all places; the few it misses are compiled on the console once and
-added to the file.
-
-### The HOME menu icon (recommended)
-
-Started from an icon of its own on the HOME menu, the game also gets the Switch's fourth CPU core (about 10 % faster).
-The icon is a small NSP that starts the NRO above, so a new build only replaces the NRO and its cache. It needs your own console's
-`prod.keys` (only two of its keys are read, and the file is never copied):
-
-```bash
-docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/folder/with/prod.keys:/keys:ro" gtav-nx-build forwarder
-```
-
-Install `out/sd/gtav-nx.nsp` with DBI or Sphaira (it needs sigpatches). Never share the NSP or the keys.
-
-## Problems
-
-- **"The game folder is not complete"**: the lines below it name what is missing or wrong in the folder given to `/data`; its
-  layout is in step 1.
-- **The Switch shows "A game file is missing", "was not copied whole" or "not the update.rpf of Title Update 27"**: copy the
-  file it names to the SD card again and eject the card before you take it out.
-- **"is not GTA V's TU 27 image"**: `game/default.xexp` is not Title Update 27.
-- **The build stops with "Killed", "worker processes died" or the computer freezes**: not enough memory; run with
-  `-e JOBS=4` or lower.

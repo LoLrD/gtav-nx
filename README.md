@@ -10,7 +10,7 @@ Nintendo Switch. No emulator. Built on [renut_nx_ultimate_base](https://github.c
 > can crash.
 
 **No game is included, ever.** Not in this repository, not in any release, and there is no ready-made NRO. You bring
-your own Xbox 360 discs and Title Update 27, and build the NRO on your own computer with one Docker command
+your own Xbox 360 discs and Title Update 27, and build the NRO on your own computer with one command
 ([docs/building-gtav.md](docs/building-gtav.md)). Everything made from your discs stays with you.
 
 > [!WARNING]
@@ -80,18 +80,26 @@ Started from its own HOME menu icon, the game gets the Switch's fourth CPU core.
 
 ## Building and installing
 
-The short version, with Docker installed (Windows, Linux or macOS; this way is not tested from start to finish yet,
-the guide also has the macOS way the project's own builds use):
+You need your own Xbox 360 discs of GTA V, Title Update 27 and [Docker](https://docs.docker.com/get-started/get-docker/).
+Put the two disc images and the update in one folder and run one command.
 
-```bash
-docker build -t gtav-nx-build tools/docker
-docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/your/gtav-data:/data:ro" gtav-nx-build
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1 "D:\my game files"
 ```
 
-Then copy `out/sd/switch/gtav-nx/` (the NRO and its shader cache, `deko3d_shaders.bin`) and your game folder to the SD
-card. When you update, replace both files together. Recommended: pack the game's archives with zstd first (they load
-several times faster and take about 1.5% more room; `update.rpf` stays as it is); how, in section 2b of the guide. The whole guide, with how to make the game folder from your
-discs: [docs/building-gtav.md](docs/building-gtav.md).
+Linux and macOS:
+
+```bash
+./build.sh "/path/to/my game files"
+```
+
+It checks your files, builds the game in 1 to 3 hours and makes the folder `out/sd/switch`: copy it to the root of your SD
+card. If it stops, the same command goes on from where it was.
+
+The whole guide, with the HOME menu icon and what to do when something goes wrong:
+[docs/building-gtav.md](docs/building-gtav.md).
 
 ## Credits
 
