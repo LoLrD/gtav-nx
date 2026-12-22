@@ -1331,13 +1331,10 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
   original.reserve(t.bytes);
   for (const Region& r : t.ranges) original.insert(original.end(), Raw(base, r.addr), Raw(base, r.addr) + r.len);
   const std::string own_original = OwnRun(t, t.reference_logged, original.data(), logged_reference, ctx, *h.skip);
-  if (runs_differ && own_original.empty()) return Outcome::kDifferent;
+  if (!runs_differ || own_original.empty()) return Outcome::kDifferent;
   const std::string own_copy = OwnRun(t, t.native_logged, t.native_out.data(), logged_native, nat, *h.skip);
-  diff += fmt::format("; {}; the copy against its logged run: {}; the original against the original statements' "
-                      "logged run: {}",
-                      runs_differ ? "the original did not give what its statements gave from the same registers"
-                                  : "the copy as it runs and the original agree",
-                      own_copy.empty() ? "the same" : own_copy, own_original.empty() ? "the same" : own_original);
+  diff += fmt::format("; the original against its statements' logged run: {}; the copy against its logged run: {}",
+                      own_original, own_copy.empty() ? "the same" : own_copy);
   if (differ_in_memory) diff += Block(t, original, differ_at);
   return Outcome::kInputsChanged;
 }
@@ -1474,9 +1471,9 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
       ::me::native::g_verify_native_checks.fetch_add(1, std::memory_order_relaxed);
       const uint64_t n = h.inputs_changed.fetch_add(1, std::memory_order_relaxed) + 1;
       if (n <= 3)
-        REXLOG_WARN("[hot] {} ({}): differed in {} passes in a row, but in a pass a run did not repeat its own "
-                    "result from the same registers (the inputs changed between the guard's runs): not counted, the "
-                    "copy stays on: {}",
+        REXLOG_WARN("[hot] {} ({}): differed in {} passes in a row, but in a pass the original did not repeat its "
+                    "statements' logged run (the inputs changed between the guard's runs, or that form is built wrong): "
+                    "not counted, the copy stays on: {}",
                     h.name, h.key, kAttempts, changed);
       return;
     }
@@ -1688,9 +1685,8 @@ void Report() {
   REXLOG_INFO("[hot] native copies: {} reached, {} on ({} direct, no guard); bulk copies (banjo_cpu_native_bulk {}): {} "
               "of {} reached, {} on; {} calls compared so far, {} not comparable ({} of them stopped in both forms "
               "with the same stores before the stop, {} not{}, {} more not when made again), {} differed once and not "
-              "when repeated, {} differed in every pass with a run that did not repeat itself (inputs changed between "
-              "the guard's runs), differences: {} (registers that differed only in a NaN's sign, taken as the same: "
-              "{}){}",
+              "when repeated, {} differed in every pass with an original that did not repeat its statements' logged "
+              "run, differences: {} (registers that differed only in a NaN's sign, taken as the same: {}){}",
               reached, on, direct, REXCVAR_GET(banjo_cpu_native_bulk) ? "on" : "off", bulk_reached, bulk_total, bulk_on,
               compared, not_comparable, prefix_equal, prefix_differ,
               PrefixRepeat() ? fmt::format(" in {} passes in a row", kGuardPasses) : std::string(),  // port 439
