@@ -26,7 +26,7 @@
 
 namespace gtav {
 void NativeResample(PPCContext& ctx, uint8_t* base);
-void NativeMix(PPCContext& ctx, uint8_t* base);
+bool TryNativeMix(PPCContext& ctx, uint8_t* base);
 }
 
 REXCVAR_DEFINE_BOOL(gtav_audio_skip_silent, true, "GTAV",
@@ -494,13 +494,15 @@ REX_HOOK_RAW(sub_831CAF88) {
     Count(g_mix_run);
     CountRoutes(base, v);
     const auto start = Now();
-    std::array<Compacted, 8> done;
-    const uint32_t n = REXCVAR_GET(gtav_audio_compact_channels) && !AbOff(kAbCompact) &&
-                               L32(base, v + 304) < 0xFFFF
-                           ? Compact(base, v, done)
-                           : 0;
-    gtav::NativeMix(ctx, base);
-    Restore(base, done, n);
+    if (!gtav::TryNativeMix(ctx, base)) {
+      std::array<Compacted, 8> done;
+      const uint32_t n = REXCVAR_GET(gtav_audio_compact_channels) && !AbOff(kAbCompact) &&
+                                 L32(base, v + 304) < 0xFFFF
+                             ? Compact(base, v, done)
+                             : 0;
+      __imp__sub_831CAF88(ctx, base);
+      Restore(base, done, n);
+    }
     AddTime(g_ns_mix, start);
     return;
   }
