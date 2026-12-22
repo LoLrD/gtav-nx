@@ -3,7 +3,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/tools/mac/heavy_lock.sh"
-heavy_lock "switch_shaders $(basename "$ROOT")"
 BUILD="${BUILD_DIR:-$ROOT/app/out/mac}"
 PY="${PYTHON:-$ROOT/out/venv/bin/python}"
 EXE="$BUILD/xenos_recomp/build/XenosRecomp/XenosRecomp"
@@ -15,6 +14,14 @@ EARLY="$WORK/early_alpha_hlsl"
 SPIRV="$WORK/spirv"
 
 [ -x "$EXE" ] || { echo "no $EXE: build the Mac app with Renut first" >&2; exit 1; }
+MAC_BUILD="$BUILD"
+source "$ROOT/tools/mac/shader_inputs.sh"
+SUM="$(inputs_sum shaders)"
+if [ "${SHADERS:-}" != 1 ] && up_to_date shaders "$SUM"; then
+  echo "shaders: nothing they are made from has changed (SHADERS=1: translate them anyway)"
+  exit 0
+fi
+heavy_lock "switch_shaders $(basename "$ROOT")"
 source "$ROOT/tools/mac/dxc_cache.sh"
 rm -rf "$EARLY" "$SPIRV"
 mkdir -p "$EARLY" "$SPIRV"
@@ -46,4 +53,5 @@ cd "$ROOT"
 mkdir -p "$WORK/pc/renut_gpu"
 cp "$WORK/shader_cache_deko3d.cpp" "$WORK/pc/renut_gpu/shader_cache.cpp"
 "$PY" tools/renut_switch_shader_cache.py --pc "$WORK/pc"
+made_from shaders "$SUM"
 ls -la "$PKG"
