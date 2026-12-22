@@ -6,6 +6,7 @@
 #include <rex/ppc/func.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -46,26 +47,30 @@ inline void Mark(uint8_t* base, uint32_t at, uint32_t size) {
   if (at >= kMarkedFrom) MarkCards(base, at, size);
 }
 
-struct Target {
-  uint32_t guest = 0;
-  PPCFunc* function = nullptr;
-};
-
 constexpr uint32_t kTargets = 4096;
-inline std::array<Target, kTargets> g_targets;
+inline std::array<std::atomic<uint64_t>, kTargets> g_targets{};
 
 inline uint32_t TargetPlace(uint32_t guest) { return ((guest >> 2) ^ (guest >> 12)) & (kTargets - 1); }
+
+inline void NearTargets(PPCContext&, uint8_t*) {}
+
+inline intptr_t TargetsFrom() { return reinterpret_cast<intptr_t>(&NearTargets); }
 
 [[gnu::noinline]] inline PPCFunc* FindTarget(uint32_t guest) {
   static PPCFunc* const missing = rex::runtime::ResolveIndirectFunction(0);
   PPCFunc* const function = rex::runtime::ResolveIndirectFunction(guest);
-  if (function != missing) g_targets[TargetPlace(guest)] = {guest, function};
+  const intptr_t offset = reinterpret_cast<intptr_t>(function) - TargetsFrom();
+  if (function != missing && offset == int32_t(offset))
+    g_targets[TargetPlace(guest)].store(uint64_t(uint32_t(offset)) << 32 | (guest + 1), std::memory_order_relaxed);
   return function;
 }
 
 inline void CallGuest(PPCContext& ctx, uint8_t* base, uint32_t guest) {
-  const Target& target = g_targets[TargetPlace(guest)];
-  (target.guest == guest ? target.function : FindTarget(guest))(ctx, base);
+  const uint64_t target = g_targets[TargetPlace(guest)].load(std::memory_order_relaxed);
+  PPCFunc* const function = uint32_t(target) == guest + 1
+                                ? reinterpret_cast<PPCFunc*>(TargetsFrom() + (int64_t(target) >> 32))
+                                : FindTarget(guest);
+  function(ctx, base);
 }
 
 struct Plain {
