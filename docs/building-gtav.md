@@ -63,8 +63,8 @@ every step and prints each as it finishes:
 | tools | builds the code generator, the shader translator and the shader tools for your computer |
 | codegen | translates the game's code into C++ (`app/generated/`) |
 | shaders | takes the game's shaders from `common.rpf` and `update.rpf` and translates them for the Switch |
-| cache | compiles the shader variants the game will ask for (`deko3d_shaders.bin`), so the console does not compile them while you play |
 | nro | builds the Switch program with the repository's PGO profile |
+| cache | compiles the shader variants the game will ask for (`deko3d_shaders.bin`), so the console does not compile them while you play |
 
 The result is `out/sd/switch/gtav-nx/`: `gtav-nx.nro` and `deko3d_shaders.bin`. Each step's log is in `out/docker/logs/`. A failed step prints the
 end of its log. After `git pull`, run the second command again: it redoes only what changed.

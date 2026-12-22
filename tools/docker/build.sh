@@ -7,6 +7,8 @@ JOBS="${JOBS:-$(nproc)}"
 OUT="$ROOT/out/docker"
 PY=/opt/venv/bin/python
 PGO="${PGO:-use}"
+NRO_BUILD=app/out/switch-release
+[ "$PGO" != generate ] || NRO_BUILD=app/out/switch-pgo-gen
 export HEAVY_LOCK_HELD=1
 export PATH="/opt/devkitpro/tools/bin:$PATH"
 
@@ -102,15 +104,12 @@ shaders() {
 }
 
 cache() {
-  PYTHON="$PY" bash tools/gtav_shader_cache.sh out/sd/switch/gtav-nx
+  BUILD_DIR="$ROOT/$NRO_BUILD" PYTHON="$PY" bash tools/gtav_shader_cache.sh out/sd/switch/gtav-nx
 }
 
 nro() {
-  local build=app/out/switch-release name=gtav-nx.nro
-  if [ "$PGO" = generate ]; then
-    build=app/out/switch-pgo-gen
-    name=gtav-nx-pgo-train.nro
-  fi
+  local build="$NRO_BUILD" name=gtav-nx.nro
+  [ "$PGO" != generate ] || name=gtav-nx-pgo-train.nro
   if [ ! -f "$build/CMakeCache.txt" ]; then
     cmake -S app -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" -DDEVKITPRO=/opt/devkitpro \
@@ -155,6 +154,6 @@ step assets assets
 step tools host_tools
 step codegen codegen
 step shaders shaders
-step cache cache
 step nro nro
+step cache cache
 echo "NRO: $(ls out/sd/switch/gtav-nx/*.nro | tr '\n' ' ')"
