@@ -13,6 +13,7 @@
 #endif
 #include "cpu/hot/banjo_hand_natives.h"
 #include "cpu/hot/gtav_hot_overrides.h"
+#include "cpu/hot/gtav_physics_overrides.h"
 #if defined(RENUT_HOT_NATIVES_O3)
 #pragma GCC pop_options
 #endif
