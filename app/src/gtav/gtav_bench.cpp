@@ -143,7 +143,8 @@ REXCVAR_DEFINE_BOOL(gtav_debug_commands, false, "GTAV",
                     "Test hook: <exe>/logs/native_cmd is run on the script thread and deleted");
 REXCVAR_DEFINE_STRING(gtav_bench_script, "", "GTAV",
                       "Bench script (needs gtav_debug_commands): lines '[seconds after the player appears] command' "
-                      "run like native_cmd, plus wait <s>, settle <max s>, mark <name>, quit");
+                      "run like native_cmd, plus wait <s>, wait_clips (until every clip asked for is written), settle <max s>, "
+                      "mark <name>, quit");
 
 namespace gtav {
 
@@ -261,7 +262,7 @@ struct BenchScript {
   std::vector<std::pair<double, std::string>> lines;
   size_t next = 0;
   std::chrono::steady_clock::time_point t0, resume, settle_until, settle_check;
-  bool settling = false;
+  bool settling = false, clips = false;
   int settle_quiet = 0;
 };
 BenchScript g_bench;
@@ -301,6 +302,10 @@ std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock:
   auto& b = g_bench;
   if (!b.loaded) LoadBench(now);
   if (now < b.resume) return {};
+  if (b.clips) {
+    if (nfsmw::captura::ClipsEnMarcha()) return {};
+    b.clips = false;
+  }
   if (b.settling) {
     if (now < b.settle_check) return {};
     b.settle_check = now + std::chrono::seconds(1);
@@ -324,6 +329,8 @@ std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock:
   if (word == "wait") {
     b.resume = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                          std::chrono::duration<double>(std::atof(arg.c_str())));
+  } else if (word == "wait_clips") {
+    b.clips = true;
   } else if (word == "settle") {
     b.settling = true;
     b.settle_quiet = 0;

@@ -296,9 +296,10 @@ void GrabarClip(const Capturador& capturar, const PedidoClip& pedido) {
       continue;
     ancho = imagen.width;
     alto = imagen.height;
-    for (uint32_t y = 0; y < alto; ++y)
-      crudo.write(reinterpret_cast<const char*>(imagen.data.data() + size_t(y) * imagen.stride),
-                  std::streamsize(size_t(ancho) * 4));
+    const size_t fila = size_t(ancho) * 4;
+    for (uint32_t y = 1; y < alto; ++y)
+      std::memmove(imagen.data.data() + y * fila, imagen.data.data() + size_t(y) * imagen.stride, fila);
+    crudo.write(reinterpret_cast<const char*>(imagen.data.data()), std::streamsize(fila * alto));
     ++cuadros;
   }
   const double segundos = std::chrono::duration<double>(std::chrono::steady_clock::now() - inicio).count();
@@ -315,10 +316,11 @@ void Clips(Capturador capturar) {
       std::unique_lock<std::mutex> cerrojo(g_mutex);
       g_cv.wait(cerrojo, [] { return g_parar || !g_clips.empty(); });
       if (g_parar) return;
-      pedido = std::move(g_clips.front());
-      g_clips.pop_front();
+      pedido = g_clips.front();
     }
     GrabarClip(capturar, pedido);
+    std::lock_guard<std::mutex> cerrojo(g_mutex);
+    g_clips.pop_front();
   }
 }
 
@@ -409,6 +411,11 @@ void PedirClip(std::string nombre, int fotogramas) {
     g_clips.push_back({std::move(nombre), fotogramas});
   }
   g_cv.notify_all();
+}
+
+bool ClipsEnMarcha() {
+  std::lock_guard<std::mutex> cerrojo(g_mutex);
+  return !g_clips.empty();
 }
 
 void Arrancar(Capturador capturar) {
