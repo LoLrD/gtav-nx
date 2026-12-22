@@ -275,6 +275,9 @@ case "${1:-}" in
     for diag in $(grep '^frame_diag_' "$TOML/names.txt" || true); do
       get+=(--max-time 300 "$FTP_BASE$SD_DIR/logs/$diag" -o "$RUN/$diag" -Q "-DELE $SD_DIR/logs/$diag" ::)
     done
+    if names logs/rex | grep -qx rex_frames.log; then
+      get+=(--max-time 120 "$FTP_BASE$SD_DIR/logs/rex/rex_frames.log" -o "$RUN/rex_frames.log" -Q "-DELE $SD_DIR/logs/rex/rex_frames.log" ::)
+    fi
     batch "${get[@]}"
     batch "$FTP_BASE/atmosphere/crash_reports/" -l -o "$RUN/crash_reports.raw" :: \
       "$FTP_BASE/atmosphere/fatal_reports/" -l -o "$RUN/fatal_reports.raw" 2> /dev/null || true
