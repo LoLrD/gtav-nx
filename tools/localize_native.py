@@ -56,6 +56,7 @@ switches them all (each also has its own key).
 import argparse
 import functools
 import glob
+import itertools
 import json
 import os
 import re
@@ -269,7 +270,7 @@ def live_out_keep(name):
 BULK_SLOT = 9999  # past PPCContext::host_counters: the guard's countdown is the hook's own (banjo_hot_guest.h)
 HAND = os.path.join(APP, 'src', 'cpu', 'hot', 'hand.txt')
 IMAGE_BASE = 0x82000000
-INDEX_FORMAT = 15  # raise when summarise() changes: the cached index is rebuilt (15: gen_card_runs wraps taken back, port 833; 14: callees only promoted, game-code idea 101; 13: time-base reads admitted, game-code idea 82; 5: carded vector stores; 6, 7: inline leaves; 8: r1 mirror, 2026-10-23; 9: atomics, sasrt-nx 2026-11-10; 10: promoted fallbacks counted, blur-nx 2026-11-13; 12: rex::ppc::exact:: helpers and rex_spin_hint known, port 144)
+INDEX_FORMAT = 16  # raise when summarise() changes: the cached index is rebuilt (15: gen_card_runs wraps taken back, port 833; 14: callees only promoted, game-code idea 101; 13: time-base reads admitted, game-code idea 82; 5: carded vector stores; 6, 7: inline leaves; 8: r1 mirror, 2026-10-23; 9: atomics, sasrt-nx 2026-11-10; 10: promoted fallbacks counted, blur-nx 2026-11-13; 12: rex::ppc::exact:: helpers and rex_spin_hint known, port 144)
 # blur-nx (2026-11-13, M-25 of docs/cpu-moonshots-50-1113.md and its audit): a promoted indirect call (tools/
 # indirect_calls.py: `if (REX_PROMOTED_IS(ctr, T)) { sub_T(ctx, base); } else { REX_CALL_INDIRECT_FUNC_AT(..); }`) no
 # longer keeps a function out of a closure: its fallback is an open call like any other (the copy's running form
@@ -622,9 +623,8 @@ def site_after_union(index, members, member_set):
     for f in members:
         fm = re.match(r'^sub_([0-9A-F]{8})$', f)
         info = index.funcs[f]
-        raw = index.files.get(info['file']) or []
         a0 = info['at'][0]
-        node_at = reg_liveness_mod.node_of_lines(raw[a0:info['at'][1]]) if raw else []
+        node_at = reg_liveness_mod.node_of_lines(index.raw(f))
         for number, l in index.body(f):
             for cm in CALL.finditer(l):
                 b_ = base_name(cm.group(1)) if cm.group(1) else None
@@ -697,16 +697,17 @@ def hot_insns():
     return _hot_insns
 
 
-_insn_of_line = {}
-
-
-def insn_of_line(path):
-    """{line number: (function, guest instruction number)} of a generated file (tools/hot_insns.py's numbering: a line
-    belongs to the instruction whose comment is the last one above it), cached."""
-    if path not in _insn_of_line:
-        import hot_insns as hot_insns_tool
-        _insn_of_line[path] = hot_insns_tool.line_insns(path)
-    return _insn_of_line[path]
+def insn_of_line(index, name):
+    """{line number: (function, guest instruction number)} of a function's lines in its generated file (tools/hot_insns.py's
+    numbering: a line belongs to the instruction whose comment is the last one above it)."""
+    if not re.fullmatch(r'sub_[0-9A-F]{8}', name):
+        return {}
+    out, k = {}, -1
+    for number, l in enumerate(index.raw(name), index.funcs[name]['at'][0] + 1):
+        if l.startswith('\t// '):
+            k += 1
+        out[number] = (name, max(k, 0))
+    return out
 
 
 def cold_registers(name, numbered, regs, executed, refs_of, where):
@@ -935,6 +936,7 @@ def summarise(name, lines):
 def index_file(p):
     found = []
     lines = open(p, encoding='utf-8', errors='replace').read().split('\n')
+    starts = [0, *itertools.accumulate(len(l) + 1 for l in lines)]
     i = 0
     while i < len(lines):
         m = DEF.match(lines[i])
@@ -949,6 +951,7 @@ def index_file(p):
         s = summarise(m.group(1), code)
         s['file'] = os.path.basename(p)
         s['at'] = [i + 1, j]
+        s['span'] = [starts[i + 1], starts[j] - 1]
         found.append((m.group(1), s))
         i = j + 1
     return found
@@ -959,7 +962,8 @@ class Index:
 
     def __init__(self, gen):
         self.gen = gen
-        self.files = {}
+        self.texts = {}
+        self.syncs = {}
         paths = sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp')))
         if not paths:
             sys.exit('localize_native: no *_recomp.N.cpp in ' + gen)
@@ -983,16 +987,37 @@ class Index:
         open(INDEX, 'w', encoding='utf-8').write(
             json.dumps({'gen': os.path.abspath(gen), 'stamp': stamp, 'tool': me, 'funcs': self.funcs}))
 
-    def body(self, name):
+    def load(self):
+        for name in sorted({f['file'] for f in self.funcs.values()}):
+            self.text(name)
+
+    def text(self, name):
+        if name not in self.texts:
+            self.texts[name] = open(os.path.join(self.gen, name), encoding='utf-8', errors='replace').read()
+        return self.texts[name]
+
+    def raw(self, name):
         f = self.funcs[name]
-        if f['file'] not in self.files:
-            self.files[f['file']] = open(os.path.join(self.gen, f['file']), encoding='utf-8',
-                                         errors='replace').read().split('\n')
         a, b = f['at']
-        lines = self.files[f['file']]
+        return self.text(f['file'])[slice(*f['span'])].split('\n') if b > a else []
+
+    def body(self, name):
+        return list(self.numbered(name))
+
+    @functools.lru_cache(maxsize=2048)
+    def numbered(self, name):
+        a = self.funcs[name]['at'][0]
         # (1-based line number in the generated file, text), comments left out.
-        return unleaf_numbered([(k + 1, plain_calls(lines[k])) for k in range(a, b)
-                                if not lines[k].lstrip().startswith('//') and card_run_line(lines[k]) is not None])
+        return unleaf_numbered([(k, plain_calls(l)) for k, l in enumerate(self.raw(name), a + 1)
+                                if not l.lstrip().startswith('//') and card_run_line(l) is not None])
+
+    def own_syncs(self, name):
+        if name not in self.syncs:
+            self.syncs[name] = any(
+                ATOMIC_LOAD.match(l) or ATOMIC_CAS.match(l) or ATOMIC_FENCE.match(l) or 'storeFromGuest' in l or
+                syncing_import(l) or 'REX_CALL_INDIRECT' in l or 'ppc_trap(' in l or 'REX_MM_' in l  # (135, 140)
+                for _, l in self.numbered(name))
+        return self.syncs[name]
 
 
 def strip_comments(text, toml=False):
@@ -1273,6 +1298,7 @@ if PURE_HOOKS_MORE:
                            # runs the ready callbacks)
                            'BeginRingBig_hook', 'D3DDevice_SetPredication_hook')
 _PURE_HOOK_REACH = None
+_pure_hook_reads = _import_reads = None
 
 
 # renut-ultimate (2026-12-09, game-code idea 96; docs/game-code-ideas.md): kernel imports a copy's member may call. A
@@ -1370,9 +1396,8 @@ def import_reach(written):
     if listed is not None or not IMPORTS_ALL:
         return listed
     if _IMPORTS_ALL_REACH is None:
-        import import_reads
         _IMPORTS_ALL_REACH = {}
-        for name, regs in import_reads.import_reads(ROOT).items():
+        for name, regs in (_import_reads or host_reads(0)).items():
             if regs is None or reg_liveness_mod.context_import(name):  # (game-code idea 131's list)
                 continue
             gpr_fpr = {r for r in regs if re.fullmatch(r'[rfv]\d+', r)}
@@ -1417,8 +1442,7 @@ def pure_hook_reach():
     # closures' "an app hook may replace" refusals: 18 % of the PGO run's activity at their callees, pass 4).
     # RENUT_LOCALIZE_PURE_HOOKS_ALL=0: the listed families only.
     if PURE_HOOKS_ALL:
-        import import_reads
-        hooks = import_reads.hook_reads(ROOT)
+        hooks = _pure_hook_reads or host_reads(1)
         all_src = '\n'.join(open(f, encoding='utf-8', errors='replace').read()
                             for f in glob.glob(os.path.join(APP, 'src', '**', '*.*'), recursive=True)
                             if f.endswith(('.cpp', '.h', '.inc', '.hpp')))
@@ -2497,10 +2521,8 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
             return True
         if any(s.startswith('host function') or 'setjmp' in s or 'longjmp' in s for s in f['special']):
             return True
-        for _, l in index.body(b):
-            if ATOMIC_LOAD.match(l) or ATOMIC_CAS.match(l) or ATOMIC_FENCE.match(l) or 'storeFromGuest' in l or \
-                    syncing_import(l) or 'REX_CALL_INDIRECT' in l or 'ppc_trap(' in l or 'REX_MM_' in l:  # (135, 140)
-                return True
+        if index.own_syncs(b):
+            return True
         result = any(call_syncs(c) for c in f['callees'])
         sync_memo[b] = result
         return result
@@ -2942,8 +2964,7 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
         regs = regs_of.get(name, funcs[name]['regs'])  # game-code idea 58
         cold = set()  # game-code idea 113: registers left in ctx here
         if COLD_REGS and name not in member_refs and hot_insns().get(name):
-            cold = cold_registers(name, numbered, regs, hot_insns()[name], member_refs,
-                                  insn_of_line(os.path.join(GEN, funcs[name]['file'])))
+            cold = cold_registers(name, numbered, regs, hot_insns()[name], member_refs, insn_of_line(index, name))
             if cold:
                 regs = [r for r in regs if r not in cold]
                 COLD_STATS[0] += 1
@@ -3020,9 +3041,8 @@ def localize(index, hooks, reach, root, what, opts, out_dir, quiet=False, hand=N
         joins = call_joins(lines, dirty, writes, outs) if CALL_JOINS and name not in member_refs else {}
         body_at = {}  # (idea 120) line -> (first, last) of its entries in body
         # sasrt-nx (2026-11-12, stage 1; port 121): the guest instruction index of each generated line (reg_liveness.py)
-        raw = index.files.get(funcs[name]['file']) or []
         a0 = funcs[name]['at'][0]
-        node_at = reg_liveness_mod.node_of_lines(raw[a0:funcs[name]['at'][1]]) if CALL_LIVENESS and raw else []
+        node_at = reg_liveness_mod.node_of_lines(index.raw(name)) if CALL_LIVENESS else []
         in_loop, counted_barriers = loop_info(lines)  # port 74, its ideas 52 and 60
         file_lines = original_lines.setdefault(funcs[name]['file'], {})
         for localized in (True, False):
@@ -3407,6 +3427,22 @@ COUNTERS = (LIVE_OUT_DROPPED, CALL_SKIPPED, ABI_SKIPPED, MEMBER_REFS_STATS, LOOP
             SHARED_RUN_STATS)
 
 
+def warm(index):
+    global _pure_hook_reads, _import_reads
+    index.load()
+    _import_reads, _pure_hook_reads = file_pool.pool_map(host_reads, (0, 1))
+    import_reach('__imp__')
+    for shared in (pure_hook_reach, reg_liveness, hot_insns, pgo_callee_activity, r1_preserving):
+        shared()
+    live_out_keep('sub_00000000')
+    addresses(GEN)
+
+
+def host_reads(which):
+    import import_reads
+    return import_reads.hook_reads(ROOT) if which else import_reads.import_reads(ROOT)
+
+
 def write_list(entries, out_dir, bulk=()):
     """banjo_hot_all.h (the copies) and banjo_hot_list.inc (one BANJO_HOT_HOOK line each) for banjo_hot_guest.cpp;
     banjo_hot_bulk_<k>.inc (the bulk list's headers and BANJO_HOT_HOOK_BULK lines) for banjo_hot_shard_<k>.cpp."""
@@ -3594,7 +3630,7 @@ def main():
             CLOSURE_LEFT[:] = saved[3]
             return refused, counts
 
-        reg_liveness()
+        warm(index)
         for entry, (refused, (counts, why, closure_why, closure_left)) in zip(bulk, file_pool.pool_map(localize_bulk, bulk)):
             for c, add in zip(COUNTERS, counts):
                 for k, v in enumerate(add):
