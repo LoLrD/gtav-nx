@@ -449,6 +449,34 @@ def restore_file(p):
     return True
 
 
+def summarise_file(p, hooked):
+    lines, funcs = functions(p)
+    return [(name, summarise(name, lines[i + 1:j], hooked)) for name, i, j in funcs]
+
+
+def forward_file(p, summaries, hooked, check, explain):
+    import collections
+    why = collections.Counter() if explain else None
+    lines, funcs = functions(p)
+    new = list(lines)
+    total = 0
+    for name, i, j in reversed(funcs):
+        out, n, caps = forward(lines[i + 1:j], summaries, hooked, [0], why)
+        if n:
+            total += n
+            decl = []
+            for t in ('U8', 'U16', 'U32', 'U64'):
+                names = [c for c, tt in caps if tt == t]
+                if names:
+                    decl.append('\t%s %s;%s' % (CTYPE[t], ', '.join(names), DECL_MARK))
+            # the declarations right after the prologue line
+            k = next((x for x, l in enumerate(out) if 'REX_FUNC_PROLOGUE' in l), -1)
+            new[i + 1:j] = out[:k + 1] + decl + out[k + 1:]
+    if total and not check:
+        open(p, 'w', encoding='utf-8', newline='').write('\n'.join(new))
+    return total, total > 0, why
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
@@ -468,13 +496,9 @@ def main():
     if NAMED:
         hooked |= hooked_named(a.gen, files, hooked, direct_calls)
     # 1. summaries
-    texts = {}
     own = {}
-    for p in files:
-        lines, funcs = functions(p)
-        texts[p] = (lines, funcs)
-        for name, i, j in funcs:
-            own[name] = summarise(name, lines[i + 1:j], hooked)
+    for found in file_pool.pool_map(summarise_file, files, hooked):
+        own.update(found)
     summaries = {}
     for name, (w, calls) in own.items():
         summaries[name] = ALL if w == ALL else set(w)
@@ -503,35 +527,14 @@ def main():
     print('call_reloads: %d functions: %d write nothing but their stack, %d through their arguments only, %d anything '
           '(%d rounds)' % (len(summaries), n_free, len(summaries) - n_all - n_free, n_all, rounds))
     # 2. forwarding
-    total = 0
-    files_changed = 0
-    counter = [0]
     import collections
     why = collections.Counter() if a.why else None
-    for p in files:
-        lines, funcs = texts[p]
-        new = list(lines)
-        changed_here = False
-        for name, i, j in reversed(funcs):
-            counter[0] = 0
-            body = lines[i + 1:j]
-            out, n, caps = forward(body, summaries, hooked, counter, why)
-            if n:
-                total += n
-                changed_here = True
-                decl = []
-                for t in ('U8', 'U16', 'U32', 'U64'):
-                    names = [c for c, tt in caps if tt == t]
-                    if names:
-                        decl.append('\t%s %s;%s' % (CTYPE[t], ', '.join(names), DECL_MARK))
-                # the declarations right after the prologue line
-                k = next((x for x, l in enumerate(out) if 'REX_FUNC_PROLOGUE' in l), -1)
-                out = out[:k + 1] + decl + out[k + 1:]
-                new[i + 1:j] = out
-        if changed_here:
-            files_changed += 1
-            if not a.check:
-                open(p, 'w', encoding='utf-8', newline='').write('\n'.join(new))
+    total = files_changed = 0
+    for n, changed_here, reasons in file_pool.pool_map(forward_file, files, summaries, hooked, a.check, a.why):
+        total += n
+        files_changed += changed_here
+        if why is not None:
+            why.update(reasons)
     if why is not None:
         print('call_reloads --why: re-reads of an address read or written earlier in the block, not forwarded:')
         for r, c in why.most_common():
