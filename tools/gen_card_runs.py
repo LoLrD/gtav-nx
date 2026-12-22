@@ -223,6 +223,36 @@ def rewrite(lines, quiet=frozenset()):
     return out, runs, left
 
 
+def calls_in(path, copies):
+    lines = open(path, encoding='utf-8').read().split('\n')
+    found = {}
+    i = 0
+    while i < len(lines):
+        m = FUNC.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and lines[j] != '}':
+            j += 1
+        if m.group(1):  # (a leaf copy, inl_sub_X, is its original's text: the original stands for it)
+            alone, callees = False, set()
+            for l in lines[i + 1:j]:
+                if l.lstrip().startswith('//'):
+                    continue
+                if SYNC_BODY.search(l) or syncing_imports(l):  # (idea 141)
+                    alone = True
+                for c in CALLEE.finditer(l):
+                    callee = c.group(2) or c.group(3) or c.group(4)
+                    if c.group(2) and not c.group(1) and callee not in copies:
+                        alone = True
+                    else:
+                        callees.add(callee)
+            found[m.group(1)] = alone, callees
+        i = j + 1
+    return found
+
+
 def quiet_functions(files, copies):
     """Game-code idea 73: the generated functions whose tree cannot tell another thread about stores: no fence,
     atomic, indirect or promoted call, trap, import, memory-mapped access, setjmp or longjmp in their body, and every
@@ -230,32 +260,14 @@ def quiet_functions(files, copies):
     the generated one's) is followed, any other hook may do anything. A function outside the tree counts as one that
     can synchronise."""
     bodies = {}
-    for path in files:
-        lines = open(path, encoding='utf-8').read().split('\n')
-        i = 0
-        while i < len(lines):
-            m = FUNC.match(lines[i])
-            if not m:
-                i += 1
-                continue
-            j = i + 1
-            while j < len(lines) and lines[j] != '}':
-                j += 1
-            if m.group(1):  # (a leaf copy, inl_sub_X, is its original's text: the original stands for it)
-                bodies[m.group(1)] = [l for l in lines[i + 1:j] if not l.lstrip().startswith('//')]
-            i = j + 1
+    for found in file_pool.pool_map(calls_in, files, copies):
+        bodies.update(found)
     syncs, callers = set(), {}
-    for name, body in bodies.items():
-        for l in body:
-            if SYNC_BODY.search(l) or syncing_imports(l):  # (idea 141)
-                syncs.add(name)
-            for c in CALLEE.finditer(l):
-                callee = c.group(2) or c.group(3) or c.group(4)
-                hooked = c.group(2) and not c.group(1) and callee not in copies
-                if hooked or callee not in bodies:
-                    syncs.add(name)
-                else:
-                    callers.setdefault(callee, set()).add(name)
+    for name, (alone, callees) in bodies.items():
+        if alone or not callees <= bodies.keys():
+            syncs.add(name)
+        for callee in callees:
+            callers.setdefault(callee, set()).add(name)
     work = list(syncs)
     while work:
         f = work.pop()
