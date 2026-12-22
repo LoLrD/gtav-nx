@@ -35,6 +35,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import codegen_memo  # noqa: E402
 import file_pool  # noqa: E402
 import leaf_dead_stores as lds  # noqa: E402
 
@@ -681,14 +682,15 @@ def node_of_lines(lines):
 
 
 def tree_stamp(gen):
-    """The generated tree's state: every *_recomp.N.cpp file's size and modification time (localize_native.py takes the
-    analysis only for the tree it was made from)."""
+    """The generated tree's state: every *_recomp.N.cpp file's text (localize_native.py takes the analysis only for the tree
+    it was made from)."""
     import glob
-    parts = []
+    import hashlib
+    h = hashlib.sha256()
     for path in sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
-        st = os.stat(path)
-        parts.append('%s:%d:%d' % (os.path.basename(path), st.st_size, st.st_mtime_ns))
-    return '|'.join(parts)
+        with open(path, 'rb') as f:
+            h.update(os.path.basename(path).encode() + b'\0' + hashlib.file_digest(f, 'sha256').digest())
+    return h.hexdigest()
 
 
 def main():
@@ -876,6 +878,9 @@ def main():
             return self[addr] if addr in bodies else default
 
     parsed = Parsed()
+    memo = codegen_memo.Functions('live', bodies, named, (named, hooked_named, _ns['MID_ASM_HOOKS'], starts, _import_use,
+                                                          ENTRY_READ_V),
+                                  (natives, copies, set(hook_known()) if HOOK_EXIT else ()))
     first = {}
     under = []
 
@@ -883,7 +888,7 @@ def main():
         if under == [assumed]:
             return
         again = [addr for addr in order if first[addr][2]] if under else order
-        first.update(zip(again, shards.map((addr, assumed, None) for addr in again)))
+        first.update(zip(again, memo.map(shards.map, ((addr, assumed, None) for addr in again))))
         under[:] = [assumed]
 
     # 1. UE to a fixed point.
@@ -951,7 +956,8 @@ def main():
             return ue.get(callee, ALL) if known else hook_mask(callee, ue, hook_use[0])
 
         busy = [addr for addr in order if first[addr][4]]
-        found = shards.map((addr, assumed, tuple(call_mask(*call) for call, _ in first[addr][1])) for addr in busy)
+        found = memo.map(shards.map, ((addr, assumed, tuple(call_mask(*call) for call, _ in first[addr][1])) for addr in busy))
+        memo.save()
 
     def use_of(node):
         use = node.use
@@ -1180,7 +1186,7 @@ def main():
         # functions' returns. A function a direct caller also reaches is not listed (that caller's reads are not known).
         exit_abi = sorted('%08X' % k for k in order if EXIT_ABI and (pointer_only(k) if k in taken else NO_ENTRY_POINTER)
                           and not direct[k] and not tails.get(k))  # (no entry at all: game-code idea 102)
-        f.write(json.dumps({'gen': os.path.abspath(a.gen), 'stamp': tree_stamp(a.gen),
+        f.write(json.dumps({'gen': lds.tree_name(a.gen), 'stamp': tree_stamp(a.gen),
                    'live_out': {'%08X' % k: '%x' % v for k, v in sorted(live_out.items())},
                    'sites': out_sites, 'extra': out_extra, 'indirect': out_ind, 'exit_abi': exit_abi,
                    'cr_ctr': CR_CTR,  # game-code idea 89: the masks hold the CR fields and CTR (bits 192-200)

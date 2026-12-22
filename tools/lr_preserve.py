@@ -39,6 +39,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import leaf_dead_stores as lds  # noqa: E402
 import dead_ctx_defs as dcd  # noqa: E402
+import codegen_memo  # noqa: E402
 import file_pool  # noqa: E402
 
 DFORM = re.compile(r'^(-?\d+)\((r\d+)\)$')
@@ -233,6 +234,8 @@ def main():
     callers = collections.defaultdict(set)
     calls_of, known_of, flows = {}, {}, {}
 
+    memo = codegen_memo.Functions('lr', bodies, named, (named, hooked, lds.MID_ASM_HOOKS, everything))
+
     def fixpoint(shards, assume):
         pres = set(bodies)
         work = set(bodies)
@@ -249,7 +252,7 @@ def main():
                     if other_key not in flows:
                         batch.append(other_key)
                 stale.clear()
-                flows.update(zip(batch, shards.map(batch)))
+                flows.update(zip(batch, memo.map(shards.map, batch)))
             if not flows[key][0]:
                 pres.discard(addr)
                 work |= callers[addr]
@@ -257,7 +260,7 @@ def main():
         return pres
 
     with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
-        first = shards.map((addr, a.assume_indirect, None) for addr in order)
+        first = memo.map(shards.map, ((addr, a.assume_indirect, None) for addr in order))
         for addr, (calls, known, is_plain, result) in zip(order, first):
             if is_plain:
                 plain.append(names.get(addr, 'sub_%08X' % addr))
@@ -276,15 +279,16 @@ def main():
                       'proof without the assumption (game-code idea 93)' % (
                           len(bad), ', '.join(names.get(x, 'sub_%08X' % x) for x in bad[:6]), ' ...' if len(bad) > 6 else ''))
                 a.assume_indirect = False
-                flows.update(zip([(addr, False, tuple(x in everything for x in known_of[addr])) for addr in order],
-                                 shards.map((addr, False, tuple(x in everything for x in known_of[addr])) for addr in order)))
+                fresh = [(addr, False, tuple(x in everything for x in known_of[addr])) for addr in order]
+                flows.update(zip(fresh, memo.map(shards.map, fresh)))
                 pres = fixpoint(shards, False)
             else:
                 print('lr_preserve: all %d functions reached through a pointer or a hook preserve ctx.lr: the assumption '
                       'holds (game-code idea 93)' % len(need))
         keys = [(addr, a.assume_indirect, tuple(x in pres for x in known_of[addr])) for addr in order]
         missing = [key for key in keys if key not in flows]
-        flows.update(zip(missing, shards.map(missing)))
+        flows.update(zip(missing, memo.map(shards.map, missing)))
+        memo.save()
     proven, unproven = {}, {}
     np = nu = 0
     for addr, key in zip(order, keys):

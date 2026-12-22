@@ -30,6 +30,7 @@ import os
 import re
 import sys
 
+import codegen_memo
 import file_pool
 
 ON = os.environ.get('RENUT_GEN_CARD_RUNS', '1') != '0'
@@ -260,7 +261,9 @@ def quiet_functions(files, copies):
     the generated one's) is followed, any other hook may do anything. A function outside the tree counts as one that
     can synchronise."""
     bodies = {}
-    for found in file_pool.pool_map(calls_in, files, copies):
+    mentioned = codegen_memo.mentioned(files)
+    for found in codegen_memo.by_file('calls', lambda path: calls_in(path, copies), files,
+                                      facts=lambda path: mentioned[path] & copies):
         bodies.update(found)
     syncs, callers = set(), {}
     for name, (alone, callees) in bodies.items():
@@ -329,7 +332,9 @@ def main():
     quiet = frozenset()
     if ON and CALL_SYNCS and not a.restore:
         quiet = quiet_functions(files, copy_names(a.gen))  # (a wrapped call still names its callee)
-    for r, lf, differs in file_pool.pool_map(rewrite_file, files, quiet, a.restore, a.check):
+    mentioned = codegen_memo.mentioned(files) if quiet else {}
+    for r, lf, differs in codegen_memo.rewrite('card_runs', lambda path: rewrite_file(path, quiet, a.restore, a.check), files, bool(quiet),
+                                               facts=lambda path: codegen_memo.digest(mentioned.get(path, frozenset()) & quiet)):
         runs += r
         left += lf
         changed += differs

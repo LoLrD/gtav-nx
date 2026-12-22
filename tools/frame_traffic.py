@@ -46,7 +46,7 @@ import os
 import re
 import sys
 
-import file_pool
+import codegen_memo
 
 FUNC = re.compile(r'^DEFINE_REX_FUNC\((\w+)\) \{$')
 COMMENT = re.compile(r'^\t// (\S+)(?: (.*))?$')
@@ -136,7 +136,7 @@ def find_chain_walkers(gen, files):
     it as a destination). Level 0 is r1 and its copies (mr); a load at offset 0 from level n gives level n + 1.
     A load from level 1 or more (other than a frame pop back into r1) reads another frame."""
     walkers = set()
-    for found in file_pool.pool_map(file_chain_walkers, [os.path.join(gen, f) for f in files]):
+    for found in codegen_memo.by_file('walkers', file_chain_walkers, [os.path.join(gen, f) for f in files]):
         walkers |= found
     return walkers
 
@@ -249,7 +249,8 @@ def main():
     if walkers:
         print('frame_traffic: %d functions read past their own frame through the back chain (%s): no back-chain '
               'store marked' % (len(walkers), ', '.join(sorted(walkers)[:8])))
-    for counts in file_pool.pool_map(rewrite_file, [os.path.join(a.gen, f) for f in files], walkers, a.check):
+    for counts in codegen_memo.rewrite('traffic', lambda path: rewrite_file(path, walkers, a.check),
+                                       [os.path.join(a.gen, f) for f in files], bool(walkers)):
         for key in STATS:
             stats[key] += counts[key]
     pch = os.path.join(a.gen, pchs[0])

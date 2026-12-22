@@ -37,6 +37,7 @@ sys.dont_write_bytecode = True
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
+import codegen_memo  # noqa: E402
 import file_pool  # noqa: E402
 
 ON = os.environ.get('RENUT_STACK_STORES', '1') != '0'
@@ -96,8 +97,10 @@ def analyse(gen, image):
         return {k: state[k] for _, k, _ in calls}, marked(ins, state)
 
     sites = collections.defaultdict(list)  # callee -> [(caller, node index, known)]
+    memo = codegen_memo.Functions('stack', bodies, named, (named, hooked_named, lds.MID_ASM_HOOKS, rl._import_use,
+                                                           rl.ENTRY_READ_V))
     with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
-        for addr, calls in zip(order, shards.map((addr, None) for addr in order)):
+        for addr, calls in zip(order, memo.map(shards.map, ((addr, None) for addr in order))):
             for callee, k, known in calls:
                 sites[callee].append((addr, k, known))
         eligible = {a for a in order if a not in taken and sites.get(a) and all(kn for _, _, kn in sites[a])}
@@ -105,7 +108,7 @@ def analyse(gen, image):
         states = {}
         work = order
         while True:
-            states.update(zip(work, shards.map((a, sdarg.get(a, 0)) for a in work)))
+            states.update(zip(work, memo.map(shards.map, ((a, sdarg.get(a, 0)) for a in work))))
             new = {}
             for g in eligible:
                 m = ARGS
@@ -118,6 +121,7 @@ def analyse(gen, image):
                 break
             sdarg = new
             work = changed_fns  # a function's flow depends only on its own SD arguments
+        memo.save()
     return ({addr: found for addr, (_, found) in states.items() if found}, sum(1 for v in sdarg.values() if v), bodies,
             named)
 

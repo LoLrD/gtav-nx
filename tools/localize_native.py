@@ -62,6 +62,7 @@ import os
 import re
 import sys
 
+import codegen_memo
 import file_pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -164,7 +165,7 @@ def reg_liveness():
         if CALL_LIVENESS:
             try:
                 data = json.load(open(REG_LIVENESS_JSON))
-                if os.path.normcase(os.path.abspath(data.get('gen', ''))) != os.path.normcase(os.path.abspath(GEN)):
+                if data.get('gen') != reg_liveness_mod.lds.tree_name(GEN):
                     raise ValueError('another tree')
                 if data.get('stamp') != reg_liveness_mod.tree_stamp(GEN):
                     raise ValueError('the tree changed since the analysis')
@@ -216,7 +217,7 @@ def live_out_keep(name):
             data = json.load(open(LIVE_OUT_JSON))
             # (sasrt-nx's round A audit, finding 6: only the analysis of this tree; a scratch run's, or none, trims
             # nothing.)
-            if os.path.normcase(os.path.abspath(data.get('gen', ''))) != os.path.normcase(os.path.abspath(GEN)):
+            if data.get('gen') != reg_liveness_mod.lds.tree_name(GEN):
                 raise ValueError('another tree')
             _live_out = {int(k, 16): v for k, v in data['live_out'].items()}
         except (OSError, ValueError, KeyError, AttributeError):
@@ -958,34 +959,38 @@ def index_file(p):
 
 
 class Index:
-    """Every generated function: where its body is and its summary (cached by the files' modification times)."""
+    """Every generated function: where its body is and its summary (cached by the files' text)."""
 
     def __init__(self, gen):
         self.gen = gen
         self.texts = {}
         self.syncs = {}
+        self.asked = None
         paths = sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp')))
         if not paths:
             sys.exit('localize_native: no *_recomp.N.cpp in ' + gen)
-        stamp = [[os.path.basename(p), os.path.getmtime(p), os.path.getsize(p)] for p in paths]
+        stamp = reg_liveness_mod.tree_stamp(gen)
         # sasrt-nx (2026-11-11, port 74; port 70's follow-up, sasrt-nx's 2026-11-10 audit finding 2): ATOMICS changes
         # summarise(), so the cache key names it (a warm cache from the other setting would copy atomic functions
         # without their stops). Every cache written before this key is rebuilt once.
         me = f'{INDEX_FORMAT}-atomics{int(ATOMICS)}'
         try:
             cached = json.load(open(INDEX, encoding='utf-8'))
-            if cached.get('stamp') == stamp and cached.get('gen') == os.path.abspath(gen) and cached.get('tool') == me:
+            if cached.get('stamp') == stamp and cached.get('tool') == me:
                 self.funcs = cached['funcs']
                 return
         except (OSError, ValueError):
             pass
         self.funcs = {}
-        for found in file_pool.pool_map(index_file, paths):
+        memo = codegen_memo.Memo('index', me)
+        texts = [(os.path.basename(p), codegen_memo.file_digest(p)) for p in paths] if memo.path else paths
+        for found in memo.map(lambda missing: file_pool.pool_map(index_file, missing), texts, paths):
             for name, s in found:
                 self.funcs[name] = s
+        memo.save()
         os.makedirs(os.path.dirname(INDEX), exist_ok=True)
         open(INDEX, 'w', encoding='utf-8').write(
-            json.dumps({'gen': os.path.abspath(gen), 'stamp': stamp, 'tool': me, 'funcs': self.funcs}))
+            json.dumps({'gen': reg_liveness_mod.lds.tree_name(gen), 'stamp': stamp, 'tool': me, 'funcs': self.funcs}))
 
     def load(self):
         for name in sorted({f['file'] for f in self.funcs.values()}):
@@ -997,21 +1002,30 @@ class Index:
         return self.texts[name]
 
     def raw(self, name):
+        if self.asked:
+            self.asked.note('text', name)
+        return self.lines(name)
+
+    def lines(self, name):
         f = self.funcs[name]
         a, b = f['at']
         return self.text(f['file'])[slice(*f['span'])].split('\n') if b > a else []
 
     def body(self, name):
+        if self.asked:
+            self.asked.note('text', name)
         return list(self.numbered(name))
 
     @functools.lru_cache(maxsize=2048)
     def numbered(self, name):
         a = self.funcs[name]['at'][0]
         # (1-based line number in the generated file, text), comments left out.
-        return unleaf_numbered([(k, plain_calls(l)) for k, l in enumerate(self.raw(name), a + 1)
+        return unleaf_numbered([(k, plain_calls(l)) for k, l in enumerate(self.lines(name), a + 1)
                                 if not l.lstrip().startswith('//') and card_run_line(l) is not None])
 
     def own_syncs(self, name):
+        if self.asked:
+            self.asked.note('text', name)
         if name not in self.syncs:
             self.syncs[name] = any(
                 ATOMIC_LOAD.match(l) or ATOMIC_CAS.match(l) or ATOMIC_FENCE.match(l) or 'storeFromGuest' in l or
@@ -1262,8 +1276,14 @@ class Hooks:
             if not toml:
                 self.words.update(re.findall(r'\b[A-Za-z_]\w{5,}\b', text))
         self.natives = set(natives)
+        self.asked = None
 
     def replaced(self, name):
+        if self.asked:
+            self.asked.note('replaced', name)
+        return self.taken(name)
+
+    def taken(self, name):
         if name in self.natives:
             return False
         if re.fullmatch(r'sub_[0-9A-F]{8}', name):
@@ -1464,9 +1484,10 @@ class Reach:
     connected components over the call graph, on demand; sa2-nx's). ALL = unknown."""
 
     def __init__(self, index, hooks):
-        self.funcs = index.funcs
+        self.funcs = dict(index.funcs)
         self.hooks = hooks
         self.memo = {}
+        self.asked = None
 
     def own(self, name):
         imp = name.startswith('__imp__')
@@ -1478,13 +1499,18 @@ class Reach:
         if pure is not None:  # ssasr-nx (2026-11-27, batch 5 H61): a pure host hook reaches its arguments alone
             return set(pure[0]), set(pure[1]), ()
         f = self.funcs.get(base)
-        if f is None or f['unknown'] or (not imp and self.hooks.replaced(base)):
+        if f is None or f['unknown'] or (not imp and self.hooks.taken(base)):
             return ALL, ALL, ()
         if any(s.startswith('host function') or 'setjmp' in s or 'longjmp' in s for s in f['special']):
             return ALL, ALL, ()
         return set(f['regs']), set(f['written']), list(f['callees'])
 
     def of(self, root):
+        if self.asked:
+            self.asked.note('reach', root)
+        return self.found(root)
+
+    def found(self, root):
         if root in self.memo:
             return self.memo[root]
         index, low, on_stack, stack, owns = {}, {}, set(), [], {}
@@ -3443,6 +3469,86 @@ def host_reads(which):
     return import_reads.hook_reads(ROOT) if which else import_reads.import_reads(ROOT)
 
 
+class Copies:
+    """The bulk copies, each taken from the last runs when everything it asked for answers the same."""
+
+    def __init__(self, index, hooks, reach, hand, out_dir):
+        self.out_dir = out_dir
+        self.memo = None
+        if not codegen_memo.folder():
+            return
+        live = reg_liveness()
+        image = codegen_memo.file_digest(IMAGE) if os.path.isfile(IMAGE) else None
+        self.memo = codegen_memo.Memo('copies', image, hand, GENERATED_NATIVES, PREFETCH_RULES, hot_entries(),
+                                      codegen_memo.file_digest(gen_file(GEN, 'init.cpp')),
+                                      pure_hook_reach(), _IMPORTS_ALL_REACH, live.get('cr_ctr'), live.get('xer'),
+                                      bool(live['sites']))
+        self.asked = asked = codegen_memo.Asked()
+        index.funcs = asked.watch('function', index.funcs)
+        plain = dict(index.funcs)
+        asked.facts['function'] = lambda name: {k: v for k, v in plain[name].items() if k != 'span'} if name in plain else None
+        asked.facts['text'] = lambda name: (plain[name]['at'], index.lines(name))
+        asked.facts['reach'] = lambda name: tuple(None if part is ALL else sorted(part) for part in reach.found(name))
+        asked.facts['replaced'] = hooks.taken
+        index.asked = hooks.asked = reach.asked = asked
+        self.watch_shared()
+
+    def watch_shared(self):
+        global _live_out, _r1_preserving, _pgo_callee_activity, _hot_insns
+        watch = self.asked.watch
+        live = reg_liveness()
+        for part in ('sites', 'extra', 'live_out', 'indirect'):
+            live[part] = watch(part, live.get(part, {}))
+        live['exit_abi'] = watch('exit_abi', dict.fromkeys(live.get('exit_abi', ()), True))
+        _live_out = watch('leaf_live_out', _live_out or {})
+        _r1_preserving = watch('r1', dict.fromkeys(_r1_preserving, True))
+        _pgo_callee_activity = watch('activity', _pgo_callee_activity)
+        _hot_insns = watch('executed', _hot_insns, lambda name, plain=dict(_hot_insns): sorted(plain.get(name, ())))
+
+    def paths(self, root):
+        name = os.path.join(self.out_dir, f'n_{identifier(root)}')
+        return name + '.h', name + '.blocks.json'
+
+    def key(self, entry):
+        return entry[0], repr(sorted(entry[1].items())), entry[2]
+
+    def take(self, entry):
+        from compression import zstd
+        for asked, answers, result, texts in self.memo.known.get(self.key(entry), ()):
+            if self.asked.answers(asked) == answers:
+                for path, text in zip(self.paths(entry[0]), texts):
+                    if text is not None:
+                        with open(path, 'wb') as f:
+                            f.write(zstd.decompress(text))
+                return result
+        return None
+
+    def make(self, entry, work):
+        from compression import zstd
+        result, asked, answers = self.asked.during(work, entry)
+        texts = [None, None]
+        if result[0] is None:
+            for k, path in enumerate(self.paths(entry[0])):
+                with open(path, 'rb') as f:
+                    texts[k] = zstd.compress(f.read(), level=3)
+        return asked, answers, result, texts
+
+    def of(self, work, bulk):
+        if not self.memo:
+            return file_pool.pool_map(work, bulk)
+        os.makedirs(self.out_dir, exist_ok=True)
+        results = file_pool.pool_map(self.take, bulk)
+        missing = [k for k, result in enumerate(results) if result is None]
+        print(f'localize_native: {len(bulk) - len(missing)} of {len(bulk)} bulk copies taken from the last runs')
+        for k, made in zip(missing, file_pool.pool_map(self.make, [bulk[k] for k in missing], work)):
+            key = self.key(bulk[k])
+            self.memo.known[key] = self.memo.new[key] = [made, *self.memo.known.get(key, ())][:3]
+            results[k] = made[2]
+        self.memo.used.update(map(self.key, bulk))
+        self.memo.save()
+        return results
+
+
 def write_list(entries, out_dir, bulk=()):
     """banjo_hot_all.h (the copies) and banjo_hot_list.inc (one BANJO_HOT_HOOK line each) for banjo_hot_guest.cpp;
     banjo_hot_bulk_<k>.inc (the bulk list's headers and BANJO_HOT_HOOK_BULK lines) for banjo_hot_shard_<k>.cpp."""
@@ -3631,7 +3737,8 @@ def main():
             return refused, counts
 
         warm(index)
-        for entry, (refused, (counts, why, closure_why, closure_left)) in zip(bulk, file_pool.pool_map(localize_bulk, bulk)):
+        copies = Copies(index, hooks, reach, hand, a.out)
+        for entry, (refused, (counts, why, closure_why, closure_left)) in zip(bulk, copies.of(localize_bulk, bulk)):
             for c, add in zip(COUNTERS, counts):
                 for k, v in enumerate(add):
                     c[k] += v

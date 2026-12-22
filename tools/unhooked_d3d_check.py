@@ -16,6 +16,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import codegen_memo  # noqa: E402
+
 FUNC = re.compile(r'^DEFINE_REX_FUNC\((sub_[0-9A-F]{8})\) \{')
 INSN = re.compile(r'^\s*// ([a-z][\w.+-]*(?: .*)?)$')
 # banjo-nx (2026-12-19): a hook of a named function too (N&B: REX_HOOK_RAW(rex_WmvideoC9DecDecode)).
@@ -46,21 +49,31 @@ def get_declaration(code):
 CHECKS = [('D3DVertexDeclaration_GetDeclaration', 'D3DVertexDeclaration_GetDeclaration_hook', get_declaration)]
 
 
-def functions(gen):
-    """(name, its instructions) of every generated function"""
-    for path in sorted(glob.glob(os.path.join(gen, '**', '*_recomp*.cpp'), recursive=True)):
-        name, code = None, []
-        for line in open(path, encoding='utf-8', errors='replace'):
-            m = FUNC.match(line)
+def functions(path):
+    """(name, its instructions) of every generated function of a file"""
+    name, code = None, []
+    for line in open(path, encoding='utf-8', errors='replace'):
+        m = FUNC.match(line)
+        if m:
+            name, code = m.group(1), []
+        elif name and line.startswith('}'):
+            yield name, code
+            name = None
+        elif name:
+            m = INSN.match(line.rstrip())
             if m:
-                name, code = m.group(1), []
-            elif name and line.startswith('}'):
-                yield name, code
-                name = None
-            elif name:
-                m = INSN.match(line.rstrip())
-                if m:
-                    code.append(m.group(1))
+                code.append(m.group(1))
+
+
+def check_file(path):
+    seen, found = 0, []
+    for name, code in functions(path):
+        seen += 1
+        for what, hook, test in CHECKS:
+            hit = test(code)
+            if hit:
+                found.append((what, hook, name, hit))
+    return seen, found
 
 
 def callers(gen, name):
@@ -89,12 +102,10 @@ def main():
     a = ap.parse_args()
     has = bound(a.hooks)
     found, missing, seen = [], 0, 0
-    for name, code in functions(a.gen):
-        seen += 1
-        for what, hook, test in CHECKS:
-            hit = test(code)
-            if hit:
-                found.append((what, hook, name, hit))
+    paths = sorted(glob.glob(os.path.join(a.gen, '**', '*_recomp*.cpp'), recursive=True))
+    for count, hits in codegen_memo.by_file('checks', check_file, paths):
+        seen += count
+        found += hits
     if not seen:
         print('unhooked_d3d_check: no generated functions in ' + a.gen)
         return 1 if a.strict else 0

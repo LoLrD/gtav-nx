@@ -26,7 +26,7 @@ import os
 import re
 import sys
 
-import file_pool
+import codegen_memo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # repository root
 APP = os.path.join(ROOT, 'app')
@@ -65,37 +65,41 @@ def code_address_re(gen):
 
 
 def hooked(gen=GEN):
-    names = set()
     addr_re = code_address_re(gen)  # port 144
+    paths = []
     for root in SOURCES:
         if os.path.isfile(root):
-            paths = [root]
+            paths.append(root)
         else:
-            paths = [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs
-                     if not f.endswith(('.a', '.obj', '.o', '.png', '.jpg', '.bin', '_all.inc', '_all.inc'))]
-        for path in paths:
-            # Port 800's fix (2026-12-17): app/src/cpu/hot/banjo_hot_opt.inc gives roots compiler options by declaring them; it
-            # hooks and calls nothing. Read as hooks, its 267 names kept the job roots' calls weak and out of the copies (243 of
-            # Beautiful Katamari's copies gone at the next regeneration). RENUT_HOT_OPT_NAMED=1: read, as before the fix.
-            if os.path.basename(path) == 'banjo_hot_opt.inc' and os.environ.get('RENUT_HOT_OPT_NAMED', '0') != '1':
-                continue
-            try:
-                text = open(path, encoding='utf-8', errors='ignore').read()
-            except OSError:
-                continue
-            if path.endswith(CODE_SUFFIXES):
-                text = CodeOnly(text)
-            elif path.endswith('.toml') or os.path.basename(path) == 'CMakeLists.txt':
-                # banjo-nx (2026-10-19, CPU proposal 7): a # comment names addresses for the reader, not hooks.
-                # renut_config.toml's comment on the scalar/vector alternators kept 99 calls to 24 functions on the
-                # weak alias (not inlinable; 56 of them to sub_82CE9250).
-                text = re.sub(r'(?m)(^|[ \t])#[^\n]*', ' ', text)
-            if os.path.basename(path) == 'renut_config.toml':
-                # non_argument_as_local's keep list names functions that keep r11/r12 in ctx, not hooks
-                text = re.sub(r'non_argument_as_local_keep\s*=\s*\[.*?\]', ' ', text, flags=re.S)
-            for m in re.findall(addr_re, text):
-                names.add('sub_' + m.upper())
+            paths += [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs
+                      if not f.endswith(('.a', '.obj', '.o', '.png', '.jpg', '.bin', '_all.inc', '_all.inc'))]
+    names = set()
+    for found in codegen_memo.by_file('hooks', lambda path: addresses_in(path, addr_re), paths, addr_re):
+        names.update(found)
     return names
+
+
+def addresses_in(path, addr_re):
+    # Port 800's fix (2026-12-17): app/src/cpu/hot/banjo_hot_opt.inc gives roots compiler options by declaring them; it
+    # hooks and calls nothing. Read as hooks, its 267 names kept the job roots' calls weak and out of the copies (243 of
+    # Beautiful Katamari's copies gone at the next regeneration). RENUT_HOT_OPT_NAMED=1: read, as before the fix.
+    if os.path.basename(path) == 'banjo_hot_opt.inc' and os.environ.get('RENUT_HOT_OPT_NAMED', '0') != '1':
+        return ()
+    try:
+        text = open(path, encoding='utf-8', errors='ignore').read()
+    except OSError:
+        return ()
+    if path.endswith(CODE_SUFFIXES):
+        text = CodeOnly(text)
+    elif path.endswith('.toml') or os.path.basename(path) == 'CMakeLists.txt':
+        # banjo-nx (2026-10-19, CPU proposal 7): a # comment names addresses for the reader, not hooks.
+        # renut_config.toml's comment on the scalar/vector alternators kept 99 calls to 24 functions on the
+        # weak alias (not inlinable; 56 of them to sub_82CE9250).
+        text = re.sub(r'(?m)(^|[ \t])#[^\n]*', ' ', text)
+    if os.path.basename(path) == 'renut_config.toml':
+        # non_argument_as_local's keep list names functions that keep r11/r12 in ctx, not hooks
+        text = re.sub(r'non_argument_as_local_keep\s*=\s*\[.*?\]', ' ', text, flags=re.S)
+    return sorted({'sub_' + m.upper() for m in re.findall(addr_re, text)})
 
 
 CALL = re.compile(r'(?<![\w])sub_([0-9A-F]{8})\(ctx, base\);')
@@ -135,7 +139,9 @@ def main():
     seen = 0
     already_direct = 0
     paths = [os.path.join(gen, f) for f in sorted(os.listdir(gen)) if re.match(r'\w+_recomp\.\d+\.cpp$', f)]
-    for had, n, differs in file_pool.pool_map(rewrite_file, paths, with_hook, undo, redo, dry):
+    mentioned = codegen_memo.mentioned(paths)
+    for had, n, differs in codegen_memo.rewrite('direct', lambda path: rewrite_file(path, with_hook, undo, redo, dry), paths, undo, redo, dry,
+                                                facts=lambda path: codegen_memo.digest(mentioned[path] & with_hook)):
         seen += 1
         already_direct += had
         files += differs

@@ -36,6 +36,7 @@ import os
 import re
 import sys
 
+import codegen_memo
 import file_pool
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -497,7 +498,9 @@ def main():
         hooked |= hooked_named(a.gen, files, hooked, direct_calls)
     # 1. summaries
     own = {}
-    for found in file_pool.pool_map(summarise_file, files, hooked):
+    mentioned = codegen_memo.mentioned(files)
+    for found in codegen_memo.by_file('summaries', lambda path: summarise_file(path, hooked), files,
+                                      facts=lambda path: sorted(mentioned[path] & hooked)):
         own.update(found)
     summaries = {}
     for name, (w, calls) in own.items():
@@ -530,7 +533,11 @@ def main():
     import collections
     why = collections.Counter() if a.why else None
     total = files_changed = 0
-    for n, changed_here, reasons in file_pool.pool_map(forward_file, files, summaries, hooked, a.check, a.why):
+    def facts(path):
+        return codegen_memo.digest([(name, name in hooked, summaries.get(name)) for name in sorted(mentioned[path])])
+
+    for n, changed_here, reasons in codegen_memo.rewrite('reloads', lambda path: forward_file(path, summaries, hooked, a.check, a.why),
+                                                         files, a.why, facts=facts if codegen_memo.folder() else None):
         total += n
         files_changed += changed_here
         if why is not None:

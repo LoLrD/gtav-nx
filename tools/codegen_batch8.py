@@ -73,6 +73,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import codegen_memo  # noqa: E402
 import file_pool  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------------------------------------
@@ -167,10 +168,10 @@ class Tree:
     def changed(self):
         return [path for path, s in self._cur.items() if s != self._orig[path]]
 
-    def flush(self, suffix=''):
+    def flush(self):
         paths = self.changed()
         for path in paths:
-            with open(path + suffix, 'w', encoding='utf-8', newline='') as f:
+            with open(path, 'w', encoding='utf-8', newline='') as f:
                 f.write(self._cur[path])
         return len(paths)
 
@@ -2242,6 +2243,7 @@ def select(wanted='', off='', environ=None):
 
 
 STAMP = 'codegen_batch8.stamp'
+FAILED = 'codegen_batch8.failed'
 
 
 def _digest(t):
@@ -2277,21 +2279,15 @@ def run_edits(t, edits, write):
     return rows, t.flush() if write else 0
 
 
-PART = '.batch8'
-
-
-def run_part(span, gen, paths, edits):
-    t = Tree(gen, paths[span[0]:span[1]])
+def edited(path, gen, edits):
+    t = Tree(gen, [path])
     rows, _ = run_edits(t, edits, False)
-    if t.has_pch():
-        t.put(t.pch, t._orig[t.pch])
-    paths = t.changed()
-    t.flush(PART)
-    return rows, paths
+    return [(n, failure, change) for _, _, n, failure, _, change in rows], \
+        codegen_memo.packed(t.raw(path)) if path in t.changed() else None
 
 
 def merge_pch(t, rows):
-    for changes in zip(*([row[5] for row in part] for part in rows)):
+    for changes in zip(*([change for _, _, change in part] for part in rows)):
         kinds = set(changes) - {None}
         if not kinds:
             continue
@@ -2312,26 +2308,29 @@ def apply_parts(t, edits):
     paths = t.hot('*.h')
     if file_pool.jobs() <= 1 or len(paths) < 100:
         return None
-    parts = file_pool.pool_map(run_part, file_pool.spans(len(paths)), t.gen, paths, edits)
-    written = [path for _, part in parts for path in part]
+    pch = codegen_memo.file_digest(t.pch) if t.has_pch() else None
+    parts = codegen_memo.by_file('batch8', lambda path: edited(path, t.gen, edits), paths, pch, [e[0] for e in edits])
     t.begin()
-    if not merge_pch(t, [rows for rows, _ in parts]) or any(row[3] for rows, _ in parts for row in rows):
+    if not merge_pch(t, [rows for rows, _ in parts]) or any(failure for rows, _ in parts for _, failure, _ in rows):
         t.rollback()
-        for path in written:
-            os.remove(path + PART)
         return None
-    for path in written:
-        os.replace(path + PART, path)
+    texts = [(path, text) for path, (_, text) in zip(paths, parts) if text is not None]
+    codegen_memo.write_packed(texts)
     t.commit()
     rows = []
-    for k, (number, name, *_) in enumerate(parts[0][0]):
-        places = [rows_[k][2] or 0 for rows_, _ in parts]
-        of_pch = parts[0][0][k][5] and len(set(places)) == 1
-        rows.append((number, name, places[0] if of_pch else sum(places), '', sum(rows_[k][4] for rows_, _ in parts), None))
-    return rows, len(written) + t.flush()
+    for k, (number, name, *_) in enumerate(edits):
+        places = [part[k][0] or 0 for part, _ in parts]
+        of_pch = parts[0][0][k][2] and len(set(places)) == 1
+        rows.append((number, name, places[0] if of_pch else sum(places), '', 0, None))
+    return rows, len(texts) + t.flush()
 
 
-def apply(gen, edits=None, verbose=True):
+def write_stamp(gen, names):
+    with open(os.path.join(gen, STAMP), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('edits: %s\ndigest: %s\n' % (names, _digest(Tree(gen))))
+
+
+def apply(gen, edits=None, verbose=True, stamped=True):
     """Run the edits on the generated folder `gen` (all of them by default); returns {name: places}. The files are written
     at the end, only those whose text changed. An edit that raises is taken back whole and reported (the rest still run).
 
@@ -2362,9 +2361,12 @@ def apply(gen, edits=None, verbose=True):
             log('i%d %s: %s places (%.1f s)' % (number, name, n, seconds))
     if verbose:
         log('%d files written' % written)
-    if written and all(v is not None for v in done.values()):
-        with open(os.path.join(t.gen, STAMP), 'w', encoding='utf-8', newline='\n') as f:
-            f.write('edits: %s\ndigest: %s\n' % (names, _digest(Tree(gen))))
+    failed = [name for name, n in done.items() if n is None]
+    if not stamped and failed:
+        with open(os.path.join(t.gen, FAILED), 'w', encoding='utf-8', newline='\n') as f:
+            f.write('\n'.join(failed) + '\n')
+    if stamped and written and not failed:
+        write_stamp(t.gen, names)
     return done
 
 
@@ -2374,6 +2376,8 @@ def main():
     ap.add_argument('--list', action='store_true', help='name the edits and stop')
     ap.add_argument('--only', help='run only these edits (as RENUT_CODEGEN_BATCH8)')
     ap.add_argument('--skip', help='leave these edits out (as RENUT_CODEGEN_BATCH8_OFF)')
+    ap.add_argument('--no-stamp', action='store_true', help='leave codegen_batch8.stamp to a run with --stamp')
+    ap.add_argument('--stamp', action='store_true', help='only write codegen_batch8.stamp of a tree a run with --no-stamp made')
     a = ap.parse_args()
     if a.list:
         for number, name, line, _fn in EDITS:
@@ -2389,7 +2393,11 @@ def main():
         return
     if not os.path.isdir(os.path.join(a.gen, 'hot')):
         log('no hot folder in %s: only the pch edits can apply' % a.gen)
-    apply(a.gen, edits)
+    if a.stamp:
+        if not os.path.exists(os.path.join(a.gen, FAILED)):
+            write_stamp(a.gen, ','.join('i%d' % e[0] for e in edits))
+        return
+    apply(a.gen, edits, stamped=not a.no_stamp)
 
 
 if __name__ == '__main__':
