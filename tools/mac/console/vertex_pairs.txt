@@ -47,33 +47,38 @@ wait 1
 set gtav_renut_vertex_keep false
 set gtav_renut_halves_decode false
 wait 1
-mark q01_off
+mark t01_off
 wait 21
+mark t01_off_end
 set gtav_renut_vertex_keep true
 set gtav_renut_halves_decode false
 wait 1
-mark q02_on
+mark t02_on
 wait 21
+mark t02_on_end
 set gtav_renut_vertex_keep false
 set gtav_renut_halves_decode false
 wait 1
-mark q03_off
+mark t03_off
 wait 21
+mark t03_off_end
 set gtav_renut_vertex_keep false
 set gtav_renut_halves_decode true
 wait 1
-mark q04_on
+mark t04_on
 wait 21
+mark t04_on_end
 set gtav_renut_vertex_keep false
 set gtav_renut_halves_decode false
 wait 1
-mark q05_off
+mark t05_off
 wait 21
+mark t05_off_end
 set gtav_renut_vertex_keep true
 set gtav_renut_halves_decode true
 wait 1
-mark q06_on
+mark t06_on
 wait 21
-mark q06_on_end
+mark t06_on_end
 pause 0
 quit
