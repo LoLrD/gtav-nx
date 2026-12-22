@@ -1,6 +1,7 @@
 #pragma once
 #include "profiler/banjo_pc_profiler.h"
 #include "banjo_pgo.h"
+#include <rex/audio/downmix.h>
 #include <rex/filesystem.h>
 #include <rex/platform.h>
 #include <rex/rex_app.h>
@@ -312,6 +313,7 @@ public:
         renut::dlc::InstallPackages(runtime());
         // One log line with every enhancement and whether it is active (src/cpu/banjo_enhancements.h).
         banjo::LogEnhancements();
+        rex::audio::SetStereoFold({.scale = 1.0f});
         // PC: function-level CPU profile (banjo_pc_profile_s = N seconds per report; 0 = off; from futari-nx).
         banjo::pc_profiler::Start();
         // Switch: per-thread CPU accounting, the optional sampler and the stall watchdog.

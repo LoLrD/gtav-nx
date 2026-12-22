@@ -1,0 +1,59 @@
+25 settle 40
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+neverwanted 1
+wait 2
+go -820 170 72 290
+wait 2
+settle 8
+go 300 200 105 160
+wait 2
+settle 8
+go -646 -666 31 135
+wait 2
+settle 10
+mark up1
+cam 0 42
+wait 4
+cam -35 35
+wait 4
+cam 0 5
+wait 3
+go -560 290 84 0
+wait 2
+settle 8
+go 120 -1300 30 30
+wait 2
+settle 8
+go -646 -666 31 135
+wait 2
+settle 10
+mark up2
+cam 0 42
+wait 4
+cam -35 35
+wait 4
+cam 0 5
+wait 2
+go -820 170 72 290
+wait 2
+settle 8
+go 300 200 105 160
+wait 2
+settle 8
+go -646 -666 31 135
+wait 2
+settle 10
+mark up3
+cam 0 42
+wait 4
+cam -35 35
+wait 4
+mark end
+quit

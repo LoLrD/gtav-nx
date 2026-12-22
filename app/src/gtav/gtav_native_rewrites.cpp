@@ -3479,6 +3479,7 @@ int32_t ZstdDecode(uint8_t* base, uint32_t xctx, ZSTD_DCtx* dctx, uint32_t dst, 
       REXLOG_ERROR("[zstd] archive stream of context {:08X}: {}", xctx, ZSTD_getErrorName(left));
       return kXMemFailed;
     }
+    MarkCards(base, dst + produced, uint32_t(out.pos));
     produced += uint32_t(out.pos);
     consumed += uint32_t(in.pos);
     if (!left) {
