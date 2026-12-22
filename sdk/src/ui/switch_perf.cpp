@@ -121,6 +121,8 @@ constexpr u64 kSecondNs = 1000000000ULL;      // tick for the console overlays
 
 /* internal resolution published to the overlays. The game sets it when choosing the video mode. */
 std::atomic<uint32_t> g_resolution{(1280u << 16) | 720u};
+std::atomic<u64> g_shown{0};
+std::atomic<bool> g_shown_apart{false};
 constexpr u64 kPassiveIntervalNs = 100000000ULL;  // 100 ms, without pausing threads
 // Next to the rexglue logs (in <NRO folder>/logs/rex/) or directly in <NRO
 // folder>/ (NFSMW-NX style).
@@ -1518,7 +1520,7 @@ struct TicOverlay {
 
   void Boot(u64 now) {
     tic = now;
-    presented = CounterRead(0);
+    presented = g_shown.load(std::memory_order_relaxed);
     // Publish what is known right away: the resolution is valid from the first instant (g_resolution
     // starts at 1280x720 and the game corrects it when choosing the video mode), so the overlay's RES
     // row can show up even before the first frame.
@@ -1533,7 +1535,7 @@ struct TicOverlay {
       return;
     }
     const double seconds = double(now - tic) / double(freq);
-    const u64 presented_now = CounterRead(0);
+    const u64 presented_now = g_shown.load(std::memory_order_relaxed);
     const double fps = seconds > 0.0 ? double(presented_now - presented) / seconds : 0.0;
     media[pos] = fps;
     pos = (pos + 1) % 10;
@@ -2479,16 +2481,23 @@ void RexSwitchPerfIntervalSwap(unsigned vblanks) {
   g_interval_swap.store(vblanks, std::memory_order_relaxed);
 }
 
+void RexSwitchPerfShownApart(bool apart) { g_shown_apart.store(apart, std::memory_order_relaxed); }
+
+void RexSwitchPerfShown() {
+  g_shown.fetch_add(1, std::memory_order_relaxed);
+  // The console overlay clears the "alive" mark and the resolution mark and
+  // only waits 100 ms, so it has to be answered on every frame, not once per second. It is writing a
+  // few bytes to shared memory.
+  const uint32_t res = g_resolution.load(std::memory_order_relaxed);
+  rex::ui::switch_saltynx::Beat(res >> 16, res & 0xFFFF);
+}
+
 void RexSwitchPerfCount(unsigned id) {
   if (id < kCounterCount) {
     CounterOf(id).fetch_add(1, std::memory_order_relaxed);
   }
-  if (id == 0) {
-    // Counter 0 is presents. The console overlay clears the "alive" mark and the resolution mark and
-    // only waits 100 ms, so it has to be answered on every frame, not once per second. It is writing a
-    // few bytes to shared memory.
-    const uint32_t res = g_resolution.load(std::memory_order_relaxed);
-    rex::ui::switch_saltynx::Beat(res >> 16, res & 0xFFFF);
+  if (id == 0 && !g_shown_apart.load(std::memory_order_relaxed)) {
+    RexSwitchPerfShown();
   }
 }
 

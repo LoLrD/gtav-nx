@@ -47,6 +47,8 @@
 #include <string>
 #include <vector>
 
+extern "C" void RexSwitchPerfShown();
+
 // The user (2026-12-05): one mode only, the frame rate doubled with the real frames held at 30: one generated frame per
 // real one, each shown for one refresh, so a real frame takes two refreshes at least (30 real, 60 shown).
 // prototype-nx (2026-12-08): r101-r102 had a mode 2 (x3, 20 real); the user: "quitar el lsfg 20x3 por que es muy malo".
@@ -1071,6 +1073,7 @@ void PresentWorker() {
         st.interval_now = interval;
       }
       dkQueuePresentImage(st.present_queue, swap->swapchain, target);
+      RexSwitchPerfShown();
       // colosia-nx's [lsfg pace] (v169): the images really presented, the interval before each (acquire returns as
       // the display frees an image: the cadence the eye sees), every 10 s.
       static uint64_t last = 0, start = 0;
