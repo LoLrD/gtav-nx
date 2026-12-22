@@ -28,7 +28,8 @@ variants=("${lists[@]}" --predicted "$TMP/predicted.txt" --predicted-min-score 0
   --out "$TMP/predicted.txt"
 reuse=()
 [ -f "$OUT/deko3d_shaders.bin" ] && reuse=(--merge "$OUT/deko3d_shaders.bin")
-"$PY" tools/deko3d_variant_cache.py "${variants[@]}" --glsl "$WORK/glsl_opt" ${reuse[@]+"${reuse[@]}"} --out "$TMP/plain.bin"
+[ -f "$TMP/plain.bin" ] && reuse+=(--merge "$TMP/plain.bin")
+"$PY" tools/deko3d_variant_cache.py "${variants[@]}" --glsl "$WORK/glsl_opt" ${reuse[@]+"${reuse[@]}"} --checkpoint --out "$TMP/plain.bin"
 "$PY" tools/deko3d_dksh_dict.py "$TMP/plain.bin" "$TMP/deko3d_shaders.dict"
 "$PY" tools/deko3d_variant_cache.py "${variants[@]}" --glsl "$WORK/glsl_opt" --merge "$TMP/plain.bin" \
   --dksh-dict "$TMP/deko3d_shaders.dict" --out "$OUT/deko3d_shaders.bin"
