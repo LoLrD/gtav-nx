@@ -10,6 +10,7 @@ FTP_BASE="ftp://$SWITCH_IP:${FTP_PORT:-5000}"
 SD_DIR="${SD_DIR:-/switch/gtav-nx}"
 NRO="${NRO:-$ROOT/app/out/switch/renut.nro}"
 TOML="$ROOT/out/console_toml"
+SAVED="$TOML/player_saved.toml"
 CACHE="$ROOT/out/deko3d_shaders"
 
 MODE=()
@@ -32,12 +33,14 @@ batch() {
 }
 put() { ftp --ftp-create-dirs -T "$1" "$FTP_BASE$SD_DIR/$2"; }
 names() { ftp --max-time 30 "$FTP_BASE$SD_DIR/${1:+$1/}" -l | tr -d '\r' | sed 's#.*/##'; }
-listing() {
+relist() {
   mkdir -p "$TOML"
-  ftp --max-time 30 "$FTP_BASE$SD_DIR/${1:+$1/}" | tr -d '\r' > "$TOML/sizes.raw" \
-    || { echo "no connection to $SWITCH_IP (console off, other IP, or sys-ftpd not running)" >&2; exit 1; }
+  ftp --max-time 30 "$FTP_BASE$SD_DIR/${1:+$1/}" | tr -d '\r' > "$TOML/sizes.raw" || return 1
   awk 'NF >= 9 { print $NF }' "$TOML/sizes.raw" > "$TOML/names.txt"
   awk 'NF >= 9 { print $NF, $5 }' "$TOML/sizes.raw" > "$TOML/sizes.txt"
+}
+listing() {
+  relist "$@" || { echo "no connection to $SWITCH_IP (console off, other IP, or sys-ftpd not running)" >&2; exit 1; }
 }
 on_console() {
   local name="$1" file="$2"
@@ -51,40 +54,110 @@ note_uploaded() {
   mv "$UPLOADED.new" "$UPLOADED"
 }
 listed() { grep -qx "$1" "$TOML/names.txt"; }
+same_size() { grep -qx "$2 $(stat -f%z "$1")" "$TOML/sizes.txt"; }
+commands() {
+  local args=() c
+  for c in "$@"; do args+=(-Q "$c"); done
+  curl -sS ${MODE[@]+"${MODE[@]}"} --max-time 30 --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "${args[@]}" -I -o /dev/null "$FTP_BASE/"
+}
 rename() {
-  curl -sS ${MODE[@]+"${MODE[@]}"} --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$FTP_BASE$SD_DIR/" -Q "RNFR $SD_DIR/$1" -Q "RNTO $SD_DIR/$2" -l -o /dev/null || true
-  names | grep -qx "$2" || { echo "rename of $1 to $2 failed" >&2; exit 1; }
+  local from="$1" to="$2" replace="${3:-}" steps
+  for _ in 1 2 3 4 5 6; do
+    if relist; then
+      if ! listed "$from" && listed "$to"; then return 0; fi
+      if listed "$from"; then
+        steps=("RNFR $SD_DIR/$from" "RNTO $SD_DIR/$to")
+        if listed "$to"; then
+          [ "$replace" = replace ] || break
+          steps=("DELE $SD_DIR/$to" "${steps[@]}")
+        fi
+        if commands "${steps[@]}"; then continue; fi
+      fi
+    fi
+    sleep 3
+  done
+  if relist && ! listed "$from" && listed "$to"; then return 0; fi
+  echo "rename of $from to $to failed" >&2
+  exit 1
+}
+send() {
+  local file="$1" name="$2"
+  for _ in 1 2 3; do
+    if put "$file" "$name" && relist && same_size "$file" "$name"; then return 0; fi
+    sleep 3
+  done
+  echo "$name on the console is not the $(stat -f%z "$file") bytes of $file after 3 uploads" >&2
+  return 1
+}
+clean_player() {
+  local ab_keys
+  ab_keys="$(find "$ROOT/tools/mac/console/ab" -name '*.toml' ! -name play.toml -exec sed -n -E 's/^([a-z0-9_]+) *=.*/\1/p' {} + | sort -u | paste -s -d '|' -)"
+  grep -v -E "^(banjo_renut_ab_[a-z_]*|gtav_native_ab_sweep_seconds|switch_profile_stacks|renut_steady_census|renut_fast_prefetches_late|[a-z0-9_]*_verify|${ab_keys}) =" "$1" || true
+}
+player_keys() { clean_player "$1" | sed -n -E 's/^ *([A-Za-z0-9_]+) *=.*/\1/p' | sort -u; }
+no_player() {
+  local copy=""
+  if [ -s "$SAVED" ]; then copy="$SAVED"; elif [ -s "$TOML/gtav.toml" ]; then copy="$TOML/gtav.toml"; fi
+  echo "$1; nothing was sent" >&2
+  if [ -n "$copy" ]; then
+    echo "the last copy on this Mac: $copy ($(stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$copy")); PLAYER=$copy takes it" >&2
+  else
+    echo "no copy in $TOML" >&2
+  fi
+  echo "PLAYER=/dev/null writes the test keys alone" >&2
+  exit 1
+}
+get_player() {
+  local name="$1" lost
+  ftp --max-time 30 "$FTP_BASE$SD_DIR/$name" -o "$TOML/player.toml"
+  [ -s "$TOML/player.toml" ] || no_player "$name on the console is empty"
+  same_size "$TOML/player.toml" "$name" || no_player "$name came down cut"
+  if [ "$name" = gtav.toml.new ] && [ -n "$(tail -c 1 "$TOML/player.toml")" ]; then no_player "$name on the console is cut"; fi
+  [ -s "$SAVED" ] || return 0
+  lost="$(comm -23 <(player_keys "$SAVED") <(player_keys "$TOML/player.toml") | paste -s -d ' ' -)"
+  [ -z "$lost" ] || no_player "$name on the console lost the player's keys: $lost"
+}
+fetch_player() {
+  if [ -n "${PLAYER:-}" ]; then
+    cat "$PLAYER" > "$TOML/player.toml"
+    if [ -f "$SAVED" ] && ! cmp -s "$PLAYER" "$SAVED"; then mv "$SAVED" "$TOML/player_saved_$(date '+%Y-%m-%d_%H%M%S').toml"; fi
+  elif listed gtav.toml; then
+    get_player gtav.toml
+  elif listed gtav.toml.new; then
+    get_player gtav.toml.new
+    rename gtav.toml.new gtav.toml
+    echo "gtav.toml was missing on the console: finished the rename of gtav.toml.new"
+  elif [ -s "$SAVED" ] || [ -s "$TOML/gtav.toml" ] || grep -q -E '\.nro$|^renut_bench\.txt$' "$TOML/names.txt"; then
+    no_player "neither gtav.toml nor gtav.toml.new is on the console"
+  else
+    return 0
+  fi
+  clean_player "$TOML/player.toml" > "$TOML/player.clean.toml"
+  mv "$TOML/player.clean.toml" "$TOML/player.toml"
+  if [ -s "$TOML/player.toml" ]; then
+    cp "$TOML/player.toml" "$SAVED.new"
+    mv "$SAVED.new" "$SAVED"
+  fi
 }
 fetch_inputs() {
-  local get=()
-  rm -f "$TOML/player.toml" "$CACHE/console.bin"
-  if listed gtav.toml; then get+=("$FTP_BASE$SD_DIR/gtav.toml" -o "$TOML/player.toml" ::); fi
-  rm -f "$CACHE/console_list.new.bin"
-  if [ "$1" = cache ] && listed pipeline_list.bin; then
-    get+=(--max-time 600 "$FTP_BASE$SD_DIR/pipeline_list.bin" -o "$CACHE/console_list.new.bin" ::)
-  fi
-  batch ${get[@]+"${get[@]}"}
-  if listed gtav.toml && [ ! -s "$TOML/player.toml" ]; then
-    echo "gtav.toml on the console is empty: restore it first (the last one sent is $TOML/gtav.toml)" >&2
-    exit 1
+  rm -f "$TOML/player.toml" "$CACHE/console.bin" "$CACHE/console_list.new.bin"
+  if [ "$1" = config ]; then
+    fetch_player
+  elif listed pipeline_list.bin; then
+    ftp --max-time 600 "$FTP_BASE$SD_DIR/pipeline_list.bin" -o "$CACHE/console_list.new.bin"
   fi
 }
 put_config() {
-  local size
-  put "$TOML/gtav.toml" gtav.toml.new
-  size="$(ftp --max-time 30 "$FTP_BASE$SD_DIR/" | tr -d '\r' | awk '$NF == "gtav.toml.new" { print $5 }')"
-  [ "$size" = "$(stat -f%z "$TOML/gtav.toml")" ] \
-    || { echo "gtav.toml.new on the console is ${size:-missing}, gtav.toml there is untouched" >&2; exit 1; }
-  if listed gtav.toml; then ftp "$FTP_BASE$SD_DIR/" -l -o /dev/null -Q "-DELE $SD_DIR/gtav.toml"; fi
-  rename gtav.toml.new gtav.toml
+  send "$TOML/gtav.toml" gtav.toml.new || { echo "gtav.toml on the console is untouched" >&2; exit 1; }
+  rename gtav.toml.new gtav.toml replace
+  send "$1" renut_bench.txt || exit 1
+}
+check_config() {
+  listing
+  same_size "$TOML/gtav.toml" gtav.toml || { echo "gtav.toml on the console is not the one sent ($TOML/gtav.toml)" >&2; exit 1; }
+  same_size "$1" renut_bench.txt || { echo "renut_bench.txt on the console is not the one sent ($1)" >&2; exit 1; }
 }
 build_config() {
-  if [ -f "$TOML/player.toml" ]; then
-    local ab_keys
-    ab_keys="$(find "$ROOT/tools/mac/console/ab" -name '*.toml' ! -name play.toml -exec sed -n -E 's/^([a-z0-9_]+) *=.*/\1/p' {} + | sort -u | paste -s -d '|' -)"
-    grep -v -E "^(banjo_renut_ab_[a-z_]*|gtav_native_ab_sweep_seconds|switch_profile_stacks|renut_steady_census|renut_fast_prefetches_late|[a-z0-9_]*_verify|${ab_keys}) =" "$TOML/player.toml" > "$TOML/player.clean.toml" || true
-    mv "$TOML/player.clean.toml" "$TOML/player.toml"
-  fi
   python3 "$ROOT/tools/mac/toml_overlay.py" "$TOML/player.toml" "$ROOT/tools/mac/console/gtav.toml" "$TOML/gtav.toml"
   for set in ${AB:-}; do
     mv "$TOML/gtav.toml" "$TOML/bench.toml"
@@ -133,12 +206,12 @@ case "${1:-}" in
     cache_part
     nro_part=(--ftp-create-dirs -T "$NRO" "$FTP_BASE$SD_DIR/$target" ::)
     on_console "$target" "$NRO" && nro_part=()
-    put_config
-    batch ${nro_part[@]+"${nro_part[@]}"} -T "$ROOT/tools/mac/console/bench.txt" "$FTP_BASE$SD_DIR/renut_bench.txt" :: \
-      ${CACHE_PART[@]+"${CACHE_PART[@]}"}
+    put_config "$ROOT/tools/mac/console/bench.txt"
+    batch ${nro_part[@]+"${nro_part[@]}"} ${CACHE_PART[@]+"${CACHE_PART[@]}"}
     note_uploaded "$target" "$NRO"
     note_uploaded deko3d_shaders.bin "$CACHE/deko3d_shaders.bin"
     record_deploy "$target" "$tag"
+    check_config "$ROOT/tools/mac/console/bench.txt"
     echo "uploaded to $SD_DIR: $([ ${#nro_part[@]} -gt 0 ] && echo "$target, " || echo "($target unchanged) ")gtav.toml with the test keys, renut_bench.txt, $([ ${#CACHE_PART[@]} -gt 0 ] && echo "deko3d_shaders.bin ($tag)" || echo "(deko3d_shaders.bin unchanged)")"
     echo
     echo "what to check in this run ($CHECKS):"
@@ -148,8 +221,8 @@ case "${1:-}" in
     listing
     fetch_inputs config
     build_config
-    put_config
-    batch -T "${2:-$ROOT/tools/mac/console/bench.txt}" "$FTP_BASE$SD_DIR/renut_bench.txt"
+    put_config "${2:-$ROOT/tools/mac/console/bench.txt}"
+    check_config "${2:-$ROOT/tools/mac/console/bench.txt}"
     echo "uploaded to $SD_DIR: gtav.toml with the test keys, renut_bench.txt from ${2:-bench.txt}"
     ;;
   swap)
