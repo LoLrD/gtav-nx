@@ -22498,6 +22498,11 @@ uint64_t g_frame_splits = 0;
 namespace native {
 extern bool g_occlusion_query_open;  // port 395 (Gears-NX): d3d/hooks/state.cpp, renut_occlusion_real
 }
+REXCVAR_DEFINE_BOOL(gtav_renut_inert_stencil_faces, true, "GTAV/Renut",
+                    "sasrt_gpu_skip_inert_draws: the back face's stencil operations are read from their own bits of "
+                    "RB_DEPTHCONTROL and only when the back face has a state of its own, so a draw whose stencil keeps "
+                    "everything is seen as writing nothing (GTA V: four a frame into the half-size depth). Same pixels. "
+                    "false: the bits as before");
 [[gnu::noinline]] bool SasrtInertDrawLocked(const u8 *device_state, bool allow_vs_exports = false) {
   const GuestDevice device(device_state);
   if (!device.valid())
@@ -22509,8 +22514,13 @@ extern bool g_occlusion_query_open;  // port 395 (Gears-NX): d3d/hooks/state.cpp
     return false;
   if (u32(dev.m_ValuesPacket.ColorMask) & 0xFFFF)
     return false;
-  if ((dc & 1) && (((dc >> 11) & 0x1FF) != 0 || ((dc >> 20) & 0x1FF) != 0))  // STENCIL_ENABLE with an operation
+  if (REXCVAR_GET(gtav_renut_inert_stencil_faces)) {
+    const u32 front = (dc >> 11) & 0x1FF, back = (dc & 0x80) ? (dc >> 23) & 0x1FF : 0;
+    if ((dc & 1) && (front | back))
+      return false;
+  } else if ((dc & 1) && (((dc >> 11) & 0x1FF) != 0 || ((dc >> 20) & 0x1FF) != 0)) {
     return false;
+  }
   const auto exports = [](const ShaderRecord *r) {
     if (!r->entry)
       return true;
