@@ -8,7 +8,6 @@
 #include <rex/ppc/intrinsics.h>
 
 #include <atomic>
-#include <bit>
 #include <cstdint>
 #include <cstring>
 
@@ -53,40 +52,12 @@ bool Sample() {
 }
 
 template <uint32_t Address>
-void Report(bool ok, const char* part = "dispatch", size_t offset = 0) {
+void Report(bool ok, const char* part = "", size_t offset = 0) {
   static std::atomic<uint64_t> checks{}, errors{};
   const auto bad = ok ? errors.load(std::memory_order_relaxed) : errors.fetch_add(1, std::memory_order_relaxed) + 1;
   const auto n = checks.fetch_add(1, std::memory_order_relaxed) + 1;
   if (!ok && bad <= 32) REXLOG_WARN("[nr-r1] {:08X} MISMATCH on check {}, {} +{}", Address, n, part, offset);
   if ((n & (n - 1)) == 0) REXLOG_INFO("[nr-r1] {:08X} {} checked, {} mismatches", Address, n, bad);
-}
-
-[[gnu::noinline]] bool CheckDispatch(const PPCContext& c, uint8_t* base, uint64_t owner, uint64_t out, uint32_t index,
-                                     uint64_t old_sp, bool tagged) {
-  const auto* src = Host(base, uint32_t(owner));
-  const auto* dst = Host(base, uint32_t(out));
-  const uint32_t id =
-      index == 8191 ? Get16(src + 112) : Get16(Host(base, Get(src + 108) + ((index + (index << 1)) << 4) + 24));
-  const uint32_t table = Get(src + 80);
-  const auto* node = Host(base, table + std::rotl(id, 5));
-  const auto* frame = Host(base, uint32_t(old_sp) - 112);
-  if (c.r1.u64 != old_sp - 112 || Get(frame) != uint32_t(old_sp) || Get16(dst + 114) != id || tagged != (dst[113] != 0))
-    return false;
-#if !defined(REX_LR_MOVES_ELIDE)
-  if (Get(frame + 104) != uint32_t(c.lr)) return false;
-#endif
-#if !defined(REX_NV_SAVES_ELIDE)
-  for (int i = 88; i < 104; ++i)
-    if (frame[i]) return false;
-#endif
-  if (!tagged)
-    return c.r3.u64 == owner && c.r4.u64 == out && c.r5.u64 == id && c.r8.u64 == 0 && c.r9.u64 == table &&
-           c.r10.u64 == Get16(node + 24);
-  const uint32_t word = Get(node + 28), next = Get16(node + 24);
-  const uint32_t r8 = next == 65535 ? word : Get(Host(base, table + (next << 5) + 28)) & ~15u;
-  const uint32_t r9 = (word & 3) + ((word & 3) << 1);
-  return c.r3.u64 == out && c.r4.u64 == (word & ~15u) && c.r5.u64 == Get(node + 20) && c.r6.u64 == Get(node + 16) &&
-         c.r7.u64 == (r9 >> 1) + 1 && c.r8.u64 == r8 && c.r9.u64 == r9 && c.r10.u64 == (word & 3);
 }
 
 bool Dispatch(PPCContext& ctx, uint8_t* base) {
@@ -132,7 +103,6 @@ bool Dispatch(PPCContext& ctx, uint8_t* base) {
   MarkCards(base, b + 114, 2);
   if (next != 65535) __builtin_prefetch(Host(base, uint32_t(ahead)));
 
-  const bool check = Sample<0x833CF8A0>();
   if (tagged) {
     const uint32_t word = Get(node + 28), tag = word & 3;
     ctx.r3.u64 = out;
@@ -153,13 +123,11 @@ bool Dispatch(PPCContext& ctx, uint8_t* base) {
     ctx.r9.u64 = table;
     ctx.r10.u64 = next;
   }
-  const bool setup_ok = !check || CheckDispatch(ctx, base, owner, out, index, sp, tagged);
   if (tagged)
     __imp__sub_833A0858(ctx, base);
   else
     __imp__sub_833CF570(ctx, base);
-  const bool success = ctx.r3.u8 != 0;
-  if (success) {
+  if (ctx.r3.u8) {
     ctx.r3.u64 = Get16(dst + 114);
   } else {
     ctx.r3.u64 = owner;
@@ -170,14 +138,36 @@ bool Dispatch(PPCContext& ctx, uint8_t* base) {
 #if !defined(REX_LR_MOVES_ELIDE)
   ctx.lr = Get(stack + 104);
 #endif
-  if (check) {
-    bool ok = setup_ok && ctx.r1.u64 == sp && (!success || ctx.r3.u64 == Get16(dst + 114));
-#if !defined(REX_LR_MOVES_ELIDE)
-    ok = ok && ctx.lr == Get(stack + 104);
-#endif
-    Report<0x833CF8A0>(ok, setup_ok ? "return" : "dispatch");
-  }
   return true;
+}
+
+[[gnu::noinline]] void CheckDispatch(PPCContext& ctx, uint8_t* base) {
+  constexpr uint32_t kStack = 1024;
+  auto* stack = Host(base, ctx.r1.u32 - kStack);
+  auto* id = Host(base, ctx.r4.u32 + 114);
+  uint8_t before[kStack], after[kStack], id_before[2], id_after[2];
+  std::memcpy(before, stack, kStack);
+  std::memcpy(id_before, id, 2);
+  PPCContext mine;
+  std::memcpy(&mine, &ctx, sizeof(ctx));
+  const auto mode = ctx.fpscr.getcsr();
+  const bool ran = Dispatch(mine, base);
+  if (ran) {
+    std::memcpy(after, stack, kStack);
+    std::memcpy(id_after, id, 2);
+    std::memcpy(stack, before, kStack);
+    std::memcpy(id, id_before, 2);
+  }
+  ctx.fpscr.setcsr(mode);
+  __imp__sub_833CF8A0(ctx, base);
+  if (!ran) return;
+  const auto* actual = reinterpret_cast<const uint8_t*>(&mine);
+  const auto* expected = reinterpret_cast<const uint8_t*>(&ctx);
+  for (size_t i = 0; i < sizeof(ctx); ++i)
+    if (actual[i] != expected[i]) return Report<0x833CF8A0>(false, "PPCContext", i);
+  for (size_t i = 0; i < kStack; ++i)
+    if (after[i] != stack[i]) return Report<0x833CF8A0>(false, "stack", i);
+  Report<0x833CF8A0>(std::memcmp(id_after, id, 2) == 0, "node");
 }
 
 using V = float32x4_t;
@@ -565,7 +555,13 @@ bool Occlusion(PPCContext& ctx, uint8_t* base) {
 namespace gtav {
 bool TryNative833CF8A0(PPCContext& ctx, uint8_t* base) {
 #if defined(__aarch64__)
-  if (REXCVAR_GET(gtav_nr_833cf8a0) && REXCVAR_GET(gtav_native_rewrites) && Dispatch(ctx, base)) return true;
+  if (REXCVAR_GET(gtav_nr_833cf8a0) && REXCVAR_GET(gtav_native_rewrites)) {
+    if (Sample<0x833CF8A0>()) {
+      CheckDispatch(ctx, base);
+      return true;
+    }
+    if (Dispatch(ctx, base)) return true;
+  }
 #endif
   return false;
 }
