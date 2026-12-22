@@ -28,6 +28,7 @@ REXCVAR_DEFINE_BOOL(gtav_diag_expr_ops, false, "GTAV",
                     "as [expr-ops]")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REX_EXTERN(sub_834260A0);
 REX_EXTERN(__imp__sub_834260A0);
 REX_EXTERN(__imp__sub_824FEFF0);
 REX_EXTERN(__imp__sub_824FF578);
@@ -653,6 +654,12 @@ void Check(PPCContext& ctx, uint8_t* base) {
               mean(g_scan_ns), mean(g_original_ns));
 }
 
+bool EvaluateCovered(PPCContext& ctx, uint8_t* base) {
+  if (!Covered(base, ctx.r3.u32)) return false;
+  Evaluate(ctx, base, nullptr);
+  return true;
+}
+
 bool CheckNow() {
   const int32_t every = REXCVAR_GET(gtav_nr_expr_check);
   thread_local uint32_t tick = 0;
@@ -662,17 +669,22 @@ bool CheckNow() {
 
 }  // namespace
 
-REX_HOOK_RAW(sub_834260A0) {
+namespace gtav {
+bool TryNative834260A0(PPCContext& ctx, uint8_t* base) {
   static const bool census = REXCVAR_GET(gtav_diag_expr_ops);
   if (census) CountOps(base, ctx.r3.u32);
 #if defined(__aarch64__)
   if (REXCVAR_GET(gtav_native_rewrites) && REXCVAR_GET(gtav_nr_expr)) {
-    if (CheckNow()) [[unlikely]] return Check(ctx, base);
-    if (Covered(base, ctx.r3.u32)) [[likely]] return Evaluate(ctx, base, nullptr);
+    if (CheckNow()) [[unlikely]] {
+      Check(ctx, base);
+      return true;
+    }
+    return EvaluateCovered(ctx, base);
   }
 #endif
-  Original(ctx, base);
+  return false;
 }
+}  // namespace gtav
 
 namespace {
 void Original(PPCContext& ctx, uint8_t* base) {
