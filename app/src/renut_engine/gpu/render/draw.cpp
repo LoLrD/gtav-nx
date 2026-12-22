@@ -20222,9 +20222,10 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
 
   // The depth-only answer (DrawsWithoutPixelShader reads the shader, the targets and the colour mask and control).
   bool depth_only = f.depth_only;
-  if ((entries_changed || (fields & kFieldViewPackets) || targets_changed) && pk_targets)
-    depth_only = pk->depth_only;  // banjo-nx (2026-10-28, host packets): the same shader, targets and state
-  else if (entries_changed || (fields & kFieldViewPackets) || targets_changed)
+  const bool depth_only_inputs = entries_changed || (fields & (kFieldViewPackets | kFieldMisc)) || targets_changed;
+  if (depth_only_inputs && pk_targets)
+    depth_only = pk->depth_only && !SampleMaskSpec(device, device_ps, targets);
+  else if (depth_only_inputs)
     depth_only = device_ps && DrawsWithoutPixelShader(device, targets, *device_ps);
   ShaderRecord *ps = depth_only ? nullptr : device_ps;
   plume::RenderShader *draw_host_ps = depth_only ? nullptr : host_ps;
