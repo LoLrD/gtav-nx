@@ -10,6 +10,6 @@ LOG="${LOG:-$ROOT/out/codegen.log}"
 export REXGLUE_DUMP_IMAGE="$ROOT/out/renut_image.bin"
 mkdir -p "$ROOT/out"
 cd "$ROOT/app"
-"$REXGLUE" codegen renut_manifest.toml > "$LOG" 2>&1 && code=0 || code=$?
+"$REXGLUE" codegen "$ROOT/app/renut_manifest.toml" > "$LOG" 2>&1 && code=0 || code=$?
 tail -n 4 "$LOG"
 exit "$code"
