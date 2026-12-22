@@ -1,7 +1,5 @@
 # gtav-nx: GTA V on the Nintendo Switch (homebrew)
 
-[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/lolrd)
-
 Grand Theft Auto V (Xbox 360, Title Update 27) statically recompiled to ARM64 with
 [ReXGlue](https://github.com/rexglue/rexglue-sdk) and drawn with the Renut renderer on deko3d, for the original
 Nintendo Switch. No emulator. Built on [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
