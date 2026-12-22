@@ -6,8 +6,11 @@ import pathlib
 import numpy as np
 
 COARSE = 8
-MOVED = 0.2
 SHORT = 4
+BLOCK = 40
+FLAT = 3
+LEAST = 2
+LATE = 0.3
 
 
 def frames(path):
@@ -41,17 +44,42 @@ def compare(variant, base, by_itself):
     return text
 
 
+def blocks(picture):
+    height, width = picture.shape
+    return picture.reshape(height // BLOCK, BLOCK, width // BLOCK, BLOCK)
+
+
+def detail(frame):
+    return 100 * float((blocks(frame.mean(axis=2)).std(axis=(1, 3)) > FLAT).mean())
+
+
 def turns(clip):
-    steps = [difference(a, b)[0] for a, b in zip(clip, clip[1:])]
-    moved = [s for s in steps if s > clip[0].shape[0] * clip[0].shape[1] * MOVED]
-    return f'{len(moved)} of {len(steps)} steps move the picture' + (f', the least by {min(moved)} px' if moved else '')
+    change = np.stack([blocks(np.abs(b.astype(np.int16) - a.astype(np.int16)).mean(axis=2)).mean(axis=(1, 3))
+                       for a, b in zip(clip, clip[1:])])
+    whole = change.mean(axis=(1, 2))
+    quiet = max(3 * float(np.median(whole)), 0.5)
+    steps = [i for i in range(1, len(whole) - 1) if whole[i] > quiet and whole[i] > 2 * whole[i - 1]]
+    rest = [i for i in range(len(whole)) if i not in steps and i - 1 not in steps]
+    if not steps or not rest:
+        return f'{len(steps)} steps: nothing to tell'
+    noise = np.percentile(change[rest], 95, axis=0)
+    moved = late = 0
+    for i in steps:
+        most = np.maximum(change[i], change[i + 1])
+        moves = most > np.maximum(3 * noise, LEAST)
+        moved += int(moves.sum())
+        late += int((moves & (change[i + 1] > 1.5 * noise + LATE * most)).sum())
+    return f'{len(steps)} steps move {moved} blocks, {late} of them still change a frame later'
 
 
 def main():
     ap = argparse.ArgumentParser(description='Clips of one frozen moment or of one turn of the camera: how many frames of '
                                              'each variant are bit for bit in the clips with the keys off (off*; each of '
                                              'those against the others is the noise of the scene itself), and the pixels '
-                                             'in which the worst of the rest differs from its nearest frame')
+                                             'in which the worst of the rest differs from its nearest frame. A turn: '
+                                             'also how many blocks of the picture still change in the frame after a step '
+                                             'of the camera, as anything one frame old would. The first line says how '
+                                             'much of the picture has something in it: a black or foggy one proves nothing')
     ap.add_argument('folder', type=pathlib.Path)
     args = ap.parse_args()
     moments = collections.defaultdict(dict)
@@ -65,12 +93,14 @@ def main():
         clips = {v: frames(p) for v, p in variants.items()}
         still = len(clips[off[0]]) <= SHORT
         first = clips[off[0]][0]
+        print(f'{moment:10} {detail(first):.0f} % of the picture has detail')
         by_itself = np.any([(f != first).any(axis=2) for o in off for f in clips[o]], axis=0) if still else None
         for v, clip in clips.items():
             base = [f for o in off if o != v for f in clips[o]]
             print(f'{moment:10} {v:10} {compare(clip, base, None if v in off else by_itself)}')
         if not still:
-            print(f'{"":10} ' + '; '.join(f'{v}: {turns(c)}' for v, c in clips.items()))
+            for v, clip in clips.items():
+                print(f'{moment:10} {v:10} {turns(clip)}')
 
 
 if __name__ == '__main__':

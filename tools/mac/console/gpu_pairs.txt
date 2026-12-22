@@ -34,7 +34,18 @@ global 81551 9
 global 81553 5
 global 76615 0
 mission prologue1
-wait 14
+wait 10
+global 81546 6
+timera prologue1 0
+wait 3.4
+global 81546 6
+timera prologue1 0
+wait 3.4
+global 81546 6
+timera prologue1 0
+wait 3.4
+native 82C76758 0
+wait 1
 census
 pause 1
 wait 1
@@ -84,6 +95,10 @@ mark off3
 wait 11
 pause 0
 wait 3
+global 81546 6
+timera prologue1 0
+native 82C76758 0
+wait 1
 pause 1
 wait 1
 mark off4
@@ -248,18 +263,6 @@ cam 40 0
 wait 0.25
 cam 45 0
 wait 0.25
-cam 50 0
-wait 0.25
-cam 55 0
-wait 0.25
-cam 60 0
-wait 0.25
-cam 55 0
-wait 0.25
-cam 50 0
-wait 0.25
-cam 45 0
-wait 0.25
 cam 40 0
 wait 0.25
 cam 35 0
@@ -295,18 +298,6 @@ wait 0.25
 cam -40 0
 wait 0.25
 cam -45 0
-wait 0.25
-cam -50 0
-wait 0.25
-cam -55 0
-wait 0.25
-cam -60 0
-wait 0.25
-cam -60 0
-wait 0.25
-cam -55 0
-wait 0.25
-cam -50 0
 wait 0.25
 cam -45 0
 wait 0.25
