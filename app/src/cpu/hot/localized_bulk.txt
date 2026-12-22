@@ -2670,6 +2670,3 @@
 83448B10 10 console samples, 852 instructions, 12 direct callees
 833D1CF0 physics octree iterator, its next object, 38 instructions, 3 direct callees
 833D2A28 physics octree iterator, its first object, 32 instructions, 3 direct callees
-833BBB78 bounding volume tree query with a segment, 32 instructions, 2 direct callees
-833BBBF8 bounding volume tree query with a swept sphere, 35 instructions, 2 direct callees
-833B60B0 bounding volume tree query prepared by the caller, 48 instructions, 2 direct callees

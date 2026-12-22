@@ -104,11 +104,10 @@ inline V Rows3(V v, V a, V b, V c) {
   return vaddq_f32(vaddq_f32(vdupq_n_f32(0.0f), t.z), vaddq_f32(t.y, t.x));
 }
 
-inline uint32_t LaneBits(uint16x4_t m) {
-  return uint32_t(((vget_lane_u64(vreinterpret_u64_u16(m), 0) & 0x0008000400020001ull) * 0x0001000100010001ull) >> 48);
+inline uint32_t LaneBits(Mask m) {
+  const uint64_t w = vget_lane_u64(vreinterpret_u64_u16(vmovn_u32(m)), 0);
+  return uint32_t(((w & 0x0008000400020001ull) * 0x0001000100010001ull) >> 48);
 }
-
-inline uint32_t LaneBits(Mask m) { return LaneBits(vmovn_u32(m)); }
 
 inline bool Uniform(V v) {
   const Mask u = Bits(v);

@@ -18,9 +18,6 @@ REXCVAR_DECLARE(bool, gtav_native_rewrites);
 REXCVAR_DEFINE_BOOL(gtav_nr_physics_octree, true, "GTAV",
                     "Native physics octree iterator: the objects of a leaf and the children of a node are tested four "
                     "at a time against a sphere, a segment or a swept sphere");
-REXCVAR_DEFINE_BOOL(gtav_nr_physics_bvh, true, "GTAV",
-                    "Native query of a quantized bounding volume tree with a segment or a swept sphere, four nodes at "
-                    "a time");
 REXCVAR_DEFINE_BOOL(gtav_nr_physics_box, true, "GTAV",
                     "Native walk of a quantized bounding volume tree with an oriented box or the boxes of a compound "
                     "body: the place of each part is worked out once a call");
@@ -395,212 +392,6 @@ bool Iterate(PPCContext& ctx, uint8_t* base) {
   }
   banjo::hot::Card(base, cursor + 114, 62);
   ctx.r3.u64 = found;
-  return true;
-}
-
-struct Tree {
-  const uint8_t* nodes;
-  const uint8_t* parts;
-  uint32_t count;
-};
-
-struct Probe {
-  V3 scale, shift;
-  V3 middle, half, reach;
-  V3 grow;
-  int16x4_t lo[3], hi[3];
-};
-
-struct Hits {
-  uint8_t* list;
-  uint32_t room;
-  uint32_t used;
-};
-
-struct Boxes {
-  int16x4_t lo[3], hi[3];
-  uint16x4_t first, tail;
-};
-
-inline Boxes LoadBoxes(const uint8_t* p) {
-  const uint16x8x4_t w = vld4q_u16(reinterpret_cast<const uint16_t*>(p));
-  const uint16x8_t a = vreinterpretq_u16_u8(vrev16q_u8(vreinterpretq_u8_u16(w.val[0])));
-  const uint16x8_t b = vreinterpretq_u16_u8(vrev16q_u8(vreinterpretq_u8_u16(w.val[1])));
-  const uint16x8_t c = vreinterpretq_u16_u8(vrev16q_u8(vreinterpretq_u8_u16(w.val[2])));
-  const uint16x8_t d = vreinterpretq_u16_u8(vrev16q_u8(vreinterpretq_u8_u16(w.val[3])));
-  Boxes x;
-  x.lo[0] = vreinterpret_s16_u16(vmovn_u32(vreinterpretq_u32_u16(a)));
-  x.hi[1] = vreinterpret_s16_u16(vshrn_n_u32(vreinterpretq_u32_u16(a), 16));
-  x.lo[1] = vreinterpret_s16_u16(vmovn_u32(vreinterpretq_u32_u16(b)));
-  x.hi[2] = vreinterpret_s16_u16(vshrn_n_u32(vreinterpretq_u32_u16(b), 16));
-  x.lo[2] = vreinterpret_s16_u16(vmovn_u32(vreinterpretq_u32_u16(c)));
-  x.first = vshrn_n_u32(vreinterpretq_u32_u16(c), 16);
-  x.hi[0] = vreinterpret_s16_u16(vmovn_u32(vreinterpretq_u32_u16(d)));
-  x.tail = vshrn_n_u32(vreinterpretq_u32_u16(d), 16);
-  return x;
-}
-
-template <bool Swept>
-inline Mask Meet(const Probe& q, const Boxes& x) {
-  const auto place = [](int16x4_t v, V scale, V shift) { return Fma(vcvtq_f32_s32(vmovl_s16(v)), scale, shift); };
-  const V3 lo{place(x.lo[0], q.scale.x, q.shift.x), place(x.lo[1], q.scale.y, q.shift.y),
-              place(x.lo[2], q.scale.z, q.shift.z)};
-  const V3 hi{place(x.hi[0], q.scale.x, q.shift.x), place(x.hi[1], q.scale.y, q.shift.y),
-              place(x.hi[2], q.scale.z, q.shift.z)};
-  const V3 d{vsubq_f32(q.middle.x, vaddq_f32(hi.x, lo.x)), vsubq_f32(q.middle.y, vaddq_f32(hi.y, lo.y)),
-             vsubq_f32(q.middle.z, vaddq_f32(hi.z, lo.z))};
-  V3 e{vsubq_f32(hi.x, lo.x), vsubq_f32(hi.y, lo.y), vsubq_f32(hi.z, lo.z)};
-  if constexpr (Swept) e = {vaddq_f32(e.x, q.grow.x), vaddq_f32(e.y, q.grow.y), vaddq_f32(e.z, q.grow.z)};
-  Mask apart = vcgtq_f32(vabsq_f32(d.x), vaddq_f32(q.reach.x, e.x));
-  apart = vorrq_u32(apart, vcgtq_f32(vabsq_f32(d.y), vaddq_f32(q.reach.y, e.y)));
-  apart = vorrq_u32(apart, vcgtq_f32(vabsq_f32(d.z), vaddq_f32(q.reach.z, e.z)));
-  const V cx = Fnms(q.half.y, d.z, vmulq_f32(d.y, q.half.z));
-  const V cy = Fnms(q.half.z, d.x, vmulq_f32(d.z, q.half.x));
-  const V cz = Fnms(q.half.x, d.y, vmulq_f32(d.x, q.half.y));
-  apart = vorrq_u32(apart, vcgtq_f32(vabsq_f32(cx), Fma(e.z, q.reach.y, vmulq_f32(e.y, q.reach.z))));
-  apart = vorrq_u32(apart, vcgtq_f32(vabsq_f32(cy), Fma(e.x, q.reach.z, vmulq_f32(e.z, q.reach.x))));
-  apart = vorrq_u32(apart, vcgtq_f32(vabsq_f32(cz), Fma(e.y, q.reach.x, vmulq_f32(e.x, q.reach.y))));
-  return vmvnq_u32(apart);
-}
-
-inline void Report(Hits& out, uint32_t first, uint32_t count) {
-  const uint32_t n = std::min(count, out.room > out.used ? out.room - out.used : 0u);
-  for (uint32_t k = 0; k < n; ++k) Put16(out.list + 2 * (out.used + k), first + k);
-  out.used += n;
-}
-
-template <bool Swept>
-void Descend(const Tree& t, const Probe& q, Hits& out, uint32_t at, uint32_t end) {
-  alignas(16) uint8_t rest[64];
-  while (at < end) {
-    const uint8_t* p = t.nodes + at * 16;
-    const uint32_t here = std::min(end - at, 4u);
-    if (here < 4) {
-      std::memcpy(rest, p, here * 16);
-      p = rest;
-    }
-    const Boxes x = LoadBoxes(p);
-    const uint32_t meet = LaneBits(Meet<Swept>(q, x));
-    const uint64_t first = vget_lane_u64(vreinterpret_u64_u16(x.first), 0);
-    const uint64_t tail = vget_lane_u64(vreinterpret_u64_u16(x.tail), 0);
-    uint32_t i = 0;
-    do {
-      const uint32_t name = uint32_t(first >> (16 * i)) & 0xFFFF, count = uint32_t(tail >> (16 * i + 8)) & 0xFF;
-      const bool hit = meet >> i & 1;
-      if (count) {
-        if (hit) Report(out, name, count);
-        ++i;
-      } else {
-        i += hit ? 1 : name;
-      }
-    } while (i < here);
-    at += i;
-  }
-}
-
-template <bool Swept>
-void Query(const Tree& t, const Probe& q, Hits& out) {
-  alignas(16) uint8_t rest[64];
-  for (uint32_t k = 0; k < t.count; k += 4) {
-    const uint8_t* p = t.parts + k * 16;
-    const uint32_t here = std::min(t.count - k, 4u);
-    if (here < 4) {
-      std::memcpy(rest, p, here * 16);
-      p = rest;
-    }
-    const Boxes x = LoadBoxes(p);
-    uint16x4_t touch = vdup_n_u16(0xFFFF), inside = touch, same = touch;
-    for (uint32_t i = 0; i < 3; ++i) {
-      touch = vand_u16(touch, vand_u16(vcge_s16(q.hi[i], x.lo[i]), vcge_s16(x.hi[i], q.lo[i])));
-      inside = vand_u16(inside, vand_u16(vcge_s16(q.lo[i], x.lo[i]), vcge_s16(x.hi[i], q.hi[i])));
-      same = vand_u16(same, vand_u16(vceq_s16(q.hi[i], x.lo[i]), vceq_s16(x.hi[i], q.lo[i])));
-    }
-    uint32_t go = LaneBits(vbic_u16(touch, same)) & ((1u << here) - 1);
-    if (!go) continue;
-    const uint32_t sure = LaneBits(inside);
-    if (go & ~sure) go &= sure | LaneBits(Meet<Swept>(q, x));
-    const uint64_t first = vget_lane_u64(vreinterpret_u64_u16(x.first), 0);
-    const uint64_t last = vget_lane_u64(vreinterpret_u64_u16(x.tail), 0);
-    for (; go; go &= go - 1) {
-      const uint32_t i = uint32_t(std::countr_zero(go));
-      const uint32_t from = uint32_t(first >> (16 * i)) & 0xFFFF, to = uint32_t(last >> (16 * i)) & 0xFFFF;
-      Descend<Swept>(t, q, out, from, std::max(to, from + 1));
-    }
-  }
-}
-
-inline Tree OpenTree(uint8_t* base, uint32_t tree) {
-  const uint8_t* const t = Host(base, tree);
-  return {Host(base, Get(t)), Host(base, Get(t + 96)), Get16(t + 102)};
-}
-
-inline void SetCorners(Probe& q, int16x4_t lo, int16x4_t hi) {
-  q.lo[0] = vdup_lane_s16(lo, 0);
-  q.lo[1] = vdup_lane_s16(lo, 1);
-  q.lo[2] = vdup_lane_s16(lo, 2);
-  q.hi[0] = vdup_lane_s16(hi, 0);
-  q.hi[1] = vdup_lane_s16(hi, 1);
-  q.hi[2] = vdup_lane_s16(hi, 2);
-}
-
-template <bool Swept>
-void Collect(uint8_t* base, const Tree& t, const Probe& q, uint32_t hits) {
-  uint8_t* const h = Host(base, hits);
-  const uint32_t list = Get(h), before = Get16(h + 6);
-  Hits out{Host(base, list), Get16(h + 4), before};
-  Query<Swept>(t, q, out);
-  if (out.used == before) return;
-  Put16(h + 6, out.used);
-  banjo::hot::Card(base, list + 2 * before, 2 * (out.used - before));
-  banjo::hot::Card(base, hits + 6, 2);
-}
-
-template <bool Swept>
-bool QuerySegment(PPCContext& ctx, uint8_t* base) {
-  const uint32_t segment = ctx.r4.u32, tree = ctx.r5.u32, hits = ctx.r6.u32;
-  if (((segment | tree) & 15) || (Swept && (ctx.r3.u32 & 15))) return false;
-  ctx.fpscr.enableFlushMode();
-  const uint8_t* const t = Host(base, tree);
-  const uint8_t* const s = Host(base, segment);
-  const V a = LoadV(s), b = LoadV(s + 16), half = Splat(0.5f);
-  const V origin = LoadV(t + 48), steps = LoadV(t + 64);
-  const V part = vmulq_f32(b, half);
-  const V middle = Fma(a, half, part), way = Fnms(a, half, part);
-  V lo = vminq_f32(a, b), hi = vmaxq_f32(a, b);
-  Probe q;
-  if constexpr (Swept) {
-    const V grow = LoadV(Host(base, ctx.r3.u32) + 64);
-    lo = vsubq_f32(lo, grow);
-    hi = vaddq_f32(hi, grow);
-    q.grow = Splat3(grow);
-  }
-  q.scale = Splat3(vmulq_f32(LoadV(t + 80), half));
-  q.shift = Splat3(vmulq_f32(origin, half));
-  q.middle = Splat3(middle);
-  q.half = Splat3(way);
-  q.reach = Splat3(vabsq_f32(way));
-  SetCorners(q, vqmovn_s32(vcvtq_s32_f32(vrndmq_f32(vmulq_f32(vsubq_f32(lo, origin), steps)))),
-             vqmovn_s32(vcvtq_s32_f32(vrndpq_f32(vmulq_f32(vsubq_f32(hi, origin), steps)))));
-  Collect<Swept>(base, OpenTree(base, tree), q, hits);
-  return true;
-}
-
-template <bool Swept>
-bool QueryPrepared(PPCContext& ctx, uint8_t* base) {
-  if ((ctx.r3.u32 | ctx.r4.u32) & 15) return false;
-  ctx.fpscr.enableFlushMode();
-  const uint8_t* const p = Host(base, ctx.r4.u32);
-  const uint8_t* const at = p + (Swept ? 16 : 0);
-  Probe q;
-  if constexpr (Swept) q.grow = Splat3(LoadV(p + 16));
-  q.scale = Splat3(LoadV(at + 16));
-  q.shift = Splat3(LoadV(at + 32));
-  q.middle = Splat3(LoadV(at + 48));
-  q.reach = Splat3(LoadV(at + 80));
-  q.half = Splat3(LoadV(at + 96));
-  const int16x8_t corners = vreinterpretq_s16_u8(vrev16q_u8(vld1q_u8(at + 112)));
-  SetCorners(q, vget_low_s16(corners), vget_low_s16(vextq_s16(corners, corners, 3)));
-  Collect<Swept>(base, OpenTree(base, ctx.r3.u32), q, Get(p));
   return true;
 }
 
@@ -1083,23 +874,6 @@ bool PropagateThrough(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-[[gnu::noinline]] bool CheckHits(Tally& t, PPCContext& ctx, uint8_t* base, Native native, PPCFunc* original,
-                                 uint32_t hits) {
-  uint8_t* const h = Host(base, hits);
-  const uint32_t before = Get16(h + 6);
-  uint8_t* const list = Host(base, Get(h));
-  PPCContext mine = ctx;
-  if (!native(mine, base)) return false;
-  ctx.fpscr.csr = mine.fpscr.csr;
-  const uint32_t used = Get16(h + 6);
-  const std::vector<uint8_t> found(list + 2 * before, list + 2 * used);
-  Put16(h + 6, before);
-  original(ctx, base);
-  const bool same = Get16(h + 6) == used && std::memcmp(found.data(), list + 2 * before, found.size()) == 0;
-  Judge(t, same, ctx, used, "hits");
-  return true;
-}
-
 [[gnu::noinline]] bool CheckImpulse(Tally& t, PPCContext& ctx, uint8_t* base) {
   const uint8_t* const body = Host(base, ctx.r3.u32);
   const Chain c{base, body, Host(base, Get(body))};
@@ -1194,36 +968,6 @@ bool OctreeFirst(PPCContext& ctx, uint8_t* base) {
   return Iterate<true>(ctx, base);
 }
 
-bool TreeSegment(PPCContext& ctx, uint8_t* base) {
-  static Tally tally{"tree segment"};
-  if (!On(REXCVAR_GET(gtav_nr_physics_bvh))) return false;
-  if (Due()) [[unlikely]] return CheckHits(tally, ctx, base, QuerySegment<false>, kTreeSegment, ctx.r6.u32);
-  return QuerySegment<false>(ctx, base);
-}
-
-bool TreeSweptSphere(PPCContext& ctx, uint8_t* base) {
-  static Tally tally{"tree swept sphere"};
-  if (!On(REXCVAR_GET(gtav_nr_physics_bvh))) return false;
-  if (Due()) [[unlikely]] return CheckHits(tally, ctx, base, QuerySegment<true>, kTreeSweptSphere, ctx.r6.u32);
-  return QuerySegment<true>(ctx, base);
-}
-
-bool TreePreparedSegment(PPCContext& ctx, uint8_t* base) {
-  static Tally tally{"tree prepared segment"};
-  if (!On(REXCVAR_GET(gtav_nr_physics_bvh))) return false;
-  if (Due()) [[unlikely]]
-    return CheckHits(tally, ctx, base, QueryPrepared<false>, kTreePreparedSegment, Get(Host(base, ctx.r4.u32)));
-  return QueryPrepared<false>(ctx, base);
-}
-
-bool TreePreparedSweptSphere(PPCContext& ctx, uint8_t* base) {
-  static Tally tally{"tree prepared swept sphere"};
-  if (!On(REXCVAR_GET(gtav_nr_physics_bvh))) return false;
-  if (Due()) [[unlikely]]
-    return CheckHits(tally, ctx, base, QueryPrepared<true>, kTreePreparedSweptSphere, Get(Host(base, ctx.r4.u32)));
-  return QueryPrepared<true>(ctx, base);
-}
-
 bool BoxAgainstTree(PPCContext& ctx, uint8_t* base) {
   if (!On(REXCVAR_GET(gtav_nr_physics_box))) return false;
 #if !defined(__SWITCH__)
@@ -1264,10 +1008,6 @@ namespace gtav::physics {
 
 bool OctreeNext(PPCContext&, uint8_t*) { return false; }
 bool OctreeFirst(PPCContext&, uint8_t*) { return false; }
-bool TreeSegment(PPCContext&, uint8_t*) { return false; }
-bool TreeSweptSphere(PPCContext&, uint8_t*) { return false; }
-bool TreePreparedSegment(PPCContext&, uint8_t*) { return false; }
-bool TreePreparedSweptSphere(PPCContext&, uint8_t*) { return false; }
 bool BoxAgainstTree(PPCContext&, uint8_t*) { return false; }
 bool SeeLeaf(PPCContext&, uint8_t*) { return false; }
 bool PropagateImpulse(PPCContext&, uint8_t*) { return false; }
