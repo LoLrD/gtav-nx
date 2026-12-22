@@ -17,8 +17,8 @@
 #include <utility>
 
 REXCVAR_DEFINE_BOOL(gtav_main_runs_own_tasks, false, "GTAV",
-                    "The main thread runs the wheel, physics and cloth tasks it has come to wait for itself when no worker "
-                    "of the task manager has started them yet, instead of sleeping until one does");
+                    "The main thread runs the wheel, physics and world cloth tasks it has come to wait for itself when no "
+                    "worker of the task manager has started them yet, instead of sleeping until one does");
 REXCVAR_DECLARE(bool, gtav_diag_pool_jobs);
 
 REX_EXTERN(__imp__RtlEnterCriticalSection);
@@ -50,12 +50,11 @@ struct Place {
   int64_t ran_ns = 0, waited_ns = 0;
 };
 
-std::array<Place, 6> g_places{{{Data(0x82E7, 0x3860), "wheels"},
+std::array<Place, 5> g_places{{{Data(0x82E7, 0x3860), "wheels"},
                                {Data(0x833B, 0x9AD8), "physics objects"},
                                {Data(0x833C, 0xB750), "physics pairs"},
                                {Data(0x833B, 0x92F0), "physics results"},
-                               {Data(0x835F, 0xCAF0), "cloth of the world"},
-                               {Data(0x835F, 0x9D20), "cloth of people"}}};
+                               {Data(0x835F, 0xCAF0), "cloth of the world"}}};
 
 int64_t Now() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
