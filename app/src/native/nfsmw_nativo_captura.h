@@ -26,6 +26,7 @@ void Arrancar(Capturador capturar);
 
 // banjo_video_clips: records the next 'fotogramas' presented frames as capturas/clip_<nombre>.rgba.
 void PedirClip(std::string nombre, int fotogramas);
+bool ClipsEnMarcha();
 
 // Stops the thread (idempotent).
 void Parar();

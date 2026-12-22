@@ -5,7 +5,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 settle 20
 wait 2
 killscript flow_controller
@@ -29,7 +28,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.4
 clip dayturn_off1 90
 wait 0.2
@@ -67,7 +65,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 wait 0.4
 clip dayturn_on2 90
 wait 0.2
@@ -105,7 +102,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.4
 clip dayturn_off2 90
 wait 0.2
@@ -149,7 +145,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip night_off1 2
 wait 0.5
@@ -158,7 +153,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip night_onfour 2
 wait 0.5
@@ -167,7 +161,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 wait 0.3
 clip night_onall 2
 wait 0.5
@@ -176,7 +169,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip night_off2 2
 wait 0.5
@@ -189,7 +181,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.4
 clip nightturn_off1 90
 wait 0.2
@@ -227,7 +218,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 wait 0.4
 clip nightturn_on2 90
 wait 0.2
@@ -265,7 +255,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.4
 clip nightturn_off2 90
 wait 0.2
@@ -341,7 +330,6 @@ set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 set gtav_renut_full_draws false
 wait 0.3
 clip frozen_off1 2
@@ -352,7 +340,6 @@ set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 set gtav_renut_full_draws false
 wait 0.3
 clip frozen_onfour 2
@@ -363,7 +350,6 @@ set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 set gtav_renut_full_draws false
 wait 0.3
 clip frozen_off2 2
@@ -374,7 +360,6 @@ set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_alias_clear_handover true
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 set gtav_renut_full_draws false
 wait 0.3
 clip frozen_onalias 2
@@ -385,21 +370,9 @@ set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins false
 set gtav_renut_full_draws false
 wait 0.3
 clip frozen_onui 2
-wait 0.8
-set gtav_renut_skip_empty_light_tiles true
-set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
-set gtav_renut_scene_encode_direct true
-set gtav_renut_alias_clear_handover false
-set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins true
-set gtav_renut_full_draws false
-wait 0.3
-clip frozen_onstrips 2
 wait 0.8
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
@@ -407,7 +380,6 @@ set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 set gtav_renut_full_draws false
 wait 0.3
 clip frozen_off3 2
@@ -418,7 +390,6 @@ set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_alias_clear_handover true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 set gtav_renut_full_draws false
 wait 0.3
 clip frozen_onall 2
@@ -429,7 +400,6 @@ set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_alias_clear_handover true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 set gtav_renut_full_draws true
 wait 0.3
 clip frozen_onallfull 2
@@ -440,7 +410,6 @@ set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 set gtav_renut_full_draws true
 wait 0.3
 clip frozen_onfull 2
@@ -451,7 +420,6 @@ set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 set gtav_renut_full_draws false
 wait 0.3
 clip frozen_off4 2
@@ -468,7 +436,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.4
 clip trevorhold_off1 90
 wait 0.2
@@ -506,7 +473,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 wait 0.4
 clip trevorhold_on2 90
 wait 0.2
@@ -544,7 +510,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.4
 clip trevorhold_off2 90
 wait 0.2
@@ -597,7 +562,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.4
 clip trevorturn_off1 90
 wait 0.2
@@ -635,7 +599,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 wait 0.4
 clip trevorturn_on2 90
 wait 0.2
@@ -673,7 +636,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.4
 clip trevorturn_off2 90
 wait 0.2
@@ -727,7 +689,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip cut1_off1 2
 wait 0.5
@@ -736,7 +697,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip cut1_onfour 2
 wait 0.5
@@ -745,7 +705,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 wait 0.3
 clip cut1_onall 2
 wait 0.5
@@ -754,7 +713,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip cut1_off2 2
 wait 0.5
@@ -767,7 +725,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip cut2_off1 2
 wait 0.5
@@ -776,7 +733,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip cut2_onfour 2
 wait 0.5
@@ -785,7 +741,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 wait 0.3
 clip cut2_onall 2
 wait 0.5
@@ -794,7 +749,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip cut2_off2 2
 wait 0.5
@@ -807,7 +761,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip cut3_off1 2
 wait 0.5
@@ -816,7 +769,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip cut3_onfour 2
 wait 0.5
@@ -825,7 +777,6 @@ set gtav_renut_skip_depth_restore true
 set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 set gtav_renut_ui_depth_tested true
-set gtav_renut_strip_joins true
 wait 0.3
 clip cut3_onall 2
 wait 0.5
@@ -834,7 +785,6 @@ set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
-set gtav_renut_strip_joins false
 wait 0.3
 clip cut3_off2 2
 wait 0.5

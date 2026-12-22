@@ -17,20 +17,9 @@
 #include "renut_engine/gpu/backend/backend.h"  // port 899: IsDeko3D
 #include "shader_common.h"
 
-#include <atomic>
-
-#include <rex/cvar.h>
-
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
-
-REXCVAR_DEFINE_BOOL(gtav_renut_halves_decode, false, "GTAV/Renut",
-                    "GTA V: vertex elements of two 16-bit components (the interface's positions) decoded two vertices at "
-                    "a time, the division by 32767 or 65535 made as a product and one correction, which gives the same "
-                    "float for every value (checked at the first use). The same bytes. Live. false: as before");
-REXCVAR_DEFINE_BOOL(gtav_renut_halves_decode_verify, false, "GTAV/Renut",
-                    "gtav_renut_halves_decode: every element it decodes is decoded as before too and the bytes compared");
 
 namespace renut::gpu {
 
@@ -335,67 +324,6 @@ bool Neon16Exact() {
 #endif
 
 #if defined(__aarch64__)
-template <u32 kMode>
-inline float32x4_t DecodeHalves(uint16x4_t h) {
-  if constexpr ((kMode & 2) != 0) {
-    return (kMode & 1) != 0 ? vcvtq_f32_s32(vmovl_s16(vreinterpret_s16_u16(h))) : vcvtq_f32_u32(vmovl_u16(h));
-  } else {
-    constexpr float kMost = (kMode & 1) != 0 ? 32767.0f : 65535.0f;
-    const float32x4_t v = (kMode & 1) != 0 ? vcvtq_f32_s32(vmovl_s16(vreinterpret_s16_u16(h))) : vcvtq_f32_u32(vmovl_u16(h));
-    const float32x4_t part = vdupq_n_f32(1.0f / kMost), near = vmulq_f32(v, part);
-    const float32x4_t exact = vfmaq_f32(near, vfmsq_f32(v, near, vdupq_n_f32(kMost)), part);
-    return (kMode & 1) != 0 ? vmaxq_f32(exact, vdupq_n_f32(-1.0f)) : exact;
-  }
-}
-
-template <u32 kMode>
-bool HalvesExactMode() {
-  for (u32 v = 0; v < 0x10000u; v += 4) {
-    const u32 w0 = v | (v + 1) << 16, w1 = (v + 2) | (v + 3) << 16;
-    float got[4], want[4];
-    vst1q_f32(got, DecodeHalves<kMode>(vreinterpret_u16_u32(vset_lane_u32(w1, vdup_n_u32(w0), 1))));
-    vst1q_f32(want, Decode16x4<kMode>(w0, w1));
-    if (std::memcmp(got, want, sizeof(got)) != 0)
-      return false;
-  }
-  return true;
-}
-bool HalvesExact() {
-  static const bool exact = [] {
-    const bool ok = Neon16Exact() && HalvesExactMode<0>() && HalvesExactMode<1>() && HalvesExactMode<2>() &&
-                    HalvesExactMode<3>();
-    if (!ok)
-      RGPU_WARN("gtav_renut_halves_decode: a product differs from the division; the elements are decoded as before");
-    return ok;
-  }();
-  return exact;
-}
-
-template <u32 kEndian, u32 kMode>
-void ExpandHalves(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 count, const u8 swizzle[4]) {
-  static constexpr float kConstants[4] = {0.0f, 1.0f, 0.0f, 1.0f};
-  static constexpr u8 kLanes[2][6] = {{0, 1, 4, 5, 4, 5}, {2, 3, 4, 5, 4, 5}};
-  u8 picks[2][16];
-  for (u32 v = 0; v < 2; ++v)
-    for (u32 b = 0; b < 16; ++b)
-      picks[v][b] = u8(kLanes[v][swizzle[b / 4] < 6 ? swizzle[b / 4] : 4] * 4 + b % 4);
-  const uint8x16_t first = vld1q_u8(picks[0]), second = vld1q_u8(picks[1]);
-  const uint8x16_t constants = vreinterpretq_u8_f32(vld1q_f32(kConstants));
-  const auto decode = [&](u32 w0, u32 w1) {
-    const uint16x4_t h = vreinterpret_u16_u32(vset_lane_u32(w1, vdup_n_u32(w0), 1));
-    return uint8x16x2_t{{vreinterpretq_u8_f32(DecodeHalves<kMode>(h)), constants}};
-  };
-  for (; count >= 2; count -= 2, src += size_t(src_stride) * 2, dst += size_t(dst_stride) * 2) {
-    const uint8x16x2_t both = decode(LoadGuestWord<kEndian>(src), LoadGuestWord<kEndian>(src + src_stride));
-    vst1q_u8(dst, vqtbl2q_u8(both, first));
-    vst1q_u8(dst + dst_stride, vqtbl2q_u8(both, second));
-  }
-  if (count)
-    vst1q_u8(dst, vqtbl2q_u8(decode(LoadGuestWord<kEndian>(src), 0u), first));
-}
-#endif
-
-#if defined(__aarch64__)
 // banjo-nx (2026-10-23, batch 6): two or four halves (as HalfToFloat takes them from the words: the low half first) to
 // floats with the NEON conversion: the same values (exact, subnormals included); a word holding an infinity or NaN half
 // goes through HalfToFloat (the conversion would quiet a signalling NaN's payload).
@@ -432,23 +360,6 @@ void ExpandLoop(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 coun
     const float out[4] = {c[pick[0]], c[pick[1]], c[pick[2]], c[pick[3]]};
     std::memcpy(dst, out, sizeof(out));
   }
-}
-
-template <typename Decode>
-[[gnu::cold, gnu::noinline]] void VerifyHalves(const u8 *src, u32 src_stride, const u8 *dst, u32 dst_stride, u32 count,
-                                               const u8 swizzle[4], Decode decode) {
-  static std::atomic<uint64_t> checked{0}, differ{0};
-  thread_local std::vector<u8> scratch;
-  scratch.resize(size_t(count) * 16);
-  ExpandLoop(src, src_stride, scratch.data(), 16, count, swizzle, decode);
-  bool same = true;
-  for (u32 v = 0; v < count && same; ++v)
-    same = std::memcmp(scratch.data() + size_t(v) * 16, dst + size_t(v) * dst_stride, 16) == 0;
-  const uint64_t n = checked.fetch_add(1, std::memory_order_relaxed) + 1;
-  if (!same && differ.fetch_add(1, std::memory_order_relaxed) < 8)
-    RGPU_WARN("gtav_renut_halves_decode: an element of {} vertices differs from its decode as before", count);
-  if ((n & 0x3FFFF) == 0)
-    RGPU_INFO("[gtav] gtav_renut_halves_decode: {} elements checked, {} differ", n, differ.load(std::memory_order_relaxed));
 }
 
 // Decodes an element's components with the format and endian mode fixed for
@@ -513,21 +424,6 @@ void ExpandElement(const HostVertexElement &e, const u8 *src, u32 src_stride, u8
 #if defined(__aarch64__)
     // banjo-nx (2026-10-28, per-draw night): Decode16x4 (the mode chosen once for the loop, not per component).
     if (Neon16Exact()) {
-      if (REXCVAR_GET(gtav_renut_halves_decode) && HalvesExact()) {
-        switch (TableIndex(type)) {
-        case 0: ExpandHalves<kEndian, 0>(src, src_stride, dst, dst_stride, count, type.swizzle); break;
-        case 1: ExpandHalves<kEndian, 1>(src, src_stride, dst, dst_stride, count, type.swizzle); break;
-        case 2: ExpandHalves<kEndian, 2>(src, src_stride, dst, dst_stride, count, type.swizzle); break;
-        default: ExpandHalves<kEndian, 3>(src, src_stride, dst, dst_stride, count, type.swizzle); break;
-        }
-        if (REXCVAR_GET(gtav_renut_halves_decode_verify)) [[unlikely]]
-          VerifyHalves(src, src_stride, dst, dst_stride, count, type.swizzle, [&](const u8 *p, float c[6]) {
-            const u32 w = word(p, 0);
-            c[0] = DecodeComponent(w, 0, 16, type);
-            c[1] = DecodeComponent(w, 16, 16, type);
-          });
-        break;
-      }
       const auto two = [&]<u32 kMode>() {
         expand([&](const u8 *p, float c[6]) {
           const u32 w = word(p, 0);

@@ -1662,7 +1662,6 @@ struct KickSpan {
   UploadAllocation alloc;
   u32 host_stride = 0, first_element = 0, element_count = 0;
   uint64_t census_vs = 0;
-  u32 keep = 0;
 };
 struct KickSpanRange {
   u32 span, first, count;
@@ -1670,14 +1669,11 @@ struct KickSpanRange {
 struct KickSpanHint {
   uint64_t key = 0;
   uint64_t frame = UINT64_MAX;
-  uint64_t no_keep_until = 0;
-  u32 spans = 0;
 };
 constexpr u32 kKickSpanSlots = 256;
 constexpr u32 kKickSpanProbe = 8;
 constexpr u32 kKickSpanHints = 1024;
 constexpr uint64_t kKickSpanHintFrames = 120;
-constexpr u32 kVertexKeepSpans = 8;
 KickSpan g_kick_spans[kKickSpanSlots];
 KickSpanHint g_kick_span_hints[kKickSpanHints];
 std::vector<KickSpanRange> g_kick_span_ranges;
@@ -1695,16 +1691,6 @@ uint64_t KickSpanKey(const u8 *data, uint64_t layout_hash, u32 vertex_count, u32
 
 KickSpanHint &KickSpanHintFor(uint64_t key) { return g_kick_span_hints[(key >> 40) & (kKickSpanHints - 1)]; }
 
-void NoteKickSpanWanted(uint64_t key) {
-  KickSpanHint &hint = KickSpanHintFor(key);
-  if (hint.key != key)
-    hint = KickSpanHint{key};
-  hint.frame = g_stream_cache_frame;
-}
-
-bool VertexKeepHeld(uint64_t key, const KickSpan &s);
-u32 VertexKeepTake(uint64_t key, const KickSpan &s, const HostVertexStream &hs, bool make, UploadAllocation &out);
-
 UploadAllocation KickSpanSlice(const UploadAllocation &a, uint64_t offset, u32 bytes) {
   UploadAllocation s = a;
   s.ref.offset += offset;
@@ -1716,23 +1702,11 @@ UploadAllocation KickSpanSlice(const UploadAllocation &a, uint64_t offset, u32 b
 }
 
 bool KickSpanTake(const u8 *data, u32 vertex_count, u32 stride, u32 endian, uint64_t layout_hash, u32 stream,
-                  const HostVertexStream &hs, u32 first, u32 count, uint64_t vs_hash, bool only_kept,
-                  UploadAllocation &out, bool &kept) {
+                  const HostVertexStream &hs, u32 first, u32 count, uint64_t vs_hash, UploadAllocation &out) {
   const int32_t mode = REXCVAR_GET(gtav_renut_kick_spans);
   if (!mode || !data || !stride || !count || first + uint64_t(count) > vertex_count)
     return false;
   const uint64_t key = KickSpanKey(data, layout_hash, vertex_count, stride, endian, stream);
-  KickSpan wanted;
-  wanted.data = data;
-  wanted.layout_hash = layout_hash;
-  wanted.vertex_count = vertex_count;
-  wanted.stride = stride;
-  wanted.endian = endian;
-  wanted.stream = stream;
-  wanted.generation = g_queued_generation;
-  const bool held = VertexKeepHeld(key, wanted);
-  if (only_kept && !held)
-    return false;
   KickSpan *free_slot = nullptr;
   u32 index = 0;
   for (u32 i = 0; i < kKickSpanProbe; ++i) {
@@ -1745,10 +1719,9 @@ bool KickSpanTake(const u8 *data, u32 vertex_count, u32 stride, u32 endian, uint
     if (s.data == data && s.layout_hash == layout_hash && s.vertex_count == vertex_count && s.stride == stride &&
         s.endian == endian && s.stream == stream) {
       if (!s.alloc) {
-        NoteKickSpanWanted(key);
+        KickSpanHintFor(key) = {key, g_stream_cache_frame};
         return false;
       }
-      kept = s.keep != 0;
       out = KickSpanSlice(s.alloc, uint64_t(first) * s.host_stride, count * s.host_stride);
       g_kick_span_ranges.push_back({index, first, count});
       ++g_kick_span_census[1];
@@ -1759,23 +1732,26 @@ bool KickSpanTake(const u8 *data, u32 vertex_count, u32 stride, u32 endian, uint
   if (!free_slot)
     return false;
   KickSpan &s = *free_slot;
-  s = wanted;
-  KickSpanHint &hint = KickSpanHintFor(key);
+  s = KickSpan{};
+  s.data = data;
+  s.layout_hash = layout_hash;
+  s.vertex_count = vertex_count;
+  s.stride = stride;
+  s.endian = endian;
+  s.stream = stream;
+  s.generation = g_queued_generation;
+  const KickSpanHint &hint = KickSpanHintFor(key);
   const bool hinted = hint.key == key && hint.frame != UINT64_MAX && g_stream_cache_frame - hint.frame <= kKickSpanHintFrames;
   const uint64_t host_bytes = uint64_t(vertex_count) * hs.host_stride;
-  if (mode != 2 && !hinted && !held)
+  if (mode != 2 && !hinted)
     return false;
   if (host_bytes > uint64_t(REXCVAR_GET(gtav_renut_kick_spans_max_kb)) << 10) {
     ++g_kick_span_census[6];
     return false;
   }
-  const bool keep = hinted && ++hint.spans >= kVertexKeepSpans && g_stream_cache_frame >= hint.no_keep_until;
-  s.keep = held || keep ? VertexKeepTake(key, s, hs, keep, s.alloc) : 0;
-  if (!s.keep)
-    s.alloc = Video::UploadsLocked().Allocate(host_bytes, 16);
+  s.alloc = Video::UploadsLocked().Allocate(host_bytes, 16);
   if (!s.alloc)
     return false;
-  kept = s.keep != 0;
   s.host_stride = hs.host_stride;
   s.first_element = u32(g_fill_elements.size());
   s.element_count = u32(hs.elements.size());
@@ -4061,7 +4037,7 @@ REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_handover, false, "GTAV/Renut",
                     "deko3d renderer: a clear carried into another view of the same EDRAM gives a resolve still held in "
                     "that view's image to its texture when it fills the whole view, as the cleared target itself does. "
                     "Same pixels, one full-screen copy less a view. false: the resolve is copied out first");
-REXCVAR_DEFINE_BOOL(gtav_renut_ui_depth_tested, false, "GTAV/Renut",
+REXCVAR_DEFINE_BOOL(gtav_renut_ui_depth_tested, true, "GTAV/Renut",
                     "The interface's depth target takes the scene's depth only where a draw compares with depth or "
                     "writes it (ssasr_ui_depth_partial, without the draws and clears that use the stencil alone): GTA V's "
                     "HUD masks with the stencil and never tests depth, so nothing is copied. Same pixels. false: all of "
@@ -12825,10 +12801,9 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
       RangeCensusConverted(key, vs.hash, hs);  // pgr4-nx (2026-12-07)
     UploadAllocation alloc;
     const bool dynamic = cached && cached->dynamic && REXCVAR_GET(gtav_renut_kick_spans_dynamic);
-    bool kept = false;
-    const bool spanned = fills && queued && !reused && !src.held && !g.per_instance &&
+    const bool spanned = fills && queued && !reused && (!cached || dynamic) && !src.held && !g.per_instance &&
                          KickSpanTake(src.data, src.vertex_count, src.stride, src.endian, layout_hash, stream, hs, first,
-                                      count, vs.hash, cached && !dynamic, alloc, kept);
+                                      count, vs.hash, alloc);
     if (!spanned)
       alloc = reused ? *queued_alloc : Video::UploadsLocked().Allocate(bytes, 16);
     if (!alloc)
@@ -12837,8 +12812,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     if (!fills)
       std::memset(alloc.cpu, 0, bytes);
     if (spanned) {
-      if (!kept)
-        AddQueuedStream(key, alloc);
+      AddQueuedStream(key, alloc);
       if (dynamic) {
         PendingStreamFill redeem;
         redeem.guest = guest;
@@ -17717,251 +17691,6 @@ constexpr bool SteadyCensusOn() { return false; }
 [[gnu::always_inline]] inline bool SteadyCensusOn();
 #endif
 }
-namespace {
-REXCVAR_DEFINE_BOOL(gtav_renut_vertex_keep, false, "GTAV/Renut",
-                    "GTA V rewrites the decals' pool with mostly the same vertices, and gtav_renut_kick_spans converts what "
-                    "is drawn of it again at every kick. Here the pool keeps the guest bytes and a few converted copies: "
-                    "at the kick the bytes are compared, and only blocks of 64 vertices that changed are converted, into "
-                    "a copy no unfinished draw reads. The same bytes, read at the kick as before. Live. false: all of it "
-                    "converted");
-REXCVAR_DEFINE_BOOL(gtav_renut_vertex_keep_verify, false, "GTAV/Renut",
-                    "gtav_renut_vertex_keep: every range it answers is converted anew and compared with the kept copy");
-constexpr u32 kVertexKeeps = 4;
-constexpr u32 kVertexKeepCopies = 6;
-constexpr u32 kVertexKeepBlock = 64;
-constexpr uint64_t kVertexKeepMaxBytes = 1ull << 20;
-constexpr uint64_t kVertexKeepIdleFrames = 300;
-constexpr uint64_t kVertexKeepBanFrames = 1800;
-constexpr u32 kVertexKeepWindow = 64;
-struct VertexKeepCopy {
-  PoolSpan span;
-  std::vector<u32> version;
-  uint32_t slot = 0;
-  bool busy = false;
-};
-struct VertexKeep {
-  uint64_t key = 0;
-  KickSpan of;
-  u32 host_stride = 0;
-  uint64_t last_used = 0;
-  std::vector<HostVertexElement> elements;
-  std::vector<u8> raw;
-  std::vector<u32> version;
-  u32 newest = 0;
-  VertexKeepCopy copies[kVertexKeepCopies];
-  u32 takes = 0;
-  uint64_t compared = 0, converted = 0;
-};
-VertexKeep g_vertex_keeps[kVertexKeeps];
-struct VertexKeepStats {
-  uint64_t spans = 0, no_copy = 0, compared = 0, changed = 0, converted = 0, made = 0, dropped = 0, checked = 0,
-           differ = 0, moved = 0;
-} g_vertex_keep_stats;
-
-bool SameSource(const KickSpan &a, const KickSpan &b) {
-  return a.data == b.data && a.layout_hash == b.layout_hash && a.vertex_count == b.vertex_count &&
-         a.stride == b.stride && a.endian == b.endian && a.stream == b.stream;
-}
-
-VertexKeep *VertexKeepFind(uint64_t key, const KickSpan &s) {
-  for (VertexKeep &k : g_vertex_keeps)
-    if (k.key == key && SameSource(k.of, s))
-      return &k;
-  return nullptr;
-}
-
-bool VertexKeepHeld(uint64_t key, const KickSpan &s) { return VertexKeepFind(key, s) != nullptr; }
-
-void VertexKeepDrop(VertexKeep &k) {
-  if (!k.key)
-    return;
-  for (VertexKeepCopy &c : k.copies) {
-    if (!c.span)
-      continue;
-    g_stream_cache_bytes -= c.span.size;
-    g_copy_pool.Free(c.span);
-  }
-  k = VertexKeep{};
-  ++g_vertex_keep_stats.dropped;
-}
-
-VertexKeep *VertexKeepMake(uint64_t key, const KickSpan &s, const HostVertexStream &hs) {
-  if (!REXCVAR_GET(gtav_renut_vertex_keep) || KickCopiesOn() || banjo::renut_gpu::MemoryLow() || (s.stride & 3) ||
-      uint64_t(s.vertex_count) * hs.host_stride > kVertexKeepMaxBytes)
-    return nullptr;
-  VertexKeep *k = std::min_element(std::begin(g_vertex_keeps), std::end(g_vertex_keeps),
-                                   [](const VertexKeep &a, const VertexKeep &b) { return a.last_used < b.last_used; });
-  if (k->key && g_stream_cache_frame - k->last_used < kKickSpanHintFrames)
-    return nullptr;
-  VertexKeepDrop(*k);
-  k->key = key;
-  k->of = s;
-  k->host_stride = hs.host_stride;
-  k->elements = hs.elements;
-  k->raw.resize(size_t(s.vertex_count) * s.stride);
-  k->version.resize((s.vertex_count + kVertexKeepBlock - 1) / kVertexKeepBlock);
-  ++g_vertex_keep_stats.made;
-  return k;
-}
-
-u32 VertexKeepTake(uint64_t key, const KickSpan &s, const HostVertexStream &hs, bool make, UploadAllocation &out) {
-  VertexKeep *k = VertexKeepFind(key, s);
-  if (!k && make)
-    k = VertexKeepMake(key, s, hs);
-  if (!k)
-    return 0;
-  k->last_used = g_stream_cache_frame;
-  if (++k->takes == kVertexKeepWindow) {
-    if (k->converted * 2 > k->compared) {
-      KickSpanHintFor(key).no_keep_until = g_stream_cache_frame + kVertexKeepBanFrames;
-      VertexKeepDrop(*k);
-      return 0;
-    }
-    k->takes = 0;
-    k->compared = k->converted = 0;
-  }
-  VertexKeepCopy *copy = nullptr;
-  for (VertexKeepCopy &c : k->copies) {
-    if (c.busy)
-      continue;
-    copy = &c;
-    break;
-  }
-  if (copy && !copy->span) {
-    copy->span = g_copy_pool.Allocate(s.vertex_count * hs.host_stride);
-    if (copy->span) {
-      copy->version.assign(k->version.size(), 0);
-      g_stream_cache_bytes += copy->span.size;
-    }
-  }
-  if (!copy || !copy->span) {
-    ++g_vertex_keep_stats.no_copy;
-    return 0;
-  }
-  copy->busy = true;
-  copy->slot = State().frame;
-  out = UploadAllocation{};
-  out.ref = copy->span.Ref();
-  out.cpu = copy->span.cpu;
-  out.size = copy->span.size;
-  ++g_vertex_keep_stats.spans;
-  return 1 + u32(k - g_vertex_keeps) * kVertexKeepCopies + u32(copy - k->copies);
-}
-
-VertexKeep &VertexKeepOf(u32 keep) { return g_vertex_keeps[(keep - 1) / kVertexKeepCopies]; }
-VertexKeepCopy &VertexKeepCopyOf(u32 keep) { return VertexKeepOf(keep).copies[(keep - 1) % kVertexKeepCopies]; }
-
-bool VertexKeepStands(const KickSpan &s) {
-  return VertexKeepOf(s.keep).key && VertexKeepCopyOf(s.keep).span.cpu == s.alloc.cpu;
-}
-
-void VertexKeepForget(const KickSpan &s, u32 first, u32 count) {
-  if (!VertexKeepStands(s))
-    return;
-  std::vector<u32> &version = VertexKeepCopyOf(s.keep).version;
-  for (u32 b = first / kVertexKeepBlock; b <= (first + count - 1) / kVertexKeepBlock; ++b)
-    version[b] = 0;
-}
-
-bool SameGuestBytes(const u8 *a, const u8 *b, size_t bytes) {
-  for (; bytes >= 64; bytes -= 64, a += 64, b += 64)
-    if (!SameBytes<64>(a, b))
-      return false;
-  return std::memcmp(a, b, bytes) == 0;
-}
-
-void VertexKeepVerify(const VertexKeep &k, const VertexKeepCopy &c, u32 first, u32 count) {
-  static std::vector<u8> scratch;
-  static uint64_t logged = 0;
-  const KickSpan &s = k.of;
-  const u8 *guest = s.data + size_t(first) * s.stride;
-  const size_t bytes = size_t(count) * k.host_stride;
-  scratch.resize(bytes);
-  ConvertVertices(k.elements.data(), u32(k.elements.size()), k.host_stride, guest, s.stride, count, s.endian, scratch.data());
-  ++g_vertex_keep_stats.checked;
-  if (std::memcmp(scratch.data(), c.span.cpu + size_t(first) * k.host_stride, bytes) == 0)
-    return;
-  if (!SameGuestBytes(guest, k.raw.data() + size_t(first) * s.stride, size_t(count) * s.stride)) {
-    ++g_vertex_keep_stats.moved;
-    return;
-  }
-  ++g_vertex_keep_stats.differ;
-  if (logged++ < 8)
-    RGPU_WARN("gtav_renut_vertex_keep: a kept range differs from its conversion (first vertex {}, {} vertices, stride {} -> "
-              "{})", first, count, s.stride, k.host_stride);
-}
-
-bool VertexKeepRange(const KickSpan &span, u32 first, u32 count) {
-  if (!VertexKeepStands(span))
-    return false;
-  VertexKeep &k = VertexKeepOf(span.keep);
-  VertexKeepCopy &c = VertexKeepCopyOf(span.keep);
-  const KickSpan &s = k.of;
-  const u32 begin = first / kVertexKeepBlock, end = (first + count - 1) / kVertexKeepBlock + 1;
-  const u32 begin_vertex = begin * kVertexKeepBlock, end_vertex = std::min(end * kVertexKeepBlock, s.vertex_count);
-  const size_t bytes = size_t(end_vertex - begin_vertex) * s.stride;
-  if (GuestReadablePrefix(s.data + size_t(begin_vertex) * s.stride, bytes) != bytes)
-    return false;
-  u32 changed = 0, converted = 0;
-  for (u32 b = begin; b < end; ++b) {
-    const u32 v = b * kVertexKeepBlock, n = std::min(kVertexKeepBlock, s.vertex_count - v);
-    const u8 *guest = s.data + size_t(v) * s.stride;
-    u8 *raw = k.raw.data() + size_t(v) * s.stride;
-    if (!k.version[b] || !SameGuestBytes(guest, raw, size_t(n) * s.stride)) {
-      std::memcpy(raw, guest, size_t(n) * s.stride);
-      k.version[b] = ++k.newest;
-      ++changed;
-    }
-    if (c.version[b] != k.version[b]) {
-      ConvertVertices(k.elements.data(), u32(k.elements.size()), k.host_stride, raw, s.stride, n, s.endian,
-                      c.span.cpu + size_t(v) * k.host_stride);
-      c.version[b] = k.version[b];
-      ++converted;
-    }
-  }
-  k.compared += end - begin;
-  k.converted += converted;
-  g_vertex_keep_stats.compared += end - begin;
-  g_vertex_keep_stats.changed += changed;
-  g_vertex_keep_stats.converted += converted;
-  if (REXCVAR_GET(gtav_renut_vertex_keep_verify)) [[unlikely]]
-    VertexKeepVerify(k, c, first, count);
-  return true;
-}
-
-void VertexKeepsRelease(uint32_t slot) {
-  for (VertexKeep &k : g_vertex_keeps)
-    for (VertexKeepCopy &c : k.copies)
-      if (c.busy && c.slot == slot)
-        c.busy = false;
-}
-
-void VertexKeepsFrame() {
-  const bool on = REXCVAR_GET(gtav_renut_vertex_keep);
-  for (VertexKeep &k : g_vertex_keeps)
-    if (k.key && (!on || g_stream_cache_frame - k.last_used > kVertexKeepIdleFrames))
-      VertexKeepDrop(k);
-  static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  VertexKeepStats &t = g_vertex_keep_stats;
-  if (!t.spans && !t.dropped)
-    return;
-  const auto now = std::chrono::steady_clock::now();
-  if (now < next)
-    return;
-  next = now + std::chrono::seconds(10);
-  uint64_t bytes = 0;
-  for (const VertexKeep &k : g_vertex_keeps)
-    for (const VertexKeepCopy &c : k.copies)
-      bytes += c.span.size;
-  RGPU_INFO("[gtav] vertex keep (gtav_renut_vertex_keep), 10 s: {} spans, {} without a free copy; blocks {} compared, {} "
-            "changed, {} converted; pools {} made, {} dropped, copies {:.1f} MB; verify {} ranges checked, {} differ, {} "
-            "rewritten meanwhile",
-            t.spans, t.no_copy, t.compared, t.changed, t.converted, t.made, t.dropped, double(bytes) / 1048576.0,
-            t.checked, t.differ, t.moved);
-  t = {};
-}
-}  // namespace
-
 void KickSpanFill(const KickSpan &s, u32 first, u32 count) {
   PendingStreamFill fill;
   fill.host_stride = s.host_stride;
@@ -17993,19 +17722,7 @@ void KickSpansToFills() {
            ++j)
         hi = std::max(hi, g_kick_span_ranges[j].first + g_kick_span_ranges[j].count);
       const size_t bytes = size_t(hi - lo) * s.stride;
-      const uint64_t keep_t0 = s.keep && ConvertCensusOn() ? CardTicks() : 0;
-      const bool kept = s.keep && VertexKeepRange(s, lo, hi - lo);
-      if (s.keep && !kept)
-        VertexKeepForget(s, lo, hi - lo);
-      if (kept) {
-        if (ConvertCensusOn()) [[unlikely]]
-          ConvertCensusAdd(1, s.census_vs, s.data + size_t(lo) * s.stride, g_fill_elements.data() + s.first_element,
-                           s.element_count, s.host_stride, s.stride, hi - lo, CardTicks() - keep_t0);
-        g_kick_span_census[3] += bytes;
-        if (verify) [[unlikely]]
-          g_kick_span_checks.insert(g_kick_span_checks.end(), g_kick_span_ranges.begin() + start,
-                                    g_kick_span_ranges.begin() + j);
-      } else if (GuestReadablePrefix(s.data + size_t(lo) * s.stride, bytes) == bytes) {
+      if (GuestReadablePrefix(s.data + size_t(lo) * s.stride, bytes) == bytes) {
         KickSpanFill(s, lo, hi - lo);
         g_kick_span_census[3] += bytes;
         if (verify) [[unlikely]]
@@ -20505,9 +20222,10 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
 
   // The depth-only answer (DrawsWithoutPixelShader reads the shader, the targets and the colour mask and control).
   bool depth_only = f.depth_only;
-  if ((entries_changed || (fields & kFieldViewPackets) || targets_changed) && pk_targets)
-    depth_only = pk->depth_only;  // banjo-nx (2026-10-28, host packets): the same shader, targets and state
-  else if (entries_changed || (fields & kFieldViewPackets) || targets_changed)
+  const bool depth_only_inputs = entries_changed || (fields & (kFieldViewPackets | kFieldMisc)) || targets_changed;
+  if (depth_only_inputs && pk_targets)
+    depth_only = pk->depth_only && !SampleMaskSpec(device, device_ps, targets);
+  else if (depth_only_inputs)
     depth_only = device_ps && DrawsWithoutPixelShader(device, targets, *device_ps);
   ShaderRecord *ps = depth_only ? nullptr : device_ps;
   plume::RenderShader *draw_host_ps = depth_only ? nullptr : host_ps;
@@ -26508,7 +26226,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     // a heavy GPU (more draws in a row without a lookup between them). Now the reuse needs them the same too (every
     // sasrt_words item goes through here). Console check: SASRT's run octo_fix38, the octopus right in all ten shots.
     uint32_t sasrt_words[sizeof(PipelineKey::sasrt_words) / 4] = {};  // ssasr-nx (2026-11-30): 28 since list version 8
-    uint32_t fetch_pad = 0, reserved = 0, point_sprite = 0;
+    uint32_t fetch_pad = 0, reserved = 0, point_sprite = 0, sample_mask = 0;
   };
   static PipelineReuse preuse;
   plume::RenderPipeline *pipeline = nullptr;
@@ -26518,7 +26236,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // banjo_renut_chain_reuse_verify difference in 7 minutes; the same pixels, the generic pipeline reads the bools).
   const uint64_t prebuild_epoch = PrebuildEpochLocked();
   const bool same_draw_words = preuse.fetch_pad == key.fetch_pad && preuse.reserved == key.reserved &&
-                               preuse.point_sprite == key.point_sprite &&
+                               preuse.point_sprite == key.point_sprite && preuse.sample_mask == key.sample_mask &&
                                SameBytes<sizeof(key.sasrt_words)>(preuse.sasrt_words, key.sasrt_words);
   if (reused && preuse.pipeline && preuse.seq + 1 == hint.seq && preuse.lookups == PipelineLookupsLocked() &&
       preuse.epoch == prebuild_epoch && same_draw_words) {
@@ -26548,6 +26266,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     preuse.fetch_pad = key.fetch_pad;
     preuse.reserved = key.reserved;
     preuse.point_sprite = key.point_sprite;
+    preuse.sample_mask = key.sample_mask;
   }
   // banjo-nx (2026-10-23, render-thread round): the pipeline's lines setPipeline and the refresh read, fetched while
   // the targets are bound.
@@ -26943,7 +26662,6 @@ namespace detail {
 
 void ReleaseCacheCopiesLocked(uint32_t slot) {
   g_copy_pool.ReleaseSlot(slot);
-  VertexKeepsRelease(slot);
 }
 
 // sasrt-nx (2026-10-30, sasrt_renut_resolve_readback): Renut's resolves stay on the GPU, but a game's CPU may read one: Sonic
@@ -28714,7 +28432,6 @@ void AdvanceStreamCacheFrameLocked() {
   }
   EvictForRoomLocked();  // sasrt-nx (2026-12-02, sasrt_stream_cache_evict)
   WholeCensusLocked();   // sasrt-nx (2026-12-02, sasrt_diag_whole_census)
-  VertexKeepsFrame();
   if (++g_stream_cache_frame % 60)
     return;
   // sasrt-nx (2026-12-02, sasrt_whole_no_overlap): the index's entries whose copy has gone, once it is big.
