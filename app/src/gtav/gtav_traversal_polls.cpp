@@ -1,5 +1,6 @@
 #include "gtav_thread_roles.h"
 #include "gtav_work_budgets.h"
+#include "gtav_worker_pool.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -328,6 +329,7 @@ void NotePublisher() {
 }  // namespace gtav
 
 REX_HOOK_RAW(sub_83585010) {
+  const gtav::MainPoolWait wait(gtav::PoolWait::kScene);
   if (!On())
     return __imp__sub_83585010(ctx, base);
   TimedWait(kJobs, ctx, base, __imp__sub_83585010);
