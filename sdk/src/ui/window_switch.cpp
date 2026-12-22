@@ -18,7 +18,9 @@
 
 #include "rex/ui/switch_saltynx.h"
 
-REXCVAR_DECLARE(bool, input_xbox_layout);  // defined in switch_input_driver.cpp
+namespace rex::input::nx {
+bool FaceButtonsByPosition();
+}
 
 namespace rex::ui {
 
@@ -215,7 +217,7 @@ void ReadUiEntry(UiEntry& output, float touch_to_logical_x, float touch_to_logic
   }
 
   output = UiEntry{};
-  output.per_position = REXCVAR_GET(input_xbox_layout);
+  output.per_position = rex::input::nx::FaceButtonsByPosition();
   padUpdate(&gamepad);
   output.connected_gamepad = padIsConnected(&gamepad);
   if (output.connected_gamepad) {

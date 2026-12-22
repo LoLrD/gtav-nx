@@ -85,6 +85,19 @@ bool ReplaceList(std::string& text, const MenuRow& row, size_t count) {
   return ReplaceBetween(text, list, "<MenuDisplayOptions>", "</MenuDisplayOptions>", ListValues(row.label, count));
 }
 
+bool FreeInvertLookList(std::string& text) {
+  constexpr std::string_view kPref = "<MenuPref>PREF_INVERT_LOOK</MenuPref>";
+  constexpr std::string_view kList = "<MenuOption>MENU_OPTION_DISPLAY_INVERT_LOOK</MenuOption>";
+  constexpr std::string_view kSameList = "<MenuOption>MENU_OPTION_DISPLAY_ON_OFF</MenuOption>";
+  const size_t pref = FindOnce(text, kPref);
+  if (pref == std::string::npos) return false;
+  const size_t item_end = text.find("</Item>", pref);
+  const size_t list = text.find(kList, pref);
+  if (item_end == std::string::npos || list == std::string::npos || list > item_end) return false;
+  text.replace(list, kList.size(), kSameList);
+  return true;
+}
+
 constexpr int kSliderTop = 10;
 constexpr double kFullDistance = 0.999;
 constexpr double kShortDistance = 0.75;
@@ -153,6 +166,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
     return {};
 
   if (gyro_rows) {
+    if (!FreeInvertLookList(text) || !ReplaceList(text, kMenuRows[kButtonsRow], 2)) return {};
     const size_t controls = FindOnce(text, kControlsScreen);
     if (controls == std::string::npos) return {};
     const size_t items_end = text.find("</MenuItems>", controls);
@@ -231,6 +245,7 @@ int ToPref(int row, const Cvars& c) {
     case 10: return NearestStep(int(kRadarScales.size()), c.radar_scale, [](int i) { return kRadarScales[size_t(i)]; });
     case 11:
       return NearestStep(int(kSubtitleScales.size()), c.subtitle_scale, [](int i) { return kSubtitleScales[size_t(i)]; });
+    case kButtonsRow: return c.xbox_buttons;
   }
   return 0;
 }
@@ -253,6 +268,7 @@ void FromPref(int row, int value, Cvars& c) {
     case kRumbleRow: c.rumble_strength = std::clamp(value, 0, kSliderTop) * 10; break;
     case 10: c.radar_scale = kRadarScales[size_t(std::clamp(value, 0, int(kRadarScales.size()) - 1))]; break;
     case 11: c.subtitle_scale = kSubtitleScales[size_t(std::clamp(value, 0, int(kSubtitleScales.size()) - 1))]; break;
+    case kButtonsRow: c.xbox_buttons = value != 0; break;
   }
 }
 

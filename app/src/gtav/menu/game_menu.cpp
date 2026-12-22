@@ -5,6 +5,7 @@
 #include "../gtav_settings.h"
 #include "menu_xml.h"
 #include "rpf.h"
+#include "switch_buttons.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem/vfs.h>
@@ -118,7 +119,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 31> kLabels = {{
+constexpr std::array<Label, 34> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -150,6 +151,9 @@ constexpr std::array<Label, 31> kLabels = {{
     MakeLabel("GTAVNX_RADAR_1", "Large", "Крупный"),
     MakeLabel("GTAVNX_RADAR_2", "Extra Large", "Очень крупный"),
     MakeLabel("GTAVNX_SUBSIZE", "Subtitle size", "Размер субтитров"),
+    MakeLabel("GTAVNX_BUTTONS", "Button layout (after restart)", "Раскладка кнопок (после перезапуска)"),
+    MakeLabel("GTAVNX_BUTTONS_0", "Nintendo", "Nintendo"),
+    MakeLabel("GTAVNX_BUTTONS_1", "Xbox", "Xbox"),
 }};
 
 constexpr size_t LabelIndex(std::string_view name) {
@@ -210,11 +214,13 @@ Cvars ReadCvars() {
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
   c.lsfg_mode = REXCVAR_GET(renut_lsfg_mode);
   c.rumble_strength = REXCVAR_GET(input_rumble_strength);
+  c.xbox_buttons = REXCVAR_GET(input_xbox_layout);
 #else
   c.gyro_mode = 0;
   c.gyro_sensitivity = 1.0;
   c.lsfg_mode = 0;
   c.rumble_strength = 100;
+  c.xbox_buttons = false;
 #endif
   return c;
 }
@@ -241,6 +247,7 @@ void WriteCvars(const Cvars& c) {
     BlurSetFrameCapLive(c.lsfg_mode > 0 ? 0 : -2);
   }
   REXCVAR_SET(input_rumble_strength, c.rumble_strength);
+  REXCVAR_SET(input_xbox_layout, c.xbox_buttons);
 #endif
 }
 
@@ -297,13 +304,7 @@ bool FindPreferences() {
   return true;
 }
 
-bool SwapAcceptCancel() {
-#if REX_PLATFORM_SWITCH
-  return REXCVAR_GET(gtav_switch_accept_cancel) && REXCVAR_GET(input_xbox_layout);
-#else
-  return false;
-#endif
-}
+bool SwapAcceptCancel() { return ButtonsByPosition() && REXCVAR_GET(gtav_switch_accept_cancel); }
 
 bool InstallAcceptCancel(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
   if (!SwapAcceptCancel()) return false;
@@ -452,14 +453,15 @@ void ShowRows(uint8_t* prefs, const Cvars& cvars) {
   g_shown_valid = true;
 }
 
-void RestoreGyroDefaults(uint8_t* base) {
+void RestoreControlDefaults(uint8_t* base) {
   std::lock_guard lock(g_sync_mutex);
   rex::cvar::ResetToDefault("input_gyro");
   rex::cvar::ResetToDefault("input_gyro_sensitivity");
   rex::cvar::ResetToDefault("input_rumble_strength");
+  rex::cvar::ResetToDefault("input_xbox_layout");
   ShowRows(base + kPreferences, ReadCvars());
   settings::Save();
-  REXLOG_INFO("[menu] gyro restored to the defaults");
+  REXLOG_INFO("[menu] gyro, rumble and button layout restored to the defaults");
 }
 
 }  // namespace
@@ -546,7 +548,7 @@ REX_HOOK_RAW(sub_822D0210) {
   const uint32_t screen = ctx.r3.u32;
   if (gtav::menu::g_installed.load(std::memory_order_acquire) && gtav::menu::kGyroRows &&
       screen == gtav::menu::kRestoreControlsScreen)
-    gtav::menu::RestoreGyroDefaults(base);
+    gtav::menu::RestoreControlDefaults(base);
   __imp__sub_822D0210(ctx, base);
 }
 
