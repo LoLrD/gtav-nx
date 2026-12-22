@@ -3024,9 +3024,9 @@ bool GatherRegions(const PPCContext& ctx, uint8_t* base, uint32_t& a0, uint32_t&
   a0 = g.out;
   n0 = g.copied ? 0u : g.bytes;
   a1 = g.out & ~15u;
-  n1 = entries ? 64u * top + 80u : 0u;
+  n1 = entries ? 64u * top + 64u : 0u;
   a2 = g.world & ~15u;
-  n2 = g.skip ? 0u : 64u * child + 80u;
+  n2 = g.skip ? 0u : 64u * child + 64u;
   return n1 <= (1u << 20) && n2 <= (1u << 20) && Flat(a0, n0) && Flat(a1, n1) && Flat(a2, n2);
 }
 
