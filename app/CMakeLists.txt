@@ -877,6 +877,11 @@ if(SASRT_HOT_CARD_RUNS)
         set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_DEFINITIONS SASRT_HOT_CARD_RUNS)
     endforeach()
 endif()
+if(APPLE)
+    foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
+        set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_OPTIONS -mno-outline)
+    endforeach()
+endif()
 # renut-ultimate (2026-12-09, game-code idea 4): the hand-picked copies (cpu/banjo_hot_guest.cpp, hot/localized.txt)
 # mark their store cards per run too, as the bulk shards do (cpu/banjo_hot_card_runs.h). They were written with the
 # runs (REX_CARD_RUN_DECL, a flush before calls, fences and returns) but marked at every store. OFF: as before.
