@@ -145,6 +145,24 @@ REXCVAR_DEFINE_STRING(gtav_bench_script, "", "GTAV",
                       "Bench script (needs gtav_debug_commands): lines '[seconds after the player appears] command' "
                       "run like native_cmd, plus wait <s>, settle <max s>, mark <name>, quit");
 
+namespace gtav {
+
+void QuitNow() {
+  rex::Runtime* runtime = rex::Runtime::instance();
+  if (runtime->kernel_state()) runtime->kernel_state()->TerminateTitle();
+  REXLOG_INFO("[bench] quit");
+  rex::FlushLogging();
+  std::fflush(nullptr);
+#if REX_PLATFORM_SWITCH
+  __nx_applet_exit_mode = 1;
+  __libnx_exit(0);
+#else
+  std::_Exit(0);
+#endif
+}
+
+}  // namespace gtav
+
 namespace {
 
 constexpr uint32_t kScriptThreads = 0x83DDD928;
@@ -238,20 +256,6 @@ uint32_t ParseHex(const std::string& text) { return uint32_t(std::strtoul(text.c
 
 std::filesystem::path CommandPath() { return rex::filesystem::GetExecutableFolder() / "logs" / "native_cmd"; }
 
-void QuitNow() {
-  rex::Runtime* runtime = rex::Runtime::instance();
-  if (runtime->kernel_state()) runtime->kernel_state()->TerminateTitle();
-  REXLOG_INFO("[bench] quit");
-  rex::FlushLogging();
-  std::fflush(nullptr);
-#if REX_PLATFORM_SWITCH
-  __nx_applet_exit_mode = 1;
-  __libnx_exit(0);
-#else
-  std::_Exit(0);
-#endif
-}
-
 struct BenchScript {
   bool loaded = false;
   std::vector<std::pair<double, std::string>> lines;
@@ -328,7 +332,7 @@ std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock:
   } else if (word == "mark") {
     REXLOG_INFO("[bench] MARK {}", arg);
   } else if (word == "quit") {
-    if (auto* app = rex::Runtime::instance()->app_context()) app->CallInUIThread([] { QuitNow(); });
+    if (auto* app = rex::Runtime::instance()->app_context()) app->CallInUIThread([] { gtav::QuitNow(); });
   } else {
     return text;
   }

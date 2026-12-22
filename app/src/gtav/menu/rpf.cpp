@@ -5,6 +5,7 @@
 
 #include <zstd.h>
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 
@@ -153,6 +154,18 @@ std::optional<std::string> ReadRpfFile(const std::filesystem::path& rpf, std::st
     return std::string(data->begin(), data->end());
   }
   return {};
+}
+
+std::optional<uint64_t> RpfDataEnd(const RpfReader& read, std::span<const uint8_t, 32> key) {
+  const std::optional<Toc> toc = ReadToc(read, 0, key);
+  if (!toc) return {};
+  uint64_t end = 16 + toc->bytes.size();
+  for (uint32_t i = 0; i < toc->count; ++i) {
+    if (toc->IsDirectory(i)) continue;
+    const RpfEntry file = toc->File(i);
+    end = std::max<uint64_t>(end, file.data_at + (file.packed ? file.packed : file.full));
+  }
+  return end;
 }
 
 std::vector<ReadPatch> RelocateRpfEntry(const RpfEntry& archive, const RpfEntry& file, std::vector<uint8_t> data,

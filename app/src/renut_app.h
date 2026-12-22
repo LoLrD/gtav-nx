@@ -37,6 +37,7 @@
 #include "katamari_builtin_config.h"  // generated from app/gtav_switch_defaults.toml and gtav_switch.toml (CMake)
 #endif
 #include "gtav_defaults.h"
+#include "gtav/gtav_data_check.h"
 #include "gtav/gtav_settings.h"
 #include "gtav/menu/game_menu.h"
 #include "gtav/gtav_cheat_menu.h"
@@ -136,8 +137,12 @@ public:
     //     rex::cvar::LoadConfig("renut.toml");
     // }
 
+    std::string GameDataProblem() override {
+        return gtav::MissingGameData(game_data_root(), update_data_root(), user_data_root(), cache_root());
+    }
+
     void OnPostLoadXexImage() override {
-        gtav::menu::Configure(game_data_root(), update_data_root());
+        gtav::menu::Configure(game_data_root(), update_data_root(), user_data_root());
         gtav::menu::ApplySavedLanguage();
         gtav::menu::InstallSwitchButtons();
     }
