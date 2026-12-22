@@ -85,6 +85,7 @@
 #include "guest_memory_switch.h"
 #include "resume_ctx.h"
 #include "rex_decode.h"
+#include "commit_first_touch_rule.h"  // port 960
 
 /* Provided by seh_switch.cpp. Returns true if it redirected execution. */
 extern "C" bool RexSwitchSehHandleFault(ThreadExceptionDump* ctx);
@@ -146,6 +147,10 @@ uint64_t g_rex_hot_read_unwatches = 0;
  * Only one thread of the process is inside a user exception at a time (above), so the tables need no atomics.
  */
 uint32_t g_rex_read_census = 0;
+// Port 960 (renut-ultimate, 2026-12-19): step (3) also commits the guest window's uncommitted physical memory that
+// RexGmQueryProtect answers as found with no access (commit_first_touch_rule.h). 1 from the start; the app's key
+// switch_commit_on_first_touch (LatchUltimateSwitches) may turn it off.
+uint32_t g_rex_commit_first_touch = 1;
 struct RexReadCensusSlot {
   uint64_t key;
   uint32_t count;
@@ -962,7 +967,11 @@ bool SkipSpeculativeLoad(ThreadExceptionDump* ctx) {
      * with the 360's five views are about 640 mappings (1 MB chunks gave about 2,500); with 64 KB pages
      * it would be 40,000 and the kernel runs out of blocks. The same instruction is retried, without touching the PC.
      */
-    if (!has_permission) {
+    // Port 960: a page the query answered as found with no access and nothing committed behind it is this case too
+    // (inside the window it always is: the step never ran there, and the first touch was fatal on the console).
+    if (rex::switch_fault::CommitStepTakes(has_permission, access == REX_GM_NONE,
+                                           has_permission && access == REX_GM_NONE && RexGmIsCommitted(far),
+                                           g_rex_commit_first_touch != 0)) {
       constexpr size_t kPhysicalIni = 0x100000000ull;
       constexpr size_t kPhysicalEnd = 0x120000000ull;
       constexpr size_t kChunk = 0x400000;  // 4 MB: fewer chunks and fewer mappings

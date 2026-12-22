@@ -943,7 +943,7 @@ def remap_hand_line(body, comment, amap, src_addr):
     c = re.sub(r'(?<![0-9A-Fa-f])(82[0-9A-Fa-f]{6})(?![0-9A-Za-z])',
                lambda m: '%08X' % amap[int(m.group(1), 16)] if int(m.group(1), 16) in amap else m.group(1)[:4] + '....',
                comment)
-    new = new + '   # ' + c + '  [ported from PGR4 %08X by tools/port_natives.py]' % src_addr
+    new = new + '   # ' + c + '  [ported from %s %08X by tools/port_natives.py]' % (NAMES['src_tag'], src_addr)
     return new
 
 
@@ -1064,6 +1064,18 @@ namespace banjo::hand {
 
 '''
 
+
+def umbrella_head():
+    """UMBRELLA_HEAD with the two games' names (as it was for the defaults)."""
+    if NAMES['dst_short'] == 'katamari' and NAMES['src_short'] == 'pgr4':
+        return UMBRELLA_HEAD
+    h = UMBRELLA_HEAD.replace('Beautiful Katamari: ', NAMES['dst_game'] + ': ', 1)
+    h = h.replace("Project Gotham Racing 4's (pgr4-nx)", "%s's (%s-nx)" % (NAMES['src_game'], NAMES['src_short']), 1)
+    h = h.replace("Each native is PGR4's own, with every guest address replaced by Katamari's",
+                  "Each native is %s's own, with every guest address replaced by %s's" % (NAMES['src_tag'], NAMES['dst_game']), 1)
+    return h
+
+
 UMBRELLA_MACROS = '''#define PGR4_CRT_ON(k) (::banjo::hand::SdkOn(0u))
 #define PGR4M_ON(k) (::banjo::hand::SdkOn(1u))
 #define SDKFMT_ON(k) (::banjo::hand::SdkOn(2u))
@@ -1104,6 +1116,29 @@ UMBRELLA_TAIL = '''
 '''
 
 
+def source_macros(path, tail=False):
+    """rr6-nx (2026-12-18): the source umbrella's own group switches (`#define <X>_ON(k) (...SdkOn(g))`) and its
+    `<X>_CALL_VIRTUAL` define, which its headers use by those names (PGR3's are PGR3_CRT_ON, PGR3M_ON, PGR3P_ON,
+    PGR3_CALL_VIRTUAL; UMBRELLA_MACROS has PGR4's). Names UMBRELLA_MACROS defines already are left out. tail: the pops."""
+    if not SOURCE_MACROS:
+        return ''
+    try:
+        text = open(path, encoding='utf-8').read()
+    except OSError:
+        return ''
+    have = set(re.findall(r'#define (\w+)\(', UMBRELLA_MACROS))
+    ons = [m.group(0) for m in re.finditer(r'^#define (\w+_ON)\(k\) .*$', text, re.M) if m.group(1) not in have]
+    virt = [m.group(1) for m in re.finditer(r'^#define (\w+_CALL_VIRTUAL)\(fn\) REX_CALL_INDIRECT_FUNC\(fn\)$', text, re.M)
+            if m.group(1) not in have]
+    if tail:
+        return ''.join('#pragma pop_macro("%s")\n' % v for v in virt)
+    out = ['// The source umbrella\'s own switch and call macros, by the names its headers use.'] if ons or virt else []
+    out += ons
+    for v in virt:
+        out += ['#pragma push_macro("%s")' % v, '#undef %s' % v, '#define %s(fn) REX_CALL_INDIRECT_FUNC(fn)' % v]
+    return '\n'.join(out) + ('\n\n' if out else '')
+
+
 def decl_for(line):
     """A declining stub of a wrapper line (same template head)."""
     m = re.match(r'namespace (n_S82[0-9A-F]{6}) \{ (template <[^>]*>) ', line)
@@ -1127,7 +1162,7 @@ def port_localized(args, ported, amap_to, target_of, report):
     if not args.src_localized or not args.dst_localized:
         return rep
     text = open(args.dst_localized, encoding='utf-8').read()
-    own = re.sub(r'# >>> katamari SDK natives.*?# <<< katamari SDK natives\n?', '', text, flags=re.S)
+    own = re.sub(block_re(), '', text, flags=re.S)
     listed = set()
     for line in own.splitlines():
         t = line.split()
@@ -1164,11 +1199,11 @@ def port_localized(args, ported, amap_to, target_of, report):
         opts = [ADDR8.sub(lambda m: '%08X' % amap_to[int(m.group(1), 16)], o) for o in opts]
         what = ADDR8.sub(lambda m: '%08X' % amap_to[int(m.group(1), 16)] if int(m.group(1), 16) in amap_to
                          else m.group(1)[:4] + '....', what)
-        out.append(' '.join(['%08X' % t] + opts + [what, '[ported from PGR4 %08X by tools/port_natives.py]' % a]))
+        out.append(' '.join(['%08X' % t] + opts + [what, '[ported from %s %08X by tools/port_natives.py]' % (NAMES['src_tag'], a)]))
         rep['added'].append('%08X' % t)
-    block = ['# >>> katamari SDK natives (ported from PGR4 by tools/port_natives.py; do not edit inside)',
+    block = ['# >>> %s SDK natives (ported from %s by tools/port_natives.py; do not edit inside)' % (NAMES['dst_short'], NAMES['src_tag']),
              '# %d hooks of their own for the SDK library natives of hand.txt (the source game lists them too).' % len(out)]
-    block += out + ['# <<< katamari SDK natives']
+    block += out + ['# <<< %s SDK natives' % NAMES['dst_short']]
     with open(args.dst_localized, 'w', encoding='utf-8', newline='\n') as f:
         f.write(own.rstrip('\n') + '\n' + '\n'.join(block) + '\n')
     return rep
@@ -1176,6 +1211,24 @@ def port_localized(args, ported, amap_to, target_of, report):
 
 FRAME_STORE = re.compile(r'^[rf]\d+,-\d+\(r(1|12)\)$')
 CLOSURE_LIMIT = 400
+
+# rr6-nx (2026-12-18): the two games' names, from --src-game / --src-short / --dst-game / --dst-short (the defaults are the
+# base's port, PGR4 -> Beautiful Katamari, as before). Used in the output's file names, markers and comments; the switches the
+# wrappers ask (RENUT_KATAMARI_SDK_NATIVES, katamari_sdk_natives_off, g_katamari_sdk_off) are the base's and keep their names.
+NAMES = {'src_game': 'Project Gotham Racing 4', 'src_short': 'pgr4', 'src_tag': 'PGR4',
+         'dst_game': 'Beautiful Katamari', 'dst_short': 'katamari'}
+
+
+# Port 980 (rr6-nx's sync, 2026-12-19): its three changes, each with a switch. RENUT_PORT_NATIVES_IMPORT_PAIRS=0: a callee
+# pair that is one kernel import on both sides refused again ("not a generated function"); RENUT_PORT_NATIVES_SOURCE_MACROS=0:
+# the source umbrella's own <X>_ON / <X>_CALL_VIRTUAL macros not carried over. The name options default to the base's port.
+IMPORT_PAIRS = os.environ.get('RENUT_PORT_NATIVES_IMPORT_PAIRS', '1') != '0'
+SOURCE_MACROS = os.environ.get('RENUT_PORT_NATIVES_SOURCE_MACROS', '1') != '0'
+
+
+def block_re():
+    s = re.escape(NAMES['dst_short'])
+    return r'# >>> %s SDK natives.*?# <<< %s SDK natives\n?' % (s, s)
 
 
 def outside_calls(insns, start):
@@ -1200,11 +1253,22 @@ def all_functions(gen, cache):
     return cache[key]
 
 
+def import_names(gen, cache):
+    """{address: name} of a generated tree's import thunks (renut_init.cpp's table names them __imp__<import>)."""
+    key = ('imports', gen)
+    if key not in cache:
+        cache[key] = {addr: name for name, addr in gen_names(gen).items() if name.startswith('__imp__')}
+    return cache[key]
+
+
 def closure_problem(args, sa, ta, hand_body, cache):
     """Rule 1 (the call closure): every function the native's function calls, directly or through other direct calls, must
     be the same code in the target (found by following the call sites of the two functions side by side: the same
     instructions apart from addresses). A callee that is not, or a closure past CLOSURE_LIMIT functions, refuses the native.
-    Indirect calls (bctrl) are not followed: the native makes them through the same table slot."""
+    Indirect calls (bctrl) are not followed: the native makes them through the same table slot.
+    rr6-nx (2026-12-18, PGR3 -> Ridge Racer 6): a callee pair that is the same kernel / XAM import on both sides (two
+    thunks the init table names __imp__<the same import>) is the same code: the host's import, nothing to follow. Before,
+    such a pair was "not a generated function", and every native that raises the IRQL or takes a spin lock was refused."""
     seen = {}
     work = [(sa, ta)]
     while work:
@@ -1215,6 +1279,10 @@ def closure_problem(args, sa, ta, hand_body, cache):
         for a, b in batch:
             fs, fd = all_functions(args.src_gen, cache).get(a), all_functions(args.dst_gen, cache).get(b)
             if fs is None or fd is None:
+                ia, ib = import_names(args.src_gen, cache).get(a), import_names(args.dst_gen, cache).get(b)
+                if IMPORT_PAIRS and fs is None and fd is None and ia and ia == ib:
+                    seen[(a, b)] = True
+                    continue
                 return 'call closure: %s / %s is not a generated function' % (a, b)
             why = pair_function(fs, fd)[1]
             seen[(a, b)] = True
@@ -1322,7 +1390,7 @@ def run(args):
     # the target's own natives: its hand.txt without the block this tool writes
     dst_hand = set()
     if args.dst_hand:
-        own = re.sub(r'# >>> katamari SDK natives.*?# <<< katamari SDK natives\n?', '',
+        own = re.sub(block_re(), '',
                      open(args.dst_hand, encoding='utf-8').read(), flags=re.S)
         for line in own.splitlines():
             t = line.split('#')[0].split()
@@ -1401,7 +1469,7 @@ def run(args):
     need = needed_units(hs)
     # emit
     os.makedirs(args.out_dir, exist_ok=True)
-    note = '// Ported by tools/port_natives.py from PGR4 native %s (same instructions, addresses remapped).'
+    note = '// Ported by tools/port_natives.py from ' + NAMES['src_tag'] + ' native %s (same instructions, addresses remapped).'
     written = []
     for inc, comment in includes:
         src_path = os.path.join(args.src_root, inc)
@@ -1409,19 +1477,20 @@ def run(args):
         body = emit_units(hs, src_path, units, need, amap.to, ported, note)
         if not any(re.search(r'namespace\s+n_', body) for _ in [0]):
             continue
-        dst_name = os.path.basename(inc).replace('pgr4_sdk_', 'katamari_sdk_')
-        head = ('// Beautiful Katamari: SDK library natives ported from Project Gotham Racing 4 (%s) by tools/port_natives.py.\n'
+        dst_name = os.path.basename(inc).replace(NAMES['src_short'] + '_sdk_', NAMES['dst_short'] + '_sdk_')
+        head = ('// %s: SDK library natives ported from %s (%s) by tools/port_natives.py.\n'
                 '// Written by that tool: do not edit. Only the natives whose function is the same instruction sequence in both\n'
-                '// games are here, with every guest address replaced by Katamari\'s; helpers come along when all their addresses map.\n'
-                % os.path.basename(inc))
+                '// games are here, with every guest address replaced by the target\'s; helpers come along when all their addresses map.\n'
+                % (NAMES['dst_game'], NAMES['src_game'], os.path.basename(inc)))
         body = re.sub(r'^.*?(#pragma once)', lambda m: head + '#pragma once', body, count=1, flags=re.S)
         with open(os.path.join(args.out_dir, dst_name), 'w', encoding='utf-8', newline='\n') as f:
             f.write(body.replace('PGR4_SDK_', 'KATAMARI_SDK_') if False else body)
         written.append((dst_name, comment))
     # a header of an earlier run that has no native now is removed
-    keep = {n for n, c in written} | {'katamari_sdk_natives.h'}
+    umbrella = NAMES['dst_short'] + '_sdk_natives.h'
+    keep = {n for n, c in written} | {umbrella}
     for f in os.listdir(args.out_dir):
-        if re.fullmatch(r'katamari_sdk_\w+_natives\.h', f) and f not in keep:
+        if re.fullmatch(re.escape(NAMES['dst_short']) + r'_sdk_\w+_natives\.h', f) and f not in keep:
             os.remove(os.path.join(args.out_dir, f))
     # the umbrella
     wr = read_wrappers(args.src_umbrella)
@@ -1430,32 +1499,34 @@ def run(args):
         line = strip_wrapper(wr[a])
         wlines.append(remap_text(line, mask_text(line), amap.to))
     stubs = [decl_for(w) for w in wlines]
-    with open(os.path.join(args.out_dir, 'katamari_sdk_natives.h'), 'w', encoding='utf-8', newline='\n') as f:
-        f.write(UMBRELLA_HEAD)
+    with open(os.path.join(args.out_dir, umbrella), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(umbrella_head())
         f.write('#if defined(RENUT_KATAMARI_SDK_NATIVES)\n\n')
         f.write(UMBRELLA_MACROS)
+        f.write(source_macros(args.src_umbrella))
         for name, comment in written:
             f.write('#include "cpu/hot/sdk/%s"  // %s\n' % (name, comment))
         f.write(UMBRELLA_TAIL)
+        f.write(source_macros(args.src_umbrella, tail=True))
         f.write('\nnamespace banjo::hand {\n')
         f.write('\n'.join(wlines) + '\n}  // namespace banjo::hand\n')
         f.write('\n#else  // RENUT_KATAMARI_SDK_NATIVES off: the wrappers decline, the recompiled originals run\n\n')
         f.write('namespace banjo::hand {\n' + '\n'.join(stubs) + '\n}  // namespace banjo::hand\n\n#endif\n')
     # hand.txt
-    lines = ['# >>> katamari SDK natives (ported from PGR4 by tools/port_natives.py; do not edit inside)',
-             '# %d natives. id=S<address>: the wrapper of sdk/katamari_sdk_natives.h (kill switch RENUT_KATAMARI_SDK_NATIVES).'
-             % len(ported)]
+    lines = ['# >>> %s SDK natives (ported from %s by tools/port_natives.py; do not edit inside)' % (NAMES['dst_short'], NAMES['src_tag']),
+             '# %d natives. id=S<address>: the wrapper of sdk/%s (kill switch RENUT_KATAMARI_SDK_NATIVES).'
+             % (len(ported), umbrella)]
     for a in sorted(ported, key=lambda v: order[v]):
         body, comment = hand_by[a]
         lines.append(remap_hand_line(body, comment, amap.to, a))
-    lines.append('# <<< katamari SDK natives')
+    lines.append('# <<< %s SDK natives' % NAMES['dst_short'])
     existing = open(args.dst_hand, encoding='utf-8').read() if args.dst_hand else ''
-    existing = re.sub(r'\n?# >>> katamari SDK natives.*?# <<< katamari SDK natives\n?', '\n', existing, flags=re.S)
+    existing = re.sub(r'\n?' + block_re(), '\n', existing, flags=re.S)
     with open(args.hand_out, 'w', encoding='utf-8', newline='\n') as f:
         f.write(existing.rstrip('\n') + '\n' + '\n'.join(lines) + '\n')
     loc_report = port_localized(args, ported, amap.to, target_of, report)
     # the map
-    out = {'source_game': 'pgr4', 'target_game': 'katamari',
+    out = {'source_game': NAMES['src_short'], 'target_game': NAMES['dst_short'],
            'map': {'%08X' % s: '%08X' % t for s, t in sorted(amap.to.items())},
            'conflicts': {'%08X' % s: sorted('%08X' % t for t in ts) for s, ts in sorted(amap.conflicts.items())},
            'pairs': {a: b for a, b in sorted(exact)},
@@ -1484,7 +1555,14 @@ def main():
     ap.add_argument('--map-out', required=True)
     ap.add_argument('--src-localized', default=None, help='the source localized.txt (its lines of the ported natives)')
     ap.add_argument('--dst-localized', default=None, help='the target localized.txt (written back with the block)')
+    ap.add_argument('--src-game', default=NAMES['src_game'], help='the source game\'s name (comments)')
+    ap.add_argument('--src-short', default=NAMES['src_short'], help='its file prefix (<short>_sdk_*_natives.h)')
+    ap.add_argument('--src-tag', default=NAMES['src_tag'], help='its tag in the comments (PGR4, PGR3, ...)')
+    ap.add_argument('--dst-game', default=NAMES['dst_game'], help='the target game\'s name (comments)')
+    ap.add_argument('--dst-short', default=NAMES['dst_short'], help='its file prefix and the hand.txt block\'s marker')
     args = ap.parse_args()
+    NAMES.update(src_game=args.src_game, src_short=args.src_short, src_tag=args.src_tag, dst_game=args.dst_game,
+                 dst_short=args.dst_short)
     out, report = run(args)
     print('map: %d entries, %d conflicts' % (len(out['map']), len(out['conflicts'])))
     print('ported: %d; refused: %d' % (len(out['ported']), len(out['refused'])))

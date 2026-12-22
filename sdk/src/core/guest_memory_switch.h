@@ -156,6 +156,8 @@ bool RexGmProtect(uint8_t* address, size_t length, RexGmAccess access, RexGmAcce
 
 /* Queries the logical permissions. length receives the size of the uniform range. */
 bool RexGmQueryProtect(uint8_t* address, size_t* length, RexGmAccess* out_access);
+/* Port 960: committed backing behind this window address (false outside every view). */
+bool RexGmIsCommitted(uint64_t window_address);
 
 /**
  * Equivalent address in the shadow alias, always accessible even where the

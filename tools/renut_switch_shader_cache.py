@@ -25,6 +25,22 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+# Port 981 (rr6-nx's sync, 2026-12-19): the .incbin path relative to app/ (the build gives the assembler -I <app>, in
+# app/cmake/banjo_renut_gpu.cmake), so a Switch build on another machine finds the package; before, the absolute path of
+# the machine that made it (D:/...) broke a build on the second PC. RENUT_INCBIN_RELATIVE=0: absolute, as before; a path on
+# another drive than app/ stays absolute.
+def incbin_path(path, root=ROOT):
+    path = os.path.abspath(path)
+    if os.environ.get('RENUT_INCBIN_RELATIVE', '1') != '0':
+        try:
+            rel = os.path.relpath(path, os.path.join(root, 'app'))
+        except ValueError:
+            rel = None
+        if rel and not os.path.isabs(rel):
+            return rel.replace('\\', '/')
+    return path.replace('\\', '/')
+
+
 def numbers(line):
     return [int(v, 0) for v in re.findall(r'0x[0-9A-Fa-f]+|\d+', line)]
 
@@ -114,7 +130,7 @@ def main():
     blob_path = os.path.join(out_dir, 'spirv_cache.zst')
     open(blob_path + '.tmp', 'wb').write(blob)
     os.replace(blob_path + '.tmp', blob_path)
-    incbin = blob_path.replace('\\', '/')
+    incbin = incbin_path(blob_path)
     asm = ('// banjo-nx: the compressed SPIR-V, embedded by the assembler (sha-256 ' +
            hashlib.sha256(blob).hexdigest()[:16] + ', ' + str(len(blob)) + ' bytes).\n'
            '__asm__(".section .rodata.banjo_renut_spirv,\\"a\\"\\n"\n'

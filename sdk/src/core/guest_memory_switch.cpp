@@ -943,6 +943,16 @@ bool RexGmProtect(uint8_t* address, size_t length, RexGmAccess access, RexGmAcce
     return true;
 }
 
+/* Port 960 (renut-ultimate, 2026-12-19): is there committed backing behind this window address (outside every view:
+ * no)? For the exception handler's commit-on-first-touch step (RexGmQueryProtect answers such a page as found, no
+ * access). */
+bool RexGmIsCommitted(uint64_t window_address) {
+    State& s = S();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.base) return false;
+    return IsCommittedWindowAddress(s, window_address);
+}
+
 bool RexGmQueryProtect(uint8_t* address, size_t* length, RexGmAccess* out_access) {
     State& s = S();
     std::lock_guard<std::mutex> lock(s.mutex);

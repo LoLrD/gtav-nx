@@ -30,6 +30,7 @@
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/ultimate.h"  // port 571: LatchUltimateSwitches
 #include "renut_engine/display_sync.h"  // sa2-nx (2026-10-28): LateInputGuardUs
+#include "renut_engine/gpu/host30_ab.h"  // renut-ultimate (2026-12-18): group A/B targets 695-699
 
 #include <rex/cvar.h>
 #include <rex/kernel/guest_block_hook.h>  // ssasr-nx (the thread batch F3)
@@ -506,6 +507,8 @@ uint64_t g_frames_done = 0;
 // reads it without the lock.
 std::atomic<uint64_t> g_fences_done{0};
 uint64_t g_callbacks_reached = 0;
+// renut-ultimate (2026-12-18, A/B 702): g_callbacks_reached as stored, for a look without g_mutex (CallbacksReachedSoFar).
+std::atomic<uint64_t> g_callbacks_reached_seen{0};
 uint64_t g_callbacks_run = 0;
 // Fence completions waiting for their callbacks, in order.
 struct PendingFence {
@@ -895,6 +898,10 @@ REXCVAR_DEFINE_BOOL(renut_push_hot_line, true, "Renut",
                     "Renut's renderer: the draw push's switches read from one cache line, and the tile twin hook "
                     "called only when a draw is held. Off: as before. In-run A/B 611")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(renut_push_started_line, true, "Renut",
+                    "Renut's renderer: a draw's push takes 'the render thread started' from the push line once it has "
+                    "started (it never stops being so). Exact. In-run A/B 709")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 struct alignas(64) PushHot {
   bool on = false;          // renut_push_hot_line, the ring started, not A/B 611's off half (RefreshPushHot)
   bool plain = false;       // ssasr_host50 #1 and LockfreeOn()
@@ -904,6 +911,7 @@ struct alignas(64) PushHot {
   bool hook3 = false;       // port 796: g_before_push3 set (SetBeforePushHook3)
   uint32_t run_limit = 12;  // RingRunLimit() (A/B 531's half in it)
   const std::atomic<bool> *hook2_armed = nullptr;  // SetBeforePushHook2's 'armed'
+  bool started = false;     // renut-ultimate (2026-12-18, A/B 709): g_started seen true (it never goes back)
 };
 PushHot g_push_hot;
 // ssasr-nx (2026-11-27, batch 5 N14): the hooks read first and the thread only when one is set (t_render_thread is a
@@ -1775,6 +1783,11 @@ void RefreshPushHot() {  // pgr4-nx (2026-12-11, A/B 611): once a frame (queued.
   h.runs = RingDrawRunsOn();
   h.run_limit = RingRunLimit();
   h.on = key && g_started.load(std::memory_order_acquire) && banjo::renut_gpu::g_ab_off_plain != 611;
+  // renut-ultimate (2026-12-18, Katamari's draw thread; renut_push_started_line, A/B 709): QueuePrefetchedPlain's
+  // acquire load of g_started at every push (an LDARB on a line of its own) answered from this line once it is true:
+  // g_started is set once and never cleared, and this thread's own acquire load above saw it.
+  static const bool started_key = REXCVAR_GET(renut_push_started_line);
+  h.started = started_key && !banjo::renut_gpu::H30AbOff(banjo::renut_gpu::g_ab_off_plain, 709) && g_started.load(std::memory_order_acquire);
 }
 
 void RunBeforePushHook(int which) {
@@ -1811,7 +1824,7 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
     return;
   }
   BeforePush();
-  if (!g_started.load(std::memory_order_acquire)) [[unlikely]]
+  if (!ph.started && !g_started.load(std::memory_order_acquire)) [[unlikely]]  // (A/B 709)
     Start();
   // pgr4-nx (2026-12-08, A/B 530): into the drawing thread's run (prefetch0 is the capture: 'arg').
   if (g_ring_runs && prefetch0 == arg && g_accepting.load(std::memory_order_acquire) && !SubmitRouted() &&
@@ -2011,6 +2024,7 @@ void QueueCallbackMarker(uint64_t seq) {
     {
       std::lock_guard lock(g_mutex);
       g_callbacks_reached = std::max(g_callbacks_reached, seq);
+      g_callbacks_reached_seen.store(g_callbacks_reached, std::memory_order_release);  // (A/B 702)
       g_fences_done.fetch_add(1, std::memory_order_release);  // wakes WaitForFenceProgress: a callback to run
       wake = g_done_waiters > 0 || DoneNotifyAll();  // banjo-nx (from sa2-nx)
     }
@@ -2023,6 +2037,7 @@ uint64_t CallbacksReached() {
   std::lock_guard lock(g_mutex);
   return g_callbacks_reached;
 }
+uint64_t CallbacksReachedSoFar() { return g_callbacks_reached_seen.load(std::memory_order_acquire); }
 
 void CallbacksRun(uint64_t seq) {
   bool wake;
