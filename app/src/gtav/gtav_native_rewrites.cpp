@@ -646,6 +646,17 @@ void ResampleInto(PPCContext& ctx, uint8_t* base, uint8_t* out, uint32_t steps) 
   float32x4_t pos = NrFma(vdupq_n_f32(f1), lanes, vdupq_n_f32(f2));
   const float32x4_t scale = vdupq_n_f32(1.0f / 32768.0f);
   const uint32_t src = ctx.r6.u32;
+  if (f1 == 1.0f && f2 == truncf(f2)) {
+    for (uint32_t i = 0; i < steps; ++i) {
+      const uint32_t index = uint32_t(fixed >> 48);
+      fixed += fixed_step;
+      const uint8_t* p = Host(base, uint32_t(src + ((index << 1) & 0xFFFFFFFEu)));
+      const int16x4_t samples = vreinterpret_s16_u8(vrev16_u8(vld1_u8(p)));
+      const float32x4_t val = vmulq_f32(vcvtq_f32_s32(vmovl_s16(samples)), scale);
+      vst1q_u8(out + 16 * i, FloatsBe(val));
+    }
+    return;
+  }
   for (uint32_t i = 0; i < steps; ++i) {
     const float32x4_t whole = vrndq_f32(pos);
     const uint32_t index = uint32_t(fixed >> 48);
@@ -2204,6 +2215,7 @@ inline uint16x8_t PackHalves(uint8_t* base, uint32_t a) {
 }
 
 inline uint16x4_t PackLvlxHalves(uint8_t* base, uint32_t ea) {
+  if ((ea & 15) <= 8) return vreinterpret_u16_u8(vrev16_u8(vld1_u8(Host(base, ea))));
   static const uint8_t kIota[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
   const uint8x16_t block = vld1q_u8(Host(base, ea & ~15u));
   const uint8x16_t shifted = vqtbl1q_u8(block, vaddq_u8(vld1q_u8(kIota), vdupq_n_u8(uint8_t(ea & 15))));
@@ -2373,25 +2385,23 @@ void PackRun(PPCContext& ctx, uint8_t* base) {
     if constexpr (kLengths) MarkCards(base, lengths & ~15u, uint32_t(n) * 16u);
   };
   if (PackApart(loop, out, uint32_t(n))) {
-    uint32_t group = 0;
-    uint8_t* dst = Host(base, out & ~15u);
-    uint8x16_t acc = vld1q_u8(dst);
-    for (int32_t i = 0; i < n; ++i) {
-      const uint32_t step = uint32_t(i);
-      if ((step >> 5) != group) {
-        vst1q_u8(dst, acc);
-        group = step >> 5;
-        dst = Host(base, (out + (group << 4)) & ~15u);
-        acc = vld1q_u8(dst);
+    const uint8_t* const masks = Host(base, kPackMaskTable & ~15u);
+    const uint32_t total = uint32_t(n);
+    for (uint32_t base_step = 0, group = 0; base_step < total; base_step += 32, ++group) {
+      uint8_t* dst = Host(base, (out + (group << 4)) & ~15u);
+      uint8x16_t acc = vld1q_u8(dst);
+      const uint32_t end_k = std::min<uint32_t>(32u, total - base_step);
+      for (uint32_t k = 0; k < end_k; ++k) {
+        const uint32_t step = base_step + k;
+        const uint8x16_t mask = vld1q_u8(masks + (k << 4));
+        const PackStep s = PackEval(base, loop, step);
+        acc = vbslq_u8(mask, vreinterpretq_u8_u32(s.cull), acc);
+        if constexpr (kLengths)
+          vst1q_u8(Host(base, (lengths + (step << 4)) & ~15u),
+                   vrev32q_u8(vreinterpretq_u8_f32(PackLength(s.dist, floor))));
       }
-      const uint8x16_t mask = vld1q_u8(Host(base, (kPackMaskTable + ((step & 31) << 4)) & ~15u));
-      const PackStep s = PackEval(base, loop, step);
-      acc = vbslq_u8(mask, vreinterpretq_u8_u32(s.cull), acc);
-      if constexpr (kLengths)
-        vst1q_u8(Host(base, (lengths + (step << 4)) & ~15u),
-                 vrev32q_u8(vreinterpretq_u8_f32(PackLength(s.dist, floor))));
+      vst1q_u8(dst, acc);
     }
-    vst1q_u8(dst, acc);
     mark();
     return;
   }
@@ -4271,22 +4281,32 @@ inline simde__m128 MixGains(simde__m128i halves, bool high) {
   return simde_mm_mul_ps(simde_mm_cvtepi32_ps(words), simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x38000000))));
 }
 
-void MixChannel(uint8_t* base, uint32_t src, uint32_t dst, float start, float end) {
+void MixChannel(uint8_t* base, const float32x4_t* src_le, uint32_t dst, float start, float end) {
+  uint8_t* out = Host(base, dst);
+  if (start == end) {
+    const float32x4_t g = vdupq_n_f32(start);
+    for (int i = 0; i < 64; i += 2) {
+      const int off = i * 16;
+      const float32x4_t y0 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + off)));
+      const float32x4_t y1 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + off + 16)));
+      vst1q_u8(out + off, vrev32q_u8(vreinterpretq_u8_f32(NrFma(src_le[i], g, y0))));
+      vst1q_u8(out + off + 16, vrev32q_u8(vreinterpretq_u8_f32(NrFma(src_le[i + 1], g, y1))));
+    }
+    MarkCards(base, dst, 1024);
+    return;
+  }
   const float32x4_t s = vdupq_n_f32(start);
   const float32x4_t d = vmulq_f32(vsubq_f32(vdupq_n_f32(end), s), LoadV(base, kMixRampScale));
-  const float32x4_t off = vmulq_f32(d, LoadV(base, kMixRampLanes));
+  const float32x4_t off_v = vmulq_f32(d, LoadV(base, kMixRampLanes));
   const float32x4_t step = vmulq_f32(d, vdupq_n_f32(8.0f));
-  float32x4_t g0 = vaddq_f32(s, off);
-  float32x4_t g1 = NrFma(vdupq_n_f32(2.0f), off, s);
-  const uint8_t* in = Host(base, src);
-  uint8_t* out = Host(base, dst);
-  for (int i = 0; i < 1024; i += 32) {
-    const float32x4_t x0 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(in + i)));
-    const float32x4_t y0 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + i)));
-    const float32x4_t x1 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(in + i + 16)));
-    const float32x4_t y1 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + i + 16)));
-    vst1q_u8(out + i, vrev32q_u8(vreinterpretq_u8_f32(NrFma(x0, g0, y0))));
-    vst1q_u8(out + i + 16, vrev32q_u8(vreinterpretq_u8_f32(NrFma(x1, g1, y1))));
+  float32x4_t g0 = vaddq_f32(s, off_v);
+  float32x4_t g1 = NrFma(vdupq_n_f32(2.0f), off_v, s);
+  for (int i = 0; i < 64; i += 2) {
+    const int off = i * 16;
+    const float32x4_t y0 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + off)));
+    const float32x4_t y1 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + off + 16)));
+    vst1q_u8(out + off, vrev32q_u8(vreinterpretq_u8_f32(NrFma(src_le[i], g0, y0))));
+    vst1q_u8(out + off + 16, vrev32q_u8(vreinterpretq_u8_f32(NrFma(src_le[i + 1], g1, y1))));
     g0 = vaddq_f32(g0, step);
     g1 = vaddq_f32(g1, step);
   }
@@ -4351,6 +4371,26 @@ struct MixPlan {
   std::vector<Region> regions;
 };
 
+bool MixRunnable(uint8_t* base, uint32_t voice) {
+  const uint32_t buffers = Load32(base, Load32(base, kMixState + 17488) + 1040);
+  const uint32_t src = (Load32(base, voice + 304) << 10) + buffers;
+  if ((src & 15) || (buffers & 15) || !Flat(src, 1024)) return false;
+  for (uint32_t r = 0; r < 8; ++r) {
+    uint32_t entry = 0;
+    const uint32_t target = MixTarget(base, voice, r, entry);
+    if (!target) continue;
+    const uint32_t channels = ((Load32(base, entry + 4) >> 3) & 7) + 1;
+    const uint32_t n = Load32(base, target + 192) != 1 ? 4 : channels == 1 ? 1 : channels == 2 ? 2 : channels < 6 ? 4 : 6;
+    for (uint32_t c = 0; c < n; ++c) {
+      const uint32_t dst = (uint32_t(Load16(base, target + 148 + 2 * c)) << 10) + buffers;
+      if (!Flat(dst, 1024) || (uint64_t(dst) < uint64_t(src) + 1024 && uint64_t(src) < uint64_t(dst) + 1024) ||
+          (uint64_t(dst) < uint64_t(kMixScratch) + 1024 && uint64_t(kMixScratch) < uint64_t(dst) + 1024))
+        return false;
+    }
+  }
+  return true;
+}
+
 MixPlan PlanMix(uint8_t* base, uint32_t voice) {
   MixPlan p;
   const uint32_t src = (Load32(base, voice + 304) << 10) + Load32(base, Load32(base, kMixState + 17488) + 1040);
@@ -4397,8 +4437,6 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
     simde__m128 v12 = ScanGuestPs(base, voice + 32), v10 = ScanGuestPs(base, voice + 16);
     const simde__m128 v59 = simde_mm_sub_ps(simde_mm_set1_ps(1.0f), v1);
     const simde__m128 v63 = MixSplat(v59, 0), v62 = MixSplat(v59, 1);
-    std::memset(Host(base, kMixScratch), 0, 1024);
-    MarkCards(base, kMixScratch, 1024);
     const simde__m128i perm = simde_mm_castps_si128(ScanGuestPs(base, kMixFilterPerm));
     const bool twin = Host(base, voice + 332)[0] & 0x10;
     uint32_t in = src, out = kMixScratch;
@@ -4413,7 +4451,7 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
         a11 = MixAdd(v0, v12, a9);
         const simde__m128 lo = MixPerm(a13, v12, perm);
         v12 = MixAdd(v0, a11, a8);
-        MixPut(base, out, MixMerge(lo, MixPerm(a11, v12, perm)));
+        ScanPutGuestPs(base, out, MixMerge(lo, MixPerm(a11, v12, perm)));
       } else {
         simde__m128 a11 = simde_mm_mul_ps(v63, x0), a9 = simde_mm_mul_ps(v63, x1), a8 = simde_mm_mul_ps(v63, x2),
                     a6 = simde_mm_mul_ps(v63, x3);
@@ -4435,9 +4473,10 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
         a11 = MixAdd(v13, a9, a11);
         v10 = a11;
         d60 = simde_mm_sub_ps(v12, v10);
-        MixPut(base, out, MixMerge(lo, MixPerm(d61, d60, perm)));
+        ScanPutGuestPs(base, out, MixMerge(lo, MixPerm(d61, d60, perm)));
       }
     }
+    MarkCards(base, kMixScratch, 1024);
     MixPut(base, voice + 16, v10);
     MixPut(base, voice + 32, v12);
     src = kMixScratch;
@@ -4460,6 +4499,8 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
     MarkCards(base, kMixScratch, 1024);
     src = kMixScratch;
   }
+  alignas(16) float32x4_t src_le[64];
+  bool src_le_ready = false;
   for (uint32_t r = 0; r < 8; ++r) {
     const uint32_t gains = voice + 64 + 32 * r;
     uint32_t entry = 0;
@@ -4508,8 +4549,16 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
                               simde_mm_cvtss_f32(MixSplat(v127, 2)), simde_mm_cvtss_f32(MixSplat(v127, 3)),
                               simde_mm_cvtss_f32(MixSplat(v125, 0)), simde_mm_cvtss_f32(MixSplat(v125, 1))};
         const uint32_t n = channels == 1 ? 1 : channels == 2 ? 2 : channels < 6 ? 4 : 6;
-        for (uint32_t c = 0; c < n; ++c)
-          MixChannel(base, src, (uint32_t(Load16(base, target + 148 + 2 * c)) << 10) + buffers, start[c], end[c]);
+        for (uint32_t c = 0; c < n; ++c) {
+          if (start[c] == 0.0f && end[c] == 0.0f) continue;
+          if (!src_le_ready) {
+            const uint8_t* in = Host(base, src);
+            for (int i = 0; i < 64; ++i)
+              src_le[i] = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(in + i * 16)));
+            src_le_ready = true;
+          }
+          MixChannel(base, src_le, (uint32_t(Load16(base, target + 148 + 2 * c)) << 10) + buffers, start[c], end[c]);
+        }
       }
     }
     std::memcpy(Host(base, gains & ~15u), Host(base, (gains - 16) & ~15u), 16);
@@ -4527,21 +4576,32 @@ void MixNative(PPCContext& ctx, uint8_t* base) { ctx.r3.u64 = Mix831CAF88(ctx, b
 
 namespace gtav {
 
-void NativeMix(PPCContext& ctx, uint8_t* base) {
+bool TryNativeMix(PPCContext& ctx, uint8_t* base) {
 #if defined(__aarch64__)
   if (Enabled(REXCVAR_GET(gtav_nr_mix)) && Load32(base, ctx.r3.u32 + 304) < 0xFFFF) {
-    const MixPlan plan = PlanMix(base, ctx.r3.u32);
-    if (plan.runnable) {
-      if (plan.checkable && CheckNow()) [[unlikely]] {
-        Differential(g_mix, ctx, base, __imp__sub_831CAF88, plan.regions, SameResult, MixNative);
-        return;
+    if (CheckNow()) [[unlikely]] {
+      const MixPlan plan = PlanMix(base, ctx.r3.u32);
+      if (plan.runnable) {
+        if (plan.checkable) {
+          Differential(g_mix, ctx, base, __imp__sub_831CAF88, plan.regions, SameResult, MixNative);
+          return true;
+        }
+        ctx.r3.u64 = Mix831CAF88(ctx, base);
+        return true;
       }
+      return false;
+    }
+    if (MixRunnable(base, ctx.r3.u32)) {
       ctx.r3.u64 = Mix831CAF88(ctx, base);
-      return;
+      return true;
     }
   }
 #endif
-  __imp__sub_831CAF88(ctx, base);
+  return false;
+}
+
+void NativeMix(PPCContext& ctx, uint8_t* base) {
+  if (!TryNativeMix(ctx, base)) __imp__sub_831CAF88(ctx, base);
 }
 
 void NativeRamp(PPCContext& ctx, uint8_t* base) {
@@ -4597,7 +4657,7 @@ inline simde__m128 HizAbs(simde__m128 v) {
 }
 
 void Hiz83161530(PPCContext& ctx, uint8_t* base) {
-  const uint32_t tiles = ctx.r3.u32, a_at = ctx.r4.u32, b_at = ctx.r5.u32, sp = ctx.r1.u32 - 1056;
+  const uint32_t tiles = ctx.r3.u32, a_at = ctx.r4.u32, b_at = ctx.r5.u32;
   const simde__m128 in1 = simde_mm_load_ps(ctx.v1.f32), in2 = simde_mm_load_ps(ctx.v2.f32);
   const simde__m128 zero = simde_mm_setzero_ps(), half = simde_mm_set1_ps(0.5f), one = simde_mm_set1_ps(1.0f);
   ctx.fpscr.enableFlushMode();
@@ -4617,9 +4677,8 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   const simde__m128i rect = rex::ppc::simde_mm_vctsxs(clamped);
   const simde__m128 ea = MixAdd(na1, c8, MixAdd(a0, c9, a2));
   const simde__m128 eb = MixAdd(nb1, c8, MixAdd(b0, c9, b2));
-  ScanPutGuestPs(base, sp + 16, simde_mm_castsi128_ps(rect));
-  const int32_t x0 = int32_t(Load32(base, sp + 16)), x1 = int32_t(Load32(base, sp + 20));
-  const int32_t y0 = int32_t(Load32(base, sp + 24)), y1 = int32_t(Load32(base, sp + 28));
+  const int32_t x0 = simde_mm_extract_epi32(rect, 3), x1 = simde_mm_extract_epi32(rect, 2);
+  const int32_t y0 = simde_mm_extract_epi32(rect, 1), y1 = simde_mm_extract_epi32(rect, 0);
   const simde__m128 quarter = simde_mm_set1_ps(0.25f);
   const simde__m128 bias_a = ScanGuestPs(base, kHizBiasA), bias_b = ScanGuestPs(base, kHizBiasB);
   const simde__m128 edges = simde_mm_sub_ps(ea, da);
@@ -4656,7 +4715,6 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   simde__m128 column_ok[kHizMaxColumns];
   for (int32_t i = 0; i < columns; ++i) {
     column_ok[i] = simde_mm_cmpge_ps(reach_x, HizAbs(col));
-    ScanPutGuestPs(base, sp + 32 + 16 * uint32_t(i), column_ok[i]);
     col = simde_mm_add_ps(col, one);
   }
   simde__m128 r48 = simde_mm_sub_ps(zero, g29), r47 = simde_mm_sub_ps(zero, g28), r46 = simde_mm_sub_ps(zero, g31);
@@ -4667,27 +4725,29 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   uint32_t line = tiles + ((((uint32_t(y0) << 6) + uint32_t(x0)) << 4) & ~15u);
   for (int32_t y = 0; y < rows && !visible; ++y, line += 1024) {
     const simde__m128 row_ok = simde_mm_cmpge_ps(reach_y, HizAbs(row));
-    simde__m128 t63 = r48, t62 = r47, t61 = r46, t60 = r45, t59 = r44, t58 = r43;
-    for (int32_t i = 0; i < columns; ++i) {
-      const simde__m128 tile = ScanGuestPs(base, line + 16 * uint32_t(i));
-      simde__m128 m = simde_mm_and_ps(column_ok[i], row_ok);
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e55, t63));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e54, t62));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e53, t61));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e52, t60));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e51, t59));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e50, t58));
-      m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(depth, tile));
-      if (simde_mm_movemask_ps(m)) {
-        visible = true;
-        break;
+    if (vmaxvq_u32(vreinterpretq_u32_f32(simde__m128_to_neon_f32(row_ok))) != 0) {
+      simde__m128 t63 = r48, t62 = r47, t61 = r46, t60 = r45, t59 = r44, t58 = r43;
+      for (int32_t i = 0; i < columns; ++i) {
+        const simde__m128 tile = ScanGuestPs(base, line + 16 * uint32_t(i));
+        simde__m128 m = simde_mm_and_ps(column_ok[i], row_ok);
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e55, t63));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e54, t62));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e53, t61));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e52, t60));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e51, t59));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(e50, t58));
+        m = simde_mm_and_ps(m, simde_mm_cmpgt_ps(depth, tile));
+        if (vmaxvq_u32(vreinterpretq_u32_f32(simde__m128_to_neon_f32(m))) != 0) {
+          visible = true;
+          break;
+        }
+        t63 = simde_mm_sub_ps(t63, step11);
+        t62 = simde_mm_sub_ps(t62, step9);
+        t61 = simde_mm_sub_ps(t61, step12);
+        t60 = simde_mm_sub_ps(t60, step6);
+        t59 = simde_mm_sub_ps(t59, step5);
+        t58 = simde_mm_sub_ps(t58, step10);
       }
-      t63 = simde_mm_sub_ps(t63, step11);
-      t62 = simde_mm_sub_ps(t62, step9);
-      t61 = simde_mm_sub_ps(t61, step12);
-      t60 = simde_mm_sub_ps(t60, step6);
-      t59 = simde_mm_sub_ps(t59, step5);
-      t58 = simde_mm_sub_ps(t58, step10);
     }
     row = simde_mm_add_ps(row, one);
     r48 = simde_mm_sub_ps(r48, dy42);
