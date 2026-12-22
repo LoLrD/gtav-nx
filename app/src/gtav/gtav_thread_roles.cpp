@@ -44,6 +44,9 @@ REXCVAR_DEFINE_BOOL(gtav_thread_waited_raise, false, "GTAV",
                     "traversal jobs sub_835A0950 and the traversal results they publish, sub_83587E50) get "
                     "gtav_thread_main_priority instead of their role's, from the first such job on")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(gtav_thread_waited_priority, 0, "GTAV",
+                     "Switch priority of the threads gtav_thread_waited_raise raises; 0 = gtav_thread_main_priority")
+    .range(0, 0x3B);
 REXCVAR_DEFINE_INT32(gtav_thread_main_cores, 0, "GTAV",
                      "Switch cores of the game's main thread, one bit a core (5: cores 0 and 2), each thread sets its own at "
                      "its next wait; 0 = every core of the process")
@@ -112,8 +115,10 @@ Role RoleOf(bool main_thread, uint32_t function, int32_t peak) {
 
 int Wanted(Role role, bool waited) {
   if (!REXCVAR_GET(gtav_thread_roles)) return kBasePriority;
-  if (waited && (role == Role::kJob || role == Role::kOther))
-    return REXCVAR_GET(gtav_thread_main_priority);
+  if (waited && (role == Role::kJob || role == Role::kOther)) {
+    const int waited_priority = REXCVAR_GET(gtav_thread_waited_priority);
+    return waited_priority >= 0x1C ? waited_priority : REXCVAR_GET(gtav_thread_main_priority);
+  }
   switch (role) {
     case Role::kMain: return REXCVAR_GET(gtav_thread_main_priority);
     case Role::kJob: return REXCVAR_GET(gtav_thread_job_priority);
