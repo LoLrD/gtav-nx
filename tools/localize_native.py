@@ -64,6 +64,7 @@ import sys
 
 import codegen_memo
 import file_pool
+import hot_shards
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import reg_liveness as reg_liveness_mod  # noqa: E402  (sasrt-nx 2026-11-12, stage 1; port 121: tools/reg_liveness.py)
@@ -3549,6 +3550,15 @@ class Copies:
         return results
 
 
+def write_if_new(path, text):
+    try:
+        same = open(path, encoding='utf-8').read() == text
+    except OSError:
+        same = False
+    if not same:
+        open(path, 'w', encoding='utf-8', newline='\n').write(text)
+
+
 def write_list(entries, out_dir, bulk=()):
     """banjo_hot_all.h (the copies) and banjo_hot_list.inc (one BANJO_HOT_HOOK line each) for banjo_hot_guest.cpp;
     banjo_hot_bulk_<k>.inc (the bulk list's headers and BANJO_HOT_HOOK_BULK lines) for banjo_hot_shard_<k>.cpp."""
@@ -3594,12 +3604,11 @@ def write_list(entries, out_dir, bulk=()):
         path = os.path.join(out_dir, f'banjo_hot_bulk_{k}.inc')
         # blur-nx (2026-11-10): a fresh tree has no generated/hot yet (the first build of a new port stopped here).
         os.makedirs(out_dir, exist_ok=True)
-        try:
-            same = open(path, encoding='utf-8').read() == text
-        except OSError:
-            same = False
-        if not same:
-            open(path, 'w', encoding='utf-8', newline='\n').write(text)
+        write_if_new(path, text)
+    copies = [re.findall(r'"n_(\w+)\.h"', '\n'.join(lines)) for _, lines in shards]
+    for k, headers in enumerate(hot_shards.overrides(copies, out_dir)):
+        write_if_new(os.path.join(out_dir, f'banjo_hot_overrides_{k}.h'), '\n'.join(
+            ['#pragma once', *(f'#include "{header}"' for header in headers)]) + '\n')
     # pokersmash-nx (2026-11-25): a shard with no source file to compile it would leave its copies out of the build.
     missing = [k for k in range(SHARDS)
                if not os.path.isfile(os.path.join(APP, 'src', 'cpu', f'banjo_hot_shard_{k}.cpp'))]

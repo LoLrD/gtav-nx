@@ -505,6 +505,30 @@ foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
     endif()
     list(APPEND BANJO_HOT_SHARD_FILES src/cpu/banjo_hot_shard_${_shard}.cpp)
 endforeach()
+if(APPLE)
+    set(_banjo_hot_parts 96)
+else()
+    set(_banjo_hot_parts 0)
+endif()
+set(BANJO_HOT_PARTS "${_banjo_hot_parts}" CACHE STRING
+    "Compile the bulk copies as this many small sources instead of the shards (0: the shards; never on the Switch)")
+if(BANJO_HOT_PARTS GREATER 0 AND NOT REXGLUE_PLATFORM_SWITCH AND TARGET renut_codegen)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(_banjo_hot_parts_dir "${CMAKE_CURRENT_BINARY_DIR}/hot_parts")
+    math(EXPR _banjo_hot_last_part "${BANJO_HOT_PARTS} - 1")
+    set(_banjo_hot_part_files)
+    foreach(_part RANGE 0 ${_banjo_hot_last_part})
+        list(APPEND _banjo_hot_part_files "${_banjo_hot_parts_dir}/banjo_hot_part_${_part}.cpp")
+    endforeach()
+    add_custom_command(OUTPUT ${_banjo_hot_part_files}
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/hot_parts.py"
+                --out "${_banjo_hot_parts_dir}" --parts "${BANJO_HOT_PARTS}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/codegen.build.stamp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../tools/hot_parts.py" ${BANJO_HOT_SHARD_FILES}
+        VERBATIM)
+    set(BANJO_HOT_SHARD_FILES ${_banjo_hot_part_files})
+    message(STATUS "hot units: the bulk copies in ${BANJO_HOT_PARTS} parts")
+endif()
 # renut-ultimate (2026-12-16, the codegen predictor's flag sweep; the user's OK for flags on the hot units that keep results
 # exact): options after the build's own for the hot units alone (banjo_hot_guest.cpp and its shards), e.g. -O2. The predictor
 # put -O2 at main -1.4 %, draw -1.7 % against -O3 (in copies of tens of thousands of instructions -O3's extra loop work costs
@@ -880,19 +904,13 @@ if(NOT SASRT_HOT_PREFETCH)
     target_compile_definitions(renut PRIVATE SASRT_HOT_PREFETCH_OFF)
 endif()
 if(SASRT_HOT_LR_ELIDE)
-    foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
-        set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_DEFINITIONS REX_LR_MOVES_ELIDE)
-    endforeach()
+    set_property(SOURCE ${BANJO_HOT_SHARD_FILES} APPEND PROPERTY COMPILE_DEFINITIONS REX_LR_MOVES_ELIDE)
 endif()
 if(SASRT_HOT_CARD_RUNS)
-    foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
-        set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_DEFINITIONS SASRT_HOT_CARD_RUNS)
-    endforeach()
+    set_property(SOURCE ${BANJO_HOT_SHARD_FILES} APPEND PROPERTY COMPILE_DEFINITIONS SASRT_HOT_CARD_RUNS)
 endif()
 if(APPLE)
-    foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
-        set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_OPTIONS -mno-outline)
-    endforeach()
+    set_property(SOURCE ${BANJO_HOT_SHARD_FILES} APPEND PROPERTY COMPILE_OPTIONS -mno-outline)
 endif()
 # renut-ultimate (2026-12-09, game-code idea 4): the hand-picked copies (cpu/banjo_hot_guest.cpp, hot/localized.txt)
 # mark their store cards per run too, as the bulk shards do (cpu/banjo_hot_card_runs.h). They were written with the
