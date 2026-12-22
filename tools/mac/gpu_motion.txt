@@ -143,7 +143,7 @@ wait 0.5
 time 0
 wait 5
 pause 1
-wait 0.6
+wait 2.5
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
@@ -721,7 +721,7 @@ native 82C78860 0
 mark cutscene
 wait 6
 pause 1
-wait 0.6
+wait 2.5
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
@@ -761,7 +761,7 @@ wait 0.5
 pause 0
 wait 6
 pause 1
-wait 0.6
+wait 2.5
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false
@@ -801,7 +801,7 @@ wait 0.5
 pause 0
 wait 6
 pause 1
-wait 0.6
+wait 2.5
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
 set gtav_renut_inert_stencil_faces false

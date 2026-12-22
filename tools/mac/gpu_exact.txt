@@ -52,7 +52,7 @@ autodrive 3560 -4888 111 20
 mark raid
 wait 1.5
 pause 1
-wait 0.6
+wait 2.5
 clip raid1_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
@@ -79,7 +79,7 @@ wait 0.4
 pause 0
 wait 1.5
 pause 1
-wait 0.6
+wait 2.5
 clip raid2_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
@@ -106,7 +106,7 @@ wait 0.4
 pause 0
 wait 1.5
 pause 1
-wait 0.6
+wait 2.5
 clip raid3_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
@@ -133,7 +133,7 @@ wait 0.4
 pause 0
 wait 1.5
 pause 1
-wait 0.6
+wait 2.5
 clip raid4_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
@@ -185,7 +185,7 @@ timera prologue1 17000
 mark trevor
 wait 1.2
 pause 1
-wait 0.6
+wait 2.5
 clip trevor1_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
@@ -212,7 +212,7 @@ wait 0.4
 pause 0
 wait 1.2
 pause 1
-wait 0.6
+wait 2.5
 clip trevor2_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
@@ -239,7 +239,7 @@ wait 0.4
 pause 0
 wait 1.2
 pause 1
-wait 0.6
+wait 2.5
 clip trevor3_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
@@ -266,7 +266,7 @@ wait 0.4
 pause 0
 wait 1.2
 pause 1
-wait 0.6
+wait 2.5
 clip trevor4_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
