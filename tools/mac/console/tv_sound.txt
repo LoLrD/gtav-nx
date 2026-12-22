@@ -1,0 +1,39 @@
+0 killscript family_scene_f0
+2 killscript family_scene_f0
+4 killscript family_scene_f0
+8 killscript family_scene_f0
+25 settle 30
+killscript family_scene_f0
+global 20006 0
+global 20005 1
+wait 2
+global 20005 0
+weather EXTRASUNNY
+native 82C77D10 3 0 0
+words 83E56014
+tp -10.2 -1440.5 31.3 225.5
+wait 4
+press 51 400
+wait 5
+words 83E56014
+dump @83C5F02C 1C0
+mark room
+wait 14
+tp -14.3 -1438.5 31.1 182
+mark hall
+wait 12
+tp -15.3 -1445.2 30.7 180
+mark porch
+wait 14
+tp -15.3 -1451 30.6 180
+mark street10
+wait 10
+tp -15.3 -1461 30.6 180
+mark street20
+wait 10
+tp -10.2 -1440.5 31.3 225.5
+wait 2
+dump @83C5F02C 1C0
+mark room2
+wait 8
+quit
