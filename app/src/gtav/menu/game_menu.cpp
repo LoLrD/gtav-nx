@@ -1,5 +1,6 @@
 #include "game_menu.h"
 
+#include "../gtav_data_check.h"
 #include "../gtav_hud_scale.h"
 #include "../gtav_settings.h"
 #include "menu_xml.h"
@@ -163,6 +164,7 @@ static_assert(LabelIndex("GTAVNX_RES_4") == kFirstResolutionLabel + kDockedResol
 
 std::filesystem::path g_game_root;
 std::filesystem::path g_update_root;
+std::filesystem::path g_user_root;
 std::atomic<bool> g_installed{false};
 std::mutex g_sync_mutex;
 RowValues g_shown{};
@@ -488,9 +490,11 @@ void SyncPreferences(uint8_t* base) {
   hud::ApplyRadarScale(base);
 }
 
-void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
+void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root,
+               const std::filesystem::path& user_root) {
   g_game_root = game_root;
   g_update_root = update_root;
+  g_user_root = user_root;
 }
 
 void ApplySavedLanguage() {
@@ -529,8 +533,10 @@ REX_HOOK_RAW(sub_827D1778) {
 REX_EXTERN(__imp__sub_822C29A0);
 REX_HOOK_RAW(sub_822C29A0) {
   static std::once_flag once;
-  if (REXCVAR_GET(gtav_game_menu))
-    std::call_once(once, [] { gtav::menu::Install(gtav::menu::g_game_root, gtav::menu::g_update_root); });
+  std::call_once(once, [] {
+    gtav::StopOnCutArchive(gtav::menu::g_game_root, gtav::menu::g_user_root, gtav::menu::ArchiveKey());
+    if (REXCVAR_GET(gtav_game_menu)) gtav::menu::Install(gtav::menu::g_game_root, gtav::menu::g_update_root);
+  });
   __imp__sub_822C29A0(ctx, base);
 }
 
