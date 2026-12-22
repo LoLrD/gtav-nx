@@ -693,6 +693,7 @@ bool SmaaOn();
 // keys), worked out once a frame with the console's mode (NoteConsoleMode). SmaaOn and FxaaOn answer from it.
 constexpr int32_t kAaOff = 0, kAaSmaa = 1, kAaFxaa = 2;
 int32_t AaMode();
+bool GtavNativeFxaaOn();
 bool FxaaOn();  // FXAA on the final composite (render/fxaa.cpp)
 // pgr4-nx (2026-12-11, renut_fxaa_fused): FXAA folded into the bilinear upscale (render/ui_scale.cpp).
 bool FxaaFusedOn();

@@ -77,6 +77,17 @@ extern "C" char *fake_heap_end;  // banjo-nx (2026-10-28): libnx: the end of the
 #include "renut_engine/gpu/guest/resources.h"
 #include "renut_engine/gpu/render/shader_library.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
+
+namespace {
+constexpr uint64_t kGtavFxaaPs0 = 0x040C1B12B017260Aull;
+constexpr uint64_t kGtavFxaaPs1 = 0x4C26D99693228D0Full;
+inline bool IsGtavFxaaPs(const void *ps) {
+  if (!ps)
+    return false;
+  const uint64_t h = static_cast<const ShaderCacheEntry *>(ps)->hash;
+  return h == kGtavFxaaPs0 || h == kGtavFxaaPs1;
+}
+}  // namespace
 #include "renut_engine/gpu/ultimate.h"
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx (2026-11-08)
 #if defined(PLUME_DEKO3D)
@@ -110,6 +121,10 @@ struct CachedPipeline {
 
 // Render thread (State().mutex).
 std::unordered_map<uint64_t, std::vector<CachedPipeline>> g_pipelines;
+// GTA V's native FXAA shaders switch constant 930 live with AaMode() (Off/SMAA bypass; FXAA bypasses unless
+// gtav_native_fxaa is true). Kept separate from g_pipelines/g_last_pipeline/g_pipeline_memo so PipelineKey stays
+// unchanged and toggling AA takes effect on the next frame.
+std::unordered_map<uint64_t, std::vector<CachedPipeline>> g_gtav_fxaa_pipelines[2];
 // The last lookup's: most draws use the pipeline the draw before them did,
 // which a compare of the key finds without hashing it.
 PipelineKey g_last_key{};
@@ -496,9 +511,15 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // sasrt-nx (2026-11-08, sasrt_smaa_replaces_fxaa, the user's request): the game's FXAA pass as a copy of its centre
   // sample (constant 930, tools/deko3d_glsl_opt.py pass nofxaa); banjo-nx's SMAA runs on its target after it
   // (banjo_renut_smaa with banjo_renut_smaa_after_ps 6C215354C35798B8, sasrt_switch.toml).
-  if (key.pixel_shader && SasrtSmaaReplacesFxaa() &&
-      static_cast<const ShaderCacheEntry *>(key.pixel_shader)->hash == 0x6C215354C35798B8ull)
-    spec[spec_count++] = plume::RenderSpecConstant(930, 1);
+  // gtav-nx: bypass GTA V's two native FXAA shaders whenever AA is Off, SMAA, or Renut FXAA (live via AaMode()).
+  if (key.pixel_shader) {
+    const uint64_t ps_hash = static_cast<const ShaderCacheEntry *>(key.pixel_shader)->hash;
+    const bool gtav_fxaa_bypass =
+        (ps_hash == kGtavFxaaPs0 || ps_hash == kGtavFxaaPs1) &&
+        (banjo::renut_gpu::AaMode() != banjo::renut_gpu::kAaFxaa || !banjo::renut_gpu::GtavNativeFxaaOn());
+    if ((SasrtSmaaReplacesFxaa() && ps_hash == 0x6C215354C35798B8ull) || gtav_fxaa_bypass)
+      spec[spec_count++] = plume::RenderSpecConstant(930, 1);
+  }
   // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec; the second GPU round): a draw without a user clip plane (key bit 3
   // clear): the vertex shader without its clip distance (constant 929 = 0, pass clipspec); plume_deko3d sets the clip slot
   // off for the pipeline (Deko3DGraphicsPipeline::noUserClip).
@@ -1791,6 +1812,24 @@ plume::RenderPipeline *GetPipelineLocked(const PipelineKey &key, const PipelineI
   g_last_lookup_provisional = false;
   if (g_last_pipeline && KeyEqual(g_last_key, key))
     return g_last_pipeline;  // (a built one: g_last_* name built pipelines only)
+  if (IsGtavFxaaPs(key.pixel_shader)) [[unlikely]] {
+    const uint32_t bypass =
+        (banjo::renut_gpu::AaMode() != banjo::renut_gpu::kAaFxaa || !banjo::renut_gpu::GtavNativeFxaaOn()) ? 1u : 0u;
+    const uint64_t hash = HashKey(key);
+    auto &bucket = g_gtav_fxaa_pipelines[bypass][hash];
+    for (auto &cached : bucket) {
+      if (KeyEqual(cached.key, key))
+        return cached.pipeline.get();
+    }
+    std::unique_ptr<plume::RenderPipeline> built = Build(key, inputs);
+    if (!built)
+      return nullptr;
+    plume::RenderPipeline *result = built.get();
+    bucket.push_back({key, std::move(built)});
+    RGPU_INFO("[gtav] FXAA shader {:016X} pipeline built (nofxaa={})",
+              static_cast<const ShaderCacheEntry *>(key.pixel_shader)->hash, bypass);
+    return result;
+  }
   const bool memo_on = banjo::renut_gpu::PipelineMemoOn();
   const uint64_t key_hash = PipelineMemoHash(key);
   const uint32_t set = PipelineMemoSet(key_hash);
