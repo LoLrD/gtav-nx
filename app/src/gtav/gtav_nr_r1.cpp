@@ -1,3 +1,4 @@
+#include "gtav_check_scope.h"
 #include "gtav_guest.h"
 
 #include <rex/cvar.h>
@@ -7,9 +8,12 @@
 #include <rex/ppc/func.h>
 #include <rex/ppc/intrinsics.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <type_traits>
 
 #if defined(__aarch64__)
 #include <arm_neon.h>
@@ -526,28 +530,104 @@ bool Occlusion(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-[[gnu::noinline]] void CheckOcclusion(PPCContext& ctx, uint8_t* base) {
-  auto* frame = Host(base, ctx.r1.u32 - kFrame);
-  uint8_t before[kFrame], after[kFrame];
-  std::memcpy(before, frame, kFrame);
-  PPCContext mine;
-  std::memcpy(&mine, &ctx, sizeof(ctx));
-  const auto mode = ctx.fpscr.getcsr();
-  const bool ran = Occlusion(mine, base);
-  if (ran) {
-    std::memcpy(after, frame, kFrame);
-    std::memcpy(frame, before, kFrame);
-  }
-  ctx.fpscr.setcsr(mode);
+struct OcclusionRun {
+  PPCContext ctx;
+  std::array<uint8_t, kFrame> frame;
+  bool ran = false;
+};
+
+struct OcclusionInput {
+  PPCContext ctx;
+  std::array<uint8_t, kFrame> frame;
+  uint32_t mode;
+};
+
+template <class Run>
+void RunOcclusion(OcclusionRun& r, const OcclusionInput& input, uint8_t* base, Run run) {
+  std::memcpy(&r.ctx, &input.ctx, sizeof(PPCContext));
+  auto* frame = Host(base, r.ctx.r1.u32 - kFrame);
+  std::memcpy(frame, input.frame.data(), kFrame);
+  r.ctx.fpscr.setcsr(input.mode);
+  if constexpr (std::is_same_v<decltype(run(r.ctx, base)), bool>)
+    r.ran = run(r.ctx, base);
+  else
+    run(r.ctx, base);
+  std::memcpy(r.frame.data(), frame, kFrame);
+}
+
+bool SameAnswer(const OcclusionRun& a, const OcclusionRun& b) {
+  return std::memcmp(a.ctx.v1.u8, b.ctx.v1.u8, 16) == 0 && a.ctx.r1.u64 == b.ctx.r1.u64;
+}
+
+bool SameRun(const OcclusionRun& a, const OcclusionRun& b) {
+  return std::memcmp(&a.ctx, &b.ctx, sizeof(PPCContext)) == 0 && a.frame == b.frame;
+}
+
+std::string RegisterDifferences(const OcclusionRun& mine, const OcclusionRun& theirs) {
+  const auto* a = reinterpret_cast<const uint8_t*>(&mine.ctx);
+  const auto* b = reinterpret_cast<const uint8_t*>(&theirs.ctx);
+  std::string at;
+  for (size_t i = 0; i < sizeof(PPCContext); i += 8)
+    if (std::memcmp(a + i, b + i, 8) != 0) at += fmt::format(" +{}", i);
+  for (size_t i = 0; i < kFrame; i += 16)
+    if (std::memcmp(mine.frame.data() + i, theirs.frame.data() + i, 16) != 0) at += fmt::format(" stack+{}", i);
+  return at;
+}
+
+void OriginalOcclusion(PPCContext& ctx, uint8_t* base) {
   __imp__sub_83165CD0(ctx, base);
-  if (!ran) return;
-  const auto* actual = reinterpret_cast<const uint8_t*>(&mine);
-  const auto* expected = reinterpret_cast<const uint8_t*>(&ctx);
-  for (size_t i = 0; i < sizeof(ctx); ++i)
+}
+
+void CompareWhole(const OcclusionRun& mine, const OcclusionRun& theirs) {
+  const auto* actual = reinterpret_cast<const uint8_t*>(&mine.ctx);
+  const auto* expected = reinterpret_cast<const uint8_t*>(&theirs.ctx);
+  const auto &after = mine.frame, &frame = theirs.frame;
+  for (size_t i = 0; i < sizeof(PPCContext); ++i)
     if (actual[i] != expected[i]) return Report<0x83165CD0>(false, "PPCContext", i);
   for (size_t i = 0; i < kFrame; ++i)
     if (after[i] != frame[i]) return Report<0x83165CD0>(false, "frame", i);
   Report<0x83165CD0>(true);
+}
+
+void CompareAnswers(const OcclusionInput& input, uint8_t* base, const OcclusionRun& mine, const OcclusionRun& theirs) {
+  static std::atomic<uint64_t> checks{}, answers{}, registers{}, changed{}, tiles{}, visible{};
+  const auto n = checks.fetch_add(1, std::memory_order_relaxed) + 1;
+  visible += vmaxvq_u32(vreinterpretq_u32_f32(Read(theirs.ctx.v1))) != 0;
+  tiles += mine.ctx.r3.u64 != input.ctx.r1.u64 - kFrame + 176;
+  if (!SameRun(mine, theirs)) {
+    OcclusionRun mine_again, theirs_again;
+    RunOcclusion(mine_again, input, base, Occlusion);
+    RunOcclusion(theirs_again, input, base, OriginalOcclusion);
+    const bool answer = !SameAnswer(mine, theirs);
+    const bool repeats = SameAnswer(mine, mine_again) && SameAnswer(theirs, theirs_again);
+    const auto bad = (answer ? repeats ? answers : changed : registers).fetch_add(1, std::memory_order_relaxed) + 1;
+    if (bad <= 16)
+      REXLOG_WARN("[nr-r1] box occlusion check {}: {}, the original repeats its registers {}, differences at{}", n,
+                  !answer ? "the same answer, other registers" : repeats ? "ANOTHER ANSWER" : "inputs changed",
+                  SameRun(theirs, theirs_again), RegisterDifferences(mine, theirs));
+  }
+  if ((n & (n - 1)) == 0 || n % 65536 == 0)
+    REXLOG_INFO("[nr-r1] box occlusion: {} checked ({} read the depth tiles, {} answered visible): {} other answers, {} "
+                "with inputs changed between the runs, {} with the same answer and other registers", n, tiles.load(),
+                visible.load(), answers.load(), changed.load(), registers.load());
+}
+
+[[gnu::noinline]] void CheckOcclusion(PPCContext& ctx, uint8_t* base) {
+  const gtav::CheckScope scope;
+  OcclusionInput input;
+  std::memcpy(&input.ctx, &ctx, sizeof(PPCContext));
+  auto* frame = Host(base, ctx.r1.u32 - kFrame);
+  std::memcpy(input.frame.data(), frame, kFrame);
+  input.mode = ctx.fpscr.getcsr();
+  OcclusionRun mine, theirs;
+  RunOcclusion(mine, input, base, Occlusion);
+  RunOcclusion(theirs, input, base, OriginalOcclusion);
+  if (mine.ran) {
+    CompareWhole(mine, theirs);
+    CompareAnswers(input, base, mine, theirs);
+  }
+  std::memcpy(frame, theirs.frame.data(), kFrame);
+  std::memcpy(&ctx, &theirs.ctx, sizeof(PPCContext));
 }
 }  // namespace
 #endif
