@@ -49,6 +49,8 @@ wait 7.93
 static prologue1 1227
 wait 7.93
 static prologue1 1227
+wait 7.93
+static prologue1 1227
 static prologue1 1227
 set gtav_thread_main_cores 0
 set gtav_thread_main_priority 57
