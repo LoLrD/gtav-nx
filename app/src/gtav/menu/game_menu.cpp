@@ -52,11 +52,11 @@ REXCVAR_DECLARE(std::string, renut_aa_handheld);
 REXCVAR_DECLARE(std::string, renut_aa_docked);
 REXCVAR_DECLARE(double, gtav_radar_scale);
 REXCVAR_DECLARE(double, gtav_subtitle_scale);
+REXCVAR_DECLARE(int32_t, gtav_frame_generation);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(bool, input_xbox_layout);
 REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
-REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
 REXCVAR_DECLARE(int32_t, input_rumble_strength);
 #endif
 
@@ -118,7 +118,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 34> kLabels = {{
+constexpr std::array<Label, 37> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -144,6 +144,9 @@ constexpr std::array<Label, 34> kLabels = {{
     MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
     MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
     MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)"),
+    MakeLabel("GTAVNX_LSFG_0", "Off", "Выкл."),
+    MakeLabel("GTAVNX_LSFG_1", "Performance", "Performance"),
+    MakeLabel("GTAVNX_LSFG_2", "Quality", "Quality"),
     MakeLabel("GTAVNX_RUMBLE_STR", "Rumble strength", "Сила вибрации"),
     MakeLabel("GTAVNX_RADAR", "Radar size", "Размер радара"),
     MakeLabel("GTAVNX_RADAR_0", "Normal", "Обычный"),
@@ -208,16 +211,15 @@ Cvars ReadCvars() {
   c.full_details = REXCVAR_GET(gtav_full_details);
   c.radar_scale = REXCVAR_GET(gtav_radar_scale);
   c.subtitle_scale = REXCVAR_GET(gtav_subtitle_scale);
+  c.frame_generation = REXCVAR_GET(gtav_frame_generation);
 #if REX_PLATFORM_SWITCH
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
-  c.lsfg_mode = REXCVAR_GET(renut_lsfg_mode);
   c.rumble_strength = REXCVAR_GET(input_rumble_strength);
   c.xbox_buttons = REXCVAR_GET(input_xbox_layout);
 #else
   c.gyro_mode = 0;
   c.gyro_sensitivity = 1.0;
-  c.lsfg_mode = 0;
   c.rumble_strength = 100;
   c.xbox_buttons = false;
 #endif
@@ -238,10 +240,11 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_full_details, c.full_details != 0);
   REXCVAR_SET(gtav_radar_scale, c.radar_scale);
   REXCVAR_SET(gtav_subtitle_scale, c.subtitle_scale);
+  REXCVAR_SET(gtav_frame_generation, c.frame_generation);
+  settings::ApplyFrameGeneration();
 #if REX_PLATFORM_SWITCH
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
-  REXCVAR_SET(renut_lsfg_mode, c.lsfg_mode);
   REXCVAR_SET(input_rumble_strength, c.rumble_strength);
   REXCVAR_SET(input_xbox_layout, c.xbox_buttons);
 #endif

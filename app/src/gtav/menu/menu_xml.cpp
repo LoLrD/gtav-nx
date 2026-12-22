@@ -46,6 +46,17 @@ bool RemoveOnlineTabs(std::string& text) {
   return true;
 }
 
+bool RemoveVoiceChatRow(std::string& text) {
+  constexpr std::string_view kItemEnd = "</Item>";
+  const size_t pref = FindOnce(text, "<MenuPref>PREF_VOICE_OUTPUT</MenuPref>");
+  if (pref == std::string::npos) return false;
+  const size_t start = text.rfind("<Item>", pref);
+  const size_t end = text.find(kItemEnd, pref);
+  if (start == std::string::npos || end == std::string::npos) return false;
+  text.erase(start, end + kItemEnd.size() - start);
+  return true;
+}
+
 std::string RowItem(const MenuRow& row) {
   return fmt::format(
       "<Item> <cTextId>{}</cTextId> <MenuAction>MENU_OPTION_ACTION_PREF_CHANGE</MenuAction> "
@@ -142,6 +153,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
 
   if (!ReplaceList(text, kMenuRows[0], kResolutions.size()) || !ReplaceList(text, kMenuRows[1], kDensities.size()) ||
       !ReplaceList(text, kMenuRows[4], kUpscaleFilters.size()) || !ReplaceList(text, kMenuRows[5], kAaModes.size()) ||
+      !RemoveVoiceChatRow(text) || !ReplaceList(text, kMenuRows[8], kFrameGenerationModes) ||
       !ReplaceList(text, kMenuRows[10], kRadarScales.size()))
     return {};
 
@@ -240,7 +252,7 @@ int ToPref(int row, const Cvars& c) {
     case 5: return std::clamp(c.aa_mode, 0, int(kAaModes.size()) - 1);
     case 6: return c.draw_distance >= kFullDistance;
     case 7: return c.full_details != 0;
-    case 8: return c.lsfg_mode > 0;
+    case 8: return std::clamp(c.frame_generation, 0, kFrameGenerationModes - 1);
     case kRumbleRow: return std::clamp((c.rumble_strength + 5) / 10, 0, kSliderTop);
     case 10: return NearestStep(int(kRadarScales.size()), c.radar_scale, [](int i) { return kRadarScales[size_t(i)]; });
     case 11:
@@ -264,7 +276,7 @@ void FromPref(int row, int value, Cvars& c) {
     case 5: c.aa_mode = std::clamp(value, 0, int(kAaModes.size()) - 1); break;
     case 6: c.draw_distance = value ? 1.0 : kShortDistance; break;
     case 7: c.full_details = value != 0; break;
-    case 8: c.lsfg_mode = value ? 1 : 0; break;
+    case 8: c.frame_generation = std::clamp(value, 0, kFrameGenerationModes - 1); break;
     case kRumbleRow: c.rumble_strength = std::clamp(value, 0, kSliderTop) * 10; break;
     case 10: c.radar_scale = kRadarScales[size_t(std::clamp(value, 0, int(kRadarScales.size()) - 1))]; break;
     case 11: c.subtitle_scale = kSubtitleScales[size_t(std::clamp(value, 0, int(kSubtitleScales.size()) - 1))]; break;

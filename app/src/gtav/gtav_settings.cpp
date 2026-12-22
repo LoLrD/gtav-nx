@@ -26,11 +26,18 @@ REXCVAR_DEFINE_INT32(gtav_resolution_docked, 720, "GTAV",
                      "banjo_renut_render_height_docked once the pause menu or gtav_settings.ini has set it, the "
                      "config's banjo_renut_render_height_docked is kept until then")
     .range(360, 1080);
+REXCVAR_DEFINE_INT32(gtav_frame_generation, 0, "GTAV",
+                     "Frame generation (LSFG), one generated frame after every real one: 0 off, 1 Performance (the light "
+                     "network, the motion at a quarter of the size), 2 Quality (the full network, the motion at half the "
+                     "size). Sets renut_lsfg_mode, renut_lsfg_performance and renut_lsfg_flow. Applied at once")
+    .range(0, 2);
 REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_handheld);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_docked);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
+REXCVAR_DECLARE(bool, renut_lsfg_performance);
+REXCVAR_DECLARE(int32_t, renut_lsfg_flow);
 #endif
 
 namespace gtav::settings {
@@ -49,10 +56,10 @@ constexpr std::string_view kSettings[] = {
     "gtav_full_details",
     "gtav_radar_scale",
     "gtav_subtitle_scale",
+    "gtav_frame_generation",
 #if REX_PLATFORM_SWITCH
     "input_gyro",
     "input_gyro_sensitivity",
-    "renut_lsfg_mode",
     "input_rumble_strength",
     "input_xbox_layout",
 #endif
@@ -80,6 +87,15 @@ void Save() {
   for (std::string_view name : kSettings) out << name << '=' << rex::cvar::GetFlagByName(name) << '\n';
 }
 
+void ApplyFrameGeneration() {
+#if REX_PLATFORM_SWITCH
+  const int mode = REXCVAR_GET(gtav_frame_generation);
+  REXCVAR_SET(renut_lsfg_performance, mode != 2);
+  REXCVAR_SET(renut_lsfg_flow, mode == 2 ? 2 : 4);
+  REXCVAR_SET(renut_lsfg_mode, mode > 0 ? 1 : 0);
+#endif
+}
+
 void Load() {
   if (REXCVAR_GET(gtav_settings_file)) Read();
   REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_resolution));
@@ -87,6 +103,7 @@ void Load() {
     REXCVAR_SET(gtav_resolution_docked, REXCVAR_GET(banjo_renut_render_height_docked));
   else
     REXCVAR_SET(banjo_renut_render_height_docked, REXCVAR_GET(gtav_resolution_docked));
+  ApplyFrameGeneration();
   REXLOG_INFO("[settings] 3D picture {} lines in handheld mode, {} docked, population density {} %",
               REXCVAR_GET(gtav_resolution), REXCVAR_GET(banjo_renut_render_height_docked), REXCVAR_GET(gtav_density));
 }
