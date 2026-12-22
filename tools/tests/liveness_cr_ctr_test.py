@@ -179,7 +179,7 @@ def main():
     # plain call sites' after-sets (not everything); copies stay strict
     src133 = open(rl.__file__, encoding='utf-8').read()
     for needle in ("r.startswith('named in app/src/')", "if not known and hook_exit(callee) is None:",
-                   "live_out[node.call[0]] | (ALL & ~exit_dead) | hm)",
+                   "live_out[callee] | (ALL & ~exit_dead) | hm",
                    "all(r in POINTER_REASONS for r in taken.get(addr, ()))}  # (strict"):
         if needle not in src133:
             bad.append('idea 133: lost %r' % needle)
