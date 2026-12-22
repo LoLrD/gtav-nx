@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <mutex>
 
-REXCVAR_DEFINE_BOOL(gtav_pool_list_lock, false, "GTAV",
+REXCVAR_DEFINE_BOOL(gtav_pool_list_lock, true, "GTAV",
                     "Serialize the reservation pair 83829CC0/83829CD8 of the pool free lists (pop 83570218, "
                     "push 835702C0): the generated stdcx. is a compare-and-swap and accepts a recycled list "
                     "head (ABA) the console's reservation would reject")
