@@ -166,6 +166,7 @@ struct HostTexture {
   // banjo-nx (2026-10-18): a resolve destination as the target of DrawResolveCopy (draw.cpp), made at its first one.
   std::unique_ptr<plume::RenderFramebuffer> copy_framebuffer;
   uint64_t resolves = 0;
+  uint32_t resolve_mode = 0;
   // asura-nx (asura_renut_stacked_resolve_alias): a sequence bumped each time a color resolve writes this
   // destination, and whether a stacked 2D array texture aliases its tiled slices (textures.cpp
   // StackedResolveSource); the stacked texture's per-layer views and framebuffers for the copy draw.
@@ -488,5 +489,6 @@ struct TextureMemory {
   uint64_t resolve_bytes = 0;
 };
 TextureMemory TextureMemoryLocked();
+void ReleaseResolveCopiesOfOldModeLocked();
 
 } // namespace renut::gpu

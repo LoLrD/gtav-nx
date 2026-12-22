@@ -718,6 +718,7 @@ void ReleaseSetsAtModeChangeLocked() {
   const uint64_t room_before = plume::Deko3DHeapRoomBytes();
 #endif
   g_prev_resolution_scale = g_resolution_scale;
+  ReleaseResolveCopiesOfOldModeLocked();
   uint32_t count = 0;
   uint64_t bytes = 0;
   for (auto &[key, surface] : g_targets) {
