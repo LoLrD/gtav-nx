@@ -12,6 +12,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 REXCVAR_DECLARE(bool, gtav_native_rewrites);
@@ -27,8 +28,17 @@ REXCVAR_DEFINE_BOOL(gtav_nr_physics_impulse, true, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_nr_physics_check, 0, "GTAV",
                      "Every Nth call of a native physics function also runs the original and compares the results "
                      "(0 = off)");
+REXCVAR_DEFINE_BOOL(gtav_nr_physics_impulse_time, false, "GTAV",
+                    "Diagnostics: the native impulse and the machine copy take turns every 0.4 s and one call in "
+                    "about 8, picked at random, is timed; [impulse-time] logs both means by the joints passed every 10 s");
 
 #if defined(__aarch64__)
+#define GTAV_PHYSICS_HOOK(NAME, HIGH, LOW) \
+  REX_EXTERN(sub_##HIGH##LOW);             \
+  static PPCFunc* const NAME = sub_##HIGH##LOW;
+GTAV_PHYSICS_HOOK(kImpulseHook, 833F, 0D00)
+#undef GTAV_PHYSICS_HOOK
+
 namespace gtav::physics {
 namespace {
 
@@ -909,6 +919,129 @@ bool PropagateThrough(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
+uint32_t CountJoints(uint8_t* base, uint32_t body, Route r) {
+  const uint8_t* const at = Host(base, body);
+  const Chain c{base, at, Host(base, Get(at))};
+  if (!r.Clamp(c)) return 0;
+  std::array<int32_t, 128> path;
+  uint32_t down, up = 0;
+  Climb(c, r, path, down, [&](int32_t, int32_t) {
+    ++up;
+    return true;
+  });
+  return up + down;
+}
+
+enum Way : uint32_t { kNobody, kCopy, kNative, kEmpty, kWays };
+
+constexpr uint32_t kLengths = 10;
+constexpr uint32_t kTurnBits = 23;
+
+struct Timed {
+  std::atomic<uint64_t> calls{0}, ticks{0};
+};
+
+Timed g_timed[kWays][kLengths];
+std::atomic<uint64_t> g_timed_dropped{0}, g_timed_given_up{0}, g_timed_logged{0};
+
+inline uint64_t Ticks() {
+  uint64_t t;
+#if defined(__SWITCH__)
+  asm volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(t) : : "memory");
+#else
+  asm volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(t) : : "memory");
+#endif
+  return t;
+}
+
+inline uint64_t TicksPerSecond() {
+  uint64_t f;
+  asm volatile("mrs %0, cntfrq_el0" : "=r"(f));
+  return f;
+}
+
+void LogTimed(uint64_t now, uint64_t second) {
+  uint64_t last = g_timed_logged.load(std::memory_order_relaxed);
+  if (now - last < 10 * second || !g_timed_logged.compare_exchange_strong(last, now, std::memory_order_relaxed)) return;
+  const auto mean = [&](Way way, uint32_t length) {
+    const uint64_t n = g_timed[way][length].calls.load(std::memory_order_relaxed);
+    return n ? double(g_timed[way][length].ticks.load(std::memory_order_relaxed)) * 1e9 / double(second) / double(n) : 0.0;
+  };
+  const double empty = mean(kEmpty, 0);
+  struct Sum {
+    double calls = 0, copy = 0, native = 0;
+    std::string Text() const {
+      return calls ? fmt::format("the copy {:.1f} ns, the native {:.1f} ns ({:+.1f} %), {:.0f} calls", copy / calls, native / calls,
+                                 100 * (native / copy - 1), calls)
+                   : std::string("none");
+    }
+  } all, moving;
+  std::string lengths;
+  for (uint32_t i = 0; i < kLengths; ++i) {
+    const uint64_t c = g_timed[kCopy][i].calls.load(std::memory_order_relaxed);
+    const uint64_t n = g_timed[kNative][i].calls.load(std::memory_order_relaxed);
+    if (!c || !n) continue;
+    const double both = double(c + n), of_copy = mean(kCopy, i) - empty, of_native = mean(kNative, i) - empty;
+    for (Sum* sum : {&all, &moving}) {
+      if (sum == &moving && !i) continue;
+      sum->calls += both;
+      sum->copy += both * of_copy;
+      sum->native += both * of_native;
+    }
+    lengths += fmt::format("; {} joints: {} calls {:.0f} ns, {} calls {:.0f} ns", i, c, of_copy, n, of_native);
+  }
+  if (!empty) return;
+  REXLOG_INFO("[impulse-time] with joints: {}; every call: {}; left out: {} interrupted, {} the native gave to the copy; {:.1f} ns "
+              "of the timer itself taken off{}",
+              moving.Text(), all.Text(), g_timed_dropped.load(std::memory_order_relaxed),
+              g_timed_given_up.load(std::memory_order_relaxed), empty, lengths);
+}
+
+[[gnu::noinline]] bool TimeImpulse(PPCContext& ctx, uint8_t* base) {
+  static thread_local Way inside = kNobody, way = kCopy;
+  static thread_local uint32_t left = 1, random = 1;
+  static thread_local bool gave_up = false;
+  if (inside == kEmpty) return true;
+  if (inside == kCopy) return false;
+  if (inside == kNative) {
+    gave_up = !PropagateThrough(ctx, base);
+    return !gave_up;
+  }
+  if (--left) return way == kNative && PropagateThrough(ctx, base);
+  random = random * 1664525 + 1013904223;
+  left = 1 + (random >> 28);
+  static const uint64_t second = TicksPerSecond();
+  const uint64_t now = Ticks();
+  way = (now >> kTurnBits) & 1 ? kNative : kCopy;
+  const auto time = [&](Way what) {
+    inside = what;
+    const uint64_t from = Ticks();
+    kImpulseHook(ctx, base);
+    const uint64_t took = Ticks() - from;
+    inside = kNobody;
+    return took;
+  };
+  const auto keep = [&](Way what, uint32_t length, uint64_t took) {
+    if (took > second / 50000) {
+      g_timed_dropped.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    g_timed[what][length].calls.fetch_add(1, std::memory_order_relaxed);
+    g_timed[what][length].ticks.fetch_add(took, std::memory_order_relaxed);
+  };
+  const uint32_t body = ctx.r3.u32;
+  const Route route{ctx.r4.s32, ctx.r5.s32, ctx.r5.u64};
+  keep(kEmpty, 0, time(kEmpty));
+  gave_up = false;
+  const uint64_t took = time(way);
+  if (gave_up)
+    g_timed_given_up.fetch_add(1, std::memory_order_relaxed);
+  else
+    keep(way, std::min(CountJoints(base, body, route), kLengths - 1), took);
+  LogTimed(now, second);
+  return true;
+}
+
 #if !defined(__SWITCH__)
 struct Meeting {
   std::array<uint32_t, 5> args;
@@ -996,6 +1129,7 @@ bool SeeLeaf([[maybe_unused]] PPCContext& ctx, [[maybe_unused]] uint8_t* base) {
 bool PropagateImpulse(PPCContext& ctx, uint8_t* base) {
   static Tally tally{"impulse"};
   if (!On(REXCVAR_GET(gtav_nr_physics_impulse))) return false;
+  if (REXCVAR_GET(gtav_nr_physics_impulse_time)) [[unlikely]] return TimeImpulse(ctx, base);
   if (Due()) [[unlikely]] return CheckImpulse(tally, ctx, base);
   return PropagateThrough(ctx, base);
 }
