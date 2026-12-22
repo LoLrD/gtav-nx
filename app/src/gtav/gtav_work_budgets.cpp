@@ -11,6 +11,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 
 REXCVAR_DEFINE_INT32(gtav_ped_full_updates, 0, "GTAV",
@@ -55,6 +56,10 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kPedUpdateLimit = 0x8390D2E0u;
 constexpr uint32_t kPedCount = 0x83AAECB4u;
+constexpr uint32_t kPedRecords = kPedCount - 4u;
+constexpr uint32_t kPedRecordSize = 16;
+constexpr uint32_t kPedRecordRange = 12;
+constexpr uint32_t kPedStep = 3117;
 constexpr uint32_t kPedUpdateLevels = 0x8390D2BCu;
 constexpr uint32_t kVehicleCount = 0x83BA7BCCu;
 constexpr uint32_t kVehicleBudgets[3] = {0x83BA7BD0u, 0x83BA7BD4u, 0x83BA7BD8u};
@@ -111,9 +116,43 @@ struct Average {
   double Mean() const { return n ? double(sum) / double(n) : 0.0; }
 };
 
+struct PedSteps {
+  static constexpr float kBands[3] = {10.0f, 25.0f, 45.0f};
+  uint64_t frames = 0;
+  uint64_t people[4] = {};
+  double updates[4] = {};
+
+  void Add(const uint8_t* base) {
+    ++frames;
+    const uint32_t records = Load32(base, kPedRecords);
+    const uint32_t count = uint32_t(base[kPedCount]) << 8 | base[kPedCount + 1];
+    for (uint32_t i = 0; i < count; ++i) {
+      const uint32_t record = records + i * kPedRecordSize;
+      const uint32_t ped = Load32(base, record);
+      if (!ped) continue;
+      const float metres = std::sqrt(std::bit_cast<float>(Load32(base, record + kPedRecordRange)));
+      int band = 0;
+      while (band < 3 && metres >= kBands[band]) ++band;
+      ++people[band];
+      updates[band] += 1.0 / std::max(1u, uint32_t(base[ped + kPedStep]) >> 1);
+    }
+  }
+
+  void Report(const uint8_t* base) {
+    const double n = frames ? double(frames) : 1.0;
+    REXLOG_INFO("[people] {} frames: updates a frame {:.2f} (the game spreads them down to {:.0f}); people nearer than 10 m {:.1f}, "
+                "25 m {:.1f}, 45 m {:.1f}, farther {:.1f}; their updates a frame {:.2f}, {:.2f}, {:.2f}, {:.2f}",
+                frames, (updates[0] + updates[1] + updates[2] + updates[3]) / n, std::bit_cast<float>(Load32(base, kPedUpdateLimit)),
+                people[0] / n, people[1] / n, people[2] / n, people[3] / n, updates[0] / n, updates[1] / n, updates[2] / n,
+                updates[3] / n);
+    *this = {};
+  }
+};
+
 void Diagnose(const uint8_t* base, Clock::time_point now) {
   static Clock::time_point last{}, report{};
   static Average peds, cars, levels;
+  static PedSteps steps;
   static double playing = 0, loaded = 0, running = 0, reduced = 0;
   static int flags_before = -1;
   const bool p = CutscenePlaying(base), l = CutsceneFlag(base, kCutsceneLoadedFlag),
@@ -130,11 +169,13 @@ void Diagnose(const uint8_t* base, Clock::time_point now) {
   peds.Add(uint32_t(base[kPedCount]) << 8 | base[kPedCount + 1]);
   cars.Add(Load32(base, kVehicleCount));
   levels.Add(Load32(base, kPedUpdateLevels));
+  steps.Add(base);
   const double s = std::chrono::duration<double>(now - report).count();
   if (s < 10.0) return;
   REXLOG_INFO("[scene] {:.1f} s: people {:.1f} (max {}, update rates {:.1f}), cars {:.1f} (max {}), cutscene playing {:.1f} s, loaded "
               "{:.1f} s, running {:.1f} s, reduced draw distance {:.1f} s",
               s, peds.Mean(), peds.max, levels.Mean(), cars.Mean(), cars.max, playing, loaded, running, reduced);
+  steps.Report(base);
   peds = cars = levels = {};
   playing = loaded = running = reduced = 0;
   report = now;

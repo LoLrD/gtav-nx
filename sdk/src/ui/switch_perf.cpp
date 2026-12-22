@@ -180,6 +180,8 @@ struct Slot {
   // Only the profiler thread touches these:
   u32 seen = 0;
   u64 last_ticks = 0;
+  u64 last_core_ticks[4]{};
+  double core_cpu[4]{};
   bool busy = true;
   double cpu = 0.0;
   // sasrt-nx (2026-11-09; port 58, the guest threads' 16 MB host stacks: ~500 MB of heap in SASRT): the deepest the
@@ -211,6 +213,9 @@ struct Sample {
   u8 ea_class;
   u64 tick;  // when it was taken (armGetSystemTick), to separate those from long frames
   u64 ea;
+  u32 lost_ticks;
+  u8 lost_core;
+  u8 taker;
 };
 
 // ssasr-nx (2026-11-27, loads batch M1: L30, the mirror-window census, with L28's L1 sets, L48's heap placement and
@@ -220,6 +225,27 @@ struct Sample {
 // view the game thread's loads go to says whether that is worth anything. So each sample at a load or store decodes the
 // instruction (A64's load/store class) and works out its address from the paused thread's registers.
 bool g_addr_census = false;
+
+constexpr size_t kTakers = 12;
+constexpr u8 kTakerSystem = 0xFE;
+constexpr u8 kTakerUnknown = 0xFF;
+struct Taker {
+  u32 handle = 0;
+  int core = -1;
+  char name[32]{};
+  u64 ticks = 0;
+};
+struct PreemptionCensus {
+  bool on = false;
+  Taker takers[kTakers];
+  size_t count = 0;
+  u32 handle = 0;
+  u64 own = 0;
+  u64 at = 0;
+  u64 core_ticks[4]{};
+  int core = -1;
+  bool in_code = false;
+} g_preemption;
 enum : u8 { kAccNone = 0, kAccLoad = 1, kAccStore = 2, kAccPrefetch = 3 };
 constexpr unsigned kAddrClasses = 12;
 const char* const kAddrClassNames[kAddrClasses] = {
@@ -557,6 +583,62 @@ bool AfterSvc(u64 pc) {
          (InText(pc + 4) && is_svc(*reinterpret_cast<const u32*>(pc)));
 }
 
+u64 ThreadTicks(u32 handle, u64 core) {
+  u64 ticks = 0;
+  return R_SUCCEEDED(svcGetInfo(&ticks, InfoType_ThreadTickCount, handle, core)) ? ticks : 0;
+}
+
+void ReadTakers(u32 heavy) {
+  PreemptionCensus& p = g_preemption;
+  p.count = 0;
+  s32 own_priority = 0;
+  if (!heavy || R_FAILED(svcGetThreadPriority(&own_priority, heavy))) return;
+  for (const Slot& s : g_slots) {
+    const u32 h = s.handle.load();
+    s32 priority = 0, preferred = -1;
+    u64 mask = 0;
+    if (!h || h == heavy || s.cpu < 0.05 || p.count == kTakers) continue;
+    if (R_FAILED(svcGetThreadPriority(&priority, h)) || priority >= own_priority) continue;
+    if (R_FAILED(svcGetThreadCoreMask(&preferred, &mask, h))) continue;
+    Taker& t = p.takers[p.count++];
+    t.handle = h;
+    t.core = mask && (mask & (mask - 1)) == 0 ? __builtin_ctzll(mask) : -1;
+    std::memcpy(t.name, s.name, sizeof(t.name));
+    t.ticks = ThreadTicks(h, UINT64_MAX);
+  }
+}
+
+void NotePreemption(u32 handle, bool in_code, Sample& out) {
+  PreemptionCensus& p = g_preemption;
+  const u64 now = armGetSystemTick(), own = ThreadTicks(handle, UINT64_MAX);
+  u64 best = 0;
+  int core = p.core;
+  for (int c = 0; c < 4; ++c) {
+    const u64 ticks = ThreadTicks(handle, u64(c)), ran = ticks - p.core_ticks[c];
+    p.core_ticks[c] = ticks;
+    if (ran > best) best = ran, core = c;
+  }
+  u64 most = 0;
+  u8 taker = kTakerUnknown;
+  for (size_t k = 0; k < p.count; ++k) {
+    Taker& t = p.takers[k];
+    const u64 ticks = ThreadTicks(t.handle, UINT64_MAX), ran = ticks - t.ticks;
+    t.ticks = ticks;
+    if (ran > most && (t.core < 0 || t.core == core)) most = ran, taker = u8(k);
+  }
+  const u64 elapsed = now - p.at, ran = own - p.own;
+  if (p.handle == handle && p.in_code && in_code && elapsed > ran && elapsed < armGetSystemTickFreq() / 50) {
+    out.lost_ticks = u32(elapsed - ran);
+    out.lost_core = u8(core);
+    out.taker = most * 4 >= out.lost_ticks ? taker : core == RexSwitchSystemCore() ? kTakerSystem : kTakerUnknown;
+  }
+  p.handle = handle;
+  p.own = own;
+  p.at = now;
+  p.core = core;
+  p.in_code = in_code;
+}
+
 struct Count {
   u64 addr;
   u32 n;
@@ -845,6 +927,11 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
     }
     s.cpu = double(ticks - s.last_ticks) * 100.0 / double(elapsed_ticks);
     s.last_ticks = ticks;
+    for (int c = 0; g_preemption.on && c < 4; ++c) {
+      const u64 on_core = ThreadTicks(h, u64(c));
+      s.core_cpu[c] = double(on_core - s.last_core_ticks[c]) * 100.0 / double(elapsed_ticks);
+      s.last_core_ticks[c] = on_core;
+    }
     {  // blur-nx (2026-11-13, M-44): the thread's sleeps and yields in the interval
       const double seconds = double(elapsed_ticks) / double(armGetSystemTickFreq());
       const u64 y = s.yields.load(std::memory_order_relaxed), n = s.sleeps.load(std::memory_order_relaxed);
@@ -1103,6 +1190,27 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
   std::sort(samples.begin(), samples.end(),
             [](const Sample& a, const Sample& b) { return a.slot < b.slot; });
 
+  const auto print_lost = [&](const char* title, const auto& counted) {
+    double by_taker[256]{}, by_core[4]{}, total = 0.0;
+    size_t n = 0;
+    for (const Sample& m : samples) {
+      if (!counted(m)) continue;
+      ++n;
+      if (!m.lost_ticks) continue;
+      const double ms = double(m.lost_ticks) * 1000.0 / double(tick_freq);
+      total += ms;
+      by_taker[m.taker] += ms;
+      by_core[m.lost_core & 3] += ms;
+    }
+    if (!n) return;
+    std::fprintf(f, "== %s: %.0f ms taken from the sampled thread inside its code (%zu samples); by core %.0f %.0f %.0f %.0f |", title,
+                 total, n, by_core[0], by_core[1], by_core[2], by_core[3]);
+    for (size_t k = 0; k < g_preemption.count; ++k)
+      if (by_taker[k] >= 0.5) std::fprintf(f, " %s %.0f,", g_preemption.takers[k].name, by_taker[k]);
+    std::fprintf(f, " system %.0f, not known %.0f ==\n", by_taker[kTakerSystem], by_taker[kTakerUnknown]);
+  };
+  if (g_preemption.on) print_lost("preemption", [](const Sample&) { return true; });
+
   // What each thread was doing during the long frames of this interval.
   {
     const u32 nt = std::min<u32>(g_num_hitches.exchange(0), kMaxHitches);
@@ -1118,6 +1226,7 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
         return it != v.begin() && t <= (it - 1)->end;
       };
       std::fprintf(f, "\n== during the hitches: %u frames over gtav_stacks_hitch_ms (%.0f ms in total) ==\n", nt, ms_total);
+      if (g_preemption.on) print_lost("preemption during the hitches", [&](const Sample& m) { return inside(m.tick); });
       for (size_t i : order) {
         std::vector<u64> pcs;
         std::vector<const Sample*> all;
@@ -1195,6 +1304,9 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
                  static_cast<unsigned long long>(s.stack_deepest.load(std::memory_order_relaxed) >> 10),
                  static_cast<unsigned long long>(g_stack_deepest_all.load(std::memory_order_relaxed) >> 10),
                  s.yields_s, s.sleeps_s, s.sleep_ms, s.long_s);
+    if (g_preemption.on && s.cpu >= 0.05) {
+      std::fprintf(f, "   by core: %.1f%% %.1f%% %.1f%% %.1f%%\n", s.core_cpu[0], s.core_cpu[1], s.core_cpu[2], s.core_cpu[3]);
+    }
 
     auto lo = std::lower_bound(samples.begin(), samples.end(), i,
                                [](const Sample& a, size_t v) { return a.slot < v; });
@@ -1585,6 +1697,10 @@ void ProfilerMain(void*) {
     if (ms >= 1 && ms <= 100) sample_interval_ns = u64(ms) * 1000000ULL;
   }
   const std::string sample_thread = rex::cvar::GetFlagByName("switch_profile_stacks_thread");
+  {
+    const std::string value = rex::cvar::GetFlagByName("switch_profile_preemption");
+    g_preemption.on = sample_stacks && !sample_thread.empty() && (value == "true" || value == "1");
+  }
 
   u64 counters_last[kCounterCount]{};
   for (unsigned i = 0; i < kCounterCount; ++i) {
@@ -1692,6 +1808,10 @@ void ProfilerMain(void*) {
         }
       }
       svcSetThreadActivity(h, ThreadActivity_Runnable);
+      if (g_preemption.on && R_SUCCEEDED(rc) && g_sample_count < kMaxSamples) {
+        Sample& taken = g_samples[g_sample_count - 1];
+        NotePreemption(h, !AfterSvc(taken.pc), taken);
+      }
       break;
     }
 
@@ -1715,6 +1835,7 @@ void ProfilerMain(void*) {
                          R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, system_core, 1ull << system_core));
       svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
       Report(now - report_start, tick_freq, counters_last, kModes[mode_index].name);
+      if (g_preemption.on) ReadTakers(g_preemption.handle);
       if (moved) svcSetThreadCoreMask(CUR_THREAD_HANDLE, report_core, report_mask);
       svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2A);
       if (g_ab_active.load(std::memory_order_relaxed)) {

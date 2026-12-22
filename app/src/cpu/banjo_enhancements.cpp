@@ -235,6 +235,10 @@ REXCVAR_DEFINE_STRING(switch_profile_stacks_thread, "", "Banjo/Enhancements",
                       "Switch: the SDK sampler takes every sample from the threads whose name starts with this (\"Main\"); "
                       "empty: from all in turn. A diagnostic")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(switch_profile_preemption, false, "Banjo/Enhancements",
+                    "Switch: with switch_profile_stacks_thread, rex_profile.log also gets each thread's time by core and the time "
+                    "taken from the sampled thread inside its code, by the thread that took it, a diagnostic")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // ssasr-nx (2026-11-27, loads batch M1: L30 with L28, L48, L78): read by name by the SDK's sampler too.
 REXCVAR_DEFINE_BOOL(switch_profile_addresses, false, "Banjo/Enhancements",
                     "Switch: with switch_profile_stacks, each sample at a load or store also records the address it "
