@@ -1,5 +1,6 @@
 #include "gtav_check_scope.h"
 #include "gtav_guest.h"
+#include "gtav_race.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -35,6 +36,12 @@ REX_EXTERN(sub_83165C00);
 REX_EXTERN(sub_83161530);
 
 #if defined(__aarch64__)
+#define GTAV_R1_HOOK(NAME, HIGH, LOW) \
+  REX_EXTERN(sub_##HIGH##LOW);        \
+  static PPCFunc* const NAME = sub_##HIGH##LOW;
+GTAV_R1_HOOK(kOcclusionHook, 8316, 5CD0)
+#undef GTAV_R1_HOOK
+
 namespace {
 using namespace gtav::guest;
 using gtav::MarkCards;
@@ -648,6 +655,10 @@ bool TryNative833CF8A0(PPCContext& ctx, uint8_t* base) {
 
 bool TryNative83165CD0(PPCContext& ctx, uint8_t* base) {
 #if defined(__aarch64__)
+  if (REXCVAR_GET(gtav_nr_race) && REXCVAR_GET(gtav_nr_83165cd0) && REXCVAR_GET(gtav_native_rewrites)) [[unlikely]] {
+    static Race race{"occlusion", "the copy", Race::kThread};
+    return race.Run(ctx, base, kOcclusionHook, [](PPCContext& c, uint8_t* b) { return Runnable(c, b) && Occlusion(c, b); });
+  }
   if (REXCVAR_GET(gtav_nr_83165cd0) && REXCVAR_GET(gtav_native_rewrites) && Runnable(ctx, base)) [[likely]] {
     if (Sample<0x83165CD0>()) {
       CheckOcclusion(ctx, base);

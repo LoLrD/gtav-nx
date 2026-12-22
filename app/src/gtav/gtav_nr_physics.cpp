@@ -1,6 +1,7 @@
 #include "gtav_nr_physics.h"
 
 #include "gtav_nr_physics_math.h"
+#include "gtav_race.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -26,6 +27,14 @@ REXCVAR_DEFINE_INT32(gtav_nr_physics_check, 0, "GTAV",
                      "(0 = off)");
 
 #if defined(__aarch64__)
+#define GTAV_PHYSICS_HOOK(NAME, HIGH, LOW) \
+  REX_EXTERN(sub_##HIGH##LOW);             \
+  static PPCFunc* const NAME = sub_##HIGH##LOW;
+GTAV_PHYSICS_HOOK(kOctreeNextHook, 833D, 1CF0)
+GTAV_PHYSICS_HOOK(kOctreeFirstHook, 833D, 2A28)
+GTAV_PHYSICS_HOOK(kBoxHook, 833C, 35C8)
+#undef GTAV_PHYSICS_HOOK
+
 namespace gtav::physics {
 namespace {
 
@@ -774,6 +783,10 @@ bool OctreeNext(PPCContext& ctx, uint8_t* base) {
   static Tally tally{"octree next"};
   if (!On(REXCVAR_GET(gtav_nr_physics_octree))) return false;
   if (Due()) [[unlikely]] return CheckCursor(tally, ctx, base, Iterate<false>, kOctreeNext);
+  if (REXCVAR_GET(gtav_nr_race)) [[unlikely]] {
+    static Race race{"octree next", "the copy", Race::kWall};
+    return race.Run(ctx, base, kOctreeNextHook, Iterate<false>);
+  }
   return Iterate<false>(ctx, base);
 }
 
@@ -781,6 +794,10 @@ bool OctreeFirst(PPCContext& ctx, uint8_t* base) {
   static Tally tally{"octree first"};
   if (!On(REXCVAR_GET(gtav_nr_physics_octree))) return false;
   if (Due()) [[unlikely]] return CheckCursor(tally, ctx, base, Iterate<true>, kOctreeFirst);
+  if (REXCVAR_GET(gtav_nr_race)) [[unlikely]] {
+    static Race race{"octree first", "the copy", Race::kWall};
+    return race.Run(ctx, base, kOctreeFirstHook, Iterate<true>);
+  }
   return Iterate<true>(ctx, base);
 }
 
@@ -790,6 +807,10 @@ bool BoxAgainstTree(PPCContext& ctx, uint8_t* base) {
   static Tally tally{"box against tree"};
   if (Due()) [[unlikely]] return CheckBox(tally, ctx, base);
 #endif
+  if (REXCVAR_GET(gtav_nr_race)) [[unlikely]] {
+    static Race race{"box against tree", "the copy", Race::kThread};
+    return race.Run(ctx, base, kBoxHook, SweepBox);
+  }
   return SweepBox(ctx, base);
 }
 

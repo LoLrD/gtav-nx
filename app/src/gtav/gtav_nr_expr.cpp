@@ -1,4 +1,5 @@
 #include "gtav_guest.h"
+#include "gtav_race.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -678,6 +679,10 @@ bool TryNative834260A0(PPCContext& ctx, uint8_t* base) {
     if (CheckNow()) [[unlikely]] {
       Check(ctx, base);
       return true;
+    }
+    if (REXCVAR_GET(gtav_nr_race)) [[unlikely]] {
+      static Race race{"animation expression", "the copy", Race::kThread};
+      return race.Run(ctx, base, sub_834260A0, EvaluateCovered);
     }
     return EvaluateCovered(ctx, base);
   }

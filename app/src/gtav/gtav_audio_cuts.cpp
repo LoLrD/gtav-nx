@@ -1,5 +1,6 @@
 #include "gtav_audio_ahead.h"
 #include "gtav_cutscene.h"
+#include "gtav_race.h"
 
 #include <rex/audio/xma/decoder.h>
 #include <rex/cvar.h>
@@ -104,9 +105,16 @@ std::atomic<uint32_t> g_ab_off{0};
 
 bool AbOff(uint32_t what) { return (g_ab_off.load(std::memory_order_relaxed) & what) != 0; }
 
-bool FilterBatch() { return REXCVAR_GET(gtav_audio_filter_batch) && !AbOff(kAbBatchFilters); }
+struct TickRace {
+  gtav::Race::Side ahead = gtav::Race::kNobody, filters = gtav::Race::kNobody;
+  uint64_t mixed_from = 0;
+} g_tick;
 
-bool Ahead() { return REXCVAR_GET(gtav_audio_ahead) && !AbOff(kAbAhead); }
+bool FilterBatch() {
+  return REXCVAR_GET(gtav_audio_filter_batch) && !AbOff(kAbBatchFilters) && g_tick.filters != gtav::Race::kOld;
+}
+
+bool Ahead() { return REXCVAR_GET(gtav_audio_ahead) && !AbOff(kAbAhead) && g_tick.ahead != gtav::Race::kOld; }
 
 uint32_t L32(const uint8_t* base, uint32_t a) {
   uint32_t v;
@@ -409,8 +417,19 @@ bool GtavAudioFloatAbOff() { return AbOff(kAbFloat); }
 
 REX_EXTERN(__imp__sub_831CDF70);
 REX_HOOK_RAW(sub_831CDF70) {
+  using gtav::Race;
+  const bool race = REXCVAR_GET(gtav_nr_race);
+  g_tick = {};
+  if (race) g_tick = {Race::Turn(1), Race::Turn(), 0};
+  const uint64_t from = race ? Race::Now(Race::kThread) : 0;
   if (Ahead()) gtav::AudioTickStarts(base, ctx.r3.u32);
   __imp__sub_831CDF70(ctx, base);
+  if (!race) return;
+  static Race ahead{"sound memory asked ahead", "without it", Race::kThread};
+  static Race filters{"voice filters", "one by one", Race::kThread};
+  const uint64_t end = Race::Now(Race::kThread);
+  ahead.Keep(g_tick.ahead, end - from, 1);
+  if (g_tick.mixed_from) filters.Keep(g_tick.filters, end - g_tick.mixed_from, 1);
 }
 
 REX_EXTERN(__imp__sub_831C4708);
@@ -427,7 +446,11 @@ REX_HOOK_RAW(sub_831C4708) {
   const uint32_t mixer = ctx.r3.u32;
   __imp__sub_831C4708(ctx, base);
   if (batch) rex::audio::XmaDecoder::WakeDeferred();
-  if (FilterBatch()) FilterMixedVoices(ctx, base, mixer);
+  if (g_tick.filters != gtav::Race::kNobody) g_tick.mixed_from = gtav::Race::Now(gtav::Race::kThread);
+  if (FilterBatch())
+    FilterMixedVoices(ctx, base, mixer);
+  else
+    gtav::ForgetFilteredVoices();
   AddTime(g_ns_sources, start);
 }
 
