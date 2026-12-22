@@ -213,6 +213,11 @@ void MaybeReportMemory() {
                 "{} blocks not placed in it, {} refused for the CPU side's reserve",
                 Mb(r.size), r.blocks, Mb(r.used), Mb(r.peak), Mb(r.freeBytes), r.freeRanges, Mb(r.largestFree),
                 Mb(r.freeBottom), r.growths, r.givebacks, Mb(r.givenBack), r.refused, r.reserveRefused);
+    std::string lowest;
+    for (const plume::Deko3DGpuRegionBlock &b : plume::Deko3DGpuRegionLowest(6))
+      lowest += fmt::format("{}{} {:.1f} MB at {:.0f}", lowest.empty() ? "" : ", ", b.what, Mb(b.size), Mb(b.above));
+    if (!lowest.empty())
+      RGPU_INFO("Memory: the GPU region's lowest blocks (MB above its bottom): {}", lowest);
     // sasrt-nx (2026-11-11, sasrt_target_block_cache_mb)
     plume::Deko3DTargetCacheInfo c;
     plume::Deko3DTargetCacheFigures(c);
@@ -250,9 +255,11 @@ void MaybeReportMemory() {
 #endif
   }
   RGPU_INFO("Memory: GPU: {} render targets {:.0f} MB (x{:.3g} scale), {} textures {:.0f} MB (of "
-            "which {} resolve targets {:.0f} MB), memexport {:.0f} MB",
+            "which {} resolve targets {:.0f} MB), memexport {:.0f} MB; {} resolve copies of another scale {:.0f} MB, {} "
+            "target images held by resolves {:.0f} MB",
             targets, Mb(target_bytes), ResolutionScale().Factor(), textures.textures, Mb(textures.bytes),
-            textures.resolve_targets, Mb(textures.resolve_bytes), Mb(memexport));
+            textures.resolve_targets, Mb(textures.resolve_bytes), Mb(memexport), textures.other_scale,
+            Mb(textures.other_scale_bytes), textures.held, Mb(textures.held_bytes));
   RGPU_INFO("Memory: host: upload rings {:.0f} MB, stream cache {:.0f} MB in a {:.0f} MB pool "
             "({} streams, {} index ranges), memexport readback {:.0f} MB, command buffers "
             "{:.0f} MB in {} ({} live) + {:.0f} MB in {} spare, shader cache {:.0f} MB, "

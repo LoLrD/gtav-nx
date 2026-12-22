@@ -36,6 +36,7 @@
 #include <functional>
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/graphics_options.h"
+#include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/backend/video.h"
 #include <rex/cvar.h>
 #if defined(PLUME_DEKO3D)
@@ -2102,6 +2103,7 @@ bool ConvertibleResolveFormat(plume::RenderFormat f) {
 std::atomic<uint64_t> g_rt_made[8];
 std::atomic<uint64_t> g_resolve_scale_swaps{0};
 std::unordered_map<u32, std::unique_ptr<HostTexture>> g_resolve_other_scale;
+uint32_t g_resolve_mode = 0;
 std::atomic<uint64_t> g_rt_released_memory{0}, g_rt_released_idle{0}, g_rt_released_cold{0};
 void CountRtRelease(const HostTexture *t, std::atomic<uint64_t> &n) {
   if (t && t->render_target)
@@ -2311,6 +2313,11 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
     if (why)
       g_rt_made[why].fetch_add(1, std::memory_order_relaxed);
   }
+  if (slot && !keep_other_format && !depth && slot->render_target && slot->scale != scale &&
+      slot->resolve_mode != g_resolve_mode) {
+    Retire(*slot);
+    slot.reset();
+  }
   if (slot && !keep_other_format && !depth && slot->render_target && slot->texture && slot->scale != scale &&
       slot->host_format == format && std::memcmp(slot->desc, desc, sizeof(desc)) == 0 &&
       slot->dimension == TextureDimension::Tex2D && !slot->stacked) {
@@ -2403,6 +2410,7 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
   NoteResolvedTextureVa(texture_va);  // port 618 (f3_resolve_lock_readback; nothing while it is off)
   slot->uploaded = true;
   slot->used_frame = g_frame;
+  slot->resolve_mode = g_resolve_mode;
   HostTexture *&entry = g_resolve_targets[fetch.BasePage()];
   if (entry != slot.get()) {
     static const bool keep_previous = REXCVAR_GET(sasrt_resolve_alias_previous);
@@ -3443,6 +3451,15 @@ uint32_t CubeTwinSlotLocked(uint32_t index_word, const TextureFetch &fetch) {
     t.cube_twin_content = content;
   }
   return t.cube_twin->slot;
+}
+
+void ReleaseResolveCopiesOfOldModeLocked() {
+  ++g_resolve_mode;
+  for (auto &[va, other] : g_resolve_other_scale) {
+    if (other)
+      Retire(*other);
+  }
+  g_resolve_other_scale.clear();
 }
 
 void ReleaseHostTextureLocked(u32 texture_va) {
@@ -4577,6 +4594,17 @@ TextureMemory TextureMemoryLocked() {
       ++usage.resolve_targets;
       usage.resolve_bytes += bytes;
     }
+    if (const DepthImage *held = t->held.get(); held && held->texture) {
+      ++usage.held;
+      usage.held_bytes += uint64_t(held->host_width) * held->host_height * plume::RenderFormatSize(held->format) *
+                          uint32_t(held->samples);
+    }
+  }
+  for (const auto &[va, t] : g_resolve_other_scale) {
+    if (!t || !t->texture)
+      continue;
+    ++usage.other_scale;
+    usage.other_scale_bytes += HostTextureBytes(*t);
   }
   return usage;
 }
