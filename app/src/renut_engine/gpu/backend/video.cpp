@@ -2165,16 +2165,14 @@ size_t Video::DropTexturePoolLocked() {
   return n;
 }
 
-bool Video::FreeRetiredNowLocked() {
+void Video::FreeRetiredNowLocked() {
   auto &s = State();
-  if (s.list_open || s.kick_lists_used[s.frame])
-    return false;
+  detail::SubmitAndWaitLocked(s);
   detail::WaitStagedKicksLocked();
   detail::WaitAllSubmitted(s);
   detail::FreeRetiredImagesLocked(s, s.frame);
   detail::FreeRetiredTextureSlotsLocked(s, s.frame);
   DropTexturePoolLocked();
-  return true;
 }
 
 std::string Video::TexturePoolReportLocked() {

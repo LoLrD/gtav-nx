@@ -729,25 +729,22 @@ void ReleaseSetsAtModeChangeLocked() {
     RetireTarget(*surface);
     ++count;
   }
-  const bool freed = Video::FreeRetiredNowLocked();
+  Video::FreeRetiredNowLocked();
 #if defined(PLUME_DEKO3D)
-  const uint64_t given = freed ? plume::Deko3DFreeRetiredNow() : 0;
+  const uint64_t given = plume::Deko3DFreeRetiredNow();
   plume::Deko3DGpuRegionInfo after{};
   plume::Deko3DGpuRegionFigures(after);
-  RGPU_INFO("[renut] {} mode: {} render targets of other scales released ({:.1f} MB), {}; the GPU region {} -> {} MB "
+  RGPU_INFO("[renut] {} mode: {} render targets of other scales released ({:.1f} MB), freed before the new set (frames "
+            "in flight waited for, the target block cache and the pools emptied); the GPU region {} -> {} MB "
             "({} -> {} MB free, the bottom {} -> {} MB), {} MB of it given back; the heap's room {} -> {} MB "
             "(gtav_renut_mode_change_release)",
             docked ? "docked" : "handheld", count, double(bytes) / 1048576.0,
-            freed ? "freed before the new set (frames in flight waited for, the target block cache and the pools "
-                    "emptied)"
-                  : "left to their frame (draws recorded already)",
             before.size >> 20, after.size >> 20, before.freeBytes >> 20, after.freeBytes >> 20, before.freeBottom >> 20,
             after.freeBottom >> 20, given >> 20, room_before >> 20, plume::Deko3DHeapRoomBytes() >> 20);
 #else
-  RGPU_INFO("[renut] {} mode: {} render targets of other scales released ({:.1f} MB), {} (gtav_renut_mode_change_release)",
-            docked ? "docked" : "handheld", count, double(bytes) / 1048576.0,
-            freed ? "freed before the new set (frames in flight waited for, the texture pool emptied)"
-                  : "left to their frame (draws recorded already)");
+  RGPU_INFO("[renut] {} mode: {} render targets of other scales released ({:.1f} MB), freed before the new set (frames "
+            "in flight waited for, the texture pool emptied) (gtav_renut_mode_change_release)",
+            docked ? "docked" : "handheld", count, double(bytes) / 1048576.0);
 #endif
 }
 
