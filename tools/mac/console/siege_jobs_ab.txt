@@ -13,7 +13,6 @@ set gtav_engine_sounds_percent 40
 set gtav_audio_silence_db -30
 set gtav_audio_controller_ms 33
 set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
 wait 3
 tp 229.5 -980.5 29.5 352
 wait 3
@@ -55,12 +54,7 @@ repair
 wait 5
 census
 wait 5
-repair
-wait 5
-census
-wait 5
 set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
 mark q01_off
 repair
 wait 5
@@ -76,7 +70,6 @@ census
 wait 5
 mark q01_off_end
 set gtav_thread_job_priority 57
-set gtav_nr_833cf8a0 false
 mark q02_jobs
 repair
 wait 5
@@ -92,7 +85,6 @@ census
 wait 5
 mark q02_jobs_end
 set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
 mark q03_off
 repair
 wait 5
@@ -107,24 +99,22 @@ wait 5
 census
 wait 5
 mark q03_off_end
+set gtav_thread_job_priority 57
+mark q04_jobs
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q04_jobs_end
 set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 true
-mark q04_iter
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-mark q04_iter_end
-set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
 mark q05_off
 repair
 wait 5
@@ -140,7 +130,6 @@ census
 wait 5
 mark q05_off_end
 set gtav_thread_job_priority 57
-set gtav_nr_833cf8a0 false
 mark q06_jobs
 repair
 wait 5
@@ -156,7 +145,6 @@ census
 wait 5
 mark q06_jobs_end
 set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
 mark q07_off
 repair
 wait 5
@@ -171,24 +159,22 @@ wait 5
 census
 wait 5
 mark q07_off_end
+set gtav_thread_job_priority 57
+mark q08_jobs
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q08_jobs_end
 set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 true
-mark q08_iter
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-mark q08_iter_end
-set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
 mark q09_off
 repair
 wait 5
@@ -204,7 +190,6 @@ census
 wait 5
 mark q09_off_end
 set gtav_thread_job_priority 57
-set gtav_nr_833cf8a0 false
 mark q10_jobs
 repair
 wait 5
@@ -220,7 +205,6 @@ census
 wait 5
 mark q10_jobs_end
 set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
 mark q11_off
 repair
 wait 5
@@ -236,102 +220,5 @@ census
 wait 5
 mark q11_off_end
 set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 true
-mark q12_iter
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-mark q12_iter_end
-set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
-mark q13_off
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-mark q13_off_end
-set gtav_thread_job_priority 57
-set gtav_nr_833cf8a0 false
-mark q14_jobs
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-mark q14_jobs_end
-set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
-mark q15_off
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-mark q15_off_end
-set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 true
-mark q16_iter
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-mark q16_iter_end
-set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
-mark q17_off
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-repair
-wait 5
-census
-wait 5
-mark q17_off_end
-set gtav_thread_job_priority 58
-set gtav_nr_833cf8a0 false
 census
 quit
