@@ -26225,7 +26225,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     // a heavy GPU (more draws in a row without a lookup between them). Now the reuse needs them the same too (every
     // sasrt_words item goes through here). Console check: SASRT's run octo_fix38, the octopus right in all ten shots.
     uint32_t sasrt_words[sizeof(PipelineKey::sasrt_words) / 4] = {};  // ssasr-nx (2026-11-30): 28 since list version 8
-    uint32_t fetch_pad = 0, reserved = 0, point_sprite = 0;
+    uint32_t fetch_pad = 0, reserved = 0, point_sprite = 0, sample_mask = 0;
   };
   static PipelineReuse preuse;
   plume::RenderPipeline *pipeline = nullptr;
@@ -26235,7 +26235,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // banjo_renut_chain_reuse_verify difference in 7 minutes; the same pixels, the generic pipeline reads the bools).
   const uint64_t prebuild_epoch = PrebuildEpochLocked();
   const bool same_draw_words = preuse.fetch_pad == key.fetch_pad && preuse.reserved == key.reserved &&
-                               preuse.point_sprite == key.point_sprite &&
+                               preuse.point_sprite == key.point_sprite && preuse.sample_mask == key.sample_mask &&
                                SameBytes<sizeof(key.sasrt_words)>(preuse.sasrt_words, key.sasrt_words);
   if (reused && preuse.pipeline && preuse.seq + 1 == hint.seq && preuse.lookups == PipelineLookupsLocked() &&
       preuse.epoch == prebuild_epoch && same_draw_words) {
@@ -26265,6 +26265,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     preuse.fetch_pad = key.fetch_pad;
     preuse.reserved = key.reserved;
     preuse.point_sprite = key.point_sprite;
+    preuse.sample_mask = key.sample_mask;
   }
   // banjo-nx (2026-10-23, render-thread round): the pipeline's lines setPipeline and the refresh read, fetched while
   // the targets are bound.
