@@ -5,7 +5,8 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / 'app'
 MAC_ONLY = {'renut_resolution': '480p'}
-KEPT = {'renut_gpu_backend', 'log_level', 'log_file', 'log_file_writer', 'log_max_files', 'banjo_stall_watch_seconds'}
+KEPT = {'renut_gpu_backend', 'log_level', 'log_file', 'log_file_writer', 'log_max_files', 'banjo_stall_watch_seconds',
+        'banjo_hot_guard_calls', 'banjo_hot_guard_period'}
 
 
 def text(value):
