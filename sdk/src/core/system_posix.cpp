@@ -7,8 +7,13 @@
  */
 
 #include <cstdio>
+#include <string>
 
 #include <rex/system.h>
+
+#if defined(__SWITCH__)
+#include <switch.h>
+#endif
 
 namespace rex {
 
@@ -28,6 +33,12 @@ void ShowSimpleMessageBox(SimpleMessageBoxType type, std::string_view message) {
   }
   std::fprintf(stderr, "[%s] %.*s\n", level, static_cast<int>(message.size()), message.data());
   std::fflush(stderr);
+#if defined(__SWITCH__)
+  if (type != SimpleMessageBoxType::Error) return;
+  const std::string text(message);
+  ErrorApplicationConfig error;
+  if (R_SUCCEEDED(errorApplicationCreate(&error, text.c_str(), nullptr))) errorApplicationShow(&error);
+#endif
 }
 
 }  // namespace rex
