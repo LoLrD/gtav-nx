@@ -314,8 +314,7 @@ plume::RenderPipeline *FxaaFullPipelineLocked(plume::RenderFormat format) {
 }
 
 bool FxaaAfterPs(uint64_t ps_hash) {
-  return banjo::renut_gpu::FxaaOn() && !banjo::renut_gpu::GtavNativeFxaaOn() && !g_fxaa.failed &&
-         (CompositePs(ps_hash) || SmaaOnlyCompositePs(ps_hash));
+  return banjo::renut_gpu::FxaaOn() && !g_fxaa.failed && (CompositePs(ps_hash) || SmaaOnlyCompositePs(ps_hash));
 }
 
 bool FxaaRunLocked(HostSurface *surface, bool into_texture, uint32_t *slot) {

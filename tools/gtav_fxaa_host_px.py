@@ -5,6 +5,10 @@ import re
 
 DEFINE = '#define rcpFrame g_C(190)\n'
 DEFINE_HOST = '#define rcpFrame (g_C(190) / g_ResolutionScale)\n'
+BYPASS = ('#ifdef __spirv__\n[[vk::constant_id(930)]] const uint g_gtavNoFxaa = 0;\n#else\n'
+          'static const uint g_gtavNoFxaa = 0;\n#endif\n')
+NO_EDGE = '\tp0 = r5.x != 0.0;\n'
+NO_EDGE_OR_BYPASS = '\tp0 = or(g_gtavNoFxaa != 0, r5.x != 0.0);\n'
 CORNER_RE = re.compile(r'(tfetch2DLevel\(BackBufferSampler_Texture2DDescriptorIndex, BackBufferSampler_SamplerDescriptorIndex, '
                        r'r\d+\.xy, )(float2\((-?0\.5), (-?0\.5)\))(, 0\.0\)\.w;)')
 SHADERS = 2
@@ -17,11 +21,14 @@ def rewrite(text):
     text, corners = CORNER_RE.subn(lambda m: f'{m.group(1)}{m.group(2)} / g_ResolutionScale{m.group(5)}', text)
     if corners != CORNERS:
         raise SystemExit(f'gtav_fxaa_host_px: {corners} corner fetches, not {CORNERS}')
-    return text.replace(DEFINE, DEFINE_HOST), 1
+    if text.count(NO_EDGE) != 1:
+        raise SystemExit(f'gtav_fxaa_host_px: {text.count(NO_EDGE)} edge tests, not 1')
+    return text.replace(DEFINE, DEFINE_HOST + BYPASS).replace(NO_EDGE, NO_EDGE_OR_BYPASS), 1
 
 
 def main():
-    ap = argparse.ArgumentParser(description="GTA V: the FXAA pass's texel steps in host pixels")
+    ap = argparse.ArgumentParser(description="GTA V: the FXAA pass's texel steps in host pixels, and constant 930, "
+                                             "with which the pass finds no edge and returns its centre sample")
     ap.add_argument('folder')
     folder = ap.parse_args().folder
     shaders = []

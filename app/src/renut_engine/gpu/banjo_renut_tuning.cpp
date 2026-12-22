@@ -573,16 +573,12 @@ REXCVAR_DEFINE_BOOL(renut_fxaa_fused, false, "Renut",
 REXCVAR_DEFINE_BOOL(renut_smaa_fused, false, "Renut",
                     "SMAA with the bilinear upscale after it: its blend in the upscale's pass (no blend pass, no colour "
                     "copy; slower on the console: 2.91 ms against 2.57). false: separate passes");
-REXCVAR_DEFINE_STRING(renut_aa_handheld, "", "Renut",
-                      "Handheld mode's anti-aliasing of the game's 3D image: Off, SMAA or FXAA (cheaper than SMAA). "
-                      "Unset: SMAA as banjo_renut_smaa_handheld (or banjo_renut_smaa) says. Applied at once");
-REXCVAR_DEFINE_STRING(renut_aa_docked, "", "Renut",
-                      "TV mode's (docked) anti-aliasing of the game's 3D image: Off, SMAA or FXAA (cheaper than SMAA). "
-                      "Unset: SMAA as banjo_renut_smaa_docked (or banjo_renut_smaa) says. Applied at once");
-REXCVAR_DEFINE_BOOL(gtav_native_fxaa, false, "GTAV/Graphics",
-                    "Use GTA V's native Xbox 360 FXAA shader (constant 930 = 0) instead of Renut's host FXAA pass when "
-                    "anti-aliasing is set to FXAA. Avoids double-FXAA; read at start")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_STRING(renut_aa_handheld, "FXAA", "Renut",
+                      "Handheld mode's anti-aliasing of the game's 3D image: Off, FXAA (the game's own pass, as on the "
+                      "Xbox 360) or SMAA. Applied at once");
+REXCVAR_DEFINE_STRING(renut_aa_docked, "FXAA", "Renut",
+                      "TV mode's (docked) anti-aliasing of the game's 3D image: Off, FXAA (the game's own pass, as on "
+                      "the Xbox 360) or SMAA. Applied at once");
 REXCVAR_DEFINE_INT32(banjo_renut_diag_smaa_compare_s, 0, "Banjo/Diagnostics",
                      "banjo_renut_smaa comparison pictures (2026-10-21): every N seconds the same frame's 3D image "
                      "before and after SMAA (the HUD not drawn yet) as capturas/smaa_NNN_off.tga and _on.tga next to "
@@ -2526,9 +2522,7 @@ static bool SameText(const std::string &a, const char *b) {
 }
 static int32_t AaModeNow(bool docked) {
   const std::string v = docked ? REXCVAR_GET(renut_aa_docked) : REXCVAR_GET(renut_aa_handheld);
-  if (v.empty())
-    return SmaaKeyFor(docked) ? kAaSmaa : kAaOff;
-  return SameText(v, "SMAA") ? kAaSmaa : SameText(v, "FXAA") ? kAaFxaa : kAaOff;
+  return SameText(v, "SMAA") ? kAaSmaa : SameText(v, "FXAA") ? kAaGameFxaa : kAaOff;
 }
 void NoteConsoleMode(bool docked) {
   g_mode_docked.store(docked ? 1 : 0, std::memory_order_relaxed);
@@ -2612,10 +2606,6 @@ int32_t AaMode() {
   return m >= 0 ? m : AaModeNow(ConsoleModeDocked());
 }
 bool FxaaOn() { return AaMode() == kAaFxaa; }
-bool GtavNativeFxaaOn() {
-  static const bool on = REXCVAR_GET(gtav_native_fxaa);
-  return on;
-}
 bool FxaaFusedOn() {
   if (UpscaleFilter() != 0)
     return false;  // (the bilinear upscale only)

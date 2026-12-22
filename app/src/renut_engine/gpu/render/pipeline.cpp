@@ -121,10 +121,10 @@ struct CachedPipeline {
 
 // Render thread (State().mutex).
 std::unordered_map<uint64_t, std::vector<CachedPipeline>> g_pipelines;
-// GTA V's native FXAA shaders switch constant 930 live with AaMode() (Off/SMAA bypass; FXAA bypasses unless
-// gtav_native_fxaa is true). Kept separate from g_pipelines/g_last_pipeline/g_pipeline_memo so PipelineKey stays
-// unchanged and toggling AA takes effect on the next frame.
-std::unordered_map<uint64_t, std::vector<CachedPipeline>> g_gtav_fxaa_pipelines[2];
+// GTA V's native FXAA shaders with constant 930, a plain copy: drawn whenever AaMode() is not the game's FXAA. Kept
+// separate from g_pipelines/g_last_pipeline/g_pipeline_memo so PipelineKey stays unchanged and toggling AA takes effect
+// on the next frame.
+std::unordered_map<uint64_t, std::vector<CachedPipeline>> g_gtav_fxaa_bypass_pipelines;
 // The last lookup's: most draws use the pipeline the draw before them did,
 // which a compare of the key finds without hashing it.
 PipelineKey g_last_key{};
@@ -348,7 +348,8 @@ inline bool VertexShaderWritesNoClip(const PipelineKey &key) {
 }
 
 // Any thread: reads only what device creation set up.
-std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const PipelineInputs &inputs) {
+std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const PipelineInputs &inputs,
+                                             bool gtav_fxaa_bypass = false) {
   // banjo-nx (a test, banjo_renut_diag_build_delay_ms): console-slow compiles on the PC.
   if (const int delay = banjo::renut_gpu::DiagBuildDelayMs())
     std::this_thread::sleep_for(std::chrono::milliseconds(delay));
@@ -511,15 +512,9 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // sasrt-nx (2026-11-08, sasrt_smaa_replaces_fxaa, the user's request): the game's FXAA pass as a copy of its centre
   // sample (constant 930, tools/deko3d_glsl_opt.py pass nofxaa); banjo-nx's SMAA runs on its target after it
   // (banjo_renut_smaa with banjo_renut_smaa_after_ps 6C215354C35798B8, sasrt_switch.toml).
-  // gtav-nx: bypass GTA V's two native FXAA shaders whenever AA is Off, SMAA, or Renut FXAA (live via AaMode()).
-  if (key.pixel_shader) {
-    const uint64_t ps_hash = static_cast<const ShaderCacheEntry *>(key.pixel_shader)->hash;
-    const bool gtav_fxaa_bypass =
-        (ps_hash == kGtavFxaaPs0 || ps_hash == kGtavFxaaPs1) &&
-        (banjo::renut_gpu::AaMode() != banjo::renut_gpu::kAaFxaa || !banjo::renut_gpu::GtavNativeFxaaOn());
-    if ((SasrtSmaaReplacesFxaa() && ps_hash == 0x6C215354C35798B8ull) || gtav_fxaa_bypass)
-      spec[spec_count++] = plume::RenderSpecConstant(930, 1);
-  }
+  if (gtav_fxaa_bypass || (key.pixel_shader && SasrtSmaaReplacesFxaa() &&
+                           static_cast<const ShaderCacheEntry *>(key.pixel_shader)->hash == 0x6C215354C35798B8ull))
+    spec[spec_count++] = plume::RenderSpecConstant(930, 1);
   // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec; the second GPU round): a draw without a user clip plane (key bit 3
   // clear): the vertex shader without its clip distance (constant 929 = 0, pass clipspec); plume_deko3d sets the clip slot
   // off for the pipeline (Deko3DGraphicsPipeline::noUserClip).
@@ -1812,22 +1807,19 @@ plume::RenderPipeline *GetPipelineLocked(const PipelineKey &key, const PipelineI
   g_last_lookup_provisional = false;
   if (g_last_pipeline && KeyEqual(g_last_key, key))
     return g_last_pipeline;  // (a built one: g_last_* name built pipelines only)
-  if (IsGtavFxaaPs(key.pixel_shader)) [[unlikely]] {
-    const uint32_t bypass =
-        (banjo::renut_gpu::AaMode() != banjo::renut_gpu::kAaFxaa || !banjo::renut_gpu::GtavNativeFxaaOn()) ? 1u : 0u;
-    const uint64_t hash = HashKey(key);
-    auto &bucket = g_gtav_fxaa_pipelines[bypass][hash];
+  if (banjo::renut_gpu::AaMode() != banjo::renut_gpu::kAaGameFxaa && IsGtavFxaaPs(key.pixel_shader)) [[unlikely]] {
+    auto &bucket = g_gtav_fxaa_bypass_pipelines[HashKey(key)];
     for (auto &cached : bucket) {
       if (KeyEqual(cached.key, key))
         return cached.pipeline.get();
     }
-    std::unique_ptr<plume::RenderPipeline> built = Build(key, inputs);
+    std::unique_ptr<plume::RenderPipeline> built = Build(key, inputs, true);
     if (!built)
       return nullptr;
     plume::RenderPipeline *result = built.get();
     bucket.push_back({key, std::move(built)});
-    RGPU_INFO("[gtav] FXAA shader {:016X} pipeline built (nofxaa={})",
-              static_cast<const ShaderCacheEntry *>(key.pixel_shader)->hash, bypass);
+    RGPU_INFO("[gtav] FXAA shader {:016X} pipeline built as a copy",
+              static_cast<const ShaderCacheEntry *>(key.pixel_shader)->hash);
     return result;
   }
   const bool memo_on = banjo::renut_gpu::PipelineMemoOn();

@@ -3442,10 +3442,8 @@ def pass_expfmt(text):
 # pass: nofxaa — sasrt-nx (2026-11-08, sasrt_smaa_replaces_fxaa, the user's request): the game's FXAA pass (pixel shader
 # 6C215354C35798B8, 1152x544, between the composite and the final 1280x720 pass) as a copy of its centre sample under
 # constant 930 (0 by default: FXAA as before); banjo-nx's SMAA then runs on its target (banjo_renut_smaa_after_ps).
-# gtav-nx: also covers GTA V's two native Xbox 360 FXAA pixel shaders (040C1B12B017260A, 4C26D99693228D0F) so Off
-# truly disables AA, SMAA runs without game FXAA pre-blur, and FXAA avoids double-FXAA.
 
-NOFXAA_PS = {'6C215354C35798B8', '040C1B12B017260A', '4C26D99693228D0F'}
+NOFXAA_PS = {'6C215354C35798B8'}
 NOFXAA_DECL = ('#ifndef SPIRV_CROSS_CONSTANT_ID_930\n#define SPIRV_CROSS_CONSTANT_ID_930 0u\n#endif\n'
                'const uint g_sasrtNoFxaa = SPIRV_CROSS_CONSTANT_ID_930;\n')
 NOFXAA_OUT = '    vec4 _1234 = mix(_1230, _1231, bvec4(!_509));'
@@ -3457,48 +3455,26 @@ NOFXAA_OUT = '    vec4 _1234 = mix(_1230, _1231, bvec4(!_509));'
 # to the first textureLod of texture b0 at TEXCOORD0 in its else (the fetch without its sign / exponent code); the
 # result: the one `vec4 _N = mix(_A, _B, bvec4(!_C));`.
 NOFXAA_OUT_RE = re.compile(r'^    vec4 (_\d+) = mix\((_\d+), (_\d+), bvec4\(!(_\d+)\)\);$', re.M)
-# GTA V's 9-tap Xbox 360 FXAA ends with a nested select between the edge blends and the unblended centre/range value.
-NOFXAA_GTAV_OUT_RE = re.compile(
-    r'^    vec4 (_\d+) = mix\((_\d+), mix\((_\d+), mix\((_\d+), mix\((_\d+), \3, '
-    r'greaterThan\((_\d+)\.xxxx, vec4\(0\.0\)\)\), (_\d+)\), '
-    r'greaterThan\(\6\.yyyy, vec4\(0\.0\)\)\), \7\);$',
-    re.M,
-)
-# Earlier passes can leave the first fetch on the opening brace line of main() (`{    vec4 _N = ...`).
-NOFXAA_FETCH_RE = re.compile(
-    r'(?:^|\{)\s+vec4 (_\d+) = (?:textureLod\(dk_tex_b0, DK_IN_in_var_TEXCOORD0\.xy, 0\.0\)'
-    r'|texture\(dk_tex_b0, DK_IN_in_var_TEXCOORD0\.xy\));$',
-    re.M,
-)
+NOFXAA_FETCH_RE = re.compile(r'^    vec4 (_\d+) = (?:textureLod\(dk_tex_b0, DK_IN_in_var_TEXCOORD0\.xy, 0\.0\)|texture\(dk_tex_b0, DK_IN_in_var_TEXCOORD0\.xy\));$', re.M)
 
 
 def pass_nofxaa(text, name=None):
     """FXAA 360's result is its centre sample (the first fetch with its sign / exponent code) where it finds no edge,
     the blend of its edge samples where it does; with 930 = 1 the result is the centre sample everywhere, and uam
-    drops the edge search. Only for the shaders it was read from."""
+    drops the edge search. Only for the shader it was read from."""
     if not name or name.upper() not in NOFXAA_PS or 'g_sasrtNoFxaa' in text:
         return text
-    sasrt_outs = NOFXAA_OUT_RE.findall(text)
-    gtav_outs = NOFXAA_GTAV_OUT_RE.findall(text)
+    outs = NOFXAA_OUT_RE.findall(text)
     fetch = NOFXAA_FETCH_RE.search(text)
-    if not fetch:
+    if len(outs) != 1 or not fetch:
         return text
     centre = re.search(r'^\s+(_\d+) = ' + re.escape(fetch.group(1)) + r';$', text, re.M)
     if not centre or ('vec4 ' + centre.group(1) + ';') not in text:
         return text
-    if len(sasrt_outs) == 1 and not gtav_outs:
-        out, a, b, c = sasrt_outs[0]
-        line = f'    vec4 {out} = mix({a}, {b}, bvec4(!{c}));'
-        new = f'    vec4 {out} = (g_sasrtNoFxaa != 0u) ? {centre.group(1)} : mix({a}, {b}, bvec4(!{c}));'
-    elif len(gtav_outs) == 1 and not sasrt_outs:
-        m = NOFXAA_GTAV_OUT_RE.search(text)
-        out = m.group(1)
-        line = m.group(0)
-        rhs = line.split(' = ', 1)[1][:-1]
-        new = f'    vec4 {out} = (g_sasrtNoFxaa != 0u) ? {centre.group(1)} : {rhs};'
-    else:
-        return text
-    text = text.replace(line, new, 1)
+    out, a, b, c = outs[0]
+    line = f'    vec4 {out} = mix({a}, {b}, bvec4(!{c}));'
+    new = f'    vec4 {out} = (g_sasrtNoFxaa != 0u) ? {centre.group(1)} : mix({a}, {b}, bvec4(!{c}));'
+    text = text.replace(line, new)
     return insert_before_main(text, NOFXAA_DECL)
 
 
