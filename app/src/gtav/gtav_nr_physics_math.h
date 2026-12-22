@@ -51,6 +51,8 @@ inline V Fnms(V a, V b, V c) {
 #endif
 }
 
+inline V Nmsub(V a, V b, V c) { return vnegq_f32(Fma(a, b, vnegq_f32(c))); }
+
 inline V Reciprocal(V x) {
 #if defined(REX_VMX_FAST_ESTIMATES)
   V e = vrecpeq_f32(x);
