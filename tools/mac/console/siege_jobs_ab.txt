@@ -1,0 +1,224 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_silence_db -30
+set gtav_audio_controller_ms 33
+set gtav_thread_job_priority 58
+wait 3
+tp 229.5 -980.5 29.5 352
+wait 3
+cam 0 0
+wait 15
+settle 30
+vehicle SULTAN
+wait 2
+nodrag
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+cam 0 0
+census
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+set gtav_thread_job_priority 58
+mark q01_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q01_off_end
+set gtav_thread_job_priority 57
+mark q02_jobs
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q02_jobs_end
+set gtav_thread_job_priority 58
+mark q03_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q03_off_end
+set gtav_thread_job_priority 57
+mark q04_jobs
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q04_jobs_end
+set gtav_thread_job_priority 58
+mark q05_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q05_off_end
+set gtav_thread_job_priority 57
+mark q06_jobs
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q06_jobs_end
+set gtav_thread_job_priority 58
+mark q07_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q07_off_end
+set gtav_thread_job_priority 57
+mark q08_jobs
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q08_jobs_end
+set gtav_thread_job_priority 58
+mark q09_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q09_off_end
+set gtav_thread_job_priority 57
+mark q10_jobs
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q10_jobs_end
+set gtav_thread_job_priority 58
+mark q11_off
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+repair
+wait 5
+census
+wait 5
+mark q11_off_end
+set gtav_thread_job_priority 58
+census
+quit

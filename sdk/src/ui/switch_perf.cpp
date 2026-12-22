@@ -41,7 +41,6 @@
 
 #include <rex/sys_counters.h>  // game-code batch 4, idea 260
 #include <rex/thread/semaphore_word.h>
-#include <rex/thread/wait_spin.h>
 #include <rex/perf/report_interval.h>  // port 792
 #include <algorithm>
 #include <atomic>
@@ -156,7 +155,7 @@ constexpr u64 kStartDelayNs = 8000000000ULL;
 constexpr size_t kMaxSamples = 1 << 15;
 constexpr size_t kFrames = 10;
 // 0-32 renderer/audio counters (see RexSwitchPerfAdd); 40-55 host-runtime overhead (include/rex/sys_counters.h).
-constexpr unsigned kCounterCount = rex::thread::kSpinCounterEnd;
+constexpr unsigned kCounterCount = 96;
 }  // namespace
 extern "C" const char* RexAppBuildStamp(void);  // port 193: switch_crash_hooks.c (weak), app/src/build_stamp.cpp
 extern "C" void RexReadCensusDump(FILE* f);  // kanelynch-nx: exception_handler_switch.cpp
@@ -1078,13 +1077,6 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
                delta(rex::thread::kSemReleaseLocked) / seconds, delta(rex::thread::kSemReleaseBlocked) / seconds,
                delta(rex::thread::kSemReleaseWake) / seconds, delta(rex::thread::kSemSleep) / seconds,
                delta(rex::thread::kSemLockedTake) / seconds, delta(rex::thread::kSemNet));
-  std::fprintf(f,
-               "     wait spin per second (thread_wait_spin_main_us, thread_wait_spin_worker_us): main thread %.0f "
-               "spun, %.0f saw the signal, %.2f ms spinning | task workers %.0f spun, %.0f saw the signal, %.2f ms "
-               "spinning\n",
-               delta(rex::thread::kSpinMainSpun) / seconds, delta(rex::thread::kSpinMainSeen) / seconds,
-               delta(rex::thread::kSpinMainNs) / seconds / 1e6, delta(rex::thread::kSpinWorkerSpun) / seconds,
-               delta(rex::thread::kSpinWorkerSeen) / seconds, delta(rex::thread::kSpinWorkerNs) / seconds / 1e6);
   if (frames > 0) {
     std::fprintf(f,
                  "     per frame: %.0f draws | scissor %.1f screens | %.1f submits | "

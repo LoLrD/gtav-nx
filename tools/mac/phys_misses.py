@@ -1,8 +1,10 @@
 import argparse
+import bisect
 import collections
 import datetime
 import os
 import re
+import statistics
 import subprocess
 import sys
 
@@ -13,6 +15,8 @@ import bench_threads as bt
 from switch_hot_functions import load_map
 
 FUNCS = ("833CF8A0", "833D1B70", "833CF728", "833D1CF0")
+STEP = (r"833(?:CF8A0|D1B70|CF728|D1CF0|A0858|CF570|A07D0|D07B8)|8339F658|832(?:414D0|419E0|41540|42108)|822178F0"
+        r"|N_1L?8DispatchER10PPCContextPh")
 WIN = re.compile(r"^==== ([\d.]+) s .*?game ([\d.]+) fps")
 THREAD = re.compile(r'^-- thread \d+ "([^"]*)": CPU')
 TOTAL = re.compile(r"^\s+(\d+) samples, (\d+)% waiting in the kernel")
@@ -114,14 +118,47 @@ def chained(code, i):
     return False
 
 
+def pairs(a, wins, spans, offset):
+    table = [(lo, hi) for lo, hi, name, _ in load_map(a.map) if re.search(a.step, name) and "cvar_reg" not in name]
+    starts = [lo for lo, _ in table]
+    if not table:
+        sys.exit("none of the functions of --step in " + a.map)
+    rows = []
+    for name, t0, t1 in spans:
+        ws = [w for w in wins if w["end"] + offset - w["len"] >= t0 + 0.5 and w["end"] + offset <= t1 + 1.5]
+        if not ws:
+            print(f"{name}: no report fits the window")
+            continue
+        total, inside = sum(w["total"] for w in ws), 0
+        for w in ws:
+            for pc, n in w["pcs"].items():
+                i = bisect.bisect_right(starts, pc) - 1
+                inside += n if i >= 0 and pc < table[i][1] else 0
+        frame = sum(w["len"] for w in ws) * 1000.0 / sum(w["len"] * w["fps"] for w in ws)
+        rows.append((name.split("_", 1)[1], inside / total * frame))
+        print(f"{name:<10} frame {frame:5.1f} ms, in the iterator {inside} of {total} samples = {rows[-1][1]:.3f} "
+              f"± {inside ** 0.5 / total * frame:.3f} ms a frame")
+    for x in sorted({r[0] for r in rows} - {"off"}):
+        d = []
+        for i, (n, v) in enumerate(rows):
+            nb = [rows[j][1] for j in (i - 1, i + 1) if 0 <= j < len(rows) and rows[j][0] == "off"]
+            if n == x and nb:
+                d.append(v - statistics.mean(nb))
+        if d:
+            se = statistics.stdev(d) / len(d) ** 0.5 if len(d) > 1 else float("nan")
+            print(f"== {x} against its off neighbours: {len(d)} pairs, {statistics.mean(d):+.3f} ± {se:.3f} ms a frame")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run")
     ap.add_argument("--map", required=True)
-    ap.add_argument("--nro", required=True)
+    ap.add_argument("--nro")
     ap.add_argument("--thread", default="Main XThread")
     ap.add_argument("--funcs", default=",".join(FUNCS))
     ap.add_argument("--from-report", type=int, default=3)
+    ap.add_argument("--pairs", action="store_true")
+    ap.add_argument("--step", default=STEP)
     a = ap.parse_args()
     wins = windows(os.path.join(a.run, "rex_profile.log"), a.thread)
     if not wins:
@@ -131,6 +168,8 @@ def main():
         offset, _ = bt.align(wins, [r for r in reps if r[0] >= spans[0][1] - 300])
     else:
         offset = None
+    if a.pairs:
+        return pairs(a, wins, spans, offset)
     want = set(a.funcs.split(","))
     funcs = [(lo, hi, name) for lo, hi, name, _ in load_map(a.map)
              if (re.fullmatch(r"(?:hot\.)?(?:__imp__)?sub_([0-9A-F]{8})", name) or [0, 0])[1] in want]

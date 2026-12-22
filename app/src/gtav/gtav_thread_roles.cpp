@@ -5,7 +5,6 @@
 #include <rex/platform.h>
 #include <rex/system/xobject.h>
 #include <rex/system/xthread.h>
-#include <rex/thread/wait_spin.h>
 
 #include <algorithm>
 #include <atomic>
@@ -50,7 +49,6 @@ namespace {
 constexpr int kBasePriority = 0x3B;
 constexpr int32_t kTimeCritical = 16;
 constexpr uint32_t kRenderFunction = 0x83586920;
-constexpr uint32_t kTaskWorkerFunction = 0x8321AC08;
 
 enum class Role : uint8_t { kOther, kMain, kJob, kAudio, kRender };
 
@@ -149,9 +147,6 @@ extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint
 #if REX_PLATFORM_SWITCH
   e.handle = RexSwitchHandleFor(pthread_self());
 #endif
-  rex::thread::SetWaitSpinRole(thread->main_thread()                               ? rex::thread::WaitSpinRole::kMain
-                               : e.function == kTaskWorkerFunction && e.peak >= 1 ? rex::thread::WaitSpinRole::kWorker
-                                                                                  : rex::thread::WaitSpinRole::kNone);
   REXLOG_INFO("[thread-roles] {} starts at {:08X}: context {:08X}, its first words {:08X} {:08X}, processor {}, the "
               "game's priority {}{}",
               e.name, entry, context, e.function, context ? Load32(base, context + 4) : 0, game_cpu, e.peak,
