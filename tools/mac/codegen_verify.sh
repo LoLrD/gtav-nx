@@ -11,12 +11,14 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 ROOT="$(cd "${1:-$SELF}" && pwd -P)"
 export HEAVY_LOCK_DIR="${HEAVY_LOCK_DIR:-$HOME/work/gtav/build.lock}" HEAVY_QUEUE_DIR="${HEAVY_QUEUE_DIR:-$HOME/work/gtav/build.queue}"
 source "$SELF/tools/mac/heavy_lock.sh"
+UNLOCK=:
+[ -n "${HEAVY_LOCK_HELD:-}" ] || UNLOCK=heavy_unlock
 heavy_lock "codegen_verify $(basename "$ROOT")"
 [ -f "$ROOT/app/generated/post_codegen.stamp" ] || { echo "$ROOT has no finished generated tree" >&2; exit 1; }
 
 WORK="$ROOT-verify"
 rm -rf "$WORK"
-trap 'rm -rf "$WORK"; heavy_unlock' EXIT
+trap 'rm -rf "$WORK"; $UNLOCK' EXIT
 mkdir -p "$WORK/app/generated" "$WORK/sdk" "$WORK/out"
 cp -c -pR "$ROOT/tools" "$WORK/tools"
 for name in $(ls -A "$ROOT/app"); do
