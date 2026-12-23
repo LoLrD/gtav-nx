@@ -89,8 +89,8 @@ def make_list_pgo(pgo, out, coverage):
     act, matched, _ = pgo_activity.activity(pgo, os.path.join(root, 'app', 'generated'))
     copies = set()
     for lst in glob.glob(os.path.join(root, 'app', 'src', 'cpu', 'hot', 'localized*.txt')):
-        copies |= {'sub_' + m.upper() for m in re.findall(r'^\s*([0-9A-Fa-f]{8})\b', open(lst, encoding='utf-8').read(),
-                                                          re.M)}
+        copies |= {'sub_' + m.upper() for m in re.findall(r'^\s*([0-9A-Fa-f]{8})\b(?!\s+off\b)',
+                                                          open(lst, encoding='utf-8').read(), re.M)}
     rest = sorted(((v, s) for s, v in act.items() if v and s not in copies), reverse=True)
     total = sum(v for v, _ in rest) or 1
     names, cum = [], 0
