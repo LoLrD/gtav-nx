@@ -1,5 +1,4 @@
 #include "gtav_audio_ahead.h"
-#include "gtav_cutscene.h"
 #include "gtav_race.h"
 
 #include <rex/audio/xma/decoder.h>
@@ -16,7 +15,6 @@
 #include <cstring>
 #include <fstream>
 #include <string>
-#include <thread>
 
 #if defined(__APPLE__)
 #include <pthread.h>
@@ -52,12 +50,8 @@ REXCVAR_DEFINE_DOUBLE(gtav_audio_silence_db, 0, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_audio_compact_channels, false, "GTAV",
                     "Mix a voice into a 6-channel submix only on the channels it has gain on (4, 2 or 1 of them, same "
                     "samples): the speakers it is silent on are moved behind the ones it plays on for that call");
-REXCVAR_DEFINE_INT32(gtav_audio_controller_ms, 0, "GTAV",
-                     "Period of the game's audio controller thread in milliseconds outside cutscenes (its own is 15); "
-                     "0 = as the game")
-    .range(0, 33);
 REXCVAR_DEFINE_STRING(gtav_audio_ab_file, "", "GTAV",
-                      "Diagnostic: while this file exists, the settings it names (quiet, loop, controller, filters, "
+                      "Diagnostic: while this file exists, the settings it names (quiet, loop, filters, "
                       "silence, batch, compact, float, ahead, batchfilters; all when empty) are ignored (A/B runs)");
 REXCVAR_DEFINE_BOOL(gtav_audio_ahead, true, "GTAV",
                     "Ask for the memory of the next voices and sources before the audio engine reaches them (same work, "
@@ -696,18 +690,24 @@ REX_HOOK_RAW(sub_831E7C10) {
     REXLOG_INFO("[audio-cuts] controller period {} ms, sleep flag {}", ms, base[0x8398C665]);
   }
   __imp__sub_831E7C10(ctx, base);
-  const int32_t period_ms = REXCVAR_GET(gtav_audio_controller_ms);
-  if (period_ms > 0 && base[0x8398C665] != 0 && !gtav::CutscenePlaying(base))
-    std::this_thread::sleep_until(start + std::chrono::milliseconds(period_ms));
   if (REXCVAR_GET(gtav_audio_diag)) {
-    static double cpu_at = ThreadCpuMs();
-    static auto report_at = start;
+    static double cpu_at = ThreadCpuMs(), longest = 0;
+    static auto report_at = start, last = start;
+    static uint32_t updates = 0, late = 0;
+    const double gap = std::chrono::duration<double, std::milli>(start - last).count();
+    last = start;
+    longest = std::max(longest, gap);
+    ++updates;
+    late += gap > 20.0;
     const double s = std::chrono::duration<double>(start - report_at).count();
     if (s >= 10.0) {
       const double cpu = ThreadCpuMs();
-      REXLOG_INFO("[audio-cuts] controller thread cpu {:.1f} %", (cpu - cpu_at) / s / 10.0);
+      REXLOG_INFO("[audio-cuts] controller thread cpu {:.1f} %, {} updates, {} later than 20 ms, longest gap {:.1f} ms",
+                  (cpu - cpu_at) / s / 10.0, updates, late, longest);
       cpu_at = cpu;
       report_at = start;
+      longest = 0;
+      updates = late = 0;
     }
   }
 }
