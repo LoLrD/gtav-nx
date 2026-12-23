@@ -3934,7 +3934,7 @@ namespace plume {
     // written again with the right alpha factor after dkCmdBufBindBlendStates.
     static uint32_t blendFactorWord(DkBlendFactor f) { return (uint32_t(f) & 0x1Fu) | ((uint32_t(f) & 0x20u) ? 0xC000u : 0u); }
 
-    static void blendWords(uint32_t words[7], uint32_t target, const DkBlendState &s) {
+    void Deko3DBlendWords(uint32_t words[7], uint32_t target, const DkBlendState &s) {
         words[0] = (1u << 29) | (6u << 16) | (0u << 13) | (0x781u + 8u * target); // increasing, 6 words, 3D subchannel
         words[1] = s.colorBlendOp;
         words[2] = blendFactorWord(s.srcColorBlendFactor);
@@ -4113,7 +4113,7 @@ namespace plume {
                 for (RenderBlend f : {b.srcBlend, b.dstBlend, b.srcBlendAlpha, b.dstBlendAlpha})
                     p->usesBlendConstant = p->usesBlendConstant || f == RenderBlend::BLEND_FACTOR || f == RenderBlend::INV_BLEND_FACTOR;
             }
-            blendWords(p->blendWords[i], i, s);
+            Deko3DBlendWords(p->blendWords[i], i, s);
         }
         for (uint32_t i = p->blendCount; i < 8; i++)
             dkColorWriteStateSetMask(&p->colorWrite, i, 0);
@@ -4338,6 +4338,7 @@ namespace plume {
                 fb->height = t->desc.height;
             }
         }
+        fb->mirrorsFirst = desc.mirrorsFirst && fb->colorCount == 2;
         return fb;
     }
 
