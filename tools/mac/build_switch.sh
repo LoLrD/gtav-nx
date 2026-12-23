@@ -48,7 +48,10 @@ docker run --rm -v "$ROOT:$CONT_ROOT" ${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} -w
         -DREXSDK_DIR="$ROOT/sdk" -DPYTHON_EXECUTABLE=/usr/bin/python3 -DPython3_EXECUTABLE=/usr/bin/python3 \
         -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator -DBANJO_PREBUILT_HOST_SHADERS="$HOST_SHADERS" \
         $CONFIGURE_ARGS
+    elif [ -n "$CONFIGURE_ARGS" ] && [ "$(cat "$BUILD/configure.args" 2> /dev/null)" != "$CONFIGURE_ARGS" ]; then
+      cmake $CONFIGURE_ARGS "$BUILD"
     fi
+    if [ -n "$CONFIGURE_ARGS" ]; then printf "%s\n" "$CONFIGURE_ARGS" > "$BUILD/configure.args"; fi
     if ! grep -qx "BANJO_SWITCH_LTO_JOBS:STRING=$LTO_JOBS" "$BUILD/CMakeCache.txt"; then
       cmake -DBANJO_SWITCH_LTO_JOBS="$LTO_JOBS" "$BUILD"
     fi
