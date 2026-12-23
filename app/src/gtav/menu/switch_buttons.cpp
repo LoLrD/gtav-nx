@@ -16,6 +16,9 @@
 #include <rex/ppc.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
+#if REX_PLATFORM_SWITCH
+#include <rex/input/switch/switch_input_driver.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -35,10 +38,7 @@ constexpr bool kSwitchButtonsDefault = false;
 
 REXCVAR_DEFINE_BOOL(gtav_switch_buttons, kSwitchButtonsDefault, "GTAV",
                     "Switch button glyphs in the game's prompts and texts (read when the game starts)");
-#if REX_PLATFORM_SWITCH
-REXCVAR_DECLARE(bool, input_xbox_layout);
 REXCVAR_DECLARE(bool, gtav_switch_accept_cancel);
-#endif
 
 namespace gtav::menu {
 
@@ -81,12 +81,7 @@ std::optional<std::vector<ReadPatch>> BuildPatches(rex::filesystem::Entry& entry
                 entry.path());
     return {};
   }
-#if REX_PLATFORM_SWITCH
-  const bool by_position = REXCVAR_GET(input_xbox_layout);
-#else
-  const bool by_position = false;
-#endif
-  std::optional<std::vector<uint8_t>> restyled = SwitchButtonsMovie(*original, by_position);
+  std::optional<std::vector<uint8_t>> restyled = SwitchButtonsMovie(*original, ButtonsByPosition());
   if (!restyled) {
     REXLOG_WARN("[buttons] font_lib_efigs_360.gfx is not the expected one: the game's buttons are left as they are");
     return {};
@@ -139,6 +134,14 @@ uint64_t ExtraSize(rex::filesystem::Entry& entry) {
 
 }  // namespace
 
+bool ButtonsByPosition() {
+#if REX_PLATFORM_SWITCH
+  return rex::input::nx::FaceButtonsByPosition();
+#else
+  return false;
+#endif
+}
+
 void InstallSwitchButtons() {
   if (!REXCVAR_GET(gtav_switch_buttons)) return;
   rex::filesystem::SetReadFilter(Filter);
@@ -161,11 +164,7 @@ uint8_t* WritableGuestRange(uint32_t address, uint32_t size) {
 }  // namespace
 
 bool SwapButtonIcons() {
-#if REX_PLATFORM_SWITCH
-  return REXCVAR_GET(gtav_switch_buttons) && REXCVAR_GET(input_xbox_layout) && REXCVAR_GET(gtav_switch_accept_cancel);
-#else
-  return false;
-#endif
+  return ButtonsByPosition() && REXCVAR_GET(gtav_switch_buttons) && REXCVAR_GET(gtav_switch_accept_cancel);
 }
 
 template <typename Fn>

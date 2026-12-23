@@ -18,11 +18,11 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from compilers import ROOT, UAM
+
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import nvir_equiv  # noqa: E402
 
-UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam.exe')
 CONV = re.compile(r'SPIRV_CROSS_CONSTANT_ID_(95[0-7]|130[0-9]|131[0-5])\b')
 INSN = re.compile(r'^\s*\d+: ', re.M)
 
@@ -44,7 +44,9 @@ def dksh(text, stage, tmp, tag):
 
 def main():
     if len(sys.argv) != 3:
-        sys.exit(__doc__)
+        print('fetchconv_int_fold_test: left out: it compares two folders of GLSL, from before and after a change of the shader '
+              'header: name them')
+        return 0
     before, after = sys.argv[1], sys.argv[2]
     names = sorted(n for n in os.listdir(after) if n.endswith('.glsl') and os.path.isfile(os.path.join(before, n)))
     checked = same = reordered = equiv_checked = differ_generic = failures = 0

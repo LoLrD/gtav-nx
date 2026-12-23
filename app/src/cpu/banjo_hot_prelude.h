@@ -12,7 +12,12 @@
 #pragma GCC optimize("O3", "tree-pre")
 #endif
 #include "cpu/hot/banjo_hand_natives.h"
+#if defined(BANJO_HOT_OVERRIDES)
+#include BANJO_HOT_OVERRIDES
+#else
 #include "cpu/hot/gtav_hot_overrides.h"
+#include "cpu/hot/gtav_physics_overrides.h"
+#endif
 #if defined(RENUT_HOT_NATIVES_O3)
 #pragma GCC pop_options
 #endif

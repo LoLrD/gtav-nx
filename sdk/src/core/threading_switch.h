@@ -161,6 +161,8 @@ bool RexSwitchSetThreadPriorityOf(unsigned handle, int priority);
 /* gears-nx (2026-11-20): the current thread's cores, any of the process's (core 3 too, unlike
  * RexSwitchSetCurrentThreadMask); its priority is left alone. Whether the kernel accepted it. */
 bool RexSwitchSetCurrentThreadCores(int preferred, unsigned mask);
+bool RexSwitchSetCurrentThreadAnyCore(unsigned mask);
+long long RexSwitchCurrentThreadNs(void);
 
 /*
  * Preferred core of the current thread, without touching its mask (not an exclusive affinity: the

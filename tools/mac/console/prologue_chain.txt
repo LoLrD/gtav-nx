@@ -1,0 +1,716 @@
+# The raid's drive past the roadblock to the crossing, the train cut scene skipped, Trevor's shootout, one natural chain
+# The save does not let the mission make Trevor the player: the script does it, with the mission's own camera. The police car the
+# mission blows up after 24 s if it is damaged gets a scratch before that
+# On the straight before the roadblock the driver now and then brakes to a stop and loses four seconds: he is told to drive there again
+# before that place, not to stop for anything, and past it as at first
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+ipl plg_01 prologue01 prologue01_lod prologue01c prologue01c_lod prologue01d prologue01d_lod prologue01e
+ipl prologue01e_lod prologue01f prologue01f_lod prologue01g prologue01h prologue01h_lod prologue01i prologue01i_lod
+ipl prologue01j prologue01j_lod prologue01k prologue01k_lod prologue01z prologue01z_lod plg_02 prologue02
+ipl prologue02_lod plg_03 prologue03 prologue03_lod prologue03b prologue03b_lod prologue03_grv_dug prologue03_grv_dug_lod
+ipl prologue_grv_torch plg_04 prologue04 prologue04_lod prologue04b prologue04b_lod prologue04_cover des_protree_end
+ipl des_protree_start des_protree_start_lod plg_05 prologue05 prologue05_lod prologue05b prologue05b_lod plg_06
+ipl prologue06 prologue06_lod prologue06b prologue06b_lod prologue06_int prologue06_int_lod prologue06_pannel prologue06_pannel_lod
+ipl prologue_m2_door prologue_m2_door_lod plg_occl_00 prologue_occl plg_rd prologuerd prologuerdb prologuerd_lod
+weather SNOWLIGHT
+time 10
+invincible 1
+wait 0.96
+tp 3360.19 -4849.67 111.8
+wait 2.96
+settle 40
+cam 0 0
+killscript prologue1
+global 81551 9
+global 81553 4
+global 76615 0
+mission prologue1
+wait 9.79
+global 81546 6
+wait 2.93
+global 81546 6
+wait 2.93
+global 81546 6
+wait 2.93
+global 81546 6
+wait 2.93
+global 81546 6
+static prologue1 1227
+autodrive 3530 -4758 111 28
+mark chain
+words 83DDDBE8
+wait 0.43
+words 83DDDBE8
+wait 0.44
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+autodrive 3530 -4758 111 28 786472
+wait 0.36
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+autodrive 3530 -4758 111 28
+wait 0.39
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+native 82C788C0 0
+wait 0.90
+pos
+static prologue1 1227
+wait 0.30
+native 82C9BC60 st:prologue1:650 1
+native 82D132E8 0 st:prologue1:650 1 0
+native 82C9BC60 st:prologue1:650 1
+cam -60.4 -10
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+cam -60.4 -10
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+census
+native 82CE9CA8
+static prologue1 650
+static prologue1 25
+native 82C9BC60 st:prologue1:650 1
+pos
+words 83DDDBE8
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+static prologue1 1227
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.27
+native 82C9BC60 st:prologue1:650 1
+wait 0.27
+native 82C9BC60 st:prologue1:650 1
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.27
+native 82C9BC60 st:prologue1:650 1
+wait 0.27
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+native 82C9BC60 st:prologue1:650 1
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+native 82C9BC60 st:prologue1:650 1
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+native 82C9C078 st:prologue1:1061 990
+wait 0.39
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+words 83DDDBE8
+mark chain_end
+quit

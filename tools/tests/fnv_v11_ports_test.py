@@ -45,7 +45,7 @@ check(close < xam.find('RexSwitchKeyboardPausePresentation(false)', show) < xam.
 present = read('app/src/renut_engine/gpu/backend/present.cpp')
 check(re.search(r'REXCVAR_DEFINE_BOOL\(renut_keyboard_pause_present, true, "Renut"', present),
       '717: renut_keyboard_pause_present, on')
-pl = body(present, 'void PresentLocked(VideoState &s, const PresentImage *image) {')
+pl = body(present, 'void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0) {')
 paused_at = pl.find('if (g_keyboard_presentation_paused)')
 check(0 < paused_at < pl.find('ApplyVsync(s);') and paused_at < pl.find('RebuildSwapChain(s)'),
       '717: PresentLocked leaves the swap chain alone while paused (before vsync and any rebuild)')
@@ -58,7 +58,7 @@ check('std::lock_guard lock(s.mutex);' in fn and '!s.swap_chain' in fn and '!IsD
 check(fn.find('WaitStageCall(g_last_present_call)') < fn.find('RexSwitchPerfPresentQuiesce(window)'),
       '717: the staged present finished before the dequeued buffer goes back')
 check('#if defined(__SWITCH__) && defined(PLUME_DEKO3D)\n// Port 717' in present, '717: Switch deko3d builds only')
-vp = body(present, 'void Video::Present(const PresentImage *image) {')
+vp = body(present, 'void Video::Present(const PresentImage *image, uint64_t swap) {')
 check('if (!g_present_staged && !g_keyboard_presentation_paused)' in vp, '717: no present fence noted while paused')
 ov = body(present, 'void Video::PresentOverlayOnly() {')
 check('g_keyboard_presentation_paused)' in ov, '717: no overlay-only present while paused')

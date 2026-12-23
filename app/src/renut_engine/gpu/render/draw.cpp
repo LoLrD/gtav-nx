@@ -22,6 +22,7 @@
 #include <chrono>
 #include <atomic>
 #include <bit>
+#include <bitset>
 #include <cfenv>  // ssasr-nx (2026-12-01): PushPreshaderLocked's rounding mode
 #include <cmath>
 #include <condition_variable>
@@ -60,6 +61,8 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #include "renut_engine/gpu/d3d/d3d_native.h"  // banjo-nx (2026-11-23): the predication words (banjo_renut_diag_tile_twins)
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/graphics_options.h"
+#include "renut_engine/gpu/render/hud_layer.h"
+#include "renut_engine/gpu/render/hud_layer_rule.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/line_compare.h"
 #include "renut_engine/gpu/guest/guest_records.h"
@@ -671,6 +674,10 @@ REXCVAR_DEFINE_BOOL(banjo_renut_diag_edram_carry_always, false, "Banjo/Renut",
 
 REXCVAR_DECLARE(bool, banjo_renut_neon_compare);  // banjo-nx (2026-10-20, from sa2-nx): backend/queued.cpp
 REXCVAR_DECLARE(bool, banjo_renut_diag_resolve_trace);  // pgr4-nx (A/B 555): banjo_renut_tuning.cpp
+namespace {
+[[gnu::cold, gnu::noinline]] void RareBranch() { asm volatile(""); }
+}  // namespace
+
 REXCVAR_DECLARE(int32_t, gtav_shadow_cascade3_every);
 REXCVAR_DECLARE(bool, gtav_full_details);
 REXCVAR_DECLARE(int32_t, prototype_report_seconds);  // port 744: banjo_renut_tuning.cpp
@@ -2568,7 +2575,7 @@ bool ConvertCensusOn() {
 struct ConvertCensusEntry {
   uint64_t vs = 0, formats = 0;
   u32 path = 0, guest_stride = 0, host_stride = 0, kind = 0, decoded = 0;
-  uint64_t calls = 0, vertices = 0, bytes = 0, ticks = 0;
+  uint64_t calls = 0, vertices = 0, bytes = 0, ticks = 0, unchanged = 0;
 };
 constexpr u32 kConvertCensusSlots = 256;
 ConvertCensusEntry g_convert_census[kConvertCensusSlots];
@@ -2578,7 +2585,41 @@ uint64_t g_convert_census_overlap[4];
 constexpr const char *kConvertCensusPaths[4] = {"Begin*Vertices at the draw", "ranges at the kick without an entry",
                                                 "with an entry and no copy", "with a dynamic entry"};
 constexpr const char *kConvertCensusKinds[4] = {"one pass", "mixed halves", "chunked", "chunked and decoded"};
-[[gnu::noinline, gnu::cold]] void ConvertCensusAdd(u32 path, uint64_t vs, const HostVertexElement *elements,
+struct ConvertCensusPage {
+  std::array<u32, 1024> words{};
+  std::bitset<1024> seen;
+};
+[[gnu::noinline, gnu::cold]] u32 ConvertCensusUnchanged(const u8 *guest, u32 stride, u32 vertices) {
+  static std::unordered_map<uintptr_t, ConvertCensusPage> pages;
+  if (!stride || (stride & 3) || (reinterpret_cast<uintptr_t>(guest) & 3))
+    return 0;
+  u32 unchanged = 0;
+  for (u32 v = 0; v < vertices; ++v) {
+    bool same = true;
+    for (u32 o = 0; o < stride; o += 4) {
+      const u8 *at = guest + size_t(v) * stride + o;
+      const uintptr_t address = reinterpret_cast<uintptr_t>(at);
+      ConvertCensusPage &page = pages[address >> 12];
+      const u32 slot = (address & 0xFFF) >> 2;
+      u32 word;
+      std::memcpy(&word, at, sizeof(word));
+      same &= page.seen[slot] && page.words[slot] == word;
+      page.words[slot] = word;
+      page.seen[slot] = true;
+    }
+    unchanged += same;
+  }
+  return unchanged;
+}
+[[gnu::noinline, gnu::cold]] u32 ConvertCensusRepeated(const u8 *data, u32 stride, u32 vertices) {
+  static std::unordered_map<uint64_t, uint64_t> drawn;
+  const uint64_t frame = TextureFrameLocked();
+  uint64_t &last = drawn.try_emplace(XXH3_64bits(data, size_t(vertices) * stride), ~0ull).first->second;
+  const bool repeated = last != ~0ull && last + 2 >= frame;
+  last = frame;
+  return repeated ? vertices : 0;
+}
+[[gnu::noinline, gnu::cold]] void ConvertCensusAdd(u32 path, uint64_t vs, const u8 *data, const HostVertexElement *elements,
                                                    u32 element_count, u32 host_stride, u32 guest_stride, u32 vertices,
                                                    uint64_t ticks) {
   bool copy_only = true, finite = false, same = host_stride == guest_stride && guest_stride % 4 == 0;
@@ -2627,6 +2668,8 @@ constexpr const char *kConvertCensusKinds[4] = {"one pass", "mixed halves", "chu
     c.vertices += vertices;
     c.bytes += bytes;
     c.ticks += ticks;
+    c.unchanged += path ? ConvertCensusUnchanged(data, guest_stride, vertices)
+                        : ConvertCensusRepeated(data, guest_stride, vertices);
     return;
   }
   ++g_convert_census_full;
@@ -2720,10 +2763,11 @@ std::string ConvertCensusReport() {
   for (size_t i = 0; i < list.size() && i < 16; ++i) {
     const ConvertCensusEntry &c = list[i];
     out += fmt::format("{} VS {:016X} path {} {}->{} bytes {} ({} decoded, formats {:X}) {} calls {} vertices {:.1f} "
-                       "MB {:.2f} ms",
+                       "MB {:.2f} ms, {:.0f} % of the vertices unchanged",
                        i ? ";" : "", c.vs, c.path, c.guest_stride, c.host_stride, kConvertCensusKinds[c.kind],
                        c.decoded, c.formats, c.calls, c.vertices, double(c.bytes) / 1048576.0,
-                       double(c.ticks) / per_us / 1000.0);
+                       double(c.ticks) / per_us / 1000.0,
+                       100.0 * double(c.unchanged) / double(std::max<uint64_t>(c.vertices, 1)));
   }
   return out;
 }
@@ -3050,6 +3094,7 @@ bool PagesCleanImpl(const u8 *data, size_t bytes, uint64_t proven) {
   const u32 offset = cards && bytes ? PhysicalOf(data) : UINT32_MAX;
   const bool diag = banjo::renut_gpu::StoreCardsVerifyOn();
   if (offset == UINT32_MAX || bytes > 0x20000000u - offset) {
+    RareBranch();
     if (diag)
       ++g_card_diag[7 + 1];  // not physical memory
     return false;
@@ -3175,6 +3220,7 @@ bool PagesCleanImpl(const u8 *data, size_t bytes, uint64_t proven) {
     u8 *a = cards + 0xA0000u + page, *c = cards + 0xC0000u + page;
     u8 *e = page ? cards + 0xE0000u + page - 1 : a, *f = page < 0x1000u ? cards + 0x7F000u + page : a;
     if (diag) {
+      RareBranch();
       ++g_card_diag[0];
       const bool va = !*a, vc = !*c, ve = !*e, vf = !*f;
       if (va || vc || ve || vf) {
@@ -3837,6 +3883,36 @@ inline void PingPongNoteDrawWrite(HostSurface *c) {
 // bind for a draw writing depth or stencil, 8 a draw sampling it with its target bound, 9 other.
 int g_materialise_cause = 9;
 int g_materialise_site = 0;
+uint64_t g_bound_serial = 0;
+
+struct RestoreLeftOut {
+  const HostSurface *surface = nullptr;
+  uint64_t generation = 0;
+};
+std::vector<RestoreLeftOut> g_restores_left_out;
+uint64_t g_restores_read = 0;
+
+void ForgetRestoreLeftOutLocked(const HostSurface *surface) {
+  if (!g_restores_left_out.empty()) [[unlikely]]
+    std::erase_if(g_restores_left_out, [surface](const RestoreLeftOut &r) { return r.surface == surface; });
+}
+
+[[gnu::noinline]] void RestoreLeftOutReadSlowLocked(const HostSurface *surface, const char *reader) {
+  const auto it = std::find_if(g_restores_left_out.begin(), g_restores_left_out.end(), [surface](const RestoreLeftOut &r) {
+    return r.surface == surface && r.generation == surface->generation;
+  });
+  if (it == g_restores_left_out.end())
+    return;
+  g_restores_left_out.erase(it);
+  if (g_restores_read++ == 0)
+    RGPU_WARN("[gtav] {} reads target {:08X} ({}x{}) whose depth restore was left out: restores are drawn from now on "
+              "(gtav_renut_skip_depth_restore)", reader, surface->guest_va, surface->width, surface->height);
+}
+
+inline void RestoreLeftOutReadLocked(const HostSurface *surface, const char *reader) {
+  if (surface && !g_restores_left_out.empty()) [[unlikely]]
+    RestoreLeftOutReadSlowLocked(surface, reader);
+}
 struct MaterialiseSite {
   int prev;
   explicit MaterialiseSite(int site) : prev(g_materialise_site) { g_materialise_site = site; }
@@ -3899,6 +3975,11 @@ REXCVAR_DEFINE_BOOL(ssasr_resolve_dirty_rect, true, "SSASR/GPU",
 REXCVAR_DEFINE_BOOL(ssasr_diag_ui_depth_rect, false, "SSASR/GPU",
                     "Diagnostic: the rect the draws after the composite use of the UI depth target, every 10 s")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_smaa_skip_fxaa_copy, true, "GTAV/Renut",
+                    "When SMAA replaces GTA V's native FXAA pass (040C1B12B017260A with constant 930), "
+                    "skip the intermediate fullscreen copy and feed its source texture straight into SMAA "
+                    "edges (writing the target) and SMAA blend. The same picture but for the rounding where SMAA blends: "
+                    "it reads the 8-bit source, not its half-float copy");
 [[gnu::always_inline]] inline bool SsasrResolveDirtyOn() {
   static const bool on = REXCVAR_GET(ssasr_resolve_dirty_rect) && IsDeko3DSw();
   return on && banjo::renut_gpu::g_ab_off_plain != 317 && banjo::renut_gpu::g_ab_off_plain != 327;
@@ -3959,6 +4040,15 @@ void UiDepthDiagFrameEnd() {
 // clear of all of its depth leaves nothing to fill. Every pixel a draw tests is the same nearest texel of the same scene
 // depth as before (nothing else writes the scene's depth target once the lookups are redirected; checked by its
 // generation and writes): the same pixels.
+REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_handover, true, "GTAV/Renut",
+                    "deko3d renderer: a clear carried into another view of the same EDRAM gives a resolve still held in "
+                    "that view's image to its texture when it fills the whole view, as the cleared target itself does. "
+                    "Same pixels, one full-screen copy less a view. false: the resolve is copied out first");
+REXCVAR_DEFINE_BOOL(gtav_renut_ui_depth_tested, true, "GTAV/Renut",
+                    "The interface's depth target takes the scene's depth only where a draw compares with depth or "
+                    "writes it (ssasr_ui_depth_partial, without the draws and clears that use the stencil alone): GTA V's "
+                    "HUD masks with the stencil and never tests depth, so nothing is copied. Same pixels. false: all of "
+                    "it at the first draw");
 REXCVAR_DEFINE_BOOL(ssasr_ui_depth_partial, false, "SSASR/GPU",
                     "deko3d renderer: the UI depth target is filled from the scene's depth only where the draws after "
                     "the composite test or write it (same pixels; A/B 319). false: all of it at the first such draw")
@@ -3973,7 +4063,7 @@ struct UiDepthPartial {
 } g_uip;
 bool SsasrUiDepthPartialOn() {
   static const bool on = REXCVAR_GET(ssasr_ui_depth_partial) && IsDeko3DSw();
-  return on && banjo::renut_gpu::g_ab_off_plain != 319 && banjo::renut_gpu::g_ab_off_plain != 327;
+  return (on || REXCVAR_GET(gtav_renut_ui_depth_tested)) && banjo::renut_gpu::g_ab_off_plain != 319 && banjo::renut_gpu::g_ab_off_plain != 327;
 }
 // Fills what of 'want' (host pixels) is not filled yet.
 void UiDepthEnsureLocked(plume::RenderRect want) {
@@ -4037,7 +4127,10 @@ void UiDepthCompleteLocked() {
 // A draw with the UI depth target bound, before its targets are bound: its rect filled when it tests or writes depth or
 // stencil (depth control bits 0-2).
 void UiDepthBeforeDrawLocked(u32 depth_control, const plume::RenderViewport &v, const plume::RenderRect &sc) {
-  if (depth_control & 7u) {
+  const bool compares = ((depth_control >> 4) & 7u) != 7u, writes = (depth_control & 4u) != 0;
+  const bool uses = REXCVAR_GET(gtav_renut_ui_depth_tested) ? (depth_control & 2u) && (compares || writes)
+                                                            : (depth_control & 7u) != 0;
+  if (uses) {
     const int32_t l = std::max(int32_t(std::floor(std::min(v.x, v.x + v.width))) - 2, sc.left);
     const int32_t tp = std::max(int32_t(std::floor(std::min(v.y, v.y + v.height))) - 2, sc.top);
     const int32_t r = std::min(int32_t(std::ceil(std::max(v.x, v.x + v.width))) + 2, sc.right);
@@ -4586,7 +4679,7 @@ uint32_t ShaderProfileLabel(const Targets &t, const ShaderRecord *ps, const Pipe
 // banjo-nx (2026-10-28, GPU block): 'depth_writes': the draw it binds for writes depth or stencil (a clear's binds do).
 // dmc_devil-nx (dmc_renut_color_handover_readonly): 'color_write_mask', the draw's colour mask (0xFFFF: a clear's and
 // every other caller's, as before).
-bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mask = 0xFFFFu) {
+bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mask = 0xFFFFu, bool hud_layer = false) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kBindTargets);  // blur-nx (2026-11-17)
   // ssasr-nx (2026-12-01, ssasr_ui_depth_partial): a bind other than a draw's whose rect is filled.
   if (g_uip.active && t.depth == g_uip.ui && !g_uip.draw_ok) [[unlikely]]
@@ -4649,7 +4742,9 @@ bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mas
   for (uint32_t i = 0; same && i < t.color_count; ++i)
     same = last.colors[i] == t.colors[i];
   plume::RenderFramebuffer *framebuffer = nullptr;
-  if (same) {
+  if (hud_layer) [[unlikely]] {
+    framebuffer = HudLayerFramebufferLocked(t.colors[0], t.depth);
+  } else if (same) {
     framebuffer = last.framebuffer;
     if (fb_verify) {
       plume::RenderFramebuffer *made = GetFramebufferLocked(t.colors, t.color_count, t.depth);
@@ -4676,10 +4771,9 @@ bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mas
     return false;
   // halo3-nx (2026-11-03): which of the formats over an EDRAM view was bound last (SyncColorViewLocked).
   if (g_bound.framebuffer != framebuffer) {
-    static uint64_t serial = 0;
-    ++serial;
+    ++g_bound_serial;
     for (uint32_t i = 0; i < t.color_count; ++i)
-      t.colors[i]->bound_serial = serial;
+      t.colors[i]->bound_serial = g_bound_serial;
   }
   if (banjo::renut_gpu::ResolveTraceOn() && g_bound.framebuffer != framebuffer) {
     RGPU_INFO("[trace] targets: {} draws before; now {} colour {:08X} {:08X} ({}x{} fmt {} samples {}), depth {:08X} "
@@ -4882,6 +4976,8 @@ bool InheritEdramSurfaceLocked(HostSurface *target, bool from_view_sync = false)
   }
   if (!taken)
     return false;
+  if (HudLayerHolds(target)) [[unlikely]]
+    HudLayerSpoilLocked("what another target left in the picture's EDRAM");
   {
     static uint64_t total = 0;  // how often: a copy of the target each time (logged as the count passes a power of two)
     const uint64_t before = total;
@@ -4929,6 +5025,10 @@ REXCVAR_DEFINE_BOOL(gtav_renut_tiling_last_tile, false, "GTAV/Renut",
                     "bottom tile's resolve of a G-buffer target (EDRAM base 1536) and draws and resolves a 1280x720 view "
                     "at base 1152 over it. false: each view keeps only what it drew (a dark band below row 384)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_last_tile_draw, true, "GTAV/Renut",
+                    "CopyLastTilesLocked copies single-sample colour tiles via the graphics resolve-copy pipeline "
+                    "instead of the copy engine (avoids COPY_SOURCE/COPY_DEST full barriers in deko3d). Same texels; "
+                    "false: copyTextureRegion");
 
 struct TilingLastTile {
   struct Tiled {
@@ -4965,6 +5065,8 @@ void NoteTilingLastTileLocked(const ClearRect *rects, u32 count) {
     g_last_tile.targets.push_back({key, surface->generation, surface});
 }
 
+static bool ResolveCopyFormatExact(plume::RenderFormat format);
+
 u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 height) {
   const std::vector<ClearRect> &tiles = g_last_tile.tiles;
   const RenderScale scale = view->scale;
@@ -4975,7 +5077,38 @@ u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 hei
     rows = std::max(rows, t.y2 - (t.y1 & ~31));
   static std::vector<uint8_t> covered;
   covered.assign(size_t(rows), 0);
-  plume::RenderCommandList *cmd = State().command_list;
+  auto &s = State();
+  plume::RenderCommandList *cmd = s.command_list;
+  bool use_draw = REXCVAR_GET(gtav_renut_last_tile_draw) && s.resolve_copy_ps &&
+                  source->samples == plume::RenderSampleCount::COUNT_1 &&
+                  view->samples == plume::RenderSampleCount::COUNT_1 && source->format == view->format &&
+                  ResolveCopyFormatExact(view->format) && source->texture != view->texture;
+  uint32_t source_slot = kInvalidDescriptor;
+  plume::RenderFramebuffer *view_fb = nullptr;
+  plume::RenderPipeline *copy_pipe = nullptr;
+  if (use_draw) {
+    source_slot = SurfaceSampleSlotLocked(source);
+    HostSurface *const colors[] = {view};
+    view_fb = GetFramebufferLocked(colors, 1, nullptr);
+    auto &pipeline = s.resolve_copy_pipelines[uint32_t(view->format)];
+    if (!pipeline && source_slot != kInvalidDescriptor && view_fb) {
+      plume::RenderGraphicsPipelineDesc desc;
+      desc.pipelineLayout = s.utility_layout.get();
+      desc.vertexShader = s.present_vs.get();
+      desc.pixelShader = s.resolve_copy_ps.get();
+      desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+      desc.cullMode = plume::RenderCullMode::NONE;
+      desc.renderTargetCount = 1;
+      desc.renderTargetFormat[0] = view->format;
+      desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+      desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
+      pipeline = s.device->createGraphicsPipeline(desc);
+      if (pipeline)
+        pipeline->setName("renut resolve copy");
+    }
+    copy_pipe = pipeline.get();
+    use_draw = source_slot != kInvalidDescriptor && view_fb && copy_pipe;
+  }
   u32 copies = 0;
   for (size_t k = tiles.size(); k-- > 0;) {
     const ClearRect &t = tiles[k];
@@ -5000,20 +5133,53 @@ u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 hei
       const i32 w = std::min(std::min(scale.Coord(t.x2), src_w) - left, dst_w - dx);
       const i32 h = std::min(std::min(scale.Coord(oy + e), src_h) - top, dst_h - dy);
       if (w > 0 && h > 0) {
-        if (!copies) {
-          TransitionSurfaceLocked(source, plume::RenderTextureLayout::COPY_SOURCE);
-          TransitionSurfaceLocked(view, plume::RenderTextureLayout::COPY_DEST);
+        if (!copies && gpu_profile::Timed()) [[unlikely]] {
+          static const uint32_t label = gpu_profile::Label("the last tile's copies");
+          gpu_profile::Mark(s, label);
         }
-        const plume::RenderBox box(left, top, left + w, top + h);
-        cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(view->texture.get()),
-                               plume::RenderTextureCopyLocation::Subresource(source->texture.get()), uint32_t(dx),
-                               uint32_t(dy), 0, &box);
+        if (use_draw) {
+          if (!copies) {
+            TransitionSurfaceLocked(source, plume::RenderTextureLayout::SHADER_READ);
+            TransitionSurfaceLocked(view, plume::RenderTextureLayout::COLOR_WRITE);
+            cmd->setFramebuffer(view_fb);
+            cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(dst_w), float(scale.Size(view->height))));
+            cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+            cmd->setPipeline(copy_pipe);
+            cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+            cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+          }
+          cmd->setScissors(plume::RenderRect(dx, dy, dx + w, dy + h));
+          UtilityPush push{};
+          push.scale[0] = 1.0f;
+          push.scale[1] = 1.0f;
+          push.translate[0] = float(left - dx);
+          push.translate[1] = float(top - dy);
+          push.texture_index = source_slot;
+          push.sampler_index = kPointClampSamplerSlot;
+          cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+          cmd->drawInstanced(3, 1, 0, 0);
+        } else {
+          if (!copies) {
+            TransitionSurfaceLocked(source, plume::RenderTextureLayout::COPY_SOURCE);
+            TransitionSurfaceLocked(view, plume::RenderTextureLayout::COPY_DEST);
+          }
+          const plume::RenderBox box(left, top, left + w, top + h);
+          cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(view->texture.get()),
+                                 plume::RenderTextureCopyLocation::Subresource(source->texture.get()), uint32_t(dx),
+                                 uint32_t(dy), 0, &box);
+        }
         ++copies;
       }
       r = e;
     }
     for (i32 r = r0; r < r1; ++r)
       covered[size_t(r)] = 1;
+  }
+  if (copies && use_draw) {
+    g_bound.framebuffer = nullptr;
+    g_bound.pipeline = nullptr;
+    g_bound.layout = false;
+    g_bound.viewport_set = false, ++g_bound.viewport_serial;
   }
   return copies;
 }
@@ -5037,8 +5203,6 @@ void TilingLastTileBeforeReadLocked(HostSurface *view) {
   for (const ClearRect &t : g_last_tile.tiles)
     storage = std::max(storage, t.y2 - (t.y1 & ~31));
   const u32 storage_tiles = u32(storage + 15) / 16 * columns;
-  if (view->handed)
-    DepthHandOverAtLocked(3, view, nullptr, 0);
   u32 copies = 0;
   for (const TilingLastTile::Tiled &tiled : g_last_tile.targets) {
     HostSurface *source = tiled.surface;
@@ -5060,6 +5224,9 @@ void TilingLastTileBeforeReadLocked(HostSurface *view) {
                   "(gtav_renut_tiling_last_tile)", view->width, height, base, source_base);
       continue;
     }
+    if (view->handed)
+      DepthHandOverAtLocked(3, view, nullptr, 0);
+    RestoreLeftOutReadLocked(source, "the last tile's copy");
     const u32 n = CopyLastTilesLocked(source, view, row, height);
     copies += n;
     static u32 logged = 0;
@@ -5192,6 +5359,7 @@ void SampleGridInheritLocked(HostSurface *target) {
   HostSurface *view = SampleGridViewLocked(target);
   if (!view || view->write_seq <= target->write_seq || !view->texture)
     return;
+  RestoreLeftOutReadLocked(view, "the sample grid's copy");
   if (target->handed)
     DepthHandOverAtLocked(4, target, nullptr, 0);
   if (!(view->samples == plume::RenderSampleCount::COUNT_1 ? SampleGridCopyLocked(view, target)
@@ -6697,6 +6865,7 @@ bool LiteralGroupsKeptOn_slow_() {
       last.replay = constants.replay;
       *constants.dirty = 0;
     } else {
+      RareBranch();
       last.replay = 0;
     }
     ++g_const_group_draws;
@@ -6726,6 +6895,7 @@ bool LiteralGroupsKeptOn_slow_() {
       if (raw) {
         CopyGroupRawOnly(guest, raw + k * kConstantGroupBytes);
       } else {
+        RareBranch();
         alignas(16) u8 held[kConstantGroupBytes];
         CopyAndSwapGroup(guest, held, reinterpret_cast<u8 *>(lanes + k * (kConstantGroupBytes / 4)), nan_flush);
       }
@@ -6758,11 +6928,13 @@ bool LiteralGroupsKeptOn_slow_() {
     last.replay = constants.replay;
     *constants.dirty = 0;
   } else {
+    RareBranch();
     last.replay = 0;
   }
   ++g_const_group_draws;
   banjo::renut_gpu::CountPushedConstants(pushed_bytes, 0);
   if (DiagPushOn()) [[unlikely]] {
+    RareBranch();
     const bool vs_stage = ubo == g_pushed_buffers.address;
     g_diag_push_float[vs_stage ? 0 : 1] += pushed_bytes;
     if (vs_stage && g_diag_draw_no_ps) {
@@ -6771,6 +6943,7 @@ bool LiteralGroupsKeptOn_slow_() {
     }
   }
   if (verify) [[unlikely]] {
+    RareBranch();
     // Every register the shader reads: its group not pending and its bytes the device's as pushed, or its literal.
     bool ok = true;
     for (u32 r = 0; r < 256 && ok; ++r) {
@@ -7325,6 +7498,7 @@ void PushSharedConstants(plume::RenderCommandList *cmd, const SharedConstants &s
   g_spec_lines_seen |= tracked ? (g_sc_dirty & ~g_sc_spec_exempt) : ~0u;
   g_sc_spec_exempt = 0;
   if (!g_bound.pushed_shared_valid) {
+    RareBranch();
     g_spec_lines_seen = ~0u;  // banjo-nx (2026-11-21): a whole push does not need the marks, so trust none
     DiagPushLines(0, kSharedLines);  // banjo-nx (2026-10-28, diagnostic)
     banjo::renut_gpu::record::PushUniform(cmd, ubo, kSize, 0, now, kSize);
@@ -7358,6 +7532,7 @@ void PushSharedConstants(plume::RenderCommandList *cmd, const SharedConstants &s
       differ &= ~(((1u << run) - 1u) << first);
     }
   } else {
+    RareBranch();
     // banjo-nx (2026-10-23, render-thread round): the lines that differ as one mask (line_compare.h
     // Lines64DifferMask: no branch per line), then its runs: the same updates as a line at a time.
     constexpr u32 kWhole = kSize / kLine;  // 21 whole lines, then the 16-byte tail
@@ -8495,6 +8670,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
     TextureFetch f[d3d::kTextureFetchSlots];
   } filtered;
   if (filters && draw_fetches) [[unlikely]] {
+    RareBranch();
     for (u32 bits = fetch_mask & ((1u << d3d::kTextureFetchSlots) - 1u); bits; bits &= bits - 1) {
       const u32 r = u32(std::countr_zero(bits));
       filtered.f[r] = draw_fetches[r];
@@ -8526,9 +8702,11 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
   const bool persistent = &sc == &g_draw_sc;
   if (persistent) {
   } else if (defaults_copy) {
+    RareBranch();
     std::memcpy(sc.texture_indices, kDefaults.indices, sizeof(sc.texture_indices));
     std::memcpy(sc.sampler_indices, kDefaults.samplers, sizeof(sc.sampler_indices));
   } else {
+    RareBranch();
     for (u32 r = 0; r < 32; ++r) {
       sc.texture_indices[0][r] = kNullTextureSlot;
       sc.texture_indices[1][r] = kNullTexture3DSlot;
@@ -8569,6 +8747,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
                          !PersistentSharedVerifyOn();
   const bool epoch_prefetch = TextureEpochPrefetchOn();  // pgr4-nx (A/B 508)
   if (fill_timing) [[unlikely]] {
+    RareBranch();
     const uint64_t now = FillTicks();
     g_fill_t[0] += now - fill_tick;
     fill_tick = now;
@@ -8590,6 +8769,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
     if (!va)
       continue;
     if (objs && ((objs->mask >> r) & 1)) {
+      RareBranch();
       __builtin_prefetch(reinterpret_cast<const char *>(objs->slot[r]) + 64);
       __builtin_prefetch(reinterpret_cast<const char *>(objs->slot[r]) + 128);
       continue;
@@ -8615,6 +8795,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
       __builtin_prefetch(&m.fx.transition[0]->layout);
   }
   if (fill_timing) [[unlikely]] {
+    RareBranch();
     const uint64_t now = FillTicks();
     g_fill_t[1] += now - fill_tick;
     fill_tick = now;
@@ -8665,6 +8846,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
       if (by_base_keep && fetch_in->IsTexture())
         g_header_by_base.Note(fetch_in->BasePage(), texture_va);
     } else if (by_base_watch && FetchByBaseCandidate(0, fetch_in->dword[0], fetch_in->dword[1])) [[unlikely]] {
+      RareBranch();
       ++by_base_met;
       if (const u32 found = FetchByBaseHeader(*fetch_in)) {
         ++by_base_could;
@@ -8702,6 +8884,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
         last.obj_layout == g_layout_epoch && last.va == texture_va && SameBytes<24>(last.device, fetch.dword)) {
       const bool skip_verify = RENUT_DRAW_SWITCH_LOCAL(::banjo::renut_gpu::kDsFtSkipVerify, REXCVAR_GET(banjo_renut_texture_slot_skip_verify));  // pgr4-nx (A/B 547)
       if (skip_verify) [[unlikely]] {
+        RareBranch();
         ++g_tex_slot_skip_checked;
         bool refreshed = false;
         if (TextureObjectHolds(*obj, fetch, texture_va, refreshed)) {
@@ -8723,6 +8906,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
       continue;
     }
     if (obj && memo) {
+      RareBranch();
       bool refreshed = false;
       if (TextureObjectHolds(*obj, fetch, texture_va, refreshed)) {
         if (obj->layout_epoch != g_layout_epoch || refreshed) {
@@ -8797,6 +8981,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
       // block already. (Round 4, ARM: the transitions only after a layout changed somewhere since they last held for
       // this slot: each bound texture's layout read was a cache miss a slot a draw.)
       if (fill_timing) [[unlikely]] {
+        RareBranch();
         ++g_fill_t[4];
         g_fill_t[5] += last.layout_epoch != g_layout_epoch;
       }
@@ -8818,12 +9003,14 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
         slot_fx[r] = last.fx;
       ++g_tex_last;
       if (obj && SameBytes<24>(obj->header, &header->Format)) {  // banjo-nx (2026-10-27, Phase A)
+        RareBranch();
         StoreTextureObject(*obj, fetch, texture_va, last_dim(sc, r), sc.texture_indices[last_dim(sc, r)][r],
                            sc.sampler_indices[r], last.fx, last.frame);
         last.obj = obj;
         last.obj_fx = nullptr;  // banjo-nx (2026-10-28)
       }
       if (PersistentSharedVerifyOn()) {  // the memo's answer, when it has one, is the block's words
+        RareBranch();
         const TextureSlotMemo &vm = TextureMemoSlot(texture_va, fetch);
         if (vm.va == texture_va && vm.frame == last.frame && vm.epoch == last.epoch &&
             std::memcmp(vm.device, fetch.dword, sizeof(vm.device)) == 0 &&
@@ -8862,6 +9049,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
       // banjo-nx (2026-10-27, Phase A): the answer into the slot's texture object too (when its header is the one the
       // answer was made from).
       if (obj && memo && SameBytes<24>(obj->header, from.header)) {
+        RareBranch();
         StoreTextureObject(*obj, fetch, texture_va, from.dim, from.index, from.sampler, from.fx, from.frame);
         last.obj = obj;
       }
@@ -8897,6 +9085,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
       keep_last(m);
       ++g_tex_memo;
       if (fill_timing) [[unlikely]] {  // pgr4-nx (renut_steady_census)
+        RareBranch();
         g_fill_t[6] += FillTicks() - slot_tick;
         ++g_fill_t[7];
       }
@@ -8925,6 +9114,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
       keep_last(m);
       ++g_tex_refresh;
       if (fill_timing) [[unlikely]] {  // pgr4-nx (renut_steady_census): by how the content check answered
+        RareBranch();
         const u32 kind = std::min<u32>(g_refresh_kind, 4u);
         g_fill_t[8 + kind] += FillTicks() - slot_tick;
         ++g_fill_t[13 + kind];
@@ -8968,6 +9158,7 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
       m.fx = fx;
       keep_last(m);
     } else if (persistent) {
+      RareBranch();
       last.valid = false;
       last.obj = nullptr;  // banjo-nx (2026-10-27, Phase A)
       last.obj_fx = nullptr;  // banjo-nx (2026-10-28)
@@ -9031,7 +9222,7 @@ REXCVAR_DEFINE_BOOL(gtav_renut_fill_hot_verify, false, "GTAV/Renut",
                     "store card marked, which the whole way takes as unchanged too)");
 uint8_t g_memo_way_hint[kTextureMemoEntries];
 uint64_t g_fill_hot_calls = 0, g_fill_hot_last = 0, g_fill_hot_memo = 0, g_fill_hot_clean = 0, g_fill_hot_left = 0,
-         g_fill_hot_checked = 0, g_fill_hot_differ = 0, g_fill_hot_hashed = 0, g_fill_hot_unmarked = 0;
+         g_fill_hot_checked = 0, g_fill_hot_differ = 0, g_fill_hot_hashed = 0, g_fill_hot_unmarked = 0, g_fill_hot_marked_late = 0;
 bool FillHotPossible() {
   bool on = banjo::renut_gpu::CpuMemosOn() && TextureMemo4WayOn() && TextureMemo16kOn() && MemoMatchFirstOn() &&
             DrawSmallKeepsOn() && !MemoBindGenOn() && !TextureEpochPrefetchOn() && !FetchByBaseKeeping() &&
@@ -9065,11 +9256,16 @@ bool FillHotPossible() {
   ++g_fill_hot_hashed;
   if (TextureBytesAsUploadedLocked(fetch, *fx.transition[0]))
     return;
+  if (TextureMarkedSinceLocked(*fx.transition[0])) {
+    ++g_fill_hot_marked_late;
+    return;
+  }
   ++g_fill_hot_unmarked;
   static uint32_t logged = 0;
   if (logged++ < 16)
-    RGPU_WARN("gtav_renut_fill_hot_verify: texture {:08X} (data at {:08X}) changed under clean store cards", va,
-              fetch.BasePage() << 12);
+    RGPU_WARN("gtav_renut_fill_hot_verify: texture {:08X} (data at {:08X}, {}x{} format {}, {} levels) changed under "
+              "clean store cards", va, fetch.BasePage() << 12, fx.transition[0]->width, fx.transition[0]->height,
+              u32(fx.transition[0]->guest_format), fx.transition[0]->mip_levels);
 }
 [[gnu::noinline]] u32 FillTexturesHot(const GuestDevice &device, u32 mask, u32 keep_mask, SharedConstants &sc,
                                       BindEffects *slot_fx, const TextureFetch *fetches) {
@@ -9098,6 +9294,7 @@ bool FillHotPossible() {
     const u32 va = SlotTextureVa(device, r);
     const auto *header = va ? GuestPtr<const d3d::BaseTexture>(va) : nullptr;
     if (!header) {
+      RareBranch();
       left |= 1u << r;
       continue;
     }
@@ -9197,6 +9394,7 @@ bool FillHotPossible() {
     last.obj = nullptr;
     last.obj_fx = nullptr;
     if (timing) [[unlikely]] {
+      RareBranch();
       g_fill_t[first ? 10 : 6] += FillTicks() - slot_tick;
       ++g_fill_t[first ? 15 : 7];
     }
@@ -9209,12 +9407,12 @@ bool FillHotPossible() {
 std::string FillHotReport() {
   return fmt::format("short texture path (gtav_renut_fill_hot): {} fills, slots by their last answer {}, by the memo {}, "
                      "proven unchanged for the frame {}, left to FillTextures {}; verify {} checked, {} differ; {} hashed, {} changed "
-                     "under clean cards",
+                     "under clean cards, {} caught between a writer's bytes and its cards",
                      std::exchange(g_fill_hot_calls, 0), std::exchange(g_fill_hot_last, 0),
                      std::exchange(g_fill_hot_memo, 0), std::exchange(g_fill_hot_clean, 0),
                      std::exchange(g_fill_hot_left, 0), std::exchange(g_fill_hot_checked, 0),
                      std::exchange(g_fill_hot_differ, 0), std::exchange(g_fill_hot_hashed, 0),
-                     std::exchange(g_fill_hot_unmarked, 0));
+                     std::exchange(g_fill_hot_unmarked, 0), std::exchange(g_fill_hot_marked_late, 0));
 }
 inline u32 last_dim(const SharedConstants &sc, u32 r) {
   return sc.texture_indices[1][r] != kNullTexture3DSlot ? 1u : sc.texture_indices[2][r] != kNullTextureCubeSlot ? 2u : 0u;
@@ -9700,6 +9898,7 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
       endian = d3d::IndexBufferEndian(common);
       const u8 *base = AddressPtr(ib->Address);
       if (!base) {
+        RareBranch();
         g_geometry_why = 2;
         return false;
       }
@@ -9716,17 +9915,20 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
     if (!is32 && !expand) {
       // banjo-nx (2026-10-23, batch 6): read and ranged in one NEON pass (ReadIndices16WithRange).
       if (!ReadIndices16WithRange(src, call.count, endian, lo, hi)) {
+        RareBranch();
         g_geometry_why = 3;
         return false;
       }
     } else {
       if (!ReadIndices(src, call.count, is32, endian)) {
+        RareBranch();
         g_geometry_why = 3;
         return false;
       }
       if (expand)
         ExpandIndices(call.primitive);
       if (g_indices.empty()) {
+        RareBranch();
         g_geometry_why = 4;
         return false;
       }
@@ -9753,11 +9955,13 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
         hi = std::max(hi, index);
       }
       if (lo == UINT32_MAX) {
+        RareBranch();
         g_geometry_why = 5;
         return false;  // markers only: nothing to draw
       }
     }
     if (hi - lo >= kMaxDrawVertices) {
+      RareBranch();
       g_geometry_why = 6;
       return false;
     }
@@ -9788,6 +9992,7 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
         g_indices[i] = i;
       ExpandIndices(call.primitive);
       if (g_indices.empty()) {
+        RareBranch();
         g_geometry_why = 4;
         return false;
       }
@@ -9807,6 +10012,7 @@ bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &
     const u32 bytes = u32(g_indices.size()) * (wide ? 4 : 2);
     UploadAllocation alloc = Video::UploadsLocked().Allocate(bytes, 16);
     if (!alloc) {
+      RareBranch();
       g_geometry_why = 8;
       return false;
     }
@@ -12067,6 +12273,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
   const bool recorded_ib = call.indexed && res && res->ib_valid;
   u32 ib_words[3] = {};
   if (recorded_ib) {
+    RareBranch();
     std::memcpy(ib_words, res->ib, sizeof(ib_words));
     ++g_ib_recorded;
     static const bool ib_verify = REXCVAR_GET(banjo_renut_resource_objects_verify);
@@ -12144,6 +12351,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
       if (!src.data || !src.stride || !src.vertex_count || uint64_t(base) >= src.vertex_count)
         return WholeMiss<void>(kWhyStreamSource) != nullptr;
       if (exports_pending) {
+        RareBranch();
         const u32 fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(stream);
         if (PendingExportSlotsMemo(kExportAnswerFetch + ((fetch_index - 64) & 31),
                                    device.VertexFetchWord(fetch_index, 0) & ~3u,
@@ -12151,6 +12359,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
           return WholeMiss<void>(kWhyStreamExport) != nullptr;
       }
     } else {
+      RareBranch();
       // deadpool-nx (2026-11-17, deadpool_whole_sparse_streams): an unbound or out-of-range stream the shader reads is
       // zeros in BindStreams (an unfilled buffer is cleared there): bound as kEmptyStreamSize zeros at stride 0
       // (BindWholeStreams), the draw stays on this path. A stride-0 stream (one vertex for every index, BindStreams'
@@ -12232,6 +12441,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
     g.index_view = plume::RenderIndexBufferView(ci->copy.Ref(), ci->bytes,
                                                 is32 ? plume::RenderFormat::R32_UINT : plume::RenderFormat::R16_UINT);
   } else {
+    RareBranch();
     g.vertex_count = call.count;
     g.first_vertex = call.start_vertex;
   }
@@ -12240,6 +12450,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
   g.whole = true;
   // banjo-nx (2026-10-27, geometry objects): the answers into the draw's buffers' objects.
   if (geo) {
+    RareBranch();
     for (u32 i = 0; i < key_count; ++i) {
       const u32 stream = key_streams[i];
       if ((zero_stride_mask >> stream) & 1)
@@ -12290,6 +12501,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
   // vertex and on words the repeat does not compare).
   bool repeat_keep = repeat_on;
   if (repeat_keep && SparseStreamsOn()) {
+    RareBranch();
     u32 keyed = 0;
     for (u32 i = 0; i < key_count; ++i)
       keyed |= 1u << key_streams[i];
@@ -12448,6 +12660,7 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
   if (vertex_offset) {
     *vertex_offset = 0;
     if (base == 0 && ChunkStreamsOn()) {
+      RareBranch();
       bool ok = true;
       u32 why = 3;
       ++g_chunk_stream_why[3];
@@ -12487,6 +12700,7 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
     if (!hs.used)
       continue;
     if (place >= 0) {
+      RareBranch();
       const CachedStream &c = *copies[stream];
       const uint64_t phase = c.copy.offset - uint64_t(place) * hs.host_stride;
       const plume::RenderVertexBufferView view(plume::RenderBufferReference(c.copy.buffer, phase),
@@ -12496,6 +12710,7 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
       continue;
     }
     if (SparseStreamsOn()) {
+      RareBranch();
       // deadpool-nx (deadpool_whole_sparse_streams): a stream WholeGeometryTry left without a copy is zeros at stride 0
       // (as BindStreams' unfilled buffer), a stride-0 one its single vertex at stride 0 (BindStreams' 'constant').
       if (!copies[stream]) {
@@ -12542,6 +12757,7 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
     g_bound.zero_bound = zero_fixed_slot;
   }
   if (place >= 0) {
+    RareBranch();
     *vertex_offset = int32_t(place);
     ++g_chunk_stream_draws;
   }
@@ -12565,6 +12781,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     if (!hs.used)
       continue;
     if (gpu_streams.bytes[stream]) {
+      RareBranch();
       {
         static uint32_t seen = 0;
         if (StreamDumpWanted(vs.hash) && (seen++ < 16 || seen % 64 == 0))
@@ -12623,6 +12840,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
           if (same) {
             cached->proven_flush = g_flush_serial;
           } else {
+            RareBranch();
             DropCachedCopy(*cached);
             cached->stable = 0;
             cached->checked_frame = UINT64_MAX;
@@ -12630,6 +12848,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
           }
         }
       } else if (cached->copy && CacheCheckDue(cached->checked_frame)) {
+        RareBranch();
         cached->checked_frame = g_stream_cache_frame;
         g_stream_verifier.Submit(key, cached->hash);
       }
@@ -12649,6 +12868,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     const UploadAllocation *queued_alloc = queued ? FindQueuedStream(key, &older) : nullptr;
     // banjo-nx (2026-10-23, batch 6, banjo_renut_kick_reuse): verify mode converts a kept stream again and compares.
     if (queued_alloc && older && banjo::renut_gpu::StoreCardsVerifyOn()) {
+      RareBranch();
       static std::vector<u8> fresh;
       fresh.resize(bytes);
       ConvertVertices(hs, guest, src.stride, count, src.endian, fresh.data());
@@ -12691,7 +12911,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
         const uint64_t census_t0 = ConvertCensusOn() ? CardTicks() : 0;
         ConvertVertices(hs, guest, src.stride, count, src.endian, static_cast<u8 *>(alloc.cpu));
         if (ConvertCensusOn()) [[unlikely]]
-          ConvertCensusAdd(0, vs.hash, hs.elements.data(), u32(hs.elements.size()), hs.host_stride, src.stride, count,
+          ConvertCensusAdd(0, vs.hash, guest, hs.elements.data(), u32(hs.elements.size()), hs.host_stride, src.stride, count,
                            CardTicks() - census_t0);
       } else {
         PendingStreamFill fill;
@@ -17234,7 +17454,8 @@ REXCVAR_DEFINE_BOOL(sasrt_renut_kick_stream_copies, false, "Banjo/Enhancements",
                     "the dynamic vertex streams its draws since the last kick bound, and the render thread converts "
                     "those draws' vertices from the copies, not from guest memory the game may already have rewritten "
                     "for the next frame (the skinned meshes' explosions one frame ahead). Exact. Nothing at 0 frames "
-                    "ahead")
+                    "ahead. Do not turn on: GuestBytesReadable's memo is then shared by the game and render threads "
+                    "without a lock")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Port 536 (sasrt-nx's patch 7; hardened): the two holes patch 7 closed, each with a key of its own (both on: exact, and
 // nothing unless sasrt_renut_kick_stream_copies is on with frames ahead).
@@ -17653,7 +17874,7 @@ void FlushVertexFillsLocked() {
         ConvertVertices(g_fill_elements.data() + f.first_element, f.element_count, f.host_stride, copy, f.stride,
                         f.count, f.endian, f.host);
         if (ConvertCensusOn()) [[unlikely]]
-          ConvertCensusAdd(f.census_path, f.census_vs, g_fill_elements.data() + f.first_element, f.element_count,
+          ConvertCensusAdd(f.census_path, f.census_vs, f.guest, g_fill_elements.data() + f.first_element, f.element_count,
                            f.host_stride, f.stride, f.count, CardTicks() - census_t0);
         if (f.cacheable)
           TrackConvertedStream(f, copy);
@@ -17696,7 +17917,7 @@ void FlushVertexFillsLocked() {
                     f.count, f.endian, f.host);
     const uint64_t convert_t1 = convert_census || ConvertCensusOn() ? CardTicks() : 0;
     if (ConvertCensusOn()) [[unlikely]]
-      ConvertCensusAdd(f.census_path, f.census_vs, g_fill_elements.data() + f.first_element, f.element_count,
+      ConvertCensusAdd(f.census_path, f.census_vs, f.guest, g_fill_elements.data() + f.first_element, f.element_count,
                        f.host_stride, f.stride, f.count, convert_t1 - convert_t0);
     if (f.cacheable)
       TrackConvertedStream(f);
@@ -18005,9 +18226,10 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
     const TextureFetch &f = fetches[r];
     u32 w = 0, h = 0, d = 0;
     f.Size(w, h, d);
-    tex += fmt::format(" t{}: header {:08X} base {:08X} fmt {} {}x{} exp {} signs {:02X} ti {:08X} si {:08X};", r,
-                       device.U32(d3d::kDeviceOffsetTextures + r * 4), f.BasePage() << 12, u32(f.Format()), w, h,
-                       f.ExpAdjust(), (f.dword[0] >> 2) & 0xFF, sc.texture_indices[0][r], sc.sampler_indices[r]);
+    tex += fmt::format(" t{}: header {:08X} base {:08X} fmt {} {}x{} filter {}{}{} exp {} signs {:02X} ti {:08X} si {:08X};",
+                       r, device.U32(d3d::kDeviceOffsetTextures + r * 4), f.BasePage() << 12, u32(f.Format()), w, h,
+                       u32(f.MagFilter()), u32(f.MinFilter()), u32(f.MipFilter()), f.ExpAdjust(),
+                       (f.dword[0] >> 2) & 0xFF, sc.texture_indices[0][r], sc.sampler_indices[r]);
   }
   RGPU_INFO("[pstex] ps {:016X}:{}", spec.hash, tex);
 }
@@ -19064,9 +19286,9 @@ bool FastForceAnySw_slow_() {
 // The reasons a draw went to DrawStateLocked, by the first met (the 10 s line).
 enum FastWhy : u32 {
   kFastNoState, kFastBreak, kFastCall, kFastFields, kFastSurfaces, kFastDiag, kFastShaders, kFastDecl, kFastExports,
-  kFastSpecial, kFastGeometry, kFastExportRead, kFastPushed, kFastDropDepth, kFastWhyCount
+  kFastSpecial, kFastGeometry, kFastExportRead, kFastPushed, kFastDropDepth, kFastHudLayer, kFastWhyCount
 };
-inline int FastMiss(u32 why) {
+[[gnu::cold, gnu::noinline]] int FastMiss(u32 why) {
   ++g_fast_why[why];
   return 0;
 }
@@ -19705,6 +19927,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (const uint8_t renut_cfg_ = ::banjo::renut_gpu::g_draw_switches.v[::banjo::renut_gpu::kDsFdlConfig]) {
     cfg = Config{(renut_cfg_ & 2) != 0, (renut_cfg_ & 4) != 0, (renut_cfg_ & 8) != 0, (renut_cfg_ & 16) != 0};
   } else {
+    RareBranch();
     static const Config cfg_slow = [] {
       Config c;
       c.on = REXCVAR_GET(banjo_renut_fast_draw) && REXCVAR_GET(banjo_renut_persistent_shared) &&
@@ -19727,6 +19950,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const int ab = banjo::renut_gpu::g_ab_off_plain;
   if (!cfg.on || !IsDeko3DSw() || ab == 25)
     return 0;
+  if (g_hud_target && HudLayerTargetsLocked(GuestDevice(device_state).U32(d3d::kDeviceOffsetRenderTargets))) [[unlikely]]
+    return FastMiss(kFastHudLayer);
   if (!f.valid)
     return FastMiss(kFastNoState);
   const ChainHint &chain = g_chain_hint;
@@ -19764,6 +19989,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       SameBytes<16>(device_state + d3d::kDeviceOffsetRenderTargets, f.target_words) &&  // pgr4-nx (2026-12-09): inline
       std::memcmp(device_state + d3d::kDeviceOffsetRenderTargets + 16, reinterpret_cast<const u8 *>(f.target_words) + 16,
                   4) == 0) {
+    RareBranch();
     target_field = false;
     targets_kept_by_words = true;
     ++g_target_words_same;
@@ -19803,6 +20029,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // nor makes any (the whole cost against the whole gain; the emulator's x86 caches hide the misses packets remove).
   HostPacket *pk_slot = nullptr, *pk = nullptr;
   if (HostPacketsOn() && chain.packet_key && ab != 65) {
+    RareBranch();
     pk_slot = &HostPacketSlot(chain.packet_key);
     if (pk_slot->key == chain.packet_key && pk_slot->epoch == g_packet_epoch) {
       ++g_packet_hits;
@@ -19820,6 +20047,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const VertexDeclarationRecord *declaration = f.declaration;
   const bool shaders_changed = (fields & kFieldShaders) != 0;
   if (shaders_changed && pk) {
+    RareBranch();
     // banjo-nx (2026-10-28, host packets): the records, host shaders and declaration of this state, without a lookup or
     // a record line read; the lines of the records the draw reads further down (their draw summaries) asked for now.
     vs = pk->vs;
@@ -19855,6 +20083,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       __builtin_prefetch(&snap.m_ControlPacket);
       __builtin_prefetch(&snap.m_ValuesPacket);
       if (const VertexDeclarationRecord *bd = vs->bound_declaration.get()) {
+        RareBranch();
         const char *p = reinterpret_cast<const char *>(bd);
         __builtin_prefetch(p);
         __builtin_prefetch(p + 64);
@@ -19867,6 +20096,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const u32 *shader_strides = f.shader_strides;  // null for a device declaration
   bool declaration_from_va = f.declaration_from_va;
   if ((shaders_changed || (fields & kFieldDecl)) && pk) {
+    RareBranch();
     declaration = pk->declaration;  // banjo-nx (2026-10-28, host packets)
     shader_strides = pk->shader_strides;
     declaration_from_va = pk->declaration_from_va;
@@ -19887,12 +20117,15 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       if (S4ep2MergeShaderInputsOn()) [[unlikely]]  // S4ep2-XBLA-nx (s4ep2_merge_shader_inputs); as the whole way's
         declaration = DeclarationWithShaderInputsLocked(declaration, *vs);
     } else if (vs->bound_declaration) {
+      RareBranch();
       declaration = vs->bound_declaration.get();
       shader_strides = vs->bound_strides;
     } else if (const VertexDeclarationRecord *fetch = ShaderFetchDeclarationLocked(*vs)) {
+      RareBranch();
       declaration = fetch;
       shader_strides = vs->fetch_strides;
     } else {
+      RareBranch();
       declaration = &NoDeclaration();
     }
     if (!declaration)
@@ -19929,6 +20162,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
         return FastMiss(kFastSpecial);  // the fur family: shells and skinning stay DrawStateLocked's
     }
   } else if (!f.shaders_fast) {
+    RareBranch();
     return FastMiss(kFastSpecial);
   }
   // banjo-nx (2026-10-27, shadow sort, A/B 41): whether the shaders' contents changed, not only their objects. N&B makes
@@ -20001,6 +20235,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   uint64_t steady_sub_t0 = steady_on ? SteadyTicks() : 0;  // renut_steady_census: targets and hand-over
   Targets gathered;
   if (targets_changed && pk_targets) {
+    RareBranch();
     gathered = pk->targets;  // banjo-nx (2026-10-28, host packets): the same state and surfaces, the same targets
     if (verify) [[unlikely]]
       VerifyPacketTargets(device, gathered, vs, device_ps);  // pgr4-nx (2026-12-07)
@@ -20014,6 +20249,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     // depth_dropped rule) and, above, when kept targets hold a depth target this draw does not use.
     if (DropUnusedDepthOn() && gathered.depth && gathered.color_count &&
         (u32(device.dev().m_ControlPacket.DepthControl) & 3u) == 0u) {
+      RareBranch();
       gathered.depth = nullptr;
       gathered.depth_dropped = true;
     }
@@ -20034,6 +20270,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (!targets_changed && targets.depth &&
       (ab == 555 ? g_surface_write_seq != f.sasrt_write_seq && DepthRestoreSw()
                  : DepthRestoreSw() && g_surface_write_seq != f.sasrt_write_seq)) {
+    RareBranch();
     if (HostSurface *color = DepthRestoreSourceLocked(targets.depth))
       RestoreDepthFromColorLocked(targets.depth, color);
   }
@@ -20070,9 +20307,10 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
 
   // The depth-only answer (DrawsWithoutPixelShader reads the shader, the targets and the colour mask and control).
   bool depth_only = f.depth_only;
-  if ((entries_changed || (fields & kFieldViewPackets) || targets_changed) && pk_targets)
-    depth_only = pk->depth_only;  // banjo-nx (2026-10-28, host packets): the same shader, targets and state
-  else if (entries_changed || (fields & kFieldViewPackets) || targets_changed)
+  const bool depth_only_inputs = entries_changed || (fields & (kFieldViewPackets | kFieldMisc)) || targets_changed;
+  if (depth_only_inputs && pk_targets)
+    depth_only = pk->depth_only && !SampleMaskSpec(device, device_ps, targets);
+  else if (depth_only_inputs)
     depth_only = device_ps && DrawsWithoutPixelShader(device, targets, *device_ps);
   ShaderRecord *ps = depth_only ? nullptr : device_ps;
   plume::RenderShader *draw_host_ps = depth_only ? nullptr : host_ps;
@@ -20095,6 +20333,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (shaders_changed || depth_only != f.depth_only || !Fetch3DKeptOn()) {
     g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);  // kameo-nx (2026-11-03)
   } else if (verify) [[unlikely]] {
+    RareBranch();
     if (g_fetch_3d_mask != Fetch3DMaskOf(vs, ps)) {
       ++g_fetch3d_kept_differ;
       static uint32_t logged = 0;
@@ -20130,6 +20369,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       tex_fields = false;  // no chunk of a sampled slot changed since the draw before
       ++g_tex_fields_narrowed;
     } else if (TextureBytesSame(f, device_state, sampled)) {
+      RareBranch();
       tex_fields = false;  // their chunks changed, their bytes are the last fill's
       ++g_tex_fields_narrowed;
       ++g_tex_fields_by_bytes;
@@ -20169,9 +20409,11 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       if (!early_prefetch) {
       } else if (textures_inputs && r < d3d::kTextureFetchSlots && g_draw_resources &&
                  ((g_draw_resources->mask >> r) & 1)) {
+        RareBranch();
         __builtin_prefetch(reinterpret_cast<const char *>(g_draw_resources->slot[r]) + 64);
         __builtin_prefetch(reinterpret_cast<const char *>(g_draw_resources->slot[r]) + 128);
       } else if (textures_inputs && r < d3d::kTextureFetchSlots) {
+        RareBranch();
         const u32 va = SlotTextureVa(device, r);
         if (const auto *header = va ? GuestPtr<const d3d::BaseTexture>(va) : nullptr)
           __builtin_prefetch(&header->Format);
@@ -20196,6 +20438,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const u32 tex_slots_mask = texture_mask & ((1u << d3d::kTextureFetchSlots) - 1u);
   const bool tex_objects = memo_on_objects(g_draw_resources) && (g_draw_resources->mask & tex_slots_mask) == tex_slots_mask;
   if (!textures_inputs && !tex_objects && (early_prefetch || (ab != 178 && KeptHeadersPrefetchOn()))) {  // (A/B 580)
+    RareBranch();
     for (u32 bits = tex_slots_mask; bits; bits &= bits - 1) {
       const u32 va = f.texture_va[std::countr_zero(bits)];
       if (const auto *header = va ? GuestPtr<const d3d::BaseTexture>(va) : nullptr)
@@ -20206,6 +20449,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // alpha test and render-state epoch), fetched now.
   if ((entries_changed || (fields & (kFieldBools | kFieldDest | kFieldViewPackets | kFieldDecl)) || targets_changed) &&
       early_prefetch) {
+    RareBranch();
     const ShaderCacheEntry *const guess_ps = depth_only ? nullptr : (device_ps ? device_ps->entry : nullptr);
     const u32 guess_misc = call.primitive | u32(geometry.per_instance) << 8 | f.alpha_test_func << 9 |
                            u32(ab) << 16;
@@ -20224,6 +20468,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // and texture reads go the full way as before.
   bool export_streams = false;
   if (check_streams || check_fetch || check_index || check_textures) {
+    RareBranch();
     if (!sasrt::gpu_round::On(sasrt::gpu_round::kRt4ExportReadsFast)) {
       if (FastExportReads(device, call, *vs, *declaration, fetches, texture_mask, check_streams, check_fetch,
                           check_index, check_textures))
@@ -20253,6 +20498,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // GpuStreams a draw was ~320 bytes zeroed at every fast draw).
   static GpuStreams export_gpu_streams;
   if (export_streams) {
+    RareBranch();
     export_gpu_streams = GpuStreams{};
     if (!ConvertExportedStreamsLocked(s, device, call, *vs, shader_strides, *declaration, geometry, export_gpu_streams))
       return FastMiss(kFastExportRead);
@@ -20270,16 +20516,19 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // What the draw before left for its next draw to put back (DrawStateLocked's own steps): the skin mode, the point
   // sprite state, the memexport windows.
   if (g_draw_sc_track.skin) {
+    RareBranch();
     SetShared(sc, sc.pad_1352[0], 0.0f);
     g_draw_sc_track.skin = false;
   }
   if (point) {
+    RareBranch();
     // bangaio-nx (2026-10-29): the point size state as DrawStateLocked sets it (its line marked only when it changes).
     float point_state[4];
     PointStateOf(dev, point_state);
     SetShared(sc, sc.point_state, point_state);
     g_draw_sc_track.point = true;
   } else if (g_draw_sc_track.point) {
+    RareBranch();
     static constexpr float kZero4[4] = {};
     SetShared(sc, sc.point_state, kZero4);
     g_draw_sc_track.point = false;
@@ -20289,6 +20538,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       !(fields & (kFieldViewPackets | kFieldBools))) {
     ++g_clip_kept;
     if (cfg.verify) [[unlikely]] {
+      RareBranch();
       float plane[4];
       ClipPlaneOf(device.dev(), plane);
       if (std::memcmp(plane, sc.user_clip_planes[0], sizeof(plane)) != 0) {
@@ -20303,6 +20553,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
   g_clip_kept_seq = chain.seq;
   if (g_draw_sc_track.memexport) {
+    RareBranch();
     std::memset(sc.memexport_streams, 0, sizeof(sc.memexport_streams));
     MarkShared(sc, sc.memexport_streams, sizeof(sc.memexport_streams));
     g_draw_sc_track.memexport = false;
@@ -20406,6 +20657,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     g_handover_targets = nullptr;
     f.textures_valid = all_memo;
     if (keep_mask && verify) [[unlikely]] {
+      RareBranch();
       // pgr4-nx (A/B 492): the kept slots' words against a fill of them.
       SharedConstants made{};
       g_handover_targets = &targets;
@@ -20466,6 +20718,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     for (u32 bits = tex_slots_mask; bits && same; bits &= bits - 1) {
       const u32 r = u32(std::countr_zero(bits));
       if (f.texture_obj[r]) {  // filled through the objects: the same objects, else filled again
+        RareBranch();
         same = tex_objects && f.texture_obj[r] == g_draw_resources->slot[r];
         continue;
       }
@@ -20473,6 +20726,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       same = header && SameBytes<24>(f.texture_header[r], &header->Format);
     }
     if (!same) {
+      RareBranch();
       steady_headers_moved = true;  // pgr4-nx (renut_steady_census)
       for (u32 bits = texture_mask; bits; bits &= bits - 1) {
         const u32 r = u32(std::countr_zero(bits));
@@ -20491,6 +20745,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
         for (u32 i = 0; i < f.fx_words_viewed; ++i)
           banjo::renut_gpu::CountDepthWords(true);
       } else {
+        RareBranch();
         for (u32 bits = texture_mask & ((1u << d3d::kTextureFetchSlots) - 1u); bits; bits &= bits - 1) {
           const BindEffects &fx = f.fx[std::countr_zero(bits)];
           for (HostTexture *tex : fx.transition)
@@ -20508,6 +20763,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
         f.layout_epoch = g_layout_epoch;
       }
       if (verify) {
+        RareBranch();
         for (u32 bits = texture_mask; bits; bits &= bits - 1) {
           const u32 r = u32(std::countr_zero(bits));
           fetches[r] = DeviceTextureFetch(dev, r);
@@ -20546,6 +20802,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (((fields & (kFieldBools | kFieldViewPackets)) || entries_changed || depth_only != f.depth_only ||
        targets_changed) &&
       pk_targets && !verify) {
+    RareBranch();
     // banjo-nx (2026-10-28, host packets): the same state, pixel shader drawn and first target: the same words.
     SetShared(sc, sc.booleans, pk->booleans);
     SetLoopConstants(sc, dev);  // halo3-nx: the packet does not hold them
@@ -20565,6 +20822,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     u32 func = (color_control & 8) ? (color_control & 7) : 7;
     float threshold = dev.m_ValuesPacket.AlphaRef;
     if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn() && !AlphaToMaskDither()) {
+      RareBranch();
       const HostSurface *first = targets.color_count ? targets.colors[0] : targets.depth;
       if (ps && first && first->samples == plume::RenderSampleCount::COUNT_1)
         AlphaToMaskTestSingleSample(func, threshold);  // blur-nx (2026-11-13): with the game's own test too
@@ -20573,6 +20831,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
                     targets_changed) &&
         (func != sc.alpha_test_func || threshold != sc.alpha_threshold ||
          std::memcmp(booleans, sc.booleans, sizeof(booleans)) != 0)) {
+      RareBranch();
       static uint32_t logged = 0;
       if (logged++ < 8)
         RGPU_WARN("banjo_renut_fast_draw_verify: the kept bools or alpha test differ from the device's");
@@ -20599,6 +20858,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
                              pk->viewport_predication == g_replay_predication;
     const ViewportState viewport = from_packet ? pk->viewport : ComputeViewport(device, targets);
     if (!viewport_inputs && std::memcmp(&viewport, &f.viewport, sizeof(viewport)) != 0) {
+      RareBranch();
       static uint32_t logged = 0;
       if (logged++ < 8)
         RGPU_WARN("banjo_renut_fast_draw_verify: the kept viewport differs from the one computed");
@@ -20646,6 +20906,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const bool lines_at_section = banjo::renut_gpu::g_ab_off_plain != 561 && ::banjo::renut_gpu::DrawRound3KeepsOn();  // (port 659)
   u32 spec_dirty_before = 0, spec_screen_space_before = 0;
   if (!lines_at_section) {
+    RareBranch();
     spec_dirty_before = g_sc_dirty;
     spec_screen_space_before = sc.screen_space;
   }
@@ -20681,6 +20942,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   };
   FetchWords same_before;
   if (fetch_same && verify) [[unlikely]] {
+    RareBranch();
     std::memcpy(same_before.bound, sc.bound_fetch, sizeof(same_before.bound));
     std::memcpy(same_before.slots, &sc.vertex_fetch_slots[64], sizeof(same_before.slots));
     same_before.data = sc.vertex_fetch_data;
@@ -20689,6 +20951,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     same_before.fetch_slots = g_draw_sc_track.fetch_slots;
   }
   if (fetch_same && !verify) {
+    RareBranch();
     keep_fetch = true;
     fetch_mask = f.fetch_kept_mask;
     ++g_fetch_kept_draws;
@@ -20733,6 +20996,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
                           f.fetch_kept_list == s.list_generation && f.fetch_kept_export == g_export_generation &&
                           ab != 36;
   if (keep_fetch) {
+    RareBranch();
     ++g_fetch_kept_draws;  // banjo-nx (2026-10-27): the words and the binding the draw before left
   } else if (fetch_mask == 0) {
     f.fetch_kept = false;
@@ -20783,6 +21047,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       sc.vertex_fetch_data = old_data;  // the word as it was, so that SetShared marks its line only if it changes
       SetShared(sc, sc.vertex_fetch_data, address - base);
     } else if (old_data != 0) {
+      RareBranch();
       MarkShared(sc, &sc.vertex_fetch_data, sizeof(sc.vertex_fetch_data));
     }
 #else
@@ -20792,6 +21057,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
   CheckBoundFetchEndians(sc, bound_entries);  // pgr3-nx (2026-12-02)
   if (fetch_same && verify) [[unlikely]] {
+    RareBranch();
     // pgr4-nx (A/B 523): the section's words against the kept ones the skip would have left.
     const bool same = keep_fetch && fetch_mask == f.fetch_kept_mask &&
                       std::memcmp(same_before.bound, sc.bound_fetch, sizeof(same_before.bound)) == 0 &&
@@ -20871,6 +21137,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
   // pgr4-nx (2026-12-09, A/B 589): only after the upload model ran (two lines of g_bound written at every draw before).
   if (g_bound.upload_replay_set || ab == 589) {
+    RareBranch();
     g_bound.vs_constants.replay = 0;
     g_bound.ps_constants.replay = 0;
     g_bound.upload_replay_set = false;
@@ -20886,6 +21153,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   static const plume::RenderBuffer *memexport_known = nullptr;
   static uint64_t memexport_address = 0;
   if (memexport != memexport_known) {
+    RareBranch();
     memexport_known = memexport;
     memexport_address = memexport->getDeviceAddress();
   }
@@ -20924,6 +21192,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     else
       FastRenderState(dev, sc.booleans, rs);
     if (!rs_key_words) {
+      RareBranch();
       if (!f.rs_valid || !SameBytes<80>(rs, f.rs)) {
         std::memcpy(f.rs, rs, sizeof(rs));
         f.rs_valid = true;
@@ -20933,6 +21202,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       std::memcpy(f.rs, rs, sizeof(rs));  // the render-state words (0-9) or the clip_disable word (18) changed
       rs_new = true;
     } else if (!SameBytes<32>(rs + 10, f.rs + 10)) {
+      RareBranch();
       std::memcpy(f.rs + 10, rs + 10, 32);  // the bools alone: below, through the shaders' masks
     }
   }
@@ -20964,6 +21234,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // a depth target or a dropped one (MakeKey's depth_words), the bools through the masks; 18 (clip_disable) as it is.
   if (rs_new) {
     if (!rs_key_words) {
+      RareBranch();
       f.rs_epoch = ab_off == 28                                     ? g_rs_next_id++ + (uint64_t(1) << 62)
                    : pk_targets && SameBytes<80>(f.rs, pk->rs) ? pk->rs_epoch
                                                                     : RenderStateIdLocked(f.rs, targets);
@@ -21019,6 +21290,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (sk_held) {
     ++g_spec_held;
     if (verify && !sk_holds(*sk_ptr)) [[unlikely]] {
+      RareBranch();
       ++g_spec_held_differ;  // (an EDRAM base alone counts here too; the answers' own check is below)
       static uint32_t logged = 0;
       if (logged++ < 8)
@@ -21039,6 +21311,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     if (slots_unmoved) {
       ++g_spec_slots_kept;
       if (g_gtav_keys.spec_slots_verify) [[unlikely]] {
+        RareBranch();
         ++g_spec_slots_checked;
         const u32 whole = SpecInputsCompare(*sk_ptr, sc, SpecLinesNarrowOn() ? g_spec_lines_seen : ~0u);
         if (whole != cmp) {
@@ -21052,6 +21325,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       }
     }
     if (cmp == kSpecBoundOnly) {
+      RareBranch();
       sk_ptr->fetch = FetchSpecWords(sc, *vs, geometry.per_instance, ab_off);
       sk_ptr->answers_gen = ++g_spec_answers_seq;  // pgr4-nx (A/B 559)
       ++g_spec_gen;
@@ -21082,6 +21356,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     sk_ptr = &o;
     g_spec_cur = sk_ptr;
   } else if (!sk_hit && sk_cacheable && SpecKeepsOn() && ab_off != 491) {
+    RareBranch();
     SpecKeep *found = nullptr;
     for (SpecKeep &o : g_spec_pool) {
       if (&o != sk_ptr && sk_holds(o) && SpecInputsSame(o, sc)) {
@@ -21104,6 +21379,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     g_spec_cur = sk_ptr;
   }
   if (SpecCensusOn()) [[unlikely]] {
+    RareBranch();
     // pgr4-nx (2026-12-07, renut_spec_census): why the answers are made again (the keep current before the pool's
     // search), and the pool's keeps that held but for the dims epoch.
     if (sk_dims != g_spec_dims_last) {
@@ -21141,6 +21417,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
   SpecKeep &sk = *sk_ptr;
   if (sk_hit && verify) [[unlikely]] {
+    RareBranch();
     const FetchSpec vf = FetchSpecWords(sc, *vs, geometry.per_instance, ab_off);
     const SasrtSpecWords vw = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets, sk_mask);
     if (vf.kind != sk.fetch.kind || std::memcmp(vf.types, sk.fetch.types, sizeof(vf.types)) != 0 ||
@@ -21199,6 +21476,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     f.spec_held_mask = sk_mask;
     f.spec_held_dims = sk_dims;
   } else {
+    RareBranch();
     f.spec_held_keep = nullptr;
     g_spec_tex_keep = nullptr;
   }
@@ -21210,6 +21488,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const u32 clip_bit = sk.clip;  // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec)
   SasrtSpecWords early_words;  // port 751: the kept words with the early depth bit, for the draws that have it
   if (early_depth) [[unlikely]] {
+    RareBranch();
     early_words = sk.words;
     early_words.w[kEarlyDepthWord] |= kEarlyDepthWordBit;
   }
@@ -21234,6 +21513,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
        (f.kp->reserved & 8u) != clip_bit ||  // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec)
        FetchSpecDiffers(*f.kp, fetch_spec));  // banjo_gpu_fetch_spec; vivapinata-nx (2026-11-12): every draw
   if (verify && spec_key_kept && spec_differs) [[unlikely]] {
+    RareBranch();
     ++g_key_spec_verify_differ;
     static uint32_t logged = 0;
     if (logged++ < 8)
@@ -21347,6 +21627,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     f.prebuild_epoch = prebuild_epoch;
   }
   if (verify) {
+    RareBranch();
     PipelineKey key = MakeKey(device, vs, ps, declaration, targets, call.primitive, geometry.per_instance,
                               sc.booleans, sc.alpha_test_func, fetch_spec);
     key.fetch_pad = key.pixel_shader ? plain_fetches : 0u;  // sasrt-nx (2026-11-08, sasrt_gpu_plain_fetches)
@@ -21497,6 +21778,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   float blend_constant[4];
   if (f.blend_used && DrawBlendConstant(dev, *f.kp, blend_constant) &&
       !(g_bound.blend_constant_set && SameBytes<sizeof(blend_constant)>(blend_constant, g_bound.blend_constant))) {
+    RareBranch();
     if (SetBlendConstant(cmd, blend_constant)) {
       std::memcpy(g_bound.blend_constant, blend_constant, sizeof(blend_constant));
       g_bound.blend_constant_set = true;
@@ -21504,6 +21786,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
 #if defined(PLUME_DEKO3D)
   if (f.kp_hot.point_sprite || !banjo::renut_gpu::PushPointOnly()) {
+    RareBranch();
     const DrawPushConstants push{0, 0, 0};
     cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
   }
@@ -21517,6 +21800,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     g_bound.pushed_ubos = true;
   }
   if (!g_bound.shared_words_set) {
+    RareBranch();
     banjo::renut_gpu::record::SetSharedWords(cmd, &g_bound.pushed_shared, u32(sizeof(SharedConstants)));
     g_bound.shared_words_set = true;
   }
@@ -21542,6 +21826,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (targets_changed || (key_inputs && banjo::renut_gpu::DiagGpuShadersOn()) || SasrtProfileVsOn())
     f.profile_label = UINT32_MAX;  // the label reads the targets (and with the shaders' breakdown the shader and key)
   if (gpu_profile::Timed()) {
+    RareBranch();
     const bool by_shader = banjo::renut_gpu::DiagGpuShadersOn();
     if (f.profile_label == UINT32_MAX)
       f.profile_label = by_shader ? ShaderProfileLabel(targets, ps, *f.kp, vs) : TargetsProfileLabel(targets);
@@ -21663,6 +21948,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // surfaces, tiles or predication (taken whole or not at all, so a packet is one draw's answers). A packet taken whole
   // and still current is left as it is: nothing written at a steady state's draws.
   if (pk_slot) {
+    RareBranch();
     const bool current = pk_slot->key == chain.packet_key && pk_slot->epoch == g_packet_epoch &&
                          pk_slot->surface_epoch == SurfaceEpochLocked() &&
                          pk_slot->viewport_tiles == u32(g_tiles.size()) &&
@@ -21696,6 +21982,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     }
   }
   if (exports_pending) {
+    RareBranch();
     f.export_generation = g_export_generation;
     f.export_none = true;
     // sasrt-nx (2026-11-20, sasrt_rt4_export_reads_fast): a draw that converted export streams asks again next time.
@@ -22256,7 +22543,7 @@ std::string FastDrawReport() {
   static constexpr const char *kWhy[kFastWhyCount] = {"no state", "chain break", "call kind", "targets/predication",
                                                       "surfaces", "diagnostics", "shaders", "declaration",
                                                       "own exports", "fur/skin/composite", "range geometry",
-                                                      "export read", "no pushed constants", "smaller depth"};
+                                                      "export read", "no pushed constants", "smaller depth", "interface layer"};
   std::string out = fmt::format("fast draws (banjo_renut_fast_draw): {} fast, {} full ({:.1f} % fast); pipeline "
                                 "cache {} hits, {} made ({} empty, {} conflicts, {} provisional, {} invalidated; render "
                                 "states: {} found by content, {} new); to the full path because:",
@@ -22467,6 +22754,11 @@ uint64_t g_frame_splits = 0;
 namespace native {
 extern bool g_occlusion_query_open;  // port 395 (Gears-NX): d3d/hooks/state.cpp, renut_occlusion_real
 }
+REXCVAR_DEFINE_BOOL(gtav_renut_inert_stencil_faces, true, "GTAV/Renut",
+                    "sasrt_gpu_skip_inert_draws: the back face's stencil operations are read from their own bits of "
+                    "RB_DEPTHCONTROL and only when the back face has a state of its own, so a draw whose stencil keeps "
+                    "everything is seen as writing nothing (GTA V: four a frame into the half-size depth). Same pixels. "
+                    "false: the bits as before");
 [[gnu::noinline]] bool SasrtInertDrawLocked(const u8 *device_state, bool allow_vs_exports = false) {
   const GuestDevice device(device_state);
   if (!device.valid())
@@ -22478,8 +22770,13 @@ extern bool g_occlusion_query_open;  // port 395 (Gears-NX): d3d/hooks/state.cpp
     return false;
   if (u32(dev.m_ValuesPacket.ColorMask) & 0xFFFF)
     return false;
-  if ((dc & 1) && (((dc >> 11) & 0x1FF) != 0 || ((dc >> 20) & 0x1FF) != 0))  // STENCIL_ENABLE with an operation
+  if (REXCVAR_GET(gtav_renut_inert_stencil_faces)) {
+    const u32 front = (dc >> 11) & 0x1FF, back = (dc & 0x80) ? (dc >> 23) & 0x1FF : 0;
+    if ((dc & 1) && (front | back))
+      return false;
+  } else if ((dc & 1) && (((dc >> 11) & 0x1FF) != 0 || ((dc >> 20) & 0x1FF) != 0)) {
     return false;
+  }
   const auto exports = [](const ShaderRecord *r) {
     if (!r->entry)
       return true;
@@ -24640,6 +24937,125 @@ void EdramStencilFromColourLocked(const Targets &t) {
 #endif
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_skip_depth_restore, true, "GTAV/Renut",
+                    "GTA V copies the scene's depth back into the EDRAM of its depth target by drawing the depth words "
+                    "through colour targets laid over it (21 strips of 1280x32 and a full-screen copy a frame). Here the "
+                    "depth target has an image of its own that nothing else overwrites, and no pass reads those colour "
+                    "targets: the draws are left out, their EDRAM writes still noted. If one is read after all, the draws "
+                    "come back for the rest of the run and the log says who read it. Same pixels. false: drawn");
+REXCVAR_DEFINE_BOOL(gtav_renut_skip_empty_light_tiles, true, "GTAV/Renut",
+                    "GTA V lights the screen with eight passes over the same 80x45 tiles, and each vertex shader keeps "
+                    "only its own class of tile. The tile classes are made here with every tile on the per-pixel shadow "
+                    "path (tools/gtav_tile_penumbra_all.py, tools/gtav_tile_sky_all.py), so the other classes hold no "
+                    "tile: their passes are not drawn. Same pixels. false: drawn, every tile dropped by the vertex shader");
+
+namespace {
+constexpr u32 kFullScreenVertices = 3;
+constexpr u32 kLightTileVertices = 80 * 45 * 3;
+constexpr float kLightTilePenumbraMin = 0.0625f;
+constexpr float kLightTileShadowMin = 64.0f;
+constexpr uint64_t kPsLightTileClasses = 0xD258EBE32001470Cull;
+
+uint64_t g_light_tile_classes_frame = ~0ull;
+
+struct LeftOutDraws {
+  uint64_t light_tiles = 0;
+  uint64_t depth_restores = 0;
+} g_left_out;
+
+[[gnu::noinline]] void LeftOutReport() {
+  static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next)
+    return;
+  next = now + std::chrono::seconds(10);
+  RGPU_INFO("[gtav] left out so far: {} empty light tile passes (gtav_renut_skip_empty_light_tiles), {} depth restores, "
+            "{} read after all (gtav_renut_skip_depth_restore)", g_left_out.light_tiles, g_left_out.depth_restores,
+            g_restores_read);
+}
+
+float ShaderLiteralW(const ShaderRecord &r, u32 reg) {
+  for (u32 i = 0; r.entry && i < r.entry->literalCount; ++i) {
+    const ShaderLiteral &l = g_activeShaderLiterals[r.entry->literalOffset + i];
+    if (l.reg == reg)
+      return std::bit_cast<float>(l.value[3]);
+  }
+  return std::numeric_limits<float>::infinity();
+}
+
+bool LightTileClassEmpty(const ShaderRecord &vs, const FloatConstants &constants) {
+  constexpr u32 kShadowLimitRegister = 244, kSpecularLimitRegister = 251;
+  switch (vs.hash) {
+  case 0x9D95AFE4876F2BE0ull:
+  case 0x7D6BD6B042813091ull:
+  case 0x383EE75A1F46908Bull:
+  case 0x18F44A3BF66CD106ull:
+    return true;
+  case 0x7D3F00F238DD2FF5ull:
+  case 0x84F8C01D21FEE8F2ull:
+    return ShaderLiteralW(vs, kSpecularLimitRegister) < kLightTilePenumbraMin;
+  case 0xE43FC991314379AEull: {
+    u32 word;
+    std::memcpy(&word, constants.Register(kShadowLimitRegister), sizeof(word));
+    return std::bit_cast<float>(__builtin_bswap32(word)) <= kLightTileShadowMin;
+  }
+  default:
+    return false;
+  }
+}
+
+bool IsDepthRestorePs(uint64_t hash) {
+  constexpr uint64_t kShaders[] = {0x7AFFD9F0F46AECFCull, 0xF1490AFF1455E54Full, 0x225C8A007B9B325Dull,
+                                   0xB7EA82984BD01EAEull, 0xD9CC92F0DB20140Cull, 0x59E3BD5055AE9ED3ull};
+  return std::find(std::begin(kShaders), std::end(kShaders), hash) != std::end(kShaders);
+}
+
+bool LeaveOutDepthRestoreLocked(const GuestDevice &device) {
+  if (!REXCVAR_GET(gtav_renut_skip_depth_restore) || g_restores_read || DepthRestoreSw() || EsOn() ||
+      banjo::renut_gpu::EdramInheritOn())
+    return false;
+  const u32 depth_control = u32(device.dev().m_ControlPacket.DepthControl);
+  if ((depth_control & 1) || (depth_control & 6) == 6)
+    return false;
+  Targets targets;
+  if (!GatherTargets(device, targets) || targets.color_count != 1)
+    return false;
+  HostSurface *target = targets.colors[0];
+  target->bound_serial = ++g_bound_serial;
+  target->write_seq = ++g_surface_write_seq;
+  target->blur_draw_seq = g_surface_write_seq;
+  g_blur_color_write_last = g_surface_write_seq;
+  g_bound.framebuffer = nullptr;
+  ForgetRestoreLeftOutLocked(target);
+  g_restores_left_out.push_back({target, target->generation});
+  ++g_left_out.depth_restores;
+  return true;
+}
+
+bool LeaveOutRectDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
+  if (call.primitive != kRectangleList || call.indexed || native::g_occlusion_query_open)
+    return false;
+  const GuestDevice device(device_state);
+  if (!device.valid())
+    return false;
+  if (call.count == kFullScreenVertices) {
+    const ShaderRecord *ps = FindShaderLocked(device.U32(d3d::kDeviceOffsetPixelShader), RecordKind::PixelShader);
+    if (ps && ps->hash == kPsLightTileClasses)
+      g_light_tile_classes_frame = TextureFrameLocked();
+    return ps && IsDepthRestorePs(ps->hash) && LeaveOutDepthRestoreLocked(device);
+  }
+  if (call.count != kLightTileVertices || g_light_tile_classes_frame != TextureFrameLocked() ||
+      !REXCVAR_GET(gtav_renut_skip_empty_light_tiles) || !REXCVAR_GET(gtav_renut_resolve_vertex_fetch))
+    return false;
+  const ShaderRecord *vs = FindShaderLocked(device.U32(d3d::kDeviceOffsetVertexShader), RecordKind::VertexShader);
+  if (!vs || !LightTileClassEmpty(*vs, DrawFloatConstants(device_state, replay, false)))
+    return false;
+  ++g_left_out.light_tiles;
+  LeftOutReport();
+  return true;
+}
+}  // namespace
+
 bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kDrawState);  // blur-nx (2026-11-17)
   if (TileTwinsDiagOn()) [[unlikely]]  // banjo-nx (2026-11-23): before the fast path, every draw
@@ -24672,6 +25088,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       return true;
     }
   }
+  if (LeaveOutRectDrawLocked(device_state, call, replay)) [[unlikely]]
+    return true;
   static const size_t split_chunks = [] {
     const int mb = banjo::renut_gpu::SplitFrameMb();
     return mb > 0 && IsDeko3DSw() ? std::max<size_t>(size_t(mb) / 16, 1) : ~size_t(0);
@@ -24694,6 +25112,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     return fast > 0;
   ++g_trace_draws;
   if (S4CaptureActive()) [[unlikely]] {  // S4ep2-XBLA-nx: a call that never reaches its record was dropped
+    RareBranch();
     const GuestDevice d(device_state);
     if (d.valid())
       S4CaptureNote(fmt::format("draw call (number {} if recorded): vs {:08X} ps {:08X} prim {} count {}", s4cap::g_draw,
@@ -24727,12 +25146,15 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     if (vs && S4ep2MergeShaderInputsOn()) [[unlikely]]  // S4ep2-XBLA-nx (s4ep2_merge_shader_inputs)
       declaration = DeclarationWithShaderInputsLocked(declaration, *vs);
   } else if (vs && vs->bound_declaration) {
+    RareBranch();
     declaration = vs->bound_declaration.get();
     shader_strides = vs->bound_strides;
   } else if (const VertexDeclarationRecord *fetch = vs ? ShaderFetchDeclarationLocked(*vs) : nullptr) {
+    RareBranch();
     declaration = fetch;
     shader_strides = vs->fetch_strides;
   } else {
+    RareBranch();
     declaration = &NoDeclaration();
   }
   // banjo-nx (2026-10-19, render-thread proposal 16): the records this draw reads next, fetched while the code between
@@ -24748,6 +25170,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (declaration)
     __builtin_prefetch(declaration);
   if (!vs || !declaration) {
+    RareBranch();
     static uint32_t logged = 0;
     // Port 625 (nier-nx 02e3da6f): every such draw counted, not only the 16 logged ones (the dropped-draws report said
     // 16 where thousands were dropped).
@@ -24805,6 +25228,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       }
       const bool fetch_verify = g_ds_keys.fetch_verify;
       if (fetch_verify && !fresh) {
+        RareBranch();
         const TextureFetch made = DeviceTextureFetch(pdev, r);
         if (std::memcmp(made.dword, draw_fetches.f[r].dword, sizeof(made.dword)) != 0) {
           static uint32_t logged = 0;
@@ -24825,6 +25249,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       }
       // banjo-nx (2026-10-23, batch 6): only when DrawNeedsExportFlush's answer for the slot is not kept already.
       if (exports_pending) {
+        RareBranch();
         const TextureExportAnswer &a = TextureExportAnswerFor(fetch);
         if (a.generation != g_export_generation || std::memcmp(a.words, fetch.dword, sizeof(a.words)) != 0)
           PrefetchTextureGuestExtent(fetch);
@@ -24888,6 +25313,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
         (kFieldFetch | kFieldVertexFetch | kFieldTexWords | kFieldStreams | kFieldIndex | kFieldShaders | kFieldDecl));
   export_none.seq = 0;
   if (export_none_held) {
+    RareBranch();
     export_none.seq = export_hint.seq;
     const bool export_verify = g_ds_keys.export_verify;
     if (export_verify && AnyPendingExports()) {
@@ -24907,12 +25333,14 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
                                                  shader_strides, exports, export_count, slots, draw_fetches.f,
                                                  &untouched);
     if (read == ExportRead::None) {
+      RareBranch();
       if (untouched && !export_count)
         export_none = {export_hint.seq, g_export_generation, call_kind};
       break;
     }
     static uint32_t wait_logged = 0;
     if (LogLimited(wait_logged)) {
+      RareBranch();
       static constexpr const char *kReadNames[] = {"none",    "vertex stream", "vertex fetch", "indices",
                                                    "texture", "capacity"};
       RGPU_WARN("Draw waits for memexport results ({}; VS {:016X}, PS {:016X}{})",
@@ -24964,6 +25392,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (targets_reused) {
     targets = g_targets_reuse.targets;
     if (targets_verify) {
+      RareBranch();
       Targets made;
       if (!GatherTargets(device, made) || !SameTargets(made, targets)) {
         static uint32_t logged = 0;
@@ -24974,6 +25403,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     }
   } else {
     if (!GatherTargets(device, targets)) {
+      RareBranch();
       ++g_dropped_draws[kDropTargets];
       if (device.U32(d3d::kDeviceOffsetRenderTargets) | device.U32(d3d::kDeviceOffsetDepthStencil))
         ++g_targets_unmade;
@@ -25018,6 +25448,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // deadpool-nx (deadpool_drop_unused_depth): as in FastDrawLocked.
   if (DropUnusedDepthOn() && targets.depth && targets.color_count &&
       (u32(device.dev().m_ControlPacket.DepthControl) & 3u) == 0u) {
+    RareBranch();
     targets.depth = nullptr;
     targets.depth_dropped = true;
   }
@@ -25040,6 +25471,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     const uint64_t h = ps->hash;
     if (h == 0x2F36770769087F99ull || h == 0xC92BA80672FB9774ull || h == 0xB3C10F3D80EF61E2ull ||
         h == 0xD40EBF0336F89333ull) {
+      RareBranch();
       struct ShellPart {
         uint64_t frame = 0;
         const void *vs = nullptr, *ps = nullptr;
@@ -25085,6 +25517,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   ShaderRecord *const store_device_ps = ps;  // banjo-nx (2026-10-26): for StoreFastStateLocked
   bool store_depth_only = false;
   if (ps && DrawsWithoutPixelShader(device, targets, *ps)) {
+    RareBranch();
     ps = nullptr;
     host_ps = nullptr;
     store_depth_only = true;
@@ -25122,6 +25555,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   SharedConstants local_sc;
   SharedConstants &sc = persistent_sc ? DrawSharedLocked() : local_sc;
   if (!persistent_sc) {
+    RareBranch();
     // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_shared_partial_clear): FillTextures writes all 128 texture and 32 sampler words (its
     // first loop, or the chain's copy of a previous draw's), so only what follows them is zeroed (848 of 1,360 bytes).
     static_assert(offsetof(SharedConstants, booleans) == sizeof(sc.texture_indices) + sizeof(sc.sampler_indices));
@@ -25133,6 +25567,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     sc.flt_max = std::numeric_limits<float>::max();  // banjo-nx: 0x7F7FFFFF, the clamps' bound (shader_common.h)
     sc.pad_1512[1] = -std::numeric_limits<float>::max();  // ssasr-nx (2026-12-01): kNegFltMax
   } else if (g_draw_sc_track.skin) {
+    RareBranch();
     SetShared(sc, sc.pad_1352[0], 0.0f);  // the last draw's skin mode
     g_draw_sc_track.skin = false;
   }
@@ -25153,6 +25588,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // and the first successes logged, without acting on it (the PC has no hand-over).
   static const bool pp_diag = REXCVAR_GET(ssasr_diag_pingpong_cover);
   if (pp_diag && !pp_covers && vs->hash == 0xA2FA447B39FB3C75ull) [[unlikely]] {
+    RareBranch();
     plume::RenderRect r;
     if (PingPongCoverLocked(device, call, *vs, ps, declaration, shader_strides, targets, r)) {
       static u32 ok_logged = 0;
@@ -25171,6 +25607,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   g_handover_targets = &targets;  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
   if (SasrtOrderEvery() > 0 && g_sasrt_order.on &&
       (targets.width != g_sasrt_order.tw || targets.height != g_sasrt_order.th)) [[unlikely]] {
+    RareBranch();
     g_sasrt_order.tw = targets.width;  // sasrt-nx (2026-11-08, sasrt_gpu_diag_export_order)
     g_sasrt_order.th = targets.height;
     SasrtOrderToken(fmt::format("T{}x{}{}", targets.width, targets.height, targets.color_count ? "" : "z"));
@@ -25226,6 +25663,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (targets_reuse_on)
     CountReuse(1, textures_reused);  // banjo-nx (2026-10-23)
   if (textures_reused) {
+    RareBranch();
     // banjo-nx (2026-10-26, banjo_renut_persistent_shared): the kept block holds the previous draw's words already.
     for (u32 r = 0; r < 32 && !persistent_sc; ++r) {
       sc.texture_indices[0][r] = treuse.indices[0][r];
@@ -25273,6 +25711,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     texture_fill_before = g_texture_fills;
     if (g_gtav_keys.fill && g_gtav_keys.fill_verify && persistent_sc && !draw_filters && !g_draw_resources &&
         !(g_fetch_3d_mask & texture_mask)) {
+      RareBranch();
       const u32 slots = texture_mask & ((1u << d3d::kTextureFetchSlots) - 1u);
       BindEffects *const effects = targets_reuse_on ? treuse.fx : nullptr;
       const u32 left = FillTexturesHot(device, slots, 0, sc, effects, draw_fetches.f);
@@ -25339,6 +25778,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // banjo-nx (2026-10-26): this draw's function (the kept block's sc.alpha_test_func is the draw before's: read here
   // since API-level stage 1, every other alpha-to-coverage draw lost its test, the console's title-screen grass cards).
   if (((color_control >> 4) & 1) && banjo::renut_gpu::AlphaToMaskTestOn() && !AlphaToMaskDither()) {
+    RareBranch();
     // banjo-nx (banjo_renut_alpha_to_mask_test, 2026-10-18): alpha to coverage on a single-sample target is an alpha
     // test at 0.5 (MakeKey leaves the pipeline's alpha to coverage off for it). NVIDIA GPUs dither alpha to coverage
     // without samples: the checker-patterned grass, fur and foliage edges of the console and Ryujinx runs.
@@ -25369,6 +25809,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (targets_reuse_on)
     CountReuse(2, viewport_reused);  // banjo-nx (2026-10-23)
   if (viewport_reused) {
+    RareBranch();
     viewport = g_viewport_reuse.viewport;
     if (targets_verify) {
       const ViewportState made = ComputeViewport(device, targets);
@@ -25405,10 +25846,12 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   SetShared(sc, sc.pad_1352[1], std::bit_cast<float>(InternalHeightsWord()));  // banjo-nx (2026-10-21): the shaders' codes 4 and 6
   SetShared(sc, sc.pixel_origin, viewport.pixel_origin);  // Renut upstream 574b488
   if (call.primitive == kPointList) {
+    RareBranch();
     float point_state[4];
     PointStateOf(dev, point_state);  // bangaio-nx (2026-10-29): shared with FastDrawLocked
     SetShared(sc, sc.point_state, point_state);
   } else if (persistent_sc && g_draw_sc_track.point) {
+    RareBranch();
     static constexpr float kZero4[4] = {};
     SetShared(sc, sc.point_state, kZero4);  // banjo-nx (2026-10-26): the last draw's
   }
@@ -25458,6 +25901,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   GpuStreams gpu_streams;
   if (!whole && !ConvertExportedStreamsLocked(s, device, call, *vs, shader_strides, *declaration, geometry,
                                               gpu_streams)) {
+    RareBranch();
     ++g_dropped_draws[kDropStreams];
     return false;
   }
@@ -25477,6 +25921,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   u32 fetch_mask = (vs->entry ? vs->entry->vertexFetchMemoryMask : 0) |
                    DescribeBoundFetches(device, call, *vs, *declaration, shader_strides, sc, &bound_entries);
   if (call.tessellation && g_cp_fetch.src) {  // vivapinata-nx (2026-11-03): a tessellated list's indices, a fetch of their own
+    RareBranch();
     fetch_mask = ControlPointFetchMask(fetch_mask, tessellation);
     SetShared(sc, sc.tessellation, tessellation);
   }
@@ -25499,6 +25944,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     g_fetch_record.count = 0;
     g_fetch_record.unusable = call.up_vertices != nullptr;
   } else {
+    RareBranch();
     if (FetchCensusOn()) [[unlikely]]
       g_fetch_census_vs = vs ? vs->hash : 0;  // pgr4-nx (renut_fetch_copy_census)
     fetch_alloc = UploadVertexFetchData(device, call, fetch_mask, sc);
@@ -25510,6 +25956,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   }
   CheckBoundFetchEndians(sc, bound_entries);  // pgr3-nx (2026-12-02)
   if (g_dump_fetch) {
+    RareBranch();
     static uint32_t logged = 0;
     if (logged++ < 24)
       RGPU_INFO("[fetchdump] draw: mask {:08X} fetch data {:X} bytes {} prim {} count {} tess {}", fetch_mask,
@@ -25531,6 +25978,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     SetShared(sc, sc.vertex_fetch_data, uint64_t(0));
     SetShared(sc, sc.vertex_fetch_bytes, 0u);
   } else if (IsDeko3DSw() && sc.vertex_fetch_data) {
+    RareBranch();
     const uint64_t address = sc.vertex_fetch_data;
     const uint64_t base = address & ~uint64_t(0xFF);
     banjo::renut_gpu::record::BindFetchData(s.command_list, base, u32(address - base) + sc.vertex_fetch_bytes);
@@ -25561,6 +26009,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     }
   } twin_tail_reset;
   if (g_tile_twin.active) [[unlikely]] {
+    RareBranch();
     if (TileTwinPrepareLocked(device, call, vs, ps, host_ps, vs_constants, ps_constants, vs_used, ps_used, targets,
                               viewport, sc))
       twin_tail_reset.sc = &sc;
@@ -25593,6 +26042,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     banjo::renut_gpu::CountPushedConstants(1, 2);
 #endif
   } else {
+    RareBranch();
     vs_alloc = UploadFloatConstants(vs_constants, vs_used, g_bound.vs_constants, vs->entry);
     ps_alloc = UploadFloatConstants(ps_constants, ps_used, g_bound.ps_constants, ps ? ps->entry : nullptr);
     // banjo-nx (2026-10-19): and the other way round: the uploads cleared the dirty masks the pushed models track.
@@ -25606,6 +26056,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   u32 export_offsets[kMaxMemExportStreams] = {};
   if (persistent_sc) {  // banjo-nx (2026-10-26): the last draw's windows
     if (g_draw_sc_track.memexport) {
+      RareBranch();
       std::memset(sc.memexport_streams, 0, sizeof(sc.memexport_streams));
       MarkShared(sc, sc.memexport_streams, sizeof(sc.memexport_streams));
     }
@@ -25614,6 +26065,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (export_count)
     MarkShared(sc, sc.memexport_streams, sizeof(sc.memexport_streams));  // banjo-nx (2026-10-26): set below
   if (export_count) {  // sasrt-nx (2026-11-08, sasrt_gpu_diag_export_dupes)
+    RareBranch();
     const bool export_dupes = g_ds_keys.export_dupes;
     if (export_dupes) [[unlikely]] {
       ++g_sasrt_export_prims[call.primitive & 15][call.indexed ? 1 : 0];
@@ -25627,6 +26079,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
                       exports, export_count);
   }
   if (export_count &&!PrepareMemExportLocked(s, exports, export_count, sc, export_offsets)) {
+    RareBranch();
     export_count = 0;
     std::memset(sc.memexport_streams, 0, sizeof(sc.memexport_streams));
   }
@@ -25666,6 +26119,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
                               held_texture_fill == texture_fill_before && g_bound.pushed_shared_valid;
     if (texture_words_held && banjo::renut_gpu::PushConstantsVerifyOn() &&
         std::memcmp(&g_bound.pushed_shared, &sc, offsetof(SharedConstants, booleans)) != 0) {
+      RareBranch();
       static uint32_t logged = 0;
       if (logged++ < 16)
         RGPU_WARN("[pushed] the texture words held are not this draw's (banjo_deko3d_push_constants_verify)");
@@ -25684,9 +26138,11 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     banjo::renut_gpu::CountSharedConstants(false);
   } else if (g_bound.shared_valid && banjo::renut_gpu::SharedDedupeOn() &&
       std::memcmp(&g_bound.shared_bytes, &sc, sizeof(sc)) == 0) {
+    RareBranch();
     sc_alloc = g_bound.shared_alloc;  // banjo-nx: the same bytes are in this list's last upload
     banjo::renut_gpu::CountSharedConstants(true);
   } else {
+    RareBranch();
     sc_alloc = Video::UploadsLocked().Upload(&sc, sizeof(sc), 256);
     if (sc_alloc) {
       g_bound.shared_alloc = sc_alloc;
@@ -25751,6 +26207,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (reuse_on)
     CountReuse(3, reused);  // banjo-nx (2026-10-23)
   if (reused) {
+    RareBranch();
     key = reuse.key;
     key.sample_mask = SampleMaskSpec(device, ps, targets);
     if (reuse_verify) {
@@ -25773,6 +26230,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   }
   key.fetch_pad = key.pixel_shader ? SasrtPlainFetchMask(sc, ps_entry, vs->entry) : 0u;  // sasrt-nx; vivapinata-nx: vs
   if (call.primitive == kPointList && State().point_sprite_gs) {  // sasrt-nx (2026-11-09, sasrt_gpu_export_no_point_gs)
+    RareBranch();
     key.point_sprite = sasrt_no_point_gs ? 0 : 1;  // (a reused key holds the decision of the draw it came from)
     if (sasrt_no_point_gs)
       sasrt::gpu_round::Count(sasrt::gpu_round::kExportNoPointGs);
@@ -25853,7 +26311,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     // a heavy GPU (more draws in a row without a lookup between them). Now the reuse needs them the same too (every
     // sasrt_words item goes through here). Console check: SASRT's run octo_fix38, the octopus right in all ten shots.
     uint32_t sasrt_words[sizeof(PipelineKey::sasrt_words) / 4] = {};  // ssasr-nx (2026-11-30): 28 since list version 8
-    uint32_t fetch_pad = 0, reserved = 0, point_sprite = 0;
+    uint32_t fetch_pad = 0, reserved = 0, point_sprite = 0, sample_mask = 0;
   };
   static PipelineReuse preuse;
   plume::RenderPipeline *pipeline = nullptr;
@@ -25863,10 +26321,11 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // banjo_renut_chain_reuse_verify difference in 7 minutes; the same pixels, the generic pipeline reads the bools).
   const uint64_t prebuild_epoch = PrebuildEpochLocked();
   const bool same_draw_words = preuse.fetch_pad == key.fetch_pad && preuse.reserved == key.reserved &&
-                               preuse.point_sprite == key.point_sprite &&
+                               preuse.point_sprite == key.point_sprite && preuse.sample_mask == key.sample_mask &&
                                SameBytes<sizeof(key.sasrt_words)>(preuse.sasrt_words, key.sasrt_words);
   if (reused && preuse.pipeline && preuse.seq + 1 == hint.seq && preuse.lookups == PipelineLookupsLocked() &&
       preuse.epoch == prebuild_epoch && same_draw_words) {
+    RareBranch();
     pipeline = preuse.pipeline;
     CountReuse(4, true);  // banjo-nx (2026-10-23)
     if (reuse_verify) {
@@ -25892,6 +26351,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     preuse.fetch_pad = key.fetch_pad;
     preuse.reserved = key.reserved;
     preuse.point_sprite = key.point_sprite;
+    preuse.sample_mask = key.sample_mask;
   }
   // banjo-nx (2026-10-23, render-thread round): the pipeline's lines setPipeline and the refresh read, fetched while
   // the targets are bound.
@@ -25918,8 +26378,18 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     InheritEdramBeforeDrawLocked(targets, key.color_mask, key.blend_control);
   if (pipeline && g_uip.active && targets.depth == g_uip.ui) [[unlikely]]  // ssasr-nx (2026-12-01, ssasr_ui_depth_partial)
     UiDepthBeforeDrawLocked(key.depth_control, viewport.viewport, viewport.scissor);
-  if ((!pipeline || !BindTargets(targets, draw_depth_writes, key.color_mask)) &&  // dmc_devil-nx: the colour mask
+  HudPlace hud_place = HudPlace::kPicture;
+  if (g_hud_target && targets.color_count && HudLayerHolds(targets.colors[0]) && pipeline) [[unlikely]] {
+    constexpr u32 kCopySlot = 1;
+    if (!HudLayerTargetsLocked(device.U32(d3d::kDeviceOffsetRenderTargets)))
+      HudLayerSpoilLocked("a draw the fast path would send past it");
+    hud_place = HudLayerPlaceLocked({ps ? ps->hash : 0, key.blend_control[0], key.color_mask, call.count,
+                                     (texture_mask >> kCopySlot) & 1u ? SlotTextureVa(device, kCopySlot) : 0u});
+  }
+  if ((!pipeline ||
+       !BindTargets(targets, draw_depth_writes, key.color_mask, hud_place == HudPlace::kBoth && IsDeko3D())) &&  // dmc_devil-nx: the colour mask
       ++g_dropped_draws[kDropPipeline]) {
+    RareBranch();
     g_uip.draw_ok = false;
     return false;
   }
@@ -25944,8 +26414,10 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // key: off, such draws are rasterized as before the port.
   const bool export_only_draw = vs->export_only && banjo::renut_gpu::ExportOnlyDrawsOn() &&
                                 sasrt::gpu_round::On(sasrt::gpu_round::kExportDiscard);
-  SetViewport(cmd, viewport.viewport, export_only_draw ? plume::RenderRect(0, 0, 0, 0) : viewport.scissor,
-              targets.color_count);
+  SetViewport(cmd,
+              hud_place == HudPlace::kCopyBack ? HudCopyBackViewport(viewport.viewport, targets.scale.Factor())
+                                               : viewport.viewport,
+              export_only_draw ? plume::RenderRect(0, 0, 0, 0) : viewport.scissor, targets.color_count);
 #if defined(PLUME_DEKO3D)
   // sasrt-nx (2026-11-08, sasrt_gpu_export_raster_discard; the second GPU round): and the rasterizer off for it: its
   // vertex shader runs and exports as before, and its primitives are dropped before clipping and setup instead of at the
@@ -25954,6 +26426,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // whose render state writes nothing (SasrtInertDrawLocked with the vertex shader's exports allowed: no colour channel, no
   // depth write, no stencil operation, no pixel shader exports).
   if (sasrt_export_discard) {  // (export_only_draw implies it)
+    RareBranch();
     banjo::renut_gpu::record::DiscardNextDraw(cmd);
     sasrt::gpu_round::Count(sasrt::gpu_round::kExportDiscard);
     // sasrt-nx (2026-11-08, sasrt_gpu_export_list_topology; the fourth GPU round): a point list drawn this way (the
@@ -26014,6 +26487,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (DrawBlendConstant(dev, key, blend_constant) &&
       !(g_bound.blend_constant_set &&
         std::memcmp(blend_constant, g_bound.blend_constant, sizeof(blend_constant)) == 0)) {
+    RareBranch();
     if (SetBlendConstant(cmd, blend_constant)) {
       std::memcpy(g_bound.blend_constant, blend_constant, sizeof(blend_constant));
       g_bound.blend_constant_set = true;
@@ -26029,6 +26503,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     // banjo-nx (banjo_renut_push_point_only): with the constants in uniform buffers only point_sprite_gs reads the
     // push constant, so the other draws do not push it (NVK: a root-table upload a draw less).
     if (key.point_sprite || !banjo::renut_gpu::PushPointOnly()) {
+      RareBranch();
       const DrawPushConstants push{vs_alloc.gpu_address, ps_alloc.gpu_address, sc_alloc.gpu_address};
       cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
     }
@@ -26047,6 +26522,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       }
 #endif
     } else {
+      RareBranch();
 #if defined(PLUME_DEKO3D)
       if (g_bound.shared_words_set) {
         banjo::renut_gpu::record::SetSharedWords(cmd, nullptr, 0);
@@ -26058,6 +26534,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       BindConstantSet(cmd, kSharedConstantsSet, sc_alloc.shared_constants_set, sc_alloc.ref.offset);
     }
   } else {
+    RareBranch();
     SetRootDescriptor(cmd, vs_alloc.ref, kDrawRootVertexConstants);
     SetRootDescriptor(cmd, ps_alloc.ref, kDrawRootPixelConstants);
     SetRootDescriptor(cmd, sc_alloc.ref, kDrawRootSharedConstants);
@@ -26076,6 +26553,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // shared constants (one 64-byte line again).
   if (pushed && !export_count && fetch_window && IsSkinOnceVs(vs->hash) && banjo::renut_gpu::SkinOnceOn() &&
       !(key.reserved & 4u) && !call.tessellation && geometry.instance_count == 1 && !geometry.per_instance) {
+    RareBranch();
     if (const u32 mode = FurSkinLocked(s, cmd, vs, geometry, sc, fetch_window)) {
       SetShared(sc, sc.pad_1352[0], std::bit_cast<float>(mode));
       g_draw_sc_track.skin = persistent_sc;  // banjo-nx (2026-10-26): put back at the next draw
@@ -26087,6 +26565,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     NoteTerrainDraw(*vs, call, geometry, vs_constants, draw_fetches.f, sc);
   const bool diag_capture = gpu_profile::FrameDiagActive();
   if (gpu_profile::Timed()) {
+    RareBranch();
     // banjo-nx (package 28b): the GPU profile's draws a frame, and with banjo_renut_diag_gpu_shaders its label.
     // banjo-nx (2026-10-19, render-thread proposal 7): only in the frames the profile times.
     if (export_count && (SasrtProfileVsOn() || diag_capture)) {  // sasrt-nx (2026-11-08, sasrt_gpu_diag_profile_vs)
@@ -26103,6 +26582,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     gpu_profile::CountDraw(s, label);
   }
   if (diag_capture) [[unlikely]] {
+    RareBranch();
     const HostSurface *c0 = targets.color_count ? targets.colors[0] : nullptr;
     gpu_profile::FrameDiagNoteEvent(fmt::format(
         "DRAW #{}: vs={:016X} ps={:016X} prim={} count={} -> {} {} inst={}{} target={}x{} fmt={} x{} "
@@ -26123,6 +26603,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (ps_constants_log) [[unlikely]]
     LogPsConstants(ps, ps_constants, sc, draw_fetches.f, device);
   if (draw_log) {
+    RareBranch();
     DrawLog(call, geometry, vs, ps, targets, key, sc, export_count, device, vs_constants, vs_used, ps_constants,
             ps_used);
     if (DiagSkipShaders(vs ? vs->hash : 0, ps ? ps->hash : 0)) [[unlikely]]
@@ -26141,6 +26622,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   for (u32 i = 0; i < targets.color_count && i < key.color_count; ++i)
     if ((key.color_mask >> (4 * i)) & 0xF) {
       ++targets.colors[i]->writes;
+      if (HudLayerHolds(targets.colors[i])) [[unlikely]]
+        HudLayerDrawnLocked();
       PingPongNoteDrawWrite(targets.colors[i]);  // ssasr-nx (2026-11-28, ssasr_handover_pingpong)
       RrNoteDraw(targets.colors[i]);  // ssasr-nx (2026-12-01, ssasr_resolve_dirty_rect); pgr4-nx (A/B 509)
       targets.colors[i]->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
@@ -26182,9 +26665,91 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (vs->entry && vs->entry->textureFetchMask)
     VertexTextureBarrierLocked();  // port 161 (banjo_deko3d_vertex_texture_barrier)
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
+#if !defined(PLUME_DEKO3D)
+  if (hud_place == HudPlace::kBoth) {
+    constexpr u32 kDepthWrite = 4u, kStencilWriteMask = 0x00FF0000u;
+    PipelineKey layer_key = key;
+    layer_key.color_formats[0] = plume::RenderFormat::R8G8B8A8_UNORM;
+    layer_key.blend_control[0] = HudLayerBlendControl(key.blend_control[0]);
+    layer_key.color_mask = 0xF;
+    layer_key.output_trim = 0;
+    layer_key.depth_control &= ~kDepthWrite;
+    layer_key.stencil_ref_mask &= ~kStencilWriteMask;
+    layer_key.stencil_ref_mask_bf &= ~kStencilWriteMask;
+    plume::RenderPipeline *layer_pipeline = GetPipelineLocked(layer_key, {host_vs, host_ps, &declaration->layout});
+    plume::RenderFramebuffer *layer_framebuffer = HudLayerFramebufferLocked(targets.colors[0], targets.depth);
+    if (layer_pipeline && layer_framebuffer) {
+      cmd->setFramebuffer(layer_framebuffer);
+      cmd->setPipeline(layer_pipeline);
+      if (geometry.indexed) {
+        SetIndexBuffer(cmd, geometry.index_view);
+        cmd->drawIndexedInstanced(geometry.index_count, geometry.instance_count,
+                                  geometry.whole ? geometry.first_index : 0, 0, 0);
+      } else {
+        cmd->drawInstanced(geometry.vertex_count, geometry.instance_count, 0, 0);
+      }
+      cmd->setFramebuffer(g_bound.framebuffer);
+      cmd->setPipeline(pipeline);
+    } else {
+      HudLayerSpoilLocked("a draw whose pipeline is not made yet");
+    }
+  }
+#endif
+  // When SMAA replaces GTA V's native FXAA pass (040C1B12B017260A, bypassed to a 1-sample copy via constant 930),
+  // skip the separate fullscreen copy and feed its source texture directly into SMAA edges (writing the target) and
+  // SMAA blend, saving a full-screen RGBA16F read+write pass at any internal resolution.
+  bool smaa_direct_done = false;
+  if (REXCVAR_GET(gtav_renut_smaa_skip_fxaa_copy) && ps && ps->hash == 0x040C1B12B017260Aull) [[unlikely]] {
+    constexpr u32 kDepthOrStencilEnabled = 3u;
+    const RenderScale scale = targets.scale;
+    const int32_t host_width = int32_t(scale.Size(targets.width)), host_height = int32_t(scale.Size(targets.height));
+    const bool untested = !(key.depth_control & kDepthOrStencilEnabled) && !native::g_occlusion_query_open;
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1.0f / 64.0f; };
+    const bool texel_for_pixel = near(viewport.viewport.x, 0.0f) && near(viewport.viewport.y, 0.0f) &&
+                                 near(viewport.viewport.width, float(host_width)) &&
+                                 near(viewport.viewport.height, float(host_height));
+    const bool upscale = !DrawSummaryOf(*ps).smaa_only && UiScaleWillRunLocked(targets.colors[0]);
+    const bool smaa_fused = upscale && banjo::renut_gpu::SmaaFusedOn();
+    const u32 tex_word = sc.texture_indices[0][6], smp_word = sc.sampler_indices[6];
+    const u32 direct_slot = tex_word & 0xFFFFFu;
+    const u32 src_fmt = u32(draw_fetches.f[6].Format());
+    // UNORM sources are finite and in [0, 1], so the 7e3 clamp in the bypassed FXAA shader is an identity.
+    const bool src_unorm = src_fmt == 5u || src_fmt == 6u || src_fmt == 14u;
+    u32 sw = 0, sh = 0, sd = 0;
+    const bool tex_ok = (texture_mask & (1u << 6)) != 0u && direct_slot != kNullTextureSlot &&
+                        (tex_word & kSpecTextureBits) == scale.code << kResolutionScaleShift && (smp_word & kSpecSamplerBits) == 0u &&
+                        draw_fetches.f[6].IsTexture() && draw_fetches.f[6].Dimension() == TextureDimension::Tex2D &&
+                        src_unorm;
+    if (tex_ok)
+      draw_fetches.f[6].Size(sw, sh, sd);
+    const bool guards_ok =
+        banjo::renut_gpu::AaMode() == banjo::renut_gpu::kAaSmaa && targets.color_count == 1 && !export_count &&
+        DrawSummaryOf(*ps).composite && CompositeTarget(targets.colors[0]) && CompositeAfterOkLocked(ps->hash) &&
+        SmaaAfterPs(ps->hash) && !smaa_fused && (key.color_mask & 0xFu) == 0xFu &&
+        (key.blend_control[0] & 0x1FFF1FFF) == 0x00010001 && alpha_test_func == 7 &&
+        (sc.dissolve_masks[0] & 16u) == 0u && (key.reserved & 0x10u) == 0u && ((key.reserved >> 8) & 0x3Fu) == 0u &&
+        untested && texel_for_pixel && tex_ok &&
+        sw == targets.colors[0]->width && sh == targets.colors[0]->height &&
+        viewport.scissor.left <= 0 && viewport.scissor.top <= 0 &&
+        viewport.scissor.right >= host_width && viewport.scissor.bottom >= host_height &&
+        direct_slot != SurfaceSampleSlotLocked(targets.colors[0]);
+    if (guards_ok) {
+      if (targets.colors[0]->handed)
+        DepthHandOverAtLocked(7, targets.colors[0], nullptr, 0);
+      smaa_direct_done = SmaaRunLocked(targets.colors[0], false, nullptr, direct_slot);
+      if (smaa_direct_done) {
+        static bool logged = false;
+        if (!logged) {
+          logged = true;
+          RGPU_INFO("[gtav] smaa direct from FXAA source (gtav_renut_smaa_skip_fxaa_copy): slot {} ({}x{}, guest fmt {}) -> target {}x{} host fmt {}",
+                    direct_slot, sw, sh, src_fmt, host_width, host_height, int(targets.colors[0]->format));
+        }
+      }
+    }
+  }
   // sasrt-nx (2026-11-08, sasrt_gpu_exp_export_twice): a memexport draw drawn twice (the second writes the same bytes).
   const bool export_twice = g_ds_keys.export_twice;
-  for (int pass = 0; pass < (export_count && export_twice ? 2 : 1); ++pass) {
+  for (int pass = 0; !smaa_direct_done && pass < (export_count && export_twice ? 2 : 1); ++pass) {
   u32 occlusion_index = 0;
   const bool occlusion = pass == 0 && native::g_occlusion_query_open && native::OcclusionDrawBeginLocked(cmd, occlusion_index);
   if (geometry.indexed) {
@@ -26233,8 +26798,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     const bool upscale = !DrawSummaryOf(*ps).smaa_only && UiScaleWillRunLocked(targets.colors[0]);
     // pgr4-nx (2026-12-11, renut_smaa_fused): with the bilinear upscale after it, SMAA's blend in that same pass.
     uint32_t smaa_weights = kInvalidDescriptor;
-    const bool smaa_fused = smaa_after && upscale && banjo::renut_gpu::SmaaFusedOn();
-    const bool smaa = smaa_after && SmaaRunLocked(targets.colors[0], smaa_fused, &smaa_weights);
+    const bool smaa_fused = !smaa_direct_done && smaa_after && upscale && banjo::renut_gpu::SmaaFusedOn();
+    const bool smaa = smaa_direct_done || (smaa_after && SmaaRunLocked(targets.colors[0], smaa_fused, &smaa_weights));
     // FXAA into its own texture when the upscale follows (it reads that, so no copy), else back into the target.
     uint32_t fxaa_slot = kInvalidDescriptor;
     // pgr4-nx (2026-12-11, renut_fxaa_copy 3): at the display's resolution, into the UI target (no copy), not for a menu.
@@ -26248,7 +26813,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
                         UiScaleAfterCompositeLocked(targets.colors[0], fxaa && upscale ? fxaa_slot : kInvalidDescriptor,
                                                     fxaa_fused, smaa ? smaa_weights : kInvalidDescriptor);
     fxaa = fxaa || (fxaa_fused && scaled);
-    if (smaa || fxaa || scaled) {
+    const bool layered = !DrawSummaryOf(*ps).smaa_only && HudLayerBeginLocked(s, HudSurfaceLocked(targets.colors[0]));
+    if (smaa || fxaa || scaled || layered) {
       g_bound.framebuffer = nullptr;
       g_bound.pipeline = nullptr;
       g_bound.layout = false;
@@ -28436,6 +29002,11 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
     clear_t.depth->stencil_used = true;
     SasrtWarnStencilOnD32f(clear_t.depth, true, first_stencil);  // a clear
   }
+  if (g_uip.active && clear_t.depth == g_uip.ui && !(flags & 0x10) && REXCVAR_GET(gtav_renut_ui_depth_tested))
+    g_uip.draw_ok = true;
+  for (uint32_t i = 0; i < clear_t.color_count; ++i)
+    if (HudLayerHolds(clear_t.colors[i]) && ((flags >> i) & 1u)) [[unlikely]]
+      HudLayerSpoilLocked("a clear of the picture");
   if (!BindTargets(clear_t, binds_cleared_only ? (flags & 0x30) != 0 : true))
     return;
   plume::RenderCommandList *cmd = State().command_list;
@@ -28487,6 +29058,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
       ++g_clear_repeats;
     else
       cmd->clearColor(i, Mua2ScaledFixed16(c) ? mua2_scaled_clear : clear_color, &host_rect, 1);
+    if (is_whole)
+      ForgetRestoreLeftOutLocked(c);
     c->clear_known = is_whole;
     c->clear_generation = c->generation;
     c->clear_writes = c->writes;
@@ -28586,14 +29159,21 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
         std::min(rect.left, int32_t(alias->width)), std::min(rect.top, int32_t(alias->height)),
         std::min(rect.right, int32_t(alias->width)), std::min(rect.bottom, int32_t(alias->height)));
     const uint64_t prev_bound_serial = alias->bound_serial;
+    if (alias->handed && alias_rect.right > alias_rect.left && alias_rect.bottom > alias_rect.top &&
+        REXCVAR_GET(gtav_renut_alias_clear_handover)) [[unlikely]]
+      DepthHandOverAtLocked(9, alias, &alias_rect, 1u);
     if (alias_rect.right <= alias_rect.left || alias_rect.bottom <= alias_rect.top || !BindTargets(a))
       continue;
     if (aliases_32bpp)
       alias->bound_serial = prev_bound_serial;  // asura-nx: a clear's bind is no draw (halo3-nx's latest view)
     const plume::RenderRect alias_host = ScaleRect(alias_rect, a.scale);
     ++alias->writes;  // banjo-nx (banjo_renut_resolve_skip)
+    if (HudLayerHolds(alias)) [[unlikely]]
+      HudLayerWipedLocked();
     NoteSiblingClear(*alias, alias_host);  // vivapinata-nx (2026-11-11, vivapinata_resolve_from_sibling)
     alias->clear_known = false;  // banjo-nx (banjo_renut_clear_repeat): not followed through aliases
+    if (whole(alias))
+      ForgetRestoreLeftOutLocked(alias);
     if (!aliases_32bpp) {
       cmd->clearColor(0, Mua2ScaledFixed16(alias) ? mua2_scaled_clear : clear_color, &alias_host, 1);  // port 939 (mua2-nx)
     } else {
@@ -30446,7 +31026,7 @@ REXCVAR_DEFINE_BOOL(dmc_renut_view_sync_write_seq, false, "Banjo/Renut",
                     "one bound last: a depth-only clear or a bind without draws no longer counts). false: as before. "
                     "Read at start")
     .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
-void SyncColorViewHalo3Locked(HostSurface *surface) {
+HostSurface *LatestViewLocked(const HostSurface *surface) {
   static std::vector<HostSurface *> aliases;
   ColorAliasesLocked(surface, aliases);
   HostSurface *latest = nullptr;
@@ -30459,6 +31039,11 @@ void SyncColorViewHalo3Locked(HostSurface *surface) {
       latest = alias;
     }
   }
+  return latest;
+}
+
+void SyncColorViewHalo3Locked(HostSurface *surface) {
+  HostSurface *const latest = LatestViewLocked(surface);
   if (!latest || (surface->synced_view == latest && surface->synced_writes == latest->writes)) {
     if (EdramInheritViewSyncOn())
       InheritEdramSurfaceLocked(surface, true);  // deadpool-nx
@@ -30478,6 +31063,7 @@ void SyncColorViewHalo3Locked(HostSurface *surface) {
     return;
   }
   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the encode writes the image.
+  RestoreLeftOutReadLocked(latest, "a view's copy");
   if (surface->handed)
     DepthHandOverAtLocked(11, surface, nullptr, 0);
   const uint32_t source_slot = SurfaceSampleSlotLocked(latest);
@@ -30765,6 +31351,49 @@ HostSurface *FusedEncodeSourceLocked(HostSurface *surface, const HostTexture *de
       latest->samples != plume::RenderSampleCount::COUNT_1 || latest->scale.Factor() != surface->scale.Factor() ||
       latest->width < surface->width || latest->height < surface->height)
     return nullptr;
+  return latest;
+}
+
+REXCVAR_DEFINE_BOOL(gtav_renut_scene_encode_direct, true, "GTAV/Renut",
+                    "GTA V reads its 7e3 scene three times a frame through a 2_10_10_10 view of the same EDRAM. The words "
+                    "are encoded straight into the resolve's texture instead of into the view's target, whose image still "
+                    "held the resolve before and had to be copied out into the very texture about to be overwritten. Only "
+                    "a whole resolve into a texture of the view's own format: the same bits. false: through the view");
+uint64_t g_scene_encodes = 0;
+
+HostSurface *SceneEncodeSourceLocked(HostSurface *surface, HostTexture *dest, const ClearRect *rect, u32 flags, i32 dest_x,
+                                     i32 dest_y, u32 dest_level, u32 dest_slice) {
+  constexpr u32 kFormat2_10_10_10_Float_Edram = 0x3F, kFormat2_10_10_10_As_16 = 0x36;
+  if ((surface->format_word & 0x3F) != kFormat2_10_10_10_As_16 || !REXCVAR_GET(gtav_renut_scene_encode_direct) ||
+      AsuraViewSync32bppOn() || !State().view_fp10_encode_ps)
+    return nullptr;
+  const bool whole = dest_x == 0 && dest_y == 0 && dest_level == 0 && dest_slice == 0 &&
+                     dest->width == surface->width && dest->height == surface->height &&
+                     (!rect || (rect->x1 <= 0 && rect->y1 <= 0 && rect->x2 >= i32(surface->width) &&
+                                rect->y2 >= i32(surface->height)));
+  if (!whole || (i32(flags) >> 26) != 0 || !dest->texture || !dest->render_target || dest->host_format != surface->format ||
+      !(dest->scale == surface->scale) || dest->dimension != TextureDimension::Tex2D || dest->stacked ||
+      dest->extra_levels || dest->mip_levels != 1 || dest->has_stacked_alias || dest->has_linear_alias ||
+      surface->samples != plume::RenderSampleCount::COUNT_1)
+    return nullptr;
+  if (surface->handed && (surface->handed != 1 || dest->handed_from != surface))
+    return nullptr;
+  HostSurface *const latest = LatestViewLocked(surface);
+  if (!latest || (surface->synced_view == latest && surface->synced_writes == latest->writes) ||
+      (latest->format_word & 0x3F) != kFormat2_10_10_10_Float_Edram || !latest->texture ||
+      latest->samples != plume::RenderSampleCount::COUNT_1 || !(latest->scale == surface->scale) ||
+      latest->width < surface->width || latest->height < surface->height)
+    return nullptr;
+  RestoreLeftOutReadLocked(latest, "a view's copy");
+  UnhandLocked(*dest);
+  if (dest->held_current) {
+    dest->held_current = false;
+    ++g_texture_epoch;
+    BumpTextureBindings(*dest);
+  }
+  if (++g_scene_encodes % 4096 == 0)
+    RGPU_INFO("[gtav] {} resolves of the scene encoded straight into their texture (gtav_renut_scene_encode_direct)",
+              g_scene_encodes);
   return latest;
 }
 
@@ -31835,6 +32464,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
     g_bound.layout = false;
     g_bound.viewport_set = false, ++g_bound.viewport_serial;
   }
+  if (dest_texture_va)
+    RestoreLeftOutReadLocked(surface, "a resolve");
   if (TilingLastTileOn() && source < 4) [[unlikely]]
     TilingLastTileBeforeReadLocked(surface);
   if (SampleGridInheritOn() && surface)
@@ -31882,6 +32513,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
                   surface->width, surface->height);
     }
   }
+  if (g_hud_target && surface) [[unlikely]]
+    HudLayerNoteCopyLocked(surface, dest_texture_va);
   if (banjo::renut_gpu::ResolveTraceOn() && surface) {
     const ClearRect r = source_rect ? *source_rect : ClearRect{0, 0, -1, -1};
     RGPU_INFO("[trace] resolve {} {:08X} ({}x{} fmt {} samples {}) -> texture {:08X} at ({},{}) level {} slice {}, "
@@ -32068,6 +32701,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
       // Port 507 (gears_fused_fp10_resolve, off): a 2_10_10_10 view whose newer 7e3 view is encoded straight into dest
       // below is not carried first (never while a frame capture records the carried source).
       HostSurface *fused_from = S4CaptureActive() ? nullptr : FusedEncodeSourceLocked(surface, dest, dest_level, dest_slice);
+      if (!fused_from && !S4CaptureActive())
+        fused_from = SceneEncodeSourceLocked(surface, dest, source_rect, flags, dest_x, dest_y, dest_level, dest_slice);
       if (!fused_from)
         SyncColorViewLocked(surface);  // halo3-nx (2026-11-03)
       if (S4CaptureActive()) [[unlikely]]
@@ -32206,6 +32841,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           grid_alias = SampleGridAliasLocked(surface);
           if (grid_alias && grid_alias->blur_draw_seq <= surface->blur_draw_seq)
             grid_alias = nullptr;
+          RestoreLeftOutReadLocked(grid_alias, "a sample grid's resolve");
         }
         const uint32_t grid_x = guest_msaa == 2 ? 2u : 1u;
         // ssasr-nx (2026-12-01, ssasr_resolve_dirty_rect): the rect this resolve must copy: all of it, or (the same
@@ -32856,8 +33492,21 @@ bool GuestRangeCardsClean(const u8 *data, size_t bytes, uint64_t proven) {
   return PagesClean(data, bytes, proven);
 }
 
+REXCVAR_DEFINE_BOOL(gtav_renut_full_draws, false, "GTAV/Renut",
+                    "Test: every draw takes the full path, none the fast one (banjo_renut_fast_draw, read at start, can "
+                    "be left out while the game runs), so one frozen frame shows whether both paths draw the same");
+static void ApplyFullDraws() {
+  constexpr u8 kFastDrawsOff = 1;
+  u8 &config = ::banjo::renut_gpu::g_draw_switches.v[::banjo::renut_gpu::kDsFdlConfig];
+  if (REXCVAR_GET(gtav_renut_full_draws))
+    config = kFastDrawsOff;
+  else if (config == kFastDrawsOff)
+    config = 0;
+}
+
 GtavRenderKeys g_gtav_keys;
 void RefreshGtavRenderKeysLocked() {
+  ApplyFullDraws();
   GtavRenderKeys &k = g_gtav_keys;
   k.fill = REXCVAR_GET(gtav_renut_fill_hot) && FillHotPossible();
   k.fill_verify = k.fill && REXCVAR_GET(gtav_renut_fill_hot_verify);

@@ -5,6 +5,7 @@
 #include "gtav_gyro.h"
 #include "gtav_script_call.h"
 #include "native/nfsmw_nativo_captura.h"
+#include "renut_engine/gpu/backend/captures_archive.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -40,6 +41,7 @@ extern "C" {
 #include <switch/types.h>
 extern u32 __nx_applet_exit_mode;
 NX_NORETURN void __libnx_exit(int rc);
+void RexSwitchPerfStopReports(void);
 }
 #endif
 
@@ -107,6 +109,8 @@ REX_EXTERN(sub_82C71F80);
 REX_EXTERN(sub_82D50D58);
 REX_EXTERN(sub_82CAD958);
 REX_EXTERN(sub_82D1CD90);
+REX_EXTERN(sub_82D0DDF0);
+REX_EXTERN(sub_82D5A428);
 REX_EXTERN(sub_82D3D3C0);
 REX_EXTERN(sub_82D21338);
 REX_EXTERN(sub_82CD7868);
@@ -137,13 +141,15 @@ REX_EXTERN(sub_82CE8B28);
 REX_EXTERN(sub_82CE9928);
 REX_EXTERN(sub_82D0C470);
 
+void BlurSetFrameCapLive(int fps);
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
 REXCVAR_DEFINE_BOOL(gtav_debug_commands, false, "GTAV",
                     "Test hook: <exe>/logs/native_cmd is run on the script thread and deleted");
 REXCVAR_DEFINE_STRING(gtav_bench_script, "", "GTAV",
                       "Bench script (needs gtav_debug_commands): lines '[seconds after the player appears] command' "
-                      "run like native_cmd, plus wait <s>, settle <max s>, mark <name>, quit");
+                      "run like native_cmd, plus wait <s>, wait_clips (until every clip asked for is written), settle <max s>, "
+                      "mark <name>, quit");
 
 namespace gtav {
 
@@ -151,9 +157,11 @@ void QuitNow() {
   rex::Runtime* runtime = rex::Runtime::instance();
   if (runtime->kernel_state()) runtime->kernel_state()->TerminateTitle();
   REXLOG_INFO("[bench] quit");
+  renut::gpu::captures::Finish();
   rex::FlushLogging();
   std::fflush(nullptr);
 #if REX_PLATFORM_SWITCH
+  RexSwitchPerfStopReports();
   __nx_applet_exit_mode = 1;
   __libnx_exit(0);
 #else
@@ -165,6 +173,7 @@ void QuitNow() {
 
 namespace {
 
+constexpr uint32_t kFullAuto = 0xC6EE6B4C;
 constexpr uint32_t kScriptThreads = 0x83DDD928;
 constexpr uint32_t kScriptStacks = 0x83DDDB38;
 constexpr uint32_t kScriptProgramVtable = 0x820C98C0;
@@ -261,7 +270,7 @@ struct BenchScript {
   std::vector<std::pair<double, std::string>> lines;
   size_t next = 0;
   std::chrono::steady_clock::time_point t0, resume, settle_until, settle_check;
-  bool settling = false;
+  bool settling = false, clips = false;
   int settle_quiet = 0;
 };
 BenchScript g_bench;
@@ -301,6 +310,10 @@ std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock:
   auto& b = g_bench;
   if (!b.loaded) LoadBench(now);
   if (now < b.resume) return {};
+  if (b.clips) {
+    if (nfsmw::captura::ClipsEnMarcha()) return {};
+    b.clips = false;
+  }
   if (b.settling) {
     if (now < b.settle_check) return {};
     b.settle_check = now + std::chrono::seconds(1);
@@ -324,6 +337,8 @@ std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock:
   if (word == "wait") {
     b.resume = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                          std::chrono::duration<double>(std::atof(arg.c_str())));
+  } else if (word == "wait_clips") {
+    b.clips = true;
   } else if (word == "settle") {
     b.settling = true;
     b.settle_quiet = 0;
@@ -456,6 +471,16 @@ std::vector<uint32_t> Nearby(PPCContext& ctx, uint8_t* base, uint32_t ped, bool 
   return list;
 }
 
+uint32_t ScriptStatic(uint8_t* base, const std::string& what) {
+  const size_t colon = what.find(':');
+  const uint32_t index = uint32_t(std::stoul(what.substr(colon + 1)));
+  uint32_t value = 0;
+  ForEachScriptThreadObject(base, [&](uint32_t t) {
+    if (ThreadName(base, t) == what.substr(0, colon)) value = Load32(base, Load32(base, t + 84) + 4 * index);
+  });
+  return value;
+}
+
 void Census(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   const uint32_t player = Call(ctx, base, sub_82CE9A20, {});
   const std::vector<uint32_t> peds = Nearby(ctx, base, ped, false), vehicles = Nearby(ctx, base, ped, true);
@@ -570,6 +595,11 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     std::string name, value;
     in >> name >> value;
     REXLOG_INFO("[controls] set {} {}: {}", name, value, rex::cvar::SetFlagByName(name, value));
+  } else if (cmd == "cap") {
+    std::string cap;
+    in >> cap;
+    BlurSetFrameCapLive(cap == "game" ? -2 : std::atoi(cap.c_str()));
+    REXLOG_INFO("[controls] cap {}", cap);
   } else if (cmd == "clip") {
     std::string name;
     int frames = 0;
@@ -698,6 +728,8 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
         a.push_back(ScratchString(ctx, base, word.substr(2)));
       else if (word.rfind("f:", 0) == 0)
         a.push_back(F(std::stof(word.substr(2))));
+      else if (word.rfind("st:", 0) == 0)
+        a.push_back(ScriptStatic(base, word.substr(3)));
       else
         a.push_back(uint32_t(std::stoll(word, nullptr, 0)));
     }
@@ -744,24 +776,31 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     if (vehicle) Call(ctx, base, sub_82D50D58, {vehicle, ms, Joaat("HELDDOWN"), 0});
     REXLOG_INFO("[controls] horn {:08X} {} ms", vehicle, ms);
   } else if (cmd == "boom") {
-    float distance = 25.0f;
+    float distance = 25.0f, size = 0.0f;
     uint32_t type = 0;
     in >> distance >> type;
+    if (!(in >> size)) size = 0.0f;
     uint32_t xyz[3];
     Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
     const float heading = std::bit_cast<float>(Call(ctx, base, sub_82C9AF18, {ped})) * 0.0174532925f;
     const float x = std::bit_cast<float>(xyz[0]) - std::sin(heading) * distance;
     const float y = std::bit_cast<float>(xyz[1]) + std::cos(heading) * distance;
-    Call(ctx, base, sub_82CAD958, {F(x), F(y), xyz[2], type, F(0.0f), 1, 0, F(0.0f)});
-    REXLOG_INFO("[controls] boom {} at {:.1f} {:.1f}", type, x, y);
+    Call(ctx, base, sub_82CAD958, {F(x), F(y), xyz[2], type, F(size), 1, 0, F(0.0f)});
+    REXLOG_INFO("[controls] boom {} of size {:.1f} at {:.1f} {:.1f}", type, size, x, y);
   } else if (cmd == "shoot") {
     uint32_t xyz[3];
     Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
     const float heading = std::bit_cast<float>(Call(ctx, base, sub_82C9AF18, {ped})) * 0.0174532925f;
     const float x = std::bit_cast<float>(xyz[0]) - std::sin(heading) * 30.0f;
     const float y = std::bit_cast<float>(xyz[1]) + std::cos(heading) * 30.0f;
-    Call(ctx, base, sub_82D1CD90, {ped, F(x), F(y), xyz[2], 1});
-    REXLOG_INFO("[controls] shoot at {:.1f} {:.1f}", x, y);
+    uint32_t ms = 0;
+    if (in >> ms) {
+      Call(ctx, base, sub_82D0DDF0, {ped, kFullAuto});
+      Call(ctx, base, sub_82D5A428, {ped, F(x), F(y), xyz[2], ms});
+    } else {
+      Call(ctx, base, sub_82D1CD90, {ped, F(x), F(y), xyz[2], 1});
+    }
+    REXLOG_INFO("[controls] shoot at {:.1f} {:.1f} for {} ms", x, y, ms);
   } else if (cmd == "lights") {
     uint32_t state = 2, full = 0;
     in >> state >> full;
@@ -980,7 +1019,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   gtav::ApplyDensity(ctx, base);
   gtav::ApplyAmbientTraffic(ctx, base);
   gtav::ApplyDrawDistance(ctx, base);
-  gtav::ApplyWorkBudgets(ctx, base);
+  gtav::ApplyWorkBudgets(base);
   if (g_timescale > 0.0f) Call(ctx, base, sub_82C86EE8, {F(g_timescale)});
   if (now < g_wheel_until) Call(ctx, base, sub_82C828C0, {1});
   if (now < g_next_check) {

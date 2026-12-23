@@ -23,6 +23,8 @@ import port_natives as pn  # noqa: E402
 MAP_JSON = os.path.join(HERE, 'data', 'port_natives_pgr4_katamari_map.json')
 SDK_DIR = os.path.join(ROOT, 'app', 'src', 'cpu', 'hot', 'sdk')
 HAND = os.path.join(ROOT, 'app', 'src', 'cpu', 'hot', 'hand.txt')
+KATAMARI = unittest.skipUnless(os.path.isfile(os.path.join(SDK_DIR, 'katamari_sdk_natives.h')),
+                               "the example game's SDK natives (app/src/cpu/hot/sdk/katamari_sdk_*.h) are not in this port")
 
 
 def read(path):
@@ -330,6 +332,7 @@ class Tree(unittest.TestCase):
         cls.dst = {int(v, 16) for v in cls.data['map'].values()}
         cls.headers = sorted(glob.glob(os.path.join(SDK_DIR, 'katamari_sdk_*.h')))
 
+    @KATAMARI
     def test_headers_exist(self):
         self.assertTrue(self.headers)
         self.assertTrue(os.path.isfile(os.path.join(SDK_DIR, 'katamari_sdk_natives.h')))
@@ -338,6 +341,7 @@ class Tree(unittest.TestCase):
         for k in self.data['conflicts']:
             self.assertNotIn(k, self.data['map'])
 
+    @KATAMARI
     def test_no_source_game_address_is_left(self):
         pat = re.compile(r'(?<![0-9A-Za-z])(?:0[xX])?(8[0-9A-Fa-f]{7})(?![0-9A-Za-z])|(?<=_)(8[0-9A-Fa-f]{7})(?![0-9A-Za-z])'
                          r'|(?<=_S)(8[0-9A-Fa-f]{7})(?![0-9A-Za-z])')
@@ -358,6 +362,7 @@ class Tree(unittest.TestCase):
                                      '%s:%d: %08X is no address of a mapped pair' % (os.path.basename(p), n, a))
         self.assertGreater(seen, 100)
 
+    @KATAMARI
     def test_every_ported_native_has_its_target_pair_and_wrapper(self):
         umbrella = read(os.path.join(SDK_DIR, 'katamari_sdk_natives.h'))
         hand = read(HAND)
@@ -375,6 +380,7 @@ class Tree(unittest.TestCase):
             for a in re.findall(r'(?<![0-9A-Fa-f])82[0-9A-Fa-f]{6}(?![0-9A-Za-z])', body):
                 self.assertIn(int(a, 16), self.dst, line)
 
+    @KATAMARI
     def test_localized_block_matches_the_map(self):
         text = read(os.path.join(os.path.dirname(HAND), 'localized.txt'))
         m = re.search(r'# >>> katamari SDK natives.*?# <<< katamari SDK natives', text, re.S)
@@ -391,6 +397,7 @@ class Tree(unittest.TestCase):
             self.assertEqual(self.data['map'][src], l.split()[0])
         self.assertEqual(len(added) + len(self.data['localized']['skipped']), len(ported_t))
 
+    @KATAMARI
     def test_hand_txt_keeps_the_games_own_lines_first(self):
         all_lines = read(HAND).splitlines()
         block_at = next(i for i, l in enumerate(all_lines) if l.startswith('# >>> katamari SDK natives'))

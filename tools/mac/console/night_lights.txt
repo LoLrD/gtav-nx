@@ -1,0 +1,42 @@
+# Night, the houses west of Legion Square: the same drive with the draw distance reduced and full. In the first half the
+# blurred windows of the houses ahead (gtav_lod_keep_night_windows, on) must not turn into sharp ones closer than in the
+# second, and the lamps (gtav_far_light_bounds, on) must not flash on in one frame. A second run with AB=night_windows_off
+# has the windows on the reduced distance, for the price. About 3 minutes, quits itself
+25 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 23
+invincible 1
+wait 1
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 0.75
+tp 229.5 -980.5 29.5 352
+wait 3
+settle 12
+vehicle BLISTA
+wait 2
+mark night_reduced
+autodrive -1600 -1000 13 17 786468
+wait 24
+mark night_reduced_end
+leave
+wait 2
+set gtav_lod_scale 1.0
+set gtav_shadow_cascade_scale 1.0
+tp 229.5 -980.5 29.5 352
+wait 3
+settle 12
+wait 8
+vehicle BLISTA
+wait 2
+mark night_full
+autodrive -1600 -1000 13 17 786468
+wait 24
+mark night_full_end
+leave
+wait 2
+quit

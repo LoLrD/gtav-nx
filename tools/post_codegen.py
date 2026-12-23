@@ -52,13 +52,17 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 
-import codegen_signature
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import code_files  # noqa: E402
+import codegen_cache  # noqa: E402
+import codegen_signature  # noqa: E402
 import codegen_stamp  # noqa: E402  (port 762)
+import codegen_times  # noqa: E402
 
 
 def gen_file(gen, suffix):
@@ -124,9 +128,11 @@ LR_WRITE_SAME_ALL = os.environ.get('RENUT_LR_WRITE_SAME_ALL', '1') != '0'  # gam
 # RENUT_POST_TO=N: the run ends after step #N; RENUT_POST_FRESH=1: the --restore steps are left out (a tree straight from
 # the generator has nothing of theirs to take back). None set: every step, as before.
 _STEP = [0]
+_TIMES = []
 _POST_FROM = int(os.environ.get('RENUT_POST_FROM', '0') or 0)
 _POST_TO = int(os.environ.get('RENUT_POST_TO', '0') or 0)
 _POST_FRESH = os.environ.get('RENUT_POST_FRESH') == '1'
+CACHE = None
 
 
 def run(*args):
@@ -139,7 +145,12 @@ def run(*args):
         print(f'post_codegen: step #{n} {name} left out (RENUT_POST_FROM / RENUT_POST_FRESH)', flush=True)
         return
     start = time.monotonic()
+    if CACHE:
+        how = CACHE.run(n, args)
+        _TIMES.append((codegen_times.label(args), how, time.monotonic() - start))
+        return
     result = subprocess.run([sys.executable, *args], cwd=ROOT)
+    _TIMES.append((codegen_times.label(args), 'run', time.monotonic() - start))
     print(f'post_codegen: step #{n} {name} {time.monotonic() - start:.1f} s', flush=True)
     if result.returncode != 0:
         sys.exit(f'post_codegen: {os.path.basename(args[0])} failed ({result.returncode})')
@@ -191,6 +202,21 @@ def module_passes():
     return found
 
 
+def modules_named():
+    text = open(os.path.join(APP, 'renut_manifest.toml'), encoding='utf-8').read()
+    return re.search(r'(?m)^\s*\[\[modules\]\]', text) is not None
+
+
+def game_text(gen):
+    if CACHE:
+        return CACHE.text(r'app/generated/\w+_(?:recomp\.\d+|init)\.cpp')
+    h = hashlib.sha256()
+    for name in sorted(os.listdir(gen)):
+        if re.fullmatch(r'\w+_(?:recomp\.\d+|init)\.cpp', name):
+            h.update(name.encode() + b'\0' + hashlib.sha256(open(os.path.join(gen, name), 'rb').read()).digest())
+    return h.hexdigest()
+
+
 def tool(name):
     return os.path.join(ROOT, 'tools', name)
 
@@ -205,7 +231,7 @@ def per_game_list(name, step):
 
 
 def main():
-    global IMAGE
+    global CACHE, IMAGE, _POST_FRESH
     gen = sys.argv[sys.argv.index('--gen') + 1] if '--gen' in sys.argv else GEN
     scratch = os.path.abspath(gen) != os.path.abspath(GEN)  # a copy for measurements: no flavour file
     inputs = None
@@ -218,7 +244,14 @@ def main():
         print(f'post_codegen: {reason}: a fresh codegen, then every step')
         if os.path.exists(STAMP):
             os.remove(STAMP)
-        fresh_codegen()
+        if code_files.restore(GEN):
+            print('post_codegen: every function goes back to its file in app/config/code_files.txt')
+        if codegen_cache.available() and not (_POST_FROM or _POST_TO or modules_named()):
+            CACHE = codegen_cache.connect(ROOT)
+            CACHE.generate(generator(), fresh_codegen)
+        else:
+            fresh_codegen()
+        _POST_FRESH = True
     module_run = '--image' in sys.argv
     if module_run:
         IMAGE = os.path.abspath(sys.argv[sys.argv.index('--image') + 1])
@@ -409,6 +442,7 @@ def main():
     # SSASR_CALL_RELOADS=0: not run.
     if os.environ.get('SSASR_CALL_RELOADS', '1') != '0':
         run(tool('call_reloads.py'), '--gen', gen)
+    proven = None
     if not scratch:
         # sasrt-nx (2026-11-12, its calling-convention stages 1-1d; port 121): whole-program liveness with the vector
         # registers, right before the copies are made from this same text (localize_native.py checks the stamp):
@@ -435,6 +469,7 @@ def main():
         if os.environ.get('RENUT_LOCALIZE_R1_ASSUMED', '1') != '0':
             run(tool('r1_preserve.py'), '--gen', gen, '--out',
                 os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'assumed_early'), '--indirect-preserve')
+            proven = game_text(gen)
         # renut-ultimate (2026-12-13, game-code ideas 174 to 178): the lines a guest pointer's target is about to miss, asked
         # for at the pointer's load (app/src/cpu/hot/prefetch_ahead.txt, a game's own, from its cache-miss census). Here, so
         # that the liveness below and the copies see the statements.
@@ -457,7 +492,8 @@ def main():
         # cpu_aggressive B: the XAudio limiter's copy computes log10 only where the dB value is read (the recompiled
         # original stays as it is: the hook's guard compares the two). Switch back: BANJO_HOT_LAZY_LOG10=OFF
         # (-DBANJO_LAZY_LOG10_ON=0) or the key banjo_cpu_native_sub_82B6A678.
-        if os.path.isfile(os.path.join(gen, 'hot', 'n_82B6A678.h')):
+        limiter = os.path.join(gen, 'hot', 'n_82B6A678.h')
+        if CACHE.exists(limiter) if CACHE else os.path.isfile(limiter):
             run(tool('limiter_lazy_log10.py'), '--hot', os.path.join(gen, 'hot'))
         # renut-ultimate (2026-12-09, game-code idea 25): the copies the PGO run (app/config/pgo_activity.txt) never
         # entered stay out of .text.hot (app/generated/hot/banjo_hot_cold.h; RENUT_PGO_COLD_COPIES=0: none).
@@ -465,6 +501,8 @@ def main():
     # cpu_aggressive C: the script interpreters' jump-table dispatch threaded into each handler (computed gotos, GCC
     # cross-jumping off for these functions only). Switch back: REX_SWITCH_THREAD_OFF / REX_SWITCH_GOTO_OFF.
     init_cpp = gen_file(gen, 'init.cpp')
+    if CACHE:
+        CACHE.show(os.path.relpath(init_cpp, ROOT))
     init_text = open(init_cpp, encoding='utf-8', errors='ignore').read() if os.path.isfile(init_cpp) else ''
     if 'sub_8299D480' in init_text:
         run(tool('switch_goto.py'), '--gen', gen, '--thread', '--only',
@@ -480,12 +518,21 @@ def main():
     # cpu_aggressive E: r1 as a local mirror in the functions where it compiles cheaper (app/config/r1_local_choice.json),
     # on the whole-program proof that callees return with r1 unchanged. REX_R1_CHECK (PC verify) tests the assumed
     # calls, REX_R1_STRICT reloads after them, REX_R1_LOCAL_OFF is the original code.
-    run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(proofs, 'strict'))
     # blur-nx (2026-11-13, near-exact #9): with BLUR_NX_R1_ASSUME=1 in the environment, the assumed proof also takes a
     # function as preserving unless its own body fails (r1_preserve.py --near-exact); the strict one stays a proof, so
     # REX_R1_CHECK (PC) tests every call the assumption covers.
-    run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(proofs, 'assumed'), '--indirect-preserve',
-        *(['--near-exact'] if os.environ.get('BLUR_NX_R1_ASSUME') == '1' else []))
+    near_exact = ['--near-exact'] if os.environ.get('BLUR_NX_R1_ASSUME') == '1' else []
+    if proven == game_text(gen) and not near_exact:
+        early, late = (os.path.join(proofs, name, 'r1_preserve.json') for name in ('assumed_early', 'assumed'))
+        if CACHE:
+            CACHE.copy(early, late)
+        else:
+            os.makedirs(os.path.dirname(late), exist_ok=True)
+            shutil.copyfile(early, late)
+        print('post_codegen: r1_preserve.py: the text it proved before the copies has not changed: its proofs kept')
+    else:
+        run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(proofs, 'strict'))
+        run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(proofs, 'assumed'), '--indirect-preserve', *near_exact)
     if per_game_list('r1_local_choice.json', 'r1_local.py'):  # port 747
         run(tool('r1_local.py'), '--gen', gen, '--proof-strict', os.path.join(proofs, 'strict', 'r1_preserve.json'),
             '--proof-assumed', os.path.join(proofs, 'assumed', 'r1_preserve.json'),
@@ -548,13 +595,13 @@ def main():
     run(tool('ssasr_native_gen.py'), '--list')
     # ssasr-nx (2026-11-26, the non-exact batch rows 4-5): the same exact rewrites (vector copies as bytes, stack loads
     # taking the stored value) in every copy's running form; last, after the generators that check a copy's text.
-    run(tool('ssasr_copy_rewrites.py'))
+    run(tool('ssasr_copy_rewrites.py'), '--hot', os.path.join(gen, 'hot'))
     # batch 4 #28: a hand native's call in a copy without the reloads of what it stored, when the native ran.
     run(tool('ssasr_native_reloads.py'), '--gen', gen)
     # ssasr-nx (2026-11-26, batch 4): the stale-read census of the frame elisions (nothing without REX_SSASR_STALE_CENSUS);
     # last, after every step that writes the store and load macros.
     # batch 4 row 11: the redundancy census's hook at the top of every copy (nothing without REX_SSASR_MEMO_CENSUS).
-    run(tool('ssasr_memo_census.py'))
+    run(tool('ssasr_memo_census.py'), '--hot', os.path.join(gen, 'hot'))
     # batch 4 row 24: the barriers of loops that write guest memory as REX_LOOP_BARRIER_W (nothing with
     # REX_SSASR_LOOSE_BARRIERS), on the final text of the generated files and the copies.
     run(tool('ssasr_loose_barriers.py'), '--gen', gen)
@@ -601,7 +648,13 @@ def main():
     # app/generated, on the finished tree: every edit was written and tested against the text the steps above leave, so nothing runs
     # after it (the pch gets its macros, the hot copies their sites). RENUT_CODEGEN_BATCH8=0: none; RENUT_CODEGEN_BATCH8_OFF=i310,i412:
     # these edits off; RENUT_CODEGEN_BATCH8=i310,i412: only these. Not a scratch or module run (they return above).
-    run(tool('codegen_batch8.py'), '--gen', gen)
+    if CACHE:
+        run(tool('codegen_batch8.py'), '--gen', gen, '--no-stamp')
+        run(tool('codegen_batch8.py'), '--gen', gen, '--stamp')
+    else:
+        run(tool('codegen_batch8.py'), '--gen', gen)
+    if CACHE:
+        CACHE.finish()
     config = open(os.path.join(APP, 'renut_config.toml'), encoding='utf-8').read()
     extras = [name for key, name in (('non_volatile_as_local', 'non-volatile locals'), ('non_argument_as_local', 'non-argument locals'),
                                      ('fp_mode_lookahead', 'fp mode lookahead'), ('div_inline', 'CPU rounds 1-3'))
@@ -621,15 +674,24 @@ def main():
     keep_unchanged_times(gen)
     with open(STAMP, 'w', encoding='utf-8') as f:
         json.dump({'fingerprint': open(BUILD_STAMP, encoding='utf-8').read(), 'inputs': inputs}, f, indent=0)
+    if CACHE:
+        print(f'post_codegen: {CACHE.summary()}')
+        CACHE.clean()
+    codegen_times.report(ROOT, _TIMES)
     print('post_codegen: optimised codegen steps done')
     if tree == 'other':
         print(codegen_stamp.WARNING, flush=True)
 
 
+def generator():
+    return os.environ.get('REXGLUE') or os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out',
+                                                     'mac-arm64', 'rexglue')
+
+
 def fresh_codegen():
-    rexglue = os.environ.get('REXGLUE') or os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out',
-                                                       'mac-arm64', 'rexglue')
-    result = subprocess.run([rexglue, 'codegen', '--ignore-stamp', os.path.join(APP, 'renut_manifest.toml')], cwd=APP,
+    if os.path.isdir(os.path.join(GEN, 'hot')):
+        shutil.rmtree(os.path.join(GEN, 'hot'))
+    result = subprocess.run([generator(), 'codegen', '--ignore-stamp', os.path.join(APP, 'renut_manifest.toml')], cwd=APP,
                             env=dict(os.environ, REXGLUE_DUMP_IMAGE=IMAGE))
     if result.returncode != 0:
         sys.exit(f'post_codegen: the fresh codegen failed ({result.returncode})')
@@ -724,4 +786,9 @@ def keep_unchanged_times(gen):
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except codegen_cache.Broken as broken:
+        print(f'post_codegen: the cache lost {broken}: it is emptied and every step run again', flush=True)
+        codegen_cache.forget()
+        os.execv(sys.executable, [sys.executable, *sys.argv])

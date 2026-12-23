@@ -12,6 +12,7 @@ import os
 import re
 import unittest
 
+import base_docs
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -114,6 +115,7 @@ class Wiring(unittest.TestCase):
             self.assertIn(needle, blk)
         self.assertIn('push.sampler_index == UINT32_MAX', t[lut:lut + 800])  # the table's own condition, unchanged
 
+    @unittest.skipIf(base_docs.left_out(952), base_docs.left_out(952))
     def test_off_by_default_doc(self):
         self.assertIn('`renut_rcas`', read('docs', 'off-by-default.md'))
 

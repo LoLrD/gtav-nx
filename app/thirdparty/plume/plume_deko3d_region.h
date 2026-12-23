@@ -194,6 +194,24 @@ struct GpuRegionRanges {
             largest = r.second > largest ? r.second : largest;
         return largest;
     }
+
+    template <typename Blocks>
+    size_t releasesToFit(uint64_t size, const Blocks &blocks) const {
+        if (largestFree() >= size)
+            return 0;
+        GpuRegionRanges after;
+        after.free = free;
+        size_t count = 0;
+        for (const auto &[at, bytes] : blocks) {
+            ++count;
+            if (!bytes)
+                continue;
+            after.insert(at, bytes);
+            if (after.largestFree() >= size)
+                return count;
+        }
+        return 0;
+    }
 };
 
 }  // namespace plume

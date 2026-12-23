@@ -42,11 +42,11 @@ clip fsr_off 2
 wait 1
 set banjo_renut_upscale_filter 2
 mark smaa_off
-set banjo_renut_smaa false
+set renut_aa_handheld FXAA
 wait 1
 clip smaa_off 2
 wait 1
-set banjo_renut_smaa true
+set renut_aa_handheld SMAA
 mark res720
 set renut_resolution 720p
 wait 3

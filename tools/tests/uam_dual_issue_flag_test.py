@@ -6,7 +6,7 @@ PC uam twice, with the default flags (1471) and with the flag added: both must c
 files differ (the pass only reorders, so a difference is an order, not a result: uam prints its IR before register
 allocation, so tools/nvir_equiv.py cannot see this pass) and the two compile times (the PC's, a guide only).
 
-    python tools/tests/uam_dual_issue_flag_test.py <glsl folder> [--every N]
+    python tools/tests/uam_dual_issue_flag_test.py [glsl folder] [--every N]   (alone: this copy's, every 100th)
 Build the PC uam first: ninja -C out/deko3d_tools/uam-build uam_tool (clang64's bin on PATH).
 """
 import argparse
@@ -16,8 +16,8 @@ import sys
 import tempfile
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam.exe')
+from compilers import GLSL, UAM, given
+
 DEFAULT_FLAGS = 1471
 SKIP_FLAG = 268435456
 
@@ -33,9 +33,12 @@ def compile_one(src, stage, flags, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('folder')
+    ap.add_argument('folder', nargs='?')
     ap.add_argument('--every', type=int, default=1)
     a = ap.parse_args()
+    if not a.folder:
+        _, a.folder = given('uam_dual_issue_flag_test', UAM, GLSL)
+        a.every = max(a.every, 100)
     if not os.path.isfile(UAM):
         sys.exit('no PC uam at ' + UAM)
     files = sorted(f for f in os.listdir(a.folder) if f.endswith('.glsl') and f[:3] in ('vs_', 'ps_'))[::a.every]

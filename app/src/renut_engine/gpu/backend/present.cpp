@@ -27,6 +27,8 @@
 #include "renut_engine/gpu/backend/gpu_profile.h"
 #include "renut_engine/gpu/backend/native_window.h"  // port 717: the window the keyboard pause quiesces
 #include "renut_engine/gpu/render/draw.h"
+#include "renut_engine/gpu/render/hud_layer.h"
+#include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/log.h"
 #if defined(PLUME_DEKO3D)
@@ -47,6 +49,10 @@
 #endif
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx: banjo_renut_capture_raw's format check
+#endif
+
+#if defined(RENUT_LSFG)
+extern "C" void RexSwitchPerfShownApart(bool apart);
 #endif
 
 // banjo-nx (2026-10-17, deko3d renderer tests): the captures copy the game's frame texture as it is (4-byte formats only,
@@ -930,6 +936,7 @@ struct StagePresentArgs {
 };
 void StagePresentCall(const void *a);
 uint64_t g_last_present_call = 0;
+std::atomic<uint64_t> g_present_queued{0};
 bool g_present_staged = false;  // PresentLocked made the present a stage call (Video::Present: the fence is its)
 bool g_keyboard_presentation_paused = false;  // port 717: guarded by VideoState::mutex
 
@@ -989,6 +996,49 @@ void StageLsfgBeforeDrawCall(const void *a) {
   lsfg_present::BeforeDraw(index);
 }
 
+void LsfgBeforeDrawLocked(VideoState &s, uint32_t index) {
+  if (detail::StageSubmitPlanned(s))
+    (void)banjo::renut_gpu::record::StageCall(&StageLsfgBeforeDrawCall, &index, sizeof(index));
+  else
+    lsfg_present::BeforeDraw(index);
+}
+
+bool EnsureLsfgHistoryLocked(VideoState &s, uint32_t width, uint32_t height) {
+  LsfgHistory &h = g_lsfg_history;
+  if (!h.texture[0] || !h.texture[1] || h.width != width || h.height != height) {
+    for (uint32_t i = 0; i < 2; ++i) {
+      Video::RetireLocked(std::move(h.framebuffer[i]));
+      Video::RetireLocked(std::move(h.texture[i]));
+      plume::RenderTextureDesc desc =
+          plume::RenderTextureDesc::Texture2D(width, height, 1, plume::RenderFormat::R8G8B8A8_UNORM);
+      desc.flags |= plume::RenderTextureFlag::RENDER_TARGET | plume::RenderTextureFlag::NO_COMPRESSION;
+      h.texture[i] = s.device->createTexture(desc);
+      const plume::RenderTexture *attachment = h.texture[i].get();
+      h.framebuffer[i] = h.texture[i] ? s.device->createFramebuffer(plume::RenderFramebufferDesc(&attachment, 1)) : nullptr;
+    }
+    h.width = width;
+    h.height = height;
+  }
+  return h.texture[0] && h.texture[1] && h.framebuffer[0] && h.framebuffer[1];
+}
+
+LsfgSceneTarget SceneTargetLocked(VideoState &s, uint32_t width, uint32_t height) {
+  if (!IsDeko3D() || s.swap_framebuffers.empty() || !SceneFramesLocked() ||
+      !lsfg_present::Planned(false, s.swap_chain->getTextureCount()))
+    return {};
+  if (s.swap_chain->getWidth() != width || s.swap_chain->getHeight() != height)
+    return {};
+  LsfgSceneTarget target;
+  lsfg_present::GeneratorSize(width, height, target.width, target.height);
+  if (!EnsureLsfgHistoryLocked(s, target.width, target.height))
+    return {};
+  target.turn = g_lsfg_frame & 1u;
+  target.texture = g_lsfg_history.texture[target.turn].get();
+  target.framebuffer = g_lsfg_history.framebuffer[target.turn].get();
+  LsfgBeforeDrawLocked(s, 2u + target.turn);
+  return target;
+}
+
 void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
   banjo::renut_gpu::record::WaitStageCall(g_last_present_call);  // the stage's last present or hand-over made
   g_last_present_call = 0;
@@ -1000,24 +1050,15 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
   // renut_lsfg_draw_into_history: this frame's history image, when pictures of this size may be drawn into one.
   auto *dk_swap = static_cast<plume::Deko3DSwapChain *>(s.swap_chain.get());
   LsfgHistory &h = g_lsfg_history;
-  const bool history = lsfg_present::HistoryTargets(out_w, out_h, dk_swap->textures[0]->format);
-  if (history && (!h.texture[0] || !h.texture[1] || h.width != out_w || h.height != out_h)) {
-    for (uint32_t i = 0; i < 2; ++i) {
-      h.framebuffer[i].reset();
-      h.texture[i].reset();
-      plume::RenderTextureDesc desc =
-          plume::RenderTextureDesc::Texture2D(out_w, out_h, 1, plume::RenderFormat::R8G8B8A8_UNORM);
-      desc.flags |= plume::RenderTextureFlag::RENDER_TARGET | plume::RenderTextureFlag::NO_COMPRESSION;
-      h.texture[i] = s.device->createTexture(desc);
-      const plume::RenderTexture *attachment = h.texture[i].get();
-      h.framebuffer[i] = h.texture[i] ? s.device->createFramebuffer(plume::RenderFramebufferDesc(&attachment, 1)) : nullptr;
-    }
-    h.width = out_w;
-    h.height = out_h;
-  }
-  const bool history_ready = history && h.texture[0] && h.texture[1] && h.framebuffer[0] && h.framebuffer[1];
+  const HudPicture hud = HudLayerPictureLocked();
+  const bool apart = HudLayerWanted();
+  const bool history = apart || lsfg_present::HistoryTargets(out_w, out_h, dk_swap->textures[0]->format);
+  uint32_t history_w = out_w, history_h = out_h;
+  if (apart)
+    lsfg_present::GeneratorSize(out_w, out_h, history_w, history_h);
+  const bool history_ready = history && EnsureLsfgHistoryLocked(s, history_w, history_h);
   const uint32_t turn = g_lsfg_frame & 1u;
-  const bool draw_history = history_ready && lsfg_present::DrawIntoHistoryNow();
+  const bool draw_history = !apart && history_ready && lsfg_present::DrawIntoHistoryNow();
   // The image of the swap images' format this frame is drawn into when not into a history image: a kept target of
   // the frame's turn (renut_lsfg_draw_into_slot; only where no history image could take the picture, so the handheld
   // forms and their A/B halves are as they were), else the one target of before.
@@ -1036,8 +1077,8 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
     target.format = format;
     return target.texture && target.framebuffer;
   };
-  const bool keep = !draw_history && !history && lsfg_present::DrawIntoSlotNow() && ensure(g_lsfg_kept[0]) &&
-                    ensure(g_lsfg_kept[1]);
+  const bool keep = !draw_history && (apart || (!history && lsfg_present::DrawIntoSlotNow())) &&
+                    ensure(g_lsfg_kept[0]) && ensure(g_lsfg_kept[1]);
   if (!draw_history && !keep)
     (void)ensure(t);
   if (!Video::EnsureCommandListLocked())
@@ -1054,11 +1095,7 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
     // The present thread may still show the real frame of two frames ago from this image: lsfg_present waits for it,
     // on the queue's own thread and before this list is submitted (in the stage's stream when the stage submits).
     // Its number there: 0 / 1 the history images, 2 / 3 the kept targets.
-    const uint32_t wait_for = draw_history ? turn : 2u + turn;
-    if (detail::StageSubmitPlanned(s))
-      (void)banjo::renut_gpu::record::StageCall(&StageLsfgBeforeDrawCall, &wait_for, sizeof(wait_for));
-    else
-      lsfg_present::BeforeDraw(wait_for);
+    LsfgBeforeDrawLocked(s, draw_history ? turn : 2u + turn);
   }
   cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(target, plume::RenderTextureLayout::COLOR_WRITE));
@@ -1073,6 +1110,11 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
   RecordPlannedScanOut(s, image, plan);
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(out_w), float(out_h)));
   cmd->setScissors(plume::RenderRect(0, 0, int32_t(out_w), int32_t(out_h)));
+  const bool scene = apart && keep && history_ready && hud.begun && hud.turn == turn;
+  if (scene && hud.whole) {
+    target_fb = HudLayerOverlayFramebufferLocked(target, hud.layer);
+    cmd->setFramebuffer(target_fb);
+  }
   if (s.overlay_hook)
     s.overlay_hook(cmd, target_fb, out_w, out_h);
   overlay::DrawLocked(cmd, out_w, out_h);
@@ -1088,13 +1130,18 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
     images.history[0] = &static_cast<plume::Deko3DTexture *>(h.texture[0].get())->image;
     images.history[1] = &static_cast<plume::Deko3DTexture *>(h.texture[1].get())->image;
   }
-  images.drawn = draw_history ? int(turn) : -1;
+  images.apart = apart && keep && history_ready;
+  images.drawn = draw_history || scene ? int(turn) : -1;
   images.kept = keep ? int(2u + turn) : -1;
+  if (scene && hud.whole)
+    images.layer = &static_cast<plume::Deko3DTexture *>(hud.layer)->image;
+  images.take = hud.take;
   if (detail::SubmitWasStaged(submitted)) {
     StageLsfgArgs args{swap, dk_image, s.fences[submitted].get(), images};
     g_last_present_call = banjo::renut_gpu::record::StageCall(&StageLsfgCall, &args, sizeof(args));
     banjo::renut_gpu::record::Hand();
     g_present_staged = true;
+    g_present_queued.fetch_add(1, std::memory_order_release);
     return;
   }
   lsfg_present::SubmitFrame(swap, *dk_image, images);
@@ -1120,6 +1167,7 @@ void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0) 
     RebuildSwapChain(s);
   PrepareGameGammaLocked(s);     // banjo-nx (2026-10-20, banjo_renut_game_gamma)
   ServeCaptureLocked(s, image);  // banjo-nx: test captures (banjo_renut_capture.h)
+  HudLayerServeTakeLocked(s, image);
   if (s.swap_framebuffers.empty()) {
     // Minimized or failed resize: keep the frame ring moving without a present.
     if (s.list_open)
@@ -1133,7 +1181,10 @@ void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0) 
   // the game menu open): the present thread drained first, then the usual present.
   {
     const bool has_image = image && image->texture && image->descriptor != kInvalidDescriptor;
-    if (has_image && IsDeko3D() && lsfg_present::Planned(false, s.swap_chain->getTextureCount())) {
+    const bool generated =
+        has_image && IsDeko3D() && SceneFramesLocked() && lsfg_present::Planned(false, s.swap_chain->getTextureCount());
+    RexSwitchPerfShownApart(generated);
+    if (generated) {
       PresentGeneratedLocked(s, *image);
       return;
     }
@@ -1245,6 +1296,7 @@ void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0) 
     g_last_present_call = banjo::renut_gpu::record::StageCall(&StagePresentCall, &args, sizeof(args));
     banjo::renut_gpu::record::Hand();
     g_present_staged = true;
+    g_present_queued.fetch_add(1, std::memory_order_release);
     return;
   }
   plume::RenderCommandSemaphore *waits[] = {present_semaphore};
@@ -1446,10 +1498,16 @@ uint64_t Video::PresentCount() {
   return g_present_count.load(std::memory_order_acquire);
 }
 
+uint64_t Video::PresentQueued() {
+  return g_present_queued.load(std::memory_order_acquire);
+}
+
 int Video::PresentDone(uint64_t index) {
 #if defined(PLUME_DEKO3D)
-  if (!index || index > g_present_count.load(std::memory_order_acquire))
+  if (!index || index > g_present_queued.load(std::memory_order_acquire))
     return -1;
+  if (index > g_present_count.load(std::memory_order_acquire))
+    return 0;
   plume::Deko3DFenceCopy fence;
   {
     // Copied out: the test (an ioctl) runs without the mutex the render thread takes at every present.
@@ -1510,8 +1568,10 @@ void Video::Present(const PresentImage *image, uint64_t swap) {
   detail::LatencyTrimLocked(s);  // banjo-nx (2026-10-20, input latency, banjo_deko3d_latency_trim)
   // The frame just submitted: the slot before the one SubmitAndAdvance moved to. (The stage's present records it
   // after its submit: banjo-nx 2026-11-21, item 5.)
-  if (!g_present_staged && !g_keyboard_presentation_paused)  // port 717: no present, no present fence
+  if (!g_present_staged && !g_keyboard_presentation_paused) {  // port 717: no present, no present fence
+    g_present_queued.fetch_add(1, std::memory_order_release);
     NotePresentFence(s.fences[(s.frame + kFramesInFlight - 1) % kFramesInFlight].get());
+  }
 }
 
 void Video::PresentOverlayOnly() {
@@ -1552,5 +1612,20 @@ bool CaptureFrame(rex::ui::RawImage &out, int timeout_ms) {
   out = c.image;
   return true;
 }
+
+void RecordPictureLocked(VideoState &s, const PresentImage &image, plume::RenderTexture *target,
+                         plume::RenderFramebuffer *framebuffer, uint32_t width, uint32_t height) {
+  plume::RenderCommandList *cmd = s.command_list;
+  cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(target, plume::RenderTextureLayout::COLOR_WRITE));
+  cmd->setFramebuffer(framebuffer);
+  RecordScanOut(s, image, width, height);
+}
+
+#if defined(RENUT_LSFG)
+LsfgSceneTarget LsfgSceneTargetLocked(VideoState &s, uint32_t width, uint32_t height) {
+  return SceneTargetLocked(s, width, height);
+}
+#endif
 
 } // namespace renut::gpu

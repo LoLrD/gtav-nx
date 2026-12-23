@@ -9,12 +9,13 @@ import subprocess
 import sys
 import tempfile
 
+from compilers import GXX, NO_SWITCH
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import interlocked as il  # noqa: E402
 import collections  # noqa: E402
 
-GXX = 'C:/devkitPro/devkitA64/bin/aarch64-none-elf-g++.exe'
 bad = []
 
 
@@ -75,8 +76,10 @@ extern "C" uint64_t xadd(unsigned char* base, u32 ea, R k, uint64_t* sum) { R t,
 extern "C" uint64_t xchg(unsigned char* base, u32 ea, R v) { R t, s; REX_INTERLOCKED_SET(t, s, ea, v.u32, NO_CARD); return t.u64; }
 extern "C" void soon(unsigned char* base, u32 ea) { REX_INTERLOCKED_SOON(ea); }
 '''
+if not GXX:
+    print('the Switch\'s machine code left out: ' + NO_SWITCH)
 with tempfile.TemporaryDirectory() as d:
-    for order, ld in (('__ATOMIC_RELAXED', 'ldxr'), ('__ATOMIC_ACQUIRE', 'ldaxr')):
+    for order, ld in (('__ATOMIC_RELAXED', 'ldxr'), ('__ATOMIC_ACQUIRE', 'ldaxr')) if GXX else ():
         open(os.path.join(d, 't.cpp'), 'w').write(CODE % order)
         r = subprocess.run([GXX, '-std=c++20', '-O2', '-Wall', '-Wextra', '-mcpu=cortex-a57', '-I' + os.path.join(ROOT, 'sdk', 'include'), '-S', '-o', '-', os.path.join(d, 't.cpp')],
                            capture_output=True, text=True)

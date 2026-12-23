@@ -398,6 +398,8 @@ namespace plume {
         std::string name;
     };
 
+    void Deko3DBlendWords(uint32_t words[7], uint32_t target, const DkBlendState &s);
+
     struct Deko3DGraphicsPipeline : Deko3DPipeline {
         // banjo-nx (2026-10-27, deko3d recording): what a draw's bind and draw read, first and together (three lines
         // after the base), the fixed-function state's bulk after it. Before, these were spread before and after the
@@ -498,6 +500,7 @@ namespace plume {
         uint64_t serial = 0;  // sasrt-nx (2026-11-08, Deko3DOptions::sameTargetsKept): unique to this object
         uint32_t width = 0, height = 0;
         bool srgb[8] = {};
+        bool mirrorsFirst = false;
         uint32_t getWidth() const override { return width; }
         uint32_t getHeight() const override { return height; }
         ~Deko3DFramebuffer() { Deko3DBeforeDestroy(8); }  // banjo-nx (2026-11-21)
@@ -548,6 +551,7 @@ namespace plume {
         const Deko3DGraphicsPipeline *graphicsPipeline = nullptr;
         const Deko3DComputePipeline *computePipeline = nullptr;
         uint64_t boundStateHash = 0;
+        bool mirroring = false;
         // banjo-nx (2026-10-28, per-draw night): kDeko3DShadersUnknown until the list's first bind (which binds every
         // stage); then the shaders bound per stage, so that a bind rebinds only the stages that changed.
         const DkShader *boundShaders[3] = {kDeko3DShadersUnknown, kDeko3DShadersUnknown, kDeko3DShadersUnknown};
@@ -651,6 +655,8 @@ namespace plume {
         void setViewports(const RenderViewport *viewports, uint32_t count) override;
         void setScissors(const RenderRect *scissorRects, uint32_t count) override;
         void setFramebuffer(const RenderFramebuffer *framebuffer) override;
+        void setMirroring(bool on);
+        void bindMirroredBlend(const Deko3DGraphicsPipeline *p);
         void setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) override;
         void setStencilReference(uint32_t reference) override;
         void clearColor(uint32_t attachmentIndex, RenderColor colorValue, const RenderRect *clearRects, uint32_t clearRectsCount) override;
@@ -882,6 +888,7 @@ namespace plume {
         void cacheTargetBlockLocked(DkMemBlock block, uint32_t size);
         DkMemBlock takeCachedTargetBlockLocked(uint32_t size, uint32_t &blockSize);
         uint64_t releaseTargetCacheLocked();
+        void releaseTargetCacheToFitLocked(uint64_t size);
 
         // Shader code: blocks, bump allocated.
         std::mutex codeMutex;
@@ -1260,6 +1267,7 @@ namespace plume {
     void Deko3DApplyImageTrack(const Deko3DImageTrack &track);
     // banjo-nx: the queue lost (dkQueueIsInErrorState).
     bool Deko3DDeviceLost(RenderDevice *device);
+    void checkQueue(Deko3DDevice *device, const char *where);
     // banjo-nx (2026-10-21, Deko3DOptions::asyncVariants): a pipeline made while some of its variants were compiled in
     // the background draws with the generic ones; this gives it the stages whose own variants are done since (one atomic
     // load when there is nothing to do). True when a stage changed now: bind the pipeline again to use it.
@@ -1315,6 +1323,11 @@ namespace plume {
         uint64_t freeBottom = 0, reserveRefused = 0;
     };
     void Deko3DGpuRegionFigures(Deko3DGpuRegionInfo &out);
+    struct Deko3DGpuRegionBlock {
+        const char *what = "";
+        uint64_t size = 0, above = 0;
+    };
+    std::vector<Deko3DGpuRegionBlock> Deko3DGpuRegionLowest(size_t count);
     // sasrt-nx 1.0.1 (2026-11-24, SASRT's docked bad_alloc: the region grew down to newlib's last 32 MB, then the game's
     // own allocation failed with 0.6 MB of heap left): the room the GPU side leaves to newlib. The region does not lower
     // newlib's end closer than this above its break, and a GPU block the region could not place does not take newlib's

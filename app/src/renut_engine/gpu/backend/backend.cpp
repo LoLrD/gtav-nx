@@ -367,7 +367,7 @@ bool ReportDeviceLost(plume::RenderDevice *device) {
     if (!plume::Deko3DDeviceLost(device) || lost.exchange(true))
       return lost.load();
     RGPU_ERROR("deko3d queue in an error state: the GPU faulted executing an earlier frame; nothing is drawn from "
-               "here on (deko3d's messages are in the stderr log)");
+               "here on (why: the [deko3d] GPU FAULT line before this one and in deko3d.log)");
     return true;
   }
 #endif

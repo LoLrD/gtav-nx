@@ -16,8 +16,10 @@
 #include "renut_engine/gpu/log.h"
 
 REXCVAR_DEFINE_BOOL(gtav_renut_data_targets_1x, true, "GTAV/Renut",
-                    "16_16_16_16_FLOAT colour targets at most a sixteenth of the screen wide stay at the console's "
-                    "size: GTA V's 80x45 tile classes and 32x512 rain particles are data, one texel a tile or particle")
+                    "Colour targets that hold data stay at the console's size: the 16_16_16_16_FLOAT ones at most a "
+                    "sixteenth of the screen wide (GTA V's 80x45 tile classes and 32x512 rain particles, one texel a tile "
+                    "or particle) and the 256x256 ones (its water waves, whose step reads the neighbours 1/256 and 2/256 "
+                    "away from the last one's result, and the ripples of puddles and rain)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_1x, true, "GTAV/Renut",
                     "GTA V's sun shadow cascades (one 640x2560 D24FS8 depth target, four 640x640 cascades one above "
@@ -26,10 +28,11 @@ REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_1x, true, "GTAV/Renut",
                     "self-shadowing on characters and shadows that jump as the camera moves)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_local_shadow_atlas_1x, true, "GTAV/Renut",
-                    "GTA V's local light shadow atlas (a 512x768 16_16 colour target and its 512x768 depth) is a "
-                    "shadow map: it keeps the console's size, whatever the 3D image's height. Its readers step one "
-                    "texel of the console's size between their nine taps. false: it follows the 3D image's height "
-                    "(307x461 at 432 lines: broken shadow edges under street lights, by doors, on wet ground)")
+                    "GTA V's local light shadow maps (16_16 colour targets and their depth: 256x256 for a spot light, "
+                    "512x768 or 256x384 for the six faces of a point light) keep the console's size, whatever the 3D "
+                    "image's height. Their readers step one texel of the console's size between their nine taps and "
+                    "weigh them by the place within it. false: they follow the 3D image's height (179x179 and 358x538 "
+                    "at 504 lines: stepped shadow edges with two or three thin lines along them)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_reflection_1x, true, "GTAV/Renut",
                     "GTA V's reflection targets (the 128x128 views the scene around the camera is drawn into, colour "
@@ -191,8 +194,9 @@ bool IsShadowMap(const d3d::SurfaceDesc &desc, u32 width, u32 height) {
   static const bool sun_cascades = REXCVAR_GET(gtav_renut_sun_cascades_1x);
   if (sun_cascades && (u32(desc.Format) & 0x3F) == kFormatD24FS8 && width == 640 && height == 2560)
     return true;
-  static const bool local_atlas = REXCVAR_GET(gtav_renut_local_shadow_atlas_1x);
-  if (local_atlas && width == 512 && height == 768 &&
+  static const bool local_maps = REXCVAR_GET(gtav_renut_local_shadow_atlas_1x);
+  const bool local_size = (width == 512 && height == 768) || (width == 256 && (height == 256 || height == 384));
+  if (local_maps && local_size &&
       (d3d::IsDepthFormat(desc.Format) ||
        GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt16_16))
     return true;
@@ -331,8 +335,10 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
   if (IsPostProcessBuffer(desc, width, height))
     return {};  // the console's
   static const bool data_targets_1x = REXCVAR_GET(gtav_renut_data_targets_1x);
-  if (data_targets_1x && !d3d::IsDepthFormat(desc.Format) && width * 16 <= GuestScreenWidth() &&
-      GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt16_16_16_16_Float)
+  if (data_targets_1x && !d3d::IsDepthFormat(desc.Format) &&
+      ((width == 256 && height == 256) ||
+       (width * 16 <= GuestScreenWidth() &&
+        GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt16_16_16_16_Float)))
     return {};
   // asura-nx (asura_renut_stacked_resolve_alias, textures.cpp): colour-grading LUT targets (e.g. UE3 16x512 tiled
   // stacked-slice resolve target) kept at exact 1x guest texels so the stacked 2D array slice copies align 1:1.

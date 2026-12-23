@@ -67,7 +67,7 @@ check('X_STATUS_INVALID_HANDLE' in dis and 'X_STATUS_OBJECT_TYPE_MISMATCH' in di
 # ---- 726: VFS longest match
 vfs = read('sdk/src/filesystem/virtual_file_system.cpp')
 check(re.search(r'REXCVAR_DEFINE_BOOL\(vfs_longest_match, true, "Filesystem"', vfs), '726: the key, on')
-check(vfs.count('FindMountName(') == 5, '726: links (twice) and devices (twice) through FindMountName')
+check(vfs.count('FindMountName(') == 6, '726: links (twice) and devices (twice, and in RefreshPath) through FindMountName')
 check(not any(x in vfs for x in ('utf8_starts_with_case(path, s.first)', 'utf8_starts_with_case(result, s.first)',
                                    'utf8_starts_with_case(normalized_path, d->mount_path())',
                                    'utf8_starts_with_case(rooted, d->mount_path())')),

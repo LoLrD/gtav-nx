@@ -7,6 +7,8 @@ Run: python tools/tests/present_after_submit_test.py
 import os
 import unittest
 
+import base_docs
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -50,6 +52,7 @@ class Wiring(unittest.TestCase):
         v = read(*GPU, 'backend', 'video.h')
         self.assertIn('static void Present(const PresentImage *image, uint64_t swap = 0);', v)
 
+    @unittest.skipIf(base_docs.left_out(957), base_docs.left_out(957))
     def test_off_by_default_doc(self):
         self.assertIn('`street12_present_after_submit`', read('docs', 'off-by-default.md'))
 

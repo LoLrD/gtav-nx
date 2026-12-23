@@ -382,6 +382,7 @@ function(renut_gpu_setup TARGET)
     target_sources(${TARGET} PRIVATE
         # The host device, the frame and the render thread.
         ${RENUT_GPU_DIR}/backend/backend.cpp
+        ${RENUT_GPU_DIR}/backend/captures_archive.cpp
         ${RENUT_GPU_DIR}/backend/gpu_profile.cpp
         ${RENUT_GPU_DIR}/backend/memory_report.cpp
         ${RENUT_GPU_DIR}/backend/native_window.cpp
@@ -411,6 +412,7 @@ function(renut_gpu_setup TARGET)
         ${RENUT_GPU_DIR}/render/fetch_filters.cpp  # renut-ultimate (2026-11-16, port 145): tw2de_nx's
         ${RENUT_GPU_DIR}/render/format.cpp
         ${RENUT_GPU_DIR}/render/graphics_options.cpp
+        ${RENUT_GPU_DIR}/render/hud_layer.cpp
         ${RENUT_GPU_DIR}/render/pipeline.cpp
         ${RENUT_GPU_DIR}/render/shader_library.cpp
         ${RENUT_GPU_DIR}/render/smaa.cpp  # banjo-nx (2026-10-21)
@@ -421,6 +423,10 @@ function(renut_gpu_setup TARGET)
         ${RENUT_GPU_DIR}/render/textures.cpp
         ${RENUT_GPU_DIR}/render/upload_ring.cpp
         ${RENUT_GPU_DIR}/render/vertex_format.cpp)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        set_source_files_properties("${RENUT_GPU_DIR}/render/draw.cpp" PROPERTIES
+                                    COMPILE_OPTIONS "-freorder-blocks-and-partition")
+    endif()
 
     renut_host_shader(${TARGET} overlay_vs vs_6_0)
     renut_host_shader(${TARGET} overlay_ps ps_6_0)

@@ -12,6 +12,8 @@ folder it is in (see below).
 | [sa2-nx](https://github.com/ChanseyIsTheBest/sa2-nx), [futari-nx](https://github.com/ChanseyIsTheBest/futari-nx), Peggle 2's and Sonic & All-Stars Racing Transformed's ports by ChanseyIsTheBest | CPU rounds, built-in settings, release shader files, fixes | GPL-3.0 |
 | [masseffect-nx](https://github.com/nebadasSwifty/masseffect-nx) by NebadasSwifty | The structure of `app/`, `app/src/me` | GPL-3.0 |
 | [nfsmw-nx](https://github.com/StevensND/nfsmw-nx) by StevensND | The Horizon (Switch) layer of the SDK, the profiling and PGO method, scripts and the toolchain file | GPL-3.0; the SDK parts BSD-3-Clause |
+| NFSMW-Renut by [StevensND](https://github.com/StevensND) | Its hand-off of 2026-12-13, written for the shared base this port takes its updates from: the shared fourth core, Status Monitor's thread, the learned chunks, changed constants in every delta, the interval memo, the notes on XDK 2.0.2135 (ports 758-762) | GPL-3.0 |
+| [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas and its contributors | The recompilation of GTA V this port started from: its layer over the game (`app/src/gtav`). Above 30 frames a second (`app/src/gtav/gtav_audio_unsync.cpp`): the cars' speed near 60, measured by Akash Mondal (its pull request 90) and fixed here in the physics themselves; the radar's zoom (pull request 128) and the game's clocks (pull request 85) by pm-rxtech, the scripts' timers (issue 21) and the audio commands run at the next pass by Andrew Nakas | GPL-3.0 |
 | [NFSMW Recompiled](https://github.com/madelrandel-blip/NFSMW-Recompiled) by madelrandel-blip | The recompilation project the ports above started from | GPL-3.0 |
 | [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) by Tom Clay, with portions from [Xenia](https://xenia.jp) (Ben Vanik and the Xenia contributors) | `sdk/` | BSD-3-Clause (`sdk/LICENSE`) |
 | [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) by hedge-dev and contributors, with the changes of the ports above and this one | `shaders/`, `app/thirdparty/reblue-XenosRecomp` | MIT |
@@ -19,6 +21,8 @@ folder it is in (see below).
 | rr6-nx and rr6-nx-installer (Ridge Racer 6's Switch port), sasrt-nx (Sonic & All-Stars Racing Transformed's) | The LZ4 / ZXC block files (`sdk/src/filesystem/lz4_blocks.cpp`), the H.265 movies' container and reader (`sdk/include/rex/filesystem/sfd_hevc.h`, `sdk/src/filesystem/sfd_hevc.cpp`), NAME.opcm (`sdk/include/rex/filesystem/opus_pcm.h`, `sdk/src/filesystem/opus_pcm.cpp`), sasrt-nx's NAME.xmop (in `xmo.*`), the lookup of re-encoded files (`sdk/src/filesystem/devices/host_path_*`) (base port 259) | GPL-3.0 |
 | Ridge Racer 6 Recomp by Sirhalo23 | XMASetLoopData's loop data read as the caller passes it, the loop fields written one atomic word at a time (its `src/xma_loop_fix.cpp`, through rr6-nx: `rex::audio::SetContextLoopFields` in `sdk/include/rex/audio/xma/context.h`, base port 463) | BSD-3-Clause (`docs/licenses/RidgeRacer6-Recompilation-BSD-3-Clause.txt`) |
 | [blacklight_reswitch](https://github.com/lemasterxar5/blacklight_reswitch) by lemasterxar5, after [celosia-nx](https://github.com/lemasterxar5/colosia-nx); lsfg-deko3d by PalindromicBreadLoaf (its runtime subset, from NaGaa95's Cemu-nx 1.3.3) | LSFG frame generation (pgr4-nx, 2026-12-11): `app/thirdparty/lsfg-deko3d`, `app/src/renut_engine/gpu/backend/lsfg_present.cpp` and its present-path hooks. The shaders are Lossless Scaling's (Lossless.dll, THS): not in this repository and never distributed; each player prepares the cache from their own copy | GPL-3.0-or-later (lsfg-deko3d), GPL-3.0 |
+| [edge_of_time_nx](https://github.com/boraeskicioglu/edge_of_time_nx) by boraeskicioglu (Spider-Man: Edge of Time's Switch port) | Four fixes written anew after its patches: deko3d's vertex buffer bind, the XMA context's word updates (after its `xma_fields.h`, BSD-3-Clause), the images of the renderer's own passes in the barrier tracking, emptied slots (ports 774-777) | GPL-3.0-or-later |
+| [Project G.E.C.K.](https://github.com/robzilla10001/Project_G.E.C.K.) by robzilla10001 | Fixes to this base's own files, from its overlay (ports 739, 740, 743, 747 and 748); early depth for listed shaders and the drawn multisampled resolve with its two shaders (ports 751 and 752); one idea written anew (port 746). They came with renut-nx's shared base, which has its author's permission | Its own files AGPL-3.0, in the base by permission; the rest GPL-3.0 and, in the SDK, BSD-3-Clause |
 
 Ports 471-477 (2026-12-01) are this repository's own code after ideas from these ports (GPL-3.0; no code taken): VasilkovND's ds2-nx, ramonDias07's Budokai3-nx, VibePorter's Dunwall, malinkin-s's naruto-rise-of-a-ninja-nx, ipungsx's condemnedCOx360-Port-Switch and Thorhax's usf4-nx; docs/ultimate-fixes.md credits each.
 
@@ -52,6 +56,10 @@ this repository (`app/`, `tools/`, `docs/`) is GPL-3.0 (`LICENSE`).
   name table and Dear ImGui's docs/FONTS.md say). The default ("System") is the console's own shared font, read at run
   time, not shipped.
 - **deko3d** (devkitPro): zlib, linked from devkitPro's portlibs.
+- **MAKO Scaler** (github.com/eugeniosegala/MAKO, Copyright (C) 2025-2026 Eugenio Segala and contributors):
+  GPL-3.0-or-later. Its spatial reconstruction shader (`engine/mako-render/src/shaders/spatial_scaling.comp`) as
+  `app/src/renut_engine/gpu/shaders/host/ui_upscale_mako_ps.hlsl` (banjo_renut_upscale_filter 6), the same arithmetic
+  as a pixel pass, and its half-precision and faster forms beside it (`ui_upscale_mako_fp16_ps`, `ui_upscale_mako_fast_ps`).
 
 ## Libraries
 

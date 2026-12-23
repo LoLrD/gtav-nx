@@ -27,6 +27,7 @@ class FunctionDispatcher;
 
 namespace rex::audio {
 
+class XmaAhead;
 struct XMA_CONTEXT_DATA;
 
 class XmaDecoder {
@@ -94,6 +95,8 @@ class XmaDecoder {
   std::atomic<bool> paused_ = false;
   rex::thread::Fence pause_fence_;   // Signaled when worker paused.
   rex::thread::Fence resume_fence_;  // Signaled when resume requested.
+
+  std::unique_ptr<XmaAhead> ahead_;
 
   XmaRegisterFile register_file_;
 

@@ -15,6 +15,7 @@
 #pragma once
 
 #include <atomic>
+#include <csetjmp>
 #include <cstdint>
 #include <cstring>
 
@@ -105,11 +106,18 @@ struct WriteLog {
   uint8_t* base = nullptr;
   bool stopped = false;   // the run reached a call it cannot repeat, or the log is full: it wrote nothing after that
   bool overflow = false;  // ... the second case
+  static constexpr uint32_t kMaxBlocks = 1u << 21;
+  uint32_t blocks = 0;
+  std::jmp_buf out;
 
   void Reset(uint8_t* guest_base) {
     base = guest_base;
-    count = 0;
+    count = blocks = 0;
     stopped = overflow = false;
+  }
+  [[noreturn]] void Leave() {
+    stopped = overflow = true;
+    std::longjmp(out, 1);
   }
   bool Grow();  // banjo_hot_guest.cpp
   // Records the bytes a store is about to replace. false: the store must not happen (the run is over).
@@ -227,7 +235,9 @@ struct Logged {
     log.stopped = true;
     return true;
   }
-  [[gnu::always_inline]] constexpr void Hit(uint32_t) const {}
+  void Hit(uint32_t) {
+    if (++log.blocks > WriteLog::kMaxBlocks) [[unlikely]] log.Leave();
+  }
   [[gnu::always_inline]] constexpr void Hand(uint32_t, uint32_t) const {}
 };
 

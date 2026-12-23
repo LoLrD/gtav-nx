@@ -6,8 +6,8 @@
 2. fctid / fctidz without fcti_inline (fctid_2p63_exact): the builder's own expression (sdk/src/codegen/builders/
    floating_point.cpp, its fctid2p63Exact branch) at exactly 2^63 gives INT64_MAX, as on the 360.
 
-  python tools/tests/shift_carry_fctid_test.py <generated folder> [--expect-fail]
-Built with the PC compiler in the PC build's environment for (2) (simde): run tools\\pc_env.bat first.
+  python tools/tests/shift_carry_fctid_test.py [generated folder] [--expect-fail]
+On Windows (2) needs the PC build's environment (simde): run tools\\pc_env.bat first.
 """
 import glob
 import os
@@ -16,8 +16,8 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CLANG = os.environ.get('CLANGXX', r'C:\devkitPro\msys2\clang64\bin\clang++.exe')
+from compilers import GENERATED, HOST, ROOT, given
+
 SITE = re.compile(r'^\s*// (srad|sraw) r(\d+),r(\d+),r(\d+)\s*$', re.M)
 OK_IDENT = re.compile(r'\b(?:ctx\.)?(?:r\d+|temp|xer)\b')
 
@@ -97,7 +97,7 @@ def compile_run(src, extra=()):
     with tempfile.TemporaryDirectory() as t:
         cpp, exe = os.path.join(t, 't.cpp'), os.path.join(t, 't.exe')
         open(cpp, 'w').write(src)
-        r = subprocess.run([CLANG, '-O1', '-std=c++20', '-w', *extra, cpp, '-o', exe], capture_output=True, text=True)
+        r = subprocess.run([HOST, '-O1', '-std=c++20', '-w', *extra, cpp, '-o', exe], capture_output=True, text=True)
         if r.returncode:
             return None, r.stderr[:1500]
         run = subprocess.run([exe], capture_output=True, text=True)
@@ -143,7 +143,8 @@ def fctid_check():
 
 
 def main():
-    folder = sys.argv[1]
+    folder = given('shift_carry_fctid_test', GENERATED)[0]
+    folder = os.path.dirname(folder) if os.path.isfile(folder) else folder
     expect_fail = '--expect-fail' in sys.argv
     bad = 0
     results = shift_sites(folder)

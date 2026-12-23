@@ -6,36 +6,78 @@ killscript prologue1
 freeroam
 weather EXTRASUNNY
 time 13
+neverwanted 1
 wait 3
+set banjo_renut_render_height_docked 1080
+time 13
+go -50 -1780 31 135
+wait 8
+settle 30
+clip dock1080_still_before 2
+wait 2
 tp 195 -933 31
-wait 10
-settle 60
-mark start
+wait 8
+settle 30
+vehicle BLISTA
+wait 2
+autodrive -1600 -1000 13 18
 wait 12
-mark dock1
+mark dock1080_handheld
+clip dock1080_handheld 10
+wait 5
+mark dock1080_dock
 set gtav_renut_mac_docked true
-wait 15
-mark undock1
+wait 6
+clip dock1080_docked 10
+wait 34
+mark dock1080_undock
 set gtav_renut_mac_docked false
-wait 15
-mark dock2
+wait 6
+clip dock1080_after 10
+wait 20
+leave
+wait 3
+time 13
+go -50 -1780 31 135
+wait 8
+settle 30
+clip dock1080_still_after 2
+wait 2
+mark dock1080_end
+set banjo_renut_render_height_docked 720
+time 13
+go -50 -1780 31 135
+wait 8
+settle 30
+clip dock720_still_before 2
+wait 2
+tp 195 -933 31
+wait 8
+settle 30
+vehicle BLISTA
+wait 2
+autodrive -1600 -1000 13 18
+wait 12
+mark dock720_handheld
+clip dock720_handheld 10
+wait 5
+mark dock720_dock
 set gtav_renut_mac_docked true
-wait 15
-mark undock2
+wait 6
+clip dock720_docked 10
+wait 34
+mark dock720_undock
 set gtav_renut_mac_docked false
-wait 15
-set gtav_renut_mode_change_release false
-mark dock3_off
-set gtav_renut_mac_docked true
-wait 15
-mark undock3_off
-set gtav_renut_mac_docked false
-wait 15
-mark dock4_off
-set gtav_renut_mac_docked true
-wait 15
-mark undock4_off
-set gtav_renut_mac_docked false
-wait 15
-mark end
+wait 6
+clip dock720_after 10
+wait 20
+leave
+wait 3
+time 13
+go -50 -1780 31 135
+wait 8
+settle 30
+clip dock720_still_after 2
+wait 2
+mark dock720_end
 quit

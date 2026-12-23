@@ -3,7 +3,7 @@
 memory, by their links, in the same order round after round, and reads five places of each. The plain trail has to find the waiting loads;
 --fans (port 787) has to find that one load gets the objects and which places to ask for, turn a rule through that pointer into the fan, keep
 a rule it cannot turn, and do better than without.
-  python tools/tests/trail_tune_test.py      (devkitPro's clang++)"""
+  python tools/tests/trail_tune_test.py      (a host C++ compiler)"""
 import os
 import random
 import re
@@ -12,11 +12,12 @@ import subprocess
 import sys
 import tempfile
 
+from compilers import HOST, RUN_ENV, STATIC
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import prefetch_ahead as pa  # noqa: E402
 
-CLANG = 'C:/devkitPro/msys2/clang64/bin/clang++.exe'
 PLACES = (16, 400, 816, 1200, 1392)
 INSNS = ['lwz r31,1500(r31)'] + ['lwz r%d,%d(r31)' % (4 + k, p) for k, p in enumerate(PLACES)] + ['lwz r3,0(r7)', 'lwz r9,0(r8)']
 CODE = 'DEFINE_REX_FUNC(sub_82000000) {\n' + ''.join('\t// %s\n\t%s.u64 = REX_LOAD_D_U32(%s.u32, %s);\n' % (
@@ -48,10 +49,9 @@ def recording(path, seed):
 
 
 with tempfile.TemporaryDirectory(prefix='a b') as d:
-    env = dict(os.environ, PATH=os.path.dirname(CLANG) + ';' + os.environ['PATH'])
     at = lambda *x: os.path.join(d, *x)  # noqa: E731
-    r = subprocess.run([CLANG, '-std=c++23', '-O2', '-static', '-I' + os.path.join(ROOT, 'app', 'src'), '-I' + os.path.join(ROOT, 'sdk', 'include'),
-                        os.path.join(ROOT, 'tools', 'miss_replay.cpp'), '-o', at('replay.exe')], capture_output=True, text=True, env=env)
+    r = subprocess.run([HOST, '-std=c++23', '-O2', *STATIC, '-I' + os.path.join(ROOT, 'app', 'src'), '-I' + os.path.join(ROOT, 'sdk', 'include'),
+                        os.path.join(ROOT, 'tools', 'miss_replay.cpp'), '-o', at('replay.exe')], capture_output=True, text=True, env=RUN_ENV)
     if r.returncode:
         sys.exit('miss_replay does not compile\n' + r.stderr[:2000])
     recording(at('a.bin'), 1)

@@ -1,0 +1,67 @@
+# Frame generation on, for the eye: a drive with the radar, the layer on, off and on again, 20 seconds each; then a
+# minute in the street for the player (hold L for the weapon wheel, ZL to aim, up for the phone); then the prologue with
+# its subtitles. AB=hud_layer; "[lsfg hud]" names each kind of draw the layer cannot hold
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+wait 3
+tp 195 -933 31 351
+wait 5
+cam 0 0
+wait 20
+settle 30
+weapon
+wait 3
+set renut_lsfg_performance true
+set renut_lsfg_flow 4
+set renut_lsfg_mode 1
+wait 3
+vehicle BLISTA
+wait 2
+autodrive -1600 -1000 13 18
+mark drive_layer
+wait 20
+mark drive_layer_end
+set gtav_lsfg_hud_layer false
+mark drive_plain
+wait 20
+mark drive_plain_end
+set gtav_lsfg_hud_layer true
+mark drive_layer2
+wait 20
+mark drive_layer2_end
+mark player
+wait 60
+mark player_end
+ipl plg_01 prologue01 prologue01_lod prologue01c prologue01c_lod prologue01d prologue01d_lod prologue01e
+ipl prologue01e_lod prologue01f prologue01f_lod prologue01g prologue01h prologue01h_lod prologue01i prologue01i_lod
+ipl prologue01j prologue01j_lod prologue01k prologue01k_lod prologue01z prologue01z_lod plg_02 prologue02
+ipl prologue02_lod plg_03 prologue03 prologue03_lod prologue03b prologue03b_lod prologue03_grv_dug prologue03_grv_dug_lod
+ipl prologue_grv_torch plg_04 prologue04 prologue04_lod prologue04b prologue04b_lod prologue04_cover des_protree_end
+ipl des_protree_start des_protree_start_lod plg_05 prologue05 prologue05_lod prologue05b prologue05b_lod plg_06
+ipl prologue06 prologue06_lod prologue06b prologue06b_lod prologue06_int prologue06_int_lod prologue06_pannel prologue06_pannel_lod
+ipl prologue_m2_door prologue_m2_door_lod plg_occl_00 prologue_occl plg_rd prologuerd prologuerdb prologuerd_lod
+weather SNOWLIGHT
+time 10
+invincible 1
+wait 1
+tp 3360.19 -4849.67 111.8
+wait 3
+settle 30
+cam 0 0
+killscript prologue1
+global 81551 9
+global 81553 5
+global 76615 0
+mission prologue1
+wait 10
+global 81546 6
+mark prologue
+wait 90
+mark prologue_end
+quit

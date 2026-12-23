@@ -446,6 +446,7 @@ public:
   // GPU has finished the frame of the 'index'-th (1-based): 1 yes, 0 not yet, -1 unknown (no such present, or a back
   // end without fence copies). Any thread; PresentDone never waits.
   static uint64_t PresentCount();
+  static uint64_t PresentQueued();
   static int PresentDone(uint64_t index);
 
   // UI pump: presents just the overlay whenever the guest is not presenting
@@ -482,7 +483,7 @@ public:
   // renut-ultimate (2026-11-17, port 148): the pool's images destroyed now (memory pressure: textures.cpp's
   // EvictColdTexturesLocked). They are out of every frame in flight already (DrainSlot put them there). The number gone.
   static size_t DropTexturePoolLocked();
-  static bool FreeRetiredNowLocked();
+  static void FreeRetiredNowLocked();
   static uint32_t AllocateTextureSlotLocked();
   static void SetTextureSlotLocked(uint32_t slot, plume::RenderTexture *texture,
                                    plume::RenderTextureView *view);

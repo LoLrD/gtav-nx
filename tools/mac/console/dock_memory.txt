@@ -1,0 +1,22 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+tp -1850 -1230 13 230
+settle 20
+mark handheld
+wait 20
+tp -50 -1780 31 135
+settle 15
+mark dock
+wait 70
+tp -1850 -1230 13 230
+settle 15
+mark undock
+wait 45
+mark end
+quit

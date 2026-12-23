@@ -259,10 +259,13 @@ int main(int argc, char** argv)
 
         std::atomic<uint32_t> progress = 0;
 
-        std::for_each(std::execution::par_unseq, shaders.begin(), shaders.end(), [&](auto& hashShaderPair)
+        std::vector<decltype(shaders)::value_type*> work;
+        for (auto& hashShaderPair : shaders)
+            work.push_back(&hashShaderPair);
+        std::for_each(std::execution::par_unseq, work.begin(), work.end(), [&](auto* hashShaderPair)
             {
-                auto& shader = hashShaderPair.second;
-                const XXH64_hash_t hash = hashShaderPair.first;
+                auto& shader = hashShaderPair->second;
+                const XXH64_hash_t hash = hashShaderPair->first;
 
                 auto recordFailure = [hash](const char* reason)
                 {

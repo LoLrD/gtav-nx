@@ -16,10 +16,14 @@ Unknown (None): an export defined more than once in different ways, an entry fun
 whose parameters do not parse, a parameter list naming PPCContext. tools/reg_liveness.py keeps the old reads there.
   python tools/import_reads.py [--root .]   (prints the table)"""
 import argparse
+import functools
+import hashlib
 import os
+import pickle
 import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CACHE = os.environ.get('CODEGEN_CACHE')
 SOURCES = ('sdk/src', 'app/src')
 EXPORT = re.compile(r'^\s*(?:REX_EXPORT|REX_HOOK|XBOXKRNL_EXPORT|XAM_EXPORT)\(\s*(__imp__\w+)\s*,\s*([\w:]+)\s*\)', re.M)
 STUB = re.compile(r'^\s*(?:REX_EXPORT_STUB|REX_STUB|REX_EXPORT_STUB_RETURN|REX_STUB_RETURN|REX_EXPORT_STUB_RETURN_IF|'
@@ -134,6 +138,14 @@ def param_regs(entry, sigs):
     return frozenset(regs)
 
 
+@functools.lru_cache(maxsize=1)
+def parsed(root):
+    texts = read_texts(root)
+    ENTRY_SIGS.clear()
+    ENTRY_SIGS.update(entry_signatures(texts.values()))
+    return texts, dict(ENTRY_SIGS), context_functions(texts.values())
+
+
 def read_texts(root):
     texts = {}
     for path in source_files(root):
@@ -153,6 +165,36 @@ HOOK_FORMS_KNOWN = {'BANJO_RENUT_HOOK', 'BANJO_RENUT_HOOK_RAW', 'BANJO_RENUT_HOO
 
 
 def hook_reads(root=ROOT):
+    return kept_reads(root)[1] if CACHE else read_hooks(root)
+
+
+def import_reads(root=ROOT):
+    return kept_reads(root)[0] if CACHE else read_imports(root)
+
+
+@functools.lru_cache(maxsize=1)
+def kept_reads(root):
+    texts = read_texts(root)
+    key = hashlib.sha256(open(os.path.abspath(__file__), 'rb').read())
+    for path in sorted(texts):
+        key.update(os.path.relpath(path, root).encode() + b'\0' + hashlib.sha256(texts[path].encode('utf-8', 'replace')).digest())
+    folder = os.path.join(CACHE, 'host_reads')
+    path = os.path.join(folder, key.hexdigest()[:40])
+    try:
+        with open(path, 'rb') as f:
+            return pickle.load(f)
+    except (OSError, EOFError, pickle.UnpicklingError):
+        found = read_imports(root), read_hooks(root)
+    os.makedirs(folder, exist_ok=True)
+    for old in sorted(os.scandir(folder), key=lambda e: e.stat().st_mtime)[:-7]:
+        os.remove(old.path)
+    with open(f'{path}.{os.getpid()}', 'wb') as f:
+        pickle.dump(found, f)
+    os.replace(f'{path}.{os.getpid()}', path)
+    return found
+
+
+def read_hooks(root):
     """Game-code idea 107: {guest address: (register names, guest addresses whose own reads count too) or None} for the
     guest functions the sources hook, from every hook form naming the address (an #if variant's too):
     - BANJO_RENUT_HOOK(sub_X, fn): Renut's typed function's parameters (HostToGuestFunction), and X's guest original
@@ -164,9 +206,7 @@ def hook_reads(root=ROOT):
     - the UNHOOKED forms and the YIELD macros hook nothing.
     None: another form names the address with it as its first argument (a hook this does not read), a body handing ctx
     on unseen, a typed function whose parameters are not known."""
-    texts = read_texts(root)
-    sigs = entry_signatures(texts.values())
-    ctx_funcs = context_functions(texts.values())
+    texts, sigs, ctx_funcs = parsed(root)
     shared = {}   # address -> Renut's side's reads (the SHARED forms), None when unknown
     hooks = {}    # address -> [(regs or None, guests)]
     unknown = set()
@@ -234,13 +274,10 @@ def hook_reads(root=ROOT):
     return out
 
 
-def import_reads(root=ROOT):
+def read_imports(root):
     """{import name: frozenset of register names its host code reads, or None (unknown)}."""
-    texts = list(read_texts(root).values())
-    sigs = entry_signatures(texts)
-    ENTRY_SIGS.clear()
-    ENTRY_SIGS.update(sigs)
-    ctx_funcs = context_functions(texts)
+    texts, sigs, ctx_funcs = parsed(root)
+    texts = list(texts.values())
     found = {}
 
     def add(name, regs):

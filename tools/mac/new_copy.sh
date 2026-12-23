@@ -45,15 +45,17 @@ for part in bin lib; do
 done
 
 PY="$MAIN/out/venv/bin/python"
+export CODEGEN_CACHE="${CODEGEN_CACHE-$(cd "$MAIN/.." && pwd)/codegen-cache}"
 if [ -f "$MAIN/app/generated/post_codegen.stamp" ] && [ -f "$DEST/tools/codegen_signature.py" ]; then
+  cp -c -pR "$MAIN/app/generated" "$DEST/app/generated"
+  for name in renut_image.bin leaf_live_out.json reg_liveness.json localize_index.json closure_left.json cpu_aggressive_proofs; do
+    [ ! -e "$MAIN/out/$name" ] || cp -c -pR "$MAIN/out/$name" "$DEST/out/$name"
+  done
   if "$PY" "$DEST/tools/codegen_signature.py" --same "$MAIN" "$DEST"; then
-    cp -c -pR "$MAIN/app/generated" "$DEST/app/generated"
-    for name in renut_image.bin leaf_live_out.json reg_liveness.json localize_index.json cpu_aggressive_proofs; do
-      [ ! -e "$MAIN/out/$name" ] || cp -c -pR "$MAIN/out/$name" "$DEST/out/$name"
-    done
     echo "generated tree: taken from $MAIN"
   else
-    echo "generated tree: the inputs differ from $MAIN, the build generates it"
+    rm "$DEST/app/generated/post_codegen.stamp"
+    echo "generated tree: the inputs differ from $MAIN, the build brings it up to date"
   fi
 else
   echo "generated tree: $MAIN has no processed tree with a stamp, the build generates it"

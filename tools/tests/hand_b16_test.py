@@ -11,9 +11,10 @@ the bytes of memmove / memset for every length 1..128 and offset pair (overlaps 
 """
 import os, re, shutil, subprocess, sys, tempfile
 
+from compilers import GXX, HOST, STATIC
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HDR = os.path.join(ROOT, 'app', 'src', 'cpu', 'hot', 'banjo_hand_natives.h')
-GXX = os.environ.get('DEVKITA64_GXX') or 'C:/devkitPro/devkitA64/bin/aarch64-none-elf-g++.exe'
 fails = []
 
 
@@ -71,8 +72,7 @@ def main():
                     check(not ab, 'default build: no A/B word')
         else:
             print('hand_b16_test: no devkitA64 g++ (set DEVKITA64_GXX): the Switch compile left out')
-        host = os.environ.get('CXX') or shutil.which('clang++') or shutil.which('g++') or 'C:/devkitPro/msys2/clang64/bin/clang++.exe'
-        if host and (os.path.exists(host) or shutil.which(host)):
+        if shutil.which(HOST):
             main_src = os.path.join(tmp, 'm.cpp')
             open(main_src, 'w').write(prog + r'''
 #include <cstdio>
@@ -100,7 +100,7 @@ int main() {
 }
 ''')
             exe = os.path.join(tmp, 'm.exe')
-            r = subprocess.run([host, '-O2', '-std=c++20', '-static', main_src, '-o', exe], capture_output=True, text=True)
+            r = subprocess.run([HOST, '-O2', '-std=c++20', *STATIC, main_src, '-o', exe], capture_output=True, text=True)
             check(r.returncode == 0, 'host compile: ' + r.stderr[-300:])
             if r.returncode == 0:
                 r = subprocess.run([exe], capture_output=True, text=True)

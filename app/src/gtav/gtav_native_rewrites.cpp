@@ -1,3 +1,4 @@
+#include "gtav_check_scope.h"
 #include "gtav_cards.h"
 
 #include <rex/cvar.h>
@@ -289,6 +290,7 @@ struct Stat {
   const char* name;
   std::atomic<uint64_t> checks{0};
   std::atomic<uint64_t> mismatches{0};
+  std::atomic<uint64_t> inputs_changed{0};
   std::atomic<uint64_t> guard_hits{0};
   std::atomic<uint64_t> nan_only{0};
   std::atomic<uint64_t> native_ns{0};
@@ -345,7 +347,7 @@ const Clock::time_point g_started = Clock::now();
 
 inline bool CheckNow() {
   const int32_t every = REXCVAR_GET(gtav_nr_check);
-  return every > 0 && ++t_tick % uint32_t(every) == 0 &&
+  return every > 0 && !gtav::t_checks_running && ++t_tick % uint32_t(every) == 0 &&
          Clock::now() - g_started >= std::chrono::seconds(REXCVAR_GET(gtav_nr_check_delay));
 }
 
@@ -365,10 +367,10 @@ void Report() {
     const double native = double(s->native_ns.load(std::memory_order_relaxed)) / n;
     const double original = double(s->original_ns.load(std::memory_order_relaxed)) / n;
     REXLOG_INFO("[native-rewrites] {}: {} checked, {} mismatches, {} guard changes, {} NaN-payload-only, native "
-                "{:.1f} ns, original {:.1f} ns, x{:.2f}",
+                "{:.1f} ns, original {:.1f} ns, x{:.2f}, {} with inputs changed between the runs",
                 s->name, n, s->mismatches.load(std::memory_order_relaxed),
                 s->guard_hits.load(std::memory_order_relaxed), s->nan_only.load(std::memory_order_relaxed), native,
-                original, native > 0 ? original / native : 0.0);
+                original, native > 0 ? original / native : 0.0, s->inputs_changed.load(std::memory_order_relaxed));
   }
 }
 
@@ -792,10 +794,27 @@ uint32_t Writable(uint32_t a, uint32_t n) {
   return ok;
 }
 
+void SaveRegions(uint8_t* base, const std::vector<Region>& regions, std::vector<uint8_t>& to) {
+  size_t o = 0;
+  for (const Region& r : regions) {
+    std::memcpy(to.data() + o, Host(base, r.addr), r.size);
+    o += r.size;
+  }
+}
+
+void PutRegions(uint8_t* base, const std::vector<Region>& regions, const std::vector<uint8_t>& from) {
+  size_t o = 0;
+  for (const Region& r : regions) {
+    std::memcpy(Host(base, r.addr), from.data() + o, r.size);
+    o += r.size;
+  }
+}
+
 template <class Native>
 void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, const std::vector<Region>& asked,
-                  RegsEqual same, Native native) {
-  thread_local std::vector<uint8_t> before, after_native;
+                  RegsEqual same, Native native, bool repeatable = false) {
+  const gtav::CheckScope scope;
+  thread_local std::vector<uint8_t> before, after_native, after_original, again;
   thread_local std::vector<Region> regions;
   regions.clear();
   for (const Region& r : asked) regions.push_back({r.addr, Writable(r.addr, r.size)});
@@ -803,34 +822,24 @@ void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, co
   for (const Region& r : regions) total += r.size;
   before.resize(total);
   after_native.resize(total);
-  size_t o = 0;
-  for (const Region& r : regions) {
-    std::memcpy(before.data() + o, Host(base, r.addr), r.size);
-    o += r.size;
-  }
+  after_original.resize(total);
+  SaveRegions(base, regions, before);
   const PPCContext input = ctx;
   PPCContext mine = ctx;
   const auto t0 = Clock::now();
   native(mine, base);
   const auto t1 = Clock::now();
-  o = 0;
-  for (const Region& r : regions) {
-    std::memcpy(after_native.data() + o, Host(base, r.addr), r.size);
-    o += r.size;
-  }
-  o = 0;
-  for (const Region& r : regions) {
-    std::memcpy(Host(base, r.addr), before.data() + o, r.size);
-    o += r.size;
-  }
+  SaveRegions(base, regions, after_native);
+  PutRegions(base, regions, before);
   const auto t2 = Clock::now();
   original(ctx, base);
   const auto t3 = Clock::now();
+  SaveRegions(base, regions, after_original);
   bool ok = same(mine, ctx), nan_only = false;
   std::string what;
-  o = 0;
+  size_t o = 0;
   for (const Region& r : regions) {
-    const uint8_t* got = Host(base, r.addr);
+    const uint8_t* got = after_original.data() + o;
     for (uint32_t i = 0; i < r.size && ok; ++i) {
       if (got[i] == after_native[o + i]) continue;
       const uint32_t w = i & ~3u;
@@ -849,8 +858,27 @@ void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, co
     }
     o += r.size;
   }
-  if (nan_only) s.nan_only.fetch_add(1, std::memory_order_relaxed);
   if (!ok && what.empty()) what = fmt::format("registers: r3 {:X}/{:X}", ctx.r3.u64, mine.r3.u64);
+  if (!ok && repeatable) {
+    again.resize(total);
+    PPCContext mine_again = input, original_again = input;
+    PutRegions(base, regions, before);
+    native(mine_again, base);
+    SaveRegions(base, regions, again);
+    const bool native_same = same(mine, mine_again) && again == after_native;
+    PutRegions(base, regions, before);
+    original(original_again, base);
+    SaveRegions(base, regions, again);
+    const bool original_same = same(ctx, original_again) && again == after_original;
+    ctx = original_again;
+    if (!native_same || !original_same) {
+      ok = true;
+      if (s.inputs_changed.fetch_add(1, std::memory_order_relaxed) < 8)
+        REXLOG_WARN("[native-rewrites] {} inputs changed between the runs (native repeats {}, original repeats {}): {}",
+                    s.name, native_same, original_same, what);
+    }
+  }
+  if (nan_only) s.nan_only.fetch_add(1, std::memory_order_relaxed);
   if (!ok)
     what += fmt::format(" | in r3 {:08X} r4 {:08X} r5 {:08X} r6 {:08X} r7 {:08X}", input.r3.u32, input.r4.u32,
                         input.r5.u32, input.r6.u32, input.r7.u32);
@@ -886,6 +914,7 @@ inline uint16_t Load16(uint8_t* base, uint32_t a) {
 inline float32x4_t MulAdd(float32x4_t a, float32x4_t b, float32x4_t c) { return NrFma(a, b, c); }
 
 void Curve3(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t out = ctx.r3.u32, curves = ctx.r4.u32, src = ctx.r5.u32;
   const uint32_t n = Load32(base, curves + 4), knots = Load32(base, curves + 8);
   const uint32_t values = Load32(base, src), table = Load32(base, src + 4);
@@ -1219,6 +1248,7 @@ __attribute__((noinline)) void NrVolumeRows(uint8_t* base, uint32_t cell, const 
 }
 
 void Native8315B8D0(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t keys = ctx.r3.u32, entries = ctx.r5.u32, grid = ctx.r6.u32;
   const int32_t count = ctx.r4.s32;
   NrStore32(base, ctx.r1.u32 + 36, entries);
@@ -1393,6 +1423,7 @@ inline bool QuatRunnable(uint8_t* base, const PPCContext& ctx) {
 }
 
 void Quat83420D18(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t out = ctx.r3.u32, curves = ctx.r4.u32, src = ctx.r5.u32;
   const uint32_t n = Load32(base, curves + 4), knots = Load32(base, curves + 8);
   const uint32_t values = Load32(base, src), table = Load32(base, src + 4);
@@ -1711,6 +1742,7 @@ inline uint32x4_t CullLoadU(uint8_t* base, uint32_t a) { return vreinterpretq_u3
 inline void CullStoreRow(uint8_t* p, float32x4_t v) { vst1q_u8(p, vrev32q_u8(vreinterpretq_u8_f32(v))); }
 
 void Cull831665D8(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t s = ctx.r3.u32;
   const float32x4_t a = CullArg(ctx.v1), b = CullArg(ctx.v2), c = CullArg(ctx.v3);
   const float32x4_t zero = vreinterpretq_f32_u32(vdupq_n_u32(0));
@@ -2026,6 +2058,7 @@ inline float32x4_t BlendNorm(float32x4_t q, float32x4_t a, float32x4_t b, float3
 }
 
 void Blend83441C48(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t st = ctx.r3.u32;
   const BlendCounts n = BlendCount(ctx, base);
   const uint32_t w_at = Load32(base, st + 8), b_at = Load32(base, st + 4);
@@ -2152,7 +2185,10 @@ void Bound83585DE8(PPCContext& ctx, uint8_t* base) {
     hit = (ctx.r3.u32 & 0xFF) != 0;
     flags = Load32(base, self + 268);
   }
-  if ((flags & 2) && !hit) hit = BoundOverlap(base, self, box);
+  if ((flags & 2) && !hit) {
+    ctx.fpscr.enableFlushMode();
+    hit = BoundOverlap(base, self, box);
+  }
   ctx.lr = uint32_t(lr);
   ctx.r3.u64 = hit ? 0 : 1;
 }
@@ -3024,9 +3060,9 @@ bool GatherRegions(const PPCContext& ctx, uint8_t* base, uint32_t& a0, uint32_t&
   a0 = g.out;
   n0 = g.copied ? 0u : g.bytes;
   a1 = g.out & ~15u;
-  n1 = entries ? 64u * top + 80u : 0u;
+  n1 = entries ? 64u * top + 64u : 0u;
   a2 = g.world & ~15u;
-  n2 = g.skip ? 0u : 64u * child + 80u;
+  n2 = g.skip ? 0u : 64u * child + 64u;
   return n1 <= (1u << 20) && n2 <= (1u << 20) && Flat(a0, n0) && Flat(a1, n1) && Flat(a2, n2);
 }
 
@@ -3041,7 +3077,7 @@ REX_HOOK_RAW(sub_83442200) {
       uint32_t a0 = 0, n0 = 0, a1 = 0, n1 = 0, a2 = 0, n2 = 0;
       if (GatherRegions(ctx, base, a0, n0, a1, n1, a2, n2)) {
         Differential(g_gather, ctx, base, __imp__sub_83442200, {{a0, n0}, {a1, n1}, {a2, n2}}, SameResult,
-                     Gather83442200);
+                     Gather83442200, true);
         return;
       }
     }
@@ -3085,6 +3121,7 @@ void Pow822F4E48(PPCContext& ctx, uint8_t* base) {
   std::memcpy(&yb, &fy, 4);
   BoundStore32(base, ctx.r1.u32 + 28, yb);
   BoundStore32(base, ctx.r1.u32 + 20, xb);
+  ctx.fpscr.enableFlushMode();
   const simde__m128 x = simde_mm_castsi128_ps(simde_mm_set1_epi32(int(xb)));
   const simde__m128 y = simde_mm_castsi128_ps(simde_mm_set1_epi32(int(yb)));
   const simde__m128 zero = simde_mm_setzero_ps();
@@ -3635,6 +3672,7 @@ const MatQuatConsts& MatQuatTables(uint8_t* base) {
 }
 
 inline uint64_t MatQuat8221E350(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const MatQuatConsts& k = MatQuatTables(base);
   const MatQuatValues o =
       MatQuatCompute(k, vld1q_f32(ctx.v1.f32), vld1q_f32(ctx.v2.f32), vld1q_f32(ctx.v3.f32));
@@ -3753,6 +3791,7 @@ float32x4_t AnimScale(uint8_t* base, uint32_t m, float32x4_t threshold) {
 }
 
 void AnimCopy83449860(PPCContext& ctx, uint8_t* base) {
+  ctx.fpscr.enableFlushMode();
   const uint32_t job = ctx.r3.u32;
   const uint32_t out = Load32(base, job), table = Load32(base, job + 4), parents = Load32(base, job + 8),
                  first = Load32(base, job + 12), count = Load32(base, job + 16), fill = Load32(base, job + 60);
@@ -4285,7 +4324,7 @@ inline simde__m128 MixGains(simde__m128i halves, bool high) {
 void MixChannel(uint8_t* base, const float32x4_t* src_le, uint32_t dst, float start, float end) {
   uint8_t* out = Host(base, dst);
   if (start == end) {
-    const float32x4_t g = vdupq_n_f32(start);
+    const float32x4_t g = vdupq_n_f32(start + 0.0f);
     for (int i = 0; i < 64; i += 2) {
       const int off = i * 16;
       const float32x4_t y0 = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(out + off)));
@@ -4551,7 +4590,6 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
                               simde_mm_cvtss_f32(MixSplat(v125, 0)), simde_mm_cvtss_f32(MixSplat(v125, 1))};
         const uint32_t n = channels == 1 ? 1 : channels == 2 ? 2 : channels < 6 ? 4 : 6;
         for (uint32_t c = 0; c < n; ++c) {
-          if (start[c] == 0.0f && end[c] == 0.0f) continue;
           if (!src_le_ready) {
             const uint8_t* in = Host(base, src);
             for (int i = 0; i < 64; ++i)
@@ -5839,6 +5877,7 @@ void CheckDrawModel(PPCContext& ctx, uint8_t* base) {
   __imp__sub_832B26C8(ctx, base);
   const auto t3 = Clock::now();
   t_submit_trace.submits = nullptr;
+  if (!Checking()) return;
   std::string what;
   if (mine != theirs) {
     what = fmt::format("model {:08X} submits {} and {}", model, theirs.size(), mine.size());

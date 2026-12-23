@@ -9,12 +9,13 @@
   python tools/tests/prefetch_ab_test.py
 """
 import os, re, subprocess, sys, tempfile, shutil
+
+from compilers import GXX, HOST, NO_SWITCH, OBJDUMP
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import prefetch_ahead as pa
 
-GXX = 'C:/devkitPro/devkitA64/bin/aarch64-none-elf-g++.exe'
-OBJDUMP = 'C:/devkitPro/devkitA64/bin/aarch64-none-elf-objdump.exe'
 PRELUDE = '''#include <stdint.h>
 #include <stddef.h>
 typedef uint32_t u32;
@@ -71,11 +72,7 @@ def disasm(o, fn):
     return [re.sub(r'^\s*[0-9a-f]+:\s+[0-9a-f]{8}\s+', '', l) for l in m.group(1).splitlines()] if m else []
 
 
-def main():
-    text = block()
-    check('REX_PF_IF_(site, rex_pf_lines_(base, (p), __VA_ARGS__))' in text, 'the rules go through REX_PF_IF_')
-    check('case 0x82000010u: return 3;' in text and '0x82000020u' not in text.split('rex_pf_ab_group_')[-1],
-          'the group table has the grouped rule alone')
+def switch_code(text):
     old_text = text.replace('#define REX_PF_LINES(p, site, ...) REX_PF_IF_(site, rex_pf_lines_(base, (p), __VA_ARGS__))', OLD)
     plain = ['RENUT_PREFETCH_AHEAD', '__SWITCH__']
     new_o, d1 = compile_obj(PRELUDE + text + USE, plain)
@@ -93,11 +90,21 @@ def main():
               'the rule in no group: no test, the same code as before')
         check(sum('prfm' in l for l in one) == 2, 'the grouped rule still makes its two prefetches')
         check(any(re.search(r'cmp\s+w\d+, #0x3\b', l) for l in one), 'the grouped rule compares the global with its group (3)')
+    return [d1, d2, d3]
+
+
+def main():
+    text = block()
+    check('REX_PF_IF_(site, rex_pf_lines_(base, (p), __VA_ARGS__))' in text, 'the rules go through REX_PF_IF_')
+    check('case 0x82000010u: return 3;' in text and '0x82000020u' not in text.split('rex_pf_ab_group_')[-1],
+          'the group table has the grouped rule alone')
+    made = switch_code(text) if GXX else []
+    if not GXX:
+        print('the Switch\'s machine code left out: ' + NO_SWITCH)
     # 3: on the PC, the statement is left out exactly while its group is off (a count of the calls instead of the prefetch)
-    host = shutil.which('g++') or shutil.which('clang++')
-    if host:
-        src = PRELUDE.replace('#define REX_RAW_ADDR', '#define REX_PF_ONE_(h) (++g_n)\n#define REX_RAW_ADDR') + \
-            'static int g_n;\n' + text + USE + '''extern "C" { int rex_pf_ab_off_ = 0; }
+    if shutil.which(HOST):
+        counted = re.sub(r'__builtin_prefetch\(\(h\), 0, \d\)', '(void)(++g_n)', text)
+        src = PRELUDE + 'static int g_n;\n' + counted + USE + '''extern "C" { int rex_pf_ab_off_ = 0; }
 #include <stdio.h>
 int main() {
   static uint8_t mem[4096]; int bad = 0;
@@ -111,7 +118,7 @@ int main() {
         d = tempfile.mkdtemp()
         c, x = os.path.join(d, 't.cpp'), os.path.join(d, 't.exe')
         open(c, 'w').write(src)
-        r = subprocess.run([host, '-std=gnu++20', '-O2', '-DRENUT_PREFETCH_AHEAD', '-DRENUT_PREFETCH_AB', c, '-o', x],
+        r = subprocess.run([HOST, '-std=gnu++20', '-O2', '-DRENUT_PREFETCH_AHEAD', '-DRENUT_PREFETCH_AB', c, '-o', x],
                            capture_output=True, text=True)
         if r.returncode:
             print(r.stderr[-1500:])
@@ -120,7 +127,7 @@ int main() {
         shutil.rmtree(d, ignore_errors=True)
     else:
         print('(no host compiler: step 3 skipped)')
-    for d in (d1, d2, d3):
+    for d in made:
         shutil.rmtree(d, ignore_errors=True)
     print('ALL OK' if not fails else '%d FAILED' % fails)
     return 1 if fails else 0

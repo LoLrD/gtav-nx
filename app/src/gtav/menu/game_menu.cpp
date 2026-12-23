@@ -5,6 +5,7 @@
 #include "../gtav_settings.h"
 #include "menu_xml.h"
 #include "rpf.h"
+#include "switch_buttons.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem/vfs.h>
@@ -46,17 +47,17 @@ REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_upscale_filter);
 REXCVAR_DECLARE(double, gtav_lod_scale);
 REXCVAR_DECLARE(bool, gtav_full_details);
+REXCVAR_DECLARE(bool, gtav_60_fps);
 REXCVAR_DECLARE(double, gtav_shadow_cascade_scale);
 REXCVAR_DECLARE(std::string, renut_aa_handheld);
 REXCVAR_DECLARE(std::string, renut_aa_docked);
 REXCVAR_DECLARE(double, gtav_radar_scale);
 REXCVAR_DECLARE(double, gtav_subtitle_scale);
+REXCVAR_DECLARE(int32_t, gtav_frame_generation);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(bool, input_xbox_layout);
 REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
-REXCVAR_DECLARE(int32_t, renut_lsfg_mode);
-void BlurSetFrameCapLive(int fps);
 REXCVAR_DECLARE(int32_t, input_rumble_strength);
 #endif
 
@@ -102,6 +103,7 @@ constexpr uint32_t Joaat(std::string_view text, bool fold_case) {
 }
 
 constexpr uint32_t kRestoreControlsScreen = 24;
+constexpr uint32_t kGraphicsScreen = 132;
 #if REX_PLATFORM_SWITCH
 constexpr bool kGyroRows = true;
 #else
@@ -118,7 +120,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 30> kLabels = {{
+constexpr std::array<Label, 40> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -139,16 +141,26 @@ constexpr std::array<Label, 30> kLabels = {{
     MakeLabel("GTAVNX_FSR_3", "MAKO", "MAKO"),
     MakeLabel("GTAVNX_AA", "Anti-aliasing", "Сглаживание"),
     MakeLabel("GTAVNX_AA_0", "Off", "Выкл."),
-    MakeLabel("GTAVNX_AA_1", "SMAA", "SMAA"),
+    MakeLabel("GTAVNX_AA_1", "FXAA", "FXAA"),
+    MakeLabel("GTAVNX_AA_2", "SMAA", "SMAA"),
     MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
     MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
+    MakeLabel("GTAVNX_FPS", "Frame rate", "Частота кадров"),
+    MakeLabel("GTAVNX_FPS_0", "30", "30"),
+    MakeLabel("GTAVNX_FPS_1", "60", "60"),
     MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)"),
+    MakeLabel("GTAVNX_LSFG_0", "Off", "Выкл."),
+    MakeLabel("GTAVNX_LSFG_1", "Performance", "Performance"),
+    MakeLabel("GTAVNX_LSFG_2", "Quality", "Quality"),
     MakeLabel("GTAVNX_RUMBLE_STR", "Rumble strength", "Сила вибрации"),
     MakeLabel("GTAVNX_RADAR", "Radar size", "Размер радара"),
     MakeLabel("GTAVNX_RADAR_0", "Normal", "Обычный"),
     MakeLabel("GTAVNX_RADAR_1", "Large", "Крупный"),
     MakeLabel("GTAVNX_RADAR_2", "Extra Large", "Очень крупный"),
     MakeLabel("GTAVNX_SUBSIZE", "Subtitle size", "Размер субтитров"),
+    MakeLabel("GTAVNX_BUTTONS", "Button layout (after restart)", "Раскладка кнопок (после перезапуска)"),
+    MakeLabel("GTAVNX_BUTTONS_0", "Nintendo", "Nintendo"),
+    MakeLabel("GTAVNX_BUTTONS_1", "Xbox", "Xbox"),
 }};
 
 constexpr size_t LabelIndex(std::string_view name) {
@@ -204,16 +216,18 @@ Cvars ReadCvars() {
   c.full_details = REXCVAR_GET(gtav_full_details);
   c.radar_scale = REXCVAR_GET(gtav_radar_scale);
   c.subtitle_scale = REXCVAR_GET(gtav_subtitle_scale);
+  c.frame_generation = REXCVAR_GET(gtav_frame_generation);
+  c.sixty_fps = REXCVAR_GET(gtav_60_fps);
 #if REX_PLATFORM_SWITCH
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
-  c.lsfg_mode = REXCVAR_GET(renut_lsfg_mode);
   c.rumble_strength = REXCVAR_GET(input_rumble_strength);
+  c.xbox_buttons = REXCVAR_GET(input_xbox_layout);
 #else
   c.gyro_mode = 0;
   c.gyro_sensitivity = 1.0;
-  c.lsfg_mode = 0;
   c.rumble_strength = 100;
+  c.xbox_buttons = false;
 #endif
   return c;
 }
@@ -232,14 +246,15 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_full_details, c.full_details != 0);
   REXCVAR_SET(gtav_radar_scale, c.radar_scale);
   REXCVAR_SET(gtav_subtitle_scale, c.subtitle_scale);
+  REXCVAR_SET(gtav_frame_generation, c.frame_generation);
+  settings::ApplyFrameGeneration();
+  REXCVAR_SET(gtav_60_fps, c.sixty_fps);
+  settings::ApplyFrameLimit();
 #if REX_PLATFORM_SWITCH
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
-  if (c.lsfg_mode != REXCVAR_GET(renut_lsfg_mode)) {
-    REXCVAR_SET(renut_lsfg_mode, c.lsfg_mode);
-    BlurSetFrameCapLive(c.lsfg_mode > 0 ? 0 : -2);
-  }
   REXCVAR_SET(input_rumble_strength, c.rumble_strength);
+  REXCVAR_SET(input_xbox_layout, c.xbox_buttons);
 #endif
 }
 
@@ -296,13 +311,7 @@ bool FindPreferences() {
   return true;
 }
 
-bool SwapAcceptCancel() {
-#if REX_PLATFORM_SWITCH
-  return REXCVAR_GET(gtav_switch_accept_cancel) && REXCVAR_GET(input_xbox_layout);
-#else
-  return false;
-#endif
-}
+bool SwapAcceptCancel() { return ButtonsByPosition() && REXCVAR_GET(gtav_switch_accept_cancel); }
 
 bool InstallAcceptCancel(const std::filesystem::path& game_root, const std::filesystem::path& update_root) {
   if (!SwapAcceptCancel()) return false;
@@ -451,24 +460,27 @@ void ShowRows(uint8_t* prefs, const Cvars& cvars) {
   g_shown_valid = true;
 }
 
-void RestoreGyroDefaults(uint8_t* base) {
+void RestoreControlDefaults(uint8_t* base) {
   std::lock_guard lock(g_sync_mutex);
   rex::cvar::ResetToDefault("input_gyro");
   rex::cvar::ResetToDefault("input_gyro_sensitivity");
   rex::cvar::ResetToDefault("input_rumble_strength");
+  rex::cvar::ResetToDefault("input_xbox_layout");
   ShowRows(base + kPreferences, ReadCvars());
   settings::Save();
-  REXLOG_INFO("[menu] gyro restored to the defaults");
+  REXLOG_INFO("[menu] gyro, rumble and button layout restored to the defaults");
 }
 
 }  // namespace
+
+bool PauseMenuOpen(const uint8_t* base) { return base[kPauseFlags[0]] || base[kPauseFlags[1]]; }
 
 void SyncPreferences(uint8_t* base) {
   if (!g_installed.load(std::memory_order_acquire)) return;
   std::lock_guard lock(g_sync_mutex);
   uint8_t* prefs = base + kPreferences;
   Cvars cvars = ReadCvars();
-  if (g_shown_valid && (base[kPauseFlags[0]] || base[kPauseFlags[1]]) && cvars.docked == g_shown_docked) {
+  if (g_shown_valid && PauseMenuOpen(base) && cvars.docked == g_shown_docked) {
     if (Be32(prefs + 4 * g_sentinel_index) != kSentinelValue) {
       REXLOG_INFO("[menu] the game reloaded profile preferences: the port settings are kept");
     } else {
@@ -545,8 +557,46 @@ REX_HOOK_RAW(sub_822D0210) {
   const uint32_t screen = ctx.r3.u32;
   if (gtav::menu::g_installed.load(std::memory_order_acquire) && gtav::menu::kGyroRows &&
       screen == gtav::menu::kRestoreControlsScreen)
-    gtav::menu::RestoreGyroDefaults(base);
+    gtav::menu::RestoreControlDefaults(base);
   __imp__sub_822D0210(ctx, base);
+}
+
+namespace {
+thread_local uint32_t t_row_preference = UINT32_MAX;
+}  // namespace
+
+REX_EXTERN(sub_822CFB18);
+REX_EXTERN(__imp__sub_822ADC48);
+REX_HOOK_RAW(sub_822ADC48) {
+  const uint32_t preference = ctx.r3.u32;
+  __imp__sub_822ADC48(ctx, base);
+  const auto& rows = gtav::menu::g_pref_index;
+  if (!gtav::menu::g_installed.load(std::memory_order_acquire) ||
+      (preference != rows[gtav::menu::kFrameGenerationRow] && preference != rows[gtav::menu::kFrameRateRow]))
+    return;
+  gtav::menu::SyncPreferences(base);
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = gtav::menu::kGraphicsScreen;
+  ctx.r4.u64 = 1;
+  sub_822CFB18(ctx, base);
+  ctx = saved;
+}
+
+REX_EXTERN(__imp__sub_822B07F0);
+REX_HOOK_RAW(sub_822B07F0) {
+  t_row_preference = ctx.r6.u32;
+  __imp__sub_822B07F0(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_822A0AB8);
+REX_HOOK_RAW(sub_822A0AB8) {
+  using gtav::menu::Joaat;
+  if (gtav::menu::g_installed.load(std::memory_order_acquire) &&
+      t_row_preference == gtav::menu::g_pref_index[gtav::menu::kFrameRateRow]) {
+    if (ctx.r3.u32 == Joaat("MO_OFF", true)) ctx.r3.u64 = Joaat("GTAVNX_FPS_0", true);
+    else if (ctx.r3.u32 == Joaat("MO_ON", true)) ctx.r3.u64 = Joaat("GTAVNX_FPS_1", true);
+  }
+  __imp__sub_822A0AB8(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_82EE1CA8);

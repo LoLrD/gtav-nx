@@ -6,6 +6,8 @@
 
 #include "nfsmw_nativo_captura.h"
 
+#include "renut_engine/gpu/backend/captures_archive.h"
+
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
@@ -23,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -42,8 +45,8 @@ REXCVAR_DEFINE_INT32(banjo_video_frames, 90, "NFSMW", "Frames in the video (banj
 REXCVAR_DEFINE_BOOL(banjo_video_half, true, "NFSMW", "Record the video at half resolution");
 REXCVAR_DEFINE_BOOL(banjo_video_clips, false, "NFSMW",
                     "Record the clips a test script asks for (PedirClip): consecutive presented frames written as "
-                    "they come to capturas/clip_<name>.rgba at full resolution, with a .txt beside it as for "
-                    "banjo_video_s");
+                    "they come at full resolution, clip_<name>.NNNN.<width>x<height>.rgba each, to the run's archive "
+                    "capturas/captures_<time>.tar, with a clip_<name>.txt as for banjo_video_s");
 // banjo-nx: a long recording streamed to ffmpeg (PC only): from banjo_record_s seconds on, banjo_record_seconds of
 // the presented image at banjo_record_fps on a fixed timeline (a late capture repeats the last frame, so the video
 // keeps real time), encoded to capturas/<banjo_record_name>.mp4 with NVENC. For comparisons against reference footage.
@@ -269,16 +272,13 @@ std::deque<PedidoClip> g_clips;
 std::thread g_hilo_clips;
 
 void GrabarClip(const Capturador& capturar, const PedidoClip& pedido) {
-  const std::filesystem::path carpeta = rex::filesystem::GetExecutableFolder() / "capturas";
-  std::error_code ec;
-  std::filesystem::create_directories(carpeta, ec);
   const std::string nombre = "clip_" + pedido.nombre;
-  std::ofstream crudo(carpeta / (nombre + ".rgba"), std::ios::binary);
   uint32_t ancho = 0, alto = 0;
   int cuadros = 0;
   const auto inicio = std::chrono::steady_clock::now();
   uint64_t ultimo = g_banjo_game_frames.load(std::memory_order_relaxed);
   while (cuadros < pedido.fotogramas) {
+    renut::gpu::captures::WaitForRoom();
     {
       std::lock_guard<std::mutex> cerrojo(g_mutex);
       if (g_parar) break;
@@ -296,15 +296,19 @@ void GrabarClip(const Capturador& capturar, const PedidoClip& pedido) {
       continue;
     ancho = imagen.width;
     alto = imagen.height;
-    for (uint32_t y = 0; y < alto; ++y)
-      crudo.write(reinterpret_cast<const char*>(imagen.data.data() + size_t(y) * imagen.stride),
-                  std::streamsize(size_t(ancho) * 4));
+    const size_t fila = size_t(ancho) * 4;
+    for (uint32_t y = 1; y < alto; ++y)
+      std::memmove(imagen.data.data() + y * fila, imagen.data.data() + size_t(y) * imagen.stride, fila);
+    imagen.data.resize(fila * alto);
+    char numero[48];
+    std::snprintf(numero, sizeof(numero), ".%04d.%ux%u.rgba", cuadros, ancho, alto);
+    renut::gpu::captures::Put(nombre + numero, std::move(imagen.data));
     ++cuadros;
   }
   const double segundos = std::chrono::duration<double>(std::chrono::steady_clock::now() - inicio).count();
-  std::ofstream(carpeta / (nombre + ".txt")) << ancho << " " << alto << " "
-                                             << (segundos > 0 ? double(cuadros) / segundos : 30.0) << " " << cuadros
-                                             << '\n';
+  std::ostringstream info;
+  info << ancho << " " << alto << " " << (segundos > 0 ? double(cuadros) / segundos : 30.0) << " " << cuadros << '\n';
+  renut::gpu::captures::Put(nombre + ".txt", info.str());
   REXLOG_INFO("[captura] clip {}: {} frames {}x{} in {:.2f} s", nombre, cuadros, ancho, alto, segundos);
 }
 
@@ -315,10 +319,11 @@ void Clips(Capturador capturar) {
       std::unique_lock<std::mutex> cerrojo(g_mutex);
       g_cv.wait(cerrojo, [] { return g_parar || !g_clips.empty(); });
       if (g_parar) return;
-      pedido = std::move(g_clips.front());
-      g_clips.pop_front();
+      pedido = g_clips.front();
     }
     GrabarClip(capturar, pedido);
+    std::lock_guard<std::mutex> cerrojo(g_mutex);
+    g_clips.pop_front();
   }
 }
 
@@ -411,6 +416,11 @@ void PedirClip(std::string nombre, int fotogramas) {
   g_cv.notify_all();
 }
 
+bool ClipsEnMarcha() {
+  std::lock_guard<std::mutex> cerrojo(g_mutex);
+  return !g_clips.empty() || renut::gpu::captures::Writing();
+}
+
 void Arrancar(Capturador capturar) {
   if (REXCVAR_GET(banjo_video_clips) && !g_hilo_clips.joinable()) {
     {
@@ -466,6 +476,7 @@ void Parar() {
   if (g_hilo_clips.joinable()) {
     g_hilo_clips.join();
   }
+  renut::gpu::captures::Finish();
 }
 
 }  // namespace nfsmw::captura

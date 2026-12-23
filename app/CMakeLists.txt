@@ -436,7 +436,7 @@ include(generated/rexglue.cmake)
 # wins. Without the precompiled header: GCC does not use a PCH made with optimisation in an -O0 file ("__OPTIMIZE__ not
 # defined"); renut_init.h includes renut_pch.h itself. LTO keeps each function's own level. OFF: as before.
 option(BANJO_REGISTER_O0 "Switch: the function registration file at -O0, without the PCH (build time)" ON)
-if(BANJO_REGISTER_O0 AND (REXGLUE_PLATFORM_SWITCH OR APPLE) AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_register.cpp")
+if(BANJO_REGISTER_O0 AND (REXGLUE_PLATFORM_SWITCH OR APPLE))
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_register.cpp" APPEND PROPERTY COMPILE_OPTIONS -O0)
     if(APPLE)
         set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_register.cpp" APPEND PROPERTY COMPILE_OPTIONS -fno-global-isel)
@@ -505,6 +505,30 @@ foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
     endif()
     list(APPEND BANJO_HOT_SHARD_FILES src/cpu/banjo_hot_shard_${_shard}.cpp)
 endforeach()
+if(APPLE)
+    set(_banjo_hot_parts 96)
+else()
+    set(_banjo_hot_parts 0)
+endif()
+set(BANJO_HOT_PARTS "${_banjo_hot_parts}" CACHE STRING
+    "Compile the bulk copies as this many small sources instead of the shards (0: the shards; never on the Switch)")
+if(BANJO_HOT_PARTS GREATER 0 AND NOT REXGLUE_PLATFORM_SWITCH AND TARGET renut_codegen)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(_banjo_hot_parts_dir "${CMAKE_CURRENT_BINARY_DIR}/hot_parts")
+    math(EXPR _banjo_hot_last_part "${BANJO_HOT_PARTS} - 1")
+    set(_banjo_hot_part_files)
+    foreach(_part RANGE 0 ${_banjo_hot_last_part})
+        list(APPEND _banjo_hot_part_files "${_banjo_hot_parts_dir}/banjo_hot_part_${_part}.cpp")
+    endforeach()
+    add_custom_command(OUTPUT ${_banjo_hot_part_files}
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/hot_parts.py"
+                --out "${_banjo_hot_parts_dir}" --parts "${BANJO_HOT_PARTS}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/codegen.build.stamp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../tools/hot_parts.py" ${BANJO_HOT_SHARD_FILES}
+        VERBATIM)
+    set(BANJO_HOT_SHARD_FILES ${_banjo_hot_part_files})
+    message(STATUS "hot units: the bulk copies in ${BANJO_HOT_PARTS} parts")
+endif()
 # renut-ultimate (2026-12-16, the codegen predictor's flag sweep; the user's OK for flags on the hot units that keep results
 # exact): options after the build's own for the hot units alone (banjo_hot_guest.cpp and its shards), e.g. -O2. The predictor
 # put -O2 at main -1.4 %, draw -1.7 % against -O3 (in copies of tens of thousands of instructions -O3's extra loop work costs
@@ -534,6 +558,7 @@ set(RENUT_SOURCES
     src/build_stamp.cpp  # port 193: the build stamp, the first line of every log (cmake/build_stamp.cmake)
     src/renut_branch_thunks.cpp  # port 688: the `b target` thunks tools/branch_thunks.py lists (nothing without its .inc)
     src/katamari_keys.cpp
+    src/gtav/gtav_aircraft_sounds.cpp
     src/gtav/gtav_audio_cuts.cpp
     src/gtav/gtav_audio_diag.cpp
     src/gtav/gtav_audio_dsp.cpp
@@ -544,21 +569,31 @@ set(RENUT_SOURCES
     src/gtav/gtav_cutscene_audio_watch.cpp
     src/gtav/gtav_data_check.cpp
     src/gtav/gtav_density.cpp
+    src/gtav/gtav_far_lights.cpp
+    src/gtav/gtav_ground_distance.cpp
     src/gtav/gtav_mip_chain.cpp
+    src/gtav/gtav_movie_audio.cpp
+    src/gtav/gtav_named_targets.cpp
     src/gtav/gtav_native_rewrites.cpp
+    src/gtav/gtav_nr_expr.cpp
+    src/gtav/gtav_nr_physics.cpp
     src/gtav/gtav_nr_r1.cpp
-    src/gtav/gtav_pool_list_lock.cpp
+    src/gtav/gtav_race.cpp
+    src/gtav/gtav_free_lists.cpp
     src/gtav/gtav_render_rates.cpp
     src/gtav/gtav_scene_lists.cpp
     src/gtav/gtav_script_native.cpp
     src/gtav/gtav_traversal_polls.cpp
+    src/gtav/gtav_worker_pool.cpp
     src/gtav/gtav_work_budgets.cpp
+    src/gtav/gtav_sound_lookahead.cpp
     src/gtav/gtav_sound_pool_watch.cpp
     src/gtav/gtav_hang_watch.cpp
     src/gtav/gtav_crash_guards.cpp
     src/gtav/gtav_hud_scale.cpp
     src/gtav/gtav_settings.cpp
     src/gtav/gtav_thread_roles.cpp
+    src/gtav/gtav_frame_log.cpp
     src/gtav/menu/game_menu.cpp
     src/gtav/menu/gfx_movie.cpp
     src/gtav/menu/menu_xml.cpp
@@ -601,6 +636,7 @@ set(RENUT_SOURCES
     # katamari-nx: the native copies of hot game functions (banjo_hot_guest.cpp and its shards), from this game's PC
     # profile (docs/katamari-notes.md, "Hot functions"): src/cpu/hot/localized.txt and hand.txt.
     src/cpu/banjo_hot_guest.cpp
+    src/cpu/banjo_hot_shadow.cpp
     ${BANJO_HOT_SHARD_FILES}  # BANJO_HOT_SHARD_COUNT, above
     src/profiler/banjo_pc_profiler.cpp
     # PNG captures of the presented game image (nfsmw_captura_cada_s), from nfsmw-nx: for testing.
@@ -666,12 +702,17 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/gtav_defaults.h.in"
 target_include_directories(renut PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gtav_config")
 target_include_directories(renut PRIVATE "${REXSDK_DIR}/thirdparty")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gtav_defaults.toml")
-set(GTAV_SWITCH_CONTROLLER_PNG "${CMAKE_CURRENT_SOURCE_DIR}/art/switch_controller.png")
-file(READ "${GTAV_SWITCH_CONTROLLER_PNG}" _gtav_png_hex HEX)
-string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _gtav_png_hex "${_gtav_png_hex}")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gtav_config/switch_controller_png.h"
-     "#pragma once\nstatic const unsigned char kSwitchControllerPng[] = {${_gtav_png_hex}};\n")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GTAV_SWITCH_CONTROLLER_PNG}")
+set(_gtav_controllers "#pragma once\n")
+set(_gtav_pngs switch_controller.png switch_controller_xbox.png)
+set(_gtav_names kSwitchControllerPng kSwitchControllerXboxPng)
+foreach(_gtav_png _gtav_name IN ZIP_LISTS _gtav_pngs _gtav_names)
+    set(_gtav_png "${CMAKE_CURRENT_SOURCE_DIR}/art/${_gtav_png}")
+    file(READ "${_gtav_png}" _gtav_png_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _gtav_png_hex "${_gtav_png_hex}")
+    string(APPEND _gtav_controllers "static const unsigned char ${_gtav_name}[] = {${_gtav_png_hex}};\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_gtav_png}")
+endforeach()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gtav_config/switch_controller_png.h" "${_gtav_controllers}")
 
 # GPU_PLUGINS stages the emulated-GPU backend (rexgpu-xenos.dll) next to the exe.
 # It is only used when the gpu_plugin cvar is "xenos"; empty means no GPU at all
@@ -870,19 +911,13 @@ if(NOT SASRT_HOT_PREFETCH)
     target_compile_definitions(renut PRIVATE SASRT_HOT_PREFETCH_OFF)
 endif()
 if(SASRT_HOT_LR_ELIDE)
-    foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
-        set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_DEFINITIONS REX_LR_MOVES_ELIDE)
-    endforeach()
+    set_property(SOURCE ${BANJO_HOT_SHARD_FILES} APPEND PROPERTY COMPILE_DEFINITIONS REX_LR_MOVES_ELIDE)
 endif()
 if(SASRT_HOT_CARD_RUNS)
-    foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
-        set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_DEFINITIONS SASRT_HOT_CARD_RUNS)
-    endforeach()
+    set_property(SOURCE ${BANJO_HOT_SHARD_FILES} APPEND PROPERTY COMPILE_DEFINITIONS SASRT_HOT_CARD_RUNS)
 endif()
 if(APPLE)
-    foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
-        set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_OPTIONS -mno-outline)
-    endforeach()
+    set_property(SOURCE ${BANJO_HOT_SHARD_FILES} APPEND PROPERTY COMPILE_OPTIONS -mno-outline)
 endif()
 # renut-ultimate (2026-12-09, game-code idea 4): the hand-picked copies (cpu/banjo_hot_guest.cpp, hot/localized.txt)
 # mark their store cards per run too, as the bulk shards do (cpu/banjo_hot_card_runs.h). They were written with the

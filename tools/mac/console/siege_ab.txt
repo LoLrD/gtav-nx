@@ -10,8 +10,6 @@ god 1
 ammo 1
 set gtav_thread_audio_priority 57
 set gtav_engine_sounds_percent 40
-set gtav_audio_silence_db -30
-set gtav_audio_controller_ms 33
 set thread_semaphore_release_lockfree false
 wait 3
 tp 229.5 -980.5 29.5 352

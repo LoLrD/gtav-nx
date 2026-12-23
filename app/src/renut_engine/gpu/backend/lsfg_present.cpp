@@ -10,8 +10,10 @@
 // a swap image of its own and presented before the real one. Everything here is a queue operation of the thread that
 // owns the queue at the present (the command stage after its submit, or the render thread): no other thread uses it.
 #include "renut_engine/gpu/backend/lsfg_present.h"
+#include "renut_engine/gpu/backend/captures_archive.h"
 #include "renut_engine/gpu/backend/lsfg_order.h"  // LSFG GPU round (2026-12-17): the chain's dispatches in waves
 #include "renut_engine/gpu/banjo_renut_tuning.h"
+#include "renut_engine/gpu/render/hud_layer.h"
 
 #include <plume_deko3d.h>
 #include <deko3d.h>
@@ -46,6 +48,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+extern "C" void RexSwitchPerfShown();
 
 // The user (2026-12-05): one mode only, the frame rate doubled with the real frames held at 30: one generated frame per
 // real one, each shown for one refresh, so a real frame takes two refreshes at least (30 real, 60 shown).
@@ -179,13 +183,13 @@ REXCVAR_DEFINE_DOUBLE(renut_lsfg_check, 0.0, "Renut",
 // Port 761 (NFSMW-Renut, c7a35ed7): for a port that builds neither game_menu.cpp nor the frame cap's file: no menu to pause
 // for, no cap. renut_lsfg_mode alone turns LSFG on.
 namespace blur {
-inline std::atomic<bool> g_renut_game_menu_open{false};
+inline std::atomic<uint32_t> g_lsfg_pause{0};
 }
 static int BlurFrameCapNow() { return 0; }
 inline std::atomic<int> g_renut_lsfg_hold_fps{0};
 #else
 namespace blur {
-extern std::atomic<bool> g_renut_game_menu_open;  // game_menu.cpp: Renut's menu open (LSFG pauses)
+extern std::atomic<uint32_t> g_lsfg_pause;  // game_menu.cpp: who has a menu open (LSFG pauses)
 }
 // katamari_keys.cpp: the frame cap in force (frames a second; 0 none; "Game" the game's own interval, PGR4's 30).
 int BlurFrameCapNow();
@@ -236,6 +240,13 @@ uint32_t GeneratorMaxHeight() {
   if (lines < 360 || lines > 1080)  // 0 (not set), or a value no generator is made for
     lines = REXCVAR_GET(renut_lsfg_max_height);
   return uint32_t(std::clamp(lines, 360, 1080));
+}
+
+int HoldFps(int mode) { return mode == 1 ? 30 : mode == 2 ? 25 : mode == 3 ? 20 : 0; }
+
+uint32_t ConfigKey(uint32_t flow, bool performance) {
+  return GeneratorMaxHeight() << 8 | flow << 4 | (banjo::renut_gpu::ConsoleModeDocked() ? 4u : 0u) |
+         (performance ? 2u : 0u) | 1u;
 }
 
 [[noreturn]] void Fail(const std::string &why) { throw std::runtime_error(why); }
@@ -762,6 +773,8 @@ struct Job {
   // present thread's blit then scales it).
   const DkImage *gen = nullptr;
   uint32_t gen_w = 0, gen_h = 0;
+  const DkImage *layer = nullptr;
+  int32_t take = 0;
   uint8_t bin = 0;  // the profile's A/B bin
 };
 constexpr uint32_t kMaxGens = 1;  // x2 only (r101-r102's x3 removed 2026-12-08)
@@ -804,7 +817,8 @@ struct State {
   bool fence_used[kSlices]{};
   uint32_t slice = 0;
   std::unique_ptr<FrameGen> gen;
-  uint32_t failed_key = 0;  // the configuration that failed (not tried again until it changes)
+  std::atomic<uint32_t> failed_config{0};
+  bool last_drawn = false;
   uint64_t last_ns = 0;
   double real_ema_ns = 0;
   uint64_t real = 0, shown = 0, report_ns = 0;
@@ -989,12 +1003,33 @@ void Blit(DkCmdBuf cmd, const DkImage &src, uint32_t sw, uint32_t sh, const DkIm
   dkCmdBufBlitImage(cmd, &sv, &sr, &dv, &dr, (sw == dw && sh == dh) ? 0u : uint32_t(DkBlitFlag_FilterLinear), 0);
 }
 
+void LayOver(DkCmdBuf cmd, const DkImage &layer, const DkImage &dst, uint32_t w, uint32_t h) {
+  constexpr uint32_t kWholeLayer = 0xFFFFFFFFu;
+  DkImageView sv, dv;
+  dkImageViewDefaults(&sv, &layer);
+  dkImageViewDefaults(&dv, &dst);
+  const DkImageRect r{0, 0, 0, w, h, 1};
+  dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
+  dkCmdBufBlitImage(cmd, &sv, &r, &dv, &r, DkBlitFlag_FilterNearest | DkBlitFlag_ModePremultBlend, kWholeLayer);
+}
+
 void Copy(DkCmdBuf cmd, const DkImage &src, const DkImage &dst, uint32_t w, uint32_t h) {
   DkImageView sv, dv;
   dkImageViewDefaults(&sv, &src);
   dkImageViewDefaults(&dv, &dst);
   const DkImageRect r{0, 0, 0, w, h, 1};
   dkCmdBufCopyImage(cmd, &sv, &r, &dv, &r, 0);
+}
+
+std::unique_ptr<Block> ReadShown(DkDevice dev, DkCmdBuf cmd, const DkImage &image, uint32_t w, uint32_t h) {
+  auto block = std::make_unique<Block>(dev, w * h * 4u, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
+  DkImageView view;
+  dkImageViewDefaults(&view, &image);
+  const DkImageRect r{0, 0, 0, w, h, 1};
+  const DkCopyBuf to{block->gpu(), w * 4u, w * h * 4u};
+  dkCmdBufCopyImageToBuffer(cmd, &view, &r, &to, 0);
+  dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_L2Cache);
+  return block;
 }
 
 void Submit(DkQueue queue, DkCmdBuf cmd) {
@@ -1060,17 +1095,30 @@ void PresentWorker() {
         Blit(st.present_cmd, from, fw, fh, swap->textures[uint32_t(target)]->image, w, h);
       else
         Copy(st.present_cmd, from, swap->textures[uint32_t(target)]->image, w, h);
+      if (generated && job.layer)
+        LayOver(st.present_cmd, *job.layer, swap->textures[uint32_t(target)]->image, w, h);
       dkCmdBufBarrier(st.present_cmd, DkBarrier_Full, DkInvalidateFlags_Image);
       if (prof) {
         dkCmdBufReportCounter(st.present_cmd, DkCounter_Timestamp, ProfAddr(st.prof, mark + 1));
         prof_marked[k][generated ? 0 : 1] = true;
       }
+      std::unique_ptr<Block> taken;
+      if (generated && job.layer && job.take)
+        taken = ReadShown(st.device, st.present_cmd, swap->textures[uint32_t(target)]->image, w, h);
       Submit(st.present_queue, st.present_cmd);
+      if (taken) {
+        dkQueueWaitIdle(st.present_queue);
+        const bool rgba = swap->textures[0]->format == DkImageFormat_RGBA8_Unorm;
+        const auto *shown = static_cast<const uint8_t *>(taken->cpu());
+        captures::Put(HudTakeName(job.take, rgba ? "shown.rgba" : "shown.bgra"),
+                      std::vector<uint8_t>(shown, shown + size_t(w) * h * 4));
+      }
       if (interval != st.interval_now) {
         dkSwapchainSetSwapInterval(swap->swapchain, uint32_t(interval));
         st.interval_now = interval;
       }
       dkQueuePresentImage(st.present_queue, swap->swapchain, target);
+      RexSwitchPerfShown();
       // colosia-nx's [lsfg pace] (v169): the images really presented, the interval before each (acquire returns as
       // the display frees an image: the cadence the eye sees), every 10 s.
       static uint64_t last = 0, start = 0;
@@ -1157,15 +1205,14 @@ uint32_t Planned(bool, uint32_t swap_images) {
     logged = true;
     REXLOG_INFO("[lsfg] mode {}, {} swap images", mode, swap_images);
   }
-  if (mode <= 0 || blur::g_renut_game_menu_open.load(std::memory_order_relaxed)) {
+  if (mode <= 0 || blur::g_lsfg_pause.load(std::memory_order_relaxed)) {
     g_renut_lsfg_hold_fps.store(0, std::memory_order_relaxed);  // port 742
     return 0;
   }
-  // pgr4-nx (2026-12-11, the user: "Make framegen apply when its turnes on in the settings it will be off by default and
-  // when framerate cap is set to 40fps or above so both conditions must be met"): the frame cap 40 frames a second or
-  // more, or none ("Off": up to the display's 60). "Game" is the game's own 30: no frame generation.
   const int cap = BlurFrameCapNow();
-  if (cap > 0 && cap < 40) {
+  if ((cap > 0 && cap < HoldFps(mode)) ||
+      g_state.failed_config.load(std::memory_order_relaxed) ==
+          ConfigKey(uint32_t(REXCVAR_GET(renut_lsfg_flow)), REXCVAR_GET(renut_lsfg_performance))) {
     g_renut_lsfg_hold_fps.store(0, std::memory_order_relaxed);  // port 742
     return 0;
   }
@@ -1265,6 +1312,12 @@ void BeforeDraw(uint32_t index) {
   }
 }
 
+void GeneratorSize(uint32_t width, uint32_t height, uint32_t &generator_width, uint32_t &generator_height) {
+  const uint32_t most = GeneratorMaxHeight();
+  generator_width = height > most ? (width * most / height) & ~1u : width;
+  generator_height = std::min(height, most);
+}
+
 void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameImages &images) {
   State &st = g_state;
   DkDevice dev = swap->device->dk;
@@ -1309,13 +1362,8 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   // present thread's copy into a BGRA8 swap image converts. Other swap formats keep the form before.
   const bool plain_swap = format == DkImageFormat_RGBA8_Unorm || format == DkImageFormat_BGRA8_Unorm;
   const DkImageFormat gen_format = direct_key && plain_swap ? DkImageFormat_RGBA8_Unorm : format;
-  // The generator's size for this output.
-  const uint32_t max_h = GeneratorMaxHeight();
   uint32_t gw = ow, gh = oh;
-  if (gh > max_h) {
-    gw = (ow * max_h / oh) & ~1u;
-    gh = max_h;
-  }
+  GeneratorSize(ow, oh, gw, gh);
   // renut_lsfg_scale_at_present: the generated frame's display images at the generator's size (RGBA8: the 2D engine
   // reads them, and the last pass may write them); the present thread's blit scales.
   const bool at_present = scale_key && gen_format == DkImageFormat_RGBA8_Unorm;
@@ -1348,7 +1396,7 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   const uint32_t flow = uint32_t(REXCVAR_GET(renut_lsfg_flow));
   // The menu's mode at this frame: 1 or 2 generated frames per real one (the menu changes it at once).
   const uint32_t gens_wanted = 1u;  // x2 only (x3 removed 2026-12-08)
-  const uint32_t key = (gw << 18) ^ (gh << 4) ^ (perf ? 2u : 0u) ^ (flow << 24) ^ gens_wanted;
+  const uint32_t config = ConfigKey(flow, perf);
   // renut_lsfg_draw_into_history: a generator whose history images were the caller's, which now passes others or
   // none, is made anew (with images of its own, or the new ones below).
   const bool external = images.history[0] && images.history[1];
@@ -1361,28 +1409,30 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
     st.gen.reset();
     st.real_from[0] = st.real_from[1] = -1;
   }
-  if (!st.gen && st.failed_key != key) {
+  if (!st.gen && st.failed_config.load(std::memory_order_relaxed) != config) {
     try {
       st.gen = std::make_unique<FrameGen>(dev, gw, gh, flow, perf, gens_wanted);
       st.gen->SetOutputs(&st.disp_gen[0][0]->image, &st.disp_gen[1][0]->image, dgw, dgh, gen_format);
     } catch (const std::exception &e) {
-      st.failed_key = key;
+      st.failed_config.store(config, std::memory_order_relaxed);
       REXLOG_WARN("[lsfg] unavailable: {} (real frames only)", e.what());
     }
     st.history_refused = false;
   }
-  if (st.gen && external && !st.gen->ExternalHistory() && !st.history_refused && gw == ow && gh == oh) {
+  if (st.gen && external && !st.gen->ExternalHistory() && !st.history_refused &&
+      (images.apart || (gw == ow && gh == oh))) {
     WaitPresentIdle();  // a job may show from a history image of the generator's own
     dkQueueWaitIdle(queue);
     st.real_from[0] = st.real_from[1] = -1;
-    st.history_refused = !st.gen->SetHistory(images.history[0], images.history[1], ow, oh);
+    st.history_refused = !st.gen->SetHistory(images.history[0], images.history[1], gw, gh);
     REXLOG_INFO("[lsfg] history images: {}", st.history_refused ? "the generator's own (Renut's were refused)"
                                                                 : "Renut's own targets (its picture is drawn into them)");
   }
   // This frame's picture is already in history image images.drawn ('real' is that image, RGBA8, and stays as it is
   // until its turn comes again): shown from there, and where the generator samples that very image, not blitted.
   const bool drawn = images.drawn >= 0;
-  const bool in_place = drawn && st.gen && st.gen->ExternalHistory() && &st.gen->History(uint32_t(images.drawn)) == &real;
+  const bool in_place = drawn && st.gen && st.gen->ExternalHistory() &&
+                        (images.apart || &st.gen->History(uint32_t(images.drawn)) == &real);
   if (in_place)
     st.gen->AlignInput(uint32_t(images.drawn));  // (once: the generator's turn and Renut's then stay in step)
   const bool no_blit_in = in_place && st.gen->InputIndex() == uint32_t(images.drawn) % 2u;
@@ -1413,7 +1463,8 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   const uint32_t input = st.gen ? st.gen->InputIndex() : 0u;
   // renut_lsfg_real_from_history: the history image takes this frame's picture anyway (unfiltered at the same size); the
   // present thread shows the real frame from it, and the copy into the slot's own display image is left out.
-  const bool from_history = drawn || (history_key && ab != kAbRealFromHistory && same_size && plain_swap);
+  const bool from_history =
+      !images.apart && (drawn || (history_key && ab != kAbRealFromHistory && same_size && plain_swap));
   // renut_lsfg_draw_into_slot: 'real' is one of Renut's two kept targets (BeforeDraw index images.kept), which stays
   // as it is until its turn comes again: the present thread shows the real frame from it, and it is not copied.
   const bool kept = !from_history && images.kept >= int(kKeptFirst) && images.kept < int(kKeptFirst + 2);
@@ -1562,6 +1613,7 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   ProfMark(st.cmd, kProfOut);
   if (st.prof.block && (dumping || checking))
     st.prof.skip[i] = true;  // the read-backs' time is not the frame's
+  plume::checkQueue(swap->device, "before a generated frame's submission");
   Submit(queue, st.cmd);
   dkQueueSignalFence(queue, &st.ready[k], true);
   dkQueueSignalFence(queue, &st.fences[i], false);
@@ -1619,14 +1671,18 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   constexpr double kRefreshNs = 1e9 / 60.0;
   Job job;
   job.k = k;
-  job.gens = ready ? std::min(st.gen->GeneratedCount(), kMaxGens) : 0u;
+  const bool shows_generated = ready && (!images.apart || (images.layer && no_blit_in && st.last_drawn));
+  st.last_drawn = drawn;
+  job.gens = shows_generated ? std::min(st.gen->GeneratedCount(), kMaxGens) : 0u;
+  job.layer = images.layer;
+  job.take = images.take;
   job.interval_real = 1;
   // r111: modes 2 / 3 hold the real frames at 25 / 20 (40 / 50 ms a pair); mode 1 as before (the refreshes hold 30).
   const int mode_now = REXCVAR_GET(renut_lsfg_mode);
   const double hold_ns = mode_now == 2 ? 1e9 / 25.0 : mode_now == 3 ? 1e9 / 20.0 : 0.0;
   static const bool low_latency = REXCVAR_GET(renut_lsfg_low_latency);  // port 742
   const bool held = hold_ns > 0 && st.gen != nullptr;
-  const int hold_fps = mode_now == 1 ? 30 : mode_now == 2 ? 25 : mode_now == 3 ? 20 : 0;  // port 750: 30 x2 too
+  const int hold_fps = HoldFps(mode_now);  // port 750: 30 x2 too
   g_renut_lsfg_hold_fps.store(low_latency && st.gen ? hold_fps : 0, std::memory_order_relaxed);
   job.hold = held && !low_latency;
   job.step_ns = std::max(st.real_ema_ns, hold_ns) / double(job.gens + 1);

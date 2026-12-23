@@ -26,7 +26,7 @@ import os
 import re
 import sys
 
-import file_pool
+import codegen_memo
 
 SET_R5 = re.compile(r'^\t(?:ctx\.)?r5\.s64 = (-?\d+);$')
 WRITES_R5 = re.compile(r'(?:ctx\.|l_|ll_|\b)r5\.[su](?:64|32) =|REX_LOOP_(?:IN|OUT)\(ll_r5|\(ctx, base\)|'
@@ -100,27 +100,31 @@ def normalised(addr, op, args):
 
 def find_by_signature(gen):
     """({memcpy addresses}, {memset addresses}) whose first instructions are the C runtime's."""
-    found = {'memcpy': set(), 'memset': set()}
+    found = codegen_memo.by_file('signatures', signatures_in, sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))))
+    return tuple({addr for part in found for addr in part[k]} for k in range(2))
+
+
+def signatures_in(path):
+    found = set(), set()
     n = len(SIG_MEMCPY)
-    for path in sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
-        addr = None
-        seq = []
-        for line in open(path, encoding='utf-8'):
-            m = FUNC.match(line)
-            if m:
-                addr, seq = int(m.group(1), 16), []
-                continue
-            if addr is None or len(seq) >= n:
-                continue
-            c = INSN_COMMENT.match(line)
-            if c:
-                seq.append(normalised(addr, c.group(1), c.group(2)))
-                if len(seq) == n:
-                    if seq == SIG_MEMCPY:
-                        found['memcpy'].add('%08X' % addr)
-                    elif seq == SIG_MEMSET:
-                        found['memset'].add('%08X' % addr)
-    return found['memcpy'], found['memset']
+    addr = None
+    seq = []
+    for line in open(path, encoding='utf-8'):
+        m = FUNC.match(line)
+        if m:
+            addr, seq = int(m.group(1), 16), []
+            continue
+        if addr is None or len(seq) >= n:
+            continue
+        c = INSN_COMMENT.match(line)
+        if c:
+            seq.append(normalised(addr, c.group(1), c.group(2)))
+            if len(seq) == n:
+                if seq == SIG_MEMCPY:
+                    found[0].add('%08X' % addr)
+                elif seq == SIG_MEMSET:
+                    found[1].add('%08X' % addr)
+    return found
 
 
 def main():
@@ -183,7 +187,7 @@ def main():
         return counts, sizes, new != text
 
     paths = sorted(glob.glob(os.path.join(a.gen, '*_recomp.*.cpp')))
-    for file_counts, file_sizes, differs in file_pool.pool_map(rewrite_file, paths):
+    for file_counts, file_sizes, differs in codegen_memo.rewrite('memcalls', rewrite_file, paths, mc, ms):
         counts.update(file_counts)
         sizes.update(file_sizes)
         changed += differs

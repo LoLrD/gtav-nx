@@ -3,7 +3,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/tools/mac/heavy_lock.sh"
-heavy_lock "switch_shaders $(basename "$ROOT")"
 BUILD="${BUILD_DIR:-$ROOT/app/out/mac}"
 PY="${PYTHON:-$ROOT/out/venv/bin/python}"
 EXE="$BUILD/xenos_recomp/build/XenosRecomp/XenosRecomp"
@@ -15,15 +14,15 @@ EARLY="$WORK/early_alpha_hlsl"
 SPIRV="$WORK/spirv"
 
 [ -x "$EXE" ] || { echo "no $EXE: build the Mac app with Renut first" >&2; exit 1; }
-if [ "${SHADER_CACHE:-1}" != 0 ]; then
-  export BANJO_SHADER_CACHE="${BANJO_SHADER_CACHE:-$(cd "$ROOT/.." && pwd)/shader-cache}"
-  export BANJO_DXC_CACHE="$BANJO_SHADER_CACHE/dxc"
-  BANJO_DXC_CACHE_ID="$(cat "$EXE" "$(otool -l "$EXE" | awk '/LC_RPATH/ {getline; getline; print $2; exit}')/libdxcompiler.dylib" \
-    | shasum -a 256 | cut -c1-32)"
-  export BANJO_DXC_CACHE_ID
-  mkdir -p "$BANJO_SHADER_CACHE"
-  find "$BANJO_SHADER_CACHE" -type f -mtime +14 -delete
+MAC_BUILD="$BUILD"
+source "$ROOT/tools/mac/shader_inputs.sh"
+SUM="$(inputs_sum shaders)"
+if [ "${SHADERS:-}" != 1 ] && up_to_date shaders "$SUM"; then
+  echo "shaders: nothing they are made from has changed (SHADERS=1: translate them anyway)"
+  exit 0
 fi
+heavy_lock "switch_shaders $(basename "$ROOT")"
+source "$ROOT/tools/mac/dxc_cache.sh"
 rm -rf "$EARLY" "$SPIRV"
 mkdir -p "$EARLY" "$SPIRV"
 unset BANJO_CENTROID
@@ -54,4 +53,5 @@ cd "$ROOT"
 mkdir -p "$WORK/pc/renut_gpu"
 cp "$WORK/shader_cache_deko3d.cpp" "$WORK/pc/renut_gpu/shader_cache.cpp"
 "$PY" tools/renut_switch_shader_cache.py --pc "$WORK/pc"
+made_from shaders "$SUM"
 ls -la "$PKG"

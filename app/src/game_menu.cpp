@@ -2,7 +2,7 @@
 #include "game_menu.h"
 
 #include <algorithm>
-#include <atomic>  // pgr4-nx (2026-12-11): g_renut_game_menu_open
+#include <atomic>  // pgr4-nx (2026-12-11): g_lsfg_pause
 #include <cfloat>
 #include <cmath>
 #include <string>
@@ -27,7 +27,7 @@
 #include <rex/ui/overlay/achievement_icon_cache.h>
 
 #include "game_menu_fonts.h"
-#include "renut_engine/gpu/banjo_renut_tuning.h"  // port 540: MsaaPerMode / SmaaPerMode
+#include "renut_engine/gpu/banjo_renut_tuning.h"  // port 540: MsaaPerMode
 #include "game_menu_text.h"  // blur-nx (2026-11-18): the menu's text in the Xbox 360's twelve languages
 #if BANJO_RENUT_RENDERER
 namespace renut::gpu {
@@ -430,7 +430,7 @@ inline const ThrottleText kThrottleText[blur::kMenuLanguages] = {
     {"右搖桿油門", "向右推右搖桿加速：推到底為全油門，推一半為一半油門。右搖桿不再控制鏡頭；ZR 仍為全油門。"},
 };
 
-// A row as two, one per console mode (the keys msaa_level_handheld / _docked, banjo_renut_smaa_handheld / _docked): each
+// A row as two, one per console mode (the keys msaa_level_handheld / _docked): each
 // its own value, both with the single row's default (the per-mode keys' defaults are the single keys'). Only when the
 // per-mode keys rule (banjo_renut_tuning.cpp: not for a config that sets only the single key, where the single row
 // stays and its writes are the ones read) and both keys exist in this build.
@@ -505,7 +505,6 @@ std::vector<Setting> MakeSettings(const std::string& file) {
     add(T_BRIGHTNESS, "ssasr_brightness", false, std::move(steps), 5, Tr(H_BRIGHTNESS));  // 0
   }
   add(T_RUMBLE, "input_rumble", false, on_off(), 0, Tr(H_RUMBLE), /*always_in_file=*/false);
-  add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
   // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and
   // built-in settings), so the menu's reset gives 4x there; the base's default stays off (port 118).
 #if defined(KATAMARI_BUILTIN_CONFIG)
@@ -515,11 +514,10 @@ std::vector<Setting> MakeSettings(const std::string& file) {
 #endif
   add(T_MSAA, "msaa_level", false, {C(Tr(C_OFF), "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, kMsaaDefault,
       Tr(H_MSAA));
-  // Port 540 (pgr3-nx): MSAA and SMAA per console mode, when the per-mode keys rule (else the rows above stay as they
+  // Port 540 (pgr3-nx): MSAA per console mode, when the per-mode keys rule (else the rows above stay as they
   // are: they write the keys that are read).
   {
     const ModeText& mode = kModeText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
-    SplitRow(s, "banjo_renut_smaa", banjo::renut_gpu::SmaaPerMode(), mode);
     SplitRow(s, "msaa_level", banjo::renut_gpu::MsaaPerMode(), mode);
   }
   // blur-nx (2026-11-18, the user: "make 4 core mode an option ... on by default and a warning that it is highly
@@ -816,9 +814,16 @@ void GameMenuDialog::Toggle() {
     BeginClose();
 }
 
-// pgr4-nx (2026-12-11, blacklight_reswitch's): the menu open, for frame generation's pause
+// pgr4-nx (2026-12-11, blacklight_reswitch's): the menus open, for frame generation's pause
 // (renut_engine/gpu/backend/lsfg_present.cpp); the overlay always has a frame of its own, so its draws cannot tell.
-std::atomic<bool> g_renut_game_menu_open{false};
+std::atomic<uint32_t> g_lsfg_pause{0};
+
+void SetLsfgPause(LsfgPause who, bool on) {
+  if (on)
+    g_lsfg_pause.fetch_or(who, std::memory_order_relaxed);
+  else
+    g_lsfg_pause.fetch_and(~uint32_t(who), std::memory_order_relaxed);
+}
 
 void GameMenuDialog::Open() {
   // The menu's language: the game's (the language key's choice, "System" the console's), as the game shows it: its own
@@ -833,7 +838,7 @@ void GameMenuDialog::Open() {
   LoadValues();
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
-  g_renut_game_menu_open.store(true, std::memory_order_relaxed);
+  SetLsfgPause(kLsfgPausePortMenu, true);
   scroll_to_row_ = true;
   draws_since_open_ = 0;  // port 436
   REXLOG_INFO("game menu: open");
@@ -846,7 +851,7 @@ void GameMenuDialog::BeginClose() {
       Apply(s);
   Save();
   state_ = State::kClosing;
-  g_renut_game_menu_open.store(false, std::memory_order_relaxed);
+  SetLsfgPause(kLsfgPausePortMenu, false);
   REXLOG_INFO("game menu: closed");
 }
 

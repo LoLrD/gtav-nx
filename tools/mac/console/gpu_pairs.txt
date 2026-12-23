@@ -1,0 +1,194 @@
+# GPU keys in pairs on a frozen frame at the start of Trevor's stage, then on one of the cutscene after it (cut_off, cut_all), then
+# all of them with the world moving. AB=gpu_pairs; the pictures are gpu_pictures.txt
+20 set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_alias_clear_handover false
+set gtav_renut_ui_depth_tested false
+settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+ipl plg_01 prologue01 prologue01_lod prologue01c prologue01c_lod prologue01d prologue01d_lod prologue01e
+ipl prologue01e_lod prologue01f prologue01f_lod prologue01g prologue01h prologue01h_lod prologue01i prologue01i_lod
+ipl prologue01j prologue01j_lod prologue01k prologue01k_lod prologue01z prologue01z_lod plg_02 prologue02
+ipl prologue02_lod plg_03 prologue03 prologue03_lod prologue03b prologue03b_lod prologue03_grv_dug prologue03_grv_dug_lod
+ipl prologue_grv_torch plg_04 prologue04 prologue04_lod prologue04b prologue04b_lod prologue04_cover des_protree_end
+ipl des_protree_start des_protree_start_lod plg_05 prologue05 prologue05_lod prologue05b prologue05b_lod plg_06
+ipl prologue06 prologue06_lod prologue06b prologue06b_lod prologue06_int prologue06_int_lod prologue06_pannel prologue06_pannel_lod
+ipl prologue_m2_door prologue_m2_door_lod plg_occl_00 prologue_occl plg_rd prologuerd prologuerdb prologuerd_lod
+weather SNOWLIGHT
+time 10
+invincible 1
+wait 1
+tp 3360.19 -4849.67 111.8
+wait 3
+settle 30
+cam 0 0
+killscript prologue1
+global 81551 9
+global 81553 5
+global 76615 0
+mission prologue1
+wait 10
+global 81546 6
+timera prologue1 0
+wait 3.4
+global 81546 6
+timera prologue1 0
+wait 3.4
+global 81546 6
+timera prologue1 0
+wait 3.4
+native 82C76758 0
+wait 1
+census
+pause 1
+wait 1
+mark off1
+wait 11
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+mark four1
+wait 11
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+mark off2
+wait 11
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+mark four2
+wait 11
+set gtav_renut_alias_clear_handover true
+mark alias
+wait 11
+set gtav_renut_alias_clear_handover false
+set gtav_renut_ui_depth_tested true
+mark ui
+wait 11
+set gtav_renut_alias_clear_handover true
+mark all1
+wait 11
+set gtav_renut_skip_empty_light_tiles false
+set gtav_renut_skip_depth_restore false
+set gtav_renut_inert_stencil_faces false
+set gtav_renut_scene_encode_direct false
+set gtav_renut_alias_clear_handover false
+set gtav_renut_ui_depth_tested false
+mark off3
+wait 11
+mark off3_end
+pause 0
+wait 3
+global 81546 6
+timera prologue1 0
+native 82C76758 0
+wait 1
+pause 1
+wait 1
+mark cut_off
+wait 11
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_alias_clear_handover true
+set gtav_renut_ui_depth_tested true
+mark cut_all
+wait 11
+mark frozen_end
+pause 0
+set gtav_renut_skip_empty_light_tiles true
+set gtav_renut_skip_depth_restore true
+set gtav_renut_inert_stencil_faces true
+set gtav_renut_scene_encode_direct true
+set gtav_renut_alias_clear_handover true
+set gtav_renut_ui_depth_tested true
+mark look
+cam 0 0
+wait 0.25
+cam 5 0
+wait 0.25
+cam 10 0
+wait 0.25
+cam 15 0
+wait 0.25
+cam 20 0
+wait 0.25
+cam 25 0
+wait 0.25
+cam 30 0
+wait 0.25
+cam 35 0
+wait 0.25
+cam 40 0
+wait 0.25
+cam 45 0
+wait 0.25
+cam 40 0
+wait 0.25
+cam 35 0
+wait 0.25
+cam 30 0
+wait 0.25
+cam 25 0
+wait 0.25
+cam 20 0
+wait 0.25
+cam 15 0
+wait 0.25
+cam 10 0
+wait 0.25
+cam 5 0
+wait 0.25
+cam 0 0
+wait 0.25
+cam -5 0
+wait 0.25
+cam -10 0
+wait 0.25
+cam -15 0
+wait 0.25
+cam -20 0
+wait 0.25
+cam -25 0
+wait 0.25
+cam -30 0
+wait 0.25
+cam -35 0
+wait 0.25
+cam -40 0
+wait 0.25
+cam -45 0
+wait 0.25
+cam -45 0
+wait 0.25
+cam -40 0
+wait 0.25
+cam -35 0
+wait 0.25
+cam -30 0
+wait 0.25
+cam -25 0
+wait 0.25
+cam -20 0
+wait 0.25
+cam -15 0
+wait 0.25
+cam -10 0
+wait 0.25
+cam -5 0
+wait 0.25
+cam 0 0
+wait 0.25
+mark look_end
+quit

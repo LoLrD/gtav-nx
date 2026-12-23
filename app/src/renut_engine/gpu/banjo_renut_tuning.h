@@ -689,9 +689,10 @@ bool ProgressiveSubmitOn();  // port 164 (banjo_deko3d_progressive_submit)
 // banjo_renut_smaa (2026-10-21): SMAA on the final composite (render/smaa.cpp); false in the off half of the in-run A/B
 // (target 19). Its preset (1 medium, 2 high), luma threshold and the composite's pixel shaders (hex, comma separated).
 bool SmaaOn();
-// pgr4-nx (2026-12-11): each console mode's anti-aliasing (renut_aa_handheld / _docked: Off, SMAA, FXAA; unset: SMAA's
-// keys), worked out once a frame with the console's mode (NoteConsoleMode). SmaaOn and FxaaOn answer from it.
-constexpr int32_t kAaOff = 0, kAaSmaa = 1, kAaFxaa = 2;
+// pgr4-nx (2026-12-11): each console mode's anti-aliasing (renut_aa_handheld / _docked: Off, FXAA for the game's own pass,
+// SMAA; kAaFxaa, Renut's pass, only in renut_diag_bench_cycle), worked out once a frame with the console's mode
+// (NoteConsoleMode). SmaaOn and FxaaOn answer from it.
+constexpr int32_t kAaOff = 0, kAaSmaa = 1, kAaFxaa = 2, kAaGameFxaa = 3;
 int32_t AaMode();
 bool FxaaOn();  // FXAA on the final composite (render/fxaa.cpp)
 // pgr4-nx (2026-12-11, renut_fxaa_fused): FXAA folded into the bilinear upscale (render/ui_scale.cpp).
@@ -715,12 +716,11 @@ float FsrFlat();
 bool FsrMaskedOn();
 float FxaaThreshold();
 float FxaaThresholdMin();
-// Port 540 (pgr3-nx): MSAA and SMAA per console mode. MsaaPerMode / SmaaPerMode: the per-mode keys (msaa_level_handheld /
-// _docked, banjo_renut_smaa_handheld / _docked) rule (decided once; false for a config that sets only msaa_level /
-// banjo_renut_smaa, or with renut_msaa_smaa_per_mode off); the game menu shows a row for each mode then.
+// Port 540 (pgr3-nx): MSAA per console mode. MsaaPerMode: the per-mode keys (msaa_level_handheld / _docked) rule (decided
+// once; false for a config that sets only msaa_level, or with renut_msaa_smaa_per_mode off); the game menu shows a row for
+// each mode then.
 // NoteConsoleMode: the console's mode as latched at this frame (render/surfaces.cpp), so SmaaOn stays a load.
 bool MsaaPerMode();
-bool SmaaPerMode();
 void NoteConsoleMode(bool docked);
 bool ConsoleModeDocked();  // that latched mode (asked directly before the first latch)
 int SmaaQuality();

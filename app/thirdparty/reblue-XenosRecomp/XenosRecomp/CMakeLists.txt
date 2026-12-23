@@ -38,6 +38,7 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "Ap
     if(LIBCPP)
         # Allows using std::execution
         target_compile_options(XenosRecomp PRIVATE -fexperimental-library)
+        target_link_options(XenosRecomp PRIVATE -fexperimental-library)
     endif()
 endif()
 

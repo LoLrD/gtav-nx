@@ -1,0 +1,184 @@
+# A fast drive around the centre by day in three pairs of 30 s, street12_present_two_refreshes off and on (off on, on off, off on): how
+# many images the display shows for one or three refreshes instead of two. A second of slow motion parts the halves, so the player can
+# say which of each pair turned the camera more evenly. "words" samples the game's own time step. AB=frame_cadence;
+# tools/mac/cadence_pairs.py on the log. About 5 minutes with the load, quits itself
+25 set street12_present_two_refreshes false
+settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+invincible 1
+wait 1
+tp 229.5 -980.5 29.5 352
+wait 3
+settle 12
+vehicle SULTAN
+wait 2
+timescale 0.3
+wait 1
+timescale 1
+set street12_present_two_refreshes false
+autodrive -650 -950 20 27 786468
+mark off1
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+mark off1_end
+timescale 0.3
+wait 1
+timescale 1
+set street12_present_two_refreshes true
+autodrive -540 -210 37 27 786468
+mark on1
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+mark on1_end
+timescale 0.3
+wait 1
+timescale 1
+set street12_present_two_refreshes true
+autodrive 250 -300 50 27 786468
+mark on2
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+mark on2_end
+timescale 0.3
+wait 1
+timescale 1
+set street12_present_two_refreshes false
+autodrive 430 -1000 29 27 786468
+mark off2
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+mark off2_end
+timescale 0.3
+wait 1
+timescale 1
+set street12_present_two_refreshes false
+autodrive -650 -950 20 27 786468
+mark off3
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+mark off3_end
+timescale 0.3
+wait 1
+timescale 1
+set street12_present_two_refreshes true
+autodrive -540 -210 37 27 786468
+mark on3
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+wait 3
+words 83DDDC2C
+mark on3_end
+pos
+quit

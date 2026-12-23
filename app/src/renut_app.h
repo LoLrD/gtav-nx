@@ -90,6 +90,7 @@ void RexSwitchApmApply(void);
 #endif
 
 namespace renut { void RegisterBranchThunks(); }  // port 688: src/renut_branch_thunks.cpp
+namespace gtav { void InstallPoseWaits(); }
 
 extern "C" const char* RexAppBuildStamp(void);  // port 193 (TFU-nx's): src/build_stamp.cpp
 
@@ -297,6 +298,7 @@ public:
     // reserved before the game's own memory setup takes all the free guest physical memory.
     void OnPreLaunchModule() override {
         renut::RegisterBranchThunks();  // port 688: nothing without app/src/renut_branch_thunks.inc
+        gtav::InstallPoseWaits();
 #if BANJO_RENUT_RENDERER
         if (banjo::renut_gpu::Active())
             renut::gpu::records::PrepareBeforeGame();

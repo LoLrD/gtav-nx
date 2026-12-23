@@ -20,7 +20,7 @@ must carry exactly their total in each output channel's chain; summed over the c
 An FFMA or other instruction taking a power of two would hide it from the count: the test then fails as "not seen"
 rather than passing, and the shaders are kept simple so that uam uses FMUL.
 
-  python tools/tests/uam_chained_mul_test.py <uam.exe> [--expect-bug]   (exit 0: all as expected)
+  python tools/tests/uam_chained_mul_test.py [uam.exe] [--expect-bug]   (exit 0: all as expected)
 --expect-bug: the uam is an unpatched one, and the chains must come out short (a check that the test sees the bug).
 """
 import math
@@ -29,6 +29,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+
+from compilers import UAM, given
 
 HEAD = '''#version 460
 layout(binding = 0) uniform sampler2D t;
@@ -105,9 +107,7 @@ def compile_raw(uam, src, tmp, name):
 
 
 def main():
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    uam = sys.argv[1]
+    uam, = given('uam_chained_mul', UAM)
     expect_bug = '--expect-bug' in sys.argv
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:

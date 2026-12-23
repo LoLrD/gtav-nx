@@ -26,23 +26,36 @@ your own Xbox 360 discs and Title Update 27, and build the NRO on your own compu
 | Picture | Works, rain and snow included; a few rendering problems remain |
 | Sound, saving | Work |
 | Menus | The game's own; the port's settings are rows in its pause menu |
-| Buttons | Switch button icons in hints and menus, a Switch on the controls screen |
+| Buttons | Switch button icons in hints and menus, a Switch on the controls screen; Nintendo or Xbox layout |
 | Gyro | Aiming with motion while the game aims (ZL) |
 | Online | Not available (the online tabs are hidden) |
 
 ## Settings
 
-In the pause menu, under Settings. They are kept in `gtav_settings.ini` next to the NRO.
+In the pause menu, under Settings. The port's own rows are kept in `gtav_settings.ini` next to the NRO. They work at
+once, except the two marked "after restart".
 
 | Where | Row | What it does |
 | --- | --- | --- |
-| Graphics | Resolution | How sharp the 3D picture is. Handheld: 768x432, 896x504 (default), 1024x576, 1152x648 or 1280x720; the menus and the HUD at 720p. Docked: 896x504, 1152x648, 1280x720 (default), 1600x900 or 1920x1080; the menus and the HUD at 1080p. The row shows the current mode's choices and each mode keeps its own. Lower is faster. It changes after a restart. |
-| Graphics | Density | How many people and cars are on the streets: 50% (default), 80% or 100% (as on the Xbox 360). Fewer is faster. |
-| Graphics | FSR 1 | A sharper upscale of the 3D picture: Off, Lite (default) or Full. Full is sharper and costs a little more. |
-| Graphics | Full draw distance | Draws far objects and shadows as far as the Xbox 360 does. Off by default: shorter is faster. |
-| Graphics | World details | Full shadows, reflections and small props, as on the Xbox 360. Off by default: lighter is faster. |
+| Graphics | Resolution (after restart) | How sharp the 3D picture is. Lower is faster. Handheld: 768x432, 896x504 (default), 1024x576, 1152x648 or 1280x720. Docked: 896x504, 1152x648, 1280x720 (default), 1600x900 or 1920x1080. The row shows the choices for how you play now, and each way keeps its own. The menus and the HUD are always sharp: 720p handheld, 1080p docked. |
+| Graphics | Density | How many people and cars are on the streets: 50% (default), 80% or 100% (as on the Xbox 360). Fewer is faster. At 50% there are also no passing trains, boats and garbage trucks. |
+| Graphics | Upscaling | How the 3D picture is stretched to the screen: Off (the softest), FSR Lite, FSR Full or MAKO (default). MAKO is sharp and costs about the same as FSR Lite; FSR Full costs a little more. |
+| Graphics | Anti-aliasing | Smooths jagged edges: Off (the sharpest and fastest), FXAA (the game's own, as on the Xbox 360, the softest) or SMAA (default). SMAA keeps the picture sharper than FXAA and costs a little more. |
+| Graphics | Full draw distance | Draws far objects and shadows as far as the Xbox 360 does. Off by default: shorter is faster. Cutscenes always have the full distance. |
+| Graphics | World details | Full shadows and reflections, as on the Xbox 360. Off by default: lighter is faster. |
+| Graphics | Frame generation (LSFG) | Adds a made-up frame after every real one, so 30 frames a second look like 60: Off (default), Performance or Quality. Quality draws the motion better, but it is much heavier and meant for an overclocked console. Both need files you make yourself, see below. |
+| Graphics | Frame rate | 30 (default), as on the Xbox 360, or up to 60. 60 is meant for an overclocked console: at stock clocks there is seldom room for more than 30. With frame generation on it stays at 30: the made-up frames fill the rest. |
+| Controls | Rumble strength | From none to full (default). It takes the place of the game's Vibration switch. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
-| Display | Language | The game's language. The game starts in the console's language. |
+| Controls | Button layout (after restart) | Nintendo (default): the buttons go by their letters, so the Switch's A is the game's A. Xbox: they go by their places, as on an Xbox 360 controller. In both, A confirms and B goes back in the menus. |
+| Display | Radar size, Subtitle size | Normal (default), Large or Extra Large. |
+| Display | Language | The game's language. The first start takes the console's language; after that the game keeps your choice. |
+
+**Frame generation** comes from the PC program Lossless Scaling, and no part of it is included. You need your own copy:
+the shader files made from its `Lossless.dll` go to `config/lsfg/Cache/Deko3D` on the SD card, into the folders
+`Performance` and `Quality`, where other Switch ports with LSFG look for them too. Without the files the game runs as
+usual. It looks best where the game holds 30, and the buttons answer a little later. It rests while the pause menu is
+open and on loading screens.
 
 **L + R + Minus** opens the port's own menu: the cheat menu and the achievements list. The cheat menu has the game's
 cheat codes and a few more, refused during missions just as the game refuses its codes:
@@ -101,9 +114,34 @@ card. If it stops, the same command goes on from where it was.
 The whole guide, with the HOME menu icon and what to do when something goes wrong:
 [docs/building-gtav.md](docs/building-gtav.md).
 
+## DLC: the Collector's Edition
+
+If you own the Collector's Edition content for the Xbox 360, the port can use it. Copy the package file from your own
+console (a file with a long name of letters and digits, no extension, from `Content/0000000000000000/545408A7/00000002`)
+to the `dlc` folder next to the NRO, `sd:/switch/gtav-nx/dlc/`. There is nothing to install or unpack: start the game.
+
+In Story Mode you get:
+
+- the Pistol .50, the Bullpup Shotgun and the Hammer, free at Ammu-Nation, and 20% off everything else there;
+- the Hotknife and the Carbon RS in a garage you own;
+- the Blimp, from your phone's contacts.
+
+The game adds the extras when you first walk outside, says so on the screen and saves by itself. If it asks whether to
+overwrite the autosave, that is its usual question. You can take the package out again: your saves still load, just
+without the extras. DLC packages are Rockstar Games' work, like the game itself: use your own and do not share them.
+We have tried it with the Mac build of the port, not on a console yet: if something is off there, please tell us.
+
+## Bringing a save from the PC or the old port
+
+To go on with a Story Mode save from the PC version (Legacy or Enhanced) or from an older PC-based Switch port, use the
+[save converter](https://quatr3ll.github.io/gtav-recomp-save-converter/?target=switch) by quatr3ll
+([source](https://github.com/quatr3ll/gtav-recomp-save-converter)). It works in the browser on your own computer. Back up
+your profile folder on the SD card first. It is a separate project: please report its problems on its own page.
+
 ## Credits
 
-- [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from.
+- [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from. The
+  fixes above 30 frames a second come from its work too, by Andrew Nakas, Akash Mondal and pm-rxtech.
 - [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and
   [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx): the base this port is built on, with the fixes and
   optimisations of the other Switch ports of Xbox 360 games. Its own documentation is in [docs/](docs/).

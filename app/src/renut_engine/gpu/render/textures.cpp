@@ -34,8 +34,11 @@
 #include <atomic>
 #include <condition_variable>  // port 171
 #include <functional>
+#include <optional>
+#include <thread>
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/graphics_options.h"
+#include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/backend/video.h"
 #include <rex/cvar.h>
 #if defined(PLUME_DEKO3D)
@@ -843,7 +846,19 @@ bool WholeHash3D(const TextureFetch &fetch, const HostTexture &t) {
   return on && fetch.Dimension() == TextureDimension::Tex3D && !t.gpu_written && t.mip_levels == 1;
 }
 
-uint64_t CardsVerifyHash(const TextureFetch &fetch, const HostTexture &t, uint64_t hash);
+constexpr uint32_t kSmallTexelBytes = 16 * 1024;
+constexpr uint32_t kMostTexelBytes = 4 * 1024 * 1024;
+std::optional<uint64_t> TexelHash(const TextureFetch &fetch, const HostTexture &t, uint32_t most);
+
+bool TexelVerifyOn() {
+  static const bool fill_hot = REXCVAR_QUERY(bool, gtav_renut_fill_hot_verify);
+  return fill_hot || banjo::renut_gpu::StoreCardsVerifyOn();
+}
+
+void KeepTexelHash(const TextureFetch &fetch, HostTexture &t, uint64_t hash) {
+  t.texel_hash = TexelHash(fetch, t, kMostTexelBytes).value_or(0);
+  t.cards_verify_hash = TexelHash(fetch, t, kSmallTexelBytes).value_or(hash);
+}
 
 // The content check's hash (SampleHash of a tiled texture, ContentHash of a linear one), or the last one taken when
 // the cards prove the bytes unchanged since: then the bytes are those hashed, and so would the hash be.
@@ -875,8 +890,8 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
       t.lock_whole_known = true;
       t.last_hash = hash;
       t.hash_interval = cards ? CardsInterval() : UINT64_MAX;
-      if (cards && banjo::renut_gpu::StoreCardsVerifyOn())
-        t.cards_verify_hash = CardsVerifyHash(fetch, t, hash);
+      if (cards && TexelVerifyOn())
+        KeepTexelHash(fetch, t, hash);
       const uint64_t n = g_lock_checks[0] + g_lock_checks[1];
       if ((n & (n - 1)) == 0 || (n & 0xFFFu) == 0)
         RGPU_INFO("[renut] texture checks after a CPU lock (renut_lock_whole_hash): {} with the bytes as at the last "
@@ -901,16 +916,18 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
     }
     if (banjo::renut_gpu::StoreCardsVerifyOn()) {
       const uint64_t hash = sampled ? SampleHash(fetch, t) : ContentHash(fetch, t);
-      const uint64_t verify = CardsVerifyHash(fetch, t, hash);
-      if (verify != t.cards_verify_hash) {
+      const uint64_t verify = TexelHash(fetch, t, kSmallTexelBytes).value_or(hash);
+      if (verify != t.cards_verify_hash && TexelHash(fetch, t, kMostTexelBytes) == t.texel_hash) {
+        t.cards_verify_hash = verify;
+      } else if (verify != t.cards_verify_hash) {
         static uint32_t logged = 0;
         if (logged++ < 32)
-          RGPU_WARN("[cards] texture {:08X} (physical {:08X}, {} bytes) changed under clean cards: a writer of guest "
-                    "memory that marks none (banjo_renut_store_cards_verify)",
-                    t.guest_va, t.sample_pages[0] << 12, bytes);
+          RGPU_WARN("[cards] texture {:08X} (physical {:08X}, {} bytes, {}x{} format {}, {} levels) changed under clean "
+                    "cards: a writer of guest memory that marks none (banjo_renut_store_cards_verify)",
+                    t.guest_va, t.sample_pages[0] << 12, bytes, t.width, t.height, u32(t.guest_format), t.mip_levels);
         banjo::renut_gpu::CountTextureCards(bytes, 3);
         t.last_hash = hash;
-        t.cards_verify_hash = verify;
+        KeepTexelHash(fetch, t, hash);
         return hash;
       }
     }
@@ -923,8 +940,8 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
   t.hash_interval = cards ? CardsInterval() : UINT64_MAX;
   if (cards)
     banjo::renut_gpu::CountTextureCards(0, 1);
-  if (cards && banjo::renut_gpu::StoreCardsVerifyOn())
-    t.cards_verify_hash = CardsVerifyHash(fetch, t, hash);
+  if (cards && TexelVerifyOn())
+    KeepTexelHash(fetch, t, hash);
   return hash;
 }
 
@@ -1008,8 +1025,7 @@ void ReadLevel(const TextureFormatInfo &info, const TextureFetch &fetch, const L
 }
 
 
-uint64_t CardsVerifyHash(const TextureFetch &fetch, const HostTexture &t, uint64_t hash) {
-  constexpr uint32_t kTexelBytes = 16 * 1024;
+std::optional<uint64_t> TexelHash(const TextureFetch &fetch, const HostTexture &t, uint32_t most) {
   TextureFormatInfo info = t.info;
   info.conversion = TexelConversion::Copy;
   info.host_block_bytes = info.guest_block_bytes;
@@ -1019,7 +1035,7 @@ uint64_t CardsVerifyHash(const TextureFetch &fetch, const HostTexture &t, uint64
   const bool is_3d = fetch.Dimension() == TextureDimension::Tex3D;
   const uint32_t slices = is_3d ? 1 : t.depth;
   const uint32_t bs = info.block_size;
-  thread_local std::vector<uint8_t> t_texels(kTexelBytes);
+  thread_local std::vector<uint8_t> t_texels;
   uint32_t at = 0;
   for (uint32_t level = 0; level < t.mip_levels; ++level) {
     const TextureLevelLayout layout = GetTextureLevelLayout(fetch, level);
@@ -1030,8 +1046,10 @@ uint64_t CardsVerifyHash(const TextureFetch &fetch, const HostTexture &t, uint64
     const uint32_t d = is_3d ? std::max(1u, t.depth >> level) : 1;
     const uint32_t row = blocks_w * info.guest_block_bytes;
     const uint64_t level_bytes = uint64_t(row) * blocks_h * d;
-    if (at + level_bytes * slices > kTexelBytes)
-      return hash;
+    if (at + level_bytes * slices > most)
+      return std::nullopt;
+    if (t_texels.size() < at + level_bytes * slices)
+      t_texels.resize(at + level_bytes * slices);
     LevelSource src;
     src.pitch_blocks = layout.pitch_texels / block_width;
     src.height_blocks = layout.height / block_height;
@@ -2102,6 +2120,7 @@ bool ConvertibleResolveFormat(plume::RenderFormat f) {
 std::atomic<uint64_t> g_rt_made[8];
 std::atomic<uint64_t> g_resolve_scale_swaps{0};
 std::unordered_map<u32, std::unique_ptr<HostTexture>> g_resolve_other_scale;
+uint32_t g_resolve_mode = 0;
 std::atomic<uint64_t> g_rt_released_memory{0}, g_rt_released_idle{0}, g_rt_released_cold{0};
 void CountRtRelease(const HostTexture *t, std::atomic<uint64_t> &n) {
   if (t && t->render_target)
@@ -2311,6 +2330,11 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
     if (why)
       g_rt_made[why].fetch_add(1, std::memory_order_relaxed);
   }
+  if (slot && !keep_other_format && !depth && slot->render_target && slot->scale != scale &&
+      slot->resolve_mode != g_resolve_mode) {
+    Retire(*slot);
+    slot.reset();
+  }
   if (slot && !keep_other_format && !depth && slot->render_target && slot->texture && slot->scale != scale &&
       slot->host_format == format && std::memcmp(slot->desc, desc, sizeof(desc)) == 0 &&
       slot->dimension == TextureDimension::Tex2D && !slot->stacked) {
@@ -2403,6 +2427,7 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
   NoteResolvedTextureVa(texture_va);  // port 618 (f3_resolve_lock_readback; nothing while it is off)
   slot->uploaded = true;
   slot->used_frame = g_frame;
+  slot->resolve_mode = g_resolve_mode;
   HostTexture *&entry = g_resolve_targets[fetch.BasePage()];
   if (entry != slot.get()) {
     static const bool keep_previous = REXCVAR_GET(sasrt_resolve_alias_previous);
@@ -2923,6 +2948,7 @@ bool TakeParkedLocked(u32 va, std::unique_ptr<HostTexture> &slot, const u32 desc
     HostTexture &now = *slot;
     // The content check's state is the texture's now (the cards' interval of the hash just taken).
     back->last_hash = now.last_hash;
+    back->texel_hash = now.texel_hash;
     back->cards_verify_hash = now.cards_verify_hash;
     back->hash_interval = now.hash_interval;
     back->content_hash = hash;
@@ -3443,6 +3469,15 @@ uint32_t CubeTwinSlotLocked(uint32_t index_word, const TextureFetch &fetch) {
     t.cube_twin_content = content;
   }
   return t.cube_twin->slot;
+}
+
+void ReleaseResolveCopiesOfOldModeLocked() {
+  ++g_resolve_mode;
+  for (auto &[va, other] : g_resolve_other_scale) {
+    if (other)
+      Retire(*other);
+  }
+  g_resolve_other_scale.clear();
 }
 
 void ReleaseHostTextureLocked(u32 texture_va) {
@@ -4088,8 +4123,14 @@ bool RefreshCleanTextureLocked(HostTexture &t, const TextureFetch &device_fetch,
   return true;
 }
 
+bool TextureMarkedSinceLocked(HostTexture &t) {
+  std::this_thread::sleep_for(std::chrono::milliseconds(3));
+  return !ExtentClean(t, t.hash_interval);
+}
+
 bool TextureBytesAsUploadedLocked(const TextureFetch &fetch, HostTexture &t) {
-  return t.gpu_written || !t.sample_known || SampleHash(fetch, t) == t.content_hash;
+  return t.gpu_written || !t.sample_known || SampleHash(fetch, t) == t.content_hash ||
+         TexelHash(fetch, t, kMostTexelBytes) == t.texel_hash;
 }
 
 bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, const BindEffects &fx) {
@@ -4577,6 +4618,17 @@ TextureMemory TextureMemoryLocked() {
       ++usage.resolve_targets;
       usage.resolve_bytes += bytes;
     }
+    if (const DepthImage *held = t->held.get(); held && held->texture) {
+      ++usage.held;
+      usage.held_bytes += uint64_t(held->host_width) * held->host_height * plume::RenderFormatSize(held->format) *
+                          uint32_t(held->samples);
+    }
+  }
+  for (const auto &[va, t] : g_resolve_other_scale) {
+    if (!t || !t->texture)
+      continue;
+    ++usage.other_scale;
+    usage.other_scale_bytes += HostTextureBytes(*t);
   }
   return usage;
 }

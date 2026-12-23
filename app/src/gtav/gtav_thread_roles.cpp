@@ -1,4 +1,5 @@
 #include "gtav_thread_roles.h"
+#include "gtav_worker_pool.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -43,6 +45,24 @@ REXCVAR_DEFINE_BOOL(gtav_thread_waited_raise, false, "GTAV",
                     "traversal jobs sub_835A0950 and the traversal results they publish, sub_83587E50) get "
                     "gtav_thread_main_priority instead of their role's, from the first such job on")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(gtav_thread_waited_priority, 0, "GTAV",
+                     "Switch priority of the threads gtav_thread_waited_raise raises; 0 = gtav_thread_main_priority")
+    .range(0, 0x3B);
+REXCVAR_DEFINE_INT32(gtav_thread_main_cores, 0, "GTAV",
+                     "Switch cores of the game's main thread, one bit a core (5: cores 0 and 2), each thread sets its own at "
+                     "its next wait; 0 = every core of the process")
+    .range(0, 15);
+REXCVAR_DEFINE_INT32(gtav_thread_job_cores, 0, "GTAV", "Switch cores of the game's job threads, as gtav_thread_main_cores")
+    .range(0, 15);
+REXCVAR_DEFINE_INT32(gtav_thread_audio_cores, 0, "GTAV",
+                     "Switch cores of the game's audio engine thread, as gtav_thread_main_cores")
+    .range(0, 15);
+REXCVAR_DEFINE_INT32(gtav_thread_render_cores, 0, "GTAV",
+                     "Switch cores of the game's render thread, as gtav_thread_main_cores")
+    .range(0, 15);
+REXCVAR_DEFINE_INT32(gtav_thread_other_cores, 0, "GTAV",
+                     "Switch cores of the game's other threads, as gtav_thread_main_cores")
+    .range(0, 15);
 
 namespace {
 
@@ -72,11 +92,13 @@ struct Entry {
   Role role = Role::kOther;
   int applied = kBasePriority;
   bool waited = false;
+  std::shared_ptr<std::atomic<int32_t>> cores = std::make_shared<std::atomic<int32_t>>(0);
 };
 
 std::mutex g_mutex;
 std::vector<Entry> g_threads;
 std::atomic<bool> g_added{false};
+thread_local std::shared_ptr<std::atomic<int32_t>> t_cores;
 
 uint32_t Load32(const uint8_t* base, uint32_t address) {
   uint32_t value;
@@ -94,14 +116,26 @@ Role RoleOf(bool main_thread, uint32_t function, int32_t peak) {
 
 int Wanted(Role role, bool waited) {
   if (!REXCVAR_GET(gtav_thread_roles)) return kBasePriority;
-  if (waited && (role == Role::kJob || role == Role::kOther))
-    return REXCVAR_GET(gtav_thread_main_priority);
+  if (waited && (role == Role::kJob || role == Role::kOther)) {
+    const int waited_priority = REXCVAR_GET(gtav_thread_waited_priority);
+    return waited_priority >= 0x1C ? waited_priority : REXCVAR_GET(gtav_thread_main_priority);
+  }
   switch (role) {
     case Role::kMain: return REXCVAR_GET(gtav_thread_main_priority);
     case Role::kJob: return REXCVAR_GET(gtav_thread_job_priority);
     case Role::kAudio: return REXCVAR_GET(gtav_thread_audio_priority);
     case Role::kRender: return REXCVAR_GET(gtav_thread_render_priority);
     default: return kBasePriority;
+  }
+}
+
+int32_t WantedCores(Role role) {
+  switch (role) {
+    case Role::kMain: return REXCVAR_GET(gtav_thread_main_cores);
+    case Role::kJob: return REXCVAR_GET(gtav_thread_job_cores);
+    case Role::kAudio: return REXCVAR_GET(gtav_thread_audio_cores);
+    case Role::kRender: return REXCVAR_GET(gtav_thread_render_cores);
+    default: return REXCVAR_GET(gtav_thread_other_cores);
   }
 }
 
@@ -126,6 +160,7 @@ void ApplyRoles() {
                   e.entry, e.function, RoleName(role), e.peak);
       e.role = role;
     }
+    e.cores->store(WantedCores(role), std::memory_order_relaxed);
     const int want = Wanted(role, e.waited);
     if (want == e.applied) continue;
     if (SetPriority(e.handle, want)) e.applied = want;
@@ -151,9 +186,24 @@ extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint
               "game's priority {}{}",
               e.name, entry, context, e.function, context ? Load32(base, context + 4) : 0, game_cpu, e.peak,
               thread->main_thread() ? ", main thread" : "");
+  t_cores = e.cores;
   std::lock_guard<std::mutex> lock(g_mutex);
   g_threads.push_back(std::move(e));
   g_added.store(true, std::memory_order_release);
+}
+
+extern "C" void RexAppGuestThreadWaiting() {
+  gtav::MainThreadWaits();
+#if REX_PLATFORM_SWITCH
+  thread_local int32_t applied = 0;
+  if (!t_cores) return;
+  const int32_t want = t_cores->load(std::memory_order_relaxed);
+  if (want == applied) [[likely]] return;
+  applied = want;
+  const unsigned mask = want ? unsigned(want) : RexSwitchProcessCoreMask();
+  const bool set = RexSwitchSetCurrentThreadAnyCore(mask);
+  REXLOG_INFO("[thread-roles] thread {:#x} runs on cores {:#x}: {}", RexSwitchCurrentThreadHandle(), mask, set);
+#endif
 }
 
 namespace gtav {

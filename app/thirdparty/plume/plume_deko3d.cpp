@@ -196,7 +196,12 @@ namespace plume {
     static constexpr uint64_t kRegionNewlibSlack = 32ull << 20, kRegionGiveBackAt = 32ull << 20, kRegionKeep = 16ull << 20;
     static std::mutex g_regionMutex;
     static GpuRegionRanges g_region;
-    static std::unordered_map<DkMemBlock, std::pair<uintptr_t, uint64_t>> g_regionBlocks;
+    struct RegionBlock {
+        uintptr_t at = 0;
+        uint64_t size = 0;
+        const char *what = "";
+    };
+    static std::unordered_map<DkMemBlock, RegionBlock> g_regionBlocks;
     static uint64_t g_regionRefused = 0;
 
     // sasrt-nx 1.0.1 (2026-11-24): the room left to newlib (plume_deko3d.h, Deko3DSetRegionCpuReserve); kRegionNewlibSlack
@@ -271,6 +276,21 @@ namespace plume {
         out.refused = g_regionRefused;
         out.freeBottom = g_region.freeBottom();  // sasrt-nx 1.0.1
         out.reserveRefused = g_regionReserveRefused.load(std::memory_order_relaxed);
+    }
+
+    std::vector<Deko3DGpuRegionBlock> Deko3DGpuRegionLowest(size_t count) {
+        std::vector<Deko3DGpuRegionBlock> blocks;
+        {
+            std::lock_guard<std::mutex> lock(g_regionMutex);
+            blocks.reserve(g_regionBlocks.size());
+            for (const auto &[block, b] : g_regionBlocks)
+                blocks.push_back({b.what, b.size, uint64_t(b.at - g_region.low)});
+        }
+        count = std::min(count, blocks.size());
+        std::partial_sort(blocks.begin(), blocks.begin() + count, blocks.end(),
+                          [](const auto &a, const auto &b) { return a.above < b.above; });
+        blocks.resize(count);
+        return blocks;
     }
 
     // FNV-1a 64: the variant cache key (tools/deko3d_shaders.py computes the same over the same text).
@@ -1568,6 +1588,37 @@ namespace plume {
         return freed;
     }
 
+    void Deko3DDevice::releaseTargetCacheToFitLocked(uint64_t size) {
+        if (targetCache.empty())
+            return;
+        size_t count = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_regionMutex);
+            if (!g_regionOn || !g_region.high)
+                return;
+            std::vector<std::pair<uintptr_t, uint64_t>> blocks;
+            blocks.reserve(targetCache.size());
+            for (const CachedBlock &c : targetCache) {
+                const auto it = g_regionBlocks.find(c.block);
+                if (it != g_regionBlocks.end())
+                    blocks.emplace_back(it->second.at, it->second.size);
+                else
+                    blocks.emplace_back(0, 0);
+            }
+            count = g_region.releasesToFit(alignUp64(size, kRegionGrain), blocks);
+        }
+        if (!count)
+            return;
+        for (size_t i = 0; i < count; i++) {
+            destroyBlock(targetCache[i].block);
+            targetCacheBytes -= targetCache[i].size;
+        }
+        targetCache.erase(targetCache.begin(), targetCache.begin() + count);
+        g_targetCacheReleased.fetch_add(count, std::memory_order_relaxed);
+        g_targetCacheBytesNow.store(targetCacheBytes, std::memory_order_relaxed);
+        g_targetCacheBlocks.store(uint32_t(targetCache.size()), std::memory_order_relaxed);
+    }
+
     Deko3DDevice::Deko3DDevice() { g_imageDevice = this; }
 
     uint64_t Deko3DReleaseEmptyImageChunks() {  // sasrt-nx (2026-11-09; port 58): plume_deko3d.h
@@ -1867,6 +1918,10 @@ namespace plume {
         // banjo-nx (2026-10-28, h10): the GPU region first (see g_region); this storage is zeroed here.
         if (g_regionOn && m.size >= kRegionMinBlock) {
             const uint64_t span = alignUp64(m.size, kRegionGrain);
+            if (!t_inImageAlloc && g_targetCacheBlocks.load(std::memory_order_relaxed)) {
+                std::lock_guard<std::mutex> heap(heapMutex);
+                releaseTargetCacheToFitLocked(span);
+            }
             uintptr_t at = 0, startedAt = 0;
             uint32_t growths = 0;
             bool grew = false;
@@ -1907,7 +1962,7 @@ namespace plume {
                 blockMade(block, what);
                 std::lock_guard<std::mutex> lock(g_regionMutex);
                 if (block)
-                    g_regionBlocks.emplace(block, std::make_pair(at, span));
+                    g_regionBlocks.emplace(block, RegionBlock{at, span, what});
                 else
                     g_region.release(at, span, kRegionGiveBackAt, kRegionKeep, kRegionStep,
                                      [](uintptr_t low) { return regionMoveHeapEnd(low, false); });
@@ -1993,7 +2048,7 @@ namespace plume {
             return;
         // banjo-nx (2026-10-28, h10): a GPU region block's range goes back after deko3d has let it go; taken out of the
         // table first (the block's handle may be made again by another thread once destroyed).
-        std::pair<uintptr_t, uint64_t> range{0, 0};
+        RegionBlock range;
         {
             std::lock_guard<std::mutex> lock(g_regionMutex);
             if (auto it = g_regionBlocks.find(block); it != g_regionBlocks.end()) {
@@ -2005,9 +2060,9 @@ namespace plume {
         dkMemBlockDestroy(block);
         g_blocksLive.fetch_sub(1, std::memory_order_relaxed);
         g_blocksLiveBytes.fetch_sub(bytes, std::memory_order_relaxed);
-        if (range.second) {
+        if (range.size) {
             std::lock_guard<std::mutex> lock(g_regionMutex);
-            g_region.release(range.first, range.second, kRegionGiveBackAt, kRegionKeep, kRegionStep,
+            g_region.release(range.at, range.size, kRegionGiveBackAt, kRegionKeep, kRegionStep,
                              [](uintptr_t low) { return regionMoveHeapEnd(low, false); });
         }
 #if defined(PLUME_DEKO3D_GUARDS)
@@ -2171,6 +2226,10 @@ namespace plume {
             DkMemBlock block = nullptr;
             const uint64_t t0 = armGetSystemTick();
             if (!heapRoomShort() && g_imageSpare.load(std::memory_order_relaxed)) {
+                if (g_targetCacheBlocks.load(std::memory_order_relaxed)) {
+                    std::lock_guard<std::mutex> heap(heapMutex);
+                    releaseTargetCacheToFitLocked(ImageChunkSize);
+                }
                 t_inImageAlloc = true;  // no empty chunks given back to make a spare one
                 block = makeBlock(ImageChunkSize, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "image heap chunk (ahead)");
                 t_inImageAlloc = false;
@@ -2255,8 +2314,10 @@ namespace plume {
             if (block)
                 own = cachedSize;
             t_inImageAlloc = true;
-            if (!block)
+            if (!block) {
+                releaseTargetCacheToFitLocked(own);
                 block = makeBlock(own, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "render target (own chunk)");
+            }
             if (!block) {
                 releaseEmptyChunksLocked();
                 block = makeBlock(own, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "render target (own chunk)");
@@ -2361,6 +2422,7 @@ namespace plume {
                 uint32_t chunkSize = std::max(ImageChunkSize, alignUp(size + alignment, DK_MEMBLOCK_ALIGNMENT));
                 Chunk c;
                 const uint64_t made_at = armGetSystemTick();  // blur-nx (2026-11-18): how long this thread waited
+                releaseTargetCacheToFitLocked(chunkSize);
                 t_inImageAlloc = true;  // banjo-nx (2026-10-28): makeBlock leaves the image heap to this thread
                 c.block = makeBlock(chunkSize, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "image heap chunk");
                 // banjo-nx (2026-10-28, the console's OOM): the empty chunks back, then the image's own size.
@@ -3872,7 +3934,7 @@ namespace plume {
     // written again with the right alpha factor after dkCmdBufBindBlendStates.
     static uint32_t blendFactorWord(DkBlendFactor f) { return (uint32_t(f) & 0x1Fu) | ((uint32_t(f) & 0x20u) ? 0xC000u : 0u); }
 
-    static void blendWords(uint32_t words[7], uint32_t target, const DkBlendState &s) {
+    void Deko3DBlendWords(uint32_t words[7], uint32_t target, const DkBlendState &s) {
         words[0] = (1u << 29) | (6u << 16) | (0u << 13) | (0x781u + 8u * target); // increasing, 6 words, 3D subchannel
         words[1] = s.colorBlendOp;
         words[2] = blendFactorWord(s.srcColorBlendFactor);
@@ -4051,7 +4113,7 @@ namespace plume {
                 for (RenderBlend f : {b.srcBlend, b.dstBlend, b.srcBlendAlpha, b.dstBlendAlpha})
                     p->usesBlendConstant = p->usesBlendConstant || f == RenderBlend::BLEND_FACTOR || f == RenderBlend::INV_BLEND_FACTOR;
             }
-            blendWords(p->blendWords[i], i, s);
+            Deko3DBlendWords(p->blendWords[i], i, s);
         }
         for (uint32_t i = p->blendCount; i < 8; i++)
             dkColorWriteStateSetMask(&p->colorWrite, i, 0);
@@ -4276,6 +4338,7 @@ namespace plume {
                 fb->height = t->desc.height;
             }
         }
+        fb->mirrorsFirst = desc.mirrorsFirst && fb->colorCount == 2;
         return fb;
     }
 
@@ -4344,6 +4407,7 @@ namespace plume {
 
     bool Deko3DDeviceLost(RenderDevice *device) {
         Deko3DDevice *d = static_cast<Deko3DDevice *>(device);
+        checkQueue(d, "at a present");
         return d && d->queue && dkQueueIsInErrorState(d->queue);
     }
 };

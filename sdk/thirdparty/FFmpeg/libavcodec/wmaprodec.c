@@ -103,12 +103,16 @@
 #include "sinewin.h"
 #include "wma.h"
 #include "wma_common.h"
+#include "xmaframes.h"
 
 /** current decoder limitations */
 #define WMAPRO_MAX_CHANNELS    8                             ///< max number of handled channels
 #define MAX_SUBFRAMES  32                                    ///< max number of subframes per channel
 #define MAX_BANDS      29                                    ///< max number of scale factor bands
 #define MAX_FRAMESIZE  32768                                 ///< maximum compressed frame size
+#if MAX_BANDS != FF_XMAFRAMES_BANDS
+#error "the xmaframes state holds another number of scale factor bands"
+#endif
 #define XMA_MAX_STREAMS         8
 #define XMA_MAX_CHANNELS_STREAM 2
 #define XMA_MAX_CHANNELS        (XMA_MAX_STREAMS * XMA_MAX_CHANNELS_STREAM)
@@ -2088,29 +2092,20 @@ static av_cold int xmaframes_decode_end(AVCodecContext* avctx)
 }
 
 
-/**
- *@brief Decode a single WMA frame. Packet parsing is out of this decoders scope.
- *@param avctx codec context
- *@param data the output buffer
- *@param avpkt input packet. the data is preceeded by one byte that contains bit padding information
- *@return number of bytes that were read from the input buffer
- */
-static int xmaframes_decode_packet(AVCodecContext *avctx, void *data,
-                                   int *got_frame_ptr, AVPacket *avpkt)
+static int xmaframes_read_frame(AVCodecContext *avctx, const uint8_t *data, int size)
 {
     WMAProDecodeCtx *s = avctx->priv_data;
     GetBitContext* gb = &s->gb;
-    AVFrame *frame = data;
-    int ret, xma_frame_len = 0;
+    int xma_frame_len = 0;
     uint8_t padding_start, padding_end = 0;
 
-    if (avpkt->size < 3) {
-      av_log(avctx, AV_LOG_ERROR, "XMA Frame is to small, %d bytes\n", avpkt->size);
+    if (size < 3) {
+      av_log(avctx, AV_LOG_ERROR, "XMA Frame is to small, %d bytes\n", size);
       return AVERROR_INVALIDDATA;
     }
 
-    s->buf_bit_size = avpkt->size << 3;
-    init_get_bits(gb, avpkt->data, s->buf_bit_size);
+    s->buf_bit_size = size << 3;
+    init_get_bits(gb, data, s->buf_bit_size);
 
     /** get padding sizes from first byte */
     padding_start = get_bits(gb, 3);
@@ -2134,6 +2129,26 @@ static int xmaframes_decode_packet(AVCodecContext *avctx, void *data,
 
     save_bits(s, gb, xma_frame_len, 0);
 
+    return 0;
+}
+
+/**
+ *@brief Decode a single WMA frame. Packet parsing is out of this decoders scope.
+ *@param avctx codec context
+ *@param data the output buffer
+ *@param avpkt input packet. the data is preceeded by one byte that contains bit padding information
+ *@return number of bytes that were read from the input buffer
+ */
+static int xmaframes_decode_packet(AVCodecContext *avctx, void *data,
+                                   int *got_frame_ptr, AVPacket *avpkt)
+{
+    WMAProDecodeCtx *s = avctx->priv_data;
+    AVFrame *frame = data;
+    int ret;
+
+    if ((ret = xmaframes_read_frame(avctx, avpkt->data, avpkt->size)) < 0)
+        return ret;
+
     /** get output buffer */
     frame->nb_samples = s->samples_per_frame;
     if ((ret = ff_get_buffer(avctx, frame, 0)) < 0) {
@@ -2144,6 +2159,73 @@ static int xmaframes_decode_packet(AVCodecContext *avctx, void *data,
     decode_frame(s, data, got_frame_ptr);
 
     return avpkt->size;
+}
+
+void ff_xmaframes_state_reset(FFXmaFramesState *state)
+{
+    int c;
+
+    memset(state, 0, sizeof(*state));
+    for (c = 0; c < FF_XMAFRAMES_CHANNELS; c++)
+        state->channel[c].prev_block_len = FF_XMAFRAMES_SAMPLES;
+}
+
+static void xmaframes_load_state(WMAProDecodeCtx *s, const FFXmaFramesState *state)
+{
+    int c;
+
+    for (c = 0; c < s->nb_channels; c++) {
+        const FFXmaFramesChannel *from = &state->channel[c];
+        WMAProChannelCtx *to = &s->channel[c];
+
+        memcpy(to->out, from->overlap, sizeof(from->overlap));
+        memcpy(to->saved_scale_factors, from->saved_scale_factors, sizeof(from->saved_scale_factors));
+        to->max_scale_factor  = from->max_scale_factor;
+        to->quant_step        = from->quant_step;
+        to->num_vec_coeffs    = from->num_vec_coeffs;
+        to->prev_block_len    = from->prev_block_len;
+        to->scale_factor_step = from->scale_factor_step;
+        to->scale_factor_idx  = from->scale_factor_idx;
+        to->table_idx         = from->table_idx;
+    }
+}
+
+static void xmaframes_store_state(const WMAProDecodeCtx *s, FFXmaFramesState *state)
+{
+    int c;
+
+    for (c = 0; c < s->nb_channels; c++) {
+        const WMAProChannelCtx *from = &s->channel[c];
+        FFXmaFramesChannel *to = &state->channel[c];
+
+        memcpy(to->overlap, from->out, sizeof(to->overlap));
+        memcpy(to->saved_scale_factors, from->saved_scale_factors, sizeof(to->saved_scale_factors));
+        to->max_scale_factor  = from->max_scale_factor;
+        to->quant_step        = from->quant_step;
+        to->num_vec_coeffs    = from->num_vec_coeffs;
+        to->prev_block_len    = from->prev_block_len;
+        to->scale_factor_step = from->scale_factor_step;
+        to->scale_factor_idx  = from->scale_factor_idx;
+        to->table_idx         = from->table_idx;
+    }
+}
+
+int ff_xmaframes_decode(AVCodecContext *avctx, FFXmaFramesState *state,
+                        const uint8_t *data, int size, float *const *planes)
+{
+    WMAProDecodeCtx *s = avctx->priv_data;
+    AVFrame frame = { .extended_data = (uint8_t **)planes };
+    int got_frame = 0;
+    int ret;
+
+    if ((ret = xmaframes_read_frame(avctx, data, size)) < 0)
+        return ret;
+
+    xmaframes_load_state(s, state);
+    decode_frame(s, &frame, &got_frame);
+    xmaframes_store_state(s, state);
+
+    return got_frame;
 }
 
 /**

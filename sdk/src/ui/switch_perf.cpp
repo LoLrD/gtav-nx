@@ -43,6 +43,7 @@
 #include <rex/thread/semaphore_word.h>
 #include <rex/perf/report_interval.h>  // port 792
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cinttypes>
 #include <cstdio>
@@ -58,12 +59,16 @@
 
 // banjo-nx (2026-10-27): the system core (core/threading_switch.cpp; its header clashes with switch.h).
 extern "C" int RexSwitchSystemCore(void);
+extern "C" void RexAppFrameCounters(uint32_t out[4]);
+extern "C" __attribute__((weak)) void RexAppFrameCounters(uint32_t*) {}
 extern "C" int RexSwitchApplyNamedPriority(unsigned handle, const char* name);  // blur-nx: switch_thread_priorities
 extern "C" int RexSwitchSystemCoreMode(void);
 extern "C" unsigned RexSwitchAppCoreMask(void);
 extern "C" unsigned RexSwitchProcessCoreMask(void);
 extern "C" unsigned RexSwitchSystemCoreThread(void);  // port 758
 extern "C" void RexSwitchForgetSystemCoreThread(unsigned handle);
+extern "C" bool RexSwitchWaitIfEqual(volatile uint32_t* word, uint32_t value, int64_t ns);
+extern "C" void RexSwitchWakeAddress(volatile uint32_t* word, int32_t count);
 extern "C" bool RexSwitchCoreIdleSample(int core, unsigned long long* idle_ticks, unsigned long long* at_ticks);
 #include "rex/ui/switch_saltynx.h"
 #include "rex/ui/switch_sysclk.h"
@@ -116,6 +121,8 @@ constexpr u64 kSecondNs = 1000000000ULL;      // tick for the console overlays
 
 /* internal resolution published to the overlays. The game sets it when choosing the video mode. */
 std::atomic<uint32_t> g_resolution{(1280u << 16) | 720u};
+std::atomic<u64> g_shown{0};
+std::atomic<bool> g_shown_apart{false};
 constexpr u64 kPassiveIntervalNs = 100000000ULL;  // 100 ms, without pausing threads
 // Next to the rexglue logs (in <NRO folder>/logs/rex/) or directly in <NRO
 // folder>/ (NFSMW-NX style).
@@ -211,6 +218,7 @@ struct Sample {
   u8 ea_class;
   u64 tick;  // when it was taken (armGetSystemTick), to separate those from long frames
   u64 ea;
+  u32 lost_ticks;
 };
 
 // ssasr-nx (2026-11-27, loads batch M1: L30, the mirror-window census, with L28's L1 sets, L48's heap placement and
@@ -220,6 +228,46 @@ struct Sample {
 // view the game thread's loads go to says whether that is worth anything. So each sample at a load or store decodes the
 // instruction (A64's load/store class) and works out its address from the paused thread's registers.
 bool g_addr_census = false;
+
+constexpr size_t kFrameThreads = 48;
+constexpr size_t kFrameRows = 1024;
+constexpr u32 kNoIdle = UINT32_MAX;
+struct FrameRow {
+  u64 end;
+  u32 ticks;
+  u32 thread[kFrameThreads];
+  u32 taken;
+  u32 app[4];
+};
+struct FrameColumn {
+  u32 handle = 0;
+  char name[32]{};
+  u64 ticks = 0;
+};
+struct FrameLog {
+  bool on = false;
+  FrameColumn columns[kFrameThreads];
+  std::atomic<u32> column_count{0};
+  u64 taken = 0;
+  std::atomic<u64> rows{0};
+  u64 written = 0;
+} g_frame_log;
+FrameRow g_frame_rows[kFrameRows];
+std::atomic<u32> g_frame_idle[kFrameRows][4];
+volatile u32 g_frame_ended = 0;
+Thread g_idle_threads[4];
+Mutex g_frame_mutex;
+Mutex g_report_mutex;
+
+struct PreemptionCensus {
+  bool on = false;
+  u32 handle = 0;
+  u64 own = 0;
+  u64 at = 0;
+  u64 paused = 0;
+  std::atomic<u64> taken{0};
+  bool in_code = false;
+} g_preemption;
 enum : u8 { kAccNone = 0, kAccLoad = 1, kAccStore = 2, kAccPrefetch = 3 };
 constexpr unsigned kAddrClasses = 12;
 const char* const kAddrClassNames[kAddrClasses] = {
@@ -557,6 +605,119 @@ bool AfterSvc(u64 pc) {
          (InText(pc + 4) && is_svc(*reinterpret_cast<const u32*>(pc)));
 }
 
+u64 ThreadTicks(u32 handle) {
+  u64 ticks = 0;
+  return R_SUCCEEDED(svcGetInfo(&ticks, InfoType_ThreadTickCount, handle, UINT64_MAX)) ? ticks : 0;
+}
+
+void NotePreemption(u32 handle, u64 at, u64 own, u64 resumed, bool in_code, Sample& out) {
+  PreemptionCensus& p = g_preemption;
+  const u64 elapsed = at - p.at - p.paused, ran = own - p.own;
+  if (p.handle == handle && p.in_code && in_code && elapsed > ran && elapsed < armGetSystemTickFreq() / 50) {
+    out.lost_ticks = u32(elapsed - ran);
+    p.taken.fetch_add(out.lost_ticks, std::memory_order_relaxed);
+  }
+  p.handle = handle;
+  p.own = own;
+  p.at = at;
+  p.paused = resumed - at;
+  p.in_code = in_code;
+}
+
+void IdleMain(void* arg) {
+  const size_t core = reinterpret_cast<uintptr_t>(arg);
+  u64 last = 0;
+  u32 seen = __atomic_load_n(&g_frame_ended, __ATOMIC_ACQUIRE);
+  while (true) {
+    RexSwitchWaitIfEqual(&g_frame_ended, seen, -1);
+    const u32 now = __atomic_load_n(&g_frame_ended, __ATOMIC_ACQUIRE);
+    if (now == seen) continue;
+    u64 idle = 0;
+    if (R_FAILED(svcGetInfo(&idle, InfoType_IdleTickCount, INVALID_HANDLE, UINT64_MAX))) return;
+    if (last && now == seen + 1) g_frame_idle[(now - 1) % kFrameRows][core].store(u32(idle - last), std::memory_order_relaxed);
+    last = idle;
+    seen = now;
+  }
+}
+
+void StartFrameLog() {
+  for (auto& row : g_frame_idle)
+    for (auto& idle : row) idle.store(kNoIdle, std::memory_order_relaxed);
+  for (int core = 0; core < 4; ++core) {
+    if (!(RexSwitchProcessCoreMask() >> core & 1)) continue;
+    if (R_SUCCEEDED(__real_threadCreate(&g_idle_threads[core], IdleMain, reinterpret_cast<void*>(uintptr_t(core)), nullptr, 0x4000,
+                                        0x2A, core)))
+      threadStart(&g_idle_threads[core]);
+  }
+}
+
+void ChooseFrameColumns(const std::vector<size_t>& order) {
+  mutexLock(&g_frame_mutex);
+  size_t n = 0;
+  for (size_t i : order) {
+    const Slot& s = g_slots[i];
+    const u32 h = s.handle.load();
+    if (!h || s.cpu < 0.05 || n == kFrameThreads) continue;
+    FrameColumn& c = g_frame_log.columns[n++];
+    c.handle = h;
+    std::memcpy(c.name, s.name, sizeof(c.name));
+    c.ticks = ThreadTicks(h);
+  }
+  g_frame_log.column_count.store(u32(n), std::memory_order_relaxed);
+  g_frame_log.written = g_frame_log.rows.load(std::memory_order_relaxed) + 1;
+  mutexUnlock(&g_frame_mutex);
+}
+
+void WriteFrameLog(u64 tick_freq) {
+  mutexLock(&g_frame_mutex);
+  const u64 last = g_frame_log.rows.load(std::memory_order_relaxed);
+  const u64 first = std::max(g_frame_log.written, last > kFrameRows ? last - kFrameRows : 0);
+  const size_t columns = g_frame_log.column_count.load(std::memory_order_relaxed);
+  std::vector<FrameRow> rows;
+  std::vector<std::array<u32, 4>> idle;
+  for (u64 i = first; i < last; ++i) {
+    rows.push_back(g_frame_rows[i % kFrameRows]);
+    auto& cores = idle.emplace_back();
+    for (size_t k = 0; k < 4; ++k) cores[k] = g_frame_idle[i % kFrameRows][k].load(std::memory_order_relaxed);
+  }
+  mutexUnlock(&g_frame_mutex);
+  if (rows.empty() || !columns) return;
+  const auto ms = [&](u64 ticks) { return double(ticks) * 1000.0 / double(tick_freq); };
+  std::vector<bool> keep(rows.size());
+  u64 centre[2]{};
+  for (int pass = 0; pass < 2; ++pass) {
+    double worst = 0.0;
+    size_t from = 0, at = rows.size();
+    for (size_t to = 0; to < rows.size(); ++to) {
+      while (rows[to].end - rows[from].end > tick_freq) ++from;
+      if (rows[to].end - rows[0].end < tick_freq) continue;
+      if (pass == 1 && std::max(rows[to].end, centre[0]) - std::min(rows[to].end, centre[0]) < tick_freq) continue;
+      const double mean = ms(rows[to].end - rows[from].end) / double(std::max<size_t>(to - from, 1));
+      if (mean > worst) worst = mean, at = to;
+    }
+    if (at == rows.size()) break;
+    centre[pass] = rows[at].end;
+    for (size_t i = 0; i < rows.size(); ++i)
+      if (rows[i].end + 5 * tick_freq / 4 > rows[at].end && rows[i].end < rows[at].end + tick_freq / 4) keep[i] = true;
+  }
+  const std::string path = std::string(RexSwitchLogDir()) + "rex_frames.log";
+  FILE* f = std::fopen(path.c_str(), "a");
+  if (!f) return;
+  std::fprintf(f, "\ncolumns end_ms frame");
+  for (size_t c = 0; c < columns; ++c) std::fprintf(f, " \"%s\"", g_frame_log.columns[c].name);
+  std::fprintf(f, " idle0 idle1 idle2 idle3 taken app: sounds xma_contexts xma_us bodies\n");
+  for (size_t i = 0; i < rows.size(); ++i) {
+    if (!keep[i]) continue;
+    const FrameRow& r = rows[i];
+    std::fprintf(f, "%.1f %.1f", ms(r.end), ms(r.ticks));
+    for (size_t c = 0; c < columns; ++c) std::fprintf(f, " %.2f", ms(r.thread[c]));
+    std::fprintf(f, " |");
+    for (u32 cores : idle[i]) std::fprintf(f, " %.2f", cores == kNoIdle ? -1.0 : ms(cores));
+    std::fprintf(f, " | %.2f | %u %u %u %u\n", ms(r.taken), r.app[0], r.app[1], r.app[2], r.app[3]);
+  }
+  std::fclose(f);
+}
+
 struct Count {
   u64 addr;
   u32 n;
@@ -869,6 +1030,10 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
   }
   std::sort(order.begin(), order.end(),
             [](size_t a, size_t b) { return g_slots[a].cpu > g_slots[b].cpu; });
+  if (g_frame_log.on) {
+    WriteFrameLog(tick_freq);
+    ChooseFrameColumns(order);
+  }
 
   FILE* f = g_write_reports ? std::fopen(ReportPath().c_str(), "a") : nullptr;  // banjo-nx (port 230)
   if (!f) {
@@ -1103,6 +1268,20 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
   std::sort(samples.begin(), samples.end(),
             [](const Sample& a, const Sample& b) { return a.slot < b.slot; });
 
+  const auto print_lost = [&](const char* title, const auto& counted) {
+    double total = 0.0;
+    size_t n = 0;
+    for (const Sample& m : samples) {
+      if (!counted(m)) continue;
+      ++n;
+      total += double(m.lost_ticks) * 1000.0 / double(tick_freq);
+    }
+    if (!n) return;
+    std::fprintf(f, "== %s: %.0f ms taken from the sampled thread inside its code (%zu samples), the sampler's pauses left out ==\n",
+                 title, total, n);
+  };
+  if (g_preemption.on) print_lost("preemption", [](const Sample&) { return true; });
+
   // What each thread was doing during the long frames of this interval.
   {
     const u32 nt = std::min<u32>(g_num_hitches.exchange(0), kMaxHitches);
@@ -1118,6 +1297,7 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
         return it != v.begin() && t <= (it - 1)->end;
       };
       std::fprintf(f, "\n== during the hitches: %u frames over gtav_stacks_hitch_ms (%.0f ms in total) ==\n", nt, ms_total);
+      if (g_preemption.on) print_lost("preemption during the hitches", [&](const Sample& m) { return inside(m.tick); });
       for (size_t i : order) {
         std::vector<u64> pcs;
         std::vector<const Sample*> all;
@@ -1341,7 +1521,7 @@ struct TicOverlay {
 
   void Boot(u64 now) {
     tic = now;
-    presented = CounterRead(0);
+    presented = g_shown.load(std::memory_order_relaxed);
     // Publish what is known right away: the resolution is valid from the first instant (g_resolution
     // starts at 1280x720 and the game corrects it when choosing the video mode), so the overlay's RES
     // row can show up even before the first frame.
@@ -1356,7 +1536,7 @@ struct TicOverlay {
       return;
     }
     const double seconds = double(now - tic) / double(freq);
-    const u64 presented_now = CounterRead(0);
+    const u64 presented_now = g_shown.load(std::memory_order_relaxed);
     const double fps = seconds > 0.0 ? double(presented_now - presented) / seconds : 0.0;
     media[pos] = fps;
     pos = (pos + 1) % 10;
@@ -1585,6 +1765,18 @@ void ProfilerMain(void*) {
     if (ms >= 1 && ms <= 100) sample_interval_ns = u64(ms) * 1000000ULL;
   }
   const std::string sample_thread = rex::cvar::GetFlagByName("switch_profile_stacks_thread");
+  {
+    const std::string value = rex::cvar::GetFlagByName("switch_profile_preemption");
+    g_preemption.on = sample_stacks && !sample_thread.empty() && (value == "true" || value == "1");
+  }
+  {
+    const std::string value = rex::cvar::GetFlagByName("switch_frame_log");
+    g_frame_log.on = value == "true" || value == "1";
+    if (g_frame_log.on) {
+      std::remove((std::string(RexSwitchLogDir()) + "rex_frames.log").c_str());
+      StartFrameLog();
+    }
+  }
 
   u64 counters_last[kCounterCount]{};
   for (unsigned i = 0; i < kCounterCount; ++i) {
@@ -1644,6 +1836,7 @@ void ProfilerMain(void*) {
       if (R_FAILED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
         break;
       }
+      const u64 paused_at = armGetSystemTick(), own = g_preemption.on ? ThreadTicks(h) : 0;
       ThreadContext ctx;
       const Result rc = svcGetThreadContext3(&ctx, h);
       if (R_SUCCEEDED(rc)) {  // sasrt-nx (2026-11-09; port 58): the stack's depth at this sample (top: the mapping's end)
@@ -1692,6 +1885,10 @@ void ProfilerMain(void*) {
         }
       }
       svcSetThreadActivity(h, ThreadActivity_Runnable);
+      if (g_preemption.on && R_SUCCEEDED(rc) && g_sample_count < kMaxSamples) {
+        Sample& taken = g_samples[g_sample_count - 1];
+        NotePreemption(h, paused_at, own, armGetSystemTick(), !AfterSvc(taken.pc), taken);
+      }
       break;
     }
 
@@ -1714,7 +1911,9 @@ void ProfilerMain(void*) {
                          R_SUCCEEDED(svcGetThreadCoreMask(&report_core, &report_mask, CUR_THREAD_HANDLE)) &&
                          R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, system_core, 1ull << system_core));
       svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
+      mutexLock(&g_report_mutex);
       Report(now - report_start, tick_freq, counters_last, kModes[mode_index].name);
+      mutexUnlock(&g_report_mutex);
       if (moved) svcSetThreadCoreMask(CUR_THREAD_HANDLE, report_core, report_mask);
       svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2A);
       if (g_ab_active.load(std::memory_order_relaxed)) {
@@ -2233,12 +2432,39 @@ bool RexSwitchPerfStacksActive(void) {
   return g_stacks_active.load(std::memory_order_relaxed);
 }
 
+void RexSwitchPerfStopReports(void) { mutexLock(&g_report_mutex); }
+
 // A long frame, in armGetSystemTick ticks (see WindowHitch).
 void RexSwitchPerfHitch(u64 start, u64 end) {
   const u32 i = g_num_hitches.fetch_add(1);
   if (i < kMaxHitches) {
     g_hitches[i] = {start, end};
   }
+}
+
+void RexSwitchPerfFrame(u64 start, u64 end) {
+  if (!g_frame_log.on || !mutexTryLock(&g_frame_mutex)) return;
+  const u64 at = g_frame_log.rows.load(std::memory_order_relaxed);
+  FrameRow& r = g_frame_rows[at % kFrameRows];
+  r = {};
+  r.end = end;
+  r.ticks = u32(end - start);
+  const size_t columns = g_frame_log.column_count.load(std::memory_order_relaxed);
+  for (size_t c = 0; c < columns; ++c) {
+    FrameColumn& column = g_frame_log.columns[c];
+    const u64 ticks = ThreadTicks(column.handle);
+    r.thread[c] = u32(ticks > column.ticks ? ticks - column.ticks : 0);
+    column.ticks = ticks;
+  }
+  const u64 taken = g_preemption.taken.load(std::memory_order_relaxed);
+  r.taken = u32(taken - g_frame_log.taken);
+  g_frame_log.taken = taken;
+  RexAppFrameCounters(r.app);
+  for (auto& idle : g_frame_idle[at % kFrameRows]) idle.store(kNoIdle, std::memory_order_relaxed);
+  g_frame_log.rows.store(at + 1, std::memory_order_relaxed);
+  mutexUnlock(&g_frame_mutex);
+  __atomic_store_n(&g_frame_ended, u32(at + 1), __ATOMIC_RELEASE);
+  RexSwitchWakeAddress(&g_frame_ended, -1);
 }
 
 void RexSwitchPerfExclusiveCore(int core) {
@@ -2260,16 +2486,23 @@ void RexSwitchPerfIntervalSwap(unsigned vblanks) {
   g_interval_swap.store(vblanks, std::memory_order_relaxed);
 }
 
+void RexSwitchPerfShownApart(bool apart) { g_shown_apart.store(apart, std::memory_order_relaxed); }
+
+void RexSwitchPerfShown() {
+  g_shown.fetch_add(1, std::memory_order_relaxed);
+  // The console overlay clears the "alive" mark and the resolution mark and
+  // only waits 100 ms, so it has to be answered on every frame, not once per second. It is writing a
+  // few bytes to shared memory.
+  const uint32_t res = g_resolution.load(std::memory_order_relaxed);
+  rex::ui::switch_saltynx::Beat(res >> 16, res & 0xFFFF);
+}
+
 void RexSwitchPerfCount(unsigned id) {
   if (id < kCounterCount) {
     CounterOf(id).fetch_add(1, std::memory_order_relaxed);
   }
-  if (id == 0) {
-    // Counter 0 is presents. The console overlay clears the "alive" mark and the resolution mark and
-    // only waits 100 ms, so it has to be answered on every frame, not once per second. It is writing a
-    // few bytes to shared memory.
-    const uint32_t res = g_resolution.load(std::memory_order_relaxed);
-    rex::ui::switch_saltynx::Beat(res >> 16, res & 0xFFFF);
+  if (id == 0 && !g_shown_apart.load(std::memory_order_relaxed)) {
+    RexSwitchPerfShown();
   }
 }
 

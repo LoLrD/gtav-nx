@@ -15,12 +15,21 @@ if pgrep -x gtav > /dev/null; then
   echo "a game copy is already running" >&2
   exit 1
 fi
+python3 "$ROOT/tools/mac/mac_memory.py" library "$BUILD/librexruntime.dylib"
 mkdir -p "$RUN"
 rm -f "$RUN/$NAME.log"
 cd "$BUILD"
 export DYLD_LIBRARY_PATH="$BUILD/vulkan/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 export VK_DRIVER_FILES="$BUILD/vulkan/share/vulkan/icd.d/MoltenVK_icd.json"
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+if [ "${SWITCH_SETTINGS:-1}" = 1 ]; then
+  while IFS= read -r -d '' setting; do
+    export "$setting"
+  done < <(python3 "$ROOT/tools/mac/switch_env.py")
+fi
+ROUGH=""
+if heavy_other_runs; then ROUGH=1; fi
+BEFORE="$(python3 "$ROOT/tools/mac/mac_memory.py" without_owner)"
 ./gtav "--log_file=$RUN/$NAME.log" --audio_mute=true --headless=true --fullscreen=false \
   "--window_hidden=${WINDOW_HIDDEN:-true}" "--game_data_root=$DATA/game" \
   "--update_data_root=$DATA/update" "--user_data_root=$DATA/user" --log_file_writer=false \
@@ -39,3 +48,14 @@ else
   wait "$PID" && echo "exited by itself with code 0" || echo "exited by itself with code $?"
 fi
 tail -n 25 "$RUN/$NAME.log" 2> /dev/null || true
+for pause in 5 10 10 10; do
+  sleep "$pause"
+  AFTER="$(python3 "$ROOT/tools/mac/mac_memory.py" without_owner)"
+  LEFT=$((AFTER - BEFORE))
+  if heavy_other_runs; then ROUGH=1; fi
+  if [ -n "$ROUGH" ] || [ "$LEFT" -le "${LEFT_MAX_MB:-200}" ]; then break; fi
+done
+printf 'memory without an owner after the run: %+d MB (%d before, %d after)%s\n' "$LEFT" "$BEFORE" "$AFTER" "${ROUGH:+, rough: a build ran beside it}"
+if [ -z "$ROUGH" ] && [ "$LEFT" -gt "${LEFT_MAX_MB:-200}" ]; then
+  echo "!!!!!!!!!! THE RUN LEFT $LEFT MB OF MEMORY TAKEN: start no more games, tell the managing session !!!!!!!!!!" >&2
+fi

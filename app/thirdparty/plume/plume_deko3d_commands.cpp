@@ -101,7 +101,7 @@ namespace plume {
     }
 
     // The queue's state (a memory read, no ioctl): the channel's report when it is in error.
-    static void checkQueue(Deko3DDevice *device, const char *where) {
+    void checkQueue(Deko3DDevice *device, const char *where) {
         g_faultDevice.store(device, std::memory_order_relaxed);
         if (!device || !device->queue || !dkQueueIsInErrorState(device->queue))
             return;
@@ -257,6 +257,7 @@ namespace plume {
 
         graphicsPipeline = nullptr;
         computePipeline = nullptr;
+        mirroring = false;
         boundTargetsSerial = 0;  // sasrt-nx (2026-11-08, sameTargetsKept)
         workSinceFragmentWait = true;  // sasrt-nx (2026-11-08, leanBarrierSkip)
         discardNextDraw = false;
@@ -341,6 +342,12 @@ namespace plume {
         return device->descriptorEpoch.load(std::memory_order_relaxed) ^ (device->codeEpoch.load(std::memory_order_relaxed) << 40);
     }
 
+    static void writeMrtEnable(DkCmdBuf cmd, bool on) {
+        constexpr uint32_t kSetCtMrtEnable = 0x0FACu / 4;
+        const uint32_t words[2] = {(1u << 29) | (1u << 16) | kSetCtMrtEnable, on ? 1u : 0u};
+        dkCmdBufReplayCmds(cmd, words, 2);
+    }
+
     void Deko3DCommandList::end() {
         // sasrt-nx (2026-10-21): the next list may read the depth target still bound here.
         // renut-ultimate (2026-11-08, depthResolveLazy): then it is decompressed there, when it moves to a read layout.
@@ -352,6 +359,8 @@ namespace plume {
         else
             resolveBoundDepth(false);
         flushBarriers();
+        if (mirroring)
+            writeMrtEnable(cmd, true);
         list = dkCmdBufFinishList(cmd);
         // banjo-nx (2026-11-21, cachedCommands): every word the list wrote, to memory before any submission reads it.
         if (cachedList) {
@@ -1246,11 +1255,13 @@ namespace plume {
                 dkCmdBufBindRasterizerState(cmd, &p->rasterizer);
             if (changed(1))
                 dkCmdBufBindMultisampleState(cmd, &p->multisample);
-            if (changed(2))
+            if (mirroring)
+                bindMirroredBlend(p);
+            if (!mirroring && changed(2))
                 dkCmdBufBindColorState(cmd, &p->color);
-            if (changed(3))
+            if (!mirroring && changed(3))
                 dkCmdBufBindColorWriteState(cmd, &p->colorWrite);
-            if (p->blendCount && changed(4)) {
+            if (!mirroring && p->blendCount && changed(4)) {
                 dkCmdBufBindBlendStates(cmd, 0, p->blend, p->blendCount);
                 // deko3d 0.5.0's FuncAlphaDst (see blendWords): the six registers of each target again.
                 // dmc_devil-nx (Deko3DOptions::blendWordsNeeded): only the targets whose FuncAlphaDst deko3d got wrong.
@@ -1738,6 +1749,46 @@ namespace plume {
             }
         }
         boundTargetsSerial = f->serial;
+        if (f->mirrorsFirst != mirroring)
+            setMirroring(f->mirrorsFirst);
+    }
+
+    void Deko3DCommandList::setMirroring(bool on) {
+        writeMrtEnable(cmd, !on);
+        mirroring = on;
+        boundGroups[2] = boundGroups[3] = boundGroups[4] = 0;
+        boundStateHash = 0;
+        if (const Deko3DGraphicsPipeline *p = graphicsPipeline) {
+            graphicsPipeline = nullptr;
+            setPipeline(p);
+        }
+    }
+
+    void Deko3DCommandList::bindMirroredBlend(const Deko3DGraphicsPipeline *p) {
+        if (p->blendCount == 0) {
+            dkCmdBufBindColorState(cmd, &p->color);
+            dkCmdBufBindColorWriteState(cmd, &p->colorWrite);
+            return;
+        }
+        constexpr uint32_t kRgb = 7;
+        const DkBlendState &first = p->blend[0];
+        const bool adds = first.dstColorBlendFactor == DkBlendFactor_One;
+        DkBlendState blend[2] = {first, first};
+        blend[1].alphaBlendOp = DkBlendOp_Add;
+        blend[1].srcAlphaBlendFactor = adds ? DkBlendFactor_Zero : DkBlendFactor_One;
+        blend[1].dstAlphaBlendFactor = adds ? DkBlendFactor_One : DkBlendFactor_InvSrcAlpha;
+        DkColorState color = p->color;
+        dkColorStateSetBlendEnable(&color, 1, true);
+        DkColorWriteState write = p->colorWrite;
+        dkColorWriteStateSetMask(&write, 1, (write.masks & kRgb) == kRgb ? DkColorMask_RGBA : 0);
+        dkCmdBufBindColorState(cmd, &color);
+        dkCmdBufBindColorWriteState(cmd, &write);
+        dkCmdBufBindBlendStates(cmd, 0, blend, 2);
+        for (uint32_t i = 0; i < 2; i++) {
+            uint32_t words[7];
+            Deko3DBlendWords(words, i, blend[i]);
+            dkCmdBufReplayCmds(cmd, words, 7);
+        }
     }
 
     void Deko3DCommandList::setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) {

@@ -26,6 +26,7 @@ extern "C" void RexSwitchPerfCount(unsigned id);
 // "during the hitches" section (sdk/src/ui/switch_perf.cpp; only Mass Effect's native renderer reported them before; a
 // stub on the PC).
 extern "C" void RexSwitchPerfHitch(uint64_t start, uint64_t end);
+extern "C" void RexSwitchPerfFrame(uint64_t start, uint64_t end);
 REXCVAR_DEFINE_INT32(gtav_stacks_hitch_ms, 45, "GTAV/Renut",
                      "With the stack profile (switch_profile_stacks): a game frame longer than this many ms goes to its "
                      "\"during the hitches\" section, every thread's samples in it. Read at the first frame")
@@ -39,6 +40,7 @@ static inline uint64_t ReadSystemTick() {
 #endif
 
 #include "profiler/profiler.h"                      // the on-screen profiler's GPU, present and render thread rows
+#include "renut_engine/display_sync.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // the [renut] report and its in-run A/B
 
 // Port 258 (sasrt-nx's sync note, 2026-11-22): a weak empty one, so a port with its own RenderDoc file (no
@@ -200,6 +202,7 @@ void OnGameFrame() {
     if (s.last_frame_tick != 0 && ms > hitch_ms) {
       RexSwitchPerfHitch(s.last_frame_tick, now_tick);
     }
+    if (s.last_frame_tick != 0) RexSwitchPerfFrame(s.last_frame_tick, now_tick);
 #endif
     Snapshot& snap = s.snap;
     if (snap.history_count < Snapshot::kHistory) {
@@ -274,6 +277,7 @@ void OnGameFrame() {
 
 void OnGpuFrame(double ms) {
   banjo::renut_gpu::StatsGpuFrame(ms);
+  banjo::display_sync::NoteGpuFrame(ms);
   banjo::profiler::SetGpuFrameMs(ms);  // the profiler window's "GPU Frame" (package 27: nobody fed it before)
   State& s = S();
   std::lock_guard lock(s.mutex);

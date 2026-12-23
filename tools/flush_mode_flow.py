@@ -69,6 +69,7 @@ import re
 import struct
 import sys
 
+import codegen_memo
 import file_pool
 
 ENABLE = 'ctx.fpscr.enableFlushMode();'
@@ -417,6 +418,8 @@ def main():
         if item[1] is None:
             return parse_file(item[0])
         f, name, has_mode, what, entry_mode, values = item
+        if f not in texts:
+            parse_file(f)
         if what == 'proven':
             return prove_file(f, name)
         flow = state[(f, name, has_mode)]
@@ -441,15 +444,21 @@ def main():
                 line = lines[first + k]
                 lines[first + k] = line[:len(line) - len(line.lstrip())] + macro
         new = '\n'.join(lines)
-        if new != originals[f] and not a.check:
-            open(os.path.join(a.gen, f), 'w', encoding='utf-8', newline='\n').write(new)
-        return out, new != originals[f]
+        return out, codegen_memo.packed(new) if new != originals[f] else None
 
     def values_of(calls):
         return None if summaries is None else tuple(summaries.get(c, UNKNOWN) for c in calls)
 
     file_index = {f: k for k, f in enumerate(files)}
     shards = file_pool.Shards(evaluate, lambda item: file_index[item[0]]).__enter__()
+    memo = codegen_memo.Memo('modes', a.redo, bool(a.image))
+    text_of = dict(zip(files, codegen_memo.file_digests([os.path.join(a.gen, f) for f in files]))) if memo.path else {}
+
+    def shared(items):
+        items = list(items)
+        if not memo.path:
+            return shards.map(items)
+        return memo.map(shards.map, [(text_of[item[0]], codegen_memo.frozen(item)) for item in items], items)
 
     # Pass 1: every function. Those with flush-mode statements keep their body for the dataflow; the others only
     # what a "keeps" summary needs: whether anything but direct calls could change the mode, and whom they call.
@@ -460,7 +469,7 @@ def main():
     built = set()    # addresses a function builds in code: a `lis` constant with an immediate of the same function
     defined = set()
     already = 0
-    for f, (file_already, file_built, records) in zip(files, shards.map((f, None) for f in files)):
+    for f, (file_already, file_built, records) in zip(files, shared((f, None) for f in files)):
         already += file_already
         built |= file_built
         for name, first, has_mode, other_reset, callees, flow in records:
@@ -502,7 +511,7 @@ def main():
                 key = exit_key(name)
                 if key not in exits:
                     batch = [key] + [later for later in map(exit_key, order[k + 1:k + 512]) if later not in exits]
-                    exits.update(zip(batch, shards.map(batch)))
+                    exits.update(zip(batch, shared(batch)))
                 exit_state = exits[key]
                 if exit_state != summaries.get(name, UNKNOWN):
                     summaries[name] = exit_state
@@ -533,7 +542,7 @@ def main():
                     batch.append((f, name, has_mode, 'sites', entry.get(name, UNKNOWN), values_of(flow[1])))
                 else:
                     sites_of[name] = [(c, UNKNOWN) for c in all_callees[name]]
-            for item, sites in zip(batch, shards.map(batch)):
+            for item, sites in zip(batch, shared(batch)):
                 sites_of[item[1]] = sites
             seen = {}
             for name, sites in sites_of.items():
@@ -556,8 +565,13 @@ def main():
     for name, (f, first, flow) in with_mode.items():
         wanted[f].append((name, first, entry.get(name, UNKNOWN), values_of(flow[1])))
     written = 0
-    for f, (results, differs) in zip(files, shards.map((f, wanted[f], True, 'proven', None, None) for f in files)):
-        written += differs
+    proofs = shared((f, wanted[f], True, 'proven', None, None) for f in files)
+    memo.save()
+    texts_now = [(os.path.join(a.gen, f), text) for f, (_, text) in zip(files, proofs) if text is not None]
+    if not a.check:
+        codegen_memo.write_packed(texts_now)
+    for f, (results, text) in zip(files, proofs):
+        written += text is not None
         for (name, _, _, _), (checks, ok, proven) in zip(wanted[f], results):
             if not checks:
                 continue
