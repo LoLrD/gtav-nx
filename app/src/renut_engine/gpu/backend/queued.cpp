@@ -5315,7 +5315,9 @@ void FlushHeldClears() {
         if (!joined) {
           if (!strip_joins_key)
             break;
-          if (!RectsApart(h.args[i]->rect, h.args[k]->rect) && !h.range[i].Apart(h.range[k]))
+          const bool same_targets = std::memcmp(h.args[i]->resolve_targets, h.args[k]->resolve_targets,
+                                                sizeof(h.args[i]->resolve_targets)) == 0;
+          if (!h.range[i].Apart(h.range[k]) && !(same_targets && RectsApart(h.args[i]->rect, h.args[k]->rect)))
             break;
         }
       }
