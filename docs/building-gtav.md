@@ -64,6 +64,9 @@ version often brings a new profile of which code the game runs most; then the wh
 hour. Copy the two files from `out/sd/switch/gtav-nx/` to the SD card again, **both together**; the `data` folder stays as
 it is.
 
+If you built version 0.2.0 with the two `docker` commands of its guide, the one command starts afresh and does not use what
+they left. Delete `app/out`, `app/generated` and `out/docker` in the repository's folder to get about 6 GB back.
+
 ### Free the disk space again
 
 What the build keeps for the next time (about 10 GB, or 25 GB when it unpacked your discs) is inside Docker. If you do
