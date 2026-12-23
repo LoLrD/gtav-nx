@@ -258,6 +258,7 @@ int ToPref(int row, const Cvars& c) {
     case 11:
       return NearestStep(int(kSubtitleScales.size()), c.subtitle_scale, [](int i) { return kSubtitleScales[size_t(i)]; });
     case kButtonsRow: return c.xbox_buttons;
+    case kFrameRateRow: return c.sixty_fps && c.frame_generation == 0;
   }
   return 0;
 }
@@ -281,6 +282,7 @@ void FromPref(int row, int value, Cvars& c) {
     case 10: c.radar_scale = kRadarScales[size_t(std::clamp(value, 0, int(kRadarScales.size()) - 1))]; break;
     case 11: c.subtitle_scale = kSubtitleScales[size_t(std::clamp(value, 0, int(kSubtitleScales.size()) - 1))]; break;
     case kButtonsRow: c.xbox_buttons = value != 0; break;
+    case kFrameRateRow: c.sixty_fps = value != 0; break;
   }
 }
 

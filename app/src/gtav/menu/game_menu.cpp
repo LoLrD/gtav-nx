@@ -47,6 +47,7 @@ REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_upscale_filter);
 REXCVAR_DECLARE(double, gtav_lod_scale);
 REXCVAR_DECLARE(bool, gtav_full_details);
+REXCVAR_DECLARE(bool, gtav_60_fps);
 REXCVAR_DECLARE(double, gtav_shadow_cascade_scale);
 REXCVAR_DECLARE(std::string, renut_aa_handheld);
 REXCVAR_DECLARE(std::string, renut_aa_docked);
@@ -102,6 +103,7 @@ constexpr uint32_t Joaat(std::string_view text, bool fold_case) {
 }
 
 constexpr uint32_t kRestoreControlsScreen = 24;
+constexpr uint32_t kGraphicsScreen = 132;
 #if REX_PLATFORM_SWITCH
 constexpr bool kGyroRows = true;
 #else
@@ -118,7 +120,7 @@ constexpr Label MakeLabel(std::string_view name, const char* english, const char
   return {Joaat(name, true), english, russian};
 }
 
-constexpr std::array<Label, 37> kLabels = {{
+constexpr std::array<Label, 40> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -143,6 +145,9 @@ constexpr std::array<Label, 37> kLabels = {{
     MakeLabel("GTAVNX_AA_2", "SMAA", "SMAA"),
     MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
     MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
+    MakeLabel("GTAVNX_FPS", "Frame rate", "Частота кадров"),
+    MakeLabel("GTAVNX_FPS_0", "30", "30"),
+    MakeLabel("GTAVNX_FPS_1", "60", "60"),
     MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)"),
     MakeLabel("GTAVNX_LSFG_0", "Off", "Выкл."),
     MakeLabel("GTAVNX_LSFG_1", "Performance", "Performance"),
@@ -212,6 +217,7 @@ Cvars ReadCvars() {
   c.radar_scale = REXCVAR_GET(gtav_radar_scale);
   c.subtitle_scale = REXCVAR_GET(gtav_subtitle_scale);
   c.frame_generation = REXCVAR_GET(gtav_frame_generation);
+  c.sixty_fps = REXCVAR_GET(gtav_60_fps);
 #if REX_PLATFORM_SWITCH
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
@@ -242,6 +248,8 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_subtitle_scale, c.subtitle_scale);
   REXCVAR_SET(gtav_frame_generation, c.frame_generation);
   settings::ApplyFrameGeneration();
+  REXCVAR_SET(gtav_60_fps, c.sixty_fps);
+  settings::ApplyFrameLimit();
 #if REX_PLATFORM_SWITCH
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
@@ -551,6 +559,44 @@ REX_HOOK_RAW(sub_822D0210) {
       screen == gtav::menu::kRestoreControlsScreen)
     gtav::menu::RestoreControlDefaults(base);
   __imp__sub_822D0210(ctx, base);
+}
+
+namespace {
+thread_local uint32_t t_row_preference = UINT32_MAX;
+}  // namespace
+
+REX_EXTERN(sub_822CFB18);
+REX_EXTERN(__imp__sub_822ADC48);
+REX_HOOK_RAW(sub_822ADC48) {
+  const uint32_t preference = ctx.r3.u32;
+  __imp__sub_822ADC48(ctx, base);
+  const auto& rows = gtav::menu::g_pref_index;
+  if (!gtav::menu::g_installed.load(std::memory_order_acquire) ||
+      (preference != rows[gtav::menu::kFrameGenerationRow] && preference != rows[gtav::menu::kFrameRateRow]))
+    return;
+  gtav::menu::SyncPreferences(base);
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = gtav::menu::kGraphicsScreen;
+  ctx.r4.u64 = 1;
+  sub_822CFB18(ctx, base);
+  ctx = saved;
+}
+
+REX_EXTERN(__imp__sub_822B07F0);
+REX_HOOK_RAW(sub_822B07F0) {
+  t_row_preference = ctx.r6.u32;
+  __imp__sub_822B07F0(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_822A0AB8);
+REX_HOOK_RAW(sub_822A0AB8) {
+  using gtav::menu::Joaat;
+  if (gtav::menu::g_installed.load(std::memory_order_acquire) &&
+      t_row_preference == gtav::menu::g_pref_index[gtav::menu::kFrameRateRow]) {
+    if (ctx.r3.u32 == Joaat("MO_OFF", true)) ctx.r3.u64 = Joaat("GTAVNX_FPS_0", true);
+    else if (ctx.r3.u32 == Joaat("MO_ON", true)) ctx.r3.u64 = Joaat("GTAVNX_FPS_1", true);
+  }
+  __imp__sub_822A0AB8(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_82EE1CA8);

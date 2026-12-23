@@ -6,5 +6,6 @@ void Load();
 void Save();
 void ApplyFrameGeneration();
 bool CapWithin30();
+void ApplyFrameLimit();
 
 }  // namespace gtav::settings
