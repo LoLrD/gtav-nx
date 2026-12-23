@@ -1,6 +1,4 @@
-#include "gtav_audio_ahead.h"
 #include "gtav_cutscene.h"
-#include "gtav_race.h"
 
 #include <rex/audio/xma/decoder.h>
 #include <rex/cvar.h>
@@ -56,10 +54,7 @@ REXCVAR_DEFINE_INT32(gtav_audio_controller_ms, 0, "GTAV",
     .range(0, 33);
 REXCVAR_DEFINE_STRING(gtav_audio_ab_file, "", "GTAV",
                       "Diagnostic: while this file exists, the settings it names (quiet, loop, controller, filters, "
-                      "silence, batch, compact, float, ahead; all when empty) are ignored (A/B runs)");
-REXCVAR_DEFINE_BOOL(gtav_audio_ahead, true, "GTAV",
-                    "Ask for the memory of the next voices and sources before the audio engine reaches them (same work, "
-                    "same samples)");
+                      "silence, batch, compact, float; all when empty) are ignored (A/B runs)");
 REXCVAR_DECLARE(bool, gtav_audio_diag);
 
 namespace {
@@ -96,16 +91,10 @@ std::array<std::atomic<uint64_t>, 64> g_route_dest{};
 std::chrono::steady_clock::time_point g_report = std::chrono::steady_clock::now();
 std::chrono::steady_clock::time_point g_ab_check = std::chrono::steady_clock::now();
 constexpr uint32_t kAbQuiet = 1, kAbLoop = 2, kAbFilters = 8, kAbSilence = 16, kAbBatch = 32, kAbCompact = 64,
-                   kAbFloat = 128, kAbAhead = 256;
+                   kAbFloat = 128;
 std::atomic<uint32_t> g_ab_off{0};
 
 bool AbOff(uint32_t what) { return (g_ab_off.load(std::memory_order_relaxed) & what) != 0; }
-
-struct TickRace {
-  gtav::Race::Side ahead = gtav::Race::kNobody;
-} g_tick;
-
-bool Ahead() { return REXCVAR_GET(gtav_audio_ahead) && !AbOff(kAbAhead) && g_tick.ahead != gtav::Race::kOld; }
 
 uint32_t L32(const uint8_t* base, uint32_t a) {
   uint32_t v;
@@ -177,9 +166,8 @@ void CheckAb() {
              : word == "batch"      ? kAbBatch
              : word == "compact"    ? kAbCompact
              : word == "float"      ? kAbFloat
-             : word == "ahead"      ? kAbAhead
                                     : 0;
-    if (!off) off = kAbQuiet | kAbLoop | kAbFilters | kAbSilence | kAbBatch | kAbCompact | kAbFloat | kAbAhead;
+    if (!off) off = kAbQuiet | kAbLoop | kAbFilters | kAbSilence | kAbBatch | kAbCompact | kAbFloat;
   }
   if (off != g_ab_off.exchange(off)) REXLOG_INFO("[audio-ab] off {}", off);
 }
@@ -340,21 +328,6 @@ void CullQuiet() {
 
 bool Culled(uint32_t buf) { return buf < kBuffers && g_buffers[buf].culled == g_frame; }
 
-bool LoopRests(uint16_t id) {
-  const int32_t every = REXCVAR_GET(gtav_audio_quiet_loop_every), after = REXCVAR_GET(gtav_audio_quiet_xma);
-  if (every <= 1 || id >= kBuffers) return false;
-  const Buffer& b = g_buffers[id];
-  return b.looping && g_frame - b.called < uint32_t(every) &&
-         (b.culled == g_frame || (b.state == 1 && after > 0 && b.run + 1 >= after));
-}
-
-void NextVoiceAhead(const uint8_t* base, uint32_t voice) {
-  const uint32_t next = gtav::AudioNextVoice(base, L32(base, kMixerPtr), voice);
-  if (!next) return;
-  const uint32_t buf = L32(base, next + 304);
-  if (buf < kBuffers && g_buffers[buf].state == 2) gtav::AudioSamplesAhead(base, buf);
-}
-
 bool MixSkipped(const uint8_t* base, uint32_t voice) {
   const uint32_t buf = L32(base, voice + 304);
   return REXCVAR_GET(gtav_audio_skip_silent) && buf < 0xFFFF && (VoiceSilent(base, voice) || Culled(buf));
@@ -364,10 +337,8 @@ void BuildFrameState(uint8_t* base, uint32_t mixer) {
   for (uint32_t i = 0; i < g_marked_n; ++i) g_buffers[g_marked[i]].state = 0;
   g_marked_n = 0;
   const uint32_t voices = std::min<uint32_t>(L32(base, mixer + 46376), kVoices);
-  const bool ahead = Ahead();
   for (uint32_t i = 0; i < voices; ++i) {
     const uint32_t v = mixer + 6688 + 336 * i;
-    if (ahead && i + 3 < voices) gtav::AudioGainsAhead(base, v + 3 * 336);
     const uint32_t buf = L32(base, v + 304);
     if (L32(base, v + 324) != 1 || buf >= kBuffers) continue;
     MarkBuffer(buf, VoiceLoudness(base, v));
@@ -394,21 +365,6 @@ bool GtavAudioFiltersAbOff() { return AbOff(kAbFilters); }
 
 bool GtavAudioFloatAbOff() { return AbOff(kAbFloat); }
 
-REX_EXTERN(__imp__sub_831CDF70);
-REX_HOOK_RAW(sub_831CDF70) {
-  using gtav::Race;
-  const bool race = REXCVAR_GET(gtav_nr_race);
-  g_tick = {};
-  if (race) g_tick = {Race::Turn(1)};
-  const uint64_t from = race ? Race::Now(Race::kThread) : 0;
-  if (Ahead()) gtav::AudioTickStarts(base, ctx.r3.u32);
-  __imp__sub_831CDF70(ctx, base);
-  if (!race) return;
-  static Race ahead{"sound memory asked ahead", "without it", Race::kThread};
-  const uint64_t end = Race::Now(Race::kThread);
-  ahead.Keep(g_tick.ahead, end - from, 1);
-}
-
 REX_EXTERN(__imp__sub_831C4708);
 REX_HOOK_RAW(sub_831C4708) {
   ++g_frame;
@@ -416,7 +372,6 @@ REX_HOOK_RAW(sub_831C4708) {
   CheckAb();
   BuildFrameState(base, ctx.r3.u32);
   Report();
-  if (Ahead()) gtav::AudioSourcesStart(base, ctx.r3.u32, LoopRests);
   const auto start = Now();
   const bool batch = REXCVAR_GET(gtav_audio_batch_kicks) && !AbOff(kAbBatch);
   if (batch) rex::audio::XmaDecoder::SetDeferWake(true);
@@ -428,7 +383,6 @@ REX_HOOK_RAW(sub_831C4708) {
 REX_EXTERN(__imp__sub_83215AE8);
 REX_HOOK_RAW(sub_83215AE8) {
   const uint32_t src = ctx.r3.u32;
-  if (Ahead()) gtav::AudioSourceStarts(base, src);
   const uint32_t core = src + 24;
   const uint8_t outs = base[core + 282];
   bool skip = REXCVAR_GET(gtav_audio_skip_silent) && outs && !base[core + 283] && !base[core + 284] &&
@@ -540,7 +494,6 @@ void Restore(uint8_t* base, const std::array<Compacted, 8>& done, uint32_t n) {
 REX_EXTERN(__imp__sub_831CAF88);
 REX_HOOK_RAW(sub_831CAF88) {
   const uint32_t v = ctx.r3.u32;
-  if (Ahead()) NextVoiceAhead(base, v);
   if (!MixSkipped(base, v)) {
     Count(g_mix_run);
     CountRoutes(base, v);
@@ -606,7 +559,6 @@ REX_HOOK_RAW(sub_831C1018) {
 
 REX_EXTERN(__imp__sub_831C9008);
 REX_HOOK_RAW(sub_831C9008) {
-  if (Ahead()) gtav::AudioSourceStarts(base, ctx.r3.u32);
   const uint16_t id = L16(base, ctx.r3.u32 + 4);
   const bool silent = id < kBuffers && g_buffers[id].state == 1;
   const bool quiet = id < kBuffers && (LongSilent(ctx.r3.u32, id, silent) || Culled(id));

@@ -101,7 +101,6 @@ set gtav_thread_main_priority 57
 set gtav_thread_waited_priority 0
 set gtav_nr_physics_octree true
 set gtav_nr_expr true
-set gtav_audio_ahead true
 mark q01_off
 words 83DDDBE8
 wait 0.30
@@ -263,7 +262,6 @@ mark q03_cores_end
 set gtav_thread_main_cores 0
 set gtav_nr_physics_octree false
 set gtav_nr_expr false
-set gtav_audio_ahead false
 mark q04_old
 words 83DDDBE8
 wait 0.30
@@ -318,7 +316,6 @@ mark q04_old_end
 set gtav_thread_main_cores 5
 set gtav_nr_physics_octree true
 set gtav_nr_expr true
-set gtav_audio_ahead true
 mark q05_cores
 words 83DDDBE8
 wait 0.30
