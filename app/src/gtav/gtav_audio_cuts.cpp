@@ -30,6 +30,8 @@ void NativeResample(PPCContext& ctx, uint8_t* base);
 bool TryNativeMix(PPCContext& ctx, uint8_t* base);
 }
 
+REXCVAR_DECLARE(bool, gtav_audio_exact_starts);
+
 REXCVAR_DEFINE_BOOL(gtav_audio_skip_silent, true, "GTAV",
                     "Skip synth, resampling and mixing of voices whose gains are all zero");
 REXCVAR_DEFINE_BOOL(gtav_audio_kill_reverb_buses, false, "GTAV", "Do not feed, process or return the reverb and delay buses");
@@ -637,21 +639,27 @@ REX_HOOK_RAW(sub_831E7C10) {
   if (REXCVAR_GET(gtav_audio_diag)) {
     static double cpu_at = ThreadCpuMs(), longest = 0;
     static auto report_at = start, last = start;
-    static uint32_t updates = 0, late = 0;
+    static std::array<uint32_t, 4> gaps{};
+    static int32_t step = period_ms;
+    static bool exact = REXCVAR_GET(gtav_audio_exact_starts);
     const double gap = std::chrono::duration<double, std::milli>(start - last).count();
     last = start;
     longest = std::max(longest, gap);
-    ++updates;
-    late += gap > gtav::kSoundLookaheadMs;
+    ++gaps[gap <= 20.0 ? 0 : gap <= 40.0 ? 1 : gap <= gtav::kSoundLookaheadMs ? 2 : 3];
     const double s = std::chrono::duration<double>(start - report_at).count();
-    if (s >= 10.0) {
+    if (s >= 10.0 || step != period_ms || exact != REXCVAR_GET(gtav_audio_exact_starts)) {
       const double cpu = ThreadCpuMs();
-      REXLOG_INFO("[audio-cuts] controller thread cpu {:.1f} %, {} updates, {} later than {} ms, longest gap {:.1f} ms",
-                  (cpu - cpu_at) / s / 10.0, updates, late, gtav::kSoundLookaheadMs, longest);
+      const gtav::SoundStarts starts = gtav::TakeSoundStarts();
+      REXLOG_INFO("[audio-cuts] controller step {} ms, exact starts {}, {:.1f} s: cpu {:.1f} %, gaps up to 20 ms {}, 40 ms "
+                  "{}, {} ms {}, longer {}, longest {:.1f} ms; beats {}, late {}, worst {} ms, taken back {}",
+                  step, exact, s, (cpu - cpu_at) / s / 10.0, gaps[0], gaps[1], gtav::kSoundLookaheadMs, gaps[2], gaps[3],
+                  longest, starts.beats, starts.late, starts.worst_ms, starts.taken_back);
       cpu_at = cpu;
       report_at = start;
       longest = 0;
-      updates = late = 0;
+      gaps = {};
+      step = period_ms;
+      exact = REXCVAR_GET(gtav_audio_exact_starts);
     }
   }
 }

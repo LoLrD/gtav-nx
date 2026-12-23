@@ -36,3 +36,20 @@ registers = ["r11", "r10"]
 name = "GtavSoundBeforeStart"
 address = 0x831F9270
 registers = ["r11", "r10"]
+
+[[midasm_hook]]
+name = "GtavSoundLate"
+address = 0x83209384
+registers = ["r19", "r11"]
+
+[[midasm_hook]]
+name = "GtavSoundBeat"
+address = 0x831FE288
+registers = ["r5"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavSoundBeat"
+address = 0x8320BE38
+registers = ["r5"]
+after_instruction = true
