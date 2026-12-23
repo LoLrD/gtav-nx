@@ -763,16 +763,17 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     if (vehicle) Call(ctx, base, sub_82D50D58, {vehicle, ms, Joaat("HELDDOWN"), 0});
     REXLOG_INFO("[controls] horn {:08X} {} ms", vehicle, ms);
   } else if (cmd == "boom") {
-    float distance = 25.0f;
+    float distance = 25.0f, size = 0.0f;
     uint32_t type = 0;
     in >> distance >> type;
+    if (!(in >> size)) size = 0.0f;
     uint32_t xyz[3];
     Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
     const float heading = std::bit_cast<float>(Call(ctx, base, sub_82C9AF18, {ped})) * 0.0174532925f;
     const float x = std::bit_cast<float>(xyz[0]) - std::sin(heading) * distance;
     const float y = std::bit_cast<float>(xyz[1]) + std::cos(heading) * distance;
-    Call(ctx, base, sub_82CAD958, {F(x), F(y), xyz[2], type, F(0.0f), 1, 0, F(0.0f)});
-    REXLOG_INFO("[controls] boom {} at {:.1f} {:.1f}", type, x, y);
+    Call(ctx, base, sub_82CAD958, {F(x), F(y), xyz[2], type, F(size), 1, 0, F(0.0f)});
+    REXLOG_INFO("[controls] boom {} of size {:.1f} at {:.1f} {:.1f}", type, size, x, y);
   } else if (cmd == "shoot") {
     uint32_t xyz[3];
     Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
