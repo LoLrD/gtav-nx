@@ -1,6 +1,7 @@
-# Night, the houses west of Legion Square: the same drive with the draw distance reduced and full. Run it twice, without
-# and with AB=night_windows: in the first half the blurred windows of the houses ahead must not turn into sharp ones closer
-# than in the second half. The lamps (gtav_far_light_bounds, on) must not flash on in one frame. About 3 minutes, quits itself
+# Night, the houses west of Legion Square: the same drive with the draw distance reduced and full. In the first half the
+# blurred windows of the houses ahead (gtav_lod_keep_night_windows, on) must not turn into sharp ones closer than in the
+# second, and the lamps (gtav_far_light_bounds, on) must not flash on in one frame. A second run with AB=night_windows_off
+# has the windows on the reduced distance, for the price. About 3 minutes, quits itself
 25 settle 20
 killscript flow_controller
 killscript replay_controller
