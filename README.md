@@ -5,9 +5,8 @@ Grand Theft Auto V (Xbox 360, Title Update 27) statically recompiled to ARM64 wi
 Nintendo Switch. No emulator. Built on [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!WARNING]
-> **The project is not finished.** Version 0.2.0 holds 30 fps in calm scenes and while driving in the benchmark, but
-> heavy moments (chases, explosions, dense traffic) still drop to about 20 fps, some rendering bugs remain, and the game
-> can crash.
+> **The project is not finished.** Heavy moments still drop well below 30 fps: on a build from December 22, a long
+> shootout with many people close by averaged 21 fps. Some rendering bugs may remain, and the game can crash.
 
 **No game is included, ever.** Not in this repository, not in any release, and there is no ready-made NRO. You bring
 your own Xbox 360 discs and Title Update 27, and build the NRO on your own computer with one command
@@ -23,11 +22,11 @@ your own Xbox 360 discs and Title Update 27, and build the NRO on your own compu
 | Area | State |
 | --- | --- |
 | Story, free roam, driving | Playable; not every mission has been checked |
-| Picture | Works, rain and snow included; a few rendering problems remain |
+| Picture | Works, rain and snow included; some rendering problems may remain |
 | Sound, saving | Work |
 | Menus | The game's own; the port's settings are rows in its pause menu |
 | Buttons | Switch button icons in hints and menus, a Switch on the controls screen; Nintendo or Xbox layout |
-| Gyro | Aiming with motion while the game aims (ZL) |
+| Gyro, rumble | Aiming with motion while the game aims (ZL); HD rumble |
 | Online | Not available (the online tabs are hidden) |
 
 ## Settings
@@ -43,19 +42,28 @@ once, except the two marked "after restart".
 | Graphics | Anti-aliasing | Smooths jagged edges: Off (the sharpest and fastest), FXAA (the game's own, as on the Xbox 360, the softest) or SMAA (default). SMAA keeps the picture sharper than FXAA and costs a little more. |
 | Graphics | Full draw distance | Draws far objects and shadows as far as the Xbox 360 does. Off by default: shorter is faster. Cutscenes always have the full distance. |
 | Graphics | World details | Full shadows and reflections, as on the Xbox 360. Off by default: lighter is faster. |
-| Graphics | Frame generation (LSFG) | Adds a made-up frame after every real one, so 30 frames a second look like 60: Off (default), Performance or Quality. Quality draws the motion better, but it is much heavier and meant for an overclocked console. Both need files you make yourself, see below. |
-| Graphics | Frame rate | 30 (default), as on the Xbox 360, or up to 60. 60 is meant for an overclocked console: at stock clocks there is seldom room for more than 30. With frame generation on it stays at 30: the made-up frames fill the rest. |
+| Graphics | Frame generation (LSFG) | Adds a made-up frame after every real one, so 30 frames a second look like 60: Off (default), Performance or Quality. At stock clocks use Performance: Quality draws the motion better, but it is much heavier and meant for an overclocked console. Both need files you make yourself, see below. |
+| Graphics | Frame rate | 30 (default), as on the Xbox 360, or up to 60. 60 is meant for an overclocked console: at stock clocks there is seldom room for more than 30. We checked it only in the Mac build, not on a console yet. With frame generation on it stays at 30: the made-up frames fill the rest. |
 | Controls | Rumble strength | From none to full (default). It takes the place of the game's Vibration switch. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
 | Controls | Button layout (after restart) | Nintendo (default): the buttons go by their letters, so the Switch's A is the game's A. Xbox: they go by their places, as on an Xbox 360 controller. In both, A confirms and B goes back in the menus. |
 | Display | Radar size, Subtitle size | Normal (default), Large or Extra Large. |
 | Display | Language | The game's language. The first start takes the console's language; after that the game keeps your choice. |
 
-**Frame generation** comes from the PC program Lossless Scaling, and no part of it is included. You need your own copy:
-the shader files made from its `Lossless.dll` go to `config/lsfg/Cache/Deko3D` on the SD card, into the folders
-`Performance` and `Quality`, where other Switch ports with LSFG look for them too. Without the files the game runs as
-usual. It looks best where the game holds 30, and the buttons answer a little later. It rests while the pause menu is
-open and on loading screens.
+**Frame generation** comes from the PC program Lossless Scaling, and no part of it is included. You need your own copy
+and the shader files made from its `Lossless.dll`. If you already have them in `config/lsfg/Cache/Deko3D` on the SD card
+for another Switch port, there is nothing to do. To make them, install [Node.js](https://nodejs.org), download
+[lsfgprep-bundle.js](https://github.com/lemasterxar5/blacklight_reswitch/blob/main/installer/wasm/lsfgprep-bundle.js) from
+Blacklight ReSwitch, and run this in the repository's folder:
+
+```bash
+node tools/lsfg_prepare.mjs lsfgprep-bundle.js "/path/to/Lossless.dll" lsfg
+```
+
+Copy the two folders it makes in `lsfg`, `Performance` and `Quality`, to `config/lsfg/Cache/Deko3D` on the SD card.
+Without them the game runs as usual. Frame generation looks best where the game holds 30, and the buttons answer a little
+later. It rests while the pause menu is open and on loading screens. The fps overlay of Status Monitor counts the made-up
+frames too.
 
 **L + R + Minus** opens the port's own menu: the cheat menu and the achievements list. The cheat menu has the game's
 cheat codes and a few more, refused during missions just as the game refuses its codes:
@@ -68,28 +76,33 @@ cheat codes and a few more, refused during missions just as the game refuses its
 
 ## Performance
 
-Handheld, 896x504 (the default), 50% density, FSR 1 Lite, stock clocks (no overclock), archives packed with zstd,
-started from the HOME menu icon, measured with the port's benchmark script (fixed places and a fixed drive). The 1% low
-is the frame rate of the slowest 1% of frames.
+Handheld, 896x504, 50% density, MAKO and SMAA (all the defaults), frame generation off, stock clocks (no overclock),
+archives packed with zstd, started from the HOME menu icon, measured with the port's benchmark script (fixed places and a
+fixed drive). The 1% low is the frame rate of the slowest 1% of frames.
 
 | Place | Median fps | 1% low |
 | --- | --- | --- |
-| Legion Square, standing | 30 | 27 |
-| Open country | 30 | 27 |
+| Legion Square, standing | 30 | 26 |
+| Open country | 30 | 25 |
 | A street at night | 30 | 26 |
-| Driving through Los Santos | 30 | 24 |
+| Driving through Los Santos | 30 | 23 |
 
-That is the benchmark. In real play the calm scenes hold 30, while heavy moments (chases, explosions, dense traffic)
-still drop to about 20 fps. While driving, the GPU is now close to its limit too.
+Heavier scenes with the same settings, on average: a five-star police attack in the city 28 fps, the police roadblock in
+the prologue 30, Trevor's shootout in the prologue 29. The heaviest close fights drop further: on a build from December
+22, a seven-minute shootout averaged 21 fps, and 16 in its worst ten seconds. We have not measured such a fight on 0.3.0
+itself, or the speed in the dock.
 
 Started from its own HOME menu icon, the game gets the Switch's fourth CPU core. How to make the icon is in
 [docs/building-gtav.md](docs/building-gtav.md#the-home-menu-icon-recommended).
 
 ## Known problems
 
-- Heavy moments (chases, explosions, dense traffic) drop to about 20 fps.
-- Some rendering bugs remain, and the game can crash.
+- Heavy moments drop well below 30 fps, see above.
+- Some rendering bugs may remain, and the game can crash.
 - Not every mission has been played through.
+- Above 30 fps, flags wave faster than they should.
+- L + R + Minus does not open the port's menu for one player
+  ([#32](https://github.com/LoLrD/gtav-nx/issues/32)). If it happens to you, please attach the log there.
 
 ## Building and installing
 
@@ -143,6 +156,9 @@ your profile folder on the SD card first. It is a separate project: please repor
 
 ## Credits
 
+- [quatr3ll](https://github.com/quatr3ll): HD rumble, radar and subtitle sizes, button icons, and many fixes and
+  speed-ups in sound and graphics.
+- [ErrLogic](https://github.com/ErrLogic): a fix for the HOME menu icon builder.
 - [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from. The
   fixes above 30 frames a second come from its work too, by Andrew Nakas, Akash Mondal and pm-rxtech.
 - [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and
@@ -150,6 +166,9 @@ your profile folder on the SD card first. It is a separate project: please repor
   optimisations of the other Switch ports of Xbox 360 games. Its own documentation is in [docs/](docs/).
 - [reNut](https://github.com/masterspike52/reNut): the Direct3D-level renderer.
 - [ReXGlue](https://github.com/rexglue/rexglue-sdk): the recompiler and SDK.
+- [MAKO Scaler](https://github.com/eugeniosegala/MAKO) by Eugenio Segala: the MAKO upscaling.
+- [Blacklight ReSwitch](https://github.com/lemasterxar5/blacklight_reswitch) by lemasterxar5 and lsfg-deko3d by
+  PalindromicBreadLoaf: frame generation on the Switch.
 - [plume](https://github.com/renderbag/plume), [XenosRecomp](https://github.com/hedge-dev/XenosRecomp),
   [devkitPro](https://devkitpro.org) and deko3d.
 
