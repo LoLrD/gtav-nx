@@ -5025,6 +5025,10 @@ REXCVAR_DEFINE_BOOL(gtav_renut_tiling_last_tile, false, "GTAV/Renut",
                     "bottom tile's resolve of a G-buffer target (EDRAM base 1536) and draws and resolves a 1280x720 view "
                     "at base 1152 over it. false: each view keeps only what it drew (a dark band below row 384)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_last_tile_draw, false, "GTAV/Renut",
+                    "CopyLastTilesLocked copies single-sample colour tiles via the graphics resolve-copy pipeline "
+                    "instead of the copy engine (avoids COPY_SOURCE/COPY_DEST full barriers in deko3d). Same texels; "
+                    "false: copyTextureRegion");
 
 struct TilingLastTile {
   struct Tiled {
@@ -5061,6 +5065,8 @@ void NoteTilingLastTileLocked(const ClearRect *rects, u32 count) {
     g_last_tile.targets.push_back({key, surface->generation, surface});
 }
 
+static bool ResolveCopyFormatExact(plume::RenderFormat format);
+
 u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 height) {
   const std::vector<ClearRect> &tiles = g_last_tile.tiles;
   const RenderScale scale = view->scale;
@@ -5071,7 +5077,38 @@ u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 hei
     rows = std::max(rows, t.y2 - (t.y1 & ~31));
   static std::vector<uint8_t> covered;
   covered.assign(size_t(rows), 0);
-  plume::RenderCommandList *cmd = State().command_list;
+  auto &s = State();
+  plume::RenderCommandList *cmd = s.command_list;
+  bool use_draw = REXCVAR_GET(gtav_renut_last_tile_draw) && s.resolve_copy_ps &&
+                  source->samples == plume::RenderSampleCount::COUNT_1 &&
+                  view->samples == plume::RenderSampleCount::COUNT_1 && source->format == view->format &&
+                  ResolveCopyFormatExact(view->format) && source->texture != view->texture;
+  uint32_t source_slot = kInvalidDescriptor;
+  plume::RenderFramebuffer *view_fb = nullptr;
+  plume::RenderPipeline *copy_pipe = nullptr;
+  if (use_draw) {
+    source_slot = SurfaceSampleSlotLocked(source);
+    HostSurface *const colors[] = {view};
+    view_fb = GetFramebufferLocked(colors, 1, nullptr);
+    auto &pipeline = s.resolve_copy_pipelines[uint32_t(view->format)];
+    if (!pipeline && source_slot != kInvalidDescriptor && view_fb) {
+      plume::RenderGraphicsPipelineDesc desc;
+      desc.pipelineLayout = s.utility_layout.get();
+      desc.vertexShader = s.present_vs.get();
+      desc.pixelShader = s.resolve_copy_ps.get();
+      desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+      desc.cullMode = plume::RenderCullMode::NONE;
+      desc.renderTargetCount = 1;
+      desc.renderTargetFormat[0] = view->format;
+      desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+      desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
+      pipeline = s.device->createGraphicsPipeline(desc);
+      if (pipeline)
+        pipeline->setName("renut resolve copy");
+    }
+    copy_pipe = pipeline.get();
+    use_draw = source_slot != kInvalidDescriptor && view_fb && copy_pipe;
+  }
   u32 copies = 0;
   for (size_t k = tiles.size(); k-- > 0;) {
     const ClearRect &t = tiles[k];
@@ -5096,20 +5133,53 @@ u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 hei
       const i32 w = std::min(std::min(scale.Coord(t.x2), src_w) - left, dst_w - dx);
       const i32 h = std::min(std::min(scale.Coord(oy + e), src_h) - top, dst_h - dy);
       if (w > 0 && h > 0) {
-        if (!copies) {
-          TransitionSurfaceLocked(source, plume::RenderTextureLayout::COPY_SOURCE);
-          TransitionSurfaceLocked(view, plume::RenderTextureLayout::COPY_DEST);
+        if (!copies && gpu_profile::Timed()) [[unlikely]] {
+          static const uint32_t label = gpu_profile::Label("the last tile's copies");
+          gpu_profile::Mark(s, label);
         }
-        const plume::RenderBox box(left, top, left + w, top + h);
-        cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(view->texture.get()),
-                               plume::RenderTextureCopyLocation::Subresource(source->texture.get()), uint32_t(dx),
-                               uint32_t(dy), 0, &box);
+        if (use_draw) {
+          if (!copies) {
+            TransitionSurfaceLocked(source, plume::RenderTextureLayout::SHADER_READ);
+            TransitionSurfaceLocked(view, plume::RenderTextureLayout::COLOR_WRITE);
+            cmd->setFramebuffer(view_fb);
+            cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(dst_w), float(scale.Size(view->height))));
+            cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+            cmd->setPipeline(copy_pipe);
+            cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+            cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+          }
+          cmd->setScissors(plume::RenderRect(dx, dy, dx + w, dy + h));
+          UtilityPush push{};
+          push.scale[0] = 1.0f;
+          push.scale[1] = 1.0f;
+          push.translate[0] = float(left - dx);
+          push.translate[1] = float(top - dy);
+          push.texture_index = source_slot;
+          push.sampler_index = kPointClampSamplerSlot;
+          cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+          cmd->drawInstanced(3, 1, 0, 0);
+        } else {
+          if (!copies) {
+            TransitionSurfaceLocked(source, plume::RenderTextureLayout::COPY_SOURCE);
+            TransitionSurfaceLocked(view, plume::RenderTextureLayout::COPY_DEST);
+          }
+          const plume::RenderBox box(left, top, left + w, top + h);
+          cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(view->texture.get()),
+                                 plume::RenderTextureCopyLocation::Subresource(source->texture.get()), uint32_t(dx),
+                                 uint32_t(dy), 0, &box);
+        }
         ++copies;
       }
       r = e;
     }
     for (i32 r = r0; r < r1; ++r)
       covered[size_t(r)] = 1;
+  }
+  if (copies && use_draw) {
+    g_bound.framebuffer = nullptr;
+    g_bound.pipeline = nullptr;
+    g_bound.layout = false;
+    g_bound.viewport_set = false, ++g_bound.viewport_serial;
   }
   return copies;
 }
@@ -5133,8 +5203,6 @@ void TilingLastTileBeforeReadLocked(HostSurface *view) {
   for (const ClearRect &t : g_last_tile.tiles)
     storage = std::max(storage, t.y2 - (t.y1 & ~31));
   const u32 storage_tiles = u32(storage + 15) / 16 * columns;
-  if (view->handed)
-    DepthHandOverAtLocked(3, view, nullptr, 0);
   u32 copies = 0;
   for (const TilingLastTile::Tiled &tiled : g_last_tile.targets) {
     HostSurface *source = tiled.surface;
@@ -5156,6 +5224,8 @@ void TilingLastTileBeforeReadLocked(HostSurface *view) {
                   "(gtav_renut_tiling_last_tile)", view->width, height, base, source_base);
       continue;
     }
+    if (view->handed)
+      DepthHandOverAtLocked(3, view, nullptr, 0);
     RestoreLeftOutReadLocked(source, "the last tile's copy");
     const u32 n = CopyLastTilesLocked(source, view, row, height);
     copies += n;
