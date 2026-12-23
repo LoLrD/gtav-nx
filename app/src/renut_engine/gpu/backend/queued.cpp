@@ -5227,7 +5227,7 @@ REXCVAR_DEFINE_BOOL(renut_resolve_joins, true, "Renut",
                     "one source into one texture side by side are resolved as one (Katamari: 2 colour resolves a frame through "
                     "the copy engine instead of 8). Same pixels. Off: each resolve as it comes")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(gtav_renut_strip_joins, false, "GTAV/Renut",
+REXCVAR_DEFINE_BOOL(gtav_renut_strip_joins, true, "GTAV/Renut",
                     "GTA V resolves its G-buffer in two strips, each target cleared after its strip. A resolve also passes a "
                     "held clear of a target that shares no EDRAM tile with its own (renut_resolve_clears_held asked for "
                     "rects apart), and a held clear joins any held strip of its target: the two strips are one resolve and "
