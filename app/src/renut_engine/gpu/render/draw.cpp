@@ -3978,8 +3978,8 @@ REXCVAR_DEFINE_BOOL(ssasr_diag_ui_depth_rect, false, "SSASR/GPU",
 REXCVAR_DEFINE_BOOL(gtav_renut_smaa_skip_fxaa_copy, false, "GTAV/Renut",
                     "When SMAA replaces GTA V's native FXAA pass (040C1B12B017260A with constant 930), "
                     "skip the intermediate fullscreen copy and feed its source texture straight into SMAA "
-                    "edges (writing the target) and SMAA blend")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                    "edges (writing the target) and SMAA blend. The same picture but for the rounding where SMAA blends: "
+                    "it reads the 8-bit source, not its half-float copy");
 [[gnu::always_inline]] inline bool SsasrResolveDirtyOn() {
   static const bool on = REXCVAR_GET(ssasr_resolve_dirty_rect) && IsDeko3DSw();
   return on && banjo::renut_gpu::g_ab_off_plain != 317 && banjo::renut_gpu::g_ab_off_plain != 327;
@@ -26626,11 +26626,17 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
 #endif
   // When SMAA replaces GTA V's native FXAA pass (040C1B12B017260A, bypassed to a 1-sample copy via constant 930),
   // skip the separate fullscreen copy and feed its source texture directly into SMAA edges (writing the target) and
-  // SMAA blend, saving a full 1280x720 RGBA16F read+write pass.
+  // SMAA blend, saving a full-screen RGBA16F read+write pass at any internal resolution.
   bool smaa_direct_done = false;
   if (REXCVAR_GET(gtav_renut_smaa_skip_fxaa_copy) && ps && ps->hash == 0x040C1B12B017260Aull) [[unlikely]] {
-    const bool depth_writes = targets.depth && (key.depth_control & 2u) && (key.depth_control & 4u);
-    const bool stencil_writes = targets.depth && DmcStencilWrites(key.depth_control, key.stencil_ref_mask);
+    constexpr u32 kDepthOrStencilEnabled = 3u;
+    const RenderScale scale = targets.scale;
+    const int32_t host_width = int32_t(scale.Size(targets.width)), host_height = int32_t(scale.Size(targets.height));
+    const bool untested = !(key.depth_control & kDepthOrStencilEnabled) && !native::g_occlusion_query_open;
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1.0f / 64.0f; };
+    const bool texel_for_pixel = near(viewport.viewport.x, 0.0f) && near(viewport.viewport.y, 0.0f) &&
+                                 near(viewport.viewport.width, float(host_width)) &&
+                                 near(viewport.viewport.height, float(host_height));
     const bool upscale = !DrawSummaryOf(*ps).smaa_only && UiScaleWillRunLocked(targets.colors[0]);
     const bool smaa_fused = upscale && banjo::renut_gpu::SmaaFusedOn();
     const u32 tex_word = sc.texture_indices[0][6], smp_word = sc.sampler_indices[6];
@@ -26640,7 +26646,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     const bool src_unorm = src_fmt == 5u || src_fmt == 6u || src_fmt == 14u;
     u32 sw = 0, sh = 0, sd = 0;
     const bool tex_ok = (texture_mask & (1u << 6)) != 0u && direct_slot != kNullTextureSlot &&
-                        (tex_word & kSpecTextureBits) == 0u && (smp_word & kSpecSamplerBits) == 0u &&
+                        (tex_word & kSpecTextureBits) == scale.code << kResolutionScaleShift && (smp_word & kSpecSamplerBits) == 0u &&
                         draw_fetches.f[6].IsTexture() && draw_fetches.f[6].Dimension() == TextureDimension::Tex2D &&
                         src_unorm;
     if (tex_ok)
@@ -26651,10 +26657,10 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
         SmaaAfterPs(ps->hash) && !smaa_fused && (key.color_mask & 0xFu) == 0xFu &&
         (key.blend_control[0] & 0x1FFF1FFF) == 0x00010001 && alpha_test_func == 7 &&
         (sc.dissolve_masks[0] & 16u) == 0u && (key.reserved & 0x10u) == 0u && ((key.reserved >> 8) & 0x3Fu) == 0u &&
-        targets.scale.code == 0 && !depth_writes && !stencil_writes && tex_ok &&
+        untested && texel_for_pixel && tex_ok &&
         sw == targets.colors[0]->width && sh == targets.colors[0]->height &&
         viewport.scissor.left <= 0 && viewport.scissor.top <= 0 &&
-        viewport.scissor.right >= int32_t(targets.width) && viewport.scissor.bottom >= int32_t(targets.height) &&
+        viewport.scissor.right >= host_width && viewport.scissor.bottom >= host_height &&
         direct_slot != SurfaceSampleSlotLocked(targets.colors[0]);
     if (guards_ok) {
       if (targets.colors[0]->handed)
@@ -26665,8 +26671,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
         if (!logged) {
           logged = true;
           RGPU_INFO("[gtav] smaa direct from FXAA source (gtav_renut_smaa_skip_fxaa_copy): slot {} ({}x{}, guest fmt {}) -> target {}x{} host fmt {}",
-                    direct_slot, sw, sh, src_fmt, targets.colors[0]->width,
-                    targets.colors[0]->height, int(targets.colors[0]->format));
+                    direct_slot, sw, sh, src_fmt, host_width, host_height, int(targets.colors[0]->format));
         }
       }
     }
