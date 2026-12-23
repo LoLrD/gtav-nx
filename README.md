@@ -95,7 +95,6 @@ Started from its own HOME menu icon, the game gets the Switch's fourth CPU core.
 - Heavy moments drop well below 30 fps.
 - Some rendering bugs may remain, and the game can crash.
 - Not every mission has been played through.
-- Above 30 fps, flags wave faster than they should.
 
 ## Building and installing
 
