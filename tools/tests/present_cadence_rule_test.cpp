@@ -49,6 +49,47 @@ static_assert([] {
   return true;
 }());
 
+constexpr uint64_t MS = 1'000'000;
+constexpr uint64_t V = 1'000 * P;
+constexpr uint64_t GPU = 21 * MS;
+constexpr uint64_t FreeAt(uint64_t shown) { return shown + P + kEvenMarginNs - GPU; }
+
+static_assert(NextRefresh(V, V, P) == V + P);
+static_assert(NextRefresh(V + 1, V, P) == V + P);
+static_assert(NextRefresh(V + P - 1, V, P) == V + P);
+static_assert(NextRefresh(V - 1, V, P) == V);
+
+static_assert(HandOverAt(V + 1 * MS, V, P, 2, GPU, {V - 30 * MS, V, true}) == V + 1 * MS);
+static_assert(HandOverAt(V - 6 * MS, V - P, P, 2, GPU, {V - 40 * MS, V - P, true}) == V - 6 * MS);
+static_assert(HandOverAt(V - 6 * MS, V - P, P, 2, GPU, {V - 40 * MS, 0, true}) == FreeAt(V));
+static_assert(HandOverAt(V - 6 * MS, V - P, P, 2, GPU, {V - 22 * MS, 0, false}) == FreeAt(V));
+static_assert(HandOverAt(V + 13 * MS, V, P, 2, GPU, {V - 20 * MS, 0, false}) == FreeAt(V + P));
+static_assert(HandOverAt(V - 15 * MS, V - P, P, 2, GPU, {V - 20 * MS, 0, false}) == V - 15 * MS);
+static_assert(HandOverAt(V + 1 * MS, V, P, 3, GPU, {V - 40 * MS, V, true}) == FreeAt(V) + P);
+static_assert(HandOverAt(V + 500 * MS, V + 499 * MS, P, 2, GPU, {V, V + P, true}) == V + 500 * MS);
+
+static_assert([] {
+  constexpr int64_t JITTER[] = {0, 3, -2, 4, -4, 1, 5, -3, 2, -5, 0, 4, -1, 3, -4, 2};
+  for (uint64_t phase = 0; phase < P; phase += P / 16) {
+    uint64_t handed = 0, shown = 0, worst = 0;
+    for (uint64_t n = 1; n <= 400; ++n) {
+      const uint64_t ready = V + phase + 2 * n * P + uint64_t(6 + JITTER[n * 7 % 16]) * MS;
+      const uint64_t vsync = NextRefresh(ready, V, P) - P;
+      const uint64_t at = handed ? HandOverAt(ready, vsync, P, 2, GPU, {handed, shown <= ready ? shown : 0, shown - P <= ready}) : ready;
+      const uint64_t next = NextRefresh(at + GPU + MS, V, P);
+      if (at < ready || at - ready >= P)
+        return false;
+      if (n > 40 && next - shown != 2 * P)
+        ++worst;
+      handed = at;
+      shown = next;
+    }
+    if (worst > 4)
+      return false;
+  }
+  return true;
+}());
+
 int main() {
   std::printf("present_cadence_rule_test: OK\n");
   return 0;

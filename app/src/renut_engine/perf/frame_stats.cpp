@@ -40,6 +40,7 @@ static inline uint64_t ReadSystemTick() {
 #endif
 
 #include "profiler/profiler.h"                      // the on-screen profiler's GPU, present and render thread rows
+#include "renut_engine/display_sync.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // the [renut] report and its in-run A/B
 
 // Port 258 (sasrt-nx's sync note, 2026-11-22): a weak empty one, so a port with its own RenderDoc file (no
@@ -276,6 +277,7 @@ void OnGameFrame() {
 
 void OnGpuFrame(double ms) {
   banjo::renut_gpu::StatsGpuFrame(ms);
+  banjo::display_sync::NoteGpuFrame(ms);
   banjo::profiler::SetGpuFrameMs(ms);  // the profiler window's "GPU Frame" (package 27: nobody fed it before)
   State& s = S();
   std::lock_guard lock(s.mutex);

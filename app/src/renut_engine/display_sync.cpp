@@ -22,6 +22,7 @@
 #include <rex/platform.h>
 
 #include "me/me_platform_compat.h"  // RexSwitchPinCurrentThreadToCore and the priority helper
+#include "renut_engine/gpu/backend/render_thread.h"
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // StartLongLivedThread
 #include "renut_engine/perf/frame_stats.h"  // port 53: WaitForFrameStart's wait is a game-thread wait
@@ -140,6 +141,7 @@ void __nx_win_exit(void) {
 #endif
 
 int BlurFrameCapNow();  // katamari_keys.cpp: the frame cap now (0: off)
+extern std::atomic<int> g_renut_lsfg_hold_fps;
 
 namespace banjo::display_sync {
 namespace {
@@ -190,6 +192,9 @@ constexpr uint32_t kShown = 8;
 std::mutex g_mutex;  // g_shown*, g_releases, the sums: a few times a frame
 Shown g_shown[kShown];
 uint32_t g_shown_head = 0, g_shown_count = 0;
+uint64_t g_last_shown_index = 0, g_last_shown_ns = 0;
+std::atomic<uint64_t> g_gpu_ns{0};
+uint64_t g_handed_ns = 0;
 
 struct Sum {
   uint64_t n = 0;
@@ -408,6 +413,8 @@ void AtRefresh(uint64_t now, uint64_t period) {
   const Shown s = g_shown[(g_shown_head + uint32_t(newest)) % kShown];
   g_shown_head = (g_shown_head + uint32_t(newest) + 1) % kShown;
   g_shown_count -= uint32_t(newest) + 1;
+  g_last_shown_index = s.present_index;
+  g_last_shown_ns = now;
   g_present_display.Add(Ms(s.present_ns, now));
   if (s.input_ns)
     g_input_display.Add(Ms(s.input_ns, now));
@@ -659,15 +666,12 @@ uint64_t NextRelease(uint64_t now, uint64_t previous, uint64_t frame_ns, bool *a
 // Port 697 (Street12-NX v0.91.0, 2026-11-30, the 30 fps release; GPL-3.0): see HoldPresentForCadence (display_sync.h). At a 30 cap the console
 // showed most images at the refresh after their frame's release (light scenes: game, render thread and GPU within 16 ms)
 // and some at the second (a spike): each of those a visible judder (one image held three refreshes, the next one), 0-6
-// a 10 s window docked at 1785 MHz (out/console/F30a, F30b; swap interval 2 the same). Holding every present until the
-// frame's last refresh shows each image two refreshes after its frame began: the same cadence as the game's frames.
+// a 10 s window docked at 1785 MHz (out/console/F30a, F30b; swap interval 2 the same).
 REXCVAR_DEFINE_BOOL(street12_present_two_refreshes, false, "Street12/Pacing",
-                    "With a numeric frame_cap of two refreshes or more (30 at 60 Hz): each image is presented no sooner "
-                    "than half a refresh before its frame's last refresh, so all are shown the same number of refreshes "
-                    "after their frame began (even 33.3 ms steps). false: an image goes to the display as soon as it is "
-                    "drawn. Off in the base (it holds the render thread up to a frame: for a game fixed at a cap of two "
-                    "refreshes); a port with a 30 fps release turns it on")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                    "With a frame cap of two refreshes or more (30 at 60 Hz) and no frame generation: a frame goes to the "
+                    "GPU no sooner than lets it finish just after the refresh before its turn, so no image is shown for "
+                    "less than the cap's refreshes. The render thread waits for that less than a refresh, and never for a "
+                    "late frame. false: a frame goes to the GPU as soon as it is recorded");
 // Port 957 (hydro-thunder-nx 92606f50, 2026-12-14): see present_cadence_rule.h. Not the game's own pacing, a choice that measured better at
 // race start and worse for input latency (+8 ms), so off.
 REXCVAR_DEFINE_BOOL(street12_present_after_submit, false, "Street12/Pacing",
@@ -678,46 +682,10 @@ REXCVAR_DEFINE_BOOL(street12_present_after_submit, false, "Street12/Pacing",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 std::atomic<uint64_t> g_cadence_holds{0}, g_cadence_hold_ns{0}, g_cadence_late{0};
 
-bool HoldPresentAtQueue() {
-  static const bool on = REXCVAR_GET(street12_present_two_refreshes) && REXCVAR_GET(street12_present_after_submit);
-  return on;
-}
-
-void HoldPresentForCadence(uint64_t swap) {
-  static const bool on = REXCVAR_GET(street12_present_two_refreshes);
-  if (!on || !g_running.load(std::memory_order_acquire))
-    return;
-  const int fps = ::BlurFrameCapNow();
-  const uint64_t period = g_period.load(std::memory_order_relaxed);
-  if (fps <= 0 || !period)
-    return;
-  const uint64_t frame_ns = 1'000'000'000ull / uint64_t(fps);
-  const uint64_t refreshes = CapRefreshes(frame_ns, period, TimedCapsOn());  // (0: no cadence on the grid, port 741)
-  if (refreshes < 2)
-    return;
-  uint64_t at = 0, anchor = 0;
-  {
-    std::lock_guard lock(g_mutex);
-    const Release &r = g_releases[swap % kReleases];
-    if (r.swap == swap && r.anchor) {
-      at = r.at;
-      anchor = r.anchor;
-    }
-  }
-  if (!at)
-    return;
-  const CadenceTargets cadence = CadenceFor(HoldPresentAtQueue(), refreshes, period, at, anchor);  // port 957
-  const uint64_t target = cadence.target;
-  uint64_t now = NowNs();
-  if (now >= target) {
-    if (now > cadence.deadline)
-      g_cadence_late.fetch_add(1, std::memory_order_relaxed);
-    return;
-  }
-  if (target - now > refreshes * period)
-    return;  // a release that does not fit this frame: never hold the render thread long
-  const uint64_t from = now;
+void HoldUntil(uint64_t target) {
+  const uint64_t from = NowNs();
   constexpr uint64_t kTail = 50'000;
+  uint64_t now = from;
   while (now < target) {
     if (target - now > kTail)
       std::this_thread::sleep_for(std::chrono::nanoseconds(target - now - kTail));
@@ -732,6 +700,79 @@ void HoldPresentForCadence(uint64_t swap) {
   }
   g_cadence_holds.fetch_add(1, std::memory_order_relaxed);
   g_cadence_hold_ns.fetch_add(now - from, std::memory_order_relaxed);
+}
+
+void HoldForEvenImages(uint64_t refreshes, uint64_t period) {
+  const uint64_t gpu = g_gpu_ns.load(std::memory_order_relaxed);
+  const uint64_t vsync = g_last_vsync.load(std::memory_order_acquire);
+  const uint64_t now = NowNs();
+  if (g_renut_lsfg_hold_fps.load(std::memory_order_relaxed) > 0 || !gpu || now > vsync + kGridStaleNs) {
+    g_handed_ns = 0;
+    return;
+  }
+  if (g_handed_ns) {
+    const uint64_t index = renut::gpu::Video::PresentQueued();
+    ImageBefore before{g_handed_ns, 0, renut::gpu::Video::PresentDone(index) != 0};
+    {
+      std::lock_guard lock(g_mutex);
+      if (g_last_shown_index >= index)
+        before.shown = g_last_shown_ns;
+    }
+    if (const uint64_t at = HandOverAt(now, vsync, period, refreshes, gpu, before); at > now) {
+      renut::gpu::render_thread::WaitScope wait;
+      HoldUntil(at);
+    }
+  }
+  g_handed_ns = NowNs();
+}
+
+void NoteGpuFrame(double ms) {
+  const uint64_t ns = uint64_t(ms * 1e6), average = g_gpu_ns.load(std::memory_order_relaxed);
+  g_gpu_ns.store(average ? average + int64_t(ns - average) / 8 : ns, std::memory_order_relaxed);
+}
+
+bool HoldPresentAtQueue() {
+  static const bool on = REXCVAR_GET(street12_present_two_refreshes) && REXCVAR_GET(street12_present_after_submit);
+  return on;
+}
+
+void HoldPresentForCadence(uint64_t swap) {
+  if (!REXCVAR_GET(street12_present_two_refreshes) || !g_running.load(std::memory_order_acquire))
+    return;
+  const int fps = ::BlurFrameCapNow();
+  const uint64_t period = g_period.load(std::memory_order_relaxed);
+  if (fps <= 0 || !period)
+    return;
+  const uint64_t frame_ns = 1'000'000'000ull / uint64_t(fps);
+  const uint64_t refreshes = CapRefreshes(frame_ns, period, TimedCapsOn());  // (0: no cadence on the grid, port 741)
+  if (refreshes < 2)
+    return;
+  if (!HoldPresentAtQueue()) {
+    HoldForEvenImages(refreshes, period);
+    return;
+  }
+  uint64_t at = 0, anchor = 0;
+  {
+    std::lock_guard lock(g_mutex);
+    const Release &r = g_releases[swap % kReleases];
+    if (r.swap == swap && r.anchor) {
+      at = r.at;
+      anchor = r.anchor;
+    }
+  }
+  if (!at)
+    return;
+  const CadenceTargets cadence = CadenceFor(HoldPresentAtQueue(), refreshes, period, at, anchor);  // port 957
+  const uint64_t target = cadence.target;
+  const uint64_t now = NowNs();
+  if (now >= target) {
+    if (now > cadence.deadline)
+      g_cadence_late.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  if (target - now > refreshes * period)
+    return;  // a release that does not fit this frame: never hold the render thread long
+  HoldUntil(target);
 }
 
 std::string CadenceReport() {
