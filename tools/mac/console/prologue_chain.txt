@@ -181,15 +181,41 @@ native 82C788C0 0
 wait 0.90
 pos
 static prologue1 1227
-wait 0.90
-pos
+wait 0.30
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
 census
 static prologue1 25
-wait 0.86
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+pos
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+static prologue1 1227
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.07
+native 82C9BC60 st:prologue1:650 1
+wait 0.27
+native 82C9BC60 st:prologue1:650 1
+wait 0.27
+native 82C9BC60 st:prologue1:650 1
 pos
 static prologue1 1227
-wait 0.86
+wait 0.27
 native 82C9BC60 st:prologue1:650 1
+wait 0.27
 pos
 wait 0.93
 pos
