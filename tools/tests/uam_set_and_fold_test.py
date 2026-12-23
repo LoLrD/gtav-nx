@@ -4,8 +4,8 @@ SET_AND / SET_OR into the inner compare by inverting only that compare, keeping 
 inverting tests) with the uam given and reads its final nv50 IR (UAM_IR_DEBUG=1): the combining SET must keep the
 source's own compare ('le' for `c.x <= 0.5`, 'lt' for `c.x < 0.25`), not its inverse ('gt', 'ge').
 
-    python tools/tests/uam_set_and_fold_test.py <uam.exe>               (exit 0: all pass)
-    python tools/tests/uam_set_and_fold_test.py <uam.exe> --expect-bug  (exit 0: an unpatched uam shows the bug)
+    python tools/tests/uam_set_and_fold_test.py [uam.exe]               (exit 0: all pass)
+    python tools/tests/uam_set_and_fold_test.py [uam.exe] --expect-bug  (exit 0: an unpatched uam shows the bug)
 
 The PC tool: tools/deko3d_build_tools.sh (out/deko3d_tools/uam-build/uam.exe).
 """
@@ -14,6 +14,8 @@ import re
 import subprocess
 import sys
 import tempfile
+
+from compilers import UAM, given
 
 HEAD = '''#version 460
 layout(std140, binding = 0) uniform U { vec4 c; };
@@ -64,9 +66,7 @@ def final_ir(uam, glsl):
 
 
 def main():
-    if len(sys.argv) < 2:
-        raise SystemExit(__doc__)
-    uam, expect_bug = sys.argv[1], '--expect-bug' in sys.argv[2:]
+    (uam,), expect_bug = given('uam_set_and_fold', UAM), '--expect-bug' in sys.argv
     bugs = 0
     for name, body, op, keep in CASES:
         ir = final_ir(uam, HEAD % body)

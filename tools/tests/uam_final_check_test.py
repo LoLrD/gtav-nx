@@ -3,7 +3,7 @@
 banjoFinalOutputsClobbered, nv50_ir.cpp, compiler_iface.cpp CompileBest), on a port's own pixel shaders (no game shader
 is kept in this repository: give the GLSL folder a port's tools/deko3d_shaders.py made, e.g. out/deko3d_shaders/glsl_opt).
 
-  python tools/tests/uam_final_check_test.py UAM_EXE GLSL_DIR [--jobs 8] [--limit N]
+  python tools/tests/uam_final_check_test.py [UAM_EXE GLSL_DIR] [--jobs 8] [--limit N]   (alone: this copy's, 40 shaders)
 
 Each ps_*.glsl is compiled with the pressure passes on (flags 1471 + 2048 + 8192 + 65536; above 56 registers the rescue
 adds rematerialisation, the texture sinks and PressureHoist):
@@ -21,6 +21,8 @@ import os
 import subprocess
 import sys
 import tempfile
+
+from compilers import GLSL, UAM, given
 
 PRESSURE = str(1471 | 2048 | 8192 | 65536)
 
@@ -52,11 +54,14 @@ def one(uam, src):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('uam')
-    ap.add_argument('glsl')
+    ap.add_argument('uam', nargs='?')
+    ap.add_argument('glsl', nargs='?')
     ap.add_argument('--jobs', type=int, default=8)
     ap.add_argument('--limit', type=int, default=0)
     a = ap.parse_args()
+    if not a.uam:
+        a.uam, a.glsl = given('uam_final_check_test', UAM, GLSL)
+        a.limit = a.limit or 40
     a.uam = os.path.abspath(a.uam)  # Windows starts no relative path written with '/'
     if not os.path.isfile(a.uam):
         sys.exit('uam_final_check_test: no uam at ' + a.uam)
