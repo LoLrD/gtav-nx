@@ -249,3 +249,4 @@ audio_xma_ahead = true
 input_xbox_layout = false
 input_menu_combo = "L+R+MINUS"
 input_rumble_shaped = true
+switch_guest_stack_mb = 2
