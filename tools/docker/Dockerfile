@@ -56,4 +56,4 @@ RUN /opt/venv/bin/pip install --no-cache-dir cryptography backports.zstd
 
 ENV PATH=/opt/venv/bin:$PATH
 WORKDIR /gtav-nx
-ENTRYPOINT ["bash", "/gtav-nx/tools/docker/build.sh"]
+ENTRYPOINT ["bash", "-c", "[ -f /gtav-nx/tools/docker/build.sh ] || { echo 'Give the repository to Docker as /gtav-nx, no other path works: run this in its folder with -v \"$PWD:/gtav-nx\" (docs/building-gtav.md, \"Docker by hand\").' >&2; exit 1; }; exec bash /gtav-nx/tools/docker/build.sh \"$@\"", "build"]

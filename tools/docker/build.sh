@@ -10,6 +10,11 @@ if [ "${BASH_SOURCE[0]}" = "/src/$SELF" ]; then
   exec bash "$ROOT/$SELF" "$@"
 fi
 
+if [ "$(realpath "${BASH_SOURCE[0]}")" != "$ROOT/$SELF" ]; then
+  echo "Build in the folder $ROOT only: the profile of the game's speed fits no other path (docs/building-gtav.md)." >&2
+  exit 1
+fi
+
 DATA="${DATA:-/data}"
 PACKED="${PACKED:-/out/gtav-data}"
 OUT="$ROOT/out/docker"
