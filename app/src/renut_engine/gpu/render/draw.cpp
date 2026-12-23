@@ -3975,6 +3975,11 @@ REXCVAR_DEFINE_BOOL(ssasr_resolve_dirty_rect, true, "SSASR/GPU",
 REXCVAR_DEFINE_BOOL(ssasr_diag_ui_depth_rect, false, "SSASR/GPU",
                     "Diagnostic: the rect the draws after the composite use of the UI depth target, every 10 s")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_smaa_skip_fxaa_copy, false, "GTAV/Renut",
+                    "When SMAA replaces GTA V's native FXAA pass (040C1B12B017260A with constant 930), "
+                    "skip the intermediate fullscreen copy and feed its source texture straight into SMAA "
+                    "edges (writing the target) and SMAA blend")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 [[gnu::always_inline]] inline bool SsasrResolveDirtyOn() {
   static const bool on = REXCVAR_GET(ssasr_resolve_dirty_rect) && IsDeko3DSw();
   return on && banjo::renut_gpu::g_ab_off_plain != 317 && banjo::renut_gpu::g_ab_off_plain != 327;
@@ -26619,9 +26624,56 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     }
   }
 #endif
+  // When SMAA replaces GTA V's native FXAA pass (040C1B12B017260A, bypassed to a 1-sample copy via constant 930),
+  // skip the separate fullscreen copy and feed its source texture directly into SMAA edges (writing the target) and
+  // SMAA blend, saving a full 1280x720 RGBA16F read+write pass.
+  bool smaa_direct_done = false;
+  if (REXCVAR_GET(gtav_renut_smaa_skip_fxaa_copy) && ps && ps->hash == 0x040C1B12B017260Aull) [[unlikely]] {
+    const bool depth_writes = targets.depth && (key.depth_control & 2u) && (key.depth_control & 4u);
+    const bool stencil_writes = targets.depth && DmcStencilWrites(key.depth_control, key.stencil_ref_mask);
+    const bool upscale = !DrawSummaryOf(*ps).smaa_only && UiScaleWillRunLocked(targets.colors[0]);
+    const bool smaa_fused = upscale && banjo::renut_gpu::SmaaFusedOn();
+    const u32 tex_word = sc.texture_indices[0][6], smp_word = sc.sampler_indices[6];
+    const u32 direct_slot = tex_word & 0xFFFFFu;
+    const u32 src_fmt = u32(draw_fetches.f[6].Format());
+    // UNORM sources are finite and in [0, 1], so the 7e3 clamp in the bypassed FXAA shader is an identity.
+    const bool src_unorm = src_fmt == 5u || src_fmt == 6u || src_fmt == 14u;
+    u32 sw = 0, sh = 0, sd = 0;
+    const bool tex_ok = (texture_mask & (1u << 6)) != 0u && direct_slot != kNullTextureSlot &&
+                        (tex_word & kSpecTextureBits) == 0u && (smp_word & kSpecSamplerBits) == 0u &&
+                        draw_fetches.f[6].IsTexture() && draw_fetches.f[6].Dimension() == TextureDimension::Tex2D &&
+                        src_unorm;
+    if (tex_ok)
+      draw_fetches.f[6].Size(sw, sh, sd);
+    const bool guards_ok =
+        banjo::renut_gpu::AaMode() == banjo::renut_gpu::kAaSmaa && targets.color_count == 1 && !export_count &&
+        DrawSummaryOf(*ps).composite && CompositeTarget(targets.colors[0]) && CompositeAfterOkLocked(ps->hash) &&
+        SmaaAfterPs(ps->hash) && !smaa_fused && (key.color_mask & 0xFu) == 0xFu &&
+        (key.blend_control[0] & 0x1FFF1FFF) == 0x00010001 && alpha_test_func == 7 &&
+        (sc.dissolve_masks[0] & 16u) == 0u && (key.reserved & 0x10u) == 0u && ((key.reserved >> 8) & 0x3Fu) == 0u &&
+        targets.scale.code == 0 && !depth_writes && !stencil_writes && tex_ok &&
+        sw == targets.colors[0]->width && sh == targets.colors[0]->height &&
+        viewport.scissor.left <= 0 && viewport.scissor.top <= 0 &&
+        viewport.scissor.right >= int32_t(targets.width) && viewport.scissor.bottom >= int32_t(targets.height) &&
+        direct_slot != SurfaceSampleSlotLocked(targets.colors[0]);
+    if (guards_ok) {
+      if (targets.colors[0]->handed)
+        DepthHandOverAtLocked(7, targets.colors[0], nullptr, 0);
+      smaa_direct_done = SmaaRunLocked(targets.colors[0], false, nullptr, direct_slot);
+      if (smaa_direct_done) {
+        static bool logged = false;
+        if (!logged) {
+          logged = true;
+          RGPU_INFO("[gtav] smaa direct from FXAA source (gtav_renut_smaa_skip_fxaa_copy): slot {} ({}x{}, guest fmt {}) -> target {}x{} host fmt {}",
+                    direct_slot, sw, sh, src_fmt, targets.colors[0]->width,
+                    targets.colors[0]->height, int(targets.colors[0]->format));
+        }
+      }
+    }
+  }
   // sasrt-nx (2026-11-08, sasrt_gpu_exp_export_twice): a memexport draw drawn twice (the second writes the same bytes).
   const bool export_twice = g_ds_keys.export_twice;
-  for (int pass = 0; pass < (export_count && export_twice ? 2 : 1); ++pass) {
+  for (int pass = 0; !smaa_direct_done && pass < (export_count && export_twice ? 2 : 1); ++pass) {
   u32 occlusion_index = 0;
   const bool occlusion = pass == 0 && native::g_occlusion_query_open && native::OcclusionDrawBeginLocked(cmd, occlusion_index);
   if (geometry.indexed) {
@@ -26670,8 +26722,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     const bool upscale = !DrawSummaryOf(*ps).smaa_only && UiScaleWillRunLocked(targets.colors[0]);
     // pgr4-nx (2026-12-11, renut_smaa_fused): with the bilinear upscale after it, SMAA's blend in that same pass.
     uint32_t smaa_weights = kInvalidDescriptor;
-    const bool smaa_fused = smaa_after && upscale && banjo::renut_gpu::SmaaFusedOn();
-    const bool smaa = smaa_after && SmaaRunLocked(targets.colors[0], smaa_fused, &smaa_weights);
+    const bool smaa_fused = !smaa_direct_done && smaa_after && upscale && banjo::renut_gpu::SmaaFusedOn();
+    const bool smaa = smaa_direct_done || (smaa_after && SmaaRunLocked(targets.colors[0], smaa_fused, &smaa_weights));
     // FXAA into its own texture when the upscale follows (it reads that, so no copy), else back into the target.
     uint32_t fxaa_slot = kInvalidDescriptor;
     // pgr4-nx (2026-12-11, renut_fxaa_copy 3): at the display's resolution, into the UI target (no copy), not for a menu.

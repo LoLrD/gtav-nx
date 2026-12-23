@@ -32,6 +32,7 @@ bool SmaaOnlyCompositePs(uint64_t ps_hash);
 // layout and viewport again (they are the passes' now).
 // pgr4-nx (2026-12-11, renut_smaa_fused): 'fused', edges (no colour copy) and weights only: the upscale blends
 // (render/ui_scale.cpp, shaders/host/smaa_upscale_ps.hlsl); *weights_slot the weights texture, in the shader-read layout.
-bool SmaaRunLocked(HostSurface *surface, bool fused = false, uint32_t *weights_slot = nullptr);
+bool SmaaRunLocked(HostSurface *surface, bool fused = false, uint32_t *weights_slot = nullptr,
+                   uint32_t source_slot = ~0u);
 
 }  // namespace renut::gpu
