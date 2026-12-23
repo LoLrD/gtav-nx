@@ -120,6 +120,7 @@ In Story Mode you get:
 The game adds the extras when you first walk outside, says so on the screen and saves by itself. If it asks whether to
 overwrite the autosave, that is its usual question. You can take the package out again: your saves still load, just
 without the extras. DLC packages are Rockstar Games' work, like the game itself: use your own and do not share them.
+We have tried it with the Mac build of the port, not on a console yet: if something is off there, please tell us.
 
 ## Bringing a save from the PC or the old port
 
