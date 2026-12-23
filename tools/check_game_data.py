@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 
 UPDATE_SIZE = 56389632
+PATCH_SIZE = 8939520
 UPDATE_SHA1 = '9f966d22140fec106bd2fcc64dd62969eebec7c8'
 INSTALLED = 'user/0000000000000000/545408A7/00000002'
 PROGRAM = ['game/default.xex', 'game/default.xexp']
@@ -22,6 +23,9 @@ def problems(data):
             magic = f.read(4)
         if name in ARCHIVES and magic != b'RPF7':
             yield f'{name} is damaged: it is not a GTA V archive'
+    patch = data / 'game/default.xexp'
+    if patch.is_file() and patch.stat().st_size != PATCH_SIZE:
+        yield f'game/default.xexp is {patch.stat().st_size} bytes, the one from Title Update 27 is {PATCH_SIZE}'
     update = data / 'update/update.rpf'
     if not update.is_file():
         return
@@ -39,7 +43,7 @@ def main():
     parser.add_argument('data', type=Path, help='the folder with game/, update/ and user/')
     found = list(problems(parser.parse_args().data))
     if found:
-        raise SystemExit('The game folder is not complete (docs/building-gtav.md, section 1):\n  ' + '\n  '.join(found))
+        raise SystemExit('The game folder is not complete (docs/building-gtav.md, "The game folder by hand"):\n  ' + '\n  '.join(found))
     print('The game folder is complete.')
 
 

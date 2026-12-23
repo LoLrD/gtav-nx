@@ -79,6 +79,18 @@ class Stfs:
             yield block
             block = block + 1 if consecutive else self.next_block(block)
 
+    def extract(self, entry, target):
+        left = entry['size']
+        with open(target, 'wb') as out:
+            for b in self.chain(entry['start'], entry['blocks'], entry['consecutive']):
+                if left <= 0:
+                    break
+                data = self.read_block(b)[:min(BLOCK, left)]
+                out.write(data)
+                left -= len(data)
+        if left:
+            sys.exit(f"short read on {entry['name']}: {left} bytes missing")
+
     def entries(self):
         raw = b''.join(self.read_block(b) for b in
                        self.chain(self.ft_start, self.ft_blocks, False))
@@ -132,16 +144,7 @@ def main():
             os.makedirs(dst, exist_ok=True)
             continue
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        left = e['size']
-        with open(dst, 'wb') as out:
-            for b in p.chain(e['start'], e['blocks'], e['consecutive']):
-                if left <= 0:
-                    break
-                data = p.read_block(b)[:min(BLOCK, left)]
-                out.write(data)
-                left -= len(data)
-        if left:
-            sys.exit(f'short read on {rel}: {left} bytes missing')
+        p.extract(e, dst)
         total += e['size']
     if not a.list:
         print(f'{len(ents)} entries, {total / 2**20:.1f} MiB written to {a.out_dir}')

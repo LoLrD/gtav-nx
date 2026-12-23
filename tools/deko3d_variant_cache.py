@@ -26,6 +26,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NO_HALVES = True  # ssasr-nx (2026-11-30): --no-census-halves; port 461: the base's default (--census-halves adds them)
@@ -948,6 +949,8 @@ def main():
                          "kept as it is")
     ap.add_argument('--host-shaders', default=None,
                     help="the Mac build's deko3d host shader headers (renut_gpu/host_shaders): recipes of a host shader")
+    ap.add_argument('--checkpoint', action='store_true',
+                    help='write what is compiled so far into --out every two minutes: an interrupted run goes on with --merge')
     ap.add_argument('--prune', action='store_true',
                     help='keep only the variants of these lists (a merged cache gives its compiled code, not its other '
                          'entries): for a package')
@@ -1312,8 +1315,12 @@ def main():
         for key, _, _ in work:  # 2026-10-20: the few a merge compiles, by name (what the lists alone did not give)
             print(f'  to compile: {key:016X} {names.get(key, "?")}')
     failed = 0
+    saved = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
         for i, (key, dksh, err) in enumerate(ex.map(compile_one, work)):
+            if a.checkpoint and time.monotonic() - saved > 120:
+                write_cache(a.out, entries)
+                saved = time.monotonic()
             if dksh is None:
                 failed += 1
                 if failed <= 10:
