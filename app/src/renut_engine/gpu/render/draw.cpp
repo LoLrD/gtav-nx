@@ -4035,7 +4035,7 @@ void UiDepthDiagFrameEnd() {
 // clear of all of its depth leaves nothing to fill. Every pixel a draw tests is the same nearest texel of the same scene
 // depth as before (nothing else writes the scene's depth target once the lookups are redirected; checked by its
 // generation and writes): the same pixels.
-REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_handover, false, "GTAV/Renut",
+REXCVAR_DEFINE_BOOL(gtav_renut_alias_clear_handover, true, "GTAV/Renut",
                     "deko3d renderer: a clear carried into another view of the same EDRAM gives a resolve still held in "
                     "that view's image to its texture when it fills the whole view, as the cleared target itself does. "
                     "Same pixels, one full-screen copy less a view. false: the resolve is copied out first");
