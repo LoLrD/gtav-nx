@@ -18,6 +18,7 @@ GROUPS = {
     'colour resolves': re.compile(r'^resolves'),
     'clears after them': re.compile(r'^resolves \| the clear after'),
     'interface depth': re.compile(r'^UI depth'),
+    'anti-aliasing': re.compile(r'^SMAA|PS 040C1B12'),
     'half-size depth': re.compile(r'^draws \d+x\d+ depth \| no pixel shader \| VS 3BE44449|^draws 448x252 depth'),
 }
 
@@ -44,7 +45,7 @@ def read(path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='GPU ms of each state of tools/mac/console/gpu_pairs.txt or strip_pairs.txt and what the keys save')
+    ap = argparse.ArgumentParser(description='GPU ms of each state of tools/mac/console/gpu_pairs.txt, strip_pairs.txt or smaa_pairs.txt and what the keys save')
     ap.add_argument('log')
     ap.add_argument('--period', type=float, default=5.0, help='renut_gpu_profile of the run')
     args = ap.parse_args()
