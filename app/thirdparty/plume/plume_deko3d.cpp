@@ -4407,6 +4407,7 @@ namespace plume {
 
     bool Deko3DDeviceLost(RenderDevice *device) {
         Deko3DDevice *d = static_cast<Deko3DDevice *>(device);
+        checkQueue(d, "at a present");
         return d && d->queue && dkQueueIsInErrorState(d->queue);
     }
 };
