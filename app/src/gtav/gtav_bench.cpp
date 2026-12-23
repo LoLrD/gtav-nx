@@ -41,6 +41,7 @@ extern "C" {
 #include <switch/types.h>
 extern u32 __nx_applet_exit_mode;
 NX_NORETURN void __libnx_exit(int rc);
+void RexSwitchPerfStopReports(void);
 }
 #endif
 
@@ -157,6 +158,7 @@ void QuitNow() {
   rex::FlushLogging();
   std::fflush(nullptr);
 #if REX_PLATFORM_SWITCH
+  RexSwitchPerfStopReports();
   __nx_applet_exit_mode = 1;
   __libnx_exit(0);
 #else
