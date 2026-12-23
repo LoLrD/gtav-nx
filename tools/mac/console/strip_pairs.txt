@@ -1,7 +1,8 @@
 # The strip joins key in three pairs of 11 s on a frozen frame of the city by day and on one of Trevor's stage, a picture of each
 # state after them, then the key on with the world moving and the camera turning. AB=strip_pairs; gpu_pairs.py on the log,
-# clip_exact.py on the capturas with --skip 60 550 250 680
+# clip_exact.py on the capturas with --skip 60 550 250 680. gtav_renut_alias_clear_handover is on in both halves
 40 set gtav_renut_strip_joins false
+set gtav_renut_alias_clear_handover true
 settle 40
 killscript flow_controller
 killscript replay_controller
