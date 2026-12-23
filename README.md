@@ -44,6 +44,7 @@ once, except the two marked "after restart".
 | Graphics | Full draw distance | Draws far objects and shadows as far as the Xbox 360 does. Off by default: shorter is faster. Cutscenes always have the full distance. |
 | Graphics | World details | Full shadows and reflections, as on the Xbox 360. Off by default: lighter is faster. |
 | Graphics | Frame generation (LSFG) | Adds a made-up frame after every real one, so 30 frames a second look like 60: Off (default), Performance or Quality. Quality draws the motion better, but it is much heavier and meant for an overclocked console. Both need files you make yourself, see below. |
+| Graphics | Frame rate | 30 (default), as on the Xbox 360, or up to 60. 60 is meant for an overclocked console: at stock clocks there is seldom room for more than 30. With frame generation on it stays at 30: the made-up frames fill the rest. |
 | Controls | Rumble strength | From none to full (default). It takes the place of the game's Vibration switch. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
 | Controls | Button layout (after restart) | Nintendo (default): the buttons go by their letters, so the Switch's A is the game's A. Xbox: they go by their places, as on an Xbox 360 controller. In both, A confirms and B goes back in the menus. |
@@ -105,16 +106,34 @@ card. When you update, replace both files together. Recommended: pack the game's
 several times faster and take about 1.5% more room; `update.rpf` stays as it is); how, in section 2b of the guide. The whole guide, with how to make the game folder from your
 discs: [docs/building-gtav.md](docs/building-gtav.md).
 
+## DLC: the Collector's Edition
+
+If you own the Collector's Edition content for the Xbox 360, the port can use it. Copy the package file from your own
+console (a file with a long name of letters and digits, no extension, from `Content/0000000000000000/545408A7/00000002`)
+to the `dlc` folder next to the NRO, `sd:/switch/gtav-nx/dlc/`. There is nothing to install or unpack: start the game.
+
+In Story Mode you get:
+
+- the Pistol .50, the Bullpup Shotgun and the Hammer, free at Ammu-Nation, and 20% off everything else there;
+- the Hotknife and the Carbon RS in a garage you own;
+- the Blimp, from your phone's contacts.
+
+The game adds the extras when you first walk outside, says so on the screen and saves by itself. If it asks whether to
+overwrite the autosave, that is its usual question. You can take the package out again: your saves still load, just
+without the extras. DLC packages are Rockstar Games' work, like the game itself: use your own and do not share them.
+We have tried it with the Mac build of the port, not on a console yet: if something is off there, please tell us.
+
 ## Bringing a save from the PC or the old port
 
-To go on with a Story Mode save from the PC version or from an older PC-based Switch port, use the
-[save converter](https://quatr3ll.github.io/gtav-nx-save-converter/) by quatr3ll
-([source](https://github.com/quatr3ll/gtav-nx-save-converter)). It works in the browser on your own computer. Back up
+To go on with a Story Mode save from the PC version (Legacy or Enhanced) or from an older PC-based Switch port, use the
+[save converter](https://quatr3ll.github.io/gtav-recomp-save-converter/?target=switch) by quatr3ll
+([source](https://github.com/quatr3ll/gtav-recomp-save-converter)). It works in the browser on your own computer. Back up
 your profile folder on the SD card first. It is a separate project: please report its problems on its own page.
 
 ## Credits
 
-- [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from.
+- [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from. The
+  fixes above 30 frames a second come from its work too, by Andrew Nakas, Akash Mondal and pm-rxtech.
 - [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and
   [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx): the base this port is built on, with the fixes and
   optimisations of the other Switch ports of Xbox 360 games. Its own documentation is in [docs/](docs/).

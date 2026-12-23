@@ -257,6 +257,7 @@ std::atomic<u32> g_frame_idle[kFrameRows][4];
 volatile u32 g_frame_ended = 0;
 Thread g_idle_threads[4];
 Mutex g_frame_mutex;
+Mutex g_report_mutex;
 
 struct PreemptionCensus {
   bool on = false;
@@ -1910,7 +1911,9 @@ void ProfilerMain(void*) {
                          R_SUCCEEDED(svcGetThreadCoreMask(&report_core, &report_mask, CUR_THREAD_HANDLE)) &&
                          R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, system_core, 1ull << system_core));
       svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
+      mutexLock(&g_report_mutex);
       Report(now - report_start, tick_freq, counters_last, kModes[mode_index].name);
+      mutexUnlock(&g_report_mutex);
       if (moved) svcSetThreadCoreMask(CUR_THREAD_HANDLE, report_core, report_mask);
       svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2A);
       if (g_ab_active.load(std::memory_order_relaxed)) {
@@ -2428,6 +2431,8 @@ void __wrap_svcSleepThread(s64 nano) {
 bool RexSwitchPerfStacksActive(void) {
   return g_stacks_active.load(std::memory_order_relaxed);
 }
+
+void RexSwitchPerfStopReports(void) { mutexLock(&g_report_mutex); }
 
 // A long frame, in armGetSystemTick ticks (see WindowHitch).
 void RexSwitchPerfHitch(u64 start, u64 end) {

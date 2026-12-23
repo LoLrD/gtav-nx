@@ -41,6 +41,7 @@ extern "C" {
 #include <switch/types.h>
 extern u32 __nx_applet_exit_mode;
 NX_NORETURN void __libnx_exit(int rc);
+void RexSwitchPerfStopReports(void);
 }
 #endif
 
@@ -138,6 +139,7 @@ REX_EXTERN(sub_82CE8B28);
 REX_EXTERN(sub_82CE9928);
 REX_EXTERN(sub_82D0C470);
 
+void BlurSetFrameCapLive(int fps);
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
 REXCVAR_DEFINE_BOOL(gtav_debug_commands, false, "GTAV",
@@ -157,6 +159,7 @@ void QuitNow() {
   rex::FlushLogging();
   std::fflush(nullptr);
 #if REX_PLATFORM_SWITCH
+  RexSwitchPerfStopReports();
   __nx_applet_exit_mode = 1;
   __libnx_exit(0);
 #else
@@ -589,6 +592,11 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     std::string name, value;
     in >> name >> value;
     REXLOG_INFO("[controls] set {} {}: {}", name, value, rex::cvar::SetFlagByName(name, value));
+  } else if (cmd == "cap") {
+    std::string cap;
+    in >> cap;
+    BlurSetFrameCapLive(cap == "game" ? -2 : std::atoi(cap.c_str()));
+    REXLOG_INFO("[controls] cap {}", cap);
   } else if (cmd == "clip") {
     std::string name;
     int frames = 0;
@@ -1002,7 +1010,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   gtav::ApplyDensity(ctx, base);
   gtav::ApplyAmbientTraffic(ctx, base);
   gtav::ApplyDrawDistance(ctx, base);
-  gtav::ApplyWorkBudgets(ctx, base);
+  gtav::ApplyWorkBudgets(base);
   if (g_timescale > 0.0f) Call(ctx, base, sub_82C86EE8, {F(g_timescale)});
   if (now < g_wheel_until) Call(ctx, base, sub_82C828C0, {1});
   if (now < g_next_check) {

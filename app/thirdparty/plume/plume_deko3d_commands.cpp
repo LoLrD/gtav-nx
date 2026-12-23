@@ -101,7 +101,7 @@ namespace plume {
     }
 
     // The queue's state (a memory read, no ioctl): the channel's report when it is in error.
-    static void checkQueue(Deko3DDevice *device, const char *where) {
+    void checkQueue(Deko3DDevice *device, const char *where) {
         g_faultDevice.store(device, std::memory_order_relaxed);
         if (!device || !device->queue || !dkQueueIsInErrorState(device->queue))
             return;
@@ -1765,6 +1765,11 @@ namespace plume {
     }
 
     void Deko3DCommandList::bindMirroredBlend(const Deko3DGraphicsPipeline *p) {
+        if (p->blendCount == 0) {
+            dkCmdBufBindColorState(cmd, &p->color);
+            dkCmdBufBindColorWriteState(cmd, &p->colorWrite);
+            return;
+        }
         constexpr uint32_t kRgb = 7;
         const DkBlendState &first = p->blend[0];
         const bool adds = first.dstColorBlendFactor == DkBlendFactor_One;

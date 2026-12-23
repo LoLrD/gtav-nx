@@ -1,0 +1,9 @@
+renut_gpu_profile = 5.0
+renut_gpu_profile_counters = true
+banjo_renut_diag_gpu_shaders = true
+sasrt_gpu_diag_profile_vs = true
+gtav_diag_scene = true
+deadpool_frame_diag_at_s = 0.0
+banjo_video_clips = true
+renut_aa_handheld = "SMAA"
+renut_aa_docked = "SMAA"

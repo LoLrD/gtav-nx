@@ -170,10 +170,12 @@ struct Smaa {
     uint64_t generation = 0;
     uint64_t used = 0;
     std::unique_ptr<plume::RenderFramebuffer> framebuffer;
+    std::unique_ptr<plume::RenderFramebuffer> edge_framebuffer;
   };
   TargetFramebuffer targets[4];
   uint64_t target_uses = 0;
   plume::RenderFramebuffer *target_framebuffer = nullptr;
+  plume::RenderFramebuffer *target_edge_framebuffer = nullptr;
   uint64_t last_frame = UINT64_MAX;
   // banjo_renut_diag_smaa_compare_s: the full-screen passes (no mask) into check textures, made on first use.
   std::unique_ptr<plume::RenderShader> check_edge_ps;
@@ -403,6 +405,7 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
       for (auto &t : m.targets)
         t = {};
       m.target_framebuffer = nullptr;
+      m.target_edge_framebuffer = nullptr;
       m.width = m.height = 0;
       m.retry_frame = TextureFrameLocked() + 60;
       static uint32_t retry_logged = 0;
@@ -417,6 +420,7 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
     for (auto &t : m.targets)  // (they name the old mask)
       t = {};
     m.target_framebuffer = nullptr;
+    m.target_edge_framebuffer = nullptr;
     if (!m.edge_framebuffer || !m.weights_framebuffer)
       return Fail("its framebuffers");
     RGPU_INFO("[smaa] textures made for {}x{} (format {})", width, height, uint32_t(surface->format));
@@ -457,16 +461,20 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
         if (!m.targets[i].framebuffer || m.targets[i].used < hit->used)
           hit = &m.targets[i];
       hit->framebuffer = MakeFramebuffer(s, {surface->texture.get()}, m.mask.texture.get());
+      hit->edge_framebuffer = MakeFramebuffer(s, {m.edges.texture.get(), surface->texture.get()}, m.mask.texture.get());
       hit->surface = surface;
       hit->generation = surface->generation;
       if (!hit->framebuffer) {
+        hit->edge_framebuffer.reset();
         hit->surface = nullptr;
         m.target_framebuffer = nullptr;
+        m.target_edge_framebuffer = nullptr;
         return false;
       }
     }
     hit->used = ++m.target_uses;
     m.target_framebuffer = hit->framebuffer.get();
+    m.target_edge_framebuffer = hit->edge_framebuffer.get();
   }
   return true;
 }
@@ -726,7 +734,7 @@ bool SmaaOnlyCompositePs(uint64_t ps_hash) {
   return false;
 }
 
-bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
+bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot, uint32_t source_slot) {
   VideoState &s = State();
   Smaa &m = g_smaa;
   // blur-nx (2026-11-12): RGBA16F too. Blur composites into its 1280x720 float target (the 360's 2_10_10_10_FLOAT
@@ -746,7 +754,9 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
   const uint32_t height = uint32_t(surface->scale.Coord(int32_t(surface->height)));
   if (!width || !height || !s.command_list || !Prepare(s, surface, width, height))
     return false;
-  const uint32_t surface_slot = SurfaceSampleSlotLocked(surface);
+  const bool compare = CompareWanted(s, width, height, surface->format);
+  const bool direct_src = !fused && source_slot != kInvalidDescriptor && !compare && m.target_edge_framebuffer;
+  const uint32_t surface_slot = direct_src ? source_slot : SurfaceSampleSlotLocked(surface);
   if (surface_slot == kInvalidDescriptor)
     return false;
   m.last_frame = frame;
@@ -756,7 +766,6 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
   plume::RenderCommandList *cmd = s.command_list;
   const uint32_t quality = banjo::renut_gpu::SmaaQuality() >= 2 ? 1u : 0u;
   const uint32_t key = uint32_t(surface->format);
-  const bool compare = CompareWanted(s, width, height, surface->format);
 
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
   cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
@@ -773,9 +782,13 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
   // 1. Edges, the copy and the mask, from the target the composite just wrote (every pixel: no clears).
   gpu_profile::Mark(s, kEdgesLabel);
   Barriers b;
-  b.Add(surface, plume::RenderTextureLayout::SHADER_READ);
+  if (direct_src) {
+    b.Add(surface, plume::RenderTextureLayout::COLOR_WRITE);
+  } else {
+    b.Add(surface, plume::RenderTextureLayout::SHADER_READ);
+    b.Add(m.src, plume::RenderTextureLayout::COLOR_WRITE);
+  }
   b.Add(m.edges, plume::RenderTextureLayout::COLOR_WRITE);
-  b.Add(m.src, plume::RenderTextureLayout::COLOR_WRITE);
   b.Add(m.mask, plume::RenderTextureLayout::DEPTH_WRITE);
   b.Record(cmd);
   UtilityPush edge = base;
@@ -790,8 +803,9 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
                                         "renut SMAA edges (no copy)");
   }
   fused = fused && weights_slot && m.edge_only_pipeline && m.edge_only_framebuffer;
-  Draw(cmd, fused ? m.edge_only_framebuffer.get() : m.edge_framebuffer.get(),
-       fused ? m.edge_only_pipeline.get() : m.edge_pipelines[key].get(), edge, 1, width, height);
+  plume::RenderFramebuffer *edge_fb =
+      fused ? m.edge_only_framebuffer.get() : (direct_src ? m.target_edge_framebuffer : m.edge_framebuffer.get());
+  Draw(cmd, edge_fb, fused ? m.edge_only_pipeline.get() : m.edge_pipelines[key].get(), edge, 1, width, height);
 
   // 2. Blending weights on the edge pixels (the rest stay as cleared: 0).
   gpu_profile::Mark(s, kWeightsLabel);
@@ -816,11 +830,13 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
   // 3. Neighbourhood blending of src into the game's target, on the pixels it can change.
   gpu_profile::Mark(s, kBlendLabel);
   b.Add(m.weights, plume::RenderTextureLayout::SHADER_READ);
-  b.Add(m.src, plume::RenderTextureLayout::SHADER_READ);
-  b.Add(surface, plume::RenderTextureLayout::COLOR_WRITE);
+  if (!direct_src) {
+    b.Add(m.src, plume::RenderTextureLayout::SHADER_READ);
+    b.Add(surface, plume::RenderTextureLayout::COLOR_WRITE);
+  }
   b.Record(cmd);
   UtilityPush blend = base;
-  blend.texture_index = m.src.slot;
+  blend.texture_index = direct_src ? source_slot : m.src.slot;
   blend.param0 = std::bit_cast<float>(m.weights.slot);
   Draw(cmd, m.target_framebuffer, m.blend_pipelines[key].get(), blend, 2, width, height, kBlendDepth);
 

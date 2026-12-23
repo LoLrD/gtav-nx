@@ -1613,6 +1613,7 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   ProfMark(st.cmd, kProfOut);
   if (st.prof.block && (dumping || checking))
     st.prof.skip[i] = true;  // the read-backs' time is not the frame's
+  plume::checkQueue(swap->device, "before a generated frame's submission");
   Submit(queue, st.cmd);
   dkQueueSignalFence(queue, &st.ready[k], true);
   dkQueueSignalFence(queue, &st.fences[i], false);
