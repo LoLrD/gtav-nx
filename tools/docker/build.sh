@@ -255,7 +255,7 @@ shaders() {
   "$OUT/bin/gtav_shader_dump" out/renut_image.bin out/renut_shader_dump "$DATA/game/common.rpf" "$DATA/update/update.rpf"
   BANJO_SHADER_CACHE="$OUT/shader-cache" BANJO_DXC_CACHE="$OUT/shader-cache/dxc" \
     BANJO_DXC_CACHE_ID="$(signature "${programs[@]}" | cut -c1-32)" \
-    SHADER_CACHE=0 BUILD_DIR="$OUT" PYTHON="$PY" bash tools/mac/switch_shaders.sh
+    SHADER_CACHE=0 SHADERS=1 BUILD_DIR="$OUT" PYTHON="$PY" bash tools/mac/switch_shaders.sh
   echo "$sig" > "$OUT/shaders.sig"
 }
 
@@ -278,7 +278,7 @@ nro() {
 
 cache() {
   local sig
-  sig="$(signature "$OUT/shaders.sig" tools/*.py tools/gtav_shader_cache.sh shaders/gtav/*.bin \
+  sig="$(signature "$OUT/shaders.sig" tools/*.py tools/gtav_shader_cache.sh shaders/gtav/* \
     "$NRO_BUILD"/renut_gpu/host_shaders/*.deko3d.h out/deko3d_tools/uam-build/uam)"
   if [ -f "$SD/deko3d_shaders.bin" ] && unchanged cache "$sig"; then
     return 0
