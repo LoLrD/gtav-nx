@@ -763,7 +763,7 @@ void NotePresented(uint64_t swap) {
     return;
   }
   const uint64_t now = NowNs();
-  const uint64_t index = renut::gpu::Video::PresentCount();
+  const uint64_t index = renut::gpu::Video::PresentQueued();
   const uint64_t input = rex::latency::InputTimeOf(swap);
   std::lock_guard lock(g_mutex);
   const Release &r = g_releases[swap % kReleases];

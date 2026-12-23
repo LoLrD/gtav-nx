@@ -936,6 +936,7 @@ struct StagePresentArgs {
 };
 void StagePresentCall(const void *a);
 uint64_t g_last_present_call = 0;
+std::atomic<uint64_t> g_present_queued{0};
 bool g_present_staged = false;  // PresentLocked made the present a stage call (Video::Present: the fence is its)
 bool g_keyboard_presentation_paused = false;  // port 717: guarded by VideoState::mutex
 
@@ -1140,6 +1141,7 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
     g_last_present_call = banjo::renut_gpu::record::StageCall(&StageLsfgCall, &args, sizeof(args));
     banjo::renut_gpu::record::Hand();
     g_present_staged = true;
+    g_present_queued.fetch_add(1, std::memory_order_release);
     return;
   }
   lsfg_present::SubmitFrame(swap, *dk_image, images);
@@ -1294,6 +1296,7 @@ void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0) 
     g_last_present_call = banjo::renut_gpu::record::StageCall(&StagePresentCall, &args, sizeof(args));
     banjo::renut_gpu::record::Hand();
     g_present_staged = true;
+    g_present_queued.fetch_add(1, std::memory_order_release);
     return;
   }
   plume::RenderCommandSemaphore *waits[] = {present_semaphore};
@@ -1495,10 +1498,16 @@ uint64_t Video::PresentCount() {
   return g_present_count.load(std::memory_order_acquire);
 }
 
+uint64_t Video::PresentQueued() {
+  return g_present_queued.load(std::memory_order_acquire);
+}
+
 int Video::PresentDone(uint64_t index) {
 #if defined(PLUME_DEKO3D)
-  if (!index || index > g_present_count.load(std::memory_order_acquire))
+  if (!index || index > g_present_queued.load(std::memory_order_acquire))
     return -1;
+  if (index > g_present_count.load(std::memory_order_acquire))
+    return 0;
   plume::Deko3DFenceCopy fence;
   {
     // Copied out: the test (an ioctl) runs without the mutex the render thread takes at every present.
@@ -1559,8 +1568,10 @@ void Video::Present(const PresentImage *image, uint64_t swap) {
   detail::LatencyTrimLocked(s);  // banjo-nx (2026-10-20, input latency, banjo_deko3d_latency_trim)
   // The frame just submitted: the slot before the one SubmitAndAdvance moved to. (The stage's present records it
   // after its submit: banjo-nx 2026-11-21, item 5.)
-  if (!g_present_staged && !g_keyboard_presentation_paused)  // port 717: no present, no present fence
+  if (!g_present_staged && !g_keyboard_presentation_paused) {  // port 717: no present, no present fence
+    g_present_queued.fetch_add(1, std::memory_order_release);
     NotePresentFence(s.fences[(s.frame + kFramesInFlight - 1) % kFramesInFlight].get());
+  }
 }
 
 void Video::PresentOverlayOnly() {
