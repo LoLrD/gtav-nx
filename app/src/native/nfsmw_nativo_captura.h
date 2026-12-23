@@ -24,7 +24,7 @@ void Arrancar(std::function<rex::ui::Presenter*()> obtener_presentador);
 using Capturador = std::function<bool(rex::ui::RawImage&)>;
 void Arrancar(Capturador capturar);
 
-// banjo_video_clips: records the next 'fotogramas' presented frames as capturas/clip_<nombre>.rgba.
+// banjo_video_clips: records the next 'fotogramas' presented frames as clip_<nombre> in the run's archive.
 void PedirClip(std::string nombre, int fotogramas);
 bool ClipsEnMarcha();
 

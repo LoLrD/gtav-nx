@@ -5,6 +5,8 @@ import pathlib
 
 import numpy as np
 
+from captures import Captures
+
 COARSE = 8
 SHORT = 4
 BLOCK = 40
@@ -13,9 +15,9 @@ LEAST = 2
 LATE = 0.3
 
 
-def frames(path, skip):
-    width, height = map(int, path.with_suffix('.txt').read_text().split()[:2])
-    clip = np.fromfile(path, np.uint8).reshape(-1, height, width, 4)[..., :3]
+def frames(captures, name, skip):
+    width, height, data = captures.clip(name)
+    clip = np.frombuffer(data, np.uint8).reshape(-1, height, width, 4)[..., :3]
     if skip:
         left, top, right, bottom = skip
         clip[:, top:bottom, left:right] = 0
@@ -90,14 +92,15 @@ def main():
                          'the player is wanted')
     args = ap.parse_args()
     moments = collections.defaultdict(dict)
-    for path in sorted(args.folder.glob('clip_*.rgba'), key=lambda p: p.stat().st_mtime):
-        moment, variant = path.stem[len('clip_'):].rsplit('_', 1)
-        moments[moment][variant] = path
+    captures = Captures(args.folder)
+    for name in captures.clips:
+        moment, variant = name.rsplit('_', 1)
+        moments[moment][variant] = name
     for moment, variants in moments.items():
         off = [v for v in variants if v.startswith('off')]
         if len(off) < 2:
             continue
-        clips = {v: frames(p, args.skip) for v, p in variants.items()}
+        clips = {v: frames(captures, n, args.skip) for v, n in variants.items()}
         still = len(clips[off[0]]) <= SHORT
         first = clips[off[0]][0]
         print(f'{moment:10} {detail(first):.0f} % of the picture has detail')
