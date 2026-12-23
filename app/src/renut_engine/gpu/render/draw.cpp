@@ -26305,6 +26305,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   HudPlace hud_place = HudPlace::kPicture;
   if (g_hud_target && targets.color_count && HudLayerHolds(targets.colors[0]) && pipeline) [[unlikely]] {
     constexpr u32 kCopySlot = 1;
+    if (!HudLayerTargetsLocked(device.U32(d3d::kDeviceOffsetRenderTargets)))
+      HudLayerSpoilLocked("a draw the fast path would send past it");
     hud_place = HudLayerPlaceLocked({ps ? ps->hash : 0, key.blend_control[0], key.color_mask, call.count,
                                      (texture_mask >> kCopySlot) & 1u ? SlotTextureVa(device, kCopySlot) : 0u});
   }
@@ -26544,6 +26546,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   for (u32 i = 0; i < targets.color_count && i < key.color_count; ++i)
     if ((key.color_mask >> (4 * i)) & 0xF) {
       ++targets.colors[i]->writes;
+      if (HudLayerHolds(targets.colors[i])) [[unlikely]]
+        HudLayerDrawnLocked();
       PingPongNoteDrawWrite(targets.colors[i]);  // ssasr-nx (2026-11-28, ssasr_handover_pingpong)
       RrNoteDraw(targets.colors[i]);  // ssasr-nx (2026-12-01, ssasr_resolve_dirty_rect); pgr4-nx (A/B 509)
       targets.colors[i]->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
@@ -29036,6 +29040,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
       alias->bound_serial = prev_bound_serial;  // asura-nx: a clear's bind is no draw (halo3-nx's latest view)
     const plume::RenderRect alias_host = ScaleRect(alias_rect, a.scale);
     ++alias->writes;  // banjo-nx (banjo_renut_resolve_skip)
+    if (HudLayerHolds(alias)) [[unlikely]]
+      HudLayerWipedLocked();
     NoteSiblingClear(*alias, alias_host);  // vivapinata-nx (2026-11-11, vivapinata_resolve_from_sibling)
     alias->clear_known = false;  // banjo-nx (banjo_renut_clear_repeat): not followed through aliases
     if (whole(alias))

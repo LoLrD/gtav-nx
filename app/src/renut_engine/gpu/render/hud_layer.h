@@ -40,6 +40,8 @@ extern const HostSurface *g_hud_target;
 
 inline bool HudLayerHolds(const HostSurface *surface) { return g_hud_target && surface == g_hud_target; }
 bool HudLayerTargetsLocked(u32 surface_va);
+void HudLayerDrawnLocked();
+void HudLayerWipedLocked();
 bool HudLayerWanted();
 bool HudLayerBeginLocked(VideoState &s, HostSurface *target);
 void HudLayerEndLocked();

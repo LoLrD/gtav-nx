@@ -59,6 +59,8 @@ struct Layer {
   std::vector<Framebuffer> framebuffers;
   std::unique_ptr<plume::RenderFramebuffer> overlay;
   HudPicture picture;
+  uint64_t writes = 0, drawn = 0, held = 0;
+  bool wiped = false;
   u32 copy_va = 0;
   int32_t take = 0, taken = 0;
   bool unavailable = false;
@@ -103,10 +105,10 @@ std::string BlendText(u32 word) {
   return fmt::format("{} {} {}", factor(word & 31u), kOperations[(word >> 5) & 7u], factor((word >> 8) & 31u));
 }
 
-void WriteTexture(VideoState &s, const Picture &p, plume::RenderFormat format, const std::filesystem::path &file) {
+bool WriteTexture(VideoState &s, const Picture &p, plume::RenderFormat format, const std::filesystem::path &file) {
   const uint32_t row = (p.width + 63) & ~63u;
   auto readback = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(uint64_t(row) * p.height * 4));
-  if (!readback || !Video::EnsureCommandListLocked()) return;
+  if (!readback || !Video::EnsureCommandListLocked()) return false;
   plume::RenderCommandList *cmd = s.command_list;
   cmd->setFramebuffer(nullptr);
   cmd->barriers(plume::RenderBarrierStage::COPY,
@@ -116,10 +118,16 @@ void WriteTexture(VideoState &s, const Picture &p, plume::RenderFormat format, c
       plume::RenderTextureCopyLocation::Subresource(p.texture.get()));
   detail::SubmitAndWaitLocked(s);
   const auto *data = static_cast<const char *>(readback->map());
-  if (!data) return;
+  if (!data) return false;
   std::ofstream out(file, std::ios::binary);
-  for (uint32_t y = 0; y < p.height; ++y) out.write(data + size_t(y) * row * 4, std::streamsize(p.width) * 4);
+  bool any = false;
+  for (uint32_t y = 0; y < p.height; ++y) {
+    const char *line = data + size_t(y) * row * 4;
+    out.write(line, std::streamsize(p.width) * 4);
+    any = any || std::any_of(line, line + size_t(p.width) * 4, [](char c) { return c != 0; });
+  }
   readback->unmap();
+  return any;
 }
 
 }  // namespace
@@ -127,6 +135,13 @@ void WriteTexture(VideoState &s, const Picture &p, plume::RenderFormat format, c
 bool HudLayerWanted() { return REXCVAR_GET(gtav_lsfg_hud_layer) && !g_layer.unavailable; }
 
 bool HudLayerTargetsLocked(u32 surface_va) { return g_hud_target && GetHostSurfaceLocked(surface_va) == g_hud_target; }
+
+void HudLayerDrawnLocked() { ++g_layer.drawn; }
+
+void HudLayerWipedLocked() {
+  ++g_layer.drawn;
+  g_layer.wiped = true;
+}
 
 bool HudLayerBeginLocked(VideoState &s, HostSurface *target) {
   Layer &l = g_layer;
@@ -174,12 +189,21 @@ bool HudLayerBeginLocked(VideoState &s, HostSurface *target) {
   cmd->setFramebuffer(layer.framebuffer.get());
   cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
   l.picture = {layer.texture.get(), scene.turn, true, true};
+  l.writes = target->writes;
+  l.drawn = l.held = 0;
+  l.wiped = false;
   l.copy_va = 0;
   g_hud_target = target;
   return true;
 }
 
-void HudLayerEndLocked() { g_hud_target = nullptr; }
+void HudLayerEndLocked() {
+  if (!g_hud_target) return;
+  if (g_hud_target->writes != g_layer.writes + g_layer.drawn)
+    HudLayerSpoilLocked("a draw into its target that went past it");
+  if (g_layer.wiped) HudLayerSpoilLocked("a clear of its target through another view");
+  g_hud_target = nullptr;
+}
 
 void HudLayerForgetTargetLocked(const HostSurface *surface) {
   const auto uses = [&](const Framebuffer &f) { return f.depth == surface || f.target_generation == surface->generation; };
@@ -202,9 +226,16 @@ void HudLayerSpoilLocked(const char *what) {
 
 HudPlace HudLayerPlaceLocked(const HudDraw &draw) {
   constexpr uint64_t kCopyBackShader = 0x20DE2217BB0E2ED2ull;
-  if (draw.pixel_shader == kCopyBackShader && draw.copy_va && draw.copy_va == g_layer.copy_va) return HudPlace::kCopyBack;
+  if (draw.pixel_shader == kCopyBackShader && draw.copy_va && draw.copy_va == g_layer.copy_va) {
+    g_layer.wiped = false;
+    return HudPlace::kCopyBack;
+  }
   const HudBlend blend = HudBlendOf(draw.blend_control, draw.color_mask);
-  if (blend != HudBlend::kUnknown) return blend == HudBlend::kHeld ? HudPlace::kBoth : HudPlace::kPicture;
+  if (blend == HudBlend::kHeld) {
+    ++g_layer.held;
+    return HudPlace::kBoth;
+  }
+  if (blend == HudBlend::kNothing) return HudPlace::kPicture;
   g_layer.picture.whole = false;
   const uint64_t kind = draw.pixel_shader ^ (uint64_t(draw.blend_control & 0xFFFFu) << 32) ^ uint64_t(draw.color_mask) << 56;
   if (g_layer.told.insert(kind).second)
@@ -269,12 +300,14 @@ void HudLayerServeTakeLocked(VideoState &s, const PresentImage *image) {
     return;
   RecordPictureLocked(s, *image, l.after.texture.get(), l.after.framebuffer.get(), l.after.width, l.after.height);
   WriteTexture(s, l.before, kPictureFormat, HudTakeFile(l.take, "before.bgra"));
-  WriteTexture(s, l.layers[l.picture.turn], kLayerFormat, HudTakeFile(l.take, "layer.rgba"));
+  const bool any = WriteTexture(s, l.layers[l.picture.turn], kLayerFormat, HudTakeFile(l.take, "layer.rgba"));
+  if (!any && l.held)
+    RGPU_WARN("[lsfg hud] take {}: {} draws went into the layer and it is empty", l.take, l.held);
   WriteTexture(s, l.after, kPictureFormat, HudTakeFile(l.take, "after.bgra"));
   std::ofstream(HudTakeFile(l.take, "size.txt"))
       << l.after.width << ' ' << l.after.height << ' ' << (l.picture.whole ? "whole" : "spoilt") << '\n';
-  RGPU_INFO("[lsfg hud] take {} written: {}x{}, the layer {}", l.take, l.after.width, l.after.height,
-            l.picture.whole ? "whole" : "not whole");
+  RGPU_INFO("[lsfg hud] take {} written: {}x{}, the layer {}, {} of the {} draws into the picture went into it", l.take,
+            l.after.width, l.after.height, l.picture.whole ? "whole" : "not whole", l.held, l.drawn);
   l.picture.take = l.taken = l.take;
   l.take = 0;
 }
