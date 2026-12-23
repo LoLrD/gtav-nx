@@ -101,7 +101,7 @@ namespace plume {
     }
 
     // The queue's state (a memory read, no ioctl): the channel's report when it is in error.
-    static void checkQueue(Deko3DDevice *device, const char *where) {
+    void checkQueue(Deko3DDevice *device, const char *where) {
         g_faultDevice.store(device, std::memory_order_relaxed);
         if (!device || !device->queue || !dkQueueIsInErrorState(device->queue))
             return;

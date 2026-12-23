@@ -1267,6 +1267,7 @@ namespace plume {
     void Deko3DApplyImageTrack(const Deko3DImageTrack &track);
     // banjo-nx: the queue lost (dkQueueIsInErrorState).
     bool Deko3DDeviceLost(RenderDevice *device);
+    void checkQueue(Deko3DDevice *device, const char *where);
     // banjo-nx (2026-10-21, Deko3DOptions::asyncVariants): a pipeline made while some of its variants were compiled in
     // the background draws with the generic ones; this gives it the stages whose own variants are done since (one atomic
     // load when there is nothing to do). True when a stage changed now: bind the pipeline again to use it.

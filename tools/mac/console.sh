@@ -279,6 +279,9 @@ case "${1:-}" in
     if names logs/rex | grep -qx rex_frames.log; then
       get+=(--max-time 120 "$FTP_BASE$SD_DIR/logs/rex/rex_frames.log" -o "$RUN/rex_frames.log" -Q "-DELE $SD_DIR/logs/rex/rex_frames.log" ::)
     fi
+    if names | grep -qx deko3d.log; then
+      get+=(--max-time 60 "$FTP_BASE$SD_DIR/deko3d.log" -o "$RUN/deko3d.log" ::)
+    fi
     batch "${get[@]}"
     batch "$FTP_BASE/atmosphere/crash_reports/" -l -o "$RUN/crash_reports.raw" :: \
       "$FTP_BASE/atmosphere/fatal_reports/" -l -o "$RUN/fatal_reports.raw" 2> /dev/null || true
