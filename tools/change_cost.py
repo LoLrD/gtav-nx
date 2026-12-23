@@ -22,7 +22,7 @@ OWN_LISTS = ('app/src/cpu/hot/localized_bulk.txt', 'app/src/cpu/hot/localized.tx
 MAC_JOBS, SWITCH_JOBS, SHARD_JOBS = 5, 5, 2
 CALLERS = 8
 PART, SHARD, GAME_FILE = 20, 180, 7
-LINK, LINK_SHARD, LINK_MOST = 90, 80, 1070
+LINK, LINK_SHARD, LINK_FILE, LINK_MOST = 150, 80, 75, 1080
 SYMBOLS, GENERATOR, CODEGEN, MAC_LINK = 60, 20, 90, 15
 
 
@@ -71,6 +71,12 @@ def objects(build, changed):
                 found[one] = times.get(one, GAME_FILE)
                 break
     return {one: seconds for one, seconds in found.items() if not re.search(r'banjo_hot_(shard|part)_|generated/', one)}
+
+
+def new_sources(since):
+    named = [line.split('\t') for line in git('diff', '--name-status', '--no-renames', since, '--', 'app/src', 'sdk/src').splitlines()]
+    named += [('A', name) for name in git('ls-files', '--others', '--exclude-standard', '--', 'app/src', 'sdk/src').splitlines()]
+    return [name for kind, name in named if kind in 'AD' and name.endswith(('.cpp', '.c'))]
 
 
 def changed_codegen(built):
@@ -136,10 +142,11 @@ def main():
     codegen, again = codegen_seconds(changed) if changed else (0, 0)
     parts, shards, why = hot_pieces(diff, files, os.path.join(built, 'app', 'generated'))
     mac_objects, switch_objects = objects(mac, files), objects(switch, files)
+    added = new_sources(since)
     callers = CALLERS * GAME_FILE if changed and (parts or again) else 0
     mac_seconds = codegen + (sum(mac_objects.values()) + parts * PART + callers) / MAC_JOBS + MAC_LINK
     console = SYMBOLS + codegen + (sum(switch_objects.values()) + callers) / SWITCH_JOBS + shards * SHARD / min(SHARD_JOBS, max(1, shards)) + \
-        min(LINK_MOST, LINK + shards * LINK_SHARD)
+        (LINK_MOST if added else min(LINK_MOST, LINK + shards * LINK_SHARD + len(switch_objects) * LINK_FILE))
     print(f'{len(files)} files changed since {since[:8]}')
     print(f'the Mac: about {minutes(mac_seconds)}; the NRO: about {minutes(console)}')
     if changed:
@@ -152,8 +159,10 @@ def main():
         if found:
             most = max(found, key=found.get)
             print(f'  {where}: {len(found)} other objects, {minutes(sum(found.values()))} of compiling, the longest {os.path.basename(most)}')
+    if added:
+        print(f'  a source file was added or removed, {os.path.basename(added[0])}: nothing of the last link is used again, {minutes(LINK_MOST)}')
     if any(name.startswith(('shaders/', 'app/thirdparty/reblue-XenosRecomp')) or '/shaders/' in name for name in files):
-        print('  shaders changed: their translation and cache are 7 to 22 min more for the NRO')
+        print('  shaders changed: their translation and cache are 1 to 12 min more for the NRO')
 
 
 if __name__ == '__main__':
