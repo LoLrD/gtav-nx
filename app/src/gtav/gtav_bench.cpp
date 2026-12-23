@@ -1004,7 +1004,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   gtav::ApplyDensity(ctx, base);
   gtav::ApplyAmbientTraffic(ctx, base);
   gtav::ApplyDrawDistance(ctx, base);
-  gtav::ApplyWorkBudgets(ctx, base);
+  gtav::ApplyWorkBudgets(base);
   if (g_timescale > 0.0f) Call(ctx, base, sub_82C86EE8, {F(g_timescale)});
   if (now < g_wheel_until) Call(ctx, base, sub_82C828C0, {1});
   if (now < g_next_check) {

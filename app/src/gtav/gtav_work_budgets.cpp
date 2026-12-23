@@ -30,25 +30,16 @@ REXCVAR_DEFINE_DOUBLE(gtav_reflection_near_m, 0.0, "GTAV",
                       "Farthest detailed objects in the reflection map, in metres, outside cutscenes; 0 = as the game");
 REXCVAR_DEFINE_DOUBLE(gtav_reflection_far_m, 0.0, "GTAV",
                       "Farthest silhouettes in the reflection map, in metres, outside cutscenes; 0 = as the game");
-REXCVAR_DEFINE_INT32(gtav_small_props, 0, "GTAV",
-                     "SET_INSTANCE_PRIORITY_HINT for the map's optional small objects when no script sets one: 0 = as "
-                     "the game, 1 = without the least important, 2 = only the required ones")
-    .range(0, 2);
 REXCVAR_DEFINE_BOOL(gtav_full_details, false, "GTAV",
-                    "The pause menu's full shadows, reflections and small props: the far sun shadow cascade and the "
-                    "reflection map every frame, the reflection map's distances and the map's optional small objects as "
-                    "the game has them. false: gtav_shadow_cascade3_every, gtav_reflection_every, "
-                    "gtav_reflection_near_m, gtav_reflection_far_m and gtav_small_props as set");
+                    "The pause menu's full shadows and reflections: the far sun shadow cascade and the reflection map "
+                    "every frame, the reflection map's distances as the game has them. false: gtav_shadow_cascade3_every, "
+                    "gtav_reflection_every, gtav_reflection_near_m and gtav_reflection_far_m as set");
 REXCVAR_DEFINE_BOOL(gtav_diag_scene, false, "GTAV",
                     "Every 10 s: people and cars, time in cutscenes by the game's three flags, time with the reduced "
                     "draw distance; and each change of a cutscene flag");
 
-REXCVAR_DECLARE(bool, gtav_scope_full_distance);
-
 REX_EXTERN(__imp__sub_82D850E8);
 REX_EXTERN(__imp__sub_82ED1BD8);
-REX_EXTERN(sub_82C770B0);
-REX_EXTERN(sub_82C88CD0);
 
 namespace gtav {
 namespace {
@@ -69,7 +60,6 @@ constexpr uint32_t kVehicleBudgets[3] = {0x83BA7BD0u, 0x83BA7BD4u, 0x83BA7BD8u};
 constexpr uint32_t kGameVehicleBudgets[3] = {10, 20, 14};
 constexpr uint32_t kEngineBudgets[2] = {0x838EC12Cu, 0x838ECD64u};
 constexpr uint32_t kGameEngineBudgets[2] = {5, 8};
-constexpr uint32_t kInstanceHint = 0x83B4F728u;
 constexpr uint32_t kReflectionNear = 338u * 4u;
 constexpr uint32_t kReflectionFar = 340u * 4u;
 constexpr float kGamePedLimit = 35.0f;
@@ -91,21 +81,6 @@ void ApplyEngineSounds(uint8_t* base, bool cutscene) {
     const uint32_t want = Share(kGameEngineBudgets[i], percent);
     if (Load32(base, kEngineBudgets[i]) != want) Store32(base, kEngineBudgets[i], want);
   }
-}
-
-void ApplySmallProps(PPCContext& ctx, uint8_t* base, Clock::time_point now) {
-  static uint32_t applied = 0;
-  static Clock::time_point next{};
-  uint32_t want = REXCVAR_GET(gtav_full_details) ? 0u : uint32_t(REXCVAR_GET(gtav_small_props));
-  if (want && REXCVAR_GET(gtav_scope_full_distance) && (script::Call(ctx, base, sub_82C770B0, {}) & 0xFF))
-    want = 0u;
-  if (!want && !applied) return;
-  if (want == applied && now < next) return;
-  next = now + std::chrono::seconds(2);
-  const uint32_t hint = Load32(base, kInstanceHint);
-  if (hint != 0 && hint != applied) return;
-  if (hint != want) script::Call(ctx, base, sub_82C88CD0, {want});
-  applied = want;
 }
 
 void ClampDistance(uint8_t* base, uint32_t at, float limit) {
@@ -188,12 +163,11 @@ void Diagnose(const uint8_t* base, Clock::time_point now) {
 
 }
 
-void ApplyWorkBudgets(PPCContext& ctx, uint8_t* base) {
+void ApplyWorkBudgets(uint8_t* base) {
   const auto now = Clock::now();
   const bool cutscene = CutscenePlaying(base);
   ApplyPeds(base, cutscene);
   ApplyEngineSounds(base, cutscene);
-  ApplySmallProps(ctx, base, now);
   if (REXCVAR_GET(gtav_diag_scene)) Diagnose(base, now);
 }
 
