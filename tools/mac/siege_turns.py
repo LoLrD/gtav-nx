@@ -8,7 +8,7 @@ import statistics
 ap = argparse.ArgumentParser()
 ap.add_argument("run")
 ap.add_argument("--base", default="now", help="the way the others are compared with")
-ap.add_argument("--block", type=int, default=6, help="turns in one there and back")
+ap.add_argument("--block", type=int, help="turns in one there and back; two of each way by default")
 a = ap.parse_args()
 
 STAMP = re.compile(r"^\[(\S+ \S+)\]")
@@ -39,7 +39,8 @@ for line in open(os.path.join(a.run, "renut.log"), errors="replace"):
     if way and (m := WORDS.search(line)):
         counts.append((t, int(m.group(1), 16)))
 
-blocks = [turns[i:i + a.block] for i in range(0, len(turns) - a.block + 1, a.block)]
+size = a.block or 2 * len({w for w, _ in turns})
+blocks = [turns[i:i + size] for i in range(0, len(turns) - size + 1, size)] if turns else []
 blocks = [b for b in blocks if all(ms for _, ms in b)]
 ways = [w for w in dict.fromkeys(w for w, _ in turns) if w != a.base]
 if len(blocks) < 3:
@@ -51,7 +52,7 @@ def ms_of(block, name):
 
 
 base = [ms_of(b, a.base) for b in blocks]
-print(f"{a.base}: {statistics.mean(base):.2f} ms a frame, {len(blocks)} blocks of {a.block} turns")
+print(f"{a.base}: {statistics.mean(base):.2f} ms a frame, {len(blocks)} blocks of {size} turns")
 for name in ways:
     change = [ms_of(b, name) - x for b, x in zip(blocks, base)]
     mean, error = statistics.mean(change), statistics.stdev(change) / math.sqrt(len(change))

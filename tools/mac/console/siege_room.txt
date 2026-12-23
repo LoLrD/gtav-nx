@@ -1,0 +1,1174 @@
+# Siege in turns of three seconds: what room on the cores is worth. The settings as they are, the audio engine out of the way (59, the sound
+# breaks up, it is only a measure), 8 ms of idle work of ours in every
+# frame, and the game's jobs kept off core 3, which the system holds more than half of the time. AB=heavy; summary: tools/mac/siege_turns.py <run>
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+wait 0.96
+tp 229.5 -980.5 29.5 352
+wait 2.96
+cam 0 0
+settle 25
+vehicle SULTAN
+wait 1.97
+nodrag
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+cam 0 0
+wait 0.36
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+repair
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.33
+census
+wait 0.53
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+words 83DDDBE8
+wait 0.93
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+mark turns
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_quiet
+set gtav_thread_audio_priority 59
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_load8
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 8
+set gtav_thread_job_cores 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_jobs3
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 7
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark turns_end
+set gtav_thread_audio_priority 57
+set gtav_ballast_ms 0
+set gtav_thread_job_cores 0
+census
+wait 0.5
+quit

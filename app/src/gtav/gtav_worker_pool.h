@@ -19,4 +19,7 @@ class MainPoolWait {
   int64_t from_ = 0;
 };
 
+void InstallPoseWaits();
+void MainThreadWaits();
+
 }  // namespace gtav

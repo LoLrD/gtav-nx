@@ -1,4 +1,5 @@
 #include "gtav_thread_roles.h"
+#include "gtav_worker_pool.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -192,6 +193,7 @@ extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint
 }
 
 extern "C" void RexAppGuestThreadWaiting() {
+  gtav::MainThreadWaits();
 #if REX_PLATFORM_SWITCH
   thread_local int32_t applied = 0;
   if (!t_cores) return;
