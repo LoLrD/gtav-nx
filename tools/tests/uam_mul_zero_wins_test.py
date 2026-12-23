@@ -7,7 +7,7 @@ compiles shaders with the uam given and reads its final nv50 IR (UAM_IR_DEBUG=1)
   - the same number of instructions both ways for each shader (the rule costs no instruction: the MUL + ADD fusion
     into a MAD still happens with dnz on Maxwell), and different DKSH bytes (the FMZ bits).
 
-    python tools/tests/uam_mul_zero_wins_test.py <uam.exe>     (exit 0: all pass)
+    python tools/tests/uam_mul_zero_wins_test.py [uam.exe]     (exit 0: all pass)
 
 The PC tool: tools/deko3d_build_tools.sh (out/deko3d_tools/uam-build/uam.exe).
 """
@@ -16,6 +16,8 @@ import re
 import subprocess
 import sys
 import tempfile
+
+from compilers import UAM, given
 
 DEFAULT_FLAGS = 1471  # uam's and the NRO's default (banjo_renut_tuning.cpp Deko3DUamFlags)
 IEEE_FLAG = 536870912
@@ -73,9 +75,7 @@ def products(ir):
 
 
 def main():
-    if len(sys.argv) < 2:
-        raise SystemExit(__doc__)
-    uam = sys.argv[1]
+    uam, = given('uam_mul_zero_wins', UAM)
     failures = 0
     for name, body in CASES:
         glsl = HEAD % body

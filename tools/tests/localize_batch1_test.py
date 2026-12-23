@@ -33,7 +33,7 @@ def main():
     if ("if R1_KEEP and not closed and b and 'r1' in in_regs and b in r1_preserving() and not hooks.replaced(b):"
             not in text):
         bad.append('the r1 rule lost a guard')
-    if "shard = shards[0] if k_order < len(pinned) else min(shards, key=lambda s: s[0])" not in text or \
+    if "shards[0] if k_order < len(pinned) else min(shards, key=lambda s: s[0])" not in text or \
             "RENUT_LOCALIZE_PGO_SHARD" not in text:
         bad.append('the shard pinning')
     pc = open(os.path.join(ROOT, 'tools', 'post_codegen.py'), encoding='utf-8').read()
@@ -57,11 +57,11 @@ def main():
     if ln.pgo_callee_activity() != {}:
         bad.append('RENUT_LOCALIZE_CLOSURE_PGO=0 still orders the closures')
     ln.CLOSURE_PGO, ln._pgo_callee_activity = True, None
-    saved = ln.PGO_DIR
-    ln.PGO_DIR = os.path.join(ROOT, 'no-such-pgo-run')
+    saved = ln.PGO_LIST
+    ln.PGO_LIST = os.path.join(ROOT, 'no-such-pgo-run.txt')
     if ln.pgo_callee_activity() != {}:
         bad.append('a missing PGO run orders the closures')
-    ln.PGO_DIR, ln._pgo_callee_activity = saved, None
+    ln.PGO_LIST, ln._pgo_callee_activity = saved, None
     # Game-code idea 94's closure rule: a callee that is not a generated function is refused with its reason (the first
     # form read its record before the check and stopped the tool), a plain indirect call comes along, a promoted one
     # keeps M-25's rule.
@@ -179,13 +179,18 @@ def main():
     # pure hook's call hands over r1 (the original runs below ctx.r1 when Renut's renderer is off).
     ln._PURE_HOOK_REACH = None
     reach = ln.pure_hook_reach()
-    if not ln.PURE_HOOKS_MORE or reach.get('sub_824DB5C8') != (['r1', 'r3'], ['r3']):
-        bad.append('idea 110: D3DResource_Release %s' % (reach.get('sub_824DB5C8'),))
+    hooks = '\n'.join(open(os.path.join(ROOT, 'app', 'src', 'renut_engine', 'gpu', 'd3d', 'hooks', name), encoding='utf-8').read()
+                      for name in ('device.cpp', 'resource.cpp'))
+    address = {host: sub for sub, host in re.findall(r'^BANJO_RENUT_HOOK\((sub_[0-9A-F]{8}), (\w+)\);', hooks, re.M)}
+    get_type = reach.get(address['D3DResource_GetType_hook'])
+    if not ln.PURE_HOOKS_MORE or get_type != (['r1', 'r3'], ['r3']):
+        bad.append('idea 110: D3DResource_GetType %s' % (get_type,))
     if any('r1' not in m for m, _ in reach.values()):
         bad.append('idea 110: a pure hook without r1 in its hand-over')
     # Game-code idea 115: every typed Renut hook, not a raw or shared one, reaches its parameters, r1, r3 and f1.
-    if not ln.PURE_HOOKS_ALL or reach.get('sub_824E0298') != (['f1', 'r1', 'r3'], ['r3', 'f1']):
-        bad.append('idea 115: KickOff_hook %s' % (reach.get('sub_824E0298'),))
+    kick_off = reach.get(address['KickOff_hook'])
+    if not ln.PURE_HOOKS_ALL or kick_off != (['f1', 'r1', 'r3'], ['r3', 'f1']):
+        bad.append('idea 115: KickOff_hook %s' % (kick_off,))
     import glob as _g
     src = '\n'.join(open(f, encoding='utf-8', errors='replace').read() for f in
                     _g.glob(os.path.join(ROOT, 'app', 'src', '**', '*.cpp'), recursive=True))
@@ -212,29 +217,25 @@ def main():
     if ln.import_reach('__imp__sprintf') is not None or ln.import_reach('__imp__ExCreateThread') is not None:
         bad.append('idea 116: a variadic or thread-making import got a reach')
     # Game-code idea 117: functions without PGO activity take the counted run's entries times the median ratio.
-    import types
-    fake = types.ModuleType('pgo_activity')
-    fake.activity = lambda d, g: ({'sub_A': 100, 'sub_B': 200, 'sub_C': 0}, None)
-    saved = (sys.modules.get('pgo_activity'), ln._pgo_callee_activity, ln.CLOSURE_PGO, ln.PGO_DIR, ln.HOT_ENTRIES_JSON)
+    saved = (ln._pgo_callee_activity, ln.CLOSURE_PGO, ln.PGO_LIST, ln.HOT_ENTRIES_JSON)
     with tempfile.TemporaryDirectory() as d:
-        sys.modules['pgo_activity'] = fake
-        ln._pgo_callee_activity, ln.CLOSURE_PGO, ln.PGO_DIR = None, True, d
+        ln._pgo_callee_activity, ln.CLOSURE_PGO, ln.PGO_LIST = None, True, os.path.join(d, 'pgo_activity.txt')
+        open(ln.PGO_LIST, 'w').write('sub_A 100\nsub_B 200\nsub_C 0\n')
         ln.HOT_ENTRIES_JSON = os.path.join(d, 'hot_entries.json')
         json.dump({'sub_A': 10, 'sub_B': 10, 'sub_C': 5, 'sub_D': 7}, open(ln.HOT_ENTRIES_JSON, 'w'))
         got = ln.pgo_callee_activity()
         if not ln.ACTIVITY_FILL or got != {'sub_A': 100, 'sub_B': 200, 'sub_C': 100, 'sub_D': 140}:
             bad.append('idea 117: %s' % got)
-    if saved[0] is None:
-        sys.modules.pop('pgo_activity', None)
-    else:
-        sys.modules['pgo_activity'] = saved[0]
-    ln._pgo_callee_activity, ln.CLOSURE_PGO, ln.PGO_DIR, ln.HOT_ENTRIES_JSON = saved[1:]
+    ln._pgo_callee_activity, ln.CLOSURE_PGO, ln.PGO_LIST, ln.HOT_ENTRIES_JSON = saved
     # Game-code idea 119: a member's call sites in its closure give the union of what is live after them; a site with no
     # row (or another callee's) makes it unknown.
     class FakeIndex:
         files = {'x.cpp': ['DEFINE_REX_FUNC(sub_82000800) {', '\t// bl 0x82000900', '\tsub_82000900(ctx, base);',
                            '\t// bl 0x82000A00', '\tsub_82000A00(ctx, base);', '\t// blr', '\treturn;', '}']}
         funcs = {'sub_82000800': {'file': 'x.cpp', 'at': (1, 7)}}
+
+        def raw(self, name):
+            return self.files['x.cpp'][slice(*self.funcs[name]['at'])]
 
         def body(self, name):
             return [(3, '\tsub_82000900(ctx, base);'), (5, '\tsub_82000A00(ctx, base);'), (7, '\treturn;')]
@@ -319,7 +320,7 @@ def main():
         bad.append('idea 135: an MMIO store is not stopped in front: %s' % mm)
     if not ln.MMIO_LINE.match('	ctx.r10.u64 = __builtin_bswap32(REX_MM_LOAD_U32(ctx.r7.u32));') or             ln.MMIO_LINE.match('	if (x) REX_MM_STORE_U32(a, b);'):
         bad.append('idea 135: the MMIO statement forms')
-    if "'ppc_trap(' in l or 'REX_MM_' in l:" not in text:
+    if "'ppc_trap(' in l or 'REX_MM_' in l" not in text:
         bad.append('idea 135: a callee tree with MMIO no longer counts as synchronising')
     # Game-code idea 136: a callee that calls its root back joins the closure; the call back stays a real call
     if not ln.CALL_BACK or "if b in member_set and not (CALL_BACK and b == members[0]):" not in text or             "elif root in tree and not CALL_BACK:" not in text:

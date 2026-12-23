@@ -12,9 +12,10 @@ import subprocess
 import sys
 import tempfile
 
+from compilers import HOST, RUN_ENV
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEMPLATE = os.path.join(ROOT, 'sdk', 'resources', 'templates', 'codegen', 'pch_h.inja')
-CLANG = os.environ.get('CLANGXX', r'C:\devkitPro\msys2\clang64\bin\clang++.exe')
 
 HARNESS = r'''
 #include <atomic>
@@ -64,14 +65,12 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         cpp, exe = os.path.join(t, 't.cpp'), os.path.join(t, 't.exe')
         open(cpp, 'w').write(HARNESS.replace('MACROS', m.group(1)))
-        r = subprocess.run([CLANG, '-O1', '-std=c++20', cpp, '-o', exe], capture_output=True, text=True)
+        r = subprocess.run([HOST, '-O1', '-std=c++20', cpp, '-o', exe], capture_output=True, text=True)
         if r.returncode:
             print(r.stderr[:2000])
             print('msr_per_thread_test: FAIL (does not compile)')
             return 1
-        env = dict(os.environ)
-        env['PATH'] = os.path.dirname(CLANG) + os.pathsep + env.get('PATH', '')
-        run = subprocess.run([exe], capture_output=True, text=True, env=env, timeout=60)
+        run = subprocess.run([exe], capture_output=True, text=True, env=RUN_ENV, timeout=60)
         print(run.stdout.rstrip())
         ok = run.returncode == 0
     print('msr_per_thread_test:', 'PASS' if ok else 'FAIL')

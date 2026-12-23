@@ -2,10 +2,10 @@
 write the destination a halfword at a time while still reading the source; sdk/src/codegen/builders/vector.cpp).
 
 Takes the first `vpkd3d128 vN,vN,5,...` (float16_4) block from a code generator output folder, compiles it in a small
-harness with the four floats -1.5, 2.0, -0.25 and 100.0 (exact float16 values) and checks the packed halves. Before port
+harness (with the macros tools/vpkd3d_neon.py put in the tree's pch, if any) with the four floats -1.5, 2.0, -0.25 and 100.0 (exact float16 values) and checks the packed halves. Before port
 464 the first element's sign was read back from the word just written: -1.5 came out as +1.5 (0x3E00, not 0xBE00).
 
-  python tools/tests/vpkd3d_alias_test.py <generated folder> [--expect-fail]
+  python tools/tests/vpkd3d_alias_test.py [generated folder] [--expect-fail]
   (Beautiful Katamari has four such sites: `vpkd3d128 v0,v0,5,2,2` in sub_82504360, sub_825043D0, sub_8250CED8 and
   sub_8250CF80. REX_VPKD3D_ALIAS_COPY=0 at code generation gives the old form, which this test fails.)
 """
@@ -16,7 +16,8 @@ import subprocess
 import sys
 import tempfile
 
-CLANG = os.environ.get('CLANGXX', r'C:\devkitPro\msys2\clang64\bin\clang++.exe')
+from compilers import GENERATED, HOST, given
+
 SITE = re.compile(r'^\s*// vpkd3d128 v(\d+),v\1,5,(\d),(\d)\s*$', re.M)
 
 HARNESS = r'''
@@ -25,8 +26,9 @@ HARNESS = r'''
 #include <cstring>
 union PPCVRegister { float f32[4]; uint32_t u32[4]; uint16_t u16[8]; uint8_t u8[16]; };
 union PPCRegister { uint64_t u64; uint32_t u32; float f32; uint16_t u16; uint8_t u8; };
-struct Fpscr { void enableFlushMode() {} void disableFlushMode() {} };
+struct Fpscr { void enableFlushMode() {} void enableFlushModeUnconditional() {} void disableFlushMode() {} };
 struct Context { PPCVRegister v[128]; Fpscr fpscr; };
+MACROS
 int main() {
   Context c{};
   PPCRegister temp{};
@@ -34,6 +36,7 @@ int main() {
   // guest element i at host index 3 - i
   const float in[4] = {-1.5f, 2.0f, -0.25f, 100.0f};
   for (int i = 0; i < 4; ++i) c.v[REG].f32[3 - i] = in[i];
+  PPCVRegister &vREG = c.v[REG];
   struct { PPCVRegister &vREG; Fpscr &fpscr; } ctx{c.v[REG], c.fpscr};
 BLOCK
   const uint16_t want[4] = {0xBE00, 0x4000, 0xB400, 0x5640};
@@ -52,7 +55,10 @@ BLOCK
 
 
 def main():
-    folder = sys.argv[1]
+    folder = given('vpkd3d_alias_test', GENERATED)[0]
+    folder = os.path.dirname(folder) if os.path.isfile(folder) else folder
+    pch = ''.join(open(path, encoding='utf-8').read() for path in glob.glob(os.path.join(folder, '*_pch.h')))
+    macros = re.search(r'^// vpkd3d128 type 5 as one NEON.*?^// \(end of tools/vpkd3d_neon\.py\)', pch, re.S | re.M)
     expect_fail = '--expect-fail' in sys.argv
     for path in sorted(glob.glob(os.path.join(folder, '*.cpp'))):
         text = open(path, encoding='utf-8', errors='replace').read()
@@ -64,11 +70,11 @@ def main():
         end = re.search(r'^\s*// (?!vpkd3d128)\S', rest, re.M)
         block = rest[:end.start()] if end else rest
         src = (HARNESS.replace('BLOCK', block).replace('vREG', f'v{reg}').replace('REG', reg)
-               .replace('SHIFT', str(shift)))
+               .replace('SHIFT', str(shift)).replace('MACROS', macros.group(0) if macros else ''))
         with tempfile.TemporaryDirectory() as t:
             cpp, exe = os.path.join(t, 'site.cpp'), os.path.join(t, 'site.exe')
             open(cpp, 'w').write(src)
-            r = subprocess.run([CLANG, '-O1', '-std=c++20', '-w', cpp, '-o', exe], capture_output=True, text=True)
+            r = subprocess.run([HOST, '-O1', '-std=c++20', '-w', cpp, '-o', exe], capture_output=True, text=True)
             if r.returncode:
                 sys.exit('vpkd3d_alias_test: the harness did not compile:\n' + r.stderr[:2000])
             run = subprocess.run([exe], capture_output=True, text=True)

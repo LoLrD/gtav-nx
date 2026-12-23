@@ -25,7 +25,11 @@ def ok(cond, what):
         bad.append(what)
 
 
-ok(pgo_merge.source_root_hash('d:\\a\\b') == pgo_merge.source_root_hash('D:/a/b/'), 'the same path, two spellings')
+if os.name == 'nt':
+    ok(pgo_merge.source_root_hash('d:\\a\\b') == pgo_merge.source_root_hash('D:/a/b/'), 'the same path, two spellings')
+else:
+    ok(pgo_merge.source_root_hash('/a/b') == pgo_merge.source_root_hash('/a/c/../b/'), 'the same path, two spellings')
+    print('pgo_path_test: not Windows: the spellings of a drive and with_drive.py left out')
 ok(pgo_merge.source_root_hash('D:/a/b') != pgo_merge.source_root_hash('C:/a/b'), 'another drive')
 
 text = ("x.cpp:9:1: warning: profile for function 'void a(int)' not found in profile data [-Wmissing-profile]\n"

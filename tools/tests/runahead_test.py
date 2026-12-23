@@ -10,11 +10,12 @@ tools/prefetch_ahead.py).
 """
 import os, re, shutil, subprocess, sys, tempfile
 
+from compilers import GXX, HOST, STATIC
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import prefetch_ahead as pa  # noqa: E402
 
-GXX = os.environ.get('DEVKITA64_GXX') or 'C:/devkitPro/devkitA64/bin/aarch64-none-elf-g++.exe'
 fails = []
 
 
@@ -59,9 +60,8 @@ def main():
     check(st == '\tREX_PF_RUN((u32)(r11.u32 + 8), 0x82268718u, 4, 8, 2, 1, 0, 64);', 'the statement: %r' % st)
     check('run' in pa.IN_FRONT, 'in front of the load')
 
-    host = os.environ.get('CXX') or shutil.which('clang++') or shutil.which('g++') or 'C:/devkitPro/msys2/clang64/bin/clang++.exe'
     with tempfile.TemporaryDirectory() as tmp:
-        if host and (os.path.exists(host) or shutil.which(host)):
+        if shutil.which(HOST):
             src = os.path.join(tmp, 'e.cpp')
             open(src, 'w').write(r'''
 #include <rex/runahead.h>
@@ -89,7 +89,7 @@ int main() {
 }
 ''')
             exe = os.path.join(tmp, 'e.exe')
-            r = subprocess.run([host, '-std=c++20', '-O1', '-static', '-I', os.path.join(ROOT, 'sdk', 'include'), src, '-o', exe], capture_output=True, text=True)  # (static: no runtime DLL to find)
+            r = subprocess.run([HOST, '-std=c++20', '-O1', *STATIC, '-I', os.path.join(ROOT, 'sdk', 'include'), src, '-o', exe], capture_output=True, text=True)  # (static: no runtime DLL to find)
             check(r.returncode == 0, 'host compile of Expand: ' + r.stderr[-300:])
             if r.returncode == 0:
                 r = subprocess.run([exe], capture_output=True, text=True)
