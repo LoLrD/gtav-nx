@@ -141,11 +141,9 @@ wait 0.93
 words 83DDDBE8
 wait 0.93
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 mark turns
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 repair
 wait 0.58
 words 83DDDBE8
@@ -155,16 +153,14 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 repair
 wait 0.58
 words 83DDDBE8
@@ -172,9 +168,8 @@ wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -183,7 +178,6 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 repair
 census
 wait 0.55
@@ -194,7 +188,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -203,26 +196,6 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 repair
 wait 0.58
 words 83DDDBE8
@@ -232,16 +205,31 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
 repair
 wait 0.58
 words 83DDDBE8
@@ -251,16 +239,14 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 repair
 census
 wait 0.55
@@ -271,7 +257,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -280,7 +265,6 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 repair
 wait 0.58
 words 83DDDBE8
@@ -290,7 +274,6 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -299,65 +282,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-repair
-census
-wait 0.55
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 repair
 wait 0.58
 words 83DDDBE8
@@ -367,26 +291,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -395,65 +299,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-repair
-census
-wait 0.55
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 repair
 wait 0.58
 words 83DDDBE8
@@ -463,7 +308,6 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -472,103 +316,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-repair
-census
-wait 0.55
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 repair
 census
 wait 0.55
@@ -579,18 +326,7 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-repair
-wait 0.58
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
@@ -598,16 +334,6 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 repair
 wait 0.58
 words 83DDDBE8
@@ -617,7 +343,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -626,84 +351,6 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-repair
-census
-wait 0.55
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 repair
 wait 0.58
 words 83DDDBE8
@@ -713,27 +360,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-repair
-census
-wait 0.55
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -742,7 +368,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 repair
 wait 0.58
 words 83DDDBE8
@@ -752,37 +377,7 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-repair
-wait 0.58
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
@@ -790,16 +385,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 repair
 census
 wait 0.55
@@ -810,7 +395,6 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -819,7 +403,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 repair
 wait 0.58
 words 83DDDBE8
@@ -827,18 +410,16 @@ wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 wait 0.62
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
+mark way_draw58
+set gtav_thread_render_priority 58
 repair
 wait 0.58
 words 83DDDBE8
@@ -848,16 +429,14 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 repair
 wait 0.58
 words 83DDDBE8
@@ -865,9 +444,43 @@ wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -876,7 +489,40 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
 repair
 census
 wait 0.55
@@ -887,26 +533,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -915,26 +541,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 repair
 wait 0.58
 words 83DDDBE8
@@ -944,16 +550,48 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
 repair
 census
 wait 0.55
@@ -964,26 +602,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -992,26 +610,6 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
-repair
-wait 0.58
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_step15
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
-wait 0.62
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-wait 1.10
-words 83DDDBE8
-mark way_now
-set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 repair
 wait 0.58
 words 83DDDBE8
@@ -1021,16 +619,48 @@ wait 1.10
 words 83DDDBE8
 mark way_draw58
 set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
 wait 0.62
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
 repair
 census
 wait 0.55
@@ -1039,18 +669,16 @@ wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_step15
+mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 0
 wait 0.62
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
 wait 1.10
 words 83DDDBE8
-mark way_draw58
-set gtav_thread_render_priority 58
-set gtav_audio_controller_ms 33
+mark way_now
+set gtav_thread_render_priority 57
 repair
 wait 0.58
 words 83DDDBE8
@@ -1060,7 +688,282 @@ wait 1.10
 words 83DDDBE8
 mark way_now
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+repair
+census
+wait 0.55
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
+wait 0.62
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_draw58
+set gtav_thread_render_priority 58
+repair
+wait 0.58
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+wait 1.10
+words 83DDDBE8
+mark way_now
+set gtav_thread_render_priority 57
 wait 0.62
 words 83DDDBE8
 wait 1.10
@@ -1069,7 +972,6 @@ wait 1.10
 words 83DDDBE8
 mark turns_end
 set gtav_thread_render_priority 57
-set gtav_audio_controller_ms 33
 census
 wait 0.5
 quit
