@@ -113,6 +113,13 @@ build() {
     out/venv/bin/python tools/code_files.py --check pgo-inplace
     out/venv/bin/python tools/hot_shards.py --check pgo-inplace
   fi
+  if [ "$PLAN" = 0 ]; then
+    if [ "$(shasum -a 256 < app/generated/post_codegen.stamp)" = "$(cat out/codegen_verified.sum 2> /dev/null)" ]; then
+      echo "the generated code was checked in full"
+    else
+      echo "the generated code is not checked in full: tools/mac/codegen_verify.sh before this build goes to the console"
+    fi
+  fi
   if [ "${MAC:-0}" = 1 ]; then
     step mac env -u BUILD_DIR JOBS=5 tools/mac/build_app.sh
   else

@@ -16,6 +16,7 @@ UNLOCK=:
 heavy_lock "codegen_verify $(basename "$ROOT")"
 [ -f "$ROOT/app/generated/post_codegen.stamp" ] || { echo "$ROOT has no finished generated tree" >&2; exit 1; }
 
+STAMP="$(shasum -a 256 < "$ROOT/app/generated/post_codegen.stamp")"
 WORK="$ROOT-verify"
 rm -rf "$WORK"
 trap 'rm -rf "$WORK"; $UNLOCK' EXIT
@@ -41,3 +42,5 @@ env -u CODEGEN_CACHE REXSDK_DIR="$WORK/sdk" REXGLUE="${REXGLUE:-$ROOT/sdk/out/ma
 }
 cat "$WORK/out/post_codegen_times.jsonl" >> "$ROOT/out/post_codegen_times.jsonl"
 "$PY" "$ROOT/tools/codegen_cache.py" --compare "$ROOT/app/generated" "$WORK/app/generated"
+[ "$STAMP" = "$(shasum -a 256 < "$ROOT/app/generated/post_codegen.stamp")" ] || { echo "the tree was generated again during the check: run it once more" >&2; exit 1; }
+echo "$STAMP" > "$ROOT/out/codegen_verified.sum"
