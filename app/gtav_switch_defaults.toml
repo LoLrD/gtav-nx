@@ -177,6 +177,7 @@ gtav_reflection_every = 2
 renut_fsr_sharpness = 0.25
 gtav_reflection_near_m = 25.0
 gtav_reflection_far_m = 300.0
+gtav_far_light_bounds = true
 gtav_ped_full_updates = 12
 gtav_vehicle_budget_percent = 60
 gtav_engine_sounds_percent = 40
