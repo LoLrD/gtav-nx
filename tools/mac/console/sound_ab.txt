@@ -183,4 +183,151 @@ wait 4.6
 census
 wait 0.6
 mark q09_off_end
+set gtav_audio_controller_ms 33
+set gtav_audio_exact_starts true
+set gtav_audio_silence_db -55
+say Sound A, silence -55
+mark q10_off
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q10_off_end
+set gtav_audio_silence_db -35
+say Sound A, silence -35
+mark q11_s35
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q11_s35_end
+set gtav_audio_silence_db -55
+say Sound A, silence -55
+mark q12_off
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q12_off_end
+set gtav_audio_silence_db -25
+say Sound A, silence -25
+mark q13_s25
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q13_s25_end
+set gtav_audio_silence_db -55
+say Sound A, silence -55
+mark q14_off
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q14_off_end
+set gtav_audio_silence_db -35
+say Sound A, silence -35
+mark q15_s35
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q15_s35_end
+set gtav_audio_silence_db -55
+say Sound A, silence -55
+mark q16_off
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q16_off_end
+set gtav_audio_silence_db -25
+say Sound A, silence -25
+mark q17_s25
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q17_s25_end
+set gtav_audio_silence_db -55
+say Sound A, silence -55
+mark q18_off
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q18_off_end
+set gtav_audio_silence_db -55
 quit
