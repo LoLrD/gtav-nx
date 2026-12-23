@@ -25,6 +25,8 @@ def read(*parts):
         return f.read().replace('\r\n', '\n')
 
 
+BASE_MENU = unittest.skipUnless('T_MAKO_SHARP' in read('app', 'src', 'game_menu_text.h'),
+                                "MAKO's rows of the base's own menu are not in this port, the choice is in the game's pause menu")
 TENSION = 0.8
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 
@@ -343,12 +345,18 @@ class TestWiring(unittest.TestCase):
         self.assertIn('g_bench_mako.store(p.kind == 7 ? p.value : -1', s)
         self.assertIn('else if (key == "mf")', s)
 
+    def test_menu_of_the_port(self):
+        self.assertIn('MakeLabel("GTAVNX_FSR_3", "MAKO", "MAKO")', read('app', 'src', 'gtav', 'menu', 'game_menu.cpp'))
+        self.assertIn('kUpscaleFilters = {0, 5, 2, 6};', read('app', 'src', 'gtav', 'menu', 'menu_xml.h'))
+
+    @BASE_MENU
     def test_menu_in_every_language(self):
         self.assertIn('C("MAKO", "6", "6")', read('app', 'src', 'game_menu.cpp'))
         text = read('app', 'src', 'game_menu_text.h')
         lines = [l for l in text.split('\n') if 'FSR Lite' in l and 'MAKO' in l]
         self.assertEqual(len(lines), 12)
 
+    @BASE_MENU
     def test_sharpness_row(self):
         # the user (2026-12-18): "add an option to change mako sharpness in the config" (always shown)
         m = read('app', 'src', 'game_menu.cpp')

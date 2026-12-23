@@ -80,7 +80,9 @@ class TestSurfaces(unittest.TestCase):
     def test_everywhere_the_others_are(self):
         self.assertEqual(self.s.count('{&g_ui, &g_ui_depth, &g_ui_follow}'), 4)  # retire, frame end, generations, memory
         self.assertNotIn('{&g_ui, &g_ui_depth}', self.s)
-        self.assertEqual(self.s.count('g_ui_follow.redirect && '), 2)  # both lookups (the memo and the slow one)
+        self.assertEqual(self.s.count('g_ui_follow.redirect && '), 1)
+        self.assertIn('    return UiAnswerLocked(m.surface);\n', self.s)  # both lookups: the memo
+        self.assertIn('  return UiAnswerLocked(result);', self.s)  # and the slow one
         self.assertIn('surface.get() == g_ui_follow.scene', self.s)  # the idle retire keeps it
 
 
@@ -92,9 +94,13 @@ class TestSmaa(unittest.TestCase):
         self.assertIn('c.pairs.empty() || banjo::renut_gpu::CompositeAfterOk(', s)
 
 
+KATAMARI = os.path.join(ROOT, 'app', 'katamari_switch_defaults.toml')
+
+
 class TestKatamari(unittest.TestCase):
+    @unittest.skipUnless(os.path.isfile(KATAMARI), "app/katamari_switch_defaults.toml is the example game's, not in this port")
     def test_settings(self):
-        with open(os.path.join(ROOT, 'app', 'katamari_switch_defaults.toml'), 'rb') as f:
+        with open(KATAMARI, 'rb') as f:
             d = tomllib.load(f)
         self.assertEqual(d['banjo_renut_smaa_after_ps'], '1A1FE07D0DD2A67A')
         self.assertEqual(d['banjo_renut_composite_after_ps'], '1A1FE07D0DD2A67A:464A90A8C7EB2388')
