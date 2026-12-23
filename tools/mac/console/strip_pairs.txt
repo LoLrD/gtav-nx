@@ -1,0 +1,202 @@
+# The strip joins key in three pairs of 11 s on a frozen frame of the city by day and on one of Trevor's stage, a picture of each
+# state after them, then the key on with the world moving and the camera turning. AB=strip_pairs; gpu_pairs.py on the log,
+# clip_exact.py on the capturas with --skip 60 550 250 680
+40 set gtav_renut_strip_joins false
+settle 40
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+wait 3
+tp 195 -933 31 351
+wait 5
+cam 0 0
+wait 10
+settle 30
+pause 1
+wait 2
+set gtav_renut_strip_joins false
+mark city_off1
+wait 11
+set gtav_renut_strip_joins true
+mark city_on1
+wait 11
+set gtav_renut_strip_joins false
+mark city_off2
+wait 11
+set gtav_renut_strip_joins true
+mark city_on2
+wait 11
+set gtav_renut_strip_joins false
+mark city_off3
+wait 11
+set gtav_renut_strip_joins true
+mark city_on3
+wait 11
+mark city_end
+set gtav_renut_strip_joins false
+wait 0.4
+clip city_off1 1
+wait_clips
+set gtav_renut_strip_joins true
+wait 0.4
+clip city_on 1
+wait_clips
+set gtav_renut_strip_joins false
+wait 0.4
+clip city_off2 1
+wait_clips
+pause 0
+set gtav_renut_strip_joins false
+ipl plg_01 prologue01 prologue01_lod prologue01c prologue01c_lod prologue01d prologue01d_lod prologue01e
+ipl prologue01e_lod prologue01f prologue01f_lod prologue01g prologue01h prologue01h_lod prologue01i prologue01i_lod
+ipl prologue01j prologue01j_lod prologue01k prologue01k_lod prologue01z prologue01z_lod plg_02 prologue02
+ipl prologue02_lod plg_03 prologue03 prologue03_lod prologue03b prologue03b_lod prologue03_grv_dug prologue03_grv_dug_lod
+ipl prologue_grv_torch plg_04 prologue04 prologue04_lod prologue04b prologue04b_lod prologue04_cover des_protree_end
+ipl des_protree_start des_protree_start_lod plg_05 prologue05 prologue05_lod prologue05b prologue05b_lod plg_06
+ipl prologue06 prologue06_lod prologue06b prologue06b_lod prologue06_int prologue06_int_lod prologue06_pannel prologue06_pannel_lod
+ipl prologue_m2_door prologue_m2_door_lod plg_occl_00 prologue_occl plg_rd prologuerd prologuerdb prologuerd_lod
+weather SNOWLIGHT
+time 10
+invincible 1
+wait 1
+tp 3360.19 -4849.67 111.8
+wait 3
+settle 30
+cam 0 0
+killscript prologue1
+global 81551 9
+global 81553 5
+global 76615 0
+mission prologue1
+wait 10
+global 81546 6
+timera prologue1 0
+wait 3.4
+global 81546 6
+timera prologue1 0
+wait 3.4
+global 81546 6
+timera prologue1 0
+wait 3.4
+native 82C76758 0
+wait 1
+census
+pause 1
+wait 1
+set gtav_renut_strip_joins false
+mark trevor_off1
+wait 11
+set gtav_renut_strip_joins true
+mark trevor_on1
+wait 11
+set gtav_renut_strip_joins false
+mark trevor_off2
+wait 11
+set gtav_renut_strip_joins true
+mark trevor_on2
+wait 11
+set gtav_renut_strip_joins false
+mark trevor_off3
+wait 11
+set gtav_renut_strip_joins true
+mark trevor_on3
+wait 11
+mark trevor_end
+set gtav_renut_strip_joins false
+wait 0.4
+clip trevor_off1 1
+wait_clips
+set gtav_renut_strip_joins true
+wait 0.4
+clip trevor_on 1
+wait_clips
+set gtav_renut_strip_joins false
+wait 0.4
+clip trevor_off2 1
+wait_clips
+pause 0
+set gtav_renut_strip_joins true
+mark look
+cam 0 0
+wait 0.25
+cam 5 0
+wait 0.25
+cam 10 0
+wait 0.25
+cam 15 0
+wait 0.25
+cam 20 0
+wait 0.25
+cam 25 0
+wait 0.25
+cam 30 0
+wait 0.25
+cam 35 0
+wait 0.25
+cam 40 0
+wait 0.25
+cam 45 0
+wait 0.25
+cam 40 0
+wait 0.25
+cam 35 0
+wait 0.25
+cam 30 0
+wait 0.25
+cam 25 0
+wait 0.25
+cam 20 0
+wait 0.25
+cam 15 0
+wait 0.25
+cam 10 0
+wait 0.25
+cam 5 0
+wait 0.25
+cam 0 0
+wait 0.25
+cam -5 0
+wait 0.25
+cam -10 0
+wait 0.25
+cam -15 0
+wait 0.25
+cam -20 0
+wait 0.25
+cam -25 0
+wait 0.25
+cam -30 0
+wait 0.25
+cam -35 0
+wait 0.25
+cam -40 0
+wait 0.25
+cam -45 0
+wait 0.25
+cam -45 0
+wait 0.25
+cam -40 0
+wait 0.25
+cam -35 0
+wait 0.25
+cam -30 0
+wait 0.25
+cam -25 0
+wait 0.25
+cam -20 0
+wait 0.25
+cam -15 0
+wait 0.25
+cam -10 0
+wait 0.25
+cam -5 0
+wait 0.25
+cam 0 0
+wait 0.25
+mark look_end
+quit

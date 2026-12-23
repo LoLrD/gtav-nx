@@ -10,11 +10,13 @@ HEAD = re.compile(STAMP + r'.*GPU profile: ([\d.]+) ms per frame over (\d+) fram
 ITEM = re.compile(r'^\s+([\d.]+) ms  (.*)$')
 GUARD = re.compile(r'hand-over lost|read after all|reads target .* restore was left out|quarantined|UI depth in parts|'
                    r'hand-over \(banjo_deko3d_color_handover\)|left out so far')
-STATES = {'off': (), 'four': ('off',), 'alias': ('four',), 'ui': ('four',), 'all': ('off',), 'cut_all': ('cut_off',)}
+STATES = {'off': (), 'four': ('off',), 'alias': ('four',), 'ui': ('four',), 'all': ('off',), 'cut_all': ('cut_off',),
+          'city_on': ('city_off',), 'trevor_on': ('trevor_off',)}
 GROUPS = {
     'light tiles': re.compile(r'PS (2BEC04EC|8B0BCF23|5F690C52|AD6CF366|6C26E1A7|573D4BDC|5654D726|CDF6F8AF)'),
     'depth restores': re.compile(r'PS (7AFFD9F0|225C8A00|F1490AFF)'),
     'colour resolves': re.compile(r'^resolves'),
+    'clears after them': re.compile(r'^resolves \| the clear after'),
     'interface depth': re.compile(r'^UI depth'),
     'half-size depth': re.compile(r'^draws \d+x\d+ depth \| no pixel shader \| VS 3BE44449|^draws 448x252 depth'),
 }
@@ -42,7 +44,7 @@ def read(path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='GPU ms of each state of tools/mac/console/gpu_pairs.txt and what the keys save')
+    ap = argparse.ArgumentParser(description='GPU ms of each state of tools/mac/console/gpu_pairs.txt or strip_pairs.txt and what the keys save')
     ap.add_argument('log')
     ap.add_argument('--period', type=float, default=5.0, help='renut_gpu_profile of the run')
     args = ap.parse_args()
@@ -62,9 +64,10 @@ def main():
               ', '.join(f'{g} {v:.2f}' for g, v in groups.items()))
     print()
     mean = {k: statistics.mean(t for t, _ in v) for k, v in kinds.items()}
-    if len(kinds.get('off', ())) > 1:
-        off = [t for t, _ in kinds['off']]
-        print(f'off against off: {max(off) - min(off):.2f} ms apart')
+    for name in ('off', 'city_off', 'trevor_off'):
+        if len(kinds.get(name, ())) > 1:
+            off = [t for t, _ in kinds[name]]
+            print(f'{name} against {name}: {max(off) - min(off):.2f} ms apart')
     for state, against in STATES.items():
         for base in against:
             if state in mean and base in mean:
