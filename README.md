@@ -132,7 +132,8 @@ your profile folder on the SD card first. It is a separate project: please repor
 
 ## Credits
 
-- [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from.
+- [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from. The
+  fixes above 30 frames a second come from its work too, by Andrew Nakas, Akash Mondal and pm-rxtech.
 - [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and
   [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx): the base this port is built on, with the fixes and
   optimisations of the other Switch ports of Xbox 360 games. Its own documentation is in [docs/](docs/).
