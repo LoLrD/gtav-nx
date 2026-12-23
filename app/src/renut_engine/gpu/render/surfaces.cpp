@@ -2278,6 +2278,8 @@ HostSurface *MakeUiTarget(UiTarget &u, HostSurface *scene) {
     ui->size_word = scene->size_word;
     ui->info_word = scene->info_word;
     ui->format_word = scene->format_word;
+    if (!scene->depth)
+      ui->color_info_word = scene->color_info_word;
     return ui;
   }
   if (!ui) {
@@ -2290,6 +2292,7 @@ HostSurface *MakeUiTarget(UiTarget &u, HostSurface *scene) {
   ui->size_word = scene->size_word;
   ui->info_word = scene->info_word;
   ui->format_word = scene->format_word;
+  ui->color_info_word = scene->depth ? 0 : scene->color_info_word;
   ui->width = scene->width;
   ui->height = scene->height;
   ui->scale = g_ui_scale;
