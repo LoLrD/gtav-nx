@@ -1,0 +1,85 @@
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+set gtav_thread_audio_priority 57
+set gtav_engine_sounds_percent 40
+set gtav_audio_diag true
+wait 3
+tp 229.5 -980.5 29.5 352
+wait 3
+cam 0 0
+wait 12
+settle 30
+weapon
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+code WANTED_UP
+wait 2
+shoot 9000
+wait 10
+mark q01_sound
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q01_sound_end
+mark q02_sound
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+shoot 3600
+wait 4.6
+census
+wait 0.6
+mark q02_sound_end
+quit

@@ -106,9 +106,6 @@ REX_EXTERN(sub_82D28BC8);
 REX_EXTERN(sub_82D117C0);
 REX_EXTERN(sub_82CE6F58);
 REX_EXTERN(sub_82C71F80);
-REX_EXTERN(sub_82C80038);
-REX_EXTERN(sub_82C80458);
-REX_EXTERN(sub_82C808F8);
 REX_EXTERN(sub_82D50D58);
 REX_EXTERN(sub_82CAD958);
 REX_EXTERN(sub_82D1CD90);
@@ -193,8 +190,8 @@ using gtav::script::Joaat;
 using gtav::script::Load32;
 using gtav::script::Store32;
 
-uint32_t ScratchString(PPCContext& ctx, uint8_t* base, const std::string& text, uint32_t offset = 400) {
-  const uint32_t at = ((ctx.r1.u32 - 512) & ~15u) + offset;
+uint32_t ScratchString(PPCContext& ctx, uint8_t* base, const std::string& text) {
+  const uint32_t at = ((ctx.r1.u32 - 512) & ~15u) + 400;
   const size_t n = std::min<size_t>(text.size(), 100);
   std::memcpy(base + at, text.data(), n);
   base[at + n] = 0;
@@ -772,13 +769,6 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     in >> station;
     Call(ctx, base, sub_82C71F80, {station});
     REXLOG_INFO("[controls] radio {}", station);
-  } else if (cmd == "say") {
-    std::string text;
-    std::getline(in >> std::ws, text);
-    Call(ctx, base, sub_82C80038, {ScratchString(ctx, base, "STRING", 384)});
-    Call(ctx, base, sub_82C808F8, {ScratchString(ctx, base, text)});
-    Call(ctx, base, sub_82C80458, {0, 1});
-    REXLOG_INFO("[controls] say {}", text);
   } else if (cmd == "horn") {
     uint32_t ms = 1000;
     in >> ms;

@@ -245,7 +245,6 @@ gtav_audio_silence_db = -55.0
 gtav_audio_quiet_xma = 94
 gtav_audio_quiet_loop_every = 16
 audio_switch_pump_pairs = true
-gtav_audio_controller_ms = 33
 audio_xma_in_worker = 3
 audio_xma_ahead = true
 
