@@ -45,7 +45,7 @@ REXCVAR_DEFINE_BOOL(gtav_audio_batch_kicks, false, "GTAV",
                     "Wake the XMA decoder thread once after the mixer has generated all sources instead of on every "
                     "kick (audio_xma_in_worker 1 or 2)");
 REXCVAR_DEFINE_DOUBLE(gtav_audio_silence_db, 0, "GTAV",
-                      "The quietest sources whose gains together stay below this level in dB (e.g. -35) against all the "
+                      "The quietest sources whose gains together stay below this level in dB (e.g. -55) against all the "
                       "sources of the frame are treated as silent: not generated or mixed; 6 dB lower to stay audible; "
                       "0 = only zero gains");
 REXCVAR_DEFINE_BOOL(gtav_audio_compact_channels, false, "GTAV",
