@@ -124,20 +124,9 @@ The whole guide, with the HOME menu icon and what to do when something goes wron
 
 ## DLC: the Collector's Edition
 
-If you own the Collector's Edition content for the Xbox 360, the port can use it. Copy the package file from your own
-console (a file with a long name of letters and digits, no extension, from `Content/0000000000000000/545408A7/00000002`)
-to the `dlc` folder next to the NRO, `sd:/switch/gtav-nx/dlc/`. There is nothing to install or unpack: start the game.
-
-In Story Mode you get:
-
-- the Pistol .50, the Bullpup Shotgun and the Hammer, free at Ammu-Nation, and 20% off everything else there;
-- the Hotknife and the Carbon RS in a garage you own;
-- the Blimp, from your phone's contacts.
-
-The game adds the extras when you first walk outside, says so on the screen and saves by itself. If it asks whether to
-overwrite the autosave, that is its usual question. You can take the package out again: your saves still load, just
-without the extras. DLC packages are Rockstar Games' work, like the game itself: use your own and do not share them.
-We have tried it with the Mac build of the port, not on a console yet: if something is off there, please tell us.
+Copy the package file from your own Xbox 360 (`Content/0000000000000000/545408A7/00000002`) to
+`sd:/switch/gtav-nx/dlc/` and start the game. Its weapons, cars and the Blimp appear in Story Mode. Tried only in the Mac
+build so far.
 
 ## Bringing a save from the PC or the old port
 
