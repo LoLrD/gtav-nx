@@ -137,9 +137,6 @@ your profile folder on the SD card first. It is a separate project: please repor
 
 ## Credits
 
-- [quatr3ll](https://github.com/quatr3ll): HD rumble, radar and subtitle sizes, button icons, and many fixes and
-  speed-ups in sound and graphics.
-- [ErrLogic](https://github.com/ErrLogic): a fix for the HOME menu icon builder.
 - [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from. The
   fixes above 30 frames a second come from its work too, by Andrew Nakas, Akash Mondal and pm-rxtech.
 - [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and
