@@ -1,0 +1,38 @@
+[[midasm_hook]]
+name = "GtavSoundWait"
+address = 0x831FE924
+registers = ["r10"]
+
+[[midasm_hook]]
+name = "GtavSoundDeadline"
+address = 0x831FEC58
+registers = ["r8"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavSoundStarts"
+address = 0x8320935C
+registers = ["r11"]
+jump_address_on_true = 0x83209364
+
+[[midasm_hook]]
+name = "GtavSoundPrepare"
+address = 0x8320BCF8
+registers = ["r26", "r31"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavSoundBeforeStart"
+address = 0x831FD208
+registers = ["r30", "r10"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavSoundBeforeStart"
+address = 0x831EA9F8
+registers = ["r11", "r10"]
+
+[[midasm_hook]]
+name = "GtavSoundBeforeStart"
+address = 0x831F9270
+registers = ["r11", "r10"]

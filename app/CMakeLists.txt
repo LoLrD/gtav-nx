@@ -586,6 +586,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_traversal_polls.cpp
     src/gtav/gtav_worker_pool.cpp
     src/gtav/gtav_work_budgets.cpp
+    src/gtav/gtav_sound_lookahead.cpp
     src/gtav/gtav_sound_pool_watch.cpp
     src/gtav/gtav_hang_watch.cpp
     src/gtav/gtav_crash_guards.cpp

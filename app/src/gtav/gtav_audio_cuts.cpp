@@ -1,3 +1,5 @@
+#include "gtav_sound_lookahead.h"
+
 #include <rex/audio/xma/decoder.h>
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -631,12 +633,12 @@ REX_HOOK_RAW(sub_831E7C10) {
     last = start;
     longest = std::max(longest, gap);
     ++updates;
-    late += gap > 20.0;
+    late += gap > gtav::kSoundLookaheadMs;
     const double s = std::chrono::duration<double>(start - report_at).count();
     if (s >= 10.0) {
       const double cpu = ThreadCpuMs();
-      REXLOG_INFO("[audio-cuts] controller thread cpu {:.1f} %, {} updates, {} later than 20 ms, longest gap {:.1f} ms",
-                  (cpu - cpu_at) / s / 10.0, updates, late, longest);
+      REXLOG_INFO("[audio-cuts] controller thread cpu {:.1f} %, {} updates, {} later than {} ms, longest gap {:.1f} ms",
+                  (cpu - cpu_at) / s / 10.0, updates, late, gtav::kSoundLookaheadMs, longest);
       cpu_at = cpu;
       report_at = start;
       longest = 0;
