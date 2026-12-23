@@ -139,6 +139,7 @@ REX_EXTERN(sub_82CE8B28);
 REX_EXTERN(sub_82CE9928);
 REX_EXTERN(sub_82D0C470);
 
+void BlurSetFrameCapLive(int fps);
 void GtavWatchCutsceneAudio(const uint8_t* base);
 
 REXCVAR_DEFINE_BOOL(gtav_debug_commands, false, "GTAV",
@@ -591,6 +592,11 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     std::string name, value;
     in >> name >> value;
     REXLOG_INFO("[controls] set {} {}: {}", name, value, rex::cvar::SetFlagByName(name, value));
+  } else if (cmd == "cap") {
+    std::string cap;
+    in >> cap;
+    BlurSetFrameCapLive(cap == "game" ? -2 : std::atoi(cap.c_str()));
+    REXLOG_INFO("[controls] cap {}", cap);
   } else if (cmd == "clip") {
     std::string name;
     int frames = 0;

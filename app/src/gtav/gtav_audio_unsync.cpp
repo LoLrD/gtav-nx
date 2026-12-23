@@ -23,7 +23,7 @@
 REXCVAR_DEFINE_BOOL(gtav_audio_unsync_at_30, false, "GTAV",
                     "Set the game's own no-audio-sync byte (83D0D4CD) each frame: the audio update (sub_831D8A68) "
                     "then stops polling for the audio engine's next 16 ms frame, which held every frame to 32 or "
-                    "48 ms and to the audio engine's pace. The game's 30 fps limiter stays.");
+                    "48 ms and to the audio engine's pace. The game's 30 fps limiter stays. Above 30 fps it is always set");
 REXCVAR_DEFINE_BOOL(gtav_above_30, true, "GTAV",
                     "With frame_cap above 30 or Off and no frame generation: the physics of a frame advance by its own "
                     "time (near 60 fps every other frame advanced twice, cars drove about 50 % faster), the game's and "
@@ -37,6 +37,8 @@ using gtav::script::Load32;
 using gtav::script::Store32;
 
 constexpr uint32_t kAudioSyncTimedOut = 0x83D0D4CD;
+constexpr uint32_t kFrameRefreshes = 0x8391D9D4;
+constexpr uint32_t kGameFrameRefreshes = 2;
 
 constexpr uint32_t kPhysicsSteps = 0x8390639C;
 constexpr uint32_t kFrameTime = 0x83DDDC2C;
@@ -67,7 +69,8 @@ void StoreChanged(uint8_t* base, uint32_t at, uint32_t value) {
 
 void ApplyFrameCap(uint8_t* base) {
   const bool above = !gtav::settings::CapWithin30() && REXCVAR_GET(gtav_frame_generation) == 0;
-  if (REXCVAR_GET(gtav_audio_unsync_at_30)) base[kAudioSyncTimedOut] = 1;
+  StoreChanged(base, kFrameRefreshes, above ? 0 : kGameFrameRefreshes);
+  if (above || REXCVAR_GET(gtav_audio_unsync_at_30)) base[kAudioSyncTimedOut] = 1;
   g_above_30.store(above && REXCVAR_GET(gtav_above_30), std::memory_order_relaxed);
 }
 
