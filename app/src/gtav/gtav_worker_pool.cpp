@@ -1,6 +1,5 @@
 #include "gtav_worker_pool.h"
 #include "gtav_guest.h"
-#include "gtav_own_tasks.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -163,7 +162,6 @@ void LogPool() {
     }
     REXLOG_INFO("[pool-waits] 10 s, the main thread's waits for {}: {} waits {:.1f} ms{}", kNames[k], waits, total, parts);
   }
-  gtav::LogOwnTasks();
   std::vector<std::pair<double, std::string>> lines;
   for (FunctionStat& s : g_functions) {
     const uint32_t function = s.function.load(std::memory_order_relaxed);
@@ -239,14 +237,10 @@ REX_HOOK_RAW(sub_83216200) {
 
 REX_HOOK_RAW(sub_8321CEE0) {
   const gtav::MainPoolWait wait(PoolWait::kTask);
-  uint8_t task[4];
-  Put(task, ctx.r3.u32);
-  if (OnMain() && gtav::WaitForOwnTasks(ctx, base, 1, task)) return;
   __imp__sub_8321CEE0(ctx, base);
 }
 
 REX_HOOK_RAW(sub_8321E5A8) {
   const gtav::MainPoolWait wait(PoolWait::kTasks);
-  if (OnMain() && gtav::WaitForOwnTasks(ctx, base, ctx.r3.u32, Host(base, ctx.r4.u32))) return;
   __imp__sub_8321E5A8(ctx, base);
 }
