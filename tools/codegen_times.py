@@ -42,9 +42,13 @@ def norms():
         return json.load(f)
 
 
-def compare(times, norm, jobs):
+def busy(load):
+    return max(1, load / os.cpu_count())
+
+
+def compare(times, norm, jobs, load):
     ran = [(name, seconds) for name, how, seconds in times if how == 'run']
-    scale = max(1, norm.get('jobs', jobs) / jobs)
+    scale = max(1, norm.get('jobs', jobs) / jobs) * busy(load)
     usual = {name: seconds * scale for name, seconds in norm.get('steps', {}).items()}
     slow = [(name, seconds, usual[name]) for name, seconds in ran
             if name in usual and seconds > usual[name] * SLOW and seconds - usual[name] > NOTICED]
@@ -55,11 +59,12 @@ def compare(times, norm, jobs):
 
 def report(root, times):
     jobs = file_pool.jobs()
-    ran, total, expected, slow, new = compare(times, norms(), jobs)
+    load = round(os.getloadavg()[0], 1)
+    ran, total, expected, slow, new = compare(times, norms(), jobs, load)
     whole = sum(seconds for _, _, seconds in times)
     before = past(root)
     row = {'date': datetime.datetime.now().isoformat(' ', 'minutes'), 'copy': os.path.basename(root), 'jobs': jobs,
-           'load': round(os.getloadavg()[0], 1), 'seconds': round(whole, 1), 'steps': [[n, h, round(s, 1)] for n, h, s in times]}
+           'load': load, 'seconds': round(whole, 1), 'steps': [[n, h, round(s, 1)] for n, h, s in times]}
     os.makedirs(os.path.dirname(history(root)), exist_ok=True)
     with open(history(root), 'a', encoding='utf-8') as f:
         f.write(json.dumps(row) + '\n')
@@ -73,7 +78,7 @@ def report(root, times):
     if slow or new or (expected and total > expected * SLOW and total - expected > 60):
         print(LINE)
         print(f'post_codegen: SLOWER THAN THE NORM: {total / 60:.1f} min for {len(ran)} steps, the norm is {expected / 60:.1f} min '
-              f'(tools/post_codegen_norms.json; {jobs} processes, load {row["load"]})')
+              f'(tools/post_codegen_norms.json; {jobs} processes, load {load})')
         for name, seconds, usual in sorted(slow, key=lambda t: t[2] - t[1]):
             print(f'post_codegen:   {name}: {seconds:.0f} s, the norm is {usual:.0f} s')
         for name, seconds in sorted(new, key=lambda t: -t[1]):
@@ -91,7 +96,7 @@ def main():
     for row in past(root):
         for name, how, seconds in row['steps']:
             if how == 'run':
-                steps[name], jobs = seconds, row['jobs']
+                steps[name], jobs = round(seconds / busy(row['load']), 1), row['jobs']
     if a.write_norms:
         with open(NORMS, 'w', encoding='utf-8') as f:
             json.dump({'jobs': jobs, 'steps': dict(sorted(steps.items()))}, f, indent=1)
