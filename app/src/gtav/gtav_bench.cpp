@@ -106,9 +106,14 @@ REX_EXTERN(sub_82D28BC8);
 REX_EXTERN(sub_82D117C0);
 REX_EXTERN(sub_82CE6F58);
 REX_EXTERN(sub_82C71F80);
+REX_EXTERN(sub_82C80038);
+REX_EXTERN(sub_82C80458);
+REX_EXTERN(sub_82C808F8);
 REX_EXTERN(sub_82D50D58);
 REX_EXTERN(sub_82CAD958);
 REX_EXTERN(sub_82D1CD90);
+REX_EXTERN(sub_82D0DDF0);
+REX_EXTERN(sub_82D5A428);
 REX_EXTERN(sub_82D3D3C0);
 REX_EXTERN(sub_82D21338);
 REX_EXTERN(sub_82CD7868);
@@ -171,6 +176,7 @@ void QuitNow() {
 
 namespace {
 
+constexpr uint32_t kFullAuto = 0xC6EE6B4C;
 constexpr uint32_t kScriptThreads = 0x83DDD928;
 constexpr uint32_t kScriptStacks = 0x83DDDB38;
 constexpr uint32_t kScriptProgramVtable = 0x820C98C0;
@@ -187,8 +193,8 @@ using gtav::script::Joaat;
 using gtav::script::Load32;
 using gtav::script::Store32;
 
-uint32_t ScratchString(PPCContext& ctx, uint8_t* base, const std::string& text) {
-  const uint32_t at = ((ctx.r1.u32 - 512) & ~15u) + 400;
+uint32_t ScratchString(PPCContext& ctx, uint8_t* base, const std::string& text, uint32_t offset = 400) {
+  const uint32_t at = ((ctx.r1.u32 - 512) & ~15u) + offset;
   const size_t n = std::min<size_t>(text.size(), 100);
   std::memcpy(base + at, text.data(), n);
   base[at + n] = 0;
@@ -766,6 +772,13 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     in >> station;
     Call(ctx, base, sub_82C71F80, {station});
     REXLOG_INFO("[controls] radio {}", station);
+  } else if (cmd == "say") {
+    std::string text;
+    std::getline(in >> std::ws, text);
+    Call(ctx, base, sub_82C80038, {ScratchString(ctx, base, "STRING", 384)});
+    Call(ctx, base, sub_82C808F8, {ScratchString(ctx, base, text)});
+    Call(ctx, base, sub_82C80458, {0, 1});
+    REXLOG_INFO("[controls] say {}", text);
   } else if (cmd == "horn") {
     uint32_t ms = 1000;
     in >> ms;
@@ -790,8 +803,14 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     const float heading = std::bit_cast<float>(Call(ctx, base, sub_82C9AF18, {ped})) * 0.0174532925f;
     const float x = std::bit_cast<float>(xyz[0]) - std::sin(heading) * 30.0f;
     const float y = std::bit_cast<float>(xyz[1]) + std::cos(heading) * 30.0f;
-    Call(ctx, base, sub_82D1CD90, {ped, F(x), F(y), xyz[2], 1});
-    REXLOG_INFO("[controls] shoot at {:.1f} {:.1f}", x, y);
+    uint32_t ms = 0;
+    if (in >> ms) {
+      Call(ctx, base, sub_82D0DDF0, {ped, kFullAuto});
+      Call(ctx, base, sub_82D5A428, {ped, F(x), F(y), xyz[2], ms});
+    } else {
+      Call(ctx, base, sub_82D1CD90, {ped, F(x), F(y), xyz[2], 1});
+    }
+    REXLOG_INFO("[controls] shoot at {:.1f} {:.1f} for {} ms", x, y, ms);
   } else if (cmd == "lights") {
     uint32_t state = 2, full = 0;
     in >> state >> full;

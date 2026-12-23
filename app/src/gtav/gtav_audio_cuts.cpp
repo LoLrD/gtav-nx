@@ -1,4 +1,5 @@
 #include "gtav_cutscene.h"
+#include "gtav_sound_lookahead.h"
 
 #include <rex/audio/xma/decoder.h>
 #include <rex/cvar.h>
@@ -29,6 +30,8 @@ void NativeResample(PPCContext& ctx, uint8_t* base);
 bool TryNativeMix(PPCContext& ctx, uint8_t* base);
 }
 
+REXCVAR_DECLARE(bool, gtav_audio_exact_starts);
+
 REXCVAR_DEFINE_BOOL(gtav_audio_skip_silent, true, "GTAV",
                     "Skip synth, resampling and mixing of voices whose gains are all zero");
 REXCVAR_DEFINE_BOOL(gtav_audio_kill_reverb_buses, false, "GTAV", "Do not feed, process or return the reverb and delay buses");
@@ -42,8 +45,8 @@ REXCVAR_DEFINE_BOOL(gtav_audio_batch_kicks, false, "GTAV",
                     "Wake the XMA decoder thread once after the mixer has generated all sources instead of on every "
                     "kick (audio_xma_in_worker 1 or 2)");
 REXCVAR_DEFINE_DOUBLE(gtav_audio_silence_db, 0, "GTAV",
-                      "Sources whose loudest voice route gain is below this level in dB (e.g. -48) are treated as "
-                      "silent: not generated or mixed; 6 dB lower to stay audible; "
+                      "The quietest sources whose gains together stay below this level in dB (e.g. -55) against all the "
+                      "sources of the frame are treated as silent: not generated or mixed; 6 dB lower to stay audible; "
                       "0 = only zero gains");
 REXCVAR_DEFINE_BOOL(gtav_audio_compact_channels, false, "GTAV",
                     "Mix a voice into a 6-channel submix only on the channels it has gain on (4, 2 or 1 of them, same "
@@ -53,7 +56,7 @@ REXCVAR_DEFINE_INT32(gtav_audio_controller_ms, 0, "GTAV",
                      "0 = as the game")
     .range(0, 33);
 REXCVAR_DEFINE_STRING(gtav_audio_ab_file, "", "GTAV",
-                      "Diagnostic: while this file exists, the settings it names (quiet, loop, controller, filters, "
+                      "Diagnostic: while this file exists, the settings it names (quiet, loop, filters, "
                       "silence, batch, compact, float; all when empty) are ignored (A/B runs)");
 REXCVAR_DECLARE(bool, gtav_audio_diag);
 
@@ -312,11 +315,23 @@ void CountLoudness() {
 void CullQuiet() {
   const double db = REXCVAR_GET(gtav_audio_silence_db);
   if (db >= 0 || AbOff(kAbSilence)) return;
-  const uint32_t below = uint32_t(32768.0 * std::pow(10.0, db / 20.0));
+  std::array<uint16_t, kVoices> sources;
+  uint32_t n = 0;
+  uint64_t all = 0;
   for (uint32_t i = 0; i < g_marked_n; ++i) {
-    Buffer& b = g_buffers[g_marked[i]];
+    const Buffer& b = g_buffers[g_marked[i]];
     if (b.state != 2) continue;
-    if (b.loud >= (b.kept + 1 == g_frame ? below / 2 : below)) {
+    sources[n++] = g_marked[i];
+    all += uint64_t(b.loud) * b.loud;
+  }
+  std::sort(sources.begin(), sources.begin() + n,
+            [](uint16_t a, uint16_t b) { return g_buffers[a].loud < g_buffers[b].loud; });
+  const double below = double(all) * std::pow(10.0, db / 10.0);
+  uint64_t sum = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    Buffer& b = g_buffers[sources[i]];
+    sum += uint64_t(b.loud) * b.loud;
+    if (double(sum) > (b.kept + 1 == g_frame ? below / 4 : below)) {
       b.kept = g_frame;
       continue;
     }
@@ -561,7 +576,7 @@ REX_EXTERN(__imp__sub_831C9008);
 REX_HOOK_RAW(sub_831C9008) {
   const uint16_t id = L16(base, ctx.r3.u32 + 4);
   const bool silent = id < kBuffers && g_buffers[id].state == 1;
-  const bool quiet = id < kBuffers && (LongSilent(ctx.r3.u32, id, silent) || Culled(id));
+  const bool quiet = id < kBuffers && LongSilent(ctx.r3.u32, id, silent);
   const int32_t every = REXCVAR_GET(gtav_audio_quiet_loop_every);
   if (quiet && every > 1 && !AbOff(kAbLoop) && g_buffers[id].looping &&
       g_frame - g_buffers[id].called < uint32_t(every)) {
@@ -622,14 +637,29 @@ REX_HOOK_RAW(sub_831E7C10) {
   if (period_ms > 0 && base[0x8398C665] != 0 && !gtav::CutscenePlaying(base))
     std::this_thread::sleep_until(start + std::chrono::milliseconds(period_ms));
   if (REXCVAR_GET(gtav_audio_diag)) {
-    static double cpu_at = ThreadCpuMs();
-    static auto report_at = start;
+    static double cpu_at = ThreadCpuMs(), longest = 0;
+    static auto report_at = start, last = start;
+    static std::array<uint32_t, 4> gaps{};
+    static int32_t step = period_ms;
+    static bool exact = REXCVAR_GET(gtav_audio_exact_starts);
+    const double gap = std::chrono::duration<double, std::milli>(start - last).count();
+    last = start;
+    longest = std::max(longest, gap);
+    ++gaps[gap <= 20.0 ? 0 : gap <= 40.0 ? 1 : gap <= gtav::kSoundLookaheadMs ? 2 : 3];
     const double s = std::chrono::duration<double>(start - report_at).count();
-    if (s >= 10.0) {
+    if (s >= 10.0 || step != period_ms || exact != REXCVAR_GET(gtav_audio_exact_starts)) {
       const double cpu = ThreadCpuMs();
-      REXLOG_INFO("[audio-cuts] controller thread cpu {:.1f} %", (cpu - cpu_at) / s / 10.0);
+      const gtav::SoundStarts starts = gtav::TakeSoundStarts();
+      REXLOG_INFO("[audio-cuts] controller step {} ms, exact starts {}, {:.1f} s: cpu {:.1f} %, gaps up to 20 ms {}, 40 ms "
+                  "{}, {} ms {}, longer {}, longest {:.1f} ms; beats {}, late {}, worst {} ms, taken back {}",
+                  step, exact, s, (cpu - cpu_at) / s / 10.0, gaps[0], gaps[1], gtav::kSoundLookaheadMs, gaps[2], gaps[3],
+                  longest, starts.beats, starts.late, starts.worst_ms, starts.taken_back);
       cpu_at = cpu;
       report_at = start;
+      longest = 0;
+      gaps = {};
+      step = period_ms;
+      exact = REXCVAR_GET(gtav_audio_exact_starts);
     }
   }
 }
