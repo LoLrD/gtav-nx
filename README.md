@@ -93,6 +93,13 @@ card. When you update, replace both files together. Recommended: pack the game's
 several times faster and take about 1.5% more room; `update.rpf` stays as it is); how, in section 2b of the guide. The whole guide, with how to make the game folder from your
 discs: [docs/building-gtav.md](docs/building-gtav.md).
 
+## Bringing a save from the PC or the old port
+
+To go on with a Story Mode save from the PC version or from an older PC-based Switch port, use the
+[save converter](https://quatr3ll.github.io/gtav-nx-save-converter/) by quatr3ll
+([source](https://github.com/quatr3ll/gtav-nx-save-converter)). It works in the browser on your own computer. Back up
+your profile folder on the SD card first. It is a separate project: please report its problems on its own page.
+
 ## Credits
 
 - [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from.
