@@ -43,8 +43,11 @@ REXCVAR_DEFINE_BOOL(gtav_diag_scene, false, "GTAV",
                     "Every 10 s: people and cars, time in cutscenes by the game's three flags, time with the reduced "
                     "draw distance; and each change of a cutscene flag");
 
+REXCVAR_DECLARE(bool, gtav_scope_full_distance);
+
 REX_EXTERN(__imp__sub_82D850E8);
 REX_EXTERN(__imp__sub_82ED1BD8);
+REX_EXTERN(sub_82C770B0);
 REX_EXTERN(sub_82C88CD0);
 
 namespace gtav {
@@ -93,7 +96,9 @@ void ApplyEngineSounds(uint8_t* base, bool cutscene) {
 void ApplySmallProps(PPCContext& ctx, uint8_t* base, Clock::time_point now) {
   static uint32_t applied = 0;
   static Clock::time_point next{};
-  const uint32_t want = REXCVAR_GET(gtav_full_details) ? 0u : uint32_t(REXCVAR_GET(gtav_small_props));
+  uint32_t want = REXCVAR_GET(gtav_full_details) ? 0u : uint32_t(REXCVAR_GET(gtav_small_props));
+  if (want && REXCVAR_GET(gtav_scope_full_distance) && (script::Call(ctx, base, sub_82C770B0, {}) & 0xFF))
+    want = 0u;
   if (!want && !applied) return;
   if (want == applied && now < next) return;
   next = now + std::chrono::seconds(2);
