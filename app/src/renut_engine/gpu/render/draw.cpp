@@ -5025,7 +5025,7 @@ REXCVAR_DEFINE_BOOL(gtav_renut_tiling_last_tile, false, "GTAV/Renut",
                     "bottom tile's resolve of a G-buffer target (EDRAM base 1536) and draws and resolves a 1280x720 view "
                     "at base 1152 over it. false: each view keeps only what it drew (a dark band below row 384)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(gtav_renut_last_tile_draw, false, "GTAV/Renut",
+REXCVAR_DEFINE_BOOL(gtav_renut_last_tile_draw, true, "GTAV/Renut",
                     "CopyLastTilesLocked copies single-sample colour tiles via the graphics resolve-copy pipeline "
                     "instead of the copy engine (avoids COPY_SOURCE/COPY_DEST full barriers in deko3d). Same texels; "
                     "false: copyTextureRegion");
