@@ -12,6 +12,7 @@
 #include "renut_engine/gpu/backend/lsfg_present.h"
 #include "renut_engine/gpu/backend/lsfg_order.h"  // LSFG GPU round (2026-12-17): the chain's dispatches in waves
 #include "renut_engine/gpu/banjo_renut_tuning.h"
+#include "renut_engine/gpu/render/hud_layer.h"
 
 #include <plume_deko3d.h>
 #include <deko3d.h>
@@ -38,6 +39,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <cstring>
@@ -771,6 +773,8 @@ struct Job {
   // present thread's blit then scales it).
   const DkImage *gen = nullptr;
   uint32_t gen_w = 0, gen_h = 0;
+  const DkImage *layer = nullptr;
+  int32_t take = 0;
   uint8_t bin = 0;  // the profile's A/B bin
 };
 constexpr uint32_t kMaxGens = 1;  // x2 only (r101-r102's x3 removed 2026-12-08)
@@ -814,6 +818,7 @@ struct State {
   uint32_t slice = 0;
   std::unique_ptr<FrameGen> gen;
   std::atomic<uint32_t> failed_config{0};
+  bool last_drawn = false;
   uint64_t last_ns = 0;
   double real_ema_ns = 0;
   uint64_t real = 0, shown = 0, report_ns = 0;
@@ -998,12 +1003,33 @@ void Blit(DkCmdBuf cmd, const DkImage &src, uint32_t sw, uint32_t sh, const DkIm
   dkCmdBufBlitImage(cmd, &sv, &sr, &dv, &dr, (sw == dw && sh == dh) ? 0u : uint32_t(DkBlitFlag_FilterLinear), 0);
 }
 
+void LayOver(DkCmdBuf cmd, const DkImage &layer, const DkImage &dst, uint32_t w, uint32_t h) {
+  constexpr uint32_t kWholeLayer = 0xFFFFFFFFu;
+  DkImageView sv, dv;
+  dkImageViewDefaults(&sv, &layer);
+  dkImageViewDefaults(&dv, &dst);
+  const DkImageRect r{0, 0, 0, w, h, 1};
+  dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
+  dkCmdBufBlitImage(cmd, &sv, &r, &dv, &r, DkBlitFlag_FilterNearest | DkBlitFlag_ModePremultBlend, kWholeLayer);
+}
+
 void Copy(DkCmdBuf cmd, const DkImage &src, const DkImage &dst, uint32_t w, uint32_t h) {
   DkImageView sv, dv;
   dkImageViewDefaults(&sv, &src);
   dkImageViewDefaults(&dv, &dst);
   const DkImageRect r{0, 0, 0, w, h, 1};
   dkCmdBufCopyImage(cmd, &sv, &r, &dv, &r, 0);
+}
+
+std::unique_ptr<Block> ReadShown(DkDevice dev, DkCmdBuf cmd, const DkImage &image, uint32_t w, uint32_t h) {
+  auto block = std::make_unique<Block>(dev, w * h * 4u, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
+  DkImageView view;
+  dkImageViewDefaults(&view, &image);
+  const DkImageRect r{0, 0, 0, w, h, 1};
+  const DkCopyBuf to{block->gpu(), w * 4u, w * h * 4u};
+  dkCmdBufCopyImageToBuffer(cmd, &view, &r, &to, 0);
+  dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_L2Cache);
+  return block;
 }
 
 void Submit(DkQueue queue, DkCmdBuf cmd) {
@@ -1069,12 +1095,23 @@ void PresentWorker() {
         Blit(st.present_cmd, from, fw, fh, swap->textures[uint32_t(target)]->image, w, h);
       else
         Copy(st.present_cmd, from, swap->textures[uint32_t(target)]->image, w, h);
+      if (generated && job.layer)
+        LayOver(st.present_cmd, *job.layer, swap->textures[uint32_t(target)]->image, w, h);
       dkCmdBufBarrier(st.present_cmd, DkBarrier_Full, DkInvalidateFlags_Image);
       if (prof) {
         dkCmdBufReportCounter(st.present_cmd, DkCounter_Timestamp, ProfAddr(st.prof, mark + 1));
         prof_marked[k][generated ? 0 : 1] = true;
       }
+      std::unique_ptr<Block> taken;
+      if (generated && job.layer && job.take)
+        taken = ReadShown(st.device, st.present_cmd, swap->textures[uint32_t(target)]->image, w, h);
       Submit(st.present_queue, st.present_cmd);
+      if (taken) {
+        dkQueueWaitIdle(st.present_queue);
+        const bool rgba = swap->textures[0]->format == DkImageFormat_RGBA8_Unorm;
+        std::ofstream(HudTakeFile(job.take, rgba ? "shown.rgba" : "shown.bgra"), std::ios::binary)
+            .write(static_cast<const char *>(taken->cpu()), std::streamsize(w) * h * 4);
+      }
       if (interval != st.interval_now) {
         dkSwapchainSetSwapInterval(swap->swapchain, uint32_t(interval));
         st.interval_now = interval;
@@ -1274,6 +1311,12 @@ void BeforeDraw(uint32_t index) {
   }
 }
 
+void GeneratorSize(uint32_t width, uint32_t height, uint32_t &generator_width, uint32_t &generator_height) {
+  const uint32_t most = GeneratorMaxHeight();
+  generator_width = height > most ? (width * most / height) & ~1u : width;
+  generator_height = std::min(height, most);
+}
+
 void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameImages &images) {
   State &st = g_state;
   DkDevice dev = swap->device->dk;
@@ -1318,13 +1361,8 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   // present thread's copy into a BGRA8 swap image converts. Other swap formats keep the form before.
   const bool plain_swap = format == DkImageFormat_RGBA8_Unorm || format == DkImageFormat_BGRA8_Unorm;
   const DkImageFormat gen_format = direct_key && plain_swap ? DkImageFormat_RGBA8_Unorm : format;
-  // The generator's size for this output.
-  const uint32_t max_h = GeneratorMaxHeight();
   uint32_t gw = ow, gh = oh;
-  if (gh > max_h) {
-    gw = (ow * max_h / oh) & ~1u;
-    gh = max_h;
-  }
+  GeneratorSize(ow, oh, gw, gh);
   // renut_lsfg_scale_at_present: the generated frame's display images at the generator's size (RGBA8: the 2D engine
   // reads them, and the last pass may write them); the present thread's blit scales.
   const bool at_present = scale_key && gen_format == DkImageFormat_RGBA8_Unorm;
@@ -1380,18 +1418,20 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
     }
     st.history_refused = false;
   }
-  if (st.gen && external && !st.gen->ExternalHistory() && !st.history_refused && gw == ow && gh == oh) {
+  if (st.gen && external && !st.gen->ExternalHistory() && !st.history_refused &&
+      (images.apart || (gw == ow && gh == oh))) {
     WaitPresentIdle();  // a job may show from a history image of the generator's own
     dkQueueWaitIdle(queue);
     st.real_from[0] = st.real_from[1] = -1;
-    st.history_refused = !st.gen->SetHistory(images.history[0], images.history[1], ow, oh);
+    st.history_refused = !st.gen->SetHistory(images.history[0], images.history[1], gw, gh);
     REXLOG_INFO("[lsfg] history images: {}", st.history_refused ? "the generator's own (Renut's were refused)"
                                                                 : "Renut's own targets (its picture is drawn into them)");
   }
   // This frame's picture is already in history image images.drawn ('real' is that image, RGBA8, and stays as it is
   // until its turn comes again): shown from there, and where the generator samples that very image, not blitted.
   const bool drawn = images.drawn >= 0;
-  const bool in_place = drawn && st.gen && st.gen->ExternalHistory() && &st.gen->History(uint32_t(images.drawn)) == &real;
+  const bool in_place = drawn && st.gen && st.gen->ExternalHistory() &&
+                        (images.apart || &st.gen->History(uint32_t(images.drawn)) == &real);
   if (in_place)
     st.gen->AlignInput(uint32_t(images.drawn));  // (once: the generator's turn and Renut's then stay in step)
   const bool no_blit_in = in_place && st.gen->InputIndex() == uint32_t(images.drawn) % 2u;
@@ -1422,7 +1462,8 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   const uint32_t input = st.gen ? st.gen->InputIndex() : 0u;
   // renut_lsfg_real_from_history: the history image takes this frame's picture anyway (unfiltered at the same size); the
   // present thread shows the real frame from it, and the copy into the slot's own display image is left out.
-  const bool from_history = drawn || (history_key && ab != kAbRealFromHistory && same_size && plain_swap);
+  const bool from_history =
+      !images.apart && (drawn || (history_key && ab != kAbRealFromHistory && same_size && plain_swap));
   // renut_lsfg_draw_into_slot: 'real' is one of Renut's two kept targets (BeforeDraw index images.kept), which stays
   // as it is until its turn comes again: the present thread shows the real frame from it, and it is not copied.
   const bool kept = !from_history && images.kept >= int(kKeptFirst) && images.kept < int(kKeptFirst + 2);
@@ -1628,7 +1669,11 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   constexpr double kRefreshNs = 1e9 / 60.0;
   Job job;
   job.k = k;
-  job.gens = ready ? std::min(st.gen->GeneratedCount(), kMaxGens) : 0u;
+  const bool shows_generated = ready && (!images.apart || (images.layer && no_blit_in && st.last_drawn));
+  st.last_drawn = drawn;
+  job.gens = shows_generated ? std::min(st.gen->GeneratedCount(), kMaxGens) : 0u;
+  job.layer = images.layer;
+  job.take = images.take;
   job.interval_real = 1;
   // r111: modes 2 / 3 hold the real frames at 25 / 20 (40 / 50 ms a pair); mode 1 as before (the refreshes hold 30).
   const int mode_now = REXCVAR_GET(renut_lsfg_mode);

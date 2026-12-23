@@ -24,6 +24,7 @@
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/graphics_options.h"
+#include "renut_engine/gpu/render/hud_layer.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/render/ui_scale.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
@@ -371,6 +372,7 @@ void RetireTarget(HostSurface &surface) {
   ++g_surface_epoch;
   ForgetFramebuffers(&surface);
   UiScaleForgetTargetLocked(&surface);
+  HudLayerForgetTargetLocked(&surface);
   if (surface.sample_slot != UINT32_MAX)
     Video::FreeTextureSlotLocked(surface.sample_slot);
   surface.sample_slot = UINT32_MAX;
@@ -1018,6 +1020,7 @@ void LatchResolutionScaleLocked() {
       scale = ui;
   }
 #endif
+  HudLayerEndLocked();
   // The frame's redirect to the UI target ends with it.
   g_ui_redirect_end = g_ui.redirect ? 2u : 0u;
   if (g_ui.redirect && UiTraceLocked())
@@ -2197,6 +2200,8 @@ HostSurface *GetHostSurfaceLocked(u32 surface_va) {
 RenderScale UiScale() { return g_ui_scale; }
 
 bool UiRedirectedLocked() { return g_ui.redirect; }
+
+HostSurface *HudSurfaceLocked(HostSurface *scene) { return UiAnswerLocked(scene); }
 
 void NoteCompositeLocked() { g_composite_seen = true; }
 

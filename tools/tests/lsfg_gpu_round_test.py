@@ -75,8 +75,10 @@ check('const bool full_size = st.gen && (dgw != ow || dgh != oh) && ab == kAbSca
 check('if (blit || fw != w || fh != h)' in lsfg and
       'Blit(st.present_cmd, from, fw, fh, swap->textures[uint32_t(target)]->image, w, h);' in lsfg,
       'scale at present: the present thread\'s blit scales')
-check('const bool from_history = drawn || (history_key && ab != kAbRealFromHistory && same_size && plain_swap);' in lsfg,
-      'real from history: the key, the half, the same size, a plain swap format (or a picture drawn there)')
+check(re.search(r'const bool from_history =\s*!images\.apart && \(drawn \|\| \(history_key && ab != kAbRealFromHistory && '
+                r'same_size && plain_swap\)\);', lsfg),
+      'real from history: the key, the half, the same size, a plain swap format (or a picture drawn there), and not the '
+      'picture before the interface')
 check('const bool same_size = st.gen && gw == ow && gh == oh;' in lsfg, 'real from history needs the generator at the '
       'display\'s size')
 
@@ -148,25 +150,26 @@ check(re.search(r'WaitPresentIdle\(\);  // a job may show from a history image o
                 r'dkQueueWaitIdle\(queue\);', lsfg), 'the queues idle before the history images change')
 check('void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameImages &images = {});' in header and
       'void BeforeDraw(uint32_t index);' in header, 'the header\'s calls')
-check('plume::RenderTextureDesc::Texture2D(out_w, out_h, 1, plume::RenderFormat::R8G8B8A8_UNORM);' in present and
-      'const bool draw_history = history_ready && lsfg_present::DrawIntoHistoryNow();' in present,
+check('plume::RenderTextureDesc::Texture2D(width, height, 1, plume::RenderFormat::R8G8B8A8_UNORM);' in present and
+      'const bool draw_history = !apart && history_ready && lsfg_present::DrawIntoHistoryNow();' in present,
       'present: two RGBA8 history targets, used when lsfg_present says so')
 check(re.search(r'if \(detail::StageSubmitPlanned\(s\)\)\s*\(void\)banjo::renut_gpu::record::StageCall\('
-                r'&StageLsfgBeforeDrawCall, &wait_for, sizeof\(wait_for\)\);\s*else\s*lsfg_present::BeforeDraw\(wait_for\);', present),
+                r'&StageLsfgBeforeDrawCall, &index, sizeof\(index\)\);\s*else\s*lsfg_present::BeforeDraw\(index\);', present),
       'present: the wait before the draws, in the stage\'s stream when the stage submits')
-check(0 < present.find('lsfg_present::BeforeDraw(wait_for);') < present.find('cmd->setFramebuffer(target_fb);'),
+check(0 < present.find('LsfgBeforeDrawLocked(s, draw_history ? turn : 2u + turn);') < present.find('cmd->setFramebuffer(target_fb);'),
       'present: the wait comes before the target is bound')
-check('images.drawn = draw_history ? int(turn) : -1;' in present and '++g_lsfg_frame;' in present and
+check('images.drawn = draw_history || scene ? int(turn) : -1;' in present and '++g_lsfg_frame;' in present and
       re.search(r'if \(!draw_history && !keep\)\s*\(void\)ensure\(t\);', present),
       'present: the turn, and the old target only for a frame that needs it')
 check('bool StageSubmitPlanned(VideoState &s) { return StageSubmitOn(s); }' in video, 'video: StageSubmitOn for present.cpp')
 
 # The docked pair: a kept target shown from, and the 2D blit for same-format copies.
-check('const uint32_t wait_for = draw_history ? turn : 2u + turn;' in present and 'images.kept = keep ? int(2u + turn) : -1;' in present,
+check('LsfgBeforeDrawLocked(s, draw_history ? turn : 2u + turn);' in present and 'images.kept = keep ? int(2u + turn) : -1;' in present,
       'present: the kept target\'s number, for the wait and for lsfg_present')
-check(re.search(r'const bool keep = !draw_history && !history && lsfg_present::DrawIntoSlotNow\(\) && ensure\(g_lsfg_kept\[0\]\) &&'
-                r'\s*ensure\(g_lsfg_kept\[1\]\);', present),
-      'present: kept targets only where no history image could take the picture, and only when both were made')
+check(re.search(r'const bool keep = !draw_history && \(apart \|\| \(!history && lsfg_present::DrawIntoSlotNow\(\)\)\) &&'
+                r'\s*ensure\(g_lsfg_kept\[0\]\) && ensure\(g_lsfg_kept\[1\]\);', present),
+      'present: kept targets where no history image could take the picture or it takes the one before the interface, and '
+      'only when both were made')
 check('return on && banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != kAbDrawIntoSlot;' in lsfg,
       'draw into slot: the key and the half')
 check('const bool kept = !from_history && images.kept >= int(kKeptFirst) && images.kept < int(kKeptFirst + 2);' in lsfg and
@@ -191,7 +194,7 @@ check(re.search(r'uint32_t GeneratorMaxHeight\(\) \{\s*const bool docked = banjo
                 r'if \(lines < 360 \|\| lines > 1080\)[^\n]*\n\s*lines = REXCVAR_GET\(renut_lsfg_max_height\);\s*'
                 r'return uint32_t\(std::clamp\(lines, 360, 1080\)\);', lsfg),
       'the mode\'s own height, and the shared key for 0 or a value out of range')
-check('const uint32_t max_h = GeneratorMaxHeight();' in lsfg and 'return height <= GeneratorMaxHeight();' in lsfg and
+check('const uint32_t most = GeneratorMaxHeight();' in lsfg and 'return height <= GeneratorMaxHeight();' in lsfg and
       lsfg.count('REXCVAR_GET(renut_lsfg_max_height)') == 1, 'one place decides the height, for both threads')
 check('row(lt.flow, "renut_lsfg_flow", {C(lt.full, "1", "1"), C(lt.half, "2", "2"), C(lt.quarter, "4", "4")}, 2, lt.flow_help);'
       in menu, 'the flow row: 1, 2, 4, quarter the default')
