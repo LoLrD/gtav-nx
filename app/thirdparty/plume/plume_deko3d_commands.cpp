@@ -1765,6 +1765,11 @@ namespace plume {
     }
 
     void Deko3DCommandList::bindMirroredBlend(const Deko3DGraphicsPipeline *p) {
+        if (p->blendCount == 0) {
+            dkCmdBufBindColorState(cmd, &p->color);
+            dkCmdBufBindColorWriteState(cmd, &p->colorWrite);
+            return;
+        }
         constexpr uint32_t kRgb = 7;
         const DkBlendState &first = p->blend[0];
         const bool adds = first.dstColorBlendFactor == DkBlendFactor_One;
