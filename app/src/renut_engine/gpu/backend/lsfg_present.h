@@ -28,7 +28,11 @@ struct FrameImages {
   // renut_lsfg_draw_into_slot (A/B 652): 'real' is one of Renut's two kept targets of the swap images' format, which
   // stays as it is until its turn comes again; this is its BeforeDraw index (2 or 3). -1: not.
   int kept = -1;
+  bool apart = false;
+  const DkImage *layer = nullptr;
+  int32_t take = 0;
 };
+void GeneratorSize(uint32_t width, uint32_t height, uint32_t &generator_width, uint32_t &generator_height);
 // Render thread: whether a frame whose picture is not drawn into a history image draws it into a kept target (the
 // key and the in-run A/B's half).
 bool DrawIntoSlotNow();

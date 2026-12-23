@@ -411,6 +411,7 @@ function(renut_gpu_setup TARGET)
         ${RENUT_GPU_DIR}/render/fetch_filters.cpp  # renut-ultimate (2026-11-16, port 145): tw2de_nx's
         ${RENUT_GPU_DIR}/render/format.cpp
         ${RENUT_GPU_DIR}/render/graphics_options.cpp
+        ${RENUT_GPU_DIR}/render/hud_layer.cpp
         ${RENUT_GPU_DIR}/render/pipeline.cpp
         ${RENUT_GPU_DIR}/render/shader_library.cpp
         ${RENUT_GPU_DIR}/render/smaa.cpp  # banjo-nx (2026-10-21)

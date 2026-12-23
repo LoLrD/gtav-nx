@@ -261,6 +261,7 @@ void RedirectDepthToUiLocked();
 // as it was) when any condition fails or the target cannot be made.
 bool FollowUiLocked(HostSurface *target);
 bool UiRedirectedLocked();
+HostSurface *HudSurfaceLocked(HostSurface *scene);
 // The frame's final composite was drawn (gameplay: the 3D image is at the internal resolution next frame).
 void NoteCompositeLocked();
 bool SceneFramesLocked();

@@ -61,6 +61,8 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #include "renut_engine/gpu/d3d/d3d_native.h"  // banjo-nx (2026-11-23): the predication words (banjo_renut_diag_tile_twins)
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/graphics_options.h"
+#include "renut_engine/gpu/render/hud_layer.h"
+#include "renut_engine/gpu/render/hud_layer_rule.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/line_compare.h"
 #include "renut_engine/gpu/guest/guest_records.h"
@@ -4672,7 +4674,7 @@ uint32_t ShaderProfileLabel(const Targets &t, const ShaderRecord *ps, const Pipe
 // banjo-nx (2026-10-28, GPU block): 'depth_writes': the draw it binds for writes depth or stencil (a clear's binds do).
 // dmc_devil-nx (dmc_renut_color_handover_readonly): 'color_write_mask', the draw's colour mask (0xFFFF: a clear's and
 // every other caller's, as before).
-bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mask = 0xFFFFu) {
+bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mask = 0xFFFFu, bool hud_layer = false) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kBindTargets);  // blur-nx (2026-11-17)
   // ssasr-nx (2026-12-01, ssasr_ui_depth_partial): a bind other than a draw's whose rect is filled.
   if (g_uip.active && t.depth == g_uip.ui && !g_uip.draw_ok) [[unlikely]]
@@ -4735,7 +4737,9 @@ bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mas
   for (uint32_t i = 0; same && i < t.color_count; ++i)
     same = last.colors[i] == t.colors[i];
   plume::RenderFramebuffer *framebuffer = nullptr;
-  if (same) {
+  if (hud_layer) [[unlikely]] {
+    framebuffer = HudLayerFramebufferLocked(t.colors[0], t.depth);
+  } else if (same) {
     framebuffer = last.framebuffer;
     if (fb_verify) {
       plume::RenderFramebuffer *made = GetFramebufferLocked(t.colors, t.color_count, t.depth);
@@ -4967,6 +4971,8 @@ bool InheritEdramSurfaceLocked(HostSurface *target, bool from_view_sync = false)
   }
   if (!taken)
     return false;
+  if (HudLayerHolds(target)) [[unlikely]]
+    HudLayerSpoilLocked("what another target left in the picture's EDRAM");
   {
     static uint64_t total = 0;  // how often: a copy of the target each time (logged as the count passes a power of two)
     const uint64_t before = total;
@@ -19868,6 +19874,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const int ab = banjo::renut_gpu::g_ab_off_plain;
   if (!cfg.on || !IsDeko3DSw() || ab == 25)
     return 0;
+  if (g_hud_target && GuestDevice(device_state).U32(d3d::kDeviceOffsetRenderTargets) == HudTargetVaLocked()) [[unlikely]]
+    return 0;
   if (!f.valid)
     return FastMiss(kFastNoState);
   const ChainHint &chain = g_chain_hint;
@@ -26294,7 +26302,14 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     InheritEdramBeforeDrawLocked(targets, key.color_mask, key.blend_control);
   if (pipeline && g_uip.active && targets.depth == g_uip.ui) [[unlikely]]  // ssasr-nx (2026-12-01, ssasr_ui_depth_partial)
     UiDepthBeforeDrawLocked(key.depth_control, viewport.viewport, viewport.scissor);
-  if ((!pipeline || !BindTargets(targets, draw_depth_writes, key.color_mask)) &&  // dmc_devil-nx: the colour mask
+  HudPlace hud_place = HudPlace::kPicture;
+  if (g_hud_target && targets.color_count && HudLayerHolds(targets.colors[0]) && pipeline) [[unlikely]] {
+    constexpr u32 kCopySlot = 1;
+    hud_place = HudLayerPlaceLocked({ps ? ps->hash : 0, key.blend_control[0], key.color_mask, call.count,
+                                     (texture_mask >> kCopySlot) & 1u ? SlotTextureVa(device, kCopySlot) : 0u});
+  }
+  if ((!pipeline ||
+       !BindTargets(targets, draw_depth_writes, key.color_mask, hud_place == HudPlace::kBoth && IsDeko3D())) &&  // dmc_devil-nx: the colour mask
       ++g_dropped_draws[kDropPipeline]) {
     RareBranch();
     g_uip.draw_ok = false;
@@ -26321,8 +26336,10 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // key: off, such draws are rasterized as before the port.
   const bool export_only_draw = vs->export_only && banjo::renut_gpu::ExportOnlyDrawsOn() &&
                                 sasrt::gpu_round::On(sasrt::gpu_round::kExportDiscard);
-  SetViewport(cmd, viewport.viewport, export_only_draw ? plume::RenderRect(0, 0, 0, 0) : viewport.scissor,
-              targets.color_count);
+  SetViewport(cmd,
+              hud_place == HudPlace::kCopyBack ? HudCopyBackViewport(viewport.viewport, targets.scale.Factor())
+                                               : viewport.viewport,
+              export_only_draw ? plume::RenderRect(0, 0, 0, 0) : viewport.scissor, targets.color_count);
 #if defined(PLUME_DEKO3D)
   // sasrt-nx (2026-11-08, sasrt_gpu_export_raster_discard; the second GPU round): and the rasterizer off for it: its
   // vertex shader runs and exports as before, and its primitives are dropped before clipping and setup instead of at the
@@ -26568,6 +26585,36 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (vs->entry && vs->entry->textureFetchMask)
     VertexTextureBarrierLocked();  // port 161 (banjo_deko3d_vertex_texture_barrier)
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
+#if !defined(PLUME_DEKO3D)
+  if (hud_place == HudPlace::kBoth) {
+    constexpr u32 kDepthWrite = 4u, kStencilWriteMask = 0x00FF0000u;
+    PipelineKey layer_key = key;
+    layer_key.color_formats[0] = plume::RenderFormat::R8G8B8A8_UNORM;
+    layer_key.blend_control[0] = HudLayerBlendControl(key.blend_control[0]);
+    layer_key.color_mask = 0xF;
+    layer_key.output_trim = 0;
+    layer_key.depth_control &= ~kDepthWrite;
+    layer_key.stencil_ref_mask &= ~kStencilWriteMask;
+    layer_key.stencil_ref_mask_bf &= ~kStencilWriteMask;
+    plume::RenderPipeline *layer_pipeline = GetPipelineLocked(layer_key, {host_vs, host_ps, &declaration->layout});
+    plume::RenderFramebuffer *layer_framebuffer = HudLayerFramebufferLocked(targets.colors[0], targets.depth);
+    if (layer_pipeline && layer_framebuffer) {
+      cmd->setFramebuffer(layer_framebuffer);
+      cmd->setPipeline(layer_pipeline);
+      if (geometry.indexed) {
+        SetIndexBuffer(cmd, geometry.index_view);
+        cmd->drawIndexedInstanced(geometry.index_count, geometry.instance_count,
+                                  geometry.whole ? geometry.first_index : 0, 0, 0);
+      } else {
+        cmd->drawInstanced(geometry.vertex_count, geometry.instance_count, 0, 0);
+      }
+      cmd->setFramebuffer(g_bound.framebuffer);
+      cmd->setPipeline(pipeline);
+    } else {
+      HudLayerSpoilLocked("a draw whose pipeline is not made yet");
+    }
+  }
+#endif
   // sasrt-nx (2026-11-08, sasrt_gpu_exp_export_twice): a memexport draw drawn twice (the second writes the same bytes).
   const bool export_twice = g_ds_keys.export_twice;
   for (int pass = 0; pass < (export_count && export_twice ? 2 : 1); ++pass) {
@@ -26634,7 +26681,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
                         UiScaleAfterCompositeLocked(targets.colors[0], fxaa && upscale ? fxaa_slot : kInvalidDescriptor,
                                                     fxaa_fused, smaa ? smaa_weights : kInvalidDescriptor);
     fxaa = fxaa || (fxaa_fused && scaled);
-    if (smaa || fxaa || scaled) {
+    const bool layered = !DrawSummaryOf(*ps).smaa_only && HudLayerBeginLocked(s, HudSurfaceLocked(targets.colors[0]));
+    if (smaa || fxaa || scaled || layered) {
       g_bound.framebuffer = nullptr;
       g_bound.pipeline = nullptr;
       g_bound.layout = false;
@@ -28824,6 +28872,9 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
   }
   if (g_uip.active && clear_t.depth == g_uip.ui && !(flags & 0x10) && REXCVAR_GET(gtav_renut_ui_depth_tested))
     g_uip.draw_ok = true;
+  for (uint32_t i = 0; i < clear_t.color_count; ++i)
+    if (HudLayerHolds(clear_t.colors[i]) && ((flags >> i) & 1u)) [[unlikely]]
+      HudLayerSpoilLocked("a clear of the picture");
   if (!BindTargets(clear_t, binds_cleared_only ? (flags & 0x30) != 0 : true))
     return;
   plume::RenderCommandList *cmd = State().command_list;
@@ -32328,6 +32379,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
                   surface->width, surface->height);
     }
   }
+  if (g_hud_target && surface) [[unlikely]]
+    HudLayerNoteCopyLocked(surface, dest_texture_va);
   if (banjo::renut_gpu::ResolveTraceOn() && surface) {
     const ClearRect r = source_rect ? *source_rect : ClearRect{0, 0, -1, -1};
     RGPU_INFO("[trace] resolve {} {:08X} ({}x{} fmt {} samples {}) -> texture {:08X} at ({},{}) level {} slice {}, "
