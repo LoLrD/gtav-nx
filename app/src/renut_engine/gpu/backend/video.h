@@ -446,6 +446,7 @@ public:
   // GPU has finished the frame of the 'index'-th (1-based): 1 yes, 0 not yet, -1 unknown (no such present, or a back
   // end without fence copies). Any thread; PresentDone never waits.
   static uint64_t PresentCount();
+  static uint64_t PresentQueued();
   static int PresentDone(uint64_t index);
 
   // UI pump: presents just the overlay whenever the guest is not presenting
