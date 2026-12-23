@@ -37,6 +37,7 @@ using gtav::script::Load32;
 using gtav::script::Store32;
 
 constexpr uint32_t kAudioSyncTimedOut = 0x83D0D4CD;
+constexpr uint32_t kAudioPassesAhead = 2;
 constexpr uint32_t kFrameRefreshes = 0x8391D9D4;
 constexpr uint32_t kGameFrameRefreshes = 2;
 
@@ -58,6 +59,7 @@ struct ClockState {
   uint32_t time, frames;
 };
 
+std::atomic<bool> g_cap_lifted{false};
 std::atomic<bool> g_above_30{false};
 std::atomic<uint32_t> g_script_ms{0};
 
@@ -71,6 +73,7 @@ void ApplyFrameCap(uint8_t* base) {
   const bool above = !gtav::settings::CapWithin30() && REXCVAR_GET(gtav_frame_generation) == 0;
   StoreChanged(base, kFrameRefreshes, above ? 0 : kGameFrameRefreshes);
   if (above || REXCVAR_GET(gtav_audio_unsync_at_30)) base[kAudioSyncTimedOut] = 1;
+  g_cap_lifted.store(above, std::memory_order_relaxed);
   g_above_30.store(above && REXCVAR_GET(gtav_above_30), std::memory_order_relaxed);
 }
 
@@ -146,4 +149,11 @@ REX_HOOK_RAW(sub_835243F0) {
     for (const uint32_t timer : {kTimerA, kTimerB}) Store32(base, thread + timer, Load32(base, thread + timer) + extra);
   }
   __imp__sub_835243F0(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_831B83A0);
+REX_HOOK_RAW(sub_831B83A0) {
+  if (g_cap_lifted.load(std::memory_order_relaxed) && ctx.r4.u32 >= kAudioPassesAhead)
+    ctx.r4.u64 = ctx.r4.u32 - kAudioPassesAhead;
+  __imp__sub_831B83A0(ctx, base);
 }
