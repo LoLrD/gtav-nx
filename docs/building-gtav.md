@@ -5,6 +5,12 @@ You build the game yourself, from your own copy. Nothing made from it ever leave
 
 One command does everything: it checks your files, builds the game and makes a folder for the SD card.
 
+> [!NOTE]
+> **Not run from start to finish yet.** We have tested the parts of this build, but since its last changes nobody has run
+> the whole of it on a fresh copy of the repository, and we have not tried it on a Windows or Linux PC. The times and sizes
+> below are estimates. If a step fails, please [open an issue](https://github.com/LoLrD/gtav-nx/issues/new) with the last lines
+> on your screen and your system (Windows, Linux or macOS). Do not attach game files or anything the build made.
+
 ## What you need
 
 - Your own Xbox 360 GTA V: the **Install disc** (disc 1), the **Play disc** (disc 2) and **Title Update 27**
@@ -129,7 +135,7 @@ The script names most problems itself. A few need more words:
 - **The computer freezes or slows to a crawl while building**: let the build do fewer things at once. Linux and macOS:
   `JOBS=2 ./build.sh "/path/to/my game files"`. PowerShell: `$env:JOBS = 2`, then the usual command.
 - **A step failed**: the end of its log is on the screen, the whole log is in `out/logs/`. Run the command again; if it fails
-  at the same place, open an issue with that log.
+  at the same place, [open an issue](https://github.com/LoLrD/gtav-nx/issues/new) with the last lines of that log.
 - **"is not GTA V's TU 27 image"** in a log: `default.xex` or `default.xexp` is not the right one.
 - **The Switch shows "A game file is missing", "was not copied whole" or "not the update.rpf of Title Update 27"**: copy the
   file it names to the SD card again and eject the card before you take it out.
@@ -193,7 +199,8 @@ number.
 ## macOS with the project's scripts
 
 For those who want to work on the port: these scripts also build a Mac version of the game to test with. To play on the
-Switch you do not need them, the one command works on a Mac too.
+Switch you do not need them, the one command is meant for a Mac too. We use the scripts every day, but the order of the
+steps below has not been tried on a fresh copy of the repository.
 
 On a Mac with Apple silicon: the Xcode command line tools, [Homebrew](https://brew.sh) (`brew install cmake ninja
 python git`; Python 3.14 or later) and Docker ([OrbStack](https://orbstack.dev) or Docker Desktop) for the Switch build. The

@@ -111,6 +111,9 @@ Linux and macOS:
 It checks your files, builds the game in 1 to 3 hours and makes the folder `out/sd/switch`: copy it to the root of your SD
 card. If it stops, the same command goes on from where it was.
 
+This command is new, and we have not run the whole of it on a fresh copy of the repository yet. If a step fails, please
+[open an issue](https://github.com/LoLrD/gtav-nx/issues/new) with the last lines on your screen.
+
 The whole guide, with the HOME menu icon and what to do when something goes wrong:
 [docs/building-gtav.md](docs/building-gtav.md).
 
