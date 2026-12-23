@@ -20,12 +20,12 @@ def check(ok, what):
 
 
 check('REXCVAR_DEFINE_BOOL(renut_fetch_lead_guard, true, "Renut"' in s, 'key default true, kInitOnly')
-check('static bool GuestBytesReadable(const u8 *p, size_t len, bool memo);' in s, 'forward declaration')
+check('static bool GuestBytesReadable(const u8 *p, size_t len);' in s, 'forward declaration')
 i = s.index('static const bool lead_guard')
 blk = s[i:i + 450]
-check('!lead_guard ||' in blk and '(guest & 0xFFFu) >= kFetchLeadBytes' in blk and 'GuestBytesReadable(c.src - kFetchLeadBytes, kFetchLeadBytes, true)' in blk,
+check('!lead_guard ||' in blk and '(guest & 0xFFFu) >= kFetchLeadBytes' in blk and 'GuestBytesReadable(c.src - kFetchLeadBytes, kFetchLeadBytes)' in blk,
       'condition in one place')
-check(s.index('static bool GuestBytesReadable(const u8 *p, size_t len, bool memo);') < s.index('static bool GuestBytesReadable(const u8 *p, size_t len, bool memo = true)'),
+check(s.index('static bool GuestBytesReadable(const u8 *p, size_t len);') < i < s.index('static bool GuestBytesReadable(const u8 *p, size_t len) {'),
       'declared before the definition')
 
 

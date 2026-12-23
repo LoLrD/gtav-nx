@@ -21,7 +21,7 @@ def main():
     # the premise: the later targets are call sites here, and leaf_dead_stores.py names the reason this way
     if not re.search(r'for t, kn in node\.extra:', text) or 'further targets of multi-target promoted calls' not in text:
         sys.exit('FAIL: the later targets of a promotion are no longer call sites: the exit bound would miss callers')
-    if "taken[int(t, 16)].add('promoted target')" not in lds:
+    if "taken[a].add('promoted target')" not in lds:
         sys.exit('FAIL: leaf_dead_stores.py no longer names promoted targets this way')
     # the exit bound applies only to pointer-only functions; since game-code idea 133 a name in the app's own sources (a
     # hook's original, a function host code calls) counts as a pointer reason too (host callers follow the convention on

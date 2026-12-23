@@ -3,7 +3,8 @@
 call's passes (app/src/cpu/banjo_hot_guest.cpp, Check), checked without a build. A model of Check's loop before and
 after the port is run over every sequence of three pass outcomes (kEqual, kDifferent, kPathsDiffer, kNotComparable,
 kPrefixDiffer), and the source is checked to hold the model's statements in the model's order (so the model cannot
-drift from the code unnoticed). Checks:
+drift from the code unnoticed). A pass whose own runs disagree (kInputsChanged, 2026-12-22) is taken for a difference in
+the loop, but a call with one is never counted as a difference. Checks:
   - banjo_hot_guard_prefix_repeat false: every count and every action is the one before the port;
   - true: a copy is switched off exactly when it was before (the port only changes counts: diagnostic); every call
     still ends with one real run (the original's, or the copy's / the original's after a pass that ran nothing);
@@ -20,8 +21,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(ROOT, 'app', 'src', 'cpu', 'banjo_hot_guest.cpp')
-EQ, DIFF, PATHS, NC, PD = 'kEqual', 'kDifferent', 'kPathsDiffer', 'kNotComparable', 'kPrefixDiffer'
-KEYS = ('compared', 'not_comparable', 'differences', 'not_repeated', 'prefix_differ', 'prefix_not_repeated')
+EQ, DIFF, PATHS, NC, PD, IC = 'kEqual', 'kDifferent', 'kPathsDiffer', 'kNotComparable', 'kPrefixDiffer', 'kInputsChanged'
+KEYS = ('compared', 'not_comparable', 'differences', 'not_repeated', 'prefix_differ', 'prefix_not_repeated', 'inputs_changed')
 ATTEMPTS = 3
 
 failures = 0
@@ -60,7 +61,7 @@ def before(passes):
 def after(passes, repeat):
     """Check after port 439 (the statements the source must hold: SOURCE below)."""
     c = dict.fromkeys(KEYS, 0)
-    previous, prefix_passes, prefix_seen, differed = EQ, 0, False, False
+    previous, prefix_passes, prefix_seen, differed, changed = EQ, 0, False, False, False
     for attempt, out in enumerate(passes, 1):
         if out == PD and not repeat:  # Attempt without the key: counted at once, not comparable
             c['prefix_differ'] += 1
@@ -82,10 +83,15 @@ def after(passes, repeat):
             c['not_repeated'] += differed
             return c, 'original', False, attempt
         differed = True
+        changed |= out == IC
         if attempt < ATTEMPTS:
             continue
         if prefix_seen:
             c['not_comparable'] += 1
+            return c, 'original', False, attempt
+        if changed:
+            c['compared'] += 1
+            c['inputs_changed'] += 1
             return c, 'original', False, attempt
         c['compared'] += 1
         c['differences'] += 1
@@ -115,6 +121,21 @@ for passes in itertools.product(OUTCOMES, repeat=ATTEMPTS):
     if len(used) > 1 and used[-1] == NC and PD not in used:
         check(on[0]['prefix_not_repeated'] == 0, f'{name}: a not-comparable pass after a real difference counted')
 
+for passes in itertools.product((*OUTCOMES, IC), repeat=ATTEMPTS):
+    if IC not in passes:
+        continue
+    name = '/'.join(p[1:] for p in passes)
+    for repeat in (False, True):
+        c, run, off, count = after(passes, repeat)
+        used = passes[:count]
+        if IC not in used:
+            continue
+        check(not off and c['differences'] == 0, f'{name}: a call with a pass whose inputs changed counted as a difference')
+        check(run in ('copy', 'original'), f'{name}: no real run')
+        ended = count == ATTEMPTS and used[-1] not in (EQ, NC, PD) and PD not in used
+        check(c['inputs_changed'] == int(ended), f'{name}: inputs_changed {c["inputs_changed"]}')
+        check(c['compared'] + c['not_comparable'] == 1, f'{name}: the call counted {c}')
+
 # The source holds the model's statements, in its order.
 src = open(SRC, encoding='utf-8').read()
 m = re.search(r'\nvoid Check\(Hook& h, PPCContext& ctx, uint8_t\* base, uint32_t& counter\) \{\n(.*?)\n\}\n', src, re.S)
@@ -138,15 +159,25 @@ SOURCE = ['constexpr int kAttempts = kGuardPasses;',
           'h.native(ctx, base);',
           'if (outcome == Outcome::kEqual) {',
           'if (differed) h.not_repeated.fetch_add(1, std::memory_order_relaxed);',
+          'h.orig(ctx, base);',
+          'return;',
           'differed = true;',
-          'if (attempt < kAttempts) {',
-          'continue;',
+          'if (outcome == Outcome::kInputsChanged) changed = diff;',
+          'if (attempt < kAttempts) continue;',
           'if (prefix_seen) {',
           'h.not_comparable.fetch_add(1, std::memory_order_relaxed);',
-          'if (outcome == Outcome::kPathsDiffer) h.orig(ctx, base);',
+          'h.orig(ctx, base);',
           'return;',
+          'if (!changed.empty()) {',
+          'h.compared.fetch_add(1, std::memory_order_relaxed);',
+          'h.inputs_changed.fetch_add(1, std::memory_order_relaxed)',
+          'h.orig(ctx, base);',
+          'return;',
+          'h.compared.fetch_add(1, std::memory_order_relaxed);',
           'h.differences.fetch_add(1, std::memory_order_relaxed)',
-          'h.state.store(kOff, std::memory_order_relaxed);']
+          'h.state.store(kOff, std::memory_order_relaxed);',
+          'h.orig(ctx, base);',
+          'return;']
 if m:
     body, at = m.group(1), 0
     for s in SOURCE:
