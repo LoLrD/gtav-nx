@@ -176,6 +176,17 @@ configure() {
   echo "$sig" > "$build/configure.sig"
 }
 
+drop_old_objects() {
+  local build="$1" sig
+  sig="$(find pgo-inplace tools/docker/Dockerfile -type f | sort | xargs cat | signature)"
+  if [ -d "$build" ] && [ "$(cat "$build/objects.sig" 2> /dev/null)" != "$sig" ]; then
+    echo "a new profile or compiler: every object is built again"
+    find "$build" -name '*.obj' -delete
+  fi
+  mkdir -p "$build"
+  echo "$sig" > "$build/objects.sig"
+}
+
 unpack() {
   "$PY" tools/docker/game_folder.py unpack /data "$DATA"
   "$PY" tools/check_game_data.py "$DATA"
@@ -252,6 +263,7 @@ nro() {
   local build="$NRO_BUILD" name=gtav-nx.nro link=4
   [ "$PGO" != generate ] || name=gtav-nx-pgo-train.nro
   [ "$JOBS" -ge 4 ] || link="$JOBS"
+  drop_old_objects "$build"
   configure app "$build" \
     -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" -DDEVKITPRO=/opt/devkitpro \
     -DREXSDK_DIR="$ROOT/sdk" -DPYTHON_EXECUTABLE="$PY" -DPython3_EXECUTABLE="$PY" \
