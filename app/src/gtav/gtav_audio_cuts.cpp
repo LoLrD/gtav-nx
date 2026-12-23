@@ -44,8 +44,8 @@ REXCVAR_DEFINE_BOOL(gtav_audio_batch_kicks, false, "GTAV",
                     "Wake the XMA decoder thread once after the mixer has generated all sources instead of on every "
                     "kick (audio_xma_in_worker 1 or 2)");
 REXCVAR_DEFINE_DOUBLE(gtav_audio_silence_db, 0, "GTAV",
-                      "Sources whose loudest voice route gain is below this level in dB (e.g. -48) are treated as "
-                      "silent: not generated or mixed; 6 dB lower to stay audible; "
+                      "The quietest sources whose gains together stay below this level in dB (e.g. -35) against all the "
+                      "sources of the frame are treated as silent: not generated or mixed; 6 dB lower to stay audible; "
                       "0 = only zero gains");
 REXCVAR_DEFINE_BOOL(gtav_audio_compact_channels, false, "GTAV",
                     "Mix a voice into a 6-channel submix only on the channels it has gain on (4, 2 or 1 of them, same "
@@ -328,11 +328,23 @@ void CountLoudness() {
 void CullQuiet() {
   const double db = REXCVAR_GET(gtav_audio_silence_db);
   if (db >= 0 || AbOff(kAbSilence)) return;
-  const uint32_t below = uint32_t(32768.0 * std::pow(10.0, db / 20.0));
+  std::array<uint16_t, kVoices> sources;
+  uint32_t n = 0;
+  uint64_t all = 0;
   for (uint32_t i = 0; i < g_marked_n; ++i) {
-    Buffer& b = g_buffers[g_marked[i]];
+    const Buffer& b = g_buffers[g_marked[i]];
     if (b.state != 2) continue;
-    if (b.loud >= (b.kept + 1 == g_frame ? below / 2 : below)) {
+    sources[n++] = g_marked[i];
+    all += uint64_t(b.loud) * b.loud;
+  }
+  std::sort(sources.begin(), sources.begin() + n,
+            [](uint16_t a, uint16_t b) { return g_buffers[a].loud < g_buffers[b].loud; });
+  const double below = double(all) * std::pow(10.0, db / 10.0);
+  uint64_t sum = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    Buffer& b = g_buffers[sources[i]];
+    sum += uint64_t(b.loud) * b.loud;
+    if (double(sum) > (b.kept + 1 == g_frame ? below / 4 : below)) {
       b.kept = g_frame;
       continue;
     }
@@ -349,7 +361,7 @@ bool LoopRests(uint16_t id) {
   if (every <= 1 || id >= kBuffers) return false;
   const Buffer& b = g_buffers[id];
   return b.looping && g_frame - b.called < uint32_t(every) &&
-         (b.culled == g_frame || (b.state == 1 && after > 0 && b.run + 1 >= after));
+         b.state == 1 && after > 0 && b.run + 1 >= after;
 }
 
 void NextVoiceAhead(const uint8_t* base, uint32_t voice) {
@@ -633,7 +645,7 @@ REX_HOOK_RAW(sub_831C9008) {
   if (Ahead()) gtav::AudioSourceStarts(base, ctx.r3.u32);
   const uint16_t id = L16(base, ctx.r3.u32 + 4);
   const bool silent = id < kBuffers && g_buffers[id].state == 1;
-  const bool quiet = id < kBuffers && (LongSilent(ctx.r3.u32, id, silent) || Culled(id));
+  const bool quiet = id < kBuffers && LongSilent(ctx.r3.u32, id, silent);
   const int32_t every = REXCVAR_GET(gtav_audio_quiet_loop_every);
   if (quiet && every > 1 && !AbOff(kAbLoop) && g_buffers[id].looping &&
       g_frame - g_buffers[id].called < uint32_t(every)) {
