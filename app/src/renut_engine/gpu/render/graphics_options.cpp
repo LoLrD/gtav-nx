@@ -26,10 +26,11 @@ REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_1x, true, "GTAV/Renut",
                     "self-shadowing on characters and shadows that jump as the camera moves)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_local_shadow_atlas_1x, true, "GTAV/Renut",
-                    "GTA V's local light shadow atlas (a 512x768 16_16 colour target and its 512x768 depth) is a "
-                    "shadow map: it keeps the console's size, whatever the 3D image's height. Its readers step one "
-                    "texel of the console's size between their nine taps. false: it follows the 3D image's height "
-                    "(307x461 at 432 lines: broken shadow edges under street lights, by doors, on wet ground)")
+                    "GTA V's local light shadow maps (16_16 colour targets and their depth: 256x256 for a spot light, "
+                    "512x768 or 256x384 for the six faces of a point light) keep the console's size, whatever the 3D "
+                    "image's height. Their readers step one texel of the console's size between their nine taps and "
+                    "weigh them by the place within it. false: they follow the 3D image's height (179x179 and 358x538 "
+                    "at 504 lines: stepped shadow edges with two or three thin lines along them)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_reflection_1x, true, "GTAV/Renut",
                     "GTA V's reflection targets (the 128x128 views the scene around the camera is drawn into, colour "
@@ -191,8 +192,9 @@ bool IsShadowMap(const d3d::SurfaceDesc &desc, u32 width, u32 height) {
   static const bool sun_cascades = REXCVAR_GET(gtav_renut_sun_cascades_1x);
   if (sun_cascades && (u32(desc.Format) & 0x3F) == kFormatD24FS8 && width == 640 && height == 2560)
     return true;
-  static const bool local_atlas = REXCVAR_GET(gtav_renut_local_shadow_atlas_1x);
-  if (local_atlas && width == 512 && height == 768 &&
+  static const bool local_maps = REXCVAR_GET(gtav_renut_local_shadow_atlas_1x);
+  const bool local_size = (width == 512 && height == 768) || (width == 256 && (height == 256 || height == 384));
+  if (local_maps && local_size &&
       (d3d::IsDepthFormat(desc.Format) ||
        GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt16_16))
     return true;
