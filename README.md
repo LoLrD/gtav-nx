@@ -87,17 +87,12 @@ fixed drive). The 1% low is the frame rate of the slowest 1% of frames.
 | A street at night | 30 | 26 |
 | Driving through Los Santos | 30 | 23 |
 
-Heavier scenes with the same settings, on average: a five-star police attack in the city 28 fps, the police roadblock in
-the prologue 30, Trevor's shootout in the prologue 29. The heaviest close fights drop further: on a build from December
-22, a seven-minute shootout averaged 21 fps, and 16 in its worst ten seconds. We have not measured such a fight on 0.3.0
-itself, or the speed in the dock.
-
 Started from its own HOME menu icon, the game gets the Switch's fourth CPU core. How to make the icon is in
 [docs/building-gtav.md](docs/building-gtav.md#the-home-menu-icon-recommended).
 
 ## Known problems
 
-- Heavy moments drop well below 30 fps, see above.
+- Heavy moments drop well below 30 fps.
 - Some rendering bugs may remain, and the game can crash.
 - Not every mission has been played through.
 - Above 30 fps, flags wave faster than they should.
