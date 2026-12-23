@@ -21,7 +21,7 @@ export CONFIGURE_ARGS="$(cat "$ROOT/tools/mac/switch_release.args") -DBANJO_PGO=
 LOGS="$ROOT/out/console_build"
 BUILDS="$ROOT/out/console_builds"
 TIMES="$BUILDS/timings.csv"
-SUMS="$ROOT/out/deko3d_shaders"
+source "$ROOT/tools/mac/shader_inputs.sh"
 PLAN=1
 FULL=0
 STEPS=()
@@ -75,37 +75,14 @@ forecast() {
   fi
 }
 
-tool_files() {
-  python3 -W ignore - $(grep -oE 'tools/[a-z0-9_]+\.py' "$1" | sort -u) <<'PY'
-import sys
-from modulefinder import ModuleFinder
-
-for path in sys.argv[1:]:
-    finder = ModuleFinder(["tools"])
-    finder.run_script(path)
-    print("\n".join(module.__file__ for module in finder.modules.values() if module.__file__))
-PY
-}
-
-shaders_inputs() {
-  env | grep '^GTAV_' | sort || true
-  ls -l out/renut_shader_dump/ | awk '{print $5, $NF}'
-  cat app/out/mac/xenos_recomp/build/XenosRecomp/XenosRecomp app/thirdparty/reblue-XenosRecomp/XenosRecomp/shader_common.h \
-    tools/mac/switch_shaders.sh tools/pgr3_no_fallthrough_hashes.txt $(tool_files tools/mac/switch_shaders.sh | sort -u)
-}
-
-cache_inputs() {
-  shaders_inputs
-  cat shaders/gtav/* app/out/mac/renut_gpu/host_shaders/* tools/gtav_shader_cache.sh $(tool_files tools/gtav_shader_cache.sh | sort -u)
-}
-
 step_if_changed() {
   local name="$1" sum
-  sum="$("$1_inputs" | shasum -a 256)"
-  if [ "${SHADERS:-}" = 1 ] || { [ -z "${SHADERS:-}" ] && [ "$sum" != "$(cat "$SUMS/$name.sum" 2> /dev/null)" ]; }; then
+  sum="$(inputs_sum "$1")"
+  if [ "$PLAN$name" = 1cache ] && [[ " ${STEPS[*]-} " = *" shaders "* ]]; then
+    step "$@"
+  elif [ "${SHADERS:-}" = 1 ] || { [ -z "${SHADERS:-}" ] && ! up_to_date "$name" "$sum"; }; then
     step "$@"
   fi
-  [ "$PLAN" = 1 ] || echo "$sum" > "$SUMS/$name.sum"
 }
 
 drop_old_profile() {
@@ -132,15 +109,18 @@ build() {
     [ "$KIND" != use ] || drop_old_profile
   fi
   step codegen env -u BUILD_DIR JOBS=5 tools/mac/build_app.sh --target renut_codegen
+  if [ "$PLAN" = 0 ] && [ "$KIND" = use ]; then
+    out/venv/bin/python tools/code_files.py --check pgo-inplace
+    out/venv/bin/python tools/hot_shards.py --check pgo-inplace
+  fi
   if [ "${MAC:-0}" = 1 ]; then
     step mac env -u BUILD_DIR JOBS=5 tools/mac/build_app.sh
   else
     step host env -u BUILD_DIR JOBS=5 tools/mac/build_app.sh --target renut_xenos_recomp \
       $(sed -n -E 's/^build (renut_gpu\/host_shaders\/[^ ]+) .*/\1/p' app/out/mac/build.ninja)
   fi
-  step_if_changed shaders env -u BUILD_DIR tools/mac/switch_shaders.sh
-  step_if_changed cache env -u BUILD_DIR JOBS=5 tools/mac/console.sh cache
-  [ "$PLAN" = 1 ] || touch "$SUMS/deko3d_shaders.bin"
+  step_if_changed shaders env -u BUILD_DIR SHADERS=1 tools/mac/switch_shaders.sh
+  step_if_changed cache env -u BUILD_DIR SHADERS=1 JOBS=5 tools/mac/console.sh cache
   step recomp env JOBS=5 tools/mac/build_switch.sh --target renut_recomp
   step objects env JOBS=2 OBJECTS_ONLY=1 tools/mac/build_switch.sh
   step link_symbols tools/mac/switch_symbols.sh built

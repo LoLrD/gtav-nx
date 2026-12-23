@@ -198,7 +198,9 @@ bool GuardBusy() noexcept;
 // renut-ultimate (2026-12-09, game-code idea 25): not the copies a PGO run never entered (hot/banjo_hot_cold.h, written
 // by tools/pgo_cold_copies.py: `#define RENUT_COLD_sub_X RENUT_COLD_PROBE()` each); they stay in .text. The test is the
 // preprocessor's "is it defined": RENUT_COLD_sub_X expands to `~, 1` when the header names it, else stays one token.
-#if __has_include("hot/banjo_hot_cold.h")
+#if defined(BANJO_HOT_COLD)
+#include BANJO_HOT_COLD
+#elif __has_include("hot/banjo_hot_cold.h")
 #include "hot/banjo_hot_cold.h"
 #endif
 #define RENUT_COLD_PROBE() ~, 1

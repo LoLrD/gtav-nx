@@ -29,6 +29,7 @@ import os
 import re
 import sys
 
+import codegen_memo
 import file_pool
 
 
@@ -104,8 +105,9 @@ def file_leaves(path, max_ins, hot, hot_max):
 def parse_functions(files, max_ins, hot=None, hot_max=0):
     """name -> (file, body lines) of the copyable tiny leaves (and of the hot callees up to hot_max instructions)."""
     leaves = {}
-    for found in file_pool.pool_map(file_leaves, files, max_ins, hot, hot_max):
-        leaves.update(found)
+    parts = codegen_memo.by_file('leaves', lambda path: file_leaves(path, max_ins, hot, hot_max), files, max_ins, hot, hot_max)
+    for path, found in zip(files, parts):
+        leaves.update((name, (path, body)) for name, (_, body) in found.items())
     return leaves
 
 
@@ -151,7 +153,7 @@ def main():
     hot_files = {}
     if hot:
         callers = {c for cs in hot.values() for c in cs}
-        for path, names in zip(files, file_pool.pool_map(defined_in, files, callers)):
+        for path, names in zip(files, codegen_memo.by_file('defined', lambda path: defined_in(path, callers), files, callers)):
             for name in names:
                 hot_files.setdefault(name, path)
     total_calls = total_copies = 0
@@ -191,7 +193,9 @@ def main():
         open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
         return len(DIRECT_RE.findall(text)) - len(DIRECT_RE.findall(new)), len(used)
 
-    for calls, copies in file_pool.pool_map(inline_file, files):
+    known = codegen_memo.digest([(name, os.path.basename(path), body) for name, (path, body) in leaves.items()])
+    places = {name: os.path.basename(path) for name, path in hot_files.items()}
+    for calls, copies in codegen_memo.rewrite('inlined', inline_file, files, known, hot, places, max_ins):
         total_calls += calls
         total_copies += copies
     print(f'inline_leaves: {len(leaves)} tiny leaf functions (<= {max_ins} guest instructions, no calls; '

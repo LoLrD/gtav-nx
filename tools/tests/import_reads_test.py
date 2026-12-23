@@ -155,7 +155,7 @@ BANJO_RENUT_UNHOOKED_HOOK(sub_82000080, AddRef_hook);
         bad.append('a hook whose original is not parsed is not taken as reading everything')
     rl._hook_known = None
     text = open(os.path.join(ROOT, 'tools', 'reg_liveness.py'), encoding='utf-8').read()
-    if text.count('hook_mask(callee, ue, hook_use[0])') != 6 or 'if known else hook_use[0]' in text:
+    if text.count('hook_mask(callee, ue, hook_use[0])') != 5 or 'if known else hook_use[0]' in text:
         bad.append('a hooked call site does not take the hook mask')
     # Ideas 96 / 108: the hand-written reach of the imports a member may call covers what their host code reads.
     import localize_native as ln

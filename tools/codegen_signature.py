@@ -2,18 +2,26 @@
 import argparse
 import ast
 import hashlib
+import json
 import os
 import re
 import sys
 
 ADDRESS = re.compile(rb'(?<![0-9A-Fa-f])8[23][0-9A-Fa-f]{6}(?![0-9A-Fa-f])')
 COMMENT = re.compile(rb'/\*|\*/')
-SHARDS = re.compile(rb'BANJO_HOT_SHARD_COUNT')
+SETTINGS = re.compile(rb'BANJO_HOT_SHARD_COUNT|THEFT4_HOT_MERGED_LOADS|non_\w+_as_local_\w+')
+CONDITION = re.compile(rb'^\s*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b')
+WORD = re.compile(rb'\b[A-Za-z_]\w*\b')
+IMPORTED = re.compile(rb'\b__(?:imp__(?!sub_)|save|rest)\w+')
+TABLE = re.compile(r'\{ 0x[0-9A-Fa-f]{8}, (\w+) \}')
+HOOKED = re.compile(r'\bBANJO_RENUT_HOOK\(\s*sub_[0-9A-F]{8}\s*,\s*([A-Za-z_]\w*)')
 ENV = re.compile(r'os\.environ(?:\.get)?\s*[\(\[]\s*[\'"]([A-Za-z0-9_]+)[\'"]')
 CODE = ('.cpp', '.cc', '.c', '.h', '.hpp', '.inc', '.m', '.mm')
 DATA = ('.txt', '.json', '.toml')
 BINARY = ('.a', '.obj', '.o', '.png', '.jpg', '.bin', '_all.inc')
-PATH_ENV = {'REXSDK_DIR', 'REXGLUE', 'REXGLUE_DUMP_IMAGE', 'POST_CODEGEN_JOBS', 'TEMP', 'TMPDIR'}
+MENTIONED = ('gtav_defaults.toml', 'gtav_switch.toml', 'gtav_switch_defaults.toml')
+PATH_ENV = {'CODEGEN_CACHE', 'CODEGEN_CACHE_GB', 'CODEGEN_STEP', 'REXSDK_DIR', 'REXGLUE', 'REXGLUE_DUMP_IMAGE', 'POST_CODEGEN_JOBS', 'TEMP', 'TMPDIR'}
+LINES_ONLY = ('app/CMakeLists.txt', *('app/' + name for name in MENTIONED))
 SCANNED = ('app/src', 'sdk/src', 'sdk/include')
 WHOLE = ('app/config', 'app/src/cpu/hot', 'sdk/src/codegen', 'sdk/include/rex/codegen', 'sdk/src/rexglue')
 
@@ -57,10 +65,77 @@ def scripts(root):
 
 
 def address_lines(rel, data):
-    lines = [line for line in data.splitlines() if ADDRESS.search(line) or SHARDS.search(line)]
+    lines = [line for line in data.splitlines() if ADDRESS.search(line) or SETTINGS.search(line)]
     if lines and rel.endswith(CODE):
-        lines = [line for line in data.splitlines() if ADDRESS.search(line) or SHARDS.search(line) or COMMENT.search(line)]
+        lines = [line for line in data.splitlines()
+                 if any(form.search(line) for form in (ADDRESS, SETTINGS, COMMENT, CONDITION))]
     return b'\n'.join(lines)
+
+
+def lines_digest(root, rel):
+    path = os.path.join(root, rel)
+    lines = address_lines(rel, open(path, 'rb').read()) if os.path.isfile(path) else b''
+    return digest(lines) if lines else ''
+
+
+class Projections:
+    def __init__(self, folder, names=()):
+        self.names = {name.encode() for name in names}
+        self.path = folder and os.path.join(folder, f'sources-{digest(repr((3, sorted(names))).encode())}.json')
+        self.known, self.used = {}, {}
+        if self.path and os.path.isfile(self.path):
+            try:
+                self.known = json.load(open(self.path, encoding='utf-8'))
+            except ValueError:
+                pass
+
+    def of(self, rel, data):
+        key = ('code ' if rel.endswith(CODE) else 'text ') + digest(data)
+        if key not in self.known:
+            lines = address_lines(rel, data)
+            words = set(WORD.findall(data)) & self.names if self.names else IMPORTED.findall(data)
+            self.known[key] = [digest(lines) if lines else '', digest(repr(sorted(set(words))).encode()) if words else '']
+        self.used[key] = self.known[key]
+        return self.known[key]
+
+    def save(self):
+        if self.path and self.used.keys() != self.known.keys() or self.path and not os.path.isfile(self.path):
+            with open(f'{self.path}.{os.getpid()}', 'w', encoding='utf-8') as f:
+                json.dump(self.used, f)
+            os.replace(f'{self.path}.{os.getpid()}', self.path)
+
+
+def scanned_files(root):
+    return [f for folder in SCANNED for f in files(root, folder) if not f.endswith(BINARY)]
+
+
+def host_code(root, texts):
+    import import_reads
+    hooks = b'\n'.join(data for rel, data in sorted(texts.items()) if '/d3d/hooks/' in rel).decode('utf-8', 'replace')
+    forms = [re.findall(r'\b(\w+)\s+' + name + r'\s*\(([^)]*)\)\s*\{', hooks) for name in sorted(set(HOOKED.findall(hooks)))]
+    reads = [sorted((str(k), None if v is None else [sorted(part) if isinstance(part, frozenset) else part for part in v]
+                     if isinstance(v, tuple) else sorted(v)) for k, v in read(root).items())
+             for read in (import_reads.import_reads, import_reads.hook_reads)]
+    return digest(repr((forms, reads)).encode())
+
+
+def scanned(root, folder, names):
+    texts = {rel: open(os.path.join(root, rel), 'rb').read() for rel in scanned_files(root)}
+    projections = Projections(folder, names)
+    rows = [(rel, *found) for rel, data in sorted(texts.items()) if any(found := projections.of(rel, data))]
+    projections.save()
+    return digest(repr((rows, host_code(root, texts))).encode())
+
+
+def named(path):
+    return [name for name in TABLE.findall(open(path, encoding='utf-8').read()) if not name.startswith('sub_')]
+
+
+def cache_folder():
+    folder = os.environ.get('CODEGEN_CACHE')
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    return folder or None
 
 
 def parts(root):
@@ -70,16 +145,24 @@ def parts(root):
         found[rel] = 'file ' + text_digest(os.path.join(root, rel))
     whole = [f for folder in WHOLE for f in files(root, folder)]
     whole += [os.path.relpath(p, root) for p in sorted(os.scandir(os.path.join(root, 'app')), key=lambda e: e.name)
-              if p.is_file() and p.name.endswith(('.toml', '.txt')) and p.name != 'CMakeLists.txt']
+              if p.is_file() and p.name.endswith(('.toml', '.txt')) and p.name != 'CMakeLists.txt' and p.name not in MENTIONED]
     whole += [f for f in files(root, 'app/src') if f.endswith(DATA)]
     for rel in whole:
         found[rel] = 'file ' + text_digest(os.path.join(root, rel))
-    for rel in [f for folder in SCANNED for f in files(root, folder)] + ['app/CMakeLists.txt']:
-        if rel in found or rel.endswith(BINARY):
-            continue
-        lines = address_lines(rel, open(os.path.join(root, rel), 'rb').read())
+    texts = {rel: open(os.path.join(root, rel), 'rb').read() for rel in scanned_files(root)}
+    projections = Projections(cache_folder())
+    for rel, data in texts.items():
+        lines, imported = projections.of(rel, data)
+        if lines and rel not in found:
+            found[rel] = 'lines ' + lines
+        if imported:
+            found[rel + ' imports'] = 'names ' + imported
+    projections.save()
+    for rel in LINES_ONLY:
+        lines = lines_digest(root, rel)
         if lines:
-            found[rel] = 'lines ' + digest(lines)
+            found[rel] = 'lines ' + lines
+    found['host code'] = 'facts ' + host_code(root, texts)
     names = set()
     for rel in tools:
         if rel.endswith('.py'):

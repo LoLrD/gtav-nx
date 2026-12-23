@@ -31,6 +31,7 @@ class T:
 
     def __init__(self, text):
         self.files = {'pch': text}
+        self.added = []
 
     def text(self, p):
         return self.files[p]

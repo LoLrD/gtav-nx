@@ -12,6 +12,8 @@ NRO="${NRO:-$ROOT/app/out/switch/renut.nro}"
 TOML="$ROOT/out/console_toml"
 SAVED="$TOML/player_saved.toml"
 CACHE="$ROOT/out/deko3d_shaders"
+MAC_BUILD="${BUILD_DIR:-$ROOT/app/out/mac}"
+source "$ROOT/tools/mac/shader_inputs.sh"
 
 MODE=()
 [ "${FTP_ACTIVE:-0}" = 1 ] && MODE=(--ftp-port -)
@@ -166,15 +168,14 @@ build_config() {
   done
 }
 build_cache() {
-  heavy_lock "console cache $(basename "$ROOT")"
   [ -s "$CACHE/console_list.new.bin" ] && mv "$CACHE/console_list.new.bin" "$ROOT/shaders/gtav/pipeline_list_console.bin"
+  if [ "${SHADERS:-}" != 1 ] && up_to_date cache "$(inputs_sum cache)"; then
+    echo "shader cache: nothing it is made from has changed (SHADERS=1: build it anyway)"
+    return 0
+  fi
+  heavy_lock "console cache $(basename "$ROOT")"
   PYTHON=python3 bash "$ROOT/tools/gtav_shader_cache.sh" "$CACHE"
-}
-cache_stale() {
-  [ ! -s "$CACHE/deko3d_shaders.bin" ] && return 0
-  [ -n "$(find "$ROOT/shaders/gtav" "$CACHE/shader_cache_deko3d.cpp" "$ROOT/tools/deko3d_variant_cache.py" \
-    "$ROOT/tools/deko3d_variant_predict.py" "$ROOT/tools/gtav_shader_cache.sh" \
-    "${BUILD_DIR:-$ROOT/app/out/mac}/renut_gpu/host_shaders" -type f -newer "$CACHE/deko3d_shaders.bin" -print -quit)" ]
+  made_from cache "$(inputs_sum cache)"
 }
 cache_part() {
   CACHE_PART=()
@@ -202,7 +203,7 @@ case "${1:-}" in
     if listed gtav-nx-old.nro; then target=gtav-nx.nro; fi
     fetch_inputs config
     build_config
-    if cache_stale; then build_cache; fi
+    build_cache
     cache_part
     nro_part=(--ftp-create-dirs -T "$NRO" "$FTP_BASE$SD_DIR/$target" ::)
     on_console "$target" "$NRO" && nro_part=()

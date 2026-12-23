@@ -220,7 +220,8 @@ def load_mid_asm_hooks(gen=None):
     global MID_ASM_HOOKS
     gen = gen or os.path.join(ROOT, 'app', 'generated')
     names = set()
-    for found in file_pool.pool_map(mid_asm_hooks_in, glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
+    import codegen_memo
+    for found in codegen_memo.by_file('mid_asm_hooks', mid_asm_hooks_in, glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
         names |= found
     MID_ASM_HOOKS = names
     return names
@@ -493,6 +494,10 @@ def calling_text(path, text):
 LIVE_OUT_JSON = os.path.join(ROOT, 'out', 'leaf_live_out.json')
 
 
+def tree_name(gen):
+    return os.path.relpath(os.path.abspath(gen), ROOT).replace(os.sep, '/')
+
+
 def address_taken(gen, image, starts, bodies):
     pch = open(glob.glob(os.path.join(gen, '*_pch.h'))[0], encoding='utf-8').read()
     value = lambda name: int(re.search(r'#define %s (0x[0-9A-Fa-f]+)' % name, pch).group(1), 16)
@@ -513,11 +518,14 @@ def address_taken(gen, image, starts, bodies):
     low = re.compile(r'^\t// (addi|ori|addic) (r\d+),(r\d+),(-?\d+)$')
     bctr_direct = re.compile(r'^\t// bctr \n\t(?:__imp__)?sub_([0-9A-F]{8})\(ctx, base\);\n\treturn;', re.M)
     promoted = re.compile(r'REX_PROMOTED_IS\(ctr\.u32, 0x([0-9A-F]{8})u\)')
-    texts = [lines for _, lines in bodies.values()]
+    import codegen_memo
+    texts = collections.defaultdict(list)
+    for path, lines in bodies.values():
+        texts[path].append(lines)
 
-    def scan(span):
+    def scan(path):
         pairs, targets = [], []
-        for lines in texts[span[0]:span[1]]:
+        for lines in texts[path]:
             resolved = set(int(t, 16) for t in bctr_direct.findall('\n'.join(lines)))
             his = collections.defaultdict(set)
             for line in lines:
@@ -540,7 +548,7 @@ def address_taken(gen, image, starts, bodies):
                             targets.append(int(t, 16))
         return pairs, targets
 
-    found = file_pool.pool_map(scan, file_pool.spans(len(texts)))
+    found = codegen_memo.by_file('taken', scan, list(texts), starts)
     for pairs, _ in found:
         for a in pairs:
             taken[a].add('lis pair')
@@ -608,7 +616,9 @@ def address_taken(gen, image, starts, bodies):
         paths += [root] if os.path.isfile(root) else [
             os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs
             if f.endswith(('.cpp', '.h', '.hpp', '.inc', '.c', '.toml', '.txt'))]
-    for path, found in zip(paths, file_pool.pool_map(named_in, paths)):
+    natives = os.path.join(ROOT, 'app', 'src', 'cpu', 'hot', 'ssasr_natives.txt')
+    context = starts, codegen_memo.file_digest(natives) if os.path.isfile(natives) else None
+    for path, found in zip(paths, codegen_memo.by_file('named', named_in, paths, *context)):
         for a in found:
             taken[a].add('named in ' + os.path.relpath(path, ROOT).replace(os.sep, '/'))
     return taken
@@ -678,6 +688,7 @@ def main():
     # analysed too, and a call of one is a call edge (tools/dead_ctx_defs.py's helpers). Before, their bodies were not
     # read, so a sub_X they call missed their needs in its LiveOut (a leaf write-back one of them reads could be left
     # out), and a call of one counted as an unknown host call.
+    import codegen_memo
     import dead_ctx_defs as dcd
     named = dcd.named_functions(a.gen)
     hooked_named = dcd.hooked_names(set(named))
@@ -785,7 +796,9 @@ def main():
         thunks = set()
         unknown_calls = set()
         copies_known = instructions = 0
-        first = shards.map((addr, None) for addr in order)
+        memo = codegen_memo.Functions('leaf', bodies, named, (named, hooked_named, MID_ASM_HOOKS, starts, copies is None),
+                                      (natives, copies or ()))
+        first = memo.map(shards.map, ((addr, None) for addr in order))
         leaves = {}
         for addr, (local, calls, count, known, thunk, unknown, leaf) in zip(order, first):
             summary[addr] = (local, calls)
@@ -821,8 +834,9 @@ def main():
 
         # 2. Per call site: live after it, as (A, T): A with nothing live at the caller's exits, T the registers that
         #    can reach an exit unwritten. Live after = A | (LiveOut(caller) & T).
-        found_sites = shards.map([(addr, tuple(ue.get(callee, ALL) for (callee, known), _ in summary[addr][1] if known))
-                                  for addr in order])
+        found_sites = memo.map(shards.map, ((addr, tuple(ue.get(callee, ALL) for (callee, known), _ in summary[addr][1]
+                                                         if known)) for addr in order))
+        memo.save()
     sites = collections.defaultdict(list)          # callee -> [(caller, A, T)]
     tails = collections.defaultdict(set)           # callee -> callers that tail-call it
     direct = collections.Counter()
@@ -896,7 +910,7 @@ def main():
     if not a.check:
         import json
         with open(LIVE_OUT_JSON + '.tmp', 'w') as f:
-            f.write(json.dumps({'gen': os.path.abspath(a.gen),
+            f.write(json.dumps({'gen': tree_name(a.gen),
                                 'live_out': {'%08X' % addr: live_out[addr] for addr in sorted(live_out)}}))
         os.replace(LIVE_OUT_JSON + '.tmp', LIVE_OUT_JSON)
 
@@ -950,31 +964,36 @@ MACROS = MARKER + '''
 ''' + END
 
 
+UNDO = re.compile(r'REX_LEAF_DEAD_[RF]\((\w+), ([rf]\d+)\)')
+
+
+def install_file(item):
+    path, dead = item
+    text = open(path, encoding='utf-8').read()
+    new = UNDO.sub(r'REX_LEAF_STORE(\1, \2)', text)
+    if dead:
+        out = []
+        gone = None
+        for line in new.split('\n'):
+            m = HEAD.match(line)
+            if m:
+                gone = dead.get(int(m.group(1), 16))
+            elif gone and 'REX_LEAF_STORE(' in line:
+                line = re.sub(r'REX_LEAF_STORE\((\w+), ([rf]\d+)\)',
+                              lambda s: ('REX_LEAF_DEAD_%s(%s, %s)' % (s.group(2)[0].upper(), s.group(1), s.group(2))
+                                         if s.group(2) in gone else s.group(0)), line)
+            out.append(line)
+        new = '\n'.join(out)
+    if new != text:
+        open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    return new != text
+
+
 def install(gen, bodies, rewrite):
     """Every leaf write-back as REX_LEAF_STORE again, then the dead ones as REX_LEAF_DEAD_R / _F (a re-run follows
     a changed analysis, e.g. a new hook)."""
-    undo = re.compile(r'REX_LEAF_DEAD_[RF]\((\w+), ([rf]\d+)\)')
-    changed = 0
-    for path in sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
-        text = open(path, encoding='utf-8').read()
-        new = undo.sub(r'REX_LEAF_STORE(\1, \2)', text)
-        dead = rewrite.get(path, {})
-        if dead:
-            out = []
-            gone = None
-            for line in new.split('\n'):
-                m = HEAD.match(line)
-                if m:
-                    gone = dead.get(int(m.group(1), 16))
-                elif gone and 'REX_LEAF_STORE(' in line:
-                    line = re.sub(r'REX_LEAF_STORE\((\w+), ([rf]\d+)\)',
-                                  lambda s: ('REX_LEAF_DEAD_%s(%s, %s)' % (s.group(2)[0].upper(), s.group(1), s.group(2))
-                                             if s.group(2) in gone else s.group(0)), line)
-                out.append(line)
-            new = '\n'.join(out)
-        if new != text:
-            changed += 1
-            open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    paths = sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp')))
+    changed = sum(file_pool.pool_map(install_file, [(path, rewrite.get(path, {})) for path in paths]))
     pch = glob.glob(os.path.join(gen, '*_pch.h'))[0]
     text = open(pch, encoding='utf-8').read()
     if MACROS not in text:

@@ -25,6 +25,7 @@ def spans(count, parts=None):
 def _start_worker():
     global _worker
     _worker = True
+    gc.disable()
 
 
 def _call(item):
@@ -63,6 +64,7 @@ def pool_map(func, items, *args):
 
 
 def _serve(conn, func):
+    _start_worker()
     while True:
         items = conn.recv()
         if items is None:

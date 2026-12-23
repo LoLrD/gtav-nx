@@ -27,11 +27,13 @@ nothing is assumed from the ABI; a register is dead only if no path reads it). R
 """
 import argparse
 import collections
+import collections.abc
 import glob
 import os
 import re
 import sys
 
+import codegen_memo
 import file_pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -60,9 +62,32 @@ ABI_OUT = ~lds.VOLATILE & lds.ALL | lds.ALWAYS | lds.R(4) | lds.F(2) | lds.F(3) 
 ABI_IN = lds.ALL & ~(lds.R(0) | lds.R(11) | lds.R(12) | lds.F(0))
 
 
+SUB_NAME = re.compile(r'sub_[0-9A-F]{8}')
+HEADS = re.compile(r'^DEFINE_REX_FUNC\((?:__imp__)?(\w+)\) \{$', re.M)
 NAMED_HEAD = re.compile(r'^DEFINE_REX_FUNC\((?:__imp__)?(\w+)\) \{$')
 TABLE = re.compile(r'\{ 0x([0-9A-Fa-f]{8}), (\w+) \},')
 NAMED_CALL = re.compile(r'\b(__imp__)?([A-Za-z_]\w*)\(ctx, base\)')
+
+
+class Lines(collections.abc.Sequence):
+    __slots__ = ('text', 'start', 'end', 'found')
+
+    def __init__(self, text, start, end):
+        self.text, self.start, self.end, self.found = text, start, end, None
+
+    def lines(self):
+        if self.found is None:
+            self.found = self.text[self.start:self.end].split('\n') if self.end >= self.start else []
+        return self.found
+
+    def __len__(self):
+        return len(self.lines())
+
+    def __getitem__(self, k):
+        return self.lines()[k]
+
+    def __iter__(self):
+        return iter(self.lines())
 
 
 def named_functions(gen):
@@ -100,24 +125,27 @@ def all_functions(gen, named):
     """address -> (file, body lines) for every function of the tree, the named ones included (lds.functions has only
     sub_X: a sub_X also called from a named function would miss that caller's needs)."""
     out = {}
-    for path in sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
-        lines = open(path, encoding='utf-8').read().split('\n')
-        i = 0
-        while i < len(lines):
-            m = NAMED_HEAD.match(lines[i])
-            if not m:
-                i += 1
-                continue
-            name = m.group(1)
-            addr = int(name[4:], 16) if re.fullmatch(r'sub_[0-9A-F]{8}', name) else named.get(name)
-            try:
-                j = lines.index('}', i + 1)
-            except ValueError:
-                j = len(lines)
+    paths = sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp')))
+    for path, found in zip(paths, codegen_memo.by_file('bounds', function_bounds, paths)):
+        text = open(path, encoding='utf-8').read()
+        for name, start, end in found:
+            addr = int(name[4:], 16) if SUB_NAME.fullmatch(name) else named.get(name)
             if addr is not None:
-                out[addr] = (path, lines[i + 1:j])
-            i = j + 1
+                out[addr] = (path, Lines(text, start, end))
     return out
+
+
+def function_bounds(path):
+    text = open(path, encoding='utf-8').read()
+    found = []
+    at = 0
+    while m := HEADS.search(text, at):
+        end = text.find('\n}\n', m.end())
+        if end < 0:
+            end = len(text) - 2 if text.endswith('\n}') else len(text)
+        found.append((m.group(1), m.end() + 1, end))
+        at = end + 1
+    return found
 
 
 def fix_named_calls(nodes, chunks, named, hooked):
@@ -185,6 +213,14 @@ def context_export(name):
         return bool(CONTEXT_EXPORT.search(name))
     return _reg_liveness().context_import(name) or bool(CONTEXT_EXPORT.search(name)) and not (
         name[len('__imp__'):] in _reg_liveness().ARGS_ONLY_IMPORTS)
+
+
+def import_reads_known():
+    if not IMPORT_READS:
+        return None
+    rl = _reg_liveness()
+    rl.warm_host_reads()
+    return rl._import_use, rl.ENTRY_READ_V
 
 
 def import_in(names):
@@ -279,10 +315,12 @@ def analysis(gen, image, abi_indirect=False):
             found.append((callee, known, node.tail, site))
         return found
 
+    memo = codegen_memo.Functions('dead', bodies, named, (named, hooked, lds.MID_ASM_HOOKS, abi_indirect, import_reads_known()),
+                                  (natives,))
     with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
         summary = {}
         thunks = set()
-        for addr, (local, calls, thunk) in zip(order, shards.map((addr, None, None) for addr in order)):
+        for addr, (local, calls, thunk) in zip(order, memo.map(shards.map, ((addr, None, None) for addr in order))):
             summary[addr] = (local, calls)
             if thunk:
                 thunks.add(addr)
@@ -305,7 +343,7 @@ def analysis(gen, image, abi_indirect=False):
         def ue_values(addr):
             return tuple(ue.get(callee, ALL) for (callee, known), _ in summary[addr][1] if known)
 
-        found_sites = shards.map((addr, ue_values(addr), None) for addr in order)
+        found_sites = memo.map(shards.map, ((addr, ue_values(addr), None) for addr in order))
         sites = collections.defaultdict(list)
         tails = collections.defaultdict(set)
         direct = collections.Counter()
@@ -359,7 +397,8 @@ def analysis(gen, image, abi_indirect=False):
             if new != live_out[addr]:
                 live_out[addr] = new
                 work |= callees_of[addr]
-        dead = shards.map((addr, ue_values(addr), live_out[addr]) for addr in order)
+        dead = memo.map(shards.map, ((addr, ue_values(addr), live_out[addr]) for addr in order))
+        memo.save()
     return bodies, dict(zip(order, dead))
 
 
@@ -588,49 +627,51 @@ def restore(gen):
     return changed
 
 
+def install_file(item, named):
+    path, dead, before = item
+    text = open(path, encoding='utf-8').read()
+    if 'REX_DEAD_DEF(' in text or 'REX_DEAD_REC(' in text:
+        sys.exit('dead_ctx_defs: %s still has the macros of this step after restore()' % path)
+    file_lines = text.split('\n')
+    if dead:
+        i = 0
+        while i < len(file_lines):
+            m = NAMED_HEAD.match(file_lines[i])
+            if not m:
+                i += 1
+                continue
+            name = m.group(1)
+            addr = int(name[4:], 16) if re.fullmatch(r'sub_[0-9A-F]{8}', name) else named.get(name)
+            j = i + 1
+            while j < len(file_lines) and file_lines[j] != '}':
+                j += 1
+            body_start = i + 1
+            for k in range(body_start, j):
+                key = (addr, k - body_start)
+                if key not in dead:
+                    continue
+                original, replacement = dead[key]
+                line = file_lines[k]
+                if line.strip() != original:
+                    sys.exit('dead_ctx_defs: %s line %d is not the analysed statement' % (path, k + 1))
+                indent = line[:len(line) - len(line.lstrip())]
+                file_lines[k] = indent + replacement if replacement else ''
+            i = j + 1
+    new = '\n'.join(file_lines)
+    if new == text:
+        return False
+    open(path, 'w', encoding='utf-8', newline='\n').write(new)
+    if before and before[0] == new:
+        os.utime(path, ns=(before[1], before[2]))
+        return False
+    return True
+
+
 def install(gen, bodies, rewrite):
     """The dead statements wrapped, each checked to be the statement the analysis saw. A file that ends up as it was
     before restore() gets its time back, so the build does not compile it again."""
-    named = named_functions(gen)
-    changed = 0
-    for path in sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
-        text = open(path, encoding='utf-8').read()
-        if 'REX_DEAD_DEF(' in text or 'REX_DEAD_REC(' in text:
-            sys.exit('dead_ctx_defs: %s still has the macros of this step after restore()' % path)
-        file_lines = text.split('\n')
-        dead = rewrite.get(path)
-        if dead:
-            i = 0
-            while i < len(file_lines):
-                m = NAMED_HEAD.match(file_lines[i])
-                if not m:
-                    i += 1
-                    continue
-                name = m.group(1)
-                addr = int(name[4:], 16) if re.fullmatch(r'sub_[0-9A-F]{8}', name) else named.get(name)
-                j = i + 1
-                while j < len(file_lines) and file_lines[j] != '}':
-                    j += 1
-                body_start = i + 1
-                for k in range(body_start, j):
-                    key = (addr, k - body_start)
-                    if key not in dead:
-                        continue
-                    original, replacement = dead[key]
-                    line = file_lines[k]
-                    if line.strip() != original:
-                        sys.exit('dead_ctx_defs: %s line %d is not the analysed statement' % (path, k + 1))
-                    indent = line[:len(line) - len(line.lstrip())]
-                    file_lines[k] = indent + replacement if replacement else ''
-                i = j + 1
-        new = '\n'.join(file_lines)
-        before = ORIGINALS.get(path)
-        if new != text:
-            open(path, 'w', encoding='utf-8', newline='\n').write(new)
-            if before and before[0] == new:
-                os.utime(path, ns=(before[1], before[2]))
-            else:
-                changed += 1
+    items = [(path, rewrite.get(path), ORIGINALS.get(path)) for path in sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp')))]
+    changed = sum(file_pool.pool_map(install_file, items, named_functions(gen)))
     pch = glob.glob(os.path.join(gen, '*_pch.h'))[0]
     text = open(pch, encoding='utf-8').read()
     if MACROS not in text:

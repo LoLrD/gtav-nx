@@ -32,6 +32,7 @@ import os
 import re
 import sys
 
+import codegen_memo
 import file_pool
 
 # banjo-nx (2026-11-19, the rebase; a handoff): this folder's tools, not banjo-nx's (the line named
@@ -210,8 +211,10 @@ def main():
     callers = collections.defaultdict(set)
     known_of, setjmp, flows = {}, {}, {}
     intrinsic = set()
+    memo = codegen_memo.Functions('r1', bodies, named, (named, hooked_named, lds.MID_ASM_HOOKS, noret, set(bodies),
+                                                        a.indirect_preserve, a.near_exact))
     with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
-        for addr, (calls, known, sj, first, alone) in zip(order, shards.map((addr, None) for addr in order)):
+        for addr, (calls, known, sj, first, alone) in zip(order, memo.map(shards.map, ((addr, None) for addr in order))):
             for callee in calls:
                 callers[callee].add(addr)
             known_of[addr] = known
@@ -244,8 +247,7 @@ def main():
                     if other not in noret and other_key not in flows:
                         batch.append(other_key)
                 stale.clear()
-                for item, result in zip(batch, shards.map(batch)):
-                    flows[item] = result
+                flows.update(zip(batch, memo.map(shards.map, batch)))
             dl, why = flows[key]
             if sj:
                 dl, why = None, 'setjmp / longjmp'
@@ -260,6 +262,7 @@ def main():
                     reason.pop(addr, None)
                 work |= callers[addr]
                 stale |= callers[addr]
+    memo.save()
     preserving = {x for x, v in delta.items() if v == 0 or v == 'noreturn'}
     out = {'preserving': sorted(names.get(x, 'sub_%08X' % x) for x in preserving),
            'delta': {names.get(x, 'sub_%08X' % x): v for x, v in sorted(delta.items()) if v not in (0,)},
