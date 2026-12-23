@@ -1,5 +1,5 @@
-# Siege: the main thread runs the wheel, physics and cloth tasks no worker has started against waiting for them, the main thread at 0x38, 7 windows of 20 s
-# AB="heavy pool_jobs"; summary: tools/mac/siege_sets.py <run>, [own-tasks] and [pool-waits] in renut.log
+# Siege: the main thread runs the wheel, physics and cloth tasks no worker has started against waiting for them, in turns of a second, off own own off
+# AB="heavy pool_jobs"; summary: tools/mac/siege_turns.py <run> gtav_main_runs_own_tasks
 8 settle 20
 killscript flow_controller
 killscript replay_controller
@@ -144,369 +144,627 @@ set gtav_thread_main_cores 5
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
 set gtav_main_runs_own_tasks false
-mark q01_off
-words 83DDDBE8
-wait 0.30
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q01_off_end
-set gtav_main_runs_own_tasks true
-mark q02_own
-words 83DDDBE8
-wait 0.30
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q02_own_end
+mark turns
 set gtav_main_runs_own_tasks false
-mark q03_off
-words 83DDDBE8
-wait 0.30
 repair
-wait 0.53
 words 83DDDBE8
-wait 0.93
+wait 0.90
 words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q03_off_end
 set gtav_main_runs_own_tasks true
-mark q04_own
 words 83DDDBE8
-wait 0.30
-repair
-wait 0.53
+wait 0.90
 words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q04_own_end
-set gtav_main_runs_own_tasks false
-mark q05_off
-words 83DDDBE8
-wait 0.30
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q05_off_end
 set gtav_main_runs_own_tasks true
-mark q06_own
 words 83DDDBE8
-wait 0.30
-repair
-wait 0.53
+wait 0.90
 words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
-census
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-mark q06_own_end
 set gtav_main_runs_own_tasks false
-mark q07_off
 words 83DDDBE8
-wait 0.30
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
 repair
-wait 0.53
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.93
-words 83DDDBE8
-wait 0.33
 census
-wait 0.53
 words 83DDDBE8
-wait 0.93
+wait 0.90
 words 83DDDBE8
-wait 0.93
+set gtav_main_runs_own_tasks false
 words 83DDDBE8
-wait 0.93
+wait 0.90
 words 83DDDBE8
-wait 0.93
+set gtav_main_runs_own_tasks true
 words 83DDDBE8
-wait 0.33
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
 repair
-wait 0.53
 words 83DDDBE8
-wait 0.93
+wait 0.90
 words 83DDDBE8
-wait 0.93
+set gtav_main_runs_own_tasks false
 words 83DDDBE8
-wait 0.93
+wait 0.90
 words 83DDDBE8
-wait 0.93
+set gtav_main_runs_own_tasks true
 words 83DDDBE8
-wait 0.33
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
 census
-wait 0.53
 words 83DDDBE8
-wait 0.93
+wait 0.90
 words 83DDDBE8
-wait 0.93
+set gtav_main_runs_own_tasks false
 words 83DDDBE8
-wait 0.93
+wait 0.90
 words 83DDDBE8
-wait 0.93
+set gtav_main_runs_own_tasks true
 words 83DDDBE8
-mark q07_off_end
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+census
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+repair
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks false
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+set gtav_main_runs_own_tasks true
+words 83DDDBE8
+wait 0.90
+words 83DDDBE8
+mark turns_end
 set gtav_thread_main_cores 0
 set gtav_thread_main_priority 57
 set gtav_thread_waited_priority 0

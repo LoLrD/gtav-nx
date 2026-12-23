@@ -39,144 +39,289 @@ global 81546 6
 static prologue1 1227
 autodrive 3530 -4758 111 28
 mark chain
-wait 0.96
+words 83DDDBE8
+wait 0.43
+words 83DDDBE8
+wait 0.44
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
-static prologue1 1227
-census
-static prologue1 25
-wait 0.83
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-census
-static prologue1 25
-wait 0.86
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
+words 83DDDBE8
 static prologue1 1227
 census
 static prologue1 25
-wait 0.83
+wait 0.37
+words 83DDDBE8
+wait 0.37
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
+words 83DDDBE8
 census
 static prologue1 25
-wait 0.86
+wait 0.39
+words 83DDDBE8
+wait 0.38
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
-static prologue1 1227
-census
-static prologue1 25
-wait 0.83
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-census
-static prologue1 25
-wait 0.86
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-census
-static prologue1 25
-wait 0.83
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-census
-static prologue1 25
-wait 0.86
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
+words 83DDDBE8
 static prologue1 1227
 census
 static prologue1 25
-wait 0.83
+wait 0.37
+words 83DDDBE8
+wait 0.37
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
 native 82C788C0 0
 wait 0.90
 pos
@@ -200,6 +345,7 @@ static prologue1 25
 wait 0.07
 native 82C9BC60 st:prologue1:650 1
 pos
+words 83DDDBE8
 wait 0.07
 native 82C9BC60 st:prologue1:650 1
 static prologue1 1227
@@ -212,177 +358,351 @@ native 82C9BC60 st:prologue1:650 1
 wait 0.27
 native 82C9BC60 st:prologue1:650 1
 pos
+words 83DDDBE8
 static prologue1 1227
 wait 0.27
 native 82C9BC60 st:prologue1:650 1
 wait 0.27
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.90
+words 83DDDBE8
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
+words 83DDDBE8
 static prologue1 1227
 census
 static prologue1 25
-wait 0.83
+wait 0.37
+words 83DDDBE8
+wait 0.37
 native 82C9BC60 st:prologue1:650 1
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 native 82C9BC60 st:prologue1:650 1
 pos
+words 83DDDBE8
 census
 static prologue1 25
-wait 0.86
+wait 0.39
+words 83DDDBE8
+wait 0.38
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
-static prologue1 1227
-census
-static prologue1 25
-wait 0.83
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-census
-static prologue1 25
-wait 0.86
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
+words 83DDDBE8
 static prologue1 1227
 census
 static prologue1 25
-wait 0.83
+wait 0.37
+words 83DDDBE8
+wait 0.37
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
+words 83DDDBE8
 census
 static prologue1 25
-wait 0.86
+wait 0.39
+words 83DDDBE8
+wait 0.38
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
-static prologue1 1227
-census
-static prologue1 25
-wait 0.83
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-census
-static prologue1 25
-wait 0.86
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-census
-static prologue1 25
-wait 0.83
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-census
-static prologue1 25
-wait 0.86
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
-static prologue1 1227
-wait 0.90
-pos
-wait 0.93
-pos
+words 83DDDBE8
 static prologue1 1227
 census
 static prologue1 25
-wait 0.83
+wait 0.37
+words 83DDDBE8
+wait 0.37
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
-wait 0.90
+wait 0.41
+words 83DDDBE8
+wait 0.40
 pos
-wait 0.93
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
 pos
+words 83DDDBE8
 static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+census
+static prologue1 25
+wait 0.39
+words 83DDDBE8
+wait 0.38
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+census
+static prologue1 25
+wait 0.37
+words 83DDDBE8
+wait 0.37
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+wait 0.41
+words 83DDDBE8
+wait 0.40
+pos
+words 83DDDBE8
+wait 0.42
+words 83DDDBE8
+wait 0.42
+pos
+words 83DDDBE8
+static prologue1 1227
+words 83DDDBE8
 mark chain_end
 quit
