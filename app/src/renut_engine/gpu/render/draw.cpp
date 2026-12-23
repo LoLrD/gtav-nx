@@ -19210,7 +19210,7 @@ bool FastForceAnySw_slow_() {
 // The reasons a draw went to DrawStateLocked, by the first met (the 10 s line).
 enum FastWhy : u32 {
   kFastNoState, kFastBreak, kFastCall, kFastFields, kFastSurfaces, kFastDiag, kFastShaders, kFastDecl, kFastExports,
-  kFastSpecial, kFastGeometry, kFastExportRead, kFastPushed, kFastDropDepth, kFastWhyCount
+  kFastSpecial, kFastGeometry, kFastExportRead, kFastPushed, kFastDropDepth, kFastHudLayer, kFastWhyCount
 };
 [[gnu::cold, gnu::noinline]] int FastMiss(u32 why) {
   ++g_fast_why[why];
@@ -19874,8 +19874,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const int ab = banjo::renut_gpu::g_ab_off_plain;
   if (!cfg.on || !IsDeko3DSw() || ab == 25)
     return 0;
-  if (g_hud_target && GuestDevice(device_state).U32(d3d::kDeviceOffsetRenderTargets) == HudTargetVaLocked()) [[unlikely]]
-    return 0;
+  if (g_hud_target && HudLayerTargetsLocked(GuestDevice(device_state).U32(d3d::kDeviceOffsetRenderTargets))) [[unlikely]]
+    return FastMiss(kFastHudLayer);
   if (!f.valid)
     return FastMiss(kFastNoState);
   const ChainHint &chain = g_chain_hint;
@@ -22467,7 +22467,7 @@ std::string FastDrawReport() {
   static constexpr const char *kWhy[kFastWhyCount] = {"no state", "chain break", "call kind", "targets/predication",
                                                       "surfaces", "diagnostics", "shaders", "declaration",
                                                       "own exports", "fur/skin/composite", "range geometry",
-                                                      "export read", "no pushed constants", "smaller depth"};
+                                                      "export read", "no pushed constants", "smaller depth", "interface layer"};
   std::string out = fmt::format("fast draws (banjo_renut_fast_draw): {} fast, {} full ({:.1f} % fast); pipeline "
                                 "cache {} hits, {} made ({} empty, {} conflicts, {} provisional, {} invalidated; render "
                                 "states: {} found by content, {} new); to the full path because:",

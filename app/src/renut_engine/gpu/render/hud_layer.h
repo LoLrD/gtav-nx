@@ -39,7 +39,7 @@ struct LsfgSceneTarget {
 extern const HostSurface *g_hud_target;
 
 inline bool HudLayerHolds(const HostSurface *surface) { return g_hud_target && surface == g_hud_target; }
-u32 HudTargetVaLocked();
+bool HudLayerTargetsLocked(u32 surface_va);
 bool HudLayerWanted();
 bool HudLayerBeginLocked(VideoState &s, HostSurface *target);
 void HudLayerEndLocked();

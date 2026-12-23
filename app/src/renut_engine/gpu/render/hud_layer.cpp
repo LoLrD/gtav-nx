@@ -59,7 +59,6 @@ struct Layer {
   std::vector<Framebuffer> framebuffers;
   std::unique_ptr<plume::RenderFramebuffer> overlay;
   HudPicture picture;
-  u32 target_va = 0;
   u32 copy_va = 0;
   int32_t take = 0, taken = 0;
   bool unavailable = false;
@@ -127,7 +126,7 @@ void WriteTexture(VideoState &s, const Picture &p, plume::RenderFormat format, c
 
 bool HudLayerWanted() { return REXCVAR_GET(gtav_lsfg_hud_layer) && !g_layer.unavailable; }
 
-u32 HudTargetVaLocked() { return g_layer.target_va; }
+bool HudLayerTargetsLocked(u32 surface_va) { return g_hud_target && GetHostSurfaceLocked(surface_va) == g_hud_target; }
 
 bool HudLayerBeginLocked(VideoState &s, HostSurface *target) {
   Layer &l = g_layer;
@@ -175,16 +174,12 @@ bool HudLayerBeginLocked(VideoState &s, HostSurface *target) {
   cmd->setFramebuffer(layer.framebuffer.get());
   cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
   l.picture = {layer.texture.get(), scene.turn, true, true};
-  l.target_va = target->guest_va;
   l.copy_va = 0;
   g_hud_target = target;
   return true;
 }
 
-void HudLayerEndLocked() {
-  g_hud_target = nullptr;
-  g_layer.target_va = 0;
-}
+void HudLayerEndLocked() { g_hud_target = nullptr; }
 
 void HudLayerForgetTargetLocked(const HostSurface *surface) {
   const auto uses = [&](const Framebuffer &f) { return f.depth == surface || f.target_generation == surface->generation; };
