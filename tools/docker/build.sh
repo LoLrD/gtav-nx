@@ -5,7 +5,7 @@ ROOT=/gtav-nx
 SELF=tools/docker/build.sh
 
 if [ "${BASH_SOURCE[0]}" = "/src/$SELF" ]; then
-  rsync -a --no-owner --no-group --delete --exclude=__pycache__ --exclude=/out --exclude=/app/out \
+  rsync -rlp --checksum --delete --exclude=__pycache__ --exclude=/out --exclude=/app/out \
     --exclude=/app/assets --exclude=/app/generated /src/ "$ROOT/"
   exec bash "$ROOT/$SELF" "$@"
 fi
