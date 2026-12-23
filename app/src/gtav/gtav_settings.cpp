@@ -82,7 +82,7 @@ void Read() {
   std::string line;
   while (std::getline(in, line)) {
     const size_t eq = line.find('=');
-    if (eq == std::string::npos) continue;
+    if (eq == std::string::npos || eq + 1 == line.size()) continue;
     const std::string name = line.substr(0, eq), value = line.substr(eq + 1);
     if (std::find(std::begin(kSettings), std::end(kSettings), name) == std::end(kSettings)) continue;
     if (rex::cvar::SetFlagByName(name, value)) REXLOG_INFO("[settings] {} = {} (gtav_settings.ini)", name, value);
