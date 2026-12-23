@@ -47,6 +47,8 @@
 #include <string>
 #include <vector>
 
+extern "C" void RexSwitchPerfShown();
+
 // The user (2026-12-05): one mode only, the frame rate doubled with the real frames held at 30: one generated frame per
 // real one, each shown for one refresh, so a real frame takes two refreshes at least (30 real, 60 shown).
 // prototype-nx (2026-12-08): r101-r102 had a mode 2 (x3, 20 real); the user: "quitar el lsfg 20x3 por que es muy malo".
@@ -179,13 +181,13 @@ REXCVAR_DEFINE_DOUBLE(renut_lsfg_check, 0.0, "Renut",
 // Port 761 (NFSMW-Renut, c7a35ed7): for a port that builds neither game_menu.cpp nor the frame cap's file: no menu to pause
 // for, no cap. renut_lsfg_mode alone turns LSFG on.
 namespace blur {
-inline std::atomic<bool> g_renut_game_menu_open{false};
+inline std::atomic<uint32_t> g_lsfg_pause{0};
 }
 static int BlurFrameCapNow() { return 0; }
 inline std::atomic<int> g_renut_lsfg_hold_fps{0};
 #else
 namespace blur {
-extern std::atomic<bool> g_renut_game_menu_open;  // game_menu.cpp: Renut's menu open (LSFG pauses)
+extern std::atomic<uint32_t> g_lsfg_pause;  // game_menu.cpp: who has a menu open (LSFG pauses)
 }
 // katamari_keys.cpp: the frame cap in force (frames a second; 0 none; "Game" the game's own interval, PGR4's 30).
 int BlurFrameCapNow();
@@ -236,6 +238,13 @@ uint32_t GeneratorMaxHeight() {
   if (lines < 360 || lines > 1080)  // 0 (not set), or a value no generator is made for
     lines = REXCVAR_GET(renut_lsfg_max_height);
   return uint32_t(std::clamp(lines, 360, 1080));
+}
+
+int HoldFps(int mode) { return mode == 1 ? 30 : mode == 2 ? 25 : mode == 3 ? 20 : 0; }
+
+uint32_t ConfigKey(uint32_t flow, bool performance) {
+  return GeneratorMaxHeight() << 8 | flow << 4 | (banjo::renut_gpu::ConsoleModeDocked() ? 4u : 0u) |
+         (performance ? 2u : 0u) | 1u;
 }
 
 [[noreturn]] void Fail(const std::string &why) { throw std::runtime_error(why); }
@@ -804,7 +813,7 @@ struct State {
   bool fence_used[kSlices]{};
   uint32_t slice = 0;
   std::unique_ptr<FrameGen> gen;
-  uint32_t failed_key = 0;  // the configuration that failed (not tried again until it changes)
+  std::atomic<uint32_t> failed_config{0};
   uint64_t last_ns = 0;
   double real_ema_ns = 0;
   uint64_t real = 0, shown = 0, report_ns = 0;
@@ -1071,6 +1080,7 @@ void PresentWorker() {
         st.interval_now = interval;
       }
       dkQueuePresentImage(st.present_queue, swap->swapchain, target);
+      RexSwitchPerfShown();
       // colosia-nx's [lsfg pace] (v169): the images really presented, the interval before each (acquire returns as
       // the display frees an image: the cadence the eye sees), every 10 s.
       static uint64_t last = 0, start = 0;
@@ -1157,15 +1167,14 @@ uint32_t Planned(bool, uint32_t swap_images) {
     logged = true;
     REXLOG_INFO("[lsfg] mode {}, {} swap images", mode, swap_images);
   }
-  if (mode <= 0 || blur::g_renut_game_menu_open.load(std::memory_order_relaxed)) {
+  if (mode <= 0 || blur::g_lsfg_pause.load(std::memory_order_relaxed)) {
     g_renut_lsfg_hold_fps.store(0, std::memory_order_relaxed);  // port 742
     return 0;
   }
-  // pgr4-nx (2026-12-11, the user: "Make framegen apply when its turnes on in the settings it will be off by default and
-  // when framerate cap is set to 40fps or above so both conditions must be met"): the frame cap 40 frames a second or
-  // more, or none ("Off": up to the display's 60). "Game" is the game's own 30: no frame generation.
   const int cap = BlurFrameCapNow();
-  if (cap > 0 && cap < 40) {
+  if ((cap > 0 && cap < HoldFps(mode)) ||
+      g_state.failed_config.load(std::memory_order_relaxed) ==
+          ConfigKey(uint32_t(REXCVAR_GET(renut_lsfg_flow)), REXCVAR_GET(renut_lsfg_performance))) {
     g_renut_lsfg_hold_fps.store(0, std::memory_order_relaxed);  // port 742
     return 0;
   }
@@ -1348,7 +1357,7 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   const uint32_t flow = uint32_t(REXCVAR_GET(renut_lsfg_flow));
   // The menu's mode at this frame: 1 or 2 generated frames per real one (the menu changes it at once).
   const uint32_t gens_wanted = 1u;  // x2 only (x3 removed 2026-12-08)
-  const uint32_t key = (gw << 18) ^ (gh << 4) ^ (perf ? 2u : 0u) ^ (flow << 24) ^ gens_wanted;
+  const uint32_t config = ConfigKey(flow, perf);
   // renut_lsfg_draw_into_history: a generator whose history images were the caller's, which now passes others or
   // none, is made anew (with images of its own, or the new ones below).
   const bool external = images.history[0] && images.history[1];
@@ -1361,12 +1370,12 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
     st.gen.reset();
     st.real_from[0] = st.real_from[1] = -1;
   }
-  if (!st.gen && st.failed_key != key) {
+  if (!st.gen && st.failed_config.load(std::memory_order_relaxed) != config) {
     try {
       st.gen = std::make_unique<FrameGen>(dev, gw, gh, flow, perf, gens_wanted);
       st.gen->SetOutputs(&st.disp_gen[0][0]->image, &st.disp_gen[1][0]->image, dgw, dgh, gen_format);
     } catch (const std::exception &e) {
-      st.failed_key = key;
+      st.failed_config.store(config, std::memory_order_relaxed);
       REXLOG_WARN("[lsfg] unavailable: {} (real frames only)", e.what());
     }
     st.history_refused = false;
@@ -1626,7 +1635,7 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const FrameI
   const double hold_ns = mode_now == 2 ? 1e9 / 25.0 : mode_now == 3 ? 1e9 / 20.0 : 0.0;
   static const bool low_latency = REXCVAR_GET(renut_lsfg_low_latency);  // port 742
   const bool held = hold_ns > 0 && st.gen != nullptr;
-  const int hold_fps = mode_now == 1 ? 30 : mode_now == 2 ? 25 : mode_now == 3 ? 20 : 0;  // port 750: 30 x2 too
+  const int hold_fps = HoldFps(mode_now);  // port 750: 30 x2 too
   g_renut_lsfg_hold_fps.store(low_latency && st.gen ? hold_fps : 0, std::memory_order_relaxed);
   job.hold = held && !low_latency;
   job.step_ns = std::max(st.real_ema_ns, hold_ns) / double(job.gens + 1);

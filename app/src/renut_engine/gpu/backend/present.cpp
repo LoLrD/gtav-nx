@@ -27,6 +27,7 @@
 #include "renut_engine/gpu/backend/gpu_profile.h"
 #include "renut_engine/gpu/backend/native_window.h"  // port 717: the window the keyboard pause quiesces
 #include "renut_engine/gpu/render/draw.h"
+#include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/log.h"
 #if defined(PLUME_DEKO3D)
@@ -47,6 +48,10 @@
 #endif
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx: banjo_renut_capture_raw's format check
+#endif
+
+#if defined(RENUT_LSFG)
+extern "C" void RexSwitchPerfShownApart(bool apart);
 #endif
 
 // banjo-nx (2026-10-17, deko3d renderer tests): the captures copy the game's frame texture as it is (4-byte formats only,
@@ -1133,7 +1138,10 @@ void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0) 
   // the game menu open): the present thread drained first, then the usual present.
   {
     const bool has_image = image && image->texture && image->descriptor != kInvalidDescriptor;
-    if (has_image && IsDeko3D() && lsfg_present::Planned(false, s.swap_chain->getTextureCount())) {
+    const bool generated =
+        has_image && IsDeko3D() && SceneFramesLocked() && lsfg_present::Planned(false, s.swap_chain->getTextureCount());
+    RexSwitchPerfShownApart(generated);
+    if (generated) {
       PresentGeneratedLocked(s, *image);
       return;
     }

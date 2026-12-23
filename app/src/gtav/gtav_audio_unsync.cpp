@@ -1,3 +1,4 @@
+#include "game_menu.h"
 #include "gtav_frame_log.h"
 #include "gtav_gyro.h"
 #include "gtav_thread_roles.h"
@@ -35,6 +36,7 @@ REX_HOOK_RAW(sub_827B5878) {
   gtav::TickBallast(base);
 #if REX_PLATFORM_SWITCH
   gtav::UpdateGyroPause(base);
+  blur::SetLsfgPause(blur::kLsfgPauseGameMenu, gtav::menu::PauseMenuOpen(base));
 #endif
   gtav::t_frame_tick = true;
   gtav::t_frame_tick_sleep_ms = 0.0;

@@ -702,12 +702,17 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/gtav_defaults.h.in"
 target_include_directories(renut PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gtav_config")
 target_include_directories(renut PRIVATE "${REXSDK_DIR}/thirdparty")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gtav_defaults.toml")
-set(GTAV_SWITCH_CONTROLLER_PNG "${CMAKE_CURRENT_SOURCE_DIR}/art/switch_controller.png")
-file(READ "${GTAV_SWITCH_CONTROLLER_PNG}" _gtav_png_hex HEX)
-string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _gtav_png_hex "${_gtav_png_hex}")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gtav_config/switch_controller_png.h"
-     "#pragma once\nstatic const unsigned char kSwitchControllerPng[] = {${_gtav_png_hex}};\n")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GTAV_SWITCH_CONTROLLER_PNG}")
+set(_gtav_controllers "#pragma once\n")
+set(_gtav_pngs switch_controller.png switch_controller_xbox.png)
+set(_gtav_names kSwitchControllerPng kSwitchControllerXboxPng)
+foreach(_gtav_png _gtav_name IN ZIP_LISTS _gtav_pngs _gtav_names)
+    set(_gtav_png "${CMAKE_CURRENT_SOURCE_DIR}/art/${_gtav_png}")
+    file(READ "${_gtav_png}" _gtav_png_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _gtav_png_hex "${_gtav_png_hex}")
+    string(APPEND _gtav_controllers "static const unsigned char ${_gtav_name}[] = {${_gtav_png_hex}};\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_gtav_png}")
+endforeach()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gtav_config/switch_controller_png.h" "${_gtav_controllers}")
 
 # GPU_PLUGINS stages the emulated-GPU backend (rexgpu-xenos.dll) next to the exe.
 # It is only used when the gpu_plugin cvar is "xenos"; empty means no GPU at all

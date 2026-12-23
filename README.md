@@ -42,6 +42,7 @@ In the pause menu, under Settings. They are kept in `gtav_settings.ini` next to 
 | Graphics | Full draw distance | Draws far objects and shadows as far as the Xbox 360 does. Off by default: shorter is faster. |
 | Graphics | World details | Full shadows, reflections and small props, as on the Xbox 360. Off by default: lighter is faster. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
+| Controls | Button layout | Nintendo (default): the buttons go by their letters, the Switch's A is the game's A. Xbox: they go by their places, as on an Xbox 360 controller. In both, A confirms and B goes back in the menus. It changes after a restart. |
 | Display | Language | The game's language. The game starts in the console's language. |
 
 **L + R + Minus** opens the port's own menu: the cheat menu and the achievements list. The cheat menu has the game's

@@ -2200,6 +2200,8 @@ bool UiRedirectedLocked() { return g_ui.redirect; }
 
 void NoteCompositeLocked() { g_composite_seen = true; }
 
+bool SceneFramesLocked() { return g_frames_without_composite < kMenuFrames; }
+
 void RedirectToUiSurfaceLocked() {
   if (g_ui.scene && g_ui.surface && g_ui.surface->texture && !g_ui.redirect) {
     g_ui.redirect = true;
