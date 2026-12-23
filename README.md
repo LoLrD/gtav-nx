@@ -96,8 +96,6 @@ Started from its own HOME menu icon, the game gets the Switch's fourth CPU core.
 - Some rendering bugs may remain, and the game can crash.
 - Not every mission has been played through.
 - Above 30 fps, flags wave faster than they should.
-- L + R + Minus does not open the port's menu for one player
-  ([#32](https://github.com/LoLrD/gtav-nx/issues/32)). If it happens to you, please attach the log there.
 
 ## Building and installing
 
