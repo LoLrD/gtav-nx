@@ -23,7 +23,8 @@ REXCVAR_DEFINE_BOOL(gtav_audio_unsync_at_30, false, "GTAV",
                     "48 ms and to the audio engine's pace. The game's 30 fps limiter stays.");
 REXCVAR_DEFINE_BOOL(gtav_above_30, true, "GTAV",
                     "With frame_cap above 30 or Off and no frame generation: the physics of a frame advance by its own "
-                    "time (near 60 fps every other frame advanced twice, cars drove about 50 % faster). "
+                    "time (near 60 fps every other frame advanced twice, cars drove about 50 % faster) and the radar's "
+                    "zoom moves. "
                     "false: as the game has them. At 30 fps nothing changes");
 REXCVAR_DECLARE(int32_t, gtav_frame_generation);
 
@@ -38,6 +39,9 @@ constexpr uint32_t kPhysicsSteps = 0x8390639C;
 constexpr uint32_t kFrameTime = 0x83DDDC2C;
 constexpr uint32_t kOneStepBelow = 0x8208EF98;
 
+constexpr uint32_t kRadarUpdated = 0x839FF0D4;
+constexpr uint32_t kRadarStepMs = 25;
+
 std::atomic<bool> g_above_30{false};
 
 float LoadFloat(const uint8_t* base, uint32_t at) { return std::bit_cast<float>(Load32(base, at)); }
@@ -50,6 +54,13 @@ void ApplyFrameCap(uint8_t* base) {
   const bool above = !gtav::settings::CapWithin30() && REXCVAR_GET(gtav_frame_generation) == 0;
   if (REXCVAR_GET(gtav_audio_unsync_at_30)) base[kAudioSyncTimedOut] = 1;
   g_above_30.store(above && REXCVAR_GET(gtav_above_30), std::memory_order_relaxed);
+}
+
+void KeepRadarStep(uint8_t* base) {
+  static uint32_t stepped = 0;
+  const uint32_t updated = Load32(base, kRadarUpdated);
+  if (updated < stepped || updated - stepped > kRadarStepMs) stepped = updated;
+  StoreChanged(base, kRadarUpdated, stepped);
 }
 
 }  // namespace
@@ -86,4 +97,5 @@ REX_HOOK_RAW(sub_8352BEC8) {
   }
   __imp__sub_8352BEC8(ctx, base);
   StoreChanged(base, kPhysicsSteps, LoadFloat(base, kFrameTime) < LoadFloat(base, kOneStepBelow) ? 1 : 2);
+  KeepRadarStep(base);
 }
