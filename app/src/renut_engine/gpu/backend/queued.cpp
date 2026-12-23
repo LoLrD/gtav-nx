@@ -5290,6 +5290,7 @@ void PushResolve(DrawCapture *args) {
   });
 }
 
+bool RectsApart(const ClearRect &a, const ClearRect &b);
 bool JoinClear(DrawCapture &held, const DrawCapture &next);  // port 797 (below)
 
 // The held clears queued, in their order (render_thread's third before-push hook, and below).
@@ -5303,20 +5304,26 @@ void FlushHeldClears() {
   g_held_clears_armed.store(false, std::memory_order_release);
   // Port 797: the held clears joined, each strip to the one before it when they are next to each other (renut_resolve_clear_joins)
   static const bool clear_joins_key = REXCVAR_GET(renut_resolve_clear_joins);
+  const bool strip_joins_key = REXCVAR_GET(gtav_renut_strip_joins);
   u32 clears = h.count;
-  bool strip_joins = REXCVAR_GET(gtav_renut_strip_joins);
-  for (u32 i = 0; i < h.count; ++i)
-    strip_joins = strip_joins && h.range[i].tiles;
-  if ((clear_joins_key || strip_joins) && banjo::renut_gpu::g_ab_off_plain != 622 && h.count > 1) {
+  if ((clear_joins_key || strip_joins_key) && banjo::renut_gpu::g_ab_off_plain != 622 && h.count > 1) {
     clears = 1;
     for (u32 i = 1; i < h.count; ++i) {
       bool joined = false;
-      for (u32 j = strip_joins ? 0 : clears - 1; j < clears && !joined; ++j)
-        joined = JoinClear(*h.args[j], *h.args[i]);
+      for (u32 k = clears; k-- > 0 && !joined;) {
+        joined = JoinClear(*h.args[k], *h.args[i]);
+        if (!joined) {
+          if (!strip_joins_key)
+            break;
+          if (!RectsApart(h.args[i]->rect, h.args[k]->rect) && !h.range[i].Apart(h.range[k]))
+            break;
+        }
+      }
       if (joined) {
         g_capture_pool.Give(h.args[i]);  // (this thread's give-back)
         g_resolve_clears_joined.fetch_add(1, std::memory_order_relaxed);
       } else {
+        h.range[clears] = h.range[i];
         h.args[clears++] = h.args[i];
       }
     }
@@ -5339,19 +5346,28 @@ bool RectsApart(const ClearRect &a, const ClearRect &b) {
 // stack headers, its rect the next strip across or down. The union is one rect, cleared with the same values.
 bool JoinClear(DrawCapture &held, const DrawCapture &next) {
   if (held.dest_texture_va || next.dest_texture_va || held.flags != next.flags || !held.has_rect || !next.has_rect ||
-      held.has_color != next.has_color || std::memcmp(held.color, next.color, sizeof(held.color)) != 0 ||
-      std::memcmp(&held.depth, &next.depth, sizeof(held.depth)) != 0 || held.stencil != next.stencil ||
+      held.has_color != next.has_color ||
+      (held.has_color && std::memcmp(held.color, next.color, sizeof(held.color)) != 0) ||
+      ((held.flags & 0x200u) &&
+       (std::memcmp(&held.depth, &next.depth, sizeof(held.depth)) != 0 || held.stencil != next.stencil)) ||
       std::memcmp(held.resolve_targets, next.resolve_targets, sizeof(held.resolve_targets)) != 0 ||
-      held.stack_headers.count != next.stack_headers.count ||
-      std::memcmp(&held.stack_headers, &next.stack_headers, sizeof(held.stack_headers)) != 0)
+      !SameStackHeaders(held.stack_headers, next.stack_headers))
     return false;
   const ClearRect &a = held.rect, &b = next.rect;
   if (b.x1 == a.x2 && b.y1 == a.y1 && b.y2 == a.y2) {
     held.rect.x2 = b.x2;
     return true;
   }
+  if (b.x2 == a.x1 && b.y1 == a.y1 && b.y2 == a.y2) {
+    held.rect.x1 = b.x1;
+    return true;
+  }
   if (b.y1 == a.y2 && b.x1 == a.x1 && b.x2 == a.x2) {
     held.rect.y2 = b.y2;
+    return true;
+  }
+  if (b.y2 == a.y1 && b.x1 == a.x1 && b.x2 == a.x2) {
+    held.rect.y1 = b.y1;
     return true;
   }
   return false;
