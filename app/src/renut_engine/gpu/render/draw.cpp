@@ -3975,7 +3975,7 @@ REXCVAR_DEFINE_BOOL(ssasr_resolve_dirty_rect, true, "SSASR/GPU",
 REXCVAR_DEFINE_BOOL(ssasr_diag_ui_depth_rect, false, "SSASR/GPU",
                     "Diagnostic: the rect the draws after the composite use of the UI depth target, every 10 s")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(gtav_renut_smaa_skip_fxaa_copy, false, "GTAV/Renut",
+REXCVAR_DEFINE_BOOL(gtav_renut_smaa_skip_fxaa_copy, true, "GTAV/Renut",
                     "When SMAA replaces GTA V's native FXAA pass (040C1B12B017260A with constant 930), "
                     "skip the intermediate fullscreen copy and feed its source texture straight into SMAA "
                     "edges (writing the target) and SMAA blend. The same picture but for the rounding where SMAA blends: "
