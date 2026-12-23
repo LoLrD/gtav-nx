@@ -19,8 +19,6 @@ bool TryNative834260A0(PPCContext& ctx, uint8_t* base);
 
 GTAV_OVERRIDE(833D1CF0, physics::OctreeNext)
 GTAV_OVERRIDE(833D2A28, physics::OctreeFirst)
-GTAV_OVERRIDE(833C35C8, physics::BoxAgainstTree)
-GTAV_OVERRIDE(833C31F0, physics::SeeLeaf)
 GTAV_OVERRIDE(834260A0, TryNative834260A0)
 
 #undef GTAV_OVERRIDE

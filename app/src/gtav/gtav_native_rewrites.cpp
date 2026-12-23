@@ -4456,160 +4456,6 @@ MixPlan PlanMix(uint8_t* base, uint32_t voice) {
   return p;
 }
 
-constexpr uint32_t kFilterBuffers = 4096;
-constexpr uint32_t kFilterVoices = 32;
-constexpr uint32_t kFilterParams = 48;
-
-struct FilteredVoice {
-  uint32_t voice, source;
-  uint8_t flags;
-  std::array<uint8_t, kFilterParams> params;
-  std::array<uint8_t, 16> low, high;
-  alignas(16) std::array<uint8_t, 1024> samples;
-};
-
-struct FilterCoefs {
-  std::array<uint8_t, 16> cutoffs;
-  float low, high, low_in, high_in;
-  bool known;
-};
-
-struct FilterLanes {
-  alignas(16) float low_decay[4], low_in[4], high_decay[4], high_in[4], low[4], high[4];
-  alignas(16) uint32_t single[4];
-  const uint8_t* in[4];
-  uint8_t* out[4];
-};
-
-std::array<FilteredVoice, kFilterVoices> g_filtered;
-uint32_t g_filtered_count = 0;
-std::array<bool, kFilterBuffers> g_filtered_source{};
-std::array<FilterCoefs, 128> g_filter_coefs{};
-
-void DropFiltered() {
-  for (uint32_t i = 0; i < g_filtered_count; ++i) g_filtered_source[g_filtered[i].source] = false;
-  g_filtered_count = 0;
-}
-
-void MixBufferWritten(uint32_t buffer) {
-  if (buffer < kFilterBuffers && g_filtered_source[buffer]) [[unlikely]] DropFiltered();
-}
-
-const FilteredVoice* FindFiltered(uint8_t* base, uint32_t voice, uint32_t source) {
-  for (uint32_t i = 0; i < g_filtered_count; ++i) {
-    const FilteredVoice& f = g_filtered[i];
-    if (f.voice != voice) continue;
-    const bool same = f.source == source && f.flags == Host(base, voice + 332)[0] &&
-                      std::memcmp(f.params.data(), Host(base, voice), kFilterParams) == 0;
-    return same ? &f : nullptr;
-  }
-  return nullptr;
-}
-
-const FilterCoefs& CoefsOf(PPCContext& ctx, uint8_t* base, uint32_t voice, uint32_t slot) {
-  FilterCoefs& c = g_filter_coefs[slot];
-  if (c.known && std::memcmp(c.cutoffs.data(), Host(base, voice), 16) == 0) return c;
-  std::memcpy(c.cutoffs.data(), Host(base, voice), 16);
-  ctx.fpscr.enableFlushMode();
-  simde_mm_store_ps(ctx.v1.f32, ScanGuestPs(base, kMixFilterArg));
-  simde_mm_store_ps(ctx.v2.f32, simde_mm_mul_ps(ScanGuestPs(base, voice), ScanGuestPs(base, kMixFilterScale)));
-  sub_82210100(ctx, base);
-  ctx.fpscr.enableFlushMode();
-  const simde__m128 decay = simde_mm_load_ps(ctx.v1.f32);
-  const simde__m128 in = simde_mm_sub_ps(simde_mm_set1_ps(1.0f), decay);
-  c.low = simde_mm_cvtss_f32(MixSplat(decay, 0));
-  c.high = simde_mm_cvtss_f32(MixSplat(decay, 1));
-  c.low_in = simde_mm_cvtss_f32(MixSplat(in, 0));
-  c.high_in = simde_mm_cvtss_f32(MixSplat(in, 1));
-  c.known = true;
-  return c;
-}
-
-void Transpose(float32x4_t (&v)[4]) {
-  const float32x4x2_t a = vtrnq_f32(v[0], v[1]), b = vtrnq_f32(v[2], v[3]);
-  v[0] = vcombine_f32(vget_low_f32(a.val[0]), vget_low_f32(b.val[0]));
-  v[1] = vcombine_f32(vget_low_f32(a.val[1]), vget_low_f32(b.val[1]));
-  v[2] = vcombine_f32(vget_high_f32(a.val[0]), vget_high_f32(b.val[0]));
-  v[3] = vcombine_f32(vget_high_f32(a.val[1]), vget_high_f32(b.val[1]));
-}
-
-template <uint32_t kGroups>
-void RunFilters(FilterLanes* lanes) {
-  float32x4_t low_decay[kGroups], low_in[kGroups], high_decay[kGroups], high_in[kGroups], low[kGroups], high[kGroups];
-  uint32x4_t single[kGroups];
-  for (uint32_t g = 0; g < kGroups; ++g) {
-    low_decay[g] = vld1q_f32(lanes[g].low_decay);
-    low_in[g] = vld1q_f32(lanes[g].low_in);
-    high_decay[g] = vld1q_f32(lanes[g].high_decay);
-    high_in[g] = vld1q_f32(lanes[g].high_in);
-    low[g] = vld1q_f32(lanes[g].low);
-    high[g] = vld1q_f32(lanes[g].high);
-    single[g] = vld1q_u32(lanes[g].single);
-  }
-  for (uint32_t at = 0; at < 1024; at += 16) {
-    float32x4_t x[kGroups][4];
-    for (uint32_t g = 0; g < kGroups; ++g) {
-      for (uint32_t k = 0; k < 4; ++k) x[g][k] = vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(lanes[g].in[k] + at)));
-      Transpose(x[g]);
-    }
-    for (uint32_t s = 0; s < 4; ++s) {
-      for (uint32_t g = 0; g < kGroups; ++g) {
-        low[g] = NrFma(low_decay[g], low[g], vmulq_f32(low_in[g], x[g][s]));
-        high[g] = NrFma(high_decay[g], high[g], vmulq_f32(high_in[g], low[g]));
-        x[g][s] = vbslq_f32(single[g], low[g], vsubq_f32(low[g], high[g]));
-      }
-    }
-    for (uint32_t g = 0; g < kGroups; ++g) {
-      Transpose(x[g]);
-      for (uint32_t k = 0; k < 4; ++k) vst1q_u8(lanes[g].out[k] + at, vrev32q_u8(vreinterpretq_u8_f32(x[g][k])));
-    }
-  }
-  for (uint32_t g = 0; g < kGroups; ++g) {
-    vst1q_f32(lanes[g].low, low[g]);
-    vst1q_f32(lanes[g].high, high[g]);
-  }
-}
-
-bool SameLanes(const uint8_t* p) { return std::memcmp(p, p + 4, 12) == 0; }
-
-float BigFloat(const uint8_t* p) {
-  uint32_t v;
-  std::memcpy(&v, p, 4);
-  return std::bit_cast<float>(__builtin_bswap32(v));
-}
-
-void PutLanes(std::array<uint8_t, 16>& to, float v) {
-  vst1q_u8(to.data(), vrev32q_u8(vreinterpretq_u8_f32(vdupq_n_f32(v))));
-}
-
-void FilterGroup(PPCContext& ctx, uint8_t* base, uint32_t mixer, uint32_t first, uint32_t count) {
-  FilterLanes lanes[2];
-  const uint32_t groups = count > 4 ? 2 : 1;
-  for (uint32_t i = 0; i < groups * 4; ++i) {
-    FilteredVoice& f = g_filtered[first + std::min(i, count - 1)];
-    FilterLanes& l = lanes[i / 4];
-    const uint32_t k = i % 4;
-    const FilterCoefs& c = CoefsOf(ctx, base, f.voice, (f.voice - mixer - 6688) / 336);
-    const bool twin = f.flags & 0x10;
-    l.low_decay[k] = c.low;
-    l.low_in[k] = c.low_in;
-    l.high_decay[k] = twin ? c.high : 0.0f;
-    l.high_in[k] = twin ? c.high_in : 0.0f;
-    l.low[k] = BigFloat(f.low.data());
-    l.high[k] = twin ? BigFloat(f.high.data()) : 0.0f;
-    l.single[k] = twin ? 0u : ~0u;
-    l.in[k] = Host(base, (f.source << 10) + Load32(base, Load32(base, kMixState + 17488) + 1040));
-    l.out[k] = f.samples.data();
-  }
-  ctx.fpscr.enableFlushMode();
-  groups == 2 ? RunFilters<2>(lanes) : RunFilters<1>(lanes);
-  for (uint32_t i = 0; i < count; ++i) {
-    FilteredVoice& f = g_filtered[first + i];
-    PutLanes(f.low, lanes[i / 4].low[i % 4]);
-    if (f.flags & 0x10) PutLanes(f.high, lanes[i / 4].high[i % 4]);
-  }
-}
-
 uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
   const uint32_t voice = ctx.r3.u32;
   uint64_t r3 = ctx.r3.u64;
@@ -4619,14 +4465,7 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
   uint32_t src = (index << 10) + Load32(base, Load32(base, kMixState + 17488) + 1040);
   const uint8_t flags = Host(base, voice + 332)[0];
   ctx.fpscr.enableFlushMode();
-  if (const FilteredVoice* done = flags & 0x30 ? FindFiltered(base, voice, index) : nullptr) {
-    std::memcpy(Host(base, kMixScratch), done->samples.data(), 1024);
-    MarkCards(base, kMixScratch, 1024);
-    std::memcpy(Host(base, (voice + 16) & ~15u), done->high.data(), 16);
-    std::memcpy(Host(base, (voice + 32) & ~15u), done->low.data(), 16);
-    MarkCards(base, (voice + 16) & ~15u, 32);
-    src = kMixScratch;
-  } else if (flags & 0x30) {
+  if (flags & 0x30) {
     const simde__m128 a = ScanGuestPs(base, kMixFilterArg);
     const simde__m128 b = simde_mm_mul_ps(ScanGuestPs(base, voice), ScanGuestPs(base, kMixFilterScale));
     simde_mm_store_ps(ctx.v1.f32, a);
@@ -4728,7 +4567,6 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
       if (int32_t(Load32(base, target + 192)) != 1) {
         const uint32_t h0 = uint32_t(Load16(base, target + 148)) << 10, h1 = uint32_t(Load16(base, target + 150)) << 10,
                        h2 = uint32_t(Load16(base, target + 152)) << 10, h3 = uint32_t(Load16(base, target + 154)) << 10;
-        for (const uint32_t h : {h0, h1, h2, h3}) MixBufferWritten(h >> 10);
         ctx.r3.u64 = src == kMixScratch ? uint64_t(int64_t(int32_t(src))) : uint64_t(src);
         ctx.r4.u64 = uint64_t(h0) + buffers;
         ctx.r5.u64 = uint64_t(h1) + buffers;
@@ -4752,7 +4590,6 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
                               simde_mm_cvtss_f32(MixSplat(v125, 0)), simde_mm_cvtss_f32(MixSplat(v125, 1))};
         const uint32_t n = channels == 1 ? 1 : channels == 2 ? 2 : channels < 6 ? 4 : 6;
         for (uint32_t c = 0; c < n; ++c) {
-          MixBufferWritten(Load16(base, target + 148 + 2 * c));
           if (!src_le_ready) {
             const uint8_t* in = Host(base, src);
             for (int i = 0; i < 64; ++i)
@@ -4772,49 +4609,11 @@ uint64_t Mix831CAF88(PPCContext& ctx, uint8_t* base) {
 
 void MixNative(PPCContext& ctx, uint8_t* base) { ctx.r3.u64 = Mix831CAF88(ctx, base); }
 
-void CountFilteredMix(uint8_t* base, uint32_t voice) {
-  static std::atomic<uint64_t> filtered{0};
-  if (!(Host(base, voice + 332)[0] & 0x30) || !FindFiltered(base, voice, Load32(base, voice + 304))) return;
-  const uint64_t n = filtered.fetch_add(1, std::memory_order_relaxed) + 1;
-  if ((n & (n - 1)) == 0) REXLOG_INFO("[native-rewrites] voice mix: {} checks used a voice filtered in a group", n);
-}
-
 }  // namespace
 
 #endif
 
 namespace gtav {
-
-void FilterVoices([[maybe_unused]] PPCContext& ctx, [[maybe_unused]] uint8_t* base, [[maybe_unused]] uint32_t mixer,
-                  [[maybe_unused]] const uint32_t* voices, [[maybe_unused]] uint32_t count) {
-#if defined(__aarch64__)
-  DropFiltered();
-  if (!Enabled(REXCVAR_GET(gtav_nr_mix))) return;
-  for (uint32_t i = 0; i < count && g_filtered_count < kFilterVoices; ++i) {
-    const uint32_t voice = voices[i], source = Load32(base, voice + 304);
-    const uint8_t flags = Host(base, voice + 332)[0];
-    if (!(flags & 0x30) || source >= kFilterBuffers || (voice & 15) || !SameLanes(Host(base, voice + 32)) ||
-        ((flags & 0x10) && !SameLanes(Host(base, voice + 16))))
-      continue;
-    FilteredVoice& f = g_filtered[g_filtered_count++];
-    f.voice = voice;
-    f.source = source;
-    f.flags = flags;
-    std::memcpy(f.params.data(), Host(base, voice), kFilterParams);
-    std::memcpy(f.high.data(), Host(base, voice + 16), 16);
-    std::memcpy(f.low.data(), Host(base, voice + 32), 16);
-    g_filtered_source[source] = true;
-  }
-  for (uint32_t first = 0; first < g_filtered_count; first += 8)
-    FilterGroup(ctx, base, mixer, first, std::min(g_filtered_count - first, 8u));
-#endif
-}
-
-void ForgetFilteredVoices() {
-#if defined(__aarch64__)
-  DropFiltered();
-#endif
-}
 
 bool TryNativeMix(PPCContext& ctx, uint8_t* base) {
 #if defined(__aarch64__)
@@ -4823,7 +4622,6 @@ bool TryNativeMix(PPCContext& ctx, uint8_t* base) {
       const MixPlan plan = PlanMix(base, ctx.r3.u32);
       if (plan.runnable) {
         if (plan.checkable) {
-          CountFilteredMix(base, ctx.r3.u32);
           Differential(g_mix, ctx, base, __imp__sub_831CAF88, plan.regions, SameResult, MixNative);
           return true;
         }

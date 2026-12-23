@@ -382,6 +382,7 @@ function(renut_gpu_setup TARGET)
     target_sources(${TARGET} PRIVATE
         # The host device, the frame and the render thread.
         ${RENUT_GPU_DIR}/backend/backend.cpp
+        ${RENUT_GPU_DIR}/backend/captures_archive.cpp
         ${RENUT_GPU_DIR}/backend/gpu_profile.cpp
         ${RENUT_GPU_DIR}/backend/memory_report.cpp
         ${RENUT_GPU_DIR}/backend/native_window.cpp

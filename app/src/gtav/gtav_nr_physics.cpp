@@ -13,15 +13,11 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
-#include <vector>
 
 REXCVAR_DECLARE(bool, gtav_native_rewrites);
 REXCVAR_DEFINE_BOOL(gtav_nr_physics_octree, true, "GTAV",
                     "Native physics octree iterator: the objects of a leaf and the children of a node are tested four "
                     "at a time against a sphere, a segment or a swept sphere");
-REXCVAR_DEFINE_BOOL(gtav_nr_physics_box, true, "GTAV",
-                    "Native walk of a quantized bounding volume tree with an oriented box or the boxes of a compound "
-                    "body: the place of each part is worked out once a call");
 REXCVAR_DEFINE_INT32(gtav_nr_physics_check, 0, "GTAV",
                      "Every Nth call of a native physics function also runs the original and compares the results "
                      "(0 = off)");
@@ -32,7 +28,6 @@ REXCVAR_DEFINE_INT32(gtav_nr_physics_check, 0, "GTAV",
   static PPCFunc* const NAME = sub_##HIGH##LOW;
 GTAV_PHYSICS_HOOK(kOctreeNextHook, 833D, 1CF0)
 GTAV_PHYSICS_HOOK(kOctreeFirstHook, 833D, 2A28)
-GTAV_PHYSICS_HOOK(kBoxHook, 833C, 35C8)
 #undef GTAV_PHYSICS_HOOK
 
 namespace gtav::physics {
@@ -401,324 +396,6 @@ bool Iterate(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-struct Frame {
-  V axis[3];
-  V origin;
-  V across[3];
-};
-
-struct Box {
-  V row[3];
-  V across[3];
-  V bulk[3];
-  V size;
-  V spread;
-  V centre;
-};
-
-struct Leaf {
-  V lo, hi;
-  V centre, half;
-};
-
-struct Part {
-  uint32_t guest;
-  uint32_t stamp;
-  V source[5];
-  Box box;
-};
-
-constexpr uint32_t kParts = 32;
-constexpr uint32_t kCompound = 10;
-constexpr uint32_t kTreeShape = 8;
-constexpr uint32_t kSweepFrame = 1872;
-
-inline bool All3(Mask m) {
-  return (~vget_lane_u64(vreinterpret_u64_u16(vmovn_u32(m)), 0) & 0x0000FFFFFFFFFFFFull) == 0;
-}
-
-inline V Blend3(const V* c, V v) {
-  const V xy = vaddq_f32(vmulq_laneq_f32(c[0], v, 0), vmulq_laneq_f32(c[1], v, 1));
-  return vaddq_f32(xy, vmulq_laneq_f32(c[2], v, 2));
-}
-
-inline V Exact3(const V* c, V v) {
-  const V yx = vaddq_f32(vmulq_laneq_f32(c[1], v, 1), vmulq_laneq_f32(c[0], v, 0));
-  return vaddq_f32(vaddq_f32(Splat(0.0f), vmulq_laneq_f32(c[2], v, 2)), yx);
-}
-
-inline V Echo(V v) { return vcopyq_laneq_f32(v, 3, v, 1); }
-
-inline void Flip(const V* r, V* c) {
-  const V4 t = Transpose(r[0], r[1], r[2], r[2]);
-  c[0] = t.x;
-  c[1] = t.y;
-  c[2] = t.z;
-}
-
-inline Frame LoadFrame(const uint8_t* p) {
-  Frame f;
-  for (uint32_t i = 0; i < 3; ++i) f.axis[i] = LoadV(p + 16 * i);
-  f.origin = LoadV(p + 48);
-  Flip(f.axis, f.across);
-  return f;
-}
-
-inline Mask Differ(V a, V b) { return veorq_u32(Bits(a), Bits(b)); }
-inline bool Zero(Mask m) { return vmaxvq_u32(m) == 0; }
-
-struct Sweep {
-  PPCContext& ctx;
-  uint8_t* base;
-  uint32_t shape, body, target, sp;
-  const uint8_t* tree;
-  V parallel, padding;
-  Frame frame;
-  V scale, shift;
-  uint32_t stamp;
-  std::array<uint32_t, kParts> known;
-  std::array<Part, kParts> parts;
-
-  Sweep(PPCContext& c, uint8_t* b, uint32_t shape_, uint32_t body_, uint32_t target_)
-      : ctx(c), base(b), shape(shape_), body(body_), target(target_), sp(c.r1.u32 - kSweepFrame), stamp(0) {
-    known.fill(0);
-  }
-
-  uint8_t* At(uint32_t a) const { return Host(base, a); }
-
-  void Shape(Box& b, V half, V centre) const {
-    V grown[3];
-    for (uint32_t i = 0; i < 3; ++i) grown[i] = vaddq_f32(vabsq_f32(b.row[i]), parallel);
-    Flip(b.row, b.across);
-    Flip(grown, b.bulk);
-    b.size = vaddq_f32(half, padding);
-    b.spread = Blend3(grown, b.size);
-    b.centre = centre;
-  }
-
-  void Place(Box& b, V x, V y, V z, V half, V centre) const {
-    b.row[0] = Echo(Exact3(frame.across, x));
-    b.row[1] = Echo(Exact3(frame.across, y));
-    b.row[2] = Echo(Exact3(frame.across, z));
-    Shape(b, half, Echo(Exact3(frame.across, vsubq_f32(centre, frame.origin))));
-  }
-
-  static bool Touch(const Box& b, const Leaf& n) {
-    const V d = Blend3(b.across, vsubq_f32(b.centre, n.centre));
-    const Mask own = vcgtq_f32(vaddq_f32(Blend3(b.bulk, n.half), b.size), vabsq_f32(d));
-    const Mask other = vcgtq_f32(vaddq_f32(b.spread, n.half), vabsq_f32(Blend3(b.row, d)));
-    return All3(vandq_u32(own, other));
-  }
-
-  Leaf Open(const uint8_t* node) const {
-    const V half = Splat(0.5f);
-    const int16x8_t w = vreinterpretq_s16_u8(vrev16q_u8(vld1q_u8(node)));
-    Leaf n;
-    n.lo = Fma(vcvtq_f32_s32(vmovl_s16(vget_low_s16(w))), scale, shift);
-    n.hi = Fma(vcvtq_f32_s32(vmovl_s16(vget_low_s16(vextq_s16(w, w, 3)))), scale, shift);
-    n.half = vmulq_f32(half, vsubq_f32(n.hi, n.lo));
-    n.centre = vmulq_f32(half, vaddq_f32(n.lo, n.hi));
-    return n;
-  }
-
-  static uint32_t Sibling(const uint8_t* node) { return node[14] ? 16 : Get16(node + 12) * 16; }
-
-  void Measure() {
-    shift = LoadV(tree + 48);
-    scale = LoadV(tree + 80);
-  }
-
-  bool Meet(uint32_t place, uint32_t box, uint32_t node) {
-    ctx.r3.u64 = shape;
-    ctx.r4.u64 = place;
-    ctx.r5.u64 = box;
-    ctx.r6.u64 = target;
-    ctx.r7.u64 = node;
-    MeetLeaf(ctx, base);
-    ++stamp;
-    Measure();
-    return ctx.r3.u8 != 0;
-  }
-
-  void Reload(Box& b, uint32_t place, uint32_t box) const {
-    const uint8_t* const p = At(place);
-    for (uint32_t i = 0; i < 3; ++i) b.row[i] = LoadV(p + 16 * i);
-    Shape(b, LoadV(At(box) + 144), LoadV(p + 64));
-  }
-
-  bool Below(uint32_t place, uint32_t box, uint32_t first, uint32_t second) {
-    std::array<uint32_t, 512> open;
-    uint32_t n = 2;
-    open[0] = second;
-    open[1] = first;
-    Box b;
-    Reload(b, place, box);
-    do {
-      const uint32_t at = open[--n];
-      const uint8_t* const node = At(at);
-      const Leaf leaf = Open(node);
-      if (!Touch(b, leaf)) continue;
-      if (node[14]) {
-        StoreV(At(place + 48), vsubq_f32(b.centre, leaf.centre));
-        if (!Meet(place, box, at)) return false;
-        Reload(b, place, box);
-        continue;
-      }
-      open[n] = at + 16 + Sibling(node + 16);
-      __builtin_prefetch(At(open[n]));
-      open[n + 1] = at + 16;
-      n += 2;
-    } while (n);
-    return true;
-  }
-
-  const Part& Find(uint32_t name, uint32_t bound) {
-    uint32_t guest = Get(At(shape + 4 * (name + 5637)));
-    if (!guest) {
-      ctx.r3.u64 = shape;
-      ctx.r4.u64 = body;
-      ctx.r5.u64 = name;
-      ctx.r6.u64 = bound;
-      PlacePart(ctx, base);
-      ++stamp;
-      guest = ctx.r3.u32;
-    }
-    Part& p = parts[name % kParts];
-    uint32_t& tag = known[name % kParts];
-    if (tag == name + 1 && p.guest == guest && p.stamp == stamp) return p;
-    const uint8_t* const t = At(target);
-    Mask moved = Differ(LoadV(t + 48), frame.origin);
-    for (uint32_t i = 0; i < 3; ++i) moved = vorrq_u32(moved, Differ(LoadV(t + 16 * i), frame.axis[i]));
-    if (!Zero(moved)) {
-      frame = LoadFrame(t);
-      known.fill(0);
-    }
-    const uint8_t* const s = At(guest);
-    const V now[5] = {LoadV(s), LoadV(s + 16), LoadV(s + 32), LoadV(s + 144), LoadV(s + 160)};
-    if (tag == name + 1) {
-      Mask other = Differ(now[0], p.source[0]);
-      for (uint32_t i = 1; i < 5; ++i) other = vorrq_u32(other, Differ(now[i], p.source[i]));
-      if (Zero(other)) {
-        p.guest = guest;
-        p.stamp = stamp;
-        return p;
-      }
-    }
-    std::memcpy(p.source, now, sizeof(now));
-    Place(p.box, now[0], now[1], now[2], now[3], now[4]);
-    p.guest = guest;
-    p.stamp = stamp;
-    tag = name + 1;
-    return p;
-  }
-
-  bool ListOnce() {
-    if (int32_t(Get(At(body + 192)))) return true;
-    ctx.r3.u64 = shape;
-    ctx.r4.u64 = body;
-    ctx.r5.u64 = Get(At(target + 176));
-    ctx.r6.u64 = Get(At(target + 180));
-    ListParts(ctx, base);
-    ++stamp;
-    if (!Get(At(body + 192))) return false;
-    const uint32_t count = Get16(At(Get(At(body + 128)) + 122));
-    Put(At(shape + 23572), count);
-    banjo::hot::Card(base, shape + 23572, 4);
-    ctx.r3.u64 = shape + 22548;
-    ctx.r4.u64 = 0;
-    ctx.r5.u64 = count * 4;
-    FillBytes(ctx, base);
-    return true;
-  }
-
-  bool Parts(const Leaf& leaf, uint32_t place, uint32_t flag, uint32_t node, uint32_t second) {
-    if (!ListOnce()) return false;
-    const uint32_t bound = Get(At(body + 128));
-    for (int32_t i = 0; i < int32_t(Get(At(body + 192))); ++i) {
-      const uint32_t name = *At(Get(At(body + 188)) + uint32_t(i));
-      const Part& p = Find(name, bound);
-      if (At(Get(At(p.guest + 128)))[8] == kTreeShape || !Touch(p.box, leaf)) continue;
-      uint8_t* const s = At(place);
-      for (uint32_t k = 0; k < 3; ++k) StoreV(s + 16 * k, p.box.row[k]);
-      StoreV(s + 48, vsubq_f32(p.box.centre, leaf.centre));
-      StoreV(s + 64, p.box.centre);
-      Put(s + 112, flag);
-      Put(s + 116, 0u - flag);
-      if (!(second ? Below(place, p.guest, node, second) : Meet(place, p.guest, node))) return false;
-    }
-    return true;
-  }
-};
-
-bool SweepBox(PPCContext& ctx, uint8_t* base) {
-  const uint32_t shape = ctx.r3.u32, body = ctx.r4.u32, target = ctx.r5.u32, flag = ctx.r6.u32;
-  if ((ctx.r1.u32 | body | target) & 15) return false;
-  ctx.fpscr.enableFlushMode();
-  const uint64_t sp = ctx.r1.u64;
-  Sweep s(ctx, base, shape, body, target);
-  const uint32_t whole = s.sp + 96;
-  const uint8_t* const a = s.At(body);
-  const uint8_t* const tree = s.At(Get(s.At(Get(s.At(target + 128)) + 208)));
-  s.parallel = LoadV(s.At(kParallel));
-  s.padding = SplatBits(Get(s.At(kPadding)));
-  s.frame = LoadFrame(s.At(target));
-  s.tree = tree;
-  s.Measure();
-  Put(s.At(shape + 24020), 0);
-  Put(s.At(shape + 24028), target);
-  banjo::hot::Card(base, shape + 24020, 12);
-  ctx.r1.u64 = sp - kSweepFrame;
-
-  const V half = LoadV(a + 144);
-  Box box;
-  s.Place(box, LoadV(a), LoadV(a + 16), LoadV(a + 32), half, LoadV(a + 160));
-  const V reach = Fma(vabsq_f32(box.row[2]), vdupq_laneq_f32(half, 2),
-                      Fma(vabsq_f32(box.row[0]), vdupq_laneq_f32(half, 0),
-                          vmulq_f32(vabsq_f32(box.row[1]), vdupq_laneq_f32(half, 1))));
-  V least = vsubq_f32(box.centre, reach), most = vaddq_f32(box.centre, reach);
-  uint8_t* const w = s.At(whole);
-  for (uint32_t i = 0; i < 3; ++i) StoreV(w + 16 * i, box.row[i]);
-  StoreV(w + 64, box.centre);
-  StoreV(w + 80, least);
-  StoreV(w + 96, most);
-  Put(w + 112, flag);
-  Put(w + 116, 0u - flag);
-  const V extent = Dot3(half, half);
-
-  std::array<uint32_t, 512> open;
-  uint32_t n = 1;
-  open[0] = Get(tree);
-  bool more = true;
-  while (n && more) {
-    const uint32_t at = open[--n];
-    const uint8_t* const node = s.At(at);
-    const Leaf leaf = s.Open(node);
-    if (!All3(vandq_u32(vcgeq_f32(leaf.hi, least), vcgeq_f32(most, leaf.lo)))) continue;
-    const bool last = node[14] != 0;
-    const uint32_t first = at + 16, second = last ? 0 : first + Sweep::Sibling(node + 16);
-    if (!last && !All3(vcgtq_f32(extent, Dot3(leaf.half, leaf.half)))) {
-      __builtin_prefetch(s.At(second));
-      open[n] = second;
-      open[n + 1] = first;
-      n += 2;
-      continue;
-    }
-    if (!Sweep::Touch(box, leaf)) continue;
-    if (s.At(Get(a + 128))[8] == kCompound) {
-      more = s.Parts(leaf, s.sp + (last ? 224 : 352), flag, last ? at : first, second);
-    } else {
-      StoreV(w + 48, vsubq_f32(box.centre, leaf.centre));
-      more = last ? s.Meet(whole, body, at) : s.Below(whole, body, first, second);
-      least = LoadV(w + 80);
-      most = LoadV(w + 96);
-    }
-    s.Reload(box, whole, body);
-  }
-  ctx.r1.u64 = sp;
-  ctx.r3.u64 = more;
-  return true;
-}
-
 [[gnu::noinline]] bool CheckCursor(Tally& t, PPCContext& ctx, uint8_t* base, Native native, PPCFunc* original) {
   constexpr uint32_t kCursor = 176;
   uint8_t* const it = Host(base, ctx.r4.u32);
@@ -733,49 +410,6 @@ bool SweepBox(PPCContext& ctx, uint8_t* base) {
   Judge(t, mine.r3.u64 == ctx.r3.u64 && std::memcmp(after, it, kCursor) == 0, ctx, mine.r3.u64, "cursor");
   return true;
 }
-
-#if !defined(__SWITCH__)
-struct Meeting {
-  std::array<uint32_t, 5> args;
-  std::array<uint8_t, 88> place;
-};
-
-struct Script {
-  std::vector<Meeting> planned;
-  size_t next = 0;
-  bool same = true;
-};
-
-thread_local Script* t_plan = nullptr;
-thread_local Script* t_watch = nullptr;
-
-Meeting Describe(const PPCContext& ctx, uint8_t* base) {
-  Meeting m{{ctx.r3.u32, 0, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32}, {}};
-  const uint8_t* const p = Host(base, ctx.r4.u32);
-  std::memcpy(m.place.data(), p, 80);
-  std::memset(m.place.data() + 48, 0, 16);
-  std::memcpy(m.place.data() + 80, p + 112, 8);
-  return m;
-}
-
-bool Same(const Meeting& a, const Meeting& b) { return a.args == b.args && a.place == b.place; }
-
-[[gnu::noinline]] bool CheckBox(Tally& t, PPCContext& ctx, uint8_t* base) {
-  Script script;
-  PPCContext mine = ctx;
-  t_plan = &script;
-  const bool ran = SweepBox(mine, base);
-  t_plan = nullptr;
-  if (!ran) return false;
-  ctx.fpscr.csr = mine.fpscr.csr;
-  t_watch = &script;
-  kBoxAgainstTree(ctx, base);
-  t_watch = nullptr;
-  const bool whole = ctx.r3.u32 == 0 ? script.next <= script.planned.size() : script.next == script.planned.size();
-  Judge(t, script.same && whole, ctx, script.planned.size() << 32 | script.next, "meetings planned and made");
-  return true;
-}
-#endif
 
 }  // namespace
 
@@ -801,43 +435,12 @@ bool OctreeFirst(PPCContext& ctx, uint8_t* base) {
   return Iterate<true>(ctx, base);
 }
 
-bool BoxAgainstTree(PPCContext& ctx, uint8_t* base) {
-  if (!On(REXCVAR_GET(gtav_nr_physics_box))) return false;
-#if !defined(__SWITCH__)
-  static Tally tally{"box against tree"};
-  if (Due()) [[unlikely]] return CheckBox(tally, ctx, base);
-#endif
-  if (REXCVAR_GET(gtav_nr_race)) [[unlikely]] {
-    static Race race{"box against tree", "the copy", Race::kThread};
-    return race.Run(ctx, base, kBoxHook, SweepBox);
-  }
-  return SweepBox(ctx, base);
-}
-
-bool SeeLeaf([[maybe_unused]] PPCContext& ctx, [[maybe_unused]] uint8_t* base) {
-#if !defined(__SWITCH__)
-  if (t_plan) [[unlikely]] {
-    t_plan->planned.push_back(Describe(ctx, base));
-    ctx.r3.u64 = 1;
-    return true;
-  }
-  if (t_watch) [[unlikely]] {
-    Script& s = *t_watch;
-    s.same = s.same && s.next < s.planned.size() && Same(s.planned[s.next], Describe(ctx, base));
-    ++s.next;
-  }
-#endif
-  return false;
-}
-
 }  // namespace gtav::physics
 #else
 namespace gtav::physics {
 
 bool OctreeNext(PPCContext&, uint8_t*) { return false; }
 bool OctreeFirst(PPCContext&, uint8_t*) { return false; }
-bool BoxAgainstTree(PPCContext&, uint8_t*) { return false; }
-bool SeeLeaf(PPCContext&, uint8_t*) { return false; }
 
 }  // namespace gtav::physics
 #endif

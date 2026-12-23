@@ -160,7 +160,7 @@ def relative_incbins(commands: dict[str, tuple[str, list[str]]]) -> list[str]:
 
 
 def main() -> None:
-    problems, fresh = [], {}
+    problems, fresh, later = [], {}, []
     if sys.argv[1:] != ["built"]:
         configure()
         before, commands, needs = compile_commands(BASE), compile_commands(BUILD), dependencies()
@@ -186,7 +186,11 @@ def main() -> None:
         problems += [f"relative .incbin under LTO: {source}" for source in relative_incbins(commands)]
     needed, offered, wraps = link_inputs()
     exists = lambda name: name in fresh or (BUILD / name).exists()
-    missing = undefined(list(filter(exists, needed)), list(filter(exists, offered)), wraps, fresh)
+    missing = {
+        name: wheres for name, wheres in
+        undefined(list(filter(exists, needed)), list(filter(exists, offered)), wraps, fresh).items()
+        if not set(wheres) <= set(later)
+    }
     names = subprocess.run([f"{TOOL}c++filt"], input="\n".join(missing), capture_output=True, text=True).stdout.splitlines()
     problems += [f"undefined: {name}, needed by {', '.join(wheres[:3])}" for name, wheres in zip(names, missing.values())]
     print("\n".join(problems) or "symbols: all defined")

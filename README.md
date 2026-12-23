@@ -42,7 +42,7 @@ once, except the two marked "after restart".
 | Graphics | Upscaling | How the 3D picture is stretched to the screen: Off (the softest), FSR Lite, FSR Full or MAKO (default). MAKO is sharp and costs about the same as FSR Lite; FSR Full costs a little more. |
 | Graphics | Anti-aliasing | Smooths jagged edges: Off, FXAA (default, the game's own, as on the Xbox 360) or SMAA. SMAA costs a little more. |
 | Graphics | Full draw distance | Draws far objects and shadows as far as the Xbox 360 does. Off by default: shorter is faster. Cutscenes always have the full distance. |
-| Graphics | World details | Full shadows, reflections and small props, as on the Xbox 360. Off by default: lighter is faster. |
+| Graphics | World details | Full shadows and reflections, as on the Xbox 360. Off by default: lighter is faster. |
 | Graphics | Frame generation (LSFG) | Adds a made-up frame after every real one, so 30 frames a second look like 60: Off (default), Performance or Quality. Quality draws the motion better, but it is much heavier and meant for an overclocked console. Both need files you make yourself, see below. |
 | Controls | Rumble strength | From none to full (default). It takes the place of the game's Vibration switch. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
