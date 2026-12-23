@@ -1,4 +1,6 @@
 # The raid's drive past the roadblock to the crossing, the train cut scene skipped, Trevor's shootout, one natural chain
+# The save does not let the mission make Trevor the player: the script does it, with the mission's own camera. The police car the
+# mission blows up after 24 s if it is damaged gets a scratch before that
 8 settle 20
 killscript flow_controller
 killscript replay_controller
@@ -328,21 +330,22 @@ pos
 static prologue1 1227
 wait 0.30
 native 82C9BC60 st:prologue1:650 1
-wait 0.07
+native 82D132E8 0 st:prologue1:650 1 0
+native 82C9BC60 st:prologue1:650 1
+cam -60.4 -10
 native 82C9BC60 st:prologue1:650 1
 wait 0.07
 native 82C9BC60 st:prologue1:650 1
 wait 0.07
 native 82C9BC60 st:prologue1:650 1
-wait 0.07
-native 82C9BC60 st:prologue1:650 1
-wait 0.07
+cam -60.4 -10
 native 82C9BC60 st:prologue1:650 1
 wait 0.07
 native 82C9BC60 st:prologue1:650 1
 census
+native 82CE9CA8
+static prologue1 650
 static prologue1 25
-wait 0.07
 native 82C9BC60 st:prologue1:650 1
 pos
 words 83DDDBE8
@@ -485,7 +488,8 @@ words 83DDDBE8
 wait 0.40
 pos
 words 83DDDBE8
-wait 0.42
+native 82C9C078 st:prologue1:1061 990
+wait 0.39
 words 83DDDBE8
 wait 0.42
 pos
