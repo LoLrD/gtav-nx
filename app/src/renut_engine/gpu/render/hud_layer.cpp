@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -206,7 +207,7 @@ void HudLayerSpoilLocked(const char *what) {
 
 HudPlace HudLayerPlaceLocked(const HudDraw &draw) {
   constexpr uint64_t kCopyBackShader = 0x20DE2217BB0E2ED2ull;
-  if (draw.pixel_shader == kCopyBackShader && draw.copy_va && draw.copy_va == g_layer.copy_va) return HudPlace::kPicture;
+  if (draw.pixel_shader == kCopyBackShader && draw.copy_va && draw.copy_va == g_layer.copy_va) return HudPlace::kCopyBack;
   const HudBlend blend = HudBlendOf(draw.blend_control, draw.color_mask);
   if (blend != HudBlend::kUnknown) return blend == HudBlend::kHeld ? HudPlace::kBoth : HudPlace::kPicture;
   g_layer.picture.whole = false;
@@ -216,6 +217,12 @@ HudPlace HudLayerPlaceLocked(const HudDraw &draw) {
               "such frames are shown without the generated one ({} kinds so far)", draw.pixel_shader,
               BlendText(draw.blend_control), draw.blend_control, draw.color_mask, draw.count, g_layer.told.size());
   return HudPlace::kPicture;
+}
+
+plume::RenderViewport HudCopyBackViewport(plume::RenderViewport viewport, float scale) {
+  viewport.x = std::floor(viewport.x) + scale;
+  viewport.y = std::floor(viewport.y) + scale;
+  return viewport;
 }
 
 plume::RenderFramebuffer *HudLayerFramebufferLocked(HostSurface *target, HostSurface *depth) {

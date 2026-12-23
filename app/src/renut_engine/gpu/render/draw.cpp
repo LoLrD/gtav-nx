@@ -26336,8 +26336,10 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // key: off, such draws are rasterized as before the port.
   const bool export_only_draw = vs->export_only && banjo::renut_gpu::ExportOnlyDrawsOn() &&
                                 sasrt::gpu_round::On(sasrt::gpu_round::kExportDiscard);
-  SetViewport(cmd, viewport.viewport, export_only_draw ? plume::RenderRect(0, 0, 0, 0) : viewport.scissor,
-              targets.color_count);
+  SetViewport(cmd,
+              hud_place == HudPlace::kCopyBack ? HudCopyBackViewport(viewport.viewport, targets.scale.Factor())
+                                               : viewport.viewport,
+              export_only_draw ? plume::RenderRect(0, 0, 0, 0) : viewport.scissor, targets.color_count);
 #if defined(PLUME_DEKO3D)
   // sasrt-nx (2026-11-08, sasrt_gpu_export_raster_discard; the second GPU round): and the rasterizer off for it: its
   // vertex shader runs and exports as before, and its primitives are dropped before clipping and setup instead of at the

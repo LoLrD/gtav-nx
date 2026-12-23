@@ -20,7 +20,7 @@ struct HudDraw {
   u32 copy_va = 0;
 };
 
-enum class HudPlace : uint8_t { kPicture, kBoth };
+enum class HudPlace : uint8_t { kPicture, kBoth, kCopyBack };
 
 struct HudPicture {
   plume::RenderTexture *layer = nullptr;
@@ -47,6 +47,7 @@ void HudLayerForgetTargetLocked(const HostSurface *surface);
 void HudLayerNoteCopyLocked(const HostSurface *source, u32 texture_va);
 void HudLayerSpoilLocked(const char *what);
 HudPlace HudLayerPlaceLocked(const HudDraw &draw);
+plume::RenderViewport HudCopyBackViewport(plume::RenderViewport viewport, float scale);
 plume::RenderFramebuffer *HudLayerFramebufferLocked(HostSurface *target, HostSurface *depth);
 HudPicture HudLayerPictureLocked();
 plume::RenderFramebuffer *HudLayerOverlayFramebufferLocked(plume::RenderTexture *picture, plume::RenderTexture *layer);
