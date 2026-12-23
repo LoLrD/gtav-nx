@@ -5,6 +5,7 @@
 #include "gtav_gyro.h"
 #include "gtav_script_call.h"
 #include "native/nfsmw_nativo_captura.h"
+#include "renut_engine/gpu/backend/captures_archive.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -152,6 +153,7 @@ void QuitNow() {
   rex::Runtime* runtime = rex::Runtime::instance();
   if (runtime->kernel_state()) runtime->kernel_state()->TerminateTitle();
   REXLOG_INFO("[bench] quit");
+  renut::gpu::captures::Finish();
   rex::FlushLogging();
   std::fflush(nullptr);
 #if REX_PLATFORM_SWITCH

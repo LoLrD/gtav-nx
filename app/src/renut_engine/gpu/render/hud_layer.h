@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <filesystem>
+#include <string>
 
 #include <plume_render_interface.h>
 #include <rex/types.h>
@@ -54,7 +54,7 @@ plume::RenderFramebuffer *HudLayerFramebufferLocked(HostSurface *target, HostSur
 HudPicture HudLayerPictureLocked();
 plume::RenderFramebuffer *HudLayerOverlayFramebufferLocked(plume::RenderTexture *picture, plume::RenderTexture *layer);
 void HudLayerServeTakeLocked(VideoState &s, const PresentImage *image);
-std::filesystem::path HudTakeFile(int32_t take, const char *name);
+std::string HudTakeName(int32_t take, const char *name);
 
 void RecordPictureLocked(VideoState &s, const PresentImage &image, plume::RenderTexture *target,
                          plume::RenderFramebuffer *framebuffer, uint32_t width, uint32_t height);

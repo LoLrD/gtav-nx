@@ -1,6 +1,7 @@
 #include "renut_engine/gpu/render/hud_layer.h"
 
 #include "renut_engine/gpu/backend/backend.h"
+#include "renut_engine/gpu/backend/captures_archive.h"
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/backend/video_internal.h"
 #include "renut_engine/gpu/log.h"
@@ -10,13 +11,10 @@
 
 #include <fmt/format.h>
 #include <rex/cvar.h>
-#include <rex/filesystem.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -28,7 +26,7 @@ REXCVAR_DEFINE_BOOL(gtav_lsfg_hud_layer, true, "GTAV/Renut",
                     "false: the generated frame is made from the finished picture, the interface moves with it");
 REXCVAR_DEFINE_INT32(gtav_lsfg_hud_take, 0, "GTAV/Renut",
                      "Test: each time this changes, the next frame's picture before the interface, the interface's layer "
-                     "and the finished picture go to capturas as hud_N_before, hud_N_layer and hud_N_after "
+                     "and the finished picture go to the run's archive in capturas as hud_N_before, hud_N_layer and hud_N_after "
                      "(tools/mac/hud_exact.py compares them)");
 
 namespace renut::gpu {
@@ -105,7 +103,7 @@ std::string BlendText(u32 word) {
   return fmt::format("{} {} {}", factor(word & 31u), kOperations[(word >> 5) & 7u], factor((word >> 8) & 31u));
 }
 
-bool WriteTexture(VideoState &s, const Picture &p, plume::RenderFormat format, const std::filesystem::path &file) {
+bool WriteTexture(VideoState &s, const Picture &p, plume::RenderFormat format, std::string name) {
   const uint32_t row = (p.width + 63) & ~63u;
   auto readback = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(uint64_t(row) * p.height * 4));
   if (!readback || !Video::EnsureCommandListLocked()) return false;
@@ -117,16 +115,17 @@ bool WriteTexture(VideoState &s, const Picture &p, plume::RenderFormat format, c
       plume::RenderTextureCopyLocation::PlacedFootprint(readback.get(), format, p.width, p.height, 1, row),
       plume::RenderTextureCopyLocation::Subresource(p.texture.get()));
   detail::SubmitAndWaitLocked(s);
-  const auto *data = static_cast<const char *>(readback->map());
+  const auto *data = static_cast<const uint8_t *>(readback->map());
   if (!data) return false;
-  std::ofstream out(file, std::ios::binary);
-  bool any = false;
+  std::vector<uint8_t> picture;
+  picture.reserve(size_t(p.width) * p.height * 4);
   for (uint32_t y = 0; y < p.height; ++y) {
-    const char *line = data + size_t(y) * row * 4;
-    out.write(line, std::streamsize(p.width) * 4);
-    any = any || std::any_of(line, line + size_t(p.width) * 4, [](char c) { return c != 0; });
+    const uint8_t *line = data + size_t(y) * row * 4;
+    picture.insert(picture.end(), line, line + size_t(p.width) * 4);
   }
   readback->unmap();
+  const bool any = std::any_of(picture.begin(), picture.end(), [](uint8_t c) { return c != 0; });
+  captures::Put(std::move(name), std::move(picture));
   return any;
 }
 
@@ -286,12 +285,7 @@ plume::RenderFramebuffer *HudLayerOverlayFramebufferLocked(plume::RenderTexture 
   return g_layer.overlay.get();
 }
 
-std::filesystem::path HudTakeFile(int32_t take, const char *name) {
-  const std::filesystem::path folder = rex::filesystem::GetExecutableFolder() / "capturas";
-  std::error_code error;
-  std::filesystem::create_directories(folder, error);
-  return folder / fmt::format("hud_{}_{}", take, name);
-}
+std::string HudTakeName(int32_t take, const char *name) { return fmt::format("hud_{}_{}", take, name); }
 
 void HudLayerServeTakeLocked(VideoState &s, const PresentImage *image) {
   Layer &l = g_layer;
@@ -299,13 +293,13 @@ void HudLayerServeTakeLocked(VideoState &s, const PresentImage *image) {
       !Video::EnsureCommandListLocked() || !Make(s, l.after, l.before.width, l.before.height, kPictureFormat))
     return;
   RecordPictureLocked(s, *image, l.after.texture.get(), l.after.framebuffer.get(), l.after.width, l.after.height);
-  WriteTexture(s, l.before, kPictureFormat, HudTakeFile(l.take, "before.bgra"));
-  const bool any = WriteTexture(s, l.layers[l.picture.turn], kLayerFormat, HudTakeFile(l.take, "layer.rgba"));
+  WriteTexture(s, l.before, kPictureFormat, HudTakeName(l.take, "before.bgra"));
+  const bool any = WriteTexture(s, l.layers[l.picture.turn], kLayerFormat, HudTakeName(l.take, "layer.rgba"));
   if (!any && l.held)
     RGPU_WARN("[lsfg hud] take {}: {} draws went into the layer and it is empty", l.take, l.held);
-  WriteTexture(s, l.after, kPictureFormat, HudTakeFile(l.take, "after.bgra"));
-  std::ofstream(HudTakeFile(l.take, "size.txt"))
-      << l.after.width << ' ' << l.after.height << ' ' << (l.picture.whole ? "whole" : "spoilt") << '\n';
+  WriteTexture(s, l.after, kPictureFormat, HudTakeName(l.take, "after.bgra"));
+  captures::Put(HudTakeName(l.take, "size.txt"),
+                fmt::format("{} {} {}\n", l.after.width, l.after.height, l.picture.whole ? "whole" : "spoilt"));
   RGPU_INFO("[lsfg hud] take {} written: {}x{}, the layer {}, {} of the {} draws into the picture went into it", l.take,
             l.after.width, l.after.height, l.picture.whole ? "whole" : "not whole", l.held, l.drawn);
   l.picture.take = l.taken = l.take;

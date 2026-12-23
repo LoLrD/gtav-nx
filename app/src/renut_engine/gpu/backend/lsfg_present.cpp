@@ -10,6 +10,7 @@
 // a swap image of its own and presented before the real one. Everything here is a queue operation of the thread that
 // owns the queue at the present (the command stage after its submit, or the render thread): no other thread uses it.
 #include "renut_engine/gpu/backend/lsfg_present.h"
+#include "renut_engine/gpu/backend/captures_archive.h"
 #include "renut_engine/gpu/backend/lsfg_order.h"  // LSFG GPU round (2026-12-17): the chain's dispatches in waves
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/render/hud_layer.h"
@@ -39,7 +40,6 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
-#include <fstream>
 #include <mutex>
 #include <thread>
 #include <cstring>
@@ -1109,8 +1109,9 @@ void PresentWorker() {
       if (taken) {
         dkQueueWaitIdle(st.present_queue);
         const bool rgba = swap->textures[0]->format == DkImageFormat_RGBA8_Unorm;
-        std::ofstream(HudTakeFile(job.take, rgba ? "shown.rgba" : "shown.bgra"), std::ios::binary)
-            .write(static_cast<const char *>(taken->cpu()), std::streamsize(w) * h * 4);
+        const auto *shown = static_cast<const uint8_t *>(taken->cpu());
+        captures::Put(HudTakeName(job.take, rgba ? "shown.rgba" : "shown.bgra"),
+                      std::vector<uint8_t>(shown, shown + size_t(w) * h * 4));
       }
       if (interval != st.interval_now) {
         dkSwapchainSetSwapInterval(swap->swapchain, uint32_t(interval));
