@@ -5028,8 +5028,7 @@ REXCVAR_DEFINE_BOOL(gtav_renut_tiling_last_tile, false, "GTAV/Renut",
 REXCVAR_DEFINE_BOOL(gtav_renut_last_tile_draw, false, "GTAV/Renut",
                     "CopyLastTilesLocked copies single-sample colour tiles via the graphics resolve-copy pipeline "
                     "instead of the copy engine (avoids COPY_SOURCE/COPY_DEST full barriers in deko3d). Same texels; "
-                    "false: copyTextureRegion")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                    "false: copyTextureRegion");
 
 struct TilingLastTile {
   struct Tiled {
@@ -5066,6 +5065,8 @@ void NoteTilingLastTileLocked(const ClearRect *rects, u32 count) {
     g_last_tile.targets.push_back({key, surface->generation, surface});
 }
 
+static bool ResolveCopyFormatExact(plume::RenderFormat format);
+
 u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 height) {
   const std::vector<ClearRect> &tiles = g_last_tile.tiles;
   const RenderScale scale = view->scale;
@@ -5078,10 +5079,10 @@ u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 hei
   covered.assign(size_t(rows), 0);
   auto &s = State();
   plume::RenderCommandList *cmd = s.command_list;
-  static const bool draw_copy_on = REXCVAR_GET(gtav_renut_last_tile_draw);
-  bool use_draw = draw_copy_on && s.resolve_copy_ps && source->samples == plume::RenderSampleCount::COUNT_1 &&
+  bool use_draw = REXCVAR_GET(gtav_renut_last_tile_draw) && s.resolve_copy_ps &&
+                  source->samples == plume::RenderSampleCount::COUNT_1 &&
                   view->samples == plume::RenderSampleCount::COUNT_1 && source->format == view->format &&
-                  source->texture != view->texture;
+                  ResolveCopyFormatExact(view->format) && source->texture != view->texture;
   uint32_t source_slot = kInvalidDescriptor;
   plume::RenderFramebuffer *view_fb = nullptr;
   plume::RenderPipeline *copy_pipe = nullptr;
@@ -5132,6 +5133,10 @@ u32 CopyLastTilesLocked(HostSurface *source, HostSurface *view, i32 row, i32 hei
       const i32 w = std::min(std::min(scale.Coord(t.x2), src_w) - left, dst_w - dx);
       const i32 h = std::min(std::min(scale.Coord(oy + e), src_h) - top, dst_h - dy);
       if (w > 0 && h > 0) {
+        if (!copies && gpu_profile::Timed()) [[unlikely]] {
+          static const uint32_t label = gpu_profile::Label("the last tile's copies");
+          gpu_profile::Mark(s, label);
+        }
         if (use_draw) {
           if (!copies) {
             TransitionSurfaceLocked(source, plume::RenderTextureLayout::SHADER_READ);
