@@ -1,5 +1,6 @@
-# Night, lamps on the houses west of Legion Square: the same drive with the draw distance off and on. Run it twice, without
-# and with AB=far_lights: the white light on the corner house ahead must not flash on in one frame. About 3 minutes, quits itself
+# Night, the houses west of Legion Square: the same drive with the draw distance reduced and full. Run it twice, without
+# and with AB=night_windows: in the first half the blurred windows of the houses ahead must not turn into sharp ones closer
+# than in the second half. The lamps (gtav_far_light_bounds, on) must not flash on in one frame. About 3 minutes, quits itself
 25 settle 20
 killscript flow_controller
 killscript replay_controller
