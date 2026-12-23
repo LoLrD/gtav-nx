@@ -295,7 +295,7 @@ case "${1:-}" in
       batch "${shots[@]}"
       echo "shader_capture: $(echo "$captured" | wc -l | tr -d ' ') shaders the cache lacked ($RUN/shader_capture)"
     fi
-    clips=$(names capturas 2> /dev/null | grep -E '^clip_[A-Za-z0-9_]+\.(rgba|txt)$' || true)
+    clips=$(names capturas 2> /dev/null | grep -E '^(clip|hud)_[A-Za-z0-9_]+\.(rgba|bgra|txt)$' || true)
     if [ -n "$clips" ]; then
       mkdir -p "$RUN/capturas"
       pictures=()
@@ -303,7 +303,7 @@ case "${1:-}" in
         pictures+=(--max-time 120 "$FTP_BASE$SD_DIR/capturas/$clip" -o "$RUN/capturas/$clip" -Q "-DELE $SD_DIR/capturas/$clip" ::)
       done
       batch "${pictures[@]}"
-      echo "capturas: $(echo "$clips" | grep -c rgba) clips ($RUN/capturas)"
+      echo "capturas: $(echo "$clips" | grep -c -E "rgba|bgra") pictures ($RUN/capturas)"
     fi
     python3 "$ROOT/tools/mac/bench_windows.py" "$RUN/renut.log"
     ;;
