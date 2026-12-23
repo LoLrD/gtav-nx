@@ -27,8 +27,10 @@ Put them in one folder, any name, anywhere. Either of these works:
 
 ## Build
 
-Get this repository (`git clone https://github.com/LoLrD/gtav-nx.git`, or Code > Download ZIP on its page and unpack
-it), open a terminal in its folder and run one command with the path to your game files.
+1. Get this repository: `git clone https://github.com/LoLrD/gtav-nx.git`, or Code > Download ZIP on its page and unpack it.
+2. Open a terminal in its folder, the one with `build.sh` and `build.ps1` in it. On Windows: open the folder in File
+   Explorer, click the address bar, type `powershell` and press Enter.
+3. Run one command with the path to your game files.
 
 Windows (PowerShell):
 
@@ -57,8 +59,10 @@ the first one: `./build.sh "/path/to/my game files" "/path/to/another disk"`.
 
 ### After an update of this repository
 
-`git pull`, then the same command again. It redoes only what changed. Copy the two files from `out/sd/switch/gtav-nx/`
-to the SD card again, **both together**; the `data` folder stays as it is.
+`git pull` (or download the ZIP again and unpack it), then the same command again. It redoes only what changed. A new
+version often brings a new profile of which code the game runs most; then the whole Switch program is built again, about an
+hour. Copy the two files from `out/sd/switch/gtav-nx/` to the SD card again, **both together**; the `data` folder stays as
+it is.
 
 ### Free the disk space again
 
@@ -100,6 +104,9 @@ repository's folder (in PowerShell write `"${PWD}:/gtav-nx"` instead of `"$PWD:/
 ```bash
 docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/folder/with/prod.keys:/keys:ro" gtav-nx-build forwarder
 ```
+
+If you gave the build a second folder for the result, add `-v "/path/to/another disk:/gtav-nx/out"` to the command; the
+icon is then in `sd/` there.
 
 Install `out/sd/gtav-nx.nsp` with DBI or Sphaira (it needs sigpatches). Never share the NSP or the keys.
 
@@ -182,9 +189,13 @@ number.
 
 ## macOS with the project's scripts
 
+For those who want to work on the port: these scripts also build a Mac version of the game to test with. To play on the
+Switch you do not need them, the one command works on a Mac too.
+
 On a Mac with Apple silicon: the Xcode command line tools, [Homebrew](https://brew.sh) (`brew install cmake ninja
-python git`) and Docker ([OrbStack](https://orbstack.dev) or Docker Desktop) for the Switch build. The scripts build
-with 6 compiler jobs at most (`JOBS=6`) to keep the Mac out of swap.
+python git`; Python 3.14 or later) and Docker ([OrbStack](https://orbstack.dev) or Docker Desktop) for the Switch build. The
+scripts build with 6 compiler jobs at most (`JOBS=6`) to keep the Mac out of swap. They keep their caches beside the
+repository, in `../shader-cache` and `../codegen-cache`.
 
 Once:
 
@@ -195,22 +206,25 @@ git clone https://github.com/KhronosGroup/SPIRV-Cross.git ../SPIRV-Cross && git 
 tools/mac/deko3d_build_tools.sh ../SPIRV-Cross
 ```
 
-DXC 1.8.2407 for macOS: build it with `app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/build-macos.sh v1.8.2407`,
-then put `dxc-macos-universal` as `dxc-bin/bin/arm64/dxc-macos` and `libdxcompiler.dylib` in `dxc-bin/lib/arm64/` (both
-under `app/thirdparty/reblue-XenosRecomp/thirdparty/`).
+DXC 1.8.2407 for macOS: build it with `app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/build-macos.sh v1.8.2407`. It
+makes a folder `outputs` where you run it. Put `outputs/dxc-macos-universal` as `dxc-bin/bin/arm64/dxc-macos` and
+`outputs/libdxcompiler.dylib` in `dxc-bin/lib/arm64/` (both under `app/thirdparty/reblue-XenosRecomp/thirdparty/`).
 
 The game: `mkdir -p app/assets && cp gtav-data/game/default.xex gtav-data/game/default.xexp app/assets/`.
 
-Then, in this order:
+Then, in this order (the first line tells the scripts that no other build of the port waits for its turn on this Mac):
 
 ```bash
-tools/mac/build_app.sh
+export HEAVY_LOCK_HELD=1
+tools/mac/build_host.sh
+tools/mac/codegen.sh
 clang -O2 -c app/src/gtav/xmem_lzx.c -Isdk/thirdparty/libmspack/libmspack/mspack -Iapp/src/gtav -o out/xmem_lzx.o
 clang -O2 -c sdk/thirdparty/crypto/rijndael-alg-fst.c -Isdk/thirdparty/crypto -o out/aes.o
 clang++ -O2 -std=c++20 tools/gtav_shader_dump.cpp out/xmem_lzx.o out/aes.o -Iapp/src/gtav \
   -Isdk/thirdparty/crypto -Isdk/thirdparty/xxHash -o out/gtav_shader_dump
 mkdir -p out/renut_shader_dump
 out/gtav_shader_dump out/renut_image.bin out/renut_shader_dump gtav-data/game/common.rpf gtav-data/update/update.rpf
+tools/mac/build_app.sh
 tools/mac/switch_shaders.sh
 tools/gtav_shader_cache.sh
 BUILD_DIR=$PWD/app/out/switch-lto CONFIGURE_ARGS="$(cat tools/mac/switch_release.args) -DBANJO_PGO=use" \
@@ -219,14 +233,19 @@ BUILD_DIR=$PWD/app/out/switch-lto CONFIGURE_ARGS="$(cat tools/mac/switch_release
 
 | Step | What it does |
 | --- | --- |
-| `build_app.sh` | the code generator, the generated C++ (`app/generated/`), the Mac version of the game, its shader translator and the renderer's own shaders for the Switch |
+| `build_host.sh`, `codegen.sh` | the code generator and the generated C++ (`app/generated/`) |
 | `gtav_shader_dump` | takes the game's 4081 shaders from `common.rpf` and `update.rpf` |
+| `build_app.sh` | the last steps of the generated C++, the Mac version of the game, its shader translator and the renderer's own shaders for the Switch |
 | `switch_shaders.sh` | translates them for the Switch (`app/out/renut_switch`) |
 | `gtav_shader_cache.sh` | compiles the shader variants the game will ask for (`out/sd/switch/gtav-nx/deko3d_shaders.bin`) |
 | `build_switch.sh` | the Switch program with the repository's PGO profile, in Docker |
 
 The result is `app/out/switch-lto/renut.nro` (copy it to the SD card as `gtav-nx.nro`) and
-`out/sd/switch/gtav-nx/deko3d_shaders.bin`. A later build after `git pull` runs the same lines and redoes only what changed. `tools/mac/build_forwarder.sh` makes the HOME menu icon.
+`out/sd/switch/gtav-nx/deko3d_shaders.bin`. `tools/mac/build_forwarder.sh` makes the HOME menu icon.
+
+After a `git pull`, run `tools/mac/deko3d_build_tools.sh ../SPIRV-Cross` again, then the lines from `tools/mac/build_app.sh`
+on: they redo only what changed. If the pull changed `pgo-inplace/`, delete `app/out/switch-lto` first, because the build
+does not notice a new profile by itself.
 
 ## Pack the archives by hand
 
