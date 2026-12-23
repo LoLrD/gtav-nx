@@ -558,7 +558,6 @@ set(RENUT_SOURCES
     src/build_stamp.cpp  # port 193: the build stamp, the first line of every log (cmake/build_stamp.cmake)
     src/renut_branch_thunks.cpp  # port 688: the `b target` thunks tools/branch_thunks.py lists (nothing without its .inc)
     src/katamari_keys.cpp
-    src/gtav/gtav_audio_ahead.cpp
     src/gtav/gtav_audio_cuts.cpp
     src/gtav/gtav_audio_diag.cpp
     src/gtav/gtav_audio_dsp.cpp
@@ -578,14 +577,12 @@ set(RENUT_SOURCES
     src/gtav/gtav_nr_expr.cpp
     src/gtav/gtav_nr_physics.cpp
     src/gtav/gtav_nr_r1.cpp
-    src/gtav/gtav_particles.cpp
     src/gtav/gtav_race.cpp
     src/gtav/gtav_free_lists.cpp
     src/gtav/gtav_render_rates.cpp
     src/gtav/gtav_scene_lists.cpp
     src/gtav/gtav_script_native.cpp
     src/gtav/gtav_traversal_polls.cpp
-    src/gtav/gtav_own_tasks.cpp
     src/gtav/gtav_worker_pool.cpp
     src/gtav/gtav_work_budgets.cpp
     src/gtav/gtav_sound_pool_watch.cpp

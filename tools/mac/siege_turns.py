@@ -9,7 +9,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("run")
 ap.add_argument("key", help="the setting the script switches every second")
 ap.add_argument("--off", default="false", help="its value to compare with")
-ap.add_argument("--show", default="own-tasks", help="the [tag] whose last lines to print")
+ap.add_argument("--show", default="pool-waits", help="the [tag] whose last lines to print")
 a = ap.parse_args()
 
 STAMP = re.compile(r"^\[(\S+ \S+)\]")

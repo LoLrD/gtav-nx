@@ -29,7 +29,6 @@ struct V4 {
 };
 
 inline V LoadV(const uint8_t* p) { return vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(p))); }
-inline void StoreV(uint8_t* p, V v) { vst1q_u8(p, vrev32q_u8(vreinterpretq_u8_f32(v))); }
 inline V Splat(float f) { return vdupq_n_f32(f); }
 inline V SplatBits(uint32_t u) { return vreinterpretq_f32_u32(vdupq_n_u32(u)); }
 inline Mask Bits(V v) { return vreinterpretq_u32_f32(v); }

@@ -343,9 +343,6 @@ class XmaContext {
 
   uint32_t id() { return id_; }
   uint32_t guest_ptr() { return guest_ptr_; }
-  void Touch() const {
-    for (size_t at = 0; at < 256; at += 64) __builtin_prefetch(reinterpret_cast<const uint8_t*>(this) + at);
-  }
   bool is_allocated() { return is_allocated_.load(std::memory_order_acquire); }
   bool is_enabled() { return is_enabled_.load(std::memory_order_acquire); }
   bool is_quiet() const { return quiet_.load(std::memory_order_relaxed); }
