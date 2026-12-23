@@ -577,6 +577,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_nr_expr.cpp
     src/gtav/gtav_nr_physics.cpp
     src/gtav/gtav_nr_r1.cpp
+    src/gtav/gtav_particles.cpp
     src/gtav/gtav_race.cpp
     src/gtav/gtav_free_lists.cpp
     src/gtav/gtav_render_rates.cpp

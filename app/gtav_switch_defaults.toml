@@ -234,6 +234,7 @@ gtav_thread_waited_raise = true
 gtav_thread_main_cores = 5
 gtav_thread_main_priority = 56
 gtav_thread_waited_priority = 57
+gtav_thread_job_priority = 57
 gtav_thread_audio_priority = 57
 gtav_audio_reverb = false
 gtav_audio_kill_reverb_buses = true
