@@ -16,8 +16,10 @@
 #include "renut_engine/gpu/log.h"
 
 REXCVAR_DEFINE_BOOL(gtav_renut_data_targets_1x, true, "GTAV/Renut",
-                    "16_16_16_16_FLOAT colour targets at most a sixteenth of the screen wide stay at the console's "
-                    "size: GTA V's 80x45 tile classes and 32x512 rain particles are data, one texel a tile or particle")
+                    "Colour targets that hold data stay at the console's size: the 16_16_16_16_FLOAT ones at most a "
+                    "sixteenth of the screen wide (GTA V's 80x45 tile classes and 32x512 rain particles, one texel a tile "
+                    "or particle) and the 256x256 ones (its water waves, whose step reads the neighbours 1/256 and 2/256 "
+                    "away from the last one's result, and the ripples of puddles and rain)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_1x, true, "GTAV/Renut",
                     "GTA V's sun shadow cascades (one 640x2560 D24FS8 depth target, four 640x640 cascades one above "
@@ -333,8 +335,10 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
   if (IsPostProcessBuffer(desc, width, height))
     return {};  // the console's
   static const bool data_targets_1x = REXCVAR_GET(gtav_renut_data_targets_1x);
-  if (data_targets_1x && !d3d::IsDepthFormat(desc.Format) && width * 16 <= GuestScreenWidth() &&
-      GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt16_16_16_16_Float)
+  if (data_targets_1x && !d3d::IsDepthFormat(desc.Format) &&
+      ((width == 256 && height == 256) ||
+       (width * 16 <= GuestScreenWidth() &&
+        GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt16_16_16_16_Float)))
     return {};
   // asura-nx (asura_renut_stacked_resolve_alias, textures.cpp): colour-grading LUT targets (e.g. UE3 16x512 tiled
   // stacked-slice resolve target) kept at exact 1x guest texels so the stacked 2D array slice copies align 1:1.
