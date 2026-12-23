@@ -9,11 +9,12 @@ import subprocess
 import sys
 import tempfile
 
+from compilers import HOST, RUN_ENV, STATIC
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import prefetch_ahead as pa  # noqa: E402
 
-CLANG = 'C:/devkitPro/msys2/clang64/bin/clang++.exe'
 TEXT = '''DEFINE_REX_FUNC(sub_82000000) {
 \tPPCRegister r31{};
 \t// mr r31,r3
@@ -136,11 +137,10 @@ int main() {
   return bad != 0;
 }
 ''')
-    env = dict(os.environ, PATH=os.path.dirname(CLANG) + ';' + os.environ['PATH'])
-    r = subprocess.run([CLANG, '-std=c++23', '-O2', '-static', '-I', os.path.join(ROOT, 'sdk', 'include'), os.path.join(tmp, 'f.cpp'), '-o', os.path.join(tmp, 'f.exe')], capture_output=True, text=True, env=env)
+    r = subprocess.run([HOST, '-std=c++23', '-O2', *STATIC, '-I', os.path.join(ROOT, 'sdk', 'include'), os.path.join(tmp, 'f.cpp'), '-o', os.path.join(tmp, 'f.exe')], capture_output=True, text=True, env=RUN_ENV)
     check('the table compiles with rex/trail.h', r.returncode == 0 or print(r.stderr[:2000]))
     if not r.returncode:
-        r = subprocess.run([os.path.join(tmp, 'f.exe')], capture_output=True, text=True, env=env)
+        r = subprocess.run([os.path.join(tmp, 'f.exe')], capture_output=True, text=True, env=RUN_ENV)
         check('a statement\'s entry is the follower\'s, and its lines are the object\'s places', r.returncode == 0)
 F = pa.one(TEXT, rules('8200000C trail\n'), set(), False).split('\n')
 check('a trail at a float', F[F.index('\tf0.f64 = double(REX_LOAD_D_F32(r9.u32, 0));') - 1] == '\tREX_PF_TRAIL(r9.u32 + 0, 0x8200000Cu, 0);')
@@ -396,21 +396,28 @@ GUEST = '''
 static uint8_t* GuestSpace();
 '''
 with tempfile.TemporaryDirectory() as d:
-    src = (TEST % '').replace('#include <sys/mman.h>\n', '#define WIN32_LEAN_AND_MEAN\n#define NOMINMAX\n#include <windows.h>\n')
+    src = TEST % ''
+    if os.name == 'nt':
+        src = src.replace('#include <sys/mman.h>\n', '#define WIN32_LEAN_AND_MEAN\n#define NOMINMAX\n#include <windows.h>\n')
     head, tail = src.split('int main()')
     guest = '''static uint8_t* GuestSpace() {
   uint8_t* b = (uint8_t*)VirtualAlloc(nullptr, 0x100000000ull, MEM_RESERVE, PAGE_NOACCESS);
   if (!b || !VirtualAlloc(b + 0xA0000000ull, 0x1000, MEM_COMMIT, PAGE_READWRITE) || !VirtualAlloc(b + 0x40000000ull, 0x1000, MEM_COMMIT, PAGE_READWRITE)) std::exit(9);
   return b;
 }
+''' if os.name == 'nt' else '''static uint8_t* GuestSpace() {
+  uint8_t* b = (uint8_t*)mmap(nullptr, 0x100000000ull, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (b == MAP_FAILED || mprotect(b + 0xA0000000ull, 0x1000, PROT_READ | PROT_WRITE) || mprotect(b + 0x40000000ull, 0x1000, PROT_READ | PROT_WRITE)) std::exit(9);
+  return b;
+}
 '''
     open(os.path.join(d, 't.cpp'), 'w').write('#include <cstdlib>\n' + head + guest + CODE.replace('\\\\n', '\\n') + 'int main()' + tail)
-    r = subprocess.run([CLANG, '-std=c++23', '-O2', '-Wno-builtin-macro-redefined', os.path.join(d, 't.cpp'), '-o', os.path.join(d, 't.exe')], capture_output=True, text=True)
+    r = subprocess.run([HOST, '-std=c++23', '-O2', '-Wno-builtin-macro-redefined', os.path.join(d, 't.cpp'), '-o', os.path.join(d, 't.exe')], capture_output=True, text=True)
     if r.returncode:
         print(r.stderr[:3000])
     check('the macros compile', r.returncode == 0)
     if r.returncode == 0:
-        r = subprocess.run([os.path.join(d, 't.exe')], capture_output=True, text=True, env=dict(os.environ, PATH=os.path.dirname(CLANG) + ';' + os.environ['PATH']))
+        r = subprocess.run([os.path.join(d, 't.exe')], capture_output=True, text=True, env=RUN_ENV)
         print(r.stdout, end='')
         check('no fault, every case as expected', r.returncode == 0)
 print('FAIL: ' + ', '.join(bad) if bad else 'PASS')

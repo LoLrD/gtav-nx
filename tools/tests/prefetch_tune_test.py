@@ -2,7 +2,7 @@
 """tools/miss_replay.cpp and tools/prefetch_tune.py (game-code idea 206): a made-up trace, a list whose nodes lie 1,840 bytes
 apart and an array of pointers to nodes that lie anywhere and point on to other cold places. The replay has to put the right
 price on each kind of rule; the tuner has to find them by itself, the numbers too, and none where nothing can be won.
-  python tools/tests/prefetch_tune_test.py      (devkitPro's clang++)"""
+  python tools/tests/prefetch_tune_test.py      (a host C++ compiler)"""
 import os
 import random
 import struct
@@ -11,11 +11,12 @@ import sys
 import tempfile
 import time
 
+from compilers import HOST, RUN_ENV, STATIC
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import prefetch_ahead as pa  # noqa: E402
 
-CLANG = 'C:/devkitPro/msys2/clang64/bin/clang++.exe'
 CODE = r'''DEFINE_REX_FUNC(sub_82000000) {
 	// lwz r31,1500(r31)
 	r31.u64 = REX_LOAD_D_U32(r31.u32, 1500);
@@ -111,10 +112,10 @@ def trace(path, seed):
 
 
 with tempfile.TemporaryDirectory(prefix='a b') as d:
-    env = dict(os.environ, PATH=os.path.dirname(CLANG) + ';' + os.environ['PATH'])
     exe = os.path.join(d, 'miss_replay.exe')
-    r = subprocess.run([CLANG, '-std=c++23', '-O2', '-static', '-I' + os.path.join(ROOT, 'app', 'src'), os.path.join(ROOT, 'tools', 'miss_replay.cpp'), '-o', exe],
-                       capture_output=True, text=True, env=env)
+    r = subprocess.run([HOST, '-std=c++23', '-O2', *STATIC, '-I' + os.path.join(ROOT, 'app', 'src'), '-I' + os.path.join(ROOT, 'sdk', 'include'),
+                        os.path.join(ROOT, 'tools', 'miss_replay.cpp'), '-o', exe],
+                       capture_output=True, text=True, env=RUN_ENV)
     if r.returncode:
         print(r.stderr[:3000])
         sys.exit('miss_replay does not compile')

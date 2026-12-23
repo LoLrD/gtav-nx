@@ -2,7 +2,7 @@
 """pgr4-nx (2026-12-13): the two things tools/prefetch_tune.py learned on Project Gotham Racing 4, on a made-up trace: an array of
 words that are no pointers until a base is added ("rel"; tools/prefetch_ahead.py, relative()), and a wait whose address an
 earlier access in another function tells at a fixed distance (--earlier; tools/miss_replay.cpp, "mine").
-  python tools/tests/prefetch_rel_earlier_test.py      (devkitPro's clang++)"""
+  python tools/tests/prefetch_rel_earlier_test.py      (a host C++ compiler)"""
 import os
 import random
 import re
@@ -11,11 +11,12 @@ import subprocess
 import sys
 import tempfile
 
+from compilers import HOST, RUN_ENV, STATIC
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import prefetch_ahead as pa  # noqa: E402
 
-CLANG = 'C:/devkitPro/msys2/clang64/bin/clang++.exe'
 CODE = r'''DEFINE_REX_FUNC(sub_82001000) {
 	// lwz r11,20(r29)
 	r11.u64 = REX_LOAD_D_U32(r29.u32, 20);
@@ -76,10 +77,10 @@ def trace(path, seed):
 
 
 with tempfile.TemporaryDirectory() as d:
-    env = dict(os.environ, PATH=os.path.dirname(CLANG) + ';' + os.environ['PATH'])
     exe = os.path.join(d, 'miss_replay.exe')
-    r = subprocess.run([CLANG, '-std=c++23', '-O2', '-static', '-I' + os.path.join(ROOT, 'app', 'src'), os.path.join(ROOT, 'tools', 'miss_replay.cpp'), '-o', exe],
-                       capture_output=True, text=True, env=env)
+    r = subprocess.run([HOST, '-std=c++23', '-O2', *STATIC, '-I' + os.path.join(ROOT, 'app', 'src'), '-I' + os.path.join(ROOT, 'sdk', 'include'),
+                        os.path.join(ROOT, 'tools', 'miss_replay.cpp'), '-o', exe],
+                       capture_output=True, text=True, env=RUN_ENV)
     if r.returncode:
         print(r.stderr[:3000])
         sys.exit('miss_replay does not compile')

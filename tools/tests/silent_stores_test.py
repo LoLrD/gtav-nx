@@ -9,11 +9,12 @@ import subprocess
 import sys
 import tempfile
 
+from compilers import HOST, RUN_ENV
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import silent_stores as ss  # noqa: E402
 
-CLANG = 'C:/devkitPro/msys2/clang64/bin/clang++.exe'
 bad = []
 
 
@@ -84,7 +85,7 @@ static long g_stores = 0;
 #define REX_STORE_D_U32(r, d, y) REX_STORE_U32((r) + (d), y)
 #define REX_STORE_D_U64(r, d, y) REX_STORE_U64((r) + (d), y)
 ''' + ss.MACROS + '''
-union R { u64 u64; u32 u32; u16 u16; u8 u8; };
+union R { uint64_t u64; uint32_t u32; uint16_t u16; uint8_t u8; };
 template <int W> static bool One(std::mt19937_64& g) {
   alignas(16) u8 a[64], b[64];
   for (auto& x : a) x = u8(g()) & u8((g() & 1) ? 0xFF : 0);
@@ -118,11 +119,10 @@ int main() {
 '''
 with tempfile.TemporaryDirectory() as d:
     open(os.path.join(d, 't.cpp'), 'w').write(CODE)
-    env = dict(os.environ, PATH=os.path.dirname(CLANG) + ';' + os.environ['PATH'])
-    r = subprocess.run([CLANG, '-std=c++23', '-O2', '-fno-strict-aliasing', os.path.join(d, 't.cpp'), '-o', os.path.join(d, 't.exe')], capture_output=True, text=True, env=env)
+    r = subprocess.run([HOST, '-std=c++23', '-O2', '-fno-strict-aliasing', os.path.join(d, 't.cpp'), '-o', os.path.join(d, 't.exe')], capture_output=True, text=True, env=RUN_ENV)
     check('the macros compile', r.returncode == 0, r.stderr[:1500])
     if r.returncode == 0:
-        r = subprocess.run([os.path.join(d, 't.exe')], capture_output=True, text=True, env=env)
+        r = subprocess.run([os.path.join(d, 't.exe')], capture_output=True, text=True, env=RUN_ENV)
         print('    ' + r.stdout.strip())
         check('the same memory, and no store that changes nothing', r.returncode == 0)
 print('FAIL: ' + ', '.join(bad) if bad else 'PASS')
