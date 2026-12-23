@@ -88,12 +88,13 @@ static std::atomic<int> g_frame_cap_live{-1};
 void BlurSetFrameCapLive(int fps) {
   g_frame_cap_live.store(fps == -2 ? -2 : fps < 0 ? 0 : fps, std::memory_order_relaxed);
 }
-int BlurFrameCapNow() {
+int BlurFrameCapAsked() {
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);
-  if (live >= 0)
-    return live;
-  const int setting = live == -2 ? -1 : FrameCapSetting();
-  return setting < 0 ? g_game_interval_fps.load(std::memory_order_relaxed) : setting;
+  return live >= 0 ? live : live == -2 ? -1 : FrameCapSetting();
+}
+int BlurFrameCapNow() {
+  const int asked = BlurFrameCapAsked();
+  return asked < 0 ? g_game_interval_fps.load(std::memory_order_relaxed) : asked;
 }
 
 // Port 742 (blacklight_reswitch; renut_lsfg_low_latency): the rate LSFG holds the game to (30, 25 or 20; 0: none), from

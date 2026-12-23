@@ -40,6 +40,8 @@ REXCVAR_DECLARE(bool, renut_lsfg_performance);
 REXCVAR_DECLARE(int32_t, renut_lsfg_flow);
 #endif
 
+int BlurFrameCapAsked();
+
 namespace gtav::settings {
 
 namespace {
@@ -94,6 +96,11 @@ void ApplyFrameGeneration() {
   REXCVAR_SET(renut_lsfg_flow, mode == 2 ? 2 : 4);
   REXCVAR_SET(renut_lsfg_mode, mode > 0 ? 1 : 0);
 #endif
+}
+
+bool CapWithin30() {
+  const int cap = BlurFrameCapAsked();
+  return cap < 0 || (cap > 0 && cap <= 30);
 }
 
 void Load() {
