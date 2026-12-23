@@ -160,6 +160,22 @@ unchanged() {
   return 1
 }
 
+configure() {
+  local source="$1" build="$2" sig
+  shift 2
+  sig="$({
+    printf '%s\n' "$source" "$@"
+    find app sdk tools/switch \( -path app/out -o -path app/generated -o -path sdk/out \) -prune -o \
+      -type f \( -name CMakeLists.txt -o -name '*.cmake' \) -print | sort | xargs cat
+  } | signature)"
+  if [ -f "$build/build.ninja" ] && [ "$(cat "$build/configure.sig" 2> /dev/null)" = "$sig" ]; then
+    return 0
+  fi
+  rm -f "$build/CMakeCache.txt" "$build/configure.sig"
+  cmake -S "$source" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release "$@"
+  echo "$sig" > "$build/configure.sig"
+}
+
 unpack() {
   "$PY" tools/docker/game_folder.py unpack /data "$DATA"
   "$PY" tools/check_game_data.py "$DATA"
@@ -171,25 +187,17 @@ tools() {
   for name in default.xex default.xexp; do
     cmp -s "$DATA/game/$name" "app/assets/$name" || cp "$DATA/game/$name" app/assets/
   done
-  if [ ! -f "$OUT/host/build.ninja" ]; then
-    cmake -S sdk -B "$OUT/host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DREXGLUE_ENABLE_TRACY=OFF \
-      -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-  fi
+  configure sdk "$OUT/host" -DREXGLUE_ENABLE_TRACY=OFF -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
   cmake --build "$OUT/host" --target rexglue -j "$JOBS"
   local dxc=app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin
   mkdir -p "$dxc/bin/$ARCH" "$dxc/lib/$ARCH"
   cp /opt/dxc/bin/dxc-linux "$dxc/bin/$ARCH/"
   cp -P /opt/dxc/lib/libdxcompiler.so* "$dxc/lib/$ARCH/"
-  if [ ! -f "$OUT/xenos_recomp/build/build.ninja" ]; then
-    cmake -S app/thirdparty/reblue-XenosRecomp -B "$OUT/xenos_recomp/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DXENOS_RECOMP_RENUT=ON -DXENOS_RECOMP_DXIL=OFF \
-      "-DCMAKE_BUILD_RPATH=$ROOT/$dxc/lib/$ARCH"
-  fi
+  configure app/thirdparty/reblue-XenosRecomp "$OUT/xenos_recomp/build" -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++ -DXENOS_RECOMP_RENUT=ON -DXENOS_RECOMP_DXIL=OFF "-DCMAKE_BUILD_RPATH=$ROOT/$dxc/lib/$ARCH"
   cmake --build "$OUT/xenos_recomp/build" --target XenosRecomp -j "$JOBS"
-  if [ ! -f out/deko3d_tools/uam-build/build.ninja ]; then
-    cmake -S app/thirdparty/uam -B out/deko3d_tools/uam-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-  fi
+  configure app/thirdparty/uam out/deko3d_tools/uam-build -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5
   ninja -C out/deko3d_tools/uam-build -j "$JOBS" uam_tool
   mkdir -p out/deko3d_tools/spirv-cross-build
   cp /usr/local/bin/spirv-cross out/deko3d_tools/spirv-cross-build/spirv-cross
@@ -244,15 +252,13 @@ nro() {
   local build="$NRO_BUILD" name=gtav-nx.nro link=4
   [ "$PGO" != generate ] || name=gtav-nx-pgo-train.nro
   [ "$JOBS" -ge 4 ] || link="$JOBS"
-  if [ ! -f "$build/build.ninja" ] || ! grep -qx "BANJO_SWITCH_LTO_JOBS:STRING=$link" "$build/CMakeCache.txt"; then
-    cmake -S app -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" -DDEVKITPRO=/opt/devkitpro \
-      -DREXSDK_DIR="$ROOT/sdk" -DPYTHON_EXECUTABLE="$PY" -DPython3_EXECUTABLE="$PY" \
-      -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
-      -DBANJO_DEKO3D_SPIRV_CROSS="$ROOT/out/deko3d_tools/spirv-cross-build/spirv-cross" \
-      -DBANJO_DEKO3D_UAM="$ROOT/out/deko3d_tools/uam-build/uam" \
-      $(cat tools/mac/switch_release.args) -DBANJO_SWITCH_LTO_JOBS="$link" -DBANJO_PGO="$PGO"
-  fi
+  configure app "$build" \
+    -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" -DDEVKITPRO=/opt/devkitpro \
+    -DREXSDK_DIR="$ROOT/sdk" -DPYTHON_EXECUTABLE="$PY" -DPython3_EXECUTABLE="$PY" \
+    -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
+    -DBANJO_DEKO3D_SPIRV_CROSS="$ROOT/out/deko3d_tools/spirv-cross-build/spirv-cross" \
+    -DBANJO_DEKO3D_UAM="$ROOT/out/deko3d_tools/uam-build/uam" \
+    $(cat tools/mac/switch_release.args) -DBANJO_SWITCH_LTO_JOBS="$link" -DBANJO_PGO="$PGO"
   cmake --build "$build" -j "$JOBS"
   mkdir -p "$SD"
   cp "$build/renut.nro" "$SD/$name"

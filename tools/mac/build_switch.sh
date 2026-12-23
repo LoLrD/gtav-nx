@@ -42,14 +42,15 @@ fi
 
 docker run --rm -v "$ROOT:$CONT_ROOT" ${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} -w "$CONT_ROOT" -e ROOT="$CONT_ROOT" -e BUILD="$CONT_BUILD" -e JOBS="$JOBS" \
   -e HOST_SHADERS="$CONT_HOST_SHADERS" -e CONFIGURE_ARGS="$CONFIGURE_ARGS" -e LTO_JOBS="$LTO_JOBS" -e OBJECTS_ONLY="${OBJECTS_ONLY:-0}" "$IMAGE" bash -euo pipefail -c '
+    if [ -n "$CONFIGURE_ARGS" ] && [ "$(cat "$BUILD/configure.args" 2> /dev/null)" != "$CONFIGURE_ARGS" ]; then
+      rm -f "$BUILD/CMakeCache.txt"
+    fi
     if [ ! -f "$BUILD/CMakeCache.txt" ]; then
       cmake -S app -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" -DDEVKITPRO=/opt/devkitpro \
         -DREXSDK_DIR="$ROOT/sdk" -DPYTHON_EXECUTABLE=/usr/bin/python3 -DPython3_EXECUTABLE=/usr/bin/python3 \
         -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator -DBANJO_PREBUILT_HOST_SHADERS="$HOST_SHADERS" \
         $CONFIGURE_ARGS
-    elif [ -n "$CONFIGURE_ARGS" ] && [ "$(cat "$BUILD/configure.args" 2> /dev/null)" != "$CONFIGURE_ARGS" ]; then
-      cmake $CONFIGURE_ARGS "$BUILD"
     fi
     if [ -n "$CONFIGURE_ARGS" ]; then printf "%s\n" "$CONFIGURE_ARGS" > "$BUILD/configure.args"; fi
     if ! grep -qx "BANJO_SWITCH_LTO_JOBS:STRING=$LTO_JOBS" "$BUILD/CMakeCache.txt"; then
