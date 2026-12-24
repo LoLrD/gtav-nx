@@ -46,6 +46,14 @@
  *                      offset of the Opus packet table (u16 size each, then the packets back to back, 20 ms each),
  *                      u64 0
  *   then the stored bytes and every table and Opus packet, wherever the offsets say
+ *
+ * Version 2, an overlay: NAME.xmop holds only what differs, and the rest is read from the plain NAME beside it, so it
+ * carries none of NAME's own bytes and is added by copying it next to NAME:
+ *   header, 80 bytes:  as above with version 2, then u64 size of the plain NAME, u64 FNV-1a (64 bits) of the plain
+ *                      NAME's first 65536 bytes (all of it when shorter): the file it was made for
+ *   segment kind 3:    bytes of the plain NAME, u64 source: their offset in it
+ * It answers for NAME only while that plain NAME is there; beside another one, or alone, it is left out.
+ *
  * A sound's packets are its WEM's data chunk: packet count x 2048 bytes from the data chunk's first byte (Wwise's XMA2
  * WEMs are single-stream, 2048-byte packets). The tag's packet index counts from the sound's first packet.
  *
@@ -82,6 +90,9 @@ bool HasXmopSuffix(std::string_view name);
 // The size of the file a NAME.xmo / NAME.xmop stands for (its header only), or false.
 bool ReadXmoSize(const std::filesystem::path& path, uint64_t* out_size);
 bool ReadXmopSize(const std::filesystem::path& path, uint64_t* out_size);
+// Whether NAME.xmop[.lz4b] is an overlay (version 2), and whether it is one made for this plain NAME.
+bool IsXmopOverlay(const std::filesystem::path& path);
+bool XmopOverlayFits(const std::filesystem::path& path, const std::filesystem::path& plain);
 // The file NAME, synthesized from NAME.xmo / NAME.xmop (`packed`, read only); null when it is not valid.
 std::unique_ptr<FileHandle> OpenXmo(std::unique_ptr<FileHandle> packed);
 std::unique_ptr<FileHandle> OpenXmop(std::unique_ptr<FileHandle> packed);
