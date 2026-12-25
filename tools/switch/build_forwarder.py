@@ -149,7 +149,7 @@ def npdm_config(title_id, name):
         "application_type": 1,
         "min_kernel_version": 0x30,
         "handle_table_size": 512,
-        "debug_flags": (False, False, True),
+        "debug_flags": (False, True, False),
         "map_regions": [(1, True)],
     }
 
