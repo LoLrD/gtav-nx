@@ -1,5 +1,6 @@
 #include "gtav_hud_scale.h"
 
+#include "gtav_script_vm.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -142,6 +143,187 @@ float HudScaleT(float scale) { return (scale - 1.0f) / 0.5f; }
 float HelpTextScale() { return 1.0f + 0.30f * HudScaleT(HudScale()); }
 float PhoneScale() { return 1.0f + 0.25f * HudScaleT(HudScale()); }
 float PlayerSwitchScale() { return 1.0f + 0.25f * HudScaleT(HudScale()); }
+float ShopMenuScale() { return 1.0f + 0.25f * HudScaleT(HudScale()); }
+
+struct ShopProfile {
+  uint32_t hash;
+  uint32_t menu_start;
+  uint32_t menu_end;
+  uint32_t draw_rect_pc;
+  uint32_t end_text_pcs[3];
+  uint32_t set_text6_pcs[3];
+  uint32_t set_text6_callers[4];
+  uint32_t set_text1_pcs[2];
+  uint32_t set_text1_callers[2];
+  uint32_t set_text0_pcs[2];
+  uint32_t set_text0_callers[3];
+  uint32_t stat_end_text_start;
+  uint32_t stat_end_text_end;
+  uint32_t stat_set_text6_start;
+  uint32_t stat_set_text6_end;
+  uint32_t stat_rect_callers[3];
+  uint32_t intro_start;
+  uint32_t intro_end;
+  uint32_t intro_end_text;
+};
+
+constexpr ShopProfile kShopProfiles[] = {
+    {
+        0xF8A3166Bu,  // clothes_shop_sp
+        0x3B61Eu, 0x3DDB2u, 0x3E929u,
+        {0x3DE44u, 0x3DE60u, 0x3E858u},
+        {0x3DFFFu, 0x3E013u, 0x3E026u},
+        {0x3C618u, 0x3CDDFu, 0x3D694u, 0x3D8FAu},
+        {0x3E7FBu, 0x3E81Fu},
+        {0x3BDB7u, 0x3C228u},
+        {0x3E8BEu, 0x3E8E4u},
+        {0x3B7ACu, 0x3B909u, 0x3E883u},
+        0u, 0u, 0u, 0u, {0u, 0u, 0u},
+        0x89716u, 0x898F4u, 0x8984Du,
+    },
+    {
+        0x1DC6B680u,  // carmod_shop
+        0x5CF1Eu, 0x5F6B1u, 0x5CE2Eu,
+        {0x5F743u, 0x5F75Fu, 0x5FD36u},
+        {0x5CB38u, 0x5CB4Cu, 0x5CB5Fu},
+        {0x5DF17u, 0x5E6DEu, 0x5EF93u, 0x5F1F9u},
+        {0x5FCD9u, 0x5FCFDu},
+        {0x5D6B7u, 0x5DB27u},
+        {0x5FD9Cu, 0x5FDC2u},
+        {0x5D0ACu, 0x5D209u, 0x5FD61u},
+        0x5C159u, 0x5C1CEu, 0x5C146u, 0x5C1BBu,
+        {0x5C118u, 0x5C992u, 0x5C9B0u},
+        0x93ABFu, 0x93C9Du, 0x93BF6u,
+    },
+    {
+        0x1BEB0BF6u,  // gunclub_shop
+        0x12069u, 0x147FCu, 0x11F79u,
+        {0x1488Eu, 0x148AAu, 0x14E80u},
+        {0x11C83u, 0x11C97u, 0x11CAAu},
+        {0x13060u, 0x13827u, 0x140DEu, 0x14344u},
+        {0x14E23u, 0x14E47u},
+        {0x12802u, 0x12C71u},
+        {0x14EE6u, 0x14F0Cu},
+        {0x121F7u, 0x12354u, 0x14EABu},
+        0x11442u, 0x114B7u, 0x1142Fu, 0x114A4u,
+        {0x11401u, 0x11ADDu, 0x11AFBu},
+        0x5CF07u, 0x5D0E5u, 0x5D03Eu,
+    },
+    {
+        0xB7895F57u,  // hairdo_shop_sp
+        0x22452u, 0x24BE6u, 0x2575Cu,
+        {0x24C78u, 0x24C94u, 0x2568Bu},
+        {0x24E33u, 0x24E47u, 0x24E5Au},
+        {0x23449u, 0x23C10u, 0x244C8u, 0x2472Eu},
+        {0x2562Eu, 0x25652u},
+        {0x22BEBu, 0x2305Au},
+        {0x256F1u, 0x25717u},
+        {0x225E0u, 0x2273Du, 0x256B6u},
+        0u, 0u, 0u, 0u, {0u, 0u, 0u},
+        0x44EDDu, 0x450BBu, 0x45014u,
+    },
+    {
+        0xC0D26565u,  // tattoo_shop
+        0x317D5u, 0x33F68u, 0x34AE1u,
+        {0x33FFAu, 0x34018u, 0x34A10u},
+        {0x341B7u, 0x341CBu, 0x341DEu},
+        {0x327CEu, 0x32F95u, 0x3384Au, 0x33AB0u},
+        {0x349B3u, 0x349D7u},
+        {0x31F6Eu, 0x323DEu},
+        {0x34A76u, 0x34A9Cu},
+        {0x31963u, 0x31AC0u, 0x34A3Bu},
+        0u, 0u, 0u, 0u, {0u, 0u, 0u},
+        0x62A76u, 0x62C57u, 0x62BAFu,
+    },
+    {
+        0x80925960u,  // wardrobe_sp
+        0x33EA3u, 0x36638u, 0x3723Bu,
+        {0x366CAu, 0x366E6u, 0x3716Au},
+        {0x36885u, 0x36899u, 0x368ACu},
+        {0x34E9Eu, 0x35665u, 0x35F1Au, 0x36180u},
+        {0x3710Du, 0x37131u},
+        {0x3463Eu, 0x34AAEu},
+        {0x371D0u, 0x371F6u},
+        {0x34033u, 0x34190u, 0x37195u},
+        0u, 0u, 0u, 0u, {0u, 0u, 0u},
+        0u, 0u, 0u,
+    },
+};
+
+const ShopProfile* FindShopProfile(uint32_t hash) {
+  for (const auto& p : kShopProfiles) {
+    if (p.hash == hash) return &p;
+  }
+  return nullptr;
+}
+
+enum class ShopDrawSpace : uint8_t {
+  kNone = 0,
+  kMenu,
+  kStatPanel,
+  kIntro,
+};
+
+ShopDrawSpace ClassifyShopDraw(const ShopProfile& p, ShopDrawNative draw, uint32_t pc, const uint8_t* fp,
+                               const uint8_t* args) {
+  const auto caller = [&](uint32_t params) {
+    if (args - fp < 4 * (params + 2)) return 0u;
+    return guest::Get(fp + 4 * params) - 4;
+  };
+  const auto in_menu = [&](uint32_t at) { return at >= p.menu_start && at <= p.menu_end; };
+  const auto in_intro = [&](uint32_t at) { return p.intro_start && at >= p.intro_start && at <= p.intro_end; };
+  switch (draw) {
+    case ShopDrawNative::kDrawSprite:
+      if (in_menu(pc)) return ShopDrawSpace::kMenu;
+      return in_intro(pc) ? ShopDrawSpace::kIntro : ShopDrawSpace::kNone;
+    case ShopDrawNative::kDrawRect: {
+      if (pc != p.draw_rect_pc) return ShopDrawSpace::kNone;
+      const uint32_t at = caller(8);
+      if (in_menu(at)) return ShopDrawSpace::kMenu;
+      if (in_intro(at)) return ShopDrawSpace::kIntro;
+      for (uint32_t r : p.stat_rect_callers) {
+        if (r && at == r) return ShopDrawSpace::kStatPanel;
+      }
+      return ShopDrawSpace::kNone;
+    }
+    case ShopDrawNative::kEndText:
+      if (in_menu(pc) || pc == p.end_text_pcs[0] || pc == p.end_text_pcs[1] || pc == p.end_text_pcs[2]) {
+        return ShopDrawSpace::kMenu;
+      }
+      if (p.intro_end_text && pc == p.intro_end_text) return ShopDrawSpace::kIntro;
+      if (p.stat_end_text_start && pc >= p.stat_end_text_start && pc <= p.stat_end_text_end) {
+        return ShopDrawSpace::kStatPanel;
+      }
+      return ShopDrawSpace::kNone;
+    case ShopDrawNative::kSetTextScale:
+    case ShopDrawNative::kSetTextWrap:
+      if (in_intro(pc) && pc < p.intro_end_text) return ShopDrawSpace::kIntro;
+      if (pc == p.set_text6_pcs[0] || pc == p.set_text6_pcs[1] || pc == p.set_text6_pcs[2]) {
+        const uint32_t at = caller(6);
+        for (uint32_t c : p.set_text6_callers) {
+          if (at == c) return ShopDrawSpace::kMenu;
+        }
+        if (p.stat_set_text6_start && at >= p.stat_set_text6_start && at <= p.stat_set_text6_end) {
+          return ShopDrawSpace::kStatPanel;
+        }
+        return ShopDrawSpace::kNone;
+      }
+      if (pc == p.set_text1_pcs[0] || pc == p.set_text1_pcs[1]) {
+        const uint32_t at = caller(1);
+        return (at == p.set_text1_callers[0] || at == p.set_text1_callers[1]) ? ShopDrawSpace::kMenu
+                                                                               : ShopDrawSpace::kNone;
+      }
+      if (pc == p.set_text0_pcs[0] || pc == p.set_text0_pcs[1]) {
+        const uint32_t at = caller(0);
+        const bool ok = at == p.set_text0_callers[0] || at == p.set_text0_callers[1] ||
+                        (at == p.set_text0_callers[2] && draw == ShopDrawNative::kSetTextWrap);
+        return ok ? ShopDrawSpace::kMenu : ShopDrawSpace::kNone;
+      }
+      return ShopDrawSpace::kNone;
+    default:
+      return ShopDrawSpace::kNone;
+  }
+}
 
 void ApplyRadarScaleLocked(uint8_t* base, float scale) {
   if (!g_minimap_ready) return;
@@ -430,6 +612,53 @@ void UpdateHudMovieScales(PPCContext& ctx, uint8_t* base) {
 }
 
 }  // namespace
+
+void ScaleScriptNativeCall(PPCContext& ctx, uint8_t* base, uint32_t program_hash, ShopDrawNative draw, uint32_t pc,
+                           const uint8_t* fp, uint8_t* args) {
+  const ShopProfile* shop = FindShopProfile(program_hash);
+  if (!shop) return;
+  const ShopDrawSpace space = ClassifyShopDraw(*shop, draw, pc, fp, args);
+  if (space == ShopDrawSpace::kNone) return;
+  const float scale = ShopMenuScale();
+  if (scale == 1.0f) return;
+
+  const auto read = [&](uint32_t i) { return vm::AsFloat(guest::Get(args + 4 * i)); };
+  const auto write = [&](uint32_t i, float value) { guest::Put(args + 4 * i, vm::AsBits(value)); };
+  if (draw == ShopDrawNative::kSetTextScale) {
+    if (read(0) != 0.0f) write(0, read(0) * scale);
+    write(1, read(1) * scale);
+    return;
+  }
+  if (draw == ShopDrawNative::kSetTextWrap && read(0) == 0.0f && read(1) == 1.0f) return;
+
+  const uint32_t first = draw == ShopDrawNative::kDrawSprite ? 2 : 0;
+  const float x = read(first), y = read(first + 1);
+  if (draw == ShopDrawNative::kEndText && pc == shop->end_text_pcs[2]) {
+    write(0, 0.0f);
+    write(1, 0.35f * scale);
+    PPCContext font_ctx = ctx;
+    guest::CallGuest(font_ctx, base, kShopSetTextScale);
+  }
+  if (space == ShopDrawSpace::kIntro) {
+    write(first, x * scale);
+    write(first + 1, y * scale);
+  } else if (space == ShopDrawSpace::kStatPanel) {
+    write(first, x * scale);
+    if (draw == ShopDrawNative::kSetTextWrap) {
+      write(first + 1, y * scale);
+    } else {
+      write(first + 1, y * scale + 0.90f * (scale - 1.0f));
+    }
+  } else {
+    const auto position = [&](float v) { return 0.05f + (v - 0.05f) * scale; };
+    write(first, position(x));
+    write(first + 1, position(y));
+  }
+  if (draw == ShopDrawNative::kDrawSprite || draw == ShopDrawNative::kDrawRect) {
+    write(first + 2, read(first + 2) * scale);
+    write(first + 3, read(first + 3) * scale);
+  }
+}
 
 void ApplyHudScale(uint8_t* base) {
   const float scale = HudScale();
