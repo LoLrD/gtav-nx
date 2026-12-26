@@ -153,7 +153,7 @@ constexpr std::array<Label, 40> kLabels = {{
     MakeLabel("GTAVNX_LSFG_1", "Performance", "Performance"),
     MakeLabel("GTAVNX_LSFG_2", "Quality", "Quality"),
     MakeLabel("GTAVNX_RUMBLE_STR", "Rumble strength", "Сила вибрации"),
-    MakeLabel("GTAVNX_RADAR", "Radar size", "Размер радара"),
+    MakeLabel("GTAVNX_RADAR", "HUD size", "Размер интерфейса"),
     MakeLabel("GTAVNX_RADAR_0", "Normal", "Обычный"),
     MakeLabel("GTAVNX_RADAR_1", "Large", "Крупный"),
     MakeLabel("GTAVNX_RADAR_2", "Extra Large", "Очень крупный"),
@@ -499,7 +499,7 @@ void SyncPreferences(uint8_t* base) {
     }
   }
   ShowRows(prefs, cvars);
-  hud::ApplyRadarScale(base);
+  hud::ApplyHudScale(base);
 }
 
 void Configure(const std::filesystem::path& game_root, const std::filesystem::path& update_root,
