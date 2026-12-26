@@ -136,6 +136,9 @@ The script names most problems itself. A few need more words:
   `JOBS=2 ./build.sh "/path/to/my game files"`. PowerShell: `$env:JOBS = 2`, then the usual command.
 - **A step failed**: the end of its log is on the screen, the whole log is in `out/logs/`. Run the command again; if it fails
   at the same place, [open an issue](https://github.com/LoLrD/gtav-nx/issues/new) with the last lines of that log.
+- **"XEX patch signature hash doesn't match"** means the patch and executable do not match. For disc images, run the
+  build again to refresh the cached pair. For an unpacked game, use `default.xex` from the Play disc (disc 2) and
+  `disc002/default.xexp` from Title Update 27. Both discs' patches have the same size.
 - **"is not GTA V's TU 27 image"** in a log: `default.xex` or `default.xexp` is not the right one.
 - **The Switch shows "A game file is missing", "was not copied whole" or "not the update.rpf of Title Update 27"**: copy the
   file it names to the SD card again and eject the card before you take it out.
@@ -161,7 +164,8 @@ gtav-data/
 - **user/...**: extract the Install disc image the same way and copy its four `545408A70000000N` folders into
   `gtav-data/user/0000000000000000/545408A7/00000002/`.
 - **Title Update 27**: extract the package (any Xbox 360 package tool, or `python3 tools/stfs_extract.py
-  tu00000009_00000000 tu27`), then copy `default.xexp` into `gtav-data/game/` and `update.rpf` into `gtav-data/update/`.
+  tu00000009_00000000 tu27`). Open `tu27/disc002/` for the Play disc, or `tu27/` if the files are at the root.
+  Copy `default.xexp` into `gtav-data/game/` and `update.rpf` into `gtav-data/update/`.
 
 `python3 tools/check_game_data.py gtav-data` checks the folder in a second: every file is there and `update.rpf` is the one
 from Title Update 27 (56,389,632 bytes), byte for byte. The game accepts no other.
