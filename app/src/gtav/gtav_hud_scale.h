@@ -4,6 +4,6 @@
 
 namespace gtav::hud {
 
-void ApplyRadarScale(uint8_t* base);
+void ApplyHudScale(uint8_t* base);
 
 }  // namespace gtav::hud
