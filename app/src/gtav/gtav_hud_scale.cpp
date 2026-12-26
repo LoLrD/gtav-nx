@@ -21,6 +21,8 @@
 #endif
 
 REX_EXTERN(sub_822A57B8);
+REX_EXTERN(sub_82280D90);
+REX_EXTERN(sub_83703560);
 
 REXCVAR_DEFINE_DOUBLE(gtav_radar_scale, 1.0, "GTAV",
                       "HUD size (1.0 = normal, 1.25 = large, 1.5 = extra large). Scales the radar, feed, "
@@ -88,6 +90,8 @@ float g_orig_feed_size_y = 0.0f;
 
 std::mutex g_subtitle_mutex;
 uint32_t g_subtitle_guest_buf = 0;
+uint32_t g_gfx_scratch_buf = 0;
+float g_applied_clip_scale = 0.0f;
 
 uint32_t Be32(const uint8_t* p) {
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
@@ -113,6 +117,12 @@ void StoreBeFloat(uint8_t* p, float v) {
   StoreBe32(p, bits);
 }
 
+void StoreBeDouble(uint8_t* p, double v) {
+  uint64_t bits = 0;
+  std::memcpy(&bits, &v, sizeof(bits));
+  StoreBe32(p + 0, uint32_t(bits >> 32));
+  StoreBe32(p + 4, uint32_t(bits));
+}
 
 bool ConsoleDocked() {
 #if REX_PLATFORM_SWITCH
@@ -129,6 +139,7 @@ float HudScale() {
 }
 
 float HudScaleT(float scale) { return (scale - 1.0f) / 0.5f; }
+float HelpTextScale() { return 1.0f + 0.30f * HudScaleT(HudScale()); }
 float PhoneScale() { return 1.0f + 0.25f * HudScaleT(HudScale()); }
 float PlayerSwitchScale() { return 1.0f + 0.25f * HudScaleT(HudScale()); }
 
@@ -339,6 +350,85 @@ uint32_t WrapSubtitleText(uint8_t* base, uint32_t guest_str, double scale) {
   return g_subtitle_guest_buf;
 }
 
+bool SetMovieVarDouble(PPCContext& ctx, uint8_t* base, uint32_t movie_view, const char* path, double val) {
+  if (!movie_view || !path || !path[0]) return false;
+  if (!g_gfx_scratch_buf) {
+    g_gfx_scratch_buf = REX_KERNEL_MEMORY()->SystemHeapAlloc(256);
+    if (!g_gfx_scratch_buf) return false;
+  }
+  const size_t len = std::strlen(path);
+  if (len >= 236) return false;
+  uint8_t* val_ptr = base + g_gfx_scratch_buf;
+  StoreBe32(val_ptr + 0, 0);
+  StoreBe32(val_ptr + 4, 3);  // GFxValue::VT_Number
+  StoreBeDouble(val_ptr + 8, val);
+  std::memcpy(base + g_gfx_scratch_buf + 16, path, len + 1);
+
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = movie_view;
+  ctx.r4.u64 = g_gfx_scratch_buf + 16;
+  ctx.r5.u64 = g_gfx_scratch_buf;
+  ctx.r6.u64 = 0;
+  sub_83703560(ctx, base);
+  const bool ok = (ctx.r3.u32 & 0xFFu) != 0;
+  ctx = saved;
+  return ok;
+}
+
+uint32_t GetMovieView(PPCContext& ctx, uint8_t* base, int32_t movie_index) {
+  if (movie_index < 0 || movie_index >= kMovieLimit) return 0;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = uint32_t(movie_index);
+  sub_82280D90(ctx, base);
+  const uint32_t view = ctx.r3.u32;
+  ctx = saved;
+  return view;
+}
+
+void UpdateHudMovieScales(PPCContext& ctx, uint8_t* base) {
+  const float hud_scale = HudScale();
+  if (hud_scale == 1.0f && g_applied_clip_scale == 1.0f) return;
+  const int32_t hud_idx = int32_t(Be32(base + kHudArray + 8));
+  if (hud_idx < 0 || hud_idx >= kMovieLimit) return;
+
+  const uint32_t hud_view = GetMovieView(ctx, base, hud_idx);
+  if (!hud_view) return;
+
+  const double pct_upper = 100.0 * (1.0 + 0.25 * HudScaleT(hud_scale));
+  const double pct_help = 100.0 * HelpTextScale();
+
+  static const struct {
+    uint32_t id;
+    bool is_help;
+  } kCompTargets[] = {
+      {1, false},   // HUD_WANTED_STARS
+      {2, false},   // HUD_WEAPON_ICON
+      {3, false},   // HUD_CASH
+      {6, false},   // HUD_VEHICLE_NAME
+      {7, false},   // HUD_AREA_NAME
+      {8, false},   // HUD_VEHICLE_CLASS
+      {9, false},   // HUD_STREET_NAME
+      {10, true},   // HUD_HELP_TEXT
+      {11, true},   // HUD_FLOATING_HELP_TEXT_1
+      {12, true},   // HUD_FLOATING_HELP_TEXT_2
+      {13, false},  // HUD_CASH_CHANGE
+  };
+
+  bool any_ok = false;
+  for (const auto& t : kCompTargets) {
+    const double pct = t.is_help ? pct_help : pct_upper;
+    char path_x[80], path_y[80];
+    std::snprintf(path_x, sizeof(path_x), "HUD.COMPONENT_ARRAY.%u._mc._xscale", t.id);
+    std::snprintf(path_y, sizeof(path_y), "HUD.COMPONENT_ARRAY.%u._mc._yscale", t.id);
+    if (SetMovieVarDouble(ctx, base, hud_view, path_x, pct) &&
+        SetMovieVarDouble(ctx, base, hud_view, path_y, pct)) {
+      any_ok = true;
+    }
+  }
+
+  if (any_ok) g_applied_clip_scale = hud_scale;
+}
+
 }  // namespace
 
 void ApplyHudScale(uint8_t* base) {
@@ -400,3 +490,8 @@ REX_HOOK_RAW(sub_822B6C50) {
   __imp__sub_822B6C50(ctx, base);
 }
 
+REX_EXTERN(__imp__sub_8227FF48);
+REX_HOOK_RAW(sub_8227FF48) {
+  __imp__sub_8227FF48(ctx, base);
+  gtav::hud::UpdateHudMovieScales(ctx, base);
+}
