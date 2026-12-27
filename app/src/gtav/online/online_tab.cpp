@@ -73,7 +73,7 @@ void FrontendReady(PPCContext& ctx, uint8_t* base) {
   const uint32_t call = ctx.r3.u32;
   g.frontend_ready(ctx, base);
   gtav::online::TickInPause(ctx, base);
-  if (!g.tab_runs || gtav::online::SignedOnline(base) || Clock::now() - g.tab_opened > kSigninWithin) return;
+  if (!g.tab_runs || gtav::online::MayEnter(ctx, base) || Clock::now() - g.tab_opened > kSigninWithin) return;
   Answer(base, call, 0);
 }
 

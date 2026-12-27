@@ -198,9 +198,13 @@ void HoldFlags(PPCContext& ctx, uint8_t* base) {
   for (uint32_t limit = 0; limit < kIdleLimitCount; ++limit) PutGlobal(base, kIdleLimits + limit, kIdleForever);
 }
 
-void LogState(PPCContext& ctx, uint8_t* base) {
+uint32_t Out() {
   if (!g.out) g.out = rex::system::kernel_memory()->SystemHeapAlloc(16);
-  Put(Host(base, g.out), ~0u);
+  return g.out;
+}
+
+void LogState(PPCContext& ctx, uint8_t* base) {
+  Put(Host(base, Out()), ~0u);
   const uint32_t access = gtav::script::Call(ctx, base, g.can_access, {g.out}) & 0xFF;
   const uint32_t enter = gtav::script::Call(ctx, base, g.can_enter, {0}) & 0xFF;
   const uint32_t cloud = gtav::script::Call(ctx, base, g.cloud_available, {0}) & 0xFF;
@@ -347,7 +351,9 @@ bool Active() { return g.on; }
 
 void ShowNetwork(bool shown) { g.shown = shown; }
 
-bool SignedOnline(uint8_t* base) { return *Host(base, kSignedOnline); }
+bool MayEnter(PPCContext& ctx, uint8_t* base) {
+  return *Host(base, kSignedOnline) && (gtav::script::Call(ctx, base, g.can_access, {Out()}) & 0xFF);
+}
 
 void TickInPause(PPCContext& ctx, uint8_t* base) {
   g.frame = ~0u;
