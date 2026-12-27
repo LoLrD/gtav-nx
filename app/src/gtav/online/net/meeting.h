@@ -54,7 +54,7 @@ class Meeting {
     room_wire::SessionId session{};
     std::vector<Place> places;
     room_wire::Channel* channel = nullptr;
-    Clock::time_point met{}, linked_at{}, next_knock{};
+    Clock::time_point met{}, linked_at{}, heard{}, next_knock{};
     std::optional<Place> best;
   };
 
@@ -68,6 +68,7 @@ class Meeting {
   bool Allowed(const Place& place, bool same_home) const;
   void Knock(Clock::time_point now);
   void LeaveRoom();
+  void LoseFriend(Clock::time_point now);
   void SealAndSend(const Place& to, uint8_t kind, seal::View plain);
 
   mutable std::mutex mutex_;
@@ -75,7 +76,7 @@ class Meeting {
   const Servers servers_;
   const Send send_;
   const std::vector<Place> home_;
-  const Clock::time_point started_ = Clock::now();
+  Clock::time_point started_ = Clock::now();
   const room_wire::Room room_;
   room_wire::SessionId session_{};
   std::vector<Stun> stun_;

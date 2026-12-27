@@ -476,6 +476,8 @@ class World {
     consoles_[console] = {outside, std::move(take)};
   }
 
+  void Cut(bool cut) { cut_ = cut; }
+
   void OpenPort(const Place& console, uint16_t port) {
     std::lock_guard lock(mutex_);
     Home& home = homes_.at(consoles_.at(console).outside);
@@ -484,6 +486,7 @@ class World {
   }
 
   void Carry(const Place& from, const Place& to, seal::View data) {
+    if (cut_) return;
     std::lock_guard lock(mutex_);
     const uint32_t outside = consoles_.at(from).outside;
     if (const auto near = consoles_.find(to); near != consoles_.end()) {
@@ -535,6 +538,7 @@ class World {
     consoles_.at(console).take(server, answer);
   }
 
+  std::atomic<bool> cut_{false};
   std::mutex mutex_;
   std::map<Place, Resident> consoles_;
   std::map<uint32_t, Home> homes_;
@@ -624,6 +628,27 @@ void TestTwoHomes() {
     for (int i = 0; i < 50; ++i) host->Say(seal::Of("gta")), guest->Say(seal::Of("gta"));
     Check(linked && Within(2s, [&] { return host.Heard() == 50 && guest.Heard() == 50; }), pair.what);
   }
+}
+
+void TestLostFriend() {
+  World world;
+  FakeBroker broker;
+  const std::string code = room_code::Make();
+  HomeConsole host(world, Side::kHost, code, {0xC0A80114, 47000}, 0x5DB8D822, Router::kOnePort, broker.Name());
+  const auto come = [&] {
+    return std::make_unique<HomeConsole>(world, Side::kGuest, code, Place{0xC0A80119, 47000}, 0x97650101, Router::kOnePort, broker.Name());
+  };
+  auto guest = come();
+  Check(Within(10s, [&] { return host->RoomLeft() && (*guest)->RoomLeft(); }) && host->Linked(), "two friends are linked and out of the room");
+  world.Cut(true);
+  Check(Within(20s, [&] { return !host->Linked() && !(*guest)->Linked(); }), "the line is cut: both notice within 20 s");
+  world.Cut(false);
+  Check(Within(15s, [&] { return host->Linked() && (*guest)->Linked(); }), "the line is back: they meet again with the same code");
+  Check(Within(8s, [&] { return host->RoomLeft() && (*guest)->RoomLeft() && broker.Guests() == 0; }), "and leave the room again");
+  guest.reset();
+  Check(Within(20s, [&] { return !host->Linked() && host->RoomOpen(); }), "the friend's game is closed: the host waits in the room again");
+  guest = come();
+  Check(Within(15s, [&] { return host->Linked() && (*guest)->Linked(); }), "the friend starts anew and comes in with the same code");
 }
 
 class FakeRouter {
@@ -743,6 +768,7 @@ int main() {
   TestStrangePlaces();
   TestNobodyAnswers();
   TestTwoHomes();
+  TestLostFriend();
   TestRouterPort();
   std::printf(g_failed ? "%d FAILED\n" : "all good\n", g_failed);
   return g_failed != 0;

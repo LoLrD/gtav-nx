@@ -67,6 +67,8 @@ constexpr Words kStarting = {"GTA Online is starting", "Запускаю сет�
 constexpr Words kCode = {"Game code: ", "Код игры: ", "游戏代码："};
 constexpr Words kLooking = {"Looking for your friend", "Ищу друга", "正在寻找好友"};
 constexpr Words kFound = {"Your friend is here: ", "Друг на связи: ", "好友已连接："};
+constexpr Words kLost = {"Lost touch with your friend, waiting for them", "Связь с другом пропала, жду его",
+                         "与好友失去联系，正在等待"};
 constexpr Words kNewcomer = {"Create your character first, then you will join your friend",
                              "Сначала создай персонажа, потом попадёшь к другу", "请先创建角色，然后加入好友"};
 constexpr Words kBadCode = {"Wrong code: a typo or different versions", "Код не подходит: опечатка или разные версии",
@@ -208,9 +210,19 @@ void ReadKeyboard(PPCContext& ctx, uint8_t* base) {
   Begin(ctx, base, code);
 }
 
+bool InTouch(const gtav::online::Player& peer) {
+  return gtav::online::PeerReach(peer.ip) == gtav::online::Reach::kHeard;
+}
+
 void SayFriend(PPCContext& ctx, uint8_t* base) {
   const auto peer = gtav::online::Peer();
-  if (!peer || peer->name == g.friend_said) return;
+  if (!peer) return;
+  if (!InTouch(*peer)) {
+    if (!g.friend_said.empty()) Say(ctx, base, In(kLost));
+    g.friend_said.clear();
+    return;
+  }
+  if (peer->name == g.friend_said) return;
   g.friend_said = peer->name;
   Say(ctx, base, In(kFound) + peer->name);
 }
@@ -254,8 +266,9 @@ void Join(const gtav::online::Player& peer) {
 
 void FollowHost(const Facts& facts) {
   const auto peer = gtav::online::Peer();
+  if (facts.freemode && facts.players > 1) g.joined = {};
   if (!facts.freemode || !facts.intro_done || facts.transition != kOver || facts.players != 1 || !peer || !peer->hosts ||
-      peer->session == g.joined)
+      !InTouch(*peer) || peer->session == g.joined)
     g.together = Clock::now();
   else if (Clock::now() - g.together > kAloneFor)
     Join(*peer);

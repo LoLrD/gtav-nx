@@ -26,6 +26,7 @@ constexpr milliseconds kConnectFor = seconds(8), kRetryBroker = seconds(10), kPi
 constexpr milliseconds kPostEvery = seconds(2);
 constexpr milliseconds kKnockEvery = milliseconds(200), kKnockFor = seconds(30), kStayAfterLink = seconds(3);
 constexpr milliseconds kNoMeetingAfter = seconds(15), kNobodyAfter = seconds(60), kFarewell = milliseconds(1000);
+constexpr milliseconds kFriendGone = seconds(15);
 constexpr uint16_t kMqttKeepAlive = 60;
 constexpr size_t kMostGuests = 16, kMostFromBroker = 4096;
 
@@ -107,6 +108,7 @@ Meeting::~Meeting() {
 void Meeting::Tick() {
   std::lock_guard lock(mutex_);
   const auto now = Clock::now();
+  if (friend_ && friend_->best && now - friend_->heard > kFriendGone) LoseFriend(now);
   if (!friend_ || !friend_->best) {
     TickStun(now);
     ChoosePlaces(now);
@@ -320,6 +322,7 @@ std::optional<seal::Bytes> Meeting::Take(const Place& from, seal::View data) {
   if (!allowance_.Spend(now) || TakeStun(from, data) || !friend_) return std::nullopt;
   auto plain = friend_->channel->Open(data);
   if (!plain || plain->empty()) return std::nullopt;
+  friend_->heard = now;
   if (!friend_->best) {
     friend_->linked_at = now;
     no_route_ = false;
@@ -355,6 +358,24 @@ void Meeting::LeaveRoom() {
     broker->state = Broker::State::kDown;
   }
   REXSYS_INFO("[online] the room is left");
+}
+
+void Meeting::LoseFriend(Clock::time_point now) {
+  REXSYS_INFO("[online] nothing from the friend any more: back to the room, with the same code");
+  friend_.reset();
+  started_ = now;
+  room_left_ = false;
+  places_.clear();
+  places_version_ = 0;
+  next_stun_ = now;
+  stun_rounds_ = 0;
+  for (Stun& server : stun_) server.seen.reset();
+  for (auto& broker : brokers_) {
+    if (broker->state != Broker::State::kDown) continue;
+    broker->in.clear(), broker->out.clear();
+    broker->posted = 0;
+    broker->retry = now;
+  }
 }
 
 bool Meeting::RoomOpen() const {
