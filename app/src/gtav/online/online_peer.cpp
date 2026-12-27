@@ -17,7 +17,9 @@
 #include <rex/thread.h>
 
 #include <arpa/inet.h>
-#if !REX_PLATFORM_SWITCH
+#if REX_PLATFORM_SWITCH
+#include <switch.h>
+#else
 #include <ifaddrs.h>
 #include <net/if.h>
 #endif
@@ -63,6 +65,7 @@ using rex::memory::store_and_swap;
 constexpr uint32_t kHello = 0x47545048, kGame = 0x47545044;
 constexpr uint32_t kHeader = 8, kNameBytes = 16;
 constexpr uint32_t kTagBytes = 8;
+constexpr uint8_t kVersion = 1;
 constexpr uint32_t kHelloBytes = kHeader + kTagBytes + 8 + kNameBytes + kXnaddrBytes + kSessionBytes;
 constexpr uint32_t kLargest = 2048;
 constexpr auto kHelloEvery = std::chrono::milliseconds(500);
@@ -83,6 +86,7 @@ struct Link {
   std::mutex mutex;
   std::condition_variable arrived;
   std::atomic<uint64_t> arrivals{0};
+  std::atomic<bool> another_version{false};
   std::map<uint16_t, uint32_t> sockets;
   std::optional<Player> peer;
   Clock::time_point heard{};
@@ -168,14 +172,17 @@ void SayHello() {
   {
     std::lock_guard lock(g.mutex);
     out[4] = g.hosts;
+    out[5] = kVersion;
     std::memcpy(at + 8 + kNameBytes + kXnaddrBytes, g.session.data(), kSessionBytes);
     places = g.best ? std::vector<Place>{*g.best} : g.places;
   }
   for (const Place& place : places) SendTo(place, out.data(), out.size());
 }
 
-void HearHello(const uint8_t* in, const Place& from) {
+void HearHello(const uint8_t* in, uint32_t size, const Place& from) {
   if (load_and_swap<uint64_t>(in + kHeader) != Tag()) return;
+  g.another_version = in[5] != kVersion || size != kHelloBytes;
+  if (g.another_version) return;
   Player peer;
   const uint8_t* at = in + kHeader + kTagBytes;
   peer.hosts = in[4];
@@ -258,8 +265,8 @@ void Listen() {
       continue;
     }
     const uint32_t kind = load_and_swap<uint32_t>(in.data());
-    if (kind == kHello && size == kHelloBytes) {
-      HearHello(in.data(), from);
+    if (kind == kHello && size >= ssize_t(kHeader + kTagBytes)) {
+      HearHello(in.data(), uint32_t(size), from);
     } else if (kind == kGame && FromPeer(from)) {
       Deliver(Peer()->ip, load_and_swap<uint16_t>(in.data() + 4), load_and_swap<uint16_t>(in.data() + 6),
               in.data() + kHeader, uint32_t(size) - kHeader);
@@ -267,7 +274,22 @@ void Listen() {
   }
 }
 
+bool SocketsReady() {
+#if REX_PLATFORM_SWITCH
+  static const Result started = socketInitializeDefault();
+  static const bool ready =
+      R_SUCCEEDED(started) || started == MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized);
+  return ready;
+#else
+  return true;
+#endif
+}
+
 bool Open(uint32_t ip, uint16_t port) {
+  if (!SocketsReady()) {
+    REXSYS_ERROR("[online] the console's sockets did not start");
+    return false;
+  }
   sockaddr_in here{};
   here.sin_family = AF_INET;
   here.sin_addr.s_addr = htonl(ip);
@@ -322,8 +344,11 @@ Reach PeerReach(uint32_t ip) {
   return Clock::now() - g.heard < kLostAfter ? Reach::kHeard : Reach::kLost;
 }
 
+bool PeerIsAnotherVersion() { return g.another_version; }
+
 void StartPeer() {
   if (g.fd >= 0) return;
+  g.another_version = false;
   const int port = REXCVAR_GET(gtav_peer_port), to = REXCVAR_GET(gtav_peer_to);
   if (!port || !to) {
     if (REXCVAR_GET(gtav_online_internet) && !REXCVAR_GET(gtav_online_code).empty())

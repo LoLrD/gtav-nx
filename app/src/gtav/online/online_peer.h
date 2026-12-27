@@ -27,6 +27,7 @@ enum class Reach { kNobody, kWaiting, kHeard, kLost };
 const Player& Me();
 std::optional<Player> Peer();
 Reach PeerReach(uint32_t ip);
+bool PeerIsAnotherVersion();
 
 void StartPeer();
 void StopPeer();
