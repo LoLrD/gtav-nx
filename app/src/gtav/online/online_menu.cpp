@@ -132,10 +132,10 @@ void Rows(std::vector<Setting>& rows, int language, const std::string& file) {
   row.help = In(kHelp);
   row.action = true;
   row.always_in_file = false;
-  row.choices.push_back({In(kAlone), "online alone", ""});
+  row.choices.push_back({In(kAlone), "online alone", "", true});
   if (REXCVAR_GET(gtav_online_internet)) {
-    row.choices.push_back({In(kCreate), "online create", ""});
-    row.choices.push_back({In(kJoin), "online join", ""});
+    row.choices.push_back({In(kCreate), "online create", "", true});
+    row.choices.push_back({In(kJoin), "online join", "", true});
   }
   rows.insert(rows.begin(), std::move(row));
 }
