@@ -261,6 +261,10 @@ class FakeBroker {
     std::lock_guard lock(mutex_);
     return int(clients_.size());
   }
+  int Came() {
+    std::lock_guard lock(mutex_);
+    return came_;
+  }
 
  private:
   struct Client {
@@ -292,6 +296,9 @@ class FakeBroker {
       client.wants = text(at);
       const uint8_t done[] = {mqtt::kSuback << 4, 3, packet.body[0], packet.body[1], 0};
       send(client.fd, done, sizeof(done), 0);
+    } else if (packet.type == mqtt::kPingreq) {
+      const uint8_t here[] = {mqtt::kPingresp << 4, 0};
+      send(client.fd, here, sizeof(here), 0);
     } else if (packet.type == mqtt::kPublish) {
       std::string_view topic;
       const uint8_t* data = nullptr;
@@ -310,7 +317,7 @@ class FakeBroker {
       }
       poll(polls.data(), nfds_t(polls.size()), 20);
       std::lock_guard lock(mutex_);
-      if (polls[0].revents) clients_.push_back({accept(fd_, nullptr, nullptr), {}, {}});
+      if (polls[0].revents) clients_.push_back({accept(fd_, nullptr, nullptr), {}, {}}), ++came_;
       size_t index = 1;
       for (auto it = clients_.begin(); it != clients_.end() && index < polls.size(); ++index) {
         if (!polls[index].revents) {
@@ -340,7 +347,7 @@ class FakeBroker {
   net::Fd fd_;
   std::mutex mutex_;
   std::list<Client> clients_;
-  int published_ = 0, kept_ = 0;
+  int published_ = 0, kept_ = 0, came_ = 0;
   std::string seen_;
   std::atomic<bool> stop_{false};
   std::thread thread_;
@@ -394,7 +401,7 @@ class Console {
 };
 
 template <class Fn>
-bool Within(std::chrono::milliseconds time, const Fn& fn) {
+bool Within(Clock::duration time, const Fn& fn) {
   for (const auto end = Clock::now() + time; Clock::now() < end; std::this_thread::sleep_for(5ms))
     if (fn()) return true;
   return fn();
@@ -651,6 +658,22 @@ void TestLostFriend() {
   Check(Within(15s, [&] { return host->Linked() && (*guest)->Linked(); }), "the friend starts anew and comes in with the same code");
 }
 
+class LongWait {
+ public:
+  void Finish() {
+    Within(85s - (Clock::now() - started_), [] { return false; });
+    Check(broker_.Came() == 2 && broker_.Guests() == 2, "a host and a guest alone for 85 s stay in their rooms and do not come in twice");
+    Check(broker_.Published() >= 25 && broker_.Published() <= 35, "a guest who waits long speaks seldom");
+  }
+
+ private:
+  FakeStun stun_;
+  FakeBroker broker_;
+  Clock::time_point started_ = Clock::now();
+  Console host_{Side::kHost, room_code::Make(), {{stun_.Name()}, {broker_.Name()}, true}};
+  Console guest_{Side::kGuest, room_code::Make(), {{stun_.Name()}, {broker_.Name()}, true}};
+};
+
 class FakeRouter {
  public:
   enum class Mood { kFine, kOnlyForever, kRefuses, kElsewhere };
@@ -758,6 +781,7 @@ void TestRouterPort() {
 
 int main() {
   signal(SIGPIPE, SIG_IGN);
+  LongWait wait;
   TestSeal();
   TestCode();
   TestPost();
@@ -770,6 +794,7 @@ int main() {
   TestTwoHomes();
   TestLostFriend();
   TestRouterPort();
+  wait.Finish();
   std::printf(g_failed ? "%d FAILED\n" : "all good\n", g_failed);
   return g_failed != 0;
 }

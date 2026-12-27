@@ -23,7 +23,7 @@ constexpr size_t kStunHeader = 20;
 constexpr milliseconds kStunFirst = seconds(1), kStunKeep = seconds(25), kStunSecond = milliseconds(2500);
 constexpr milliseconds kStunGiveUp = seconds(5);
 constexpr milliseconds kConnectFor = seconds(8), kRetryBroker = seconds(10), kPing = seconds(30), kSilence = seconds(75);
-constexpr milliseconds kPostEvery = seconds(2);
+constexpr milliseconds kPostEvery = seconds(2), kPostRarely = seconds(15), kPostOftenFor = seconds(60);
 constexpr milliseconds kKnockEvery = milliseconds(200), kKnockFor = seconds(30), kStayAfterLink = seconds(3);
 constexpr milliseconds kNoMeetingAfter = seconds(15), kNobodyAfter = seconds(60), kFarewell = milliseconds(1000);
 constexpr milliseconds kFriendGone = seconds(15);
@@ -51,7 +51,7 @@ struct Meeting::Broker {
   net::Fd fd = net::kNoSocket;
   State state = State::kDown;
   seal::Bytes in, out;
-  Clock::time_point retry{}, deadline{}, heard{}, spoke{}, next_post{};
+  Clock::time_point retry{}, deadline{}, heard{}, next_ping{}, next_post{};
   uint64_t posted = 0;
 
   void Down(Clock::time_point now, const char* why) {
@@ -64,10 +64,7 @@ struct Meeting::Broker {
     retry = now + kRetryBroker;
   }
 
-  void Queue(const std::vector<uint8_t>& packet, Clock::time_point now) {
-    out.insert(out.end(), packet.begin(), packet.end());
-    spoke = now;
-  }
+  void Queue(const std::vector<uint8_t>& packet) { out.insert(out.end(), packet.begin(), packet.end()); }
 
   bool Flush() {
     while (!out.empty()) {
@@ -207,7 +204,7 @@ void Meeting::TickBroker(Broker& broker, Clock::time_point now) {
       net::SockLen size = sizeof(error);
       getsockopt(broker.fd, SOL_SOCKET, SO_ERROR, &error, &size);
       if (error) return broker.Down(now, "refused");
-      broker.Queue(mqtt::Connect(broker.client, kMqttKeepAlive), now);
+      broker.Queue(mqtt::Connect(broker.client, kMqttKeepAlive));
       broker.state = State::kGreeting;
       break;
     }
@@ -216,7 +213,10 @@ void Meeting::TickBroker(Broker& broker, Clock::time_point now) {
       break;
     case State::kUp:
       if (now - broker.heard > kSilence) return broker.Down(now, "went silent");
-      if (now - broker.spoke > kPing) broker.Queue(mqtt::PingReq(), now);
+      if (now > broker.next_ping) {
+        broker.Queue(mqtt::PingReq());
+        broker.next_ping = now + kPing;
+      }
       Post(broker, now);
       break;
   }
@@ -249,7 +249,8 @@ void Meeting::Hear(Broker& broker, Clock::time_point now) {
       if (packet.type != mqtt::kConnack || packet.body_size < 2 || packet.body[1] != 0)
         return broker.Down(now, "does not let in");
       broker.state = Broker::State::kUp;
-      broker.Queue(mqtt::Subscribe(1, room_wire::TopicOf(room_, other)), now);
+      broker.next_ping = now + kPing;
+      broker.Queue(mqtt::Subscribe(1, room_wire::TopicOf(room_, other)));
       REXSYS_INFO("[online] meeting place {}: in the room", broker.name);
     } else if (mqtt::ReadPublish(packet, topic, payload, payload_size) && topic == room_wire::TopicOf(room_, other)) {
       if (const auto post = room_wire::OpenPost(room_, other, {payload, payload_size})) Met(*post, now);
@@ -262,9 +263,9 @@ void Meeting::Post(Broker& broker, Clock::time_point now) {
   const bool wanted = places_version_ && (side_ == Side::kGuest || friend_) && !(friend_ && friend_->best);
   if (!wanted || (broker.posted == places_version_ && now < broker.next_post)) return;
   const seal::Bytes post = room_wire::ClosePost(room_, {side_, session_, places_});
-  broker.Queue(mqtt::Publish(room_wire::TopicOf(room_, side_), post.data(), post.size(), false), now);
+  broker.Queue(mqtt::Publish(room_wire::TopicOf(room_, side_), post.data(), post.size(), false));
   broker.posted = places_version_;
-  broker.next_post = now + kPostEvery;
+  broker.next_post = now + (now - started_ < kPostOftenFor ? kPostEvery : kPostRarely);
 }
 
 bool Meeting::Allowed(const Place& place, bool same_home) const {
@@ -345,7 +346,7 @@ void Meeting::LeaveRoom() {
   room_left_ = true;
   const auto now = Clock::now();
   for (auto& broker : brokers_) {
-    if (broker->state == Broker::State::kUp) broker->Queue(mqtt::Disconnect(), now);
+    if (broker->state == Broker::State::kUp) broker->Queue(mqtt::Disconnect());
   }
   for (auto& broker : brokers_) {
     while (broker->state == Broker::State::kUp && !broker->out.empty() && Clock::now() - now < kFarewell) {
