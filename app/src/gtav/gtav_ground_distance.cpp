@@ -1,5 +1,6 @@
 #include "gtav_ground_distance.h"
 
+#include "gtav_distant_glass.h"
 #include "gtav_script_call.h"
 
 #include <rex/cvar.h>
@@ -362,6 +363,7 @@ REX_HOOK_RAW(sub_828190B8) {
   const uint32_t contents = ctx.r3.u32;
   __imp__sub_828190B8(ctx, base);
   gtav::MapPieceLoaded(base, contents);
+  gtav::NoteDistantModels(base, contents);
 }
 
 REX_HOOK_RAW(sub_828302D0) {

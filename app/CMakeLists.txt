@@ -570,6 +570,7 @@ set(RENUT_SOURCES
     src/gtav/bawsaq/gtav_bawsaq.cpp
     src/gtav/gtav_data_check.cpp
     src/gtav/gtav_density.cpp
+    src/gtav/gtav_distant_glass.cpp
     src/gtav/gtav_far_lights.cpp
     src/gtav/gtav_ground_distance.cpp
     src/gtav/gtav_ifruit.cpp
