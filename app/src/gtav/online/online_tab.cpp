@@ -25,6 +25,8 @@ constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 constexpr uint32_t kActivateContext = At(0x0C836E0), kSigninWindow = At(0x0CE9FD8);
 constexpr uint32_t kWarning = At(0x0C83320), kPressed = At(0x0CE3F60), kJustReleased = At(0x0CE4038);
 constexpr uint32_t kFrontendReady = At(0x0C83828), kRequestScript = At(0x0D28BB8);
+constexpr uint32_t kEventAtIndex = At(0x0D13A40), kEventData = At(0x0D13AB8);
+constexpr uint32_t kSigninStateChanged = 168;
 constexpr uint32_t kGlobalBlock = ~0x3FFFFu;
 constexpr uint32_t kTabRuns = 1312385;
 constexpr const char* kTransitionScript = "MainTransition";
@@ -40,6 +42,8 @@ struct Tab {
   PPCFunc* just_released = nullptr;
   PPCFunc* frontend_ready = nullptr;
   PPCFunc* request_script = nullptr;
+  PPCFunc* event_at_index = nullptr;
+  PPCFunc* event_data = nullptr;
   const char* title = nullptr;
   bool buttons_free = false, tab_runs = false;
   Clock::time_point network_until{}, window_closed{}, tab_opened{};
@@ -51,6 +55,12 @@ uint32_t Global(uint8_t* base, uint32_t index) {
   return gtav::cheats::GlobalAddress(index & kGlobalBlock) ? Get(Host(base, gtav::cheats::GlobalAddress(index))) : 0;
 }
 
+void Answer(uint8_t* base, uint32_t call, uint32_t value) {
+  const uint32_t answer = Get(Host(base, call));
+  Put(Host(base, answer), value);
+  Mark(base, answer, 4);
+}
+
 void ActivateContext(PPCContext& ctx, uint8_t* base) {
   const uint32_t row = Get(Host(base, Get(Host(base, ctx.r3.u32 + 8))));
   if (row != gtav::menu::kJoinByCodeRow && row != gtav::menu::kInviteFriendRow) return g.activate_context(ctx, base);
@@ -60,12 +70,19 @@ void ActivateContext(PPCContext& ctx, uint8_t* base) {
 }
 
 void FrontendReady(PPCContext& ctx, uint8_t* base) {
-  const uint32_t answer = Get(Host(base, ctx.r3.u32));
+  const uint32_t call = ctx.r3.u32;
   g.frontend_ready(ctx, base);
   gtav::online::TickInPause(ctx, base);
   if (!g.tab_runs || gtav::online::SignedOnline(base) || Clock::now() - g.tab_opened > kSigninWithin) return;
-  Put(Host(base, answer), 0);
-  Mark(base, answer, 4);
+  Answer(base, call, 0);
+}
+
+void EventData(PPCContext& ctx, uint8_t* base) {
+  const uint32_t args = Get(Host(base, ctx.r3.u32 + 8));
+  if (gtav::online::Entering() &&
+      Call(ctx, base, g.event_at_index, {Get(Host(base, args)), Get(Host(base, args + 4))}) == kSigninStateChanged)
+    return Answer(base, ctx.r3.u32, 0);
+  g.event_data(ctx, base);
 }
 
 void RequestScript(PPCContext& ctx, uint8_t* base) {
@@ -125,6 +142,8 @@ void InstallTab() {
   g.just_released = Native(kJustReleased);
   g.frontend_ready = Native(kFrontendReady, &FrontendReady);
   g.request_script = Native(kRequestScript, &RequestScript);
+  g.event_at_index = Native(kEventAtIndex);
+  g.event_data = Native(kEventData, &EventData);
 }
 
 void TickTab(PPCContext& ctx, uint8_t* base) {
