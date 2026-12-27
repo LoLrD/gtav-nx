@@ -31,8 +31,11 @@ To run without mods, remove the folder or set `gtav_mods = false` in `gtav.toml`
 A mod with an error stops, the others go on, and the tab shows the error. If the game crashes inside a command a mod
 called, that mod is off at the next start. Turn it on again on the tab.
 
-A mod that changes the game marks the session as cheated, as the Cheats tab does. A mod that only draws or reads does
-not.
+A mod that changes the game marks the session as cheated, as the Cheats tab does. A mod that only draws, reads, moves the
+camera or turns the hero where the camera looks does not.
+
+In GTA Online all mods and cheats are off. The mods stop on the way in and start again when you are back in the story;
+the ones you turned off stay off.
 
 ## The first mod
 
@@ -71,7 +74,7 @@ the next frame. A mod that runs for a second without `wait()` is stopped.
 | `game.time()`, `game.frame()`, `game.script()` | Milliseconds, the frame, the game's script the mods run inside |
 | `game.mods()` | All mods: `id`, `title`, `version`, `status`, `error`, and `ms`, the time each takes a frame |
 | `log(...)`, `joaat(name)`, `require(name)` | The log, a name's hash, a library |
-| `function on_stop()` | Runs when the mod is turned off, reloaded or fails: undo what would stay |
+| `function on_stop()` | Runs when the mod is turned off, reloaded, fails or stops for GTA Online: undo what would stay |
 
 Write numbers the command takes as floats with a dot: `3.0`, not `3`.
 

@@ -1,5 +1,15 @@
 #pragma once
 
+#include <atomic>
+
+namespace gtav::online {
+
+inline std::atomic<bool> g_now{false};
+
+inline bool Now() { return g_now.load(std::memory_order_relaxed); }
+
+}  // namespace gtav::online
+
 #if GTAV_ONLINE
 
 #include "online_menu.h"

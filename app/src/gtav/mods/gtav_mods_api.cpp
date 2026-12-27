@@ -48,9 +48,16 @@ constexpr const char* kPassivePrefixes[] = {
     "GET_",      "IS_",       "HAS_",      "DOES_",         "DID_",    "ARE_",
     "CAN_",      "DRAW_",     "BEGIN_",    "END_",          "ADD_TEXT_", "SET_TEXT_",
     "REQUEST_",  "PLAY_SOUND", "HIDE_",    "DISPLAY_",      "STAT_GET_", "TIMER",
-    "WORLD3D_",  "BUSYSPINNER_", "PRELOAD_"};
+    "WORLD3D_",  "BUSYSPINNER_", "PRELOAD_",
+    "CREATE_CAM",            "DESTROY_CAM",         "DESTROY_ALL_CAMS",       "RENDER_SCRIPT_CAMS",
+    "SET_CAM_",              "ATTACH_CAM_",         "DETACH_CAM",             "POINT_CAM_",
+    "STOP_CAM_",             "SHAKE_CAM",           "ADD_CAM_SPLINE_",        "PLAY_CAM_ANIM",
+    "SET_GAMEPLAY_CAM_",     "SHAKE_GAMEPLAY_CAM",  "STOP_GAMEPLAY_CAM_",     "SET_FOLLOW_PED_CAM_",
+    "SET_FOLLOW_VEHICLE_CAM_", "SET_FIRST_PERSON_AIM_CAM_"};
 constexpr const char* kPassiveCommands[] = {"DISABLE_CONTROL_ACTION", "DISABLE_ALL_CONTROL_ACTIONS",
-                                            "SET_MODEL_AS_NO_LONGER_NEEDED", "TO_FLOAT", "VDIST", "VDIST2"};
+                                            "SET_MODEL_AS_NO_LONGER_NEEDED", "TO_FLOAT", "VDIST", "VDIST2",
+                                            "PLAYER_ID", "PLAYER_PED_ID"};
+constexpr const char* kPassiveOnHero = "SET_PED_DESIRED_HEADING";
 
 constexpr uint32_t kCommandTable = 0x83DDCD08, kCommandBuckets = 256;
 constexpr uint32_t kNodeHandlers = 4, kNodeCount = 32, kNodeHashes = 36;
@@ -85,7 +92,7 @@ struct Reference {
 
 struct Command {
   PPCFunc* function = nullptr;
-  bool denied = false, passive = false;
+  bool denied = false, passive = false, passive_on_hero = false;
 };
 
 struct Stored {
@@ -231,6 +238,7 @@ int CallCommand(lua_State* lua) {
   uint32_t references = 0;
   for (uint32_t i = 0; i < count; ++i)
     Write(call + kArguments + 4 * i, Word(lua, int(i) + 1, name, call, references, used));
+  const bool passive = command->passive || (command->passive_on_hero && Read(call + kArguments) == g_host.hero);
   Write(call, call + kResult);
   Write(call + kCallCount, count);
   Write(call + kCallArguments, call + kArguments);
@@ -243,7 +251,7 @@ int CallCommand(lua_State* lua) {
   command->function(ctx, g_host.base);
   EndCommand();
   ctx.r1.u64 = caller;
-  if (!command->passive) g_host.changed_game = true;
+  if (!passive) g_host.changed_game = true;
   CopyVectors(call);
   for (uint32_t i = 0; i < references; ++i)
     for (uint32_t k = 0; k < 4; ++k) used[i]->words[k] = Read(call + kReferences + 16 * i + 4 * k);
@@ -257,6 +265,7 @@ const Command* FindCommand(uint32_t hash, std::string_view name) {
     if (const uint32_t handler = HandlerOf(hash)) it->second.function = rex::runtime::ResolveIndirectFunction(handler);
     it->second.denied = std::binary_search(std::begin(kDenied), std::end(kDenied), hash);
     it->second.passive = Passive(name);
+    it->second.passive_on_hero = name == kPassiveOnHero;
   }
   return &it->second;
 }

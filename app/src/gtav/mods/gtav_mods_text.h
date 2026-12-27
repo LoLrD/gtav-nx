@@ -26,6 +26,8 @@ enum class ModText : size_t {
   kBlocked,
   kFinished,
   kPerFrame,
+  kOffOnline,
+  kOffOnlineHelp,
   kCount
 };
 
@@ -55,6 +57,8 @@ inline const char* TextOf(ModText text, int language_row) {
       {"waits for", "ждёт", "需要"},
       {"finished", "завершён", "已完成"},
       {"ms a frame", "мс на кадр", "毫秒（每个画面）"},
+      {"Mods are off in GTA Online", "В Online моды выключены", "网络游戏中已关闭模组"},
+      {"They come back when you return to the story", "Включатся снова, когда вернётесь в сюжет", "回到故事模式后会重新开启"},
   };
   static_assert(std::size(kTexts) == size_t(ModText::kCount));
   return In(language_row, kTexts[size_t(text)]);
