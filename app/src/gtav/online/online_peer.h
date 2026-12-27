@@ -51,6 +51,9 @@ void ShareClock(uint64_t now_ms);
 std::optional<uint64_t> HostClock();
 void StartPeer();
 void StopPeer();
+std::string InviteFriend();
+bool JoinFriend(const std::string& code);
+void CloseRoom();
 bool FriendHasOtherFiles();
 void PollJoin();
 

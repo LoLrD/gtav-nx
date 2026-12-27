@@ -19,6 +19,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 REXCVAR_DECLARE(bool, gtav_online);
@@ -106,7 +107,8 @@ struct Menu {
   std::set<std::string> friends_said;
   const Words* problem_said = nullptr;
   int32_t transition_before = 0;
-  bool moved = false;
+  bool moved = false, inside = false;
+  std::string code;
   PPCFunc* feed_begin = nullptr;
   PPCFunc* feed_text = nullptr;
   PPCFunc* feed_end = nullptr;
@@ -166,6 +168,7 @@ void Command(const std::string& command) {
 void Begin(PPCContext& ctx, uint8_t* base, const std::string& code) {
   REXCVAR_SET(gtav_online_code, code);
   REXCVAR_SET(gtav_online, true);
+  g.inside = false;
   g.step = Step::kWaiting;
   g.since = Clock::now();
   g.friends_said.clear();
@@ -180,6 +183,24 @@ void End(PPCContext& ctx, uint8_t* base, const Words* why) {
   g.step = Step::kIdle;
 }
 
+void GiveUp(PPCContext& ctx, uint8_t* base, const Words* why) {
+  if (!g.inside) return End(ctx, base, why);
+  Say(ctx, base, In(*why));
+  gtav::online::CloseRoom();
+  g.wish = Wish::kAlone;
+  g.step = Step::kPlaying;
+}
+
+void LookForFriend(PPCContext& ctx, uint8_t* base, const std::string& code, bool inside) {
+  g.wish = Wish::kJoin;
+  if (!inside) return Begin(ctx, base, code);
+  g.inside = true;
+  g.friends_said.clear();
+  if (!gtav::online::JoinFriend(code)) return GiveUp(ctx, base, &kNoNetwork);
+  g.step = Step::kWaiting;
+  Say(ctx, base, In(kLooking));
+}
+
 void OpenKeyboard(PPCContext& ctx, uint8_t* base) {
   const uint32_t empty = Put(ctx, base, 400, "");
   Call(ctx, base, g.keyboard_show,
@@ -187,14 +208,14 @@ void OpenKeyboard(PPCContext& ctx, uint8_t* base) {
   g.step = Step::kKeyboard;
 }
 
-void ReadKeyboard(PPCContext& ctx, uint8_t* base) {
+void ReadKeyboard(PPCContext& ctx, uint8_t* base, bool inside) {
   const uint32_t state = Call(ctx, base, g.keyboard_update, {0});
   if (state == kKeyboardOpen) return;
-  g.step = Step::kIdle;
+  g.step = inside ? Step::kPlaying : Step::kIdle;
   if (state != kKeyboardDone) return;
   const std::string code = reinterpret_cast<const char*>(base + Call(ctx, base, g.keyboard_result, {0}));
-  if (!gtav::online::room_code::Read(code)) return End(ctx, base, &kBadCode);
-  Begin(ctx, base, code);
+  if (!gtav::online::room_code::Read(code)) return Say(ctx, base, In(kBadCode));
+  LookForFriend(ctx, base, code, inside);
 }
 
 bool InTouch(const gtav::online::Player& peer) {
@@ -317,21 +338,46 @@ void InstallMenu() {
   g.keyboard_result = Native(kKeyboardResult);
 }
 
+std::string Invite() {
+  const std::string code = InviteFriend();
+  if (code.empty()) return code;
+  if (g.wish != Wish::kJoin) g.wish = Wish::kCreate;
+  g.code_said = Clock::now();
+  g.problem_said = nullptr;
+  g.step = Step::kPlaying;
+  return code;
+}
+
+bool JoinByCode(const std::string& code) {
+  if (!room_code::Read(code)) return false;
+  g.code = code;
+  return true;
+}
+
 void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
-  if (const Wish asked = g.asked.exchange(Wish::kNone); asked != Wish::kNone && g.step == Step::kIdle && !facts.on) {
+  if (const std::string code = std::exchange(g.code, {}); !code.empty()) return LookForFriend(ctx, base, code, facts.on);
+  const Wish asked = g.asked.exchange(Wish::kNone);
+  if (facts.freemode && asked == Wish::kCreate) {
+    if (const std::string code = Invite(); !code.empty()) Say(ctx, base, In(kCode) + code);
+  } else if (facts.freemode && asked == Wish::kJoin) {
+    return OpenKeyboard(ctx, base);
+  } else if (asked != Wish::kNone && g.step == Step::kIdle && !facts.on) {
     g.wish = asked;
     if (asked == Wish::kJoin) return OpenKeyboard(ctx, base);
     return Begin(ctx, base, asked == Wish::kCreate ? "host" : "");
   }
   switch (g.step) {
-    case Step::kIdle: return;
-    case Step::kKeyboard: return ReadKeyboard(ctx, base);
+    case Step::kIdle:
+      if (facts.freemode) g.step = Step::kPlaying;
+      return;
+    case Step::kKeyboard: return ReadKeyboard(ctx, base, facts.on);
     case Step::kWaiting: {
+      if (g.inside && BackInStory(facts)) return End(ctx, base, nullptr);
       if (g.wish == Wish::kJoin)
-        if (const Words* why = Problem()) return End(ctx, base, why);
+        if (const Words* why = Problem()) return GiveUp(ctx, base, why);
       SayFriends(ctx, base);
       const auto peer = RoomHost();
-      if (facts.can_enter && (g.wish != Wish::kJoin || (peer && peer->hosts))) Enter(ctx, base, facts);
+      if ((facts.can_enter || g.inside) && (g.wish != Wish::kJoin || (peer && peer->hosts))) Enter(ctx, base, facts);
       return;
     }
     case Step::kEntering:

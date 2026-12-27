@@ -399,6 +399,23 @@ bool Open(uint32_t ip, uint16_t port) {
   return false;
 }
 
+bool OpenRoom(Meeting::Side side, const std::string& code) {
+  gtav::online::CloseRoom();
+  g.another_version = Clock::time_point{};
+  g.no_random = !seal::RandomIsReal();
+  if (g.no_random) {
+    REXSYS_ERROR("[online] this console gives no real random numbers: the network stays closed");
+    return false;
+  }
+  const int port = REXCVAR_GET(gtav_peer_port);
+  if (!Open(INADDR_ANY, port ? uint16_t(port) : kInternetPort)) return false;
+  g.stop = false;
+  g.thread = std::thread(Run, side, code);
+  std::lock_guard lock(g.mutex);
+  g.code = code;
+  return true;
+}
+
 }  // namespace
 
 namespace gtav::online {
@@ -461,28 +478,43 @@ std::optional<uint64_t> HostClock() {
 }
 
 void StartPeer() {
-  if (g.thread.joinable()) g.thread.join();
-  g.stop = false;
-  g.another_version = Clock::time_point{};
-  g.no_random = !seal::RandomIsReal();
-  if (g.no_random) {
-    REXSYS_ERROR("[online] this console gives no real random numbers: the network stays closed");
-    return;
-  }
+  CloseRoom();
   KeepIdentity();
   const int port = REXCVAR_GET(gtav_peer_port), to = REXCVAR_GET(gtav_peer_to);
   const std::string wanted = REXCVAR_GET(gtav_online_code);
-  if (!wanted.empty()) {
-    const auto code = wanted == "host" ? room_code::Make() : room_code::Read(wanted);
-    if (!code || !Open(INADDR_ANY, port ? uint16_t(port) : kInternetPort)) return;
-    g.code = *code;
-    g.thread = std::thread(Run, wanted == "host" ? Meeting::Side::kHost : Meeting::Side::kGuest, *code);
+  if (wanted == "host") {
+    InviteFriend();
+  } else if (!wanted.empty()) {
+    JoinFriend(wanted);
   } else if (port && to) {
+    g.stop = false;
     if (!Open(INADDR_LOOPBACK, uint16_t(port))) return;
     g.other_copy = Place{INADDR_LOOPBACK, uint16_t(to)};
     REXSYS_INFO("[online] this copy: {}, {:016X}, 127.0.0.1:{}, the other on {}", Me().name, Me().xuid, port, to);
     g.thread = std::thread(Run, std::nullopt, std::string());
   }
+}
+
+std::string InviteFriend() {
+  {
+    std::lock_guard lock(g.mutex);
+    if (!g.code.empty()) return room_code::Show(g.code);
+  }
+  const std::string code = room_code::Make();
+  return OpenRoom(Meeting::Side::kHost, code) ? room_code::Show(code) : std::string();
+}
+
+bool JoinFriend(const std::string& typed) {
+  const auto code = room_code::Read(typed);
+  return code && OpenRoom(Meeting::Side::kGuest, *code);
+}
+
+void CloseRoom() {
+  g.stop = true;
+  if (g.thread.joinable()) g.thread.join();
+  std::lock_guard lock(g.mutex);
+  g.players.clear();
+  g.code.clear();
 }
 
 bool FriendHasOtherFiles() {
