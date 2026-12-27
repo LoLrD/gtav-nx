@@ -15,7 +15,6 @@
 #include <rex/ppc.h>
 #include <rex/system/flags.h>
 #include <rex/system/kernel_state.h>
-#include <rex/system/xam/user_profile.h>
 #include <rex/system/xmemory.h>
 
 #include <algorithm>
@@ -24,10 +23,12 @@
 #include <cctype>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
                     "Pause menu: the language row, the port's Graphics screen and gyro rows, no online tabs (read "
@@ -514,13 +515,11 @@ void Configure(const std::filesystem::path& game_root, const std::filesystem::pa
   g_user_root = user_root;
 }
 
-void ApplySavedLanguage() {
+void ApplySavedLanguage(const std::filesystem::path& user_root) {
   if (!REXCVAR_GET(gtav_game_menu) || REXCVAR_GET(language) != "System") return;
-  constexpr uint32_t kTitleSettings = 0x63E83FFF;
-  using rex::system::xam::UserProfile;
-  const auto* settings = static_cast<UserProfile::BinarySetting*>(
-      REX_KERNEL_STATE()->user_profile()->GetSetting(kTitleSettings));
-  const std::optional<uint32_t> language = ProfileLanguage(settings->value);
+  std::ifstream in(user_root / "545408A7" / "profile" / "User" / "63E83FFF", std::ios::binary);
+  const std::vector<uint8_t> profile{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  const std::optional<uint32_t> language = ProfileLanguage(profile);
   if (!language) {
     REXLOG_INFO("[menu] no language in the saved profile: the game starts in the console's language");
     return;

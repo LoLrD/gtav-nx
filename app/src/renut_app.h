@@ -145,7 +145,6 @@ public:
 
     void OnPostLoadXexImage() override {
         gtav::menu::Configure(game_data_root(), update_data_root(), user_data_root());
-        gtav::menu::ApplySavedLanguage();
         gtav::menu::InstallSwitchButtons();
     }
 
@@ -210,6 +209,7 @@ public:
     // when config.graphics is empty).
     void OnPreSetup(rex::RuntimeConfig& config) override {
         gtav::settings::Load();
+        gtav::menu::ApplySavedLanguage(user_data_root());
         banjo::ApplyMasterSwitches();
 #if REX_PLATFORM_SWITCH
         // Before the Vulkan device exists (the graphics system creates it after this). Mesa's own disk cache
