@@ -151,6 +151,7 @@ void SeeNetwork(bool seen) {
 
 void Switch(uint8_t* base, bool on) {
   g.on = on;
+  gtav::online::g_now = on;
   g.logged.clear();
   g.warning.clear();
   rex::system::xam::SetOnlinePlay(on);

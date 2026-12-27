@@ -82,6 +82,13 @@ Setting Toggle(int lang, Words label, std::string key, const std::string& comman
              {{{"Off", "Выкл.", "关"}, command + " 0"}, {{"On", "Вкл.", "开"}, command + " 1"}}, true);
 }
 
+Setting OffOnlineRow(int lang) {
+  Setting row = Row(lang, gtav::cheats::kOffOnline, "gtav_cheats_off_online",
+                    {"They work in the story", "Они работают в сюжете", "作弊只能在故事模式中使用"}, {});
+  row.choices.push_back({"", "", ""});
+  return row;
+}
+
 void AddTestRows(std::vector<Setting>& rows, int lang) {
   const Words help = {"Test builds: the run is not marked as a cheat", "Тестовые сборки: читом не отмечается",
                      "测试版：不会记为作弊"};
@@ -102,6 +109,10 @@ void AddTestRows(std::vector<Setting>& rows, int lang) {
 
 void Rows(std::vector<Setting>& rows, int lang, const std::string&) {
   rows.clear();
+  if (gtav::online::Now()) {
+    rows.push_back(OffOnlineRow(lang));
+    return;
+  }
   rows.push_back(Row(lang, {"Teleport", "Телепорт", "传送"}, "gtav_cheat_teleport",
                      {"To the marker: set a waypoint on the pause map first; in a vehicle, the vehicle goes too; by the "
                       "rules of the game's codes",

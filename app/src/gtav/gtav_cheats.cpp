@@ -1,6 +1,8 @@
 #include "gtav_cheats.h"
 
+#include "../game_menu.h"
 #include "gtav_script_call.h"
+#include "online/online.h"
 
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
@@ -27,6 +29,7 @@ REX_EXTERN(sub_82C7B318);
 REX_EXTERN(sub_82C80038);
 REX_EXTERN(sub_82C80458);
 REX_EXTERN(sub_82C808C8);
+REX_EXTERN(sub_82C808F8);
 REX_EXTERN(sub_82C816E0);
 REX_EXTERN(sub_82C81768);
 REX_EXTERN(sub_82C81A20);
@@ -34,6 +37,7 @@ REX_EXTERN(sub_82C824D8);
 REX_EXTERN(sub_82C82E10);
 REX_EXTERN(sub_82C835F0);
 REX_EXTERN(sub_82C83660);
+REX_EXTERN(sub_82C871C0);
 REX_EXTERN(sub_82C87678);
 REX_EXTERN(sub_82C87798);
 REX_EXTERN(__imp__sub_82C88120);
@@ -137,6 +141,7 @@ constexpr auto kDoesEntityExist = sub_82C7B318;
 constexpr auto kBeginTextCommandThefeedPost = sub_82C80038;
 constexpr auto kEndTextCommandThefeedPostTicker = sub_82C80458;
 constexpr auto kAddTextComponentSubstringTextLabel = sub_82C808C8;
+constexpr auto kAddTextComponentSubstringPlayerName = sub_82C808F8;
 constexpr auto kGetWaypointBlipEnumId = sub_82C816E0;
 constexpr auto kGetFirstBlipInfoId = sub_82C81768;
 constexpr auto kGetBlipInfoIdCoord = sub_82C81A20;
@@ -144,6 +149,7 @@ constexpr auto kDoesBlipExist = sub_82C824D8;
 constexpr auto kIsHudComponentActive = sub_82C82E10;
 constexpr auto kIsPauseMenuActive = sub_82C835F0;
 constexpr auto kGetPauseMenuState = sub_82C83660;
+constexpr auto kSetWeatherTypeNowPersist = sub_82C871C0;
 constexpr auto kGetGameTimer = sub_82C87678;
 constexpr auto kGetGroundZFor3dCoord = sub_82C87798;
 constexpr auto kIsAutoSaveInProgress = __imp__sub_82C88120;
@@ -259,6 +265,10 @@ constexpr int kWorldCheats = 22;
 constexpr uint32_t kCodeKeys = 0x83A6D250;
 constexpr size_t kCodeLength = 19;
 constexpr float kRadians = 0.0174532925f;
+constexpr std::string_view kCommands[] = {
+    "code",   "codetest", "waypoint", "go",      "vehicle", "spawn",       "car",         "character",
+    "hero",   "repair",   "wanted",   "money",   "hour",    "freezetime",  "weather",     "weathergame",
+    "god",    "ammo",     "health",   "weapon",  "invincible", "neverwanted"};
 
 struct Code {
   std::string_view name, buttons;
@@ -401,6 +411,7 @@ Toggle g_god;
 Toggle g_ammo;
 Toggle g_never_wanted;
 Toggle g_freeze;
+bool g_weather = false;
 
 char Letter(std::string_view button) {
   if (button == "UP") return 'U';
@@ -553,6 +564,13 @@ uint32_t Text(const PPCContext& ctx, uint8_t* base, uint32_t offset, std::string
 void Notify(PPCContext& ctx, uint8_t* base, const char* label) {
   Call(ctx, base, kBeginTextCommandThefeedPost, {Text(ctx, base, 400, "CHEAT_DENIED")});
   Call(ctx, base, kAddTextComponentSubstringTextLabel, {Text(ctx, base, 448, label)});
+  Call(ctx, base, kEndTextCommandThefeedPostTicker, {0, 1});
+}
+
+void SayOffOnline(PPCContext& ctx, uint8_t* base) {
+  Call(ctx, base, kBeginTextCommandThefeedPost, {Text(ctx, base, 400, "STRING")});
+  Call(ctx, base, kAddTextComponentSubstringPlayerName,
+       {Text(ctx, base, 408, In(blur::GameMenuLanguageRow(), kOffOnline))});
   Call(ctx, base, kEndTextCommandThefeedPostTicker, {0, 1});
 }
 
@@ -882,6 +900,8 @@ void TickCharacter(PPCContext& ctx, uint8_t* base, uint32_t ped, Clock::time_poi
       ReturnHero(ctx, base, "death", true);
     else if (Call(ctx, base, kIsPlayerBeingArrested, {Call(ctx, base, kPlayerId, {}), 1}) & 0xFF)
       ReturnHero(ctx, base, "arrest", false);
+    else if (online::Now())
+      ReturnHero(ctx, base, "GTA Online", false);
     else if (MissionComing())
       ReturnHero(ctx, base, "a mission is coming", false);
     else if (SaveComing())
@@ -932,10 +952,10 @@ template <class Set>
 void TickToggle(PPCContext& ctx, uint8_t* base, uint32_t ped, Toggle& toggle, Rule rule, std::string_view name,
                 const Set& set) {
   if (!toggle.on) return;
-  if (const char* why = Denial(ctx, base, ped, rule, false)) {
+  if (const char* why = online::Now() ? "GTA Online" : Denial(ctx, base, ped, rule, false)) {
     toggle.on = false;
     set(false);
-    Notify(ctx, base, why);
+    if (!online::Now()) Notify(ctx, base, why);
     REXLOG_INFO("[cheats] {} ended by the game's cheat rules ({})", name, why);
     return;
   }
@@ -944,6 +964,7 @@ void TickToggle(PPCContext& ctx, uint8_t* base, uint32_t ped, Toggle& toggle, Ru
 
 void TickToggles(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   if (!g_god.on && !g_ammo.on && !g_never_wanted.on && !g_freeze.on) return;
+  if (online::Now()) SayOffOnline(ctx, base);
   const uint32_t player = Call(ctx, base, kPlayerId, {});
   TickToggle(ctx, base, ped, g_god, Rule::kInvincible, "invincible",
              [&](bool on) { Call(ctx, base, kSetPlayerInvincible, {player, uint32_t(on)}); });
@@ -954,6 +975,14 @@ void TickToggles(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   });
   TickToggle(ctx, base, ped, g_freeze, Rule::kWorld, "freeze time",
              [&](bool on) { Call(ctx, base, kPauseClock, {uint32_t(on)}); });
+}
+
+void DropRequests(PPCContext& ctx, uint8_t* base) {
+  for (uint32_t* model : {&g_vehicle.model, &g_character.want})
+    if (*model) Call(ctx, base, kSetModelAsNoLongerNeeded, {std::exchange(*model, 0)});
+  g_waypoint.active = false;
+  g_wear_ready = false;
+  if (std::exchange(g_weather, false)) Call(ctx, base, kClearWeatherTypePersist, {});
 }
 
 }  // namespace
@@ -1020,7 +1049,14 @@ bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) 
     g_freeze.on = Flag(in);
     Call(ctx, base, kPauseClock, {uint32_t(g_freeze.on)});
     REXLOG_INFO("[cheats] freeze time {}", g_freeze.on.load());
+  } else if (cmd == "weather") {
+    std::string name;
+    in >> name;
+    Call(ctx, base, kSetWeatherTypeNowPersist, {Text(ctx, base, 400, name)});
+    g_weather = true;
+    REXLOG_INFO("[cheats] weather {}", name);
   } else if (cmd == "weathergame") {
+    g_weather = false;
     Call(ctx, base, kClearWeatherTypePersist, {});
     REXLOG_INFO("[cheats] weather back to the game's");
   } else if (cmd == "god") {
@@ -1044,6 +1080,7 @@ bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) 
 }
 
 void Tick(PPCContext& ctx, uint8_t* base, uint32_t ped, Clock::time_point now) {
+  if (online::Now()) DropRequests(ctx, base);
   TickVehicle(ctx, base, ped, now);
   TickCharacter(ctx, base, ped, now);
   TickWaypoint(ctx, base, ped, now);
@@ -1071,7 +1108,16 @@ bool BetweenMissions(PPCContext& ctx, uint8_t* base) {
 
 uint32_t GlobalAddress(uint32_t index) { return Guest32(kScriptGlobals + 4 * (index >> 18)) + 4 * (index & 0x3FFFF); }
 
+bool OffOnline(PPCContext& ctx, uint8_t* base, const std::string& line) {
+  const std::string_view cmd = std::string_view(line).substr(0, line.find(' '));
+  if (!online::Now() || std::find(std::begin(kCommands), std::end(kCommands), cmd) == std::end(kCommands)) return false;
+  SayOffOnline(ctx, base);
+  REXLOG_INFO("[cheats] {}: off in GTA Online", line);
+  return true;
+}
+
 bool Refused(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) {
+  if (OffOnline(ctx, base, line)) return true;
   std::istringstream in(line);
   std::string cmd;
   int value = 1;

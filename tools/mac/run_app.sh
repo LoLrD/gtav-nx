@@ -30,6 +30,7 @@ fi
 ROUGH=""
 if heavy_other_runs; then ROUGH=1; fi
 BEFORE="$(python3 "$ROOT/tools/mac/mac_memory.py" without_owner)"
+ROOM="$(python3 "$ROOT/tools/mac/mac_memory.py" headroom)"
 ./gtav "--log_file=$RUN/$NAME.log" --audio_mute=true --headless=true --fullscreen=false \
   "--window_hidden=${WINDOW_HIDDEN:-true}" "--game_data_root=$DATA/game" \
   "--update_data_root=$DATA/update" "--user_data_root=$DATA/user" --log_file_writer=false \
@@ -55,10 +56,13 @@ while :; do
   WAITED=$((WAITED + PAUSE))
   AFTER="$(python3 "$ROOT/tools/mac/mac_memory.py" without_owner)"
   LEFT=$((AFTER - BEFORE))
+  LOST=$((ROOM - $(python3 "$ROOT/tools/mac/mac_memory.py" headroom)))
   if heavy_other_runs; then ROUGH=1; fi
-  if [ -n "$ROUGH" ] || [ "$LEFT" -le "${LEFT_MAX_MB:-200}" ] || [ "$WAITED" -ge "${LEFT_WAIT_S:-360}" ]; then break; fi
+  if [ "$LEFT" -gt "${LEFT_MAX_MB:-200}" ] && [ "$LOST" -ge $((LEFT / 2)) ]; then LEAK=1; else LEAK=""; fi
+  if [ -n "$ROUGH" ] || [ -z "$LEAK" ] || [ "$WAITED" -ge "${LEFT_WAIT_S:-360}" ]; then break; fi
 done
-printf 'memory without an owner after the run: %+d MB (%d before, %d after %d s)%s\n' "$LEFT" "$BEFORE" "$AFTER" "$WAITED" "${ROUGH:+, rough: a build ran beside it}"
-if [ -z "$ROUGH" ] && [ "$LEFT" -gt "${LEFT_MAX_MB:-200}" ]; then
+printf 'memory without an owner after the run: %+d MB (%d before, %d after %d s), free memory and swap lost %d MB%s\n' \
+  "$LEFT" "$BEFORE" "$AFTER" "$WAITED" "$LOST" "${ROUGH:+, rough: a build ran beside it}"
+if [ -z "$ROUGH" ] && [ -n "$LEAK" ]; then
   echo "!!!!!!!!!! THE RUN LEFT $LEFT MB OF MEMORY TAKEN FOR $WAITED S: start no more games, tell the managing session !!!!!!!!!!" >&2
 fi

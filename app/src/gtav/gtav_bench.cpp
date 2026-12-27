@@ -7,6 +7,7 @@
 #include "gtav_script_call.h"
 #include "mods/gtav_mods.h"
 #include "native/nfsmw_nativo_captura.h"
+#include "online/online.h"
 #include "renut_engine/gpu/backend/captures_archive.h"
 
 #include <rex/cvar.h>
@@ -61,7 +62,6 @@ REX_EXTERN(sub_82C76758);
 REX_EXTERN(sub_82CE8BE8);
 REX_EXTERN(sub_82CE8B18);
 REX_EXTERN(sub_82CEBDE8);
-REX_EXTERN(sub_82C871C0);
 REX_EXTERN(sub_82C76970);
 REX_EXTERN(sub_82C76A08);
 REX_EXTERN(sub_82C76EB0);
@@ -510,7 +510,7 @@ void Census(PPCContext& ctx, uint8_t* base, uint32_t ped) {
 }
 
 void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) {
-  if (gtav::cheats::Run(ctx, base, ped, line)) return;
+  if (gtav::cheats::OffOnline(ctx, base, line) || gtav::cheats::Run(ctx, base, ped, line)) return;
   std::istringstream in(line);
   std::string cmd;
   in >> cmd;
@@ -550,11 +550,6 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     Call(ctx, base, sub_82CE8BE8, {player, 1, 0});
     Call(ctx, base, sub_82CE8B18, {player});
     REXLOG_INFO("[controls] freeroam player {}", player);
-  } else if (cmd == "weather") {
-    std::string name;
-    in >> name;
-    Call(ctx, base, sub_82C871C0, {ScratchString(ctx, base, name)});
-    REXLOG_INFO("[controls] weather {}", name);
   } else if (cmd == "time") {
     uint32_t hour = 0;
     in >> hour;
@@ -1052,7 +1047,10 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     if (!line.empty()) RunCommand(ctx, base, ped, line);
     gtav::cheats::Tick(ctx, base, ped, now);
     gtav::ifruit::Tick(ctx, base);
-    if (g_invincible) gtav::cheats::SetPlayerInvincible(ctx, base, true);
+    if (g_invincible) {
+      g_invincible = !gtav::online::Now();
+      gtav::cheats::SetPlayerInvincible(ctx, base, g_invincible);
+    }
     RunPendingLoads(ctx, base, now);
   }
   g_busy = false;

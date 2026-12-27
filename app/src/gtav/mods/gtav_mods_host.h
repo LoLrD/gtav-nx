@@ -39,7 +39,7 @@ struct Host {
   uint8_t* base = nullptr;
   Mod* current = nullptr;
   double resumed_at = 0.0;
-  uint32_t frame = 0;
+  uint32_t frame = 0, hero = 0;
   bool changed_game = false;
   std::string script;
   Pad pad;
