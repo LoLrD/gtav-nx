@@ -34,6 +34,7 @@
 #include <rex/string.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xam/gamer_picture.h>  // pokersmash-nx (2026-11-25): XamReadTileToTexture's picture
+#include <rex/system/xam/online_play.h>
 #include <rex/system/xam/user_profile.h>
 #include <rex/system/xenumerator.h>
 #include <rex/system/xio.h>

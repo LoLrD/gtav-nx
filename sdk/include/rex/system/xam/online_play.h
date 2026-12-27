@@ -3,14 +3,12 @@
 #if GTAV_ONLINE
 
 #include <cstdint>
-#include <filesystem>
 #include <string>
 
 namespace rex::system::xam {
 
 void SetOnlinePlay(bool on);
 bool OnlinePlay();
-std::filesystem::path OnlineProfilePath();
 void LeaveAchievement(uint32_t id);
 uint64_t OnlineXuid();
 std::string OnlineName();

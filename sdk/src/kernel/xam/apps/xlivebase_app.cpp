@@ -11,6 +11,7 @@
 
 #include <rex/kernel/xam/apps/xlivebase_app.h>
 #include <rex/logging.h>
+#include <rex/system/xam/online_play.h>
 #include <rex/thread.h>
 
 namespace rex {

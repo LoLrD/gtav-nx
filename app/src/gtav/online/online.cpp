@@ -16,6 +16,7 @@
 #include <rex/logging.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xam/online_play.h>
 #include <rex/system/xam/user_profile.h>
 #include <rex/system/xmemory.h>
 

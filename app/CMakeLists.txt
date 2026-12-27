@@ -681,8 +681,7 @@ if(GTAV_ONLINE)
     target_sources(rexruntime PRIVATE ${GTAV_ONLINE_RUNTIME_SOURCES})
     set_property(SOURCE "${REXSDK_DIR}/src/kernel/xam/apps/xgi_app.cpp" "${REXSDK_DIR}/src/kernel/xam/apps/xlivebase_app.cpp"
                         "${REXSDK_DIR}/src/kernel/xam/xam_content.cpp" "${REXSDK_DIR}/src/kernel/xam/xam_net.cpp"
-                        "${REXSDK_DIR}/src/kernel/xam/xam_user.cpp"
-                        "${REXSDK_DIR}/src/system/xam/user_profile.cpp" ${GTAV_ONLINE_RUNTIME_SOURCES}
+                        "${REXSDK_DIR}/src/kernel/xam/xam_user.cpp" ${GTAV_ONLINE_RUNTIME_SOURCES}
                  TARGET_DIRECTORY rexruntime APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
 endif()
 
