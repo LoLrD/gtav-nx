@@ -4,6 +4,7 @@
 #include "gtav_work_budgets.h"
 #include "gtav_gyro.h"
 #include "gtav_script_call.h"
+#include "mods/gtav_mods.h"
 #include "native/nfsmw_nativo_captura.h"
 #include "renut_engine/gpu/backend/captures_archive.h"
 
@@ -1011,6 +1012,10 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   __imp__sub_82CE9CA8(ctx, base);
   if (gtav::cheats::WearReady() && !g_busy.exchange(true)) {
     gtav::cheats::TickWear(ctx, base, Load32(base, Load32(base, call)));
+    g_busy = false;
+  }
+  if (gtav::mods::Due(base) && !g_busy.exchange(true)) {
+    gtav::mods::Run(ctx, base);
     g_busy = false;
   }
   const auto now = std::chrono::steady_clock::now();

@@ -573,6 +573,19 @@ void ScanStack(CrashBuf& b, uint64_t stack, uint64_t base, uint64_t text_lo, uin
   }
 }
 
+void WriteNewFile(const char* path, const char* data, size_t len) {
+  FsFileSystem* fs = nullptr;
+  char at[FS_MAX_PATH];
+  FsFile f;
+  if (fsdevTranslatePath(path, &fs, at) < 0 || !fs)
+    return;
+  fsFsDeleteFile(fs, at);
+  if (R_FAILED(fsFsCreateFile(fs, at, 0, 0)) || R_FAILED(fsFsOpenFile(fs, at, FsOpenMode_Write | FsOpenMode_Append, &f)))
+    return;
+  fsFileWrite(&f, 0, data, len, FsWriteOption_Flush);
+  fsFileClose(&f);
+}
+
 void WriteCrashFile(const char* data, size_t len) {
   FsFileSystem* fs = nullptr;
   char path[FS_MAX_PATH];
@@ -602,6 +615,7 @@ extern "C" __attribute__((weak)) const char* RexSwitchStderrRecent(size_t* len);
 
 extern "C" const char* RexAppBuildStamp(void);  // port 193: switch_crash_hooks.c (weak), app/src/build_stamp.cpp
 extern "C" int RexCrashCurrentGuestBacktrace(uint32_t* out_addrs, int max_frames);
+extern "C" __attribute__((weak)) bool RexAppCrashNote(const char** path, const char** mod, const char** command);
 
 extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump* ctx,
                                   uint64_t stack, uint64_t pc) {
@@ -629,6 +643,10 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
   Append(b, "thread %" PRIu64 ", image 0x%016" PRIx64 " (code up to 0x%016" PRIx64 ")\n", tid,
          base, text_hi);
   Append(b, "pc 0x%016" PRIx64 " = image+0x%" PRIx64 "\n", pc, pc - base);
+  const char *note_path = nullptr, *note_mod = nullptr, *note_command = nullptr;
+  const bool note = RexAppCrashNote && RexAppCrashNote(&note_path, &note_mod, &note_command);
+  if (note)
+    Append(b, "mod %s, command %s\n", note_mod, note_command);
 
   if (ctx) {
     const uint32_t esr = ctx->esr;
@@ -687,6 +705,11 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
   }
   Append(b, "\n");
   WriteCrashFile(b.data, b.len);
+  if (note) {
+    b.len = 0;
+    Append(b, "%s\t%s", note_mod, note_command);
+    WriteNewFile(note_path, b.data, b.len);
+  }
   // blur-nx (2026-11-18): with every log off, stderr is kept in memory (switch_crash_hooks.c): its last lines go into
   // the crash report, the one file a release writes.
   size_t recent_len = 0;

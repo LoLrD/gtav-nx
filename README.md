@@ -65,9 +65,9 @@ Without them the game runs as usual. Frame generation looks best where the game 
 later. It rests while the pause menu is open and on loading screens. The fps overlay of Status Monitor counts the made-up
 frames too.
 
-**L + R + Minus** opens the port's own menu: the cheat menu and the achievements list. The cheat menu has the game's
-cheat codes and a few more, refused during missions just as the game refuses its codes. It is in English, Russian or
-Simplified Chinese, by the game's language:
+**L + R + Minus** opens the port's own menu: the cheat menu, the achievements list and, when the `scripts` folder has
+mods in it, the [Lua mods](docs/scripting.md). The cheat menu has the game's cheat codes and a few more, refused during
+missions just as the game refuses its codes. It is in English, Russian or Simplified Chinese, by the game's language:
 
 - **Teleport:** the heroes' houses (both of Franklin's), well-known places and the map marker; you arrive at the front
   door, facing it.

@@ -84,6 +84,9 @@ static GameMenuCommandHook g_game_command = nullptr;
 void SetGameMenuCommand(GameMenuCommandHook hook) { g_game_command = hook; }
 static GameMenuTabHook g_game_tab = nullptr;
 void SetGameMenuTab(GameMenuTabHook hook) { g_game_tab = hook; }
+static GameMenuExtraTabHook g_game_extra = nullptr;
+static GameMenuTab g_game_extra_tab;
+void SetGameMenuExtraTab(GameMenuExtraTabHook hook) { g_game_extra = hook; }
 static GameMenuValueHook g_game_value = nullptr;
 void SetGameMenuValue(GameMenuValueHook hook) { g_game_value = hook; }
 
@@ -671,11 +674,13 @@ std::string TabName(int i) {
   if (i == 0 && g_game_tab) return g_game_tab(g_lang).name;
   if (i == 0) return Tr(T_TAB_SETTINGS);
   if (i == 1) return Tr(T_TAB_ACHIEVEMENTS);
+  if (g_game_tab) return g_game_extra_tab.name;
   return TrD(T_TAB_CONTROLS, i - 1);
 }
 
 }  // namespace
 
+int GameMenuLanguageRow() { return RowOfXLanguage(rex::system::EffectiveLanguage()); }
 const char* GameMenuText(int id) { return Tr(id); }  // banjo-nx (2026-11-19): game_menu.h
 std::vector<GameMenuDialog::Setting> GameMenuSettingsRows(int language_row, const std::string& file) {
   const int saved = g_lang;
@@ -927,6 +932,30 @@ void GameMenuDialog::LoadValues() {
   loaded_ = true;
 }
 
+bool GameMenuDialog::ExtraTab() const { return g_game_tab && !extra_.empty(); }
+
+std::vector<GameMenuDialog::Setting>& GameMenuDialog::RowsOf(int tab) {
+  if (tab == kSettings)
+    return settings_;
+  return g_game_tab ? extra_ : controls_[tab - kP1];
+}
+
+void GameMenuDialog::RefreshExtraTab() {
+  std::vector<Setting> rows;
+  if (!g_game_extra || !g_game_extra(rows, g_lang, g_game_extra_tab))
+    rows.clear();
+  for (Setting& row : rows)
+    for (const Setting& shown : extra_)
+      if (!row.instant && shown.key == row.key && shown.choices.size() == row.choices.size())
+        row.value = shown.value;
+  if (row_[kExtra] < int(extra_.size())) {
+    const std::string& key = extra_[size_t(row_[kExtra])].key;
+    const auto same = std::find_if(rows.begin(), rows.end(), [&](const Setting& row) { return row.key == key; });
+    if (same != rows.end()) row_[kExtra] = int(same - rows.begin());
+  }
+  extra_ = std::move(rows);
+}
+
 void GameMenuDialog::Change(Setting& s, int step) {
   if (s.key == kResetKey) {
     for (auto& player : controls_)
@@ -954,6 +983,8 @@ void GameMenuDialog::Apply(Setting& s) {
   if (s.action) {
     if (g_game_command && s.value >= 0 && !s.choices[size_t(s.value)].raw.empty())
       g_game_command(s.choices[size_t(s.value)].raw);
+    if (s.value >= 0 && s.choices[size_t(s.value)].closes)
+      BeginClose();
     return;
   }
   if (s.restart || s.value < 0)
@@ -1037,7 +1068,7 @@ void GameMenuDialog::Run(Setting& s) {
     Change(s, +1);
 }
 
-int GameMenuDialog::TabCount() const { return g_game_tab ? 2 : kTabCount; }
+int GameMenuDialog::TabCount() const { return !g_game_tab ? int(kTabCount) : ExtraTab() ? kExtra + 1 : int(kExtra); }
 
 int GameMenuDialog::RowCount() const {
   if (tab_ == kSettings)
@@ -1046,7 +1077,7 @@ int GameMenuDialog::RowCount() const {
     rex::system::AchievementManager* manager = Achievements();
     return manager ? int(manager->ListAchievements().size()) : 0;
   }
-  return int(controls_[tab_ - kP1].size());
+  return int((g_game_tab ? extra_ : controls_[tab_ - kP1]).size());
 }
 
 void GameMenuDialog::OnDraw(ImGuiIO& io) {
@@ -1083,6 +1114,8 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
 
   // ---- Input (the menu's own: the window takes no ImGui navigation) ----
   const int before_tab = tab_;
+  RefreshExtraTab();
+  tab_ = std::min(tab_, TabCount() - 1);
   if (state_ == State::kOpen) {
     if (Pressed(ImGuiKey_GamepadStart, ImGuiKey_Escape, ImGuiKey_None, false)) {
       if (font)
@@ -1107,7 +1140,7 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       }
       row = std::clamp(row, 0, rows - 1);
       if (tab_ != kAchievements) {
-        Setting& s = tab_ == kSettings ? settings_[size_t(row)] : controls_[tab_ - kP1][size_t(row)];
+        Setting& s = RowsOf(tab_)[size_t(row)];
         // Confirm by the layout, as ImGui's own (ApplyEntry): the bottom button with the Xbox layout, else A.
         const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
         if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
@@ -1172,7 +1205,7 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
     else if (tab_ == kAchievements)
       DrawAchievements();
     else
-      DrawSettingsRows(controls_[tab_ - kP1], true, tab_ - kP1);
+      DrawSettingsRows(RowsOf(tab_), !g_game_tab, tab_ - kP1);
     ImGui::EndChild();
     DrawFooter(footer_here);
   }
@@ -1456,13 +1489,16 @@ std::string KeysOf(int tab) {
     if (!keys.empty())
       return keys;
   }
+  if (tab == 2 && g_game_tab)
+    return g_game_extra_tab.keys;
   return kKeysList;
 }
 }  // namespace
 
 // The chosen row's help (and whether it is the four-core warning).
 static const std::string* HelpOf(int tab, const int* rows, const std::vector<GameMenuDialog::Setting>& settings,
-                                 const std::vector<GameMenuDialog::Setting>* controls, bool* warning) {
+                                 const std::vector<GameMenuDialog::Setting>* controls,
+                                 const std::vector<GameMenuDialog::Setting>& extra, bool* warning) {
   if (warning)
     *warning = false;
   if (tab == 0 && rows[0] < int(settings.size())) {
@@ -1470,6 +1506,8 @@ static const std::string* HelpOf(int tab, const int* rows, const std::vector<Gam
       *warning = settings[size_t(rows[0])].key == "four_core_mode";
     return &settings[size_t(rows[0])].help;
   }
+  if (tab == 2 && g_game_tab)
+    return rows[tab] < int(extra.size()) ? &extra[size_t(rows[tab])].help : nullptr;
   if (tab >= 2 && tab < 6 && rows[tab] < int(controls[tab - 2].size()))
     return &controls[tab - 2][size_t(rows[tab])].help;
   return nullptr;
@@ -1506,7 +1544,7 @@ void GameMenuDialog::DrawFooter(float height) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   dl->AddLine(ImVec2(p.x - 4.0f, p.y + font * 0.2f), ImVec2(p.x + width + 4.0f, p.y + font * 0.2f), U32(kAccentDim), 2.0f);
   bool warning = false;
-  const std::string* help = HelpOf(tab_, row_, settings_, controls_, &warning);
+  const std::string* help = HelpOf(tab_, row_, settings_, controls_, extra_, &warning);
   if (help && !help->empty())
     dl->AddText(g_text_font, g_text_size, ImVec2(p.x + font * 0.3f, p.y + font * 0.45f),
                 U32(warning ? kWarn : kTextDim), help->c_str(), nullptr, width - font * 0.6f);

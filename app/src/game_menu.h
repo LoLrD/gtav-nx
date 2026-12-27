@@ -63,6 +63,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   // One choice of a setting: its text, its value as the key takes it (SetFlagByName) and as the file writes it.
   struct Choice {
     std::string label, raw, toml;
+    bool closes = false;
   };
   struct Setting {
     std::string label, key, help;
@@ -84,7 +85,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
 
  private:
   enum class State { kClosed, kOpening, kOpen, kClosing };
-  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kTabCount };
+  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kTabCount, kExtra = kP1 };
 
   void Open();
   void BeginClose();
@@ -98,6 +99,9 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   rex::system::AchievementManager* Achievements() const;
   int RowCount() const;
   int TabCount() const;
+  bool ExtraTab() const;
+  std::vector<Setting>& RowsOf(int tab);
+  void RefreshExtraTab();
   void Run(Setting& s);
 
   void DrawTabs(float width);
@@ -118,6 +122,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   bool scroll_to_row_ = false;
   std::vector<Setting> settings_;
   std::vector<Setting> controls_[4];
+  std::vector<Setting> extra_;
   bool loaded_ = false;
   float row_height_ = 0.0f;
   uint32_t draws_since_open_ = 0;  // port 436: the frames drawn since Open (the log's first and 120th)
@@ -138,8 +143,11 @@ struct GameMenuTab {
 };
 using GameMenuTabHook = GameMenuTab (*)(int language_row);
 void SetGameMenuTab(GameMenuTabHook hook);
+using GameMenuExtraTabHook = bool (*)(std::vector<GameMenuDialog::Setting>& rows, int language_row, GameMenuTab& tab);
+void SetGameMenuExtraTab(GameMenuExtraTabHook hook);
 using GameMenuValueHook = std::string (*)(const GameMenuDialog::Setting& row);
 void SetGameMenuValue(GameMenuValueHook hook);
+int GameMenuLanguageRow();
 // The menu's own text (game_menu_text.h's MenuText ids: On, Off, System ...) in the menu's language.
 const char* GameMenuText(int id);
 // The Settings tab's rows as the menu makes them in a language row (game hook included), for a check without the UI.

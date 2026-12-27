@@ -594,6 +594,9 @@ set(RENUT_SOURCES
     src/gtav/gtav_settings.cpp
     src/gtav/gtav_thread_roles.cpp
     src/gtav/gtav_frame_log.cpp
+    src/gtav/mods/gtav_mods.cpp
+    src/gtav/mods/gtav_mods_api.cpp
+    src/gtav/mods/gtav_mods_menu.cpp
     src/gtav/menu/game_menu.cpp
     src/gtav/menu/gfx_movie.cpp
     src/gtav/menu/menu_xml.cpp
@@ -743,6 +746,7 @@ add_library(gtav_xmem_lzx STATIC src/gtav/xmem_lzx.c)
 target_include_directories(gtav_xmem_lzx PRIVATE "${REXSDK_DIR}/thirdparty/libmspack/libmspack/mspack")
 target_compile_options(gtav_xmem_lzx PRIVATE -w)
 target_link_libraries(renut PRIVATE gtav_xmem_lzx)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/gtav_lua.cmake")
 
 # pgr4-nx (2026-12-11, the user: "please add this" (blacklight_reswitch's LSFG frame generation), "this will be another
 # option in the user menu through button combination"): lsfg-deko3d (PalindromicBreadLoaf, GPL-3.0-or-later; its runtime
