@@ -67,6 +67,13 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
           buffer_ptr, buffer_length);
       return REX_ONLINE_PLAY(rex::system::xam::AcceptedInvite(buffer_length), X_E_FAIL);
     }
+#if GTAV_ONLINE
+    case 0x0005800E: {
+      REXKRNL_DEBUG("XUserMuteListQuery({:08X}, {:08X})", buffer_ptr, buffer_length);
+      memory::store_and_swap<uint32_t>(memory_->TranslateVirtual(buffer_length), 0);
+      return X_E_SUCCESS;
+    }
+#endif
     case 0x00058046: {
       // Required to be successful for 4D530910 to detect signed-in profile
       // Doesn't seem to set anything in the given buffer, probably only takes
