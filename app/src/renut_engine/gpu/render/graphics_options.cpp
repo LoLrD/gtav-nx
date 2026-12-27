@@ -10,6 +10,7 @@
 #include <rex/types.h>
 
 #include "renut_engine/gpu/backend/backend.h"
+#include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/guest/widescreen.h"
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/offscreen_scale_rule.h"  // port 835
@@ -27,6 +28,13 @@ REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_1x, true, "GTAV/Renut",
                     "the other) are a shadow map: they keep the console's size as the D24S8 ones do, whatever the 3D "
                     "image's height. false: they follow the 3D image's height (at 432 lines 384x1536, coarse "
                     "self-shadowing on characters and shadows that jump as the camera moves)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_unorm24, true, "GTAV/Renut",
+                    "deko3d, with banjo_deko3d_depth24: GTA V's sun shadow cascades (the 640x2560 D24FS8 target) are "
+                    "held as 24-bit unorm with stencil. The console adds the constant depth bias as it is; a float "
+                    "depth buffer scales it with the depth, and in the city, at depths of 0.03 to 0.06, a sixteenth of "
+                    "it was left: rings of self-shadow on heads and shirts. Half the bytes as well. false: 32-bit "
+                    "float")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_local_shadow_atlas_1x, true, "GTAV/Renut",
                     "GTA V's local light shadow maps (16_16 colour targets and their depth: 256x256 for a spot light, "
@@ -309,6 +317,12 @@ bool LatchGraphicsOptionsLocked() {
 
 uint32_t WaterReflectionSamples(const d3d::SurfaceDesc &desc) {
   return IsWaterReflection(desc) ? g_latched.water_reflection_samples : 0;
+}
+
+bool SunCascadesUnorm24(const d3d::SurfaceDesc &desc) {
+  static const bool on = IsDeko3D() && REXCVAR_GET(gtav_renut_sun_cascades_unorm24);
+  return on && banjo::renut_gpu::Depth24On() && (u32(desc.Format) & 0x3F) == kFormatD24FS8 &&
+         d3d::SurfaceWidth(desc.Size) == 640 && d3d::SurfaceHeight(desc.Size) == 2560;
 }
 
 bool Fixed16IntegerTarget(u32 color_info) {
