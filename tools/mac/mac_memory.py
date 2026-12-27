@@ -29,6 +29,12 @@ def without_owner() -> int:
     return round(statistics.median(samples))
 
 
+def headroom() -> int:
+    total, level = (int(run("sysctl", "-n", name)) for name in ("hw.memsize", "kern.memorystatus_level"))
+    swapped = float(re.search(r"used = ([\d.,]+)M", run("sysctl", "-n", "vm.swapusage"))[1].replace(",", "."))
+    return round(total / 1e6 * level / 100 - swapped)
+
+
 def library(path: str) -> str | None:
     code = run("xcrun", "objdump", f"--disassemble-symbols={CLOSE}", path)
     if f"<{CLOSE}>:" not in code:
@@ -42,5 +48,7 @@ def library(path: str) -> str | None:
 if __name__ == "__main__":
     if sys.argv[1] == "without_owner":
         print(without_owner())
+    elif sys.argv[1] == "headroom":
+        print(headroom())
     else:
         sys.exit(library(sys.argv[2]))
