@@ -607,6 +607,7 @@ set(RENUT_SOURCES
     src/gtav/menu/menu_xml.cpp
     src/gtav/menu/read_patches.cpp
     src/gtav/menu/rpf.cpp
+    src/gtav/menu/script_code.cpp
     src/gtav/menu/switch_buttons.cpp
     src/gtav/menu/switch_controller.cpp
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)
