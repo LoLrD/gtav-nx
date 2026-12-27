@@ -24,6 +24,7 @@ struct Player {
   bool hosts = false;
   SessionInfo session{};
   GameFiles files{};
+  uint64_t clock = 0;
 };
 
 enum class Reach { kNobody, kWaiting, kHeard, kLost };
@@ -42,6 +43,8 @@ Traffic TakeTraffic();
 void NoteNet(const std::string& line);
 
 void ShareFiles(const GameFiles& files);
+void ShareClock(uint64_t now_ms);
+std::optional<uint64_t> HostClock();
 void StartPeer();
 void StopPeer();
 void PollJoin();

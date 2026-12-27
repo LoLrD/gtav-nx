@@ -3,6 +3,7 @@
 #include "../gtav_cheats.h"
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
+#include "online_clock.h"
 #include "online_content.h"
 #include "online_journal.h"
 #include "online_log.h"
@@ -148,8 +149,9 @@ void Switch(uint8_t* base, bool on) {
   PutGlobal(base, kSkipSaveMigration, on);
   PutGlobal(base, kContentFromDisk, on);
   REXLOG_INFO("[online] {}", on ? "on" : "off");
-  if (on) gtav::online::StartJournal();
-  else gtav::online::EndJournal();
+  if (on) return gtav::online::StartJournal();
+  gtav::online::ReleaseClock(base);
+  gtav::online::EndJournal();
 }
 
 void ReadProfileStats(PPCContext& ctx, uint8_t* base) {
@@ -254,6 +256,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   }
   HoldFlags(ctx, base);
   gtav::online::KeepSameGame(ctx, base);
+  g.facts.story ? gtav::online::ReleaseClock(base) : gtav::online::HoldClock(base);
   gtav::online::LogSlots(base);
   gtav::online::TakePress(base);
   gtav::online::TakeCar(ctx, base);
