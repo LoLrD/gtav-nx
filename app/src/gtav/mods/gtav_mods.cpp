@@ -38,8 +38,8 @@ REXCVAR_DEFINE_STRING(gtav_mods_hosts,
                       "GTAV", "The game's scripts the Lua mods may run inside: what a mod makes lives as long as the script");
 REXCVAR_DEFINE_BOOL(gtav_mods_test, false, "GTAV", "Tests of the Lua mods: key.inject presses keys for them");
 
-REX_EXTERN(sub_82CEBF10);
-REX_EXTERN(sub_82CEBF48);
+REX_EXTERN(__imp__sub_82CEBF10);
+REX_EXTERN(__imp__sub_82CEBF48);
 
 namespace gtav::mods {
 
@@ -488,10 +488,10 @@ bool Start() {
   return true;
 }
 
-uint32_t ThreadId(PPCContext& ctx, uint8_t* base) { return script::Call(ctx, base, sub_82CEBF10, {}); }
+uint32_t ThreadId(PPCContext& ctx, uint8_t* base) { return script::Call(ctx, base, __imp__sub_82CEBF10, {}); }
 
 std::string ScriptName(PPCContext& ctx, uint8_t* base) {
-  const char* name = reinterpret_cast<const char*>(guest::Host(base, script::Call(ctx, base, sub_82CEBF48, {})));
+  const char* name = reinterpret_cast<const char*>(guest::Host(base, script::Call(ctx, base, __imp__sub_82CEBF48, {})));
   std::string text(name, strnlen(name, kLongestLine));
   std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
   return text;
