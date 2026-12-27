@@ -567,6 +567,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_cheat_menu.cpp
     src/gtav/gtav_cheats.cpp
     src/gtav/gtav_cutscene_audio_watch.cpp
+    src/gtav/bawsaq/gtav_bawsaq.cpp
     src/gtav/gtav_data_check.cpp
     src/gtav/gtav_density.cpp
     src/gtav/gtav_far_lights.cpp
