@@ -88,6 +88,8 @@ constexpr Words kNoRandom = {"This console gives no random numbers: the network 
                              "Консоль не даёт случайных чисел: сеть не открыта", "主机无法提供随机数：网络未开启"};
 constexpr Words kVersions = {"Different versions: update both games", "Версии разные: обновите обе игры",
                              "版本不同：请双方更新游戏"};
+constexpr Words kFiles = {"You and your friend have different game files", "У вас с другом разные файлы игры",
+                          "你和好友的游戏文件不同"};
 
 enum class Wish { kNone, kAlone, kCreate, kJoin };
 enum class Step { kIdle, kKeyboard, kWaiting, kEntering, kPlaying };
@@ -210,6 +212,7 @@ void SayFriends(PPCContext& ctx, uint8_t* base) {
 const Words* Problem() {
   using gtav::online::Trouble;
   if (gtav::online::PeerIsAnotherVersion()) return &kVersions;
+  if (gtav::online::FriendHasOtherFiles()) return &kFiles;
   switch (gtav::online::WhyNoFriend()) {
     case Trouble::kNone: return nullptr;
     case Trouble::kNoNetwork: return &kNoNetwork;

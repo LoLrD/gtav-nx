@@ -87,6 +87,8 @@ void SumGameFiles(PPCContext& ctx, uint8_t* base, uint32_t files) {
   ctx = saved;
 }
 
+std::optional<uint32_t> kept;
+
 GameFiles FilesAt(uint8_t* base, uint32_t at) {
   GameFiles files;
   for (size_t i = 0; i < files.size(); ++i)
@@ -112,7 +114,6 @@ std::string Differences(const GameFiles& mine, const GameFiles& theirs) {
 namespace gtav::online {
 
 void KeepSameGame(PPCContext& ctx, uint8_t* base) {
-  static std::optional<uint32_t> kept;
   const uint32_t files = Word(base, kGameFiles), places = Word(base, files + kScriptPlaces);
   if (places == kept) return;
   const auto number = ScriptsNumber(base);
@@ -128,6 +129,7 @@ void CompareGames(uint8_t* base) {
   static GameFiles mine_shown{};
   static std::map<uint64_t, GameFiles> theirs_shown;
   const GameFiles mine = FilesAt(base, Word(base, kGameFiles));
+  if (Word(base, Word(base, kGameFiles) + kScriptPlaces) != kept) return;
   ShareFiles(mine);
   const bool changed = mine != mine_shown;
   if (changed) REXLOG_INFO("[online] this game's files: {}", Shown(mine));

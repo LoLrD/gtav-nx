@@ -485,6 +485,14 @@ void StartPeer() {
   }
 }
 
+bool FriendHasOtherFiles() {
+  std::lock_guard lock(g.mutex);
+  return g.files != GameFiles{} && std::ranges::any_of(g.players, [](const auto& it) {
+           const GameFiles& theirs = it.second.player.files;
+           return theirs != GameFiles{} && theirs != g.files;
+         });
+}
+
 void StopPeer() {
   g.stop = true;
   std::lock_guard lock(g.mutex);
