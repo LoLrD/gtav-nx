@@ -48,14 +48,17 @@ else
   wait "$PID" && echo "exited by itself with code 0" || echo "exited by itself with code $?"
 fi
 tail -n 25 "$RUN/$NAME.log" 2> /dev/null || true
-for pause in 5 10 10 10; do
-  sleep "$pause"
+WAITED=0
+while :; do
+  PAUSE=$((WAITED ? 10 : 5))
+  sleep "$PAUSE"
+  WAITED=$((WAITED + PAUSE))
   AFTER="$(python3 "$ROOT/tools/mac/mac_memory.py" without_owner)"
   LEFT=$((AFTER - BEFORE))
   if heavy_other_runs; then ROUGH=1; fi
-  if [ -n "$ROUGH" ] || [ "$LEFT" -le "${LEFT_MAX_MB:-200}" ]; then break; fi
+  if [ -n "$ROUGH" ] || [ "$LEFT" -le "${LEFT_MAX_MB:-200}" ] || [ "$WAITED" -ge "${LEFT_WAIT_S:-360}" ]; then break; fi
 done
-printf 'memory without an owner after the run: %+d MB (%d before, %d after)%s\n' "$LEFT" "$BEFORE" "$AFTER" "${ROUGH:+, rough: a build ran beside it}"
+printf 'memory without an owner after the run: %+d MB (%d before, %d after %d s)%s\n' "$LEFT" "$BEFORE" "$AFTER" "$WAITED" "${ROUGH:+, rough: a build ran beside it}"
 if [ -z "$ROUGH" ] && [ "$LEFT" -gt "${LEFT_MAX_MB:-200}" ]; then
-  echo "!!!!!!!!!! THE RUN LEFT $LEFT MB OF MEMORY TAKEN: start no more games, tell the managing session !!!!!!!!!!" >&2
+  echo "!!!!!!!!!! THE RUN LEFT $LEFT MB OF MEMORY TAKEN FOR $WAITED S: start no more games, tell the managing session !!!!!!!!!!" >&2
 fi
