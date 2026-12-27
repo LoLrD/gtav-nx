@@ -673,6 +673,7 @@ if(GTAV_ONLINE)
     set(GTAV_ONLINE_RUNTIME_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/meeting.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/room_wire.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/router_port.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/seal.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_peer.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_play.cpp"

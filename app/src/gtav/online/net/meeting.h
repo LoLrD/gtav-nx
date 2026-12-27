@@ -33,6 +33,7 @@ class Meeting {
   Meeting& operator=(const Meeting&) = delete;
 
   void Tick();
+  void RouterOpened(uint16_t port);
   std::optional<seal::Bytes> Take(const Place& from, seal::View data);
   void Say(seal::View plain);
   bool RoomOpen() const;
@@ -82,6 +83,7 @@ class Meeting {
   std::vector<Place> places_;
   uint64_t places_version_ = 0;
   int stun_rounds_ = 0;
+  uint16_t router_port_ = 0;
   Clock::time_point next_stun_{};
   std::map<room_wire::SessionId, room_wire::Channel> channels_;
   std::optional<Friend> friend_;

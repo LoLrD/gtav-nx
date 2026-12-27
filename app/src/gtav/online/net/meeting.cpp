@@ -118,6 +118,11 @@ void Meeting::Tick() {
     for (auto& broker : brokers_) TickBroker(*broker, now);
 }
 
+void Meeting::RouterOpened(uint16_t port) {
+  std::lock_guard lock(mutex_);
+  router_port_ = port;
+}
+
 void Meeting::TickStun(Clock::time_point now) {
   if (now < next_stun_) return;
   const bool known = std::all_of(stun_.begin(), stun_.end(), [](const Stun& s) { return s.seen.has_value(); });
@@ -164,6 +169,9 @@ void Meeting::ChoosePlaces(Clock::time_point now) {
     if (server.seen) add(*server.seen), ++known;
   const auto waited = now - started_;
   if (known < stun_.size() && waited < (known ? kStunSecond : kStunGiveUp)) return;
+  if (const auto seen = std::ranges::find_if(stun_, [](const Stun& s) { return s.seen.has_value(); });
+      router_port_ && seen != stun_.end())
+    add({seen->seen->ip, router_port_});
   for (const Place& place : home_) add(place);
   if (places == places_) return;
   places_ = std::move(places);
