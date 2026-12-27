@@ -344,7 +344,7 @@ function(renut_xenos_shader_cache TARGET)
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_texel_literals_host.py" "${early_alpha_dir}")
         endif()
         list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_texel_literals_host.py")
-        set(GTAV_RENUT_SHADOW_SOFT 1.5 CACHE STRING "GTA V: the sun shadow's edge from the second cascade on, times the game's width; 1: as the game (tools/gtav_shadow_soft.py)")
+        set(GTAV_RENUT_SHADOW_SOFT 2.0 CACHE STRING "GTA V: the sun shadow's edge from the second cascade on, times the game's width; 1: as the game (tools/gtav_shadow_soft.py)")
         if(NOT GTAV_RENUT_SHADOW_SOFT EQUAL 1)
             list(APPEND early_alpha_commands
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_shadow_soft.py" "${early_alpha_dir}" --radius "${GTAV_RENUT_SHADOW_SOFT}")

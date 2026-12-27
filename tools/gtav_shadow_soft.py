@@ -27,7 +27,7 @@ def rewrite(name, text, radius):
 def main():
     ap = argparse.ArgumentParser(description='GTA V: a wider sun shadow edge from the second cascade on')
     ap.add_argument('folder')
-    ap.add_argument('--radius', default='1.5')
+    ap.add_argument('--radius', default='2.0')
     args = ap.parse_args()
     shaders = 0
     for name in sorted(os.listdir(args.folder)):
