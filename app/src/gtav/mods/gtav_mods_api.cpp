@@ -27,6 +27,8 @@
 #include <sstream>
 #include <string_view>
 
+REX_EXTERN(__imp__sub_82918F28);
+
 REXCVAR_DECLARE(bool, gtav_mods_test);
 
 namespace gtav::mods {
@@ -59,7 +61,6 @@ constexpr uint32_t kTextRing = 256 * 1024;
 constexpr uint32_t kGuestFrom = 0x40000000, kGuestTo = 0xF0000000;
 
 constexpr uint32_t kPeds = 0x83AAC7DC, kVehicles = 0x83BC9D18, kObjects = 0x83A83E4C;
-constexpr uint32_t kHandleOfEntity = 0x82918F28;
 constexpr uint32_t kMostEntities = 8192;
 
 constexpr uint32_t kLeftTrigger = 0x10000, kRightTrigger = 0x20000;
@@ -573,7 +574,7 @@ uint32_t HandleOf(uint32_t entity) {
   const uint32_t caller = ctx.r1.u32;
   ctx.r1.u64 = (caller - kCallBytes) & ~15u;
   ctx.r3.u64 = entity;
-  guest::CallGuest(ctx, g_host.base, kHandleOfEntity);
+  __imp__sub_82918F28(ctx, g_host.base);
   ctx.r1.u64 = caller;
   return ctx.r3.u32;
 }

@@ -18,9 +18,9 @@
 #include <iterator>
 #include <mutex>
 
-REX_EXTERN(sub_822A57B8);
-REX_EXTERN(sub_82280D90);
-REX_EXTERN(sub_83703560);
+REX_EXTERN(__imp__sub_822A57B8);
+REX_EXTERN(__imp__sub_82280D90);
+REX_EXTERN(__imp__sub_83703560);
 REX_EXTERN(__imp__sub_82C812B8);
 
 REXCVAR_DEFINE_DOUBLE(gtav_radar_scale, 1.0, "GTAV",
@@ -436,7 +436,7 @@ void RefreshComponents(PPCContext& ctx, uint8_t* base) {
       continue;
     const PPCContext saved = ctx;
     ctx.r3.u64 = component.id;
-    sub_822A57B8(ctx, base);
+    __imp__sub_822A57B8(ctx, base);
     ctx = saved;
   }
 }
@@ -533,7 +533,7 @@ bool SetMovieVarDouble(PPCContext& ctx, uint8_t* base, uint32_t movie_view, cons
   ctx.r4.u64 = g_gfx_scratch_buf + 16;
   ctx.r5.u64 = g_gfx_scratch_buf;
   ctx.r6.u64 = 0;
-  sub_83703560(ctx, base);
+  __imp__sub_83703560(ctx, base);
   const bool ok = (ctx.r3.u32 & 0xFFu) != 0;
   ctx = saved;
   return ok;
@@ -543,7 +543,7 @@ uint32_t GetMovieView(PPCContext& ctx, uint8_t* base, int32_t movie_index) {
   if (movie_index < 0 || movie_index >= kMovieLimit) return 0;
   const PPCContext saved = ctx;
   ctx.r3.u64 = uint32_t(movie_index);
-  sub_82280D90(ctx, base);
+  __imp__sub_82280D90(ctx, base);
   const uint32_t view = ctx.r3.u32;
   ctx = saved;
   return view;
