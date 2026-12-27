@@ -32,6 +32,7 @@ using Row = std::array<uint32_t, 4>;
 
 PPCFunc* g_read = nullptr;
 PPCFunc* g_write = nullptr;
+std::vector<Row> g_on_disk;
 
 uint32_t Word(uint8_t* base, uint32_t at) { return Get(Host(base, at)); }
 
@@ -82,6 +83,7 @@ void SaveServerStats(PPCContext& ctx, uint8_t* base) {
       rows.push_back({name, Word(base, call.value + kValueType), Word(base, call.value), Word(base, call.value + 4)});
     });
   }
+  if (rows == g_on_disk) return;
   const std::filesystem::path path = File(), fresh = path.string() + ".new";
   std::filesystem::create_directories(path.parent_path());
   {
@@ -94,6 +96,7 @@ void SaveServerStats(PPCContext& ctx, uint8_t* base) {
   }
   std::filesystem::rename(fresh, path);
   REXLOG_INFO("[online] server stats: wrote {}", rows.size());
+  g_on_disk = std::move(rows);
 }
 
 void LoadServerStats(PPCContext& ctx, uint8_t* base) {
