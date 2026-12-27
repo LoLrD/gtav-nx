@@ -591,6 +591,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_hang_watch.cpp
     src/gtav/gtav_crash_guards.cpp
     src/gtav/gtav_hud_scale.cpp
+    src/gtav/gtav_units.cpp
     src/gtav/gtav_settings.cpp
     src/gtav/gtav_thread_roles.cpp
     src/gtav/gtav_frame_log.cpp

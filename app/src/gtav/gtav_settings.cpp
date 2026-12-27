@@ -65,6 +65,7 @@ constexpr std::string_view kSettings[] = {
     "gtav_full_details",
     "gtav_radar_scale",
     "gtav_subtitle_scale",
+    "gtav_units",
     "gtav_frame_generation",
     "gtav_60_fps",
 #if REX_PLATFORM_SWITCH

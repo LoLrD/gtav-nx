@@ -172,7 +172,8 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
     text.insert(item_end + std::string_view("</Item>").size(), "\n\t\t\t\t" + RowItem(row));
     return true;
   };
-  if (!insert_after_pref("<MenuPref>PREF_RADAR_MODE</MenuPref>", kMenuRows[10]) ||
+  if (!insert_after_pref("<MenuPref>PREF_RADAR_MODE</MenuPref>", kMenuRows[kUnitsRow]) ||
+      !insert_after_pref("<MenuPref>PREF_RADAR_MODE</MenuPref>", kMenuRows[10]) ||
       !insert_after_pref("<MenuPref>PREF_SUBTITLES</MenuPref>", kMenuRows[11]))
     return {};
 
@@ -258,6 +259,7 @@ int ToPref(int row, const Cvars& c) {
       return NearestStep(int(kSubtitleScales.size()), c.subtitle_scale, [](int i) { return kSubtitleScales[size_t(i)]; });
     case kButtonsRow: return !c.xbox_buttons ? 0 : (c.switch_accept_cancel ? 1 : 2);
     case kFrameRateRow: return c.sixty_fps && c.frame_generation == 0;
+    case kUnitsRow: return std::clamp(c.units, 0, kUnitChoices - 1);
   }
   return 0;
 }
@@ -285,6 +287,7 @@ void FromPref(int row, int value, Cvars& c) {
       c.switch_accept_cancel = value != 2;
       break;
     case kFrameRateRow: c.sixty_fps = value != 0; break;
+    case kUnitsRow: c.units = std::clamp(value, 0, kUnitChoices - 1); break;
   }
 }
 
