@@ -301,7 +301,7 @@ public:
     // reserved before the game's own memory setup takes all the free guest physical memory.
     void OnPreLaunchModule() override {
         renut::RegisterBranchThunks();  // port 688: nothing without app/src/renut_branch_thunks.inc
-        gtav::InstallPoseWaits();
+        gtav::InstallPoseWaits(); GTAV_ONLINE_INSTALL();
 #if BANJO_RENUT_RENDERER
         if (banjo::renut_gpu::Active())
             renut::gpu::records::PrepareBeforeGame();

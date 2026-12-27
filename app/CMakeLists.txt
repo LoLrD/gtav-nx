@@ -661,6 +661,19 @@ else()
         src/profiler/nfsmw_perfil_pc.cpp)
 endif()
 
+option(GTAV_ONLINE "GTA Online without the publisher's services (src/gtav/online)" OFF)
+if(GTAV_ONLINE)
+    set(GTAV_ONLINE_SOURCES src/gtav/online/online.cpp src/gtav/online/online_log.cpp src/gtav/online/online_saves.cpp
+        src/gtav/online/online_stats.cpp src/gtav/online/online_test.cpp)
+    list(APPEND RENUT_SOURCES ${GTAV_ONLINE_SOURCES})
+    set_property(SOURCE src/main.cpp ${GTAV_ONLINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
+    target_sources(rexruntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_play.cpp")
+    set_property(SOURCE "${REXSDK_DIR}/src/kernel/xam/xam_user.cpp" "${REXSDK_DIR}/src/kernel/xam/apps/xgi_app.cpp"
+                        "${REXSDK_DIR}/src/system/xam/user_profile.cpp"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_play.cpp" TARGET_DIRECTORY rexruntime
+                 APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
+endif()
+
 if(WIN32)
     add_executable(renut WIN32 ${RENUT_SOURCES})
 else()

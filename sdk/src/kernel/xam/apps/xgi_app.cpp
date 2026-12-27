@@ -99,7 +99,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         for (uint32_t i = 0; i < achievement_count; ++i) {
           uint32_t id = memory::load_and_swap<uint32_t>(base + i * kEntryStride + kEntryIdOffset);
           REXKRNL_INFO("XGIUserWriteAchievements: id={} ({})", id, i);
-          kernel_state_->UnlockAchievement(id);
+          REX_ONLINE_PLAY(rex::system::xam::LeaveAchievement(id), kernel_state_->UnlockAchievement(id));
         }
       } else {
         REXKRNL_INFO("XGIUserWriteAchievements: skipped (count={} ptr={:08X})", achievement_count,

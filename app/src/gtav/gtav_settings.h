@@ -9,3 +9,5 @@ bool CapWithin30();
 void ApplyFrameLimit();
 
 }  // namespace gtav::settings
+
+#include "online/online.h"
