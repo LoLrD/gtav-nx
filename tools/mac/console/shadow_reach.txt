@@ -1,0 +1,40 @@
+# The price of the sun shadows' full reach: one place in the city, 1.0, 0.75, 0.75, 1.0, 22 s each, so that every window
+# holds a whole 10 s report. Run with AB=shadow_reach. About 3 minutes, quits itself
+40 settle 60
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+invincible 1
+wait 2
+tp 195 -933 31 351
+wait 5
+settle 30
+cam 0 0
+cap 0
+wait 10
+set gtav_shadow_cascade_scale 1.0
+wait 2
+mark reach_100a
+wait 22
+mark reach_100a_end
+set gtav_shadow_cascade_scale 0.75
+wait 2
+mark reach_75a
+wait 22
+mark reach_75a_end
+wait 1
+mark reach_75b
+wait 22
+mark reach_75b_end
+set gtav_shadow_cascade_scale 1.0
+wait 2
+mark reach_100b
+wait 22
+mark reach_100b_end
+cap game
+state
+quit
