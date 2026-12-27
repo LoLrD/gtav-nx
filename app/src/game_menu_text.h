@@ -39,7 +39,7 @@ inline const char* const kMenuLanguageKeys[kMenuLanguages] = {
     "English", "French", "German", "Italian", "Spanish", "Polish", "Russian", "Portuguese", "Japanese", "Korean",
     "Chinese (Simplified)", "Chinese (Traditional)"};
 
-inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
+inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
     {  // English
         "Settings", "Achievements", "P%d Controls",
         "Language", "Framerate cap", "Fixed handheld resolution", "Fixed docked resolution", "Rumble", "SMAA", "MSAA",
@@ -611,5 +611,13 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "調暗（低於 0）或調亮（高於 0）畫面的中間色調；黑色和白色保持不變。0：遊戲原本的畫面。立即生效。",
     },
 };
+
+constexpr bool EveryMenuTextWritten() {
+  for (const auto& language : kMenuTextTable)
+    for (const char* text : language)
+      if (!text || !*text) return false;
+  return true;
+}
+static_assert(EveryMenuTextWritten());
 
 }  // namespace blur
