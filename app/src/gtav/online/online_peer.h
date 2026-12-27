@@ -49,6 +49,7 @@ void NoteNet(const std::string& line);
 void ShareFiles(const GameFiles& files);
 void ShareClock(uint64_t now_ms);
 std::optional<uint64_t> HostClock();
+std::optional<uint64_t> LatestClock();
 void StartPeer();
 void StopPeer();
 std::string InviteFriend();

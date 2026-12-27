@@ -479,6 +479,15 @@ std::optional<uint64_t> HostClock() {
   return at->second.player.clock + SinceStart();
 }
 
+std::optional<uint64_t> LatestClock() {
+  std::lock_guard lock(g.mutex);
+  if (!g.meeting || !g.meeting->Hosting()) return std::nullopt;
+  std::optional<uint64_t> latest;
+  for (const auto& [member, known] : g.players)
+    if (known.player.clock && Clock::now() - known.heard < kLostAfter) latest = std::max(latest.value_or(0), known.player.clock + SinceStart());
+  return latest;
+}
+
 void StartPeer() {
   CloseRoom();
   KeepIdentity();
