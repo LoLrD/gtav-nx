@@ -666,6 +666,27 @@ else()
         src/profiler/nfsmw_perfil_pc.cpp)
 endif()
 
+option(GTAV_ONLINE "GTA Online without the publisher's services (src/gtav/online)" OFF)
+if(GTAV_ONLINE)
+    set(GTAV_ONLINE_SOURCES src/gtav/online/online.cpp src/gtav/online/online_content.cpp src/gtav/online/online_journal.cpp src/gtav/online/online_log.cpp
+        src/gtav/online/online_menu.cpp src/gtav/online/online_saves.cpp src/gtav/online/online_stats.cpp src/gtav/online/online_test.cpp)
+    list(APPEND RENUT_SOURCES ${GTAV_ONLINE_SOURCES})
+    set_property(SOURCE src/main.cpp src/gtav/gtav_cheat_menu.cpp ${GTAV_ONLINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
+    set(GTAV_ONLINE_RUNTIME_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/meeting.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/room_wire.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/router_port.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/seal.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_peer.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_play.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_xnet.cpp")
+    target_sources(rexruntime PRIVATE ${GTAV_ONLINE_RUNTIME_SOURCES})
+    set_property(SOURCE "${REXSDK_DIR}/src/kernel/xam/apps/xgi_app.cpp" "${REXSDK_DIR}/src/kernel/xam/apps/xlivebase_app.cpp"
+                        "${REXSDK_DIR}/src/kernel/xam/xam_content.cpp" "${REXSDK_DIR}/src/kernel/xam/xam_net.cpp"
+                        "${REXSDK_DIR}/src/kernel/xam/xam_user.cpp" ${GTAV_ONLINE_RUNTIME_SOURCES}
+                 TARGET_DIRECTORY rexruntime APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
+endif()
+
 if(WIN32)
     add_executable(renut WIN32 ${RENUT_SOURCES})
 else()

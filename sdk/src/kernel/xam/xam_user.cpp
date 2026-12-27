@@ -34,6 +34,7 @@
 #include <rex/string.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xam/gamer_picture.h>  // pokersmash-nx (2026-11-25): XamReadTileToTexture's picture
+#include <rex/system/xam/online_play.h>
 #include <rex/system/xam/user_profile.h>
 #include <rex/system/xenumerator.h>
 #include <rex/system/xio.h>
@@ -331,11 +332,11 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
       auto type = user_profile->type() & type_mask;
       if (type & (2 | 4)) {
         // maybe online profile?
-        xuid = user_profile->xuid();
+        xuid = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), user_profile->xuid());
         result = X_E_SUCCESS;
       } else if (type & 1) {
         // maybe offline profile?
-        xuid = user_profile->xuid();
+        xuid = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), user_profile->xuid());
         result = X_E_SUCCESS;
       }
     } else if (IsGuest(user_index)) {
@@ -355,7 +356,7 @@ u32 XamUserGetSigninState_entry(u32 user_index) {
   if (user_index < 4) {
     if (IsSignedInUser(user_index)) {
       const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-      signin_state = user_profile->signin_state();
+      signin_state = REX_ONLINE_PLAY(2u, user_profile->signin_state());
     } else {
       AutoSignInGuests();  // hexic2-nx: xam_guest_signin_on_connect
       if (IsGuest(user_index)) {
@@ -411,9 +412,9 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNI
   }
 
   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-  info->xuid = user_profile->xuid();
-  info->signin_state = user_profile->signin_state();
-  rex::string::copy_truncating(info->name, user_profile->name(), rex::countof(info->name));
+  info->xuid = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), user_profile->xuid());
+  info->signin_state = REX_ONLINE_PLAY(2u, user_profile->signin_state());
+  rex::string::copy_truncating(info->name, REX_ONLINE_PLAY(rex::system::xam::OnlineName(), user_profile->name()), rex::countof(info->name));
   return X_E_SUCCESS;
 }
 
@@ -440,7 +441,7 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len) {
   }
 
   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-  const auto& user_name = user_profile->name();
+  const auto& user_name = REX_ONLINE_PLAY(rex::system::xam::OnlineName(), user_profile->name());
   rex::string::copy_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
   return X_E_SUCCESS;
 }
@@ -595,7 +596,7 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
     std::memset(out_setting, 0, sizeof(X_USER_PROFILE_SETTING));
     out_setting->from = !setting || !setting->is_set ? 0 : setting->is_title_specific() ? 2 : 1;
     if (xuids) {
-      out_setting->xuid = user_profile->xuid();
+      out_setting->xuid = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), user_profile->xuid());
     } else {
       out_setting->user_index = static_cast<uint32_t>(user_index);
     }
@@ -761,7 +762,7 @@ u32 XamUserCheckPrivilege_entry(u32 user_index, u32 mask, mapped_u32 out_value) 
   }
 
   // If we deny everything, games should hopefully not try to do stuff.
-  *out_value = 0;
+  *out_value = REX_ONLINE_PLAY(1u, 0u);
   TraceUser("XamUserCheckPrivilege", user_index == 0xFF ? 1 : user_index, X_ERROR_SUCCESS, mask);
   return X_ERROR_SUCCESS;
 }

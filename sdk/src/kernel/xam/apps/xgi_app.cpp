@@ -16,6 +16,7 @@
 #include <rex/kernel/xam/apps/xgi_app.h>
 #include <rex/kernel/xam/xsession_info.h>  // port 528
 #include <rex/logging.h>
+#include <rex/system/xam/online_play.h>
 #include <rex/thread.h>
 
 // Port 528 (mw3-nx v1.0.1, 2026-12-02; hardened): XSessionCreate fills a host session's XSESSION_INFO and nonce
@@ -99,7 +100,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         for (uint32_t i = 0; i < achievement_count; ++i) {
           uint32_t id = memory::load_and_swap<uint32_t>(base + i * kEntryStride + kEntryIdOffset);
           REXKRNL_INFO("XGIUserWriteAchievements: id={} ({})", id, i);
-          kernel_state_->UnlockAchievement(id);
+          REX_ONLINE_PLAY(rex::system::xam::LeaveAchievement(id), kernel_state_->UnlockAchievement(id));
         }
       } else {
         REXKRNL_INFO("XGIUserWriteAchievements: skipped (count={} ptr={:08X})", achievement_count,
@@ -145,7 +146,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
                 key[i] = uint8_t(0xA5u ^ ((sid + uint64_t(i) * 17u) & 0xFFu));  // mw3-nx's fixed key
             }
             NonZeroKey(key);
-            FillSessionInfo(info, sid, key);
+            REX_ONLINE_PLAY(rex::system::xam::HostSession(flags, info, key), FillSessionInfo(info, sid, key));
           }
         }
         if (nonce_ptr && memory_->LookupHeap(nonce_ptr) && memory_->LookupHeap(nonce_ptr + 7))
@@ -297,6 +298,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
 
       REXKRNL_DEBUG("XSessionMigrateHost({:08X}, {:08X}, {}, {}, {}, {})", obj_ptr,
                     session_info_ptr, user_index, reserved1, reserved2, reserved3);
+      REX_ONLINE_PLAY(rex::system::xam::TakeOverSession(user_index, session_info_ptr), static_cast<void>(0));
 
       return X_E_SUCCESS;
     }

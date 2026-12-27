@@ -1,0 +1,53 @@
+#pragma once
+
+#include "net/trouble.h"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace gtav::online {
+
+constexpr uint32_t kXnaddrBytes = 36, kSessionBytes = 60;
+
+using Xnaddr = std::array<uint8_t, kXnaddrBytes>;
+using SessionInfo = std::array<uint8_t, kSessionBytes>;
+
+struct Player {
+  uint32_t ip = 0;
+  uint64_t xuid = 0;
+  std::string name;
+  Xnaddr xnaddr{};
+  bool hosts = false;
+  SessionInfo session{};
+};
+
+enum class Reach { kNobody, kWaiting, kHeard, kLost };
+
+const Player& Me();
+std::optional<Player> Peer();
+Reach PeerReach(uint32_t ip);
+bool PeerIsAnotherVersion();
+std::string RoomCode();
+Trouble WhyNoFriend();
+struct Traffic {
+  uint64_t came = 0, lost = 0;
+  int delay_ms = -1;
+};
+Traffic TakeTraffic();
+void NoteNet(const std::string& line);
+
+void StartPeer();
+void StopPeer();
+void PollJoin();
+
+void SocketBound(uint16_t port, uint32_t handle);
+void SocketClosed(uint32_t handle);
+bool SendGame(uint32_t to_ip, uint16_t from_port, uint16_t to_port, const uint8_t* data, uint32_t size);
+
+uint64_t Arrivals();
+void WaitArrival(uint64_t seen, std::chrono::steady_clock::time_point until);
+
+}  // namespace gtav::online

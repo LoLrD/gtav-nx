@@ -28,6 +28,7 @@
 #include <rex/string.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xam/content_device.h>
+#include <rex/system/xam/online_play.h>
 #include <rex/system/xenumerator.h>
 #include <rex/system/xtypes.h>
 
@@ -409,7 +410,7 @@ u32 XamContentGetCreator_entry(u32 user_index, mapped_void content_data_ptr,
       // User always creates saves.
       *is_creator_ptr = 1;
       if (creator_xuid_ptr) {
-        *creator_xuid_ptr = xuid;
+        *creator_xuid_ptr = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), xuid);
       }
     } else {
       *is_creator_ptr = 0;
