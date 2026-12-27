@@ -8,6 +8,7 @@
 #include "online_log.h"
 #include "online_menu.h"
 #include "online_peer.h"
+#include "online_same_game.h"
 #include "online_saves.h"
 #include "online_stats.h"
 #include "online_test.h"
@@ -252,6 +253,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
     return;
   }
   HoldFlags(ctx, base);
+  gtav::online::KeepSameGame(ctx, base);
   gtav::online::LogSlots(base);
   gtav::online::TakePress(base);
   gtav::online::TakeCar(ctx, base);
@@ -261,6 +263,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   if (const auto now = Clock::now(); now >= g.next_check) {
     g.next_check = now + std::chrono::milliseconds(500);
     LogState(ctx, base);
+    gtav::online::CompareGames(base);
     KeepIntroDone(ctx, base);
     OfferToSkipIntro(ctx, base);
     gtav::online::LeaveCode();

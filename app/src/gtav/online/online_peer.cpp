@@ -82,7 +82,8 @@ using rex::memory::store_and_swap;
 constexpr uint32_t kHello = 0x47545048;
 constexpr uint32_t kHeader = 8, kNameBytes = 16;
 constexpr uint8_t kVersion = 3;
-constexpr uint32_t kHelloBytes = kHeader + 8 + kNameBytes + kXnaddrBytes + kSessionBytes;
+constexpr uint32_t kHelloFiles = kHeader + 8 + kNameBytes + kXnaddrBytes + kSessionBytes;
+constexpr uint32_t kHelloBytes = kHelloFiles + kGameFileNumbers * 4;
 constexpr uint32_t kLargest = 2048;
 constexpr uint32_t kXnaddrIdentity = 16;
 constexpr auto kHelloEvery = std::chrono::milliseconds(500);
@@ -111,6 +112,7 @@ struct Link {
   std::map<Member, Known> players;
   bool hosts = false;
   SessionInfo session{};
+  GameFiles files{};
   int fd = -1;
   uint16_t port = 0;
   std::optional<Place> other_copy;
@@ -210,6 +212,7 @@ void SayHello() {
     out[4] = g.hosts;
     out[5] = kVersion;
     std::memcpy(at + 8 + kNameBytes + kXnaddrBytes, g.session.data(), kSessionBytes);
+    for (uint32_t i = 0; i < kGameFileNumbers; ++i) store_and_swap<uint32_t>(out.data() + kHelloFiles + i * 4, g.files[i]);
   }
   SayToAll(out);
 }
@@ -226,6 +229,7 @@ void HearHello(const Member& from, seal::View in) {
   for (const uint8_t* c = at + 8; c < at + 8 + kNameBytes && *c; ++c) peer.name += *c < ' ' ? '?' : char(*c);
   std::memcpy(peer.xnaddr.data(), at + 8 + kNameBytes, kXnaddrBytes);
   std::memcpy(peer.session.data(), at + 8 + kNameBytes + kXnaddrBytes, kSessionBytes);
+  for (uint32_t i = 0; i < kGameFileNumbers; ++i) peer.files[i] = load_and_swap<uint32_t>(in.data() + kHelloFiles + i * 4);
   peer.ip = load_and_swap<uint32_t>(peer.xnaddr.data());
   if (peer.xuid >> 48 != kOnlineXuid >> 48 || peer.xuid == Me().xuid || peer.ip >> 24 != kOnlineNet >> 24 ||
       peer.ip == Me().ip)
@@ -430,6 +434,11 @@ Reach PeerReach(uint32_t ip) {
 }
 
 bool PeerIsAnotherVersion() { return Clock::now() - g.another_version.load() < kLostAfter; }
+
+void ShareFiles(const GameFiles& files) {
+  std::lock_guard lock(g.mutex);
+  g.files = files;
+}
 
 void StartPeer() {
   if (g.thread.joinable()) g.thread.join();
