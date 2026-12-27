@@ -74,7 +74,7 @@ play() {
   ./gtav "--log_file=$RUN/partner.log" --log_file_writer=false --audio_mute=true --headless=true --fullscreen=false \
     --window_hidden=true "--game_data_root=$DATA/game" "--update_data_root=$DATA/update" "--user_data_root=$PLAYER/user" \
     --gtav_settings_file=false --gtav_debug_commands=true "--gtav_bench_script=$RUN/bench.txt" --banjo_video_clips=true \
-    "--headless_keyboard_text=$typed" "--gtav_online_name=${PARTNER_NAME:-Banjo}" --banjo_xma_frame_cache_mb=16 \
+    ${typed:+"--headless_keyboard_text=$typed"} "--gtav_online_name=${PARTNER_NAME:-Banjo}" --banjo_xma_frame_cache_mb=16 \
     "--input_script=9999:A" > "$RUN/partner.out" 2>&1 &
   local game=$!
   echo "the game is starting, pid $game"
@@ -114,6 +114,6 @@ case "$1" in
   look) look ;;
   journal) grep -E "journal:|the game says|friend is on the line|nothing from the friend|room is left|\[online\] (on|off)$" "$RUN/partner.log" | cut -c12-20,49- ;;
   leave) press START; sleep 1.5; press RIGHT A UP A; sleep 3; press A ;;
-  quit) say "set gtav_online_press -1" ;;
+  quit) pkill -TERM -f "log_file=$RUN/partner.log" ;;
   *) usage ;;
 esac
