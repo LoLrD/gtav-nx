@@ -31,6 +31,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
@@ -219,6 +220,49 @@ constexpr size_t LabelIndex(std::string_view name) {
     if (kLabels[i].hash == Joaat(name, true)) return i;
   return kLabels.size();
 }
+
+using ByHash = std::pair<uint32_t, uint32_t>;
+
+template <size_t N>
+consteval std::array<ByHash, N> Sorted(std::array<ByHash, N> pairs) {
+  std::ranges::sort(pairs);
+  return pairs;
+}
+
+template <size_t N>
+const uint32_t* Find(const std::array<ByHash, N>& pairs, uint32_t hash) {
+  const auto it = std::ranges::lower_bound(pairs, hash, {}, &ByHash::first);
+  return it != pairs.end() && it->first == hash ? &it->second : nullptr;
+}
+
+constexpr std::array<ByHash, kLabels.size()> kLabelsByHash = [] {
+  std::array<ByHash, kLabels.size()> pairs{};
+  for (size_t i = 0; i < pairs.size(); ++i) pairs[i] = {kLabels[i].hash, uint32_t(i)};
+  std::ranges::sort(pairs);
+  return pairs;
+}();
+
+consteval ByHash Instead(std::string_view tip, std::string_view shown) { return {Joaat(tip, true), Joaat(shown, true)}; }
+
+constexpr std::array<ByHash, 17> kTipsInstead = Sorted<17>({{
+    Instead("TOOLTIPS_91", "TOOLTIPS_106"),
+    Instead("TOOLTIPS_96", "TOOLTIPS_95"),
+    Instead("TOOLTIPS_98", "TOOLTIPS_94"),
+    Instead("TOOLTIPS_100", "TOOLTIPS_103"),
+    Instead("TOOLTIPS_107", "TOOLTIPS_106"),
+    Instead("TOOLTIPS_108", "TOOLTIPS_142"),
+    Instead("TOOLTIPS_109", "TOOLTIPS_131"),
+    Instead("TOOLTIPS_113", "TOOLTIPS_135"),
+    Instead("TOOLTIPS_121", "TOOLTIPS_142"),
+    Instead("TOOLTIPS_122", "TOOLTIPS_118"),
+    Instead("TOOLTIPS_123", "TOOLTIPS_164"),
+    Instead("TOOLTIPS_124", "TOOLTIPS_103"),
+    Instead("TOOLTIPS_132", "TOOLTIPS_165"),
+    Instead("TOOLTIPS_133", "TOOLTIPS_95"),
+    Instead("TOOLTIPS_136", "TOOLTIPS_164"),
+    Instead("TOOLTIPS_139", "TOOLTIPS_131"),
+    Instead("TOOLTIPS_145", "TOOLTIPS_87"),
+}});
 
 constexpr size_t kPlateLabel = LabelIndex("GTAVNX_PLATE");
 constexpr size_t kNoPlateLabel = LabelIndex("GTAVNX_PLATE_NONE");
@@ -736,12 +780,12 @@ REX_HOOK_RAW(sub_822A0AB8) {
 
 REX_EXTERN(__imp__sub_82EE1CA8);
 REX_HOOK_RAW(sub_82EE1CA8) {
-  const uint32_t hash = ctx.r4.u32;
-  for (size_t i = 0; i < gtav::menu::kLabels.size(); ++i) {
-    if (gtav::menu::kLabels[i].hash != hash) continue;
-    ctx.r3.u64 = gtav::menu::GuestLabel(base, i);
+  uint32_t hash = ctx.r4.u32;
+  if (const uint32_t* label = gtav::menu::Find(gtav::menu::kLabelsByHash, hash)) {
+    ctx.r3.u64 = gtav::menu::GuestLabel(base, *label);
     return;
   }
+  if (const uint32_t* tip = gtav::menu::Find(gtav::menu::kTipsInstead, hash)) ctx.r4.u64 = hash = *tip;
   __imp__sub_82EE1CA8(ctx, base);
   ctx.r3.u64 = gtav::units::Text(base, hash, ctx.r3.u32);
 }

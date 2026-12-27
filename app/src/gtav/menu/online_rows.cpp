@@ -17,13 +17,15 @@ namespace {
 
 constexpr uint32_t kScript = gtav::script::Joaat("pausemenu_multiplayer");
 constexpr uint32_t kCodeLength = 0x54745;
+constexpr uint32_t kFreemodeScript = gtav::script::Joaat("freemode");
+constexpr uint32_t kFreemodeCodeLength = 0x1856E2;
 #if GTAV_ONLINE
 constexpr uint32_t kWheelScript = gtav::script::Joaat("selector");
 constexpr uint32_t kWheelCodeLength = 0x58246;
 #endif
-constexpr uint8_t kNothing = 0x00, kMinus = 0x02, kGreater = 0x0A, kByte = 0x25, kNative = 0x2C, kLeave = 0x2E,
-                  kLocal = 0x38, kStatic = 0x50, kJump = 0x55, kJumpIfNot = 0x56, kCall = 0x5D, kSwitch = 0x62,
-                  kMinusOne = 0x6D, kZero = 0x6E;
+constexpr uint8_t kNothing = 0x00, kMinus = 0x02, kGreater = 0x0A, kByte = 0x25, kDrop = 0x2B, kNative = 0x2C,
+                  kLeave = 0x2E, kLocal = 0x38, kStatic = 0x50, kJump = 0x55, kJumpIfNot = 0x56, kCall = 0x5D,
+                  kSwitch = 0x62, kMinusOne = 0x6D, kZero = 0x6E;
 constexpr uint8_t kJobs = 0, kPlaylists = 3, kPlayers = 4, kOtherCharacter = 11, kOptions = 12, kLeaveOnline = 14,
                   kChooseCharacter = 15, kPlay = 16;
 
@@ -131,6 +133,15 @@ std::vector<ScriptEdit> Edits() {
   return edits;
 }
 
+std::vector<ScriptEdit> SilentHelp() {
+  constexpr uint32_t kStoreHelp = 715724, kFindFriendsHelp = 742177, kChallengeHelp = 742891,
+                     kChallengeHelpAgain = 743503, kCrewHelp = 750367;
+  std::vector<ScriptEdit> edits;
+  for (uint32_t help : {kStoreHelp, kFindFriendsHelp, kChallengeHelp, kChallengeHelpAgain, kCrewHelp})
+    edits.push_back({help, {kCall, 0x07, 0x9E, 0x63}, {kDrop, kDrop, kNothing, kNothing}});
+  return edits;
+}
+
 }  // namespace
 
 void TidyOnlineRows(uint8_t* base, uint32_t program) {
@@ -138,6 +149,9 @@ void TidyOnlineRows(uint8_t* base, uint32_t program) {
   static const std::vector<ScriptEdit> edits = Edits();
   if (EditScript(base, program, kScript, kCodeLength, edits))
     REXLOG_INFO("[menu] the Online tab lists only what works without the publisher's servers");
+  static const std::vector<ScriptEdit> help = SilentHelp();
+  if (EditScript(base, program, kFreemodeScript, kFreemodeCodeLength, help))
+    REXLOG_INFO("[menu] GTA Online no longer advises the store, crews and friends lists");
 #if GTAV_ONLINE
   static const std::vector<ScriptEdit> wheel = {{360200, {kCall, 0x05, 0x81, 0xE4}, {Number(1), 0, 0, 0}}};
   if (EditScript(base, program, kWheelScript, kWheelCodeLength, wheel))
