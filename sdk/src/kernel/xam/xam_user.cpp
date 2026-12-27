@@ -331,11 +331,11 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
       auto type = user_profile->type() & type_mask;
       if (type & (2 | 4)) {
         // maybe online profile?
-        xuid = user_profile->xuid();
+        xuid = REX_ONLINE_PLAY(rex::system::xam::OnlineXuid(), user_profile->xuid());
         result = X_E_SUCCESS;
       } else if (type & 1) {
         // maybe offline profile?
-        xuid = user_profile->xuid();
+        xuid = REX_ONLINE_PLAY(rex::system::xam::OnlineXuid(), user_profile->xuid());
         result = X_E_SUCCESS;
       }
     } else if (IsGuest(user_index)) {
@@ -411,9 +411,9 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNI
   }
 
   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-  info->xuid = user_profile->xuid();
+  info->xuid = REX_ONLINE_PLAY(rex::system::xam::OnlineXuid(), user_profile->xuid());
   info->signin_state = REX_ONLINE_PLAY(2u, user_profile->signin_state());
-  rex::string::copy_truncating(info->name, user_profile->name(), rex::countof(info->name));
+  rex::string::copy_truncating(info->name, REX_ONLINE_PLAY(rex::system::xam::OnlineName(), user_profile->name()), rex::countof(info->name));
   return X_E_SUCCESS;
 }
 
@@ -440,7 +440,7 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len) {
   }
 
   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-  const auto& user_name = user_profile->name();
+  const auto& user_name = REX_ONLINE_PLAY(rex::system::xam::OnlineName(), user_profile->name());
   rex::string::copy_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
   return X_E_SUCCESS;
 }

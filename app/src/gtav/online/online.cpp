@@ -4,6 +4,7 @@
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
 #include "online_log.h"
+#include "online_peer.h"
 #include "online_saves.h"
 #include "online_stats.h"
 #include "online_test.h"
@@ -192,6 +193,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   HoldFlags(ctx, base);
   gtav::online::LogSlots(base);
   gtav::online::TakePress(base);
+  gtav::online::PollJoin();
   if (const auto now = Clock::now(); now >= g.next_check) {
     g.next_check = now + std::chrono::milliseconds(500);
     LogState(ctx, base);

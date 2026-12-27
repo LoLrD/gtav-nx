@@ -64,7 +64,7 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
           "CXLiveMessaging::XMessageGameInviteGetAcceptedInfo({:08X}, {:08X}) "
           "unimplemented",
           buffer_ptr, buffer_length);
-      return X_E_FAIL;
+      return REX_ONLINE_PLAY(rex::system::xam::AcceptedInvite(buffer_length), X_E_FAIL);
     }
     case 0x00058046: {
       // Required to be successful for 4D530910 to detect signed-in profile

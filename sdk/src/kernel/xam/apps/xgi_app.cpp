@@ -145,7 +145,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
                 key[i] = uint8_t(0xA5u ^ ((sid + uint64_t(i) * 17u) & 0xFFu));  // mw3-nx's fixed key
             }
             NonZeroKey(key);
-            FillSessionInfo(info, sid, key);
+            REX_ONLINE_PLAY(rex::system::xam::HostSession(flags, info, key), FillSessionInfo(info, sid, key));
           }
         }
         if (nonce_ptr && memory_->LookupHeap(nonce_ptr) && memory_->LookupHeap(nonce_ptr + 7))

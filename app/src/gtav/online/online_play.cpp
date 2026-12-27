@@ -1,3 +1,5 @@
+#include "online_peer.h"
+
 #include <rex/logging.h>
 #include <rex/runtime.h>
 #include <rex/system/xam/online_play.h>
@@ -14,7 +16,11 @@ std::atomic<bool> g_online_play{false};
 
 namespace rex::system::xam {
 
-void SetOnlinePlay(bool on) { g_online_play.store(on, std::memory_order_relaxed); }
+void SetOnlinePlay(bool on) {
+  g_online_play.store(on, std::memory_order_relaxed);
+  if (on) gtav::online::StartPeer();
+  else gtav::online::StopPeer();
+}
 
 bool OnlinePlay() { return g_online_play.load(std::memory_order_relaxed); }
 

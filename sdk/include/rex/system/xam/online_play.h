@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <string>
 
 namespace rex::system::xam {
 
@@ -11,10 +12,18 @@ void SetOnlinePlay(bool on);
 bool OnlinePlay();
 std::filesystem::path OnlineProfilePath();
 void LeaveAchievement(uint32_t id);
+uint64_t OnlineXuid();
+std::string OnlineName();
+void HostSession(uint32_t flags, uint8_t* info, const uint8_t* key);
+uint32_t AcceptedInvite(uint32_t arguments);
 
 }  // namespace rex::system::xam
 
 #define REX_ONLINE_PLAY(online, local) (rex::system::xam::OnlinePlay() ? (online) : (local))
+#define REX_LOCAL_EXPORT(name, function) REX_HOOK(local##name, function)
+#define REX_LOCAL_EXPORT_STUB(name) static_assert(true)
 #else
 #define REX_ONLINE_PLAY(online, local) (local)
+#define REX_LOCAL_EXPORT(name, function) REX_EXPORT(name, function)
+#define REX_LOCAL_EXPORT_STUB(name) REX_EXPORT_STUB(name)
 #endif
