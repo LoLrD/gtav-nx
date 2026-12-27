@@ -327,8 +327,8 @@ void Rows(std::vector<Setting>& rows, int lang, const std::string&) {
                      {"Added to the current character's money, saved with the game; by the rules of the game's codes",
                       "Добавляет деньги текущему герою, они сохраняются с игрой; по правилам кодов игры",
                       "加到当前主角的金钱里，随游戏存档；遵守游戏作弊码的规则"},
-                     {{{"+$100,000", "+$100 000"},
-                       "money 100000"}, {{"+$1,000,000", "+$1 000 000"}, "money 1000000"}}));
+                     {{{"+$100,000", "+$100 000", "+$100,000"}, "money 100000"},
+                      {{"+$1,000,000", "+$1 000 000", "+$1,000,000"}, "money 1000000"}}));
   if (REXCVAR_GET(gtav_debug_menu))
     AddTestRows(rows, lang);
 }
