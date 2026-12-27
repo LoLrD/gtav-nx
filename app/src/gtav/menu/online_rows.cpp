@@ -6,8 +6,11 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include <array>
 #include <initializer_list>
+#include <iterator>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 REXCVAR_DECLARE(bool, gtav_game_menu);
@@ -173,12 +176,28 @@ std::vector<ScriptEdit> RaceWhenNoJobIsOpen() {
           back(156856, 0xA4, 156754)};
 }
 
+std::vector<ScriptEdit> PlaylistReadFromDisk(uint32_t at, std::array<uint8_t, 3> call) {
+  constexpr uint32_t kOtherList = 78, kDone = 145, kOtherDone = 208;
+  const std::vector<uint8_t> was = {kCall, call[0], call[1], call[2], Number(1), kLeave, 14, 1};
+  return {Skip(at, was, at + kDone), Skip(at + kOtherList, was, at + kOtherDone)};
+}
+
+std::vector<ScriptEdit> Join(std::vector<ScriptEdit> edits, std::vector<ScriptEdit> more) {
+  edits.insert(edits.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+  return edits;
+}
+
 const std::vector<ScriptPatch>& Patches() {
+  constexpr const char* kPlaylistsOpen = "a playlist read from the disc counts as read";
   static const std::vector<ScriptPatch> patches = {
-      {"pausemenu_multiplayer", 0x54745, OnlineTabRows(),
+      {"pausemenu_multiplayer", 0x54745, Join(OnlineTabRows(), PlaylistReadFromDisk(88826, {0x01, 0xAE, 0x45})),
        "the Online tab lists only what works without the publisher's servers"},
       {"freemode", 0x1856E2, SilentHelp(), "GTA Online no longer advises the store, crews and friends lists"},
-      {"fmmc_launcher", 0x12F1DB, RaceWhenNoJobIsOpen(), "Quick Job falls back to a race when no job of the kind is open"},
+      {"fmmc_launcher", 0x12F1DB, Join(RaceWhenNoJobIsOpen(), PlaylistReadFromDisk(29432, {0x00, 0x90, 0xED})),
+       "Quick Job falls back to a race when no job of the kind is open"},
+      {"fmmc_playlist_controller", 0x5FA8C, PlaylistReadFromDisk(289491, {0x04, 0xBF, 0x29}), kPlaylistsOpen},
+      {"net_cloud_mission_loader", 0x18970, PlaylistReadFromDisk(15127, {0x00, 0x57, 0x52}), kPlaylistsOpen},
+      {"appmpjoblistnew", 0x20A2C, PlaylistReadFromDisk(9744, {0x00, 0x44, 0x98}), kPlaylistsOpen},
 #if GTAV_ONLINE
       {"selector", 0x58246, {{360200, {kCall, 0x05, 0x81, 0xE4}, {Number(1), kNothing, kNothing, kNothing}}},
        "the wheel's Online slot waits for no server"},
