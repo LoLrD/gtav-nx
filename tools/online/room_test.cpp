@@ -483,6 +483,11 @@ class World {
     consoles_[console] = {outside, std::move(take)};
   }
 
+  void Leave(const Place& console) {
+    std::lock_guard lock(mutex_);
+    consoles_.erase(console);
+  }
+
   void Cut(bool cut) { cut_ = cut; }
 
   void OpenPort(const Place& console, uint16_t port) {
@@ -510,7 +515,7 @@ class World {
     if (to.ip == outside || !homes_.contains(to.ip)) return;
     Home& theirs = homes_.at(to.ip);
     const auto console = theirs.inside.find(to.port);
-    if (console == theirs.inside.end()) return;
+    if (console == theirs.inside.end() || !consoles_.contains(console->second)) return;
     if (to.port == theirs.opened)
       theirs.came_in.insert({console->second, {outside, port}});
     else if (theirs.router != Router::kOpen && !theirs.spoken.at(to.port).contains({outside, port}))
@@ -554,7 +559,8 @@ class World {
 class HomeConsole {
  public:
   HomeConsole(World& world, Side side, const std::string& code, const Place& here, uint32_t outside, Router router,
-              const std::string& broker) {
+              const std::string& broker)
+      : world_(world), here_(here) {
     world.Settle(here, outside, router, [this](const Place& from, const seal::Bytes& data) {
       std::lock_guard lock(mutex_);
       letters_.emplace_back(from, data);
@@ -564,7 +570,7 @@ class HomeConsole {
                                          [&world, here](const Place& to, seal::View data) { world.Carry(here, to, data); });
     thread_ = std::thread([this] { Run(); });
   }
-  ~HomeConsole() { stop_ = true, thread_.join(); }
+  ~HomeConsole() { stop_ = true, thread_.join(), world_.Leave(here_); }
   Meeting* operator->() { return meeting_.get(); }
   int Heard() const { return heard_; }
 
@@ -583,6 +589,8 @@ class HomeConsole {
     }
   }
 
+  World& world_;
+  const Place here_;
   std::mutex mutex_;
   std::deque<std::pair<Place, seal::Bytes>> letters_;
   std::unique_ptr<Meeting> meeting_;
