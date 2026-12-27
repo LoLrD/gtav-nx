@@ -3,6 +3,7 @@
 #include "../gtav_cheats.h"
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
+#include "online_content.h"
 #include "online_log.h"
 #include "online_menu.h"
 #include "online_peer.h"
@@ -208,6 +209,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
     g.next_check = now + std::chrono::milliseconds(500);
     LogState(ctx, base);
   }
+  if (g.facts.freemode) gtav::online::KeepProgress(ctx, base);
   inside = false;
 }
 
@@ -287,6 +289,7 @@ void Install() {
   InstallLog();
   InstallTest();
   InstallMenu();
+  InstallContent();
   REXLOG_INFO("[online] built in, {}", REXCVAR_GET(gtav_online) ? "starts on" : "off until gtav_online is set");
 }
 
