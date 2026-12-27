@@ -103,6 +103,10 @@ REXCVAR_DEFINE_BOOL(renut_smaa_target_framebuffers, true, "Renut",
                     "own), not made again whenever the target surface changes (every frame where the game "
                     "alternates two)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_renut_smaa_checker, true, "GTAV/Renut",
+                    "SMAA's blend averages the pixels of an every-other-pixel pattern along a column or a row. GTA V "
+                    "draws half transparent parts of cutouts (leaves, fences, far poles) and changing models as a 2x2 "
+                    "grid, which its own FXAA evens out and SMAA leaves as it is. false: SMAA alone. Applied at once");
 REXCVAR_DEFINE_BOOL(sasrt_gpu_smaa_quad_verify, false, "SASRT/Diagnostics",
                     "Diagnostic: SMAA's edges as before (five samples), and a pixel whose in-quad step from the fine "
                     "derivatives differs from the fetched one drawn red (horizontal) or green (vertical); with "
@@ -119,6 +123,7 @@ constexpr plume::RenderFormat kMaskFormat = plume::RenderFormat::D16_UNORM;
 // draw at one depth (the viewport's depth range) with the test LESS, the usual direction, which the GPU's coarse depth
 // culling (zcull) can apply to whole tiles left as cleared.
 constexpr float kMaskClear = 0.0f;
+constexpr float kCheckerStep = 0.06f;
 constexpr float kWeightsDepth = 0.75f;  // passes 1: the edge pixels
 constexpr float kBlendDepth = 0.25f;    // passes 1 and 0.5: every pixel the blend can change
 
@@ -838,6 +843,7 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot, uin
   UtilityPush blend = base;
   blend.texture_index = direct_src ? source_slot : m.src.slot;
   blend.param0 = std::bit_cast<float>(m.weights.slot);
+  blend.param1 = REXCVAR_GET(gtav_renut_smaa_checker) ? kCheckerStep : 0.0f;
   Draw(cmd, m.target_framebuffer, m.blend_pipelines[key].get(), blend, 2, width, height, kBlendDepth);
 
   // banjo_renut_diag_smaa_compare_s: SMAA itself (its own edge detection, the full-screen weights and blending of src,
