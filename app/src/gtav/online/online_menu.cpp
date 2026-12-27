@@ -103,6 +103,7 @@ struct Menu {
   gtav::online::SessionInfo joined{};
   std::set<std::string> friends_said;
   const Words* problem_said = nullptr;
+  int32_t transition_before = 0;
   bool moved = false;
   PPCFunc* feed_begin = nullptr;
   PPCFunc* feed_text = nullptr;
@@ -254,7 +255,7 @@ void FollowHost(const Facts& facts) {
     Join(*peer);
 }
 
-void Enter(PPCContext& ctx, uint8_t* base) {
+void Enter(PPCContext& ctx, uint8_t* base, const Facts& facts) {
   g.joined = {};
   const bool newcomer = g.wish == Wish::kJoin && !gtav::online::HasCharacter();
   if (newcomer) Say(ctx, base, In(kNewcomer));
@@ -264,11 +265,12 @@ void Enter(PPCContext& ctx, uint8_t* base) {
     StartOnline(base, true);
   g.step = Step::kEntering;
   g.since = g.story_since = Clock::now();
+  g.transition_before = facts.transition;
   g.moved = false;
 }
 
 void WatchEntering(PPCContext& ctx, uint8_t* base, const Facts& facts) {
-  g.moved |= facts.transition != kNotStarted && facts.transition != kOver;
+  g.moved |= facts.transition != g.transition_before && facts.transition != kNotStarted && facts.transition != kOver;
   if (facts.freemode) {
     g.step = Step::kPlaying;
   } else if (!g.moved && Clock::now() - g.since > (g.wish == Wish::kJoin ? kAnswerWithin : kStartWithin)) {
@@ -326,7 +328,7 @@ void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
         if (const Words* why = Problem()) return End(ctx, base, why);
       SayFriends(ctx, base);
       const auto peer = RoomHost();
-      if (facts.can_enter && (g.wish != Wish::kJoin || (peer && peer->hosts))) Enter(ctx, base);
+      if (facts.can_enter && (g.wish != Wish::kJoin || (peer && peer->hosts))) Enter(ctx, base, facts);
       return;
     }
     case Step::kEntering:
