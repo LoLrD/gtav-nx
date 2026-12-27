@@ -145,7 +145,8 @@ constexpr char kMagic[8] = {'R', 'X', 'V', 'F', 'S', 'I', 'D', 'X'};
 // listing, so a game folder with any stand-in failed validation and every start did the full scan (Culdcept: 22.8 s
 // on the console, 237 ms from the index). Not 3: futari-nx's own index of 2026-11-22 is a version 3 of another
 // layout (culdcept-nx's and nights-nx's are a 2 of another layout).
-constexpr uint32_t kVersion = 4;
+// 5: an index of 4 may hold an overlay .xmop (rex/filesystem/xmo.h) as a file of its own.
+constexpr uint32_t kVersion = 5;
 // Port 266 (2026-11-24, the user: "why can't the installer build the folder scan index itself", "Yes, build it"): an index
 // the web installer made (renut_nx_ultimate_installer lib/vfs_index.js), so the first start skips the full scan. It names
 // the package's folder (/switch/<package>/game_root); a player may have put it under another name, so only the last

@@ -122,7 +122,8 @@ decoder hook tells H.265 from WMV by the first frame.
 
 - **A plain NAME beside any stand-in wins.** HostPathEntry warns "... are both in the game folder: the plain file is
   used (delete one of them)". So an installer must not leave the original next to what it made, and a test folder must
-  move the original aside.
+  move the original aside. The exception is an overlay `.xmop` (version 2 in `rex/filesystem/xmo.h`): it holds only what
+  differs, reads the rest from the plain NAME, and answers only beside the NAME it was made for.
 - **Among the stand-ins, a re-encoded file answers before NAME.lz4b** (AnswerRank: rank 0 for `.opcm`, `.xmo`,
   `.xmop`, `.hevc` and their `.lz4b` forms; rank 2 for a plain `.lz4b`). RR6 found on the console that the release's
   `NAME.lz4b` hid the new `NAME.opcm` and `NAME.hevc`, so an install unzipped over an older one would have played the

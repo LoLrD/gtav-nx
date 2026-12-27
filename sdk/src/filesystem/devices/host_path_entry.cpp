@@ -162,6 +162,16 @@ REXCVAR_DEFINE_BOOL(host_file_overrides, true, "Filesystem",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace {
+// Why a .xmo or .xmop next to its plain NAME is left out.
+std::string BesidePlain(const std::filesystem::path& plain, const std::filesystem::path& packed) {
+  if (IsXmopOverlay(packed)) {
+    return rex::path_to_utf8(packed) + " was made for another version of " + rex::path_to_utf8(plain.filename()) +
+           ": the plain file is used";
+  }
+  return rex::path_to_utf8(plain) + " and " + rex::path_to_utf8(packed) +
+         " are both in the game folder: the plain file is used (delete one of them)";
+}
+
 std::vector<std::pair<std::string, std::filesystem::path>>& HostFileOverrides() {
   static std::vector<std::pair<std::string, std::filesystem::path>> overrides;
   return overrides;
@@ -226,9 +236,8 @@ HostPathEntry* HostPathEntry::Create(Device* device, Entry* parent,
     plain.replace_extension();  // NAME.xmop
     plain.replace_extension();  // NAME
     rex::filesystem::FileInfo plain_info;
-    if (rex::filesystem::GetInfo(plain, &plain_info)) {
-      REXFS_WARN("{} and {} are both in the game folder: the plain file is used (delete one of them)",
-                 rex::path_to_utf8(plain), rex::path_to_utf8(full_path));
+    if (rex::filesystem::GetInfo(plain, &plain_info) && !XmopOverlayFits(full_path, plain)) {
+      REXFS_WARN("{}", BesidePlain(plain, full_path));
     } else if (ReadXmopSize(full_path, &packed_xmop_size)) {
       packed_xmop = true;
       name.resize(name.size() - kXmopSuffix.size() - kLz4BlocksSuffix.size());
@@ -260,9 +269,8 @@ HostPathEntry* HostPathEntry::Create(Device* device, Entry* parent,
     std::filesystem::path plain = full_path;
     plain.replace_extension();
     rex::filesystem::FileInfo plain_info;
-    if (rex::filesystem::GetInfo(plain, &plain_info)) {
-      REXFS_WARN("{} and {} are both in the game folder: the plain file is used (delete one of them)",
-                 rex::path_to_utf8(plain), rex::path_to_utf8(full_path));
+    if (rex::filesystem::GetInfo(plain, &plain_info) && !(pack && XmopOverlayFits(full_path, plain))) {
+      REXFS_WARN("{}", BesidePlain(plain, full_path));
     } else if (pack ? ReadXmopSize(full_path, &lz4_size) : ReadXmoSize(full_path, &lz4_size)) {
       (pack ? xmop : xmo) = true;
       name.resize(name.size() - (pack ? kXmopSuffix : kXmoSuffix).size());

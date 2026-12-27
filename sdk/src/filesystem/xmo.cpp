@@ -29,6 +29,8 @@ namespace {
 constexpr char kMagic[8] = {'R', 'X', 'X', 'M', 'A', 'O', 'P', '1'};
 constexpr char kPackMagic[8] = {'R', 'X', 'X', 'M', 'A', 'P', 'K', '1'};
 constexpr size_t kHeaderSize = 64;
+constexpr size_t kOverlayHeaderSize = 80;  // a .xmop of version 2
+constexpr size_t kPlainHashed = 65536;
 constexpr size_t kSegmentSize = 32;
 constexpr size_t kSoundEntrySize = 64;
 constexpr uint32_t kPacketBits = kXmoPacketBytes * 8;
@@ -118,10 +120,13 @@ struct PackHeader {
   uint64_t size = 0, segments_offset = 0, stored_offset = 0, stored_length = 0;
   uint32_t sounds = 0;
   uint64_t sounds_offset = 0;
+  bool overlay = false;  // version 2: what it does not hold is the plain NAME's
+  uint64_t plain_size = 0, plain_hash = 0;
 };
 
 bool ParsePackHeader(const uint8_t* h, PackHeader* out) {
-  if (std::memcmp(h, kPackMagic, 8) != 0 || Le32(h + 8) != 1) return false;
+  if (std::memcmp(h, kPackMagic, 8) != 0 || (Le32(h + 8) != 1 && Le32(h + 8) != 2)) return false;
+  out->overlay = Le32(h + 8) == 2;
   out->segments = Le32(h + 12);
   out->size = Le64(h + 16);
   out->segments_offset = Le64(h + 24);
@@ -130,6 +135,30 @@ bool ParsePackHeader(const uint8_t* h, PackHeader* out) {
   out->sounds = Le32(h + 48);
   out->sounds_offset = Le64(h + 56);
   return out->segments >= 1 && out->segments <= (1u << 26) && out->sounds <= (1u << 20);
+}
+
+// The header of a .xmop, with the plain file of an overlay.
+bool ReadPackHeader(FileHandle& f, PackHeader* out) {
+  uint8_t h[kOverlayHeaderSize];
+  if (!ReadExactly(f, 0, h, kHeaderSize) || !ParsePackHeader(h, out)) return false;
+  if (!out->overlay) return true;
+  if (!ReadExactly(f, kHeaderSize, h + kHeaderSize, kOverlayHeaderSize - kHeaderSize)) return false;
+  out->plain_size = Le64(h + 64);
+  out->plain_hash = Le64(h + 72);
+  return true;
+}
+
+// The plain NAME, or null when it is not the one the overlay was made for.
+std::unique_ptr<FileHandle> OpenPlain(const std::filesystem::path& plain, const PackHeader& h) {
+  FileInfo info;
+  if (!GetInfo(plain, &info) || uint64_t(info.total_size) != h.plain_size) return nullptr;
+  auto f = FileHandle::OpenExisting(plain, FileAccess::kFileReadData);
+  std::vector<uint8_t> start(size_t(std::min<uint64_t>(h.plain_size, kPlainHashed)));
+  if (!f || !ReadExactly(*f, 0, start.data(), start.size())) return nullptr;
+  uint64_t hash = 0xCBF29CE484222325ull;
+  for (const uint8_t b : start) hash = (hash ^ b) * 0x100000001B3ull;
+  if (hash != h.plain_hash) return nullptr;
+  return f;
 }
 
 struct PackSound {
@@ -399,10 +428,11 @@ struct PackSegment {
 
 class XmopHandle : public FileHandle {
  public:
-  XmopHandle(std::unique_ptr<FileHandle> packed, PackHeader h, std::vector<PackSegment> segments,
-             std::vector<PackSound> sounds)
+  XmopHandle(std::unique_ptr<FileHandle> packed, std::unique_ptr<FileHandle> plain, PackHeader h,
+             std::vector<PackSegment> segments, std::vector<PackSound> sounds)
       : FileHandle(packed->path()),
         packed_(std::move(packed)),
+        plain_(std::move(plain)),
         h_(h),
         segments_(std::move(segments)),
         sounds_(std::move(sounds)) {}
@@ -430,6 +460,11 @@ class XmopHandle : public FileHandle {
         }
       } else if (seg.kind == 1) {
         std::memset(out + done, 0, take);
+      } else if (seg.kind == 3) {
+        if (!ReadExactly(*plain_, seg.source + inside, out + done, take)) {
+          REXFS_ERROR("[xmo] {}: a read of the plain file beside it failed", rex::path_to_utf8(path_));
+          return false;
+        }
       } else if (!SoundBytes(seg.sound, seg.source + inside, out + done, take)) {
         return false;
       }
@@ -506,6 +541,7 @@ class XmopHandle : public FileHandle {
   }
 
   std::unique_ptr<FileHandle> packed_;
+  std::unique_ptr<FileHandle> plain_;  // an overlay's
   const PackHeader h_;
   const std::vector<PackSegment> segments_;
   const std::vector<PackSound> sounds_;
@@ -530,11 +566,22 @@ bool ReadXmoSize(const std::filesystem::path& path, uint64_t* out_size) {
 
 bool ReadXmopSize(const std::filesystem::path& path, uint64_t* out_size) {
   auto f = Unpacked(FileHandle::OpenExisting(path, FileAccess::kFileReadData));
-  uint8_t raw[kHeaderSize];
   PackHeader h;
-  if (!f || !ReadExactly(*f, 0, raw, sizeof(raw)) || !ParsePackHeader(raw, &h)) return false;
+  if (!f || !ReadPackHeader(*f, &h)) return false;
   *out_size = h.size;
   return true;
+}
+
+bool IsXmopOverlay(const std::filesystem::path& path) {
+  auto f = Unpacked(FileHandle::OpenExisting(path, FileAccess::kFileReadData));
+  PackHeader h;
+  return f && ReadPackHeader(*f, &h) && h.overlay;
+}
+
+bool XmopOverlayFits(const std::filesystem::path& path, const std::filesystem::path& plain) {
+  auto f = Unpacked(FileHandle::OpenExisting(path, FileAccess::kFileReadData));
+  PackHeader h;
+  return f && ReadPackHeader(*f, &h) && h.overlay && OpenPlain(plain, h);
 }
 
 std::unique_ptr<FileHandle> OpenXmo(std::unique_ptr<FileHandle> packed) {
@@ -573,9 +620,16 @@ std::unique_ptr<FileHandle> OpenXmop(std::unique_ptr<FileHandle> packed) {
   packed = Unpacked(std::move(packed));  // NAME.xmop.lz4b
   uint64_t file_size = 0;
   if (!packed || !UnpackedSize(path, &file_size) || file_size < kHeaderSize) return bad("too short to be a .xmop package");
-  uint8_t raw[kHeaderSize];
   PackHeader h;
-  if (!ReadExactly(*packed, 0, raw, sizeof(raw)) || !ParsePackHeader(raw, &h)) return bad("not a .xmop package");
+  if (!ReadPackHeader(*packed, &h)) return bad("not a .xmop package");
+  std::unique_ptr<FileHandle> plain;
+  if (h.overlay) {
+    std::filesystem::path name = path;
+    if (IsPacked(name)) name.replace_extension();
+    name.replace_extension();
+    plain = OpenPlain(name, h);
+    if (!plain) return bad("the plain file it was made for is not beside it");
+  }
   auto within = [&](uint64_t offset, uint64_t length) { return offset <= file_size && length <= file_size - offset; };
   if (!within(h.segments_offset, uint64_t(h.segments) * kSegmentSize) || !within(h.stored_offset, h.stored_length) ||
       !within(h.sounds_offset, uint64_t(h.sounds) * kSoundEntrySize)) {
@@ -613,6 +667,8 @@ std::unique_ptr<FileHandle> OpenXmop(std::unique_ptr<FileHandle> packed) {
       else if (s.kind == 2)
         ok = ok && s.sound < h.sounds &&
              s.source + s.length <= uint64_t(sounds[s.sound].packets) * kXmoPacketBytes;
+      else if (s.kind == 3)
+        ok = ok && plain && s.source <= h.plain_size && s.length <= h.plain_size - s.source;
       else
         ok = ok && s.kind == 1;
       if (!ok) return bad("its segments do not cover the package in order");
@@ -623,7 +679,7 @@ std::unique_ptr<FileHandle> OpenXmop(std::unique_ptr<FileHandle> packed) {
   RegisterPack(path, sounds);
   REXFS_INFO("[xmo] {}: {} of its sounds in Opus, {:.1f} MB as the package it stands for", rex::path_to_utf8(path.filename()),
              sounds.size(), double(h.size) / 1048576.0);
-  return std::make_unique<XmopHandle>(std::move(packed), h, std::move(segments), std::move(sounds));
+  return std::make_unique<XmopHandle>(std::move(packed), std::move(plain), h, std::move(segments), std::move(sounds));
 }
 
 bool AnyXmoSound() { return g_any_sound.load(std::memory_order_relaxed); }
