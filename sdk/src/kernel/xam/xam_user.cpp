@@ -595,7 +595,7 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
     std::memset(out_setting, 0, sizeof(X_USER_PROFILE_SETTING));
     out_setting->from = !setting || !setting->is_set ? 0 : setting->is_title_specific() ? 2 : 1;
     if (xuids) {
-      out_setting->xuid = user_profile->xuid();
+      out_setting->xuid = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), user_profile->xuid());
     } else {
       out_setting->user_index = static_cast<uint32_t>(user_index);
     }

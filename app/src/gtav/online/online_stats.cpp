@@ -1,6 +1,7 @@
 #include "online_stats.h"
 
 #include "../gtav_guest.h"
+#include "online_files.h"
 
 #include <rex/logging.h>
 #include <rex/runtime.h>
@@ -84,24 +85,14 @@ void SaveServerStats(PPCContext& ctx, uint8_t* base) {
     });
   }
   if (rows == g_on_disk) return;
-  const std::filesystem::path path = File(), fresh = path.string() + ".new";
-  std::filesystem::create_directories(path.parent_path());
-  {
-    std::ofstream file(fresh, std::ios::binary | std::ios::trunc);
-    file.write(reinterpret_cast<const char*>(rows.data()), std::streamsize(rows.size() * sizeof(Row)));
-    if (!file.flush()) {
-      REXLOG_ERROR("[online] {}: cannot write {} stats", path.string(), rows.size());
-      return;
-    }
-  }
-  std::filesystem::rename(fresh, path);
+  if (!WriteWhole(File(), {reinterpret_cast<const char*>(rows.data()), rows.size() * sizeof(Row)})) return;
   REXLOG_INFO("[online] server stats: wrote {}", rows.size());
   g_on_disk = std::move(rows);
 }
 
 void LoadServerStats(PPCContext& ctx, uint8_t* base) {
   std::unordered_map<uint32_t, Row> rows;
-  std::ifstream file(File(), std::ios::binary);
+  std::ifstream file(Latest(File()), std::ios::binary);
   for (Row row; file.read(reinterpret_cast<char*>(row.data()), sizeof(Row));) rows.emplace(row[0], row);
   uint32_t taken = 0;
   Call call{ctx, base};

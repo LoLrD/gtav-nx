@@ -20,10 +20,17 @@
 #include <rex/audio/wma_player.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#include <rex/platform.h>
 #include <rex/runtime.h>
 #include <rex/string.h>
 #include <rex/system/xthread.h>
 #include <rex/thread.h>
+
+#if REX_PLATFORM_SWITCH
+extern "C" {
+#include <switch/kernel/random.h>
+}
+#endif
 
 // pgr3-nx (2026-12-01): Project Gotham Racing 3 sets the playback client to the system (XMPSetPlaybackController,
 // playback client 0) and then plays its radio as title playlists. On the console the system client only matters while
@@ -51,6 +58,14 @@ REXCVAR_DEFINE_BOOL(xmp_create_title_playlist_enumerator, true, "Audio",
                     "XMPCreateTitlePlaylistEnumerator (message 0x00070025: the XMP side of a title playlist enumerator, "
                     "built after XamCreateEnumeratorHandle) answers success: a host has no custom soundtrack, so the "
                     "enumerator is empty. false: the message is not handled, as before");
+
+static uint32_t ShuffleSeed() {
+#if REX_PLATFORM_SWITCH
+  return uint32_t(randomGet64());
+#else
+  return std::random_device{}();
+#endif
+}
 
 // Port 489 (hardened 2026-12-02): the title playlist player's gain in one place: xmp_volume_override when 0 or more,
 // capped at 4 (+12 dB); below 0 or not a number, the title's own volume.
@@ -354,7 +369,7 @@ void XmpApp::OnSongEnded() {
     return;
   }
   if (uint32_t(playback_mode_) == 1 && count > 1) {
-    static std::minstd_rand random{std::random_device{}()};
+    static std::minstd_rand random{ShuffleSeed()};
     active_song_index_ = (active_song_index_ + 1 + static_cast<int>(random() % uint32_t(count - 1))) % count;
   } else {
     active_song_index_ = (active_song_index_ + 1) % count;

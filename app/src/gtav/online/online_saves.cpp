@@ -1,6 +1,7 @@
 #include "online_saves.h"
 
 #include "../gtav_guest.h"
+#include "online_files.h"
 #include "online_stats.h"
 
 #include <rex/logging.h>
@@ -72,7 +73,7 @@ void Finish(uint8_t* base, uint32_t request, uint32_t status, uint32_t code) {
 void AnswerLoad(uint8_t* base, uint32_t op) {
   const uint32_t request = op + kLoadRequest;
   const std::filesystem::path path = FileOf(base);
-  std::ifstream file(path, std::ios::binary);
+  std::ifstream file(gtav::online::Latest(path), std::ios::binary);
   const std::vector<char> data(std::istreambuf_iterator<char>(file), {});
   PutWord(base, op + kStep, 1);
   PutWord(base, op + kStatus, 1);
@@ -98,17 +99,9 @@ void AnswerLoad(uint8_t* base, uint32_t op) {
 void AnswerSave(uint8_t* base, uint32_t op) {
   const uint32_t buffer = Word(base, op + kBuffer) == 1 ? kCharacterBuffer : kCommonBuffer;
   const uint32_t data = Word(base, buffer + kBufferData), size = Word(base, buffer + kBufferSize);
-  const std::filesystem::path path = FileOf(base), fresh = path.string() + ".new";
-  std::filesystem::create_directories(path.parent_path());
-  {
-    std::ofstream file(fresh, std::ios::binary | std::ios::trunc);
-    file.write(reinterpret_cast<const char*>(Host(base, data)), std::streamsize(size));
-    if (!file.flush()) {
-      REXLOG_ERROR("[online] {}: cannot write {} bytes", path.string(), size);
-      return;
-    }
-  }
-  std::filesystem::rename(fresh, path);
+  const std::filesystem::path path = FileOf(base);
+  if (!gtav::online::WriteWhole(path, {reinterpret_cast<const char*>(Host(base, data)), size}))
+    return Finish(base, op + kSaveRequest, kFailed, 0);
   Finish(base, op + kSaveRequest, kSucceeded, kFound);
   REXLOG_INFO("[online] {}: wrote {} bytes", path.filename().string(), size);
 }
@@ -153,7 +146,8 @@ bool HasCharacter() {
   const auto folder = rex::Runtime::instance()->user_data_root() / "online" / "GTA5" / "saves" / "mpstats";
   if (!std::filesystem::exists(folder)) return false;
   return std::ranges::any_of(std::filesystem::directory_iterator(folder), [](const auto& file) {
-    return file.path().filename().string().starts_with("save_char");
+    const std::string name = file.path().filename().string();
+    return name.starts_with("save_char") && !name.ends_with(".new");
   });
 }
 
