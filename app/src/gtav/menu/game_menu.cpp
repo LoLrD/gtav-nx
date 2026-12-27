@@ -242,9 +242,10 @@ constexpr std::array<ByHash, kLabels.size()> kLabelsByHash = [] {
   return pairs;
 }();
 
-consteval ByHash Instead(std::string_view tip, std::string_view shown) { return {Joaat(tip, true), Joaat(shown, true)}; }
+consteval ByHash Instead(std::string_view text, std::string_view shown) { return {Joaat(text, true), Joaat(shown, true)}; }
 
-constexpr std::array<ByHash, 17> kTipsInstead = Sorted<17>({{
+constexpr std::array<ByHash, 18> kTextsInstead = Sorted<18>({{
+    Instead("PCARD_JOIN_SC", "PCARD_NO_CREW"),
     Instead("TOOLTIPS_91", "TOOLTIPS_106"),
     Instead("TOOLTIPS_96", "TOOLTIPS_95"),
     Instead("TOOLTIPS_98", "TOOLTIPS_94"),
@@ -785,7 +786,7 @@ REX_HOOK_RAW(sub_82EE1CA8) {
     ctx.r3.u64 = gtav::menu::GuestLabel(base, *label);
     return;
   }
-  if (const uint32_t* tip = gtav::menu::Find(gtav::menu::kTipsInstead, hash)) ctx.r4.u64 = hash = *tip;
+  if (const uint32_t* text = gtav::menu::Find(gtav::menu::kTextsInstead, hash)) ctx.r4.u64 = hash = *text;
   __imp__sub_82EE1CA8(ctx, base);
   ctx.r3.u64 = gtav::units::Text(base, hash, ctx.r3.u32);
 }

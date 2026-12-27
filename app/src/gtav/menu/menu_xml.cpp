@@ -80,6 +80,18 @@ bool RemovePlayerOptions(std::string& text) {
   return true;
 }
 
+bool RemoveSocialClubButtons(std::string& text) {
+  constexpr std::string_view kButtons[] = {"<hButtonHash>IB_SOCIAL_CLUB</hButtonHash>",
+                                           "<hButtonHash>IB_UPDATE_SOCIAL_CLUB</hButtonHash>"};
+  bool found = false;
+  for (std::string_view button : kButtons)
+    for (size_t at = text.find(button); at != std::string::npos; at = text.find(button, at + 1)) {
+      if (!ReplaceBetween(text, at, "<Contexts>", "</Contexts>", kNever)) return false;
+      found = true;
+    }
+  return found;
+}
+
 bool RemoveVoiceChatRow(std::string& text) {
   const size_t pref = FindOnce(text, "<MenuPref>PREF_VOICE_OUTPUT</MenuPref>");
   if (pref == std::string::npos) return false;
@@ -260,7 +272,9 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
       return {};
     }
   }
-  if (!RemoveOnlineTabs(text, online_tab) || !KeepInStoryOnly(text) || !RemovePlayerOptions(text)) return {};
+  if (!RemoveOnlineTabs(text, online_tab) || !KeepInStoryOnly(text) || !RemovePlayerOptions(text) ||
+      !RemoveSocialClubButtons(text))
+    return {};
   if (swap_accept_cancel) {
     constexpr std::string_view kPrefix = "<ButtonInput>BUTTON_";
     constexpr std::string_view kBtnA = "<ButtonInput>BUTTON_A</ButtonInput>";
