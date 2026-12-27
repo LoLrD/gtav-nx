@@ -669,7 +669,7 @@ endif()
 
 option(GTAV_ONLINE "GTA Online without the publisher's services (src/gtav/online)" OFF)
 if(GTAV_ONLINE)
-    set(GTAV_ONLINE_SOURCES src/gtav/online/online.cpp src/gtav/online/online_content.cpp src/gtav/online/online_host_trace.cpp
+    set(GTAV_ONLINE_SOURCES src/gtav/online/online.cpp src/gtav/online/online_clock.cpp src/gtav/online/online_content.cpp src/gtav/online/online_host_trace.cpp
         src/gtav/online/online_journal.cpp src/gtav/online/online_log.cpp
         src/gtav/online/online_menu.cpp src/gtav/online/online_same_game.cpp src/gtav/online/online_saves.cpp
         src/gtav/online/online_stats.cpp src/gtav/online/online_test.cpp)
