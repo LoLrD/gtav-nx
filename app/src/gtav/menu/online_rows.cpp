@@ -23,9 +23,9 @@ struct ScriptPatch {
   const char* outcome;
 };
 
-constexpr uint8_t kNothing = 0x00, kMinus = 0x02, kGreater = 0x0A, kByte = 0x25, kDrop = 0x2B, kNative = 0x2C,
-                  kLeave = 0x2E, kLocal = 0x38, kStatic = 0x50, kJump = 0x55, kJumpIfNot = 0x56, kCall = 0x5D,
-                  kSwitch = 0x62, kMinusOne = 0x6D, kZero = 0x6E;
+constexpr uint8_t kNothing = 0x00, kMinus = 0x02, kNot = 0x06, kGreater = 0x0A, kByte = 0x25, kDrop = 0x2B,
+                  kNative = 0x2C, kLeave = 0x2E, kLocal = 0x38, kStatic = 0x50, kSetFarStatic = 0x51, kJump = 0x55,
+                  kJumpIfNot = 0x56, kCall = 0x5D, kSwitch = 0x62, kMinusOne = 0x6D, kZero = 0x6E;
 constexpr uint8_t kJobs = 0, kPlaylists = 3, kPlayers = 4, kOtherCharacter = 11, kOptions = 12, kLeaveOnline = 14,
                   kChooseCharacter = 15, kPlay = 16;
 
@@ -95,8 +95,7 @@ void DropMatchmakingOptions(std::vector<ScriptEdit>& edits) {
 }
 
 void PutPlayFirst(std::vector<ScriptEdit>& edits) {
-  constexpr uint8_t kNot = 0x06, kSetLocal = 0x39, kSetStatic = 0x3C, kSetFarStatic = 0x51, kPlaceOfPlay = 0xDF;
-  constexpr uint8_t kPlace = 5, kRow = 2;
+  constexpr uint8_t kSetLocal = 0x39, kSetStatic = 0x3C, kPlaceOfPlay = 0xDF, kPlace = 5, kRow = 2;
   edits.insert(edits.end(),
                {{205429,
                  {kZero, kSetLocal, kPlace, kByte, 0xA6, 0x63, kSetLocal, 6, Number(1), kSetLocal, 7, kZero, kSetLocal, kRow},
@@ -119,7 +118,11 @@ std::vector<ScriptEdit> OnlineTabRows() {
       TellPort(193996, kJoinByCodeRow),
       TellPort(194018, kInviteFriendRow),
       Skip(208841, {kZero, Number(2), 0x50}, 208887),
-      Skip(208930, {kZero, kLocal, 2}, 209008),
+      {208930,
+       {kZero, kLocal, 2, kStatic, 0x03, 0xB7, kLocal, 2, kLocal, 3, 0x43, 0x36, 0x5C, 0x63},
+       {kStatic, 0x03, 0xA9, kNot, kJumpIfNot, 0, 4, Number(3), kSetFarStatic, 0x03, 0xA9, kJump, 0, 0x40}},
+      {199831, {Number(5), kStatic, 0x03, 0xB7}, {Number(1)}},
+      {199861, {Number(5), kZero, kZero, kCall}, {Number(1)}},
       Fixed(209009, 0),
       Fixed(209014, 3),
       Skip(209028, {kLocal, 2, 0x3D}, 209101),
@@ -159,16 +162,15 @@ std::vector<ScriptEdit> SilentHelp() {
 }
 
 std::vector<ScriptEdit> RaceWhenNoJobIsOpen() {
-  constexpr uint8_t kJumpIfNotGreater = 0x59;
   constexpr uint32_t kRace = 2;
   const auto back = [](uint32_t from, uint8_t was, uint32_t to) {
     const uint32_t distance = to - (from + 3);
-    return ScriptEdit{from, {kJumpIfNotGreater, 0x00, was}, {kJumpIfNotGreater, uint8_t(distance >> 8), uint8_t(distance)}};
+    return ScriptEdit{from, {kJumpIfNot, 0x00, was}, {kJumpIfNot, uint8_t(distance >> 8), uint8_t(distance)}};
   };
   return {{155884, {kZero, kCall, 0x04, 0x92, 0x8D}, {Number(kRace)}},
           {156754, {kZero, kCall, 0x04, 0x92, 0x8D}, {Number(kRace)}},
-          back(155989, 0xD4, 155884),
-          back(156862, 0x9A, 156754)};
+          back(155983, 0xDA, 155884),
+          back(156856, 0xA4, 156754)};
 }
 
 const std::vector<ScriptPatch>& Patches() {
