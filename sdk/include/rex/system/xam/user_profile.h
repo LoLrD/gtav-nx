@@ -252,5 +252,3 @@ struct fmt::formatter<rex::system::xam::UserProfile::Setting::Type> : fmt::forma
     return fmt::formatter<int>::format(static_cast<int>(t), ctx);
   }
 };
-
-#include <rex/system/xam/online_play.h>

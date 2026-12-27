@@ -199,7 +199,7 @@ void UserProfile::SaveSetting(UserProfile::Setting* setting) {
     static const bool no_throw = REXCVAR_GET(pokersmash_profile_save_no_throw);
     if (!no_throw) {
       auto serialized_setting = setting->Serialize();
-      auto content_dir = REX_ONLINE_PLAY(OnlineProfilePath(), kernel_state_->content_manager()->ResolveGameUserContentPath());
+      auto content_dir = kernel_state_->content_manager()->ResolveGameUserContentPath();
       std::filesystem::create_directories(content_dir);
       auto setting_id = fmt::format("{:08X}", setting->setting_id);
       auto file_path = content_dir / setting_id;
@@ -213,7 +213,7 @@ void UserProfile::SaveSetting(UserProfile::Setting* setting) {
       return;
     }
     auto serialized_setting = setting->Serialize();
-    auto content_dir = REX_ONLINE_PLAY(OnlineProfilePath(), kernel_state_->content_manager()->ResolveGameUserContentPath());
+    auto content_dir = kernel_state_->content_manager()->ResolveGameUserContentPath();
     std::error_code ec;
     std::filesystem::create_directories(content_dir, ec);
     if (ec) {

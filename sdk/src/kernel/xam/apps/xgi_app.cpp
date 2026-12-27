@@ -16,6 +16,7 @@
 #include <rex/kernel/xam/apps/xgi_app.h>
 #include <rex/kernel/xam/xsession_info.h>  // port 528
 #include <rex/logging.h>
+#include <rex/system/xam/online_play.h>
 #include <rex/thread.h>
 
 // Port 528 (mw3-nx v1.0.1, 2026-12-02; hardened): XSessionCreate fills a host session's XSESSION_INFO and nonce
