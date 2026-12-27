@@ -6,10 +6,9 @@ You build the game yourself, from your own copy. Nothing made from it ever leave
 One command does everything: it checks your files, builds the game and makes a folder for the SD card.
 
 > [!NOTE]
-> **Not run from start to finish yet.** We have tested the parts of this build, but since its last changes nobody has run
-> the whole of it on a fresh copy of the repository, and we have not tried it on a Windows or Linux PC. The times and sizes
-> below are estimates. If a step fails, please [open an issue](https://github.com/LoLrD/gtav-nx/issues/new) with the last lines
-> on your screen and your system (Windows, Linux or macOS). Do not attach game files or anything the build made.
+> **Tested from start to finish on a Mac with Apple silicon**, from a fresh copy of the repository. We have not tried it on a
+> Windows or Linux PC yet. If a step fails, please [open an issue](https://github.com/LoLrD/gtav-nx/issues/new) with the last
+> lines on your screen and your system. Do not attach game files or anything the build made.
 
 ## What you need
 
@@ -20,7 +19,7 @@ One command does everything: it checks your files, builds the game and makes a f
 - **Docker**, installed and running: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows and
   macOS ([OrbStack](https://orbstack.dev) works too on macOS), [Docker Engine](https://docs.docker.com/engine/install/)
   on Linux.
-- A Switch with Atmosphère and the Homebrew Menu, and about 16 GB free on its SD card.
+- A Switch with Atmosphère and the Homebrew Menu, and about 17 GB free on its SD card.
 
 ## Your game files
 
@@ -57,8 +56,8 @@ That is all. The script:
 3. builds the game and shows how far it is and about how long is left;
 4. packs the game's archives so that they load faster on the Switch.
 
-The first build takes 1 to 3 hours. You can stop it with Ctrl+C or turn the computer off: the same command goes on from
-where it stopped.
+The first build takes 1 to 3 hours (about 2.5 hours on a Mac with an M4 chip). You can stop it with Ctrl+C or turn the
+computer off: the same command goes on from where it stopped.
 
 When it says "Ready", the folder for the SD card is `out/sd/switch`. To put it on another disk, write a second folder after
 the first one: `./build.sh "/path/to/my game files" "/path/to/another disk"`.
@@ -75,7 +74,7 @@ they left. Delete `app/out`, `app/generated` and `out/docker` in the repository'
 
 ### Free the disk space again
 
-What the build keeps for the next time (about 10 GB, or 25 GB when it unpacked your discs) is inside Docker. If you do
+What the build keeps for the next time (about 8 GB, or 23 GB when it unpacked your discs) is inside Docker. If you do
 not plan to build again:
 
 ```bash
