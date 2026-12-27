@@ -19,7 +19,8 @@ REXCVAR_DEFINE_BOOL(gtav_renut_data_targets_1x, true, "GTAV/Renut",
                     "Colour targets that hold data stay at the console's size: the 16_16_16_16_FLOAT ones at most a "
                     "sixteenth of the screen wide (GTA V's 80x45 tile classes and 32x512 rain particles, one texel a tile "
                     "or particle) and the 256x256 ones (its water waves, whose step reads the neighbours 1/256 and 2/256 "
-                    "away from the last one's result, and the ripples of puddles and rain)")
+                    "away from the last one's result, and the ripples of puddles and rain) and the 128x256 ones, "
+                    "depth too (other players' tattoos and shirt prints, which the CPU compresses)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_1x, true, "GTAV/Renut",
                     "GTA V's sun shadow cascades (one 640x2560 D24FS8 depth target, four 640x640 cascades one above "
@@ -335,6 +336,8 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
   if (IsPostProcessBuffer(desc, width, height))
     return {};  // the console's
   static const bool data_targets_1x = REXCVAR_GET(gtav_renut_data_targets_1x);
+  if (data_targets_1x && width == 128 && height == 256)
+    return {};
   if (data_targets_1x && !d3d::IsDepthFormat(desc.Format) &&
       ((width == 256 && height == 256) ||
        (width * 16 <= GuestScreenWidth() &&
