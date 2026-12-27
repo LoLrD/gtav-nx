@@ -99,14 +99,22 @@ void DropMatchmakingOptions(std::vector<ScriptEdit>& edits) {
 
 void PutPlayFirst(std::vector<ScriptEdit>& edits) {
   constexpr uint8_t kSetLocal = 0x39, kSetStatic = 0x3C, kPlaceOfPlay = 0xDF, kPlace = 5, kRow = 2;
+  constexpr uint8_t kOr = 0x20, kJumpIfSame = 0x58;
   edits.insert(edits.end(),
-               {{345621, {kZero, kZero, 0x4F, 0x03, 0xA7, 0x36, 1}, {kByte, kPlay, kSetFarStatic, 0x03, 0xA8, 0, 0}},
-                {205429,
+               {{205429,
                  {kZero, kSetLocal, kPlace, kByte, 0xA6, 0x63, kSetLocal, 6, Number(1), kSetLocal, 7, kZero, kSetLocal, kRow},
                  {kNative, 1, 0, 0x0A, kNot, kSetLocal, kPlace, kZero, kSetLocal, kRow, 0, 0, 0, 0}},
                 {205954,
                  {kCall, 0x03, 0x53, 0x59, Number(6), 0x57, 0, 3, kZero, kSetLocal, 7},
                  {kZero, kSetLocal, kPlace, kZero, kSetStatic, kPlaceOfPlay, 0, 0, 0, 0, 0}},
+                {69954,
+                 {kStatic, 0x03, 0xFF, kMinusOne, kJumpIfSame, 0, 0x20, kNative, 1, 0, 0x0A, kNot, kJumpIfNot, 0, 0x0B},
+                 {kStatic, 0x03, 0xFF, kMinusOne, kJumpIfSame, 0, 13,
+                  kByte, 131, kSetLocal, 4,
+                  kStatic, 0x03, 0xFF, kSetLocal, 5,
+                  kMinusOne, kSetFarStatic, 0x03, 0xFF,
+                  kLocal, 5, kStatic, 0x03, 0xA6, kOr, kNative, 1, 0, 0x0A, kOr, kNot, kJumpIfNot, 0, 4,
+                  kByte, kPlay, kSetLocal, 5}},
                 {204597,
                  {Number(1), kZero, 0x4F, 0x03, 0xA7, 0x36, 1},
                  {kByte, kPlay, kSetFarStatic, 0x03, 0xA8, 0, 0}}});
@@ -183,6 +191,8 @@ std::vector<ScriptEdit> PlaylistReadFromDisk(uint32_t at, std::array<uint8_t, 3>
   return {Skip(at, was, at + kDone), Skip(at + kOtherList, was, at + kOtherDone)};
 }
 
+ScriptEdit PlaylistListReadFromDisk(uint32_t at) { return Skip(at, {Number(1), kLeave, 13, 1}, at + 908); }
+
 std::vector<ScriptEdit> Join(std::vector<ScriptEdit> edits, std::vector<ScriptEdit> more) {
   edits.insert(edits.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
   return edits;
@@ -191,11 +201,14 @@ std::vector<ScriptEdit> Join(std::vector<ScriptEdit> edits, std::vector<ScriptEd
 const std::vector<ScriptPatch>& Patches() {
   constexpr const char* kPlaylistsOpen = "a playlist read from the disc counts as read";
   static const std::vector<ScriptPatch> patches = {
-      {"pausemenu_multiplayer", 0x54745, Join(OnlineTabRows(), PlaylistReadFromDisk(88826, {0x01, 0xAE, 0x45})),
+      {"pausemenu_multiplayer", 0x54745,
+       Join(Join(OnlineTabRows(), PlaylistReadFromDisk(88826, {0x01, 0xAE, 0x45})), {PlaylistListReadFromDisk(221795)}),
        "the Online tab lists only what works without the publisher's servers"},
       {"freemode", 0x1856E2, SilentHelp(), "GTA Online no longer advises the store, crews and friends lists"},
-      {"fmmc_launcher", 0x12F1DB, Join(RaceWhenNoJobIsOpen(), PlaylistReadFromDisk(29432, {0x00, 0x90, 0xED})),
+      {"fmmc_launcher", 0x12F1DB,
+       Join(Join(RaceWhenNoJobIsOpen(), PlaylistReadFromDisk(29432, {0x00, 0x90, 0xED})), {PlaylistListReadFromDisk(176275)}),
        "Quick Job falls back to a race when no job of the kind is open"},
+      {"fm_maintain_cloud_header_data", 0x205EA, {PlaylistListReadFromDisk(3482)}, kPlaylistsOpen},
       {"fmmc_playlist_controller", 0x5FA8C, PlaylistReadFromDisk(289491, {0x04, 0xBF, 0x29}), kPlaylistsOpen},
       {"net_cloud_mission_loader", 0x18970, PlaylistReadFromDisk(15127, {0x00, 0x57, 0x52}), kPlaylistsOpen},
       {"appmpjoblistnew", 0x20A2C, PlaylistReadFromDisk(9744, {0x00, 0x44, 0x98}), kPlaylistsOpen},
