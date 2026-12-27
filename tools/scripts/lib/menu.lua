@@ -9,9 +9,9 @@
 --   function tick() Menu.Update("F7", main) end    -- F7 opens and closes it
 --   (root can also be a function that builds the menu each time it opens)
 --
--- D-pad chooses and changes, A selects, B goes back. Game controls are disabled while a menu is
--- open. The port's menu (L + R + Minus, the Mods tab) opens a mod's menu and sets its shortcut on
--- the controller; none is set at first.
+-- D-pad chooses and changes; the buttons that confirm and go back in the game's menus select and go
+-- back here. Game controls are disabled while a menu is open. The port's menu (L + R + Minus, the
+-- Mods tab) opens a mod's menu and sets its shortcut on the controller; none is set at first.
 --
 -- From gtav-recomp by Andrew Nakas and its contributors (pm-rxtech), GPL-3.0; changed for gtav-nx:
 -- the controller's own Mods menu is gone, the port's menu took its place.
@@ -249,8 +249,8 @@ run = function(stack, name)
   -- keys also arrive as pad buttons).
   local keyed = consumed == cycle or keyboard_busy()
   local nav = not keyed and pad_nav() or nil
-  local pad_select = not keyed and pad.pressed("A")
-  local pad_back = not keyed and pad.pressed("B")
+  local pad_select = not keyed and pad.pressed("accept")
+  local pad_back = not keyed and pad.pressed("cancel")
   if n > 0 then
     if key.pressed("Down") or nav == "Down" then m.index = m.index % n + 1 sound("NAV_UP_DOWN") end
     if key.pressed("Up") or nav == "Up" then m.index = (m.index - 2) % n + 1 sound("NAV_UP_DOWN") end

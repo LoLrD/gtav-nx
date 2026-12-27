@@ -10,12 +10,21 @@ The port runs mods written in Lua 5.4. They call the game's own script commands,
 3. Start the game and load a save. Press **L + R + Minus** and open the **Mods** tab. It is there only when the
    folder has a mod in it.
 
-On the tab, Left and Right choose and A does it:
+On the tab, Left and Right choose and the confirm button does it:
 
-- **Open its menu** opens the mod's own menu in the game: the D-pad chooses, A selects, B goes back.
+- **Open its menu** opens the mod's own menu in the game: the D-pad chooses, the confirm button selects, the back
+  button goes back.
 - **Turn off** and **Turn on** are remembered.
 - **Shortcut** gives the mod's menu a shortcut on the controller, such as L + Up. None is set at first.
 - **Reload mods** reads the folder again after you changed a file.
+
+Confirm and back are the same buttons as in the game's menus, set by **Button layout** in the pause menu:
+
+| Button layout | Confirm | Back |
+|---|---|---|
+| Nintendo | A | B |
+| Xbox (Switch menus) | A | B |
+| Xbox | B | A |
 
 To run without mods, remove the folder or set `gtav_mods = false` in `gtav.toml`. Without the folder nothing is started.
 
@@ -54,7 +63,9 @@ the next frame. A mod that runs for a second without `wait()` is stopped.
 |---|---|
 | `N.NAME(...)`, `Nf`, `Nb`, `Nv`, `Ns` | A game command that returns an integer, a float, a boolean, `x, y, z` or text. `PLAYER.NAME(...)` and the other ScriptHook V groups work too |
 | `native.ref(value)` | A place for a result the command writes: `ref:int()`, `ref:float()`, `ref:bool()`, `ref:vec()` |
-| `pad.down("A")`, `pad.pressed`, `pad.released`, `pad.stick("left")`, `pad.trigger("right")` | The controller, by Xbox names |
+| `pad.down("A")`, `pad.pressed`, `pad.released`, `pad.stick("left")`, `pad.trigger("right")` | The controller, by Xbox names: `"A"` is the button the game takes for A |
+| `pad.pressed("accept")`, `pad.pressed("cancel")` | The buttons that confirm and go back in the game's menus. Use these in a menu of your own, not `"A"` and `"B"` |
+| `pad.name("accept")`, `pad.name("X")` | What is printed on that button, for a hint on the screen: `A`, `B`, `ZL`, `+`. Follows the button layout |
 | `storage.get(key, default)`, `storage.set(key, value)` | Settings kept between sessions |
 | `world.peds()`, `world.vehicles()`, `world.objects()` | Everything near the player |
 | `game.time()`, `game.frame()`, `game.script()` | Milliseconds, the frame, the game's script the mods run inside |
