@@ -1,6 +1,7 @@
 #include "online_log.h"
 
 #include "../gtav_guest.h"
+#include "../gtav_script_call.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -9,6 +10,7 @@
 
 #include <array>
 #include <bit>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <cstdint>
@@ -20,6 +22,7 @@ REXCVAR_DEFINE_BOOL(gtav_online_log, false, "GTAV",
 namespace {
 
 using namespace gtav::guest;
+using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 
@@ -37,6 +40,46 @@ constexpr StatCall kStatCalls[] = {
     {At(0x0CD6E90), "FORCE_CLOUD_DOWNLOAD"}, {At(0x0CCF3C0), "NETWORK_BAIL"},
 };
 constexpr size_t kStatCallCount = std::size(kStatCalls);
+struct Wait {
+  uint32_t address;
+  std::string_view name;
+  bool waiting;
+};
+constexpr Wait kWaits[] = {
+    {At(0x0CEF0C0), "STAT_LOAD_PENDING", true},
+    {At(0x0CEF100), "STAT_SAVE_PENDING", true},
+    {At(0x0CF5820), "CLOUD_HAS_REQUEST_COMPLETED", false},
+    {At(0x0C8B678), "HAS_CLOUD_REQUESTS_FINISHED", false},
+    {At(0x0CE1768), "FACEBOOK_HAS_POST_COMPLETED", false},
+    {At(0x0CE1340), "IS_COMMERCE_DATA_FETCH_IN_PROGRESS", true},
+    {At(0x0CEFD90), "LEADERBOARDS_READ_ANY_PENDING", true},
+    {At(0x0D19FC0), "LEADERBOARDS_READ_PENDING", true},
+    {At(0x0CDF970), "NETWORK_CLAN_ANY_DOWNLOAD_MEMBERSHIP_PENDING", true},
+    {At(0x0CDF930), "NETWORK_CLAN_DOWNLOAD_MEMBERSHIP_PENDING", true},
+    {At(0x0CDFCD8), "NETWORK_CLAN_IS_EMBLEM_READY", false},
+    {At(0x0CDE570), "NETWORK_GAMERTAG_FROM_HANDLE_PENDING", true},
+    {At(0x0CDFD78), "NETWORK_GET_PRIMARY_CLAN_DATA_PENDING", true},
+    {At(0x0CF4ED0), "NETWORK_IS_CLOUD_BACKGROUND_SCRIPT_REQUEST_PENDING", true},
+    {At(0x0CF4F20), "NETWORK_IS_TUNABLE_CLOUD_REQUEST_PENDING", true},
+    {At(0x0CDB818), "NETWORK_IS_GETTING_GAMER_STATUS", true},
+    {At(0x0CEC9C0), "SC_PROFANITY_GET_CHECK_IS_PENDING", true},
+    {At(0x0CF6138), "UGC_HAS_GET_FINISHED", false},
+    {At(0x0CF6C98), "UGC_HAS_MODIFY_FINISHED", false},
+    {At(0x0CF6DB0), "UGC_HAS_QUERY_CREATORS_FINISHED", false},
+    {At(0x0CF69E8), "UGC_HAS_DESCRIPTION_REQUEST_FINISHED", false},
+    {At(0x0CF69A0), "UGC_IS_DESCRIPTION_REQUEST_IN_PROGRESS", true},
+    {At(0x0CF59B0), "UGC_HAS_CREATE_FINISHED", false},
+    {At(0x0CF60F8), "UGC_IS_GETTING", true},
+    {At(0x0CF6C58), "UGC_IS_MODIFYING", true},
+    {At(0x0CDCA08), "NETWORK_IS_TRANSITION_MATCHMAKING", true},
+    {At(0x0CE0CE8), "NETWORK_IS_TUTORIAL_SESSION_CHANGE_PENDING", true},
+    {At(0x0C7E690), "HAS_SCALEFORM_MOVIE_LOADED", false},
+    {At(0x0CE6FE0), "IS_PEDHEADSHOT_READY", false},
+};
+constexpr size_t kWaitCount = std::size(kWaits);
+constexpr uint32_t kThisScriptName = At(0x0CEBF48);
+constexpr auto kLongWait = std::chrono::seconds(10);
+constexpr auto kAskedAgainWithin = std::chrono::seconds(1);
 constexpr uint32_t kServices[] = {
     0x131F898, 0x131F8A8, 0x1320620, 0x13206B8, 0x13206C8, 0x13228B8, 0x13228D8, 0x13228E8, 0x13228F8, 0x1322908,
     0x1322918, 0x1322928, 0x1322938, 0x1322948, 0x1322958, 0x1322968, 0x13229E8, 0x13229F8, 0x1322A08, 0x1322A18,
@@ -53,6 +96,14 @@ std::array<uint32_t, kServiceCount> g_calls;
 PPCFunc* g_cloud_file_done = nullptr;
 std::array<PPCFunc*, kStatCallCount> g_stat_calls;
 std::string g_slots;
+
+struct Waiting {
+  PPCFunc* was = nullptr;
+  Clock::time_point since{}, last{};
+  bool said = false;
+};
+std::array<Waiting, kWaitCount> g_waits;
+PPCFunc* g_this_script_name = nullptr;
 
 uint32_t Word(uint8_t* base, uint32_t at) { return Get(Host(base, at)); }
 
@@ -81,6 +132,34 @@ void LogStatCall(PPCContext& ctx, uint8_t* base) {
   const uint32_t result = Word(base, call);
   REXLOG_INFO("[online] {}({}) -> {}; {}", kStatCalls[I].name, first, result ? int32_t(Word(base, result)) : 0,
               gtav::online::Slots(base));
+}
+
+template <size_t I>
+void WatchWait(PPCContext& ctx, uint8_t* base) {
+  const uint32_t call = ctx.r3.u32;
+  Waiting& wait = g_waits[I];
+  wait.was(ctx, base);
+  const auto now = Clock::now();
+  if ((Word(base, Word(base, call)) != 0) != kWaits[I].waiting) {
+    if (wait.said) REXLOG_INFO("[online] {} answered", kWaits[I].name);
+    wait = {wait.was};
+    return;
+  }
+  if (now - wait.last > kAskedAgainWithin) {
+    wait.since = now;
+    wait.said = false;
+  }
+  wait.last = now;
+  if (wait.said || now - wait.since < kLongWait) return;
+  wait.said = true;
+  const uint32_t script = gtav::script::Call(ctx, base, g_this_script_name, {0});
+  REXLOG_INFO("[online] {} waits for {} longer than {} s", reinterpret_cast<const char*>(Host(base, script)),
+              kWaits[I].name, kLongWait.count());
+}
+
+template <size_t... I>
+constexpr std::array<PPCFunc*, kWaitCount> Waits(std::index_sequence<I...>) {
+  return {&WatchWait<I>...};
 }
 
 template <size_t... I>
@@ -129,6 +208,10 @@ void InstallLog() {
   g_cloud_file_done = Replace(kCloudFileDone, &CloudFileDone);
   static constexpr auto kCalls = StatCalls(std::make_index_sequence<kStatCallCount>());
   for (size_t i = 0; i < kStatCallCount; ++i) g_stat_calls[i] = Replace(kStatCalls[i].address, kCalls[i]);
+  static constexpr auto kWatches = Waits(std::make_index_sequence<kWaitCount>());
+  for (size_t i = 0; i < kWaitCount; ++i) g_waits[i].was = Replace(kWaits[i].address, kWatches[i]);
+  g_this_script_name =
+      rex::system::kernel_state()->function_dispatcher()->GetFunction(kThisScriptName);
 }
 
 }  // namespace gtav::online
