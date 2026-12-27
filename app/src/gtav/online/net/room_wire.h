@@ -14,7 +14,7 @@ namespace gtav::online::room_wire {
 struct Place {
   uint32_t ip = 0;
   uint16_t port = 0;
-  bool operator==(const Place&) const = default;
+  auto operator<=>(const Place&) const = default;
 };
 
 enum class Side : uint8_t { kHost = 1, kGuest = 2 };

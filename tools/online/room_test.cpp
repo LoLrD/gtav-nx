@@ -12,7 +12,12 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <list>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -458,6 +463,153 @@ void TestStrangePlaces() {
   Check(!host->Linked() && !guest->Linked(), "addresses that no friend can have (127.0.0.1) are never knocked at");
 }
 
+enum class Router { kOnePort, kPortPerFriend, kOpen };
+
+class World {
+ public:
+  using Take = std::function<void(const Place&, const seal::Bytes&)>;
+
+  void Settle(const Place& console, uint32_t outside, Router router, Take take) {
+    std::lock_guard lock(mutex_);
+    homes_[outside].router = router;
+    consoles_[console] = {outside, std::move(take)};
+  }
+
+  void Carry(const Place& from, const Place& to, seal::View data) {
+    std::lock_guard lock(mutex_);
+    const uint32_t outside = consoles_.at(from).outside;
+    if (const auto near = consoles_.find(to); near != consoles_.end()) {
+      if (near->second.outside == outside) near->second.take(from, {data.begin(), data.end()});
+      return;
+    }
+    Home& home = homes_.at(outside);
+    const auto way = std::pair{from, home.router == Router::kPortPerFriend ? to : Place{}};
+    if (!home.ports.contains(way)) home.ports[way] = home.next_port += 7;
+    const uint16_t port = home.ports[way];
+    home.inside[port] = from;
+    home.spoken[port].insert(to);
+    if (to == kStun1 || to == kStun2) return Tell(from, to, {outside, port}, data);
+    if (to.ip == outside || !homes_.contains(to.ip)) return;
+    const Home& theirs = homes_.at(to.ip);
+    const auto console = theirs.inside.find(to.port);
+    if (console == theirs.inside.end()) return;
+    if (theirs.router != Router::kOpen && !theirs.spoken.at(to.port).contains({outside, port})) return;
+    consoles_.at(console->second).take({outside, port}, {data.begin(), data.end()});
+  }
+
+  static constexpr Place kStun1{0x08080101, 3478}, kStun2{0x08080202, 3478};
+
+ private:
+  struct Home {
+    Router router = Router::kOnePort;
+    uint16_t next_port = 40000;
+    std::map<std::pair<Place, Place>, uint16_t> ports;
+    std::map<uint16_t, Place> inside;
+    std::map<uint16_t, std::set<Place>> spoken;
+  };
+  struct Resident {
+    uint32_t outside = 0;
+    Take take;
+  };
+
+  void Tell(const Place& console, const Place& server, const Place& seen, seal::View ask) {
+    const uint32_t ip = seen.ip ^ 0x2112A442;
+    const uint16_t port = seen.port ^ 0x2112;
+    seal::Bytes answer = {1, 1, 0, 12};
+    answer.insert(answer.end(), ask.begin() + 4, ask.end());
+    for (const uint8_t byte : {0, 0x20, 0, 8, 0, 1, port >> 8, port & 255}) answer.push_back(byte);
+    for (int shift = 24; shift >= 0; shift -= 8) answer.push_back(uint8_t(ip >> shift));
+    consoles_.at(console).take(server, answer);
+  }
+
+  std::mutex mutex_;
+  std::map<Place, Resident> consoles_;
+  std::map<uint32_t, Home> homes_;
+};
+
+class HomeConsole {
+ public:
+  HomeConsole(World& world, Side side, const std::string& code, const Place& here, uint32_t outside, Router router,
+              const std::string& broker) {
+    world.Settle(here, outside, router, [this](const Place& from, const seal::Bytes& data) {
+      std::lock_guard lock(mutex_);
+      letters_.emplace_back(from, data);
+    });
+    meeting_ = std::make_unique<Meeting>(side, code, std::vector<Place>{here},
+                                         Meeting::Servers{{"8.8.1.1:3478", "8.8.2.2:3478"}, {broker}},
+                                         [&world, here](const Place& to, seal::View data) { world.Carry(here, to, data); });
+    thread_ = std::thread([this] { Run(); });
+  }
+  ~HomeConsole() { stop_ = true, thread_.join(); }
+  Meeting* operator->() { return meeting_.get(); }
+  int Heard() const { return heard_; }
+
+ private:
+  std::optional<std::pair<Place, seal::Bytes>> Next() {
+    std::lock_guard lock(mutex_);
+    if (letters_.empty()) return std::nullopt;
+    auto letter = std::move(letters_.front());
+    letters_.pop_front();
+    return letter;
+  }
+  void Run() {
+    for (; !stop_; std::this_thread::sleep_for(5ms)) {
+      meeting_->Tick();
+      while (const auto letter = Next()) heard_ += meeting_->Take(letter->first, letter->second).has_value();
+    }
+  }
+
+  std::mutex mutex_;
+  std::deque<std::pair<Place, seal::Bytes>> letters_;
+  std::unique_ptr<Meeting> meeting_;
+  std::atomic<bool> stop_{false};
+  std::atomic<int> heard_{0};
+  std::thread thread_;
+};
+
+void TestTwoHomes() {
+  constexpr uint32_t kHostWan = 0x5DB8D822, kGuestWan = 0x97650101;
+  constexpr Place kHostHere{0xC0A80114, 47000}, kGuestHere{0xC0A80119, 47000};
+  struct Pair {
+    Router host, guest;
+    uint32_t guest_outside;
+    bool linked;
+    const char* what;
+  };
+  const Pair pairs[] = {
+      {Router::kOnePort, Router::kOnePort, kGuestWan, true, "two homes with ordinary routers: linked"},
+      {Router::kOnePort, Router::kOnePort, kHostWan, true, "two consoles behind one router: linked"},
+      {Router::kOpen, Router::kPortPerFriend, kGuestWan, true, "the host's router is open, the guest is on a mobile network: linked"},
+      {Router::kPortPerFriend, Router::kOpen, kGuestWan, true, "the other way round: linked"},
+      {Router::kOnePort, Router::kPortPerFriend, kGuestWan, false, "an ordinary router and a mobile network that gives a port per friend: \"no route\""},
+      {Router::kPortPerFriend, Router::kPortPerFriend, kGuestWan, false, "two such mobile networks: \"no route\""},
+  };
+  FakeBroker broker;
+  struct Try {
+    World world;
+    std::unique_ptr<HomeConsole> host, guest;
+  };
+  std::list<Try> tries;
+  for (const Pair& pair : pairs) {
+    const std::string code = room_code::Make();
+    Try& now = tries.emplace_back();
+    now.host = std::make_unique<HomeConsole>(now.world, Side::kHost, code, kHostHere, kHostWan, pair.host, broker.Name());
+    now.guest = std::make_unique<HomeConsole>(now.world, Side::kGuest, code, kGuestHere, pair.guest_outside, pair.guest, broker.Name());
+  }
+  auto now = tries.begin();
+  for (const Pair& pair : pairs) {
+    HomeConsole &host = *now->host, &guest = *now->guest;
+    ++now;
+    if (!pair.linked) {
+      Check(Within(40s, [&] { return host->Why() == Trouble::kNoRoute && guest->Why() == Trouble::kNoRoute; }), pair.what);
+      continue;
+    }
+    const bool linked = Within(10s, [&] { return host->Linked() && guest->Linked(); });
+    for (int i = 0; i < 50; ++i) host->Say(seal::Of("gta")), guest->Say(seal::Of("gta"));
+    Check(linked && Within(2s, [&] { return host.Heard() == 50 && guest.Heard() == 50; }), pair.what);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -471,6 +623,7 @@ int main() {
   TestTwoTries();
   TestStrangePlaces();
   TestNobodyAnswers();
+  TestTwoHomes();
   std::printf(g_failed ? "%d FAILED\n" : "all good\n", g_failed);
   return g_failed != 0;
 }
