@@ -35,7 +35,7 @@ local settings = {
   day_night_alpha = true,
   -- placement
   size = 1.0,
-  x = 0.90, y = 0.86,
+  x = 0.90, y = 0.75,
 }
 
 local COLORS = {White = {255, 255, 255}, Orange = {255, 150, 30}, Cyan = {80, 220, 255}, Green = {90, 230, 90},
