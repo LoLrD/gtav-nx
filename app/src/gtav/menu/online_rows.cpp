@@ -100,7 +100,8 @@ void DropMatchmakingOptions(std::vector<ScriptEdit>& edits) {
 void PutPlayFirst(std::vector<ScriptEdit>& edits) {
   constexpr uint8_t kSetLocal = 0x39, kSetStatic = 0x3C, kPlaceOfPlay = 0xDF, kPlace = 5, kRow = 2;
   edits.insert(edits.end(),
-               {{205429,
+               {{345621, {kZero, kZero, 0x4F, 0x03, 0xA7, 0x36, 1}, {kByte, kPlay, kSetFarStatic, 0x03, 0xA8, 0, 0}},
+                {205429,
                  {kZero, kSetLocal, kPlace, kByte, 0xA6, 0x63, kSetLocal, 6, Number(1), kSetLocal, 7, kZero, kSetLocal, kRow},
                  {kNative, 1, 0, 0x0A, kNot, kSetLocal, kPlace, kZero, kSetLocal, kRow, 0, 0, 0, 0}},
                 {205954,
