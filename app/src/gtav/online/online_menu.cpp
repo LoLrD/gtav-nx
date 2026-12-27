@@ -38,11 +38,12 @@ constexpr uint32_t kFeedBegin = At(0x0C80038), kFeedText = At(0x0C808F8), kFeedE
 constexpr uint32_t kKeyboardShow = At(0x0C896C8), kKeyboardUpdate = At(0x0C89738), kKeyboardResult = At(0x0C89770);
 constexpr uint32_t kStartOnline = 2;
 constexpr uint32_t kKeyboardLetters = 0, kKeyboardDone = 1, kKeyboardOpen = 0;
-constexpr uint32_t kCodeLength = gtav::online::room_code::kShownLength;
+constexpr uint32_t kCodeLength = gtav::online::room_code::kShownLength + 1;
 constexpr int kRussian = 6, kChineseSimplified = 10, kChineseTraditional = 11;
 constexpr auto kSayCodeEvery = std::chrono::seconds(20);
 constexpr auto kStoryFor = std::chrono::seconds(5);
-constexpr auto kStartWithin = std::chrono::seconds(30);
+constexpr auto kStartWithin = std::chrono::seconds(30), kAnswerWithin = std::chrono::seconds(120);
+constexpr auto kAloneFor = std::chrono::seconds(5);
 constexpr int32_t kNotStarted = 0, kOver = 66;
 constexpr std::string_view kPrefix = "online ";
 
@@ -89,7 +90,8 @@ struct Menu {
   std::atomic<Wish> asked{Wish::kNone};
   Wish wish = Wish::kNone;
   Step step = Step::kIdle;
-  Clock::time_point since{}, story_since{}, code_said{};
+  Clock::time_point since{}, story_since{}, code_said{}, together{};
+  gtav::online::SessionInfo joined{};
   std::string friend_said;
   const Words* problem_said = nullptr;
   bool moved = false;
@@ -221,9 +223,24 @@ void StartOnline(uint8_t* base, bool on) {
   Mark(base, start, 4);
 }
 
+void Join(const gtav::online::Player& peer) {
+  g.joined = peer.session;
+  g.together = Clock::now();
+  REXCVAR_SET(gtav_peer_join, true);
+}
+
+void FollowHost(const Facts& facts) {
+  const auto peer = gtav::online::Peer();
+  if (!facts.freemode || facts.transition != kOver || facts.players != 1 || !peer || !peer->hosts ||
+      peer->session == g.joined)
+    g.together = Clock::now();
+  else if (Clock::now() - g.together > kAloneFor)
+    Join(*peer);
+}
+
 void Enter(uint8_t* base) {
   if (g.wish == Wish::kJoin)
-    REXCVAR_SET(gtav_peer_join, true);
+    Join(*gtav::online::Peer());
   else
     StartOnline(base, true);
   g.step = Step::kEntering;
@@ -235,7 +252,7 @@ void WatchEntering(PPCContext& ctx, uint8_t* base, const Facts& facts) {
   g.moved |= facts.transition != kNotStarted && facts.transition != kOver;
   if (facts.freemode) {
     g.step = Step::kPlaying;
-  } else if (!g.moved && Clock::now() - g.since > kStartWithin) {
+  } else if (!g.moved && Clock::now() - g.since > (g.wish == Wish::kJoin ? kAnswerWithin : kStartWithin)) {
     StartOnline(base, false);
     End(ctx, base, &kNotNow);
   }
@@ -298,6 +315,7 @@ void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
       if (g.step == Step::kEntering) WatchEntering(ctx, base, facts);
       if (g.wish == Wish::kCreate) SayCode(ctx, base);
       if (g.wish != Wish::kAlone) SayFriend(ctx, base);
+      if (g.wish == Wish::kJoin && g.step == Step::kPlaying) FollowHost(facts);
       if (g.step != Step::kIdle && BackInStory(facts)) End(ctx, base, nullptr);
       return;
   }

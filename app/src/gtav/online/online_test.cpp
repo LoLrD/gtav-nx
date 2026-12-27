@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 
 REXCVAR_DEFINE_INT32(gtav_online_press, 0, "GTAV",
                      "Test hook: the scripts see this control released for one frame, then the setting goes back to 0; -1 quits the game");
@@ -42,6 +43,7 @@ constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 constexpr uint32_t kFrameCount = At(0x1DDDBEC);
 constexpr uint32_t kJustReleased = At(0x0CE4038);
 constexpr uint32_t kPlayerPed = At(0x0CE9CA8), kCoords = At(0x0C9ADD8), kRequestModel = At(0x0CF0CC0);
+constexpr uint32_t kScriptName = At(0x0CEBF48);
 constexpr uint32_t kModelLoaded = At(0x0CF0A90), kCreateVehicle = At(0x0D5CBC8), kIntoVehicle = At(0x0D0C3D8);
 
 PPCFunc* g_just_released = nullptr;
@@ -113,14 +115,16 @@ void TakePress(uint8_t* base) {
 void TakeCar(PPCContext& ctx, uint8_t* base) {
   const std::string name = REXCVAR_GET(gtav_online_car);
   if (name.empty()) return;
+  if (std::string_view(reinterpret_cast<const char*>(Host(base, Native(ctx, base, kScriptName, {})))) != "freemode") return;
   const uint32_t model = gtav::script::Joaat(name);
   Native(ctx, base, kRequestModel, {model});
   if (!Native(ctx, base, kModelLoaded, {model})) return;
-  REXCVAR_SET(gtav_online_car, std::string());
   const uint32_t ped = Native(ctx, base, kPlayerPed, {});
   uint32_t at[3];
   Native(ctx, base, kCoords, {ped, 1}, at);
   const uint32_t car = Native(ctx, base, kCreateVehicle, {model, at[0], at[1], at[2], 0, 1, 1});
+  if (!car) return;
+  REXCVAR_SET(gtav_online_car, std::string());
   Native(ctx, base, kIntoVehicle, {ped, car, uint32_t(-1)});
   REXLOG_INFO("[online] test car {}: {:08X}", name, car);
 }

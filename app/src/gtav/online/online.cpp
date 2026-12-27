@@ -45,6 +45,7 @@ constexpr uint32_t kWarning = At(0x0C83320);
 constexpr uint32_t kInProgress = At(0x0CDBB10);
 constexpr uint32_t kSessionActive = At(0x0CDBB28);
 constexpr uint32_t kSessionStarted = At(0x0CDBB98);
+constexpr uint32_t kPlayers = At(0x0CDDA20);
 
 constexpr uint32_t kTransitionState = 1315299, kTransitionReason = 1315298;
 constexpr uint32_t kGlobalBlock = ~0x3FFFFu;
@@ -65,7 +66,8 @@ constexpr uint32_t kProfileStatsRead = 48;
 constexpr uint32_t kProfileStatGroupRead = At(0x093BD78), kProfileStatGroups = 8;
 constexpr uint32_t kStatsSafe = At(0x0D19410);
 constexpr uint32_t kScriptThreadCount = At(0x0D1FEC8);
-constexpr uint32_t kStatGetBool = At(0x0D19860);
+constexpr uint32_t kStatGetBool = At(0x0D19860), kStatSetBool = At(0x0D194F8);
+constexpr uint32_t kOffersToSkipIntro = gtav::script::Joaat("MPPLY_NO_MORE_TUTORIALS");
 constexpr uint32_t kGetProfileSetting = At(0x0C885D0);
 constexpr uint32_t kSetIntroDone = At(0x0CEFFB8);
 constexpr uint32_t kIntroSetting = 914, kIntroDone = 2;
@@ -84,6 +86,8 @@ struct State {
   PPCFunc* player_ped_id = nullptr;
   PPCFunc* can_access = nullptr;
   PPCFunc* can_enter = nullptr;
+  PPCFunc* players = nullptr;
+  PPCFunc* stat_set_bool = nullptr;
   PPCFunc* stat_get_bool = nullptr;
   PPCFunc* get_profile_setting = nullptr;
   PPCFunc* set_intro_done = nullptr;
@@ -185,7 +189,8 @@ void LogState(PPCContext& ctx, uint8_t* base) {
       gtav::script::Call(ctx, base, g.script_thread_count, {gtav::script::Joaat("freemode")});
   const uint32_t story = gtav::script::Call(ctx, base, g.script_thread_count, {gtav::script::Joaat("main")});
   g.facts = {true, enter != 0, active != 0, freemode != 0, story != 0,
-             int32_t(Word(base, gtav::cheats::GlobalAddress(kTransitionState)))};
+             int32_t(Word(base, gtav::cheats::GlobalAddress(kTransitionState))),
+             gtav::script::Call(ctx, base, g.players, {0})};
   std::string line = fmt::format(
       "access {}, reason {}, enter {}, cloud {}, signed online {}, stats safe {}; session active {}, started {}, "
       "in progress {}, freemode {}; transition {}, reason {}",
@@ -198,11 +203,21 @@ void LogState(PPCContext& ctx, uint8_t* base) {
   REXLOG_INFO("[online] {}", g.logged);
 }
 
+bool StatBool(PPCContext& ctx, uint8_t* base, uint32_t stat) {
+  Put(Host(base, g.out), 0);
+  gtav::script::Call(ctx, base, g.stat_get_bool, {stat, g.out, ~0u});
+  return Word(base, g.out) != 0;
+}
+
+void OfferToSkipIntro(PPCContext& ctx, uint8_t* base) {
+  if (!Word(base, kProfileStats + kProfileStatsRead) || StatBool(ctx, base, kOffersToSkipIntro)) return;
+  gtav::script::Call(ctx, base, g.stat_set_bool, {kOffersToSkipIntro, 1, 1});
+  if (StatBool(ctx, base, kOffersToSkipIntro)) REXLOG_INFO("[online] a new character will be asked about the introduction");
+}
+
 void KeepIntroDone(PPCContext& ctx, uint8_t* base) {
   for (uint32_t character = 0; character < std::size(kIntroStats); ++character) {
-    Put(Host(base, g.out), 0);
-    gtav::script::Call(ctx, base, g.stat_get_bool, {kIntroStats[character], g.out, ~0u});
-    if (!Word(base, g.out)) continue;
+    if (!StatBool(ctx, base, kIntroStats[character])) continue;
     const uint32_t marks = gtav::script::Call(ctx, base, g.get_profile_setting, {kIntroSetting + character});
     if (marks & kIntroDone) continue;
     gtav::script::Call(ctx, base, g.set_intro_done, {marks | kIntroDone, character});
@@ -231,6 +246,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
     g.next_check = now + std::chrono::milliseconds(500);
     LogState(ctx, base);
     KeepIntroDone(ctx, base);
+    OfferToSkipIntro(ctx, base);
   }
   if (g.facts.freemode) gtav::online::KeepProgress(ctx, base);
   inside = false;
@@ -294,6 +310,8 @@ bool Active() { return g.on; }
 void Install() {
   g.can_access = Replace(kCanAccess, nullptr);
   g.can_enter = Replace(kCanEnter, nullptr);
+  g.players = Replace(kPlayers, nullptr);
+  g.stat_set_bool = Replace(kStatSetBool, nullptr);
   g.stat_get_bool = Replace(kStatGetBool, nullptr);
   g.get_profile_setting = Replace(kGetProfileSetting, nullptr);
   g.set_intro_done = Replace(kSetIntroDone, nullptr);

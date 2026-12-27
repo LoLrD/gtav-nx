@@ -15,6 +15,7 @@ struct Facts {
   bool freemode = false;
   bool story = false;
   int32_t transition = 0;
+  uint32_t players = 0;
 };
 
 blur::GameMenuRowsHook MenuRows(blur::GameMenuRowsHook rows);
