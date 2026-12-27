@@ -1,4 +1,6 @@
 """Run with python tools/tests/game_folder_test.py. No disc images required."""
+import hashlib
+import struct
 import sys
 import tempfile
 import unittest
@@ -11,9 +13,18 @@ import game_folder as game
 
 def update_pair(parent):
     return [
-        dict(name='default.xexp', parent=parent, dir=False, size=game.check_game_data.PATCH_SIZE),
+        dict(name='default.xexp', parent=parent, dir=False, size=1),
         dict(name='update.rpf', parent=parent, dir=False, size=game.check_game_data.UPDATE_SIZE),
     ]
+
+
+def write_program(folder, signature, patched, version):
+    (folder / 'game').mkdir(exist_ok=True)
+    xex = struct.pack('>4s5I', b'XEX2', 1, 0x120, 0, 0x18, 0) + bytes(8) + signature
+    delta = struct.pack('>III20s', 0, version, 0, hashlib.sha1(patched).digest())
+    patch = struct.pack('>4s5III', b'XEX2', 0x50, 0x40, 0, 0, 1, 0x5FF, 0x20) + delta
+    (folder / 'game/default.xex').write_bytes(xex)
+    (folder / 'game/default.xexp').write_bytes(patch)
 
 
 class GameFolderTest(unittest.TestCase):
@@ -55,6 +66,16 @@ class GameFolderTest(unittest.TestCase):
             archive = Path(tmp) / 'common.rpf'
             archive.write_bytes(b'large')
             game.save(archive, 5, lambda part: self.fail('unnecessary archive extraction'))
+
+    def test_patch_must_belong_to_the_executable(self):
+        play, install = b'2' * 0x100, b'1' * 0x100
+        with tempfile.TemporaryDirectory() as tmp:
+            for patched, version, problem in [(play, 27, None), (install, 27, 'not the patch for this'), (play, 26, 'another title')]:
+                write_program(Path(tmp), play, patched, version << 8 | 9)
+                found = list(game.check_game_data.program_problems(Path(tmp)))
+                self.assertEqual(len(found), problem is not None)
+                self.assertIn(problem or '', ''.join(found))
+            self.assertEqual(len(list(game.check_game_data.warnings(Path(tmp)))), 1)
 
 
 if __name__ == '__main__':

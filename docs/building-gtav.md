@@ -167,8 +167,9 @@ gtav-data/
   tu00000009_00000000 tu27`). Open `tu27/disc002/` for the Play disc, or `tu27/` if the files are at the root.
   Copy `default.xexp` into `gtav-data/game/` and `update.rpf` into `gtav-data/update/`.
 
-`python3 tools/check_game_data.py gtav-data` checks the folder in a second: every file is there and `update.rpf` is the one
-from Title Update 27 (56,389,632 bytes), byte for byte. The game accepts no other.
+`python3 tools/check_game_data.py gtav-data` checks the folder in a second: every file is there, `default.xexp` is the patch
+for this `default.xex`, and `update.rpf` is the one from Title Update 27 (56,389,632 bytes), byte for byte. The game accepts
+no other.
 
 ## Docker by hand
 

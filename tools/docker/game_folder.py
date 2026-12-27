@@ -46,7 +46,6 @@ def disc_files(image):
 
 
 def disc_kind(files):
-    # Both retail discs have the three Play files. Only disc 1 has the install packages.
     if any(PACKAGE.search(name) for name in files):
         return INSTALL
     if {'default.xex', 'common.rpf', 'xbox360a.rpf'} <= files.keys():
@@ -55,14 +54,14 @@ def disc_kind(files):
 
 
 def update_files(package):
-    # TU27 has a different default.xexp for each disc. Flat packages keep both files at the root.
     entries = package.entries()
     parent = next((e['index'] for e in entries
                    if e['dir'] and e['parent'] == -1 and e['name'].lower() == 'disc002'), -1)
     files = {e['name'].lower(): e for e in entries if not e['dir'] and e['parent'] == parent}
-    for name, size in [('default.xexp', check_game_data.PATCH_SIZE), ('update.rpf', check_game_data.UPDATE_SIZE)]:
-        if name not in files or files[name]['size'] != size:
-            raise ValueError(f'missing or incorrect {name} for the Play disc in Title Update 27')
+    if 'default.xexp' not in files or 'update.rpf' not in files:
+        raise ValueError('this title update has no default.xexp and update.rpf for the Play disc')
+    if files['update.rpf']['size'] != check_game_data.UPDATE_SIZE:
+        raise ValueError('it is another title update of GTA V, not number 27')
     return files
 
 
@@ -160,11 +159,13 @@ def check(folder, work, out):
     wrong = [*space_problems((folder / 'game').is_dir(), work, out), *memory_problems()]
     if wrong:
         raise SystemExit('The build cannot start:\n  ' + '\n  '.join(wrong))
+    if (folder / 'game').is_dir():
+        for warning in check_game_data.warnings(folder):
+            print(f'Warning: {warning}')
     print('Your game files are complete, and there is room for the build.')
 
 
 def save(target, size, write):
-    # The discs' executables and their respective patches can have identical sizes.
     cached = target.is_file() and target.stat().st_size == size
     if cached and target.name not in ('default.xex', 'default.xexp'):
         return
