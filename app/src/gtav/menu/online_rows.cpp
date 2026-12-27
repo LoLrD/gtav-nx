@@ -21,8 +21,9 @@ constexpr uint32_t kCodeLength = 0x54745;
 constexpr uint32_t kWheelScript = gtav::script::Joaat("selector");
 constexpr uint32_t kWheelCodeLength = 0x58246;
 #endif
-constexpr uint8_t kNothing = 0x00, kGreater = 0x0A, kNative = 0x2C, kLeave = 0x2E, kLocal = 0x38, kStatic = 0x50,
-                  kJump = 0x55, kJumpIfNot = 0x56, kCall = 0x5D, kSwitch = 0x62, kMinusOne = 0x6D, kZero = 0x6E;
+constexpr uint8_t kNothing = 0x00, kMinus = 0x02, kGreater = 0x0A, kByte = 0x25, kNative = 0x2C, kLeave = 0x2E,
+                  kLocal = 0x38, kStatic = 0x50, kJump = 0x55, kJumpIfNot = 0x56, kCall = 0x5D, kSwitch = 0x62,
+                  kMinusOne = 0x6D, kZero = 0x6E;
 constexpr uint8_t kJobs = 0, kPlaylists = 3, kPlayers = 4, kOtherCharacter = 11, kOptions = 12, kLeaveOnline = 14,
                   kChooseCharacter = 15, kPlay = 16;
 
@@ -56,7 +57,7 @@ ScriptEdit Skip(uint32_t from, std::vector<uint8_t> was, uint32_t to) {
 }
 
 ScriptEdit TellPort(uint32_t from, uint32_t row) {
-  return {from, {0x25, 8, kCall, 0x03, 0x20, 0xF7}, {Number(row), kNative, 4, 0, 0xCF, kNothing}};
+  return {from, {kByte, 8, kCall, 0x03, 0x20, 0xF7}, {Number(row), kNative, 4, 0, 0xCF, kNothing}};
 }
 
 ScriptEdit Fixed(uint32_t from, uint32_t value) { return {from, {kLocal, 2}, {Number(value), kNothing}}; }
@@ -65,8 +66,34 @@ ScriptEdit Renumber(uint32_t from, uint32_t was, uint8_t place, uint32_t now) {
   return {from, {Number(was), 0x3C, place}, {Number(now)}};
 }
 
+struct OptionRow {
+  uint8_t id;
+  uint32_t drawn, updated;
+};
+
+void DropMatchmakingOptions(std::vector<ScriptEdit>& edits) {
+  constexpr OptionRow kRowsBelow[] = {{9, 176670, 202241},  {10, 176392, 201942}, {11, 176710, 202284},
+                                      {12, 176208, 201746}, {13, 176750, 202327}, {14, 176908, 202497},
+                                      {15, 176790, 202370}, {17, 176342, 201888}};
+  constexpr uint8_t kMatchmaking = 8, kRemainHost = 16, kNoRow = 0xFF, kPlace = 9;
+  for (const OptionRow& row : kRowsBelow) {
+    const uint8_t place = uint8_t(row.id - 1 - (row.id > kRemainHost));
+    edits.push_back({row.drawn, {kLocal, 3}, {kByte, place}});
+    edits.push_back({row.updated, {kStatic, 0x03, 0xCA}, {kByte, place, kNothing}});
+  }
+  edits.insert(edits.end(),
+               {{176624, {kByte, kMatchmaking, 0x57}, {kByte, kNoRow}},
+                {176942, {kByte, kRemainHost, 0x57}, {kByte, kNoRow}},
+                {202739, {0x2D, 1, 0, 9, 0}, {0x2D, 1, 0, kPlace + 1, 0}},
+                {202744, {0x43, 0x35, 0x9F, 0x63, 0x37, 3, 0x65, 0x10, kLocal, 0, 0x37, 3, 0x68, 0x10},
+                 {kLocal, 0, kLocal, 0, kByte, kMatchmaking, kGreater, kMinus, 0x39, kPlace, 0, 0, 0, 0}},
+                {203052, {kLocal, 0, kStatic}, {kLocal, kPlace}},
+                {203097, {kLocal, 0, kStatic}, {kLocal, kPlace}},
+                {203130, {kLocal, 0, kZero}, {kLocal, kPlace}}});
+}
+
 std::vector<ScriptEdit> Edits() {
-  return {
+  std::vector<ScriptEdit> edits = {
       {217668, {kJumpIfNot, 0x00, 0x41, kLocal, 0, kSwitch, 6}, RowFilter()},
       {16892, {0x00, 0x2D}, {0x00, 0x2A}},
       {16898, {0x00, 0x67}, {0x00, 0x24}},
@@ -98,8 +125,10 @@ std::vector<ScriptEdit> Edits() {
       Renumber(240, 5, 0xC9, 3),
       {243, {Number(6), 0x3C, 0xCA}, {kMinusOne}},
       Renumber(246, 7, 0xCB, 4),
-      {249, {0x25, 8, 0x3C, 0xCC}, {Number(5), kNothing}},
+      {249, {kByte, 8, 0x3C, 0xCC}, {Number(5), kNothing}},
   };
+  DropMatchmakingOptions(edits);
+  return edits;
 }
 
 }  // namespace
