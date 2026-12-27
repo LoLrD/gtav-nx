@@ -143,8 +143,8 @@ void PutGlobal(uint8_t* base, uint32_t index, uint32_t value) {
 
 void SeeNetwork(bool seen) {
   g.seen = seen;
-  REXCVAR_SET(net_offline_sockets, seen);
   rex::system::xam::SetNetworkSeen(seen);
+  REXCVAR_SET(net_offline_sockets, seen);
   rex::system::kernel_state()->BroadcastNotification(kSigninChanged, 1);
   REXLOG_INFO("[online] the game {} the network", seen ? "sees" : "no longer sees");
 }
