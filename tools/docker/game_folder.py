@@ -1,4 +1,5 @@
 import argparse
+import filecmp
 import math
 import os
 import re
@@ -45,18 +46,24 @@ def disc_files(image):
 
 
 def disc_kind(files):
-    if {'default.xex', 'common.rpf', 'xbox360a.rpf'} <= files.keys():
-        return PLAY
+    # Both retail discs have the three Play files. Only disc 1 has the install packages.
     if any(PACKAGE.search(name) for name in files):
         return INSTALL
+    if {'default.xex', 'common.rpf', 'xbox360a.rpf'} <= files.keys():
+        return PLAY
     return None
 
 
-def update_problem(package):
-    sizes = {entry['name']: entry['size'] for entry in package.entries()}
-    if 'default.xexp' in sizes and sizes.get('update.rpf') == check_game_data.UPDATE_SIZE:
-        return None
-    return 'it is another title update of GTA V, not number 27'
+def update_files(package):
+    # TU27 has a different default.xexp for each disc. Flat packages keep both files at the root.
+    entries = package.entries()
+    parent = next((e['index'] for e in entries
+                   if e['dir'] and e['parent'] == -1 and e['name'].lower() == 'disc002'), -1)
+    files = {e['name'].lower(): e for e in entries if not e['dir'] and e['parent'] == parent}
+    for name, size in [('default.xexp', check_game_data.PATCH_SIZE), ('update.rpf', check_game_data.UPDATE_SIZE)]:
+        if name not in files or files[name]['size'] != size:
+            raise ValueError(f'missing or incorrect {name} for the Play disc in Title Update 27')
+    return files
 
 
 def sources(folder):
@@ -79,17 +86,14 @@ def sources(folder):
                 continue
         try:
             package = stfs_extract.Stfs(path)
+            with package.f:
+                if package.title_id != TITLE_ID:
+                    raise ValueError('this package is not from GTA V')
+                update_files(package)
         except ValueError as error:
             notes.append(f'{name}: {error}')
             continue
-        if package.title_id != TITLE_ID:
-            notes.append(f'{name}: this package is not from GTA V')
-            continue
-        problem = update_problem(package)
-        if problem:
-            notes.append(f'{name}: {problem}')
-        else:
-            found[UPDATE] = path
+        found[UPDATE] = path
     return found, notes
 
 
@@ -160,12 +164,17 @@ def check(folder, work, out):
 
 
 def save(target, size, write):
-    if target.is_file() and target.stat().st_size == size:
+    # The discs' executables and their respective patches can have identical sizes.
+    cached = target.is_file() and target.stat().st_size == size
+    if cached and target.name not in ('default.xex', 'default.xexp'):
         return
     print(target, flush=True)
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_name(target.name + '.part')
     write(part)
+    if cached and filecmp.cmp(part, target, shallow=False):
+        part.unlink()
+        return
     part.replace(target)
 
 
@@ -174,10 +183,8 @@ def save_disc_file(image, base, entry, target):
         save(target, entry['size'], lambda part: extract_iso.extract_file(f, base, entry, str(part)))
 
 
-def save_package(package, wanted, target):
-    for entry in package.entries():
-        if entry['name'] in wanted:
-            save(target / wanted[entry['name']], entry['size'], lambda part: package.extract(entry, part))
+def save_package_file(package, entry, target):
+    save(target, entry['size'], lambda part: package.extract(entry, part))
 
 
 def unpack(folder, target):
@@ -185,8 +192,11 @@ def unpack(folder, target):
     base, files = disc_files(found[PLAY])
     for name, entry in files.items():
         save_disc_file(found[PLAY], base, entry, Path(extract_iso._safe_destination(str(target / 'game'), name)))
-    save_package(stfs_extract.Stfs(found[UPDATE]),
-                 {'default.xexp': 'game/default.xexp', 'update.rpf': 'update/update.rpf'}, target)
+    package = stfs_extract.Stfs(found[UPDATE])
+    with package.f:
+        update = update_files(package)
+        save_package_file(package, update['default.xexp'], target / 'game/default.xexp')
+        save_package_file(package, update['update.rpf'], target / 'update/update.rpf')
     installed = target / check_game_data.INSTALLED
     base, files = disc_files(found[INSTALL])
     for name, entry in files.items():
@@ -202,7 +212,11 @@ def unpack(folder, target):
             continue
         packed = target / number
         save_disc_file(found[INSTALL], base, entry, packed)
-        save_package(stfs_extract.Stfs(packed), {part: part}, installed / number)
+        package = stfs_extract.Stfs(packed)
+        with package.f:
+            for entry in package.entries():
+                if entry['name'] == part:
+                    save_package_file(package, entry, installed / number / part)
         packed.unlink()
 
 
