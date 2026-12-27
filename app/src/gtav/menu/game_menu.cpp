@@ -2,6 +2,7 @@
 
 #include "../gtav_data_check.h"
 #include "../gtav_hud_scale.h"
+#include "../gtav_ifruit.h"
 #include "../gtav_settings.h"
 #include "../gtav_units.h"
 #include "../gtav_words.h"
@@ -58,12 +59,16 @@ REXCVAR_DECLARE(double, gtav_radar_scale);
 REXCVAR_DECLARE(double, gtav_subtitle_scale);
 REXCVAR_DECLARE(int32_t, gtav_units);
 REXCVAR_DECLARE(int32_t, gtav_frame_generation);
+REXCVAR_DECLARE(bool, gtav_chop_trained);
+REXCVAR_DECLARE(int32_t, gtav_plate_back);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(bool, input_xbox_layout);
 REXCVAR_DECLARE(int32_t, input_gyro);
 REXCVAR_DECLARE(double, input_gyro_sensitivity);
 REXCVAR_DECLARE(int32_t, input_rumble_strength);
 #endif
+
+REX_EXTERN(sub_822CFB18);
 
 namespace banjo::renut_gpu {
 bool ConsoleModeDocked();
@@ -108,7 +113,9 @@ constexpr uint32_t Joaat(std::string_view text, bool fold_case) {
 }
 
 constexpr uint32_t kRestoreControlsScreen = 24;
+constexpr uint32_t kRestoreDisplayScreen = 23;
 constexpr uint32_t kGraphicsScreen = 132;
+constexpr uint32_t kStoryScreen = 136;
 #if REX_PLATFORM_SWITCH
 constexpr bool kGyroRows = true;
 #else
@@ -126,7 +133,7 @@ consteval Label MakeLabel(std::string_view name, const char* english, const char
 
 consteval Label MakeLabel(std::string_view name, const char* same) { return {Joaat(name, true), Words(same)}; }
 
-constexpr std::array<Label, 45> kLabels = {{
+constexpr std::array<Label, 55> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика", "圖像"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)", "解析度（重新啟動後生效）"),
     MakeLabel("GTAVNX_RES_0", "768x432"),
@@ -173,6 +180,19 @@ constexpr std::array<Label, 45> kLabels = {{
     MakeLabel("GTAVNX_BUTTONS_0", "Nintendo"),
     MakeLabel("GTAVNX_BUTTONS_1", "Xbox (Switch menus)", "Xbox (меню Switch)", "Xbox（Switch 選單）"),
     MakeLabel("GTAVNX_BUTTONS_2", "Xbox"),
+    MakeLabel("GTAVNX_PANE_STORY", "Story", "Сюжет", "劇情"),
+    MakeLabel("GTAVNX_CHOP", "Chop", "Чоп", "小查"),
+    MakeLabel("GTAVNX_CHOP_0", "As in the game", "Как в игре", "遊戲預設"),
+    MakeLabel("GTAVNX_CHOP_1", "Trained", "Воспитан", "已訓練"),
+    MakeLabel("GTAVNX_PLATE", "Own number plate", "Свой номер машины", "自訂車牌"),
+    MakeLabel("GTAVNX_PLATE_NONE", "none", "нет", "無"),
+    MakeLabel("GTAVNX_PLATE_BACK", "Plate style", "Фон номера", "車牌樣式"),
+    MakeLabel("GTAVNX_PLATE_ASK", "Number plate", "Номер машины", "車牌"),
+    MakeLabel("GTAVNX_PLATE_HELP", "Up to 8 characters: A-Z, 0-9 and spaces. Empty: as in the game",
+              "До 8 знаков: A-Z, 0-9 и пробел. Пусто: как в игре", "最多8個字元：A-Z、0-9和空格。留空則恢復預設"),
+    MakeLabel("GTAVNX_PLATE_BAD", "This cannot be on a plate: only the letters A-Z, digits and spaces",
+              "Такого на номере быть не может: только латинские буквы A-Z, цифры и пробел",
+              "車牌不能使用這些字元：只能使用A-Z、0-9和空格"),
 }};
 
 constexpr size_t LabelIndex(std::string_view name) {
@@ -180,6 +200,34 @@ constexpr size_t LabelIndex(std::string_view name) {
     if (kLabels[i].hash == Joaat(name, true)) return i;
   return kLabels.size();
 }
+
+constexpr size_t kPlateLabel = LabelIndex("GTAVNX_PLATE");
+constexpr size_t kNoPlateLabel = LabelIndex("GTAVNX_PLATE_NONE");
+constexpr uint32_t kPlateLabelSize = 128;
+
+struct ValueLabel {
+  size_t row;
+  uint32_t shown, instead;
+};
+
+constexpr ValueLabel MakeValueLabel(size_t row, std::string_view shown, std::string_view instead) {
+  return {row, Joaat(shown, true), Joaat(instead, true)};
+}
+
+constexpr std::array<ValueLabel, 12> kValueLabels = {{
+    MakeValueLabel(kFrameRateRow, "MO_OFF", "GTAVNX_FPS_0"),
+    MakeValueLabel(kFrameRateRow, "MO_ON", "GTAVNX_FPS_1"),
+    MakeValueLabel(kUnitsRow, "GTAVNX_RADAR_0", "GTAVNX_UNITS_0"),
+    MakeValueLabel(kUnitsRow, "GTAVNX_RADAR_1", "GTAVNX_UNITS_1"),
+    MakeValueLabel(kUnitsRow, "GTAVNX_RADAR_2", "GTAVNX_UNITS_2"),
+    MakeValueLabel(kChopRow, "MO_OFF", "GTAVNX_CHOP_0"),
+    MakeValueLabel(kChopRow, "MO_ON", "GTAVNX_CHOP_1"),
+    MakeValueLabel(kPlateBackRow, "GTAVNX_RES_0", "CMOD_PLA_0"),
+    MakeValueLabel(kPlateBackRow, "GTAVNX_RES_1", "CMOD_PLA_1"),
+    MakeValueLabel(kPlateBackRow, "GTAVNX_RES_2", "CMOD_PLA_2"),
+    MakeValueLabel(kPlateBackRow, "GTAVNX_RES_3", "CMOD_PLA_3"),
+    MakeValueLabel(kPlateBackRow, "GTAVNX_RES_4", "CMOD_PLA_4"),
+}};
 
 constexpr size_t kFirstResolutionLabel = LabelIndex("GTAVNX_RES_0");
 constexpr std::array<const char*, kDockedResolutions.size()> kDockedResolutionLabels = {
@@ -199,6 +247,7 @@ bool g_shown_valid = false;
 constexpr uint32_t kSentinelValue = 0x5A5A;
 std::mutex g_labels_mutex;
 std::array<std::array<uint32_t, 3>, kLabels.size()> g_label_guest{};
+uint32_t g_plate_guest = 0;
 std::array<uint32_t, kDockedResolutionLabels.size()> g_docked_label_guest{};
 
 uint32_t Be32(const uint8_t* p) {
@@ -231,6 +280,8 @@ Cvars ReadCvars() {
   c.frame_generation = REXCVAR_GET(gtav_frame_generation);
   c.sixty_fps = REXCVAR_GET(gtav_60_fps);
   c.units = REXCVAR_GET(gtav_units);
+  c.chop_trained = REXCVAR_GET(gtav_chop_trained);
+  c.plate_back = REXCVAR_GET(gtav_plate_back);
 #if REX_PLATFORM_SWITCH
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
@@ -266,6 +317,8 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_60_fps, c.sixty_fps);
   settings::ApplyFrameLimit();
   REXCVAR_SET(gtav_units, c.units);
+  REXCVAR_SET(gtav_chop_trained, c.chop_trained);
+  REXCVAR_SET(gtav_plate_back, c.plate_back);
 #if REX_PLATFORM_SWITCH
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
@@ -285,9 +338,25 @@ uint32_t GuestText(uint32_t& at, const char* text) {
   return at;
 }
 
+const char* LabelText(size_t index, uint32_t language) {
+  const Words& words = kLabels[index].words;
+  return language == kLanguageRussian ? words.ru : language == kLanguageChinese ? words.zh : words.en;
+}
+
+uint32_t PlateLabel(uint32_t language) {
+  auto* memory = REX_KERNEL_MEMORY();
+  if (!g_plate_guest) g_plate_guest = memory->SystemHeapAlloc(kPlateLabelSize);
+  const std::string plate = ifruit::OwnPlate();
+  const std::string text = std::string(LabelText(kPlateLabel, language)) + ": " +
+                           (plate.empty() ? LabelText(kNoPlateLabel, language) : plate);
+  std::memcpy(memory->TranslateVirtual<char*>(g_plate_guest), text.c_str(), text.size() + 1);
+  return g_plate_guest;
+}
+
 uint32_t GuestLabel(uint8_t* base, size_t index) {
   const uint32_t language = Be32(base + kPreferences + 4 * kPrefLanguage);
   std::lock_guard lock(g_labels_mutex);
+  if (index == kPlateLabel) return PlateLabel(language);
   const size_t docked = index - kFirstResolutionLabel;
   if (docked < kDockedResolutionLabels.size() && banjo::renut_gpu::ConsoleModeDocked())
     return GuestText(g_docked_label_guest[docked], kDockedResolutionLabels[docked]);
@@ -492,7 +561,19 @@ void RestoreControlDefaults(uint8_t* base) {
   REXLOG_INFO("[menu] gyro, rumble and button layout restored to the defaults");
 }
 
+void ShowScreen(PPCContext& ctx, uint8_t* base, uint32_t screen) {
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = screen;
+  ctx.r4.u64 = 1;
+  sub_822CFB18(ctx, base);
+  ctx = saved;
+}
+
 }  // namespace
+
+void ShowStoryScreen(PPCContext& ctx, uint8_t* base) {
+  if (PauseMenuOpen(base)) ShowScreen(ctx, base, kStoryScreen);
+}
 
 bool PauseMenuOpen(const uint8_t* base) { return base[kPauseFlags[0]] || base[kPauseFlags[1]]; }
 
@@ -577,14 +658,18 @@ REX_HOOK_RAW(sub_822D0210) {
   if (gtav::menu::g_installed.load(std::memory_order_acquire) && gtav::menu::kGyroRows &&
       screen == gtav::menu::kRestoreControlsScreen)
     gtav::menu::RestoreControlDefaults(base);
+  if (screen == gtav::menu::kStoryScreen) gtav::ifruit::AskPlate();
+  if (screen != gtav::menu::kRestoreDisplayScreen || !gtav::menu::g_installed.load(std::memory_order_acquire))
+    return __imp__sub_822D0210(ctx, base);
+  std::lock_guard lock(gtav::menu::g_sync_mutex);
   __imp__sub_822D0210(ctx, base);
+  gtav::menu::ShowRows(base + gtav::menu::kPreferences, gtav::menu::ReadCvars());
 }
 
 namespace {
 thread_local uint32_t t_row_preference = UINT32_MAX;
 }  // namespace
 
-REX_EXTERN(sub_822CFB18);
 REX_EXTERN(__imp__sub_822ADC48);
 REX_HOOK_RAW(sub_822ADC48) {
   const uint32_t preference = ctx.r3.u32;
@@ -594,11 +679,7 @@ REX_HOOK_RAW(sub_822ADC48) {
       (preference != rows[gtav::menu::kFrameGenerationRow] && preference != rows[gtav::menu::kFrameRateRow]))
     return;
   gtav::menu::SyncPreferences(base);
-  const PPCContext saved = ctx;
-  ctx.r3.u64 = gtav::menu::kGraphicsScreen;
-  ctx.r4.u64 = 1;
-  sub_822CFB18(ctx, base);
-  ctx = saved;
+  gtav::menu::ShowScreen(ctx, base, gtav::menu::kGraphicsScreen);
 }
 
 REX_EXTERN(__imp__sub_822B07F0);
@@ -609,16 +690,12 @@ REX_HOOK_RAW(sub_822B07F0) {
 
 REX_EXTERN(__imp__sub_822A0AB8);
 REX_HOOK_RAW(sub_822A0AB8) {
-  using gtav::menu::Joaat;
-  const auto& rows = gtav::menu::g_pref_index;
-  if (gtav::menu::g_installed.load(std::memory_order_acquire) && t_row_preference == rows[gtav::menu::kFrameRateRow]) {
-    if (ctx.r3.u32 == Joaat("MO_OFF", true)) ctx.r3.u64 = Joaat("GTAVNX_FPS_0", true);
-    else if (ctx.r3.u32 == Joaat("MO_ON", true)) ctx.r3.u64 = Joaat("GTAVNX_FPS_1", true);
-  } else if (gtav::menu::g_installed.load(std::memory_order_acquire) &&
-             t_row_preference == rows[gtav::menu::kUnitsRow]) {
-    if (ctx.r3.u32 == Joaat("GTAVNX_RADAR_0", true)) ctx.r3.u64 = Joaat("GTAVNX_UNITS_0", true);
-    else if (ctx.r3.u32 == Joaat("GTAVNX_RADAR_1", true)) ctx.r3.u64 = Joaat("GTAVNX_UNITS_1", true);
-    else if (ctx.r3.u32 == Joaat("GTAVNX_RADAR_2", true)) ctx.r3.u64 = Joaat("GTAVNX_UNITS_2", true);
+  if (gtav::menu::g_installed.load(std::memory_order_acquire)) {
+    for (const auto& label : gtav::menu::kValueLabels) {
+      if (t_row_preference != gtav::menu::g_pref_index[label.row] || ctx.r3.u32 != label.shown) continue;
+      ctx.r3.u64 = label.instead;
+      break;
+    }
   }
   __imp__sub_822A0AB8(ctx, base);
 }

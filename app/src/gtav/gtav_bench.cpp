@@ -3,6 +3,7 @@
 #include "gtav_density.h"
 #include "gtav_work_budgets.h"
 #include "gtav_gyro.h"
+#include "gtav_ifruit.h"
 #include "gtav_script_call.h"
 #include "mods/gtav_mods.h"
 #include "native/nfsmw_nativo_captura.h"
@@ -1050,6 +1051,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     if (line.empty() && commands && !REXCVAR_GET(gtav_bench_script).empty()) line = BenchStep(ctx, base, now);
     if (!line.empty()) RunCommand(ctx, base, ped, line);
     gtav::cheats::Tick(ctx, base, ped, now);
+    gtav::ifruit::Tick(ctx, base);
     if (g_invincible) gtav::cheats::SetPlayerInvincible(ctx, base, true);
     RunPendingLoads(ctx, base, now);
   }

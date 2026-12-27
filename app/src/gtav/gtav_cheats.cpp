@@ -36,6 +36,8 @@ REX_EXTERN(sub_82C835F0);
 REX_EXTERN(sub_82C83660);
 REX_EXTERN(sub_82C87678);
 REX_EXTERN(sub_82C87798);
+REX_EXTERN(__imp__sub_82C88120);
+REX_EXTERN(__imp__sub_82C88340);
 REX_EXTERN(sub_82C88C78);
 REX_EXTERN(sub_82C91D08);
 REX_EXTERN(sub_82C9ADD8);
@@ -51,6 +53,7 @@ REX_EXTERN(sub_82C9C280);
 REX_EXTERN(sub_82CA5198);
 REX_EXTERN(sub_82CACA20);
 REX_EXTERN(sub_82CD6E70);
+REX_EXTERN(__imp__sub_82CDBB10);
 REX_EXTERN(sub_82CE3F60);
 REX_EXTERN(sub_82CE41B0);
 REX_EXTERN(sub_82CE60F0);
@@ -143,6 +146,8 @@ constexpr auto kIsPauseMenuActive = sub_82C835F0;
 constexpr auto kGetPauseMenuState = sub_82C83660;
 constexpr auto kGetGameTimer = sub_82C87678;
 constexpr auto kGetGroundZFor3dCoord = sub_82C87798;
+constexpr auto kIsAutoSaveInProgress = __imp__sub_82C88120;
+constexpr auto kIsMemoryCardInUse = __imp__sub_82C88340;
 constexpr auto kHasCheatWithHashBeenActivated = sub_82C88C78;
 constexpr auto kGetDlcWeaponData = sub_82C91D08;
 constexpr auto kGetEntityCoords = sub_82C9ADD8;
@@ -158,6 +163,7 @@ constexpr auto kSetEntityVisible = sub_82C9C280;
 constexpr auto kIsStuntJumpInProgress = sub_82CA5198;
 constexpr auto kSetEntityAsMissionEntity = sub_82CACA20;
 constexpr auto kStatSetCheatIsActive = sub_82CD6E70;
+constexpr auto kNetworkIsGameInProgress = __imp__sub_82CDBB10;
 constexpr auto kIsControlPressed = sub_82CE3F60;
 constexpr auto kIsDisabledControlPressed = sub_82CE41B0;
 constexpr auto kCreatePed = sub_82CE60F0;
@@ -221,6 +227,7 @@ constexpr auto kCreateVehicle = sub_82D5CBC8;
 constexpr uint32_t kScriptGlobals = 0x83DDD930;
 constexpr uint32_t kCheatBlocks = 20179;
 constexpr uint32_t kMissionType = 30322;
+constexpr int32_t kNoMission = 12;
 constexpr uint32_t kCheatsOff = 79808;
 constexpr uint32_t kGameState = 81551;
 constexpr uint32_t kPhoneState = 10435;
@@ -1052,6 +1059,14 @@ void TickWear(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   if (!g_wear_ready || !g_character.want || !PersistentScript(ctx, base)) return;
   g_wear_ready = false;
   Wear(ctx, base, ped);
+}
+
+bool BetweenMissions(PPCContext& ctx, uint8_t* base) {
+  const int32_t state = Global(kGameState);
+  const auto busy = [&](gtav::script::Handler native) { return (Call(ctx, base, native, {}) & 0xFF) != 0; };
+  return state >= 10 && state <= 13 && Global(kMissionType) == kNoMission && !MissionComing() && !SaveComing() &&
+         ScriptRunning(ctx, base, "main") && !busy(kNetworkIsGameInProgress) && !busy(kIsCutscenePlaying) &&
+         !busy(kIsPlayerSwitchInProgress) && !busy(kIsAutoSaveInProgress) && !busy(kIsMemoryCardInUse);
 }
 
 uint32_t GlobalAddress(uint32_t index) { return Guest32(kScriptGlobals + 4 * (index >> 18)) + 4 * (index & 0x3FFFF); }
