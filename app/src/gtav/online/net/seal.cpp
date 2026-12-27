@@ -8,7 +8,9 @@
 #include <random>
 
 #if REX_PLATFORM_SWITCH
+extern "C" {
 #include <switch/kernel/random.h>
+}
 #endif
 
 namespace gtav::online::seal {
