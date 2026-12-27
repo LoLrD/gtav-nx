@@ -66,37 +66,37 @@ constexpr Words kHelp = {
     "GTA Online без серверов издателя: свой персонаж, он хранится на этой консоли, до четырёх игроков; создавать игру "
     "лучше тому, у кого домашний интернет; выйти можно в меню паузы игры",
     "不使用发行商服务器的 GTA Online：角色保存在本机，最多四名玩家；最好由使用家庭网络的人创建游戏；可从游戏的暂停菜单退出"};
-constexpr Words kStarting = {"GTA Online is starting", "Запускаю сетевую игру", "正在启动网络游戏"};
-constexpr Words kCode = {"Game code: ", "Код игры: ", "游戏代码："};
+constexpr Words kStarting = {"GTA Online is starting", "Запускаю сетевую игру", "正在啟動線上模式"};
+constexpr Words kCode = {"Game code: ", "Код игры: ", "遊戲代碼："};
 constexpr Words kTellCode = {
     "~n~Give it to your friend. They need to choose Online, then Join by Code.~n~While your game is open to a friend, "
     "they and the public servers see the address of your console.",
     "~n~Назовите его другу. Ему нужно выбрать «Сеть», «Войти по коду».~n~Пока игра открыта для друга, он и общие "
     "серверы видят адрес вашей консоли.",
     "~n~請將代碼告訴好友。對方需選擇「線上」，再選擇「輸入代碼加入」。~n~遊戲對好友開放期間，對方與公用伺服器會看到您主機的位址。"};
-constexpr Words kLooking = {"Looking for your friend", "Ищу друга", "正在寻找好友"};
-constexpr Words kFound = {"Your friend is here: ", "Друг на связи: ", "好友已连接："};
-constexpr Words kLost = {"Lost touch, waiting: ", "Связь пропала, жду: ", "失去联系，正在等待："};
+constexpr Words kLooking = {"Looking for your friend", "Ищу друга", "正在尋找好友"};
+constexpr Words kFound = {"Your friend is here: ", "Друг на связи: ", "好友已連線："};
+constexpr Words kLost = {"Lost touch, waiting: ", "Связь пропала, жду: ", "失去連線，正在等待："};
 constexpr Words kNewcomer = {"Create your character first, then you will join your friend",
-                             "Сначала создай персонажа, потом попадёшь к другу", "请先创建角色，然后加入好友"};
-constexpr Words kBadCode = {"Wrong code: a typo or different versions", "Код не подходит: опечатка или разные версии",
-                            "代码无效：输入有误或游戏版本不同"};
-constexpr Words kNobody = {"Your friend was not found. Is the game created?", "Друг не нашёлся. Игра создана?",
-                           "找不到好友。对方创建游戏了吗？"};
-constexpr Words kNotNow = {"Not now: finish the mission first", "Сейчас нельзя: сначала закончи миссию",
-                           "现在不行：请先完成任务"};
-constexpr Words kNoNetwork = {"No internet connection", "Нет связи с интернетом", "没有网络连接"};
-constexpr Words kNoMeeting = {"The meeting place does not answer, try again later", "Место встречи не отвечает, попробуй позже",
-                              "会合服务器没有响应，请稍后再试"};
+                             "Сначала создайте персонажа, потом вы попадёте к другу", "請先建立角色，然後加入好友"};
+constexpr Words kBadCode = {"This code does not fit. Check it and enter it again",
+                            "Код не подходит. Проверьте его и введите ещё раз", "代碼不正確。請檢查後重新輸入"};
+constexpr Words kNobody = {"Your friend was not found. Did they choose Invite a Friend?",
+                           "Друг не нашёлся. Он выбрал «Позвать друга»?", "找不到好友。對方選擇「邀請好友」了嗎？"};
+constexpr Words kNotNow = {"Not now: finish the mission first", "Сейчас нельзя: сначала закончите миссию",
+                           "現在無法使用：請先完成任務"};
+constexpr Words kNoNetwork = {"No internet connection", "Нет связи с интернетом", "沒有網路連線"};
+constexpr Words kNoMeeting = {"The meeting place does not answer, try again later",
+                              "Место встречи не отвечает, попробуйте позже", "會合伺服器沒有回應，請稍後再試"};
 constexpr Words kNoRoute = {"The routers do not let you through to each other: try another network",
                             "Роутеры не пускают вас друг к другу: попробуйте другую сеть",
-                            "路由器不允许你们直接连接：请换一个网络"};
+                            "路由器不允許你們直接連線：請換一個網路"};
 constexpr Words kNoRandom = {"This console gives no random numbers: the network stays closed",
-                             "Консоль не даёт случайных чисел: сеть не открыта", "主机无法提供随机数：网络未开启"};
+                             "Консоль не даёт случайных чисел: сеть не открыта", "主機無法提供隨機數：網路未開啟"};
 constexpr Words kVersions = {"Different versions: update both games", "Версии разные: обновите обе игры",
-                             "版本不同：请双方更新游戏"};
+                             "版本不同：請雙方更新遊戲"};
 constexpr Words kFiles = {"You and your friend have different game files", "У вас с другом разные файлы игры",
-                          "你和好友的游戏文件不同"};
+                          "您與好友的遊戲檔案不同"};
 
 enum class Wish { kNone, kAlone, kCreate, kJoin };
 enum class Step { kIdle, kKeyboard, kWaiting, kEntering, kPlaying };
