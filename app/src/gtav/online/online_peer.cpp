@@ -80,7 +80,8 @@ using rex::memory::store_and_swap;
 constexpr uint32_t kHello = 0x47545048;
 constexpr uint32_t kHeader = 8, kNameBytes = 16;
 constexpr uint8_t kVersion = 2;
-constexpr uint32_t kHelloBytes = kHeader + 8 + kNameBytes + kXnaddrBytes + kSessionBytes;
+constexpr uint32_t kHelloFiles = kHeader + 8 + kNameBytes + kXnaddrBytes + kSessionBytes;
+constexpr uint32_t kHelloClock = kHelloFiles + kGameFileNumbers * 4, kHelloBytes = kHelloClock + 8;
 constexpr uint32_t kLargest = 2048;
 constexpr uint32_t kXnaddrIdentity = 16;
 constexpr auto kHelloEvery = std::chrono::milliseconds(500);
@@ -100,8 +101,10 @@ struct Link {
   std::map<uint16_t, uint32_t> sockets;
   std::optional<Player> peer;
   Clock::time_point heard{};
-  bool hosts = false;
+  bool hosts = false, room_guest = false;
   SessionInfo session{};
+  GameFiles files{};
+  uint64_t clock = 0;
   int fd = -1;
   uint16_t port = 0;
   std::optional<Place> other_copy;
@@ -119,6 +122,10 @@ struct Link {
 };
 
 Link g;
+
+uint64_t SinceStart() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+}
 
 using Identity = std::array<uint8_t, 6>;
 
@@ -201,6 +208,8 @@ void SayHello() {
     out[4] = g.hosts;
     out[5] = kVersion;
     std::memcpy(at + 8 + kNameBytes + kXnaddrBytes, g.session.data(), kSessionBytes);
+    for (uint32_t i = 0; i < kGameFileNumbers; ++i) store_and_swap<uint32_t>(out.data() + kHelloFiles + i * 4, g.files[i]);
+    store_and_swap<uint64_t>(out.data() + kHelloClock, g.clock ? g.clock + SinceStart() : 0);
   }
   Say(out);
 }
@@ -215,6 +224,8 @@ void HearHello(seal::View in) {
   for (const uint8_t* c = at + 8; c < at + 8 + kNameBytes && *c; ++c) peer.name += *c < ' ' ? '?' : char(*c);
   std::memcpy(peer.xnaddr.data(), at + 8 + kNameBytes, kXnaddrBytes);
   std::memcpy(peer.session.data(), at + 8 + kNameBytes + kXnaddrBytes, kSessionBytes);
+  for (uint32_t i = 0; i < kGameFileNumbers; ++i) peer.files[i] = load_and_swap<uint32_t>(in.data() + kHelloFiles + i * 4);
+  if (const uint64_t clock = load_and_swap<uint64_t>(in.data() + kHelloClock)) peer.clock = clock - SinceStart();
   peer.ip = load_and_swap<uint32_t>(peer.xnaddr.data());
   if (peer.xuid >> 48 != kOnlineXuid >> 48 || peer.xuid == Me().xuid || peer.ip >> 24 != kOnlineNet >> 24 ||
       peer.ip == Me().ip)
@@ -390,6 +401,22 @@ Reach PeerReach(uint32_t ip) {
 
 bool PeerIsAnotherVersion() { return g.another_version; }
 
+void ShareFiles(const GameFiles& files) {
+  std::lock_guard lock(g.mutex);
+  g.files = files;
+}
+
+void ShareClock(uint64_t now_ms) {
+  std::lock_guard lock(g.mutex);
+  g.clock = now_ms - SinceStart();
+}
+
+std::optional<uint64_t> HostClock() {
+  std::lock_guard lock(g.mutex);
+  if (!g.room_guest || !g.peer || !g.peer->clock || Clock::now() - g.heard > kLostAfter) return std::nullopt;
+  return g.peer->clock + SinceStart();
+}
+
 void StartPeer() {
   if (g.thread.joinable()) g.thread.join();
   g.stop = false;
@@ -402,6 +429,7 @@ void StartPeer() {
   KeepIdentity();
   const int port = REXCVAR_GET(gtav_peer_port), to = REXCVAR_GET(gtav_peer_to);
   const std::string wanted = REXCVAR_GET(gtav_online_code);
+  g.room_guest = !wanted.empty() && wanted != "host";
   if (!wanted.empty()) {
     const auto code = wanted == "host" ? room_code::Make() : room_code::Read(wanted);
     if (!code || !Open(INADDR_ANY, port ? uint16_t(port) : kInternetPort)) return;

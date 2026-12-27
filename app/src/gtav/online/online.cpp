@@ -3,11 +3,13 @@
 #include "../gtav_cheats.h"
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
+#include "online_clock.h"
 #include "online_content.h"
 #include "online_journal.h"
 #include "online_log.h"
 #include "online_menu.h"
 #include "online_peer.h"
+#include "online_same_game.h"
 #include "online_saves.h"
 #include "online_stats.h"
 #include "online_test.h"
@@ -147,8 +149,9 @@ void Switch(uint8_t* base, bool on) {
   PutGlobal(base, kSkipSaveMigration, on);
   PutGlobal(base, kContentFromDisk, on);
   REXLOG_INFO("[online] {}", on ? "on" : "off");
-  if (on) gtav::online::StartJournal();
-  else gtav::online::EndJournal();
+  if (on) return gtav::online::StartJournal();
+  gtav::online::ReleaseClock(base);
+  gtav::online::EndJournal();
 }
 
 void ReadProfileStats(PPCContext& ctx, uint8_t* base) {
@@ -252,6 +255,8 @@ void Tick(PPCContext& ctx, uint8_t* base) {
     return;
   }
   HoldFlags(ctx, base);
+  gtav::online::KeepSameGame(ctx, base);
+  g.facts.story ? gtav::online::ReleaseClock(base) : gtav::online::HoldClock(base);
   gtav::online::LogSlots(base);
   gtav::online::TakePress(base);
   gtav::online::TakeCar(ctx, base);
@@ -261,6 +266,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   if (const auto now = Clock::now(); now >= g.next_check) {
     g.next_check = now + std::chrono::milliseconds(500);
     LogState(ctx, base);
+    gtav::online::CompareGames(base);
     KeepIntroDone(ctx, base);
     OfferToSkipIntro(ctx, base);
     gtav::online::LeaveCode();
