@@ -103,7 +103,8 @@ struct Link {
   std::mutex mutex;
   std::condition_variable arrived;
   std::atomic<uint64_t> arrivals{0};
-  std::atomic<bool> another_version{false}, no_random{false};
+  std::atomic<Clock::time_point> another_version{};
+  std::atomic<bool> no_random{false};
   std::map<uint16_t, uint32_t> sockets;
   std::map<Member, Known> players;
   bool hosts = false;
@@ -211,8 +212,10 @@ void SayHello() {
 }
 
 void HearHello(const Member& from, seal::View in) {
-  g.another_version = in[5] != kVersion || in.size() != kHelloBytes;
-  if (g.another_version) return;
+  if (in[5] != kVersion || in.size() != kHelloBytes) {
+    g.another_version = Clock::now();
+    return;
+  }
   Player peer;
   const uint8_t* at = in.data() + kHeader;
   peer.hosts = in[4];
@@ -423,12 +426,12 @@ Reach PeerReach(uint32_t ip) {
   return Clock::now() - at->second.heard < kLostAfter ? Reach::kHeard : Reach::kLost;
 }
 
-bool PeerIsAnotherVersion() { return g.another_version; }
+bool PeerIsAnotherVersion() { return Clock::now() - g.another_version.load() < kLostAfter; }
 
 void StartPeer() {
   if (g.thread.joinable()) g.thread.join();
   g.stop = false;
-  g.another_version = false;
+  g.another_version = Clock::time_point{};
   g.no_random = !seal::RandomIsReal();
   if (g.no_random) {
     REXSYS_ERROR("[online] this console gives no real random numbers: the network stays closed");
