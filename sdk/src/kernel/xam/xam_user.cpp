@@ -356,7 +356,7 @@ u32 XamUserGetSigninState_entry(u32 user_index) {
   if (user_index < 4) {
     if (IsSignedInUser(user_index)) {
       const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-      signin_state = REX_ONLINE_PLAY(2u, user_profile->signin_state());
+      signin_state = REX_NETWORK_SEEN(2u, user_profile->signin_state());
     } else {
       AutoSignInGuests();  // hexic2-nx: xam_guest_signin_on_connect
       if (IsGuest(user_index)) {
@@ -413,8 +413,8 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNI
 
   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
   info->xuid = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), user_profile->xuid());
-  info->signin_state = REX_ONLINE_PLAY(2u, user_profile->signin_state());
-  rex::string::copy_truncating(info->name, REX_ONLINE_PLAY(rex::system::xam::OnlineName(), user_profile->name()), rex::countof(info->name));
+  info->signin_state = REX_NETWORK_SEEN(2u, user_profile->signin_state());
+  rex::string::copy_truncating(info->name, REX_NETWORK_SEEN(rex::system::xam::OnlineName(), user_profile->name()), rex::countof(info->name));
   return X_E_SUCCESS;
 }
 
@@ -441,7 +441,7 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len) {
   }
 
   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-  const auto& user_name = REX_ONLINE_PLAY(rex::system::xam::OnlineName(), user_profile->name());
+  const auto& user_name = REX_NETWORK_SEEN(rex::system::xam::OnlineName(), user_profile->name());
   rex::string::copy_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
   return X_E_SUCCESS;
 }
@@ -762,7 +762,7 @@ u32 XamUserCheckPrivilege_entry(u32 user_index, u32 mask, mapped_u32 out_value) 
   }
 
   // If we deny everything, games should hopefully not try to do stuff.
-  *out_value = REX_ONLINE_PLAY(1u, 0u);
+  *out_value = REX_NETWORK_SEEN(1u, 0u);
   TraceUser("XamUserCheckPrivilege", user_index == 0xFF ? 1 : user_index, X_ERROR_SUCCESS, mask);
   return X_ERROR_SUCCESS;
 }
