@@ -94,6 +94,21 @@ void DropMatchmakingOptions(std::vector<ScriptEdit>& edits) {
                 {203130, {kLocal, 0, kZero}, {kLocal, kPlace}}});
 }
 
+void PutPlayFirst(std::vector<ScriptEdit>& edits) {
+  constexpr uint8_t kNot = 0x06, kSetLocal = 0x39, kSetStatic = 0x3C, kSetFarStatic = 0x51, kPlaceOfPlay = 0xDF;
+  constexpr uint8_t kPlace = 5, kRow = 2;
+  edits.insert(edits.end(),
+               {{205429,
+                 {kZero, kSetLocal, kPlace, kByte, 0xA6, 0x63, kSetLocal, 6, Number(1), kSetLocal, 7, kZero, kSetLocal, kRow},
+                 {kNative, 1, 0, 0x0A, kNot, kSetLocal, kPlace, kZero, kSetLocal, kRow, 0, 0, 0, 0}},
+                {205954,
+                 {kCall, 0x03, 0x53, 0x59, Number(6), 0x57, 0, 3, kZero, kSetLocal, 7},
+                 {kZero, kSetLocal, kPlace, kZero, kSetStatic, kPlaceOfPlay, 0, 0, 0, 0, 0}},
+                {204597,
+                 {Number(1), kZero, 0x4F, 0x03, 0xA7, 0x36, 1},
+                 {kByte, kPlay, kSetFarStatic, 0x03, 0xA8, 0, 0}}});
+}
+
 std::vector<ScriptEdit> OnlineTabRows() {
   std::vector<ScriptEdit> edits = {
       {217668, {kJumpIfNot, 0x00, 0x41, kLocal, 0, kSwitch, 6}, RowFilter()},
@@ -129,6 +144,7 @@ std::vector<ScriptEdit> OnlineTabRows() {
       Renumber(246, 7, 0xCB, 4),
       {249, {kByte, 8, 0x3C, 0xCC}, {Number(5), kNothing}},
   };
+  PutPlayFirst(edits);
   DropMatchmakingOptions(edits);
   return edits;
 }
