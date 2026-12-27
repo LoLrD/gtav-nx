@@ -26,18 +26,13 @@ REX_EXTERN(__imp__sub_82C812B8);
 REXCVAR_DEFINE_DOUBLE(gtav_radar_scale, 1.0, "GTAV",
                       "HUD size (1.0 = normal, 1.25 = large, 1.5 = extra large): the radar, the feed, the help text, "
                       "the wanted stars, ammo and cash, the street and vehicle names, the phone, the character wheel, the "
-                      "button prompts and the menus of the shops. On the TV only the radar and the feed. Applied "
-                      "immediately.")
+                      "button prompts and the menus of the shops. Applied immediately.")
     .range(1.0, 1.5);
 
 REXCVAR_DEFINE_DOUBLE(gtav_subtitle_scale, 1.0, "GTAV",
                       "Scale factor for in-game subtitles (1.0 = normal, 1.3 = large, 1.6 = extra large). Applied "
                       "immediately.")
     .range(1.0, 2.0);
-
-namespace banjo::renut_gpu {
-bool ConsoleModeDocked();
-}
 
 namespace gtav::hud {
 
@@ -80,7 +75,6 @@ struct HudComponent {
 std::mutex g_hud_mutex;
 std::array<HudComponent, 11> g_components = {
     {{1}, {2}, {3}, {6}, {7}, {8}, {9}, {10}, {11}, {12}, {13}}};
-float g_last_radar_scale = 0.0f;
 float g_last_hud_scale = 0.0f;
 bool g_refresh_components = false;
 
@@ -129,12 +123,10 @@ void StoreBeDouble(uint8_t* p, double v) {
   StoreBe32(p + 4, uint32_t(bits));
 }
 
-float RadarScale() {
+float HudScale() {
   const double scale = REXCVAR_GET(gtav_radar_scale);
   return std::isfinite(scale) ? float(std::clamp(scale, 1.0, 1.5)) : 1.0f;
 }
-
-float HudScale() { return banjo::renut_gpu::ConsoleModeDocked() ? 1.0f : RadarScale(); }
 
 float HudScaleT(float scale) { return (scale - 1.0f) / 0.5f; }
 float HelpTextScale() { return 1.0f + 0.30f * HudScaleT(HudScale()); }
@@ -368,15 +360,11 @@ void ApplyRadarScaleLocked(uint8_t* base, float scale) {
 }
 
 void UpdateHudScaleLocked(uint8_t* base, float hud_scale, bool force_radar = false) {
-  const float radar_scale = RadarScale();
-  if (force_radar || radar_scale != g_last_radar_scale) {
-    g_last_radar_scale = radar_scale;
-    ApplyRadarScaleLocked(base, radar_scale);
-  }
-  if (hud_scale != g_last_hud_scale) {
-    g_last_hud_scale = hud_scale;
-    g_refresh_components = true;
-  }
+  const bool changed = hud_scale != g_last_hud_scale;
+  if (force_radar || changed) ApplyRadarScaleLocked(base, hud_scale);
+  if (!changed) return;
+  g_last_hud_scale = hud_scale;
+  g_refresh_components = true;
 }
 
 void SnapshotAndApplyMiniMap(uint8_t* base) {
