@@ -709,6 +709,19 @@ void AddGameMenuFonts(ImFontAtlas* atlas) {
         builder.AddText(kMenuTextTable[lang][i]);
     for (const char* n : kMenuLanguageNames)
       builder.AddText(n);
+    if (g_game_rows && g_game_tab) {
+      std::vector<GameMenuDialog::Setting> rows;
+      g_game_rows(rows, lang, {});
+      for (const GameMenuDialog::Setting& row : rows) {
+        builder.AddText(row.label.c_str());
+        builder.AddText(row.help.c_str());
+        for (const auto& choice : row.choices)
+          builder.AddText(choice.label.c_str());
+      }
+      const GameMenuTab tab = g_game_tab(lang);
+      builder.AddText(tab.name.c_str());
+      builder.AddText(tab.keys.c_str());
+    }
     if (lang == 8)
       builder.AddRanges(atlas->GetGlyphRangesJapanese());
     if (lang == 10 || lang == 11)

@@ -127,7 +127,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
 // 1.0.2"; a handoff for the base): a game's own rows on the Settings tab. The hook gets the rows as the base makes them
 // (each time they are made: the menu's language may have changed), the menu's language row (game_menu_text.h:
 // 0 English ... 11 Chinese (Traditional)) and the player's file's name, and may change, add, remove or reorder rows.
-// Set once, before the menu is first drawn (the app's OnCreateDialogs). None set: the base's rows.
+// Set once, before the fonts are made (the app's OnConfigureFonts): they hold its texts. None set: the base's rows.
 using GameMenuRowsHook = void (*)(std::vector<GameMenuDialog::Setting>& settings, int language_row,
                                   const std::string& file);
 void SetGameMenuRows(GameMenuRowsHook hook);

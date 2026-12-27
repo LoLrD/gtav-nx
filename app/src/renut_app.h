@@ -149,7 +149,10 @@ public:
     }
 
     // blur-nx (2026-11-18): the game menu's fonts (the console's own shared font) in the SDK drawer's atlas.
-    void OnConfigureFonts(ImFontAtlas* atlas) override { blur::AddGameMenuFonts(atlas); }
+    void OnConfigureFonts(ImFontAtlas* atlas) override {
+        GtavSetCheatMenuRows();
+        blur::AddGameMenuFonts(atlas);
+    }
 
     void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
 #if BANJO_RENUT_RENDERER
