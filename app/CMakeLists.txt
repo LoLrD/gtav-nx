@@ -668,6 +668,8 @@ if(GTAV_ONLINE)
     list(APPEND RENUT_SOURCES ${GTAV_ONLINE_SOURCES})
     set_property(SOURCE src/main.cpp ${GTAV_ONLINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
     set(GTAV_ONLINE_RUNTIME_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/online_link.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/online_relay.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_peer.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_play.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/online_xnet.cpp")

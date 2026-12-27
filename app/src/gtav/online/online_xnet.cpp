@@ -63,10 +63,15 @@ auto Socket(uint32_t handle) { return rex::system::kernel_state()->object_table(
 
 bool HasData(uint32_t handle) {
   const auto socket = Socket(handle);
-  if (!socket) return false;
+  if (!socket) return true;
   uint8_t waiting[4] = {};
   socket->IOControl(kFionread, waiting);
   return load_and_swap<uint32_t>(waiting) != 0;
+}
+
+bool TakesDatagrams(uint32_t handle) {
+  const auto socket = Socket(handle);
+  return socket && socket->bound_port();
 }
 
 std::vector<uint32_t> Handles(uint32_t set) {
@@ -169,7 +174,9 @@ extern "C" REX_FUNC(__imp__NetDll_select) {
   if (!Online()) return local__imp__NetDll_select(ctx, base);
   const uint32_t reads = ctx.r5.u32, writes = ctx.r6.u32, errors = ctx.r7.u32;
   const Clock::time_point deadline = Deadline(ctx.r8.u32);
-  const std::vector<uint32_t> wanted = Handles(reads), writable = Handles(writes);
+  const std::vector<uint32_t> wanted = Handles(reads);
+  std::vector<uint32_t> writable = Handles(writes);
+  std::erase_if(writable, [](uint32_t handle) { return !TakesDatagrams(handle); });
   for (;;) {
     const uint64_t seen = Arrivals();
     std::vector<uint32_t> ready;
