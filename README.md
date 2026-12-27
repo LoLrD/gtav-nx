@@ -47,7 +47,7 @@ once, except the two marked "after restart".
 | Controls | Rumble strength | From none to full (default). It takes the place of the game's Vibration switch. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
 | Controls | Button layout (after restart) | Nintendo (default): the buttons go by their letters, so the Switch's A is the game's A. Xbox (Switch menus): by their places in gameplay, as on an Xbox 360 controller, while A confirms and B goes back in the menus and phone. Xbox: by their places everywhere, including the menus and phone (B confirms, A goes back). |
-| Display | Radar size, Subtitle size | Normal (default), Large or Extra Large. |
+| Display | HUD size, Subtitle size | Normal (default), Large or Extra Large. HUD size changes the radar, the feed, the help text, the wanted stars, ammo and cash, the street and vehicle names, the phone, the character wheel, the button prompts and the menus of the shops and the wardrobe. On the TV only the radar and the feed keep the chosen size, the rest is normal. The subtitles have their own size, on the TV too. |
 | Display | Language | The game's language. The first start takes the console's language; after that the game keeps your choice. |
 
 **Frame generation** comes from the PC program Lossless Scaling, and no part of it is included. You need your own copy
