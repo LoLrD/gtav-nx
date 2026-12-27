@@ -73,6 +73,8 @@ std::array<uint8_t, 8> g_key{};
 
 bool Online() { return rex::system::xam::OnlinePlay(); }
 
+bool HasAddress() { return rex::system::xam::NetworkSeen(); }
+
 std::string Ip(uint32_t ip) {
   return fmt::format("{}.{}.{}.{}", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
 }
@@ -131,18 +133,18 @@ Clock::time_point Deadline(uint32_t timeout) {
 extern "C" REX_FUNC(__imp__NetDll_XNetGetTitleXnAddr) {
   const uint32_t address = ctx.r4.u32;
   local__imp__NetDll_XNetGetTitleXnAddr(ctx, base);
-  if (Online()) std::memcpy(At(address), Me().xnaddr.data(), kXnaddrBytes);
+  if (HasAddress()) std::memcpy(At(address), Me().xnaddr.data(), kXnaddrBytes);
 }
 
 extern "C" REX_FUNC(__imp__NetDll_XNetXnAddrToInAddr) {
-  if (!Online()) return local__imp__NetDll_XNetXnAddrToInAddr(ctx, base);
+  if (!HasAddress()) return local__imp__NetDll_XNetXnAddrToInAddr(ctx, base);
   std::memcpy(At(ctx.r6.u32), At(ctx.r4.u32), 4);
   NoteNet("the address of a console: " + Ip(load_and_swap<uint32_t>(At(ctx.r6.u32))));
   ctx.r3.u64 = 0;
 }
 
 extern "C" REX_FUNC(__imp__NetDll_XNetInAddrToXnAddr) {
-  if (!Online()) return local__imp__NetDll_XNetInAddrToXnAddr(ctx, base);
+  if (!HasAddress()) return local__imp__NetDll_XNetInAddrToXnAddr(ctx, base);
   const uint32_t ip = ctx.r4.u32;
   const auto player = PlayerAt(ip);
   const Xnaddr* found = ip == Me().ip ? &Me().xnaddr : player ? &player->xnaddr : nullptr;
