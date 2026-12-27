@@ -1,9 +1,8 @@
 #include "online_peer.h"
 
-#include "net/join_code.h"
-#include "net/online_link.h"
-#include "net/relay_wire.h"
-#include "net/system_link.h"
+#include "net/game_packet.h"
+#include "net/meeting.h"
+#include "net/room_code.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -36,9 +35,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
-#include <random>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -50,11 +51,16 @@ REXCVAR_DEFINE_BOOL(gtav_peer_join, false, "GTAV",
                     "Join the other copy's session as if its invitation had been accepted, then the setting goes back "
                     "to false");
 REXCVAR_DEFINE_BOOL(gtav_peer_log, false, "GTAV", "Log what GTA Online asks of the console's network and what goes to the other copy");
-REXCVAR_DEFINE_BOOL(gtav_online_internet, false, "GTAV",
-                    "GTA Online with a second console over the internet: the settings net_online_* say which outside "
-                    "servers may be asked");
+REXCVAR_DEFINE_BOOL(gtav_online_internet, true, "GTAV",
+                    "GTA Online with a friend over the internet: the port's menu offers to create a game and to join by "
+                    "code; nothing is sent before one of them is chosen");
+REXCVAR_DEFINE_STRING(gtav_online_stun, "stun.cloudflare.com:3478 stun.l.google.com:19302", "GTAV",
+                      "The STUN servers that tell this console its own internet address, separated by spaces");
+REXCVAR_DEFINE_STRING(gtav_online_rooms, "test.mosquitto.org:1883 broker.emqx.io:1883", "GTAV",
+                      "The public MQTT brokers where two consoles leave each other their sealed addresses, separated by "
+                      "spaces");
 REXCVAR_DEFINE_STRING(gtav_online_code, "", "GTAV",
-                      "With gtav_online_internet: host makes a join code, a join code joins its host");
+                      "With gtav_online_internet: host opens a room with a new code, a code enters its room");
 REXCVAR_DEFINE_STRING(gtav_online_name, "", "GTAV", "The player's name in GTA Online; empty = the profile's name");
 
 namespace {
@@ -64,25 +70,19 @@ using Clock = std::chrono::steady_clock;
 using rex::memory::load_and_swap;
 using rex::memory::store_and_swap;
 
-constexpr uint32_t kHello = 0x47545048, kGame = 0x47545044;
+constexpr uint32_t kHello = 0x47545048;
 constexpr uint32_t kHeader = 8, kNameBytes = 16;
-constexpr uint32_t kTagBytes = 8;
-constexpr uint8_t kVersion = 1;
-constexpr uint32_t kHelloBytes = kHeader + kTagBytes + 8 + kNameBytes + kXnaddrBytes + kSessionBytes;
+constexpr uint8_t kVersion = 2;
+constexpr uint32_t kHelloBytes = kHeader + 8 + kNameBytes + kXnaddrBytes + kSessionBytes;
 constexpr uint32_t kLargest = 2048;
 constexpr auto kHelloEvery = std::chrono::milliseconds(500);
 constexpr auto kLostAfter = std::chrono::seconds(10);
 constexpr uint64_t kOnlineXuid = 0x0009000000000000;
 constexpr uint32_t kOnlineNet = 10u << 24;
 constexpr uint32_t kInviteAccepted = 0x02000002;
-constexpr uint16_t kGamePort = 1000, kInternetPort = 31000;
-constexpr size_t kMostPlaces = 8;
+constexpr uint16_t kInternetPort = 31000;
 
-struct Place {
-  uint32_t ip = 0;
-  uint16_t port = 0;
-  bool heard = false;
-};
+using Place = Meeting::Place;
 
 struct Link {
   std::mutex mutex;
@@ -96,12 +96,17 @@ struct Link {
   SessionInfo session{};
   int fd = -1;
   uint16_t port = 0;
-  bool internet = false;
-  bool makes_code = false;
-  std::vector<Place> places;
-  std::optional<Place> best;
+  std::optional<Place> other_copy;
+  std::string code;
+  std::shared_ptr<Meeting> meeting;
+  Allowance allowance{600, 300};
   std::thread thread;
   std::atomic<bool> stop{false};
+
+  ~Link() {
+    stop = true;
+    if (thread.joinable()) thread.join();
+  }
 };
 
 Link g;
@@ -110,8 +115,8 @@ std::array<uint8_t, 6> Identity() {
   std::array<uint8_t, 6> id{};
   const std::filesystem::path path = rex::Runtime::instance()->user_data_root() / "online" / "me.bin";
   if (std::ifstream(path, std::ios::binary).read(reinterpret_cast<char*>(id.data()), id.size())) return id;
-  std::random_device random;
-  for (uint8_t& byte : id) byte = uint8_t(1 + random() % 254);
+  seal::Random(id);
+  for (uint8_t& byte : id) byte = uint8_t(1 + byte % 254);
   std::filesystem::create_directories(path.parent_path());
   std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(id.data()), id.size());
   return id;
@@ -135,91 +140,62 @@ Player MakeMe() {
   return me;
 }
 
-uint64_t Tag() {
-  if (!g.internet) return 0;
-  const uint32_t host = g.makes_code ? rex::system::online::PublicAddress() : rex::system::online::Target();
-  return host ? rex::system::relay_wire::Hash64(rex::system::join_code::Plain(host)) : 0;
-}
-
-void SendTo(const Place& place, const uint8_t* data, size_t size) {
+void Throw(const Place& place, seal::View data) {
   sockaddr_in to{};
   to.sin_family = AF_INET;
   to.sin_addr.s_addr = htonl(place.ip);
   to.sin_port = htons(place.port);
-  sendto(g.fd, data, size, 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+  sendto(g.fd, data.data(), data.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
 }
 
-void AddPlace(uint32_t ip, uint16_t port) {
-  std::lock_guard lock(g.mutex);
-  const auto same = [&](const Place& p) { return p.ip == ip && p.port == port; };
-  if (g.places.size() < kMostPlaces && std::none_of(g.places.begin(), g.places.end(), same))
-    g.places.push_back({ip, port});
-}
-
-void MarkHeard(uint32_t ip, uint16_t port) {
-  std::lock_guard lock(g.mutex);
-  for (Place& p : g.places)
-    if (p.ip == ip && p.port == port) p.heard = true;
+void Say(seal::View data) {
+  std::shared_ptr<Meeting> meeting;
+  std::optional<Place> other_copy;
+  {
+    std::lock_guard lock(g.mutex);
+    meeting = g.meeting;
+    other_copy = g.other_copy;
+  }
+  if (meeting) meeting->Say(data);
+  if (other_copy) Throw(*other_copy, data);
 }
 
 void SayHello() {
   std::array<uint8_t, kHelloBytes> out{};
   store_and_swap<uint32_t>(out.data(), kHello);
-  store_and_swap<uint64_t>(out.data() + kHeader, Tag());
-  uint8_t* at = out.data() + kHeader + kTagBytes;
+  uint8_t* at = out.data() + kHeader;
   store_and_swap<uint64_t>(at, Me().xuid);
   std::memcpy(at + 8, Me().name.data(), Me().name.size());
   std::memcpy(at + 8 + kNameBytes, Me().xnaddr.data(), kXnaddrBytes);
-  std::vector<Place> places;
   {
     std::lock_guard lock(g.mutex);
     out[4] = g.hosts;
     out[5] = kVersion;
     std::memcpy(at + 8 + kNameBytes + kXnaddrBytes, g.session.data(), kSessionBytes);
-    places = g.best ? std::vector<Place>{*g.best} : g.places;
   }
-  for (const Place& place : places) SendTo(place, out.data(), out.size());
+  Say(out);
 }
 
-void HearHello(const uint8_t* in, uint32_t size, const Place& from) {
-  if (load_and_swap<uint64_t>(in + kHeader) != Tag()) return;
-  g.another_version = in[5] != kVersion || size != kHelloBytes;
+void HearHello(seal::View in) {
+  g.another_version = in[5] != kVersion || in.size() != kHelloBytes;
   if (g.another_version) return;
   Player peer;
-  const uint8_t* at = in + kHeader + kTagBytes;
+  const uint8_t* at = in.data() + kHeader;
   peer.hosts = in[4];
   peer.xuid = load_and_swap<uint64_t>(at);
-  const char* name = reinterpret_cast<const char*>(at + 8);
-  peer.name.assign(name, strnlen(name, kNameBytes));
+  for (const uint8_t* c = at + 8; c < at + 8 + kNameBytes && *c; ++c) peer.name += *c < ' ' ? '?' : char(*c);
   std::memcpy(peer.xnaddr.data(), at + 8 + kNameBytes, kXnaddrBytes);
   std::memcpy(peer.session.data(), at + 8 + kNameBytes + kXnaddrBytes, kSessionBytes);
   peer.ip = load_and_swap<uint32_t>(peer.xnaddr.data());
+  if (peer.xuid >> 48 != kOnlineXuid >> 48 || peer.xuid == Me().xuid || peer.ip >> 24 != kOnlineNet >> 24 ||
+      peer.ip == Me().ip)
+    return NoteNet("a greeting with wrong names");
   std::lock_guard lock(g.mutex);
+  if (g.stop) return;
   if (!g.peer || g.peer->xuid != peer.xuid || g.peer->hosts != peer.hosts || g.peer->session != peer.session)
-    REXSYS_INFO("[online] the other copy: {}, {:016X}, {}", peer.name, peer.xuid,
-                peer.hosts ? "has a session" : "no session");
+    REXSYS_INFO("[online] the other player: {}, {}", peer.name, peer.hosts ? "has a session" : "no session");
   g.peer = std::move(peer);
-  g.best = from;
   g.heard = Clock::now();
-}
-
-bool FromPeer(const Place& from) {
-  std::lock_guard lock(g.mutex);
-  return g.best && g.best->ip == from.ip && g.best->port == from.port;
-}
-
-bool Known(const Place& from) {
-  std::lock_guard lock(g.mutex);
-  return std::any_of(g.places.begin(), g.places.end(),
-                     [&](const Place& p) { return p.ip == from.ip && p.port == from.port; });
-}
-
-void SayCode() {
-  static uint32_t said = 0;
-  const uint32_t ip = rex::system::online::PublicAddress();
-  if (!g.makes_code || !ip || ip == said) return;
-  said = ip;
-  REXSYS_INFO("[online] join code: {}", rex::system::join_code::Make(ip));
 }
 
 void Deliver(uint32_t from_ip, uint16_t from_port, uint16_t to_port, const uint8_t* data, uint32_t size) {
@@ -242,40 +218,89 @@ void Deliver(uint32_t from_ip, uint16_t from_port, uint16_t to_port, const uint8
   g.arrived.notify_all();
 }
 
+void Hear(seal::View in) {
+  if (MarkOf(in) == kHello) return HearHello(in);
+  std::optional<GamePacket> packet;
+  uint32_t from_ip = 0;
+  {
+    std::lock_guard lock(g.mutex);
+    if (g.peer && g.allowance.Spend(Clock::now()))
+      packet = ReadGamePacket(in, [](uint16_t port) { return g.sockets.contains(port); });
+    if (g.peer) from_ip = g.peer->ip;
+  }
+  if (!packet) return NoteNet("a packet of a wrong shape, or too many: thrown away");
+  Deliver(from_ip, packet->from, packet->to, packet->data.data(), uint32_t(packet->data.size()));
+}
+
+std::vector<std::string> Names(const std::string& list) {
+  std::istringstream in(list);
+  return {std::istream_iterator<std::string>(in), {}};
+}
+
+std::vector<Place> HomePlaces() {
+  uint32_t ip = 0;
+#if REX_PLATFORM_SWITCH
+  ip = ntohl(uint32_t(gethostid()));
+#else
+  ifaddrs* all = nullptr;
+  if (getifaddrs(&all) != 0) return {};
+  for (const ifaddrs* i = all; i && !ip; i = i->ifa_next)
+    if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && (i->ifa_flags & IFF_UP) && !(i->ifa_flags & IFF_LOOPBACK))
+      ip = ntohl(reinterpret_cast<const sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr);
+  freeifaddrs(all);
+#endif
+  if (!ip || ip == INADDR_LOOPBACK) return {};
+  return {{ip, g.port}};
+}
+
+void Meet(Meeting::Side side, const std::string& code) {
+  const Meeting::Servers servers{Names(REXCVAR_GET(gtav_online_stun)), Names(REXCVAR_GET(gtav_online_rooms))};
+  auto meeting = std::make_shared<Meeting>(side, code, HomePlaces(), servers, &Throw);
+  std::lock_guard lock(g.mutex);
+  g.meeting = std::move(meeting);
+}
+
 void Listen() {
-  rex::thread::set_current_thread_name("GTA Online peer");
   std::array<uint8_t, kLargest> in;
   Clock::time_point hello{};
   while (!g.stop) {
+    const auto meeting = g.meeting;
     if (const auto now = Clock::now(); now - hello >= kHelloEvery) {
       hello = now;
       SayHello();
-      SayCode();
     }
+    if (meeting) meeting->Tick();
     pollfd wait{g.fd, POLLIN, 0};
-    if (poll(&wait, 1, 50) <= 0) continue;
+    if (poll(&wait, 1, 20) <= 0) continue;
     sockaddr_in address{};
     socklen_t length = sizeof(address);
     const ssize_t size =
         recvfrom(g.fd, in.data(), in.size(), 0, reinterpret_cast<sockaddr*>(&address), &length);
-    if (size < ssize_t(kHeader)) continue;
+    if (size <= 0) continue;
     const Place from{ntohl(address.sin_addr.s_addr), ntohs(address.sin_port)};
-    if (g.internet) {
-      using rex::system::online::Datagram;
-      const Datagram kind = rex::system::online::Classify(g.port, from.ip, from.port, in.data(), int(size));
-      if (kind == Datagram::kPunch) MarkHeard(from.ip, from.port);
-      if (kind != Datagram::kTitle) continue;
-    } else if (!Known(from)) {
-      continue;
-    }
-    const uint32_t kind = load_and_swap<uint32_t>(in.data());
-    if (kind == kHello && size >= ssize_t(kHeader + kTagBytes)) {
-      HearHello(in.data(), uint32_t(size), from);
-    } else if (kind == kGame && FromPeer(from)) {
-      Deliver(Peer()->ip, load_and_swap<uint16_t>(in.data() + 4), load_and_swap<uint16_t>(in.data() + 6),
-              in.data() + kHeader, uint32_t(size) - kHeader);
+    const seal::View data{in.data(), size_t(size)};
+    if (meeting) {
+      if (const auto plain = meeting->Take(from, data)) Hear(*plain);
+    } else if (from == g.other_copy) {
+      Hear(data);
     }
   }
+}
+
+void Run(std::optional<Meeting::Side> side, std::string code) {
+  rex::thread::set_current_thread_name("GTA Online peer");
+  if (side) Meet(*side, code);
+  Listen();
+  std::shared_ptr<Meeting> meeting;
+  {
+    std::lock_guard lock(g.mutex);
+    meeting = std::move(g.meeting);
+    g.other_copy.reset();
+    g.peer.reset();
+  }
+  meeting.reset();
+  close(g.fd);
+  g.fd = -1;
 }
 
 bool SocketsReady() {
@@ -309,24 +334,6 @@ bool Open(uint32_t ip, uint16_t port) {
   return false;
 }
 
-void StartInternet(const std::string& code) {
-  using rex::system::online::Role;
-  uint32_t host = 0;
-  g.makes_code = code == "host";
-  if (!g.makes_code) {
-    const auto read = rex::system::join_code::Read(code, &host);
-    if (read != rex::system::join_code::Result::kOk) {
-      REXSYS_WARN("[online] {}", rex::system::join_code::Describe(read));
-      return;
-    }
-  }
-  if (!Open(INADDR_ANY, kInternetPort)) return;
-  g.internet = true;
-  g.stop = false;
-  g.thread = std::thread(Listen);
-  rex::system::online::Start(g.makes_code ? Role::kHost : Role::kJoin, host);
-}
-
 }  // namespace
 
 namespace gtav::online {
@@ -351,34 +358,40 @@ Reach PeerReach(uint32_t ip) {
 bool PeerIsAnotherVersion() { return g.another_version; }
 
 void StartPeer() {
-  if (g.fd >= 0) return;
+  if (g.thread.joinable()) g.thread.join();
+  g.stop = false;
   g.another_version = false;
   const int port = REXCVAR_GET(gtav_peer_port), to = REXCVAR_GET(gtav_peer_to);
-  if (!port || !to) {
-    if (REXCVAR_GET(gtav_online_internet) && !REXCVAR_GET(gtav_online_code).empty())
-      StartInternet(REXCVAR_GET(gtav_online_code));
-    return;
+  const std::string wanted = REXCVAR_GET(gtav_online_code);
+  if (!wanted.empty()) {
+    const auto code = wanted == "host" ? room_code::Make() : room_code::Read(wanted);
+    if (!code || !Open(INADDR_ANY, port ? uint16_t(port) : kInternetPort)) return;
+    g.code = *code;
+    g.thread = std::thread(Run, wanted == "host" ? Meeting::Side::kHost : Meeting::Side::kGuest, *code);
+  } else if (port && to) {
+    if (!Open(INADDR_LOOPBACK, uint16_t(port))) return;
+    g.other_copy = Place{INADDR_LOOPBACK, uint16_t(to)};
+    REXSYS_INFO("[online] this copy: {}, {:016X}, 127.0.0.1:{}, the other on {}", Me().name, Me().xuid, port, to);
+    g.thread = std::thread(Run, std::nullopt, std::string());
   }
-  if (!Open(INADDR_LOOPBACK, uint16_t(port))) return;
-  AddPlace(INADDR_LOOPBACK, uint16_t(to));
-  REXSYS_INFO("[online] this copy: {}, {:016X}, 127.0.0.1:{}, the other on {}", Me().name, Me().xuid, port, to);
-  g.stop = false;
-  g.thread = std::thread(Listen);
 }
 
 void StopPeer() {
-  if (g.fd < 0) return;
-  if (g.internet) rex::system::online::Shutdown();
   g.stop = true;
-  g.thread.join();
-  close(g.fd);
-  g.fd = -1;
-  g.internet = false;
   std::lock_guard lock(g.mutex);
-  g.places.clear();
-  g.best.reset();
   g.peer.reset();
   g.hosts = false;
+  g.code.clear();
+}
+
+std::string RoomCode() {
+  std::lock_guard lock(g.mutex);
+  return g.meeting && g.meeting->Posted() && !g.meeting->Linked() ? room_code::Show(g.code) : std::string();
+}
+
+Trouble WhyNoFriend() {
+  std::lock_guard lock(g.mutex);
+  return g.meeting ? g.meeting->Why() : Trouble::kNone;
 }
 
 void PollJoin() {
@@ -409,18 +422,16 @@ bool SendGame(uint32_t to_ip, uint16_t from_port, uint16_t to_port, const uint8_
     Deliver(to_ip, from_port, to_port, data, size);
     return true;
   }
-  Place place;
   {
     std::lock_guard lock(g.mutex);
-    if (!g.peer || g.peer->ip != to_ip || !g.best || size > kLargest - kHeader) return false;
-    place = *g.best;
+    if (!g.peer || g.peer->ip != to_ip || size > GamePacket::kLargest) return false;
   }
-  std::array<uint8_t, kLargest> out;
-  store_and_swap<uint32_t>(out.data(), kGame);
+  std::array<uint8_t, kHeader + GamePacket::kLargest> out;
+  store_and_swap<uint32_t>(out.data(), GamePacket::kMark);
   store_and_swap<uint16_t>(out.data() + 4, from_port);
   store_and_swap<uint16_t>(out.data() + 6, to_port);
   std::memcpy(out.data() + kHeader, data, size);
-  SendTo(place, out.data(), kHeader + size);
+  Say(seal::View(out).first(kHeader + size));
   return true;
 }
 
@@ -442,67 +453,6 @@ void WaitArrival(uint64_t seen, Clock::time_point until) {
 
 }  // namespace gtav::online
 
-namespace rex::system::system_link {
-
-uint16_t HostPort(uint16_t) { return g.port; }
-
-uint16_t GuestPort(uint16_t) { return kGamePort; }
-
-bool LanAddress(uint32_t* ip, uint32_t* mask) {
-#if REX_PLATFORM_SWITCH
-  *ip = ntohl(uint32_t(gethostid()));
-  if (mask) *mask = 0xFFFFFF00;
-  return *ip && *ip != INADDR_LOOPBACK;
-#else
-  ifaddrs* all = nullptr;
-  if (getifaddrs(&all) != 0) return false;
-  *ip = 0;
-  for (const ifaddrs* i = all; i && !*ip; i = i->ifa_next) {
-    if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK))
-      continue;
-    *ip = ntohl(reinterpret_cast<const sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr);
-    if (mask) *mask = ntohl(reinterpret_cast<const sockaddr_in*>(i->ifa_netmask)->sin_addr.s_addr);
-  }
-  freeifaddrs(all);
-  return *ip != 0;
-#endif
-}
-
-int SendFromPort(uint16_t, uint32_t ip, uint16_t port, const uint8_t* data, uint32_t size) {
-  if (g.fd < 0) return -1;
-  SendTo({ip, port}, data, size);
-  return int(size);
-}
-
-void SeedInternetPeer(uint32_t ip, uint16_t, uint16_t port, uint64_t) { AddPlace(ip, port); }
-
-void NameConsoleLan(uint32_t, uint64_t, uint32_t lan_ip) { AddPlace(lan_ip, g.port); }
-
-bool HeardInternetPeer(uint32_t ip, uint16_t port, uint16_t* guest_port) {
-  *guest_port = kGamePort;
-  std::lock_guard lock(g.mutex);
-  return std::any_of(g.places.begin(), g.places.end(),
-                     [&](const Place& p) { return p.heard && p.ip == ip && p.port == port; });
-}
-
-void ForgetInternetPeers() {
-  std::lock_guard lock(g.mutex);
-  g.places.clear();
-  g.best.reset();
-  g.peer.reset();
-}
-
-int64_t OpenSideSocket(uint16_t, bool* bound) {
-  *bound = false;
-  return -1;
-}
-
-void CloseSideSocket(int64_t) {}
-
-void PumpSideSocket() {}
-
-}  // namespace rex::system::system_link
-
 namespace rex::system::xam {
 
 uint64_t OnlineXuid() { return gtav::online::Me().xuid; }
@@ -510,8 +460,7 @@ uint64_t OnlineXuid() { return gtav::online::Me().xuid; }
 std::string OnlineName() { return gtav::online::Me().name; }
 
 void HostSession(uint32_t flags, uint8_t* info, const uint8_t* key) {
-  std::random_device random;
-  for (int i = 0; i < 8; ++i) info[i] = uint8_t(random());
+  gtav::online::seal::Random({info, 8});
   info[0] = 0x80;
   std::memcpy(info + 8, gtav::online::Me().xnaddr.data(), gtav::online::kXnaddrBytes);
   std::memcpy(info + 8 + gtav::online::kXnaddrBytes, key, 16);

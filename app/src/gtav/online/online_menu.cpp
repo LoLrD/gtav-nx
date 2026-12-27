@@ -3,8 +3,7 @@
 #include "../gtav_cheats.h"
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
-#include "net/join_code.h"
-#include "net/online_link.h"
+#include "net/room_code.h"
 #include "online_peer.h"
 
 #include <rex/cvar.h>
@@ -39,9 +38,8 @@ constexpr uint32_t kFeedBegin = At(0x0C80038), kFeedText = At(0x0C808F8), kFeedE
 constexpr uint32_t kKeyboardShow = At(0x0C896C8), kKeyboardUpdate = At(0x0C89738), kKeyboardResult = At(0x0C89770);
 constexpr uint32_t kStartOnline = 2;
 constexpr uint32_t kKeyboardLetters = 0, kKeyboardDone = 1, kKeyboardOpen = 0;
-constexpr uint32_t kCodeLength = 9;
+constexpr uint32_t kCodeLength = gtav::online::room_code::kShownLength;
 constexpr int kRussian = 6, kChineseSimplified = 10, kChineseTraditional = 11;
-constexpr auto kFindFor = std::chrono::seconds(60);
 constexpr auto kSayCodeEvery = std::chrono::seconds(20);
 constexpr auto kStoryFor = std::chrono::seconds(5);
 constexpr auto kStartWithin = std::chrono::seconds(30);
@@ -74,6 +72,10 @@ constexpr Words kNobody = {"Your friend was not found. Is the game created?", "�
 constexpr Words kNotNow = {"Not now: finish the mission first", "Сейчас нельзя: сначала закончи миссию",
                            "现在不行：请先完成任务"};
 constexpr Words kNoNetwork = {"No internet connection", "Нет связи с интернетом", "没有网络连接"};
+constexpr Words kNoMeeting = {"The meeting place does not answer, try again later", "Место встречи не отвечает, попробуй позже",
+                              "会合服务器没有响应，请稍后再试"};
+constexpr Words kNoRoute = {"The routers do not let you through to each other", "Роутеры не пускают вас друг к другу напрямую",
+                            "路由器不允许你们直接连接"};
 constexpr Words kVersions = {"Different versions: update both games", "Версии разные: обновите обе игры",
                              "版本不同：请双方更新游戏"};
 
@@ -89,6 +91,7 @@ struct Menu {
   Step step = Step::kIdle;
   Clock::time_point since{}, story_since{}, code_said{};
   std::string friend_said;
+  const Words* problem_said = nullptr;
   bool moved = false;
   PPCFunc* feed_begin = nullptr;
   PPCFunc* feed_text = nullptr;
@@ -117,7 +120,7 @@ uint32_t Put(const PPCContext& ctx, uint8_t* base, uint32_t offset, std::string_
 }
 
 void Say(PPCContext& ctx, uint8_t* base, const std::string& text) {
-  REXLOG_INFO("[online] to the player: {}", text);
+  REXLOG_INFO("[online] to the player: {}", text.substr(0, text.find(": ")));
   Call(ctx, base, g.feed_begin, {Put(ctx, base, 400, "STRING")});
   Call(ctx, base, g.feed_text, {Put(ctx, base, 408, text)});
   Call(ctx, base, g.feed_end, {0, 1});
@@ -152,6 +155,7 @@ void Begin(PPCContext& ctx, uint8_t* base, const std::string& code) {
   g.step = Step::kWaiting;
   g.since = Clock::now();
   g.friend_said.clear();
+  g.problem_said = nullptr;
   Say(ctx, base, In(g.wish == Wish::kJoin ? kLooking : kStarting));
 }
 
@@ -175,8 +179,7 @@ void ReadKeyboard(PPCContext& ctx, uint8_t* base) {
   g.step = Step::kIdle;
   if (state != kKeyboardDone) return;
   const std::string code = reinterpret_cast<const char*>(base + Call(ctx, base, g.keyboard_result, {0}));
-  uint32_t host = 0;
-  if (rex::system::join_code::Read(code, &host) != rex::system::join_code::Result::kOk) return End(ctx, base, &kBadCode);
+  if (!gtav::online::room_code::Read(code)) return End(ctx, base, &kBadCode);
   Begin(ctx, base, code);
 }
 
@@ -187,21 +190,29 @@ void SayFriend(PPCContext& ctx, uint8_t* base) {
   Say(ctx, base, In(kFound) + peer->name);
 }
 
-void SayCode(PPCContext& ctx, uint8_t* base) {
-  const uint32_t ip = rex::system::online::PublicAddress();
-  const auto now = Clock::now();
-  if (!ip || !g.friend_said.empty() || now - g.code_said < kSayCodeEvery) return;
-  g.code_said = now;
-  Say(ctx, base, In(kCode) + rex::system::join_code::Make(ip));
+const Words* Problem() {
+  using gtav::online::Trouble;
+  if (gtav::online::PeerIsAnotherVersion()) return &kVersions;
+  switch (gtav::online::WhyNoFriend()) {
+    case Trouble::kNone: return nullptr;
+    case Trouble::kNoNetwork: return &kNoNetwork;
+    case Trouble::kNoMeeting: return &kNoMeeting;
+    case Trouble::kNobody: return &kNobody;
+    case Trouble::kNoRoute: return &kNoRoute;
+  }
+  return nullptr;
 }
 
-const Words* Trouble() {
-  using rex::system::online::Failure;
-  if (gtav::online::PeerIsAnotherVersion()) return &kVersions;
-  const auto report = rex::system::online::Current();
-  if (report.failure == Failure::kNoNetwork || report.failure == Failure::kNoPublicAddress) return &kNoNetwork;
-  if (g.wish == Wish::kJoin && Clock::now() - g.since > kFindFor) return &kNobody;
-  return nullptr;
+void SayCode(PPCContext& ctx, uint8_t* base) {
+  if (const Words* problem = Problem(); problem != g.problem_said) {
+    g.problem_said = problem;
+    if (problem) Say(ctx, base, In(*problem));
+  }
+  const std::string code = gtav::online::RoomCode();
+  const auto now = Clock::now();
+  if (code.empty() || now - g.code_said < kSayCodeEvery) return;
+  g.code_said = now;
+  Say(ctx, base, In(kCode) + code);
 }
 
 void StartOnline(uint8_t* base, bool on) {
@@ -275,8 +286,8 @@ void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
     case Step::kIdle: return;
     case Step::kKeyboard: return ReadKeyboard(ctx, base);
     case Step::kWaiting: {
-      if (g.wish != Wish::kAlone)
-        if (const Words* why = Trouble()) return End(ctx, base, why);
+      if (g.wish == Wish::kJoin)
+        if (const Words* why = Problem()) return End(ctx, base, why);
       SayFriend(ctx, base);
       const auto peer = Peer();
       if (facts.can_enter && (g.wish != Wish::kJoin || (peer && peer->hosts))) Enter(base);

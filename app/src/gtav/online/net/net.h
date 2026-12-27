@@ -1,6 +1,6 @@
 #pragma once
 // From mw3nx (https://github.com/dxmxlxtxxn/mw3nx, commit 1ed93750), GPL-3.0, whose Switch layer comes from
-// bo2-360-nx by AlvaroEPena (GPL-3.0). Taken unchanged.
+// bo2-360-nx by AlvaroEPena (GPL-3.0). Changed for GTA V: the namespace.
 // Socket helpers shared by internet play's two workers (online_link.cpp: UPnP and STUN; online_relay.cpp: the
 // matchmaking relay and hole punching). Plain BSD sockets on every platform (Winsock on Windows, libnx's on the
 // Switch).
@@ -33,7 +33,7 @@
 #endif
 #endif
 
-namespace rex::system::online::net {
+namespace gtav::online::net {
 
 using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::milliseconds;
@@ -143,4 +143,4 @@ inline uint32_t Resolve(const std::string& host) {
   return ip;
 }
 
-}  // namespace rex::system::online::net
+}  // namespace gtav::online::net

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "net/trouble.h"
+
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -28,6 +30,8 @@ const Player& Me();
 std::optional<Player> Peer();
 Reach PeerReach(uint32_t ip);
 bool PeerIsAnotherVersion();
+std::string RoomCode();
+Trouble WhyNoFriend();
 void NoteNet(const std::string& line);
 
 void StartPeer();
