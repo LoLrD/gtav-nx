@@ -43,11 +43,13 @@ bool RemoveTabs(std::string& text, std::string_view header, std::initializer_lis
   return true;
 }
 
-bool RemoveOnlineTabs(std::string& text) {
+bool RemoveOnlineTabs(std::string& text, bool online_tab) {
+  constexpr std::string_view kStoryHeader = "<MenuScreen>MENU_UNIQUE_ID_HEADER</MenuScreen>";
   constexpr std::string_view kStore = "<MenuUniqueId>MENU_UNIQUE_ID_STORE</MenuUniqueId>";
-  return RemoveTabs(text, "<MenuScreen>MENU_UNIQUE_ID_HEADER</MenuScreen>",
-                    {"<MenuUniqueId>MENU_UNIQUE_ID_MISSION_CREATOR</MenuUniqueId>",
-                     "<MenuUniqueId>MENU_UNIQUE_ID_FRIENDS</MenuUniqueId>", kStore}) &&
+  if (!online_tab &&
+      !RemoveTabs(text, kStoryHeader, {"<MenuUniqueId>MENU_UNIQUE_ID_MISSION_CREATOR</MenuUniqueId>"}))
+    return false;
+  return RemoveTabs(text, kStoryHeader, {"<MenuUniqueId>MENU_UNIQUE_ID_FRIENDS</MenuUniqueId>", kStore}) &&
          RemoveTabs(text, "<MenuScreen>MENU_UNIQUE_ID_HEADER_MULTIPLAYER</MenuScreen>",
                     {"<MenuUniqueId>MENU_UNIQUE_ID_FRIENDS_MP</MenuUniqueId>", kStore});
 }
@@ -166,7 +168,8 @@ int NearestStep(int count, double target, F step) {
 
 }  // namespace
 
-std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, bool swap_accept_cancel) {
+std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, bool online_tab,
+                                          bool swap_accept_cancel) {
   constexpr std::string_view kLanguagePref = "<MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>";
   constexpr std::string_view kFinal = " <Contexts>*NONE*,Final</Contexts>";
   constexpr std::string_view kFacebookPane = "<cTextId>PM_PANE_FB</cTextId>";
@@ -257,7 +260,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
       return {};
     }
   }
-  if (!RemoveOnlineTabs(text) || !KeepInStoryOnly(text) || !RemovePlayerOptions(text)) return {};
+  if (!RemoveOnlineTabs(text, online_tab) || !KeepInStoryOnly(text) || !RemovePlayerOptions(text)) return {};
   if (swap_accept_cancel) {
     constexpr std::string_view kPrefix = "<ButtonInput>BUTTON_";
     constexpr std::string_view kBtnA = "<ButtonInput>BUTTON_A</ButtonInput>";

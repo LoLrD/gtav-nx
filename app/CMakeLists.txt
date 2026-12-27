@@ -676,9 +676,10 @@ if(GTAV_ONLINE)
     set(GTAV_ONLINE_SOURCES src/gtav/online/online.cpp src/gtav/online/online_clock.cpp src/gtav/online/online_content.cpp src/gtav/online/online_host_trace.cpp
         src/gtav/online/online_journal.cpp src/gtav/online/online_log.cpp
         src/gtav/online/online_menu.cpp src/gtav/online/online_new_host.cpp src/gtav/online/online_same_game.cpp src/gtav/online/online_saves.cpp
-        src/gtav/online/online_stats.cpp src/gtav/online/online_test.cpp)
+        src/gtav/online/online_stats.cpp src/gtav/online/online_tab.cpp src/gtav/online/online_test.cpp)
     list(APPEND RENUT_SOURCES ${GTAV_ONLINE_SOURCES})
-    set_property(SOURCE src/main.cpp src/gtav/gtav_cheat_menu.cpp ${GTAV_ONLINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
+    set_property(SOURCE src/main.cpp src/gtav/gtav_cheat_menu.cpp src/gtav/menu/game_menu.cpp src/gtav/menu/online_rows.cpp
+                        ${GTAV_ONLINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
     set(GTAV_ONLINE_RUNTIME_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/meeting.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/room_wire.cpp"

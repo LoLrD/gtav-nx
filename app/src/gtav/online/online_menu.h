@@ -25,6 +25,9 @@ blur::GameMenuCommandHook MenuCommand(blur::GameMenuCommandHook command);
 void InstallMenu();
 void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts);
 
+void AskForCode();
+void ShowInvitation();
+void FollowGame();
 std::string Invite();
 bool JoinByCode(const std::string& code);
 

@@ -120,6 +120,11 @@ constexpr bool kGyroRows = true;
 #else
 constexpr bool kGyroRows = false;
 #endif
+#if GTAV_ONLINE
+constexpr bool kOnlineTab = true;
+#else
+constexpr bool kOnlineTab = false;
+#endif
 
 struct Label {
   uint32_t hash;
@@ -132,7 +137,7 @@ consteval Label MakeLabel(std::string_view name, const char* english, const char
 
 consteval Label MakeLabel(std::string_view name, const char* same) { return {Joaat(name, true), Words(same)}; }
 
-constexpr std::array<Label, 63> kLabels = {{
+constexpr std::array<Label, 64> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика", "圖像"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)", "解析度（重新啟動後生效）"),
     MakeLabel("GTAVNX_RES_0", "768x432"),
@@ -192,6 +197,7 @@ constexpr std::array<Label, 63> kLabels = {{
     MakeLabel("GTAVNX_PLATE_BAD", "This cannot be on a plate: only the letters A-Z, digits and spaces",
               "Такого на номере быть не может: только латинские буквы A-Z, цифры и пробел",
               "車牌不能使用這些字元：只能使用A-Z、0-9和空格"),
+    MakeLabel("GTAVNX_WINDOW", " "),
     MakeLabel("PM_FRESES", "Join by Code", "Войти по коду", "輸入代碼加入"),
     MakeLabel("PM_INF_FRST", "Join by Code", "Войти по коду", "輸入代碼加入"),
     MakeLabel("PM_INF_FRSB", "Enter the code your friend gave you to join their session.",
@@ -217,6 +223,8 @@ constexpr size_t LabelIndex(std::string_view name) {
 constexpr size_t kPlateLabel = LabelIndex("GTAVNX_PLATE");
 constexpr size_t kNoPlateLabel = LabelIndex("GTAVNX_PLATE_NONE");
 constexpr uint32_t kPlateLabelSize = 128;
+constexpr size_t kWindowLabel = LabelIndex("GTAVNX_WINDOW");
+constexpr uint32_t kWindowTextSize = 1024;
 
 struct ValueLabel {
   size_t row;
@@ -261,6 +269,7 @@ constexpr uint32_t kSentinelValue = 0x5A5A;
 std::mutex g_labels_mutex;
 std::array<std::array<uint32_t, 3>, kLabels.size()> g_label_guest{};
 uint32_t g_plate_guest = 0;
+uint32_t g_window_guest = 0;
 std::array<uint32_t, kDockedResolutionLabels.size()> g_docked_label_guest{};
 
 uint32_t Be32(const uint8_t* p) {
@@ -369,6 +378,7 @@ uint32_t GuestLabel(uint8_t* base, size_t index) {
   const uint32_t language = Be32(base + kPreferences + 4 * kPrefLanguage);
   std::lock_guard lock(g_labels_mutex);
   if (index == kPlateLabel) return PlateLabel(language);
+  if (index == kWindowLabel && g_window_guest) return g_window_guest;
   const size_t docked = index - kFirstResolutionLabel;
   if (docked < kDockedResolutionLabels.size() && banjo::renut_gpu::ConsoleModeDocked())
     return GuestText(g_docked_label_guest[docked], kDockedResolutionLabels[docked]);
@@ -518,7 +528,7 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
     REXLOG_WARN("[menu] pausemenu.xml not read from {}: the game's pause menu is left as it is", source);
     return;
   }
-  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows, SwapAcceptCancel());
+  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows, kOnlineTab, SwapAcceptCancel());
   if (!patched) {
     REXLOG_WARN("[menu] pausemenu.xml from {} is not the expected one: the game's pause menu is left as it is", source);
     return;
@@ -585,6 +595,18 @@ void ShowScreen(PPCContext& ctx, uint8_t* base, uint32_t screen) {
 
 void ShowStoryScreen(PPCContext& ctx, uint8_t* base) {
   if (PauseMenuOpen(base)) ShowScreen(ctx, base, kStoryScreen);
+}
+
+int LanguageRow(const uint8_t* base) {
+  const uint32_t language = Be32(base + kPreferences + 4 * kPrefLanguage);
+  return language == kLanguageRussian ? kRussianRow : language == kLanguageChinese ? kTraditionalChineseRow : 0;
+}
+
+void SetWindowText(const std::string& text) {
+  std::lock_guard lock(g_labels_mutex);
+  auto* memory = REX_KERNEL_MEMORY();
+  if (!g_window_guest) g_window_guest = memory->SystemHeapAlloc(kWindowTextSize);
+  std::memcpy(memory->TranslateVirtual<char*>(g_window_guest), text.c_str(), text.size() + 1);
 }
 
 bool PauseMenuOpen(const uint8_t* base) { return base[kPauseFlags[0]] || base[kPauseFlags[1]]; }

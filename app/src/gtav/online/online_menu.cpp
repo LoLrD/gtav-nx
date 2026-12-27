@@ -4,9 +4,11 @@
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
 #include "../gtav_words.h"
+#include "../menu/game_menu.h"
 #include "net/room_code.h"
 #include "online_peer.h"
 #include "online_saves.h"
+#include "online_tab.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -40,6 +42,7 @@ using Setting = blur::GameMenuDialog::Setting;
 constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 
 constexpr uint32_t kFeedBegin = At(0x0C80038), kFeedText = At(0x0C808F8), kFeedEnd = At(0x0C80458);
+constexpr uint32_t kPauseMenu = At(0x0C835D8);
 constexpr uint32_t kKeyboardShow = At(0x0C896C8), kKeyboardUpdate = At(0x0C89738), kKeyboardResult = At(0x0C89770);
 constexpr uint32_t kStartOnline = 2;
 constexpr uint32_t kKeyboardLetters = 0, kKeyboardDone = 1, kKeyboardOpen = 0;
@@ -50,6 +53,8 @@ constexpr auto kStartWithin = std::chrono::seconds(30), kAnswerWithin = std::chr
 constexpr auto kAloneFor = std::chrono::seconds(5);
 constexpr int32_t kNotStarted = 0, kOver = 66;
 constexpr std::string_view kPrefix = "online ";
+constexpr const char* kJoinTitle = "PM_FRESES";
+constexpr const char* kInviteTitle = "PM_CRESES";
 
 constexpr Words kRow = {"GTA Online", "Сетевая игра", "网络游戏"};
 constexpr Words kAlone = {"Play alone", "Играть одному", "单人游玩"};
@@ -63,6 +68,12 @@ constexpr Words kHelp = {
     "不使用发行商服务器的 GTA Online：角色保存在本机，最多四名玩家；最好由使用家庭网络的人创建游戏；可从游戏的暂停菜单退出"};
 constexpr Words kStarting = {"GTA Online is starting", "Запускаю сетевую игру", "正在启动网络游戏"};
 constexpr Words kCode = {"Game code: ", "Код игры: ", "游戏代码："};
+constexpr Words kTellCode = {
+    "~n~Give it to your friend. They need to choose Online, then Join by Code.~n~While your game is open to a friend, "
+    "they and the public servers see the address of your console.",
+    "~n~Назовите его другу. Ему нужно выбрать «Сеть», «Войти по коду».~n~Пока игра открыта для друга, он и общие "
+    "серверы видят адрес вашей консоли.",
+    "~n~請將代碼告訴好友。對方需選擇「線上」，再選擇「輸入代碼加入」。~n~遊戲對好友開放期間，對方與公用伺服器會看到您主機的位址。"};
 constexpr Words kLooking = {"Looking for your friend", "Ищу друга", "正在寻找好友"};
 constexpr Words kFound = {"Your friend is here: ", "Друг на связи: ", "好友已连接："};
 constexpr Words kLost = {"Lost touch, waiting: ", "Связь пропала, жду: ", "失去联系，正在等待："};
@@ -107,6 +118,7 @@ struct Menu {
   PPCFunc* feed_begin = nullptr;
   PPCFunc* feed_text = nullptr;
   PPCFunc* feed_end = nullptr;
+  PPCFunc* pause_menu = nullptr;
   PPCFunc* keyboard_show = nullptr;
   PPCFunc* keyboard_update = nullptr;
   PPCFunc* keyboard_result = nullptr;
@@ -114,7 +126,7 @@ struct Menu {
 
 Menu g;
 
-const char* In(const Words& words) { return gtav::In(g.language, words); }
+const char* Shown(const Words& words) { return gtav::In(g.language, words); }
 
 uint32_t Put(const PPCContext& ctx, uint8_t* base, uint32_t offset, std::string_view text) {
   const uint32_t at = ((ctx.r1.u32 - 512) & ~15u) + offset;
@@ -132,17 +144,16 @@ void Say(PPCContext& ctx, uint8_t* base, const std::string& text) {
 
 void Rows(std::vector<Setting>& rows, int language, const std::string& file) {
   g.rows(rows, language, file);
-  g.language = language;
   Setting row;
-  row.label = In(kRow);
+  row.label = gtav::In(language, kRow);
   row.key = "gtav_online_menu";
-  row.help = In(kHelp);
+  row.help = gtav::In(language, kHelp);
   row.action = true;
   row.always_in_file = false;
-  row.choices.push_back({In(kAlone), "online alone", "", true});
+  row.choices.push_back({gtav::In(language, kAlone), "online alone", "", true});
   if (REXCVAR_GET(gtav_online_internet)) {
-    row.choices.push_back({In(kCreate), "online create", "", true});
-    row.choices.push_back({In(kJoin), "online join", "", true});
+    row.choices.push_back({gtav::In(language, kCreate), "online create", "", true});
+    row.choices.push_back({gtav::In(language, kJoin), "online join", "", true});
   }
   rows.insert(rows.begin(), std::move(row));
 }
@@ -161,11 +172,11 @@ void Begin(PPCContext& ctx, uint8_t* base, const std::string& code) {
   g.since = Clock::now();
   g.friends_said.clear();
   g.problem_said = nullptr;
-  Say(ctx, base, In(g.wish == Wish::kJoin ? kLooking : kStarting));
+  Say(ctx, base, Shown(g.wish == Wish::kJoin ? kLooking : kStarting));
 }
 
 void End(PPCContext& ctx, uint8_t* base, const Words* why) {
-  if (why) Say(ctx, base, In(*why));
+  if (why) Say(ctx, base, Shown(*why));
   REXCVAR_SET(gtav_online, false);
   REXCVAR_SET(gtav_online_code, std::string());
   g.step = Step::kIdle;
@@ -173,7 +184,7 @@ void End(PPCContext& ctx, uint8_t* base, const Words* why) {
 
 void GiveUp(PPCContext& ctx, uint8_t* base, const Words* why) {
   if (!g.inside) return End(ctx, base, why);
-  Say(ctx, base, In(*why));
+  Say(ctx, base, Shown(*why));
   gtav::online::CloseRoom();
   g.wish = Wish::kAlone;
   g.step = Step::kPlaying;
@@ -186,13 +197,13 @@ void LookForFriend(PPCContext& ctx, uint8_t* base, const std::string& code, bool
   g.friends_said.clear();
   if (!gtav::online::JoinFriend(code)) return GiveUp(ctx, base, &kNoNetwork);
   g.step = Step::kWaiting;
-  Say(ctx, base, In(kLooking));
+  Say(ctx, base, Shown(kLooking));
 }
 
 void OpenKeyboard(PPCContext& ctx, uint8_t* base) {
-  const uint32_t empty = Put(ctx, base, 400, "");
+  const uint32_t empty = Put(ctx, base, 400, ""), title = Put(ctx, base, 408, kJoinTitle);
   Call(ctx, base, g.keyboard_show,
-       {kKeyboardLetters, empty, empty, empty, empty, empty, empty, kCodeLength});
+       {kKeyboardLetters, title, empty, empty, empty, empty, empty, kCodeLength});
   g.step = Step::kKeyboard;
 }
 
@@ -202,7 +213,10 @@ void ReadKeyboard(PPCContext& ctx, uint8_t* base, bool inside) {
   g.step = inside ? Step::kPlaying : Step::kIdle;
   if (state != kKeyboardDone) return;
   const std::string code = reinterpret_cast<const char*>(base + Call(ctx, base, g.keyboard_result, {0}));
-  if (!gtav::online::room_code::Read(code)) return Say(ctx, base, In(kBadCode));
+  const bool paused = gtav::menu::PauseMenuOpen(base);
+  if (!gtav::online::room_code::Read(code))
+    return paused ? gtav::online::ShowWindow(kJoinTitle, Shown(kBadCode)) : Say(ctx, base, Shown(kBadCode));
+  if (paused) Call(ctx, base, g.pause_menu, {0});
   LookForFriend(ctx, base, code, inside);
 }
 
@@ -213,7 +227,7 @@ bool InTouch(const gtav::online::Player& peer) {
 void SayFriends(PPCContext& ctx, uint8_t* base) {
   for (const auto& player : gtav::online::Players()) {
     if (InTouch(player) == g.friends_said.contains(player.name)) continue;
-    Say(ctx, base, In(InTouch(player) ? kFound : kLost) + player.name);
+    Say(ctx, base, Shown(InTouch(player) ? kFound : kLost) + player.name);
     if (!g.friends_said.erase(player.name)) g.friends_said.insert(player.name);
   }
 }
@@ -236,13 +250,13 @@ const Words* Problem() {
 void SayCode(PPCContext& ctx, uint8_t* base) {
   if (const Words* problem = Problem(); problem != g.problem_said) {
     g.problem_said = problem;
-    if (problem) Say(ctx, base, In(*problem));
+    if (problem) Say(ctx, base, Shown(*problem));
   }
   const std::string code = gtav::online::RoomCode();
   const auto now = Clock::now();
   if (code.empty() || now - g.code_said < (g.friends_said.empty() ? kSayCodeEvery : kSayCodeSeldom)) return;
   g.code_said = now;
-  Say(ctx, base, In(kCode) + code);
+  Say(ctx, base, Shown(kCode) + code);
 }
 
 void StartOnline(uint8_t* base, bool on) {
@@ -270,7 +284,7 @@ void FollowHost(const Facts& facts) {
 void Enter(PPCContext& ctx, uint8_t* base, const Facts& facts) {
   g.joined = {};
   const bool newcomer = g.wish == Wish::kJoin && !gtav::online::HasCharacter();
-  if (newcomer) Say(ctx, base, In(kNewcomer));
+  if (newcomer) Say(ctx, base, Shown(kNewcomer));
   if (g.wish == Wish::kJoin && !newcomer)
     Join(*gtav::online::RoomHost());
   else
@@ -321,9 +335,30 @@ void InstallMenu() {
   g.feed_begin = Native(kFeedBegin);
   g.feed_text = Native(kFeedText);
   g.feed_end = Native(kFeedEnd);
+  g.pause_menu = Native(kPauseMenu);
   g.keyboard_show = Native(kKeyboardShow);
   g.keyboard_update = Native(kKeyboardUpdate);
   g.keyboard_result = Native(kKeyboardResult);
+  InstallTab();
+}
+
+void AskForCode() { g.asked = Wish::kJoin; }
+
+void ShowInvitation() {
+  const std::string code = Invite();
+  if (!code.empty()) return ShowWindow(kInviteTitle, Shown(kCode) + code + Shown(kTellCode));
+  const Words* problem = Problem();
+  ShowWindow(kInviteTitle, Shown(problem ? *problem : kNoNetwork));
+}
+
+void FollowGame() {
+  if (g.step != Step::kIdle) return;
+  REXCVAR_SET(gtav_online, true);
+  g.wish = Wish::kAlone;
+  g.step = Step::kEntering;
+  g.inside = false;
+  g.moved = true;
+  g.story_since = Clock::now();
 }
 
 std::string Invite() {
@@ -343,10 +378,12 @@ bool JoinByCode(const std::string& code) {
 }
 
 void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
+  g.language = menu::LanguageRow(base);
+  TickTab(ctx, base, facts.on);
   if (const std::string code = std::exchange(g.code, {}); !code.empty()) return LookForFriend(ctx, base, code, facts.on);
   const Wish asked = g.asked.exchange(Wish::kNone);
   if (facts.freemode && asked == Wish::kCreate) {
-    if (const std::string code = Invite(); !code.empty()) Say(ctx, base, In(kCode) + code);
+    if (const std::string code = Invite(); !code.empty()) Say(ctx, base, Shown(kCode) + code);
   } else if (facts.freemode && asked == Wish::kJoin) {
     return OpenKeyboard(ctx, base);
   } else if (asked != Wish::kNone && g.step == Step::kIdle && !facts.on) {

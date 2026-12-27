@@ -17,8 +17,12 @@ namespace {
 
 constexpr uint32_t kScript = gtav::script::Joaat("pausemenu_multiplayer");
 constexpr uint32_t kCodeLength = 0x54745;
+#if GTAV_ONLINE
+constexpr uint32_t kWheelScript = gtav::script::Joaat("selector");
+constexpr uint32_t kWheelCodeLength = 0x58246;
+#endif
 constexpr uint8_t kNothing = 0x00, kGreater = 0x0A, kNative = 0x2C, kLeave = 0x2E, kLocal = 0x38, kStatic = 0x50,
-                  kJump = 0x55, kJumpIfNot = 0x56, kSwitch = 0x62, kMinusOne = 0x6D, kZero = 0x6E;
+                  kJump = 0x55, kJumpIfNot = 0x56, kCall = 0x5D, kSwitch = 0x62, kMinusOne = 0x6D, kZero = 0x6E;
 constexpr uint8_t kJobs = 0, kPlaylists = 3, kPlayers = 4, kOtherCharacter = 11, kOptions = 12, kLeaveOnline = 14,
                   kChooseCharacter = 15, kPlay = 16;
 
@@ -52,7 +56,7 @@ ScriptEdit Skip(uint32_t from, std::vector<uint8_t> was, uint32_t to) {
 }
 
 ScriptEdit TellPort(uint32_t from, uint32_t row) {
-  return {from, {0x25, 8, 0x5D, 0x03, 0x20, 0xF7}, {Number(row), kNative, 4, 0, 0xCF, kNothing}};
+  return {from, {0x25, 8, kCall, 0x03, 0x20, 0xF7}, {Number(row), kNative, 4, 0, 0xCF, kNothing}};
 }
 
 ScriptEdit Fixed(uint32_t from, uint32_t value) { return {from, {kLocal, 2}, {Number(value), kNothing}}; }
@@ -105,6 +109,11 @@ void TidyOnlineRows(uint8_t* base, uint32_t program) {
   static const std::vector<ScriptEdit> edits = Edits();
   if (EditScript(base, program, kScript, kCodeLength, edits))
     REXLOG_INFO("[menu] the Online tab lists only what works without the publisher's servers");
+#if GTAV_ONLINE
+  static const std::vector<ScriptEdit> wheel = {{360200, {kCall, 0x05, 0x81, 0xE4}, {Number(1), 0, 0, 0}}};
+  if (EditScript(base, program, kWheelScript, kWheelCodeLength, wheel))
+    REXLOG_INFO("[menu] the wheel's Online slot waits for no server");
+#endif
 }
 
 }  // namespace gtav::menu
