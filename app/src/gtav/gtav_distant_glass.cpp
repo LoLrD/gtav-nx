@@ -1,0 +1,84 @@
+#include "gtav_distant_glass.h"
+
+#include "gtav_cutscene.h"
+#include "gtav_script_call.h"
+
+#include <rex/cvar.h>
+#include <rex/hook.h>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+
+REXCVAR_DEFINE_BOOL(gtav_distant_glass_no_depth, false, "GTAV",
+                    "While a house's distant model fades over the near one, its panes do not write depth: they stand a "
+                    "little in front of the real windows and are drawn first, so the reflections of a whole facade "
+                    "vanished in one frame and came back later. Uses the game's own state for glass without depth. "
+                    "Nothing changes for a model that is not fading and in a cutscene. false: as in the game");
+
+REX_EXTERN(__imp__sub_82723CE0);
+REX_EXTERN(sub_832B9230);
+
+namespace gtav {
+namespace {
+
+using script::Load32;
+
+constexpr uint32_t kContentsEntities = 8, kContentsCount = 12;
+constexpr uint32_t kArchetype = 16, kLevelFlags = 59, kLevelShift = 5, kModelIndex = 78;
+constexpr uint32_t kNear = 0, kNearWithoutDistant = 5;
+constexpr uint32_t kDrawModelIndex = 36, kDrawAlpha = 38, kOpaque = 255;
+constexpr uint32_t kBucket = 0x83E38D58u, kGlassBucket = 1;
+constexpr uint32_t kListOfThread = 344, kListKind = 8, kListWithoutStates = 12;
+constexpr uint32_t kDepthWritten = 0x83B76760u, kDepthNotWritten = 0x83B76764u, kStencilRef = 0x83B767ACu;
+
+std::array<std::atomic<uint64_t>, 1024> g_distant{};
+
+uint32_t Load16(const uint8_t* base, uint32_t a) { return uint32_t(base[a]) << 8 | base[a + 1]; }
+
+bool Distant(uint32_t model) { return g_distant[model / 64].load(std::memory_order_relaxed) >> model % 64 & 1; }
+
+bool ListSetsStates(const PPCContext& ctx, const uint8_t* base) {
+  const uint32_t list = Load32(base, Load32(base, ctx.r13.u32) + kListOfThread);
+  return !list || Load32(base, list + kListKind) != kListWithoutStates;
+}
+
+bool FadingDistantGlass(const PPCContext& ctx, const uint8_t* base) {
+  return Load32(base, kBucket) == kGlassBucket && base[ctx.r3.u32 + kDrawAlpha] < kOpaque &&
+         Distant(Load16(base, ctx.r3.u32 + kDrawModelIndex)) && REXCVAR_GET(gtav_distant_glass_no_depth) &&
+         ListSetsStates(ctx, base) && !CutscenePlaying(base);
+}
+
+void BindDepthState(PPCContext& ctx, uint8_t* base, uint32_t state) {
+  ctx.r3.u64 = Load32(base, state);
+  ctx.r4.u64 = Load32(base, kStencilRef);
+  sub_832B9230(ctx, base);
+}
+
+}  // namespace
+
+void NoteDistantModels(const uint8_t* base, uint32_t contents) {
+  const uint32_t entities = Load32(base, contents + kContentsEntities), count = Load32(base, contents + kContentsCount);
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t entity = Load32(base, entities + 4 * i);
+    if (!entity) continue;
+    const uint32_t model = Load16(base, Load32(base, entity + kArchetype) + kModelIndex);
+    const uint32_t level = base[entity + kLevelFlags] >> kLevelShift;
+    const uint64_t bit = uint64_t(1) << model % 64;
+    if (level != kNear && level != kNearWithoutDistant)
+      g_distant[model / 64].fetch_or(bit, std::memory_order_relaxed);
+    else
+      g_distant[model / 64].fetch_and(~bit, std::memory_order_relaxed);
+  }
+}
+
+}  // namespace gtav
+
+REX_HOOK_RAW(sub_82723CE0) {
+  if (!gtav::FadingDistantGlass(ctx, base)) return __imp__sub_82723CE0(ctx, base);
+  const auto draw = ctx.r3;
+  gtav::BindDepthState(ctx, base, gtav::kDepthNotWritten);
+  ctx.r3 = draw;
+  __imp__sub_82723CE0(ctx, base);
+  gtav::BindDepthState(ctx, base, gtav::kDepthWritten);
+}
