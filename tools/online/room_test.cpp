@@ -2,6 +2,7 @@
 #include "meeting.h"
 #include "mqtt.h"
 #include "net.h"
+#include "online_time.h"
 #include "room_code.h"
 #include "room_wire.h"
 #include "router_port.h"
@@ -975,10 +976,32 @@ void TestRouterPort() {
 
 }  // namespace
 
+namespace {
+
+void TestOnlineTime() {
+  using namespace gtav::online::online_time;
+  constexpr uint64_t kCircle = 46'080'000, kToday = 1'798'400'000'000, kFar = 303 * 24 * kHour;
+  Check(Continued({}, kToday) == kToday, "the first time in the network: the console's own clock");
+  Check(Continued({kToday - kFar, kToday}, kToday - kFar + kHour) == kToday + kHour, "a clock that is behind keeps what the friends had");
+  Check(Continued({kToday - kFar, kToday}, kToday + kHour) == kToday + kHour, "a clock that was put right is believed");
+  Check(Continued({kToday, kToday}, kToday - kFar) == kToday, "a clock that went back does not take the time back");
+  Check(WithHost(kToday - kFar, kToday) == kToday, "a guest who is behind goes to the host's time");
+  Check(WithHost(kToday + kHour, kToday) == kToday, "a guest who is a little ahead steps back");
+  Check(WithHost(kToday + kFar, kToday) == kToday + kFar, "a guest who is far ahead waits for the host");
+  Check(WithHost(kToday + 1000, kToday) == kToday + 1000 && WithHost(kToday, kLatest + 1) == kToday, "a second and a wild clock change nothing");
+  const uint64_t up = WithFriends(kToday, kToday + kFar, kCircle);
+  Check(up >= kToday + kFar && up < kToday + kFar + kCircle && (up - kToday) % kCircle == 0, "the host goes over the latest friend, the sky stays");
+  Check(WithFriends(kToday, kToday + kHour, kCircle) == kToday && WithFriends(kToday, kLatest + 1, kCircle) == kToday, "the host stays when a friend is a little ahead or wild");
+  Check(WithHost(kToday + kFar, up) == up && WithFriends(up, up, kCircle) == up, "and then they agree");
+}
+
+}  // namespace
+
 int main() {
   signal(SIGPIPE, SIG_IGN);
   LongWait wait;
   TestSeal();
+  TestOnlineTime();
   TestCode();
   TestRandom();
   TestPost();

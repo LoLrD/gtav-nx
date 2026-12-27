@@ -88,7 +88,7 @@ constexpr uint32_t kHelloClock = kHelloFiles + kGameFileNumbers * 4, kHelloBytes
 constexpr uint32_t kLargest = 2048;
 constexpr uint32_t kXnaddrIdentity = 16;
 constexpr auto kHelloEvery = std::chrono::milliseconds(500);
-constexpr auto kLostAfter = std::chrono::seconds(10), kForgottenAfter = std::chrono::seconds(120);
+constexpr auto kQuietAfter = std::chrono::seconds(2), kLostAfter = std::chrono::seconds(10), kForgottenAfter = std::chrono::seconds(120);
 constexpr uint64_t kOnlineXuid = 0x0009000000000000;
 constexpr uint32_t kOnlineNet = 10u << 24;
 constexpr uint32_t kInviteAccepted = 0x02000002;
@@ -244,6 +244,7 @@ void HearHello(const Member& from, seal::View in) {
     return NoteNet("a greeting with wrong names");
   std::lock_guard lock(g.mutex);
   if (g.stop) return;
+  peer.direct = !g.meeting || g.meeting->Direct(from);
   const auto now = Clock::now();
   std::erase_if(g.players, [&](const auto& it) {
     return it.first != from && (now - it.second.heard > kForgottenAfter || (it.second.player.ip == peer.ip && now - it.second.heard > kLostAfter));
@@ -458,6 +459,13 @@ Reach PeerReach(uint32_t ip) {
   return Clock::now() - at->second.heard < kLostAfter ? Reach::kHeard : Reach::kLost;
 }
 
+bool HostIsQuiet() {
+  std::lock_guard lock(g.mutex);
+  const auto host = g.meeting && !g.meeting->Hosting() ? g.meeting->RoomHost() : std::nullopt;
+  const auto at = host ? g.players.find(*host) : g.players.end();
+  return at == g.players.end() || Clock::now() - at->second.heard > kQuietAfter;
+}
+
 bool PeerIsAnotherVersion() { return Clock::now() - g.another_version.load() < kLostAfter; }
 
 void ShareFiles(const GameFiles& files) {
@@ -477,6 +485,15 @@ std::optional<uint64_t> HostClock() {
   const auto at = host ? g.players.find(*host) : g.players.end();
   if (at == g.players.end() || !at->second.player.clock || Clock::now() - at->second.heard > kLostAfter) return std::nullopt;
   return at->second.player.clock + SinceStart();
+}
+
+std::optional<uint64_t> LatestClock() {
+  std::lock_guard lock(g.mutex);
+  if (!g.meeting || !g.meeting->Hosting()) return std::nullopt;
+  std::optional<uint64_t> latest;
+  for (const auto& [member, known] : g.players)
+    if (known.player.clock && Clock::now() - known.heard < kLostAfter) latest = std::max(latest.value_or(0), known.player.clock + SinceStart());
+  return latest;
 }
 
 void StartPeer() {

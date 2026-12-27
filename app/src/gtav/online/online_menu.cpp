@@ -77,6 +77,9 @@ constexpr Words kTellCode = {
 constexpr Words kLooking = {"Looking for your friend", "Ищу друга", "正在尋找好友"};
 constexpr Words kFound = {"Your friend is here: ", "Друг на связи: ", "好友已連線："};
 constexpr Words kLost = {"Lost touch, waiting: ", "Связь пропала, жду: ", "失去連線，正在等待："};
+constexpr Words kLostWithHost = {"The host has left, and only the host could connect you with ",
+                                 "Хозяин ушёл, а вы слышали друг друга только через него: ",
+                                 "主機已離開，你們只能透過主機連線："};
 constexpr Words kNewcomer = {"Create your character first, then you will join your friend",
                              "Сначала создайте персонажа, потом вы попадёте к другу", "請先建立角色，然後加入好友"};
 constexpr Words kBadCode = {"This code does not fit. Check it and enter it again",
@@ -227,7 +230,8 @@ bool InTouch(const gtav::online::Player& peer) {
 void SayFriends(PPCContext& ctx, uint8_t* base) {
   for (const auto& player : gtav::online::Players()) {
     if (InTouch(player) == g.friends_said.contains(player.name)) continue;
-    Say(ctx, base, Shown(InTouch(player) ? kFound : kLost) + player.name);
+    const Words& lost = !player.direct && gtav::online::HostIsQuiet() ? kLostWithHost : kLost;
+    Say(ctx, base, Shown(InTouch(player) ? kFound : lost) + player.name);
     if (!g.friends_said.erase(player.name)) g.friends_said.insert(player.name);
   }
 }
