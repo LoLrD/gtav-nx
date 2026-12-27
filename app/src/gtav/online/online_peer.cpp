@@ -70,6 +70,7 @@ REXCVAR_DEFINE_INT32(gtav_online_test_delay, 0, "GTAV",
                      "Test hook: packets to the friend leave this many ms late, and up to half as much again at random");
 REXCVAR_DEFINE_INT32(gtav_online_test_block, 0, "GTAV",
                      "Test hook: packets to this UDP port go nowhere, as if the routers did not let them through; 0 = none");
+REXCVAR_DEFINE_BOOL(gtav_online_test_files, false, "GTAV", "Test hook: this copy tells the others that its game files are not like theirs");
 REXCVAR_DEFINE_STRING(gtav_online_name, "", "GTAV", "The player's name in GTA Online; empty = the profile's name");
 
 namespace {
@@ -462,6 +463,7 @@ bool PeerIsAnotherVersion() { return Clock::now() - g.another_version.load() < k
 void ShareFiles(const GameFiles& files) {
   std::lock_guard lock(g.mutex);
   g.files = files;
+  g.files[0] += REXCVAR_GET(gtav_online_test_files);
 }
 
 void ShareClock(uint64_t now_ms) {
