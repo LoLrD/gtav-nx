@@ -18,7 +18,7 @@ namespace {
 constexpr uint32_t kScript = gtav::script::Joaat("pausemenu_multiplayer");
 constexpr uint32_t kCodeLength = 0x54745;
 constexpr uint8_t kNothing = 0x00, kGreater = 0x0A, kNative = 0x2C, kLeave = 0x2E, kLocal = 0x38, kStatic = 0x50,
-                  kJump = 0x55, kJumpIfNot = 0x56, kSwitch = 0x62, kZero = 0x6E;
+                  kJump = 0x55, kJumpIfNot = 0x56, kSwitch = 0x62, kMinusOne = 0x6D, kZero = 0x6E;
 constexpr uint8_t kJobs = 0, kPlaylists = 3, kPlayers = 4, kOtherCharacter = 11, kOptions = 12, kLeaveOnline = 14,
                   kChooseCharacter = 15, kPlay = 16;
 
@@ -57,6 +57,10 @@ ScriptEdit TellPort(uint32_t from, uint32_t row) {
 
 ScriptEdit Fixed(uint32_t from, uint32_t value) { return {from, {kLocal, 2}, {Number(value), kNothing}}; }
 
+ScriptEdit Renumber(uint32_t from, uint32_t was, uint8_t place, uint32_t now) {
+  return {from, {Number(was), 0x3C, place}, {Number(now)}};
+}
+
 std::vector<ScriptEdit> Edits() {
   return {
       {217668, {kJumpIfNot, 0x00, 0x41, kLocal, 0, kSwitch, 6}, RowFilter()},
@@ -78,6 +82,19 @@ std::vector<ScriptEdit> Edits() {
       Skip(210358, {kZero, 0x3B, 0xB3}, 210381),
       Skip(210407, {kZero, 0x3B, 0xB4}, 210505),
       Skip(210448, {kZero, 0x3B, 0xB4}, 210505),
+      Renumber(204620, 0, 0xB3, 3),
+      Renumber(204629, 3, 0xB1, 0),
+      Skip(210127, {kZero, 0x3B, 0xAD}, 210175),
+      {16823, {kLocal, 2, 0x3C, 0xAD, kLocal, 2, 0x3D, 1, 0x39, 2}, {kMinusOne, 0x3C, 0xAD, 0, 0, 0, 0, 0, 0, 0}},
+      Skip(211698, {kZero, 0x3B, 0xC6}, 211770),
+      Skip(211898, {kZero, 0x3B, 0xCA}, 211918),
+      Renumber(231, 2, 0xC6, 6),
+      Renumber(234, 3, 0xC7, 7),
+      Renumber(237, 4, 0xC8, 2),
+      Renumber(240, 5, 0xC9, 3),
+      {243, {Number(6), 0x3C, 0xCA}, {kMinusOne}},
+      Renumber(246, 7, 0xCB, 4),
+      {249, {0x25, 8, 0x3C, 0xCC}, {Number(5), kNothing}},
   };
 }
 
