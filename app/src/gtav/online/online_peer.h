@@ -22,7 +22,7 @@ struct Player {
   uint64_t xuid = 0;
   std::string name;
   Xnaddr xnaddr{};
-  bool hosts = false;
+  bool hosts = false, direct = true;
   SessionInfo session{};
   GameFiles files{};
   uint64_t clock = 0;
@@ -36,6 +36,7 @@ std::optional<Player> PlayerAt(uint32_t ip);
 std::optional<Player> RoomHost();
 bool KeepsRoom();
 Reach PeerReach(uint32_t ip);
+bool HostIsQuiet();
 bool PeerIsAnotherVersion();
 std::string RoomCode();
 Trouble WhyNoFriend();
