@@ -22,6 +22,14 @@
   extern "C" REX_FUNC(name);     \
   static rex::ppc::detail::PPCFuncRegistrar _ppc_reg_##name(#name, &name);
 
+#define GTAV_ONLINE_SOCKET_CALL(name)  \
+  extern "C" REX_FUNC(local##name);    \
+  GTAV_ONLINE_IMPORT(name)             \
+  extern "C" REX_FUNC(name) {          \
+    ctx.r4.u64 = ToSdk(ctx.r4.u32);    \
+    local##name(ctx, base);            \
+  }
+
 GTAV_ONLINE_IMPORT(__imp__NetDll_XNetGetTitleXnAddr)
 GTAV_ONLINE_IMPORT(__imp__NetDll_XNetXnAddrToInAddr)
 GTAV_ONLINE_IMPORT(__imp__NetDll_XNetInAddrToXnAddr)
@@ -32,6 +40,8 @@ GTAV_ONLINE_IMPORT(__imp__NetDll_XNetRegisterKey)
 GTAV_ONLINE_IMPORT(__imp__NetDll_bind)
 GTAV_ONLINE_IMPORT(__imp__NetDll_closesocket)
 GTAV_ONLINE_IMPORT(__imp__NetDll_select)
+GTAV_ONLINE_IMPORT(__imp__NetDll_socket)
+GTAV_ONLINE_IMPORT(__imp__NetDll_accept)
 GTAV_ONLINE_IMPORT(__imp__NetDll_sendto)
 
 extern "C" REX_FUNC(local__imp__NetDll_XNetGetTitleXnAddr);
@@ -41,6 +51,8 @@ extern "C" REX_FUNC(local__imp__NetDll_XNetRegisterKey);
 extern "C" REX_FUNC(local__imp__NetDll_bind);
 extern "C" REX_FUNC(local__imp__NetDll_closesocket);
 extern "C" REX_FUNC(local__imp__NetDll_select);
+extern "C" REX_FUNC(local__imp__NetDll_socket);
+extern "C" REX_FUNC(local__imp__NetDll_accept);
 extern "C" REX_FUNC(local__imp__NetDll_sendto);
 
 namespace {
@@ -54,6 +66,7 @@ using rex::system::XSocket;
 constexpr uint32_t kFionread = 0x4004667F;
 constexpr uint32_t kConnectWaiting = 1, kConnected = 2, kConnectLost = 3;
 constexpr uint32_t kMostSockets = 64;
+constexpr uint32_t kSdkHandle = 0x80000000, kNoSocket = 0xFFFFFFFF;
 
 std::mutex g_key_mutex;
 std::array<uint8_t, 8> g_key{};
@@ -65,6 +78,10 @@ std::string Ip(uint32_t ip) {
 }
 
 uint8_t* At(uint32_t guest) { return rex::system::kernel_memory()->TranslateVirtual(guest); }
+
+uint32_t ToSdk(uint32_t socket) { return socket == kNoSocket ? socket : socket | kSdkHandle; }
+
+uint32_t ToGame(uint32_t handle) { return handle == kNoSocket ? handle : handle & ~kSdkHandle; }
 
 auto Socket(uint32_t handle) { return rex::system::kernel_state()->object_table()->LookupObject<XSocket>(handle); }
 
@@ -85,15 +102,23 @@ std::vector<uint32_t> Handles(uint32_t set) {
   std::vector<uint32_t> handles;
   if (!set) return handles;
   const uint32_t count = std::min(load_and_swap<uint32_t>(At(set)), kMostSockets);
-  for (uint32_t i = 0; i < count; ++i) handles.push_back(load_and_swap<uint32_t>(At(set + 4 + 4 * i)));
+  for (uint32_t i = 0; i < count; ++i) handles.push_back(ToSdk(load_and_swap<uint32_t>(At(set + 4 + 4 * i))));
   return handles;
 }
 
 void Store(uint32_t set, const std::vector<uint32_t>& handles) {
   if (!set) return;
   store_and_swap<uint32_t>(At(set), uint32_t(handles.size()));
+  for (uint32_t i = 0; i < handles.size(); ++i) store_and_swap<uint32_t>(At(set + 4 + 4 * i), ToGame(handles[i]));
+}
+
+void HandToSdk(uint32_t set) {
+  if (!set) return;
+  const std::vector<uint32_t> handles = Handles(set);
   for (uint32_t i = 0; i < handles.size(); ++i) store_and_swap<uint32_t>(At(set + 4 + 4 * i), handles[i]);
 }
+
+void HandToGame(uint32_t set) { Store(set, Handles(set)); }
 
 Clock::time_point Deadline(uint32_t timeout) {
   if (!timeout) return Clock::time_point::max();
@@ -171,7 +196,8 @@ extern "C" REX_FUNC(__imp__NetDll_XNetRegisterKey) {
 }
 
 extern "C" REX_FUNC(__imp__NetDll_bind) {
-  const uint32_t handle = ctx.r4.u32, name = ctx.r5.u32;
+  const uint32_t handle = ToSdk(ctx.r4.u32), name = ctx.r5.u32;
+  ctx.r4.u64 = handle;
   local__imp__NetDll_bind(ctx, base);
   const uint16_t port = load_and_swap<uint16_t>(At(name + 2));
   NoteNet(fmt::format("socket bound to port {}: {}", port, ctx.r3.u32));
@@ -179,14 +205,20 @@ extern "C" REX_FUNC(__imp__NetDll_bind) {
 }
 
 extern "C" REX_FUNC(__imp__NetDll_closesocket) {
-  const uint32_t handle = ctx.r4.u32;
+  const uint32_t handle = ToSdk(ctx.r4.u32);
+  ctx.r4.u64 = handle;
   local__imp__NetDll_closesocket(ctx, base);
   SocketClosed(handle);
 }
 
 extern "C" REX_FUNC(__imp__NetDll_select) {
-  if (!Online()) return local__imp__NetDll_select(ctx, base);
   const uint32_t reads = ctx.r5.u32, writes = ctx.r6.u32, errors = ctx.r7.u32;
+  if (!Online()) {
+    for (const uint32_t set : {reads, writes, errors}) HandToSdk(set);
+    local__imp__NetDll_select(ctx, base);
+    for (const uint32_t set : {reads, writes, errors}) HandToGame(set);
+    return;
+  }
   const Clock::time_point deadline = Deadline(ctx.r8.u32);
   const std::vector<uint32_t> wanted = Handles(reads);
   std::vector<uint32_t> writable = Handles(writes);
@@ -206,8 +238,30 @@ extern "C" REX_FUNC(__imp__NetDll_select) {
   }
 }
 
+extern "C" REX_FUNC(__imp__NetDll_socket) {
+  local__imp__NetDll_socket(ctx, base);
+  ctx.r3.u64 = ToGame(ctx.r3.u32);
+}
+
+extern "C" REX_FUNC(__imp__NetDll_accept) {
+  ctx.r4.u64 = ToSdk(ctx.r4.u32);
+  local__imp__NetDll_accept(ctx, base);
+  ctx.r3.u64 = ToGame(ctx.r3.u32);
+}
+
+GTAV_ONLINE_SOCKET_CALL(__imp__NetDll_connect)
+GTAV_ONLINE_SOCKET_CALL(__imp__NetDll_getsockname)
+GTAV_ONLINE_SOCKET_CALL(__imp__NetDll_ioctlsocket)
+GTAV_ONLINE_SOCKET_CALL(__imp__NetDll_listen)
+GTAV_ONLINE_SOCKET_CALL(__imp__NetDll_recv)
+GTAV_ONLINE_SOCKET_CALL(__imp__NetDll_recvfrom)
+GTAV_ONLINE_SOCKET_CALL(__imp__NetDll_send)
+GTAV_ONLINE_SOCKET_CALL(__imp__NetDll_setsockopt)
+GTAV_ONLINE_SOCKET_CALL(__imp__NetDll_shutdown)
+
 extern "C" REX_FUNC(__imp__NetDll_sendto) {
   const uint32_t to = ctx.r8.u32;
+  ctx.r4.u64 = ToSdk(ctx.r4.u32);
   if (Online() && to) {
     const auto socket = Socket(ctx.r4.u32);
     const uint32_t ip = load_and_swap<uint32_t>(At(to + 4));
