@@ -24,6 +24,7 @@ your own Xbox 360 discs and Title Update 27, and build the NRO on your own compu
 | Story, free roam, driving | Playable; not every mission has been checked |
 | Picture | Works, rain and snow included; some rendering problems may remain |
 | Sound, saving | Work |
+| BAWSAQ | Open without Rockstar's servers: prices follow the date and time in the game, and the game's own rules for the missions that move shares apply. Other players' trades do not move them |
 | Menus | The game's own; the port's settings are rows in its pause menu |
 | Buttons | Switch button icons in hints and menus, a Switch on the controls screen; Nintendo or Xbox layout |
 | Gyro, rumble | Aiming with motion while the game aims (ZL); HD rumble |

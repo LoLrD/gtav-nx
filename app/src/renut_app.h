@@ -38,6 +38,7 @@
 #include "katamari_builtin_config.h"  // generated from app/gtav_switch_defaults.toml and gtav_switch.toml (CMake)
 #endif
 #include "gtav_defaults.h"
+#include "gtav/bawsaq/gtav_bawsaq.h"
 #include "gtav/gtav_data_check.h"
 #include "gtav/gtav_settings.h"
 #include "gtav/menu/game_menu.h"
@@ -309,6 +310,7 @@ public:
             renut::gpu::records::PrepareBeforeGame();
 #endif
         gtav::photos::Install();
+        gtav::bawsaq::Install();
     }
 
     void OnPostSetup() override {
