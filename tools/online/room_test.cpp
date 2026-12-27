@@ -815,6 +815,33 @@ void TestHostGoesForGood() {
   Check(Within(15s, [&] { return late->Knows(*one) && late->Knows(*two); }), "and a late friend still comes in with the same code");
 }
 
+void TestTwoTakeAtOnce() {
+  Party party;
+  auto first = party.Come(Side::kHost, 1, Router::kOnePort);
+  const auto one = party.Come(Side::kGuest, 2, Router::kOnePort), two = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(15s, [&] { return one->DirectTo(*two) && two->DirectTo(*one); }), "two guests linked to each other");
+  party.world.CutOff(Party::Here(1), true);
+  Check(Within(20s, [&] { return !one->Knows(*first) && !two->Knows(*first); }), "their host is off the line");
+  (*one)->TakeTheRoom(), (*two)->TakeTheRoom();
+  const auto one_host = [&] { return (*one)->Hosting() != (*two)->Hosting() && one->HostIs((*one)->Hosting() ? *one : *two) && two->HostIs((*one)->Hosting() ? *one : *two); };
+  Check(Within(8s, one_host), "both take the room in the same moment: within 8 s only one keeps it");
+  party.world.CutOff(Party::Here(1), false);
+  Check(Within(25s, [&] { return !(*first)->Hosting() && first->HostIs((*one)->Hosting() ? *one : *two) && first->Knows(*one) && first->Knows(*two); }) && one_host(),
+        "the old host comes back as a guest and not as a second host");
+}
+
+void TestTwoRoomsMeet() {
+  Party party;
+  auto first = party.Come(Side::kHost, 1, Router::kOnePort);
+  const auto one = party.Come(Side::kGuest, 2, Router::kOnePort), two = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(15s, [&] { return one->DirectTo(*two) && two->DirectTo(*one); }), "two guests linked again");
+  party.world.Cut(true);
+  first.reset();
+  Check(Within(60s, [&] { return (*one)->Hosting() && (*two)->Hosting(); }), "everybody is off the line: each of the two keeps a room of its own");
+  party.world.Cut(false);
+  Check(Within(35s, [&] { return (*one)->Hosting() != (*two)->Hosting() && one->Knows(*two) && two->Knows(*one); }), "the line is back: they are in one room with one host");
+}
+
 void TestGuestAway() {
   Party party;
   const auto host = party.Come(Side::kHost, 1, Router::kOnePort);
@@ -967,6 +994,8 @@ int main() {
   TestNewHost();
   TestOldHostComesBack();
   TestHostGoesForGood();
+  TestTwoTakeAtOnce();
+  TestTwoRoomsMeet();
   TestGuestAway();
   TestTraffic();
   TestLostFriend();
