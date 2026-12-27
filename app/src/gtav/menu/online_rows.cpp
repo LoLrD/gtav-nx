@@ -191,6 +191,16 @@ std::vector<ScriptEdit> PlaylistReadFromDisk(uint32_t at, std::array<uint8_t, 3>
   return {Skip(at, was, at + kDone), Skip(at + kOtherList, was, at + kOtherDone)};
 }
 
+ScriptEdit JobCodesFromPlaylist(uint32_t at, std::array<uint8_t, 3> call, std::array<uint8_t, 2> native) {
+  constexpr uint8_t kField = 0x41, kFarAddress = 0x46, kAddress = 0x40, kElement = 0x34, kText = 0x65, kTextSize = 24;
+  constexpr uint8_t kCodes = 0x04, kCodesLow = 0x60, kJobs = 63, kIndex = 9;
+  return {at,
+          {kCall, call[0], call[1], call[2], kNot, kJumpIfNot, 0, 62, kLocal, 0, kField, kIndex, kNative, 5, native[0],
+           native[1], kLocal, 0, kField, kIndex, kLocal, 1, kFarAddress, kCodes, kCodesLow, kElement},
+          {kLocal, 0, kField, kIndex, kLocal, 1, kFarAddress, kCodes, kCodesLow, kElement, 6,
+           kLocal, 0, kField, kIndex, kLocal, 1, kAddress, kJobs, kElement, 66, kText, kTextSize, kJump, 0, 44}};
+}
+
 ScriptEdit PlaylistListReadFromDisk(uint32_t at) { return Skip(at, {Number(1), kLeave, 13, 1}, at + 908); }
 
 std::vector<ScriptEdit> Join(std::vector<ScriptEdit> edits, std::vector<ScriptEdit> more) {
@@ -202,16 +212,22 @@ const std::vector<ScriptPatch>& Patches() {
   constexpr const char* kPlaylistsOpen = "a playlist read from the disc counts as read";
   static const std::vector<ScriptPatch> patches = {
       {"pausemenu_multiplayer", 0x54745,
-       Join(Join(OnlineTabRows(), PlaylistReadFromDisk(88826, {0x01, 0xAE, 0x45})), {PlaylistListReadFromDisk(221795)}),
+       Join(Join(OnlineTabRows(), PlaylistReadFromDisk(88826, {0x01, 0xAE, 0x45})), {PlaylistListReadFromDisk(221795), JobCodesFromPlaylist(89857, {0x00, 0x15, 0xAF}, {0x01, 0x02})}),
        "the Online tab lists only what works without the publisher's servers"},
       {"freemode", 0x1856E2, SilentHelp(), "GTA Online no longer advises the store, crews and friends lists"},
       {"fmmc_launcher", 0x12F1DB,
-       Join(Join(RaceWhenNoJobIsOpen(), PlaylistReadFromDisk(29432, {0x00, 0x90, 0xED})), {PlaylistListReadFromDisk(176275)}),
+       Join(Join(RaceWhenNoJobIsOpen(), PlaylistReadFromDisk(29432, {0x00, 0x90, 0xED})), {PlaylistListReadFromDisk(176275), JobCodesFromPlaylist(30463, {0x01, 0x8D, 0xDC}, {0x00, 0xCE})}),
        "Quick Job falls back to a race when no job of the kind is open"},
       {"fm_maintain_cloud_header_data", 0x205EA, {PlaylistListReadFromDisk(3482)}, kPlaylistsOpen},
-      {"fmmc_playlist_controller", 0x5FA8C, PlaylistReadFromDisk(289491, {0x04, 0xBF, 0x29}), kPlaylistsOpen},
-      {"net_cloud_mission_loader", 0x18970, PlaylistReadFromDisk(15127, {0x00, 0x57, 0x52}), kPlaylistsOpen},
-      {"appmpjoblistnew", 0x20A2C, PlaylistReadFromDisk(9744, {0x00, 0x44, 0x98}), kPlaylistsOpen},
+      {"fmmc_playlist_controller", 0x5FA8C,
+       Join(PlaylistReadFromDisk(289491, {0x04, 0xBF, 0x29}), {JobCodesFromPlaylist(290522, {0x05, 0xBA, 0xC3}, {0x01, 0xA4})}),
+       kPlaylistsOpen},
+      {"net_cloud_mission_loader", 0x18970,
+       Join(PlaylistReadFromDisk(15127, {0x00, 0x57, 0x52}), {JobCodesFromPlaylist(16147, {0x00, 0x25, 0xC4}, {0x00, 0x12})}),
+       kPlaylistsOpen},
+      {"appmpjoblistnew", 0x20A2C,
+       Join(PlaylistReadFromDisk(9744, {0x00, 0x44, 0x98}), {JobCodesFromPlaylist(10775, {0x01, 0x41, 0xFC}, {0x00, 0x34})}),
+       kPlaylistsOpen},
 #if GTAV_ONLINE
       {"selector", 0x58246, {{360200, {kCall, 0x05, 0x81, 0xE4}, {Number(1), kNothing, kNothing, kNothing}}},
        "the wheel's Online slot waits for no server"},
