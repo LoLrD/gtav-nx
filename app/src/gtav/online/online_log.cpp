@@ -8,13 +8,16 @@
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
 
+#include <fmt/ranges.h>
+
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <string_view>
-#include <cstdint>
 #include <utility>
+#include <vector>
 
 REXCVAR_DEFINE_BOOL(gtav_online_log, false, "GTAV",
                     "Log every request GTA Online makes to the publisher's services and what the port answered");
@@ -126,11 +129,12 @@ void CloudFileDone(PPCContext& ctx, uint8_t* base) {
 template <size_t I>
 void LogStatCall(PPCContext& ctx, uint8_t* base) {
   const uint32_t call = ctx.r3.u32;
-  const uint32_t count = Word(base, call + 4);
-  const int32_t first = count ? int32_t(Word(base, Word(base, call + 8))) : 0;
+  const uint32_t count = Word(base, call + 4), args = Word(base, call + 8);
+  std::vector<int32_t> values;
+  for (uint32_t i = 0; i < count; ++i) values.push_back(int32_t(Word(base, args + 4 * i)));
   g_stat_calls[I](ctx, base);
   const uint32_t result = Word(base, call);
-  REXLOG_INFO("[online] {}({}) -> {}; {}", kStatCalls[I].name, first, result ? int32_t(Word(base, result)) : 0,
+  REXLOG_INFO("[online] {}({}) -> {}; {}", kStatCalls[I].name, fmt::join(values, ", "), result ? int32_t(Word(base, result)) : 0,
               gtav::online::Slots(base));
 }
 
