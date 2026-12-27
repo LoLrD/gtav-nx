@@ -4,37 +4,40 @@
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
-#include <rex/platform.h>
+#include <rex/logging.h>
 #include <rex/ppc.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <mutex>
-
-#if REX_PLATFORM_SWITCH
-#include <rex/ui/switch_saltynx.h>
-#include <switch.h>
-#endif
 
 REX_EXTERN(sub_822A57B8);
 REX_EXTERN(sub_82280D90);
 REX_EXTERN(sub_83703560);
+REX_EXTERN(__imp__sub_82C812B8);
 
 REXCVAR_DEFINE_DOUBLE(gtav_radar_scale, 1.0, "GTAV",
-                      "HUD size (1.0 = normal, 1.25 = large, 1.5 = extra large). Scales the radar, feed, "
-                      "help text, wanted stars, ammo, cash, street/vehicle names, phone, character wheel, "
-                      "button prompts and shop menus. Normal when docked.")
+                      "HUD size (1.0 = normal, 1.25 = large, 1.5 = extra large): the radar, the feed, the help text, "
+                      "the wanted stars, ammo and cash, the street and vehicle names, the phone, the character wheel, the "
+                      "button prompts and the menus of the shops. On the TV only the radar and the feed. Applied "
+                      "immediately.")
     .range(1.0, 1.5);
 
 REXCVAR_DEFINE_DOUBLE(gtav_subtitle_scale, 1.0, "GTAV",
                       "Scale factor for in-game subtitles (1.0 = normal, 1.3 = large, 1.6 = extra large). Applied "
                       "immediately.")
     .range(1.0, 2.0);
+
+namespace banjo::renut_gpu {
+bool ConsoleModeDocked();
+}
 
 namespace gtav::hud {
 
@@ -56,6 +59,7 @@ constexpr size_t kMovieNameSize = 64;
 
 constexpr double kBaseSubtitleFontSize = 20.0;
 constexpr uint32_t kSubtitleBufSize = 4096;
+constexpr uint32_t kGfxNumber = 3;
 
 struct MiniMapRect {
   float pos_x = 0.0f;
@@ -76,7 +80,7 @@ struct HudComponent {
 std::mutex g_hud_mutex;
 std::array<HudComponent, 11> g_components = {
     {{1}, {2}, {3}, {6}, {7}, {8}, {9}, {10}, {11}, {12}, {13}}};
-// Protected by g_hud_mutex. Zero forces the first update, including a docked start.
+float g_last_radar_scale = 0.0f;
 float g_last_hud_scale = 0.0f;
 bool g_refresh_components = false;
 
@@ -92,7 +96,7 @@ float g_orig_feed_size_y = 0.0f;
 std::mutex g_subtitle_mutex;
 uint32_t g_subtitle_guest_buf = 0;
 uint32_t g_gfx_scratch_buf = 0;
-float g_applied_clip_scale = 0.0f;
+float g_applied_clip_scale = 1.0f;
 
 uint32_t Be32(const uint8_t* p) {
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
@@ -125,19 +129,12 @@ void StoreBeDouble(uint8_t* p, double v) {
   StoreBe32(p + 4, uint32_t(bits));
 }
 
-bool ConsoleDocked() {
-#if REX_PLATFORM_SWITCH
-  return rex::ui::switch_saltynx::BaseMode(appletGetOperationMode() == AppletOperationMode_Console);
-#else
-  return false;
-#endif
-}
-
-float HudScale() {
-  if (ConsoleDocked()) return 1.0f;
+float RadarScale() {
   const double scale = REXCVAR_GET(gtav_radar_scale);
   return std::isfinite(scale) ? float(std::clamp(scale, 1.0, 1.5)) : 1.0f;
 }
+
+float HudScale() { return banjo::renut_gpu::ConsoleModeDocked() ? 1.0f : RadarScale(); }
 
 float HudScaleT(float scale) { return (scale - 1.0f) / 0.5f; }
 float HelpTextScale() { return 1.0f + 0.30f * HudScaleT(HudScale()); }
@@ -145,8 +142,13 @@ float PhoneScale() { return 1.0f + 0.25f * HudScaleT(HudScale()); }
 float PlayerSwitchScale() { return 1.0f + 0.25f * HudScaleT(HudScale()); }
 float ShopMenuScale() { return 1.0f + 0.25f * HudScaleT(HudScale()); }
 
+enum class ShopDraw : uint8_t { kSprite, kRect, kEndText, kTextScale, kTextWrap };
+
+constexpr std::array<uint32_t, 5> kShopDrawArguments = {11, 8, 2, 2, 2};
+
 struct ShopProfile {
   uint32_t hash;
+  uint32_t code_length;
   uint32_t menu_start;
   uint32_t menu_end;
   uint32_t draw_rect_pc;
@@ -169,7 +171,7 @@ struct ShopProfile {
 
 constexpr ShopProfile kShopProfiles[] = {
     {
-        0xF8A3166Bu,  // clothes_shop_sp
+        0xF8A3166Bu, 0xA77E5u,
         0x3B61Eu, 0x3DDB2u, 0x3E929u,
         {0x3DE44u, 0x3DE60u, 0x3E858u},
         {0x3DFFFu, 0x3E013u, 0x3E026u},
@@ -182,7 +184,7 @@ constexpr ShopProfile kShopProfiles[] = {
         0x89716u, 0x898F4u, 0x8984Du,
     },
     {
-        0x1DC6B680u,  // carmod_shop
+        0x1DC6B680u, 0xB048Fu,
         0x5CF1Eu, 0x5F6B1u, 0x5CE2Eu,
         {0x5F743u, 0x5F75Fu, 0x5FD36u},
         {0x5CB38u, 0x5CB4Cu, 0x5CB5Fu},
@@ -196,7 +198,7 @@ constexpr ShopProfile kShopProfiles[] = {
         0x93ABFu, 0x93C9Du, 0x93BF6u,
     },
     {
-        0x1BEB0BF6u,  // gunclub_shop
+        0x1BEB0BF6u, 0x6423Eu,
         0x12069u, 0x147FCu, 0x11F79u,
         {0x1488Eu, 0x148AAu, 0x14E80u},
         {0x11C83u, 0x11C97u, 0x11CAAu},
@@ -210,7 +212,7 @@ constexpr ShopProfile kShopProfiles[] = {
         0x5CF07u, 0x5D0E5u, 0x5D03Eu,
     },
     {
-        0xB7895F57u,  // hairdo_shop_sp
+        0xB7895F57u, 0x60275u,
         0x22452u, 0x24BE6u, 0x2575Cu,
         {0x24C78u, 0x24C94u, 0x2568Bu},
         {0x24E33u, 0x24E47u, 0x24E5Au},
@@ -223,7 +225,7 @@ constexpr ShopProfile kShopProfiles[] = {
         0x44EDDu, 0x450BBu, 0x45014u,
     },
     {
-        0xC0D26565u,  // tattoo_shop
+        0xC0D26565u, 0x65BD7u,
         0x317D5u, 0x33F68u, 0x34AE1u,
         {0x33FFAu, 0x34018u, 0x34A10u},
         {0x341B7u, 0x341CBu, 0x341DEu},
@@ -236,7 +238,7 @@ constexpr ShopProfile kShopProfiles[] = {
         0x62A76u, 0x62C57u, 0x62BAFu,
     },
     {
-        0x80925960u,  // wardrobe_sp
+        0x80925960u, 0x78B0Eu,
         0x33EA3u, 0x36638u, 0x3723Bu,
         {0x366CAu, 0x366E6u, 0x3716Au},
         {0x36885u, 0x36899u, 0x368ACu},
@@ -250,10 +252,11 @@ constexpr ShopProfile kShopProfiles[] = {
     },
 };
 
+std::array<std::atomic<bool>, std::size(kShopProfiles)> g_shop_known{};
+
 const ShopProfile* FindShopProfile(uint32_t hash) {
-  for (const auto& p : kShopProfiles) {
-    if (p.hash == hash) return &p;
-  }
+  for (size_t i = 0; i < std::size(kShopProfiles); ++i)
+    if (kShopProfiles[i].hash == hash && g_shop_known[i].load(std::memory_order_relaxed)) return &kShopProfiles[i];
   return nullptr;
 }
 
@@ -264,7 +267,7 @@ enum class ShopDrawSpace : uint8_t {
   kIntro,
 };
 
-ShopDrawSpace ClassifyShopDraw(const ShopProfile& p, ShopDrawNative draw, uint32_t pc, const uint8_t* fp,
+ShopDrawSpace ClassifyShopDraw(const ShopProfile& p, ShopDraw draw, uint32_t pc, const uint8_t* fp,
                                const uint8_t* args) {
   const auto caller = [&](uint32_t params) {
     if (args - fp < 4 * (params + 2)) return 0u;
@@ -273,10 +276,10 @@ ShopDrawSpace ClassifyShopDraw(const ShopProfile& p, ShopDrawNative draw, uint32
   const auto in_menu = [&](uint32_t at) { return at >= p.menu_start && at <= p.menu_end; };
   const auto in_intro = [&](uint32_t at) { return p.intro_start && at >= p.intro_start && at <= p.intro_end; };
   switch (draw) {
-    case ShopDrawNative::kDrawSprite:
+    case ShopDraw::kSprite:
       if (in_menu(pc)) return ShopDrawSpace::kMenu;
       return in_intro(pc) ? ShopDrawSpace::kIntro : ShopDrawSpace::kNone;
-    case ShopDrawNative::kDrawRect: {
+    case ShopDraw::kRect: {
       if (pc != p.draw_rect_pc) return ShopDrawSpace::kNone;
       const uint32_t at = caller(8);
       if (in_menu(at)) return ShopDrawSpace::kMenu;
@@ -286,7 +289,7 @@ ShopDrawSpace ClassifyShopDraw(const ShopProfile& p, ShopDrawNative draw, uint32
       }
       return ShopDrawSpace::kNone;
     }
-    case ShopDrawNative::kEndText:
+    case ShopDraw::kEndText:
       if (in_menu(pc) || pc == p.end_text_pcs[0] || pc == p.end_text_pcs[1] || pc == p.end_text_pcs[2]) {
         return ShopDrawSpace::kMenu;
       }
@@ -295,8 +298,8 @@ ShopDrawSpace ClassifyShopDraw(const ShopProfile& p, ShopDrawNative draw, uint32
         return ShopDrawSpace::kStatPanel;
       }
       return ShopDrawSpace::kNone;
-    case ShopDrawNative::kSetTextScale:
-    case ShopDrawNative::kSetTextWrap:
+    case ShopDraw::kTextScale:
+    case ShopDraw::kTextWrap:
       if (in_intro(pc) && pc < p.intro_end_text) return ShopDrawSpace::kIntro;
       if (pc == p.set_text6_pcs[0] || pc == p.set_text6_pcs[1] || pc == p.set_text6_pcs[2]) {
         const uint32_t at = caller(6);
@@ -316,13 +319,12 @@ ShopDrawSpace ClassifyShopDraw(const ShopProfile& p, ShopDrawNative draw, uint32
       if (pc == p.set_text0_pcs[0] || pc == p.set_text0_pcs[1]) {
         const uint32_t at = caller(0);
         const bool ok = at == p.set_text0_callers[0] || at == p.set_text0_callers[1] ||
-                        (at == p.set_text0_callers[2] && draw == ShopDrawNative::kSetTextWrap);
+                        (at == p.set_text0_callers[2] && draw == ShopDraw::kTextWrap);
         return ok ? ShopDrawSpace::kMenu : ShopDrawSpace::kNone;
       }
       return ShopDrawSpace::kNone;
-    default:
-      return ShopDrawSpace::kNone;
   }
+  return ShopDrawSpace::kNone;
 }
 
 void ApplyRadarScaleLocked(uint8_t* base, float scale) {
@@ -365,13 +367,14 @@ void ApplyRadarScaleLocked(uint8_t* base, float scale) {
   }
 }
 
-// Commit a change only together with the radar write and a pending guest refresh.
-// The parser and settings callbacks can run before or between HUD frames.
-void UpdateHudScaleLocked(uint8_t* base, float scale, bool force_radar = false) {
-  const bool changed = scale != g_last_hud_scale;
-  if (changed || force_radar) ApplyRadarScaleLocked(base, scale);
-  if (changed) {
-    g_last_hud_scale = scale;
+void UpdateHudScaleLocked(uint8_t* base, float hud_scale, bool force_radar = false) {
+  const float radar_scale = RadarScale();
+  if (force_radar || radar_scale != g_last_radar_scale) {
+    g_last_radar_scale = radar_scale;
+    ApplyRadarScaleLocked(base, radar_scale);
+  }
+  if (hud_scale != g_last_hud_scale) {
+    g_last_hud_scale = hud_scale;
     g_refresh_components = true;
   }
 }
@@ -387,7 +390,6 @@ void SnapshotAndApplyMiniMap(uint8_t* base) {
         LoadBeFloat(entry + 8),
         LoadBeFloat(entry + 12),
     };
-    // A repeated parser pass can leave our previous scaled rectangle in place.
     if (!g_minimap_ready || current != g_applied_minimap[i]) g_orig_minimap[i] = current;
   }
   g_minimap_ready = true;
@@ -400,7 +402,6 @@ void ApplyComponentSizesLocked(uint8_t* base, float hud_scale, bool capture) {
   for (auto& component : g_components) {
     uint8_t* entry = base + kHudArray + component.id * kHudStride;
     if (!entry[24]) continue;
-    // The parser can skip an already initialized entry. Never use our scaled size as the new baseline.
     if (!component.ready) {
       if (!capture) continue;
       const float x = LoadBeFloat(entry + 76);
@@ -428,7 +429,6 @@ void RefreshComponents(PPCContext& ctx, uint8_t* base) {
   decltype(g_components) components;
   {
     std::lock_guard lock(g_hud_mutex);
-    // The feed can be initialized later than the minimap.
     const bool feed_ready = g_minimap_ready && !g_feed_ready && LoadBeFloat(base + kGameStreamPos + 8) > 0.05f;
     UpdateHudScaleLocked(base, scale, feed_ready);
     if (!g_refresh_components) return;
@@ -436,14 +436,12 @@ void RefreshComponents(PPCContext& ctx, uint8_t* base) {
     ApplyComponentSizesLocked(base, scale, false);
     components = g_components;
   }
-  // Guest calls can re-enter HUD hooks. Never hold g_hud_mutex across them.
   const int32_t hud_movie_index = int32_t(Be32(base + kHudArray + 8));
   if (hud_movie_index < 0 || hud_movie_index >= kMovieLimit) return;
   for (const auto& component : components) {
     if (!component.ready) continue;
     const uint8_t* entry = base + kHudArray + component.id * kHudStride;
     if (!entry[24]) continue;
-    // SET_COMPONENT_POSITION clears both override coordinates, even if the movie call fails.
     const float override_x = LoadBeFloat(entry + 100);
     const float override_y = LoadBeFloat(entry + 104);
     if (!std::isfinite(override_x) || !std::isfinite(override_y) || override_x > -900.0f || override_y > -900.0f)
@@ -466,6 +464,8 @@ void HandleScaleformMovie(PPCContext& ctx, const uint8_t* base) {
                 sizeof(kPlayerSwitch) <= kMovieNameSize &&
                 sizeof(kPlayerSwitchStats) <= kMovieNameSize &&
                 sizeof(kInstructionalButtons) <= kMovieNameSize);
+  const double scale = PlayerSwitchScale();
+  if (scale == 1.0) return;
   const uint32_t handle = ctx.r3.u32;
   if (handle == 0 || handle > 10) return;
   const uint8_t* slot = base + kHandles + (handle - 1) * 64;
@@ -491,23 +491,17 @@ void HandleScaleformMovie(PPCContext& ctx, const uint8_t* base) {
   const bool is_buttons = std::memcmp(name, kInstructionalButtons, sizeof(kInstructionalButtons)) == 0;
   if (!is_wheel && !is_stats && !is_buttons) return;
 
-  const double scale = PlayerSwitchScale();
-  if (scale == 1.0) return;
   const double width = ctx.f3.f64;
   const double height = ctx.f4.f64;
   ctx.f3.f64 = width * scale;
   ctx.f4.f64 = height * scale;
   if (is_buttons) {
-    // Full-screen stage anchored at bottom-right safezone (0.95, 0.95).
     ctx.f1.f64 = 0.95 - (0.95 - ctx.f1.f64) * scale;
     ctx.f2.f64 = 0.95 - (0.95 - ctx.f2.f64) * scale;
     return;
   }
-  // Preserve cx - w/2 and cy - h/2 in bottom-right aligned coordinates, including any inset.
   ctx.f1.f64 += (ctx.f3.f64 - width) * 0.5;
   if (is_stats) {
-    // Stats panel grows upward above the wheel (+Y is down in sub_82C9DD58).
-    // Match the wheel's upward growth (h=0.175) plus a proportional gap.
     ctx.f2.f64 -= (ctx.f4.f64 - height) * 0.5 + 0.18 * (scale - 1.0);
   } else {
     ctx.f2.f64 += (ctx.f4.f64 - height) * 0.5;
@@ -542,7 +536,7 @@ bool SetMovieVarDouble(PPCContext& ctx, uint8_t* base, uint32_t movie_view, cons
   if (len >= 236) return false;
   uint8_t* val_ptr = base + g_gfx_scratch_buf;
   StoreBe32(val_ptr + 0, 0);
-  StoreBe32(val_ptr + 4, 3);  // GFxValue::VT_Number
+  StoreBe32(val_ptr + 4, kGfxNumber);
   StoreBeDouble(val_ptr + 8, val);
   std::memcpy(base + g_gfx_scratch_buf + 16, path, len + 1);
 
@@ -583,17 +577,17 @@ void UpdateHudMovieScales(PPCContext& ctx, uint8_t* base) {
     uint32_t id;
     bool is_help;
   } kCompTargets[] = {
-      {1, false},   // HUD_WANTED_STARS
-      {2, false},   // HUD_WEAPON_ICON
-      {3, false},   // HUD_CASH
-      {6, false},   // HUD_VEHICLE_NAME
-      {7, false},   // HUD_AREA_NAME
-      {8, false},   // HUD_VEHICLE_CLASS
-      {9, false},   // HUD_STREET_NAME
-      {10, true},   // HUD_HELP_TEXT
-      {11, true},   // HUD_FLOATING_HELP_TEXT_1
-      {12, true},   // HUD_FLOATING_HELP_TEXT_2
-      {13, false},  // HUD_CASH_CHANGE
+      {1, false},
+      {2, false},
+      {3, false},
+      {6, false},
+      {7, false},
+      {8, false},
+      {9, false},
+      {10, true},
+      {11, true},
+      {12, true},
+      {13, false},
   };
 
   bool any_ok = false;
@@ -611,40 +605,49 @@ void UpdateHudMovieScales(PPCContext& ctx, uint8_t* base) {
   if (any_ok) g_applied_clip_scale = hud_scale;
 }
 
-}  // namespace
-
-void ScaleScriptNativeCall(PPCContext& ctx, uint8_t* base, uint32_t program_hash, ShopDrawNative draw, uint32_t pc,
-                           const uint8_t* fp, uint8_t* args) {
-  const ShopProfile* shop = FindShopProfile(program_hash);
-  if (!shop) return;
-  const ShopDrawSpace space = ClassifyShopDraw(*shop, draw, pc, fp, args);
-  if (space == ShopDrawSpace::kNone) return;
+void ScaleShopDraw(PPCContext& ctx, uint8_t* base, ShopDraw draw) {
+  constexpr uint32_t kThreadOfTls = 308, kContext = 4, kProgram = 4, kStack = 80;
   const float scale = ShopMenuScale();
   if (scale == 1.0f) return;
+  const uint32_t thread = guest::Get(guest::Host(base, guest::Get(guest::Host(base, ctx.r13.u32)) + kThreadOfTls));
+  if (!thread) return;
+  const uint8_t* context = guest::Host(base, thread + kContext);
+  const ShopProfile* shop = FindShopProfile(guest::Get(context + kProgram));
+  if (!shop) return;
+  const uint8_t* call = guest::Host(base, ctx.r3.u32);
+  const uint32_t count = guest::Get(call + vm::kCallCount), at = guest::Get(call + vm::kCallArgs);
+  const uint32_t stack = guest::Get(context + kStack), top = guest::Get(context + vm::kSp);
+  const uint32_t frame = guest::Get(context + vm::kFp), pc = guest::Get(context + vm::kPc);
+  if (count != kShopDrawArguments[size_t(draw)] || top < count || top > guest::Get(context + vm::kStackSize) ||
+      frame > top - count || at != stack + 4 * (top - count))
+    return;
+  uint8_t* args = guest::Host(base, at);
+  const ShopDrawSpace space = ClassifyShopDraw(*shop, draw, pc, guest::Host(base, stack + 4 * frame), args);
+  if (space == ShopDrawSpace::kNone) return;
 
   const auto read = [&](uint32_t i) { return vm::AsFloat(guest::Get(args + 4 * i)); };
   const auto write = [&](uint32_t i, float value) { guest::Put(args + 4 * i, vm::AsBits(value)); };
-  if (draw == ShopDrawNative::kSetTextScale) {
+  if (draw == ShopDraw::kTextScale) {
     if (read(0) != 0.0f) write(0, read(0) * scale);
     write(1, read(1) * scale);
     return;
   }
-  if (draw == ShopDrawNative::kSetTextWrap && read(0) == 0.0f && read(1) == 1.0f) return;
+  if (draw == ShopDraw::kTextWrap && read(0) == 0.0f && read(1) == 1.0f) return;
 
-  const uint32_t first = draw == ShopDrawNative::kDrawSprite ? 2 : 0;
+  const uint32_t first = draw == ShopDraw::kSprite ? 2 : 0;
   const float x = read(first), y = read(first + 1);
-  if (draw == ShopDrawNative::kEndText && pc == shop->end_text_pcs[2]) {
+  if (draw == ShopDraw::kEndText && pc == shop->end_text_pcs[2]) {
     write(0, 0.0f);
     write(1, 0.35f * scale);
     PPCContext font_ctx = ctx;
-    guest::CallGuest(font_ctx, base, kShopSetTextScale);
+    __imp__sub_82C812B8(font_ctx, base);
   }
   if (space == ShopDrawSpace::kIntro) {
     write(first, x * scale);
     write(first + 1, y * scale);
   } else if (space == ShopDrawSpace::kStatPanel) {
     write(first, x * scale);
-    if (draw == ShopDrawNative::kSetTextWrap) {
+    if (draw == ShopDraw::kTextWrap) {
       write(first + 1, y * scale);
     } else {
       write(first + 1, y * scale + 0.90f * (scale - 1.0f));
@@ -654,9 +657,22 @@ void ScaleScriptNativeCall(PPCContext& ctx, uint8_t* base, uint32_t program_hash
     write(first, position(x));
     write(first + 1, position(y));
   }
-  if (draw == ShopDrawNative::kDrawSprite || draw == ShopDrawNative::kDrawRect) {
+  if (draw == ShopDraw::kSprite || draw == ShopDraw::kRect) {
     write(first + 2, read(first + 2) * scale);
     write(first + 3, read(first + 3) * scale);
+  }
+}
+
+}  // namespace
+
+void NoteShopScript(const uint8_t* program) {
+  constexpr uint32_t kCodeLength = 16, kHash = 56;
+  const uint32_t hash = guest::Get(program + kHash), length = guest::Get(program + kCodeLength);
+  for (size_t i = 0; i < std::size(kShopProfiles); ++i) {
+    if (kShopProfiles[i].hash != hash) continue;
+    const bool known = kShopProfiles[i].code_length == length;
+    g_shop_known[i].store(known, std::memory_order_relaxed);
+    if (!known) REXLOG_WARN("[hud] shop script {:08X} is not Title Update 27's: its menu keeps its size", hash);
   }
 }
 
@@ -665,9 +681,6 @@ void ApplyHudScale(uint8_t* base) {
   std::lock_guard lock(g_hud_mutex);
   UpdateHudScaleLocked(base, scale, true);
 }
-
-// Older menu builds still call this entry point.
-void ApplyRadarScale(uint8_t* base) { ApplyHudScale(base); }
 
 }  // namespace gtav::hud
 
@@ -723,4 +736,33 @@ REX_EXTERN(__imp__sub_8227FF48);
 REX_HOOK_RAW(sub_8227FF48) {
   __imp__sub_8227FF48(ctx, base);
   gtav::hud::UpdateHudMovieScales(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82CB5758);
+REX_HOOK_RAW(sub_82CB5758) {
+  gtav::hud::ScaleShopDraw(ctx, base, gtav::hud::ShopDraw::kSprite);
+  __imp__sub_82CB5758(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82CA0778);
+REX_HOOK_RAW(sub_82CA0778) {
+  gtav::hud::ScaleShopDraw(ctx, base, gtav::hud::ShopDraw::kRect);
+  __imp__sub_82CA0778(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82C80688);
+REX_HOOK_RAW(sub_82C80688) {
+  gtav::hud::ScaleShopDraw(ctx, base, gtav::hud::ShopDraw::kEndText);
+  __imp__sub_82C80688(ctx, base);
+}
+
+REX_HOOK_RAW(sub_82C812B8) {
+  gtav::hud::ScaleShopDraw(ctx, base, gtav::hud::ShopDraw::kTextScale);
+  __imp__sub_82C812B8(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82C81350);
+REX_HOOK_RAW(sub_82C81350) {
+  gtav::hud::ScaleShopDraw(ctx, base, gtav::hud::ShopDraw::kTextWrap);
+  __imp__sub_82C81350(ctx, base);
 }

@@ -1,6 +1,7 @@
 #include "switch_buttons.h"
 
 #include "../gtav_guest.h"
+#include "../gtav_hud_scale.h"
 #include "gfx_movie.h"
 #include "read_patches.h"
 #include "rpf.h"
@@ -348,7 +349,7 @@ REX_EXTERN(__imp__sub_83525190);
 REX_HOOK_RAW(sub_83525190) {
   const uint32_t program = ctx.r3.u32;
   __imp__sub_83525190(ctx, base);
-  if (ctx.r3.u32 && gtav::menu::SwapButtonIcons()) {
-    gtav::menu::PatchScriptButtons(base, program);
-  }
+  if (!ctx.r3.u32) return;
+  gtav::hud::NoteShopScript(gtav::guest::Host(base, program));
+  if (gtav::menu::SwapButtonIcons()) gtav::menu::PatchScriptButtons(base, program);
 }
