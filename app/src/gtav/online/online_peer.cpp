@@ -386,7 +386,7 @@ void StopPeer() {
 
 std::string RoomCode() {
   std::lock_guard lock(g.mutex);
-  return g.meeting && g.meeting->Posted() && !g.meeting->Linked() ? room_code::Show(g.code) : std::string();
+  return g.meeting && g.meeting->RoomOpen() && !g.meeting->Linked() ? room_code::Show(g.code) : std::string();
 }
 
 Trouble WhyNoFriend() {

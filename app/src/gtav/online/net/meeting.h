@@ -35,7 +35,8 @@ class Meeting {
   void Tick();
   std::optional<seal::Bytes> Take(const Place& from, seal::View data);
   void Say(seal::View plain);
-  bool Posted() const;
+  bool RoomOpen() const;
+  bool FriendHere() const;
   bool Linked() const;
   bool RoomLeft() const;
   Trouble Why() const;

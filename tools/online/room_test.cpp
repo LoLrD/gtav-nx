@@ -7,14 +7,12 @@
 #include "seal.h"
 
 #include <signal.h>
-#include <sys/wait.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <list>
-#include <map>
 #include <random>
 #include <set>
 #include <string>
@@ -241,9 +239,13 @@ class FakeBroker {
   }
   ~FakeBroker() { stop_ = true, thread_.join(), close(fd_); }
   std::string Name() const { return "127.0.0.1:" + std::to_string(port_); }
-  size_t Kept() {
+  int Published() {
     std::lock_guard lock(mutex_);
-    return kept_.size();
+    return published_;
+  }
+  int Kept() {
+    std::lock_guard lock(mutex_);
+    return kept_;
   }
   std::string Seen() {
     std::lock_guard lock(mutex_);
@@ -258,13 +260,11 @@ class FakeBroker {
   struct Client {
     net::Fd fd;
     seal::Bytes in;
-    std::string wants, will;
-    bool polite = false;
+    std::string wants;
   };
 
-  void Give(const std::string& topic, const seal::Bytes& data, bool keep) {
-    if (keep && data.empty()) kept_.erase(topic);
-    if (keep && !data.empty()) kept_[topic] = data;
+  void Give(const std::string& topic, const seal::Bytes& data) {
+    ++published_;
     const auto packet = mqtt::Publish(topic, data.data(), data.size(), false);
     for (Client& client : clients_)
       if (client.wants == topic) send(client.fd, packet.data(), packet.size(), 0);
@@ -278,9 +278,7 @@ class FakeBroker {
       return out;
     };
     if (packet.type == mqtt::kConnect) {
-      size_t at = 10;
-      text(at);
-      if (packet.body[7] & 4) client.will = text(at);
+      kept_ += (packet.body[7] & 4) != 0;
       const uint8_t welcome[] = {mqtt::kConnack << 4, 2, 0, 0};
       send(client.fd, welcome, sizeof(welcome), 0);
     } else if (packet.type == mqtt::kSubscribe) {
@@ -288,17 +286,12 @@ class FakeBroker {
       client.wants = text(at);
       const uint8_t done[] = {mqtt::kSuback << 4, 3, packet.body[0], packet.body[1], 0};
       send(client.fd, done, sizeof(done), 0);
-      if (const auto it = kept_.find(client.wants); it != kept_.end()) {
-        const auto old = mqtt::Publish(it->first, it->second.data(), it->second.size(), true);
-        send(client.fd, old.data(), old.size(), 0);
-      }
     } else if (packet.type == mqtt::kPublish) {
       std::string_view topic;
       const uint8_t* data = nullptr;
       size_t size = 0;
-      if (mqtt::ReadPublish(packet, topic, data, size)) Give(std::string(topic), {data, data + size}, packet.flags & 1);
-    } else if (packet.type == mqtt::kDisconnect) {
-      client.polite = true;
+      if (mqtt::ReadPublish(packet, topic, data, size)) Give(std::string(topic), {data, data + size});
+      kept_ += packet.flags & 1;
     }
   }
 
@@ -311,7 +304,7 @@ class FakeBroker {
       }
       poll(polls.data(), nfds_t(polls.size()), 20);
       std::lock_guard lock(mutex_);
-      if (polls[0].revents) clients_.push_back({accept(fd_, nullptr, nullptr), {}, {}, {}});
+      if (polls[0].revents) clients_.push_back({accept(fd_, nullptr, nullptr), {}, {}});
       size_t index = 1;
       for (auto it = clients_.begin(); it != clients_.end() && index < polls.size(); ++index) {
         if (!polls[index].revents) {
@@ -331,10 +324,8 @@ class FakeBroker {
           ++it;
           continue;
         }
-        const std::string will = it->polite ? std::string() : it->will;
         close(it->fd);
         it = clients_.erase(it);
-        if (!will.empty()) Give(will, {}, true);
       }
     }
   }
@@ -343,7 +334,7 @@ class FakeBroker {
   net::Fd fd_;
   std::mutex mutex_;
   std::list<Client> clients_;
-  std::map<std::string, seal::Bytes> kept_;
+  int published_ = 0, kept_ = 0;
   std::string seen_;
   std::atomic<bool> stop_{false};
   std::thread thread_;
@@ -409,16 +400,20 @@ void TestMeeting() {
   const Meeting::Servers servers{{stun1.Name(), stun2.Name()}, {broker1.Name(), broker2.Name()}, true};
   const std::string code = room_code::Make();
   Console host(Side::kHost, code, servers);
-  Check(Within(5s, [&] { return broker1.Kept() == 1 && broker2.Kept() == 1; }), "the host's room is open on both meeting places");
-  std::this_thread::sleep_for(500ms);
+  Check(Within(5s, [&] { return host->RoomOpen() && broker1.Guests() == 1 && broker2.Guests() == 1; }),
+        "the host waits on both meeting places");
+  std::this_thread::sleep_for(3s);
+  Check(!broker1.Published() && !broker2.Published(), "while nobody has come, the host posts nothing");
   Console wrong(Side::kGuest, room_code::Make(), servers);
+  Check(Within(4s, [&] { return broker1.Published() >= 1; }) && !host->FriendHere(), "a guest with another code does not reach the host");
   Console guest(Side::kGuest, code, servers);
   Check(Within(5s, [&] { return host->Linked() && guest->Linked(); }), "the friend with the code is linked directly");
-  Check(!wrong->Linked(), "a guest with another code is not");
+  Check(!wrong->Linked(), "the guest with another code is not");
   for (int i = 0; i < 200; ++i) host->Say(seal::Of("gta")), guest->Say(seal::Of("gta"));
   Check(Within(2s, [&] { return host.Heard() == 200 && guest.Heard() == 200; }), "200 packets each way, all arrive");
-  Check(Within(6s, [&] { return host->RoomLeft() && guest->RoomLeft() && !broker1.Kept() && !broker2.Kept(); }),
-        "after the link both leave and the room is gone");
+  Check(Within(6s, [&] { return host->RoomLeft() && guest->RoomLeft() && broker1.Guests() == 1 && broker2.Guests() == 1; }) &&
+            !broker1.Kept() && !broker2.Kept(),
+        "after the link both leave the room, and nothing was left to be kept there");
   Check(broker1.Seen().find(code) == std::string::npos && broker1.Seen().find("127.0.0.1") == std::string::npos &&
             broker1.Seen().find(std::string("\x7f\0\0\1", 4)) == std::string::npos,
         "the meeting place saw neither the code nor an address");
@@ -431,20 +426,15 @@ void TestMeeting() {
         "a stranger's 3000 packets change nothing: the friends still talk");
 }
 
-void TestVanished() {
+void TestTwoTries() {
   FakeStun stun;
   FakeBroker broker;
+  const std::string code = room_code::Make();
   const Meeting::Servers servers{{stun.Name()}, {broker.Name()}, true};
-  const pid_t child = fork();
-  if (!child) {
-    Console host(Side::kHost, "ABCDEFGHJK", servers);
-    std::this_thread::sleep_for(60s);
-    _exit(0);
-  }
-  const bool open = Within(8s, [&] { return broker.Kept() == 1; });
-  kill(child, SIGKILL);
-  waitpid(child, nullptr, 0);
-  Check(open && Within(3s, [&] { return broker.Kept() == 0; }), "a host that vanished leaves no room behind");
+  auto guest = std::make_unique<Console>(Side::kGuest, code, servers);
+  std::this_thread::sleep_for(3s);
+  Console host(Side::kHost, code, servers);
+  Check(Within(5s, [&] { return host->Linked() && (*guest)->Linked(); }), "a guest who came before the host is linked too");
 }
 
 void TestNobodyAnswers() {
@@ -472,13 +462,13 @@ void TestStrangePlaces() {
 
 int main() {
   signal(SIGPIPE, SIG_IGN);
-  TestVanished();
   TestSeal();
   TestCode();
   TestPost();
   TestChannel();
   TestGamePacket();
   TestMeeting();
+  TestTwoTries();
   TestStrangePlaces();
   TestNobodyAnswers();
   std::printf(g_failed ? "%d FAILED\n" : "all good\n", g_failed);

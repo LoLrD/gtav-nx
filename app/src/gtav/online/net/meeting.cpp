@@ -23,7 +23,7 @@ constexpr size_t kStunHeader = 20;
 constexpr milliseconds kStunFirst = seconds(1), kStunKeep = seconds(25), kStunSecond = milliseconds(2500);
 constexpr milliseconds kStunGiveUp = seconds(5);
 constexpr milliseconds kConnectFor = seconds(8), kRetryBroker = seconds(10), kPing = seconds(30), kSilence = seconds(75);
-constexpr milliseconds kGuestPosts = seconds(3), kHostPosts = seconds(60);
+constexpr milliseconds kPostEvery = seconds(2);
 constexpr milliseconds kKnockEvery = milliseconds(200), kKnockFor = seconds(30), kStayAfterLink = seconds(3);
 constexpr milliseconds kNoMeetingAfter = seconds(15), kNobodyAfter = seconds(60), kFarewell = milliseconds(1000);
 constexpr uint16_t kMqttKeepAlive = 60;
@@ -197,9 +197,7 @@ void Meeting::TickBroker(Broker& broker, Clock::time_point now) {
       net::SockLen size = sizeof(error);
       getsockopt(broker.fd, SOL_SOCKET, SO_ERROR, &error, &size);
       if (error) return broker.Down(now, "refused");
-      broker.Queue(mqtt::Connect(broker.client, kMqttKeepAlive,
-                                 side_ == Side::kHost ? room_wire::TopicOf(room_, side_) : std::string()),
-                   now);
+      broker.Queue(mqtt::Connect(broker.client, kMqttKeepAlive), now);
       broker.state = State::kGreeting;
       break;
     }
@@ -251,11 +249,12 @@ void Meeting::Hear(Broker& broker, Clock::time_point now) {
 }
 
 void Meeting::Post(Broker& broker, Clock::time_point now) {
-  if (!places_version_ || (broker.posted == places_version_ && now < broker.next_post)) return;
+  const bool wanted = places_version_ && (side_ == Side::kGuest || friend_) && !(friend_ && friend_->best);
+  if (!wanted || (broker.posted == places_version_ && now < broker.next_post)) return;
   const seal::Bytes post = room_wire::ClosePost(room_, {side_, session_, places_});
-  broker.Queue(mqtt::Publish(room_wire::TopicOf(room_, side_), post.data(), post.size(), side_ == Side::kHost), now);
+  broker.Queue(mqtt::Publish(room_wire::TopicOf(room_, side_), post.data(), post.size(), false), now);
   broker.posted = places_version_;
-  broker.next_post = now + (side_ == Side::kHost ? kHostPosts : kGuestPosts);
+  broker.next_post = now + kPostEvery;
 }
 
 bool Meeting::Allowed(const Place& place, bool same_home) const {
@@ -278,6 +277,7 @@ void Meeting::Met(const room_wire::Post& post, Clock::time_point now) {
     friend_->session = post.session;
     friend_->met = now;
     friend_->channel = &channels_.at(post.session);
+    for (auto& broker : brokers_) broker->next_post = now;
     no_route_ = false;
     REXSYS_INFO("[online] a friend is in the room");
   }
@@ -334,10 +334,7 @@ void Meeting::LeaveRoom() {
   room_left_ = true;
   const auto now = Clock::now();
   for (auto& broker : brokers_) {
-    if (broker->state != Broker::State::kUp) continue;
-    if (side_ == Side::kHost)
-      broker->Queue(mqtt::Publish(room_wire::TopicOf(room_, side_), nullptr, 0, true), now);
-    broker->Queue(mqtt::Disconnect(), now);
+    if (broker->state == Broker::State::kUp) broker->Queue(mqtt::Disconnect(), now);
   }
   for (auto& broker : brokers_) {
     while (broker->state == Broker::State::kUp && !broker->out.empty() && Clock::now() - now < kFarewell) {
@@ -345,12 +342,6 @@ void Meeting::LeaveRoom() {
       if (!broker->out.empty()) net::PollFd(broker->fd, POLLOUT, 20);
     }
     if (broker->fd == net::kNoSocket) continue;
-    if (broker->state == Broker::State::kUp) {
-      shutdown(broker->fd, SHUT_WR);
-      std::array<uint8_t, 256> rest;
-      while (net::PollFd(broker->fd, POLLIN, 300) && recv(broker->fd, rest.data(), rest.size(), 0) > 0) {
-      }
-    }
     net::CloseFd(broker->fd);
     broker->fd = net::kNoSocket;
     broker->state = Broker::State::kDown;
@@ -358,9 +349,15 @@ void Meeting::LeaveRoom() {
   REXSYS_INFO("[online] the room is left");
 }
 
-bool Meeting::Posted() const {
+bool Meeting::RoomOpen() const {
   std::lock_guard lock(mutex_);
-  return std::any_of(brokers_.begin(), brokers_.end(), [](const auto& broker) { return broker->posted != 0; });
+  return places_version_ && std::any_of(brokers_.begin(), brokers_.end(),
+                                        [](const auto& broker) { return broker->state == Broker::State::kUp; });
+}
+
+bool Meeting::FriendHere() const {
+  std::lock_guard lock(mutex_);
+  return friend_.has_value();
 }
 
 bool Meeting::Linked() const {
