@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check_game_data
 import stfs_extract
 from extract_iso import SECTOR, XDVDFS_MAGIC
 
@@ -16,6 +17,10 @@ TITLE_UPDATE = 0xB0000
 
 def tree(folder):
     return {p.name: tree(p) if p.is_dir() else p for p in sorted(folder.iterdir()) if p.name != '.DS_Store'}
+
+
+def content(item):
+    return item if isinstance(item, bytes) else item.read_bytes()
 
 
 class Disc:
@@ -37,7 +42,7 @@ class Disc:
             if isinstance(item, dict):
                 (start, size), attributes = self.directory(item), DIRECTORY
             else:
-                size, attributes = item.stat().st_size, 0
+                size, attributes = len(item) if isinstance(item, bytes) else item.stat().st_size, 0
                 start = self.place(size)
                 self.blobs.append((start, item))
             right = (at + steps[i]) // 4 if i + 1 < len(steps) else 0
@@ -66,7 +71,17 @@ class Disc:
             out.truncate(PARTITION + self.next * SECTOR)
 
 
-def write_package(path, files):
+def package_entries(items, parent=-1, first=0):
+    entries = []
+    for name, item in items.items():
+        entries.append((name, item, parent))
+        if isinstance(item, dict):
+            index = first + len(entries) - 1
+            entries += package_entries(item, index, index + 1)
+    return entries
+
+
+def write_package(path, items):
     package = stfs_extract.Stfs.__new__(stfs_extract.Stfs)
     package.tables_per_level = 1
     package.data_base = 0xB000
@@ -80,21 +95,29 @@ def write_package(path, files):
     block = 1
     with path.open('wb') as out:
         out.write(header)
-        for i, source in enumerate(files):
-            data = source.read_bytes()
+        for i, (name, item, parent) in enumerate(package_entries(items)):
+            folder = isinstance(item, dict)
+            data = b'' if folder else content(item)
             count = (len(data) + stfs_extract.BLOCK - 1) // stfs_extract.BLOCK
             at = i * 0x40
-            names[at:at + len(source.name)] = source.name.encode()
-            names[at + 0x28] = 0x40 | len(source.name)
+            names[at:at + len(name)] = name.encode()
+            names[at + 0x28] = (0x80 if folder else 0x40) | len(name)
             names[at + 0x29:at + 0x2C] = count.to_bytes(3, 'little')
             names[at + 0x2F:at + 0x32] = block.to_bytes(3, 'little')
-            struct.pack_into('>hI', names, at + 0x32, -1, len(data))
+            struct.pack_into('>hI', names, at + 0x32, parent, len(data))
             for j in range(count):
                 out.seek(package.offset(block + j))
                 out.write(data[j * stfs_extract.BLOCK:(j + 1) * stfs_extract.BLOCK])
             block += count
         out.seek(package.offset(0))
         out.write(names)
+
+
+def patch_of_other_disc(patch):
+    data = bytearray(patch.read_bytes())
+    digest = check_game_data.delta_patch(data) + 12
+    data[digest:digest + 20] = bytes(20)
+    return bytes(data)
 
 
 def main():
@@ -105,10 +128,16 @@ def main():
     a = parser.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     play = tree(a.data / 'game')
-    del play['default.xexp']
+    patch = play.pop('default.xexp')
+    archive = b'RPF7'
+    install = {'content': tree(a.data / 'user'), 'default.xex': b'XEX2', 'common.rpf': archive, 'xbox360a.rpf': archive}
+    update = a.data / 'update/update.rpf'
     Disc().write(a.out / 'GTA V (Disc 2).iso', play)
-    Disc().write(a.out / 'GTA V (Disc 1).iso', {'content': tree(a.data / 'user')})
-    write_package(a.out / 'tu00000009_00000000', [a.data / 'game/default.xexp', a.data / 'update/update.rpf'])
+    Disc().write(a.out / 'GTA V (Disc 1).iso', install)
+    write_package(a.out / 'tu00000009_00000000', {
+        'disc001': {'default.xexp': patch_of_other_disc(patch), 'update.rpf': update},
+        'disc002': {'default.xexp': patch, 'update.rpf': update},
+    })
 
 
 if __name__ == '__main__':
