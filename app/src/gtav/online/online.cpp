@@ -65,6 +65,12 @@ constexpr uint32_t kProfileStatsRead = 48;
 constexpr uint32_t kProfileStatGroupRead = At(0x093BD78), kProfileStatGroups = 8;
 constexpr uint32_t kStatsSafe = At(0x0D19410);
 constexpr uint32_t kScriptThreadCount = At(0x0D1FEC8);
+constexpr uint32_t kStatGetBool = At(0x0D19860);
+constexpr uint32_t kGetProfileSetting = At(0x0C885D0);
+constexpr uint32_t kSetIntroDone = At(0x0CEFFB8);
+constexpr uint32_t kIntroSetting = 914, kIntroDone = 2;
+constexpr uint32_t kIntroStats[] = {gtav::script::Joaat("MP0_FM_INTRO_MISS_DONE"),
+                                    gtav::script::Joaat("MP1_FM_INTRO_MISS_DONE")};
 
 constexpr uint32_t kSigninChanged = 0x0000000A;
 
@@ -78,6 +84,9 @@ struct State {
   PPCFunc* player_ped_id = nullptr;
   PPCFunc* can_access = nullptr;
   PPCFunc* can_enter = nullptr;
+  PPCFunc* stat_get_bool = nullptr;
+  PPCFunc* get_profile_setting = nullptr;
+  PPCFunc* set_intro_done = nullptr;
   PPCFunc* cloud_available = nullptr;
   PPCFunc* policies = nullptr;
   PPCFunc* cloud_data = nullptr;
@@ -189,6 +198,18 @@ void LogState(PPCContext& ctx, uint8_t* base) {
   REXLOG_INFO("[online] {}", g.logged);
 }
 
+void KeepIntroDone(PPCContext& ctx, uint8_t* base) {
+  for (uint32_t character = 0; character < std::size(kIntroStats); ++character) {
+    Put(Host(base, g.out), 0);
+    gtav::script::Call(ctx, base, g.stat_get_bool, {kIntroStats[character], g.out, ~0u});
+    if (!Word(base, g.out)) continue;
+    const uint32_t marks = gtav::script::Call(ctx, base, g.get_profile_setting, {kIntroSetting + character});
+    if (marks & kIntroDone) continue;
+    gtav::script::Call(ctx, base, g.set_intro_done, {marks | kIntroDone, character});
+    REXLOG_INFO("[online] character {} has finished the introduction: the game's mark of it is put back", character + 1);
+  }
+}
+
 void Tick(PPCContext& ctx, uint8_t* base) {
   static bool inside = false;
   if (inside) return;
@@ -204,10 +225,12 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   HoldFlags(ctx, base);
   gtav::online::LogSlots(base);
   gtav::online::TakePress(base);
+  gtav::online::TakeCar(ctx, base);
   gtav::online::PollJoin();
   if (const auto now = Clock::now(); now >= g.next_check) {
     g.next_check = now + std::chrono::milliseconds(500);
     LogState(ctx, base);
+    KeepIntroDone(ctx, base);
   }
   if (g.facts.freemode) gtav::online::KeepProgress(ctx, base);
   inside = false;
@@ -271,6 +294,9 @@ bool Active() { return g.on; }
 void Install() {
   g.can_access = Replace(kCanAccess, nullptr);
   g.can_enter = Replace(kCanEnter, nullptr);
+  g.stat_get_bool = Replace(kStatGetBool, nullptr);
+  g.get_profile_setting = Replace(kGetProfileSetting, nullptr);
+  g.set_intro_done = Replace(kSetIntroDone, nullptr);
   g.cloud_available = Replace(kCloudAvailable, nullptr);
   g.in_progress = Replace(kInProgress, nullptr);
   g.session_active = Replace(kSessionActive, nullptr);

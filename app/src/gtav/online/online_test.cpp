@@ -2,9 +2,11 @@
 
 #include "../gtav_guest.h"
 #include "../gtav_quit.h"
+#include "../gtav_script_call.h"
 
 #include <rex/cvar.h>
 #include <rex/input/input.h>
+#include <rex/logging.h>
 #include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
@@ -22,6 +24,10 @@ REXCVAR_DEFINE_STRING(gtav_online_pad, "", "GTAV",
                       "Test hook: a pad button held for 200 ms, or for as long as '@ms' says (A B X Y UP DOWN LEFT "
                       "RIGHT START BACK LB RB), then the setting goes back to empty; needs input_script for a pad");
 
+REXCVAR_DEFINE_STRING(gtav_online_car, "", "GTAV",
+                      "Test hook: a car of this model appears for both players with this one at the wheel, then the "
+                      "setting goes back to empty");
+
 namespace rex::kernel::xam {
 extern void (*g_after_input_state)(uint32_t user, void* state);
 }
@@ -35,6 +41,8 @@ constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 
 constexpr uint32_t kFrameCount = At(0x1DDDBEC);
 constexpr uint32_t kJustReleased = At(0x0CE4038);
+constexpr uint32_t kPlayerPed = At(0x0CE9CA8), kCoords = At(0x0C9ADD8), kRequestModel = At(0x0CF0CC0);
+constexpr uint32_t kModelLoaded = At(0x0CF0A90), kCreateVehicle = At(0x0D5CBC8), kIntoVehicle = At(0x0D0C3D8);
 
 PPCFunc* g_just_released = nullptr;
 uint32_t g_control = 0;
@@ -76,6 +84,12 @@ void PressPad(uint32_t user, void* state) {
   pad->gamepad.buttons = pad->gamepad.buttons | g_pad;
 }
 
+uint32_t Native(PPCContext& ctx, uint8_t* base, uint32_t address, std::initializer_list<uint32_t> args,
+                uint32_t* vector = nullptr) {
+  return gtav::script::Call(ctx, base, rex::system::kernel_state()->function_dispatcher()->GetFunction(address), args,
+                            vector);
+}
+
 void Quit() {
   REXCVAR_SET(gtav_online_press, 0);
   if (auto* app = rex::Runtime::instance()->app_context()) app->CallInUIThread([] { gtav::QuitNow(); });
@@ -94,6 +108,21 @@ void TakePress(uint8_t* base) {
   g_control = uint32_t(wanted);
   g_frame = frame + 1;
   REXCVAR_SET(gtav_online_press, 0);
+}
+
+void TakeCar(PPCContext& ctx, uint8_t* base) {
+  const std::string name = REXCVAR_GET(gtav_online_car);
+  if (name.empty()) return;
+  const uint32_t model = gtav::script::Joaat(name);
+  Native(ctx, base, kRequestModel, {model});
+  if (!Native(ctx, base, kModelLoaded, {model})) return;
+  REXCVAR_SET(gtav_online_car, std::string());
+  const uint32_t ped = Native(ctx, base, kPlayerPed, {});
+  uint32_t at[3];
+  Native(ctx, base, kCoords, {ped, 1}, at);
+  const uint32_t car = Native(ctx, base, kCreateVehicle, {model, at[0], at[1], at[2], 0, 1, 1});
+  Native(ctx, base, kIntoVehicle, {ped, car, uint32_t(-1)});
+  REXLOG_INFO("[online] test car {}: {:08X}", name, car);
 }
 
 void InstallTest() {
