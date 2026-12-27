@@ -597,6 +597,8 @@ set(RENUT_SOURCES
     src/gtav/mods/gtav_mods.cpp
     src/gtav/mods/gtav_mods_api.cpp
     src/gtav/mods/gtav_mods_menu.cpp
+    src/gtav/photos/gtav_photo_files.cpp
+    src/gtav/photos/gtav_photos.cpp
     src/gtav/menu/game_menu.cpp
     src/gtav/menu/gfx_movie.cpp
     src/gtav/menu/menu_xml.cpp

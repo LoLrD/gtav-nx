@@ -44,6 +44,7 @@
 #include "renut_engine/gpu/render/draw.h"  // banjo-nx (2026-10-26): the Unleashed census
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/d3d/d3d_native.h"
+#include "renut_engine/gpu/d3d/resolved_readback.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/guest/guest_records.h"
 #include "renut_engine/gpu/log.h"
@@ -885,9 +886,7 @@ u32 D3DIndexBuffer_Lock_hook(u32 buffer, u32 /*offset*/, u32 /*size*/, u32 flags
 // resolves wrote are looked at (MaybeResolvedTextureVa); each resolve is read back once. Hardened: no write outside the
 // level's bytes (GetTextureDataSizes) or past the guest's physical memory; a lock while a command buffer is recorded or the
 // renderer is not up reads nothing back.
-void ReadBackResolvedForLock(u32 texture) {
-  if (!ResolveLockReadbackOn() || !MaybeResolvedTextureVa(texture))
-    return;
+void ReadBackTexture(u32 texture) {
   const auto *header = GuestPtr<const d3d::BaseTexture>(texture);
   if (!header || FormatBitsPerPixel(LoadU32(texture + 0x20)) != 32)
     return;
@@ -961,6 +960,11 @@ void ReadBackResolvedForLock(u32 texture) {
     RGPU_INFO("[thumbnail] resolved texture {:08X} read back for a CPU lock: {}x{} ({}, pitch {}, endian {}), first "
               "pixel {:08X}, {} pixels outside the level skipped (f3_resolve_lock_readback)", texture, readback->width,
               readback->height, tiled ? "tiled" : "linear", layout.pitch_texels, endian, readback->words[0], outside);
+}
+
+void ReadBackResolvedForLock(u32 texture) {
+  if (ResolveLockReadbackOn() && MaybeResolvedTextureVa(texture))
+    ReadBackTexture(texture);
 }
 
 // D3D::LockSurface(D3DBaseTexture*, ArrayIndex, Level, Flags, DWORD *pAddress,
@@ -2039,6 +2043,10 @@ u32 D3DResource_GetType_hook(u32 resource) {
 }
 
 } // namespace
+
+void renut::gpu::ReadBackResolved(u32 texture) {
+  ReadBackTexture(texture);
+}
 
 namespace renut::gpu::native {
 

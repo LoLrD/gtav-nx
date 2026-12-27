@@ -53,3 +53,19 @@ name = "GtavSoundBeat"
 address = 0x8320BE38
 registers = ["r5"]
 after_instruction = true
+
+[[midasm_hook]]
+name = "GtavPhotoGalleryOpens"
+address = 0x822CE4B4
+registers = ["r30"]
+jump_address_on_true = 0x822CE640
+
+[[midasm_hook]]
+name = "GtavPhotoFileAllowed"
+address = 0x82771A24
+registers = ["r3"]
+
+[[midasm_hook]]
+name = "GtavPhotoTextAllowed"
+address = 0x822E6B54
+registers = ["r3"]
