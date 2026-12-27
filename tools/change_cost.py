@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import collections
+import filecmp
 import json
+import mmap
 import os
 import re
 import statistics
@@ -15,14 +17,17 @@ sys.path.insert(0, TOOLS)
 import codegen_cache  # noqa: E402
 import codegen_signature  # noqa: E402
 import codegen_times  # noqa: E402
+import direct_calls  # noqa: E402
 import hot_shards  # noqa: E402
+import localize_native  # noqa: E402
 
 NAMED = re.compile(r'\b(8[23][0-9A-F]{6})\b')
+ADDRESS = re.compile(r'(?<![0-9A-Fa-f])(8[23][0-9A-F]{6})(?![0-9A-Fa-f])')
 OWN_LISTS = ('app/src/cpu/hot/localized_bulk.txt', 'app/src/cpu/hot/localized.txt', 'app/config/hot_shards.txt')
+SHARD_OBJECT, PART_OBJECT, GAME_OBJECT = re.compile(r'banjo_hot_shard_\d+\.'), re.compile(r'banjo_hot_part_'), re.compile(r'generated/')
 MAC_JOBS, SWITCH_JOBS, SHARD_JOBS = 5, 5, 2
-CALLERS = 8
-PART, SHARD, GAME_FILE = 20, 180, 7
-LINK, LINK_SHARD, LINK_FILE, LINK_MOST = 150, 80, 75, 1080
+PART, SHARD, GAME_FILE = 20, 90, 7
+LINK, LINK_SHARD, LINK_FILE, LINK_MOST = 150, 80, 75, 960
 SYMBOLS, GENERATOR, CODEGEN, MAC_LINK = 60, 20, 90, 15
 
 
@@ -68,9 +73,22 @@ def objects(build, changed):
         for path in deps:
             path = path[len('/gtav-nx/'):] if path.startswith('/gtav-nx/') else os.path.normpath(os.path.join(folder, path)).removeprefix(root)
             if path in changed:
-                found[one] = times.get(one, GAME_FILE)
+                found[one] = PART if PART_OBJECT.search(one) else times.get(one, SHARD if SHARD_OBJECT.search(one) else GAME_FILE)
                 break
-    return {one: seconds for one, seconds in found.items() if not re.search(r'banjo_hot_(shard|part)_|generated/', one)}
+    return found
+
+
+def nro_commit(switch):
+    path = os.path.join(switch, 'renut.nro')
+    if not os.path.isfile(path):
+        return ''
+    with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        found = re.search(rb'switch build ([0-9a-f]{7,40})', data)
+        return found[1].decode() if found else ''
+
+
+def of_kind(found, kind):
+    return {one: seconds for one, seconds in found.items() if kind.search(one)}
 
 
 def new_sources(since):
@@ -79,11 +97,72 @@ def new_sources(since):
     return [name for kind, name in named if kind in 'AD' and name.endswith(('.cpp', '.c'))]
 
 
-def changed_codegen(built):
-    before = json.load(open(os.path.join(built, 'app', 'generated', 'post_codegen.stamp'), encoding='utf-8'))['inputs'] \
-        if os.path.isfile(os.path.join(built, 'app', 'generated', 'post_codegen.stamp')) else codegen_signature.parts(built)
-    now = codegen_signature.parts(ROOT)
+def generated_from(copy):
+    path = os.path.join(copy, 'app', 'generated', 'post_codegen.stamp')
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)['inputs']
+
+
+def changed_codegen(built, now):
+    before = generated_from(built) or codegen_signature.parts(built)
     return sorted(name for name in {*before, *now} if before.get(name) != now.get(name))
+
+
+def code_files(copy):
+    folder = os.path.join(copy, 'app', 'generated')
+    return {os.path.relpath(one.path, copy): one for d in (folder, os.path.join(folder, 'hot')) for one in os.scandir(d)
+            if one.name.endswith(('.cpp', '.h', '.inc'))}
+
+
+def generated_changes(built, switch):
+    now = code_files(ROOT)
+    if built == ROOT:
+        nro = os.path.join(switch, 'renut.nro')
+        since = os.path.getmtime(nro) if os.path.isfile(nro) else 0
+        return {name for name, one in now.items() if one.stat().st_mtime > since}
+    before = code_files(built)
+    return {name for name in {*before, *now}
+            if name not in before or name not in now or not filecmp.cmp(before[name].path, now[name].path)}
+
+
+def named_functions(text):
+    text = re.sub(r'__imp__\w+', ' ', direct_calls.CodeOnly(text))
+    return set(ADDRESS.findall(text)), set(ADDRESS.findall(localize_native.HOST_CALL.sub(' ', text)))
+
+
+def named_anew(files, since):
+    before, now = (set(), set()), (set(), set())
+    for name in files:
+        if not name.startswith(('app/src/', 'sdk/src/', 'sdk/include/')) or not name.endswith(direct_calls.CODE_SUFFIXES):
+            continue
+        old = subprocess.run(['git', '-C', ROOT, 'show', f'{since}:{name}'], capture_output=True, encoding='utf-8', errors='replace').stdout
+        path = os.path.join(ROOT, name)
+        new = open(path, encoding='utf-8', errors='replace').read() if os.path.isfile(path) else ''
+        for sets, text in ((before, old), (now, new)):
+            for all_of, found in zip(sets, named_functions(text)):
+                all_of |= found
+    return [old ^ new for old, new in zip(before, now)]
+
+
+def callers(built, files, since):
+    anywhere, replaced = named_anew(files, since)
+    if not anywhere:
+        return set(), set(), collections.Counter()
+    call = re.compile(('(?:sub|n|f_sub)_(' + '|'.join(sorted(anywhere)) + r')\b').encode())
+    game, hot, times = set(), set(), collections.Counter()
+    for name, one in code_files(built).items():
+        found = {m.decode() for m in call.findall(open(one.path, 'rb').read())}
+        if '/hot/' not in name:
+            if found and name.endswith('.cpp'):
+                game.add(name)
+        elif copy := re.search(r'/n_(\w+)\.h$', name):
+            called = (found & replaced) - {copy[1]}
+            times.update(called)
+            if called:
+                hot.add(name)
+    return game, hot, times
 
 
 def codegen_seconds(changed):
@@ -119,11 +198,13 @@ def minutes(seconds):
 def main():
     ap = argparse.ArgumentParser(description='How long the Mac and the console build take after this copy\'s changes')
     ap.add_argument('--built', default=os.path.join(ROOT, '..', 'port'), help='the copy that is built already (default: ../port)')
-    ap.add_argument('--since', help='the commit it was built from (default: its HEAD)')
+    ap.add_argument('--since', help='the commit it was built from (default: its HEAD; in the built copy itself, the commit of its NRO)')
     ap.add_argument('--mac', help='its Mac build folder (default: the newer of app/out/mac_all and app/out/mac)')
     a = ap.parse_args()
     built = os.path.abspath(a.built)
-    since = a.since or subprocess.run(['git', '-C', built, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+    switch = os.path.join(built, 'app', 'out', 'switch-pgo-use')
+    in_nro = nro_commit(switch) if built == ROOT else ''
+    since = a.since or in_nro or subprocess.run(['git', '-C', built, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
     files = set(git('diff', '--name-only', since).split()) | set(git('ls-files', '--others', '--exclude-standard').split())
     if not files:
         print(f'nothing changed since {since[:8]}')
@@ -137,16 +218,38 @@ def main():
             diff[name].append(line)
     macs = [os.path.join(built, 'app', 'out', one) for one in ('mac_all', 'mac')]
     mac = a.mac or max((one for one in macs if os.path.isfile(one + '/.ninja_deps')), key=lambda one: os.path.getmtime(one + '/.ninja_log'))
-    switch = os.path.join(built, 'app', 'out', 'switch-pgo-use')
-    changed = changed_codegen(built)
+    now = codegen_signature.parts(ROOT)
+    changed = changed_codegen(built, now)
     codegen, again = codegen_seconds(changed) if changed else (0, 0)
     parts, shards, why = hot_pieces(diff, files, os.path.join(built, 'app', 'generated'))
-    mac_objects, switch_objects = objects(mac, files), objects(switch, files)
+    generated = generated_from(ROOT) == now
+    if generated:
+        code, times = generated_changes(built, switch), {}
+    else:
+        game, hot, times = callers(built, files, since)
+        code = game | hot
+    mac_objects, switch_objects = objects(mac, files | code), objects(switch, files | code)
+    shard_times = of_kind(switch_objects, SHARD_OBJECT)
+    if generated:
+        parts, shards, why = len(of_kind(mac_objects, PART_OBJECT)), len(shard_times), ''
+        copies = sum(bool(re.search(r'/hot/n_\w+\.h$', name)) for name in code)
+        if shards:
+            why = f'{copies} copies differ in the generated code'
+    elif times:
+        parts, shards = 96, 12
+        why = f'not generated yet, so all of it: our code names {", ".join(f"sub_{one}" for one, _ in times.most_common(3))} anew and hot copies call it'
+    shard_seconds = sum(shard_times.values()) if len(shard_times) == shards else shards * SHARD
+    game_files = of_kind(switch_objects, GAME_OBJECT)
+    mac_game = of_kind(mac_objects, GAME_OBJECT)
+    for found, *kinds in ((mac_objects, PART_OBJECT, GAME_OBJECT), (switch_objects, SHARD_OBJECT, GAME_OBJECT)):
+        for kind in kinds:
+            for one in of_kind(found, kind):
+                del found[one]
     added = new_sources(since)
-    callers = CALLERS * GAME_FILE if changed and (parts or again) else 0
-    mac_seconds = codegen + (sum(mac_objects.values()) + parts * PART + callers) / MAC_JOBS + MAC_LINK
-    console = SYMBOLS + codegen + (sum(switch_objects.values()) + callers) / SWITCH_JOBS + shards * SHARD / min(SHARD_JOBS, max(1, shards)) + \
-        (LINK_MOST if added else min(LINK_MOST, LINK + shards * LINK_SHARD + len(switch_objects) * LINK_FILE))
+    mac_seconds = codegen + (sum(mac_objects.values()) + parts * PART + len(mac_game) * GAME_FILE) / MAC_JOBS + MAC_LINK
+    console = SYMBOLS + codegen + (sum(switch_objects.values()) + sum(game_files.values())) / SWITCH_JOBS + \
+        shard_seconds / min(SHARD_JOBS, max(1, shards)) + \
+        (LINK_MOST if added else min(LINK_MOST, LINK + shards * LINK_SHARD + len({*switch_objects, *game_files}) * LINK_FILE))
     print(f'{len(files)} files changed since {since[:8]}')
     print(f'the Mac: about {minutes(mac_seconds)}; the NRO: about {minutes(console)}')
     if changed:
@@ -154,7 +257,13 @@ def main():
     if again:
         print(f'    {minutes(again)} of it for steps whose scripts changed')
     if why:
-        print(f'  hot code: {why}; {parts} of 96 parts on the Mac, {shards} of 12 shards for the Switch')
+        print(f'  hot code: {why}; {parts} of 96 parts on the Mac, {shards} of 12 shards for the Switch, {minutes(shard_seconds / min(SHARD_JOBS, max(1, shards)))} of the NRO')
+    if game_files:
+        print(f'  game code: {len(game_files)} files')
+    if in_nro and git('rev-parse', in_nro) != git('rev-parse', since):
+        print(f'  the NRO here is of {in_nro[:8]}, not of {since[:8]}: hot and game code are counted from it')
+    if changed and not generated:
+        print('  for the exact hot code generate first: tools/mac/build_app.sh --target renut_codegen, then ask again')
     for where, found in (('Mac', mac_objects), ('Switch', switch_objects)):
         if found:
             most = max(found, key=found.get)
