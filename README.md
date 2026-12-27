@@ -66,7 +66,8 @@ later. It rests while the pause menu is open and on loading screens. The fps ove
 frames too.
 
 **L + R + Minus** opens the port's own menu: the cheat menu and the achievements list. The cheat menu has the game's
-cheat codes and a few more, refused during missions just as the game refuses its codes:
+cheat codes and a few more, refused during missions just as the game refuses its codes. It is in English, Russian or
+Simplified Chinese, by the game's language:
 
 - **Teleport:** the heroes' houses (both of Franklin's), well-known places and the map marker; you arrive at the front
   door, facing it.
@@ -126,6 +127,14 @@ The whole guide, with the HOME menu icon and what to do when something goes wron
 Copy the package file from your own Xbox 360 (`Content/0000000000000000/545408A7/00000002`) to
 `sd:/switch/gtav-nx/dlc/` and start the game. Its weapons, cars and the Blimp appear in Story Mode. Tried only in the Mac
 build so far.
+
+## Voice and sound mods
+
+A mod can change the game's voices and sounds without touching the game's files: it comes as `.xmop` files that hold only
+the new sounds. Copy each one next to the archive it is named after, for example `audio_cs.rpf.xmop` next to
+`audio_cs.rpf` in `sd:/switch/gtav-nx/data/game/sfx/`, and keep the original. Delete it and the original sounds are back.
+A mod made for other game files, or not copied whole, is left out. For mod makers: the format is described in
+[xmo.h](sdk/include/rex/filesystem/xmo.h).
 
 ## Bringing a save from the PC or the old port
 
