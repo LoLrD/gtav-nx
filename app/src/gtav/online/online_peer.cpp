@@ -82,6 +82,7 @@ constexpr uint32_t kHeader = 8, kNameBytes = 16;
 constexpr uint8_t kVersion = 2;
 constexpr uint32_t kHelloBytes = kHeader + 8 + kNameBytes + kXnaddrBytes + kSessionBytes;
 constexpr uint32_t kLargest = 2048;
+constexpr uint32_t kXnaddrIdentity = 16;
 constexpr auto kHelloEvery = std::chrono::milliseconds(500);
 constexpr auto kLostAfter = std::chrono::seconds(10);
 constexpr uint64_t kOnlineXuid = 0x0009000000000000;
@@ -119,19 +120,33 @@ struct Link {
 
 Link g;
 
-std::array<uint8_t, 6> Identity() {
-  std::array<uint8_t, 6> id{};
-  const std::filesystem::path path = rex::Runtime::instance()->user_data_root() / "online" / "me.bin";
-  if (std::ifstream(path, std::ios::binary).read(reinterpret_cast<char*>(id.data()), id.size())) return id;
+using Identity = std::array<uint8_t, 6>;
+
+std::filesystem::path IdentityFile() { return rex::Runtime::instance()->user_data_root() / "online" / "me.bin"; }
+
+std::optional<Identity> KeptIdentity() {
+  Identity id{};
+  if (std::ifstream(IdentityFile(), std::ios::binary).read(reinterpret_cast<char*>(id.data()), id.size())) return id;
+  return std::nullopt;
+}
+
+Identity NewIdentity() {
+  Identity id;
   seal::Random(id);
   for (uint8_t& byte : id) byte = uint8_t(1 + byte % 254);
-  std::filesystem::create_directories(path.parent_path());
-  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(id.data()), id.size());
   return id;
 }
 
+void KeepIdentity() {
+  if (KeptIdentity()) return;
+  std::filesystem::create_directories(IdentityFile().parent_path());
+  std::ofstream(IdentityFile(), std::ios::binary)
+      .write(reinterpret_cast<const char*>(Me().xnaddr.data()) + kXnaddrIdentity, sizeof(Identity));
+}
+
 Player MakeMe() {
-  const std::array<uint8_t, 6> id = Identity();
+  const auto kept = KeptIdentity();
+  const Identity id = kept ? *kept : NewIdentity();
   Player me;
   me.ip = kOnlineNet | uint32_t(id[0]) << 16 | uint32_t(id[1]) << 8 | id[2];
   me.xuid = kOnlineXuid;
@@ -144,7 +159,7 @@ Player MakeMe() {
   store_and_swap<uint16_t>(me.xnaddr.data() + 8, uint16_t(3074));
   std::copy(id.begin(), id.end(), me.xnaddr.begin() + 10);
   me.xnaddr[10] = 0;
-  std::copy(id.begin(), id.end(), me.xnaddr.begin() + 16);
+  std::copy(id.begin(), id.end(), me.xnaddr.begin() + kXnaddrIdentity);
   return me;
 }
 
@@ -384,6 +399,7 @@ void StartPeer() {
     REXSYS_ERROR("[online] this console gives no real random numbers: the network stays closed");
     return;
   }
+  KeepIdentity();
   const int port = REXCVAR_GET(gtav_peer_port), to = REXCVAR_GET(gtav_peer_to);
   const std::string wanted = REXCVAR_GET(gtav_online_code);
   if (!wanted.empty()) {
