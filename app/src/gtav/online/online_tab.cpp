@@ -23,24 +23,25 @@ using Clock = std::chrono::steady_clock;
 constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 
 constexpr uint32_t kActivateContext = At(0x0C836E0), kSigninWindow = At(0x0CE9FD8);
-constexpr uint32_t kWarning = At(0x0C83320), kJustPressed = At(0x0CE3FF0);
-constexpr uint32_t kFrontendReady = At(0x0C83828), kPlayerPedId = At(0x0CE9CA8);
+constexpr uint32_t kWarning = At(0x0C83320), kPressed = At(0x0CE3F60), kJustReleased = At(0x0CE4038);
+constexpr uint32_t kFrontendReady = At(0x0C83828), kRequestScript = At(0x0D28BB8);
 constexpr uint32_t kGlobalBlock = ~0x3FFFFu;
-constexpr uint32_t kTabRuns = 1312385, kTransitionState = 1315299;
+constexpr uint32_t kTabRuns = 1312385;
+constexpr const char* kTransitionScript = "MainTransition";
 constexpr uint32_t kFrontend = 2, kAccept = 177, kCancel = 178, kOkButton = 2;
-constexpr uint32_t kNotStarted = 0, kOver = 66;
 constexpr auto kNetworkFor = std::chrono::seconds(60);
 constexpr auto kRowsRestAfterWindow = std::chrono::milliseconds(300);
 
 struct Tab {
   PPCFunc* activate_context = nullptr;
   PPCFunc* warning = nullptr;
-  PPCFunc* just_pressed = nullptr;
+  PPCFunc* pressed = nullptr;
+  PPCFunc* just_released = nullptr;
   PPCFunc* frontend_ready = nullptr;
-  PPCFunc* player_ped_id = nullptr;
+  PPCFunc* request_script = nullptr;
   const char* title = nullptr;
+  bool buttons_free = false;
   Clock::time_point network_until{}, window_closed{};
-  uint32_t transition_before = 0;
 };
 
 Tab g;
@@ -59,7 +60,15 @@ void ActivateContext(PPCContext& ctx, uint8_t* base) {
 
 void FrontendReady(PPCContext& ctx, uint8_t* base) {
   g.frontend_ready(ctx, base);
-  Call(ctx, base, g.player_ped_id, {});
+  gtav::online::TickInPause(ctx, base);
+}
+
+void RequestScript(PPCContext& ctx, uint8_t* base) {
+  const uint32_t name = Get(Host(base, Get(Host(base, ctx.r3.u32 + 8))));
+  if (Clock::now() < g.network_until &&
+      !std::strcmp(reinterpret_cast<const char*>(Host(base, name)), kTransitionScript))
+    gtav::online::FollowGame();
+  g.request_script(ctx, base);
 }
 
 void SigninWindow(PPCContext&, uint8_t*) {
@@ -73,8 +82,15 @@ void KeepWindow(PPCContext& ctx, uint8_t* base) {
   std::strcpy(reinterpret_cast<char*>(Host(base, title)), g.title);
   std::memcpy(Host(base, text), kText, sizeof(kText));
   Call(ctx, base, g.warning, {title, text, kOkButton, 0, 0, ~0u, 0, 0, 1});
-  if (!Call(ctx, base, g.just_pressed, {kFrontend, kAccept}) && !Call(ctx, base, g.just_pressed, {kFrontend, kCancel}))
+  const auto either = [&](PPCFunc* control) {
+    return (Call(ctx, base, control, {kFrontend, kAccept}) | Call(ctx, base, control, {kFrontend, kCancel})) & 0xFF;
+  };
+  const bool released = either(g.just_released);
+  if (!g.buttons_free) {
+    g.buttons_free = !released && !either(g.pressed);
     return;
+  }
+  if (!released) return;
   g.title = nullptr;
   g.window_closed = Clock::now();
 }
@@ -93,27 +109,23 @@ namespace gtav::online {
 void ShowWindow(const char* title, const std::string& text) {
   menu::SetWindowText(text);
   g.title = title;
+  g.buttons_free = false;
 }
 
 void InstallTab() {
   g.activate_context = Native(kActivateContext, &ActivateContext);
   Native(kSigninWindow, &SigninWindow);
   g.warning = Native(kWarning);
-  g.just_pressed = Native(kJustPressed);
-  g.player_ped_id = Native(kPlayerPedId);
+  g.pressed = Native(kPressed);
+  g.just_released = Native(kJustReleased);
   g.frontend_ready = Native(kFrontendReady, &FrontendReady);
+  g.request_script = Native(kRequestScript, &RequestScript);
 }
 
-void TickTab(PPCContext& ctx, uint8_t* base, bool on) {
+void TickTab(PPCContext& ctx, uint8_t* base) {
   const auto now = Clock::now();
   if (Global(base, kTabRuns)) g.network_until = now + kNetworkFor;
-  const bool shown = now < g.network_until;
-  ShowNetwork(shown);
-  const uint32_t transition = Global(base, kTransitionState);
-  if (on || !shown || transition == g.transition_before || transition == kNotStarted || transition == kOver)
-    g.transition_before = transition;
-  else
-    FollowGame();
+  ShowNetwork(now < g.network_until);
   if (g.title) KeepWindow(ctx, base);
 }
 

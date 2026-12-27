@@ -347,6 +347,11 @@ bool Active() { return g.on; }
 
 void ShowNetwork(bool shown) { g.shown = shown; }
 
+void TickInPause(PPCContext& ctx, uint8_t* base) {
+  g.frame = ~0u;
+  gtav::script::Call(ctx, base, &PlayerPedId, {});
+}
+
 void Install() {
   g.can_access = Replace(kCanAccess, nullptr);
   g.can_enter = Replace(kCanEnter, nullptr);

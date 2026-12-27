@@ -361,8 +361,9 @@ void FollowGame() {
   g.wish = Wish::kAlone;
   g.step = Step::kEntering;
   g.inside = false;
-  g.moved = true;
-  g.story_since = Clock::now();
+  g.moved = false;
+  g.transition_before = kNotStarted;
+  g.since = g.story_since = Clock::now();
 }
 
 std::string Invite() {
@@ -383,7 +384,7 @@ bool JoinByCode(const std::string& code) {
 
 void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
   g.language = menu::LanguageRow(base);
-  TickTab(ctx, base, facts.on);
+  TickTab(ctx, base);
   if (const std::string code = std::exchange(g.code, {}); !code.empty()) return LookForFriend(ctx, base, code, facts.on);
   const Wish asked = g.asked.exchange(Wish::kNone);
   if (facts.freemode && asked == Wish::kCreate) {

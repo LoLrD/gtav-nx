@@ -8,6 +8,7 @@ namespace gtav::online {
 
 void Install();
 void ShowNetwork(bool shown);
+void TickInPause(PPCContext& ctx, uint8_t* base);
 
 }  // namespace gtav::online
 
