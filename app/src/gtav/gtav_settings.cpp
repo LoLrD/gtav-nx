@@ -68,6 +68,9 @@ constexpr std::string_view kSettings[] = {
     "gtav_units",
     "gtav_frame_generation",
     "gtav_60_fps",
+    "gtav_chop_trained",
+    "gtav_plate",
+    "gtav_plate_back",
 #if REX_PLATFORM_SWITCH
     "input_gyro",
     "input_gyro_sensitivity",

@@ -71,6 +71,16 @@ std::string GraphicsItems() {
   return items + "\t\t\t";
 }
 
+std::string StoryScreen() {
+  return fmt::format(
+      "<Item>\n\t\t\t<MenuScreen>MENU_UNIQUE_ID_SETTINGS_CAMERA</MenuScreen>\n\t\t\t<depth>2</depth>\n"
+      "\t\t\t<Flags>SF_NoClearRootColumns</Flags>\n\t\t\t<MenuItems>\n\t\t\t\t{}\n"
+      "\t\t\t\t<Item> <cTextId>GTAVNX_PLATE</cTextId> <MenuAction>MENU_OPTION_ACTION_TRIGGER</MenuAction> "
+      "<MenuUniqueIdHash>RESTORE_DEFAULTS_CONTROLS</MenuUniqueIdHash> </Item>\n\t\t\t\t{}\n"
+      "\t\t\t</MenuItems>\n\t\t</Item>\n\n\t\t",
+      RowItem(kMenuRows[kChopRow]), RowItem(kMenuRows[kPlateBackRow]));
+}
+
 std::string ControlItems() {
   std::string items;
   for (size_t i = 0; i < kMenuRows.size(); ++i)
@@ -130,6 +140,10 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
   constexpr std::string_view kFacebookPane = "<cTextId>PM_PANE_FB</cTextId>";
   constexpr std::string_view kFacebookScreenId = "MENU_UNIQUE_ID_SETTINGS_FACEBOOK";
   constexpr std::string_view kGraphicsScreenId = "MENU_UNIQUE_ID_SETTINGS_SIXAXIS";
+  constexpr std::string_view kItemEnd = "</Item>";
+  constexpr std::string_view kStoryPane =
+      "\n\t\t\t\t<Item> <cTextId>GTAVNX_PANE_STORY</cTextId> <MenuAction>MENU_OPTION_ACTION_LINK</MenuAction> "
+      "<MenuUniqueId>MENU_UNIQUE_ID_SETTINGS_CAMERA</MenuUniqueId> <Contexts>*ANY*,InSP</Contexts> </Item>";
   constexpr std::string_view kGraphicsScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_SIXAXIS</MenuScreen>";
   constexpr std::string_view kControlsScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_CONTROLS</MenuScreen>";
   constexpr std::string_view kControlsRestore = "<MenuUniqueIdHash>RESTORE_DEFAULTS_CONTROLS</MenuUniqueIdHash>";
@@ -144,9 +158,10 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
 
   const size_t pane = FindOnce(text, kFacebookPane);
   if (pane == std::string::npos) return {};
-  const size_t pane_end = text.find("</Item>", pane);
+  const size_t pane_end = text.find(kItemEnd, pane);
   const size_t link = text.find(kFacebookScreenId, pane);
   if (pane_end == std::string::npos || link == std::string::npos || link > pane_end) return {};
+  text.insert(pane_end + kItemEnd.size(), kStoryPane);
   text.replace(link, kFacebookScreenId.size(), kGraphicsScreenId);
   text.replace(pane, kFacebookPane.size(), "<cTextId>GTAVNX_PANE_GFX</cTextId>");
 
@@ -159,6 +174,9 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
   const size_t screen = FindOnce(text, kGraphicsScreen);
   if (screen == std::string::npos || !ReplaceBetween(text, screen, "<MenuItems>", "</MenuItems>", GraphicsItems()))
     return {};
+  const size_t screen_start = text.rfind("<Item>", screen);
+  if (screen_start == std::string::npos) return {};
+  text.insert(screen_start, StoryScreen());
 
   constexpr std::string_view kDisplayScreen = "<MenuScreen>MENU_UNIQUE_ID_SETTINGS_DISPLAY</MenuScreen>";
   const size_t display = FindOnce(text, kDisplayScreen);
@@ -185,7 +203,6 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
     const size_t restore = text.find(kControlsRestore, controls);
     if (items_end == std::string::npos || restore == std::string::npos || restore > items_end) return {};
     constexpr std::string_view kVibPref = "<MenuPref>PREF_VIBRATION</MenuPref>";
-    constexpr std::string_view kItemEnd = "</Item>";
     const size_t restore_start = text.rfind("<Item>", restore);
     if (restore_start == std::string::npos || restore_start < controls) return {};
 
@@ -260,6 +277,8 @@ int ToPref(int row, const Cvars& c) {
     case kButtonsRow: return !c.xbox_buttons ? 0 : (c.switch_accept_cancel ? 1 : 2);
     case kFrameRateRow: return c.sixty_fps && c.frame_generation == 0;
     case kUnitsRow: return std::clamp(c.units, 0, kUnitChoices - 1);
+    case kChopRow: return c.chop_trained;
+    case kPlateBackRow: return int(std::find(kPlateBacks.begin(), kPlateBacks.end(), c.plate_back) - kPlateBacks.begin());
   }
   return 0;
 }
@@ -288,6 +307,8 @@ void FromPref(int row, int value, Cvars& c) {
       break;
     case kFrameRateRow: c.sixty_fps = value != 0; break;
     case kUnitsRow: c.units = std::clamp(value, 0, kUnitChoices - 1); break;
+    case kChopRow: c.chop_trained = value != 0; break;
+    case kPlateBackRow: c.plate_back = kPlateBacks[size_t(std::clamp(value, 0, int(kPlateBacks.size()) - 1))]; break;
   }
 }
 

@@ -9,7 +9,7 @@
 
 namespace gtav::menu {
 
-enum class Screen { kGraphics, kControls, kDisplay };
+enum class Screen { kGraphics, kControls, kDisplay, kStory };
 
 struct MenuRow {
   const char* label;
@@ -23,7 +23,9 @@ inline constexpr size_t kRumbleRow = 9;
 inline constexpr size_t kButtonsRow = 12;
 inline constexpr size_t kFrameRateRow = 13;
 inline constexpr size_t kUnitsRow = 14;
-inline constexpr std::array<MenuRow, 15> kMenuRows = {{
+inline constexpr size_t kChopRow = 15;
+inline constexpr size_t kPlateBackRow = 16;
+inline constexpr std::array<MenuRow, 17> kMenuRows = {{
     {"GTAVNX_RES", "PREF_MP_CAMERA_ZOOM_ON_FOOT", "MENU_OPTION_DISPLAY_GPS_SPEECH", Screen::kGraphics},
     {"GTAVNX_DENSITY", "PREF_MP_CAMERA_ZOOM_IN_VEHICLE", "MENU_OPTION_DISPLAY_SWHEADSET", Screen::kGraphics},
     {"GTAVNX_GYRO", "PREF_SIXAXIS_CALIBRATION", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kControls},
@@ -39,6 +41,8 @@ inline constexpr std::array<MenuRow, 15> kMenuRows = {{
     {"GTAVNX_BUTTONS", "PREF_VOICE_SPEAKERS", "MENU_OPTION_DISPLAY_INVERT_LOOK", Screen::kControls},
     {"GTAVNX_FPS", "PREF_HDR", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kGraphics},
     {"GTAVNX_UNITS", "PREF_WIRELESS_STEREO_HEADSET", "MENU_OPTION_CAMERA_ZOOM", Screen::kDisplay},
+    {"GTAVNX_CHOP", "PREF_FACEBOOK_UPDATES", "MENU_OPTION_DISPLAY_ON_OFF", Screen::kStory},
+    {"GTAVNX_PLATE_BACK", "PREF_GPS_SPEECH", "MENU_OPTION_DISPLAY_GPS_SPEECH", Screen::kStory},
 }};
 
 inline constexpr std::array<int, 5> kResolutions = {432, 504, 576, 648, 720};
@@ -49,13 +53,14 @@ inline constexpr std::array<const char*, 3> kAaModes = {"Off", "FXAA", "SMAA"};
 inline constexpr int kFrameGenerationModes = 3;
 inline constexpr int kButtonLayoutModes = 3;
 inline constexpr int kUnitChoices = 3;
+inline constexpr std::array<int, kResolutions.size()> kPlateBacks = {3, 0, 4, 2, 1};
 inline constexpr std::array<double, 3> kRadarScales = {1.0, 1.25, 1.5};
 inline constexpr std::array<double, 3> kSubtitleScales = {1.0, 1.3, 1.6};
 
 struct Cvars {
   int resolution, resolution_docked, density, gyro_mode, upscale_filter, aa_mode, full_details, frame_generation,
-      rumble_strength, units;
-  bool docked, xbox_buttons, switch_accept_cancel, sixty_fps;
+      rumble_strength, units, plate_back;
+  bool docked, xbox_buttons, switch_accept_cancel, sixty_fps, chop_trained;
   double gyro_sensitivity, draw_distance, radar_scale, subtitle_scale;
 };
 
