@@ -102,6 +102,13 @@ local function text(s, x, y, scale, r, g, b, a, font, align)
   N.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(s)
   N.END_TEXT_COMMAND_DISPLAY_TEXT(x + 0.0, y + 0.0)
 end
+local function width(s, scale, font)
+  N.SET_TEXT_FONT(font)
+  N.SET_TEXT_SCALE(0.0, scale + 0.0)
+  N.BEGIN_TEXT_COMMAND_GET_SCREEN_WIDTH_OF_DISPLAY_TEXT("STRING")
+  N.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(s)
+  return Nf.END_TEXT_COMMAND_GET_SCREEN_WIDTH_OF_DISPLAY_TEXT(true)
+end
 local function rect(x, y, w, h, r, g, b, a)
   N.DRAW_RECT(x + 0.0, y + 0.0, w + 0.0, h + 0.0, r, g, b, math.floor(clamp(a, 0, 255)))
 end
@@ -167,12 +174,18 @@ local function draw(v, speed_ms, gear, reverse)
   local A = 255 * fade * a_time
   local unit = settings.units[veh.domain] or "km/h"
   local value = speed_ms * UNIT_FACTOR[unit] * (settings.speed_factor[veh.domain] or 1.0)
-  local w, h = 0.105 * s, 0.075 * s
+  local shown = string.format("%d", math.floor(value + 0.5))
+  local label = unit == "knots" and "kt" or unit
+  local label_width, gap = width(label, 0.3 * s, 0), 0.004 * s
+  local left = 0.0
+  if settings.vertical and veh.domain == "air" then left = width("+00.0 m/s", 0.28 * s, 0)
+  elseif settings.gear and veh.domain == "road" then left = width("0", 0.6 * s, 4) end
+  local digits = width(string.rep("0", math.max(#shown, 3)), 0.85 * s, 4)
+  local w, h = math.max(0.105 * s, left + digits + label_width + 5 * gap), 0.075 * s
   rect(x, y, w, h, 0, 0, 0, 255 * settings.background_alpha * fade)
   -- speed
-  local shown = string.format("%d", math.floor(value + 0.5))
-  text(shown, x + w / 2 - 0.022 * s, y - 0.034 * s, 0.85 * s, col[1], col[2], col[3], A, 4, "right")
-  text(unit == "knots" and "kt" or unit, x + w / 2 - 0.004 * s, y - 0.002 * s, 0.3 * s, col[1], col[2], col[3], A * 0.85, 0, "right")
+  text(shown, x + w / 2 - label_width - 2 * gap, y - 0.034 * s, 0.85 * s, col[1], col[2], col[3], A, 4, "right")
+  text(label, x + w / 2 - gap, y - 0.002 * s, 0.3 * s, col[1], col[2], col[3], A * 0.85, 0, "right")
   shared.value, shared.unit, shared.text = math.floor(value + 0.5), unit, shown
   -- gear (simulated)
   if settings.gear and veh.domain == "road" then

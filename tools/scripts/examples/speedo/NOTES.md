@@ -20,7 +20,8 @@ LeFix Speedometer is GPL-3.0, and so is this port (a derivative work). The chang
 - Menu: Units, Speed factor, Toggle HUD, Features, Visual, Placement (size, X, Y).
 
 ## Changed / dropped
-- No textures: a digital readout drawn with DRAW_RECT and text (big number + unit, LED row or bar).
+- No textures: a digital readout drawn with DRAW_RECT and text (big number + unit, LED row or bar). The number and
+  the box take their places from the width the game measures for the texts, so they fit every unit, size and language.
 - No memory access: RPM is estimated from speed and throttle with a simulated gearbox (speed range split
   into 4-6 gears by class); the gear display is optional and labelled "Simulated gear". Reverse uses
   GET_ENTITY_SPEED_VECTOR when it exists.
@@ -28,4 +29,4 @@ LeFix Speedometer is GPL-3.0, and so is this port (a derivative work). The chang
   setting slots A/B/C, Manual Transmission (ikt) compatibility, INI files.
 
 ## Helpers added inside the mod
-`text` (centre/right aligned), `rect`, `has`, `guard_menu`, `try`/`report`.
+`text` (centre/right aligned), `width`, `rect`, `has`, `guard_menu`, `try`/`report`.
