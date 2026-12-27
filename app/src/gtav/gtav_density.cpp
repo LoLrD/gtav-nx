@@ -38,6 +38,13 @@ REXCVAR_DEFINE_BOOL(gtav_scope_full_distance, true, "GTAV",
                     "the same frame's camera, as with the full draw distance. Its 10 s blend back after an override is "
                     "called off. Shadows stay as they are");
 
+REXCVAR_DEFINE_BOOL(gtav_shadow_sun_waits, false, "GTAV",
+                    "CASCADE_SHADOWS_ENABLE_FREEZER once at the start: the sun of the shadow maps stands while the "
+                    "camera and the player stand and catches up with the clock as they move. The game's scripts turn it "
+                    "on only after a time lapse, so from a loaded game until the first one the shadows crept over walls "
+                    "in jumps with nothing else moving. The scripts still turn it off and on themselves. false: as the "
+                    "scripts leave it");
+
 REX_EXTERN(sub_82CE6270);
 REX_EXTERN(sub_82CE6280);
 REX_EXTERN(sub_82D315C0);
@@ -49,6 +56,7 @@ REX_EXTERN(sub_82D31918);
 REX_EXTERN(sub_82D314C8);
 REX_EXTERN(sub_82CF1528);
 REX_EXTERN(sub_82C7D360);
+REX_EXTERN(sub_82C7D3F8);
 REX_EXTERN(sub_82C770B0);
 
 namespace gtav {
@@ -127,6 +135,13 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
   if (lod != 1.0f) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
   if (cascade != 1.0f || applied_cascade != 1.0f) script::Call(ctx, base, sub_82C7D360, {script::F(cascade)});
   applied_cascade = cascade;
+}
+
+void HoldShadowSun(PPCContext& ctx, uint8_t* base) {
+  static bool held = false;
+  if (held || !REXCVAR_GET(gtav_shadow_sun_waits)) return;
+  held = true;
+  script::Call(ctx, base, sub_82C7D3F8, {1u});
 }
 
 }  // namespace gtav
