@@ -426,16 +426,93 @@ struct PackSegment {
   uint64_t source = 0;
 };
 
+struct Pack {
+  PackHeader h;
+  std::unique_ptr<FileHandle> plain;
+  std::vector<PackSound> sounds;
+  std::vector<PackSegment> segments;
+};
+
+bool HoldsLastOpus(FileHandle& packed, uint64_t file_size, const std::vector<PackSound>& sounds) {
+  const auto last = std::max_element(sounds.begin(), sounds.end(),
+                                     [](const PackSound& a, const PackSound& b) { return a.opus_table < b.opus_table; });
+  if (last == sounds.end()) return true;
+  std::vector<uint8_t> sizes(size_t(last->opus_count) * 2);
+  if (!ReadExactly(packed, last->opus_table, sizes.data(), sizes.size())) return false;
+  uint64_t end = last->opus_table + sizes.size();
+  for (size_t i = 0; i < sizes.size(); i += 2) end += uint64_t(sizes[i]) | uint64_t(sizes[i + 1]) << 8;
+  return end <= file_size;
+}
+
+const char* ReadPack(FileHandle* packed, const std::filesystem::path& path, Pack* out) {
+  uint64_t file_size = 0;
+  if (!packed || !UnpackedSize(path, &file_size) || file_size < kHeaderSize) return "too short to be a .xmop package";
+  PackHeader& h = out->h;
+  if (!ReadPackHeader(*packed, &h)) return "not a .xmop package";
+  if (h.overlay && !(out->plain = OpenPlain(XmopPlainPath(path), h)))
+    return "the plain file it was made for is not beside it";
+  auto within = [&](uint64_t offset, uint64_t length) { return offset <= file_size && length <= file_size - offset; };
+  if (!within(h.segments_offset, uint64_t(h.segments) * kSegmentSize) || !within(h.stored_offset, h.stored_length) ||
+      !within(h.sounds_offset, uint64_t(h.sounds) * kSoundEntrySize)) {
+    return "its tables are not inside it";
+  }
+  std::vector<PackSound>& sounds = out->sounds;
+  sounds.resize(h.sounds);
+  {
+    std::vector<uint8_t> t(size_t(h.sounds) * kSoundEntrySize);
+    if (!t.empty() && !ReadExactly(*packed, h.sounds_offset, t.data(), t.size())) return "its sounds could not be read";
+    for (uint32_t i = 0; i < h.sounds; ++i) {
+      PackSound& s = sounds[i];
+      if (!ParsePackSound(t.data() + size_t(i) * kSoundEntrySize, &s) ||
+          !within(s.headers, uint64_t(s.packets) * 4) || !within(s.frame_table, uint64_t(s.frames) * 8) ||
+          !within(s.opus_table, uint64_t(s.opus_count) * 2)) {
+        return "a sound of its table is not valid";
+      }
+    }
+  }
+  std::vector<PackSegment>& segments = out->segments;
+  segments.resize(h.segments);
+  {
+    std::vector<uint8_t> t(size_t(h.segments) * kSegmentSize);
+    if (!ReadExactly(*packed, h.segments_offset, t.data(), t.size())) return "its segments could not be read";
+    uint64_t expect = 0;
+    for (uint32_t i = 0; i < h.segments; ++i) {
+      const uint8_t* p = t.data() + size_t(i) * kSegmentSize;
+      PackSegment& s = segments[i];
+      s.offset = Le64(p);
+      s.length = Le64(p + 8);
+      s.kind = Le32(p + 16);
+      s.sound = Le32(p + 20);
+      s.source = Le64(p + 24);
+      bool ok = s.offset == expect && s.length > 0;
+      if (s.kind == 0)
+        ok = ok && s.source <= h.stored_length && s.length <= h.stored_length - s.source;
+      else if (s.kind == 2)
+        ok = ok && s.sound < h.sounds &&
+             s.length <= uint64_t(sounds[s.sound].packets) * kXmoPacketBytes &&
+             s.source <= uint64_t(sounds[s.sound].packets) * kXmoPacketBytes - s.length;
+      else if (s.kind == 3)
+        ok = ok && out->plain && s.source <= h.plain_size && s.length <= h.plain_size - s.source;
+      else
+        ok = ok && s.kind == 1;
+      if (!ok) return "its segments do not cover the package in order";
+      expect += s.length;
+    }
+    if (expect != h.size) return "its segments do not end at its size";
+  }
+  if (h.overlay && !HoldsLastOpus(*packed, file_size, sounds)) return "it was not copied whole";
+  return nullptr;
+}
+
 class XmopHandle : public FileHandle {
  public:
-  XmopHandle(std::unique_ptr<FileHandle> packed, std::unique_ptr<FileHandle> plain, PackHeader h,
-             std::vector<PackSegment> segments, std::vector<PackSound> sounds)
+  XmopHandle(std::unique_ptr<FileHandle> packed, Pack pack)
       : FileHandle(packed->path()),
         packed_(std::move(packed)),
-        plain_(std::move(plain)),
-        h_(h),
-        segments_(std::move(segments)),
-        sounds_(std::move(sounds)) {}
+        plain_(std::move(pack.plain)),
+        h_(pack.h),
+        segments_(std::move(pack.segments)),
+        sounds_(std::move(pack.sounds)) {}
 
   bool Read(size_t file_offset, void* buffer, size_t buffer_length, size_t* out_bytes_read) override {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -572,16 +649,22 @@ bool ReadXmopSize(const std::filesystem::path& path, uint64_t* out_size) {
   return true;
 }
 
+std::filesystem::path XmopPlainPath(const std::filesystem::path& path) {
+  std::filesystem::path plain = path;
+  if (IsPacked(plain)) plain.replace_extension();
+  return plain.replace_extension();
+}
+
 bool IsXmopOverlay(const std::filesystem::path& path) {
   auto f = Unpacked(FileHandle::OpenExisting(path, FileAccess::kFileReadData));
   PackHeader h;
   return f && ReadPackHeader(*f, &h) && h.overlay;
 }
 
-bool XmopOverlayFits(const std::filesystem::path& path, const std::filesystem::path& plain) {
+bool XmopOverlayFits(const std::filesystem::path& path) {
   auto f = Unpacked(FileHandle::OpenExisting(path, FileAccess::kFileReadData));
-  PackHeader h;
-  return f && ReadPackHeader(*f, &h) && h.overlay && OpenPlain(plain, h);
+  Pack pack;
+  return !ReadPack(f.get(), path, &pack) && pack.h.overlay;
 }
 
 std::unique_ptr<FileHandle> OpenXmo(std::unique_ptr<FileHandle> packed) {
@@ -613,73 +696,16 @@ std::unique_ptr<FileHandle> OpenXmo(std::unique_ptr<FileHandle> packed) {
 std::unique_ptr<FileHandle> OpenXmop(std::unique_ptr<FileHandle> packed) {
   if (!packed) return nullptr;
   const std::filesystem::path path = packed->path();
-  auto bad = [&](const char* why) {
-    REXFS_WARN("[xmo] {}: {}", rex::path_to_utf8(path), why);
-    return std::unique_ptr<FileHandle>();
-  };
   packed = Unpacked(std::move(packed));  // NAME.xmop.lz4b
-  uint64_t file_size = 0;
-  if (!packed || !UnpackedSize(path, &file_size) || file_size < kHeaderSize) return bad("too short to be a .xmop package");
-  PackHeader h;
-  if (!ReadPackHeader(*packed, &h)) return bad("not a .xmop package");
-  std::unique_ptr<FileHandle> plain;
-  if (h.overlay) {
-    std::filesystem::path name = path;
-    if (IsPacked(name)) name.replace_extension();
-    name.replace_extension();
-    plain = OpenPlain(name, h);
-    if (!plain) return bad("the plain file it was made for is not beside it");
+  Pack pack;
+  if (const char* why = ReadPack(packed.get(), path, &pack)) {
+    REXFS_WARN("[xmo] {}: {}", rex::path_to_utf8(path), why);
+    return nullptr;
   }
-  auto within = [&](uint64_t offset, uint64_t length) { return offset <= file_size && length <= file_size - offset; };
-  if (!within(h.segments_offset, uint64_t(h.segments) * kSegmentSize) || !within(h.stored_offset, h.stored_length) ||
-      !within(h.sounds_offset, uint64_t(h.sounds) * kSoundEntrySize)) {
-    return bad("its tables are not inside it");
-  }
-  std::vector<PackSound> sounds(h.sounds);
-  {
-    std::vector<uint8_t> t(size_t(h.sounds) * kSoundEntrySize);
-    if (!t.empty() && !ReadExactly(*packed, h.sounds_offset, t.data(), t.size())) return bad("its sounds could not be read");
-    for (uint32_t i = 0; i < h.sounds; ++i) {
-      PackSound& s = sounds[i];
-      if (!ParsePackSound(t.data() + size_t(i) * kSoundEntrySize, &s) ||
-          !within(s.headers, uint64_t(s.packets) * 4) || !within(s.frame_table, uint64_t(s.frames) * 8) ||
-          !within(s.opus_table, uint64_t(s.opus_count) * 2)) {
-        return bad("a sound of its table is not valid");
-      }
-    }
-  }
-  std::vector<PackSegment> segments(h.segments);
-  {
-    std::vector<uint8_t> t(size_t(h.segments) * kSegmentSize);
-    if (!ReadExactly(*packed, h.segments_offset, t.data(), t.size())) return bad("its segments could not be read");
-    uint64_t expect = 0;
-    for (uint32_t i = 0; i < h.segments; ++i) {
-      const uint8_t* p = t.data() + size_t(i) * kSegmentSize;
-      PackSegment& s = segments[i];
-      s.offset = Le64(p);
-      s.length = Le64(p + 8);
-      s.kind = Le32(p + 16);
-      s.sound = Le32(p + 20);
-      s.source = Le64(p + 24);
-      bool ok = s.offset == expect && s.length > 0;
-      if (s.kind == 0)
-        ok = ok && s.source <= h.stored_length && s.length <= h.stored_length - s.source;
-      else if (s.kind == 2)
-        ok = ok && s.sound < h.sounds &&
-             s.source + s.length <= uint64_t(sounds[s.sound].packets) * kXmoPacketBytes;
-      else if (s.kind == 3)
-        ok = ok && plain && s.source <= h.plain_size && s.length <= h.plain_size - s.source;
-      else
-        ok = ok && s.kind == 1;
-      if (!ok) return bad("its segments do not cover the package in order");
-      expect += s.length;
-    }
-    if (expect != h.size) return bad("its segments do not end at its size");
-  }
-  RegisterPack(path, sounds);
+  RegisterPack(path, pack.sounds);
   REXFS_INFO("[xmo] {}: {} of its sounds in Opus, {:.1f} MB as the package it stands for", rex::path_to_utf8(path.filename()),
-             sounds.size(), double(h.size) / 1048576.0);
-  return std::make_unique<XmopHandle>(std::move(packed), std::move(plain), h, std::move(segments), std::move(sounds));
+             pack.sounds.size(), double(pack.h.size) / 1048576.0);
+  return std::make_unique<XmopHandle>(std::move(packed), std::move(pack));
 }
 
 bool AnyXmoSound() { return g_any_sound.load(std::memory_order_relaxed); }

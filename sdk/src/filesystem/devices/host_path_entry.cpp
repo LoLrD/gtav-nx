@@ -162,14 +162,18 @@ REXCVAR_DEFINE_BOOL(host_file_overrides, true, "Filesystem",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace {
-// Why a .xmo or .xmop next to its plain NAME is left out.
-std::string BesidePlain(const std::filesystem::path& plain, const std::filesystem::path& packed) {
+bool PlainFileAnswers(const std::filesystem::path& packed) {
+  const std::filesystem::path plain = XmopPlainPath(packed);
+  rex::filesystem::FileInfo info;
+  if (!rex::filesystem::GetInfo(plain, &info) || XmopOverlayFits(packed)) return false;
   if (IsXmopOverlay(packed)) {
-    return rex::path_to_utf8(packed) + " was made for another version of " + rex::path_to_utf8(plain.filename()) +
-           ": the plain file is used";
+    REXFS_WARN("{} is damaged or was made for another version of {}: the plain file is used", rex::path_to_utf8(packed),
+               rex::path_to_utf8(plain.filename()));
+  } else {
+    REXFS_WARN("{} and {} are both in the game folder: the plain file is used (delete one of them)",
+               rex::path_to_utf8(plain), rex::path_to_utf8(packed));
   }
-  return rex::path_to_utf8(plain) + " and " + rex::path_to_utf8(packed) +
-         " are both in the game folder: the plain file is used (delete one of them)";
+  return true;
 }
 
 std::vector<std::pair<std::string, std::filesystem::path>>& HostFileOverrides() {
@@ -231,14 +235,8 @@ HostPathEntry* HostPathEntry::Create(Device* device, Entry* parent,
       HasXmopSuffix(std::string_view(name).substr(0, name.size() - kLz4BlocksSuffix.size()));
   bool packed_xmop = false;
   uint64_t packed_xmop_size = 0;
-  if (packed_xmop_name) {
-    std::filesystem::path plain = full_path;
-    plain.replace_extension();  // NAME.xmop
-    plain.replace_extension();  // NAME
-    rex::filesystem::FileInfo plain_info;
-    if (rex::filesystem::GetInfo(plain, &plain_info) && !XmopOverlayFits(full_path, plain)) {
-      REXFS_WARN("{}", BesidePlain(plain, full_path));
-    } else if (ReadXmopSize(full_path, &packed_xmop_size)) {
+  if (packed_xmop_name && !PlainFileAnswers(full_path)) {
+    if (ReadXmopSize(full_path, &packed_xmop_size)) {
       packed_xmop = true;
       name.resize(name.size() - kXmopSuffix.size() - kLz4BlocksSuffix.size());
     } else {
@@ -264,14 +262,9 @@ HostPathEntry* HostPathEntry::Create(Device* device, Entry* parent,
   // (2026-11-21): and NAME.xmop (a Wwise package whose XMA2 sounds are Opus).
   bool xmo = false, xmop = false;
   if (scan && file_info.type == rex::filesystem::FileInfo::Type::kFile &&
-      (HasXmoSuffix(name) || HasXmopSuffix(name))) {
+      (HasXmoSuffix(name) || HasXmopSuffix(name)) && !PlainFileAnswers(full_path)) {
     const bool pack = HasXmopSuffix(name);
-    std::filesystem::path plain = full_path;
-    plain.replace_extension();
-    rex::filesystem::FileInfo plain_info;
-    if (rex::filesystem::GetInfo(plain, &plain_info) && !(pack && XmopOverlayFits(full_path, plain))) {
-      REXFS_WARN("{}", BesidePlain(plain, full_path));
-    } else if (pack ? ReadXmopSize(full_path, &lz4_size) : ReadXmoSize(full_path, &lz4_size)) {
+    if (pack ? ReadXmopSize(full_path, &lz4_size) : ReadXmoSize(full_path, &lz4_size)) {
       (pack ? xmop : xmo) = true;
       name.resize(name.size() - (pack ? kXmopSuffix : kXmoSuffix).size());
     } else {
@@ -318,7 +311,8 @@ HostPathEntry* HostPathEntry::Create(Device* device, Entry* parent,
     xmop = true;
     lz4_size = packed_xmop_size;
   }
-  if (hint && hint->kinds && file_info.type == rex::filesystem::FileInfo::Type::kFile) {
+  if (hint && hint->kinds && file_info.type == rex::filesystem::FileInfo::Type::kFile &&
+      !((hint->kinds & kIndexXmop) && PlainFileAnswers(full_path))) {
     lz4_blocks = (hint->kinds & kIndexLz4Blocks) != 0;
     xmo = (hint->kinds & kIndexXmo) != 0;
     xmop = (hint->kinds & kIndexXmop) != 0;
