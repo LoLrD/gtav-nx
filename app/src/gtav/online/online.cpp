@@ -4,6 +4,7 @@
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
 #include "online_log.h"
+#include "online_menu.h"
 #include "online_peer.h"
 #include "online_saves.h"
 #include "online_stats.h"
@@ -71,6 +72,7 @@ struct State {
   uint32_t out = 0;
   std::string logged;
   std::string warning;
+  gtav::online::Facts facts;
   Clock::time_point next_check{};
   PPCFunc* player_ped_id = nullptr;
   PPCFunc* can_access = nullptr;
@@ -171,6 +173,9 @@ void LogState(PPCContext& ctx, uint8_t* base) {
   const uint32_t safe = gtav::script::Call(ctx, base, g.stats_safe, {0}) & 0xFF;
   const uint32_t freemode =
       gtav::script::Call(ctx, base, g.script_thread_count, {gtav::script::Joaat("freemode")});
+  const uint32_t story = gtav::script::Call(ctx, base, g.script_thread_count, {gtav::script::Joaat("main")});
+  g.facts = {true, enter != 0, active != 0, freemode != 0, story != 0,
+             int32_t(Word(base, gtav::cheats::GlobalAddress(kTransitionState)))};
   std::string line = fmt::format(
       "access {}, reason {}, enter {}, cloud {}, signed online {}, stats safe {}; session active {}, started {}, "
       "in progress {}, freemode {}; transition {}, reason {}",
@@ -188,8 +193,13 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   if (inside) return;
   const bool want = REXCVAR_GET(gtav_online);
   if (want != g.on) Switch(base, want);
-  if (!g.on) return;
   inside = true;
+  gtav::online::TickMenu(ctx, base, g.facts);
+  if (!g.on) {
+    g.facts = {};
+    inside = false;
+    return;
+  }
   HoldFlags(ctx, base);
   gtav::online::LogSlots(base);
   gtav::online::TakePress(base);
@@ -276,6 +286,7 @@ void Install() {
   InstallStats();
   InstallLog();
   InstallTest();
+  InstallMenu();
   REXLOG_INFO("[online] built in, {}", REXCVAR_GET(gtav_online) ? "starts on" : "off until gtav_online is set");
 }
 

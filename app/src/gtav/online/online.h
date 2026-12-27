@@ -2,6 +2,8 @@
 
 #if GTAV_ONLINE
 
+#include "online_menu.h"
+
 namespace gtav::online {
 
 void Install();
@@ -9,6 +11,10 @@ void Install();
 }  // namespace gtav::online
 
 #define GTAV_ONLINE_INSTALL() gtav::online::Install()
+#define GTAV_ONLINE_ROWS(rows) gtav::online::MenuRows(rows)
+#define GTAV_ONLINE_COMMAND(command) gtav::online::MenuCommand(command)
 #else
 #define GTAV_ONLINE_INSTALL() static_cast<void>(0)
+#define GTAV_ONLINE_ROWS(rows) rows
+#define GTAV_ONLINE_COMMAND(command) command
 #endif
