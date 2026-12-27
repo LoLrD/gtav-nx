@@ -803,6 +803,29 @@ void TestOldHostComesBack() {
   Check(Within(20s, [&] { return again->HostIs(*one) && again->Knows(*first) && first->Knows(*again); }), "and the next friend meets them both");
 }
 
+void TestHostGoesForGood() {
+  Party party;
+  auto first = party.Come(Side::kHost, 1, Router::kOnePort);
+  const auto one = party.Come(Side::kGuest, 2, Router::kOnePort), two = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(15s, [&] { return one->DirectTo(*two) && two->DirectTo(*one) && one->HostIs(*first) && two->HostIs(*first); }), "a host and two guests, once more");
+  first.reset();
+  Check(Within(45s, [&] { return (*one)->Hosting() != (*two)->Hosting() && one->HostIs((*one)->Hosting() ? *one : *two) && two->HostIs((*one)->Hosting() ? *one : *two); }),
+        "the host goes for good: one of the guests, and only one, takes the room by itself");
+  const auto late = party.Come(Side::kGuest, 4, Router::kOnePort);
+  Check(Within(15s, [&] { return late->Knows(*one) && late->Knows(*two); }), "and a late friend still comes in with the same code");
+}
+
+void TestGuestAway() {
+  Party party;
+  const auto host = party.Come(Side::kHost, 1, Router::kOnePort);
+  const auto one = party.Come(Side::kGuest, 2, Router::kOnePort), two = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(15s, [&] { return one->DirectTo(*two) && one->HostIs(*host) && two->HostIs(*host); }), "and once more");
+  party.world.CutOff(Party::Here(3), true);
+  Check(Within(50s, [&] { return (*two)->Hosting() && !host->Knows(*two); }), "a guest is away for so long that it keeps an empty room");
+  party.world.CutOff(Party::Here(3), false);
+  Check(Within(35s, [&] { return two->HostIs(*host) && two->Knows(*one) && host->Knows(*two) && (*host)->Hosting(); }), "back on the line, it joins those who stayed together");
+}
+
 class LongWait {
  public:
   void Finish() {
@@ -943,6 +966,8 @@ int main() {
   TestThroughHost();
   TestNewHost();
   TestOldHostComesBack();
+  TestHostGoesForGood();
+  TestGuestAway();
   TestTraffic();
   TestLostFriend();
   TestRouterPort();

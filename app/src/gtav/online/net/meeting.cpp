@@ -21,7 +21,7 @@ namespace {
 constexpr uint8_t kKnock = 0, kPacket = 1, kAskDelay = 2, kTellDelay = 3, kMembers = 4, kPassOn = 5, kPassedOn = 6;
 constexpr uint8_t kGeneration = 3;
 constexpr size_t kMemberBytes = std::tuple_size_v<room_wire::SessionId>, kPlaceBytes = 6;
-constexpr milliseconds kThroughHostAfter = seconds(10), kKnockSeldom = seconds(5), kListEvery = seconds(3), kAskFor = seconds(60);
+constexpr milliseconds kThroughHostAfter = seconds(10), kKnockSeldom = seconds(5), kListEvery = seconds(3), kTakeRoomAfter = seconds(20);
 constexpr size_t kStampBytes = 8;
 constexpr milliseconds kAskDelayEvery = seconds(2);
 constexpr uint32_t kStunCookie = 0x2112A442;
@@ -146,9 +146,12 @@ void Meeting::TickRoom(Clock::time_point now) {
     for (Stun& server : stun_) server.seen.reset();
     next_stun_ = now;
     stun_rounds_ = 0;
-    if (side_ == Side::kHost && friends_.empty()) asks_until_ = now + kAskFor;
-    if (side_ == Side::kGuest && !HostReached()) started_ = now;
+    if (friends_.empty()) started_ = now;
+    if (side_ == Side::kGuest && !HostReached()) started_ = host_lost_ = now;
   }
+  if (side_ == Side::kGuest && host_lost_ != Clock::time_point{} && !HostReached() && now - host_lost_ > kTakeRoomAfter &&
+      std::ranges::none_of(friends_, [&](const auto& it) { return it.second.Reached() && it.first < me_; }))
+    KeepRoom(now);
   const bool wants = WantsRoom(now);
   if (wants && room_left_) EnterRoom(now);
   else if (!wants && !room_left_) LeaveRoom();
@@ -158,6 +161,10 @@ bool Meeting::HostReached() const {
   if (!host_) return false;
   const auto it = friends_.find(*host_);
   return it != friends_.end() && it->second.best;
+}
+
+bool Meeting::OthersReached(const Member& but) const {
+  return std::ranges::any_of(friends_, [&](const auto& it) { return it.first != but && it.second.Reached(); });
 }
 
 bool Meeting::WantsRoom(Clock::time_point now) const {
@@ -183,11 +190,15 @@ void Meeting::TickFriends(Clock::time_point now) {
 
 void Meeting::TakeTheRoom() {
   std::lock_guard lock(mutex_);
-  if (side_ == Side::kHost) return;
+  if (side_ == Side::kGuest) KeepRoom(Clock::now());
+}
+
+void Meeting::KeepRoom(Clock::time_point now) {
   side_ = Side::kHost;
   ++term_;
   host_.reset();
-  started_ = Clock::now();
+  host_lost_ = {};
+  started_ = now;
   for (auto& it : friends_) it.second.next_list = {};
   REXSYS_INFO("[online] this console keeps the room now");
 }
@@ -341,7 +352,7 @@ void Meeting::Hear(Broker& broker, Clock::time_point now) {
 }
 
 void Meeting::Post(Broker& broker, Clock::time_point now) {
-  const bool asks = side_ == Side::kGuest ? !HostReached() : now < asks_until_ && friends_.empty();
+  const bool asks = side_ == Side::kGuest ? !HostReached() : had_friends_ && friends_.empty();
   const bool answers = side_ == Side::kHost && std::ranges::any_of(friends_, [](const auto& it) { return !it.second.best && !it.second.no_route; });
   if (!places_version_ || (!asks && !answers) || (broker.posted == places_version_ && now < broker.next_post)) return;
   if (asks) Publish(broker, Side::kGuest);
@@ -352,7 +363,7 @@ void Meeting::Post(Broker& broker, Clock::time_point now) {
 
 void Meeting::Publish(Broker& broker, Side side) {
   std::vector<Place> places = places_;
-  if (side == Side::kHost && term_) places.insert(places.begin(), Place{0, term_});
+  if (side == Side::kHost) places.insert(places.begin(), Place{0, term_});
   places.resize(std::min(places.size(), room_wire::kMostPlaces));
   const seal::Bytes post = room_wire::ClosePost(room_, {side, me_, places});
   broker.Queue(mqtt::Publish(room_wire::TopicOf(room_, side), post.data(), post.size(), false));
@@ -402,11 +413,10 @@ void Meeting::HearHost(const room_wire::Post& post, Clock::time_point now) {
     places.erase(places.begin());
   }
   if (side_ == Side::kHost) {
-    if (term < term_ || (term == term_ && me_ < post.session)) return;
-    REXSYS_INFO("[online] somebody else keeps this room: this console is a guest now");
-    side_ = Side::kGuest;
-    started_ = now;
-  } else if (host_ && *host_ != post.session && (term < term_ || (term == term_ && HostReached()))) {
+    Know(post.session, places, !IsNew(post.session), now);
+    return;
+  }
+  if (host_ && *host_ != post.session && (term < term_ || (term == term_ && HostReached()))) {
     return;
   }
   if (!Know(post.session, places, !IsNew(post.session), now)) return;
@@ -474,8 +484,14 @@ void Meeting::TellMembers(Clock::time_point now) {
 void Meeting::HearMembers(const Member& from, seal::View list, Clock::time_point now) {
   if (list.size() < 2) return;
   const uint8_t term = list[0], count = list[1];
-  if (term < term_ || (term == term_ && (side_ == Side::kHost || host_ != from))) return;
-  side_ = Side::kGuest;
+  if (side_ == Side::kHost) {
+    const auto mine = std::tuple(OthersReached(from), term_, from), theirs = std::tuple(count > 0, term, me_);
+    if (theirs < mine) return;
+    REXSYS_INFO("[online] somebody else keeps this room: this console is a guest now");
+    side_ = Side::kGuest;
+  } else if (host_ != from && HostReached()) {
+    return;
+  }
   host_ = from;
   term_ = term;
   size_t at = 2;
@@ -495,6 +511,7 @@ void Meeting::HearMembers(const Member& from, seal::View list, Clock::time_point
 
 void Meeting::Reach(Friend& it, Clock::time_point now) {
   if (!it.Reached()) it.linked_at = now;
+  had_friends_ = true;
   it.heard = now;
   it.no_route = false;
 }

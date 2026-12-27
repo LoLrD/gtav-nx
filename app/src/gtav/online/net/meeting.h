@@ -109,6 +109,8 @@ class Meeting {
   void SealAndSend(const Member& to, Friend& it, uint8_t kind, seal::View plain);
   void HearDelay(Friend& it, seal::View stamp, Clock::time_point now);
   bool HostReached() const;
+  bool OthersReached(const Member& but) const;
+  void KeepRoom(Clock::time_point now);
   bool WantsRoom(Clock::time_point now) const;
 
   mutable std::mutex mutex_;
@@ -117,11 +119,12 @@ class Meeting {
   const Send send_;
   const std::vector<Place> home_;
   const Clock::time_point born_ = Clock::now();
-  Clock::time_point started_ = Clock::now(), asks_until_{};
+  Clock::time_point started_ = Clock::now(), host_lost_{};
   const room_wire::Room room_;
   Member me_{};
   std::optional<Member> host_;
   uint8_t term_ = 0;
+  bool had_friends_ = false;
   std::vector<Stun> stun_;
   std::vector<std::unique_ptr<Broker>> brokers_;
   std::vector<Place> places_;

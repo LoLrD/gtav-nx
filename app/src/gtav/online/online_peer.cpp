@@ -68,6 +68,8 @@ REXCVAR_DEFINE_STRING(gtav_online_code, "", "GTAV",
 REXCVAR_DEFINE_INT32(gtav_online_test_lost, 0, "GTAV", "Test hook: this many of 100 packets to the friend are lost");
 REXCVAR_DEFINE_INT32(gtav_online_test_delay, 0, "GTAV",
                      "Test hook: packets to the friend leave this many ms late, and up to half as much again at random");
+REXCVAR_DEFINE_INT32(gtav_online_test_block, 0, "GTAV",
+                     "Test hook: packets to this UDP port go nowhere, as if the routers did not let them through; 0 = none");
 REXCVAR_DEFINE_STRING(gtav_online_name, "", "GTAV", "The player's name in GTA Online; empty = the profile's name");
 
 namespace {
@@ -178,6 +180,7 @@ void SendOut(const Place& place, seal::View data) {
 }
 
 void Throw(const Place& place, seal::View data) {
+  if (place.port == REXCVAR_GET(gtav_online_test_block)) return;
   const int lost = REXCVAR_GET(gtav_online_test_lost), delay = REXCVAR_GET(gtav_online_test_delay);
   if (!lost && !delay) return SendOut(place, data);
   g.bad_line.Carry(place, data, lost, delay, delay / 2, SendOut);
