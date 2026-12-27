@@ -853,6 +853,13 @@ void GameMenuDialog::Open() {
     if (loaded_)
       Relabel();
   }
+  if (loaded_ && g_game_tab) {
+    std::vector<Setting> rows = MakeSettings(config_path_.filename().string());
+    if (rows.size() != settings_.size()) {
+      settings_ = std::move(rows);
+      row_[kSettings] = 0;
+    }
+  }
   LoadValues();
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
@@ -1357,7 +1364,7 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
     const ImVec2 vs = ImGui::CalcTextSize(value.c_str());
     const float vx = p.x + value_x + (value_w - vs.x) * 0.5f;
     dl->AddText(ImVec2(vx, ty), U32(warn ? kWarn : pending ? kPending : (sel ? kAccent : kText)), value.c_str());
-    if (sel && s.key != kResetKey) {
+    if (sel && s.key != kResetKey && !value.empty()) {
       const float cy = p.y + row_height_ * 0.5f, h = font * 0.32f;
       const float lx = p.x + value_x + arrow_w * 0.35f, rx = p.x + value_x + value_w - arrow_w * 0.35f;
       dl->AddTriangleFilled(ImVec2(lx, cy), ImVec2(lx + h * 1.3f, cy - h), ImVec2(lx + h * 1.3f, cy + h), U32(kAccent));

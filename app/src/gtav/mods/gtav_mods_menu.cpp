@@ -2,6 +2,7 @@
 
 #include "../../game_menu.h"
 #include "../menu/switch_buttons.h"
+#include "../online/online.h"
 #include "gtav_mods.h"
 #include "gtav_mods_text.h"
 
@@ -92,6 +93,11 @@ bool Rows(std::vector<Setting>& rows, int language, blur::GameMenuTab& tab) {
   if (!gtav::mods::g_present) return false;
   tab = {TextOf(ModText::kTab, language), Keys(language)};
   rows.clear();
+  if (gtav::online::Now()) {
+    rows.push_back(Row(TextOf(ModText::kOffOnline, language), "gtav_mods_off_online", TextOf(ModText::kOffOnlineHelp, language)));
+    rows.back().choices.push_back({"", "", ""});
+    return true;
+  }
   rows.push_back(Row(TextOf(ModText::kReload, language), "gtav_mods_reload", TextOf(ModText::kReloadHelp, language)));
   rows.back().choices.push_back({TextOf(ModText::kReloadNow, language), std::string(kPrefix) + "reload", ""});
   for (const ModInfo& mod : gtav::mods::List()) {
@@ -107,6 +113,7 @@ void GtavInstallModsMenu() { blur::SetGameMenuExtraTab(Rows); }
 
 bool GtavModsCommand(const std::string& command) {
   if (!command.starts_with(kPrefix)) return false;
+  if (gtav::online::Now()) return true;
   std::istringstream in(command.substr(std::string_view(kPrefix).size()));
   std::string word, id, value;
   in >> word >> std::ws;

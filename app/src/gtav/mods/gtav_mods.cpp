@@ -4,6 +4,7 @@
 #include "../gtav_cheats.h"
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
+#include "../online/online.h"
 #include "gtav_mods_text.h"
 
 #include <rex/cvar.h>
@@ -40,6 +41,7 @@ REXCVAR_DEFINE_BOOL(gtav_mods_test, false, "GTAV", "Tests of the Lua mods: key.i
 
 REX_EXTERN(__imp__sub_82CEBF10);
 REX_EXTERN(__imp__sub_82CEBF48);
+REX_EXTERN(__imp__sub_82CE9CA8);
 
 namespace gtav::mods {
 
@@ -74,7 +76,7 @@ struct CrashGuard {
 ScriptPick g_pick;
 uint32_t g_ran_at = ~0u;
 size_t g_memory = 0;
-bool g_memory_limited = false;
+bool g_memory_limited = false, g_resting = false;
 double g_saved_at = 0.0;
 std::vector<std::string> g_notices;
 std::vector<std::string> g_off;
@@ -375,6 +377,7 @@ void Load(Mod& mod) {
 }
 
 void LoadAll() {
+  g_resting = false;
   for (Mod& mod : g_host.mods) Unload(mod);
   lua_pushnil(g_host.lua);
   lua_setfield(g_host.lua, LUA_REGISTRYINDEX, kLoadedLibraries);
@@ -600,6 +603,13 @@ bool AnswerAll() {
   return !asked.empty();
 }
 
+void Rest() {
+  g_resting = true;
+  for (Mod& mod : g_host.mods) Unload(mod);
+  SaveStores();
+  REXLOG_INFO("[mods] off in GTA Online");
+}
+
 void RunFrame() {
   const double now = NowMs();
   if (AnswerAll()) Publish();
@@ -664,7 +674,7 @@ void Configure() {
 }
 
 bool Due(const uint8_t* base) {
-  return g_present.load(std::memory_order_relaxed) && Get(base + kGameFrames) != g_ran_at;
+  return g_present.load(std::memory_order_relaxed) && !(g_resting && online::Now()) && Get(base + kGameFrames) != g_ran_at;
 }
 
 void Run(PPCContext& ctx, uint8_t* base) {
@@ -675,9 +685,16 @@ void Run(PPCContext& ctx, uint8_t* base) {
   g_host.ctx = &ctx;
   g_host.base = base;
   g_host.frame = frame;
+  g_host.hero = script::Call(ctx, base, __imp__sub_82CE9CA8, {});
   g_host.changed_game = false;
-  if (g_host.lua || Start()) RunFrame();
-  else g_present = false;
+  if (online::Now()) {
+    Rest();
+  } else if (g_host.lua || Start()) {
+    if (g_resting) LoadAll();
+    RunFrame();
+  } else {
+    g_present = false;
+  }
   g_host.ctx = nullptr;
   ctx = saved;
   if (g_host.changed_game) cheats::MarkCheat(ctx, base);

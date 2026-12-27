@@ -141,6 +141,7 @@ void PutGlobal(uint8_t* base, uint32_t index, uint32_t value) {
 
 void Switch(uint8_t* base, bool on) {
   g.on = on;
+  gtav::online::g_now = on;
   g.logged.clear();
   g.warning.clear();
   REXCVAR_SET(net_offline_sockets, on);
