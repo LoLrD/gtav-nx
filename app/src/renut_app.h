@@ -44,6 +44,7 @@
 #include "gtav/gtav_cheat_menu.h"
 #include "gtav/gtav_hang_watch.h"
 #include "gtav/mods/gtav_mods.h"
+#include "gtav/photos/gtav_photos.h"
 #include "gtav/menu/switch_buttons.h"
 namespace blur::small_alloc {
 void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur_small_alloc.cpp, after setup
@@ -307,6 +308,7 @@ public:
         if (banjo::renut_gpu::Active())
             renut::gpu::records::PrepareBeforeGame();
 #endif
+        gtav::photos::Install();
     }
 
     void OnPostSetup() override {

@@ -27,6 +27,7 @@ your own Xbox 360 discs and Title Update 27, and build the NRO on your own compu
 | Menus | The game's own; the port's settings are rows in its pause menu |
 | Buttons | Switch button icons in hints and menus, a Switch on the controls screen; Nintendo or Xbox layout |
 | Gyro, rumble | Aiming with motion while the game aims (ZL); HD rumble |
+| Phone photos | Saved from the phone's camera as ordinary JPEG files to the `photos` folder next to the NRO, up to 96; seen and deleted in the pause menu's Gallery. The `.json` beside each one belongs to it: without it the gallery skips the photo. Sharing is not available |
 | Online | Not available (the online tabs are hidden) |
 
 ## Settings

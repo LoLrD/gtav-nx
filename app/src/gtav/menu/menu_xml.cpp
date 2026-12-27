@@ -30,7 +30,6 @@ bool RemoveOnlineTabs(std::string& text) {
   constexpr std::string_view kHeader = "<MenuScreen>MENU_UNIQUE_ID_HEADER</MenuScreen>";
   constexpr std::string_view kTabs[] = {"<MenuUniqueId>MENU_UNIQUE_ID_MISSION_CREATOR</MenuUniqueId>",
                                         "<MenuUniqueId>MENU_UNIQUE_ID_FRIENDS</MenuUniqueId>",
-                                        "<MenuUniqueId>MENU_UNIQUE_ID_GALLERY</MenuUniqueId>",
                                         "<MenuUniqueId>MENU_UNIQUE_ID_STORE</MenuUniqueId>"};
   constexpr std::string_view kItemEnd = "</Item>";
   const size_t header = FindOnce(text, kHeader);
