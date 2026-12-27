@@ -10,10 +10,11 @@
 
 namespace gtav::online {
 
-constexpr uint32_t kXnaddrBytes = 36, kSessionBytes = 60;
+constexpr uint32_t kXnaddrBytes = 36, kSessionBytes = 60, kGameFileNumbers = 9;
 
 using Xnaddr = std::array<uint8_t, kXnaddrBytes>;
 using SessionInfo = std::array<uint8_t, kSessionBytes>;
+using GameFiles = std::array<uint32_t, kGameFileNumbers>;
 
 struct Player {
   uint32_t ip = 0;
@@ -22,6 +23,7 @@ struct Player {
   Xnaddr xnaddr{};
   bool hosts = false;
   SessionInfo session{};
+  GameFiles files{};
 };
 
 enum class Reach { kNobody, kWaiting, kHeard, kLost };
@@ -39,6 +41,7 @@ struct Traffic {
 Traffic TakeTraffic();
 void NoteNet(const std::string& line);
 
+void ShareFiles(const GameFiles& files);
 void StartPeer();
 void StopPeer();
 void PollJoin();

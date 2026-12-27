@@ -263,6 +263,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   if (const auto now = Clock::now(); now >= g.next_check) {
     g.next_check = now + std::chrono::milliseconds(500);
     LogState(ctx, base);
+    gtav::online::CompareGames(base);
     KeepIntroDone(ctx, base);
     OfferToSkipIntro(ctx, base);
     gtav::online::LeaveCode();

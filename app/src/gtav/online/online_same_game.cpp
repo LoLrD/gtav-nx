@@ -1,17 +1,24 @@
 #include "online_same_game.h"
 
 #include "../gtav_guest.h"
+#include "online_peer.h"
 
 #include <rex/logging.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
 
+#include <fmt/format.h>
+
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 
 namespace {
 
 using namespace gtav::guest;
+using gtav::online::GameFiles;
 
 constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 
@@ -22,6 +29,15 @@ constexpr uint32_t kScripts = At(0x1B6D664), kStreamed = At(0x1DE00F4), kArchive
 constexpr uint32_t kFirstStreamed = 4, kNames = 96, kNameChains = 100, kNameChainCount = 104;
 constexpr uint32_t kStreamedBytes = 8, kNameBytes = 8, kNameSlot = 4, kNextName = 6, kLastName = 0xFFFF;
 constexpr uint32_t kEntries = 16, kEntryBytes = 16, kMemorySizes = 8, kVideoSizes = 12;
+
+struct Compared {
+  std::string_view name;
+  uint32_t at;
+  bool byte = false;
+};
+constexpr std::array<Compared, std::tuple_size_v<GameFiles>> kCompared = {
+    {{"data files", 0}, {"their count", 4}, {"interiors", 8}, {"count of interiors", 12}, {"tunables", 16}, {"mark", 20, true},
+     {"size of the update's scripts", 24}, {"scripts", kScriptPlaces}, {"guard", 36}}};
 
 struct Sizes {
   uint32_t memory = 0, video = 0;
@@ -70,6 +86,26 @@ void SumGameFiles(PPCContext& ctx, uint8_t* base, uint32_t files) {
   ctx = saved;
 }
 
+GameFiles FilesAt(uint8_t* base, uint32_t at) {
+  GameFiles files;
+  for (size_t i = 0; i < files.size(); ++i)
+    files[i] = kCompared[i].byte ? *Host(base, at + kCompared[i].at) : Word(base, at + kCompared[i].at);
+  return files;
+}
+
+std::string Shown(const GameFiles& files) {
+  std::string shown;
+  for (size_t i = 0; i < files.size(); ++i) shown += fmt::format("{}{} {:X}", i ? ", " : "", kCompared[i].name, files[i]);
+  return shown;
+}
+
+std::string Differences(const GameFiles& mine, const GameFiles& theirs) {
+  std::string names;
+  for (size_t i = 0; i < mine.size(); ++i)
+    if (mine[i] != theirs[i]) names += fmt::format("{}{}", names.empty() ? "" : ", ", kCompared[i].name);
+  return names.empty() ? "nothing" : names;
+}
+
 }  // namespace
 
 namespace gtav::online {
@@ -85,6 +121,21 @@ void KeepSameGame(PPCContext& ctx, uint8_t* base) {
   Mark(base, files + kScriptPlaces, 4);
   SumGameFiles(ctx, base, files);
   REXLOG_INFO("[online] the scripts' number: {:08X} by their places in the archives, {:08X} by their names and sizes", places, *number);
+}
+
+void CompareGames(uint8_t* base) {
+  static GameFiles mine_shown{}, theirs_shown{};
+  const GameFiles mine = FilesAt(base, Word(base, kGameFiles));
+  ShareFiles(mine);
+  const auto peer = Peer();
+  const GameFiles theirs = peer ? peer->files : GameFiles{};
+  const bool heard = theirs != GameFiles{};
+  if (mine == mine_shown && theirs == theirs_shown) return;
+  if (mine != mine_shown) REXLOG_INFO("[online] this game's files: {}", Shown(mine));
+  if (heard && theirs != theirs_shown) REXLOG_INFO("[online] the friend's files: {}", Shown(theirs));
+  if (heard) REXLOG_INFO("[online] different in the two games: {}", Differences(mine, theirs));
+  mine_shown = mine;
+  theirs_shown = theirs;
 }
 
 }  // namespace gtav::online
