@@ -9,6 +9,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -146,6 +147,14 @@ void KeepProgress(PPCContext& ctx, uint8_t* base) {
   if (now - g_kept < kKeepEvery) return;
   g_kept = now;
   SaveServerStats(ctx, base);
+}
+
+bool HasCharacter() {
+  const auto folder = rex::Runtime::instance()->user_data_root() / "online" / "GTA5" / "saves" / "mpstats";
+  if (!std::filesystem::exists(folder)) return false;
+  return std::ranges::any_of(std::filesystem::directory_iterator(folder), [](const auto& file) {
+    return file.path().filename().string().starts_with("save_char");
+  });
 }
 
 void InstallSaves() {

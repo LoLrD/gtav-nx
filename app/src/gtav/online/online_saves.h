@@ -7,6 +7,7 @@
 namespace gtav::online {
 
 bool Active();
+bool HasCharacter();
 void InstallSaves();
 void KeepProgress(PPCContext& ctx, uint8_t* base);
 

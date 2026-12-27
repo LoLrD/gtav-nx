@@ -5,6 +5,7 @@
 #include "../gtav_script_call.h"
 #include "net/room_code.h"
 #include "online_peer.h"
+#include "online_saves.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -66,6 +67,8 @@ constexpr Words kStarting = {"GTA Online is starting", "Запускаю сет�
 constexpr Words kCode = {"Game code: ", "Код игры: ", "游戏代码："};
 constexpr Words kLooking = {"Looking for your friend", "Ищу друга", "正在寻找好友"};
 constexpr Words kFound = {"Your friend is here: ", "Друг на связи: ", "好友已连接："};
+constexpr Words kNewcomer = {"Create your character first, then you will join your friend",
+                             "Сначала создай персонажа, потом попадёшь к другу", "请先创建角色，然后加入好友"};
 constexpr Words kBadCode = {"Wrong code: a typo or different versions", "Код не подходит: опечатка или разные версии",
                             "代码无效：输入有误或游戏版本不同"};
 constexpr Words kNobody = {"Your friend was not found. Is the game created?", "Друг не нашёлся. Игра создана?",
@@ -231,15 +234,18 @@ void Join(const gtav::online::Player& peer) {
 
 void FollowHost(const Facts& facts) {
   const auto peer = gtav::online::Peer();
-  if (!facts.freemode || facts.transition != kOver || facts.players != 1 || !peer || !peer->hosts ||
+  if (!facts.freemode || !facts.intro_done || facts.transition != kOver || facts.players != 1 || !peer || !peer->hosts ||
       peer->session == g.joined)
     g.together = Clock::now();
   else if (Clock::now() - g.together > kAloneFor)
     Join(*peer);
 }
 
-void Enter(uint8_t* base) {
-  if (g.wish == Wish::kJoin)
+void Enter(PPCContext& ctx, uint8_t* base) {
+  g.joined = {};
+  const bool newcomer = g.wish == Wish::kJoin && !gtav::online::HasCharacter();
+  if (newcomer) Say(ctx, base, In(kNewcomer));
+  if (g.wish == Wish::kJoin && !newcomer)
     Join(*gtav::online::Peer());
   else
     StartOnline(base, true);
@@ -307,7 +313,7 @@ void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
         if (const Words* why = Problem()) return End(ctx, base, why);
       SayFriend(ctx, base);
       const auto peer = Peer();
-      if (facts.can_enter && (g.wish != Wish::kJoin || (peer && peer->hosts))) Enter(base);
+      if (facts.can_enter && (g.wish != Wish::kJoin || (peer && peer->hosts))) Enter(ctx, base);
       return;
     }
     case Step::kEntering:

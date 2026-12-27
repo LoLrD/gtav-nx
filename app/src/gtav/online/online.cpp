@@ -50,6 +50,7 @@ constexpr uint32_t kPlayers = At(0x0CDDA20);
 constexpr uint32_t kTransitionState = 1315299, kTransitionReason = 1315298;
 constexpr uint32_t kGlobalBlock = ~0x3FFFFu;
 constexpr uint32_t kSkipSaveMigration = 262145 + 6719;
+constexpr uint32_t kIdleLimits = 262145 + 73, kIdleLimitCount = 4, kIdleForever = 1000000000;
 constexpr uint32_t kContentFromDisk = 1572867 + 4;
 
 constexpr uint32_t kGamerIndex = At(0x19777F0);
@@ -173,6 +174,7 @@ void HoldFlags(PPCContext& ctx, uint8_t* base) {
   ReadProfileStats(ctx, base);
   PutGlobal(base, kSkipSaveMigration, 1);
   PutGlobal(base, kContentFromDisk, 1);
+  for (uint32_t limit = 0; limit < kIdleLimitCount; ++limit) PutGlobal(base, kIdleLimits + limit, kIdleForever);
 }
 
 void LogState(PPCContext& ctx, uint8_t* base) {
@@ -188,7 +190,7 @@ void LogState(PPCContext& ctx, uint8_t* base) {
   const uint32_t freemode =
       gtav::script::Call(ctx, base, g.script_thread_count, {gtav::script::Joaat("freemode")});
   const uint32_t story = gtav::script::Call(ctx, base, g.script_thread_count, {gtav::script::Joaat("main")});
-  g.facts = {true, enter != 0, active != 0, freemode != 0, story != 0,
+  g.facts = {true, enter != 0, active != 0, freemode != 0, story != 0, false,
              int32_t(Word(base, gtav::cheats::GlobalAddress(kTransitionState))),
              gtav::script::Call(ctx, base, g.players, {0})};
   std::string line = fmt::format(
@@ -218,6 +220,7 @@ void OfferToSkipIntro(PPCContext& ctx, uint8_t* base) {
 void KeepIntroDone(PPCContext& ctx, uint8_t* base) {
   for (uint32_t character = 0; character < std::size(kIntroStats); ++character) {
     if (!StatBool(ctx, base, kIntroStats[character])) continue;
+    g.facts.intro_done = true;
     const uint32_t marks = gtav::script::Call(ctx, base, g.get_profile_setting, {kIntroSetting + character});
     if (marks & kIntroDone) continue;
     gtav::script::Call(ctx, base, g.set_intro_done, {marks | kIntroDone, character});
