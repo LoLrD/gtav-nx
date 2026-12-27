@@ -83,6 +83,8 @@ constexpr Words kNoMeeting = {"The meeting place does not answer, try again late
 constexpr Words kNoRoute = {"The routers do not let you through: turn on \"Open a router port\"",
                             "Роутеры не пускают напрямую: включи «Открыть порт роутера»",
                             "路由器不允许直接连接：请开启“打开路由器端口”"};
+constexpr Words kNoRandom = {"This console gives no random numbers: the network stays closed",
+                             "Консоль не даёт случайных чисел: сеть не открыта", "主机无法提供随机数：网络未开启"};
 constexpr Words kVersions = {"Different versions: update both games", "Версии разные: обновите обе игры",
                              "版本不同：请双方更新游戏"};
 
@@ -236,6 +238,7 @@ const Words* Problem() {
     case Trouble::kNoMeeting: return &kNoMeeting;
     case Trouble::kNobody: return &kNobody;
     case Trouble::kNoRoute: return &kNoRoute;
+    case Trouble::kNoRandom: return &kNoRandom;
   }
   return nullptr;
 }

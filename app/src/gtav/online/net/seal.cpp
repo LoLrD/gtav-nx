@@ -1,9 +1,15 @@
 #include "seal.h"
 
+#include <rex/platform.h>
+
 #include <algorithm>
 #include <bit>
 #include <cstring>
 #include <random>
+
+#if REX_PLATFORM_SWITCH
+#include <switch/kernel/random.h>
+#endif
 
 namespace gtav::online::seal {
 namespace {
@@ -290,8 +296,21 @@ std::optional<Bytes> Open(const Key& key, const Nonce& nonce, View open_part, Vi
 }
 
 void Random(std::span<uint8_t> out) {
+#if REX_PLATFORM_SWITCH
+  randomGet(out.data(), out.size());
+#else
   std::random_device random;
   for (uint8_t& byte : out) byte = uint8_t(random());
+#endif
+}
+
+bool RandomIsReal() {
+  std::array<uint8_t, 32> once, again, constant;
+  Random(once);
+  Random(again);
+  std::mt19937 fixed;
+  for (uint8_t& byte : constant) byte = uint8_t(fixed());
+  return once != again && once != constant && again != constant;
 }
 
 }  // namespace gtav::online::seal

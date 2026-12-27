@@ -91,7 +91,7 @@ struct Link {
   std::mutex mutex;
   std::condition_variable arrived;
   std::atomic<uint64_t> arrivals{0};
-  std::atomic<bool> another_version{false};
+  std::atomic<bool> another_version{false}, no_random{false};
   std::map<uint16_t, uint32_t> sockets;
   std::optional<Player> peer;
   Clock::time_point heard{};
@@ -243,7 +243,7 @@ std::vector<std::string> Names(const std::string& list) {
 std::vector<Place> HomePlaces() {
   uint32_t ip = 0;
 #if REX_PLATFORM_SWITCH
-  ip = ntohl(uint32_t(gethostid()));
+  if (const uint32_t here = uint32_t(gethostid()); here != INADDR_LOOPBACK) ip = ntohl(here);
 #else
   ifaddrs* all = nullptr;
   if (getifaddrs(&all) != 0) return {};
@@ -367,6 +367,11 @@ void StartPeer() {
   if (g.thread.joinable()) g.thread.join();
   g.stop = false;
   g.another_version = false;
+  g.no_random = !seal::RandomIsReal();
+  if (g.no_random) {
+    REXSYS_ERROR("[online] this console gives no real random numbers: the network stays closed");
+    return;
+  }
   const int port = REXCVAR_GET(gtav_peer_port), to = REXCVAR_GET(gtav_peer_to);
   const std::string wanted = REXCVAR_GET(gtav_online_code);
   if (!wanted.empty()) {
@@ -396,6 +401,7 @@ std::string RoomCode() {
 }
 
 Trouble WhyNoFriend() {
+  if (g.no_random) return Trouble::kNoRandom;
   std::lock_guard lock(g.mutex);
   return g.meeting ? g.meeting->Why() : Trouble::kNone;
 }

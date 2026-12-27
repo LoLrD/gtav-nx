@@ -109,6 +109,14 @@ void TestCode() {
         "short, long and foreign text is refused");
 }
 
+void TestRandom() {
+  Check(seal::RandomIsReal(), "two random numbers differ, and neither is the constant one");
+  std::mt19937 constant;
+  std::string code;
+  for (size_t i = 0; i + 1 < room_code::kLength; ++i) code += room_code::kLetters[constant() & 31];
+  Check(code == "WPESCZ51T", "the constant generator is the one seen on the Switch");
+}
+
 void TestPost() {
   const room_wire::Room room = room_wire::Enter("ABCDEFGHJK"), other = room_wire::Enter("ABCDEFGHJM");
   room_wire::Post post{Side::kHost, {}, {{0x01020304, 31000}, {0xC0A80105, 31000}}};
@@ -792,6 +800,7 @@ int main() {
   LongWait wait;
   TestSeal();
   TestCode();
+  TestRandom();
   TestPost();
   TestChannel();
   TestGamePacket();
