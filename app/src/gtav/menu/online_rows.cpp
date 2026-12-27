@@ -7,6 +7,7 @@
 #include <rex/logging.h>
 
 #include <initializer_list>
+#include <string_view>
 #include <vector>
 
 REXCVAR_DECLARE(bool, gtav_game_menu);
@@ -15,14 +16,13 @@ namespace gtav::menu {
 
 namespace {
 
-constexpr uint32_t kScript = gtav::script::Joaat("pausemenu_multiplayer");
-constexpr uint32_t kCodeLength = 0x54745;
-constexpr uint32_t kFreemodeScript = gtav::script::Joaat("freemode");
-constexpr uint32_t kFreemodeCodeLength = 0x1856E2;
-#if GTAV_ONLINE
-constexpr uint32_t kWheelScript = gtav::script::Joaat("selector");
-constexpr uint32_t kWheelCodeLength = 0x58246;
-#endif
+struct ScriptPatch {
+  std::string_view script;
+  uint32_t code_length;
+  std::vector<ScriptEdit> edits;
+  const char* outcome;
+};
+
 constexpr uint8_t kNothing = 0x00, kMinus = 0x02, kGreater = 0x0A, kByte = 0x25, kDrop = 0x2B, kNative = 0x2C,
                   kLeave = 0x2E, kLocal = 0x38, kStatic = 0x50, kJump = 0x55, kJumpIfNot = 0x56, kCall = 0x5D,
                   kSwitch = 0x62, kMinusOne = 0x6D, kZero = 0x6E;
@@ -94,7 +94,7 @@ void DropMatchmakingOptions(std::vector<ScriptEdit>& edits) {
                 {203130, {kLocal, 0, kZero}, {kLocal, kPlace}}});
 }
 
-std::vector<ScriptEdit> Edits() {
+std::vector<ScriptEdit> OnlineTabRows() {
   std::vector<ScriptEdit> edits = {
       {217668, {kJumpIfNot, 0x00, 0x41, kLocal, 0, kSwitch, 6}, RowFilter()},
       {16892, {0x00, 0x2D}, {0x00, 0x2A}},
@@ -142,21 +142,40 @@ std::vector<ScriptEdit> SilentHelp() {
   return edits;
 }
 
+std::vector<ScriptEdit> RaceWhenNoJobIsOpen() {
+  constexpr uint8_t kJumpIfNotGreater = 0x59;
+  constexpr uint32_t kRace = 2;
+  const auto back = [](uint32_t from, uint8_t was, uint32_t to) {
+    const uint32_t distance = to - (from + 3);
+    return ScriptEdit{from, {kJumpIfNotGreater, 0x00, was}, {kJumpIfNotGreater, uint8_t(distance >> 8), uint8_t(distance)}};
+  };
+  return {{155884, {kZero, kCall, 0x04, 0x92, 0x8D}, {Number(kRace)}},
+          {156754, {kZero, kCall, 0x04, 0x92, 0x8D}, {Number(kRace)}},
+          back(155989, 0xD4, 155884),
+          back(156862, 0x9A, 156754)};
+}
+
+const std::vector<ScriptPatch>& Patches() {
+  static const std::vector<ScriptPatch> patches = {
+      {"pausemenu_multiplayer", 0x54745, OnlineTabRows(),
+       "the Online tab lists only what works without the publisher's servers"},
+      {"freemode", 0x1856E2, SilentHelp(), "GTA Online no longer advises the store, crews and friends lists"},
+      {"fmmc_launcher", 0x12F1DB, RaceWhenNoJobIsOpen(), "Quick Job falls back to a race when no job of the kind is open"},
+#if GTAV_ONLINE
+      {"selector", 0x58246, {{360200, {kCall, 0x05, 0x81, 0xE4}, {Number(1), kNothing, kNothing, kNothing}}},
+       "the wheel's Online slot waits for no server"},
+#endif
+  };
+  return patches;
+}
+
 }  // namespace
 
 void TidyOnlineRows(uint8_t* base, uint32_t program) {
   if (!REXCVAR_GET(gtav_game_menu)) return;
-  static const std::vector<ScriptEdit> edits = Edits();
-  if (EditScript(base, program, kScript, kCodeLength, edits))
-    REXLOG_INFO("[menu] the Online tab lists only what works without the publisher's servers");
-  static const std::vector<ScriptEdit> help = SilentHelp();
-  if (EditScript(base, program, kFreemodeScript, kFreemodeCodeLength, help))
-    REXLOG_INFO("[menu] GTA Online no longer advises the store, crews and friends lists");
-#if GTAV_ONLINE
-  static const std::vector<ScriptEdit> wheel = {{360200, {kCall, 0x05, 0x81, 0xE4}, {Number(1), 0, 0, 0}}};
-  if (EditScript(base, program, kWheelScript, kWheelCodeLength, wheel))
-    REXLOG_INFO("[menu] the wheel's Online slot waits for no server");
-#endif
+  for (const ScriptPatch& patch : Patches())
+    if (EditScript(base, program, gtav::script::Joaat(patch.script), patch.code_length, patch.edits))
+      REXLOG_INFO("[menu] {}", patch.outcome);
 }
 
 }  // namespace gtav::menu
