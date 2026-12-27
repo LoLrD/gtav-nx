@@ -3,6 +3,7 @@
 #include "../gtav_data_check.h"
 #include "../gtav_hud_scale.h"
 #include "../gtav_settings.h"
+#include "../gtav_units.h"
 #include "menu_xml.h"
 #include "rpf.h"
 #include "switch_buttons.h"
@@ -54,6 +55,7 @@ REXCVAR_DECLARE(std::string, renut_aa_handheld);
 REXCVAR_DECLARE(std::string, renut_aa_docked);
 REXCVAR_DECLARE(double, gtav_radar_scale);
 REXCVAR_DECLARE(double, gtav_subtitle_scale);
+REXCVAR_DECLARE(int32_t, gtav_units);
 REXCVAR_DECLARE(int32_t, gtav_frame_generation);
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(bool, input_xbox_layout);
@@ -88,6 +90,7 @@ constexpr int kPrefVibration = 1;
 #endif
 constexpr int kPrefLanguage = 28;
 constexpr int kLanguageRussian = 7;
+constexpr int kLanguageChinese = 9;
 constexpr uint32_t kPauseFlags[] = {0x839F64F1, 0x839F64DB};
 
 constexpr uint32_t Joaat(std::string_view text, bool fold_case) {
@@ -115,13 +118,15 @@ struct Label {
   uint32_t hash;
   const char* english;
   const char* russian;
+  const char* chinese;
 };
 
-constexpr Label MakeLabel(std::string_view name, const char* english, const char* russian) {
-  return {Joaat(name, true), english, russian};
+constexpr Label MakeLabel(std::string_view name, const char* english, const char* russian,
+                          const char* chinese = nullptr) {
+  return {Joaat(name, true), english, russian, chinese ? chinese : english};
 }
 
-constexpr std::array<Label, 41> kLabels = {{
+constexpr std::array<Label, 45> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
     MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
@@ -159,6 +164,10 @@ constexpr std::array<Label, 41> kLabels = {{
     MakeLabel("GTAVNX_RADAR_1", "Large", "Крупный"),
     MakeLabel("GTAVNX_RADAR_2", "Extra Large", "Очень крупный"),
     MakeLabel("GTAVNX_SUBSIZE", "Subtitle size", "Размер субтитров"),
+    MakeLabel("GTAVNX_UNITS", "Units of measurement", "Единицы измерения", "測量單位"),
+    MakeLabel("GTAVNX_UNITS_0", "By game language", "По языку игры", "依遊戲語言"),
+    MakeLabel("GTAVNX_UNITS_1", "Kilometers", "Километры", "公里"),
+    MakeLabel("GTAVNX_UNITS_2", "Miles", "Мили", "英哩"),
     MakeLabel("GTAVNX_BUTTONS", "Button layout (after restart)", "Раскладка кнопок (после перезапуска)"),
     MakeLabel("GTAVNX_BUTTONS_0", "Nintendo", "Nintendo"),
     MakeLabel("GTAVNX_BUTTONS_1", "Xbox (Switch menus)", "Xbox (меню Switch)"),
@@ -188,7 +197,7 @@ uint32_t g_sentinel_index = 0;
 bool g_shown_valid = false;
 constexpr uint32_t kSentinelValue = 0x5A5A;
 std::mutex g_labels_mutex;
-std::array<std::array<uint32_t, 2>, kLabels.size()> g_label_guest{};
+std::array<std::array<uint32_t, 3>, kLabels.size()> g_label_guest{};
 std::array<uint32_t, kDockedResolutionLabels.size()> g_docked_label_guest{};
 
 uint32_t Be32(const uint8_t* p) {
@@ -220,6 +229,7 @@ Cvars ReadCvars() {
   c.subtitle_scale = REXCVAR_GET(gtav_subtitle_scale);
   c.frame_generation = REXCVAR_GET(gtav_frame_generation);
   c.sixty_fps = REXCVAR_GET(gtav_60_fps);
+  c.units = REXCVAR_GET(gtav_units);
 #if REX_PLATFORM_SWITCH
   c.gyro_mode = REXCVAR_GET(input_gyro);
   c.gyro_sensitivity = REXCVAR_GET(input_gyro_sensitivity);
@@ -254,6 +264,7 @@ void WriteCvars(const Cvars& c) {
   settings::ApplyFrameGeneration();
   REXCVAR_SET(gtav_60_fps, c.sixty_fps);
   settings::ApplyFrameLimit();
+  REXCVAR_SET(gtav_units, c.units);
 #if REX_PLATFORM_SWITCH
   REXCVAR_SET(input_gyro, c.gyro_mode);
   REXCVAR_SET(input_gyro_sensitivity, c.gyro_sensitivity);
@@ -274,12 +285,14 @@ uint32_t GuestText(uint32_t& at, const char* text) {
 }
 
 uint32_t GuestLabel(uint8_t* base, size_t index) {
-  const int language = Be32(base + kPreferences + 4 * kPrefLanguage) == kLanguageRussian ? 1 : 0;
+  const uint32_t language = Be32(base + kPreferences + 4 * kPrefLanguage);
   std::lock_guard lock(g_labels_mutex);
   const size_t docked = index - kFirstResolutionLabel;
   if (docked < kDockedResolutionLabels.size() && banjo::renut_gpu::ConsoleModeDocked())
     return GuestText(g_docked_label_guest[docked], kDockedResolutionLabels[docked]);
-  return GuestText(g_label_guest[index][size_t(language)], language ? kLabels[index].russian : kLabels[index].english);
+  if (language == kLanguageRussian) return GuestText(g_label_guest[index][1], kLabels[index].russian);
+  if (language == kLanguageChinese) return GuestText(g_label_guest[index][2], kLabels[index].chinese);
+  return GuestText(g_label_guest[index][0], kLabels[index].english);
 }
 
 std::array<uint8_t, 32> ArchiveKey() {
@@ -595,10 +608,15 @@ REX_HOOK_RAW(sub_822B07F0) {
 REX_EXTERN(__imp__sub_822A0AB8);
 REX_HOOK_RAW(sub_822A0AB8) {
   using gtav::menu::Joaat;
-  if (gtav::menu::g_installed.load(std::memory_order_acquire) &&
-      t_row_preference == gtav::menu::g_pref_index[gtav::menu::kFrameRateRow]) {
+  const auto& rows = gtav::menu::g_pref_index;
+  if (gtav::menu::g_installed.load(std::memory_order_acquire) && t_row_preference == rows[gtav::menu::kFrameRateRow]) {
     if (ctx.r3.u32 == Joaat("MO_OFF", true)) ctx.r3.u64 = Joaat("GTAVNX_FPS_0", true);
     else if (ctx.r3.u32 == Joaat("MO_ON", true)) ctx.r3.u64 = Joaat("GTAVNX_FPS_1", true);
+  } else if (gtav::menu::g_installed.load(std::memory_order_acquire) &&
+             t_row_preference == rows[gtav::menu::kUnitsRow]) {
+    if (ctx.r3.u32 == Joaat("GTAVNX_RADAR_0", true)) ctx.r3.u64 = Joaat("GTAVNX_UNITS_0", true);
+    else if (ctx.r3.u32 == Joaat("GTAVNX_RADAR_1", true)) ctx.r3.u64 = Joaat("GTAVNX_UNITS_1", true);
+    else if (ctx.r3.u32 == Joaat("GTAVNX_RADAR_2", true)) ctx.r3.u64 = Joaat("GTAVNX_UNITS_2", true);
   }
   __imp__sub_822A0AB8(ctx, base);
 }
@@ -612,4 +630,5 @@ REX_HOOK_RAW(sub_82EE1CA8) {
     return;
   }
   __imp__sub_82EE1CA8(ctx, base);
+  ctx.r3.u64 = gtav::units::Text(base, hash, ctx.r3.u32);
 }

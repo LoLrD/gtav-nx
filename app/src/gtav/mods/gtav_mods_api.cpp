@@ -1,6 +1,7 @@
 #include "gtav_mods_host.h"
 
 #include "../gtav_guest.h"
+#include "../menu/switch_buttons.h"
 
 #include "gtav_mods_libraries.inc"
 
@@ -26,6 +27,8 @@
 #include <iterator>
 #include <sstream>
 #include <string_view>
+
+REX_EXTERN(__imp__sub_82918F28);
 
 REXCVAR_DECLARE(bool, gtav_mods_test);
 
@@ -59,7 +62,6 @@ constexpr uint32_t kTextRing = 256 * 1024;
 constexpr uint32_t kGuestFrom = 0x40000000, kGuestTo = 0xF0000000;
 
 constexpr uint32_t kPeds = 0x83AAC7DC, kVehicles = 0x83BC9D18, kObjects = 0x83A83E4C;
-constexpr uint32_t kHandleOfEntity = 0x82918F28;
 constexpr uint32_t kMostEntities = 8192;
 
 constexpr uint32_t kLeftTrigger = 0x10000, kRightTrigger = 0x20000;
@@ -382,6 +384,8 @@ uint32_t PadBit(lua_State* lua, int at) {
   std::string name = Lower(luaL_checkstring(lua, at));
   std::erase_if(name, [](char c) { return c == ' ' || c == '_' || c == '-'; });
   if (name.starts_with("dpad")) name.erase(0, 4);
+  if (name == "accept" || name == "cancel")
+    return (name == "accept") != gtav::menu::SwapMenuAcceptCancel() ? X_INPUT_GAMEPAD_A : X_INPUT_GAMEPAD_B;
   const auto it = names.find(name);
   if (it == names.end()) return uint32_t(luaL_error(lua, "unknown pad button '%s'", lua_tostring(lua, at)));
   return it->second;
@@ -401,6 +405,25 @@ int PadPressed(lua_State* lua) {
 int PadReleased(lua_State* lua) {
   const uint32_t before = g_host.current ? g_host.current->pad_seen : g_host.pad.buttons;
   lua_pushboolean(lua, (~g_host.pad.buttons & before & PadBit(lua, 1)) != 0);
+  return 1;
+}
+
+int PadName(lua_State* lua) {
+  using namespace rex::input;
+  const bool by_position = gtav::menu::ButtonsByPosition();
+  switch (PadBit(lua, 1)) {
+    case X_INPUT_GAMEPAD_A: lua_pushstring(lua, by_position ? "B" : "A"); break;
+    case X_INPUT_GAMEPAD_B: lua_pushstring(lua, by_position ? "A" : "B"); break;
+    case X_INPUT_GAMEPAD_X: lua_pushstring(lua, by_position ? "Y" : "X"); break;
+    case X_INPUT_GAMEPAD_Y: lua_pushstring(lua, by_position ? "X" : "Y"); break;
+    case X_INPUT_GAMEPAD_LEFT_SHOULDER: lua_pushstring(lua, "L"); break;
+    case X_INPUT_GAMEPAD_RIGHT_SHOULDER: lua_pushstring(lua, "R"); break;
+    case kLeftTrigger: lua_pushstring(lua, "ZL"); break;
+    case kRightTrigger: lua_pushstring(lua, "ZR"); break;
+    case X_INPUT_GAMEPAD_BACK: lua_pushstring(lua, "-"); break;
+    case X_INPUT_GAMEPAD_START: lua_pushstring(lua, "+"); break;
+    default: lua_pushvalue(lua, 1);
+  }
   return 1;
 }
 
@@ -573,7 +596,7 @@ uint32_t HandleOf(uint32_t entity) {
   const uint32_t caller = ctx.r1.u32;
   ctx.r1.u64 = (caller - kCallBytes) & ~15u;
   ctx.r3.u64 = entity;
-  guest::CallGuest(ctx, g_host.base, kHandleOfEntity);
+  __imp__sub_82918F28(ctx, g_host.base);
   ctx.r1.u64 = caller;
   return ctx.r3.u32;
 }
@@ -802,7 +825,7 @@ void RegisterReferences(lua_State* lua) {
 void RegisterInput(lua_State* lua) {
   constexpr luaL_Reg kPad[] = {{"down", PadDown},       {"pressed", PadPressed},     {"released", PadReleased},
                                {"stick", PadStick},     {"trigger", PadTrigger},     {"connected", PadConnected},
-                               {nullptr, nullptr}};
+                               {"name", PadName},       {nullptr, nullptr}};
   constexpr luaL_Reg kKeys[] = {{"down", KeyDown}, {"pressed", KeyPressed}, {"released", KeyReleased},
                                 {"any", KeyAny},   {"inject", KeyInject},   {nullptr, nullptr}};
   constexpr luaL_Reg kMouse[] = {{"pos", MousePosition}, {"down", False},      {"pressed", False},

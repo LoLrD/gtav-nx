@@ -53,3 +53,265 @@ name = "GtavSoundBeat"
 address = 0x8320BE38
 registers = ["r5"]
 after_instruction = true
+
+[[midasm_hook]]
+name = "GtavPhotoGalleryOpens"
+address = 0x822CE4B4
+registers = ["r30"]
+jump_address_on_true = 0x822CE640
+
+[[midasm_hook]]
+name = "GtavPhotoFileAllowed"
+address = 0x82771A24
+registers = ["r3"]
+
+[[midasm_hook]]
+name = "GtavPhotoTextAllowed"
+address = 0x822E6B54
+registers = ["r3"]
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82242888
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822428B8
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x8224291C
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x8224294C
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822429AC
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822429DC
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82242D0C
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82242D30
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82242DA4
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82242DC8
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82242E38
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82242E5C
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243150
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243174
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822431D4
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822431F8
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243254
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243278
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243568
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243590
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822435EC
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243614
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x8224366C
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243694
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243974
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243998
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822439EC
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243A10
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243A60
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82243A84
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x8226432C
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x8226435C
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822643C0
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822643F0
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82264450
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x82264480
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x8228F3DC
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x8228F5BC
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822A6A1C
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822A6BCC
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+name = "GtavUnitsLanguage"
+address = 0x822AA40C
+registers = ["r11"]
+after_instruction = true

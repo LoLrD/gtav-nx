@@ -27,6 +27,7 @@ your own Xbox 360 discs and Title Update 27, and build the NRO on your own compu
 | Menus | The game's own; the port's settings are rows in its pause menu |
 | Buttons | Switch button icons in hints and menus, a Switch on the controls screen; Nintendo or Xbox layout |
 | Gyro, rumble | Aiming with motion while the game aims (ZL); HD rumble |
+| Phone photos | Saved from the phone's camera as ordinary JPEG files to the `photos` folder next to the NRO, up to 96; seen and deleted in the pause menu's Gallery. The `.json` beside each one belongs to it: without it the gallery skips the photo. Sharing is not available |
 | Online | Not available (the online tabs are hidden) |
 
 ## Settings
@@ -48,6 +49,7 @@ once, except the two marked "after restart".
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
 | Controls | Button layout (after restart) | Nintendo (default): the buttons go by their letters, so the Switch's A is the game's A. Xbox (Switch menus): by their places in gameplay, as on an Xbox 360 controller, while A confirms and B goes back in the menus and phone. Xbox: by their places everywhere, including the menus and phone (B confirms, A goes back). |
 | Display | HUD size, Subtitle size | Normal (default), Large or Extra Large. HUD size changes the radar, the feed, the help text, the wanted stars, ammo and cash, the street and vehicle names, the phone, the character wheel, the button prompts and the menus of the shops and the wardrobe. It is the same in handheld mode and on the TV. The subtitles have their own size. |
+| Display | Units of measurement | By game language (default): miles, feet and mph in English, kilometers, meters and km/h in every other language, as on the Xbox 360. Kilometers or Miles sets them in any language: in the statistics, on the map and the radar, in stunt jumps, golf and the other activities. |
 | Display | Language | The game's language. The first start takes the console's language; after that the game keeps your choice. |
 
 **Frame generation** comes from the PC program Lossless Scaling, and no part of it is included. You need your own copy

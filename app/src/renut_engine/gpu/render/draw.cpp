@@ -27387,8 +27387,9 @@ void CompleteFloatReadbacksLocked(uint32_t slot) {
 REXCVAR_DEFINE_BOOL(nier_resolve_level_readback, true, "Renut",
                     "A colour resolve of at most 16 KB into an 8_8_8_8 texture, at any level, is also copied from its "
                     "target back to guest memory when its frame's GPU work is done, where the game's CPU reads it (an "
-                    "exposure's luminance pyramid; nier-nx). false: kept on the host only (the 8x8 small readback of "
-                    "ssasr_resolve_readback_small still runs)")
+                    "exposure's luminance pyramid; nier-nx), and so are both levels of a 128x256 one: GTA V's CPU "
+                    "compresses other players' tattoos and shirt prints from it. false: kept on the host only (the "
+                    "8x8 small readback of ssasr_resolve_readback_small still runs)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 struct LevelReadback {
   u32 guest_pa, guest_bytes, offset, host_width, host_height, width, height, x, y, pitch, endian, level;
@@ -27415,14 +27416,16 @@ u32 LevelReadbackTexelBytes(plume::RenderFormat format) {
 bool QueueLevelReadbackLocked(VideoState &s, HostSurface *surface, HostTexture *dest, u32 dest_texture_va,
                               const plume::RenderRect &rect, u32 width, u32 height, u32 x, u32 y, u32 level) {
   static const bool on = REXCVAR_GET(nier_resolve_level_readback);
-  if (!on || !surface || !dest || !width || !height || uint64_t(width) * height * 4 > kLevelReadbackGuestBytes)
+  if (!on || !surface || !dest || !width || !height ||
+      (uint64_t(width) * height * 4 > kLevelReadbackGuestBytes &&
+       (level > 1 || dest->width != 128 || dest->height != 256 || width != 128u >> level || height != 256u >> level)))
     return false;
   const u32 host_width = u32(rect.right - rect.left), host_height = u32(rect.bottom - rect.top);
   const u32 texel_bytes = LevelReadbackTexelBytes(surface->format);
   if (!texel_bytes || !surface->texture || surface->samples != plume::RenderSampleCount::COUNT_1 ||
       dest->guest_format != GpuTextureFormat::Fmt8_8_8_8 || dest->dimension != TextureDimension::Tex2D ||
       dest->stacked || !host_width || !host_height || host_width > kLevelReadbackSide ||
-      host_height > kLevelReadbackSide) {
+      host_height * texel_bytes > kLevelReadbackSide * 8) {
     static uint32_t logged = 0;
     if (LogLimited(logged, 8))
       RGPU_INFO("[renut] small resolve into {:08X} level {} ({}x{}, host {}x{}) not read back: source format {}, "
