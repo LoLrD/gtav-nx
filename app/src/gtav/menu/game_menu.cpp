@@ -52,7 +52,6 @@ REXCVAR_DECLARE(int32_t, banjo_renut_upscale_filter);
 REXCVAR_DECLARE(double, gtav_lod_scale);
 REXCVAR_DECLARE(bool, gtav_full_details);
 REXCVAR_DECLARE(bool, gtav_60_fps);
-REXCVAR_DECLARE(double, gtav_shadow_cascade_scale);
 REXCVAR_DECLARE(std::string, renut_aa_handheld);
 REXCVAR_DECLARE(std::string, renut_aa_docked);
 REXCVAR_DECLARE(double, gtav_radar_scale);
@@ -308,7 +307,6 @@ void WriteCvars(const Cvars& c) {
     REXCVAR_SET(renut_aa_docked, std::string(kAaModes[size_t(c.aa_mode)]));
   }
   REXCVAR_SET(gtav_lod_scale, c.draw_distance);
-  REXCVAR_SET(gtav_shadow_cascade_scale, c.draw_distance);
   REXCVAR_SET(gtav_full_details, c.full_details != 0);
   REXCVAR_SET(gtav_radar_scale, c.radar_scale);
   REXCVAR_SET(gtav_subtitle_scale, c.subtitle_scale);

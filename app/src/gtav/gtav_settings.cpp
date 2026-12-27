@@ -61,7 +61,6 @@ constexpr std::string_view kSettings[] = {
     "renut_aa_handheld",
     "renut_aa_docked",
     "gtav_lod_scale",
-    "gtav_shadow_cascade_scale",
     "gtav_full_details",
     "gtav_radar_scale",
     "gtav_subtitle_scale",
