@@ -25,8 +25,6 @@ local Menu = require("menu")
 
 local settings = {
   menu_key = "O",
-  touch_button = game.platform() == "ios" or game.platform() == "android",       -- a small "Z" button on screen that opens the menu (phones)
-  touch_x = 0.975, touch_y = 0.30,
   -- zombies
   target_count = 25,          -- ambient zombies to keep around (GTAZ: 80; the 360 has a smaller ped pool)
   max_zombies = 40,           -- all tracked zombies (ambient + converted + horde)
@@ -123,19 +121,6 @@ local function blip_name(b, text)
   N.END_TEXT_COMMAND_SET_BLIP_NAME(b)
 end
 
-
-local function touch_button(label, x, y, root)
-  if Menu.IsOpen() then return end
-  local w, h = 0.035, 0.055
-  S.UI.DrawRect(x, y, w, h, 0, 0, 0, 150)
-  S.UI.DrawText(label, x, y - 0.02, 0.5, 255, 255, 255, 230, 4, true)
-  if mouse.pressed("left") then
-    local mx, my = mouse.pos()
-    if math.abs(mx - x) <= w / 2 and math.abs(my - y) <= h / 2 then
-      Menu.Open(root)
-    end
-  end
-end
 
 --- zombie setup (GTAZ PedExtensions) ----------------------------------------------------------
 
@@ -916,7 +901,6 @@ setting_toggle(wm, "No pedestrians", "no_ambient_peds")
 setting_toggle(wm, "Disable phone", "disable_phone")
 setting_toggle(wm, "Disable character switch", "disable_character_switch")
 setting_toggle(wm, "Survival HUD", "hud")
-setting_toggle(wm, "Touch button (Z)", "touch_button")
 main:Submenu("World & HUD", wm)
 
 --- main loop --------------------------------------------------------------------------------
@@ -980,7 +964,6 @@ function tick()
   if enabled then try(zombie_tick) end
   if enabled and settings.hud and not Menu.IsOpen() then try(draw_hud, game.time()) end
   mode_item.value = enabled
-  if settings.touch_button then try(touch_button, "Z", settings.touch_x, settings.touch_y, main) end
   try(Menu.Update, settings.menu_key, main)
   shared.count = #zombies
   shared.queue = #queue
@@ -1000,4 +983,4 @@ shared.settings = settings
 shared.enabled = enabled
 shared.menu = main
 
-log("GTAZ zombies loaded: " .. settings.menu_key .. " opens the menu")
+log("GTAZ zombies loaded")

@@ -1,4 +1,4 @@
--- testkit.lua: shared by the unattended tests (run_tests.sh copies it into scripts/lib).
+-- testkit.lua: shared by the unattended tests (copy it into scripts/lib).
 local M = {}
 
 -- Waits until the save is loaded and the runner's input script has stopped pressing A (it presses

@@ -1,5 +1,5 @@
 -- speedo_test.lua: drives the Speedometer menu with injected keys and checks the results.
--- Needs --gtav_scripts_test=true, speedo.lua in scripts/ and lib/speedo_shared.lua in scripts/lib/.
+-- Needs --gtav_mods_test=true, speedo.lua in scripts/ and lib/speedo_shared.lua in scripts/lib/.
 -- Run it on its own (not together with zombies_test.lua / fuel_test.lua). Logs PASS/FAIL lines.
 require("testkit").ready()  -- save loaded, and the runner has stopped pressing A (it selects in menus)
 
@@ -43,7 +43,7 @@ local function close_menu()
   if Menu.Active() == "speedo" then press(SP.settings.menu_key) end
 end
 -- Main menu (speedo.lua): 1 Mod enabled, 2 Units, 3 Speed factor, 4 Toggle HUD, 5 Features,
--- 6 Visual, 7 Placement, 8 Touch button. Units: 1 Road ... Placement: 1 Size, 2 Position X, 3 Y.
+-- 6 Visual, 7 Placement. Units: 1 Road ... Placement: 1 Size, 2 Position X, 3 Y.
 
 wait(8000)
 if not check("speedo.lua is running (lib/speedo_shared.lua shared state)", SP.menus ~= nil and SP.settings ~= nil) then

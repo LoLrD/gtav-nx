@@ -6,10 +6,9 @@ Speed HUD based on LeFix Speedometer (C++, ScriptHook V). Source: https://github
 LeFix Speedometer is GPL-3.0, and so is this port (a derivative work). The changes are listed below.
 
 ## Install / run
-- copy the `speedo` folder into `scripts/` (its `lib/speedo_shared.lua` comes with it) (test hooks). With fuel.lua and
-  `lib/fuel_shared.lua` installed it also shows a fuel gauge.
+- copy the `speedo` folder into `scripts/`. With gtav-recomp's Simple Fuel mod installed it also shows a fuel gauge.
 - The menu opens from the port's Mods tab (L + R + Minus).
-- Test: `speedo_test.lua` -> `scripts/`, `--gtav_scripts_test=true`, run alone.
+- Test: `speedo_test.lua` -> `scripts/`, `--gtav_mods_test=true`, run alone.
 
 ## Ported
 - Units per vehicle domain (road/air/water/rail/bicycle: mph, km/h, knots), speed factor per domain,
@@ -29,4 +28,4 @@ LeFix Speedometer is GPL-3.0, and so is this port (a derivative work). The chang
   setting slots A/B/C, Manual Transmission (ikt) compatibility, INI files.
 
 ## Helpers added inside the mod
-`text` (centre/right aligned), `rect`, `has`, `guard_menu`, `touch_button`, `try`/`report`.
+`text` (centre/right aligned), `rect`, `has`, `guard_menu`, `try`/`report`.

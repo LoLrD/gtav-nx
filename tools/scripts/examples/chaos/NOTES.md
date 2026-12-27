@@ -21,11 +21,9 @@ The changes from the original are listed under "How it differs from Chaos Mod" b
 |---|---|---|
 | `main.lua` | `scripts/chaos/` | the mod: timer, random pick, notification, timer bar, active-effect list |
 | `lib/chaos_effects.lua` | `scripts/chaos/lib/` | every effect, plus the runner (start/tick/stop, pcall, skip detection) |
-| `chaos_test.lua` | `scripts/` (only for a test run; `tools/scripts/run_tests.sh`) | unattended test, `--gtav_scripts_test=true` |
+| `chaos_test.lua` | `scripts/` (only for a test run) | unattended test, `--gtav_mods_test=true` |
 
-`scripts/lib/shvdn.lua` must be there too (for the notification and drawing helpers).
-
-- **I** starts the next effect now. Settings (interval, durations, key) are at the top of `main.lua`.
+- Settings (interval, durations) are at the top of `main.lua`.
 - `chaos_run("effect_id")` starts an effect by id. It's a global of the mod and is also put in
   `shared` (`shared.chaos_run`), the table every mod shares, so other mods can call it while Chaos
   runs. Without the mod, `require("chaos_effects").start(id)` does the same (then call `.update()` every frame).
@@ -275,7 +273,7 @@ Names and ids are Chaos Mod's. File is under `ChaosMod/Effects/db/`.
 
 ## Test result
 
-`chaos_test.lua` (alone, `--gtav_scripts_test=true`) on macOS, Metal renderer, with the 360 DLC
+`chaos_test.lua` (alone) in gtav-recomp on macOS, Metal renderer, with the 360 DLC
 installed: 114 passed, 0 failed, 2 skipped. The skips are effects whose models aren't in the 360
 game (`u_m_y_juggernaut_01`, `a_c_cat_01`). Without the DLC, Fireworks! also skips (no firework
-particle asset).
+particle asset). In this port, without the DLC: 113 passed, 0 failed, 3 skipped.

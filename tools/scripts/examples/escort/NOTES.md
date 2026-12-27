@@ -16,4 +16,4 @@ the port's Mods tab (L + R + Minus).
 
 `escort_test.lua` hires through the menu (team, weapon, armour, group, blip, the limit of 7), checks
 following, holding position, an attack on a hostile ped, and dismissing. Run it alone with
-`--gtav_scripts_test=true`.
+`--gtav_mods_test=true`.

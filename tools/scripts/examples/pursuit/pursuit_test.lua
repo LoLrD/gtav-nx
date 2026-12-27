@@ -1,5 +1,5 @@
 -- pursuit_test.lua: Pursuit's features, each driven directly and checked. Run alone (with
--- pursuit.lua and lib/pursuit_shared.lua) and --gtav_scripts_test=true. Logs PASS/FAIL lines and
+-- pursuit.lua and lib/pursuit_shared.lua) and --gtav_mods_test=true. Logs PASS/FAIL lines and
 -- "pursuit test done: N failure(s)".
 require("testkit").ready()  -- save loaded, and the runner has stopped pressing A (it selects in menus)
 local Menu = require("menu")

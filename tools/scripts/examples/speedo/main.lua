@@ -16,8 +16,6 @@ local Menu = require("menu")
 
 local settings = {
   menu_key = "F3",
-  touch_button = game.platform() == "ios" or game.platform() == "android",       -- a small "S" button on screen that opens the menu (phones)
-  touch_x = 0.975, touch_y = 0.44,
   enabled = true,
   -- per vehicle domain: road, air, water, rail, bicycle
   units = {road = "km/h", air = "knots", water = "knots", rail = "km/h", bicycle = "km/h"},
@@ -89,19 +87,6 @@ local function control_pressed(c)
 end
 
 local function my_menu_open() return Menu.IsOpen() end  -- (menu.lua keeps one stack per script)
-
-local function touch_button(label, x, y, root)
-  if Menu.IsOpen() then return end
-  local w, h = 0.035, 0.055
-  S.UI.DrawRect(x, y, w, h, 0, 0, 0, 150)
-  S.UI.DrawText(label, x, y - 0.02, 0.5, 255, 255, 255, 230, 4, true)
-  if mouse.pressed("left") then
-    local mx, my = mouse.pos()
-    if math.abs(mx - x) <= w / 2 and math.abs(my - y) <= h / 2 then
-      Menu.Open(root)
-    end
-  end
-end
 
 local function text(s, x, y, scale, r, g, b, a, font, align)
   N.SET_TEXT_FONT(font or 0)
@@ -339,7 +324,6 @@ list_in(pm, "HUD size", settings, "size", steps(0.5, 2.0, 0.1))
 list_in(pm, "Position X", settings, "x", steps(0.05, 0.95, 0.01))
 list_in(pm, "Position Y", settings, "y", steps(0.05, 0.95, 0.01))
 main:Submenu("Placement", pm)
-toggle_in(main, "Touch button (S)", settings, "touch_button")
 
 shared.menus = {main = main, units = um, factor = fm, toggle = tm, features = feat, visual = vm, placement = pm}
 
@@ -351,8 +335,7 @@ function tick()
     shared.visible = false
   end
   enabled_item.value = settings.enabled
-  if settings.touch_button then try(touch_button, "S", settings.touch_x, settings.touch_y, main) end
   try(Menu.Update, settings.menu_key, main)
 end
 
-log("Speedometer loaded: " .. settings.menu_key .. " opens the menu")
+log("Speedometer loaded")
