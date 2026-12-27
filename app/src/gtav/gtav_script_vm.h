@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gtav_guest.h"
+#include "gtav_hud_scale.h"
 
 #include <rex/ppc/context.h>
 #include <rex/ppc/diet_ops.h>
@@ -32,7 +33,7 @@ enum ThreadField : uint32_t {
   kCatchFp = 68,
   kCatchSp = 72
 };
-enum ProgramField : uint32_t { kCodePages = 8, kNativeCount = 32, kNatives = 44, kStringPages = 68 };
+enum ProgramField : uint32_t { kCodePages = 8, kNativeCount = 32, kNatives = 44, kProgramHash = 56, kStringPages = 68 };
 enum CallField : uint32_t { kCallResult = 0, kCallCount = 4, kCallArgs = 8, kCallVectors = 12 };
 
 constexpr uint32_t kThreadSize = 76;
@@ -426,6 +427,17 @@ op_native: {
   Put(call + kCallArgs, args);
   Put(call + kCallVectors, 0);
   ctx.r3.u64 = run.frame + kCall;
+#if REX_PLATFORM_SWITCH
+  const uint32_t program_hash = Get(program + kProgramHash);
+  if (hud::IsShopScriptHash(program_hash)) [[unlikely]] {
+    if (const auto draw = hud::MatchShopDrawNative(guest, counts); draw != hud::ShopDrawNative::kNone) [[unlikely]] {
+      const uint32_t argc = counts >> 2;
+      if (top >= argc && top <= Get(thread + kStackSize) && fp >= stack && fp <= stack + 4ull * (top - argc)) {
+        hud::ScaleScriptNativeCall(ctx, base, program_hash, draw, VM_PC() - 4, fp, Host(base, args));
+      }
+    }
+  }
+#endif
   CallGuest(ctx, base, guest);
   if (const uint32_t state = Get(thread + kState)) return state;
   sp += 4 * (int64_t(counts & 3) - int64_t(counts >> 2));
