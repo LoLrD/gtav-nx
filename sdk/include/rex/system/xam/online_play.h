@@ -15,6 +15,7 @@ void LeaveAchievement(uint32_t id);
 uint64_t OnlineXuid();
 std::string OnlineName();
 void HostSession(uint32_t flags, uint8_t* info, const uint8_t* key);
+void TakeOverSession(uint32_t user, uint32_t info_address);
 uint32_t AcceptedInvite(uint32_t arguments);
 
 }  // namespace rex::system::xam

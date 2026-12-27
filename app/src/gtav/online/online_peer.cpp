@@ -501,6 +501,18 @@ void HostSession(uint32_t flags, uint8_t* info, const uint8_t* key) {
   REXSYS_INFO("[online] session {:016X} created, flags {:X}", memory::load_and_swap<uint64_t>(info), flags);
 }
 
+void TakeOverSession(uint32_t user, uint32_t info_address) {
+  constexpr uint32_t kLocalUsers = 4;
+  if (user >= kLocalUsers) {
+    REXSYS_INFO("[online] another console takes the session over");
+    return;
+  }
+  std::array<uint8_t, 16> key;
+  gtav::online::seal::Random(key);
+  HostSession(0, rex::system::kernel_memory()->TranslateVirtual(info_address), key.data());
+  REXSYS_INFO("[online] this console takes the session over");
+}
+
 uint32_t AcceptedInvite(uint32_t arguments) {
   constexpr uint32_t kSuccess = 0, kFail = 0x80004005;
   const auto peer = gtav::online::Peer();

@@ -297,6 +297,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
 
       REXKRNL_DEBUG("XSessionMigrateHost({:08X}, {:08X}, {}, {}, {}, {})", obj_ptr,
                     session_info_ptr, user_index, reserved1, reserved2, reserved3);
+      REX_ONLINE_PLAY(rex::system::xam::TakeOverSession(user_index, session_info_ptr), static_cast<void>(0));
 
       return X_E_SUCCESS;
     }
