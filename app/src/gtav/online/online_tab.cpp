@@ -24,6 +24,7 @@ constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 
 constexpr uint32_t kActivateContext = At(0x0C836E0), kSigninWindow = At(0x0CE9FD8);
 constexpr uint32_t kWarning = At(0x0C83320), kJustPressed = At(0x0CE3FF0);
+constexpr uint32_t kFrontendReady = At(0x0C83828), kPlayerPedId = At(0x0CE9CA8);
 constexpr uint32_t kGlobalBlock = ~0x3FFFFu;
 constexpr uint32_t kTabRuns = 1312385, kTransitionState = 1315299;
 constexpr uint32_t kFrontend = 2, kAccept = 177, kCancel = 178, kOkButton = 2;
@@ -35,6 +36,8 @@ struct Tab {
   PPCFunc* activate_context = nullptr;
   PPCFunc* warning = nullptr;
   PPCFunc* just_pressed = nullptr;
+  PPCFunc* frontend_ready = nullptr;
+  PPCFunc* player_ped_id = nullptr;
   const char* title = nullptr;
   Clock::time_point network_until{}, window_closed{};
   uint32_t transition_before = 0;
@@ -52,6 +55,11 @@ void ActivateContext(PPCContext& ctx, uint8_t* base) {
   if (g.title || Clock::now() - g.window_closed < kRowsRestAfterWindow) return;
   REXLOG_INFO("[online] the pause menu's row {}", row);
   row == gtav::menu::kJoinByCodeRow ? gtav::online::AskForCode() : gtav::online::ShowInvitation();
+}
+
+void FrontendReady(PPCContext& ctx, uint8_t* base) {
+  g.frontend_ready(ctx, base);
+  Call(ctx, base, g.player_ped_id, {});
 }
 
 void SigninWindow(PPCContext&, uint8_t*) {
@@ -92,6 +100,8 @@ void InstallTab() {
   Native(kSigninWindow, &SigninWindow);
   g.warning = Native(kWarning);
   g.just_pressed = Native(kJustPressed);
+  g.player_ped_id = Native(kPlayerPedId);
+  g.frontend_ready = Native(kFrontendReady, &FrontendReady);
 }
 
 void TickTab(PPCContext& ctx, uint8_t* base, bool on) {
