@@ -30,6 +30,8 @@ REXCVAR_DECLARE(bool, net_offline_sockets);
 REXCVAR_DEFINE_BOOL(gtav_online, false, "GTAV",
                     "GTA Online without the publisher's services: Xbox Live and cloud answers come from the port");
 
+REXCVAR_DEFINE_BOOL(gtav_online_test_seen, false, "GTAV", "Test hook: the game sees the network without being in GTA Online");
+
 namespace {
 
 using namespace gtav::guest;
@@ -255,7 +257,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
     if (frame == g.frame) return;
     g.frame = frame;
   }
-  const bool want = REXCVAR_GET(gtav_online), seen = want || g.shown;
+  const bool want = REXCVAR_GET(gtav_online), seen = want || g.shown || REXCVAR_GET(gtav_online_test_seen);
   if (seen && !g.seen) SeeNetwork(true);
   if (want != g.on) Switch(base, want);
   if (!seen && g.seen) SeeNetwork(false);
