@@ -7,12 +7,15 @@
 #include <rex/system/xmemory.h>
 #include <rex/system/xsocket.h>
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #define GTAV_ONLINE_IMPORT(name) \
@@ -56,6 +59,10 @@ std::mutex g_key_mutex;
 std::array<uint8_t, 8> g_key{};
 
 bool Online() { return rex::system::xam::OnlinePlay(); }
+
+std::string Ip(uint32_t ip) {
+  return fmt::format("{}.{}.{}.{}", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+}
 
 uint8_t* At(uint32_t guest) { return rex::system::kernel_memory()->TranslateVirtual(guest); }
 
@@ -105,6 +112,7 @@ extern "C" REX_FUNC(__imp__NetDll_XNetGetTitleXnAddr) {
 extern "C" REX_FUNC(__imp__NetDll_XNetXnAddrToInAddr) {
   if (!Online()) return local__imp__NetDll_XNetXnAddrToInAddr(ctx, base);
   std::memcpy(At(ctx.r6.u32), At(ctx.r4.u32), 4);
+  NoteNet("the address of a console: " + Ip(load_and_swap<uint32_t>(At(ctx.r6.u32))));
   ctx.r3.u64 = 0;
 }
 
@@ -113,6 +121,7 @@ extern "C" REX_FUNC(__imp__NetDll_XNetInAddrToXnAddr) {
   const uint32_t ip = ctx.r4.u32;
   const auto peer = Peer();
   const Xnaddr* found = ip == Me().ip ? &Me().xnaddr : peer && peer->ip == ip ? &peer->xnaddr : nullptr;
+  NoteNet("the console at " + Ip(ip) + (found ? "" : ": unknown"));
   if (!found) {
     ctx.r3.u64 = 1;
     return;
@@ -127,6 +136,7 @@ extern "C" REX_FUNC(__imp__NetDll_XNetInAddrToXnAddr) {
 
 extern "C" REX_FUNC(__imp__NetDll_XNetConnect) {
   (void)base;
+  NoteNet("connect to " + Ip(ctx.r4.u32));
   ctx.r3.u64 = 0;
 }
 
@@ -143,6 +153,7 @@ extern "C" REX_FUNC(__imp__NetDll_XNetGetConnectStatus) {
     case Reach::kNobody:
     case Reach::kLost: ctx.r3.u64 = kConnectLost; break;
   }
+  NoteNet(fmt::format("the link to {}: {}", Ip(ip), ctx.r3.u32));
 }
 
 extern "C" REX_FUNC(__imp__NetDll_XNetUnregisterInAddr) {
@@ -156,12 +167,15 @@ extern "C" REX_FUNC(__imp__NetDll_XNetRegisterKey) {
     std::memcpy(g_key.data(), At(ctx.r4.u32), g_key.size());
   }
   local__imp__NetDll_XNetRegisterKey(ctx, base);
+  NoteNet(fmt::format("a session key registered: {}", ctx.r3.u32));
 }
 
 extern "C" REX_FUNC(__imp__NetDll_bind) {
   const uint32_t handle = ctx.r4.u32, name = ctx.r5.u32;
   local__imp__NetDll_bind(ctx, base);
-  if (ctx.r3.u32 == 0) SocketBound(load_and_swap<uint16_t>(At(name + 2)), handle);
+  const uint16_t port = load_and_swap<uint16_t>(At(name + 2));
+  NoteNet(fmt::format("socket bound to port {}: {}", port, ctx.r3.u32));
+  if (ctx.r3.u32 == 0) SocketBound(port, handle);
 }
 
 extern "C" REX_FUNC(__imp__NetDll_closesocket) {
@@ -196,8 +210,12 @@ extern "C" REX_FUNC(__imp__NetDll_sendto) {
   const uint32_t to = ctx.r8.u32;
   if (Online() && to) {
     const auto socket = Socket(ctx.r4.u32);
-    if (socket && SendGame(load_and_swap<uint32_t>(At(to + 4)), socket->bound_port(),
-                           load_and_swap<uint16_t>(At(to + 2)), At(ctx.r5.u32), ctx.r6.u32)) {
+    const uint32_t ip = load_and_swap<uint32_t>(At(to + 4));
+    const uint16_t port = load_and_swap<uint16_t>(At(to + 2));
+    const bool sent = socket && SendGame(ip, socket->bound_port(), port, At(ctx.r5.u32), ctx.r6.u32);
+    NoteNet(fmt::format("send from port {} to {}:{}{}", socket ? socket->bound_port() : 0, Ip(ip), port,
+                        sent ? "" : ", not the other copy"));
+    if (sent) {
       ctx.r3.u64 = ctx.r6.u32;
       return;
     }

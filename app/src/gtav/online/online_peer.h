@@ -28,6 +28,7 @@ const Player& Me();
 std::optional<Player> Peer();
 Reach PeerReach(uint32_t ip);
 bool PeerIsAnotherVersion();
+void NoteNet(const std::string& line);
 
 void StartPeer();
 void StopPeer();

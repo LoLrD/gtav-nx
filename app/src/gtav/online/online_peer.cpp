@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <cstring>
 #include <filesystem>
@@ -48,6 +49,7 @@ REXCVAR_DEFINE_INT32(gtav_peer_to, 0, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_peer_join, false, "GTAV",
                     "Join the other copy's session as if its invitation had been accepted, then the setting goes back "
                     "to false");
+REXCVAR_DEFINE_BOOL(gtav_peer_log, false, "GTAV", "Log what GTA Online asks of the console's network and what goes to the other copy");
 REXCVAR_DEFINE_BOOL(gtav_online_internet, false, "GTAV",
                     "GTA Online with a second console over the internet: the settings net_online_* say which outside "
                     "servers may be asked");
@@ -225,6 +227,8 @@ void Deliver(uint32_t from_ip, uint16_t from_port, uint16_t to_port, const uint8
   {
     std::lock_guard lock(g.mutex);
     const auto it = g.sockets.find(to_port);
+    NoteNet(fmt::format("arrived for port {} from port {}{}", to_port, from_port,
+                        it == g.sockets.end() ? ", nobody listens there" : ""));
     if (it == g.sockets.end()) return;
     handle = it->second;
   }
@@ -421,6 +425,15 @@ bool SendGame(uint32_t to_ip, uint16_t from_port, uint16_t to_port, const uint8_
 }
 
 uint64_t Arrivals() { return g.arrivals; }
+
+void NoteNet(const std::string& line) {
+  if (!REXCVAR_GET(gtav_peer_log)) return;
+  static std::mutex mutex;
+  static std::map<std::string, uint64_t> lines;
+  std::lock_guard lock(mutex);
+  if (const uint64_t count = ++lines[line]; std::has_single_bit(count))
+    REXSYS_INFO("[online] net: {}, {} so far", line, count);
+}
 
 void WaitArrival(uint64_t seen, Clock::time_point until) {
   std::unique_lock lock(g.mutex);
