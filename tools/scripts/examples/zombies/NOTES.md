@@ -7,11 +7,10 @@ GTAZ is MIT, Copyright (c) 2026 Ruus Hardy (McThizzin). The full MIT notice is k
 `zombies.lua`; keep it there if this file is shared.
 
 ## Install / run
-- copy the `zombies` folder into `scripts/` (its `lib/zombies_shared.lua` comes with it) (optional for play, required by the test).
-- O opens the menu (GTAZ's default F10 takes screenshots in this build). Mouse/touch work in the menu;
-  phones: set `touch_button = true` (or toggle "Touch button (Z)" in World & HUD) for an on-screen "Z" button.
-- Test: `zombies_test.lua` -> `scripts/`, run with `--gtav_scripts_test=true`, alone (not with the
-  fuel/speedo tests). Looks for `PASS`/`FAIL` lines and `zombies test done: N failure(s)`.
+- copy the `zombies` folder into `scripts/`.
+- The menu opens from the port's Mods tab (L + R + Minus).
+- Test: `zombies_test.lua` -> `scripts/`, run with `--gtav_mods_test=true`, alone (not with the
+  speedo test). Looks for `PASS`/`FAIL` lines and `zombies test done: N failure(s)`.
 
 ## Ported (faithful where possible)
 - Zombie setup (MakeZombieLike): relationship group hostile to player/civilians/cops/gangs, config
@@ -34,7 +33,7 @@ GTAZ is MIT, Copyright (c) 2026 Ruus Hardy (McThizzin). The full MIT notice is k
   zombie count, horde size; death message with best run.
 
 ## Dropped
-Survivors, factions, territories, recruits, persistence/INI, trainer, soft aim, ped budget manager,
+Survivors, factions, territories, recruits, persistence/INI, soft aim, ped budget manager,
 time scale, horde sweep path/Horder leader/immunity, burn damage (it only existed because of config flag 430).
 Defaults are smaller than GTAZ's (25 ambient / 40 max instead of 80/120; hordes 15/25) for the 360 ped pool.
 
@@ -49,7 +48,7 @@ Defaults are smaller than GTAZ's (25 ambient / 40 max instead of 80/120; hordes 
 
 ## Helpers added inside the mod (not in shvdn.lua)
 `has`/`first` (cached native.exists, first existing name), `release`/`delete` with native.ref handles,
-`find_safe_position`, `guard_menu` (see below), `touch_button`, `try`/`report` (pcall + throttled log).
+`find_safe_position`, `guard_menu` (see below), `try`/`report` (pcall + throttled log).
 
 `guard_menu`: menu.lua's open-menu stack is module-local and libraries load once for all scripts, so two
 scripts calling `Menu.Update` both react to the same key press on whichever menu is open. The guard wraps

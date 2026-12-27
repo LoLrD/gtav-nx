@@ -1,5 +1,5 @@
 -- sandbox_test.lua: the host's sandbox. Run with the three mods in tests/sandbox/ (copied next to
--- it, tools/scripts/run_tests.sh does) and --gtav_scripts_memory_mb=64. Logs PASS/FAIL lines and
+-- it) and --gtav_mods_memory_mb=64. Logs PASS/FAIL lines and
 -- "sandbox test done: N failure(s)".
 --   sandbox_bomb.lua   allocates until it hits the memory limit      -> stopped, "not enough memory"
 --   sandbox_spin.lua   loops without wait()                          -> stopped by the watchdog

@@ -1,4 +1,4 @@
--- Unattended test for the Chaos Mod port (run with --gtav_scripts_test=true).
+-- Unattended test for the Chaos Mod port (run with --gtav_mods_test=true).
 -- After 5 s it runs every effect of lib/chaos_effects.lua one by one for a few seconds and logs
 --   PASS <id>             started, ticked and stopped without an error
 --   FAIL <id>: <error>    an error in start/tick/stop (the error says which)

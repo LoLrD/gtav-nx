@@ -1,5 +1,5 @@
 -- libs_test.lua: lib/events.lua and lib/ui.lua against the game. Run alone with
--- --gtav_scripts_test=true. Logs PASS/FAIL lines and "libs test done: N failure(s)".
+-- --gtav_mods_test=true. Logs PASS/FAIL lines and "libs test done: N failure(s)".
 require("testkit").ready()  -- save loaded, and the runner has stopped pressing A (it selects in menus)
 local events = require("events")
 local ui = require("ui")

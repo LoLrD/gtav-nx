@@ -1,7 +1,7 @@
 -- Chaos Mod (a port of Chaos Mod V's effects, https://github.com/gta-chaos-mod/ChaosModV, GPL-3.0).
 -- A derivative work, also under the GPL-3.0. NOTES.md credits the effect authors.
 --
--- Every INTERVAL seconds a random effect starts. I starts the next one now.
+-- Every INTERVAL seconds a random effect starts.
 -- Effects live in lib/chaos_effects.lua; chaos_run("effect_id") starts one by id (also from other
 -- mods: chaos_run is put in `shared`, the table every mod shares, and require("chaos_effects").start does the same).
 
@@ -9,7 +9,7 @@
 local INTERVAL = 30        -- seconds between effects
 local TIMED_DURATION = 20  -- seconds a timed effect lasts
 local SHORT_DURATION = 15  -- seconds for Chaos Mod's "short" timed effects
-local NEXT_KEY = "I"      -- start the next effect now
+local NEXT_KEY = "I"       -- starts the next effect in the test
 local NOTIFY = true        -- also post each effect to the notification feed
 local BAR_COLOUR = {40, 160, 255}
 
@@ -82,7 +82,7 @@ end
 
 --- main loop -----------------------------------------------------------------------------------
 
-log(string.format("chaos: %d effects, one every %d s (%s = next now)", #E.effects, INTERVAL, NEXT_KEY))
+log(string.format("chaos: %d effects, one every %d s", #E.effects, INTERVAL))
 local was_testing = false
 while true do
   if E.test_active then
