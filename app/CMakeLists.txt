@@ -666,7 +666,7 @@ endif()
 
 option(GTAV_ONLINE "GTA Online without the publisher's services (src/gtav/online)" OFF)
 if(GTAV_ONLINE)
-    set(GTAV_ONLINE_SOURCES src/gtav/online/online.cpp src/gtav/online/online_content.cpp src/gtav/online/online_log.cpp
+    set(GTAV_ONLINE_SOURCES src/gtav/online/online.cpp src/gtav/online/online_content.cpp src/gtav/online/online_journal.cpp src/gtav/online/online_log.cpp
         src/gtav/online/online_menu.cpp src/gtav/online/online_saves.cpp src/gtav/online/online_stats.cpp src/gtav/online/online_test.cpp)
     list(APPEND RENUT_SOURCES ${GTAV_ONLINE_SOURCES})
     set_property(SOURCE src/main.cpp src/gtav/gtav_cheat_menu.cpp ${GTAV_ONLINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)

@@ -80,23 +80,13 @@ constexpr Words kNotNow = {"Not now: finish the mission first", "Сейчас н
 constexpr Words kNoNetwork = {"No internet connection", "Нет связи с интернетом", "没有网络连接"};
 constexpr Words kNoMeeting = {"The meeting place does not answer, try again later", "Место встречи не отвечает, попробуй позже",
                               "会合服务器没有响应，请稍后再试"};
-constexpr Words kNoRoute = {"The routers do not let you through: turn on \"Open a router port\"",
-                            "Роутеры не пускают напрямую: включи «Открыть порт роутера»",
-                            "路由器不允许直接连接：请开启“打开路由器端口”"};
+constexpr Words kNoRoute = {"The routers do not let you through to each other: try another network",
+                            "Роутеры не пускают вас друг к другу: попробуйте другую сеть",
+                            "路由器不允许你们直接连接：请换一个网络"};
 constexpr Words kNoRandom = {"This console gives no random numbers: the network stays closed",
                              "Консоль не даёт случайных чисел: сеть не открыта", "主机无法提供随机数：网络未开启"};
 constexpr Words kVersions = {"Different versions: update both games", "Версии разные: обновите обе игры",
                              "版本不同：请双方更新游戏"};
-
-constexpr Words kRouter = {"Open a router port", "Открыть порт роутера", "打开路由器端口"};
-constexpr Words kRouterHelp = {
-    "If the routers do not let you through to a friend: while the game with them goes on, your router keeps one port open "
-    "(UPnP); it is closed when you leave",
-    "Если роутеры не пускают к другу: пока идёт игра с ним, твой роутер держит открытым один порт (UPnP), при выходе порт "
-    "закрывается",
-    "如果路由器不允许与好友直接连接：联机期间路由器会打开一个端口（UPnP），退出后关闭"};
-constexpr Words kOff = {"Off", "Выкл.", "关"};
-constexpr Words kOn = {"On", "Вкл.", "开"};
 
 enum class Wish { kNone, kAlone, kCreate, kJoin };
 enum class Step { kIdle, kKeyboard, kWaiting, kEntering, kPlaying };
@@ -159,15 +149,6 @@ void Rows(std::vector<Setting>& rows, int language, const std::string& file) {
   if (REXCVAR_GET(gtav_online_internet)) {
     row.choices.push_back({In(kCreate), "online create", "", true});
     row.choices.push_back({In(kJoin), "online join", "", true});
-  }
-  if (REXCVAR_GET(gtav_online_internet)) {
-    Setting router;
-    router.label = In(kRouter);
-    router.key = "gtav_online_upnp";
-    router.help = In(kRouterHelp);
-    router.always_in_file = false;
-    router.choices = {{In(kOff), "false", "false"}, {In(kOn), "true", "true"}};
-    rows.insert(rows.begin(), std::move(router));
   }
   rows.insert(rows.begin(), std::move(row));
 }

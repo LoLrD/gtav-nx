@@ -32,6 +32,11 @@ Reach PeerReach(uint32_t ip);
 bool PeerIsAnotherVersion();
 std::string RoomCode();
 Trouble WhyNoFriend();
+struct Traffic {
+  uint64_t came = 0, lost = 0;
+  int delay_ms = -1;
+};
+Traffic TakeTraffic();
 void NoteNet(const std::string& line);
 
 void StartPeer();

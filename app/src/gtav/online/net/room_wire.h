@@ -45,6 +45,8 @@ class Channel {
 
   seal::Bytes Close(seal::View plain);
   std::optional<seal::Bytes> Open(seal::View data);
+  uint64_t Newest() const { return newest_; }
+  uint64_t Came() const { return came_; }
 
  private:
   static constexpr uint64_t kWindow = 256;
@@ -53,7 +55,7 @@ class Channel {
   void Note(uint64_t number);
 
   seal::Key out_{}, in_{};
-  uint64_t sent_ = 0, newest_ = 0;
+  uint64_t sent_ = 0, newest_ = 0, came_ = 0;
   std::array<uint64_t, kWindow / 64> seen_{};
 };
 

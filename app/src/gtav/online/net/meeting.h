@@ -27,6 +27,11 @@ class Meeting {
     bool on_this_machine = false;
   };
 
+  struct Traffic {
+    uint64_t came = 0, lost = 0;
+    std::optional<std::chrono::milliseconds> delay;
+  };
+
   Meeting(Side side, const std::string& code, std::vector<Place> home, const Servers& servers, Send send);
   ~Meeting();
   Meeting(const Meeting&) = delete;
@@ -41,6 +46,7 @@ class Meeting {
   bool Linked() const;
   bool RoomLeft() const;
   Trouble Why() const;
+  Traffic TakeTraffic();
 
  private:
   struct Broker;
@@ -54,7 +60,8 @@ class Meeting {
     room_wire::SessionId session{};
     std::vector<Place> places;
     room_wire::Channel* channel = nullptr;
-    Clock::time_point met{}, linked_at{}, heard{}, next_knock{};
+    Clock::time_point met{}, linked_at{}, heard{}, next_knock{}, next_ask{};
+    std::optional<std::chrono::duration<double, std::milli>> delay;
     std::optional<Place> best;
   };
 
@@ -69,6 +76,8 @@ class Meeting {
   void Knock(Clock::time_point now);
   void LeaveRoom();
   void LoseFriend(Clock::time_point now);
+  void AskDelay(Clock::time_point now);
+  void HearDelay(seal::View stamp, Clock::time_point now);
   void SealAndSend(const Place& to, uint8_t kind, seal::View plain);
 
   mutable std::mutex mutex_;
@@ -87,6 +96,10 @@ class Meeting {
   uint16_t router_port_ = 0;
   Clock::time_point next_stun_{};
   std::map<room_wire::SessionId, room_wire::Channel> channels_;
+  struct Counted {
+    uint64_t newest = 0, came = 0;
+  };
+  std::map<room_wire::SessionId, Counted> counted_;
   std::optional<Friend> friend_;
   bool room_left_ = false, no_route_ = false;
   Allowance allowance_{1500, 500};

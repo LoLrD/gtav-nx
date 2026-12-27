@@ -3,8 +3,10 @@
 #include "../gtav_guest.h"
 #include "../gtav_quit.h"
 #include "../gtav_script_call.h"
+#include "online_peer.h"
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/input/input.h>
 #include <rex/logging.h>
 #include <rex/runtime.h>
@@ -12,11 +14,20 @@
 #include <rex/system/kernel_state.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <map>
 #include <string>
 #include <string_view>
+
+REXCVAR_DECLARE(bool, gtav_debug_commands);
+
+REXCVAR_DEFINE_STRING(gtav_online_partner, "", "GTAV",
+                      "Test hook, what this copy does for the friend, then the setting goes back to empty: come (stand "
+                      "beside them), ride (sit in their car), out (leave the car), where (how far they are)");
 
 REXCVAR_DEFINE_INT32(gtav_online_press, 0, "GTAV",
                      "Test hook: the scripts see this control released for one frame, then the setting goes back to 0; -1 quits the game");
@@ -44,6 +55,9 @@ constexpr uint32_t kFrameCount = At(0x1DDDBEC);
 constexpr uint32_t kJustReleased = At(0x0CE4038);
 constexpr uint32_t kPlayerPed = At(0x0CE9CA8), kCoords = At(0x0C9ADD8), kRequestModel = At(0x0CF0CC0);
 constexpr uint32_t kScriptName = At(0x0CEBF48);
+constexpr uint32_t kPlayerId = At(0x0CE9A20), kPedOf = At(0x0CE8618), kIsActive = At(0x0CDDB38);
+constexpr uint32_t kSetCoords = At(0x0C9BFE0), kCarOf = At(0x0D0C510), kEnterCar = At(0x0D3CB88), kLeaveCar = At(0x0D3CBB0);
+constexpr uint32_t kMostPlayers = 32;
 constexpr uint32_t kModelLoaded = At(0x0CF0A90), kCreateVehicle = At(0x0D5CBC8), kIntoVehicle = At(0x0D0C3D8);
 
 PPCFunc* g_just_released = nullptr;
@@ -129,7 +143,45 @@ void TakeCar(PPCContext& ctx, uint8_t* base) {
   REXLOG_INFO("[online] test car {}: {:08X}", name, car);
 }
 
+void TakePartner(PPCContext& ctx, uint8_t* base) {
+  const std::string what = REXCVAR_GET(gtav_online_partner);
+  if (what.empty()) return;
+  REXCVAR_SET(gtav_online_partner, std::string());
+  const uint32_t me = Native(ctx, base, kPlayerId, {}), ped = Native(ctx, base, kPlayerPed, {});
+  uint32_t other = 0;
+  while (other < kMostPlayers && (other == me || !(Native(ctx, base, kIsActive, {other}) & 0xFF))) ++other;
+  if (other == kMostPlayers) {
+    REXLOG_INFO("[online] partner {}: no friend in this session", what);
+    return;
+  }
+  const uint32_t theirs = Native(ctx, base, kPedOf, {other});
+  uint32_t here[3], there[3];
+  Native(ctx, base, kCoords, {ped, 1}, here);
+  Native(ctx, base, kCoords, {theirs, 1}, there);
+  const auto metres = [](uint32_t bits) { return std::bit_cast<float>(bits); };
+  const uint32_t car = Native(ctx, base, kCarOf, {theirs, 0}), mine = Native(ctx, base, kCarOf, {ped, 0});
+  if (what == "come") {
+    Native(ctx, base, kSetCoords, {ped, gtav::script::F(metres(there[0]) + 2), gtav::script::F(metres(there[1]) + 2), there[2], 1, 0, 0, 1});
+  } else if (what == "ride" && car) {
+    Native(ctx, base, kEnterCar, {ped, car, 20000, 0, gtav::script::F(2), 1, 0});
+  } else if (what == "out" && mine) {
+    Native(ctx, base, kLeaveCar, {ped, mine, 0});
+  }
+  REXLOG_INFO("[online] partner {}: the friend was {:.1f} m away, {}; this one {}", what,
+              std::hypot(metres(here[0]) - metres(there[0]), metres(here[1]) - metres(there[1])), car ? "in a car" : "on foot",
+              mine ? "in a car" : "on foot");
+}
+
+void LeaveCode() {
+  static std::string left;
+  const std::string code = RoomCode();
+  if (!REXCVAR_GET(gtav_debug_commands) || code.empty() || code == left) return;
+  left = code;
+  std::ofstream(rex::filesystem::GetExecutableFolder() / "logs" / "room_code") << code << '\n';
+}
+
 void InstallTest() {
+  if (!REXCVAR_GET(gtav_debug_commands)) return;
   auto* dispatcher = rex::system::kernel_state()->function_dispatcher();
   g_just_released = dispatcher->GetFunction(kJustReleased);
   dispatcher->SetFunction(kJustReleased, &JustReleased);

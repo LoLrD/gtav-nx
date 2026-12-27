@@ -93,7 +93,7 @@ std::optional<seal::Bytes> Channel::Open(seal::View data) {
   for (size_t i = 0; i < kNumberBytes; ++i) number = number << 8 | data[i];
   if (!number || Seen(number)) return std::nullopt;
   auto plain = seal::Open(in_, NonceOf(number), {}, data.subspan(kNumberBytes));
-  if (plain) Note(number);
+  if (plain) Note(number), ++came_;
   return plain;
 }
 

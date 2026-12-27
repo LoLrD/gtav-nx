@@ -497,6 +497,7 @@ class World {
   }
 
   void Cut(bool cut) { cut_ = cut; }
+  void Lose(int percent) { lost_percent_ = percent; }
 
   void OpenPort(const Place& console, uint16_t port) {
     std::lock_guard lock(mutex_);
@@ -508,6 +509,7 @@ class World {
   void Carry(const Place& from, const Place& to, seal::View data) {
     if (cut_) return;
     std::lock_guard lock(mutex_);
+    if (int(random_() % 100) < lost_percent_) return;
     const uint32_t outside = consoles_.at(from).outside;
     if (const auto near = consoles_.find(to); near != consoles_.end()) {
       if (near->second.outside == outside) near->second.take(from, {data.begin(), data.end()});
@@ -559,6 +561,8 @@ class World {
   }
 
   std::atomic<bool> cut_{false};
+  std::atomic<int> lost_percent_{0};
+  std::minstd_rand random_{7};
   std::mutex mutex_;
   std::map<Place, Resident> consoles_;
   std::map<uint32_t, Home> homes_;
@@ -651,6 +655,29 @@ void TestTwoHomes() {
     for (int i = 0; i < 50; ++i) host->Say(seal::Of("gta")), guest->Say(seal::Of("gta"));
     Check(linked && Within(2s, [&] { return host.Heard() == 50 && guest.Heard() == 50; }), pair.what);
   }
+}
+
+void TestTraffic() {
+  World world;
+  FakeBroker broker;
+  const std::string code = room_code::Make();
+  HomeConsole host(world, Side::kHost, code, {0xC0A80114, 47000}, 0x5DB8D822, Router::kOnePort, broker.Name());
+  HomeConsole guest(world, Side::kGuest, code, {0xC0A80119, 47000}, 0x97650101, Router::kOnePort, broker.Name());
+  Check(Within(10s, [&] { return host->Linked() && guest->Linked(); }), "two friends are linked");
+  std::this_thread::sleep_for(500ms);
+  host->TakeTraffic();
+  const auto talk = [&] {
+    for (int i = 0; i < 400; ++i, std::this_thread::sleep_for(5ms)) guest->Say(seal::Of("gta"));
+    std::this_thread::sleep_for(200ms);
+    return host->TakeTraffic();
+  };
+  const Meeting::Traffic clean = talk();
+  Check(clean.came >= 400 && !clean.lost && clean.delay && *clean.delay < 100ms, "a good line: every packet is counted, none lost, the delay is known");
+  world.Lose(20);
+  const Meeting::Traffic poor = talk();
+  const double share = 100.0 * double(poor.lost) / double(poor.lost + poor.came);
+  Check(share > 12 && share < 28, "a line that loses every fifth packet: about 20 % counted as lost");
+  Check(host->Linked() && guest->Linked(), "and the friends stay linked");
 }
 
 void TestLostFriend() {
@@ -809,6 +836,7 @@ int main() {
   TestStrangePlaces();
   TestNobodyAnswers();
   TestTwoHomes();
+  TestTraffic();
   TestLostFriend();
   TestRouterPort();
   wait.Finish();

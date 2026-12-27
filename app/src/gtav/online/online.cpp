@@ -4,6 +4,7 @@
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
 #include "online_content.h"
+#include "online_journal.h"
 #include "online_log.h"
 #include "online_menu.h"
 #include "online_peer.h"
@@ -75,10 +76,12 @@ constexpr uint32_t kIntroSetting = 914, kIntroDone = 2;
 constexpr uint32_t kIntroStats[] = {gtav::script::Joaat("MP0_FM_INTRO_MISS_DONE"),
                                     gtav::script::Joaat("MP1_FM_INTRO_MISS_DONE")};
 
+constexpr uint32_t kFrameCount = At(0x1DDDBEC);
 constexpr uint32_t kSigninChanged = 0x0000000A;
 
 struct State {
   bool on = false;
+  uint32_t frame = 0;
   uint32_t out = 0;
   std::string logged;
   std::string warning;
@@ -143,6 +146,8 @@ void Switch(uint8_t* base, bool on) {
   PutGlobal(base, kSkipSaveMigration, on);
   PutGlobal(base, kContentFromDisk, on);
   REXLOG_INFO("[online] {}", on ? "on" : "off");
+  if (on) gtav::online::StartJournal();
+  else gtav::online::EndJournal();
 }
 
 void ReadProfileStats(PPCContext& ctx, uint8_t* base) {
@@ -231,6 +236,11 @@ void KeepIntroDone(PPCContext& ctx, uint8_t* base) {
 void Tick(PPCContext& ctx, uint8_t* base) {
   static bool inside = false;
   if (inside) return;
+  if (!g.on) {
+    const uint32_t frame = Word(base, kFrameCount);
+    if (frame == g.frame) return;
+    g.frame = frame;
+  }
   const bool want = REXCVAR_GET(gtav_online);
   if (want != g.on) Switch(base, want);
   inside = true;
@@ -244,12 +254,15 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   gtav::online::LogSlots(base);
   gtav::online::TakePress(base);
   gtav::online::TakeCar(ctx, base);
+  gtav::online::TakePartner(ctx, base);
+  gtav::online::KeepJournal(Word(base, kFrameCount), g.facts.players);
   gtav::online::PollJoin();
   if (const auto now = Clock::now(); now >= g.next_check) {
     g.next_check = now + std::chrono::milliseconds(500);
     LogState(ctx, base);
     KeepIntroDone(ctx, base);
     OfferToSkipIntro(ctx, base);
+    gtav::online::LeaveCode();
   }
   if (g.facts.freemode) gtav::online::KeepProgress(ctx, base);
   inside = false;

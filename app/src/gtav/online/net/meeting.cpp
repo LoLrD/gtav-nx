@@ -17,7 +17,9 @@ using std::chrono::seconds;
 
 namespace {
 
-constexpr uint8_t kKnock = 0, kPacket = 1;
+constexpr uint8_t kKnock = 0, kPacket = 1, kAskDelay = 2, kTellDelay = 3;
+constexpr size_t kStampBytes = 8;
+constexpr milliseconds kAskDelayEvery = seconds(2);
 constexpr uint32_t kStunCookie = 0x2112A442;
 constexpr size_t kStunHeader = 20;
 constexpr milliseconds kStunFirst = seconds(1), kStunKeep = seconds(25), kStunSecond = milliseconds(2500);
@@ -106,6 +108,7 @@ void Meeting::Tick() {
   std::lock_guard lock(mutex_);
   const auto now = Clock::now();
   if (friend_ && friend_->best && now - friend_->heard > kFriendGone) LoseFriend(now);
+  if (friend_ && friend_->best) AskDelay(now);
   if (!friend_ || !friend_->best) {
     TickStun(now);
     ChoosePlaces(now);
@@ -331,9 +334,41 @@ std::optional<seal::Bytes> Meeting::Take(const Place& from, seal::View data) {
     SealAndSend(from, kKnock, {});
   }
   friend_->best = from;
-  if (plain->front() != kPacket) return std::nullopt;
+  const uint8_t kind = plain->front();
   plain->erase(plain->begin());
-  return plain;
+  if (kind == kPacket) return plain;
+  if (kind == kAskDelay && plain->size() == kStampBytes) SealAndSend(from, kTellDelay, *plain);
+  if (kind == kTellDelay && plain->size() == kStampBytes) HearDelay(*plain, now);
+  return std::nullopt;
+}
+
+void Meeting::AskDelay(Clock::time_point now) {
+  if (now < friend_->next_ask) return;
+  friend_->next_ask = now + kAskDelayEvery;
+  std::array<uint8_t, kStampBytes> stamp;
+  const uint64_t at = uint64_t((now - started_).count());
+  for (size_t i = 0; i < kStampBytes; ++i) stamp[i] = uint8_t(at >> (8 * i));
+  SealAndSend(*friend_->best, kAskDelay, stamp);
+}
+
+void Meeting::HearDelay(seal::View stamp, Clock::time_point now) {
+  uint64_t at = 0;
+  for (size_t i = 0; i < kStampBytes; ++i) at |= uint64_t(stamp[i]) << (8 * i);
+  const std::chrono::duration<double, std::milli> took = now - started_ - Clock::duration(at);
+  if (took.count() < 0 || took > kFriendGone) return;
+  friend_->delay = friend_->delay ? (*friend_->delay * 7 + took) / 8 : took;
+}
+
+Meeting::Traffic Meeting::TakeTraffic() {
+  std::lock_guard lock(mutex_);
+  if (!friend_ || !friend_->best) return {};
+  Counted& last = counted_[friend_->session];
+  const Counted now{friend_->channel->Newest(), friend_->channel->Came()};
+  const uint64_t sent = now.newest - last.newest, came = now.came - last.came;
+  last = now;
+  Traffic traffic{came, sent > came ? sent - came : 0, std::nullopt};
+  if (friend_->delay) traffic.delay = std::chrono::duration_cast<milliseconds>(*friend_->delay);
+  return traffic;
 }
 
 void Meeting::Say(seal::View plain) {

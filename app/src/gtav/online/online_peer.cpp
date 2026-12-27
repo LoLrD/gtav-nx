@@ -1,5 +1,6 @@
 #include "online_peer.h"
 
+#include "net/bad_line.h"
 #include "net/game_packet.h"
 #include "net/meeting.h"
 #include "net/room_code.h"
@@ -64,6 +65,9 @@ REXCVAR_DEFINE_STRING(gtav_online_rooms, "test.mosquitto.org:1883 broker.emqx.io
                       "spaces");
 REXCVAR_DEFINE_STRING(gtav_online_code, "", "GTAV",
                       "With gtav_online_internet: host opens a room with a new code, a code enters its room");
+REXCVAR_DEFINE_INT32(gtav_online_test_lost, 0, "GTAV", "Test hook: this many of 100 packets to the friend are lost");
+REXCVAR_DEFINE_INT32(gtav_online_test_delay, 0, "GTAV",
+                     "Test hook: packets to the friend leave this many ms late, and up to half as much again at random");
 REXCVAR_DEFINE_STRING(gtav_online_name, "", "GTAV", "The player's name in GTA Online; empty = the profile's name");
 
 namespace {
@@ -102,6 +106,7 @@ struct Link {
   std::optional<Place> other_copy;
   std::string code;
   std::shared_ptr<Meeting> meeting;
+  BadLine bad_line;
   Allowance allowance{600, 300};
   std::thread thread;
   std::atomic<bool> stop{false};
@@ -143,12 +148,18 @@ Player MakeMe() {
   return me;
 }
 
-void Throw(const Place& place, seal::View data) {
+void SendOut(const Place& place, seal::View data) {
   sockaddr_in to{};
   to.sin_family = AF_INET;
   to.sin_addr.s_addr = htonl(place.ip);
   to.sin_port = htons(place.port);
   sendto(g.fd, data.data(), data.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+}
+
+void Throw(const Place& place, seal::View data) {
+  const int lost = REXCVAR_GET(gtav_online_test_lost), delay = REXCVAR_GET(gtav_online_test_delay);
+  if (!lost && !delay) return SendOut(place, data);
+  g.bad_line.Carry(place, data, lost, delay, delay / 2, SendOut);
 }
 
 void Say(seal::View data) {
@@ -276,8 +287,9 @@ void Listen() {
       SayHello();
     }
     if (meeting) meeting->Tick();
+    g.bad_line.Deliver(SendOut);
     pollfd wait{g.fd, POLLIN, 0};
-    if (poll(&wait, 1, 20) <= 0) continue;
+    if (poll(&wait, 1, REXCVAR_GET(gtav_online_test_delay) ? 3 : 20) <= 0) continue;
     sockaddr_in address{};
     socklen_t length = sizeof(address);
     const ssize_t size =
@@ -404,6 +416,13 @@ Trouble WhyNoFriend() {
   if (g.no_random) return Trouble::kNoRandom;
   std::lock_guard lock(g.mutex);
   return g.meeting ? g.meeting->Why() : Trouble::kNone;
+}
+
+Traffic TakeTraffic() {
+  std::lock_guard lock(g.mutex);
+  if (!g.meeting) return {};
+  const Meeting::Traffic traffic = g.meeting->TakeTraffic();
+  return {traffic.came, traffic.lost, traffic.delay ? int(traffic.delay->count()) : -1};
 }
 
 void PollJoin() {
