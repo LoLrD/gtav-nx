@@ -20,10 +20,12 @@ uint32_t AcceptedInvite(uint32_t arguments);
 }  // namespace rex::system::xam
 
 #define REX_ONLINE_PLAY(online, local) (rex::system::xam::OnlinePlay() ? (online) : (local))
+#define REX_ONLINE_BUILD(online, local) (online)
 #define REX_LOCAL_EXPORT(name, function) REX_HOOK(local##name, function)
 #define REX_LOCAL_EXPORT_STUB(name) static_assert(true)
 #else
 #define REX_ONLINE_PLAY(online, local) (local)
+#define REX_ONLINE_BUILD(online, local) (local)
 #define REX_LOCAL_EXPORT(name, function) REX_EXPORT(name, function)
 #define REX_LOCAL_EXPORT_STUB(name) REX_EXPORT_STUB(name)
 #endif

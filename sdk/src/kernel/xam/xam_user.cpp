@@ -331,11 +331,11 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
       auto type = user_profile->type() & type_mask;
       if (type & (2 | 4)) {
         // maybe online profile?
-        xuid = REX_ONLINE_PLAY(rex::system::xam::OnlineXuid(), user_profile->xuid());
+        xuid = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), user_profile->xuid());
         result = X_E_SUCCESS;
       } else if (type & 1) {
         // maybe offline profile?
-        xuid = REX_ONLINE_PLAY(rex::system::xam::OnlineXuid(), user_profile->xuid());
+        xuid = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), user_profile->xuid());
         result = X_E_SUCCESS;
       }
     } else if (IsGuest(user_index)) {
@@ -411,7 +411,7 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNI
   }
 
   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-  info->xuid = REX_ONLINE_PLAY(rex::system::xam::OnlineXuid(), user_profile->xuid());
+  info->xuid = REX_ONLINE_BUILD(rex::system::xam::OnlineXuid(), user_profile->xuid());
   info->signin_state = REX_ONLINE_PLAY(2u, user_profile->signin_state());
   rex::string::copy_truncating(info->name, REX_ONLINE_PLAY(rex::system::xam::OnlineName(), user_profile->name()), rex::countof(info->name));
   return X_E_SUCCESS;
