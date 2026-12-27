@@ -3,6 +3,7 @@
 #include "../gtav_cheats.h"
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
+#include "../gtav_words.h"
 #include "net/room_code.h"
 #include "online_peer.h"
 #include "online_saves.h"
@@ -29,6 +30,7 @@ namespace {
 
 using namespace gtav::guest;
 using gtav::online::Facts;
+using gtav::Words;
 using gtav::script::Call;
 using Clock = std::chrono::steady_clock;
 using Setting = blur::GameMenuDialog::Setting;
@@ -40,19 +42,12 @@ constexpr uint32_t kKeyboardShow = At(0x0C896C8), kKeyboardUpdate = At(0x0C89738
 constexpr uint32_t kStartOnline = 2;
 constexpr uint32_t kKeyboardLetters = 0, kKeyboardDone = 1, kKeyboardOpen = 0;
 constexpr uint32_t kCodeLength = gtav::online::room_code::kShownLength + 1;
-constexpr int kRussian = 6, kChineseSimplified = 10, kChineseTraditional = 11;
 constexpr auto kSayCodeEvery = std::chrono::seconds(20);
 constexpr auto kStoryFor = std::chrono::seconds(5);
 constexpr auto kStartWithin = std::chrono::seconds(30), kAnswerWithin = std::chrono::seconds(120);
 constexpr auto kAloneFor = std::chrono::seconds(5);
 constexpr int32_t kNotStarted = 0, kOver = 66;
 constexpr std::string_view kPrefix = "online ";
-
-struct Words {
-  const char* en;
-  const char* ru;
-  const char* zh;
-};
 
 constexpr Words kRow = {"GTA Online", "Сетевая игра", "网络游戏"};
 constexpr Words kAlone = {"Play alone", "Играть одному", "单人游玩"};
@@ -113,14 +108,7 @@ struct Menu {
 
 Menu g;
 
-const char* In(const Words& words) {
-  switch (g.language) {
-    case kRussian: return words.ru;
-    case kChineseSimplified:
-    case kChineseTraditional: return words.zh;
-  }
-  return words.en;
-}
+const char* In(const Words& words) { return gtav::In(g.language, words); }
 
 uint32_t Put(const PPCContext& ctx, uint8_t* base, uint32_t offset, std::string_view text) {
   const uint32_t at = ((ctx.r1.u32 - 512) & ~15u) + offset;

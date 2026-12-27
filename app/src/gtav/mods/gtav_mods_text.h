@@ -1,6 +1,9 @@
 #pragma once
 
+#include "../gtav_words.h"
+
 #include <cstddef>
+#include <iterator>
 
 namespace gtav::mods {
 
@@ -26,10 +29,8 @@ enum class ModText : size_t {
   kCount
 };
 
-constexpr int kRussianRow = 6, kChineseRow = 10;
-
 inline const char* TextOf(ModText text, int language_row) {
-  static constexpr const char* kTexts[size_t(ModText::kCount)][3] = {
+  static constexpr Words kTexts[] = {
       {"Mods", "Моды", "模组"},
       {"Up/Down: choose   Left/Right: option   A: do it   L/R: tabs   +: close",
        "Вверх/вниз: выбор   Влево/вправо: вариант   A: выполнить   L/R: вкладки   +: закрыть",
@@ -55,8 +56,8 @@ inline const char* TextOf(ModText text, int language_row) {
       {"finished", "завершён", "已完成"},
       {"ms a frame", "мс на кадр", "毫秒（每个画面）"},
   };
-  const int column = language_row == kRussianRow ? 1 : language_row >= kChineseRow ? 2 : 0;
-  return kTexts[size_t(text)][column];
+  static_assert(std::size(kTexts) == size_t(ModText::kCount));
+  return In(language_row, kTexts[size_t(text)]);
 }
 
 }  // namespace gtav::mods

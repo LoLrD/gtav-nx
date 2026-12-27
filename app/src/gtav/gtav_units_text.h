@@ -60,6 +60,18 @@ constexpr std::array<std::array<Swap, 3>, kLanguages> kWalkSwaps = {{
     {{{"kilómetros recorridos", "millas recorridas"}, {"kilómetros", "millas"}, {"8 millas", "5 millas"}}},
 }};
 
+constexpr bool EveryLanguageSwaps() {
+  for (uint32_t language = 0; language < kLanguages; ++language) {
+    if (language == kJapanese) continue;
+    if (kJumpSwaps[language].from.empty() || kJumpSwaps[language].to.empty()) return false;
+    if (kWalkSwaps[language][0].from.empty()) return false;
+    for (const Swap& swap : kWalkSwaps[language])
+      if (swap.from.empty() != swap.to.empty()) return false;
+  }
+  return true;
+}
+static_assert(EveryLanguageSwaps());
+
 constexpr uint32_t kJump = Joaat("USJ_STATS");
 constexpr std::array<uint32_t, 4> kWalk = {Joaat("EPSDES_01"), Joaat("EPSDES_02"), Joaat("EPSDES_HE"),
                                            Joaat("EPSDES_WIPE")};

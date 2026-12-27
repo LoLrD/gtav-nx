@@ -2,6 +2,7 @@
 
 #include "game_menu.h"
 #include "gtav_cheats.h"
+#include "gtav_words.h"
 #include "menu/switch_buttons.h"
 #include "mods/gtav_mods_menu.h"
 
@@ -28,29 +29,12 @@ REXCVAR_DEFINE_BOOL(gtav_debug_menu, false, "GTAV",
 
 namespace {
 
+using gtav::In;
+using gtav::Words;
 using Setting = blur::GameMenuDialog::Setting;
 
-constexpr int kRussian = 6;
-constexpr int kChineseSimplified = 10;
-constexpr int kChineseTraditional = 11;
-
-struct Text {
-  const char* en;
-  const char* ru;
-  const char* zh;
-};
-
-const char* In(int lang, const Text& text) {
-  switch (lang) {
-    case kRussian: return text.ru;
-    case kChineseSimplified:
-    case kChineseTraditional: return text.zh;
-  }
-  return text.en;
-}
-
 struct Item {
-  Text label;
+  Words label;
   std::string command;
 };
 
@@ -58,29 +42,29 @@ std::mutex g_mutex;
 std::deque<std::string> g_commands;
 rex::ui::WindowInputListener* g_input = nullptr;
 
-const Text kCodeHelp = {
+const Words kCodeHelp = {
     "The game's own Xbox 360 cheat code, entered for you: the game applies it by its own rules, as when typed on "
     "the pad",
     "Код игры с Xbox 360, введённый за вас: игра включает его по своим правилам, как при вводе с пульта",
     "替您输入游戏自带的 Xbox 360 作弊码：和用手柄输入一样，按游戏自己的规则生效"};
-const Text kTrainerHelp = {"As in the PC trainers, by the rules of the game's codes: refused when they would be",
+const Words kTrainerHelp = {"As in the PC trainers, by the rules of the game's codes: refused when they would be",
                            "Как в трейнерах для ПК, по правилам кодов игры: нельзя там, где нельзя коды",
                            "和 PC 修改器一样，但遵守游戏作弊码的规则：不能用作弊码时也不能用"};
-const Text kCharacterHelp = {
+const Words kCharacterHelp = {
     "Free roam only, when the game's character wheel would allow a switch; the hero waits unseen and comes back "
     "before a mission, a save, an arrest and on the character wheel, and takes a death in your place",
     "Только в свободной игре и когда игра разрешила бы колесо героев; герой ждёт невидимым и возвращается перед "
     "миссией, сохранением, арестом и по колесу героев, а смерть забирает на себя",
     "只能在自由活动中、游戏允许切换主角时使用；主角会隐身等待，在任务、存档、被捕之前或打开角色轮盘时回来，死亡也由主角承担"};
-const Text kHeroHelp = {
+const Words kHeroHelp = {
     "The hero as he was: clothes, weapons, health; what the character picked up or spent stays with the character",
     "Герой как был: одежда, оружие, здоровье; подобранное и потраченное персонажем к герою не переходит",
     "主角恢复原样：服装、武器、生命值；该角色捡到或用掉的东西不会转给主角"};
-const Text kToggleHelp = {"Holds until turned off, the game restarts or the rules of the game's codes end it (missions)",
+const Words kToggleHelp = {"Holds until turned off, the game restarts or the rules of the game's codes end it (missions)",
                           "Действует, пока не выключить, не перезапустить игру или правила кодов игры не снимут (миссии)",
                           "一直有效，直到关闭、重新启动游戏或被游戏作弊码的规则取消（任务）"};
 
-Setting Row(int lang, Text label, std::string key, Text help, const std::vector<Item>& items, bool instant = false) {
+Setting Row(int lang, Words label, std::string key, Words help, const std::vector<Item>& items, bool instant = false) {
   Setting s;
   s.label = In(lang, label);
   s.key = std::move(key);
@@ -93,13 +77,13 @@ Setting Row(int lang, Text label, std::string key, Text help, const std::vector<
   return s;
 }
 
-Setting Toggle(int lang, Text label, std::string key, const std::string& command) {
+Setting Toggle(int lang, Words label, std::string key, const std::string& command) {
   return Row(lang, label, std::move(key), kToggleHelp,
              {{{"Off", "Выкл.", "关"}, command + " 0"}, {{"On", "Вкл.", "开"}, command + " 1"}}, true);
 }
 
 void AddTestRows(std::vector<Setting>& rows, int lang) {
-  const Text help = {"Test builds: the run is not marked as a cheat", "Тестовые сборки: читом не отмечается",
+  const Words help = {"Test builds: the run is not marked as a cheat", "Тестовые сборки: читом не отмечается",
                      "测试版：不会记为作弊"};
   rows.push_back(Row(lang, {"Test: places", "Проверка: точки", "测试：地点"}, "gtav_cheat_test_tp", help,
                      {{{"Downtown square", "Центр, площадь", "市中心广场"}, "tp 195 -933 31 351"},
@@ -334,11 +318,11 @@ void Rows(std::vector<Setting>& rows, int lang, const std::string&) {
 }
 
 blur::GameMenuTab Tab(int lang) {
-  constexpr Text kName = {"Cheats", "Чит-меню", "作弊"};
-  constexpr Text kConfirmA = {"Up/Down: choose   Left/Right: option   A: do it   L/R: tabs   +: close",
+  constexpr Words kName = {"Cheats", "Чит-меню", "作弊"};
+  constexpr Words kConfirmA = {"Up/Down: choose   Left/Right: option   A: do it   L/R: tabs   +: close",
                               "Вверх/вниз: выбор   Влево/вправо: вариант   A: выполнить   L/R: вкладки   +: закрыть",
                               "上/下：选择   左/右：选项   A：执行   L/R：标签   +：关闭"};
-  constexpr Text kConfirmB = {"Up/Down: choose   Left/Right: option   B: do it   L/R: tabs   +: close",
+  constexpr Words kConfirmB = {"Up/Down: choose   Left/Right: option   B: do it   L/R: tabs   +: close",
                               "Вверх/вниз: выбор   Влево/вправо: вариант   B: выполнить   L/R: вкладки   +: закрыть",
                               "上/下：选择   左/右：选项   B：执行   L/R：标签   +：关闭"};
   const bool b_confirm = gtav::menu::ButtonsByPosition() && !gtav::menu::SwapMenuAcceptCancel();

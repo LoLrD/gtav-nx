@@ -4,6 +4,7 @@
 #include "../gtav_hud_scale.h"
 #include "../gtav_settings.h"
 #include "../gtav_units.h"
+#include "../gtav_words.h"
 #include "menu_xml.h"
 #include "rpf.h"
 #include "switch_buttons.h"
@@ -116,62 +117,62 @@ constexpr bool kGyroRows = false;
 
 struct Label {
   uint32_t hash;
-  const char* english;
-  const char* russian;
-  const char* chinese;
+  Words words;
 };
 
-constexpr Label MakeLabel(std::string_view name, const char* english, const char* russian,
-                          const char* chinese = nullptr) {
-  return {Joaat(name, true), english, russian, chinese ? chinese : english};
+consteval Label MakeLabel(std::string_view name, const char* english, const char* russian, const char* chinese) {
+  return {Joaat(name, true), Words(english, russian, chinese)};
 }
 
+consteval Label MakeLabel(std::string_view name, const char* same) { return {Joaat(name, true), Words(same)}; }
+
 constexpr std::array<Label, 45> kLabels = {{
-    MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика"),
-    MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)"),
-    MakeLabel("GTAVNX_RES_0", "768x432", "768x432"),
-    MakeLabel("GTAVNX_RES_1", "896x504", "896x504"),
-    MakeLabel("GTAVNX_RES_2", "1024x576", "1024x576"),
-    MakeLabel("GTAVNX_RES_3", "1152x648", "1152x648"),
-    MakeLabel("GTAVNX_RES_4", "1280x720", "1280x720"),
-    MakeLabel("GTAVNX_DENSITY", "Density", "Плотность"),
-    MakeLabel("GTAVNX_DENSITY_0", "50%", "50%"),
-    MakeLabel("GTAVNX_DENSITY_1", "80%", "80%"),
-    MakeLabel("GTAVNX_DENSITY_2", "100%", "100%"),
-    MakeLabel("GTAVNX_GYRO", "Gyro aiming", "Прицеливание гироскопом"),
-    MakeLabel("GTAVNX_GYRO_SENS", "Gyro sensitivity", "Чувствительность гироскопа"),
-    MakeLabel("GTAVNX_FSR", "Upscaling", "Масштабирование"),
-    MakeLabel("GTAVNX_FSR_0", "Off", "Выкл."),
-    MakeLabel("GTAVNX_FSR_1", "FSR Lite", "FSR Lite"),
-    MakeLabel("GTAVNX_FSR_2", "FSR Full", "FSR Full"),
-    MakeLabel("GTAVNX_FSR_3", "MAKO", "MAKO"),
-    MakeLabel("GTAVNX_AA", "Anti-aliasing", "Сглаживание"),
-    MakeLabel("GTAVNX_AA_0", "Off", "Выкл."),
-    MakeLabel("GTAVNX_AA_1", "FXAA", "FXAA"),
-    MakeLabel("GTAVNX_AA_2", "SMAA", "SMAA"),
-    MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки"),
-    MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира"),
-    MakeLabel("GTAVNX_FPS", "Frame rate", "Частота кадров"),
-    MakeLabel("GTAVNX_FPS_0", "30", "30"),
-    MakeLabel("GTAVNX_FPS_1", "60", "60"),
-    MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)"),
-    MakeLabel("GTAVNX_LSFG_0", "Off", "Выкл."),
-    MakeLabel("GTAVNX_LSFG_1", "Performance", "Performance"),
-    MakeLabel("GTAVNX_LSFG_2", "Quality", "Quality"),
-    MakeLabel("GTAVNX_RUMBLE_STR", "Rumble strength", "Сила вибрации"),
-    MakeLabel("GTAVNX_RADAR", "HUD size", "Размер интерфейса"),
-    MakeLabel("GTAVNX_RADAR_0", "Normal", "Обычный"),
-    MakeLabel("GTAVNX_RADAR_1", "Large", "Крупный"),
-    MakeLabel("GTAVNX_RADAR_2", "Extra Large", "Очень крупный"),
-    MakeLabel("GTAVNX_SUBSIZE", "Subtitle size", "Размер субтитров"),
+    MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика", "圖像"),
+    MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)", "解析度（重新啟動後生效）"),
+    MakeLabel("GTAVNX_RES_0", "768x432"),
+    MakeLabel("GTAVNX_RES_1", "896x504"),
+    MakeLabel("GTAVNX_RES_2", "1024x576"),
+    MakeLabel("GTAVNX_RES_3", "1152x648"),
+    MakeLabel("GTAVNX_RES_4", "1280x720"),
+    MakeLabel("GTAVNX_DENSITY", "Density", "Плотность", "密度"),
+    MakeLabel("GTAVNX_DENSITY_0", "50%"),
+    MakeLabel("GTAVNX_DENSITY_1", "80%"),
+    MakeLabel("GTAVNX_DENSITY_2", "100%"),
+    MakeLabel("GTAVNX_GYRO", "Gyro aiming", "Прицеливание гироскопом", "體感瞄準"),
+    MakeLabel("GTAVNX_GYRO_SENS", "Gyro sensitivity", "Чувствительность гироскопа", "體感靈敏度"),
+    MakeLabel("GTAVNX_FSR", "Upscaling", "Масштабирование", "畫面放大"),
+    MakeLabel("GTAVNX_FSR_0", "Off", "Выкл.", "關"),
+    MakeLabel("GTAVNX_FSR_1", "FSR Lite"),
+    MakeLabel("GTAVNX_FSR_2", "FSR Full"),
+    MakeLabel("GTAVNX_FSR_3", "MAKO"),
+    MakeLabel("GTAVNX_AA", "Anti-aliasing", "Сглаживание", "反鋸齒"),
+    MakeLabel("GTAVNX_AA_0", "Off", "Выкл.", "關"),
+    MakeLabel("GTAVNX_AA_1", "FXAA"),
+    MakeLabel("GTAVNX_AA_2", "SMAA"),
+    MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки", "完整可視距離"),
+    MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира", "世界細節"),
+    MakeLabel("GTAVNX_FPS", "Frame rate", "Частота кадров", "影格率"),
+    MakeLabel("GTAVNX_FPS_0", "30"),
+    MakeLabel("GTAVNX_FPS_1", "60"),
+    MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)", "影格生成（LSFG）"),
+    MakeLabel("GTAVNX_LSFG_0", "Off", "Выкл.", "關"),
+    MakeLabel("GTAVNX_LSFG_1", "Performance", "Performance", "效能"),
+    MakeLabel("GTAVNX_LSFG_2", "Quality", "Quality", "品質"),
+    MakeLabel("GTAVNX_RUMBLE_STR", "Rumble strength", "Сила вибрации", "震動強度"),
+    MakeLabel("GTAVNX_RADAR", "HUD size", "Размер интерфейса", "介面大小"),
+    MakeLabel("GTAVNX_RADAR_0", "Normal", "Обычный", "標準"),
+    MakeLabel("GTAVNX_RADAR_1", "Large", "Крупный", "大"),
+    MakeLabel("GTAVNX_RADAR_2", "Extra Large", "Очень крупный", "特大"),
+    MakeLabel("GTAVNX_SUBSIZE", "Subtitle size", "Размер субтитров", "字幕大小"),
     MakeLabel("GTAVNX_UNITS", "Units of measurement", "Единицы измерения", "測量單位"),
     MakeLabel("GTAVNX_UNITS_0", "By game language", "По языку игры", "依遊戲語言"),
     MakeLabel("GTAVNX_UNITS_1", "Kilometers", "Километры", "公里"),
     MakeLabel("GTAVNX_UNITS_2", "Miles", "Мили", "英哩"),
-    MakeLabel("GTAVNX_BUTTONS", "Button layout (after restart)", "Раскладка кнопок (после перезапуска)"),
-    MakeLabel("GTAVNX_BUTTONS_0", "Nintendo", "Nintendo"),
-    MakeLabel("GTAVNX_BUTTONS_1", "Xbox (Switch menus)", "Xbox (меню Switch)"),
-    MakeLabel("GTAVNX_BUTTONS_2", "Xbox", "Xbox"),
+    MakeLabel("GTAVNX_BUTTONS", "Button layout (after restart)", "Раскладка кнопок (после перезапуска)",
+              "按鍵配置（重新啟動後生效）"),
+    MakeLabel("GTAVNX_BUTTONS_0", "Nintendo"),
+    MakeLabel("GTAVNX_BUTTONS_1", "Xbox (Switch menus)", "Xbox (меню Switch)", "Xbox（Switch 選單）"),
+    MakeLabel("GTAVNX_BUTTONS_2", "Xbox"),
 }};
 
 constexpr size_t LabelIndex(std::string_view name) {
@@ -290,9 +291,10 @@ uint32_t GuestLabel(uint8_t* base, size_t index) {
   const size_t docked = index - kFirstResolutionLabel;
   if (docked < kDockedResolutionLabels.size() && banjo::renut_gpu::ConsoleModeDocked())
     return GuestText(g_docked_label_guest[docked], kDockedResolutionLabels[docked]);
-  if (language == kLanguageRussian) return GuestText(g_label_guest[index][1], kLabels[index].russian);
-  if (language == kLanguageChinese) return GuestText(g_label_guest[index][2], kLabels[index].chinese);
-  return GuestText(g_label_guest[index][0], kLabels[index].english);
+  const Words& words = kLabels[index].words;
+  if (language == kLanguageRussian) return GuestText(g_label_guest[index][1], words.ru);
+  if (language == kLanguageChinese) return GuestText(g_label_guest[index][2], words.zh);
+  return GuestText(g_label_guest[index][0], words.en);
 }
 
 std::array<uint8_t, 32> ArchiveKey() {
