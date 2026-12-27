@@ -132,7 +132,7 @@ consteval Label MakeLabel(std::string_view name, const char* english, const char
 
 consteval Label MakeLabel(std::string_view name, const char* same) { return {Joaat(name, true), Words(same)}; }
 
-constexpr std::array<Label, 55> kLabels = {{
+constexpr std::array<Label, 63> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика", "圖像"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)", "解析度（重新啟動後生效）"),
     MakeLabel("GTAVNX_RES_0", "768x432"),
@@ -192,6 +192,20 @@ constexpr std::array<Label, 55> kLabels = {{
     MakeLabel("GTAVNX_PLATE_BAD", "This cannot be on a plate: only the letters A-Z, digits and spaces",
               "Такого на номере быть не может: только латинские буквы A-Z, цифры и пробел",
               "車牌不能使用這些字元：只能使用A-Z、0-9和空格"),
+    MakeLabel("PM_FRESES", "Join by Code", "Войти по коду", "輸入代碼加入"),
+    MakeLabel("PM_INF_FRST", "Join by Code", "Войти по коду", "輸入代碼加入"),
+    MakeLabel("PM_INF_FRSB", "Enter the code your friend gave you to join their session.",
+              "Введите код, который назвал вам друг, чтобы войти в его сессию.", "輸入好友提供的代碼，加入對方的戰局。"),
+    MakeLabel("PM_CRESES", "Invite a Friend", "Позвать друга", "邀請好友"),
+    MakeLabel("PM_INF_CRST", "Invite a Friend", "Позвать друга", "邀請好友"),
+    MakeLabel("PM_INF_CRSB", "Open your session to a friend and get a code for them. The game does not use the internet until then.",
+              "Откройте свою сессию для друга и получите для него код. До этого игра не выходит в интернет.",
+              "開放您的戰局給好友，並取得代碼。在此之前，遊戲不會使用網際網路。"),
+    MakeLabel("PM_INF_PLYB", "View all of the players in your session. You can spectate or kick them.",
+              "Здесь приведен список всех игроков в вашей сессии. За ними можно наблюдать, их можно выгнать.",
+              "檢視您目前戰局中的所有玩家。您可以旁觀或踢出他們。"),
+    MakeLabel("NOT_CONNECTED", "Press ~INPUT_FRONTEND_ACCEPT~ to open GTA Online.",
+              "Нажмите ~INPUT_FRONTEND_ACCEPT~, чтобы открыть GTA Online.", "按 ~INPUT_FRONTEND_ACCEPT~ 開啟 GTA 線上模式。"),
 }};
 
 constexpr size_t LabelIndex(std::string_view name) {
