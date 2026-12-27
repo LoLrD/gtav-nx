@@ -144,8 +144,8 @@ extern "C" REX_FUNC(__imp__NetDll_XNetXnAddrToInAddr) {
 extern "C" REX_FUNC(__imp__NetDll_XNetInAddrToXnAddr) {
   if (!Online()) return local__imp__NetDll_XNetInAddrToXnAddr(ctx, base);
   const uint32_t ip = ctx.r4.u32;
-  const auto peer = Peer();
-  const Xnaddr* found = ip == Me().ip ? &Me().xnaddr : peer && peer->ip == ip ? &peer->xnaddr : nullptr;
+  const auto player = PlayerAt(ip);
+  const Xnaddr* found = ip == Me().ip ? &Me().xnaddr : player ? &player->xnaddr : nullptr;
   NoteNet("the console at " + Ip(ip) + (found ? "" : ": unknown"));
   if (!found) {
     ctx.r3.u64 = 1;
@@ -175,7 +175,6 @@ extern "C" REX_FUNC(__imp__NetDll_XNetGetConnectStatus) {
   switch (PeerReach(ip)) {
     case Reach::kHeard: ctx.r3.u64 = kConnected; break;
     case Reach::kWaiting: ctx.r3.u64 = kConnectWaiting; break;
-    case Reach::kNobody:
     case Reach::kLost: ctx.r3.u64 = kConnectLost; break;
   }
   NoteNet(fmt::format("the link to {}: {}", Ip(ip), ctx.r3.u32));

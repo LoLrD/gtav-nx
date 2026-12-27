@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,7 +42,7 @@ constexpr uint32_t kStartOnline = 2;
 constexpr uint32_t kKeyboardLetters = 0, kKeyboardDone = 1, kKeyboardOpen = 0;
 constexpr uint32_t kCodeLength = gtav::online::room_code::kShownLength + 1;
 constexpr int kRussian = 6, kChineseSimplified = 10, kChineseTraditional = 11;
-constexpr auto kSayCodeEvery = std::chrono::seconds(20);
+constexpr auto kSayCodeEvery = std::chrono::seconds(20), kSayCodeSeldom = std::chrono::seconds(180);
 constexpr auto kStoryFor = std::chrono::seconds(5);
 constexpr auto kStartWithin = std::chrono::seconds(30), kAnswerWithin = std::chrono::seconds(120);
 constexpr auto kAloneFor = std::chrono::seconds(5);
@@ -59,16 +60,16 @@ constexpr Words kAlone = {"Play alone", "Играть одному", "单人游�
 constexpr Words kCreate = {"Create a game", "Создать игру", "创建游戏"};
 constexpr Words kJoin = {"Join by code", "Войти по коду", "输入代码加入"};
 constexpr Words kHelp = {
-    "GTA Online without the publisher's servers: your own character, saved on this console; leave it from the game's "
-    "pause menu",
-    "GTA Online без серверов издателя: свой персонаж, он хранится на этой консоли; выйти можно в меню паузы игры",
-    "不使用发行商服务器的 GTA Online：角色保存在本机；可从游戏的暂停菜单退出"};
+    "GTA Online without the publisher's servers: your own character, saved on this console, and up to four players; let "
+    "the one with home internet create the game; leave it from the game's pause menu",
+    "GTA Online без серверов издателя: свой персонаж, он хранится на этой консоли, до четырёх игроков; создавать игру "
+    "лучше тому, у кого домашний интернет; выйти можно в меню паузы игры",
+    "不使用发行商服务器的 GTA Online：角色保存在本机，最多四名玩家；最好由使用家庭网络的人创建游戏；可从游戏的暂停菜单退出"};
 constexpr Words kStarting = {"GTA Online is starting", "Запускаю сетевую игру", "正在启动网络游戏"};
 constexpr Words kCode = {"Game code: ", "Код игры: ", "游戏代码："};
 constexpr Words kLooking = {"Looking for your friend", "Ищу друга", "正在寻找好友"};
 constexpr Words kFound = {"Your friend is here: ", "Друг на связи: ", "好友已连接："};
-constexpr Words kLost = {"Lost touch with your friend, waiting for them", "Связь с другом пропала, жду его",
-                         "与好友失去联系，正在等待"};
+constexpr Words kLost = {"Lost touch, waiting: ", "Связь пропала, жду: ", "失去联系，正在等待："};
 constexpr Words kNewcomer = {"Create your character first, then you will join your friend",
                              "Сначала создай персонажа, потом попадёшь к другу", "请先创建角色，然后加入好友"};
 constexpr Words kBadCode = {"Wrong code: a typo or different versions", "Код не подходит: опечатка или разные версии",
@@ -100,7 +101,7 @@ struct Menu {
   Step step = Step::kIdle;
   Clock::time_point since{}, story_since{}, code_said{}, together{};
   gtav::online::SessionInfo joined{};
-  std::string friend_said;
+  std::set<std::string> friends_said;
   const Words* problem_said = nullptr;
   bool moved = false;
   PPCFunc* feed_begin = nullptr;
@@ -164,7 +165,7 @@ void Begin(PPCContext& ctx, uint8_t* base, const std::string& code) {
   REXCVAR_SET(gtav_online, true);
   g.step = Step::kWaiting;
   g.since = Clock::now();
-  g.friend_said.clear();
+  g.friends_said.clear();
   g.problem_said = nullptr;
   Say(ctx, base, In(g.wish == Wish::kJoin ? kLooking : kStarting));
 }
@@ -197,17 +198,12 @@ bool InTouch(const gtav::online::Player& peer) {
   return gtav::online::PeerReach(peer.ip) == gtav::online::Reach::kHeard;
 }
 
-void SayFriend(PPCContext& ctx, uint8_t* base) {
-  const auto peer = gtav::online::Peer();
-  if (!peer) return;
-  if (!InTouch(*peer)) {
-    if (!g.friend_said.empty()) Say(ctx, base, In(kLost));
-    g.friend_said.clear();
-    return;
+void SayFriends(PPCContext& ctx, uint8_t* base) {
+  for (const auto& player : gtav::online::Players()) {
+    if (InTouch(player) == g.friends_said.contains(player.name)) continue;
+    Say(ctx, base, In(InTouch(player) ? kFound : kLost) + player.name);
+    if (!g.friends_said.erase(player.name)) g.friends_said.insert(player.name);
   }
-  if (peer->name == g.friend_said) return;
-  g.friend_said = peer->name;
-  Say(ctx, base, In(kFound) + peer->name);
 }
 
 const Words* Problem() {
@@ -231,7 +227,7 @@ void SayCode(PPCContext& ctx, uint8_t* base) {
   }
   const std::string code = gtav::online::RoomCode();
   const auto now = Clock::now();
-  if (code.empty() || now - g.code_said < kSayCodeEvery) return;
+  if (code.empty() || now - g.code_said < (g.friends_said.empty() ? kSayCodeEvery : kSayCodeSeldom)) return;
   g.code_said = now;
   Say(ctx, base, In(kCode) + code);
 }
@@ -249,7 +245,7 @@ void Join(const gtav::online::Player& peer) {
 }
 
 void FollowHost(const Facts& facts) {
-  const auto peer = gtav::online::Peer();
+  const auto peer = gtav::online::RoomHost();
   if (facts.freemode && facts.players > 1) g.joined = {};
   if (!facts.freemode || !facts.intro_done || facts.transition != kOver || facts.players != 1 || !peer || !peer->hosts ||
       !InTouch(*peer) || peer->session == g.joined)
@@ -263,7 +259,7 @@ void Enter(PPCContext& ctx, uint8_t* base) {
   const bool newcomer = g.wish == Wish::kJoin && !gtav::online::HasCharacter();
   if (newcomer) Say(ctx, base, In(kNewcomer));
   if (g.wish == Wish::kJoin && !newcomer)
-    Join(*gtav::online::Peer());
+    Join(*gtav::online::RoomHost());
   else
     StartOnline(base, true);
   g.step = Step::kEntering;
@@ -328,17 +324,19 @@ void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
     case Step::kWaiting: {
       if (g.wish == Wish::kJoin)
         if (const Words* why = Problem()) return End(ctx, base, why);
-      SayFriend(ctx, base);
-      const auto peer = Peer();
+      SayFriends(ctx, base);
+      const auto peer = RoomHost();
       if (facts.can_enter && (g.wish != Wish::kJoin || (peer && peer->hosts))) Enter(ctx, base);
       return;
     }
     case Step::kEntering:
     case Step::kPlaying:
       if (g.step == Step::kEntering) WatchEntering(ctx, base, facts);
-      if (g.wish == Wish::kCreate) SayCode(ctx, base);
-      if (g.wish != Wish::kAlone) SayFriend(ctx, base);
-      if (g.wish == Wish::kJoin && g.step == Step::kPlaying) FollowHost(facts);
+      if (g.wish != Wish::kAlone) {
+        if (g.wish == Wish::kCreate || KeepsRoom()) SayCode(ctx, base);
+        SayFriends(ctx, base);
+        if (g.step == Step::kPlaying && !KeepsRoom()) FollowHost(facts);
+      }
       if (g.step != Step::kIdle && BackInStory(facts)) End(ctx, base, nullptr);
       return;
   }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace gtav::online {
 
@@ -24,10 +25,13 @@ struct Player {
   SessionInfo session{};
 };
 
-enum class Reach { kNobody, kWaiting, kHeard, kLost };
+enum class Reach { kWaiting, kHeard, kLost };
 
 const Player& Me();
-std::optional<Player> Peer();
+std::vector<Player> Players();
+std::optional<Player> PlayerAt(uint32_t ip);
+std::optional<Player> RoomHost();
+bool KeepsRoom();
 Reach PeerReach(uint32_t ip);
 bool PeerIsAnotherVersion();
 std::string RoomCode();
