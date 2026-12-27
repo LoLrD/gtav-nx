@@ -30,6 +30,7 @@ constexpr uint32_t kTabRuns = 1312385;
 constexpr const char* kTransitionScript = "MainTransition";
 constexpr uint32_t kFrontend = 2, kAccept = 177, kCancel = 178, kOkButton = 2;
 constexpr auto kNetworkFor = std::chrono::seconds(60);
+constexpr auto kSigninWithin = std::chrono::seconds(3);
 constexpr auto kRowsRestAfterWindow = std::chrono::milliseconds(300);
 
 struct Tab {
@@ -40,8 +41,8 @@ struct Tab {
   PPCFunc* frontend_ready = nullptr;
   PPCFunc* request_script = nullptr;
   const char* title = nullptr;
-  bool buttons_free = false;
-  Clock::time_point network_until{}, window_closed{};
+  bool buttons_free = false, tab_runs = false;
+  Clock::time_point network_until{}, window_closed{}, tab_opened{};
 };
 
 Tab g;
@@ -59,8 +60,12 @@ void ActivateContext(PPCContext& ctx, uint8_t* base) {
 }
 
 void FrontendReady(PPCContext& ctx, uint8_t* base) {
+  const uint32_t answer = Get(Host(base, ctx.r3.u32));
   g.frontend_ready(ctx, base);
   gtav::online::TickInPause(ctx, base);
+  if (!g.tab_runs || gtav::online::SignedOnline(base) || Clock::now() - g.tab_opened > kSigninWithin) return;
+  Put(Host(base, answer), 0);
+  Mark(base, answer, 4);
 }
 
 void RequestScript(PPCContext& ctx, uint8_t* base) {
@@ -124,7 +129,10 @@ void InstallTab() {
 
 void TickTab(PPCContext& ctx, uint8_t* base) {
   const auto now = Clock::now();
-  if (Global(base, kTabRuns)) g.network_until = now + kNetworkFor;
+  const bool runs = Global(base, kTabRuns);
+  if (runs && !g.tab_runs) g.tab_opened = now;
+  if (runs) g.network_until = now + kNetworkFor;
+  g.tab_runs = runs;
   ShowNetwork(now < g.network_until);
   if (g.title) KeepWindow(ctx, base);
 }

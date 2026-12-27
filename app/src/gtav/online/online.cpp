@@ -347,6 +347,8 @@ bool Active() { return g.on; }
 
 void ShowNetwork(bool shown) { g.shown = shown; }
 
+bool SignedOnline(uint8_t* base) { return *Host(base, kSignedOnline); }
+
 void TickInPause(PPCContext& ctx, uint8_t* base) {
   g.frame = ~0u;
   gtav::script::Call(ctx, base, &PlayerPedId, {});
