@@ -3,6 +3,7 @@
 #include "../gtav_guest.h"
 #include "../gtav_hud_scale.h"
 #include "gfx_movie.h"
+#include "online_rows.h"
 #include "read_patches.h"
 #include "rpf.h"
 #include "script_code.h"
@@ -329,4 +330,5 @@ REX_HOOK_RAW(sub_83525190) {
   if (!ctx.r3.u32) return;
   gtav::hud::NoteShopScript(gtav::guest::Host(base, program));
   if (gtav::menu::SwapButtonIcons()) gtav::menu::PatchScriptButtons(base, program);
+  gtav::menu::TidyOnlineRows(base, program);
 }

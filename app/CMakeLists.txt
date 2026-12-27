@@ -605,6 +605,7 @@ set(RENUT_SOURCES
     src/gtav/menu/game_menu.cpp
     src/gtav/menu/gfx_movie.cpp
     src/gtav/menu/menu_xml.cpp
+    src/gtav/menu/online_rows.cpp
     src/gtav/menu/read_patches.cpp
     src/gtav/menu/rpf.cpp
     src/gtav/menu/script_code.cpp

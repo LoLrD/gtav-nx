@@ -1,0 +1,93 @@
+#include "online_rows.h"
+
+#include "../gtav_script_call.h"
+#include "script_code.h"
+
+#include <rex/cvar.h>
+#include <rex/logging.h>
+
+#include <initializer_list>
+#include <vector>
+
+REXCVAR_DECLARE(bool, gtav_game_menu);
+
+namespace gtav::menu {
+
+namespace {
+
+constexpr uint32_t kScript = gtav::script::Joaat("pausemenu_multiplayer");
+constexpr uint32_t kCodeLength = 0x54745;
+constexpr uint8_t kNothing = 0x00, kGreater = 0x0A, kNative = 0x2C, kLeave = 0x2E, kLocal = 0x38, kStatic = 0x50,
+                  kJump = 0x55, kJumpIfNot = 0x56, kSwitch = 0x62, kZero = 0x6E;
+constexpr uint8_t kJobs = 0, kPlaylists = 3, kPlayers = 4, kOtherCharacter = 11, kOptions = 12, kLeaveOnline = 14,
+                  kChooseCharacter = 15, kPlay = 16;
+
+constexpr uint8_t Number(uint32_t value) { return uint8_t(kZero + value); }
+
+void Append(std::vector<uint8_t>& code, std::initializer_list<uint8_t> bytes) {
+  code.insert(code.end(), bytes);
+}
+
+void ShowOnly(std::vector<uint8_t>& code, std::initializer_list<uint8_t> rows) {
+  Append(code, {kLocal, 0, kSwitch, uint8_t(rows.size())});
+  constexpr size_t kCaseSize = 6, kHiddenSize = 4;
+  size_t after = rows.size();
+  for (uint8_t row : rows) Append(code, {0, 0, 0, row, 0, uint8_t(--after * kCaseSize + kHiddenSize)});
+  Append(code, {kZero, kLeave, 1, 1, Number(1), kLeave, 1, 1});
+}
+
+std::vector<uint8_t> RowFilter() {
+  std::vector<uint8_t> online, story;
+  ShowOnly(online, {kJobs, kJoinByCodeRow, kInviteFriendRow, kPlaylists, kPlayers, kOtherCharacter, kOptions, kLeaveOnline});
+  ShowOnly(story, {kJoinByCodeRow, kChooseCharacter, kPlay});
+  std::vector<uint8_t> code = {kJumpIfNot, 0, uint8_t(online.size())};
+  code.insert(code.end(), online.begin(), online.end());
+  code.insert(code.end(), story.begin(), story.end());
+  return code;
+}
+
+ScriptEdit Skip(uint32_t from, std::vector<uint8_t> was, uint32_t to) {
+  const uint32_t distance = to - (from + 3);
+  return {from, std::move(was), {kJump, uint8_t(distance >> 8), uint8_t(distance)}};
+}
+
+ScriptEdit TellPort(uint32_t from, uint32_t row) {
+  return {from, {0x25, 8, 0x5D, 0x03, 0x20, 0xF7}, {Number(row), kNative, 4, 0, 0xCF, kNothing}};
+}
+
+ScriptEdit Fixed(uint32_t from, uint32_t value) { return {from, {kLocal, 2}, {Number(value), kNothing}}; }
+
+std::vector<ScriptEdit> Edits() {
+  return {
+      {217668, {kJumpIfNot, 0x00, 0x41, kLocal, 0, kSwitch, 6}, RowFilter()},
+      {16892, {0x00, 0x2D}, {0x00, 0x2A}},
+      {16898, {0x00, 0x67}, {0x00, 0x24}},
+      {205555, {kZero, 0x39, 7}, {Number(1)}},
+      {205662, {kZero, 0x39, 7}, {Number(1)}},
+      TellPort(193996, kJoinByCodeRow),
+      TellPort(194018, kInviteFriendRow),
+      Skip(208841, {kZero, Number(2), 0x50}, 208887),
+      Skip(208930, {kZero, kLocal, 2}, 209008),
+      Fixed(209009, 0),
+      Fixed(209014, 3),
+      Skip(209028, {kLocal, 2, 0x3D}, 209101),
+      Fixed(209102, 1),
+      Fixed(209107, 5),
+      {58752, {kStatic, 0x03, 0xA6, 0x4F, 0x03, 0xA7, 0x35, 1}, {kStatic, 0x03, 0xA9, Number(3), kGreater, 0, 0, 0}},
+      Skip(209161, {kZero, Number(1), 0x50}, 209278),
+      Skip(210358, {kZero, 0x3B, 0xB3}, 210381),
+      Skip(210407, {kZero, 0x3B, 0xB4}, 210505),
+      Skip(210448, {kZero, 0x3B, 0xB4}, 210505),
+  };
+}
+
+}  // namespace
+
+void TidyOnlineRows(uint8_t* base, uint32_t program) {
+  if (!REXCVAR_GET(gtav_game_menu)) return;
+  static const std::vector<ScriptEdit> edits = Edits();
+  if (EditScript(base, program, kScript, kCodeLength, edits))
+    REXLOG_INFO("[menu] the Online tab lists only what works without the publisher's servers");
+}
+
+}  // namespace gtav::menu
