@@ -246,10 +246,17 @@ struct CachedFramebuffer {
 // part of an MSAA target's key, so a change makes those targets anew at their next use.
 uint32_t g_msaa_latched = 0;
 
+uint32_t MostSamples(const d3d::SurfaceDesc &desc) {
+  if (const uint32_t own = WaterReflectionSamples(desc))
+    return own;
+  return g_msaa_latched ? g_msaa_latched : banjo::renut_gpu::MsaaLevel();
+}
+
 uint64_t TargetKey(const d3d::SurfaceDesc &desc, bool depth, plume::RenderFormat format,
                    RenderScale scale) {
   const u32 info = desc.SurfaceInfo;
-  const uint64_t msaa = ((info >> 16) & 3) == 0 ? 0 : g_msaa_latched >= 4 ? 2 : g_msaa_latched >= 2 ? 1 : 0;
+  const uint32_t most = ((info >> 16) & 3) == 0 ? 0 : MostSamples(desc);
+  const uint64_t msaa = most >= 4 ? 2 : most >= 2 ? 1 : 0;
   return uint64_t(u32(desc.ColorInfo) & 0xFFF) | uint64_t(info & 0x3FFF) << 12 |
          uint64_t((info >> 16) & 3) << 26 | uint64_t(depth) << 28 |
          uint64_t(scale.code & 7) << 29 | uint64_t(u32(format) & 0xFFFFFF) << 32 | msaa << 56;
@@ -427,8 +434,7 @@ bool BuildTarget(HostSurface &surface, const d3d::SurfaceDesc &desc, uint32_t mi
   }
   // katamari-nx (2026-11-02, msaa_level, the player's setting): the same for every target the game makes with MSAA.
   // 4 is the game's own (nothing changes); it only lowers a count.
-  if (const uint32_t want = g_msaa_latched ? g_msaa_latched : banjo::renut_gpu::MsaaLevel();
-      uint32_t(surface.samples) > want)
+  if (const uint32_t want = MostSamples(desc); uint32_t(surface.samples) > want)
     surface.samples = want == 2 ? plume::RenderSampleCount::COUNT_2 : plume::RenderSampleCount::COUNT_1;
   if (surface.depth) {
     surface.format = DepthTargetFormat(surface.format_word);  // banjo-nx (2026-10-19, banjo_deko3d_depth24)

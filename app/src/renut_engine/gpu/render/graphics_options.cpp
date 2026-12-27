@@ -159,6 +159,14 @@ REXCVAR_DEFINE_STRING(renut_post_process_precision, "High", "Nuts&Bolts/Graphics
                       "uses 16 bits.")
     .allowed({"Game", "High"});
 
+REXCVAR_DEFINE_BOOL(gtav_renut_water_reflection_1x, true, "GTAV/Renut",
+                    "The picture reflected in water keeps the game's 320x180 at every resolution. false: it shrinks "
+                    "with the 3D image (224x126 at 504 lines). Applied at once");
+REXCVAR_DEFINE_INT32(gtav_renut_water_reflection_samples, 4, "GTAV/Renut",
+                     "Samples a pixel of the picture reflected in water: 4 as the game draws it, 2, or 1 as msaa_level 1 "
+                     "leaves it (thin trunks and poles break up and flicker when the camera turns). Applied at once")
+    .range(1, 4);
+
 // Port 598 (BigTheftNX-4 beta 2, its LU1, U51; console-proven there: the measured luminance 1.0-7.0 at 540/648 lines
 // where it was 0): see SurfaceRenderScale.
 REXCVAR_DEFINE_BOOL(renut_msaa_view_grid_scale, true, "Renut",
@@ -245,8 +253,18 @@ struct Latched {
   uint32_t min_anisotropy = 1;
   bool high_precision_post = true;
   bool offscreen_scale = false;  // port 835: pes13_offscreen_scale
+  bool water_reflection_1x = true;
+  uint32_t water_reflection_samples = 4;
 };
 Latched g_latched;
+
+constexpr u32 kWaterFogEdramBase = 1624, kWaterFogDepthEdramBase = 1808;
+
+bool IsWaterReflection(const d3d::SurfaceDesc &desc) {
+  const u32 base = u32(desc.ColorInfo) & 0xFFF;
+  return ((u32(desc.SurfaceInfo) >> 16) & 3) == 2 && d3d::SurfaceWidth(desc.Size) == 320 &&
+         d3d::SurfaceHeight(desc.Size) == 180 && base != kWaterFogEdramBase && base != kWaterFogDepthEdramBase;
+}
 
 } // namespace
 
@@ -272,10 +290,14 @@ bool LatchGraphicsOptionsLocked() {
   g_latched.min_anisotropy = anisotropy >= 2 ? uint32_t(anisotropy) : 1;
   g_latched.high_precision_post = REXCVAR_GET(renut_post_process_precision) != "Game";
   g_latched.offscreen_scale = REXCVAR_GET(pes13_offscreen_scale);
+  g_latched.water_reflection_1x = REXCVAR_GET(gtav_renut_water_reflection_1x);
+  g_latched.water_reflection_samples = uint32_t(REXCVAR_GET(gtav_renut_water_reflection_samples));
   if (latched_once && before.offscreen_scale != g_latched.offscreen_scale)
     RGPU_INFO("[pes13] pes13_offscreen_scale {} from this frame (the targets made again)", g_latched.offscreen_scale);
   const bool changed = latched_once &&
                        (before.offscreen_scale != g_latched.offscreen_scale ||
+                        before.water_reflection_1x != g_latched.water_reflection_1x ||
+                        before.water_reflection_samples != g_latched.water_reflection_samples ||
                         before.shadow_follows_resolution != g_latched.shadow_follows_resolution ||
                         !(before.shadow_scale == g_latched.shadow_scale) ||
                         before.full_ambient_occlusion != g_latched.full_ambient_occlusion ||
@@ -283,6 +305,10 @@ bool LatchGraphicsOptionsLocked() {
                         before.high_precision_post != g_latched.high_precision_post);
   latched_once = true;
   return changed;
+}
+
+uint32_t WaterReflectionSamples(const d3d::SurfaceDesc &desc) {
+  return IsWaterReflection(desc) ? g_latched.water_reflection_samples : 0;
 }
 
 bool Fixed16IntegerTarget(u32 color_info) {
@@ -300,6 +326,8 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
                          GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt8_8_8_8)))
     return {};
   if (const u32 msaa = (u32(desc.SurfaceInfo) >> 16) & 3) {
+    if (g_latched.water_reflection_1x && IsWaterReflection(desc))
+      return {};
     // Port 598 (BigTheftNX-4's LU1): SampleGridAliasLocked keys the grid's single-sampled target on the scale code, and
     // the post-processing buffers stay at 1x: a view over one (GTA IV's 160x90 and 20x20 luminance views over its
     // 320x180 and 80x45 targets) at the scene's code (4 or 6 below / above 720 lines) never found it. The grid: 2x2
