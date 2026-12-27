@@ -43,6 +43,7 @@
 #include "gtav/menu/game_menu.h"
 #include "gtav/gtav_cheat_menu.h"
 #include "gtav/gtav_hang_watch.h"
+#include "gtav/mods/gtav_mods.h"
 #include "gtav/menu/switch_buttons.h"
 namespace blur::small_alloc {
 void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur_small_alloc.cpp, after setup
@@ -316,6 +317,7 @@ public:
         // katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO / exe installed before the game
         // starts (reNut upstream's installer, renut_engine/dlc_install.cpp, as banjo-nx does).
         renut::dlc::InstallPackages(runtime());
+        gtav::mods::Configure();
         // One log line with every enhancement and whether it is active (src/cpu/banjo_enhancements.h).
         banjo::LogEnhancements();
         rex::audio::SetStereoFold({.scale = 1.0f});

@@ -3,6 +3,7 @@
 #include "game_menu.h"
 #include "gtav_cheats.h"
 #include "menu/switch_buttons.h"
+#include "mods/gtav_mods_menu.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -351,6 +352,7 @@ std::string Value(const Setting& row) {
 }
 
 void Queue(const std::string& command) {
+  if (GtavModsCommand(command)) return;
   std::lock_guard lock(g_mutex);
   g_commands.push_back(command);
   REXLOG_INFO("[cheat menu] {}", command);
@@ -384,6 +386,7 @@ void GtavSetCheatMenuRows() {
   blur::SetGameMenuTab(Tab);
   blur::SetGameMenuValue(Value);
   blur::SetGameMenuCommand(GTAV_ONLINE_COMMAND(Queue));
+  GtavInstallModsMenu();
 }
 
 std::string GtavTakeMenuCommand() {

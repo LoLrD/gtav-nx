@@ -1,0 +1,28 @@
+set(GTAV_LUA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lua")
+file(GLOB GTAV_LUA_SOURCES CONFIGURE_DEPENDS "${GTAV_LUA_DIR}/*.c")
+set_source_files_properties(${GTAV_LUA_SOURCES} PROPERTIES LANGUAGE CXX)
+add_library(gtav_lua STATIC ${GTAV_LUA_SOURCES})
+target_include_directories(gtav_lua PUBLIC "${GTAV_LUA_DIR}")
+target_compile_options(gtav_lua PRIVATE -w)
+if(REXGLUE_PLATFORM_SWITCH)
+    target_compile_options(gtav_lua PRIVATE -include climits)
+endif()
+target_link_libraries(renut PRIVATE gtav_lua)
+
+set(GTAV_LUA_LIBRARIES_INC "${CMAKE_CURRENT_BINARY_DIR}/gtav_mods/gtav_mods_libraries.inc")
+file(GLOB GTAV_LUA_LIBRARIES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/scripts/lib/*.lua")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GTAV_LUA_LIBRARIES})
+set(_arrays "")
+set(_rows "")
+foreach(_library ${GTAV_LUA_LIBRARIES})
+    get_filename_component(_name "${_library}" NAME_WE)
+    file(READ "${_library}" _bytes HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," _bytes "${_bytes}")
+    string(APPEND _arrays "constexpr unsigned char kLibrary_${_name}[] = {${_bytes}};\n")
+    string(APPEND _rows "    {\"${_name}\", kLibrary_${_name}, sizeof(kLibrary_${_name})},\n")
+endforeach()
+file(CONFIGURE OUTPUT "${GTAV_LUA_LIBRARIES_INC}" @ONLY CONTENT
+"#include <cstddef>\n\nnamespace gtav::mods {\n\n${_arrays}
+struct Library {\n  const char* name;\n  const unsigned char* data;\n  size_t size;\n};
+constexpr Library kLibraries[] = {\n${_rows}};\n\n}  // namespace gtav::mods\n")
+target_include_directories(renut PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gtav_mods")

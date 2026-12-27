@@ -424,8 +424,6 @@ bool Flag(std::istringstream& in) {
   return value != 0;
 }
 
-void MarkCheat(PPCContext& ctx, uint8_t* base) { Call(ctx, base, kStatSetCheatIsActive, {}); }
-
 uint32_t Guest32(uint32_t address) {
   const auto* p = rex::system::kernel_memory()->TranslateVirtual<const uint8_t*>(address);
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
@@ -952,6 +950,8 @@ void TickToggles(PPCContext& ctx, uint8_t* base, uint32_t ped) {
 }
 
 }  // namespace
+
+void MarkCheat(PPCContext& ctx, uint8_t* base) { Call(ctx, base, kStatSetCheatIsActive, {}); }
 
 bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) {
   std::istringstream in(line);

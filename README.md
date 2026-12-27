@@ -47,7 +47,7 @@ once, except the two marked "after restart".
 | Controls | Rumble strength | From none to full (default). It takes the place of the game's Vibration switch. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
 | Controls | Button layout (after restart) | Nintendo (default): the buttons go by their letters, so the Switch's A is the game's A. Xbox (Switch menus): by their places in gameplay, as on an Xbox 360 controller, while A confirms and B goes back in the menus and phone. Xbox: by their places everywhere, including the menus and phone (B confirms, A goes back). |
-| Display | Radar size, Subtitle size | Normal (default), Large or Extra Large. |
+| Display | HUD size, Subtitle size | Normal (default), Large or Extra Large. HUD size changes the radar, the feed, the help text, the wanted stars, ammo and cash, the street and vehicle names, the phone, the character wheel, the button prompts and the menus of the shops and the wardrobe. It is the same in handheld mode and on the TV. The subtitles have their own size. |
 | Display | Language | The game's language. The first start takes the console's language; after that the game keeps your choice. |
 
 **Frame generation** comes from the PC program Lossless Scaling, and no part of it is included. You need your own copy
@@ -65,8 +65,9 @@ Without them the game runs as usual. Frame generation looks best where the game 
 later. It rests while the pause menu is open and on loading screens. The fps overlay of Status Monitor counts the made-up
 frames too.
 
-**L + R + Minus** opens the port's own menu: the cheat menu and the achievements list. The cheat menu has the game's
-cheat codes and a few more, refused during missions just as the game refuses its codes:
+**L + R + Minus** opens the port's own menu: the cheat menu, the achievements list and, when the `scripts` folder has
+mods in it, the [Lua mods](docs/scripting.md). The cheat menu has the game's cheat codes and a few more, refused during
+missions just as the game refuses its codes. It is in English, Russian or Simplified Chinese, by the game's language:
 
 - **Teleport:** the heroes' houses (both of Franklin's), well-known places and the map marker; you arrive at the front
   door, facing it.
@@ -126,6 +127,14 @@ The whole guide, with the HOME menu icon and what to do when something goes wron
 Copy the package file from your own Xbox 360 (`Content/0000000000000000/545408A7/00000002`) to
 `sd:/switch/gtav-nx/dlc/` and start the game. Its weapons, cars and the Blimp appear in Story Mode. Tried only in the Mac
 build so far.
+
+## Voice and sound mods
+
+A mod can change the game's voices and sounds without touching the game's files: it comes as `.xmop` files that hold only
+the new sounds. Copy each one next to the archive it is named after, for example `audio_cs.rpf.xmop` next to
+`audio_cs.rpf` in `sd:/switch/gtav-nx/data/game/sfx/`, and keep the original. Delete it and the original sounds are back.
+A mod made for other game files, or not copied whole, is left out. For mod makers: the format is described in
+[xmo.h](sdk/include/rex/filesystem/xmo.h).
 
 ## Bringing a save from the PC or the old port
 

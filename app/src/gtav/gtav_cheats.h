@@ -18,5 +18,6 @@ bool Refused(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& li
 bool ToggleOn(std::string_view command);
 void SetPlayerInvincible(PPCContext& ctx, uint8_t* base, bool on);
 uint32_t GlobalAddress(uint32_t index);
+void MarkCheat(PPCContext& ctx, uint8_t* base);
 
 }  // namespace gtav::cheats
