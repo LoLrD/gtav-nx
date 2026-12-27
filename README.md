@@ -136,6 +136,11 @@ the new sounds. Copy each one next to the archive it is named after, for example
 A mod made for other game files, or not copied whole, is left out. For mod makers: the format is described in
 [xmo.h](sdk/include/rex/filesystem/xmo.h).
 
+Voice packs made for GTA V on PC, for example a dub in your language, can be turned into such files with the
+[voice pack converter](https://lolrd.github.io/gtav-voice-converter/)
+([source](https://github.com/LoLrD/gtav-voice-converter)). It works in the browser on your own computer and does not need
+the game's files.
+
 ## Bringing a save from the PC or the old port
 
 To go on with a Story Mode save from the PC version (Legacy or Enhanced) or from an older PC-based Switch port, use the
