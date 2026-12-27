@@ -438,7 +438,9 @@ bool BuildTarget(HostSurface &surface, const d3d::SurfaceDesc &desc, uint32_t mi
     surface.samples = want == 2 ? plume::RenderSampleCount::COUNT_2 : plume::RenderSampleCount::COUNT_1;
   if (surface.depth) {
     surface.format = DepthTargetFormat(surface.format_word);  // banjo-nx (2026-10-19, banjo_deko3d_depth24)
-    if (banjo::renut_gpu::Depth24On()) {
+    if (SunCascadesUnorm24(desc)) {
+      surface.format = plume::RenderFormat::D24_UNORM_S8_UINT;
+    } else if (banjo::renut_gpu::Depth24On()) {
       // As GetHostSurfaceSlow keys it: a view ever bound as D24FS8 is 32-bit float for every surface over it.
       const auto it = g_depth_view_formats.find(TargetKey(desc, true, plume::RenderFormat::UNKNOWN, scale));
       if (it != g_depth_view_formats.end() && (it->second & 2))
@@ -2405,7 +2407,9 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
   // The render resolution, or the finer one graphics_options gives it.
   bool follows = false;
   const RenderScale scale = SurfaceRenderScale(*desc, g_resolution_scale, follows);
-  if (depth && banjo::renut_gpu::Depth24On()) {
+  if (depth && SunCascadesUnorm24(*desc)) {
+    format = plume::RenderFormat::D24_UNORM_S8_UINT;
+  } else if (depth && banjo::renut_gpu::Depth24On()) {
     // banjo-nx (2026-10-19, banjo_deko3d_depth24): one view, one format (g_depth_view_formats).
     uint8_t &seen = g_depth_view_formats[TargetKey(*desc, true, plume::RenderFormat::UNKNOWN, scale)];
     // Port 543 (wwe2k14-nx v1.0.1, banjo_deko3d_float_depth_unorm24): with it on D24FS8 is a 24-bit unorm view like D24S8,
