@@ -80,8 +80,10 @@ void FrontendReady(PPCContext& ctx, uint8_t* base) {
 void EventData(PPCContext& ctx, uint8_t* base) {
   const uint32_t args = Get(Host(base, ctx.r3.u32 + 8));
   if (gtav::online::Entering() &&
-      Call(ctx, base, g.event_at_index, {Get(Host(base, args)), Get(Host(base, args + 4))}) == kSigninStateChanged)
+      Call(ctx, base, g.event_at_index, {Get(Host(base, args)), Get(Host(base, args + 4))}) == kSigninStateChanged) {
+    REXLOG_INFO("[online] the sign-in event is held back during the entry");
     return Answer(base, ctx.r3.u32, 0);
+  }
   g.event_data(ctx, base);
 }
 
