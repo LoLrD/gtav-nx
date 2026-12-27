@@ -28,7 +28,6 @@ void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts);
 void AskForCode();
 void ShowInvitation();
 void FollowGame();
-bool Entering();
 std::string Invite();
 bool JoinByCode(const std::string& code);
 

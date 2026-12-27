@@ -366,8 +366,6 @@ void FollowGame() {
   g.since = g.story_since = Clock::now();
 }
 
-bool Entering() { return g.step == Step::kEntering; }
-
 std::string Invite() {
   const std::string code = InviteFriend();
   if (code.empty()) return code;

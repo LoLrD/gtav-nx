@@ -25,8 +25,6 @@ constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 constexpr uint32_t kActivateContext = At(0x0C836E0), kSigninWindow = At(0x0CE9FD8);
 constexpr uint32_t kWarning = At(0x0C83320), kPressed = At(0x0CE3F60), kJustReleased = At(0x0CE4038);
 constexpr uint32_t kFrontendReady = At(0x0C83828), kRequestScript = At(0x0D28BB8);
-constexpr uint32_t kEventAtIndex = At(0x0D13A40), kEventData = At(0x0D13AB8);
-constexpr uint32_t kSigninStateChanged = 168;
 constexpr uint32_t kGlobalBlock = ~0x3FFFFu;
 constexpr uint32_t kTabRuns = 1312385;
 constexpr const char* kTransitionScript = "MainTransition";
@@ -42,8 +40,6 @@ struct Tab {
   PPCFunc* just_released = nullptr;
   PPCFunc* frontend_ready = nullptr;
   PPCFunc* request_script = nullptr;
-  PPCFunc* event_at_index = nullptr;
-  PPCFunc* event_data = nullptr;
   const char* title = nullptr;
   bool buttons_free = false, tab_runs = false;
   Clock::time_point network_until{}, window_closed{}, tab_opened{};
@@ -75,16 +71,6 @@ void FrontendReady(PPCContext& ctx, uint8_t* base) {
   gtav::online::TickInPause(ctx, base);
   if (!g.tab_runs || gtav::online::MayEnter(ctx, base) || Clock::now() - g.tab_opened > kSigninWithin) return;
   Answer(base, call, 0);
-}
-
-void EventData(PPCContext& ctx, uint8_t* base) {
-  const uint32_t args = Get(Host(base, ctx.r3.u32 + 8));
-  if (gtav::online::Entering() &&
-      Call(ctx, base, g.event_at_index, {Get(Host(base, args)), Get(Host(base, args + 4))}) == kSigninStateChanged) {
-    REXLOG_INFO("[online] the sign-in event is held back during the entry");
-    return Answer(base, ctx.r3.u32, 0);
-  }
-  g.event_data(ctx, base);
 }
 
 void RequestScript(PPCContext& ctx, uint8_t* base) {
@@ -144,8 +130,6 @@ void InstallTab() {
   g.just_released = Native(kJustReleased);
   g.frontend_ready = Native(kFrontendReady, &FrontendReady);
   g.request_script = Native(kRequestScript, &RequestScript);
-  g.event_at_index = Native(kEventAtIndex);
-  g.event_data = Native(kEventData, &EventData);
 }
 
 void TickTab(PPCContext& ctx, uint8_t* base) {
