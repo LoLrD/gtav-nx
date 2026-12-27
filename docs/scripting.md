@@ -6,7 +6,7 @@ The port runs mods written in Lua 5.4. They call the game's own script commands,
 
 1. Make a folder `scripts` next to the NRO: `sd:/switch/gtav-nx/scripts`.
 2. Put mods in it: a folder with `main.lua`, or one file `name.lua`. The examples are in `tools/scripts/examples`:
-   copy a whole folder, for instance `trainer`.
+   copy a whole folder, for instance `speedo`.
 3. Start the game and load a save. Press **L + R + Minus** and open the **Mods** tab. It is there only when the
    folder has a mod in it.
 
