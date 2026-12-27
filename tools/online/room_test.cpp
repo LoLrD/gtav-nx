@@ -15,6 +15,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <list>
 #include <map>
 #include <mutex>
@@ -278,14 +279,14 @@ class FakeBroker {
   struct Client {
     net::Fd fd;
     seal::Bytes in;
-    std::string wants;
+    std::set<std::string> wants;
   };
 
   void Give(const std::string& topic, const seal::Bytes& data) {
     ++published_;
     const auto packet = mqtt::Publish(topic, data.data(), data.size(), false);
     for (Client& client : clients_)
-      if (client.wants == topic) send(client.fd, packet.data(), packet.size(), 0);
+      if (client.wants.contains(topic)) send(client.fd, packet.data(), packet.size(), 0);
   }
 
   void Handle(Client& client, const mqtt::Parsed& packet) {
@@ -301,7 +302,7 @@ class FakeBroker {
       send(client.fd, welcome, sizeof(welcome), 0);
     } else if (packet.type == mqtt::kSubscribe) {
       size_t at = 2;
-      client.wants = text(at);
+      client.wants.insert(text(at));
       const uint8_t done[] = {mqtt::kSuback << 4, 3, packet.body[0], packet.body[1], 0};
       send(client.fd, done, sizeof(done), 0);
     } else if (packet.type == mqtt::kPingreq) {
@@ -394,7 +395,7 @@ class Console {
         const ssize_t got = recvfrom(fd_, in, sizeof(in), 0, reinterpret_cast<sockaddr*>(&from), &size);
         if (got < 0) break;
         const auto packet = meeting_->Take({ntohl(from.sin_addr.s_addr), ntohs(from.sin_port)}, {in, size_t(got)});
-        if (packet) (*packet == seal::Bytes{'g', 't', 'a'} ? heard_ : wrong_)++;
+        if (packet) (packet->data == seal::Bytes{'g', 't', 'a'} ? heard_ : wrong_)++;
         if (stop_) break;
       }
     }
@@ -430,11 +431,11 @@ void TestMeeting() {
   Console guest(Side::kGuest, code, servers);
   Check(Within(5s, [&] { return host->Linked() && guest->Linked(); }), "the friend with the code is linked directly");
   Check(!wrong->Linked(), "the guest with another code is not");
-  for (int i = 0; i < 200; ++i) host->Say(seal::Of("gta")), guest->Say(seal::Of("gta"));
+  for (int i = 0; i < 200; ++i) host->SayToAll(seal::Of("gta")), guest->SayToAll(seal::Of("gta"));
   Check(Within(2s, [&] { return host.Heard() == 200 && guest.Heard() == 200; }), "200 packets each way, all arrive");
-  Check(Within(6s, [&] { return host->RoomLeft() && guest->RoomLeft() && broker1.Guests() == 1 && broker2.Guests() == 1; }) &&
+  Check(Within(6s, [&] { return !host->RoomLeft() && guest->RoomLeft() && broker1.Guests() == 2 && broker2.Guests() == 2; }) &&
             !broker1.Kept() && !broker2.Kept(),
-        "after the link both leave the room, and nothing was left to be kept there");
+        "after the link the guest leaves the room, the host waits for others, and nothing was left to be kept there");
   Check(broker1.Seen().find(code) == std::string::npos && broker1.Seen().find("127.0.0.1") == std::string::npos &&
             broker1.Seen().find(std::string("\x7f\0\0\1", 4)) == std::string::npos,
         "the meeting place saw neither the code nor an address");
@@ -442,7 +443,7 @@ void TestMeeting() {
   const int before = host.Heard();
   for (int i = 0; i < 3000; ++i) wrong.Throw(host.Here(), Noise(random, random() % 1400));
   std::this_thread::sleep_for(1500ms);
-  for (int i = 0; i < 50; ++i) guest->Say(seal::Of("gta")), host->Say(seal::Of("gta"));
+  for (int i = 0; i < 50; ++i) guest->SayToAll(seal::Of("gta")), host->SayToAll(seal::Of("gta"));
   Check(Within(2s, [&] { return host.Heard() == before + 50 && guest.Heard() == 250; }) && !host.Wrong() && !guest.Wrong(),
         "a stranger's 3000 packets change nothing: the friends still talk");
 }
@@ -498,6 +499,11 @@ class World {
 
   void Cut(bool cut) { cut_ = cut; }
   void Lose(int percent) { lost_percent_ = percent; }
+  void CutOff(const Place& console, bool cut) {
+    std::lock_guard lock(mutex_);
+    if (cut) cut_off_.insert(console);
+    else cut_off_.erase(console);
+  }
 
   void OpenPort(const Place& console, uint16_t port) {
     std::lock_guard lock(mutex_);
@@ -509,7 +515,7 @@ class World {
   void Carry(const Place& from, const Place& to, seal::View data) {
     if (cut_) return;
     std::lock_guard lock(mutex_);
-    if (int(random_() % 100) < lost_percent_) return;
+    if (int(random_() % 100) < lost_percent_ || cut_off_.contains(from)) return;
     const uint32_t outside = consoles_.at(from).outside;
     if (const auto near = consoles_.find(to); near != consoles_.end()) {
       if (near->second.outside == outside) near->second.take(from, {data.begin(), data.end()});
@@ -530,7 +536,7 @@ class World {
       theirs.came_in.insert({console->second, {outside, port}});
     else if (theirs.router != Router::kOpen && !theirs.spoken.at(to.port).contains({outside, port}))
       return;
-    consoles_.at(console->second).take({outside, port}, {data.begin(), data.end()});
+    if (!cut_off_.contains(console->second)) consoles_.at(console->second).take({outside, port}, {data.begin(), data.end()});
   }
 
   static constexpr Place kStun1{0x08080101, 3478}, kStun2{0x08080202, 3478};
@@ -564,6 +570,7 @@ class World {
   std::atomic<int> lost_percent_{0};
   std::minstd_rand random_{7};
   std::mutex mutex_;
+  std::set<Place> cut_off_;
   std::map<Place, Resident> consoles_;
   std::map<uint32_t, Home> homes_;
 };
@@ -585,6 +592,14 @@ class HomeConsole {
   ~HomeConsole() { stop_ = true, thread_.join(), world_.Leave(here_); }
   Meeting* operator->() { return meeting_.get(); }
   int Heard() const { return heard_; }
+  int HeardFrom(const HomeConsole& other) {
+    std::lock_guard lock(mutex_);
+    return heard_from_[other.meeting_->Me()];
+  }
+  bool Knows(const HomeConsole& other) const { return std::ranges::contains(meeting_->Friends(), other.meeting_->Me()); }
+  bool DirectTo(const HomeConsole& other) const { return meeting_->Direct(other.meeting_->Me()); }
+  bool HostIs(const HomeConsole& other) const { return meeting_->RoomHost() == other.meeting_->Me(); }
+  void SayTo(const HomeConsole& other) { meeting_->Say(other.meeting_->Me(), seal::Of("gta")); }
 
  private:
   std::optional<std::pair<Place, seal::Bytes>> Next() {
@@ -597,7 +612,13 @@ class HomeConsole {
   void Run() {
     for (; !stop_; std::this_thread::sleep_for(5ms)) {
       meeting_->Tick();
-      while (const auto letter = Next()) heard_ += meeting_->Take(letter->first, letter->second).has_value();
+      while (const auto letter = Next()) {
+        const auto word = meeting_->Take(letter->first, letter->second);
+        if (!word) continue;
+        ++heard_;
+        std::lock_guard lock(mutex_);
+        ++heard_from_[word->from];
+      }
     }
   }
 
@@ -605,6 +626,7 @@ class HomeConsole {
   const Place here_;
   std::mutex mutex_;
   std::deque<std::pair<Place, seal::Bytes>> letters_;
+  std::map<Meeting::Member, int> heard_from_;
   std::unique_ptr<Meeting> meeting_;
   std::atomic<bool> stop_{false};
   std::atomic<int> heard_{0};
@@ -652,7 +674,7 @@ void TestTwoHomes() {
       continue;
     }
     const bool linked = Within(10s, [&] { return host->Linked() && guest->Linked(); });
-    for (int i = 0; i < 50; ++i) host->Say(seal::Of("gta")), guest->Say(seal::Of("gta"));
+    for (int i = 0; i < 50; ++i) host->SayToAll(seal::Of("gta")), guest->SayToAll(seal::Of("gta"));
     Check(linked && Within(2s, [&] { return host.Heard() == 50 && guest.Heard() == 50; }), pair.what);
   }
 }
@@ -667,7 +689,7 @@ void TestTraffic() {
   std::this_thread::sleep_for(500ms);
   host->TakeTraffic();
   const auto talk = [&] {
-    for (int i = 0; i < 400; ++i, std::this_thread::sleep_for(5ms)) guest->Say(seal::Of("gta"));
+    for (int i = 0; i < 400; ++i, std::this_thread::sleep_for(5ms)) guest->SayToAll(seal::Of("gta"));
     std::this_thread::sleep_for(200ms);
     return host->TakeTraffic();
   };
@@ -689,16 +711,146 @@ void TestLostFriend() {
     return std::make_unique<HomeConsole>(world, Side::kGuest, code, Place{0xC0A80119, 47000}, 0x97650101, Router::kOnePort, broker.Name());
   };
   auto guest = come();
-  Check(Within(10s, [&] { return host->RoomLeft() && (*guest)->RoomLeft(); }) && host->Linked(), "two friends are linked and out of the room");
+  Check(Within(10s, [&] { return (*guest)->RoomLeft(); }) && host->Linked() && !host->RoomLeft(), "two friends are linked, the guest is out of the room");
   world.Cut(true);
   Check(Within(20s, [&] { return !host->Linked() && !(*guest)->Linked(); }), "the line is cut: both notice within 20 s");
   world.Cut(false);
   Check(Within(15s, [&] { return host->Linked() && (*guest)->Linked(); }), "the line is back: they meet again with the same code");
-  Check(Within(8s, [&] { return host->RoomLeft() && (*guest)->RoomLeft() && broker.Guests() == 0; }), "and leave the room again");
+  Check(Within(8s, [&] { return (*guest)->RoomLeft() && broker.Guests() == 1; }), "and the guest leaves the room again");
   guest.reset();
   Check(Within(20s, [&] { return !host->Linked() && host->RoomOpen(); }), "the friend's game is closed: the host waits in the room again");
   guest = come();
   Check(Within(15s, [&] { return host->Linked() && (*guest)->Linked(); }), "the friend starts anew and comes in with the same code");
+}
+
+struct Party {
+  World world;
+  FakeBroker broker;
+  const std::string code = room_code::Make();
+
+  static constexpr Place Here(uint32_t home) { return {0xC0A80100 + home, 47000}; }
+
+  std::unique_ptr<HomeConsole> Come(Side side, uint32_t home, Router router) {
+    return std::make_unique<HomeConsole>(world, side, code, Here(home), 0x5DB8D800 + home, router, broker.Name());
+  }
+};
+
+void TestFour() {
+  Party party;
+  const auto host = party.Come(Side::kHost, 1, Router::kOnePort);
+  std::vector<std::unique_ptr<HomeConsole>> all;
+  for (uint32_t home = 2; home <= 4; ++home) all.push_back(party.Come(Side::kGuest, home, Router::kOnePort));
+  const auto everybody = [&](const auto& good) {
+    std::vector<HomeConsole*> list = {host.get()};
+    for (const auto& guest : all) list.push_back(guest.get());
+    for (HomeConsole* one : list)
+      for (HomeConsole* other : list)
+        if (one != other && !good(*one, *other)) return false;
+    return true;
+  };
+  Check(Within(15s, [&] { return everybody([](auto& one, auto& other) { return one.DirectTo(other); }); }), "four friends: everybody is linked to everybody directly");
+  everybody([](auto& one, auto& other) {
+    for (int i = 0; i < 20; ++i) one.SayTo(other);
+    return true;
+  });
+  Check(Within(3s, [&] { return everybody([](auto& one, auto& other) { return one.HeardFrom(other) == 20; }); }), "each word comes to the one it was for, from the one who said it");
+  Check(Within(8s, [&] { return (*host)->RoomLeft() && party.broker.Guests() == 0; }), "the party is full: the host leaves the room too");
+  const auto fifth = party.Come(Side::kGuest, 5, Router::kOnePort);
+  std::this_thread::sleep_for(4s);
+  Check(!(*fifth)->FriendHere(), "a fifth one finds nobody");
+  all.pop_back();
+  Check(Within(35s, [&] { return (*fifth)->Linked() && fifth->Knows(*all[0]) && all[0]->Knows(*fifth); }), "one leaves: the next one comes in and meets everybody");
+}
+
+void TestThroughHost() {
+  Party party;
+  const auto host = party.Come(Side::kHost, 1, Router::kOpen);
+  const auto one = party.Come(Side::kGuest, 2, Router::kPortPerFriend), two = party.Come(Side::kGuest, 3, Router::kPortPerFriend);
+  Check(Within(20s, [&] { return one->Knows(*two) && two->Knows(*one); }) && !one->DirectTo(*two), "two guests whose routers do not let them through meet through the host");
+  std::this_thread::sleep_for(500ms);
+  for (int i = 0; i < 40; ++i) one->SayTo(*two), two->SayTo(*one);
+  Check(Within(3s, [&] { return one->HeardFrom(*two) == 40 && two->HeardFrom(*one) == 40; }) && !host->Heard(), "their words come through, and the host does not hear them");
+  for (int i = 0; i < 3000; ++i) one->SayTo(*two);
+  std::this_thread::sleep_for(1s);
+  Check(two->HeardFrom(*one) < 700, "a flood through the host is held back");
+  host->SayTo(*two);
+  Check(Within(5s, [&] { return two->HeardFrom(*host) == 1; }), "and the host's own words still come");
+}
+
+void TestNewHost() {
+  Party party;
+  const auto first = party.Come(Side::kHost, 1, Router::kOnePort);
+  const auto one = party.Come(Side::kGuest, 2, Router::kOnePort), two = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(15s, [&] { return one->DirectTo(*two) && two->DirectTo(*one) && one->HostIs(*first); }), "a host and two guests");
+  party.world.CutOff(Party::Here(1), true);
+  Check(Within(20s, [&] { return !one->Knows(*first) && !two->Knows(*first) && !first->Knows(*one); }) && one->Knows(*two), "the host is gone, the guests are still together");
+  (*one)->TakeTheRoom();
+  Check(Within(5s, [&] { return two->HostIs(*one) && (*one)->Hosting() && !(*two)->Hosting(); }), "one of them takes the room, the other knows");
+  const auto late = party.Come(Side::kGuest, 4, Router::kOnePort);
+  Check(Within(15s, [&] { return late->HostIs(*one) && late->Knows(*two) && two->Knows(*late); }), "a late friend comes in with the same code");
+}
+
+void TestOldHostComesBack() {
+  Party party;
+  const auto first = party.Come(Side::kHost, 1, Router::kOnePort), one = party.Come(Side::kGuest, 2, Router::kOnePort);
+  Check(Within(15s, [&] { return first->DirectTo(*one) && one->DirectTo(*first); }), "a host and a guest");
+  party.world.CutOff(Party::Here(1), true);
+  Check(Within(20s, [&] { return !one->Knows(*first) && !first->Knows(*one); }), "the line of the host is cut");
+  (*one)->TakeTheRoom();
+  party.world.CutOff(Party::Here(1), false);
+  Check(Within(20s, [&] { return first->HostIs(*one) && one->HostIs(*one) && first->DirectTo(*one) && !(*first)->Hosting(); }), "the old host comes back as a guest: one room, one host");
+  const auto again = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(20s, [&] { return again->HostIs(*one) && again->Knows(*first) && first->Knows(*again); }), "and the next friend meets them both");
+}
+
+void TestHostGoesForGood() {
+  Party party;
+  auto first = party.Come(Side::kHost, 1, Router::kOnePort);
+  const auto one = party.Come(Side::kGuest, 2, Router::kOnePort), two = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(15s, [&] { return one->DirectTo(*two) && two->DirectTo(*one) && one->HostIs(*first) && two->HostIs(*first); }), "a host and two guests, once more");
+  first.reset();
+  Check(Within(45s, [&] { return (*one)->Hosting() != (*two)->Hosting() && one->HostIs((*one)->Hosting() ? *one : *two) && two->HostIs((*one)->Hosting() ? *one : *two); }),
+        "the host goes for good: one of the guests, and only one, takes the room by itself");
+  const auto late = party.Come(Side::kGuest, 4, Router::kOnePort);
+  Check(Within(15s, [&] { return late->Knows(*one) && late->Knows(*two); }), "and a late friend still comes in with the same code");
+}
+
+void TestTwoTakeAtOnce() {
+  Party party;
+  auto first = party.Come(Side::kHost, 1, Router::kOnePort);
+  const auto one = party.Come(Side::kGuest, 2, Router::kOnePort), two = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(15s, [&] { return one->DirectTo(*two) && two->DirectTo(*one); }), "two guests linked to each other");
+  party.world.CutOff(Party::Here(1), true);
+  Check(Within(20s, [&] { return !one->Knows(*first) && !two->Knows(*first); }), "their host is off the line");
+  (*one)->TakeTheRoom(), (*two)->TakeTheRoom();
+  const auto one_host = [&] { return (*one)->Hosting() != (*two)->Hosting() && one->HostIs((*one)->Hosting() ? *one : *two) && two->HostIs((*one)->Hosting() ? *one : *two); };
+  Check(Within(8s, one_host), "both take the room in the same moment: within 8 s only one keeps it");
+  party.world.CutOff(Party::Here(1), false);
+  Check(Within(25s, [&] { return !(*first)->Hosting() && first->HostIs((*one)->Hosting() ? *one : *two) && first->Knows(*one) && first->Knows(*two); }) && one_host(),
+        "the old host comes back as a guest and not as a second host");
+}
+
+void TestTwoRoomsMeet() {
+  Party party;
+  auto first = party.Come(Side::kHost, 1, Router::kOnePort);
+  const auto one = party.Come(Side::kGuest, 2, Router::kOnePort), two = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(15s, [&] { return one->DirectTo(*two) && two->DirectTo(*one); }), "two guests linked again");
+  party.world.Cut(true);
+  first.reset();
+  Check(Within(60s, [&] { return (*one)->Hosting() && (*two)->Hosting(); }), "everybody is off the line: each of the two keeps a room of its own");
+  party.world.Cut(false);
+  Check(Within(35s, [&] { return (*one)->Hosting() != (*two)->Hosting() && one->Knows(*two) && two->Knows(*one); }), "the line is back: they are in one room with one host");
+}
+
+void TestGuestAway() {
+  Party party;
+  const auto host = party.Come(Side::kHost, 1, Router::kOnePort);
+  const auto one = party.Come(Side::kGuest, 2, Router::kOnePort), two = party.Come(Side::kGuest, 3, Router::kOnePort);
+  Check(Within(15s, [&] { return one->DirectTo(*two) && one->HostIs(*host) && two->HostIs(*host); }), "and once more");
+  party.world.CutOff(Party::Here(3), true);
+  Check(Within(50s, [&] { return (*two)->Hosting() && !host->Knows(*two); }), "a guest is away for so long that it keeps an empty room");
+  party.world.CutOff(Party::Here(3), false);
+  Check(Within(35s, [&] { return two->HostIs(*host) && two->Knows(*one) && host->Knows(*two) && (*host)->Hosting(); }), "back on the line, it joins those who stayed together");
 }
 
 class LongWait {
@@ -706,7 +858,8 @@ class LongWait {
   void Finish() {
     Within(85s - (Clock::now() - started_), [] { return false; });
     Check(broker_.Came() == 2 && broker_.Guests() == 2, "a host and a guest alone for 85 s stay in their rooms and do not come in twice");
-    Check(broker_.Published() >= 25 && broker_.Published() <= 35, "a guest who waits long speaks seldom");
+    const auto after = std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - started_).count() - 60;
+    Check(broker_.Published() >= 25 && broker_.Published() <= 33 + after / 15, "a guest who waits long speaks seldom");
   }
 
  private:
@@ -836,6 +989,14 @@ int main() {
   TestStrangePlaces();
   TestNobodyAnswers();
   TestTwoHomes();
+  TestFour();
+  TestThroughHost();
+  TestNewHost();
+  TestOldHostComesBack();
+  TestHostGoesForGood();
+  TestTwoTakeAtOnce();
+  TestTwoRoomsMeet();
+  TestGuestAway();
   TestTraffic();
   TestLostFriend();
   TestRouterPort();

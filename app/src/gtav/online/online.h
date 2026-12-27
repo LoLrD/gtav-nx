@@ -7,6 +7,7 @@
 namespace gtav::online {
 
 void Install();
+void ShowNetwork(bool shown);
 
 }  // namespace gtav::online
 

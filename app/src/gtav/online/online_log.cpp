@@ -29,6 +29,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 
+constexpr uint32_t kNewHostTask = At(0x11B2A50);
 constexpr uint32_t kCloudFileDone = At(0x100E358);
 constexpr uint32_t kSlots = At(0x1B71188);
 constexpr uint32_t kProfileStats = At(0x1978788);
@@ -176,6 +177,19 @@ constexpr std::array<PPCFunc*, kServiceCount> Names(std::index_sequence<I...>) {
   return {&ServiceName<I>...};
 }
 
+PPCFunc* g_new_host = nullptr;
+
+void NewHost(PPCContext& ctx, uint8_t* base) {
+  static std::string last;
+  const uint32_t task = ctx.r3.u32;
+  g_new_host(ctx, base);
+  std::string line = fmt::format("step {}, state {}, candidate {} of {}", int32_t(Word(base, task + 100)), Word(base, task + 104),
+                                 int32_t(Word(base, task + 1736)), Word(base, task + 1732));
+  if (line == last) return;
+  last = std::move(line);
+  REXLOG_INFO("[online] the game looks for a new host: {}", last);
+}
+
 PPCFunc* Replace(uint32_t address, PPCFunc* with) {
   auto* dispatcher = rex::system::kernel_state()->function_dispatcher();
   PPCFunc* const was = dispatcher->GetFunction(address);
@@ -210,6 +224,7 @@ void InstallLog() {
   static constexpr auto kNames = Names(std::make_index_sequence<kServiceCount>());
   for (size_t i = 0; i < kServiceCount; ++i) g_services[i] = Replace(At(kServices[i]), kNames[i]);
   g_cloud_file_done = Replace(kCloudFileDone, &CloudFileDone);
+  g_new_host = Replace(kNewHostTask, &NewHost);
   static constexpr auto kCalls = StatCalls(std::make_index_sequence<kStatCallCount>());
   for (size_t i = 0; i < kStatCallCount; ++i) g_stat_calls[i] = Replace(kStatCalls[i].address, kCalls[i]);
   static constexpr auto kWatches = Waits(std::make_index_sequence<kWaitCount>());

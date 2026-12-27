@@ -3,11 +3,13 @@
 #include "../gtav_cheats.h"
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
+#include "online_clock.h"
 #include "online_content.h"
 #include "online_journal.h"
 #include "online_log.h"
 #include "online_menu.h"
 #include "online_peer.h"
+#include "online_same_game.h"
 #include "online_saves.h"
 #include "online_stats.h"
 #include "online_test.h"
@@ -81,7 +83,7 @@ constexpr uint32_t kFrameCount = At(0x1DDDBEC);
 constexpr uint32_t kSigninChanged = 0x0000000A;
 
 struct State {
-  bool on = false;
+  bool on = false, seen = false, shown = false;
   uint32_t frame = 0;
   uint32_t out = 0;
   std::string logged;
@@ -137,18 +139,25 @@ void PutGlobal(uint8_t* base, uint32_t index, uint32_t value) {
   if (Word(base, at) != value) PutWord(base, at, value);
 }
 
+void SeeNetwork(bool seen) {
+  g.seen = seen;
+  REXCVAR_SET(net_offline_sockets, seen);
+  rex::system::xam::SetNetworkSeen(seen);
+  rex::system::kernel_state()->BroadcastNotification(kSigninChanged, 1);
+  REXLOG_INFO("[online] the game {} the network", seen ? "sees" : "no longer sees");
+}
+
 void Switch(uint8_t* base, bool on) {
   g.on = on;
   g.logged.clear();
   g.warning.clear();
-  REXCVAR_SET(net_offline_sockets, on);
   rex::system::xam::SetOnlinePlay(on);
-  rex::system::kernel_state()->BroadcastNotification(kSigninChanged, 1);
   PutGlobal(base, kSkipSaveMigration, on);
   PutGlobal(base, kContentFromDisk, on);
   REXLOG_INFO("[online] {}", on ? "on" : "off");
-  if (on) gtav::online::StartJournal();
-  else gtav::online::EndJournal();
+  if (on) return gtav::online::StartJournal();
+  gtav::online::ReleaseClock(base);
+  gtav::online::EndJournal();
 }
 
 void ReadProfileStats(PPCContext& ctx, uint8_t* base) {
@@ -167,7 +176,7 @@ void ReadProfileStats(PPCContext& ctx, uint8_t* base) {
   REXLOG_INFO("[online] profile stats: read, all of them marked as the server's");
 }
 
-void HoldFlags(PPCContext& ctx, uint8_t* base) {
+void HoldNetwork(uint8_t* base) {
   const uint32_t gamer = Word(base, kGamerIndex);
   if (gamer >= 4 || !*Host(base, kSignedOnline)) return;
   PutByte(base, kTicketValid + gamer, 1);
@@ -177,6 +186,10 @@ void HoldFlags(PPCContext& ctx, uint8_t* base) {
   }
   if (const uint32_t scripts = Word(base, kCloudScripts)) PutByte(base, scripts + kCloudScriptsLoaded, 1);
   if (!*Host(base, kStore + kStoreFetching)) PutByte(base, kStore + kStoreFinished, 1);
+}
+
+void HoldFlags(PPCContext& ctx, uint8_t* base) {
+  if (Word(base, kGamerIndex) >= 4 || !*Host(base, kSignedOnline)) return;
   ReadProfileStats(ctx, base);
   PutGlobal(base, kSkipSaveMigration, 1);
   PutGlobal(base, kContentFromDisk, 1);
@@ -242,16 +255,21 @@ void Tick(PPCContext& ctx, uint8_t* base) {
     if (frame == g.frame) return;
     g.frame = frame;
   }
-  const bool want = REXCVAR_GET(gtav_online);
+  const bool want = REXCVAR_GET(gtav_online), seen = want || g.shown;
+  if (seen && !g.seen) SeeNetwork(true);
   if (want != g.on) Switch(base, want);
+  if (!seen && g.seen) SeeNetwork(false);
   inside = true;
   gtav::online::TickMenu(ctx, base, g.facts);
+  if (g.seen) HoldNetwork(base);
   if (!g.on) {
     g.facts = {};
     inside = false;
     return;
   }
   HoldFlags(ctx, base);
+  gtav::online::KeepSameGame(ctx, base);
+  g.facts.story ? gtav::online::ReleaseClock(base) : gtav::online::HoldClock(base);
   gtav::online::LogSlots(base);
   gtav::online::TakePress(base);
   gtav::online::TakeCar(ctx, base);
@@ -261,6 +279,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   if (const auto now = Clock::now(); now >= g.next_check) {
     g.next_check = now + std::chrono::milliseconds(500);
     LogState(ctx, base);
+    gtav::online::CompareGames(base);
     KeepIntroDone(ctx, base);
     OfferToSkipIntro(ctx, base);
     gtav::online::LeaveCode();
@@ -275,17 +294,17 @@ void PlayerPedId(PPCContext& ctx, uint8_t* base) {
 }
 
 void PoliciesUpToDate(PPCContext& ctx, uint8_t* base) {
-  if (g.on) return Answer(ctx, base, 1);
+  if (g.seen) return Answer(ctx, base, 1);
   g.policies(ctx, base);
 }
 
 void CloudDataCorrect(PPCContext& ctx, uint8_t* base) {
-  if (g.on) return Answer(ctx, base, 1);
+  if (g.seen) return Answer(ctx, base, 1);
   g.cloud_data(ctx, base);
 }
 
 void CloudRequestsFinished(PPCContext& ctx, uint8_t* base) {
-  if (!g.on) return g.cloud_requests(ctx, base);
+  if (!g.seen) return g.cloud_requests(ctx, base);
   const uint32_t timed_out = Word(base, Word(base, ctx.r3.u32 + 8));
   PutWord(base, timed_out, 0);
   Answer(ctx, base, 1);
@@ -323,6 +342,8 @@ PPCFunc* Replace(uint32_t address, PPCFunc* with) {
 namespace gtav::online {
 
 bool Active() { return g.on; }
+
+void ShowNetwork(bool shown) { g.shown = shown; }
 
 void Install() {
   g.can_access = Replace(kCanAccess, nullptr);
