@@ -1,7 +1,5 @@
 #pragma once
 
-#include "../../game_menu.h"
-
 #include <rex/ppc.h>
 
 #include <cstdint>
@@ -20,8 +18,6 @@ struct Facts {
   uint32_t players = 0;
 };
 
-blur::GameMenuRowsHook MenuRows(blur::GameMenuRowsHook rows);
-blur::GameMenuCommandHook MenuCommand(blur::GameMenuCommandHook command);
 void InstallMenu();
 void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts);
 
