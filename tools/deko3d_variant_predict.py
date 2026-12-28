@@ -110,11 +110,6 @@ NO_PIXEL_SHADER = {-1: 0, -2: 0, -3: 1, NO_CLIP: 0}
 EMPTY_SLOT = (0, 0, 0, 0, 0, 0, None, None, None, 0, 0, 0)
 
 
-def twins(spec):
-    bare = {k: v for k, v in spec.items() if k in BARE}
-    return spec, bare, {k: v for k, v in spec.items() if k != NO_CLIP}, {k: v for k, v in bare.items() if k != NO_CLIP}
-
-
 def is_full(spec):
     """A record with its draw's spec words (not a bare key)."""
     return any(k == 926 or k >= 930 for k in spec if k >= 0 and k not in (929,))
@@ -307,6 +302,8 @@ class Predictor:
                 ins[ps] = (dvc.location_mask(self.glsl('ps', ps), dvc.LOC_IN_RE), spec)
         out = []
         for v in self.all_vs:
+            if v not in seen_vs and v in self.sample_vs:
+                continue  # (drawn only without a pixel shader's words: its records are the sample's)
             text = self.glsl('vs', v)
             outs, zero = dvc.location_mask(text, dvc.LOC_OUT_RE), dvc.vs_zero_mask(text)
             group = collections.defaultdict(list)
@@ -333,28 +330,17 @@ class Predictor:
         best = {}
 
         def add(vs, ps, spec, sc):
-            for s in twins(spec):
+            for s in (spec, {k: v for k, v in spec.items() if k in BARE}):
                 key = (vs, ps, tuple(sorted(s.items())))
                 if key not in self.sample and sc > best.get(key, -1.0):
                     best[key] = sc
-        dissolving = {state_key(spec) for recs in self.seen.values() for _, spec in recs if spec.get(DISSOLVE) in DISSOLVES}
-
-        def add_dissolves(vs, ps, spec, sc):
-            if state_key(spec) in dissolving:
-                for mask in (UNDISSOLVED,) + DISSOLVES:
-                    add(vs, ps, {**spec, DISSOLVE: mask}, sc)
-
-        for ps, recs in sorted(self.seen.items()):
-            for vs, spec in recs:
-                add_dissolves(vs, ps, spec, 1.0)
         for ps in self.candidates():
             if ps in self.seen and not extra_for_seen:
                 continue
             for vs, spec, sc in self.predict_shader(ps):
                 add(vs, ps, spec, sc)
-                add_dissolves(vs, ps, spec, sc)
         known = [((vs, ps), dict(items)) for vs, ps, items in sorted(self.sample)]
-        known += [((vs, ps), dict(items)) for (vs, ps, items), sc in best.items() if sc >= min_score]
+        known += [((vs, ps), dict(items)) for (vs, ps, items), sc in best.items() if sc >= max(min_score, 0.1)]
         for (vs, ps), spec, sc in self.predict_vertex_shaders(known, self.vs_groups):
             add(vs, ps, spec, sc)
         return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in sorted(best.items(), key=lambda x: -x[1])
@@ -532,7 +518,7 @@ def main():
     ap.add_argument('--neighbours', type=int, default=10)
     ap.add_argument('--min-score', type=float, default=0.0,
                     help='records scored under this left out (0: every one; each line has its score)')
-    ap.add_argument('--vs-pairings', type=int, default=1000,
+    ap.add_argument('--vs-pairings', type=int, default=24,
                     help='pixel input sets a vertex shader no sample record has is paired with')
     ap.add_argument('--passes', default=None,
                     help="the passes of the game's effect files (tools/gtav_effect_passes.cpp): real pairs and states")
@@ -550,10 +536,13 @@ def main():
     pipes = []
     for path in a.sample:
         pipes += dvc.read_list(path, False, (), primary_only=True)
-    p = Predictor(read_table(a.table), a.glsl, a.neighbours, vs_groups=a.vs_pairings,
-                  passes=read_passes(a.passes) if a.passes else ())
+    p = Predictor(read_table(a.table), a.glsl, a.neighbours, vs_groups=a.vs_pairings)
     p.fit(pipes)
-    pred = p.predict_passes() if a.passes else p.predict(not a.no_extra_for_seen, a.min_score)
+    pred = p.predict(not a.no_extra_for_seen, a.min_score)
+    if a.passes:
+        real = Predictor(p.table, a.glsl, a.neighbours, passes=read_passes(a.passes))
+        real.fit(pipes)
+        pred += real.predict_passes()
     if a.bool_swaps or group:
         extra = p.predict_bools(pipes, pred, a.bool_swaps, group)
         print(f'deko3d_variant_predict: {len(extra)} pipelines with other boolean constants (score 0.01)')

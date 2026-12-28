@@ -1197,6 +1197,8 @@ def main():
             if at in predicted_at or a.shipped_only:
                 # config_specs' first, the shipped configuration's, and its FXAA copy (the others are A/B halves)
                 sspecs = [s for s in sspecs if {**s, 930: 0} == {**sspecs[0], 930: 0}]
+            if prefix == 'vs' and spec.get(FLAG_GS, 0) & 1:
+                sspecs += [{k: v for k, v in s.items() if k != 905} for s in sspecs]
             if a.generic:
                 # port 253 (rr6-nx, 2026-11-22, its synced build's console run cache1): with --generic, each pipeline's
                 # own generic variant too: its constants without the ones plume drops for it (genericDrops), what the
