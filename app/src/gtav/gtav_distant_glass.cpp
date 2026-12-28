@@ -6,6 +6,7 @@
 #include <rex/cvar.h>
 #include <rex/hook.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -15,6 +16,11 @@ REXCVAR_DEFINE_BOOL(gtav_distant_glass_no_depth, false, "GTAV",
                     "little in front of the real windows and are drawn first, so the reflections of a whole facade "
                     "vanished in one frame and came back later. Uses the game's own state for glass without depth. "
                     "Nothing changes for a model that is not fading and in a cutscene. false: as in the game");
+
+REXCVAR_DEFINE_BOOL(gtav_distant_glass_fades_out, true, "GTAV",
+                    "The panes of a distant model are gone by the time the game stops drawing the model. It stops at a fifth of "
+                    "the fade: its walls are behind the near model by then, but a pane over an empty window vanished in one "
+                    "frame. Nothing changes for a model that is not fading and in a cutscene. false: as in the game");
 
 REX_EXTERN(__imp__sub_82737728);
 REX_EXTERN(__imp__sub_832B9230);
@@ -29,7 +35,7 @@ constexpr uint32_t kContentsEntities = 8, kContentsCount = 12;
 constexpr uint32_t kArchetype = 16, kLevelFlags = 59, kLevelShift = 5, kModelIndex = 78;
 constexpr uint32_t kNear = 0, kNearWithoutDistant = 5;
 constexpr uint32_t kDrawPool = 0x83E38D38u, kDrawSize = 48, kCommandDraw = 4;
-constexpr uint32_t kDrawModelIndex = 36, kDrawAlpha = 38, kOpaque = 255;
+constexpr uint32_t kDrawModelIndex = 36, kDrawAlpha = 38, kOpaque = 255, kNotDrawnFrom = 50;
 constexpr uint32_t kBucket = 0x83E38D58u, kGlassBucket = 1;
 constexpr uint32_t kListOfThread = 344, kListKind = 8, kListWithoutStates = 12;
 constexpr uint32_t kDepthWritten = 0x83B76760u, kDepthNotWritten = 0x83B76764u, kStencilRef = 0x83B767ACu;
@@ -53,11 +59,18 @@ uint32_t DrawOfCommand(PPCContext& ctx, uint8_t* base) {
   return ctx.r3.u32;
 }
 
-bool FadingDistantGlass(PPCContext& ctx, uint8_t* base) {
-  if (Load32(base, kBucket) != kGlassBucket || !REXCVAR_GET(gtav_distant_glass_no_depth)) return false;
+uint32_t FadingDistantGlass(PPCContext& ctx, uint8_t* base) {
+  if (Load32(base, kBucket) != kGlassBucket) return 0;
+  if (!REXCVAR_GET(gtav_distant_glass_no_depth) && !REXCVAR_GET(gtav_distant_glass_fades_out)) return 0;
   const uint32_t draw = DrawOfCommand(ctx, base);
-  return base[draw + kDrawAlpha] < kOpaque && Distant(Load16(base, draw + kDrawModelIndex)) &&
-         ListSetsStates(ctx, base) && !CutscenePlaying(base);
+  const bool fading = base[draw + kDrawAlpha] < kOpaque && Distant(Load16(base, draw + kDrawModelIndex)) &&
+                      ListSetsStates(ctx, base) && !CutscenePlaying(base);
+  return fading ? draw : 0;
+}
+
+uint8_t FadedOut(uint8_t alpha) {
+  const uint32_t left = std::max<uint32_t>(alpha, kNotDrawnFrom) - kNotDrawnFrom, whole = kOpaque - kNotDrawnFrom;
+  return uint8_t(kOpaque * left * left / (whole * whole));
 }
 
 void BindDepthState(PPCContext& ctx, uint8_t* base, uint32_t state) {
@@ -87,9 +100,19 @@ void NoteDistantModels(const uint8_t* base, uint32_t contents) {
 
 REX_HOOK_RAW(sub_82737728) {
   const auto command = ctx.r3;
-  const bool fading = gtav::FadingDistantGlass(ctx, base);
-  if (fading) gtav::BindDepthState(ctx, base, gtav::kDepthNotWritten);
+  const uint32_t draw = gtav::FadingDistantGlass(ctx, base);
+  if (!draw) {
+    ctx.r3 = command;
+    __imp__sub_82737728(ctx, base);
+    return;
+  }
+  uint8_t& alpha = base[draw + gtav::kDrawAlpha];
+  const uint8_t given = alpha;
+  const bool no_depth = REXCVAR_GET(gtav_distant_glass_no_depth);
+  if (no_depth) gtav::BindDepthState(ctx, base, gtav::kDepthNotWritten);
+  if (REXCVAR_GET(gtav_distant_glass_fades_out)) alpha = gtav::FadedOut(given);
   ctx.r3 = command;
   __imp__sub_82737728(ctx, base);
-  if (fading) gtav::BindDepthState(ctx, base, gtav::kDepthWritten);
+  alpha = given;
+  if (no_depth) gtav::BindDepthState(ctx, base, gtav::kDepthWritten);
 }
