@@ -73,6 +73,13 @@ REXCVAR_DEFINE_STRING(renut_resolution, "720p", "Nuts&Bolts/Graphics",
                       "Internal render resolution, by its height: 480p, 720p (the game's own), "
                       "1080p, 1440p or 4K (2160 lines). Applies from the next frame.")
     .allowed({"480p", "720p", "1080p", "1440p", "4K"});
+REXCVAR_DEFINE_BOOL(gtav_renut_depth_by_colour_pitch, true, "GTAV/Renut",
+                    "A depth surface wider than the colour target drawn with it is read with the colour's pitch, as the "
+                    "console's one pitch register has it: the draw gets the depth target of that width at the same EDRAM "
+                    "base when that one was written last. GTA V draws the people in menu windows (the online "
+                    "character's relatives) into the shadow map's depth and tests their stencil through the scene's: "
+                    "each person painted the whole window black, over the one drawn before, with holes in the skin. "
+                    "false: the surface the game bound");
 REXCVAR_DEFINE_BOOL(gtav_renut_mac_432, false, "GTAV/Renut",
                     "PC back ends (Vulkan on the Mac): renut_resolution 480p draws at 3/5 of the game's size, 768x432, "
                     "the Switch's 432 lines, so the Mac shows what the console's scale does to the picture (the "
@@ -2514,6 +2521,19 @@ HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_
     cmd->discardTexture(depth->texture.get());
   }
   return depth;
+}
+
+HostSurface *DepthOfColourPitchLocked(HostSurface *depth, const HostSurface &colour) {
+  constexpr uint64_t kEdramBase = 0xFFF;
+  if (!depth->in_table || !REXCVAR_GET(gtav_renut_depth_by_colour_pitch))
+    return depth;
+  HostSurface *last = depth;
+  for (const auto &[key, target] : g_targets)
+    if (target && target->depth && target->texture && target->width == colour.width && target->height >= colour.height &&
+        target->samples == depth->samples && (key & kEdramBase) == (depth->table_key & kEdramBase) &&
+        target->write_seq > last->write_seq)
+      last = target.get();
+  return last;
 }
 
 uint64_t g_surface_write_seq = 0;  // sasrt-nx (2026-10-20)
