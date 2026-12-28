@@ -39,6 +39,12 @@ uint64_t GameFrames();
 // after it was submitted).
 void OnGpuFrame(double ms);
 
+struct GpuTotal {
+  double ms = 0.0;
+  uint64_t frames = 0;
+};
+GpuTotal GpuSoFar();
+
 // Called by the render thread at the end of each frame's work.
 void OnRenderThreadFrame(double busy_ms);
 

@@ -95,6 +95,9 @@ REXCVAR_DEFINE_INT32(blur_audout_fail_inject, 0, "Blur/Debug",
     .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+extern "C" void RexAppAudioQueued(size_t frames);
+extern "C" __attribute__((weak)) void RexAppAudioQueued(size_t) {}
+
 namespace rex::audio::nx {
 
 namespace {
@@ -104,6 +107,7 @@ namespace {
 // to be safe on the shared cores; three buffers cap the latency at ~64 ms.
 constexpr uint32_t kFramesPerBuffer = 4;
 constexpr uint32_t kBufferCount = 3;
+constexpr unsigned kBlocksLeft = 63, kBlocksLeftMost = 7;
 constexpr uint32_t kBufferSamples = kFramesPerBuffer * SwitchAudioDriver::kChannelSamples;
 constexpr uint32_t kBufferBytes = kBufferSamples * 2 * sizeof(s16);
 // audout wants page-aligned sample memory.
@@ -476,6 +480,11 @@ static void NoteGuestGap(bool& last_frame_sounding, uint32_t& gap_frames, const 
   }
 }
 
+[[gnu::noinline]] static void CountBlocksLeft(const std::vector<SwitchAudioDriver*>& drivers) noexcept {
+  for (SwitchAudioDriver* driver : drivers)
+    RexSwitchPerfAdd(kBlocksLeft + static_cast<unsigned>(std::min<size_t>(driver->QueuedFrames(), kBlocksLeftMost)), 1);
+}
+
 void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
   Output& output = *output_;
   auto* log = output.buffer_log.get();  // port 953
@@ -518,6 +527,7 @@ void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
       }
       if (track_gaps) NoteGuestGap(output.last_frame_sounding, output.gap_frames, out, frame_missing || drivers_.empty());
     }
+    CountBlocksLeft(drivers_);
   }
   s16* samples = output.samples[buffer_index];
   bool pcm_nonzero = false;
@@ -618,6 +628,7 @@ void SwitchAudioSystem::PumpTick() {
     // blur-nx (2026-11-13, M-43): a tick asks for frames_per_tick frames (two every 10.7 ms with
     // audio_switch_pump_pairs), each with the one-frame rule below; those asked this tick are not queued yet.
     const size_t queued_at_tick = driver->QueuedFrames();
+    RexAppAudioQueued(queued_at_tick);
     for (uint32_t k = 0; k < output_->frames_per_tick; ++k) {
       const size_t queued = queued_at_tick + k;
       if (queued <= output_->frames_in_queue) {

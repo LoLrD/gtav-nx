@@ -1,6 +1,7 @@
 #include "gtav_frame_log.h"
 
 #include "gtav_guest.h"
+#include "renut_engine/perf/frame_stats.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -175,8 +176,10 @@ uint32_t ActiveBodies() {
 
 }  // namespace gtav
 
-extern "C" void RexAppFrameCounters(uint32_t out[4]) {
+extern "C" void RexAppFrameCounters(uint32_t out[5]) {
   static uint64_t slots_before = 0, contexts_before = 0, ns_before = 0;
+  static double gpu_before = 0.0;
+  const double gpu = renut::frame_stats::GpuSoFar().ms;
   const uint64_t slots = gtav::g_sound_slots.load(std::memory_order_relaxed);
   uint64_t contexts = 0, ns = 0;
   rex::audio::ReadXmaKicks(contexts, ns);
@@ -187,4 +190,6 @@ extern "C" void RexAppFrameCounters(uint32_t out[4]) {
   contexts_before = contexts;
   ns_before = ns;
   out[3] = gtav::ActiveBodies();
+  out[4] = uint32_t((gpu - gpu_before) * 1000.0);
+  gpu_before = gpu;
 }

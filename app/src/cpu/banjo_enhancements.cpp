@@ -232,8 +232,8 @@ REXCVAR_DEFINE_INT32(switch_profile_stacks_ms, 1, "Banjo/Enhancements",
                      "Switch: the SDK sampler's interval in milliseconds (1-100; each sample pauses one game thread)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(switch_profile_stacks_thread, "", "Banjo/Enhancements",
-                      "Switch: the SDK sampler takes every sample from the threads whose name starts with this (\"Main\"); "
-                      "empty: from all in turn. A diagnostic")
+                      "Switch: the SDK sampler takes every sample from the threads whose name starts with this (\"Main\"), or with one of "
+                      "these, by commas (\"Main,renut render\"); empty: from all in turn. A diagnostic")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(switch_profile_preemption, false, "Banjo/Enhancements",
                     "Switch: with switch_profile_stacks_thread, rex_profile.log also gets the time taken from the sampled thread "

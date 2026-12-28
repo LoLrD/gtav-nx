@@ -9,6 +9,7 @@
 #include "native/nfsmw_nativo_captura.h"
 #include "online/online.h"
 #include "renut_engine/gpu/backend/captures_archive.h"
+#include "renut_engine/perf/frame_stats.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -47,6 +48,9 @@ NX_NORETURN void __libnx_exit(int rc);
 void RexSwitchPerfStopReports(void);
 }
 #endif
+
+extern "C" unsigned long long RexSwitchPerfRead(unsigned id);
+extern "C" void RexSwitchThreadTimes(void (*take)(void* to, unsigned long long thread, const char* name, double ms), void* to);
 
 REX_EXTERN(__imp__sub_82CE9CA8);
 REX_EXTERN(__imp__sub_82CE3F60);
@@ -306,6 +310,28 @@ std::string TakeDebugCommand(std::chrono::steady_clock::time_point now) {
   std::getline(std::ifstream(path), line);
   std::filesystem::remove(path, ec);
   return line;
+}
+
+constexpr unsigned kSoundMissing = 25, kSoundLeft = 63, kSoundLeftKinds = 8;
+
+struct ThreadTime {
+  unsigned long long thread;
+  std::string name;
+  double ms;
+};
+
+void LogThreadTimes() {
+  std::vector<ThreadTime> times;
+  RexSwitchThreadTimes(
+      [](void* to, unsigned long long thread, const char* name, double ms) {
+        static_cast<std::vector<ThreadTime>*>(to)->push_back({thread, name, ms});
+      },
+      &times);
+  const auto main = std::find_if(times.begin(), times.end(), [](const ThreadTime& t) { return t.name.starts_with("Main XThread"); });
+  std::string line;
+  for (const ThreadTime& t : times)
+    line += fmt::format(" {}={:.3f}", int64_t(t.thread) - (main == times.end() ? 0 : int64_t(main->thread)), t.ms);
+  REXLOG_INFO("[controls] cpu{}", line);
 }
 
 std::string BenchStep(PPCContext& ctx, uint8_t* base, std::chrono::steady_clock::time_point now) {
@@ -698,6 +724,14 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     });
   } else if (cmd == "stacks") {
     LogScriptStacks(base);
+  } else if (cmd == "gpu") {
+    const auto gpu = renut::frame_stats::GpuSoFar();
+    std::string left;
+    for (unsigned i = 0; i < kSoundLeftKinds; ++i) left += fmt::format(" {}", RexSwitchPerfRead(kSoundLeft + i));
+    REXLOG_INFO("[controls] gpu {:.3f} ms in {} frames, sound missing {} times, blocks of it left ready 0 to 7:{}", gpu.ms, gpu.frames,
+                RexSwitchPerfRead(kSoundMissing), left);
+  } else if (cmd == "cpu") {
+    LogThreadTimes();
   } else if (cmd == "words") {
     std::string at;
     in >> at;

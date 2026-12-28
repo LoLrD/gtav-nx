@@ -30,7 +30,7 @@ for line in open(os.path.join(a.run, "rex_frames.log"), errors="replace"):
             row["all cores idle"] = sum(idle)
             row["the system and threads not listed"] = 4 * frame - sum(threads) - sum(idle)
         row["taken from main"] = taken[0]
-        row.update(zip(("sounds", "xma contexts", "xma us", "bodies"), app))
+        row.update(zip(("sounds", "xma contexts", "xma us", "bodies", "GPU us"), app))
         rows.append((head[0], frame, row))
 rows = sorted({r[0]: r for r in rows}.values(), key=lambda r: r[0])
 if not rows:
@@ -58,8 +58,8 @@ for place in range(a.top):
     now = mean(part)
     print(f"\n== slow second {place + 1}: {len(part)} frames of {length:.1f} ms, {(part[-1][0] - rows[0][0]) / 1000:.1f} s after the first frame in the log")
     print(f"   {'':<44}{'here':>8}{'calm':>8}{'more':>8}")
-    for k in sorted(now, key=lambda k: -abs(now[k] - base.get(k, 0.0)) / (1000 if k == "xma us" else 1)):
+    for k in sorted(now, key=lambda k: -abs(now[k] - base.get(k, 0.0)) / (1000 if k.endswith(" us") else 1)):
         more = now[k] - base.get(k, 0.0)
-        if abs(more) >= a.least * (1000 if k == "xma us" else 1):
+        if abs(more) >= a.least * (1000 if k.endswith(" us") else 1):
             print(f"   {k:<44}{now[k]:8.2f}{base.get(k, 0.0):8.2f}{more:+8.2f}")
     left = [r for r in left if abs(r[0] - part[len(part) // 2][0]) > 1500]

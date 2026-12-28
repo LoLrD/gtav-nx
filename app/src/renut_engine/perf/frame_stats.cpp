@@ -151,6 +151,7 @@ struct State {
   double window_worst = 0.0;
   double gpu_sum = 0.0, render_sum = 0.0, wait_sum = 0.0;
   int gpu_n = 0, render_n = 0;
+  GpuTotal gpu_total;
   // blur-nx (2026-11-13, #37's census): by source (OnGameThreadWait), since the last WaitReport. 2026-11-18: a fourth,
   // the frame limiter's sleep (profiler.cpp's RecordLimiterWait), which had been counted as a fence.
   double source_ms[5] = {};
@@ -283,8 +284,16 @@ void OnGpuFrame(double ms) {
   std::lock_guard lock(s.mutex);
   s.gpu_sum += ms;
   ++s.gpu_n;
+  s.gpu_total.ms += ms;
+  ++s.gpu_total.frames;
   s.gpu.Add(ms);  // blur-nx (2026-11-18, the frame pacing)
   s.frame_gpu = std::max(s.frame_gpu, ms);
+}
+
+GpuTotal GpuSoFar() {
+  State& s = S();
+  std::lock_guard lock(s.mutex);
+  return s.gpu_total;
 }
 
 void OnRenderThreadFrame(double busy_ms) {
