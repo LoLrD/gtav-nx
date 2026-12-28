@@ -61,6 +61,51 @@ def _fnv_lib():
 _FNV = None
 
 
+def console_check(path, made, folder, glsl_of, host):
+    sizes = {stem: len(text.encode('utf-8')) for stem, (_, text) in host.items()}
+    for name in os.listdir(folder):
+        if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}\.glsl', name):
+            sizes[name[:-5]] = os.path.getsize(os.path.join(folder, name))
+    hashes = {}
+
+    def text_of(name):
+        if name in host:
+            return host[name][1]
+        got = glsl_of(name[:2], name[3:]) if name in sizes else None
+        return got[0] if got else None
+
+    def based_on(size, want):
+        for name in (n for n, length in sizes.items() if length == size):
+            if name not in hashes:
+                hashes[name] = fnv1a64(text_of(name).encode('utf-8'))
+            if hashes[name] == want:
+                yield name
+
+    asked, unknown, absent = 0, [], []
+    for line in open(path, encoding='utf-8', errors='replace'):
+        line = line.rstrip('\n')
+        logged, listed = CONSOLE_VARIANT_RE.search(line), LISTED_VARIANT_RE.fullmatch(line)
+        if logged:
+            found, tail = based_on(int(logged.group(1)), int(logged.group(2), 16)), logged.group(3)
+        elif listed:
+            found, tail = listed.group(1).split(), listed.group(2)
+        else:
+            continue
+        asked += 1
+        texts = {text for text in map(text_of, found) if text}
+        keys = {fnv1a64(variant_text(text, variant_defines(spec_defaults(text), listed_spec(tail))).encode('utf-8'))
+                for text in texts}
+        if not keys:
+            unknown.append(line)
+        elif not keys & made.keys():
+            absent.append(line)
+    print(f'deko3d_variant_cache: {path}: {asked} variants a console compiled, {asked - len(absent) - len(unknown)} of '
+          f'them in this set, {len(absent)} not predicted, {len(unknown)} of shaders this package has not')
+    for kind, lines in (('not predicted', absent), ('no such shader', unknown)):
+        for line in lines:
+            print(f'  {kind}: {line}')
+
+
 def fnv1a64(data):
     global _FNV
     if _FNV is None:
@@ -103,11 +148,12 @@ def variant_text(glsl, defines):
     return glsl[:nl + 1] + defines + glsl[nl + 1:]
 
 
-RECIPE_RE = re.compile(r'(\w+(?: \w+)*): (.*)')
+LISTED_VARIANT_RE = re.compile(r'(\w+(?: \w+)*): (.*)')
+CONSOLE_VARIANT_RE = re.compile(r'run-time variant \(stage \d+, \d+ bytes, base (\d+) bytes ([0-9a-f]{16})\): (.*)$')
 UAM_STAGES = {0: 'vert', 3: 'geom', 4: 'frag', 5: 'comp'}
 
 
-def recipe_spec(tail):
+def listed_spec(tail):
     spec, last = {}, -1
     for item in [x.strip() for x in tail.split(';') if x.strip()]:
         parts = item.split()
@@ -286,6 +332,7 @@ OFF_STENCIL_REF_MASK = 80  # 2026-10-20: ref, read mask, write mask (bits 16-23)
 # Pseudo constants in a pipeline's spec (never a shader's id): a tessellated draw's, one with a geometry shader, and
 # (2026-10-19) whether the draw writes depth or stencil (depth_writes below).
 FLAG_TESS, FLAG_GS, FLAG_DEPTH_WRITES = -1, -2, -3
+NO_CLIP = 929
 
 
 def depth_writes(dc, stencil_ref_mask=None):
@@ -342,11 +389,11 @@ def stage_spec(prefix, spec, vs_text, ps_text, ps_present=True):
     """The constants one stage of a list pipeline gets, as render/pipeline.cpp and plume_deko3d give them (2026-10-18,
     docs/deko3d-shader-optimisations.md): 904 = 1 unless the pipeline is a tessellated draw's (banjo_deko3d_tess_spec);
     the vertex shader's 905, the locations its pixel shader reads of the ones it writes, when that is not all of them
-    (none without a pixel shader; left out with a geometry shader, which reads them all)."""
+    (none without a pixel shader; left out with the point sprites' geometry shader, which reads them all)."""
     out = {k: v for k, v in spec.items() if k >= 0}
     if not spec.get(FLAG_TESS, 0):
         out[904] = 1
-    if (prefix == 'vs' and not spec.get(FLAG_GS, 0) and vs_text is not None and
+    if (prefix == 'vs' and not spec.get(FLAG_GS, 0) & 2 and vs_text is not None and
             'SPIRV_CROSS_CONSTANT_ID_905' in vs_text and (ps_text is not None or not ps_present)):
         outs = location_mask(vs_text, LOC_OUT_RE)
         mask = (location_mask(ps_text, LOC_IN_RE) if ps_text is not None else 0) & outs
@@ -369,6 +416,16 @@ def stage_spec(prefix, spec, vs_text, ps_text, ps_present=True):
             'SPIRV_CROSS_CONSTANT_ID_914' in vs_text):
         out[914] = 1
     return out
+
+
+def geometry_variant(spec, ps_text, host):
+    if not spec.get(FLAG_GS, 0) or not host:
+        return None
+    name = ('rectangle_list' if spec[FLAG_GS] & 1 else 'point_sprite') + ('_noclip_gs' if NO_CLIP in spec else '_gs')
+    stage, text = host[name]
+    outs = location_mask(text, LOC_OUT_RE)
+    mask = (location_mask(ps_text, LOC_IN_RE) if ps_text else 0) & outs
+    return name, stage, text, {905: mask} if mask != outs else {}
 
 
 def generic_drops(cid):
@@ -516,7 +573,7 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS, primary_only=False):
         sample_mask = struct.unpack_from('<I', data, at + OFF_SAMPLE_MASK)[0] if version >= 10 else 0
         alpha_to_mask = struct.unpack_from('<I', data, at + OFF_ALPHA_TO_MASK)[0] if version >= 10 else 0
         at += size
-        tail = {FLAG_TESS: per_instance, FLAG_GS: rect_list | point_sprite,
+        tail = {FLAG_TESS: per_instance, FLAG_GS: bool(rect_list) | bool(point_sprite) << 1,
                 FLAG_DEPTH_WRITES: depth_writes(depth_control, stencil_ref_mask)}
         if blend_skip and blend_skip_on:
             tail[900] = blend_skip
@@ -942,13 +999,9 @@ def main():
     ap.add_argument('--sasrt-guess', action='store_true',
                     help='sasrt-nx (2026-11-08): each listed pipeline also with the third round\'s guessable key words '
                          '(constant 932 = 5, the register cap of the listed pixel shaders): lists made before them')
-    ap.add_argument('--recipes', default=None,
-                    help="run-time variants to make, a line each: '<shader> [<shader> ...]: <id> <value>u;...' (a vs_/ps_ "
-                         "GLSL file's name or a --host-shaders stem), or a console's run-time variant line, which the "
-                         "file is then rewritten to name by the shaders whose text is its base; a line no shader has is "
-                         "kept as it is")
     ap.add_argument('--host-shaders', default=None,
-                    help="the Mac build's deko3d host shader headers (renut_gpu/host_shaders): recipes of a host shader")
+                    help="the Mac build's deko3d host shader headers (renut_gpu/host_shaders): the geometry "
+                         "shaders the pipelines' rectangle lists and point sprites are drawn with")
     ap.add_argument('--checkpoint', action='store_true',
                     help='write what is compiled so far into --out every two minutes: an interrupted run goes on with --merge')
     ap.add_argument('--prune', action='store_true',
@@ -974,8 +1027,9 @@ def main():
     ap.add_argument('--drop', default='',
                     help="pgr3-nx (2026-12-03): constant ids taken out of every pipeline's variants ('1350-1355,1404'): "
                          "features the lists were recorded with that the shipped settings now leave off")
-    ap.add_argument('--runtime-log', action='append', default=[],
-                    help="a console's renut log: the run-time variants it names (base size and hash) are added")
+    ap.add_argument('--console-check', action='append', default=[],
+                    help="variants a console compiled in play (its renut log, or lines '<shader> [<shader> ...]: <id> "
+                         "<value>u;...'): prints how many of them this set has and each one it has not. Nothing is added")
     a = ap.parse_args()
     global ROUND_GUESS, NO_HALVES, BATCH_OFF
     ROUND_GUESS = a.round_guess
@@ -1117,9 +1171,8 @@ def main():
         dropped = sum(1 for _, sp in pipelines if ids & sp.keys())
         pipelines = [(h, {k: v for k, v in sp.items() if k not in ids}) for h, sp in pipelines]
         print(f'deko3d_variant_cache: --drop {a.drop}: {dropped} of {len(pipelines)} pipelines had one of them')
-    # banjo-nx (2026-11-22): --runtime-log alone is enough (a small cache of a level's misses, appended to the card's).
-    if not pipelines and not a.generic and not a.runtime_log and not a.recipes:
-        sys.exit('deko3d_variant_cache: no pipelines (--list, --variants, --runtime-log or --recipes)')
+    if not pipelines and not a.generic:
+        sys.exit('deko3d_variant_cache: no pipelines (--list, --predicted or --variants)')
 
     todo = {}
 
@@ -1199,76 +1252,26 @@ def main():
                 names.setdefault(key, f'{name} {defines} (generic)')
                 gen_added += 1
         print(f'deko3d_variant_cache: generic variants: {gen_added} the lists did not have')
-    # 2026-10-20: the variants a console compiled in play, from its renut logs ("uam: run-time variant (stage S, N bytes,
-    # base M bytes HASH): defines"): the shader is the GLSL file of M bytes whose FNV-1a 64 is HASH, the variant's
-    # defines the first ascending run of the line's constants (as plume inserted them after the first line).
-    rt_added = rt_unmatched = rt_known = 0
-    recipes = a.recipes if a.recipes and os.path.isfile(a.recipes) else None
-    kept = set()
-    host_keys = set()
-    if a.runtime_log or recipes:
-        host = host_shaders(a.host_shaders)
-        by_size = {}
-        for name in os.listdir(a.glsl):
-            if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}\.glsl', name):
-                by_size.setdefault(os.path.getsize(os.path.join(a.glsl, name)), []).append(name[:-5])
-        for stem, (_, text) in host.items():
-            by_size.setdefault(len(text.encode('utf-8')), []).append(stem)
-        fnv_of = {}
-
-        def shader(name):
-            if name in host:
-                return host[name]
-            got = glsl_of(name[:2], name[3:]) if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}', name) else None
-            return ('vert' if name[:2] == 'vs' else 'frag', got[0]) if got else None
-
-        def bases(size, want):
-            for name in by_size.get(size, []):
-                if name not in fnv_of:
-                    fnv_of[name] = fnv1a64(shader(name)[1].encode('utf-8'))
-            return sorted(name for name in by_size.get(size, []) if fnv_of[name] == want)
-
-        def add(name, spec):
-            nonlocal rt_added, rt_known
-            stage, text = shader(name)
-            defines = variant_defines(spec_defaults(text), spec)
-            key = fnv1a64(variant_text(text, defines).encode('utf-8'))
-            if key in todo:
-                rt_known += 1
-                return
-            todo[key] = (key, stage, lambda g=text, d=defines: variant_text(g, d).encode('utf-8'))
-            names[key] = f'{name}.glsl {defines}'
-            if name in host:
-                host_keys.add(key)
-            rt_added += 1
-
-        rt_re = re.compile(r'run-time variant \(stage (\d+), \d+ bytes, base (\d+) bytes ([0-9a-f]{16})\): (.*)$')
-        for path in a.runtime_log + ([recipes] if recipes else []):
-            for line in open(path, encoding='utf-8', errors='replace'):
-                line = line.rstrip('\n')
-                m = rt_re.search(line)
-                named = None if m or path != recipes else RECIPE_RE.fullmatch(line)
-                if m:
-                    found, tail = bases(int(m.group(2)), int(m.group(3), 16)), m.group(4)
-                elif named:
-                    found, tail = [n for n in named.group(1).split() if shader(n)], named.group(2)
-                else:
-                    continue
-                if path == recipes:
-                    kept.add(f'{" ".join(found)}: {tail}' if m and found else m.group(0) if m else line)
-                if not found:
-                    rt_unmatched += 1
-                    continue
-                spec = recipe_spec(tail)
-                for name in found:
-                    add(name, spec)
-        print(f'deko3d_variant_cache: run-time log variants: {rt_added} added, {rt_known} the lists had already, '
-              f'{rt_unmatched} without their GLSL (another shader package)')
-    if recipes and not a.dry_run:
-        with open(recipes, 'w', encoding='utf-8') as f:
-            f.writelines(f'{line}\n' for line in sorted(kept))
-        unnamed = sum(1 for line in kept if not RECIPE_RE.fullmatch(line))
-        print(f'deko3d_variant_cache: {len(kept)} recipes ({unnamed} not named: no shader has their base) -> {recipes}')
+    host = host_shaders(a.host_shaders)
+    host_keys, host_made = set(), set()
+    for (_, ps_hash), spec in pipelines:
+        ps_shader = glsl_of('ps', ps_hash) if ps_hash != '0' * 16 else None
+        drawn = geometry_variant(spec, ps_shader[0] if ps_shader else None, host)
+        if not drawn:
+            continue
+        name, stage, text, constants = drawn
+        defines = variant_defines(spec_defaults(text), constants)
+        if (name, defines) in host_made:
+            continue
+        host_made.add((name, defines))
+        key = fnv1a64(variant_text(text, defines).encode('utf-8'))
+        host_keys.add(key)
+        todo.setdefault(key, (key, stage, lambda g=text, d=defines: variant_text(g, d).encode('utf-8')))
+        names.setdefault(key, f'{name}.glsl {defines}')
+    if host:
+        print(f'deko3d_variant_cache: {len(host_made)} variants of the host\'s geometry shaders')
+    for path in a.console_check:
+        console_check(path, todo, a.glsl, glsl_of, host)
     os.makedirs(os.path.dirname(memo_path), exist_ok=True)
     json.dump(dict(memo, **memo_new), open(memo_path + '.tmp', 'w', encoding='utf-8'))
     os.replace(memo_path + '.tmp', memo_path)

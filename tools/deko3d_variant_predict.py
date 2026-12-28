@@ -38,6 +38,8 @@ ZERO = '0' * 16
 STATE = (-1, -2, -3, 901, 903, 909, 910, 924, 925, 927, 929, 975, 976, 977, 990, 1360, 1378, 1403, 1404, 1405, 1406,
          1407, 1408, 1409)
 BARE = (-1, -2, -3, 901, 915, 916, 929)
+TARGETS = (924, 925, 927)
+PLAIN_STATE = BARE + TARGETS + (903, 990)
 NO_CLIP = 929
 DISSOLVE, UNDISSOLVED, DISSOLVES = 915, 0x20, (16, 17, 18, 22, 25, 29, 30)
 SLOT_BITS = (926, 934, 935, 936)  # bit r of each: slot r (bit 31 of 926 and of 934-936 is the draw's)
@@ -99,6 +101,12 @@ def put_slot(spec, r, fields):
             del spec[c]
 
 
+def read_passes(path):
+    with open(path, encoding='utf-8') as f:
+        return [tuple(line.split()) for line in f if line.strip()]
+
+
+NO_PIXEL_SHADER = {-1: 0, -2: 0, -3: 1, NO_CLIP: 0}
 EMPTY_SLOT = (0, 0, 0, 0, 0, 0, None, None, None, 0, 0, 0)
 
 
@@ -110,6 +118,10 @@ def twins(spec):
 def is_full(spec):
     """A record with its draw's spec words (not a bare key)."""
     return any(k == 926 or k >= 930 for k in spec if k >= 0 and k not in (929,))
+
+
+def from_switch(spec):
+    return 1403 in spec
 
 
 def context(spec):
@@ -135,10 +147,20 @@ def transplant(spec, mask_from, mask_to, profiles):
 
 
 class Predictor:
-    def __init__(self, table, glsl_dir, neighbours=10, states=3, vs_groups=24):
+    def __init__(self, table, glsl_dir, neighbours=10, states=3, vs_groups=24, passes=()):
         self.table, self.glsl_dir, self.k, self.states = table, glsl_dir, neighbours, states
         self._glsl = {}
         self.vs_groups = vs_groups
+        self.partners, self.kin = {}, {}
+        groups = collections.defaultdict(set)
+        for effect, technique, vs, ps in passes:
+            self.partners.setdefault(('vs', vs), {ZERO}).add(ps)
+            self.partners.setdefault(('ps', ps), set()).add(vs)
+            for kind, h in (('vs', vs), ('ps', ps)):
+                for name in (('effect', effect), ('technique', technique)):
+                    groups[kind, name].add(h)
+                    self.kin.setdefault((kind, h), set()).add((kind, name))
+        self.kin = {h: [groups[g] for g in sorted(names)] for h, names in self.kin.items()}
         self.global_count = 8  # the sample's most common draw states every pixel shader also gets (low scores)
 
     def candidates(self):
@@ -158,7 +180,7 @@ class Predictor:
         self.sample = set()
         for (vs, ps), spec in pipelines:
             self.sample.add((vs, ps, tuple(sorted(spec.items()))))
-            if ps == ZERO or ps not in self.table or not is_full(spec):
+            if ps == ZERO or ps not in self.table or not is_full(spec) or self.partners and not from_switch(spec):
                 continue
             self.seen[ps].append((vs, spec))
             mask, ctx = self.table[ps][0], context(spec)
@@ -167,6 +189,13 @@ class Predictor:
                     f = slot_fields(spec, r)
                     self.slot[r, ctx][f] += 1
                     self.any_slot[ctx][f] += 1
+        self.plain_states = collections.defaultdict(set)
+        for (vs, ps), spec in pipelines:
+            if self.partners:
+                self.partners.setdefault(('vs', vs), {ZERO}).add(ps)
+                self.partners.setdefault(('ps', ps), set()).add(vs)
+            if ps != ZERO:
+                self.plain_states[ps].add(tuple(sorted((k, x) for k, x in spec.items() if k in PLAIN_STATE)))
         self.seen_list = sorted(self.seen)
         self.with_state = collections.defaultdict(set)
         for q, recs in self.seen.items():
@@ -331,6 +360,99 @@ class Predictor:
         return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in sorted(best.items(), key=lambda x: -x[1])
                 if sc >= min_score]
 
+    def vs_key(self, vs, ps):
+        text, own = self.glsl('vs', vs), self.glsl('ps', ps)
+        ins = dvc.location_mask(own, dvc.LOC_IN_RE)
+        return (self.table[vs][0] & 0x7FFFFFFF, dvc.vs_zero_mask(text) & ins, 'SPIRV_CROSS_CONSTANT_ID_914' in text)
+
+    def pixel_states(self, ps):
+        kin = {q for group in self.kin.get(('ps', ps), ()) for q in group if q in self.seen and q != ps}
+        own = {tuple(sorted(spec.items())): spec for _, spec in self.seen.get(ps, ())}
+        best = {state_key(spec): spec for spec in own.values()}
+        for q in sorted(kin, key=lambda q: (-self.similarity(ps, q), q)):
+            for _, spec in self.seen[q]:
+                key = state_key(spec)
+                if key not in best:
+                    best[key] = transplant(spec, self.table[q][0], self.table[ps][0], self.profile)
+        if not best:
+            best = {state_key(spec): spec for _, spec, _ in self.predict_shader(ps)}
+        for state in map(dict, sorted(self.plain_states[ps])):
+            known = PLAIN_STATE if 903 in state else BARE
+            for rest in [{k: x for k, x in spec.items() if k not in known} for spec in list(best.values())]:
+                spec = {**rest, **state}
+                best.setdefault(state_key(spec), spec)
+        return list({**{tuple(sorted(spec.items())): spec for spec in best.values()}, **own}.values())
+
+    FETCH_TYPES = tuple(range(920, 924)) + tuple(range(980, 985)) + tuple(range(1389, 1396))
+
+    def vertex_layout(self, vs):
+        own = self.declared('vs', vs)
+        return own - set(self.FETCH_TYPES), [c for c in self.FETCH_TYPES if c in own]
+
+    def vertex_words(self, vs):
+        own, types = self.vertex_layout(vs)
+        bools = sorted(c for c in own if c in self.BOOL_RANGE)
+        keys = [k for k in self.VS_KEYS + (1403,) if k < 0 or k in own]
+
+        def words(h):
+            theirs = self.vertex_layout(h)[1]
+            return {tuple((k, spec[k]) for k in keys if k in spec) +
+                    tuple((mine, spec[k]) for mine, k in zip(types, theirs) if k in spec) for spec in self.seen_vs[h]}
+
+        kin = {h for group in self.kin.get(('vs', vs), ()) for h in group if h in self.seen_vs}
+        alike = [h for h in kin | {vs} & self.seen_vs.keys()
+                 if (self.vertex_layout(h)[0], len(self.vertex_layout(h)[1])) == (own, len(types))]
+        if not alike and self.seen_vs:
+            alike = [max(sorted(self.seen_vs), key=lambda x: self.vs_similarity(vs, x))]
+        for w in sorted(set().union(*map(words, alike))):
+            for n in range(1 << len(bools)):
+                yield dict(w) | {b: n >> i & 1 for i, b in enumerate(bools)}
+
+    def predict_passes(self):
+        out = {}
+
+        def add(vs, ps, spec):
+            bare = {k: x for k, x in spec.items() if k in BARE + TARGETS}
+            for s in (spec, bare):
+                for made in (s, {k: x for k, x in s.items() if k != NO_CLIP}):
+                    out[vs, ps, tuple(sorted(made.items()))] = 1.0
+
+        self.seen_vs = {}
+        for vs, ps, items in sorted(self.sample):
+            spec = dict(items)
+            if vs != ZERO and is_full(spec):
+                self.seen_vs.setdefault(vs, []).append(spec if from_switch(spec) else {**spec, 932: 5, 1377: 1, 1403: 1})
+        dissolving = {state_key(spec) for recs in self.seen.values() for _, spec in recs if spec.get(DISSOLVE) in DISSOLVES}
+        plain = collections.defaultdict(dict)
+        for (_, ps), partners in sorted(k for k in self.partners.items() if k[0][0] == 'ps'):
+            if ps == ZERO or ps not in self.table or not self.glsl('ps', ps):
+                continue
+            vertex = {}
+            for vs in sorted(partners - {ZERO}):
+                if vs in self.table and self.glsl('vs', vs):
+                    vertex.setdefault(self.vs_key(vs, ps), vs)
+            for spec in self.pixel_states(ps):
+                own = spec.get(926, 0) & (self.table[ps][0] & 0x7FFFFFFF | 1 << 31)
+                plain[ps].setdefault(own, spec)
+                for (fetches, _, _), vs in sorted(vertex.items()):
+                    s = {**spec, 926: own | fetches} if own else spec
+                    for mask in (UNDISSOLVED,) + DISSOLVES if state_key(spec) in dissolving else (spec.get(DISSOLVE),):
+                        add(vs, ps, s if mask is None else {**s, DISSOLVE: mask})
+        for (_, vs), partners in sorted(k for k in self.partners.items() if k[0][0] == 'vs'):
+            if vs == ZERO or vs not in self.table or not self.glsl('vs', vs):
+                continue
+            outs = dvc.location_mask(self.glsl('vs', vs), dvc.LOC_OUT_RE)
+            fetches, samples = self.table[vs][0] & 0x7FFFFFFF, 926 in self.declared('vs', vs)
+            made = {}
+            for ps in sorted(partners):
+                read = dvc.location_mask(self.glsl('ps', ps), dvc.LOC_IN_RE) & outs if ps != ZERO and self.glsl('ps', ps) else 0
+                for own, spec in sorted(plain[ps].items()) if ps in plain else [(0, NO_PIXEL_SHADER)]:
+                    made.setdefault((read, own if samples else 0), (ps, {**spec, 926: own | fetches} if own else spec))
+            for words in self.vertex_words(vs):
+                for ps, spec in made.values():
+                    add(vs, ps, {k: x for k, x in spec.items() if k not in self.VS_KEYS} | words | {NO_CLIP: 0})
+        return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in out.items()]
+
     # mua-nx (2026-12-06): the boolean constants. A pixel stage's record also carries the game's boolean shader constants
     # it declares (spec constants 1000 + b; MUA: 1128-1149), set per draw by the game, not by the shader's fetch mask
     # or the draw state the predictor moves between shaders. In MUA's stock run every record the cache lacked (21 of 327)
@@ -412,6 +534,8 @@ def main():
                     help='records scored under this left out (0: every one; each line has its score)')
     ap.add_argument('--vs-pairings', type=int, default=1000,
                     help='pixel input sets a vertex shader no sample record has is paired with')
+    ap.add_argument('--passes', default=None,
+                    help="the passes of the game's effect files (tools/gtav_effect_passes.cpp): real pairs and states")
     ap.add_argument('--no-extra-for-seen', action='store_true',
                     help='no predicted draw states for the pixel shaders the sample drew (only the ones it did not)')
     ap.add_argument('--bool-swaps', type=int, default=0,
@@ -426,9 +550,10 @@ def main():
     pipes = []
     for path in a.sample:
         pipes += dvc.read_list(path, False, (), primary_only=True)
-    p = Predictor(read_table(a.table), a.glsl, a.neighbours, vs_groups=a.vs_pairings)
+    p = Predictor(read_table(a.table), a.glsl, a.neighbours, vs_groups=a.vs_pairings,
+                  passes=read_passes(a.passes) if a.passes else ())
     p.fit(pipes)
-    pred = p.predict(not a.no_extra_for_seen, a.min_score)
+    pred = p.predict_passes() if a.passes else p.predict(not a.no_extra_for_seen, a.min_score)
     if a.bool_swaps or group:
         extra = p.predict_bools(pipes, pred, a.bool_swaps, group)
         print(f'deko3d_variant_predict: {len(extra)} pipelines with other boolean constants (score 0.01)')
