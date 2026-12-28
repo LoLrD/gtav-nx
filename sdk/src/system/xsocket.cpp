@@ -77,6 +77,18 @@ std::mutex g_offline_mutex;
 std::vector<XSocket*> g_offline_sockets;
 std::atomic<uint32_t> g_offline_logged{0};
 
+std::mutex g_arrival_mutex;
+std::condition_variable g_arrived;
+uint64_t g_arrivals = 0;
+
+void NoteArrival() {
+  {
+    std::lock_guard<std::mutex> lock(g_arrival_mutex);
+    ++g_arrivals;
+  }
+  g_arrived.notify_all();
+}
+
 // The first few events of the offline sockets go to the log: what the game asked of the network while it started.
 template <typename... Args>
 void OfflineLog(fmt::format_string<Args...> text, Args&&... args) {
@@ -146,6 +158,7 @@ X_STATUS XSocket::Close() {
       closed_ = true;
     }
     incoming_cv_.notify_all();  // a thread blocked in RecvFrom returns
+    NoteArrival();
     return X_STATUS_SUCCESS;
   }
   // fable2-nx (the himdo fork): a second Close of a native socket does nothing.
@@ -467,9 +480,30 @@ bool XSocket::QueuePacket(uint32_t src_ip, uint16_t src_port, const uint8_t* buf
     incoming_packets_.push((uint8_t*)pkt);
   }
   incoming_cv_.notify_one();  // an offline socket's blocked RecvFrom
+  NoteArrival();
 
   // TODO: Limit on number of incoming packets?
   return true;
+}
+
+bool XSocket::CanRead() {
+  std::lock_guard<std::mutex> lock(incoming_packet_mutex_);
+  return !incoming_packets_.empty() || closed_;
+}
+
+uint64_t XSocket::Arrivals() {
+  std::lock_guard<std::mutex> lock(g_arrival_mutex);
+  return g_arrivals;
+}
+
+void XSocket::WaitArrival(uint64_t seen, std::optional<std::chrono::steady_clock::time_point> until) {
+  std::unique_lock<std::mutex> lock(g_arrival_mutex);
+  const auto arrived = [seen] { return g_arrivals != seen; };
+  if (until) {
+    g_arrived.wait_until(lock, *until, arrived);
+  } else {
+    g_arrived.wait(lock, arrived);
+  }
 }
 
 }  // namespace rex::system

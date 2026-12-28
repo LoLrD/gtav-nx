@@ -12,11 +12,14 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 
 #include <rex/kernel/xam/wsa_wait_rule.h>  // port 605
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -1073,6 +1076,20 @@ struct host_set {
     }
   }
 
+  bool offline() const {
+    return std::any_of(sockets, sockets + count, [](const auto& socket) { return socket->offline(); });
+  }
+
+  host_set Where(bool (XSocket::*ready)()) const {
+    host_set found = {};
+    for (uint32_t i = 0; i < this->count; ++i) {
+      if ((this->sockets[i].get()->*ready)()) {
+        found.sockets[found.count++] = this->sockets[i];
+      }
+    }
+    return found;
+  }
+
   void Store(fd_set* native_set) {
     FD_ZERO(native_set);
     for (uint32_t i = 0; i < this->count; ++i) {
@@ -1092,26 +1109,52 @@ struct host_set {
   }
 };
 
+static int SelectOffline(host_set& reads, host_set& writes, host_set& excepts, const timeval* timeout) {
+  using Clock = std::chrono::steady_clock;
+  std::optional<Clock::time_point> until;
+  if (timeout) {
+    until = Clock::now() + std::chrono::seconds(timeout->tv_sec) + std::chrono::microseconds(timeout->tv_usec);
+  }
+  for (;;) {
+    const uint64_t seen = XSocket::Arrivals();
+    const host_set readable = reads.Where(&XSocket::CanRead), writable = writes.Where(&XSocket::CanWrite);
+    const uint32_t ready = readable.count + writable.count;
+    if (ready || (until && Clock::now() >= *until)) {
+      reads = readable;
+      writes = writable;
+      excepts = {};
+      return ready;
+    }
+    XSocket::WaitArrival(seen, until);
+  }
+}
+
+static int SelectHost(int nfds, host_set& reads, host_set& writes, host_set& excepts, timeval* timeout) {
+  fd_set native_reads, native_writes, native_excepts;
+  reads.Store(&native_reads);
+  writes.Store(&native_writes);
+  excepts.Store(&native_excepts);
+  const int ret = select(nfds, &native_reads, &native_writes, &native_excepts, timeout);
+  reads.UpdateFrom(&native_reads);
+  writes.UpdateFrom(&native_writes);
+  excepts.UpdateFrom(&native_excepts);
+  return ret;
+}
+
 i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
                         ppc_ptr_t<x_fd_set> writefds, ppc_ptr_t<x_fd_set> exceptfds,
                         mapped_void timeout_ptr) {
   host_set host_readfds = {};
-  fd_set native_readfds = {};
   if (readfds) {
     host_readfds.Load(readfds);
-    host_readfds.Store(&native_readfds);
   }
   host_set host_writefds = {};
-  fd_set native_writefds = {};
   if (writefds) {
     host_writefds.Load(writefds);
-    host_writefds.Store(&native_writefds);
   }
   host_set host_exceptfds = {};
-  fd_set native_exceptfds = {};
   if (exceptfds) {
     host_exceptfds.Load(exceptfds);
-    host_exceptfds.Store(&native_exceptfds);
   }
   timeval* timeout_in = nullptr;
   timeval timeout;
@@ -1122,18 +1165,16 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
                                              reinterpret_cast<int32_t*>(&timeout.tv_usec));
     timeout_in = &timeout;
   }
-  int ret = select(nfds, readfds ? &native_readfds : nullptr, writefds ? &native_writefds : nullptr,
-                   exceptfds ? &native_exceptfds : nullptr, timeout_in);
+  const bool offline = host_readfds.offline() || host_writefds.offline() || host_exceptfds.offline();
+  const int ret = offline ? SelectOffline(host_readfds, host_writefds, host_exceptfds, timeout_in)
+                          : SelectHost(nfds, host_readfds, host_writefds, host_exceptfds, timeout_in);
   if (readfds) {
-    host_readfds.UpdateFrom(&native_readfds);
     host_readfds.Store(readfds);
   }
   if (writefds) {
-    host_writefds.UpdateFrom(&native_writefds);
     host_writefds.Store(writefds);
   }
   if (exceptfds) {
-    host_exceptfds.UpdateFrom(&native_exceptfds);
     host_exceptfds.Store(exceptfds);
   }
 

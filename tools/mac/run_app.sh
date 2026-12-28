@@ -31,12 +31,17 @@ ROUGH=""
 if heavy_other_runs; then ROUGH=1; fi
 BEFORE="$(python3 "$ROOT/tools/mac/mac_memory.py" without_owner)"
 ROOM="$(python3 "$ROOT/tools/mac/mac_memory.py" headroom)"
+if [ "${SOCKET_CHECK:-0}" = 1 ]; then
+  clang -O2 -dynamiclib "$ROOT/tools/online/socket_check.c" -o "$RUN/socket_check.dylib"
+  export DYLD_INSERT_LIBRARIES="$RUN/socket_check.dylib"
+fi
 ./gtav "--log_file=$RUN/$NAME.log" --audio_mute=true --headless=true --fullscreen=false \
   "--window_hidden=${WINDOW_HIDDEN:-true}" "--game_data_root=$DATA/game" \
   "--update_data_root=$DATA/update" "--user_data_root=$DATA/user" --log_file_writer=false \
   "--gtav_settings_file=${SETTINGS_FILE:-false}" "$@" \
   > "$RUN/stdout.txt" 2> "$RUN/stderr.txt" &
 PID=$!
+unset DYLD_INSERT_LIBRARIES
 echo "started pid $PID"
 for _ in $(seq "$SECONDS_TO_RUN"); do
   kill -0 "$PID" 2> /dev/null || break
