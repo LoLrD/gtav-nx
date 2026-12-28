@@ -43,6 +43,7 @@ constexpr size_t kFeedPart = 99;
 constexpr uint32_t kPauseMenu = At(0x0C835D8);
 constexpr uint32_t kKeyboardShow = At(0x0C896C8), kKeyboardUpdate = At(0x0C89738), kKeyboardResult = At(0x0C89770);
 constexpr uint32_t kStartOnline = 2;
+constexpr uint32_t kInvites = At(0x1CACFE0), kInviteAgreed = 3, kInviteTaken = 15, kInviteSession = 24;
 constexpr uint32_t kKeyboardLetters = 0, kKeyboardDone = 1, kKeyboardOpen = 0;
 constexpr uint32_t kCodeLength = gtav::online::room_code::kShownLength + 1;
 constexpr auto kSayCodeEvery = std::chrono::minutes(3);
@@ -74,6 +75,7 @@ constexpr Words kNobody = {"Your friend was not found. Did they choose Invite a 
                            "Друг не нашёлся. Он выбрал «Позвать друга»?", "找不到好友。對方選擇「邀請好友」了嗎？"};
 constexpr Words kNotNow = {"Not now: finish the mission first", "Сейчас нельзя: сначала закончите миссию",
                            "現在無法使用：請先完成任務"};
+constexpr Words kNoAnswer = {"You did not answer, joining is cancelled", "Вы не ответили, вход отменён", "您沒有回應，已取消加入"};
 constexpr Words kNoNetwork = {"No internet connection", "Нет связи с интернетом", "沒有網路連線"};
 constexpr Words kNoMeeting = {"The meeting place does not answer, try again later",
                               "Место встречи не отвечает, попробуйте позже", "會合伺服器沒有回應，請稍後再試"};
@@ -107,7 +109,7 @@ struct Menu {
   std::set<std::string> friends_said;
   const Words* problem_said = nullptr;
   int32_t transition_before = 0;
-  bool moved = false, inside = false;
+  bool moved = false, inside = false, asked = false, agreed = false;
   std::string code;
   PPCFunc* feed_begin = nullptr;
   PPCFunc* feed_text = nullptr;
@@ -272,16 +274,27 @@ void Enter(PPCContext& ctx, uint8_t* base, const Facts& facts) {
   g.step = Step::kEntering;
   g.since = g.story_since = Clock::now();
   g.transition_before = facts.transition;
-  g.moved = false;
+  g.moved = g.asked = g.agreed = false;
+}
+
+bool Refused(uint8_t* base) {
+  const uint8_t* const invites = Host(base, kInvites);
+  const bool held = Get(invites + kInviteSession) || Get(invites + kInviteSession + 4);
+  g.asked |= held;
+  g.agreed |= invites[kInviteAgreed] || invites[kInviteTaken];
+  return g.asked && !held && !g.agreed;
 }
 
 void WatchEntering(PPCContext& ctx, uint8_t* base, const Facts& facts) {
   g.moved |= facts.transition != g.transition_before && facts.transition != kNotStarted && facts.transition != kOver;
   if (facts.freemode) {
     g.step = Step::kPlaying;
+  } else if (!g.moved && Refused(base)) {
+    REXLOG_INFO("[online] the player does not want to join");
+    End(ctx, base, nullptr);
   } else if (!g.moved && Clock::now() - g.since > (g.wish == Wish::kJoin ? kAnswerWithin : kStartWithin)) {
     StartOnline(base, false);
-    End(ctx, base, &kNotNow);
+    End(ctx, base, g.asked ? &kNoAnswer : &kNotNow);
   }
 }
 
@@ -327,7 +340,7 @@ void FollowGame() {
   g.wish = Wish::kAlone;
   g.step = Step::kEntering;
   g.inside = false;
-  g.moved = false;
+  g.moved = g.asked = g.agreed = false;
   g.transition_before = kNotStarted;
   g.since = g.story_since = Clock::now();
 }
