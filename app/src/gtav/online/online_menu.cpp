@@ -80,6 +80,8 @@ constexpr Words kNoRoute = {"The routers do not let you through to each other: t
                             "路由器不允許你們直接連線：請換一個網路"};
 constexpr Words kNoRandom = {"This console gives no random numbers: the network stays closed",
                              "Консоль не даёт случайных чисел: сеть не открыта", "主機無法提供隨機數：網路未開啟"};
+constexpr Words kBroughtBack = {"Your character was brought back from the copy of ", "Ваш персонаж восстановлен из копии от ",
+                                "您的角色已從備份還原，備份日期："};
 constexpr Words kVersions = {"Different versions: update both games", "Версии разные: обновите обе игры",
                              "版本不同：請雙方更新遊戲"};
 constexpr Words kFiles = {"You and your friend have different game files", "У вас с другом разные файлы игры",
@@ -335,6 +337,8 @@ bool JoinByCode(const std::string& code) {
 void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
   g.language = menu::LanguageRow(base);
   TickTab(ctx, base);
+  if (facts.freemode && facts.transition == kOver)
+    if (const auto date = BroughtBack()) Say(ctx, base, Shown(kBroughtBack) + *date);
   if (const std::string code = std::exchange(g.code, {}); !code.empty()) return LookForFriend(ctx, base, code, facts.on);
   if (g.code_asked.exchange(false) && (facts.freemode || (g.step == Step::kIdle && !facts.on)))
     return OpenKeyboard(ctx, base);

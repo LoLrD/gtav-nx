@@ -1,7 +1,9 @@
 #include "online_stats.h"
 
 #include "../gtav_guest.h"
+#include "online_copies.h"
 #include "online_files.h"
+#include "online_saves.h"
 
 #include <rex/logging.h>
 #include <rex/runtime.h>
@@ -10,9 +12,10 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -92,12 +95,17 @@ void SaveServerStats(PPCContext& ctx, uint8_t* base) {
 
 void LoadServerStats(PPCContext& ctx, uint8_t* base) {
   std::unordered_map<uint32_t, Row> rows;
-  std::ifstream file(Latest(File()), std::ios::binary);
-  for (Row row; file.read(reinterpret_cast<char*>(row.data()), sizeof(Row));) rows.emplace(row[0], row);
-  uint32_t taken = 0;
+  std::vector<char> data = ReadWhole(File());
+  for (size_t at = 0; at + sizeof(Row) <= data.size(); at += sizeof(Row)) {
+    Row row;
+    std::memcpy(row.data(), data.data() + at, sizeof(Row));
+    rows.emplace(row[0], row);
+  }
+  uint32_t asked = 0, taken = 0;
   Call call{ctx, base};
   ForEachServerStat(base, [&](uint32_t name, uint32_t stat) {
     const auto it = rows.find(name);
+    ++asked;
     if (it == rows.end()) return;
     Put(Host(base, call.value), it->second[2]);
     Put(Host(base, call.value + 4), it->second[3]);
@@ -106,6 +114,7 @@ void LoadServerStats(PPCContext& ctx, uint8_t* base) {
     ++taken;
   });
   REXLOG_INFO("[online] server stats: {} in the file, {} given to the game", rows.size(), taken);
+  if (taken == asked) NoteStats(std::move(data));
 }
 
 void InstallStats() {

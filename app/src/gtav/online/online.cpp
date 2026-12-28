@@ -149,7 +149,8 @@ void SeeNetwork(bool seen) {
   REXLOG_INFO("[online] the game {} the network", seen ? "sees" : "no longer sees");
 }
 
-void Switch(uint8_t* base, bool on) {
+void Switch(PPCContext& ctx, uint8_t* base, bool on) {
+  if (on) gtav::online::BringBack(ctx, base);
   g.on = on;
   gtav::online::g_now = on;
   g.logged.clear();
@@ -264,7 +265,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   }
   const bool want = REXCVAR_GET(gtav_online), seen = want || g.shown || REXCVAR_GET(gtav_online_test_seen);
   if (seen && !g.seen) SeeNetwork(true);
-  if (want != g.on) Switch(base, want);
+  if (want != g.on) Switch(ctx, base, want);
   if (!seen && g.seen) SeeNetwork(false);
   inside = true;
   gtav::online::TickMenu(ctx, base, g.facts);

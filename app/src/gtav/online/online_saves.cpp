@@ -1,6 +1,7 @@
 #include "online_saves.h"
 
 #include "../gtav_guest.h"
+#include "online_copies.h"
 #include "online_files.h"
 #include "online_stats.h"
 
@@ -13,10 +14,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
+#include <map>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -29,7 +32,9 @@ constexpr uint32_t kLoad = At(0x076D7C0);
 constexpr uint32_t kSave = At(0x076DA58);
 constexpr uint32_t kStatSave = At(0x0CEF030);
 constexpr uint32_t kSlots = At(0x1B71188);
-constexpr uint32_t kSlotsWanted = 12, kSlotsAtOnce = 28;
+constexpr uint32_t kSlotsWanted = 12, kSlotsAtOnce = 28, kSlotsUnread = 88, kSlotBeingRead = 92, kSlotsFailed = 100;
+constexpr uint32_t kProfile = At(0x19F6540), kSetProfileNumber = At(0x0271DA8);
+constexpr uint32_t kSaveTimes[] = {921, 922, 923, 924, 931, 932};
 constexpr auto kKeepEvery = std::chrono::seconds(60);
 constexpr uint32_t kPath = At(0x1B2ADE8);
 constexpr uint32_t kBusy = At(0x1B2AD98);
@@ -52,6 +57,9 @@ PPCFunc* g_save = nullptr;
 PPCFunc* g_stat_save = nullptr;
 std::chrono::steady_clock::time_point g_kept{};
 uint32_t g_reply = 0;
+std::map<uint32_t, gtav::online::SavedFile> g_read;
+std::vector<char> g_read_stats;
+std::optional<std::string> g_brought_back;
 
 void PutWord(uint8_t* base, uint32_t at, uint32_t value) {
   Put(Host(base, at), value);
@@ -60,9 +68,53 @@ void PutWord(uint8_t* base, uint32_t at, uint32_t value) {
 
 uint32_t Word(uint8_t* base, uint32_t at) { return Get(Host(base, at)); }
 
+std::filesystem::path OnlineFolder() { return rex::Runtime::instance()->user_data_root() / "online"; }
+
 std::filesystem::path FileOf(uint8_t* base) {
   const char* name = reinterpret_cast<const char*>(Host(base, kPath));
-  return rex::Runtime::instance()->user_data_root() / "online" / std::string(name, strnlen(name, 64));
+  return OnlineFolder() / std::string(name, strnlen(name, 64));
+}
+
+std::string Today() {
+  const std::time_t now = std::time(nullptr);
+  char text[sizeof("2026-12-28")];
+  std::strftime(text, sizeof(text), "%Y-%m-%d", std::localtime(&now));
+  return text;
+}
+
+void ForgetSaveTimes(PPCContext& ctx, uint8_t* base) {
+  const PPCContext saved = ctx;
+  PPCFunc* const set = rex::system::kernel_state()->function_dispatcher()->GetFunction(kSetProfileNumber);
+  for (const uint32_t number : kSaveTimes) {
+    ctx.r1.u32 = (saved.r1.u32 - 512) & ~15u;
+    ctx.r3.u64 = Word(base, kProfile);
+    ctx.r4.u64 = number;
+    ctx.r5.u64 = 0;
+    set(ctx, base);
+  }
+  ctx = saved;
+}
+
+void KeepCopy(uint8_t* base) {
+  if (g_read.empty()) return;
+  const auto read = std::exchange(g_read, {});
+  std::vector<char> stats = std::exchange(g_read_stats, {});
+  const uint32_t bad = Word(base, kSlots + kSlotsUnread) | Word(base, kSlots + kSlotsFailed);
+  std::vector<gtav::online::SavedFile> files;
+  for (const auto& [slot, file] : read) {
+    if (bad >> slot & 1) {
+      REXLOG_WARN("[online] {}: the game did not take it, no copy today", file.name);
+      return;
+    }
+    files.push_back(file);
+  }
+  if (!read.rbegin()->first) return;
+  if (stats.empty()) {
+    REXLOG_WARN("[online] the server stats were not read whole, no copy today");
+    return;
+  }
+  files.push_back({"server_stats.bin", std::move(stats)});
+  gtav::online::KeepCharacterCopy(OnlineFolder(), files, Today());
 }
 
 void Finish(uint8_t* base, uint32_t request, uint32_t status, uint32_t code) {
@@ -73,8 +125,7 @@ void Finish(uint8_t* base, uint32_t request, uint32_t status, uint32_t code) {
 void AnswerLoad(uint8_t* base, uint32_t op) {
   const uint32_t request = op + kLoadRequest;
   const std::filesystem::path path = FileOf(base);
-  std::ifstream file(gtav::online::Latest(path), std::ios::binary);
-  const std::vector<char> data(std::istreambuf_iterator<char>(file), {});
+  const std::vector<char> data = gtav::online::ReadWhole(path);
   PutWord(base, op + kStep, 1);
   PutWord(base, op + kStatus, 1);
   PutWord(base, kLoadResult, 0);
@@ -93,6 +144,7 @@ void AnswerLoad(uint8_t* base, uint32_t op) {
   PutWord(base, request + kReplySize, uint32_t(data.size()));
   PutWord(base, request + kReplyFlags, Word(base, request + kReplyFlags) | kReplyNotOwned);
   Finish(base, request, kSucceeded, kFound);
+  g_read[Word(base, kSlots + kSlotBeingRead)] = {path.filename().string(), data};
   REXLOG_INFO("[online] {}: read {} bytes", path.filename().string(), data.size());
 }
 
@@ -135,7 +187,19 @@ void StatSave(PPCContext& ctx, uint8_t* base) {
 
 namespace gtav::online {
 
+void BringBack(PPCContext& ctx, uint8_t* base) {
+  g_read.clear();
+  g_read_stats.clear();
+  g_brought_back = BringCharacterBack(OnlineFolder());
+  if (g_brought_back) ForgetSaveTimes(ctx, base);
+}
+
+void NoteStats(std::vector<char> data) { g_read_stats = std::move(data); }
+
+std::optional<std::string> BroughtBack() { return std::exchange(g_brought_back, std::nullopt); }
+
 void KeepProgress(PPCContext& ctx, uint8_t* base) {
+  KeepCopy(base);
   const auto now = std::chrono::steady_clock::now();
   if (now - g_kept < kKeepEvery) return;
   g_kept = now;
@@ -143,7 +207,7 @@ void KeepProgress(PPCContext& ctx, uint8_t* base) {
 }
 
 bool HasCharacter() {
-  const auto folder = rex::Runtime::instance()->user_data_root() / "online" / "GTA5" / "saves" / "mpstats";
+  const auto folder = CharacterFolder(OnlineFolder());
   if (!std::filesystem::exists(folder)) return false;
   return std::ranges::any_of(std::filesystem::directory_iterator(folder), [](const auto& file) {
     const std::string name = file.path().filename().string();
