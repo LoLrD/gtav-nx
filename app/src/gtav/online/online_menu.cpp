@@ -43,7 +43,7 @@ constexpr uint32_t kKeyboardShow = At(0x0C896C8), kKeyboardUpdate = At(0x0C89738
 constexpr uint32_t kStartOnline = 2;
 constexpr uint32_t kKeyboardLetters = 0, kKeyboardDone = 1, kKeyboardOpen = 0;
 constexpr uint32_t kCodeLength = gtav::online::room_code::kShownLength + 1;
-constexpr auto kSayCodeEvery = std::chrono::seconds(20), kSayCodeSeldom = std::chrono::seconds(180);
+constexpr auto kSayCodeEvery = std::chrono::minutes(3);
 constexpr auto kStoryFor = std::chrono::seconds(5);
 constexpr auto kStartWithin = std::chrono::seconds(30), kAnswerWithin = std::chrono::seconds(120);
 constexpr auto kAloneFor = std::chrono::seconds(5), kSettlesFor = std::chrono::seconds(5);
@@ -227,7 +227,7 @@ void SayCode(PPCContext& ctx, uint8_t* base) {
   }
   const std::string code = gtav::online::RoomCode();
   const auto now = Clock::now();
-  if (code.empty() || now - g.code_said < (g.friends_said.empty() ? kSayCodeEvery : kSayCodeSeldom)) return;
+  if (code.empty() || now - g.code_said < kSayCodeEvery) return;
   g.code_said = now;
   Say(ctx, base, Shown(kCode) + code);
 }
