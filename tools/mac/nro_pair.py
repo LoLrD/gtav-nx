@@ -11,6 +11,7 @@ REPORT = re.compile(STAMP + r".*\[renut\] ([\d.]+) s: (\d+) game frames .*?rende
 DRAWS = re.compile(r"draw sources: (\d+) immediate")
 WAITS = re.compile(r"waits for the renderer per second")
 WAIT = re.compile(r"\(([\d.]+) ms\)")
+NO_MODS = "set gtav_mods_memory_mb 0: false"
 SCENE = re.compile(STAMP + r".*\[scene\] ([\d.]+) s: people ([\d.]+).*?cars ([\d.]+)")
 PLACE = re.compile(STAMP + r".*\[controls\] pos ([-\d.]+) ([-\d.]+)")
 COMPILE = re.compile(STAMP + r".*\[deko3d\] uam: compile")
@@ -134,7 +135,7 @@ def read(lines: list[str], profiles: dict[str, list[dict]]) -> dict:
     compiled = {name: sum(1 for line in lines if (m := COMPILE.match(line)) and a <= seconds(m.group(1)) <= b)
                 for name, (a, b) in sections.items()}
     return {"build": build, "log": windows, "scenes": scenes_of(lines), "cpu": cpu, "fit": fit, "sections": sections,
-            "compiled": compiled, "route": route_of(lines, sections["drive"])}
+            "compiled": compiled, "mods": not any(NO_MODS in line for line in lines), "route": route_of(lines, sections["drive"])}
 
 
 def route_of(lines: list[str], drive: tuple[float, float]) -> list[str]:
@@ -162,7 +163,10 @@ def show(run: dict, rows: dict[str, dict[str, float]]) -> None:
         print(row(name, values, columns) + (f"   {run['compiled'][name]} shaders compiled" if run["compiled"][name] else ""))
     print(row("shadows 1.0 - 0.75", difference(rows["shadow_100"], middle(rows["shadow_75a"], rows["shadow_75b"])), columns))
     print(row("  noise: 75b - 75a", difference(rows["shadow_75b"], rows["shadow_75a"]), columns))
-    print(row("mods on - off", difference(rows["shadow_75b"], rows["mods_off"]), columns))
+    if run["mods"]:
+        print(row("mods on - off", difference(rows["shadow_75b"], rows["mods_off"]), columns))
+    else:
+        print("no Lua mods in this build: mods_off is one more window as it is")
     print("drive: " + ", ".join(run["route"]))
 
 
@@ -181,6 +185,10 @@ def main() -> None:
     print(f"\n{found[-2]['build']} - {found[-1]['build']}, the same place and the same drive")
     for name in ("shadow_75a", "shadow_75b", "mods_off", "shadow_100", "drive"):
         print(row(name, difference(tables[-2][name], tables[-1][name]), LOG_COLUMNS + CPU_COLUMNS))
+    played = difference(tables[-2]["shadow_100"], middle(tables[-1]["shadow_75a"], tables[-1]["shadow_75b"]))
+    print(row("shadows 1.0 - 0.75", played, LOG_COLUMNS + CPU_COLUMNS))
+    if found[-2]["mods"] != found[-1]["mods"]:
+        print("the mods run in one of the two: without them compare mods_off and drive only")
 
 
 if __name__ == "__main__":
