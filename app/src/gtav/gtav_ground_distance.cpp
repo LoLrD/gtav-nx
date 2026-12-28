@@ -21,6 +21,13 @@ REXCVAR_DEFINE_BOOL(gtav_lod_keep_ground, true, "GTAV",
                     "block, measured from its centre) keeps the game's own distance, so its distant model is never "
                     "drawn under the player. Off in a cutscene and through a weapon scope with the scale itself");
 
+REXCVAR_DEFINE_INT32(gtav_lod_beside_edge, 10, "GTAV",
+                     "With gtav_lod_scale below 1 and gtav_lod_keep_ground: a map piece stays whole while the camera is "
+                     "within this many metres of its edge, as far as the game's own distance allows. The game dissolves "
+                     "the last 20 m of a distance measured from the centre, so at the reduced one a piece as wide as a "
+                     "flower bed stood half dissolved beside the player. 0 off")
+    .range(0, 100);
+
 REXCVAR_DEFINE_BOOL(gtav_lod_keep_night_windows, false, "GTAV",
                     "With gtav_lod_scale below 1 and gtav_lod_keep_ground: the lit windows and signs of the houses "
                     "(models of their own, shown at night) keep the game's own distance, near and distant copy alike, "
@@ -45,7 +52,7 @@ constexpr uint32_t kClockHour = 0x8390u << 16 | 0x1ED0u, kNightFrom = 19, kNight
 constexpr uint32_t kArchetypeMin = 32, kArchetypeMax = 48;
 constexpr uint32_t kDistanceMask = 0x1FFF, kDistanceShift = 13;
 constexpr uint32_t kFixedContainer = 2;
-constexpr float kEdgeMargin = 1.1f;
+constexpr float kEdgeMargin = 1.1f, kDissolve = 20.0f;
 constexpr float kWallMargin = 0.3f, kWindowsOnHouse = 0.25f, kFar = 1e6f;
 
 struct Hold {
@@ -84,6 +91,7 @@ std::unordered_map<uint32_t, Piece> g_pieces;
 std::unordered_set<uint32_t> g_contents;
 std::unordered_map<uint32_t, Group> g_groups;
 float g_key = 1.0f, g_scale = 1.0f;
+int32_t g_beside = 0;
 bool g_windows = false, g_night = false;
 uint32_t g_not_found = 0;
 
@@ -220,8 +228,12 @@ void KeepShort(const uint8_t* base, uint32_t contents, std::vector<uint32_t>& ch
       }
       KeepOwn(base, contents, entity, children.hold, changed);
     }
-    if (float(own) * g_key < Reach(base, entity) * kEdgeMargin)
+    const float reduced = float(own) * g_key, reach = Reach(base, entity);
+    const float beside = reach + kDissolve + float(g_beside);
+    if (reduced < reach * kEdgeMargin)
       KeepOwn(base, contents, entity, kWholeDistance, changed);
+    else if (g_beside && reduced < beside)
+      KeepOwn(base, contents, entity, {.always = uint32_t(std::ceil(beside))}, changed);
   });
 }
 
@@ -310,18 +322,19 @@ void StoreAll(uint8_t* base) {
   for (const auto& [entity, piece] : g_pieces) StoreDistances(base, entity, piece);
 }
 
-void Rebuild(uint8_t* base, float key, bool windows) {
+void Rebuild(uint8_t* base, float key, int32_t beside, bool windows) {
   g_scale = 1.0f;
   StoreAll(base);
   g_pieces.clear();
   g_groups.clear();
   g_key = key;
+  g_beside = beside;
   g_windows = windows;
   std::vector<uint32_t> changed;
   if (key < 1.0f)
     for (const uint32_t contents : g_contents) KeepLoaded(base, contents, changed);
-  REXLOG_INFO("[ground-distance] draw distance {}: {} map pieces keep the game's own distance, night windows {}", key,
-              g_pieces.size(), windows ? "too" : "do not");
+  REXLOG_INFO("[ground-distance] draw distance {}, whole within {} m of the edge: {} map pieces held farther, night windows "
+              "{}", key, beside, g_pieces.size(), windows ? "too" : "not");
 }
 
 }  // namespace
@@ -345,10 +358,11 @@ void MapPieceUnloading(uint8_t* base, uint32_t contents) {
 void KeepGroundDistance(uint8_t* base, float key, float scale) {
   if (!REXCVAR_GET(gtav_lod_keep_ground)) key = scale = 1.0f;
   const bool windows = REXCVAR_GET(gtav_lod_keep_night_windows);
+  const int32_t beside = REXCVAR_GET(gtav_lod_beside_edge);
   const uint32_t hour = Load32(base, kClockHour);
   const bool night = hour >= kNightFrom || hour < kNightTo;
   std::lock_guard lock(g_mutex);
-  if (key != g_key || windows != g_windows) Rebuild(base, key, windows);
+  if (key != g_key || beside != g_beside || windows != g_windows) Rebuild(base, key, beside, windows);
   if (scale == g_scale && (night == g_night || !windows)) return;
   g_scale = scale;
   g_night = night;
