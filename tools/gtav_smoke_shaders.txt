@@ -1,0 +1,9 @@
+# Pixel shaders whose smoke leaves before its lighting where it covers nothing: hash, program
+02eb8a89ed472d69 ptfx_sprite PS_RGBA_lit_softBM0
+6eeed91e7a2cd913 ptfx_sprite PS_RGBA_lit_softBM0
+ac3b17abe51fa888 ptfx_sprite PS_RGBA_softBM0
+bbd988f42e03a665 ptfx_sprite PS_RGBA_softBM0
+1d875ca6bcac9783 ptfx_sprite PS_RGB_lit_softBM0
+4486d21fbc1c4637 ptfx_sprite PS_RGB_lit_softBM0
+6e6cf1829652c453 ptfx_sprite PS_RGB_softBM0
+a277cb88a071e4f7 ptfx_sprite PS_RGB_softBM0

@@ -5197,6 +5197,15 @@ def pass_selconst(text):
 SHADER_ROUND = ['nan7e3', 'selarm', 'negabs', 'dowhile2', 'switchif', 'vfetchbound']  # port 538 (pgr3-nx's round; selconst: tried, not kept)
 
 
+# pass: smokeexit - the smoke's way out before its lighting (tools/gtav_smoke.py) ends the shader there: a discard alone
+# leaves the GPU to run the rest for the pixel.
+SMOKE_EXIT_RE = re.compile(r'(\n[ ]*if \([^\n]*g_UboPixel\.v\[60u\]\.y[^\n]*\)\n[ ]*\{\n([ ]*)discard;\n)')
+
+
+def pass_smokeexit(text):
+    return SMOKE_EXIT_RE.sub(lambda m: m[1] + m[2] + 'return;\n', text)
+
+
 PASSES = [
     ('scalecodes', pass_scalecodes),
     ('scale1', pass_scale1),
@@ -5270,6 +5279,7 @@ PASSES = [
     ('pwl_exact', pass_pwl_exact),  # watchdogs-nx 3c02292f: bit-exact PWL decode / encode (RENUT_GLSL_PWL_EXACT=0: off)
     ('dmc_pwl_fast', pass_dmc_pwl_fast),  # dmc_devil-nx: DMC_GLSL_PWL_FAST=1 only (NOT exact), no constant
     ('invariant', pass_invariant),  # dishonored-nx (2026-10-30; port 100): vertex shaders, no constant
+    ('smokeexit', pass_smokeexit),
 ]
 # banjo-nx (2026-10-21): scaled targets (648p / 900p): scale1 and fragscale (1x only) are not in the default.
 # Port 538: selconst (exact, +0.63 % pixel code on PGR3) and negabs (not exact where uam folds 0 * c) are not either.

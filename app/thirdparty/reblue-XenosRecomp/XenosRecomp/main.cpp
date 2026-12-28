@@ -371,6 +371,12 @@ int main(int argc, char** argv)
                         {
                             originalHlsl = std::move(recompiler.out);
                             recompiler.out.assign(reinterpret_cast<const char*>(bytes.get()), size);
+                            constexpr std::string_view added = "#define g_Particles g_C(";
+                            if (const size_t at = recompiler.out.find(added); at != std::string::npos)
+                            {
+                                const auto reg = std::strtoul(recompiler.out.c_str() + at + added.size(), nullptr, 10);
+                                shader.floatConstants[reg / 32] |= 1u << (reg % 32);
+                            }
                         }
                     }
                 }
