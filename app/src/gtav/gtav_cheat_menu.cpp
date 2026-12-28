@@ -190,7 +190,6 @@ Setting MakeRow(const Menu& menu, std::string label, std::string key, std::strin
   row.label = std::move(label);
   row.key = std::move(key);
   row.help = std::move(help);
-  row.warning = WaitText(menu);
   row.action = true;
   row.always_in_file = false;
   row.choices.push_back({"", "", ""});
@@ -212,9 +211,7 @@ void SetSteps(Setting& row, std::string back, const std::string& value, std::str
 }
 
 void WarnOfCode(const Menu& menu, Setting& row) {
-  const std::string wait = row.warning;
   row.warning = menu.Text(menu.state.achievements_off ? CheatText::kCodeWarningUsed : CheatText::kCodeWarning);
-  if (!wait.empty()) row.warning += "\n" + wait;
 }
 
 Refusal RefusalOf(const State& state, std::string_view command) {
@@ -444,10 +441,25 @@ void AddItem(const Menu& menu, const List& list, const Item& item) {
   menu.rows.push_back(std::move(row));
 }
 
+bool AsksGame(const Setting& row) {
+  return row.choices.size() > 1 || std::any_of(row.buttons.begin(), row.buttons.end(), [](const auto& button) {
+           return !button.raw.starts_with(kListCommand);
+         });
+}
+
+void SayWait(const Menu& menu) {
+  const std::string wait = WaitText(menu);
+  if (wait.empty()) return;
+  for (Setting& row : menu.rows) {
+    if (!AsksGame(row)) continue;
+    row.help.clear();
+    row.warning += (row.warning.empty() ? "" : "\n") + wait;
+  }
+}
+
 void AddOffOnline(const Menu& menu) {
   menu.rows.push_back(MakeRow(menu, In(menu.language, gtav::cheats::kOffOnline), "gtav_cheats_off_online",
                               In(menu.language, {"They work in the story", "Они работают в сюжете", "作弊只能在故事模式中使用"})));
-  menu.rows.back().warning.clear();
 }
 
 void GoTo(Page page, int row) {
@@ -481,6 +493,7 @@ bool Rows(std::vector<Setting>& rows, int language, blur::GameMenuTab& tab) {
     for (const Group& group : list.groups)
       for (const Item& item : group.items) AddItem(menu, list, item);
   }
+  SayWait(menu);
   return true;
 }
 

@@ -1254,6 +1254,8 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
   const float footer = FooterHeight(win_w - 2.0f * pad.x);
   const float room = io.DisplaySize.y * 0.92f - 2.0f * pad.y - tabs_h - footer;
   const float list = std::max(row_height_, std::floor(room / row_height_) * row_height_);
+  if (std::exchange(list_height_, list) != list)
+    scroll_to_row_ = true;
   const float win_h = 2.0f * pad.y + tabs_h + list + footer + 2.0f;
   ImGui::SetNextWindowPos(ImVec2(std::floor((io.DisplaySize.x - win_w) * 0.5f), std::floor((io.DisplaySize.y - win_h) * 0.5f)),
                           ImGuiCond_Always);
