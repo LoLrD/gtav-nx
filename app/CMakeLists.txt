@@ -588,6 +588,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_render_rates.cpp
     src/gtav/gtav_scene_lists.cpp
     src/gtav/gtav_script_native.cpp
+    src/gtav/gtav_smoke.cpp
     src/gtav/gtav_traversal_polls.cpp
     src/gtav/gtav_worker_pool.cpp
     src/gtav/gtav_work_budgets.cpp

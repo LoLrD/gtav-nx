@@ -48,6 +48,7 @@ GTAV_HLSL_DUMP_VERTEX=1 BANJO_HLSL_DUMP_ONLY=1 "$EXE" "$DUMP" "$WORK/early_alpha
 [ "${GTAV_SHADOW_GATHER:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_shadow_gather.py" "$EARLY" --containers "$DUMP"
 [ "${GTAV_CASCADE_BLEND:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_cascade_blend.py" "$EARLY"
 [ "${GTAV_SHADOW_SOFT:-2.0}" = 1 ] || "$PY" "$ROOT/tools/gtav_shadow_soft.py" "$EARLY" --radius "${GTAV_SHADOW_SOFT:-2.0}"
+[ "${GTAV_SMOKE:-1}" = 0 ] || "$PY" "$ROOT/tools/gtav_smoke.py" "$EARLY"
 BANJO_HLSL_OVERRIDE="$EARLY" BANJO_DEKO3D_SPIRV_DIR="$SPIRV" "$EXE" "$DUMP" "$WORK/shader_cache_deko3d.cpp" "$COMMON"
 cd "$ROOT"
 "$PY" tools/deko3d_shaders.py --spirv "$SPIRV" --out "$WORK"

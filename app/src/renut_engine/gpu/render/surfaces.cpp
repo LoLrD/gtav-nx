@@ -25,6 +25,7 @@
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/graphics_options.h"
 #include "renut_engine/gpu/render/hud_layer.h"
+#include "renut_engine/gpu/render/twice_layer.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/render/ui_scale.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
@@ -387,6 +388,7 @@ void RetireTarget(HostSurface &surface) {
   ForgetFramebuffers(&surface);
   UiScaleForgetTargetLocked(&surface);
   HudLayerForgetTargetLocked(&surface);
+  TwiceLayerForgetTargetLocked(&surface);
   if (surface.sample_slot != UINT32_MAX)
     Video::FreeTextureSlotLocked(surface.sample_slot);
   surface.sample_slot = UINT32_MAX;

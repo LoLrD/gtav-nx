@@ -1,0 +1,22 @@
+# Pixel shaders of the particles: hash, what is done to it (adds: it only adds light, so a layer stays as clear as it was;
+# leaves: smoke that does not show leaves before its lighting), program
+3c2f3089b0008cf9 adds ptfx_sprite PS_RGBA_litBM2
+81aef9b2cee6f2b3 adds ptfx_sprite PS_RGBA_litBM2
+943318c7b40f3ba7 adds ptfx_sprite PS_RGBA_lit_softBM2
+dde257aa3ad69501 adds ptfx_sprite PS_RGBA_lit_softBM2
+dc716052375bc9b3 adds ptfx_sprite PS_RGBA_softBM2
+eb91ce6b4369ac33 adds ptfx_sprite PS_RGBA_softBM2
+c0c7175d459fea4f adds ptfx_sprite PS_RGB_litBM2
+fd40bf2877155349 adds ptfx_sprite PS_RGB_litBM2
+1087e3e0719d3c28 adds ptfx_sprite PS_RGB_lit_softBM2
+f96de6ddae708937 adds ptfx_sprite PS_RGB_lit_softBM2
+566f86ff9f10e8f9 adds ptfx_sprite PS_RGB_softBM2
+bd3b85f87dc2a26b adds ptfx_sprite PS_RGB_softBM2
+02eb8a89ed472d69 leaves ptfx_sprite PS_RGBA_lit_softBM0
+6eeed91e7a2cd913 leaves ptfx_sprite PS_RGBA_lit_softBM0
+ac3b17abe51fa888 leaves ptfx_sprite PS_RGBA_softBM0
+bbd988f42e03a665 leaves ptfx_sprite PS_RGBA_softBM0
+1d875ca6bcac9783 leaves ptfx_sprite PS_RGB_lit_softBM0
+4486d21fbc1c4637 leaves ptfx_sprite PS_RGB_lit_softBM0
+6e6cf1829652c453 leaves ptfx_sprite PS_RGB_softBM0
+a277cb88a071e4f7 leaves ptfx_sprite PS_RGB_softBM0
