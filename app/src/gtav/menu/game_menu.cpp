@@ -185,7 +185,7 @@ constexpr std::array<Label, 63> kLabels = {{
     MakeLabel("GTAVNX_BUTTONS_0", "Nintendo"),
     MakeLabel("GTAVNX_BUTTONS_1", "Xbox (Switch menus)", "Xbox (меню Switch)", "Xbox（Switch 選單）"),
     MakeLabel("GTAVNX_BUTTONS_2", "Xbox"),
-    MakeLabel("GTAVNX_PANE_STORY", "Story", "Сюжет", "劇情"),
+    MakeLabel("GTAVNX_PANE_STORY", "Extras", "Дополнительно", "額外"),
     MakeLabel("GTAVNX_CHOP", "Chop's training", "Дрессировка Чопа", "小查訓練"),
     MakeLabel("GTAVNX_PLATE", "Own number plate", "Свой номер машины", "自訂車牌"),
     MakeLabel("GTAVNX_PLATE_NONE", "none", "нет", "無"),
