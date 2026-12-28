@@ -738,12 +738,18 @@ REX_HOOK_RAW(sub_822D0210) {
   if (gtav::menu::g_installed.load(std::memory_order_acquire) && gtav::menu::kGyroRows &&
       screen == gtav::menu::kRestoreControlsScreen)
     gtav::menu::RestoreControlDefaults(base);
-  if (screen == gtav::menu::kStoryScreen) gtav::ifruit::AskPlate();
+  if (screen == gtav::menu::kStoryScreen) gtav::ifruit::AskPlate(ctx, base);
   if (screen != gtav::menu::kRestoreDisplayScreen || !gtav::menu::g_installed.load(std::memory_order_acquire))
     return __imp__sub_822D0210(ctx, base);
   std::lock_guard lock(gtav::menu::g_sync_mutex);
   __imp__sub_822D0210(ctx, base);
   gtav::menu::ShowRows(base + gtav::menu::kPreferences, gtav::menu::ReadCvars());
+}
+
+REX_EXTERN(__imp__sub_822F0008);
+REX_HOOK_RAW(sub_822F0008) {
+  __imp__sub_822F0008(ctx, base);
+  gtav::ifruit::TickKeyboard(ctx, base);
 }
 
 namespace {

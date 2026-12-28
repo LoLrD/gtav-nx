@@ -8,7 +8,8 @@
 namespace gtav::ifruit {
 
 std::string OwnPlate();
-void AskPlate();
+void AskPlate(PPCContext& ctx, uint8_t* base);
+void TickKeyboard(PPCContext& ctx, uint8_t* base);
 void Tick(PPCContext& ctx, uint8_t* base);
 
 }  // namespace gtav::ifruit

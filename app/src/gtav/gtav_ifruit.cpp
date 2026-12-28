@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <bit>
 #include <cstring>
 #include <iterator>
@@ -93,7 +92,6 @@ constexpr OwnCar kGamePlates[] = {{gtav::script::Joaat("tailgater"), "5MDS003"},
                                   {gtav::script::Joaat("buffalo2"), "FC1988"},
                                   {gtav::script::Joaat("bagger"), "FC88"}};
 
-std::atomic<bool> g_asked{false};
 bool g_keyboard = false;
 const char* g_left = nullptr;
 
@@ -250,11 +248,18 @@ void TakeTyped(PPCContext& ctx, uint8_t* base, const std::string& typed) {
   menu::ShowStoryScreen(ctx, base);
 }
 
+}  // namespace
+
+std::string OwnPlate() { return Plate(REXCVAR_GET(gtav_plate)).value_or(std::string()); }
+
+void AskPlate(PPCContext& ctx, uint8_t* base) {
+  if (g_keyboard) return;
+  OpenKeyboard(ctx, base, "GTAVNX_PLATE_HELP", OwnPlate());
+  REXLOG_INFO("[ifruit] number plate: the keyboard is asked for");
+}
+
 void TickKeyboard(PPCContext& ctx, uint8_t* base) {
-  if (!g_keyboard) {
-    if (g_asked.exchange(false)) OpenKeyboard(ctx, base, "GTAVNX_PLATE_HELP", OwnPlate());
-    return;
-  }
+  if (!g_keyboard) return;
   const uint32_t state = Call(ctx, base, kUpdateOnscreenKeyboard, {});
   if (state == kKeyboardOpen) return;
   g_keyboard = false;
@@ -262,17 +267,7 @@ void TickKeyboard(PPCContext& ctx, uint8_t* base) {
     TakeTyped(ctx, base, reinterpret_cast<const char*>(base + Call(ctx, base, kGetOnscreenKeyboardResult, {})));
 }
 
-}  // namespace
-
-std::string OwnPlate() { return Plate(REXCVAR_GET(gtav_plate)).value_or(std::string()); }
-
-void AskPlate() {
-  g_asked = true;
-  REXLOG_INFO("[ifruit] number plate: the keyboard is asked for");
-}
-
 void Tick(PPCContext& ctx, uint8_t* base) {
-  TickKeyboard(ctx, base);
   const std::string plate = OwnPlate();
   if (!ChopWanted(base) && !PlateWanted(base, plate)) return;
   if (!gtav::cheats::BetweenMissions(ctx, base)) return;
