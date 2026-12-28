@@ -26,27 +26,73 @@ bool ReplaceBetween(std::string& text, size_t from, std::string_view open, std::
   return true;
 }
 
-bool RemoveOnlineTabs(std::string& text) {
-  constexpr std::string_view kHeader = "<MenuScreen>MENU_UNIQUE_ID_HEADER</MenuScreen>";
-  constexpr std::string_view kTabs[] = {"<MenuUniqueId>MENU_UNIQUE_ID_MISSION_CREATOR</MenuUniqueId>",
-                                        "<MenuUniqueId>MENU_UNIQUE_ID_FRIENDS</MenuUniqueId>",
-                                        "<MenuUniqueId>MENU_UNIQUE_ID_STORE</MenuUniqueId>"};
-  constexpr std::string_view kItemEnd = "</Item>";
-  const size_t header = FindOnce(text, kHeader);
-  if (header == std::string::npos) return false;
-  for (std::string_view tab : kTabs) {
-    const size_t items_end = text.find("</MenuItems>", header);
-    const size_t at = text.find(tab, header);
-    if (items_end == std::string::npos || at == std::string::npos || at > items_end) return false;
-    const size_t start = text.rfind("<Item>", at);
-    const size_t end = text.find(kItemEnd, at) + kItemEnd.size();
-    text.erase(start, end - start);
+constexpr std::string_view kItemStart = "<Item>";
+constexpr std::string_view kItemEnd = "</Item>";
+constexpr const char* kNever = "*ALL*,SHOULD_NEVER_MATCH";
+
+bool RemoveTabs(std::string& text, std::string_view header, std::initializer_list<std::string_view> tabs) {
+  const size_t at = FindOnce(text, header);
+  if (at == std::string::npos) return false;
+  for (std::string_view tab : tabs) {
+    const size_t items_end = text.find("</MenuItems>", at);
+    const size_t link = text.find(tab, at);
+    if (items_end == std::string::npos || link == std::string::npos || link > items_end) return false;
+    const size_t start = text.rfind(kItemStart, link);
+    text.erase(start, text.find(kItemEnd, link) + kItemEnd.size() - start);
   }
   return true;
 }
 
+bool RemoveOnlineTabs(std::string& text, bool online_tab) {
+  constexpr std::string_view kStoryHeader = "<MenuScreen>MENU_UNIQUE_ID_HEADER</MenuScreen>";
+  constexpr std::string_view kStore = "<MenuUniqueId>MENU_UNIQUE_ID_STORE</MenuUniqueId>";
+  if (!online_tab &&
+      !RemoveTabs(text, kStoryHeader, {"<MenuUniqueId>MENU_UNIQUE_ID_MISSION_CREATOR</MenuUniqueId>"}))
+    return false;
+  return RemoveTabs(text, kStoryHeader, {"<MenuUniqueId>MENU_UNIQUE_ID_FRIENDS</MenuUniqueId>", kStore}) &&
+         RemoveTabs(text, "<MenuScreen>MENU_UNIQUE_ID_HEADER_MULTIPLAYER</MenuScreen>",
+                    {"<MenuUniqueId>MENU_UNIQUE_ID_FRIENDS_MP</MenuUniqueId>", kStore});
+}
+
+bool KeepInStoryOnly(std::string& text) {
+  constexpr std::string_view kRows[] = {"<MenuUniqueId>MENU_UNIQUE_ID_HOME_NEWSWIRE</MenuUniqueId>",
+                                        "<MenuPref>PREF_FEED_CREW</MenuPref>", "<MenuPref>PREF_FEED_FRIENDS</MenuPref>",
+                                        "<MenuPref>PREF_FEED_SOCIAL</MenuPref>", "<MenuPref>PREF_FEED_STORE</MenuPref>"};
+  for (std::string_view row : kRows) {
+    const size_t at = FindOnce(text, row);
+    if (at == std::string::npos) return false;
+    text.insert(text.find(kItemEnd, at), "<Contexts>*ANY*,InSP</Contexts> ");
+  }
+  return true;
+}
+
+bool RemovePlayerOptions(std::string& text) {
+  constexpr std::string_view kOptions[] = {"JOIN_PARTY", "SEND_MESSAGE",    "SEND_FRIEND_INVITE", "SEND_CREW_INVITE",
+                                           "REPORT",     "REPORT_DISABLED", "COMMEND",            "COMMEND_DISABLED",
+                                           "MUTE",       "SHOW_GAMER_CARD", "ADD_A_FRIEND",       "GAMER_REVIEW"};
+  const size_t options = FindOnce(text, "<ContextMenuOptions>");
+  if (options == std::string::npos) return false;
+  for (std::string_view option : kOptions) {
+    const size_t at = FindOnce(text, fmt::format("<contextOption>{}</contextOption>", option), options);
+    if (at == std::string::npos || !ReplaceBetween(text, at, "<displayCondition>", "</displayCondition>", kNever))
+      return false;
+  }
+  return true;
+}
+
+bool RemoveSocialClubButtons(std::string& text) {
+  constexpr std::string_view kButtons[] = {"<hButtonHash>IB_SOCIAL_CLUB</hButtonHash>",
+                                           "<hButtonHash>IB_UPDATE_SOCIAL_CLUB</hButtonHash>"};
+  bool found = false;
+  for (std::string_view button : kButtons)
+    for (size_t at = text.find(button); at != std::string::npos; at = text.find(button, at + 1)) {
+      if (!ReplaceBetween(text, at, "<Contexts>", "</Contexts>", kNever)) return false;
+      found = true;
+    }
+  return found;
+}
+
 bool RemoveVoiceChatRow(std::string& text) {
-  constexpr std::string_view kItemEnd = "</Item>";
   const size_t pref = FindOnce(text, "<MenuPref>PREF_VOICE_OUTPUT</MenuPref>");
   if (pref == std::string::npos) return false;
   const size_t start = text.rfind("<Item>", pref);
@@ -134,13 +180,13 @@ int NearestStep(int count, double target, F step) {
 
 }  // namespace
 
-std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, bool swap_accept_cancel) {
+std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, bool online_tab,
+                                          bool swap_accept_cancel) {
   constexpr std::string_view kLanguagePref = "<MenuPref>PREF_CURRENT_LANGUAGE</MenuPref>";
   constexpr std::string_view kFinal = " <Contexts>*NONE*,Final</Contexts>";
   constexpr std::string_view kFacebookPane = "<cTextId>PM_PANE_FB</cTextId>";
   constexpr std::string_view kFacebookScreenId = "MENU_UNIQUE_ID_SETTINGS_FACEBOOK";
   constexpr std::string_view kGraphicsScreenId = "MENU_UNIQUE_ID_SETTINGS_SIXAXIS";
-  constexpr std::string_view kItemEnd = "</Item>";
   constexpr std::string_view kStoryPane =
       "\n\t\t\t\t<Item> <cTextId>GTAVNX_PANE_STORY</cTextId> <MenuAction>MENU_OPTION_ACTION_LINK</MenuAction> "
       "<MenuUniqueId>MENU_UNIQUE_ID_SETTINGS_CAMERA</MenuUniqueId> <Contexts>*ANY*,InSP</Contexts> </Item>";
@@ -226,7 +272,9 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
       return {};
     }
   }
-  if (!RemoveOnlineTabs(text)) return {};
+  if (!RemoveOnlineTabs(text, online_tab) || !KeepInStoryOnly(text) || !RemovePlayerOptions(text) ||
+      !RemoveSocialClubButtons(text))
+    return {};
   if (swap_accept_cancel) {
     constexpr std::string_view kPrefix = "<ButtonInput>BUTTON_";
     constexpr std::string_view kBtnA = "<ButtonInput>BUTTON_A</ButtonInput>";

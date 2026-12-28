@@ -3,8 +3,10 @@
 #include "../gtav_guest.h"
 #include "../gtav_hud_scale.h"
 #include "gfx_movie.h"
+#include "online_rows.h"
 #include "read_patches.h"
 #include "rpf.h"
+#include "script_code.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -155,20 +157,6 @@ void InstallSwitchButtons() {
   rex::filesystem::SetSizeExtension(ExtraSize);
 }
 
-namespace {
-
-uint8_t* WritableGuestRange(uint32_t address, uint32_t size) {
-  if (!address || !size || address > UINT32_MAX - (size - 1)) return nullptr;
-  auto* memory = REX_KERNEL_MEMORY();
-  auto* heap = memory->LookupHeap(address);
-  const uint32_t last = address + size - 1;
-  if (!heap || memory->LookupHeap(last) != heap) return nullptr;
-  if (heap->QueryRangeAccess(address, last) != rex::memory::PageAccess::kReadWrite) return nullptr;
-  return memory->TranslateVirtual<uint8_t*>(address);
-}
-
-}  // namespace
-
 bool SwapButtonIcons() {
   return SwapMenuAcceptCancel() && REXCVAR_GET(gtav_switch_buttons);
 }
@@ -283,16 +271,6 @@ constexpr std::array<ScriptButtonSite, 68> kScriptButtonSites = {{
     {0x0F987364u, 0x50059u, 0x33C0Eu, {0x25, 0x1E, 0x2C, 0x04, 0x00, 0xEF}},
 }};
 
-uint32_t ScriptByteAddr(uint32_t pages_addr, uint32_t pc) {
-  using gtav::guest::Get;
-  const uint32_t page_entry_addr = pages_addr + ((pc >> 14) << 2);
-  const uint8_t* page_entry = WritableGuestRange(page_entry_addr, 4);
-  if (!page_entry) return 0;
-  const uint32_t page_addr = Get(page_entry);
-  if (!page_addr) return 0;
-  return page_addr + (pc & 0x3FFFu);
-}
-
 }  // namespace
 
 void PatchScriptButtons(uint8_t* base, uint32_t program) {
@@ -352,4 +330,5 @@ REX_HOOK_RAW(sub_83525190) {
   if (!ctx.r3.u32) return;
   gtav::hud::NoteShopScript(gtav::guest::Host(base, program));
   if (gtav::menu::SwapButtonIcons()) gtav::menu::PatchScriptButtons(base, program);
+  gtav::menu::TidyOnlineRows(base, program);
 }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace gtav::online {
 
@@ -21,17 +22,21 @@ struct Player {
   uint64_t xuid = 0;
   std::string name;
   Xnaddr xnaddr{};
-  bool hosts = false;
+  bool hosts = false, direct = true;
   SessionInfo session{};
   GameFiles files{};
   uint64_t clock = 0;
 };
 
-enum class Reach { kNobody, kWaiting, kHeard, kLost };
+enum class Reach { kWaiting, kHeard, kLost };
 
 const Player& Me();
-std::optional<Player> Peer();
+std::vector<Player> Players();
+std::optional<Player> PlayerAt(uint32_t ip);
+std::optional<Player> RoomHost();
+bool KeepsRoom();
 Reach PeerReach(uint32_t ip);
+bool HostIsQuiet();
 bool PeerIsAnotherVersion();
 std::string RoomCode();
 Trouble WhyNoFriend();
@@ -45,8 +50,13 @@ void NoteNet(const std::string& line);
 void ShareFiles(const GameFiles& files);
 void ShareClock(uint64_t now_ms);
 std::optional<uint64_t> HostClock();
+std::optional<uint64_t> LatestClock();
 void StartPeer();
 void StopPeer();
+std::string InviteFriend();
+bool JoinFriend(const std::string& code);
+void CloseRoom();
+bool FriendHasOtherFiles();
 void PollJoin();
 
 void SocketBound(uint16_t port, uint32_t handle);

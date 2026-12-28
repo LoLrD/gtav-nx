@@ -5,6 +5,7 @@
 #include "../gtav_script_call.h"
 #include "online_peer.h"
 
+#include <rex/chrono/clock.h>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/input/input.h>
@@ -39,6 +40,8 @@ REXCVAR_DEFINE_STRING(gtav_online_pad, "", "GTAV",
 REXCVAR_DEFINE_STRING(gtav_online_car, "", "GTAV",
                       "Test hook: a car of this model appears for both players with this one at the wheel, then the "
                       "setting goes back to empty");
+
+REXCVAR_DEFINE_INT32(gtav_online_test_clock, 0, "GTAV", "Test hook: the game sees the system clock this many seconds off");
 
 namespace rex::kernel::xam {
 extern void (*g_after_input_state)(uint32_t user, void* state);
@@ -161,7 +164,7 @@ void TakePartner(PPCContext& ctx, uint8_t* base) {
   const auto metres = [](uint32_t bits) { return std::bit_cast<float>(bits); };
   const uint32_t car = Native(ctx, base, kCarOf, {theirs, 0}), mine = Native(ctx, base, kCarOf, {ped, 0});
   if (what == "come") {
-    Native(ctx, base, kSetCoords, {ped, gtav::script::F(metres(there[0]) + 2), gtav::script::F(metres(there[1]) + 2), there[2], 1, 0, 0, 1});
+    Native(ctx, base, kSetCoords, {ped, gtav::script::F(metres(there[0]) + (me % 2 ? 2 : -2)), gtav::script::F(metres(there[1]) + 2), there[2], 1, 0, 0, 1});
   } else if (what == "ride" && car) {
     Native(ctx, base, kEnterCar, {ped, car, 20000, 0, gtav::script::F(2), 1, 0});
   } else if (what == "out" && mine) {
@@ -186,6 +189,8 @@ void InstallTest() {
   g_just_released = dispatcher->GetFunction(kJustReleased);
   dispatcher->SetFunction(kJustReleased, &JustReleased);
   rex::kernel::xam::g_after_input_state = &PressPad;
+  constexpr int64_t kSecond = 10'000'000;
+  rex::chrono::Clock::set_guest_system_time_base(rex::chrono::Clock::guest_system_time_base() + REXCVAR_GET(gtav_online_test_clock) * kSecond);
 }
 
 }  // namespace gtav::online

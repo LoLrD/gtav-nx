@@ -8,7 +8,7 @@
 
 namespace {
 
-std::atomic<bool> g_online_play{false};
+std::atomic<bool> g_online_play{false}, g_network_seen{false};
 
 }  // namespace
 
@@ -21,6 +21,10 @@ void SetOnlinePlay(bool on) {
 }
 
 bool OnlinePlay() { return g_online_play.load(std::memory_order_relaxed); }
+
+void SetNetworkSeen(bool seen) { g_network_seen.store(seen, std::memory_order_relaxed); }
+
+bool NetworkSeen() { return g_network_seen.load(std::memory_order_relaxed); }
 
 void LeaveAchievement(uint32_t id) { REXSYS_INFO("[online] achievement {} was not written", id); }
 

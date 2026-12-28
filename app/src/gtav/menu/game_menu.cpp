@@ -31,6 +31,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 REXCVAR_DEFINE_BOOL(gtav_game_menu, true, "GTAV",
@@ -120,6 +121,11 @@ constexpr bool kGyroRows = true;
 #else
 constexpr bool kGyroRows = false;
 #endif
+#if GTAV_ONLINE
+constexpr bool kOnlineTab = true;
+#else
+constexpr bool kOnlineTab = false;
+#endif
 
 struct Label {
   uint32_t hash;
@@ -132,7 +138,7 @@ consteval Label MakeLabel(std::string_view name, const char* english, const char
 
 consteval Label MakeLabel(std::string_view name, const char* same) { return {Joaat(name, true), Words(same)}; }
 
-constexpr std::array<Label, 55> kLabels = {{
+constexpr std::array<Label, 65> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика", "圖像"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)", "解析度（重新啟動後生效）"),
     MakeLabel("GTAVNX_RES_0", "768x432"),
@@ -192,6 +198,22 @@ constexpr std::array<Label, 55> kLabels = {{
     MakeLabel("GTAVNX_PLATE_BAD", "This cannot be on a plate: only the letters A-Z, digits and spaces",
               "Такого на номере быть не может: только латинские буквы A-Z, цифры и пробел",
               "車牌不能使用這些字元：只能使用A-Z、0-9和空格"),
+    MakeLabel("GTAVNX_WINDOW", " "),
+    MakeLabel("GTAVNX_FEED", "~a~~a~"),
+    MakeLabel("PM_FRESES", "Join by Code", "Войти по коду", "輸入代碼加入"),
+    MakeLabel("PM_INF_FRST", "Join by Code", "Войти по коду", "輸入代碼加入"),
+    MakeLabel("PM_INF_FRSB", "Enter the code your friend gave you to join their session.",
+              "Введите код, который назвал вам друг, чтобы войти в его сессию.", "輸入好友提供的代碼，加入對方的戰局。"),
+    MakeLabel("PM_CRESES", "Invite a Friend", "Позвать друга", "邀請好友"),
+    MakeLabel("PM_INF_CRST", "Invite a Friend", "Позвать друга", "邀請好友"),
+    MakeLabel("PM_INF_CRSB", "Open your session to a friend and get a code for them. The game does not use the internet until then.",
+              "Откройте свою сессию для друга и получите для него код. До этого игра не выходит в интернет.",
+              "開放您的戰局給好友，並取得代碼。在此之前，遊戲不會使用網際網路。"),
+    MakeLabel("PM_INF_PLYB", "View all of the players in your session. You can spectate or kick them.",
+              "Здесь приведен список всех игроков в вашей сессии. За ними можно наблюдать, их можно выгнать.",
+              "檢視您目前戰局中的所有玩家。您可以旁觀或踢出他們。"),
+    MakeLabel("NOT_CONNECTED", "Press ~INPUT_FRONTEND_ACCEPT~ to open GTA Online.",
+              "Нажмите ~INPUT_FRONTEND_ACCEPT~, чтобы открыть GTA Online.", "按 ~INPUT_FRONTEND_ACCEPT~ 開啟 GTA 線上模式。"),
 }};
 
 constexpr size_t LabelIndex(std::string_view name) {
@@ -200,9 +222,55 @@ constexpr size_t LabelIndex(std::string_view name) {
   return kLabels.size();
 }
 
+using ByHash = std::pair<uint32_t, uint32_t>;
+
+template <size_t N>
+consteval std::array<ByHash, N> Sorted(std::array<ByHash, N> pairs) {
+  std::ranges::sort(pairs);
+  return pairs;
+}
+
+template <size_t N>
+const uint32_t* Find(const std::array<ByHash, N>& pairs, uint32_t hash) {
+  const auto it = std::ranges::lower_bound(pairs, hash, {}, &ByHash::first);
+  return it != pairs.end() && it->first == hash ? &it->second : nullptr;
+}
+
+constexpr std::array<ByHash, kLabels.size()> kLabelsByHash = [] {
+  std::array<ByHash, kLabels.size()> pairs{};
+  for (size_t i = 0; i < pairs.size(); ++i) pairs[i] = {kLabels[i].hash, uint32_t(i)};
+  std::ranges::sort(pairs);
+  return pairs;
+}();
+
+consteval ByHash Instead(std::string_view text, std::string_view shown) { return {Joaat(text, true), Joaat(shown, true)}; }
+
+constexpr std::array<ByHash, 18> kTextsInstead = Sorted<18>({{
+    Instead("PCARD_JOIN_SC", "PCARD_NO_CREW"),
+    Instead("TOOLTIPS_91", "TOOLTIPS_106"),
+    Instead("TOOLTIPS_96", "TOOLTIPS_95"),
+    Instead("TOOLTIPS_98", "TOOLTIPS_94"),
+    Instead("TOOLTIPS_100", "TOOLTIPS_103"),
+    Instead("TOOLTIPS_107", "TOOLTIPS_106"),
+    Instead("TOOLTIPS_108", "TOOLTIPS_142"),
+    Instead("TOOLTIPS_109", "TOOLTIPS_131"),
+    Instead("TOOLTIPS_113", "TOOLTIPS_135"),
+    Instead("TOOLTIPS_121", "TOOLTIPS_142"),
+    Instead("TOOLTIPS_122", "TOOLTIPS_118"),
+    Instead("TOOLTIPS_123", "TOOLTIPS_164"),
+    Instead("TOOLTIPS_124", "TOOLTIPS_103"),
+    Instead("TOOLTIPS_132", "TOOLTIPS_165"),
+    Instead("TOOLTIPS_133", "TOOLTIPS_95"),
+    Instead("TOOLTIPS_136", "TOOLTIPS_164"),
+    Instead("TOOLTIPS_139", "TOOLTIPS_131"),
+    Instead("TOOLTIPS_145", "TOOLTIPS_87"),
+}});
+
 constexpr size_t kPlateLabel = LabelIndex("GTAVNX_PLATE");
 constexpr size_t kNoPlateLabel = LabelIndex("GTAVNX_PLATE_NONE");
 constexpr uint32_t kPlateLabelSize = 128;
+constexpr size_t kWindowLabel = LabelIndex("GTAVNX_WINDOW");
+constexpr uint32_t kWindowTextSize = 1024;
 
 struct ValueLabel {
   size_t row;
@@ -247,6 +315,7 @@ constexpr uint32_t kSentinelValue = 0x5A5A;
 std::mutex g_labels_mutex;
 std::array<std::array<uint32_t, 3>, kLabels.size()> g_label_guest{};
 uint32_t g_plate_guest = 0;
+uint32_t g_window_guest = 0;
 std::array<uint32_t, kDockedResolutionLabels.size()> g_docked_label_guest{};
 
 uint32_t Be32(const uint8_t* p) {
@@ -355,6 +424,7 @@ uint32_t GuestLabel(uint8_t* base, size_t index) {
   const uint32_t language = Be32(base + kPreferences + 4 * kPrefLanguage);
   std::lock_guard lock(g_labels_mutex);
   if (index == kPlateLabel) return PlateLabel(language);
+  if (index == kWindowLabel && g_window_guest) return g_window_guest;
   const size_t docked = index - kFirstResolutionLabel;
   if (docked < kDockedResolutionLabels.size() && banjo::renut_gpu::ConsoleModeDocked())
     return GuestText(g_docked_label_guest[docked], kDockedResolutionLabels[docked]);
@@ -504,7 +574,7 @@ void Install(const std::filesystem::path& game_root, const std::filesystem::path
     REXLOG_WARN("[menu] pausemenu.xml not read from {}: the game's pause menu is left as it is", source);
     return;
   }
-  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows, SwapAcceptCancel());
+  const std::optional<std::string> patched = PatchPauseMenu(*xml, kGyroRows, kOnlineTab, SwapAcceptCancel());
   if (!patched) {
     REXLOG_WARN("[menu] pausemenu.xml from {} is not the expected one: the game's pause menu is left as it is", source);
     return;
@@ -571,6 +641,18 @@ void ShowScreen(PPCContext& ctx, uint8_t* base, uint32_t screen) {
 
 void ShowStoryScreen(PPCContext& ctx, uint8_t* base) {
   if (PauseMenuOpen(base)) ShowScreen(ctx, base, kStoryScreen);
+}
+
+int LanguageRow(const uint8_t* base) {
+  const uint32_t language = Be32(base + kPreferences + 4 * kPrefLanguage);
+  return language == kLanguageRussian ? kRussianRow : language == kLanguageChinese ? kTraditionalChineseRow : 0;
+}
+
+void SetWindowText(const std::string& text) {
+  std::lock_guard lock(g_labels_mutex);
+  auto* memory = REX_KERNEL_MEMORY();
+  if (!g_window_guest) g_window_guest = memory->SystemHeapAlloc(kWindowTextSize);
+  std::memcpy(memory->TranslateVirtual<char*>(g_window_guest), text.c_str(), text.size() + 1);
 }
 
 bool PauseMenuOpen(const uint8_t* base) { return base[kPauseFlags[0]] || base[kPauseFlags[1]]; }
@@ -700,12 +782,12 @@ REX_HOOK_RAW(sub_822A0AB8) {
 
 REX_EXTERN(__imp__sub_82EE1CA8);
 REX_HOOK_RAW(sub_82EE1CA8) {
-  const uint32_t hash = ctx.r4.u32;
-  for (size_t i = 0; i < gtav::menu::kLabels.size(); ++i) {
-    if (gtav::menu::kLabels[i].hash != hash) continue;
-    ctx.r3.u64 = gtav::menu::GuestLabel(base, i);
+  uint32_t hash = ctx.r4.u32;
+  if (const uint32_t* label = gtav::menu::Find(gtav::menu::kLabelsByHash, hash)) {
+    ctx.r3.u64 = gtav::menu::GuestLabel(base, *label);
     return;
   }
+  if (const uint32_t* text = gtav::menu::Find(gtav::menu::kTextsInstead, hash)) ctx.r4.u64 = hash = *text;
   __imp__sub_82EE1CA8(ctx, base);
   ctx.r3.u64 = gtav::units::Text(base, hash, ctx.r3.u32);
 }

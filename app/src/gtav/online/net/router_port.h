@@ -3,6 +3,7 @@
 #include "net.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -15,6 +16,7 @@ class RouterPort {
   struct Search {
     uint32_t ip = 0xEFFFFFFA;
     uint16_t port = 1900;
+    std::chrono::seconds lease{120};
   };
 
   RouterPort(uint16_t port, Search search);
@@ -46,7 +48,6 @@ class RouterPort {
 
   const uint16_t port_;
   const Search search_;
-  uint32_t lease_ = 3600;
   std::atomic<uint16_t> opened_{0};
   std::atomic<bool> stop_{false};
   std::thread thread_;

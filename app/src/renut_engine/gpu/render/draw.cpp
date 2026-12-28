@@ -27205,7 +27205,7 @@ struct Fixed16Readback {
   bool tiled;
 };
 constexpr u32 kFixed16ReadbackSide = 64, kFixed16ReadbackRow = 32, kFixed16ReadbackTexel = 16,
-              kFixed16ReadbackBytes = 1024 * 1024;
+              kFixed16ReadbackBytes = 2 * 1024 * 1024;
 std::vector<Fixed16Readback> g_fixed16_readbacks[kFramesInFlight];
 plume::RenderBuffer *g_fixed16_readback_buffer[kFramesInFlight] = {};
 uint64_t g_fixed16_readbacks_done = 0;

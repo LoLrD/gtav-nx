@@ -13,8 +13,8 @@ using net::Ms;
 
 namespace {
 
-constexpr Ms kSearchFor(1500), kAnswerWithin(4000), kStep(100);
-constexpr int kSearches = 2, kPortsToTry = 4, kOnlyForever = 725;
+constexpr Ms kSearchFor(1500), kAnswerWithin(4000), kStep(100), kAskAgain(10000);
+constexpr int kSearches = 2, kPortsToTry = 4;
 constexpr size_t kLongest = 128 * 1024;
 
 std::string Lower(std::string_view text) {
@@ -88,10 +88,10 @@ void RouterPort::Run() {
   for (int next = 0; next < kPortsToTry && !stop_ && !opened_; ++next)
     if (Forward(*router, uint16_t(port_ + next))) opened_ = uint16_t(port_ + next);
   REXSYS_INFO("[online] the router {}", opened_ ? "opened a port for the friend" : "refused to open a port");
-  for (auto renew = Clock::now() + std::chrono::seconds(lease_ / 2); !stop_; std::this_thread::sleep_for(kStep)) {
-    if (!opened_ || !lease_ || Clock::now() < renew) continue;
-    Forward(*router, opened_);
-    renew = Clock::now() + std::chrono::seconds(lease_ / 2);
+  const Ms half = search_.lease / 2;
+  for (auto renew = Clock::now() + half; !stop_; std::this_thread::sleep_for(kStep)) {
+    if (!opened_ || Clock::now() < renew) continue;
+    renew = Clock::now() + (Forward(*router, opened_) ? half : std::min(half, kAskAgain));
   }
   if (opened_) Close(*router);
 }
@@ -205,17 +205,12 @@ RouterPort::Answer RouterPort::Ask(const Router& router, const std::string& acti
 bool RouterPort::Forward(const Router& router, uint16_t outside) {
   const Answer hello = Ask(router, "GetExternalIPAddress", "");
   if (!hello.here) return false;
-  for (;;) {
-    const Answer answer = Ask(router, "AddPortMapping",
-                              PortArguments(outside) + "<NewInternalPort>" + std::to_string(port_) + "</NewInternalPort><NewInternalClient>" +
-                                  net::Ip(hello.here) + "</NewInternalClient><NewEnabled>1</NewEnabled>" +
-                                  "<NewPortMappingDescription>game</NewPortMappingDescription><NewLeaseDuration>" +
-                                  std::to_string(lease_) + "</NewLeaseDuration>");
-    if (answer.status == 200) return true;
-    const int error = std::atoi(std::string(Between(answer.body, "<errorCode>", "</errorCode>")).c_str());
-    if (error != kOnlyForever || !lease_) return false;
-    lease_ = 0;
-  }
+  return Ask(router, "AddPortMapping",
+             PortArguments(outside) + "<NewInternalPort>" + std::to_string(port_) + "</NewInternalPort><NewInternalClient>" +
+                 net::Ip(hello.here) + "</NewInternalClient><NewEnabled>1</NewEnabled>" +
+                 "<NewPortMappingDescription>game</NewPortMappingDescription><NewLeaseDuration>" +
+                 std::to_string(search_.lease.count()) + "</NewLeaseDuration>")
+             .status == 200;
 }
 
 void RouterPort::Close(const Router& router) {

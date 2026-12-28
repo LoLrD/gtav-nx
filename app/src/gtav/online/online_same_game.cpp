@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -86,6 +87,8 @@ void SumGameFiles(PPCContext& ctx, uint8_t* base, uint32_t files) {
   ctx = saved;
 }
 
+std::optional<uint32_t> kept;
+
 GameFiles FilesAt(uint8_t* base, uint32_t at) {
   GameFiles files;
   for (size_t i = 0; i < files.size(); ++i)
@@ -111,7 +114,6 @@ std::string Differences(const GameFiles& mine, const GameFiles& theirs) {
 namespace gtav::online {
 
 void KeepSameGame(PPCContext& ctx, uint8_t* base) {
-  static std::optional<uint32_t> kept;
   const uint32_t files = Word(base, kGameFiles), places = Word(base, files + kScriptPlaces);
   if (places == kept) return;
   const auto number = ScriptsNumber(base);
@@ -124,18 +126,21 @@ void KeepSameGame(PPCContext& ctx, uint8_t* base) {
 }
 
 void CompareGames(uint8_t* base) {
-  static GameFiles mine_shown{}, theirs_shown{};
+  static GameFiles mine_shown{};
+  static std::map<uint64_t, GameFiles> theirs_shown;
   const GameFiles mine = FilesAt(base, Word(base, kGameFiles));
+  if (Word(base, Word(base, kGameFiles) + kScriptPlaces) != kept) return;
   ShareFiles(mine);
-  const auto peer = Peer();
-  const GameFiles theirs = peer ? peer->files : GameFiles{};
-  const bool heard = theirs != GameFiles{};
-  if (mine == mine_shown && theirs == theirs_shown) return;
-  if (mine != mine_shown) REXLOG_INFO("[online] this game's files: {}", Shown(mine));
-  if (heard && theirs != theirs_shown) REXLOG_INFO("[online] the friend's files: {}", Shown(theirs));
-  if (heard) REXLOG_INFO("[online] different in the two games: {}", Differences(mine, theirs));
+  const bool changed = mine != mine_shown;
+  if (changed) REXLOG_INFO("[online] this game's files: {}", Shown(mine));
   mine_shown = mine;
-  theirs_shown = theirs;
+  for (const Player& player : Players()) {
+    GameFiles& shown = theirs_shown[player.xuid];
+    if (player.files == GameFiles{} || (!changed && player.files == shown)) continue;
+    if (player.files != shown) REXLOG_INFO("[online] the files of {}: {}", player.name, Shown(player.files));
+    REXLOG_INFO("[online] different in this game and in the game of {}: {}", player.name, Differences(mine, player.files));
+    shown = player.files;
+  }
 }
 
 }  // namespace gtav::online

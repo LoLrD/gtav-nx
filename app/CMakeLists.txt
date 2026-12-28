@@ -606,8 +606,10 @@ set(RENUT_SOURCES
     src/gtav/menu/game_menu.cpp
     src/gtav/menu/gfx_movie.cpp
     src/gtav/menu/menu_xml.cpp
+    src/gtav/menu/online_rows.cpp
     src/gtav/menu/read_patches.cpp
     src/gtav/menu/rpf.cpp
+    src/gtav/menu/script_code.cpp
     src/gtav/menu/switch_buttons.cpp
     src/gtav/menu/switch_controller.cpp
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)
@@ -672,10 +674,13 @@ endif()
 
 option(GTAV_ONLINE "GTA Online without the publisher's services (src/gtav/online)" OFF)
 if(GTAV_ONLINE)
-    set(GTAV_ONLINE_SOURCES src/gtav/online/online.cpp src/gtav/online/online_content.cpp src/gtav/online/online_journal.cpp src/gtav/online/online_log.cpp
-        src/gtav/online/online_menu.cpp src/gtav/online/online_clock.cpp src/gtav/online/online_new_host.cpp src/gtav/online/online_same_game.cpp src/gtav/online/online_saves.cpp src/gtav/online/online_stats.cpp src/gtav/online/online_test.cpp)
+    set(GTAV_ONLINE_SOURCES src/gtav/online/online.cpp src/gtav/online/online_clock.cpp src/gtav/online/online_content.cpp src/gtav/online/online_copies.cpp src/gtav/online/online_host_trace.cpp
+        src/gtav/online/online_journal.cpp src/gtav/online/online_log.cpp
+        src/gtav/online/online_menu.cpp src/gtav/online/online_new_host.cpp src/gtav/online/online_same_game.cpp src/gtav/online/online_saves.cpp
+        src/gtav/online/online_stats.cpp src/gtav/online/online_tab.cpp src/gtav/online/online_test.cpp)
     list(APPEND RENUT_SOURCES ${GTAV_ONLINE_SOURCES})
-    set_property(SOURCE src/main.cpp src/gtav/gtav_cheat_menu.cpp ${GTAV_ONLINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
+    set_property(SOURCE src/main.cpp src/gtav/gtav_cheat_menu.cpp src/gtav/menu/game_menu.cpp src/gtav/menu/online_rows.cpp
+                        ${GTAV_ONLINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS GTAV_ONLINE=1)
     set(GTAV_ONLINE_RUNTIME_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/meeting.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/net/room_wire.cpp"
@@ -1788,6 +1793,10 @@ if(REXGLUE_PLATFORM_SWITCH)
         endif()
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/gtav_switch_defaults.toml" KATAMARI_BUILTIN_TEXT)
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/gtav_switch.toml" KATAMARI_PLAYER_TEXT)
+        if(GTAV_ONLINE)
+            file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/gtav/online/gtav_switch.toml" GTAV_ONLINE_PLAYER_TEXT)
+            string(REPLACE "# Button mapping" "${GTAV_ONLINE_PLAYER_TEXT}# Button mapping" KATAMARI_PLAYER_TEXT "${KATAMARI_PLAYER_TEXT}")
+        endif()
         configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/katamari_builtin_config.h.in"
                        "${CMAKE_CURRENT_BINARY_DIR}/builtin_config/katamari_builtin_config.h" @ONLY)
         target_include_directories(renut PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/builtin_config")

@@ -377,10 +377,10 @@ void GtavInstallCheatMenu(rex::ui::ImGuiDrawer* drawer) {
 }
 
 void GtavSetCheatMenuRows() {
-  blur::SetGameMenuRows(GTAV_ONLINE_ROWS(Rows));
+  blur::SetGameMenuRows(Rows);
   blur::SetGameMenuTab(Tab);
   blur::SetGameMenuValue(Value);
-  blur::SetGameMenuCommand(GTAV_ONLINE_COMMAND(Queue));
+  blur::SetGameMenuCommand(Queue);
   GtavInstallModsMenu();
 }
 
