@@ -60,13 +60,37 @@ while at + 512 <= len(data) and data[at]:
 PY
 }
 
+heard() {
+  until grep -q "$1" "$RUN/partner.log" 2> /dev/null; do
+    pgrep -f "log_file=$RUN/partner.log" > /dev/null || exit 1
+    sleep 1
+  done
+}
+enter_and_invite() {
+  heard "the game sees the network"
+  sleep 2
+  press A A A A
+  heard "freemode 1; transition 66"
+  sleep 6
+  press START
+  sleep 1.5
+  press RIGHT A DOWN DOWN A
+  sleep 3
+  press A B B
+}
+enter_by_code() {
+  heard "the game sees the network"
+  sleep 2
+  press A DOWN A
+}
+
 play() {
-  local keys="$1" typed="$2"
+  local enter="$1" typed="$2"
   [ -d "$PLAYER/user" ] || { echo "no player's data in $PLAYER/user" >&2; exit 1; }
   if pgrep -x gtav > /dev/null; then echo "a game copy is already running" >&2; exit 1; fi
   mkdir -p "$RUN" "$BUILD/logs" "$BUILD/capturas"
   rm -f "$RUN/partner.log" "$RUN/code.txt" "$BUILD/logs/room_code" "$COMMAND"
-  printf '20 settle 40\nkey F8\nwait 3\n%swait 1\nkey ENTER\n%s quit\n' "$keys" "${SECONDS_TO_RUN:-3600}" > "$RUN/bench.txt"
+  printf '%s quit\n' "${SECONDS_TO_RUN:-3600}" > "$RUN/bench.txt"
   export DYLD_LIBRARY_PATH="$BUILD/vulkan/lib" VK_DRIVER_FILES="$BUILD/vulkan/share/vulkan/icd.d/MoltenVK_icd.json"
   export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
   while IFS= read -r -d '' setting; do export "$setting"; done < <(python3 "$ROOT/tools/mac/switch_env.py")
@@ -75,9 +99,11 @@ play() {
     --window_hidden=true "--game_data_root=$DATA/game" "--update_data_root=$DATA/update" "--user_data_root=$PLAYER/user" \
     --gtav_settings_file=false --gtav_debug_commands=true "--gtav_bench_script=$RUN/bench.txt" --banjo_video_clips=true \
     ${typed:+"--headless_keyboard_text=$typed"} "--gtav_online_name=${PARTNER_NAME:-Banjo}" --banjo_xma_frame_cache_mb=16 \
-    "--input_script=9999:A" > "$RUN/partner.out" 2>&1 &
+    --gtav_online_log=true "--input_script=50:START,53:RIGHT,55:RIGHT,57:RIGHT,59:RIGHT,62:RIGHT" \
+    > "$RUN/partner.out" 2>&1 &
   local game=$!
   echo "the game is starting, pid $game"
+  "$enter" &
   while kill -0 "$game" 2> /dev/null; do
     if [ -f "$BUILD/logs/room_code" ] && ! cmp -s "$BUILD/logs/room_code" "$RUN/code.txt"; then
       cp "$BUILD/logs/room_code" "$RUN/code.txt"
@@ -92,7 +118,7 @@ play() {
 case "$1" in
   create | join)
     if [ -z "${PARTNER_INSIDE:-}" ]; then PARTNER_INSIDE=1 exec "$ROOT/tools/mac/heavy.sh" "run_app partner" "$0" "$@"; fi
-    if [ "$1" = create ]; then play $'key RIGHT\n' ""; else play $'key RIGHT\nwait 1\nkey RIGHT\n' "${2:?the code}"; fi ;;
+    if [ "$1" = create ]; then play enter_and_invite ""; else play enter_by_code "${2:?the code}"; fi ;;
   come | ride | out | where) say "set gtav_online_partner $1"; sleep 1; grep "\] partner" "$RUN/partner.log" | tail -1 | sed 's/.*\] partner/partner/' ;;
   car) say "set gtav_online_car ${2:?a model}" ;;
   drive) say "autodrive ${2:?} ${3:?} ${4:?} 18 786603" ;;
@@ -101,7 +127,7 @@ case "$1" in
   race)
     press START
     sleep 1.5
-    press RIGHT A A DOWN A DOWN DOWN DOWN A DOWN A DOWN DOWN DOWN DOWN A
+    press RIGHT A A DOWN A A DOWN A DOWN DOWN DOWN DOWN A
     sleep 3
     press A
     sleep 25
