@@ -1,5 +1,6 @@
 #include "gtav_worker_pool.h"
 #include "gtav_guest.h"
+#include "gtav_own_tasks.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -38,8 +39,6 @@ REXCVAR_DEFINE_INT32(gtav_diag_pose_delay_us, 0, "GTAV",
 
 REX_EXTERN(__imp__sub_8321CF20);
 REX_EXTERN(__imp__sub_83216200);
-REX_EXTERN(__imp__sub_8321CEE0);
-REX_EXTERN(__imp__sub_8321E5A8);
 
 namespace {
 using namespace gtav::guest;
@@ -618,10 +617,10 @@ REX_HOOK_RAW(sub_83216200) {
 
 REX_HOOK_RAW(sub_8321CEE0) {
   const gtav::MainPoolWait wait(PoolWait::kTask);
-  __imp__sub_8321CEE0(ctx, base);
+  gtav::WaitForTask(ctx, base);
 }
 
 REX_HOOK_RAW(sub_8321E5A8) {
   const gtav::MainPoolWait wait(PoolWait::kTasks);
-  __imp__sub_8321E5A8(ctx, base);
+  gtav::WaitForTasks(ctx, base);
 }
