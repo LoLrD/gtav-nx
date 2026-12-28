@@ -263,10 +263,10 @@ void FollowHost(const Facts& facts) {
     Join(*peer);
 }
 
-void Enter(PPCContext& ctx, uint8_t* base, const Facts& facts) {
+void Enter(PPCContext& ctx, uint8_t* base, const Facts& facts, const gtav::online::Player& host) {
   g.joined = {};
   if (gtav::online::HasCharacter()) {
-    Join(*gtav::online::RoomHost());
+    Join(host);
   } else {
     Say(ctx, base, Shown(kNewcomer));
     StartOnline(base, true);
@@ -381,7 +381,7 @@ void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
       if (const Words* why = Problem()) return GiveUp(ctx, base, why);
       SayFriends(ctx, base);
       const auto peer = RoomHost();
-      if ((facts.can_enter || g.inside) && peer && peer->hosts) Enter(ctx, base, facts);
+      if ((facts.can_enter || g.inside) && peer && peer->hosts) Enter(ctx, base, facts, *peer);
       return;
     }
     case Step::kEntering:
