@@ -40,6 +40,7 @@
 #include "gtav_defaults.h"
 #include "gtav/bawsaq/gtav_bawsaq.h"
 #include "gtav/gtav_data_check.h"
+#include "gtav/gtav_ptx_cull.h"
 #include "gtav/gtav_settings.h"
 #include "gtav/menu/game_menu.h"
 #include "gtav/gtav_cheat_menu.h"
@@ -305,6 +306,7 @@ public:
     void OnPreLaunchModule() override {
         renut::RegisterBranchThunks();  // port 688: nothing without app/src/renut_branch_thunks.inc
         gtav::InstallPoseWaits(); GTAV_ONLINE_INSTALL();
+        gtav::ptx::InstallScreenCull();
 #if BANJO_RENUT_RENDERER
         if (banjo::renut_gpu::Active())
             renut::gpu::records::PrepareBeforeGame();
