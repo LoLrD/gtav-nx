@@ -38,6 +38,8 @@ ZERO = '0' * 16
 STATE = (-1, -2, -3, 901, 903, 909, 910, 924, 925, 927, 929, 975, 976, 977, 990, 1360, 1378, 1403, 1404, 1405, 1406,
          1407, 1408, 1409)
 BARE = (-1, -2, -3, 901, 915, 916, 929)
+NO_CLIP = 929
+DISSOLVE, UNDISSOLVED, DISSOLVES = 915, 0x20, (16, 17, 18, 22, 25, 29, 30)
 SLOT_BITS = (926, 934, 935, 936)  # bit r of each: slot r (bit 31 of 926 and of 934-936 is the draw's)
 
 
@@ -98,6 +100,11 @@ def put_slot(spec, r, fields):
 
 
 EMPTY_SLOT = (0, 0, 0, 0, 0, 0, None, None, None, 0, 0, 0)
+
+
+def twins(spec):
+    bare = {k: v for k, v in spec.items() if k in BARE}
+    return spec, bare, {k: v for k, v in spec.items() if k != NO_CLIP}, {k: v for k, v in bare.items() if k != NO_CLIP}
 
 
 def is_full(spec):
@@ -271,8 +278,6 @@ class Predictor:
                 ins[ps] = (dvc.location_mask(self.glsl('ps', ps), dvc.LOC_IN_RE), spec)
         out = []
         for v in self.all_vs:
-            if v not in seen_vs and v in self.sample_vs:
-                continue  # (drawn only without a pixel shader's words: its records are the sample's)
             text = self.glsl('vs', v)
             outs, zero = dvc.location_mask(text, dvc.LOC_OUT_RE), dvc.vs_zero_mask(text)
             group = collections.defaultdict(list)
@@ -299,17 +304,28 @@ class Predictor:
         best = {}
 
         def add(vs, ps, spec, sc):
-            for s in (spec, {k: v for k, v in spec.items() if k in BARE}):
+            for s in twins(spec):
                 key = (vs, ps, tuple(sorted(s.items())))
                 if key not in self.sample and sc > best.get(key, -1.0):
                     best[key] = sc
+        dissolving = {state_key(spec) for recs in self.seen.values() for _, spec in recs if spec.get(DISSOLVE) in DISSOLVES}
+
+        def add_dissolves(vs, ps, spec, sc):
+            if state_key(spec) in dissolving:
+                for mask in (UNDISSOLVED,) + DISSOLVES:
+                    add(vs, ps, {**spec, DISSOLVE: mask}, sc)
+
+        for ps, recs in sorted(self.seen.items()):
+            for vs, spec in recs:
+                add_dissolves(vs, ps, spec, 1.0)
         for ps in self.candidates():
             if ps in self.seen and not extra_for_seen:
                 continue
             for vs, spec, sc in self.predict_shader(ps):
                 add(vs, ps, spec, sc)
+                add_dissolves(vs, ps, spec, sc)
         known = [((vs, ps), dict(items)) for vs, ps, items in sorted(self.sample)]
-        known += [((vs, ps), dict(items)) for (vs, ps, items), sc in best.items() if sc >= max(min_score, 0.1)]
+        known += [((vs, ps), dict(items)) for (vs, ps, items), sc in best.items() if sc >= min_score]
         for (vs, ps), spec, sc in self.predict_vertex_shaders(known, self.vs_groups):
             add(vs, ps, spec, sc)
         return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in sorted(best.items(), key=lambda x: -x[1])
@@ -394,7 +410,7 @@ def main():
     ap.add_argument('--neighbours', type=int, default=10)
     ap.add_argument('--min-score', type=float, default=0.0,
                     help='records scored under this left out (0: every one; each line has its score)')
-    ap.add_argument('--vs-pairings', type=int, default=24,
+    ap.add_argument('--vs-pairings', type=int, default=1000,
                     help='pixel input sets a vertex shader no sample record has is paired with')
     ap.add_argument('--no-extra-for-seen', action='store_true',
                     help='no predicted draw states for the pixel shaders the sample drew (only the ones it did not)')
