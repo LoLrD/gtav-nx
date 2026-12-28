@@ -6,6 +6,7 @@ import re
 LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gtav_smoke_shaders.txt')
 MARK = '#define g_Particles g_C(60)\n'
 START = '\tCubeMapData cubeMapData = (CubeMapData)0;\n'
+OUTPUT = '\toC0.xyzw = r0.xyzw;\n'
 ALPHA_RE = re.compile(r'^\tps = saturate\((r\d+)\.([xyzw]) \* ps\);$')
 STATEMENT_RE = re.compile(r'^\t(?:(r\d+)\.([xyzw]+)|(ps)) = (.*);$')
 TOKEN_RE = re.compile(r'\b(r\d+|c\d+|ps|g[A-Z]\w*|globalScalars\d*)\b(?:\.([xyzw]+))?')
@@ -17,7 +18,7 @@ FRAMES = {'xy': 'spriteFrame', 'zw': 'spriteNextFrame'}
 
 def shaders():
     with open(LIST, encoding='utf-8') as f:
-        return [line.split()[0] for line in f if line.strip() and line[0] != '#']
+        return [line.split()[:2] for line in f if line.strip() and line[0] != '#']
 
 
 def narrowed(expression, picked, width):
@@ -73,8 +74,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('folder')
     folder = parser.parse_args().folder
-    changed = 0
-    for name in shaders():
+    added = left = 0
+    for name, kind in shaders():
         path = os.path.join(folder, f'ps_{name}.hlsl')
         if not os.path.isfile(path):
             continue
@@ -82,14 +83,20 @@ def main():
             text = f.read()
         if MARK in text:
             continue
-        start = text.rindex(START) + len(START)
-        text = text[:start] + '\n' + ahead(text[start:].lstrip('\n'))
-        changed += 1
+        if kind == 'adds':
+            assert text.count(OUTPUT) == 1, name
+            text = text.replace(OUTPUT, OUTPUT + '\toC0.w *= 1.0 - g_Particles.x;\n')
+            added += 1
+        else:
+            start = text.rindex(START) + len(START)
+            text = text[:start] + '\n' + ahead(text[start:].lstrip('\n'))
+            left += 1
         entry = text.rindex('\n#ifndef __spirv__\n[shader("pixel")]') + 1
         text = text[:entry] + MARK + '\n' + text[entry:]
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text)
-    print(f'particles: {changed} shaders leave smoke that covers nothing before its lighting')
+    print(f'particles: {added} shaders that only add light keep a layer as clear as it was, {left} leave what does not show before '
+          f'the lighting')
 
 
 if __name__ == '__main__':

@@ -362,7 +362,7 @@ function(renut_xenos_shader_cache TARGET)
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_shadow_soft.py" "${early_alpha_dir}" --radius "${GTAV_RENUT_SHADOW_SOFT}")
         endif()
         list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_shadow_soft.py")
-        option(GTAV_RENUT_SMOKE "GTA V: smoke that covers nothing of a pixel leaves before its lighting (tools/gtav_smoke.py)" ON)
+        option(GTAV_RENUT_SMOKE "GTA V: particles can be drawn into a layer, and smoke that does not show is left out before its lighting (tools/gtav_smoke.py)" ON)
         if(GTAV_RENUT_SMOKE)
             list(APPEND early_alpha_commands
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_smoke.py" "${early_alpha_dir}")
@@ -437,6 +437,7 @@ function(renut_gpu_setup TARGET)
         ${RENUT_GPU_DIR}/render/format.cpp
         ${RENUT_GPU_DIR}/render/graphics_options.cpp
         ${RENUT_GPU_DIR}/render/hud_layer.cpp
+        ${RENUT_GPU_DIR}/render/twice_layer.cpp
         ${RENUT_GPU_DIR}/render/pipeline.cpp
         ${RENUT_GPU_DIR}/render/shader_library.cpp
         ${RENUT_GPU_DIR}/render/smaa.cpp  # banjo-nx (2026-10-21)
@@ -463,6 +464,7 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} texture_mip_ps ps_6_0)
     renut_host_shader(${TARGET} resolve_copy_ps ps_6_0)  # banjo-nx (2026-10-18)
     renut_host_shader(${TARGET} resolve_linear_view_ps ps_6_0)
+    renut_host_shader(${TARGET} twice_layer_ps ps_6_0)
     renut_host_shader(${TARGET} stencil_from_colour_ps ps_6_0)  # port 550 (fnxf_xiii-2): renut_edram_stencil
     renut_host_shader(${TARGET} resolve_ms2_ps ps_6_0)  # port 752 (Project G.E.C.K.): renut_ms_resolve_draw
     renut_host_shader(${TARGET} resolve_ms4_ps ps_6_0)
