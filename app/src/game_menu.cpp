@@ -83,19 +83,17 @@ static GameMenuRowsHook g_game_rows = nullptr;
 void SetGameMenuRows(GameMenuRowsHook hook) { g_game_rows = hook; }
 static GameMenuCommandHook g_game_command = nullptr;
 void SetGameMenuCommand(GameMenuCommandHook hook) { g_game_command = hook; }
-static GameMenuTabHook g_game_tab = nullptr;
-void SetGameMenuTab(GameMenuTabHook hook) { g_game_tab = hook; }
-static GameMenuExtraTabHook g_game_extra = nullptr;
-static GameMenuTab g_game_extra_tab;
-void SetGameMenuExtraTab(GameMenuExtraTabHook hook) { g_game_extra = hook; }
+static GameMenuLiveTabHook g_game_tab = nullptr, g_game_extra = nullptr;
+static GameMenuTab g_game_main_tab, g_game_extra_tab;
+static GameMenuTab& LiveTabState(int tab) { return tab == 0 ? g_game_main_tab : g_game_extra_tab; }
+void SetGameMenuTab(GameMenuLiveTabHook hook) { g_game_tab = hook; }
+void SetGameMenuExtraTab(GameMenuLiveTabHook hook) { g_game_extra = hook; }
 static GameMenuGlyphsHook g_game_glyphs = nullptr;
 void SetGameMenuGlyphs(GameMenuGlyphsHook hook) { g_game_glyphs = hook; }
 static GameMenuDialog* g_dialog = nullptr;
 void OpenGameMenuExtraTab() {
   if (g_dialog) g_dialog->OpenExtraTab();
 }
-static GameMenuValueHook g_game_value = nullptr;
-void SetGameMenuValue(GameMenuValueHook hook) { g_game_value = hook; }
 
 namespace {
 
@@ -691,6 +689,8 @@ bool ButtonPressed(const std::string& name, const ImGuiIO& io) {
   if (name == "A") return Pressed(ConfirmKey(io), ImGuiKey_Enter, ImGuiKey_None, false);
   if (name == "B") return Pressed(BackKey(io), ImGuiKey_Backspace, ImGuiKey_None, false);
   if (name == "X") return Pressed(ImGuiKey_GamepadFaceUp, ImGuiKey_X, ImGuiKey_None, false);
+  if (name == "Left") return Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, false);
+  if (name == "Right") return Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, false);
   const bool held = name[0] == 'L' ? ImGui::IsKeyDown(ImGuiKey_GamepadL1) || ImGui::IsKeyDown(ImGuiKey_PageUp)
                                    : ImGui::IsKeyDown(ImGuiKey_GamepadR1) || ImGui::IsKeyDown(ImGuiKey_PageDown);
   if (!held) return false;
@@ -703,7 +703,7 @@ bool ButtonPressed(const std::string& name, const ImGuiIO& io) {
 
 // The tabs' names in the menu's language (DrawTabs).
 std::string TabName(int i) {
-  if (i == 0 && g_game_tab) return g_game_tab(g_lang).name;
+  if (i == 0 && g_game_tab) return g_game_main_tab.name;
   if (i == 0) return Tr(T_TAB_SETTINGS);
   if (i == 1) return Tr(T_TAB_ACHIEVEMENTS);
   if (g_game_tab) return g_game_extra_tab.name;
@@ -746,19 +746,6 @@ void AddGameMenuFonts(ImFontAtlas* atlas) {
         builder.AddText(kMenuTextTable[lang][i]);
     for (const char* n : kMenuLanguageNames)
       builder.AddText(n);
-    if (g_game_rows && g_game_tab) {
-      std::vector<GameMenuDialog::Setting> rows;
-      g_game_rows(rows, lang, {});
-      for (const GameMenuDialog::Setting& row : rows) {
-        builder.AddText(row.label.c_str());
-        builder.AddText(row.help.c_str());
-        for (const auto& choice : row.choices)
-          builder.AddText(choice.label.c_str());
-      }
-      const GameMenuTab tab = g_game_tab(lang);
-      builder.AddText(tab.name.c_str());
-      builder.AddText(tab.keys.c_str());
-    }
     if (g_game_glyphs)
       builder.AddText(g_game_glyphs(lang).c_str());
     if (lang == 8)
@@ -872,7 +859,7 @@ void GameMenuDialog::OpenExtraTab() {
   if (state_ == State::kOpening || state_ == State::kOpen)
     return;
   Open();
-  RefreshExtraTab();
+  RefreshLiveTabs();
   if (ExtraTab())
     tab_ = kExtra;
 }
@@ -898,13 +885,8 @@ void GameMenuDialog::Open() {
     if (loaded_)
       Relabel();
   }
-  if (loaded_ && g_game_tab) {
-    std::vector<Setting> rows = MakeSettings(config_path_.filename().string());
-    if (rows.size() != settings_.size()) {
-      settings_ = std::move(rows);
-      row_[kSettings] = 0;
-    }
-  }
+  g_game_main_tab.opened = g_game_extra_tab.opened = true;
+  help_height_ = 0.0f;
   LoadValues();
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
@@ -920,6 +902,7 @@ void GameMenuDialog::BeginClose() {
     if (s.apply_on_close && s.dirty)
       Apply(s);
   Save();
+  g_game_main_tab.waiting_row.clear();
   g_game_extra_tab.waiting_row.clear();
   state_ = State::kClosing;
   SetLsfgPause(kLsfgPausePortMenu, false);
@@ -946,14 +929,16 @@ void GameMenuDialog::Relabel() {
         to[i].choices[j].label = from[i].choices[j].label;
     }
   };
-  copy(settings_, MakeSettings(config_path_.filename().string()));
+  if (!g_game_tab)
+    copy(settings_, MakeSettings(config_path_.filename().string()));
   for (int p = 0; p < 4; ++p)
     copy(controls_[p], MakeControls(p));
 }
 
 void GameMenuDialog::LoadValues() {
   if (!loaded_) {
-    settings_ = MakeSettings(config_path_.filename().string());
+    if (!g_game_tab)
+      settings_ = MakeSettings(config_path_.filename().string());
     for (int p = 0; p < 4; ++p)
       controls_[p] = MakeControls(p);
   }
@@ -963,8 +948,6 @@ void GameMenuDialog::LoadValues() {
     if (s.action) {
       if (!loaded_)
         s.value = s.default_choice;
-      if (s.instant && g_game_value)
-        s.value = std::max(0, FindChoice(s, g_game_value(s)));
       return;
     }
     // A * setting keeps what was chosen for the next start; the others show what the game runs with now.
@@ -987,29 +970,48 @@ void GameMenuDialog::LoadValues() {
 
 bool GameMenuDialog::ExtraTab() const { return g_game_tab && !extra_.empty(); }
 
+bool GameMenuDialog::LiveTab(int tab) const {
+  return g_game_tab && (tab == kSettings ? !settings_.empty() : tab == kExtra && ExtraTab());
+}
+
 std::vector<GameMenuDialog::Setting>& GameMenuDialog::RowsOf(int tab) {
   if (tab == kSettings)
     return settings_;
   return g_game_tab ? extra_ : controls_[tab - kP1];
 }
 
-void GameMenuDialog::RefreshExtraTab() {
+void GameMenuDialog::RefreshLiveTabs() {
+  if (!g_game_tab)
+    return;
+  RefreshLiveTab(kSettings);
+  RefreshLiveTab(kExtra);
+}
+
+void GameMenuDialog::RefreshLiveTab(int tab) {
+  const GameMenuLiveTabHook hook = tab == kSettings ? g_game_tab : g_game_extra;
+  GameMenuTab& state = LiveTabState(tab);
+  std::vector<Setting>& shown = RowsOf(tab);
   std::vector<Setting> rows;
-  if (!g_game_extra || !g_game_extra(rows, g_lang, g_game_extra_tab))
+  int& row = row_[tab];
+  const int before = state.row = row;
+  if (!hook || !hook(rows, g_lang, state))
     rows.clear();
-  for (Setting& row : rows)
-    for (const Setting& shown : extra_)
-      if (!row.instant && shown.key == row.key && shown.choices.size() == row.choices.size())
-        row.value = shown.value;
-  if (row_[kExtra] < int(extra_.size())) {
-    const std::string& key = extra_[size_t(row_[kExtra])].key;
-    const auto same = std::find_if(rows.begin(), rows.end(), [&](const Setting& row) { return row.key == key; });
-    const int row = same == rows.end() ? row_[kExtra] : int(same - rows.begin());
-    if (std::exchange(row_[kExtra], row) != row && tab_ == kExtra)
-      scroll_to_row_ = true;
+  state.opened = false;
+  for (Setting& next : rows)
+    for (const Setting& old : shown)
+      if (!next.instant && old.key == next.key && old.choices.size() == next.choices.size())
+        next.value = old.value;
+  if (state.row != before) {
+    row = state.row;
+  } else if (row < int(shown.size())) {
+    const std::string& key = shown[size_t(row)].key;
+    const auto same = std::find_if(rows.begin(), rows.end(), [&](const Setting& next) { return next.key == key; });
+    if (same != rows.end()) row = int(same - rows.begin());
   }
-  extra_ = std::move(rows);
-  row_[kExtra] = std::clamp(row_[kExtra], 0, std::max(0, int(extra_.size()) - 1));
+  shown = std::move(rows);
+  row = std::clamp(row, 0, std::max(0, int(shown.size()) - 1));
+  if (row != before && tab == tab_)
+    scroll_to_row_ = true;
 }
 
 void GameMenuDialog::Change(Setting& s, int step) {
@@ -1118,7 +1120,7 @@ bool GameMenuDialog::AnyButtonDown() const {
 }
 
 void GameMenuDialog::Press(const Setting& s, const Button& button) {
-  g_game_extra_tab.waiting_row = button.waits ? s.key : std::string();
+  LiveTabState(tab_).waiting_row = button.waits ? s.key : std::string();
   if (s.only_buttons)
     state_ = State::kOpening;
   if (!button.raw.empty())
@@ -1128,11 +1130,11 @@ void GameMenuDialog::Press(const Setting& s, const Button& button) {
 }
 
 bool GameMenuDialog::PressButtons(const ImGuiIO& io) {
-  if (tab_ != kExtra || !ExtraTab())
+  if (!LiveTab(tab_))
     return false;
-  const Setting& s = extra_[size_t(row_[kExtra])];
+  const Setting& s = RowsOf(tab_)[size_t(row_[tab_])];
   if (!s.only_buttons)
-    g_game_extra_tab.waiting_row.clear();
+    LiveTabState(tab_).waiting_row.clear();
   for (const Button& button : s.buttons)
     if (ButtonPressed(button.press, io)) {
       Press(s, button);
@@ -1197,7 +1199,7 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
 
   // ---- Input (the menu's own: the window takes no ImGui navigation) ----
   const int before_tab = tab_;
-  RefreshExtraTab();
+  RefreshLiveTabs();
   tab_ = std::min(tab_, TabCount() - 1);
   if (state_ == State::kOpen) {
     if (Pressed(ImGuiKey_GamepadStart, ImGuiKey_Escape, ImGuiKey_None, false)) {
@@ -1226,7 +1228,7 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       row = std::clamp(row, 0, rows - 1);
       if (tab_ != kAchievements) {
         Setting& s = RowsOf(tab_)[size_t(row)];
-        const bool repeat = tab_ != kExtra || !g_game_tab;
+        const bool repeat = !LiveTab(tab_);
         if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, repeat))
           Change(s, -1);
         if (Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, repeat))
@@ -1244,7 +1246,7 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
   // footer; centred. The same height on every tab.
   SetTheme(REXCVAR_GET(menu_color), ImGui::GetTime());
   const float font_px = font ? MenuFontSize(io) : ImGui::GetFontSize() * scale;
-  row_height_ = font_px * 1.75f;
+  row_height_ = std::floor(font_px * 1.75f);
   PickTextFont(io);
   const ImVec2 pad(22.0f, 12.0f);
   const float win_w = std::floor(io.DisplaySize.x * 0.88f);
@@ -1320,10 +1322,12 @@ void GameMenuDialog::DrawTabs(float width) {
   ImFont* tab_font = ImGui::GetFont();
   float tab_size = font;
   float sep = font * 1.1f, pad = font * 0.45f;
+  const std::string title = LiveTab(tab_) ? LiveTabState(tab_).title : std::string();
+  const int first = title.empty() ? 0 : tab_, last = title.empty() ? TabCount() : tab_ + 1;
   auto total_of = [&](ImFont* f, float size, float s) {
     float total = 0.0f;
-    for (int i = 0; i < TabCount(); ++i)
-      total += f->CalcTextSizeA(size, FLT_MAX, 0.0f, TabName(i).c_str()).x + (i ? s : 0.0f);
+    for (int i = first; i < last; ++i)
+      total += f->CalcTextSizeA(size, FLT_MAX, 0.0f, (title.empty() ? TabName(i) : title).c_str()).x + (i > first ? s : 0.0f);
     return total;
   };
   if (total_of(tab_font, tab_size, sep) > room) {
@@ -1334,13 +1338,13 @@ void GameMenuDialog::DrawTabs(float width) {
   }
   const float total = total_of(tab_font, tab_size, sep);
   float x = origin.x + hint_w + font * 0.6f + std::max(0.0f, (room - total) * 0.5f);
-  for (int i = 0; i < TabCount(); ++i) {
-    if (i) {
+  for (int i = first; i < last; ++i) {
+    if (i > first) {
       const ImVec2 bar(x + sep * 0.5f, origin.y + height * 0.22f);
       dl->AddLine(bar, ImVec2(bar.x, origin.y + height * 0.78f), U32(kAccentDim), 2.0f);
       x += sep;
     }
-    const std::string name = TabName(i);
+    const std::string name = title.empty() ? TabName(i) : title;
     const ImVec2 ts = tab_font->CalcTextSizeA(tab_size, FLT_MAX, 0.0f, name.c_str());
     const ImVec2 a(x - pad, origin.y + height * 0.1f), b(x + ts.x + pad, origin.y + height * 0.9f);
     ImGui::SetCursorScreenPos(a);
@@ -1440,8 +1444,14 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
     const bool warn = s.warn || (s.key == "four_core_mode" && s.value != s.default_choice);  // Off: the warning's colour
     const ImVec2 vs = ImGui::CalcTextSize(value.c_str());
     const float vx = p.x + value_x + (value_w - vs.x) * 0.5f;
-    dl->AddText(ImVec2(vx, ty), U32(warn ? kWarn : pending ? kPending : (sel ? kAccent : kText)), value.c_str());
-    if (sel && s.key != kResetKey && !value.empty() && !s.only_buttons) {
+    const ImVec4 tint = s.dim && !sel ? kTextDim : warn ? kWarn : pending ? kPending : sel ? kAccent : kText;
+    dl->AddText(ImVec2(vx, ty), U32(tint), value.c_str());
+    if (s.opens) {
+      const float cy = p.y + row_height_ * 0.5f, h = font * 0.28f, rx = p.x + value_x + value_w - arrow_w * 0.35f;
+      const ImVec2 points[] = {ImVec2(rx - h, cy - h), ImVec2(rx, cy), ImVec2(rx - h, cy + h)};
+      dl->AddPolyline(points, 3, U32(kAccent), 0, 2.5f);
+    }
+    if (sel && s.key != kResetKey && s.choices.size() > 1 && !s.only_buttons) {
       const float cy = p.y + row_height_ * 0.5f, h = font * 0.32f;
       const float lx = p.x + value_x + arrow_w * 0.35f, rx = p.x + value_x + value_w - arrow_w * 0.35f;
       dl->AddTriangleFilled(ImVec2(lx, cy), ImVec2(lx + h * 1.3f, cy - h), ImVec2(lx + h * 1.3f, cy + h), U32(kAccent));
@@ -1577,13 +1587,8 @@ namespace {
 std::string KeysOf(int tab) {
   if (tab == 1)
     return kKeysScroll;
-  if (tab == 0 && g_game_tab) {
-    std::string keys = g_game_tab(g_lang).keys;
-    if (!keys.empty())
-      return keys;
-  }
-  if (tab == 2 && g_game_tab)
-    return g_game_extra_tab.keys;
+  if ((tab == 0 || tab == 2) && g_game_tab)
+    return LiveTabState(tab).keys;
   return kKeysList;
 }
 }  // namespace
@@ -1596,7 +1601,7 @@ static const std::string* HelpOf(int tab, const int* rows, const std::vector<Gam
     *warning = false;
   if (tab == 0 && rows[0] < int(settings.size())) {
     if (warning)
-      *warning = settings[size_t(rows[0])].key == "four_core_mode";
+      *warning = settings[size_t(rows[0])].warn || settings[size_t(rows[0])].key == "four_core_mode";
     return &settings[size_t(rows[0])].help;
   }
   if (tab == 2 && g_game_tab) {
@@ -1615,19 +1620,24 @@ static const std::string* HelpOf(int tab, const int* rows, const std::vector<Gam
 // The footer: the chosen row's help, then the * note (the Settings tab) and the buttons, on one line when they fit
 // side by side, else on two. Its height is the same on every tab (the window's too): the tallest help of any row, and
 // the note's line whether shown or not. Little padding (the user: "get rid of some white space at the bottom").
-float GameMenuDialog::FooterHeight(float width) const {
+static std::string HelpText(const GameMenuDialog::Setting& s) {
+  return s.help.empty() || s.warning.empty() ? s.help + s.warning : s.help + "\n" + s.warning;
+}
+
+float GameMenuDialog::FooterHeight(float width) {
   const float font = ImGui::GetFontSize();
   const float line = g_text_size * 1.3f;
-  float help_h = line;
+  float help_h = std::max(line, help_height_);
   auto taller = [&](const std::vector<Setting>& rows) {
     for (const Setting& s : rows)
-      if (!s.help.empty())
-        help_h = std::max(help_h, TextSize(s.help.c_str(), width - font * 0.6f).y + g_text_size * 0.3f);
+      if (!s.help.empty() || !s.warning.empty())
+        help_h = std::max(help_h, TextSize(HelpText(s).c_str(), width - font * 0.6f).y + g_text_size * 0.3f);
   };
   taller(settings_);
   taller(extra_);
   if (!g_game_tab)
     taller(controls_[0]);
+  help_height_ = help_h;
   const bool one_line = TextSize(kNote).x + TextSize(KeysOf(0).c_str()).x + font * 1.5f <= width;
   return font * 0.55f + help_h + line * (one_line ? 1.0f : 2.0f);
 }
@@ -1645,12 +1655,18 @@ void GameMenuDialog::DrawFooter(float height) {
   dl->AddLine(ImVec2(p.x - 4.0f, p.y + font * 0.2f), ImVec2(p.x + width + 4.0f, p.y + font * 0.2f), U32(kAccentDim), 2.0f);
   bool warning = false;
   const std::string* help = HelpOf(tab_, row_, settings_, controls_, extra_, &warning);
-  if (help && !help->empty())
-    dl->AddText(g_text_font, g_text_size, ImVec2(p.x + font * 0.3f, p.y + font * 0.45f),
-                U32(warning ? kWarn : kTextDim), help->c_str(), nullptr, width - font * 0.6f);
+  float help_y = p.y + font * 0.45f;
+  if (help && !help->empty()) {
+    dl->AddText(g_text_font, g_text_size, ImVec2(p.x + font * 0.3f, help_y), U32(warning ? kWarn : kTextDim),
+                help->c_str(), nullptr, width - font * 0.6f);
+    help_y += TextSize(help->c_str(), width - font * 0.6f).y;
+  }
+  const Setting* live = LiveTab(tab_) ? &RowsOf(tab_)[size_t(row_[tab_])] : nullptr;
+  if (live && !live->warning.empty())
+    dl->AddText(g_text_font, g_text_size, ImVec2(p.x + font * 0.3f, help_y), U32(kWarn), live->warning.c_str(),
+                nullptr, width - font * 0.6f);
   // The * note and the buttons, at the bottom.
-  const bool own_keys = tab_ == kExtra && ExtraTab() && !extra_[size_t(row_[kExtra])].keys.empty();
-  const std::string keys_text = own_keys ? extra_[size_t(row_[kExtra])].keys : KeysOf(tab_);
+  const std::string keys_text = live && !live->keys.empty() ? live->keys : KeysOf(tab_);
   const char* keys = keys_text.c_str();
   const bool note = tab_ == kSettings &&
                     std::any_of(settings_.begin(), settings_.end(), [](const Setting& s) { return s.restart; });

@@ -1,7 +1,7 @@
 #include "gtav_mods_menu.h"
 
 #include "../../game_menu.h"
-#include "../menu/switch_buttons.h"
+#include "../gtav_menu_keys.h"
 #include "../online/online.h"
 #include "gtav_mods.h"
 #include "gtav_mods_text.h"
@@ -14,6 +14,8 @@
 
 namespace {
 
+using gtav::menu::kKeyGap;
+using gtav::menu::MenuButton;
 using gtav::mods::kNoShortcut;
 using gtav::mods::ModInfo;
 using gtav::mods::ModText;
@@ -24,7 +26,6 @@ using gtav::mods::Delay;
 using Setting = blur::GameMenuDialog::Setting;
 
 constexpr const char* kPrefix = "mod ";
-constexpr const char* kKeyGap = "   ";
 
 struct Direction {
   const char* name;
@@ -34,12 +35,9 @@ struct Direction {
 constexpr Direction kDirections[] = {
     {"Up", ModText::kUp}, {"Down", ModText::kDown}, {"Left", ModText::kLeft}, {"Right", ModText::kRight}};
 
-const char* Button(bool confirm) {
-  const bool swapped = gtav::menu::ButtonsByPosition() && !gtav::menu::SwapMenuAcceptCancel();
-  return confirm != swapped ? "A" : "B";
+std::string Key(const char* button, ModText text, int language) {
+  return gtav::menu::MenuKey(button, TextOf(text, language));
 }
-
-std::string Key(const char* button, ModText text, int language) { return fmt::format("{}: {}", button, TextOf(text, language)); }
 
 std::string Keys(int language, std::initializer_list<std::string> own) {
   std::string keys;
@@ -91,7 +89,7 @@ std::string ShortcutHelp(const std::string& shortcut, int language) {
 std::string Help(const ModInfo& mod, int language) {
   if (mod.delay != Delay::kNone) return DelayText(mod.delay, language);
   switch (mod.status) {
-    case Status::kStopped: return fmt::format(fmt::runtime(TextOf(ModText::kErrorHelp, language)), Button(true), mod.error);
+    case Status::kStopped: return fmt::format(fmt::runtime(TextOf(ModText::kErrorHelp, language)), MenuButton(true), mod.error);
     case Status::kCrashed: return fmt::format(fmt::runtime(TextOf(ModText::kCrashHelp, language)), mod.error);
     case Status::kBlocked:
       if (mod.newer) return TextOf(ModText::kNewerHelp, language);
@@ -103,15 +101,15 @@ std::string Help(const ModInfo& mod, int language) {
 std::string AddConfirm(Setting& row, const ModInfo& mod, int language) {
   if (Asleep(mod)) {
     row.buttons.push_back({"A", Command("on", mod.id)});
-    return Key(Button(true), ModText::kKeyTurnOn, language);
+    return Key(MenuButton(true), ModText::kKeyTurnOn, language);
   }
   if (mod.status == Status::kStopped) {
     row.buttons.push_back({"A", Command("restart", mod.id)});
-    return Key(Button(true), ModText::kKeyAgain, language);
+    return Key(MenuButton(true), ModText::kKeyAgain, language);
   }
   if (!mod.has_menu) return {};
   row.buttons.push_back({"A", Command("menu", mod.id), !gtav::mods::Paused()});
-  return Key(Button(true), ModText::kKeyMenu, language);
+  return Key(MenuButton(true), ModText::kKeyMenu, language);
 }
 
 Setting ModRow(const ModInfo& mod, int language) {
@@ -143,7 +141,7 @@ Setting ShortcutRow(const ModInfo& mod, int language) {
     for (const Direction& direction : kDirections)
       row.buttons.push_back({fmt::format("{}+{}", held, direction.name),
                              ShortcutCommand(mod.id, fmt::format("{}B + {}", held, direction.name))});
-  row.keys = Key(Button(false), ModText::kKeyCancel, language) + kKeyGap + Key("X", ModText::kKeyRemove, language);
+  row.keys = Key(MenuButton(false), ModText::kKeyCancel, language) + kKeyGap + Key("X", ModText::kKeyRemove, language);
   return row;
 }
 
@@ -154,7 +152,7 @@ Setting ReloadRow(int language) {
   row.warn = delay != Delay::kNone;
   row.choices.push_back({"", "", ""});
   row.buttons.push_back({"A", std::string(kPrefix) + "reload"});
-  row.keys = Keys(language, {TextOf(ModText::kKeyChoose, language), Key(Button(true), ModText::kKeyReload, language)});
+  row.keys = Keys(language, {TextOf(ModText::kKeyChoose, language), Key(MenuButton(true), ModText::kKeyReload, language)});
   return row;
 }
 
@@ -174,17 +172,14 @@ bool Rows(std::vector<Setting>& rows, int language, blur::GameMenuTab& tab) {
   return true;
 }
 
-std::string Glyphs(int language) {
+}  // namespace
+
+void GtavInstallModsMenu() { blur::SetGameMenuExtraTab(Rows); }
+
+std::string GtavModsMenuGlyphs(int language) {
   std::string texts = gtav::mods::Titles();
   for (size_t text = 0; text < size_t(ModText::kCount); ++text) texts += TextOf(ModText(text), language);
   return texts;
-}
-
-}  // namespace
-
-void GtavInstallModsMenu() {
-  blur::SetGameMenuExtraTab(Rows);
-  blur::SetGameMenuGlyphs(Glyphs);
 }
 
 bool GtavModsCommand(const std::string& command) {

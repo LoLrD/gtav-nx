@@ -8,7 +8,8 @@ class ImGuiDrawer;
 
 void GtavSetCheatMenuRows();
 void GtavInstallCheatMenu(rex::ui::ImGuiDrawer* drawer);
-std::string GtavTakeMenuCommand();
+std::string GtavMenuCommand();
+void GtavDropMenuCommand();
 void GtavMenuKey(const std::string& name);
 
 #include "online/online.h"

@@ -72,14 +72,24 @@ frames too.
 
 **L + R + Minus** opens the port's own menu: the cheat menu, the achievements list and, when the `scripts` folder has
 mods in it, the [Lua mods](docs/scripting.md), one line each: Left or Right turns a mod on or off, the confirm button
-opens its menu. The cheat menu has the game's cheat codes and a few more, refused during
-missions just as the game refuses its codes. It is in English, Russian or Simplified Chinese, by the game's language:
+opens its menu. The cheat menu is in English, Russian or Simplified Chinese, by the game's language:
 
-- **Teleport:** the heroes' houses (both of Franklin's), well-known places and the map marker; you arrive at the front
-  door, facing it.
-- **Character:** play as one of 75 other people (law and army, gangs, city people and special ones). The hero waits
-  aside as he is, with his clothes and weapons, and comes back by itself before a mission, a save, an arrest or a
-  death, or with "Back to the hero".
+- **Left and Right** change a row at once: invincibility, the weather (it stays until you pick "The game's"), the time in
+  steps of three hours, never wanted, infinite ammo. **A** does the row or opens its list, **B** goes back.
+- **Vehicles, places and characters** are lists: Left and Right jump between their groups, and the cursor waits on the
+  last one you took. **Go to the marker** needs a marker on the pause map.
+- **Character:** play as one of 75 other people. The hero waits aside as he is, with his clothes and weapons, and comes
+  back by himself before a mission, a save, an arrest or a death, or with **X**.
+- **The rest:** money, repairs, stopping the clock and the game's other cheat codes, each with its real state.
+- **Turn everything off** takes off all that is on and brings back the weather, the clock and the hero. The hour, the
+  money, the weapons and the achievements stay as they are.
+
+The rows show what the game has right now. When the game would refuse a cheat, on a mission for example, the row says
+"Not allowed" and the reason is under the list.
+
+**Achievements:** the game stops giving them after one of its own cheat codes, until you restart it. In this menu those
+are "Weapons and ammo", the vehicles "by game code" and the codes under "The rest", and each says so before you press.
+The other rows do not turn achievements off.
 
 ## Performance
 
