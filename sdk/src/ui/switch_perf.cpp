@@ -1715,6 +1715,15 @@ void OverlayMain(void*) {
   }
 }
 
+bool StartsWithOneOf(std::string_view name, std::string_view starts) {
+  while (!starts.empty()) {
+    const size_t comma = std::min(starts.find(','), starts.size());
+    if (name.starts_with(starts.substr(0, comma))) return true;
+    starts.remove_prefix(std::min(comma + 1, starts.size()));
+  }
+  return false;
+}
+
 void ProfilerMain(void*) {
   const u64 tick_freq = armGetSystemTickFreq();
 
@@ -1850,7 +1859,7 @@ void ProfilerMain(void*) {
       if (!h || !s.busy) {
         continue;
       }
-      if (!sample_thread.empty() && std::strncmp(s.name, sample_thread.c_str(), sample_thread.size()) != 0) {
+      if (!sample_thread.empty() && !StartsWithOneOf(s.name, sample_thread)) {
         continue;
       }
       if (R_FAILED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
