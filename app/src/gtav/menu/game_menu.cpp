@@ -138,7 +138,7 @@ consteval Label MakeLabel(std::string_view name, const char* english, const char
 
 consteval Label MakeLabel(std::string_view name, const char* same) { return {Joaat(name, true), Words(same)}; }
 
-constexpr std::array<Label, 65> kLabels = {{
+constexpr std::array<Label, 63> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика", "圖像"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)", "解析度（重新啟動後生效）"),
     MakeLabel("GTAVNX_RES_0", "768x432"),
@@ -186,9 +186,7 @@ constexpr std::array<Label, 65> kLabels = {{
     MakeLabel("GTAVNX_BUTTONS_1", "Xbox (Switch menus)", "Xbox (меню Switch)", "Xbox（Switch 選單）"),
     MakeLabel("GTAVNX_BUTTONS_2", "Xbox"),
     MakeLabel("GTAVNX_PANE_STORY", "Story", "Сюжет", "劇情"),
-    MakeLabel("GTAVNX_CHOP", "Chop", "Чоп", "小查"),
-    MakeLabel("GTAVNX_CHOP_0", "As in the game", "Как в игре", "遊戲預設"),
-    MakeLabel("GTAVNX_CHOP_1", "Trained", "Воспитан", "已訓練"),
+    MakeLabel("GTAVNX_CHOP", "Chop's training", "Дрессировка Чопа", "小查訓練"),
     MakeLabel("GTAVNX_PLATE", "Own number plate", "Свой номер машины", "自訂車牌"),
     MakeLabel("GTAVNX_PLATE_NONE", "none", "нет", "無"),
     MakeLabel("GTAVNX_PLATE_BACK", "Plate style", "Фон номера", "車牌樣式"),
@@ -281,14 +279,12 @@ constexpr ValueLabel MakeValueLabel(size_t row, std::string_view shown, std::str
   return {row, Joaat(shown, true), Joaat(instead, true)};
 }
 
-constexpr std::array<ValueLabel, 12> kValueLabels = {{
+constexpr std::array<ValueLabel, 10> kValueLabels = {{
     MakeValueLabel(kFrameRateRow, "MO_OFF", "GTAVNX_FPS_0"),
     MakeValueLabel(kFrameRateRow, "MO_ON", "GTAVNX_FPS_1"),
     MakeValueLabel(kUnitsRow, "GTAVNX_RADAR_0", "GTAVNX_UNITS_0"),
     MakeValueLabel(kUnitsRow, "GTAVNX_RADAR_1", "GTAVNX_UNITS_1"),
     MakeValueLabel(kUnitsRow, "GTAVNX_RADAR_2", "GTAVNX_UNITS_2"),
-    MakeValueLabel(kChopRow, "MO_OFF", "GTAVNX_CHOP_0"),
-    MakeValueLabel(kChopRow, "MO_ON", "GTAVNX_CHOP_1"),
     MakeValueLabel(kPlateBackRow, "GTAVNX_RES_0", "CMOD_PLA_0"),
     MakeValueLabel(kPlateBackRow, "GTAVNX_RES_1", "CMOD_PLA_1"),
     MakeValueLabel(kPlateBackRow, "GTAVNX_RES_2", "CMOD_PLA_2"),
@@ -738,12 +734,18 @@ REX_HOOK_RAW(sub_822D0210) {
   if (gtav::menu::g_installed.load(std::memory_order_acquire) && gtav::menu::kGyroRows &&
       screen == gtav::menu::kRestoreControlsScreen)
     gtav::menu::RestoreControlDefaults(base);
-  if (screen == gtav::menu::kStoryScreen) gtav::ifruit::AskPlate();
+  if (screen == gtav::menu::kStoryScreen) gtav::ifruit::AskPlate(ctx, base);
   if (screen != gtav::menu::kRestoreDisplayScreen || !gtav::menu::g_installed.load(std::memory_order_acquire))
     return __imp__sub_822D0210(ctx, base);
   std::lock_guard lock(gtav::menu::g_sync_mutex);
   __imp__sub_822D0210(ctx, base);
   gtav::menu::ShowRows(base + gtav::menu::kPreferences, gtav::menu::ReadCvars());
+}
+
+REX_EXTERN(__imp__sub_822F0008);
+REX_HOOK_RAW(sub_822F0008) {
+  __imp__sub_822F0008(ctx, base);
+  gtav::ifruit::TickKeyboard(ctx, base);
 }
 
 namespace {
