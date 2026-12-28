@@ -10,9 +10,11 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <queue>
 
 #include <rex/math.h>
@@ -138,6 +140,11 @@ class XSocket : public XObject {
   bool offline() const { return offline_; }
   // The Winsock error of the last failed call on an offline socket (the exports' WSAGetLastError).
   uint32_t last_error() const { return last_error_; }
+
+  bool CanRead();
+  bool CanWrite() { return type_ == X_SOCK_DGRAM; }
+  static uint64_t Arrivals();
+  static void WaitArrival(uint64_t seen, std::optional<std::chrono::steady_clock::time_point> until);
 
  private:
   XSocket(KernelState* kernel_state, uint64_t native_handle);
