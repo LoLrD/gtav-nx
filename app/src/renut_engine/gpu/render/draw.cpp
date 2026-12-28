@@ -4480,6 +4480,8 @@ bool GatherTargetsWords(const u32 *words, Targets &t) {
   }
   HostSurface *depth = GetHostSurfaceLocked(words[4]);  // kDeviceOffsetDepthStencil
   if (depth && depth->depth) {
+    if (t.color_count && t.colors[0]->width < depth->width)
+      depth = DepthOfColourPitchLocked(depth, *t.colors[0]);
     // rr6-nx (2026-11-02, rr6_depth_covers_colour): a colour target larger than the depth surface under it.
     if (t.color_count && depth->scale == t.colors[0]->scale &&
         (depth->width < t.colors[0]->width || depth->height < t.colors[0]->height) &&

@@ -167,6 +167,12 @@ REXCVAR_DEFINE_STRING(renut_post_process_precision, "High", "Nuts&Bolts/Graphics
                       "uses 16 bits.")
     .allowed({"Game", "High"});
 
+REXCVAR_DEFINE_BOOL(gtav_renut_ui_people_1x, true, "GTAV/Renut",
+                    "The 640x360 colour and depth targets GTA V draws the people of menu windows into (the online "
+                    "character and its relatives) keep the console's size and the shadow map's depth format: that depth "
+                    "lies in the shadow map's EDRAM and is read through it, so the two are one image. Below 720 lines "
+                    "the people came out dark on black. false: they follow the 3D image's height. Applied from the next "
+                    "frame");
 REXCVAR_DEFINE_BOOL(gtav_renut_water_reflection_1x, true, "GTAV/Renut",
                     "The picture reflected in water keeps the game's 320x180 at every resolution. false: it shrinks "
                     "with the 3D image (224x126 at 504 lines). Applied at once");
@@ -262,9 +268,20 @@ struct Latched {
   bool high_precision_post = true;
   bool offscreen_scale = false;  // port 835: pes13_offscreen_scale
   bool water_reflection_1x = true;
+  bool ui_people_1x = true;
   uint32_t water_reflection_samples = 4;
 };
 Latched g_latched;
+
+bool IsUiPeopleTarget(const d3d::SurfaceDesc &desc, u32 width, u32 height) {
+  constexpr u32 kDepth = 0, kFirst = 0xB8, kTiles = 0xB8, kTargets = 4;
+  if (width != 640 || height != 360)
+    return false;
+  const u32 base = u32(desc.ColorInfo) & 0xFFF;
+  if (d3d::IsDepthFormat(desc.Format))
+    return base == kDepth && (u32(desc.Format) & 0x3F) == kFormatD24FS8;
+  return base >= kFirst && base < kFirst + kTiles * kTargets && (base - kFirst) % kTiles == 0;
+}
 
 constexpr u32 kWaterFogEdramBase = 1624, kWaterFogDepthEdramBase = 1808;
 
@@ -299,12 +316,14 @@ bool LatchGraphicsOptionsLocked() {
   g_latched.high_precision_post = REXCVAR_GET(renut_post_process_precision) != "Game";
   g_latched.offscreen_scale = REXCVAR_GET(pes13_offscreen_scale);
   g_latched.water_reflection_1x = REXCVAR_GET(gtav_renut_water_reflection_1x);
+  g_latched.ui_people_1x = REXCVAR_GET(gtav_renut_ui_people_1x);
   g_latched.water_reflection_samples = uint32_t(REXCVAR_GET(gtav_renut_water_reflection_samples));
   if (latched_once && before.offscreen_scale != g_latched.offscreen_scale)
     RGPU_INFO("[pes13] pes13_offscreen_scale {} from this frame (the targets made again)", g_latched.offscreen_scale);
   const bool changed = latched_once &&
                        (before.offscreen_scale != g_latched.offscreen_scale ||
                         before.water_reflection_1x != g_latched.water_reflection_1x ||
+                        before.ui_people_1x != g_latched.ui_people_1x ||
                         before.water_reflection_samples != g_latched.water_reflection_samples ||
                         before.shadow_follows_resolution != g_latched.shadow_follows_resolution ||
                         !(before.shadow_scale == g_latched.shadow_scale) ||
@@ -321,8 +340,9 @@ uint32_t WaterReflectionSamples(const d3d::SurfaceDesc &desc) {
 
 bool SunCascadesUnorm24(const d3d::SurfaceDesc &desc) {
   static const bool on = IsDeko3D() && REXCVAR_GET(gtav_renut_sun_cascades_unorm24);
+  const u32 width = d3d::SurfaceWidth(desc.Size), height = d3d::SurfaceHeight(desc.Size);
   return on && banjo::renut_gpu::Depth24On() && (u32(desc.Format) & 0x3F) == kFormatD24FS8 &&
-         d3d::SurfaceWidth(desc.Size) == 640 && d3d::SurfaceHeight(desc.Size) == 2560;
+         ((width == 640 && height == 2560) || (g_latched.ui_people_1x && IsUiPeopleTarget(desc, width, height)));
 }
 
 bool Fixed16IntegerTarget(u32 color_info) {
@@ -353,6 +373,8 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
     return resolution;  // multisampled: the scene's
   }
   if (!d3d::IsDepthFormat(desc.Format) && Fixed16IntegerTarget(u32(desc.ColorInfo)))
+    return {};
+  if (g_latched.ui_people_1x && IsUiPeopleTarget(desc, width, height))
     return {};
   if (IsShadowMap(desc, width, height)) {
     follows = g_latched.shadow_follows_resolution;

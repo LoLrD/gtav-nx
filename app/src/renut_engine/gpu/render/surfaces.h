@@ -272,6 +272,7 @@ bool ConsoleDocked();
 uint32_t InternalHeightsWord();
 // rr6-nx (2026-11-02, rr6_depth_covers_colour): the depth target at least 'width' x 'height' (surfaces.cpp).
 HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_t width, uint32_t height);
+HostSurface *DepthOfColourPitchLocked(HostSurface *depth, const HostSurface &colour);
 // sasrt-nx (2026-10-20, the EDRAM depth restore): the order of surface writes (HostSurface::write_seq), and the single-sample
 // 32-bit colour target over the EDRAM base and pitch of depth target 'depth' written after both its own last write and the
 // write it was last restored from, or nullptr.
