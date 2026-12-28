@@ -5197,8 +5197,6 @@ def pass_selconst(text):
 SHADER_ROUND = ['nan7e3', 'selarm', 'negabs', 'dowhile2', 'switchif', 'vfetchbound']  # port 538 (pgr3-nx's round; selconst: tried, not kept)
 
 
-# pass: smokeexit - the smoke's way out before its lighting (tools/gtav_smoke.py) ends the shader there: a discard alone
-# leaves the GPU to run the rest for the pixel.
 SMOKE_EXIT_RE = re.compile(r'(\n[ ]*if \([^\n]*g_UboPixel\.v\[60u\]\.y[^\n]*\)\n[ ]*\{\n([ ]*)discard;\n)')
 
 
