@@ -71,7 +71,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
     bool closes = false, waits = false;
   };
   struct Setting {
-    std::string label, key, help;
+    std::string label, key, help, warning;
     bool restart = false;          // * (read at start): written for the next start, not applied
     bool always_in_file = true;    // one of the player's file's keys; else written only when not the default
     bool apply_on_close = false;   // live, but taken when the menu closes (a heavy change: the render targets)
@@ -79,6 +79,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
     bool instant = false;
     bool warn = false;
     bool only_buttons = false;
+    bool opens = false, dim = false;
     std::string keys;
     std::vector<Button> buttons;
     std::vector<Choice> choices;
@@ -109,8 +110,10 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   int RowCount() const;
   int TabCount() const;
   bool ExtraTab() const;
+  bool LiveTab(int tab) const;
   std::vector<Setting>& RowsOf(int tab);
-  void RefreshExtraTab();
+  void RefreshLiveTabs();
+  void RefreshLiveTab(int tab);
   void Run(Setting& s);
   void Press(const Setting& s, const Button& button);
   bool PressButtons(const ImGuiIO& io);
@@ -119,7 +122,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   void DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player);
   void DrawAchievements();
   void DrawFooter(float height);
-  float FooterHeight(float width) const;
+  float FooterHeight(float width);
   float FooterKeysHeight() const;  // the footer with the buttons' line alone (the Achievements tab)
 
   std::filesystem::path config_path_;
@@ -135,7 +138,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   std::vector<Setting> controls_[4];
   std::vector<Setting> extra_;
   bool loaded_ = false;
-  float row_height_ = 0.0f;
+  float row_height_ = 0.0f, help_height_ = 0.0f;
   uint32_t draws_since_open_ = 0;  // port 436: the frames drawn since Open (the log's first and 120th)
 };
 
@@ -150,17 +153,16 @@ void SetGameMenuRows(GameMenuRowsHook hook);
 using GameMenuCommandHook = void (*)(const std::string& command);
 void SetGameMenuCommand(GameMenuCommandHook hook);
 struct GameMenuTab {
-  std::string name, keys, waiting_row = {};
+  std::string name, title, keys, waiting_row;
+  int row = 0;
+  bool opened = false;
 };
-using GameMenuTabHook = GameMenuTab (*)(int language_row);
-void SetGameMenuTab(GameMenuTabHook hook);
-using GameMenuExtraTabHook = bool (*)(std::vector<GameMenuDialog::Setting>& rows, int language_row, GameMenuTab& tab);
-void SetGameMenuExtraTab(GameMenuExtraTabHook hook);
+using GameMenuLiveTabHook = bool (*)(std::vector<GameMenuDialog::Setting>& rows, int language_row, GameMenuTab& tab);
+void SetGameMenuTab(GameMenuLiveTabHook hook);
+void SetGameMenuExtraTab(GameMenuLiveTabHook hook);
 void OpenGameMenuExtraTab();
 using GameMenuGlyphsHook = std::string (*)(int language_row);
 void SetGameMenuGlyphs(GameMenuGlyphsHook hook);
-using GameMenuValueHook = std::string (*)(const GameMenuDialog::Setting& row);
-void SetGameMenuValue(GameMenuValueHook hook);
 int GameMenuLanguageRow();
 // The menu's own text (game_menu_text.h's MenuText ids: On, Off, System ...) in the menu's language.
 const char* GameMenuText(int id);
