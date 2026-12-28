@@ -17,7 +17,7 @@ fi
 if [ ! -f "$BUILD/CMakeCache.txt" ]; then
   cmake -S "$ROOT/app" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DREXGLUE_ENABLE_TRACY=OFF \
     -DREXGLUE_USE_VULKAN=ON "-DREXSDK_DIR=$ROOT/sdk" "-DREXGLUE_ROOT=$ROOT/sdk" "-DBANJO_RENUT_RENDERER=$RENUT" \
-    "-DBANJO_GLSLANG_VALIDATOR=$ROOT/out/glslang/StandAlone/glslangValidator" -DBANJO_DEKO3D_HOST_SHADERS_HOST=ON \
+    "-DBANJO_GLSLANG_VALIDATOR=$ROOT/out/glslang/StandAlone/glslangValidator" -DBANJO_DEKO3D_HOST_SHADERS_HOST=ON -DGTAV_ONLINE=ON \
     -DCMAKE_CXX_FLAGS=-DREX_FLOAT_LOADS_INTEGER "-DPython3_EXECUTABLE=$ROOT/out/venv/bin/python" ${CACHE[@]+"${CACHE[@]}"}
 fi
 export POST_CODEGEN_JOBS="${POST_CODEGEN_JOBS:-$(sysctl -n hw.ncpu)}"
