@@ -13,6 +13,7 @@ struct Facts {
   bool session = false;
   bool freemode = false;
   bool story = false;
+  bool saving = false;
   bool intro_done = false;
   int32_t transition = 0;
   uint32_t players = 0;

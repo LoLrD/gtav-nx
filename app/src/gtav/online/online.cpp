@@ -51,6 +51,7 @@ constexpr uint32_t kWarning = At(0x0C83320);
 constexpr uint32_t kInProgress = At(0x0CDBB10);
 constexpr uint32_t kSessionActive = At(0x0CDBB28);
 constexpr uint32_t kSessionStarted = At(0x0CDBB98);
+constexpr uint32_t kSavePending = At(0x0CEF138);
 constexpr uint32_t kPlayers = At(0x0CDDA20);
 
 constexpr uint32_t kTransitionState = 1315299, kTransitionReason = 1315298;
@@ -108,6 +109,7 @@ struct State {
   PPCFunc* in_progress = nullptr;
   PPCFunc* session_active = nullptr;
   PPCFunc* session_started = nullptr;
+  PPCFunc* save_pending = nullptr;
   PPCFunc* profile_stat_group_read = nullptr;
   PPCFunc* stats_safe = nullptr;
   PPCFunc* use_offline_content = nullptr;
@@ -217,7 +219,8 @@ void LogState(PPCContext& ctx, uint8_t* base) {
   const uint32_t freemode =
       gtav::script::Call(ctx, base, g.script_thread_count, {gtav::script::Joaat("freemode")});
   const uint32_t story = gtav::script::Call(ctx, base, g.script_thread_count, {gtav::script::Joaat("main")});
-  g.facts = {true, enter != 0, active != 0, freemode != 0, story != 0, false,
+  const uint32_t saving = gtav::script::Call(ctx, base, g.save_pending, {0}) & 0xFF;
+  g.facts = {true, enter != 0, active != 0, freemode != 0, story != 0, saving != 0, false,
              int32_t(Word(base, gtav::cheats::GlobalAddress(kTransitionState))),
              gtav::script::Call(ctx, base, g.players, {0})};
   std::string line = fmt::format(
@@ -374,6 +377,7 @@ void Install() {
   g.in_progress = Replace(kInProgress, nullptr);
   g.session_active = Replace(kSessionActive, nullptr);
   g.session_started = Replace(kSessionStarted, nullptr);
+  g.save_pending = Replace(kSavePending, nullptr);
   g.profile_stat_group_read = Replace(kProfileStatGroupRead, nullptr);
   g.stats_safe = Replace(kStatsSafe, nullptr);
   g.script_thread_count = Replace(kScriptThreadCount, nullptr);
