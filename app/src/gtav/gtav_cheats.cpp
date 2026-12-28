@@ -2,10 +2,12 @@
 
 #include "../game_menu.h"
 #include "gtav_script_call.h"
+#include "menu/game_menu.h"
 #include "online/online.h"
 
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
+#include <rex/ui/imgui_dialog.h>
 
 #include <algorithm>
 #include <atomic>
@@ -14,6 +16,7 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -23,6 +26,8 @@ REX_EXTERN(sub_82C6DB48);
 REX_EXTERN(sub_82C76970);
 REX_EXTERN(sub_82C77D10);
 REX_EXTERN(sub_82C77D60);
+REX_EXTERN(sub_82C77DE0);
+REX_EXTERN(sub_82C77DF8);
 REX_EXTERN(sub_82C78AA0);
 REX_EXTERN(sub_82C7A988);
 REX_EXTERN(sub_82C7B318);
@@ -37,6 +42,7 @@ REX_EXTERN(sub_82C824D8);
 REX_EXTERN(sub_82C82E10);
 REX_EXTERN(sub_82C835F0);
 REX_EXTERN(sub_82C83660);
+REX_EXTERN(sub_82C870B0);
 REX_EXTERN(sub_82C871C0);
 REX_EXTERN(sub_82C87678);
 REX_EXTERN(sub_82C87798);
@@ -135,6 +141,8 @@ constexpr auto kClearWeatherTypePersist = sub_82C6DB48;
 constexpr auto kSetGameplayCamRelativeHeading = sub_82C76970;
 constexpr auto kSetClockTime = sub_82C77D10;
 constexpr auto kPauseClock = sub_82C77D60;
+constexpr auto kGetClockHours = sub_82C77DE0;
+constexpr auto kGetClockMinutes = sub_82C77DF8;
 constexpr auto kIsCutscenePlaying = sub_82C78AA0;
 constexpr auto kGetNumDlcWeapons = sub_82C7A988;
 constexpr auto kDoesEntityExist = sub_82C7B318;
@@ -149,6 +157,7 @@ constexpr auto kDoesBlipExist = sub_82C824D8;
 constexpr auto kIsHudComponentActive = sub_82C82E10;
 constexpr auto kIsPauseMenuActive = sub_82C835F0;
 constexpr auto kGetPauseMenuState = sub_82C83660;
+constexpr auto kGetNextWeatherTypeHashName = sub_82C870B0;
 constexpr auto kSetWeatherTypeNowPersist = sub_82C871C0;
 constexpr auto kGetGameTimer = sub_82C87678;
 constexpr auto kGetGroundZFor3dCoord = sub_82C87798;
@@ -232,6 +241,8 @@ constexpr auto kCreateVehicle = sub_82D5CBC8;
 
 constexpr uint32_t kScriptGlobals = 0x83DDD930;
 constexpr uint32_t kCheatBlocks = 20179;
+constexpr uint32_t kCodesOn = 20180;
+constexpr uint32_t kCodesUsed = 20181;
 constexpr uint32_t kMissionType = 30322;
 constexpr int32_t kNoMission = 12;
 constexpr uint32_t kCheatsOff = 79808;
@@ -268,10 +279,13 @@ constexpr float kRadians = 0.0174532925f;
 constexpr std::string_view kCommands[] = {
     "code",   "codetest", "waypoint", "go",      "vehicle", "spawn",       "car",         "character",
     "hero",   "repair",   "wanted",   "money",   "hour",    "freezetime",  "weather",     "weathergame",
-    "god",    "ammo",     "health",   "weapon",  "invincible", "neverwanted"};
+    "god",    "ammo",     "health",   "weapon",  "invincible", "neverwanted", "off"};
+
+constexpr int kNoBit = -1;
 
 struct Code {
   std::string_view name, buttons;
+  int block, on;
 };
 
 constexpr std::string_view kWeaponSlots[] = {
@@ -334,37 +348,37 @@ constexpr WeaponParts kWeaponParts[] = {
 };
 
 constexpr Code kCodes[] = {
-    {"INVINCIBILITY", "RIGHT A RIGHT LEFT RIGHT RB RIGHT LEFT A Y"},
-    {"HEALTH_ARMOR", "B LB Y RT A X B RIGHT X LB LB LB"},
-    {"WEAPONS", "Y RT LEFT LB A RIGHT Y DOWN X LB LB LB"},
-    {"ABILITY", "A A X RB LB A RIGHT LEFT A"},
-    {"WANTED_DOWN", "RB RB B RT RIGHT LEFT RIGHT LEFT RIGHT LEFT"},
-    {"WANTED_UP", "RB RB B RT LEFT RIGHT LEFT RIGHT LEFT RIGHT"},
-    {"WEATHER", "RT A LB LB LT LT LT X"},
-    {"SLOWMO", "Y LEFT RIGHT RIGHT X RT RB"},
-    {"SLOWMO_AIM", "X LT RB Y LEFT X LT RIGHT A"},
-    {"EXPLOSIVE_AMMO", "RIGHT X A LEFT RB RT LEFT RIGHT RIGHT LB LB LB"},
-    {"FLAMING_BULLETS", "LB RB X RB LEFT RT RB LEFT X RIGHT LB LB"},
-    {"EXPLOSIVE_MELEE", "RIGHT LEFT A Y RB B B B LT"},
-    {"SUPER_JUMP", "LEFT LEFT Y Y RIGHT RIGHT LEFT RIGHT X RB RT"},
-    {"FAST_RUN", "Y LEFT RIGHT RIGHT LT LB X"},
-    {"FAST_SWIM", "LEFT LEFT LB RIGHT RIGHT RT LEFT LT RIGHT"},
-    {"SKYFALL", "LB LT RB RT LEFT RIGHT LEFT RIGHT LB LT RB RT LEFT RIGHT LEFT RIGHT"},
-    {"DRUNK", "Y RIGHT RIGHT LEFT RIGHT X B LEFT"},
-    {"MOON_GRAVITY", "LEFT LEFT LB RB LB RIGHT LEFT LB LEFT"},
-    {"SLIDEY_CARS", "Y RB RB LEFT RB LB RT LB"},
-    {"PARACHUTE", "LEFT RIGHT LB LT RB RT RT LEFT LEFT RIGHT LB"},
-    {"BUZZARD", "B B LB B B B LB LT RB Y B Y"},
-    {"COMET", "RB B RT RIGHT LB LT A A X RB"},
-    {"SANCHEZ", "B A LB B B LB B RB RT LT LB LB"},
-    {"TRASHMASTER", "B RB B RB LEFT LEFT RB LB B RIGHT"},
-    {"LIMO", "RT RIGHT LT LEFT LEFT RB LB B RIGHT"},
-    {"STUNT_PLANE", "B RIGHT LB LT LEFT RB LB LB LEFT LEFT A Y"},
-    {"CADDY", "B LB LEFT RB LT A RB LB B A"},
-    {"RAPID_GT", "RT LB B RIGHT LB RB RIGHT LEFT B RT"},
-    {"DUSTER", "RIGHT LEFT RB RB RB LEFT Y Y A B LB LB"},
-    {"PCJ600", "RB RIGHT LEFT RIGHT RT LEFT RIGHT X RIGHT LT LB LB"},
-    {"BMX", "LEFT LEFT RIGHT RIGHT LEFT RIGHT X B Y RB RT"},
+    {"INVINCIBILITY", "RIGHT A RIGHT LEFT RIGHT RB RIGHT LEFT A Y", 15, 15},
+    {"HEALTH_ARMOR", "B LB Y RT A X B RIGHT X LB LB LB", 6, kNoBit},
+    {"WEAPONS", "Y RT LEFT LB A RIGHT Y DOWN X LB LB LB", 4, kNoBit},
+    {"ABILITY", "A A X RB LB A RIGHT LEFT A", 7, kNoBit},
+    {"WANTED_DOWN", "RB RB B RT RIGHT LEFT RIGHT LEFT RIGHT LEFT", 9, kNoBit},
+    {"WANTED_UP", "RB RB B RT LEFT RIGHT LEFT RIGHT LEFT RIGHT", 8, kNoBit},
+    {"WEATHER", "RT A LB LB LT LT LT X", 5, kNoBit},
+    {"SLOWMO", "Y LEFT RIGHT RIGHT X RT RB", 16, 16},
+    {"SLOWMO_AIM", "X LT RB Y LEFT X LT RIGHT A", 16, 19},
+    {"EXPLOSIVE_AMMO", "RIGHT X A LEFT RB RT LEFT RIGHT RIGHT LB LB LB", 11, 11},
+    {"FLAMING_BULLETS", "LB RB X RB LEFT RT RB LEFT X RIGHT LB LB", 12, 12},
+    {"EXPLOSIVE_MELEE", "RIGHT LEFT A Y RB B B B LT", 13, 13},
+    {"SUPER_JUMP", "LEFT LEFT Y Y RIGHT RIGHT LEFT RIGHT X RB RT", 0, 0},
+    {"FAST_RUN", "Y LEFT RIGHT RIGHT LT LB X", 2, 2},
+    {"FAST_SWIM", "LEFT LEFT LB RIGHT RIGHT RT LEFT LT RIGHT", 3, 3},
+    {"SKYFALL", "LB LT RB RT LEFT RIGHT LEFT RIGHT LB LT RB RT LEFT RIGHT LEFT RIGHT", 17, 17},
+    {"DRUNK", "Y RIGHT RIGHT LEFT RIGHT X B LEFT", 18, 18},
+    {"MOON_GRAVITY", "LEFT LEFT LB RB LB RIGHT LEFT LB LEFT", 14, kNoBit},
+    {"SLIDEY_CARS", "Y RB RB LEFT RB LB RT LB", 1, 1},
+    {"PARACHUTE", "LEFT RIGHT LB LT RB RT RT LEFT LEFT RIGHT LB", 10, kNoBit},
+    {"BUZZARD", "B B LB B B B LB LT RB Y B Y", 20, kNoBit},
+    {"COMET", "RB B RT RIGHT LB LT A A X RB", 20, kNoBit},
+    {"SANCHEZ", "B A LB B B LB B RB RT LT LB LB", 20, kNoBit},
+    {"TRASHMASTER", "B RB B RB LEFT LEFT RB LB B RIGHT", 20, kNoBit},
+    {"LIMO", "RT RIGHT LT LEFT LEFT RB LB B RIGHT", 20, kNoBit},
+    {"STUNT_PLANE", "B RIGHT LB LT LEFT RB LB LB LEFT LEFT A Y", 20, kNoBit},
+    {"CADDY", "B LB LEFT RB LT A RB LB B A", 20, kNoBit},
+    {"RAPID_GT", "RT LB B RIGHT LB RB RIGHT LEFT B RT", 20, kNoBit},
+    {"DUSTER", "RIGHT LEFT RB RB RB LEFT Y Y A B LB LB", 20, kNoBit},
+    {"PCJ600", "RB RIGHT LEFT RIGHT RT LEFT RIGHT X RIGHT LT LB LB", 20, kNoBit},
+    {"BMX", "LEFT LEFT RIGHT RIGHT LEFT RIGHT X B Y RB RT", 20, kNoBit},
 };
 
 constexpr float kProbeHeights[] = {100, 150, 50, 0, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800};
@@ -388,6 +402,7 @@ struct PendingVehicle {
 };
 
 struct Character {
+  std::string want_name, name;
   uint32_t want = 0;
   Clock::time_point until{};
   uint32_t hero = 0;
@@ -411,7 +426,12 @@ Toggle g_god;
 Toggle g_ammo;
 Toggle g_never_wanted;
 Toggle g_freeze;
-bool g_weather = false;
+std::string g_weather;
+Clock::time_point g_codes_stop{};
+Clock::time_point g_last_tick{};
+Clock::time_point g_wait_until{};
+std::mutex g_state_mutex;
+State g_state;
 
 char Letter(std::string_view button) {
   if (button == "UP") return 'U';
@@ -509,49 +529,78 @@ bool EnteringBlocked(PPCContext& ctx, uint8_t* base, uint32_t ped) {
          (Call(ctx, base, kIsPlayerSwitchInProgress, {}) & 0xFF) || state < 10 || state > 13;
 }
 
-const char* Denial(PPCContext& ctx, uint8_t* base, uint32_t ped, Rule rule, bool entering) {
-  if (Global(kCheatsOff) == 1 || (entering && EnteringBlocked(ctx, base, ped))) return "CHEAT_NOT_NOW";
-  const int32_t blocks = Global(kCheatBlocks);
-  const auto blocked = [&](int group, int bit) {
-    return ((blocks >> kAllCheats) | (blocks >> group) | (blocks >> bit)) & 1;
-  };
-  const int32_t type = Global(kMissionType);
-  const bool mission = MissionType(type) || Global(kMissionDenied) != 0;
-  const bool phone = entering && (ScriptRunning(ctx, base, "cellphone_flashhand") || Global(kPhoneState) > 3);
-  const auto player_rule = [&](int bit) -> const char* {
+struct Rules {
+  int32_t blocks = 0;
+  bool mission = false, phone = false;
+
+  bool Blocked(int group, int bit) const { return ((blocks >> kAllCheats) | (blocks >> group) | (blocks >> bit)) & 1; }
+  const char* Player(int bit) const {
     if (mission) return "CHEAT_MISSION_DENIED";
     if (phone) return "CHEAT_PHONE_DENIED";
-    return bit >= 0 && blocked(kPlayerCheats, bit) ? "CHEAT_NOT_NOW" : nullptr;
-  };
-  const auto world_rule = [&](int bit, bool also) -> const char* {
-    if (blocked(kWorldCheats, bit) || also) return "CHEAT_NOT_NOW";
+    return bit >= 0 && Blocked(kPlayerCheats, bit) ? "CHEAT_NOT_NOW" : nullptr;
+  }
+  const char* World(int bit, bool also) const {
+    if (Blocked(kWorldCheats, bit) || also) return "CHEAT_NOT_NOW";
     return phone ? "CHEAT_PHONE_DENIED" : nullptr;
-  };
+  }
+};
+
+Rules RulesNow(PPCContext& ctx, uint8_t* base, bool entering) {
+  const int32_t blocks = Global(kCheatBlocks);
+  return {g_codes_stop == Clock::time_point{} ? blocks : blocks & ~(1 << kAllCheats),
+          MissionType(Global(kMissionType)) || Global(kMissionDenied) != 0,
+          entering && (ScriptRunning(ctx, base, "cellphone_flashhand") || Global(kPhoneState) > 3)};
+}
+
+const char* Denial(PPCContext& ctx, uint8_t* base, uint32_t ped, Rule rule, bool entering) {
+  if (Global(kCheatsOff) == 1 || (entering && EnteringBlocked(ctx, base, ped))) return "CHEAT_NOT_NOW";
+  const Rules rules = RulesNow(ctx, base, entering);
+  const int32_t type = Global(kMissionType);
   switch (rule) {
     case Rule::kTeleport:
-      return player_rule(17);
+      return rules.Player(17);
     case Rule::kInvincible:
-      return player_rule(15);
+      return rules.Player(15);
     case Rule::kMoney:
-      return (blocks >> kAllCheats) & 1 ? "CHEAT_NOT_NOW" : player_rule(-1);
+      return (rules.blocks >> kAllCheats) & 1 ? "CHEAT_NOT_NOW" : rules.Player(-1);
     case Rule::kCharacter:
-      if (const char* why = player_rule(-1)) return why;
-      return ((blocks >> kAllCheats) | (blocks >> kPlayerCheats)) & 1 || MissionComing() || SaveComing() ||
+      if (const char* why = rules.Player(-1)) return why;
+      return ((rules.blocks >> kAllCheats) | (rules.blocks >> kPlayerCheats)) & 1 || MissionComing() || SaveComing() ||
                      WheelBlocked(ctx, base, ped)
                  ? "CHEAT_NOT_NOW"
                  : nullptr;
     case Rule::kAmmo:
-      return world_rule(4, false);
+      return rules.World(4, false);
     case Rule::kWanted:
-      return world_rule(9, false);
+      return rules.World(9, false);
     case Rule::kWorld:
-      return world_rule(5, false);
+      return rules.World(5, false);
     case Rule::kRepair:
-      return world_rule(6, type == 8 || type == 9);
+      return rules.World(6, type == 8 || type == 9);
     case Rule::kVehicle:
-      return world_rule(20, type == 8 || ScriptRunning(ctx, base, "barry1") || ScriptRunning(ctx, base, "tennis"));
+      return rules.World(20, type == 8 || ScriptRunning(ctx, base, "barry1") || ScriptRunning(ctx, base, "tennis"));
   }
   return nullptr;
+}
+
+const char* CodeDenial(PPCContext& ctx, uint8_t* base, uint32_t ped, const Code& code) {
+  if (Global(kCheatsOff) == 1 || EnteringBlocked(ctx, base, ped)) return "CHEAT_NOT_NOW";
+  const Rules rules = RulesNow(ctx, base, true);
+  if (code.block < 11 || code.block > 18) return rules.World(code.block, false);
+  const bool other_slow_motion =
+      code.block == 16 && std::any_of(std::begin(kCodes), std::end(kCodes), [&](const Code& other) {
+        return other.block == 16 && other.on != code.on && (Global(kCodesOn) >> other.on) & 1;
+      });
+  if (const char* why = rules.Player(code.block)) return why;
+  return other_slow_motion ? "CHEAT_NOT_NOW" : nullptr;
+}
+
+Refusal RefusalOf(const char* why) {
+  if (!why) return Refusal::kNone;
+  const std::string_view label = why;
+  return label == "CHEAT_MISSION_DENIED" ? Refusal::kMission
+         : label == "CHEAT_PHONE_DENIED" ? Refusal::kPhone
+                                         : Refusal::kNotNow;
 }
 
 uint32_t Text(const PPCContext& ctx, uint8_t* base, uint32_t offset, std::string_view text) {
@@ -589,6 +638,16 @@ bool RuleOf(const std::string& cmd, bool turning_on, Rule& rule) {
   return true;
 }
 
+const char* LineDenial(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) {
+  std::istringstream in(line);
+  std::string cmd;
+  int value = 1;
+  in >> cmd;
+  const bool turning_on = !(in >> value) || value != 0;
+  Rule rule;
+  return RuleOf(cmd, turning_on, rule) ? Denial(ctx, base, ped, rule, true) : nullptr;
+}
+
 std::string TypeCode(PPCContext& ctx, uint8_t* base, const std::string& name) {
   const auto code = std::find_if(std::begin(kCodes), std::end(kCodes), [&](const Code& c) { return c.name == name; });
   if (code == std::end(kCodes)) {
@@ -624,9 +683,14 @@ void Place(PPCContext& ctx, uint8_t* base, uint32_t entity, float x, float y, fl
   Call(ctx, base, kSetEntityCoordsNoOffset, {entity, F(x), F(y), F(z), 0, 0, 0});
 }
 
-void StartWaypoint(PPCContext& ctx, uint8_t* base) {
+uint32_t Marker(PPCContext& ctx, uint8_t* base) {
   const uint32_t blip = Call(ctx, base, kGetFirstBlipInfoId, {Call(ctx, base, kGetWaypointBlipEnumId, {})});
-  if (!blip || !(Call(ctx, base, kDoesBlipExist, {blip}) & 0xFF)) {
+  return blip && (Call(ctx, base, kDoesBlipExist, {blip}) & 0xFF) ? blip : 0;
+}
+
+void StartWaypoint(PPCContext& ctx, uint8_t* base) {
+  const uint32_t blip = Marker(ctx, base);
+  if (!blip) {
     REXLOG_INFO("[cheats] waypoint: no marker on the map");
     return;
   }
@@ -728,10 +792,11 @@ void Repair(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   REXLOG_INFO("[cheats] repair {:08X}", vehicle);
 }
 
-uint32_t HeroModel(PPCContext& ctx, uint8_t* base, uint32_t ped) {
-  for (std::string_view hero : {"player_zero", "player_one", "player_two"})
-    if (Call(ctx, base, kIsPedModel, {ped, Joaat(hero)}) & 0xFF) return Joaat(hero);
-  return 0;
+int HeroOf(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  constexpr std::string_view kHeroes[] = {"player_zero", "player_one", "player_two"};
+  for (size_t hero = 0; hero < std::size(kHeroes); ++hero)
+    if (Call(ctx, base, kIsPedModel, {ped, Joaat(kHeroes[hero])}) & 0xFF) return int(hero);
+  return -1;
 }
 
 bool PersistentScript(PPCContext& ctx, uint8_t* base) {
@@ -804,6 +869,7 @@ void RequestCharacter(PPCContext& ctx, uint8_t* base, const std::string& name) {
   }
   if (c.want && c.want != model) Call(ctx, base, kSetModelAsNoLongerNeeded, {c.want});
   c.want = model;
+  c.want_name = name;
   c.until = Clock::now() + std::chrono::seconds(15);
   Call(ctx, base, kRequestModel, {model});
   REXLOG_INFO("[cheats] character {}: requested", name);
@@ -811,7 +877,7 @@ void RequestCharacter(PPCContext& ctx, uint8_t* base, const std::string& name) {
 
 void Wear(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   Character& c = g_character;
-  if (!c.hero && !HeroModel(ctx, base, ped)) {
+  if (!c.hero && HeroOf(ctx, base, ped) < 0) {
     REXLOG_INFO("[cheats] character: the player is none of the three");
     Call(ctx, base, kSetModelAsNoLongerNeeded, {c.want});
     c.want = 0;
@@ -840,6 +906,7 @@ void Wear(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   }
   if (vehicle) Call(ctx, base, kSetPedIntoVehicle, {next, vehicle, uint32_t(seat)});
   c.ped = next;
+  c.name = c.want_name;
   REXLOG_INFO("[cheats] character {:08X} on: ped {:08X}, the hero {:08X} kept{}", model, next, c.hero,
               vehicle ? " (seat moved)" : "");
 }
@@ -874,7 +941,7 @@ void RequestHero(PPCContext& ctx, uint8_t* base, uint32_t ped) {
   }
   if (c.ped) {
     ReturnHero(ctx, base, "menu", false);
-  } else if (!HeroModel(ctx, base, ped)) {
+  } else if (HeroOf(ctx, base, ped) < 0) {
     Store32(base, GlobalAddress(kHeroWatch), 1);
     REXLOG_INFO("[cheats] hero: the player is none of the three, the game brings its own back");
   } else {
@@ -982,7 +1049,70 @@ void DropRequests(PPCContext& ctx, uint8_t* base) {
     if (*model) Call(ctx, base, kSetModelAsNoLongerNeeded, {std::exchange(*model, 0)});
   g_waypoint.active = false;
   g_wear_ready = false;
-  if (std::exchange(g_weather, false)) Call(ctx, base, kClearWeatherTypePersist, {});
+  if (!std::exchange(g_weather, {}).empty()) Call(ctx, base, kClearWeatherTypePersist, {});
+}
+
+void StopCodes(uint8_t* base) {
+  const uint32_t at = GlobalAddress(kCheatBlocks);
+  const uint32_t blocks = Load32(base, at);
+  if ((blocks >> kAllCheats) & 1) return;
+  Store32(base, at, blocks | 1u << kAllCheats);
+  g_codes_stop = Clock::now() + std::chrono::milliseconds(500);
+}
+
+void TickCodesStop(uint8_t* base, Clock::time_point now) {
+  if (g_codes_stop == Clock::time_point{} || now < g_codes_stop) return;
+  const uint32_t at = GlobalAddress(kCheatBlocks);
+  Store32(base, at, Load32(base, at) & ~(1u << kAllCheats));
+  g_codes_stop = {};
+  REXLOG_INFO("[cheats] codes stopped: {:08X} left on", uint32_t(Global(kCodesOn)));
+}
+
+void TurnOff(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  for (const std::string toggle : {"god", "ammo", "neverwanted", "freezetime"})
+    if (ToggleOn(toggle)) Run(ctx, base, ped, toggle + " 0");
+  if (!g_weather.empty()) Run(ctx, base, ped, "weathergame");
+  if (g_character.want || g_character.ped) RequestHero(ctx, base, ped);
+  StopCodes(base);
+  REXLOG_INFO("[cheats] everything off");
+}
+
+std::map<std::string, Refusal, std::less<>> Refusals(PPCContext& ctx, uint8_t* base, uint32_t ped) {
+  std::map<std::string, Refusal, std::less<>> refusals;
+  for (const std::string command : {"waypoint", "go", "god", "ammo", "neverwanted", "wanted", "spawn", "car", "repair",
+                                    "money", "weather", "hour", "freezetime", "character"}) {
+    Rule rule;
+    if (RuleOf(command, true, rule)) refusals[command] = RefusalOf(Denial(ctx, base, ped, rule, true));
+  }
+  for (const Code& code : kCodes) refusals[std::string(code.name)] = RefusalOf(CodeDenial(ctx, base, ped, code));
+  if (menu::PauseMenuOpen(base)) std::erase_if(refusals, [](const auto& refusal) { return refusal.second != Refusal::kMission; });
+  return refusals;
+}
+
+void TickWeather(PPCContext& ctx, uint8_t* base) {
+  if (g_weather.empty() || Call(ctx, base, kGetNextWeatherTypeHashName, {}) == Joaat(g_weather)) return;
+  REXLOG_INFO("[cheats] weather {}: the game set its own", g_weather);
+  g_weather.clear();
+}
+
+void Publish(PPCContext& ctx, uint8_t* base, uint32_t ped, Clock::time_point now) {
+  if (!rex::ui::GameInputBlocked()) return;
+  State state;
+  state.at = now;
+  state.stars = int(Call(ctx, base, kGetPlayerWantedLevel, {Call(ctx, base, kPlayerId, {})}));
+  state.hour = int(Call(ctx, base, kGetClockHours, {}));
+  state.minute = int(Call(ctx, base, kGetClockMinutes, {}));
+  state.hero = HeroOf(ctx, base, ped);
+  state.marker = Marker(ctx, base) != 0;
+  state.in_vehicle = Call(ctx, base, kIsPedInAnyVehicle, {ped, 0}) & 0xFF;
+  state.achievements_off = Global(kCodesUsed) != 0;
+  state.paused = menu::PauseMenuOpen(base);
+  state.codes = uint32_t(Global(kCodesOn));
+  state.weather = g_weather;
+  state.character = g_character.name;
+  state.refusals = Refusals(ctx, base, ped);
+  std::lock_guard lock(g_state_mutex);
+  g_state = std::move(state);
 }
 
 }  // namespace
@@ -1053,10 +1183,10 @@ bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) 
     std::string name;
     in >> name;
     Call(ctx, base, kSetWeatherTypeNowPersist, {Text(ctx, base, 400, name)});
-    g_weather = true;
+    g_weather = name;
     REXLOG_INFO("[cheats] weather {}", name);
   } else if (cmd == "weathergame") {
-    g_weather = false;
+    g_weather.clear();
     Call(ctx, base, kClearWeatherTypePersist, {});
     REXLOG_INFO("[cheats] weather back to the game's");
   } else if (cmd == "god") {
@@ -1073,6 +1203,8 @@ bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) 
     g_never_wanted.on = Flag(in);
     if (g_never_wanted.on) MarkCheat(ctx, base);
     REXLOG_INFO("[cheats] never wanted {}", g_never_wanted.on.load());
+  } else if (cmd == "off") {
+    TurnOff(ctx, base, ped);
   } else {
     return false;
   }
@@ -1080,12 +1212,16 @@ bool Run(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) 
 }
 
 void Tick(PPCContext& ctx, uint8_t* base, uint32_t ped, Clock::time_point now) {
+  g_last_tick = now;
   if (online::Now()) DropRequests(ctx, base);
   TickVehicle(ctx, base, ped, now);
   TickCharacter(ctx, base, ped, now);
   TickWaypoint(ctx, base, ped, now);
   TickToggles(ctx, base, ped);
   TickCodeCheck(base, now);
+  TickCodesStop(base, now);
+  TickWeather(ctx, base);
+  Publish(ctx, base, ped, now);
 }
 
 bool Busy() { return g_vehicle.model || g_waypoint.active || g_character.want; }
@@ -1118,18 +1254,20 @@ bool OffOnline(PPCContext& ctx, uint8_t* base, const std::string& line) {
 
 bool Refused(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line) {
   if (OffOnline(ctx, base, line)) return true;
-  std::istringstream in(line);
-  std::string cmd;
-  int value = 1;
-  in >> cmd;
-  const bool turning_on = !(in >> value) || value != 0;
-  Rule rule;
-  if (!RuleOf(cmd, turning_on, rule)) return false;
-  const char* why = Denial(ctx, base, ped, rule, true);
+  const char* why = LineDenial(ctx, base, ped, line);
   if (!why) return false;
   Notify(ctx, base, why);
   REXLOG_INFO("[cheats] {}: refused by the game's cheat rules ({})", line, why);
   return true;
+}
+
+bool Waits(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string& line, Clock::time_point now) {
+  if (menu::PauseMenuOpen(base) || now - g_last_tick > std::chrono::seconds(1)) {
+    g_wait_until = now + std::chrono::seconds(10);
+    return true;
+  }
+  return now < g_wait_until && (EnteringBlocked(ctx, base, ped) ||
+                                RefusalOf(LineDenial(ctx, base, ped, line)) == Refusal::kNotNow);
 }
 
 bool ToggleOn(std::string_view command) {
@@ -1138,6 +1276,23 @@ bool ToggleOn(std::string_view command) {
   if (command == "neverwanted") return g_never_wanted.on;
   if (command == "freezetime") return g_freeze.on;
   return false;
+}
+
+bool CodeOn(const State& state, std::string_view name) {
+  const auto code = std::find_if(std::begin(kCodes), std::end(kCodes), [&](const Code& c) { return c.name == name; });
+  return code != std::end(kCodes) && code->on != kNoBit && (state.codes >> code->on) & 1;
+}
+
+int ThingsOn(const State& state) {
+  const auto count = [](auto&& range, auto&& on) { return int(std::count_if(std::begin(range), std::end(range), on)); };
+  constexpr std::string_view kToggles[] = {"god", "ammo", "neverwanted", "freezetime"};
+  return count(kToggles, ToggleOn) + count(kCodes, [&](const Code& code) { return CodeOn(state, code.name); }) +
+         !state.weather.empty() + !state.character.empty();
+}
+
+State Now() {
+  std::lock_guard lock(g_state_mutex);
+  return g_state;
 }
 
 void SetPlayerInvincible(PPCContext& ctx, uint8_t* base, bool on) {
