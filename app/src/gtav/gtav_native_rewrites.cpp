@@ -3872,14 +3872,53 @@ inline void SetGuestWord(uint8_t* base, uint32_t a, uint32_t v) {
   std::memcpy(Host(base, a), &v, 4);
 }
 
-uint32_t GuestFetchAdd(uint8_t* base, uint32_t a, uint32_t delta) {
-  uint32_t* word = reinterpret_cast<uint32_t*>(Host(base, a));
+uint32_t ReserveBufferRange(uint8_t* base, uint32_t owner, uint32_t count, uint32_t& at) {
+  const uint32_t buf = GuestWord(base, owner + 9576);
+  const uint32_t cursor_addr = GuestWord(base, owner + 9580);
+  const uint32_t cap = GuestWord(base, owner + 9584);
+  const uint64_t limit = uint64_t(buf) + (uint64_t(cap) << 4);
+  auto* word = reinterpret_cast<uint32_t*>(Host(base, cursor_addr));
   uint32_t raw = __atomic_load_n(word, __ATOMIC_RELAXED);
-  while (!__atomic_compare_exchange_n(word, &raw, __builtin_bswap32(__builtin_bswap32(raw) + delta), true,
-                                      __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+  for (;;) {
+    const uint32_t cur = __builtin_bswap32(raw);
+    uint32_t take = count;
+    if (cap) {
+      if (cur < buf || uint64_t(cur) >= limit || ((cur - buf) & 15u) != 0) {
+        return 0;
+      }
+      const uint32_t avail = uint32_t((limit - uint64_t(cur)) >> 4);
+      take = std::min(count, avail);
+      if (!take) {
+        return 0;
+      }
+    }
+    const uint32_t next = cur + (take << 4);
+    if (__atomic_compare_exchange_n(word, &raw, __builtin_bswap32(next), true, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_RELAXED)) {
+      MarkCards(base, cursor_addr, 4);
+      at = cur;
+      return take;
+    }
   }
-  MarkCards(base, a, 4);
-  return __builtin_bswap32(raw);
+}
+
+bool ReserveChunkIndex(uint8_t* base, uint32_t owner, uint32_t& index) {
+  const uint32_t index_addr = GuestWord(base, owner + 9592);
+  const uint32_t chunk_cap = GuestWord(base, owner + 9600);
+  auto* word = reinterpret_cast<uint32_t*>(Host(base, index_addr));
+  uint32_t raw = __atomic_load_n(word, __ATOMIC_RELAXED);
+  for (;;) {
+    const uint32_t cur = __builtin_bswap32(raw);
+    if (chunk_cap && cur >= chunk_cap) {
+      return false;
+    }
+    if (__atomic_compare_exchange_n(word, &raw, __builtin_bswap32(cur + 1), true, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_RELAXED)) {
+      MarkCards(base, index_addr, 4);
+      index = cur;
+      return true;
+    }
+  }
 }
 
 void YieldCore() {
@@ -3899,27 +3938,43 @@ void LogPublish() {
               g_publish.wait_ns.exchange(0) / 1e6);
 }
 
-uint64_t Publish83587E50(uint8_t* base, uint64_t r3) {
+uint64_t Publish83587E50(uint8_t* base, uint64_t r3, bool yield_wait) {
   const uint32_t job = uint32_t(r3);
-  if (!GuestWord(base, job + 136)) return r3;
-  const uint32_t owner = GuestWord(base, job);
-  const uint32_t at = GuestFetchAdd(base, GuestWord(base, owner + 9580), (GuestWord(base, job + 136) << 4) & ~15u);
   const uint32_t count = GuestWord(base, job + 136);
-  const uint32_t bytes = (count << 4) & ~15u;
+  if (!count) return r3;
+  const uint32_t owner = GuestWord(base, job);
+  uint32_t at = 0;
+  const uint32_t fit = ReserveBufferRange(base, owner, count, at);
+  if (fit < count) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+      REXLOG_WARN("[native-rewrites] sub_83587E50: scan result buffer full (cap {}), kept {}/{}",
+                  GuestWord(base, owner + 9584), fit, count);
+    }
+    if (!fit) return 0;
+  }
+  const uint32_t bytes = fit << 4;
   std::memcpy(Host(base, at), Host(base, GuestWord(base, job + 128)), bytes);
   MarkCards(base, at, bytes);
-  const uint32_t index = GuestFetchAdd(base, GuestWord(base, GuestWord(base, job) + 9592), 1);
-  const uint32_t entry = GuestWord(base, GuestWord(base, job) + 9588) + index * 8;
-  const uint32_t published_count = GuestWord(base, job + 136);
+  uint32_t index = 0;
+  if (!ReserveChunkIndex(base, owner, index)) {
+    static std::atomic<int> chunk_logged{0};
+    if (chunk_logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+      REXLOG_WARN("[native-rewrites] sub_83587E50: scan chunk table full (cap {}), skipped batch of {}",
+                  GuestWord(base, owner + 9600), fit);
+    }
+    return 0;
+  }
+  const uint32_t entry = GuestWord(base, owner + 9588) + index * 8;
   SetGuestWord(base, entry, at);
-  SetGuestWord(base, entry + 4, published_count);
+  SetGuestWord(base, entry + 4, fit);
   MarkCards(base, entry, 8);
   std::atomic_thread_fence(std::memory_order_release);
   g_publish.calls.fetch_add(1, std::memory_order_relaxed);
   Clock::time_point waited_from{};
   uint64_t yields = 0;
   for (uint32_t spins = 0;; ++spins) {
-    const uint32_t a = GuestWord(base, GuestWord(base, job) + 9596);
+    const uint32_t a = GuestWord(base, owner + 9596);
     uint32_t* word = reinterpret_cast<uint32_t*>(Host(base, a));
     uint32_t raw = __atomic_load_n(word, __ATOMIC_ACQUIRE);
     if (int32_t(__builtin_bswap32(raw)) == int32_t(index)) {
@@ -3931,7 +3986,7 @@ uint64_t Publish83587E50(uint8_t* base, uint64_t r3) {
       continue;
     }
     if (!spins) waited_from = Clock::now();
-    if (spins >= kPublishSpins) {
+    if (yield_wait && spins >= kPublishSpins) {
       YieldCore();
       ++yields;
     }
@@ -3942,20 +3997,23 @@ uint64_t Publish83587E50(uint8_t* base, uint64_t r3) {
     g_publish.wait_ns.fetch_add(uint64_t(Ns(waited_from, Clock::now())), std::memory_order_relaxed);
   }
   LogPublish();
-  return published_count;
+  return fit;
 }
 
 bool PublishRunnable(uint8_t* base, uint32_t job) {
   if (!Flat(job, 140)) return false;
-  const uint32_t owner = GuestWord(base, job), bytes = (GuestWord(base, job + 136) << 4) & ~15u;
-  return Flat(owner, 9600) && Flat(GuestWord(base, job + 128), bytes) && bytes <= (1u << 24);
+  const uint32_t owner = GuestWord(base, job);
+  const uint32_t count = GuestWord(base, job + 136);
+  if (count > (1u << 20)) return false;
+  const uint32_t bytes = count << 4;
+  return Flat(owner, 9604) && Flat(GuestWord(base, job + 128), bytes);
 }
 
 }  // namespace
 
 REX_HOOK_RAW(sub_83587E50) {
-  if (Enabled(REXCVAR_GET(gtav_nr_publish)) && PublishRunnable(base, ctx.r3.u32)) [[likely]] {
-    ctx.r3.u64 = Publish83587E50(base, ctx.r3.u64);
+  if (PublishRunnable(base, ctx.r3.u32)) [[likely]] {
+    ctx.r3.u64 = Publish83587E50(base, ctx.r3.u64, Enabled(REXCVAR_GET(gtav_nr_publish)));
     gtav::NotePublisher();
     return;
   }
