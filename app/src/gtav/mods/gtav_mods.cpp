@@ -4,13 +4,16 @@
 #include "../gtav_cheats.h"
 #include "../gtav_guest.h"
 #include "../gtav_script_call.h"
+#include "../menu/game_menu.h"
 #include "../online/online.h"
 #include "gtav_mods_text.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
+#include <rex/input/input.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
+#include <rex/system/kernel_state.h>
 
 #include <algorithm>
 #include <chrono>
@@ -43,6 +46,10 @@ REX_EXTERN(__imp__sub_82CEBF10);
 REX_EXTERN(__imp__sub_82CEBF48);
 REX_EXTERN(__imp__sub_82CE9CA8);
 
+namespace rex::kernel::xam {
+extern void (*g_after_input_state)(uint32_t user, void* state);
+}
+
 namespace gtav::mods {
 
 Host g_host;
@@ -57,11 +64,13 @@ constexpr uint32_t kScriptQuietFrames = 60;
 constexpr double kLongestRunMs = 1000.0;
 constexpr int kWatchEvery = 100000;
 constexpr double kSaveEveryMs = 1000.0;
-constexpr size_t kMostMods = 64, kMostThreads = 4096, kNoticeBytes = 98, kLongestLine = 200;
+constexpr double kAnsweredByMs = 500.0;
+constexpr size_t kMostMods = 64, kMostThreads = 4096, kNoticeBytes = 98;
 
 struct Asked {
   Request request;
   std::string id, value;
+  double at = 0.0;
 };
 
 struct ScriptPick {
@@ -81,7 +90,10 @@ double g_saved_at = 0.0;
 std::vector<std::string> g_notices;
 std::vector<std::string> g_off;
 std::vector<std::pair<std::string, std::string>> g_crashed;
-std::mutex g_asked_mutex, g_list_mutex;
+std::mutex g_asked_mutex, g_list_mutex, g_files_mutex;
+std::atomic<bool> g_started{false};
+std::atomic<uint32_t> g_shortcuts_left{0}, g_shortcuts_right{0}, g_hide{0};
+void (*g_next_input)(uint32_t user, void* state) = nullptr;
 std::vector<Asked> g_asked;
 std::vector<ModInfo> g_list;
 CrashGuard g_own_guard{};
@@ -153,9 +165,8 @@ auto Limited(Body&& body) {
   return result;
 }
 
-void Notice(const Mod& mod, ModText text, const std::string& detail) {
-  g_notices.push_back("~r~" + (mod.title.empty() ? mod.id : mod.title) + "~s~: " + TextOf(text, blur::GameMenuLanguageRow()) +
-                      (detail.empty() ? "" : ". " + detail));
+void Notice(const Mod& mod, ModText text) {
+  g_notices.push_back("~r~" + (mod.title.empty() ? mod.id : mod.title) + "~s~: " + TextOf(text, blur::GameMenuLanguageRow()));
 }
 
 void PostNotice(const std::string& text) {
@@ -231,26 +242,32 @@ void Unload(Mod& mod) {
 
 void Fail(Mod& mod) {
   const char* const message = lua_tostring(mod.thread, -1);
-  mod.error = FirstLine(message);
+  mod.error = FirstLine(message, kLongestError);
   luaL_traceback(g_host.lua, mod.thread, message, 0);
   REXLOG_ERROR("[mod {}] stopped: {}", mod.id, lua_tostring(g_host.lua, -1));
   lua_pop(g_host.lua, 1);
   mod.dead = true;
-  Notice(mod, ModText::kStopped, mod.error);
+  Notice(mod, ModText::kNoticeError);
   CallOnStop(mod);
 }
 
 void ReadModIni(Mod& mod) {
   mod.title = mod.store;
   if (mod.folder.empty()) return;
+  std::string title, description;
+  const std::string language = std::string(".") + LanguageCode();
   for (const auto& [key, value] : ReadIni(mod.folder / "mod.ini")) {
+    if (value.empty()) continue;
     if (key == "name") mod.title = value;
+    else if (key == "name" + language) title = value;
     else if (key == "version") mod.version = value;
-    else if (key == "author") mod.author = value;
     else if (key == "description") mod.description = value;
+    else if (key == "description" + language) description = value;
     else if (key == "api") mod.api = std::atoi(value.c_str());
     else if (key == "requires") mod.needs = Split(value);
   }
+  if (!title.empty()) mod.title = title;
+  if (!description.empty()) mod.description = description;
 }
 
 fs::path EntryOf(const fs::path& folder) {
@@ -290,6 +307,7 @@ std::vector<Mod> FindMods() {
 }
 
 void ReadLists() {
+  std::lock_guard lock(g_files_mutex);
   g_off.clear();
   g_crashed.clear();
   for (const auto& [id, value] : ReadIni(Folder() / "mods.ini"))
@@ -333,7 +351,7 @@ void BlockMods(std::vector<Mod>& mods) {
     if (mod.api > kApiVersion) mod.blocked = "api " + std::to_string(mod.api);
     for (const std::string& name : mod.needs) {
       const Mod* needed = FindNeeded(mods, name);
-      if (!needed || !needed->enabled || needed->crashed || !needed->blocked.empty()) mod.blocked = name;
+      if (!needed || !needed->enabled || needed->crashed || !needed->blocked.empty()) mod.blocked = needed ? needed->title : name;
     }
   }
 }
@@ -341,6 +359,7 @@ void BlockMods(std::vector<Mod>& mods) {
 bool MayRun(const Mod& mod) { return mod.enabled && !mod.crashed && mod.blocked.empty(); }
 
 void ReadStates(std::vector<Mod>& mods) {
+  std::lock_guard lock(g_files_mutex);
   for (Mod& mod : mods) {
     mod.enabled = std::find(g_off.begin(), g_off.end(), mod.id) == g_off.end();
     const auto crash = std::find_if(g_crashed.begin(), g_crashed.end(), [&](const auto& c) { return c.first == mod.id; });
@@ -349,6 +368,15 @@ void ReadStates(std::vector<Mod>& mods) {
     mod.blocked.clear();
   }
   BlockMods(mods);
+}
+
+std::vector<Mod> ReadMods() {
+  ReadLists();
+  std::vector<Mod> mods = FindMods();
+  for (Mod& mod : mods) ReadModIni(mod);
+  OrderByNeeds(mods);
+  ReadStates(mods);
+  return mods;
 }
 
 void Load(Mod& mod) {
@@ -382,12 +410,7 @@ void LoadAll() {
   lua_pushnil(g_host.lua);
   lua_setfield(g_host.lua, LUA_REGISTRYINDEX, kLoadedLibraries);
   lua_gc(g_host.lua, LUA_GCCOLLECT);
-  ReadLists();
-  std::vector<Mod> mods = FindMods();
-  for (Mod& mod : mods) ReadModIni(mod);
-  OrderByNeeds(mods);
-  ReadStates(mods);
-  g_host.mods = std::move(mods);
+  g_host.mods = ReadMods();
   for (Mod& mod : g_host.mods) Load(mod);
   REXLOG_INFO("[mods] {} found in {}, {} KB", g_host.mods.size(), Folder().string(), g_memory >> 10);
 }
@@ -463,12 +486,48 @@ void OpenCrashGuard() {
 #endif
   ReadLists();
   const std::string id = left.substr(0, tab), command = left.substr(tab + 1);
-  g_crashed.emplace_back(id, command);
-  WriteCrashed();
-  Mod mod;
-  mod.id = id;
-  Notice(mod, ModText::kCrashed, command);
+  {
+    std::lock_guard lock(g_files_mutex);
+    g_crashed.emplace_back(id, command);
+    WriteCrashed();
+  }
+  for (Mod& mod : FindMods()) {
+    if (mod.id != id) continue;
+    ReadModIni(mod);
+    Notice(mod, ModText::kNoticeCrash);
+  }
   REXLOG_ERROR("[mod {}] turned off: the game crashed inside {} last time", id, command);
+}
+
+void FilterGameInput(uint32_t user, void* state) {
+  using namespace rex::input;
+  if (g_next_input) g_next_input(user, state);
+  if (user) return;
+  static uint32_t hidden = 0;
+  auto& pad = static_cast<X_INPUT_STATE*>(state)->gamepad;
+  const uint32_t buttons = uint16_t(pad.buttons);
+  hidden |= g_hide.exchange(0);
+  if (buttons & X_INPUT_GAMEPAD_LEFT_SHOULDER) hidden |= g_shortcuts_left;
+  if (buttons & X_INPUT_GAMEPAD_RIGHT_SHOULDER) hidden |= g_shortcuts_right;
+  hidden &= buttons;
+  pad.buttons = uint16_t(buttons & ~hidden);
+}
+
+uint32_t DirectionBit(const std::string& shortcut) {
+  using namespace rex::input;
+  if (shortcut.ends_with("Up")) return X_INPUT_GAMEPAD_DPAD_UP;
+  if (shortcut.ends_with("Down")) return X_INPUT_GAMEPAD_DPAD_DOWN;
+  if (shortcut.ends_with("Left")) return X_INPUT_GAMEPAD_DPAD_LEFT;
+  if (shortcut.ends_with("Right")) return X_INPUT_GAMEPAD_DPAD_RIGHT;
+  return 0;
+}
+
+void TakeShortcuts(const std::vector<ModInfo>& mods) {
+  uint32_t left = 0, right = 0;
+  for (const ModInfo& mod : mods)
+    if (mod.has_menu) (mod.shortcut.starts_with('L') ? left : right) |= DirectionBit(mod.shortcut);
+  g_shortcuts_left = left;
+  g_shortcuts_right = right;
 }
 
 bool Start() {
@@ -486,8 +545,8 @@ bool Start() {
   RegisterApi(lua);
   MakeProxies(lua);
   lua_sethook(lua, Watch, LUA_MASKCOUNT, kWatchEvery);
-  OpenCrashGuard();
   LoadAll();
+  g_next_input = std::exchange(rex::kernel::xam::g_after_input_state, &FilterGameInput);
   return true;
 }
 
@@ -546,73 +605,113 @@ bool CallMenu(const char* function, Mod& mod) {
 }
 
 void TurnOn(const std::string& id) {
+  std::lock_guard lock(g_files_mutex);
   std::erase(g_off, id);
   std::erase_if(g_crashed, [&](const auto& crash) { return crash.first == id; });
   WriteOff();
   WriteCrashed();
-  LoadChanged();
 }
 
 void TurnOff(const std::string& id) {
+  std::lock_guard lock(g_files_mutex);
   g_off.push_back(id);
   WriteOff();
-  LoadChanged();
+}
+
+std::string ShortcutKey(const std::string& id) { return "menu.pad." + id; }
+
+void SetShortcut(const std::string& id, const std::string& buttons) {
+  for (const Mod& mod : g_host.mods)
+    if (buttons != kNoShortcut && StoredText(kSharedStore, ShortcutKey(mod.id)) == buttons)
+      StoreText(kSharedStore, ShortcutKey(mod.id), kNoShortcut);
+  StoreText(kSharedStore, ShortcutKey(id), buttons);
 }
 
 void Answer(const Asked& asked) {
   REXLOG_INFO("[mods] asked: {} {} {}", int(asked.request), asked.id, asked.value);
   Mod* const mod = FindMod(asked.id);
   if (asked.request == Request::kReload) {
-    g_crashed.clear();
-    WriteCrashed();
     LoadAll();
   } else if (!mod) {
     return;
-  } else if (asked.request == Request::kTurnOn) {
-    TurnOn(asked.id);
-  } else if (asked.request == Request::kTurnOff) {
-    TurnOff(asked.id);
+  } else if (asked.request == Request::kTurnOn || asked.request == Request::kTurnOff) {
+    LoadChanged();
+  } else if (asked.request == Request::kRestart) {
+    Unload(*mod);
+    Load(*mod);
   } else if (asked.request == Request::kOpenMenu) {
     if (!mod->dead) CallMenu("OpenFor", *mod);
   } else if (asked.request == Request::kShortcut) {
-    StoreText(kSharedStore, "menu.pad." + asked.id, asked.value);
+    SetShortcut(asked.id, asked.value);
   }
+}
+
+ModInfo InfoOf(const Mod& mod) {
+  ModInfo info{mod.id, mod.title, mod.description, mod.blocked.empty() ? mod.error : mod.blocked,
+               StoredText(kSharedStore, ShortcutKey(mod.id)), StatusOf(mod)};
+  info.newer = mod.api > kApiVersion;
+  return info;
 }
 
 void Publish() {
   std::vector<ModInfo> list;
   for (Mod& mod : g_host.mods) {
-    ModInfo info{mod.id, mod.title, mod.version, mod.author, mod.description, mod.blocked.empty() ? mod.error : mod.blocked,
-                 StoredText(kSharedStore, "menu.pad." + mod.id)};
-    info.status = StatusOf(mod);
+    ModInfo info = InfoOf(mod);
     info.has_menu = !mod.dead && CallMenu("Has", mod);
-    info.frame_ms = mod.average_ms;
     list.push_back(std::move(info));
   }
+  TakeShortcuts(list);
   std::lock_guard lock(g_list_mutex);
   g_list = std::move(list);
 }
 
-bool AnswerAll() {
+void PublishBeforeStart() {
+  std::vector<Mod> mods = ReadMods();
+  std::lock_guard lock(g_list_mutex);
+  for (Mod& mod : mods) {
+    mod.dead = !MayRun(mod);
+    g_list.push_back(InfoOf(mod));
+  }
+}
+
+void AnswerAll() {
   std::vector<Asked> asked;
   {
     std::lock_guard lock(g_asked_mutex);
-    asked.swap(g_asked);
+    asked = g_asked;
   }
+  if (asked.empty()) return;
   for (const Asked& one : asked) Answer(one);
-  return !asked.empty();
+  Publish();
+  std::lock_guard lock(g_asked_mutex);
+  g_asked.erase(g_asked.begin(), g_asked.begin() + ptrdiff_t(asked.size()));
+}
+
+Delay DelayOf(const Asked& asked) {
+  if (Paused()) return Delay::kPause;
+  return NowMs() - asked.at > kAnsweredByMs ? Delay::kLoading : Delay::kNone;
+}
+
+void Foresee(ModInfo& mod, const Asked& asked) {
+  mod.delay = DelayOf(asked);
+  if (asked.request == Request::kShortcut) mod.shortcut = asked.value;
+  if (asked.request == Request::kTurnOn) mod.status = Status::kRunning;
+  if (asked.request != Request::kTurnOff) return;
+  mod.status = Status::kOff;
+  mod.has_menu = false;
 }
 
 void Rest() {
   g_resting = true;
   for (Mod& mod : g_host.mods) Unload(mod);
+  TakeShortcuts({});
   SaveStores();
   REXLOG_INFO("[mods] off in GTA Online");
 }
 
 void RunFrame() {
   const double now = NowMs();
-  if (AnswerAll()) Publish();
+  AnswerAll();
   ReadPad();
   if (!g_notices.empty()) {
     PostNotice(g_notices.front());
@@ -636,14 +735,19 @@ double NowMs() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }
 
+const char* LanguageCode() {
+  constexpr const char* kCodes[] = {"en", "fr", "de", "it", "es", "pl", "ru", "pt", "ja", "ko", "zh", "zh"};
+  return kCodes[blur::GameMenuLanguageRow()];
+}
+
 fs::path Folder() {
   const fs::path folder = REXCVAR_GET(gtav_mods_folder);
   return folder.is_absolute() ? folder : rex::filesystem::GetExecutableFolder() / folder;
 }
 
-std::string FirstLine(const char* text) {
+std::string FirstLine(const char* text, size_t longest) {
   const std::string all = text ? text : "an error that is not a string";
-  return all.substr(0, std::min(all.find('\n'), kLongestLine));
+  return all.substr(0, std::min(all.find('\n'), longest));
 }
 
 Status StatusOf(const Mod& mod) {
@@ -653,6 +757,8 @@ Status StatusOf(const Mod& mod) {
   if (mod.dead) return Status::kStopped;
   return mod.started && !mod.ticks && !mod.waiting ? Status::kFinished : Status::kRunning;
 }
+
+void HideFromGame(uint32_t buttons) { g_hide |= buttons; }
 
 void BeginCommand(const char* command) {
   g_flight_mod = g_host.current ? g_host.current->id.c_str() : "";
@@ -669,8 +775,11 @@ void EndCommand() {
 
 void Configure() {
   if (!REXCVAR_GET(gtav_mods)) return;
-  g_present = !FindMods().empty();
-  if (g_present) REXLOG_INFO("[mods] on, folder {}", Folder().string());
+  if (FindMods().empty()) return;
+  OpenCrashGuard();
+  PublishBeforeStart();
+  g_present = true;
+  REXLOG_INFO("[mods] on, folder {}", Folder().string());
 }
 
 bool Due(const uint8_t* base) {
@@ -691,6 +800,7 @@ void Run(PPCContext& ctx, uint8_t* base) {
     Rest();
   } else if (g_host.lua || Start()) {
     if (g_resting) LoadAll();
+    g_started = true;
     RunFrame();
   } else {
     g_present = false;
@@ -701,19 +811,39 @@ void Run(PPCContext& ctx, uint8_t* base) {
 }
 
 std::vector<ModInfo> List() {
-  std::lock_guard lock(g_list_mutex);
-  return g_list;
+  std::scoped_lock lock(g_asked_mutex, g_list_mutex);
+  std::vector<ModInfo> list = g_list;
+  for (const Asked& asked : g_asked)
+    for (ModInfo& mod : list)
+      if (mod.id == asked.id) Foresee(mod, asked);
+  return list;
+}
+
+std::string Titles() {
+  std::string titles;
+  for (Mod& mod : FindMods()) {
+    ReadModIni(mod);
+    titles += mod.title + mod.description;
+  }
+  return titles;
+}
+
+Delay ReloadDelay() {
+  std::lock_guard lock(g_asked_mutex);
+  const auto asked = std::find_if(g_asked.begin(), g_asked.end(), [](const Asked& one) { return one.request == Request::kReload; });
+  return asked == g_asked.end() ? Delay::kNone : DelayOf(*asked);
+}
+
+bool Paused() {
+  return g_started && menu::PauseMenuOpen(rex::system::kernel_memory()->virtual_membase());
 }
 
 void Ask(Request request, std::string id, std::string value) {
+  if (request == Request::kTurnOn) TurnOn(id);
+  if (request == Request::kTurnOff) TurnOff(id);
   std::lock_guard lock(g_asked_mutex);
-  g_asked.push_back({request, std::move(id), std::move(value)});
-}
-
-const std::vector<std::string>& Shortcuts() {
-  static const std::vector<std::string> shortcuts = {"Off",       "LB + Left", "LB + Right", "LB + Up",
-                                                     "LB + Down", "RB + Left", "RB + Right", "RB + Up", "RB + Down"};
-  return shortcuts;
+  std::erase_if(g_asked, [&](const Asked& one) { return one.request == request && one.id == id && one.value == value; });
+  g_asked.push_back({request, std::move(id), std::move(value), NowMs()});
 }
 
 }  // namespace gtav::mods
