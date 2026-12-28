@@ -15,10 +15,11 @@ CACHE="$ROOT/out/deko3d_shaders"
 MAC_BUILD="${BUILD_DIR:-$ROOT/app/out/mac}"
 source "$ROOT/tools/mac/shader_inputs.sh"
 
-MODE=()
+MODE=(--ftp-pasv --disable-epsv)
 [ "${FTP_ACTIVE:-0}" = 1 ] && MODE=(--ftp-port -)
+MODE+=(--connect-timeout 8 --speed-limit 1000 --speed-time 15)
 UPLOADED="$ROOT/out/console_runs/uploaded.txt"
-ftp() { curl -sS ${MODE[@]+"${MODE[@]}"} --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$@"; }
+ftp() { curl -sS "${MODE[@]}" --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "$@"; }
 batch() {
   local args=(--fail-early) part=() a
   for a in "$@" ::; do
@@ -28,12 +29,12 @@ batch() {
     fi
     [ ${#part[@]} -gt 0 ] || continue
     if [ ${#args[@]} -gt 1 ]; then args+=(--next); fi
-    args+=(${MODE[@]+"${MODE[@]}"} --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "${part[@]}")
+    args+=("${MODE[@]}" --retry 3 --retry-delay 3 --retry-all-errors --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "${part[@]}")
     part=()
   done
   if [ ${#args[@]} -gt 1 ]; then curl -sS "${args[@]}"; fi
 }
-put() { ftp --ftp-create-dirs -T "$1" "$FTP_BASE$SD_DIR/$2"; }
+put() { ftp --max-time 40 --ftp-create-dirs -T "$1" "$FTP_BASE$SD_DIR/$2"; }
 names() { ftp --max-time 30 "$FTP_BASE$SD_DIR/${1:+$1/}" -l | tr -d '\r' | sed 's#.*/##'; }
 relist() {
   mkdir -p "$TOML"
@@ -60,7 +61,7 @@ same_size() { grep -qx "$2 $(stat -f%z "$1")" "$TOML/sizes.txt"; }
 commands() {
   local args=() c
   for c in "$@"; do args+=(-Q "$c"); done
-  curl -sS ${MODE[@]+"${MODE[@]}"} --max-time 30 --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "${args[@]}" -I -o /dev/null "$FTP_BASE/"
+  curl -sS "${MODE[@]}" --max-time 30 --user "${FTP_USER:-anonymous}:${FTP_PASS:-}" "${args[@]}" -I -o /dev/null "$FTP_BASE/"
 }
 rename() {
   local from="$1" to="$2" replace="${3:-}" steps
@@ -276,6 +277,9 @@ case "${1:-}" in
     for diag in $(grep '^frame_diag_' "$TOML/names.txt" || true); do
       get+=(--max-time 300 "$FTP_BASE$SD_DIR/logs/$diag" -o "$RUN/$diag" -Q "-DELE $SD_DIR/logs/$diag" ::)
     done
+    if names logs/rex | grep -qx rex_profile.prev.log; then
+      get+=(--max-time 300 "$FTP_BASE$SD_DIR/logs/rex/rex_profile.prev.log" -o "$RUN/rex_profile.prev.log" ::)
+    fi
     if names logs/rex | grep -qx rex_frames.log; then
       get+=(--max-time 120 "$FTP_BASE$SD_DIR/logs/rex/rex_frames.log" -o "$RUN/rex_frames.log" -Q "-DELE $SD_DIR/logs/rex/rex_frames.log" ::)
     fi
