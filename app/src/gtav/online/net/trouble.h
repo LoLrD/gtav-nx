@@ -2,6 +2,6 @@
 
 namespace gtav::online {
 
-enum class Trouble { kNone, kNoNetwork, kNoMeeting, kNobody, kNoRoute, kNoRandom };
+enum class Trouble { kNone, kNoNetwork, kNoMeeting, kNobody, kNoRoute, kMyNetwork, kFriendNetwork, kNoRandom };
 
 }  // namespace gtav::online

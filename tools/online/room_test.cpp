@@ -643,13 +643,15 @@ void TestTwoHomes() {
     bool linked;
     const char* what;
     bool opens_port = false;
+    Trouble host_says = Trouble::kNoRoute, guest_says = Trouble::kNoRoute;
   };
   const Pair pairs[] = {
       {Router::kOnePort, Router::kOnePort, kGuestWan, true, "two homes with ordinary routers: linked"},
       {Router::kOnePort, Router::kOnePort, kHostWan, true, "two consoles behind one router: linked"},
       {Router::kOpen, Router::kPortPerFriend, kGuestWan, true, "the host's router is open, the guest is on a mobile network: linked"},
       {Router::kPortPerFriend, Router::kOpen, kGuestWan, true, "the other way round: linked"},
-      {Router::kOnePort, Router::kPortPerFriend, kGuestWan, false, "an ordinary router and a mobile network that gives a port per friend: \"no route\""},
+      {Router::kOnePort, Router::kPortPerFriend, kGuestWan, false, "an ordinary router and a mobile network that gives a port per friend: each is told whose network it is", false,
+       Trouble::kFriendNetwork, Trouble::kMyNetwork},
       {Router::kOnePort, Router::kPortPerFriend, kGuestWan, true, "the same two, but the host's router has opened a port: linked", true},
       {Router::kPortPerFriend, Router::kPortPerFriend, kGuestWan, false, "two such mobile networks: \"no route\""},
   };
@@ -671,7 +673,7 @@ void TestTwoHomes() {
     HomeConsole &host = *now->host, &guest = *now->guest;
     ++now;
     if (!pair.linked) {
-      Check(Within(40s, [&] { return host->Why() == Trouble::kNoRoute && guest->Why() == Trouble::kNoRoute; }), pair.what);
+      Check(Within(40s, [&] { return host->Why() == pair.host_says && guest->Why() == pair.guest_says; }), pair.what);
       continue;
     }
     const bool linked = Within(10s, [&] { return host->Linked() && guest->Linked(); });

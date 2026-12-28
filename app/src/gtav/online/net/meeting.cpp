@@ -61,6 +61,11 @@ void PutPlace(seal::Bytes& out, const Meeting::Place& place) {
 
 bool FromPublicNet(uint32_t ip) { return !net::IsPrivate(ip) && ip >> 24 != 0 && ip >> 28 < 14; }
 
+bool PortPerFriend(const std::vector<Meeting::Place>& places) {
+  const auto home = std::ranges::find_if(places, [](const Meeting::Place& place) { return !FromPublicNet(place.ip); });
+  return home - places.begin() > 1;
+}
+
 }  // namespace
 
 struct Meeting::Broker {
@@ -254,10 +259,10 @@ void Meeting::ChoosePlaces(Clock::time_point now) {
     if (server.seen) add(*server.seen), ++known;
   const auto waited = now - started_;
   if (known < stun_.size() && waited < (known ? kStunSecond : kStunGiveUp)) return;
-  if (const auto seen = std::ranges::find_if(stun_, [](const Stun& s) { return s.seen.has_value(); });
-      router_port_ && seen != stun_.end())
-    add({seen->seen->ip, router_port_});
+  const bool opened = router_port_ && known;
+  if (opened && places.size() > 1) places.resize(1), add({places.front().ip, router_port_});
   for (const Place& place : home_) add(place);
+  if (opened) add({places.front().ip, router_port_});
   if (places == places_) return;
   places_ = std::move(places);
   ++places_version_;
@@ -686,7 +691,10 @@ Trouble Meeting::Why() const {
   std::lock_guard lock(mutex_);
   if (side_ == Side::kGuest ? HostReached() : std::ranges::any_of(friends_, [](const auto& it) { return it.second.best.has_value(); }))
     return Trouble::kNone;
-  if (std::ranges::any_of(friends_, [](const auto& it) { return it.second.no_route; })) return Trouble::kNoRoute;
+  if (const auto cut = std::ranges::find_if(friends_, [](const auto& it) { return it.second.no_route; }); cut != friends_.end()) {
+    const bool mine = PortPerFriend(places_), theirs = PortPerFriend(cut->second.all_places);
+    return mine == theirs ? Trouble::kNoRoute : mine ? Trouble::kMyNetwork : Trouble::kFriendNetwork;
+  }
   const auto waited = Clock::now() - started_;
   const bool met = std::ranges::any_of(brokers_, [](const auto& broker) { return broker->state == Broker::State::kUp; });
   const bool seen = std::ranges::any_of(stun_, [](const Stun& s) { return s.seen.has_value(); });

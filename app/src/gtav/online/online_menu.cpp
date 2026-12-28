@@ -78,6 +78,11 @@ constexpr Words kNoMeeting = {"The meeting place does not answer, try again late
 constexpr Words kNoRoute = {"The routers do not let you through to each other: try another network",
                             "Роутеры не пускают вас друг к другу: попробуйте другую сеть",
                             "路由器不允許你們直接連線：請換一個網路"};
+constexpr Words kMyNetwork = {"Your network does not let your friend in: try another one",
+                              "Ваша сеть не пускает друга: попробуйте подключиться к другой", "您的網路不允許好友連線：請換一個網路"};
+constexpr Words kFriendNetwork = {"Your friend's network does not let you in: ask them to try another one",
+                                  "Сеть друга не пускает вас: попросите его подключиться к другой",
+                                  "好友的網路不允許您連線：請對方換一個網路"};
 constexpr Words kNoRandom = {"This console gives no random numbers: the network stays closed",
                              "Консоль не даёт случайных чисел: сеть не открыта", "主機無法提供隨機數：網路未開啟"};
 constexpr Words kBroughtBack = {"Your character was brought back from the copy of ", "Ваш персонаж восстановлен из копии от ",
@@ -208,6 +213,8 @@ const Words* Problem() {
     case Trouble::kNoMeeting: return &kNoMeeting;
     case Trouble::kNobody: return &kNobody;
     case Trouble::kNoRoute: return &kNoRoute;
+    case Trouble::kMyNetwork: return &kMyNetwork;
+    case Trouble::kFriendNetwork: return &kFriendNetwork;
     case Trouble::kNoRandom: return &kNoRandom;
   }
   return nullptr;
