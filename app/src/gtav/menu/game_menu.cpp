@@ -138,7 +138,7 @@ consteval Label MakeLabel(std::string_view name, const char* english, const char
 
 consteval Label MakeLabel(std::string_view name, const char* same) { return {Joaat(name, true), Words(same)}; }
 
-constexpr std::array<Label, 64> kLabels = {{
+constexpr std::array<Label, 65> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика", "圖像"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)", "解析度（重新啟動後生效）"),
     MakeLabel("GTAVNX_RES_0", "768x432"),
@@ -199,6 +199,7 @@ constexpr std::array<Label, 64> kLabels = {{
               "Такого на номере быть не может: только латинские буквы A-Z, цифры и пробел",
               "車牌不能使用這些字元：只能使用A-Z、0-9和空格"),
     MakeLabel("GTAVNX_WINDOW", " "),
+    MakeLabel("GTAVNX_FEED", "~a~~a~"),
     MakeLabel("PM_FRESES", "Join by Code", "Войти по коду", "輸入代碼加入"),
     MakeLabel("PM_INF_FRST", "Join by Code", "Войти по коду", "輸入代碼加入"),
     MakeLabel("PM_INF_FRSB", "Enter the code your friend gave you to join their session.",

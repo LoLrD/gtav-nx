@@ -15,6 +15,7 @@
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -38,6 +39,7 @@ using Clock = std::chrono::steady_clock;
 constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 
 constexpr uint32_t kFeedBegin = At(0x0C80038), kFeedText = At(0x0C808F8), kFeedEnd = At(0x0C80458);
+constexpr size_t kFeedPart = 99;
 constexpr uint32_t kPauseMenu = At(0x0C835D8);
 constexpr uint32_t kKeyboardShow = At(0x0C896C8), kKeyboardUpdate = At(0x0C89738), kKeyboardResult = At(0x0C89770);
 constexpr uint32_t kStartOnline = 2;
@@ -129,8 +131,13 @@ uint32_t Put(const PPCContext& ctx, uint8_t* base, uint32_t offset, std::string_
 
 void Say(PPCContext& ctx, uint8_t* base, const std::string& text) {
   REXLOG_INFO("[online] to the player: {}", text.substr(0, text.find(": ")));
-  Call(ctx, base, g.feed_begin, {Put(ctx, base, 400, "STRING")});
-  Call(ctx, base, g.feed_text, {Put(ctx, base, 408, text)});
+  Call(ctx, base, g.feed_begin, {Put(ctx, base, 384, text.size() > kFeedPart ? "GTAVNX_FEED" : "STRING")});
+  for (size_t at = 0; at < text.size();) {
+    size_t size = std::min(kFeedPart, text.size() - at);
+    while (at + size < text.size() && (uint8_t(text[at + size]) & 0xC0) == 0x80) --size;
+    Call(ctx, base, g.feed_text, {Put(ctx, base, 408, std::string_view(text).substr(at, size))});
+    at += size;
+  }
   Call(ctx, base, g.feed_end, {0, 1});
 }
 
