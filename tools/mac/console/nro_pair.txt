@@ -1,0 +1,55 @@
+# The same run for two NROs, less than 5 minutes each, quits itself: the price of the sun shadows' full reach at the draw
+# distance 0.75, the price of the Lua mods, and one drive. Run with AB=nro_pair, read with tools/mac/nro_pair.py
+20 settle 15
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+invincible 1
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 0.75
+wait 2
+tp 229.5 -980.5 29.5 352
+wait 3
+settle 20
+vehicle BLISTA
+wait 4
+radio 255
+cap 0
+cam 0 0
+settle 10
+pos
+mark shadow_75a
+wait 21
+mark shadow_75a_end
+set gtav_shadow_cascade_scale 1.0
+wait 2
+mark shadow_100
+wait 42
+mark shadow_100_end
+set gtav_shadow_cascade_scale 0.75
+wait 2
+mark shadow_75b
+wait 21
+mark shadow_75b_end
+set gtav_mods_memory_mb 0
+wait 8
+mark mods_off
+wait 21
+mark mods_off_end
+pos
+autodrive -1600 -1000 13 18 786495
+mark drive
+wait 18
+pos
+wait 18
+pos
+wait 19
+mark drive_end
+pos
+cap game
+state
+quit
