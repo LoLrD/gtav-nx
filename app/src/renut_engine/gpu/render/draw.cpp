@@ -13292,13 +13292,8 @@ inline bool MeshObjectsOn(int ab) {
 REXCVAR_DEFINE_BOOL(renut_mesh_next_prefetch, false, "Renut",
                     "Renut's renderer: each mesh object remembers the objects the next two mesh draws took after it, and "
                     "a hit fetches their lines (and the next one's reproof's copies and card lines) a draw or two ahead. "
-                    "Prefetches only. In-run A/B target 507 (off by default: no gain on the console)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-RENUT_SWITCH_HOT(MeshNextOn, ::banjo::renut_gpu::kDsMeshNext)  // pgr4-nx (2026-12-09, the inlining pass)
-bool MeshNextOn_slow_() {
-  static const bool on = REXCVAR_GET(renut_mesh_next_prefetch);
-  return ::banjo::renut_gpu::DrawSwitchFill(::banjo::renut_gpu::kDsMeshNext, on && banjo::renut_gpu::g_ab_off_plain != 507);
-}
+                    "Prefetches only. Applied at once");
+inline bool MeshNextOn() { return REXCVAR_GET(renut_mesh_next_prefetch); }
 MeshObject *g_mesh_prev = nullptr, *g_mesh_prev2 = nullptr;  // the last two mesh draws' entries
 uint64_t g_mesh_next_ahead = 0, g_mesh_next_reprove = 0;     // the 10 s line's: entries and reproofs asked for ahead
 // A mesh draw's entry (a hit, or the object just kept): linked after the last two, and the next ones asked for.

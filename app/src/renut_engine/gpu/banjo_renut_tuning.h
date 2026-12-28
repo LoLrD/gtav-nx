@@ -168,7 +168,6 @@ enum DrawSwitchId : uint8_t {
   kDsKeptTargetsUnhanded,
   kDsChunkStreams,
   kDsDynamicBuffers,
-  kDsMeshNext,
   kDsDiagPush,
   kDsFetchNoneKept,
   kDsSpecLinesNarrow,

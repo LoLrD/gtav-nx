@@ -1787,7 +1787,6 @@ uint64_t FirstThreadTicks() {
   case 504: return "the memexport buffer's binding recorded only when it changes on the list";
   case 505: return "the fetch cache not tried for a range inside a copy queued this kick (renut_fetch_pool_skip_contained)";
   case 506: return "FillTextures' first pass prefetches the memo sets instead of looking the entries up";
-  case 507: return "the mesh objects linked to the next two mesh draws' and fetched ahead (renut_mesh_next_prefetch)";
   case 508: return "FillTextures' first pass prefetches the texture epoch buckets (renut_texture_epoch_prefetch)";
   case 509: return "a draw's rect noted only into tracked resolves not yet whole (renut_rr_covered_skip)";
   case 512: return "the lock ring scanned only for the locks since a texture's last check (renut_lock_scan_since)";
