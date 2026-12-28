@@ -622,6 +622,7 @@ inline double DivSingleKnown(double a, double b) noexcept { return RoundToSingle
 /// NaN and every negative number, denormals included (which the flush mode would read as -0: true). The same truth
 /// table as the comparison with the flush mode off, in either mode and without a float compare.
 inline bool GeZeroAnyMode(double a) noexcept {
+  REX_ONE_MODE_PLAIN(a >= 0.0);
   const uint64_t b = std::bit_cast<uint64_t>(a);
   return b <= 0x7FF0000000000000ull || b == 0x8000000000000000ull;
 }
