@@ -18,22 +18,22 @@ def rewrite(name, text):
     noise, choice = NOISE_RE.findall(body), CHOICE_RE.findall(body)
     if len(noise) != 1 or len(choice) != 1 or body.count('return;') != 1:
         raise SystemExit(f'gtav_cascade_blend: {name}: {len(noise)} noise offsets, {len(choice)} cascade choices')
-    body = NOISE_RE.sub(lambda m: f'{BAND} * gCSMShaderVars_deferred.w * s_cascadeOuter;', body)
-    body = CHOICE_RE.sub(lambda m: f'{m[1]}s_cascadeEdge = CascadeEdge({m[3]}, {m[5]});\n{m[0]}', body)
+    body = NOISE_RE.sub('(s_cascadeSecond ? CASCADE_BAND : 0.0);', body)
+    body = CHOICE_RE.sub(lambda m: f'{m[1]}CascadeEnd({m[3]}, {m[5]});\n{m[0]}', body)
     names = list(dict.fromkeys(PARAMETER_RE.findall(signature)))
     inputs = ', '.join(names[:-1])
-    return (head + 'static float s_cascadeOuter = 0.0;\nstatic float s_cascadeEdge = 0.0;\n\n'
-            'float CascadeEdge(float3 limit, float3 reach)\n{\n'
-            '\tconst float3 inside = select(limit > reach, reach - limit, -1.0);\n'
-            '\treturn max(inside.x, max(inside.y, inside.z));\n}\n\nvoid CascadeShadow(' + body.rstrip('\n') + '\n\n'
-            + ENTRY + signature + '\n{\n'
-            f'\t{names[-1]} = 0.0;\n\tfloat outer = 1.0;\n'
-            '\t[loop]\n\tfor (uint cascade = 0; cascade < 2 && outer > 0.0; ++cascade)\n\t{\n'
-            '\t\tfloat4 shadow;\n\t\ts_cascadeOuter = float(cascade);\n'
+    return (head + f'#define CASCADE_BAND ({BAND} * gCSMShaderVars_deferred.w)\n\n'
+            'static bool s_cascadeSecond = false, s_cascadeEnds = false;\nstatic float s_cascadeEdge = 0.0;\n\n'
+            'void CascadeEnd(float3 limit, float3 reach)\n{\n'
+            '\tif (s_cascadeSecond)\n\t{\n\t\tlimit += CASCADE_BAND;\n'
+            '\t\tconst float3 inside = select(limit > reach, reach - limit, -1.0);\n'
+            '\t\ts_cascadeEdge = max(inside.x, max(inside.y, inside.z));\n\t}\n'
+            '\telse\n\t\ts_cascadeEnds = any(and(limit > reach, limit - CASCADE_BAND < reach));\n}\n\n'
+            'void CascadeShadow(' + body.rstrip('\n') + '\n\n' + ENTRY + signature + '\n{\n'
+            f'\tCascadeShadow({inputs}, {names[-1]});\n\t[branch]\n\tif (s_cascadeEnds)\n\t{{\n'
+            '\t\tfloat4 shadow;\n\t\ts_cascadeSecond = true;\n'
             f'\t\tCascadeShadow({inputs}, shadow);\n'
-            f'\t\t{names[-1]} = lerp({names[-1]}, shadow, outer);\n'
-            f'\t\touter = saturate(1.0 + s_cascadeEdge / ({BAND} * gCSMShaderVars_deferred.w));\n'
-            '\t}\n}\n')
+            f'\t\t{names[-1]} = lerp({names[-1]}, shadow, saturate(1.0 + s_cascadeEdge / CASCADE_BAND));\n\t}}\n}}\n')
 
 
 def main():
