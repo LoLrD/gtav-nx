@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <utility>
 
 #include <imgui.h>
 
@@ -87,6 +88,12 @@ void SetGameMenuTab(GameMenuTabHook hook) { g_game_tab = hook; }
 static GameMenuExtraTabHook g_game_extra = nullptr;
 static GameMenuTab g_game_extra_tab;
 void SetGameMenuExtraTab(GameMenuExtraTabHook hook) { g_game_extra = hook; }
+static GameMenuGlyphsHook g_game_glyphs = nullptr;
+void SetGameMenuGlyphs(GameMenuGlyphsHook hook) { g_game_glyphs = hook; }
+static GameMenuDialog* g_dialog = nullptr;
+void OpenGameMenuExtraTab() {
+  if (g_dialog) g_dialog->OpenExtraTab();
+}
 static GameMenuValueHook g_game_value = nullptr;
 void SetGameMenuValue(GameMenuValueHook hook) { g_game_value = hook; }
 
@@ -650,7 +657,9 @@ const ImGuiKey kGamepadKeys[] = {
     ImGuiKey_GamepadDpadUp,   ImGuiKey_GamepadDpadDown,  ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight,
     ImGuiKey_GamepadL1,       ImGuiKey_GamepadR1,        ImGuiKey_GamepadL2,       ImGuiKey_GamepadR2,
     ImGuiKey_GamepadStart,    ImGuiKey_GamepadBack,      ImGuiKey_GamepadL3,       ImGuiKey_GamepadR3,
-    ImGuiKey_Escape,          ImGuiKey_F8,               ImGuiKey_Enter,
+    ImGuiKey_Escape,          ImGuiKey_F8,               ImGuiKey_Enter,           ImGuiKey_Backspace,
+    ImGuiKey_UpArrow,         ImGuiKey_DownArrow,        ImGuiKey_LeftArrow,       ImGuiKey_RightArrow,
+    ImGuiKey_PageUp,          ImGuiKey_PageDown,         ImGuiKey_X,
 };
 
 class ContextScope {
@@ -667,6 +676,29 @@ class ContextScope {
 bool Pressed(ImGuiKey a, ImGuiKey b = ImGuiKey_None, ImGuiKey c = ImGuiKey_None, bool repeat = true) {
   return ImGui::IsKeyPressed(a, repeat) || (b != ImGuiKey_None && ImGui::IsKeyPressed(b, repeat)) ||
          (c != ImGuiKey_None && ImGui::IsKeyPressed(c, repeat));
+}
+
+// Confirm by the layout, as ImGui's own (ApplyEntry): the bottom button with the Xbox layout, else A.
+ImGuiKey ConfirmKey(const ImGuiIO& io) {
+  return io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
+}
+
+ImGuiKey BackKey(const ImGuiIO& io) {
+  return io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight;
+}
+
+bool ButtonPressed(const std::string& name, const ImGuiIO& io) {
+  if (name == "A") return Pressed(ConfirmKey(io), ImGuiKey_Enter, ImGuiKey_None, false);
+  if (name == "B") return Pressed(BackKey(io), ImGuiKey_Backspace, ImGuiKey_None, false);
+  if (name == "X") return Pressed(ImGuiKey_GamepadFaceUp, ImGuiKey_X, ImGuiKey_None, false);
+  const bool held = name[0] == 'L' ? ImGui::IsKeyDown(ImGuiKey_GamepadL1) || ImGui::IsKeyDown(ImGuiKey_PageUp)
+                                   : ImGui::IsKeyDown(ImGuiKey_GamepadR1) || ImGui::IsKeyDown(ImGuiKey_PageDown);
+  if (!held) return false;
+  const std::string direction = name.substr(2);
+  if (direction == "Up") return Pressed(ImGuiKey_GamepadDpadUp, ImGuiKey_UpArrow, ImGuiKey_None, false);
+  if (direction == "Down") return Pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_DownArrow, ImGuiKey_None, false);
+  if (direction == "Left") return Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_LeftArrow, ImGuiKey_None, false);
+  return Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_RightArrow, ImGuiKey_None, false);
 }
 
 // The tabs' names in the menu's language (DrawTabs).
@@ -727,6 +759,8 @@ void AddGameMenuFonts(ImFontAtlas* atlas) {
       builder.AddText(tab.name.c_str());
       builder.AddText(tab.keys.c_str());
     }
+    if (g_game_glyphs)
+      builder.AddText(g_game_glyphs(lang).c_str());
     if (lang == 8)
       builder.AddRanges(atlas->GetGlyphRangesJapanese());
     if (lang == 10 || lang == 11)
@@ -817,9 +851,11 @@ GameMenuDialog::GameMenuDialog(rex::ui::ImGuiDrawer* drawer, std::filesystem::pa
       immediate_drawer_(std::move(immediate_drawer)) {
   rex::ui::RegisterBind("bind_game_menu", "F8", "Open or close the game menu (A+B+X+Y+L+R on the Switch)",
                         [this] { Toggle(); });
+  g_dialog = this;
 }
 
 GameMenuDialog::~GameMenuDialog() {
+  g_dialog = nullptr;
   rex::ui::UnregisterBind("bind_game_menu");
   if (state_ != State::kClosed)
     rex::ui::SetGameInputBlocked(false);
@@ -830,6 +866,15 @@ void GameMenuDialog::Toggle() {
     Open();
   else if (state_ == State::kOpening || state_ == State::kOpen)
     BeginClose();
+}
+
+void GameMenuDialog::OpenExtraTab() {
+  if (state_ == State::kOpening || state_ == State::kOpen)
+    return;
+  Open();
+  RefreshExtraTab();
+  if (ExtraTab())
+    tab_ = kExtra;
 }
 
 // pgr4-nx (2026-12-11, blacklight_reswitch's): the menus open, for frame generation's pause
@@ -875,6 +920,7 @@ void GameMenuDialog::BeginClose() {
     if (s.apply_on_close && s.dirty)
       Apply(s);
   Save();
+  g_game_extra_tab.waiting_row.clear();
   state_ = State::kClosing;
   SetLsfgPause(kLsfgPausePortMenu, false);
   REXLOG_INFO("game menu: closed");
@@ -958,9 +1004,12 @@ void GameMenuDialog::RefreshExtraTab() {
   if (row_[kExtra] < int(extra_.size())) {
     const std::string& key = extra_[size_t(row_[kExtra])].key;
     const auto same = std::find_if(rows.begin(), rows.end(), [&](const Setting& row) { return row.key == key; });
-    if (same != rows.end()) row_[kExtra] = int(same - rows.begin());
+    const int row = same == rows.end() ? row_[kExtra] : int(same - rows.begin());
+    if (std::exchange(row_[kExtra], row) != row && tab_ == kExtra)
+      scroll_to_row_ = true;
   }
   extra_ = std::move(rows);
+  row_[kExtra] = std::clamp(row_[kExtra], 0, std::max(0, int(extra_.size()) - 1));
 }
 
 void GameMenuDialog::Change(Setting& s, int step) {
@@ -1068,8 +1117,35 @@ bool GameMenuDialog::AnyButtonDown() const {
   return false;
 }
 
+void GameMenuDialog::Press(const Setting& s, const Button& button) {
+  g_game_extra_tab.waiting_row = button.waits ? s.key : std::string();
+  if (s.only_buttons)
+    state_ = State::kOpening;
+  if (!button.raw.empty())
+    g_game_command(button.raw);
+  if (button.closes)
+    BeginClose();
+}
+
+bool GameMenuDialog::PressButtons(const ImGuiIO& io) {
+  if (tab_ != kExtra || !ExtraTab())
+    return false;
+  const Setting& s = extra_[size_t(row_[kExtra])];
+  if (!s.only_buttons)
+    g_game_extra_tab.waiting_row.clear();
+  for (const Button& button : s.buttons)
+    if (ButtonPressed(button.press, io)) {
+      Press(s, button);
+      return true;
+    }
+  return s.only_buttons;
+}
+
 void GameMenuDialog::Run(Setting& s) {
-  if (s.action && !s.instant)
+  const auto confirm = std::find_if(s.buttons.begin(), s.buttons.end(), [](const Button& b) { return b.press == "A"; });
+  if (confirm != s.buttons.end())
+    Press(s, *confirm);
+  else if (s.action && !s.instant)
     Apply(s);
   else
     Change(s, +1);
@@ -1130,6 +1206,8 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       BeginClose();
       return;
     }
+  }
+  if (state_ == State::kOpen && !PressButtons(io)) {
     if (Pressed(ImGuiKey_GamepadL1, ImGuiKey_PageUp, ImGuiKey_None, false))
       tab_ = (tab_ + TabCount() - 1) % TabCount();
     if (Pressed(ImGuiKey_GamepadR1, ImGuiKey_PageDown, ImGuiKey_None, false))
@@ -1148,13 +1226,12 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       row = std::clamp(row, 0, rows - 1);
       if (tab_ != kAchievements) {
         Setting& s = RowsOf(tab_)[size_t(row)];
-        // Confirm by the layout, as ImGui's own (ApplyEntry): the bottom button with the Xbox layout, else A.
-        const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
-        if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
+        const bool repeat = tab_ != kExtra || !g_game_tab;
+        if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, repeat))
           Change(s, -1);
-        if (Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow))
+        if (Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, repeat))
           Change(s, +1);
-        if (Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
+        if (s.keys.empty() && Pressed(ConfirmKey(io), ImGuiKey_Enter, ImGuiKey_None, false))
           Run(s);
       }
     }
@@ -1360,11 +1437,11 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
       value = s.choices[size_t(s.value)].label;
     }
     const bool pending = s.restart && s.value != s.running;
-    const bool warn = s.key == "four_core_mode" && s.value != s.default_choice;  // Off: the warning's colour
+    const bool warn = s.warn || (s.key == "four_core_mode" && s.value != s.default_choice);  // Off: the warning's colour
     const ImVec2 vs = ImGui::CalcTextSize(value.c_str());
     const float vx = p.x + value_x + (value_w - vs.x) * 0.5f;
     dl->AddText(ImVec2(vx, ty), U32(warn ? kWarn : pending ? kPending : (sel ? kAccent : kText)), value.c_str());
-    if (sel && s.key != kResetKey && !value.empty()) {
+    if (sel && s.key != kResetKey && !value.empty() && !s.only_buttons) {
       const float cy = p.y + row_height_ * 0.5f, h = font * 0.32f;
       const float lx = p.x + value_x + arrow_w * 0.35f, rx = p.x + value_x + value_w - arrow_w * 0.35f;
       dl->AddTriangleFilled(ImVec2(lx, cy), ImVec2(lx + h * 1.3f, cy - h), ImVec2(lx + h * 1.3f, cy + h), U32(kAccent));
@@ -1376,6 +1453,15 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
       const float tx = std::min(vx + vs.x + font * 0.6f, p.x + width - tsz.x - pad);
       dl->AddText(g_text_font, g_text_size, ImVec2(tx, ty + (font - g_text_size) * 0.7f), U32(kPending, 0.85f), tag);
     }
+  }
+  const ImVec2 at = ImGui::GetWindowPos();
+  const float x = at.x + width * 0.5f, h = font * 0.28f;
+  if (ImGui::GetScrollY() > 1.0f)
+    dl->AddTriangleFilled(ImVec2(x, at.y), ImVec2(x + h * 1.4f, at.y + h), ImVec2(x - h * 1.4f, at.y + h), U32(kAccent));
+  if (ImGui::GetScrollY() < ImGui::GetScrollMaxY() - 1.0f) {
+    const float bottom = at.y + ImGui::GetWindowHeight();
+    dl->AddTriangleFilled(ImVec2(x, bottom), ImVec2(x - h * 1.4f, bottom - h), ImVec2(x + h * 1.4f, bottom - h),
+                          U32(kAccent));
   }
   (void)player;
 }
@@ -1513,8 +1599,14 @@ static const std::string* HelpOf(int tab, const int* rows, const std::vector<Gam
       *warning = settings[size_t(rows[0])].key == "four_core_mode";
     return &settings[size_t(rows[0])].help;
   }
-  if (tab == 2 && g_game_tab)
-    return rows[tab] < int(extra.size()) ? &extra[size_t(rows[tab])].help : nullptr;
+  if (tab == 2 && g_game_tab) {
+    if (rows[tab] >= int(extra.size()))
+      return nullptr;
+    const GameMenuDialog::Setting& row = extra[size_t(rows[tab])];
+    if (warning)
+      *warning = row.warn;
+    return &row.help;
+  }
   if (tab >= 2 && tab < 6 && rows[tab] < int(controls[tab - 2].size()))
     return &controls[tab - 2][size_t(rows[tab])].help;
   return nullptr;
@@ -1533,6 +1625,7 @@ float GameMenuDialog::FooterHeight(float width) const {
         help_h = std::max(help_h, TextSize(s.help.c_str(), width - font * 0.6f).y + g_text_size * 0.3f);
   };
   taller(settings_);
+  taller(extra_);
   if (!g_game_tab)
     taller(controls_[0]);
   const bool one_line = TextSize(kNote).x + TextSize(KeysOf(0).c_str()).x + font * 1.5f <= width;
@@ -1556,7 +1649,8 @@ void GameMenuDialog::DrawFooter(float height) {
     dl->AddText(g_text_font, g_text_size, ImVec2(p.x + font * 0.3f, p.y + font * 0.45f),
                 U32(warning ? kWarn : kTextDim), help->c_str(), nullptr, width - font * 0.6f);
   // The * note and the buttons, at the bottom.
-  const std::string keys_text = KeysOf(tab_);
+  const bool own_keys = tab_ == kExtra && ExtraTab() && !extra_[size_t(row_[kExtra])].keys.empty();
+  const std::string keys_text = own_keys ? extra_[size_t(row_[kExtra])].keys : KeysOf(tab_);
   const char* keys = keys_text.c_str();
   const bool note = tab_ == kSettings &&
                     std::any_of(settings_.begin(), settings_.end(), [](const Setting& s) { return s.restart; });
