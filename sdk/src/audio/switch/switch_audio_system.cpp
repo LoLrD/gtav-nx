@@ -95,6 +95,9 @@ REXCVAR_DEFINE_INT32(blur_audout_fail_inject, 0, "Blur/Debug",
     .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+extern "C" void RexAppAudioQueued(size_t frames);
+extern "C" __attribute__((weak)) void RexAppAudioQueued(size_t) {}
+
 namespace rex::audio::nx {
 
 namespace {
@@ -618,6 +621,7 @@ void SwitchAudioSystem::PumpTick() {
     // blur-nx (2026-11-13, M-43): a tick asks for frames_per_tick frames (two every 10.7 ms with
     // audio_switch_pump_pairs), each with the one-frame rule below; those asked this tick are not queued yet.
     const size_t queued_at_tick = driver->QueuedFrames();
+    RexAppAudioQueued(queued_at_tick);
     for (uint32_t k = 0; k < output_->frames_per_tick; ++k) {
       const size_t queued = queued_at_tick + k;
       if (queued <= output_->frames_in_queue) {
