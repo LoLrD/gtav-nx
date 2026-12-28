@@ -882,10 +882,10 @@ class FakeRouter {
     thread_ = std::thread([this] { Serve(); });
   }
   ~FakeRouter() { stop_ = true, thread_.join(), close(search_), close(door_); }
-  RouterPort::Search Search() const { return {kHere, search_port_}; }
+  RouterPort::Search Search(std::chrono::seconds lease = 120s) const { return {kHere, search_port_, lease}; }
   std::map<int, int> Ports() const {
     std::lock_guard lock(mutex_);
-    return ports_;
+    return Clock::now() < closes_ ? ports_ : std::map<int, int>();
   }
   int Asked() const { return asked_; }
 
@@ -907,11 +907,12 @@ class FakeRouter {
     if (!ask.starts_with("POST /control ")) return {404, ""};
     if (ask.find("#GetExternalIPAddress") != std::string::npos)
       return {200, "<NewExternalIPAddress>93.184.216.34</NewExternalIPAddress>"};
-    const int outside = Number(ask, "NewExternalPort");
+    const int outside = Number(ask, "NewExternalPort"), lease = Number(ask, "NewLeaseDuration");
     if (ask.find("#DeletePortMapping") != std::string::npos) return {ports_.erase(outside) ? 200 : 500, ""};
     if (mood_ == Mood::kRefuses) return {500, "<errorCode>606</errorCode>"};
-    if (mood_ == Mood::kOnlyForever && Number(ask, "NewLeaseDuration") != 0) return {500, "<errorCode>725</errorCode>"};
+    if (mood_ == Mood::kOnlyForever && lease != 0) return {500, "<errorCode>725</errorCode>"};
     ports_[outside] = Number(ask, "NewInternalPort");
+    closes_ = Clock::now() + std::chrono::seconds(lease);
     return {200, ""};
   }
 
@@ -952,6 +953,7 @@ class FakeRouter {
   net::Fd search_, door_;
   mutable std::mutex mutex_;
   std::map<int, int> ports_;
+  Clock::time_point closes_{};
   std::atomic<int> asked_{0};
   std::atomic<bool> stop_{false};
   std::thread thread_;
@@ -960,20 +962,50 @@ class FakeRouter {
 void TestRouterPort() {
   using Mood = FakeRouter::Mood;
   const std::map<int, int> wanted = {{31000, 31000}};
-  for (const Mood mood : {Mood::kFine, Mood::kOnlyForever}) {
-    FakeRouter router(mood);
-    {
-      RouterPort port(31000, router.Search());
-      Check(Within(4s, [&] { return port.Opened() == 31000; }) && router.Ports() == wanted,
-            mood == Mood::kFine ? "the router opens the port asked for" : "a router that opens only for good opens it too");
-    }
-    Check(router.Ports().empty(), "leaving the game closes the port");
+  FakeRouter router(Mood::kFine);
+  {
+    RouterPort port(31000, router.Search(2s));
+    Check(Within(4s, [&] { return port.Opened() == 31000; }) && router.Ports() == wanted, "the router opens the port asked for");
+    bool stays = true;
+    for (int i = 0; i < 50; ++i, std::this_thread::sleep_for(100ms)) stays &= router.Ports() == wanted;
+    Check(stays, "a port given for two seconds stays open for five: the console asks again in time");
   }
-  FakeRouter refuses(Mood::kRefuses), elsewhere(Mood::kElsewhere);
-  RouterPort refused(31000, refuses.Search()), astray(31000, elsewhere.Search());
+  Check(router.Ports().empty(), "leaving the game closes the port");
+  FakeRouter refuses(Mood::kRefuses), elsewhere(Mood::kElsewhere), forever(Mood::kOnlyForever);
+  RouterPort refused(31000, refuses.Search()), astray(31000, elsewhere.Search()), endless(31000, forever.Search());
   Check(Within(4s, [&] { return refuses.Asked() >= 9; }) && !refused.Opened(), "a router that refuses: four ports tried, none open");
   std::this_thread::sleep_for(3s);
   Check(!astray.Opened() && elsewhere.Ports().empty(), "a router that sends to an address outside the home is not followed");
+  Check(!endless.Opened() && forever.Ports().empty() && forever.Asked() >= 9, "a router that opens ports only for good is not asked to");
+}
+
+void TestRouterWhenNeeded() {
+  constexpr uint32_t kHostWan = 0x5DB8D822, kGuestWan = 0x97650101;
+  constexpr Place kHostHere{0xC0A80114, 47000}, kGuestHere{0xC0A80119, 47000};
+  struct Pair {
+    Router host, guest;
+    bool needed;
+    const char* what;
+  };
+  for (const Pair& pair : {Pair{Router::kOnePort, Router::kOnePort, false, "friends who hear each other: the router is never asked"},
+                           Pair{Router::kOnePort, Router::kPortPerFriend, true, "a guest on a bad mobile network: the host's router opens a port, linked"},
+                           Pair{Router::kPortPerFriend, Router::kPortPerFriend, true, "a home router that gives a port per friend but opens one when asked: linked"}}) {
+    FakeBroker broker;
+    FakeRouter router(FakeRouter::Mood::kFine);
+    World world;
+    const std::string code = room_code::Make();
+    HomeConsole host(world, Side::kHost, code, kHostHere, kHostWan, pair.host, broker.Name());
+    HomeConsole guest(world, Side::kGuest, code, kGuestHere, kGuestWan, pair.guest, broker.Name());
+    std::unique_ptr<RouterPort> port;
+    const auto began = Clock::now();
+    Clock::duration asked{};
+    const bool linked = Within(pair.needed ? 28s : 12s, [&] {
+      if (!port && host->NeedsRouter()) port = std::make_unique<RouterPort>(31000, router.Search()), asked = Clock::now() - began;
+      if (const auto opened = port ? port->Opened() : std::nullopt) world.OpenPort(kHostHere, *opened), host->RouterOpened(*opened);
+      return pair.needed && host->Linked() && guest->Linked();
+    });
+    Check(pair.needed ? linked && asked >= 8s : host->Linked() && guest->Linked() && !port && !router.Asked(), pair.what);
+  }
 }
 
 }  // namespace
@@ -1025,6 +1057,7 @@ int main() {
   TestTraffic();
   TestLostFriend();
   TestRouterPort();
+  TestRouterWhenNeeded();
   wait.Finish();
   std::printf(g_failed ? "%d FAILED\n" : "all good\n", g_failed);
   return g_failed != 0;

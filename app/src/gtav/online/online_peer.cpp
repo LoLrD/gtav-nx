@@ -56,8 +56,9 @@ REXCVAR_DEFINE_BOOL(gtav_peer_log, false, "GTAV", "Log what GTA Online asks of t
 REXCVAR_DEFINE_BOOL(gtav_online_internet, true, "GTAV",
                     "GTA Online with a friend over the internet: the port's menu offers to create a game and to join by "
                     "code; nothing is sent before one of them is chosen");
-REXCVAR_DEFINE_BOOL(gtav_online_upnp, false, "GTAV",
-                    "While a game with a friend goes on, ask the router (UPnP) to keep one port open for the friend");
+REXCVAR_DEFINE_BOOL(gtav_online_upnp, true, "GTAV",
+                    "When a friend is in the room but nothing gets through for 8 s, ask the router (UPnP) to open one port "
+                    "for two minutes at a time until the game with friends is over; false: never ask the router");
 REXCVAR_DEFINE_STRING(gtav_online_stun, "stun.cloudflare.com:3478 stun.l.google.com:19302", "GTAV",
                       "The STUN servers that tell this console its own internet address, separated by spaces");
 REXCVAR_DEFINE_STRING(gtav_online_rooms, "test.mosquitto.org:1883 broker.emqx.io:1883", "GTAV",
@@ -327,9 +328,10 @@ void Listen() {
   std::array<uint8_t, kLargest> in;
   Clock::time_point hello{};
   std::unique_ptr<RouterPort> router;
-  if (g.meeting && REXCVAR_GET(gtav_online_upnp)) router = std::make_unique<RouterPort>(g.port, RouterPort::Search{});
   while (!g.stop) {
     const auto meeting = g.meeting;
+    if (!router && meeting && REXCVAR_GET(gtav_online_upnp) && meeting->NeedsRouter())
+      router = std::make_unique<RouterPort>(g.port, RouterPort::Search{});
     if (const auto port = router ? router->Opened() : std::nullopt) meeting->RouterOpened(*port);
     if (const auto now = Clock::now(); now - hello >= kHelloEvery) {
       hello = now;

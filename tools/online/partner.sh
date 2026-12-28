@@ -99,7 +99,7 @@ play() {
     --window_hidden=true "--game_data_root=$DATA/game" "--update_data_root=$DATA/update" "--user_data_root=$PLAYER/user" \
     --gtav_settings_file=false --gtav_debug_commands=true "--gtav_bench_script=$RUN/bench.txt" --banjo_video_clips=true \
     ${typed:+"--headless_keyboard_text=$typed"} "--gtav_online_name=${PARTNER_NAME:-Banjo}" --banjo_xma_frame_cache_mb=16 \
-    --gtav_online_log=true "--input_script=50:START,53:RIGHT,55:RIGHT,57:RIGHT,59:RIGHT,62:RIGHT" \
+    --gtav_online_log=true "--gtav_online_upnp=${PARTNER_UPNP:-false}" "--input_script=50:START,53:RIGHT,55:RIGHT,57:RIGHT,59:RIGHT,62:RIGHT" \
     > "$RUN/partner.out" 2>&1 &
   local game=$!
   echo "the game is starting, pid $game"

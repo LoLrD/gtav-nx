@@ -1,0 +1,4 @@
+# GTA Online with a friend: when nothing gets through between the two consoles, the game asks your router to open one
+# port for as long as you play together. false = never ask the router.
+gtav_online_upnp = true
+

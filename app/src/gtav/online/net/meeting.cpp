@@ -32,7 +32,7 @@ constexpr milliseconds kConnectFor = seconds(8), kRetryBroker = seconds(10), kPi
 constexpr milliseconds kPostEvery = seconds(2), kPostRarely = seconds(15), kPostOftenFor = seconds(60);
 constexpr milliseconds kKnockEvery = milliseconds(200), kKnockFor = seconds(30), kStayAfterLink = seconds(3);
 constexpr milliseconds kNoMeetingAfter = seconds(15), kNobodyAfter = seconds(60), kFarewell = milliseconds(1000);
-constexpr milliseconds kFriendGone = seconds(15);
+constexpr milliseconds kFriendGone = seconds(15), kAskRouterAfter = seconds(8);
 constexpr uint16_t kMqttKeepAlive = 60;
 constexpr size_t kMostGuests = 16, kMostFromBroker = 4096;
 
@@ -206,6 +206,14 @@ void Meeting::KeepRoom(Clock::time_point now) {
   started_ = now;
   for (auto& it : friends_) it.second.next_list = {};
   REXSYS_INFO("[online] this console keeps the room now");
+}
+
+bool Meeting::NeedsRouter() const {
+  std::lock_guard lock(mutex_);
+  const auto now = Clock::now();
+  return std::ranges::any_of(friends_, [&](const auto& it) {
+    return !it.second.best && now - it.second.met > kAskRouterAfter && (side_ == Side::kHost || host_ == it.first);
+  });
 }
 
 void Meeting::RouterOpened(uint16_t port) {

@@ -46,6 +46,7 @@ class Meeting {
   Meeting& operator=(const Meeting&) = delete;
 
   void Tick();
+  bool NeedsRouter() const;
   void RouterOpened(uint16_t port);
   void TakeTheRoom();
   std::optional<Word> Take(const Place& from, seal::View data);
