@@ -1,6 +1,7 @@
 #include "online_saves.h"
 
 #include "../gtav_guest.h"
+#include "../gtav_script_call.h"
 #include "online_copies.h"
 #include "online_files.h"
 #include "online_stats.h"
@@ -30,12 +31,15 @@ constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
 
 constexpr uint32_t kLoad = At(0x076D7C0);
 constexpr uint32_t kSave = At(0x076DA58);
-constexpr uint32_t kStatSave = At(0x0CEF030);
+constexpr uint32_t kStatSave = At(0x0CEF030), kBuyItem = At(0x0CA9460), kInJob = At(0x0CDCDD0);
+constexpr uint32_t kSaveUnthrottled = 22;
 constexpr uint32_t kSlots = At(0x1B71188);
-constexpr uint32_t kSlotsWanted = 12, kSlotsAtOnce = 28, kSlotsUnread = 88, kSlotBeingRead = 92, kSlotsFailed = 100;
+constexpr uint32_t kSlotsDue = 4, kSlotsWanted = 12, kSlotsAtOnce = 28;
+constexpr uint32_t kSlotsUnread = 88, kSlotBeingRead = 92, kSlotsFailed = 100;
 constexpr uint32_t kProfile = At(0x19F6540), kSetProfileNumber = At(0x0271DA8);
 constexpr uint32_t kSaveTimes[] = {921, 922, 923, 924, 931, 932};
-constexpr auto kKeepEvery = std::chrono::seconds(60);
+constexpr auto kKeepEvery = std::chrono::seconds(60), kCharacterEvery = std::chrono::seconds(180);
+constexpr auto kAfterPurchase = std::chrono::seconds(1), kAskAgain = std::chrono::seconds(5);
 constexpr uint32_t kPath = At(0x1B2ADE8);
 constexpr uint32_t kBusy = At(0x1B2AD98);
 constexpr uint32_t kLoadResult = At(0x1B2AD9C);
@@ -55,7 +59,9 @@ constexpr uint32_t kFound = 200, kMissing = 404;
 PPCFunc* g_load = nullptr;
 PPCFunc* g_save = nullptr;
 PPCFunc* g_stat_save = nullptr;
-std::chrono::steady_clock::time_point g_kept{};
+PPCFunc* g_buy_item = nullptr;
+PPCFunc* g_in_job = nullptr;
+std::chrono::steady_clock::time_point g_kept{}, g_character_due{};
 uint32_t g_reply = 0;
 std::map<uint32_t, gtav::online::SavedFile> g_read;
 std::vector<char> g_read_stats;
@@ -174,12 +180,34 @@ void Save(PPCContext& ctx, uint8_t* base) {
   gtav::online::SaveServerStats(ctx, base);
 }
 
+bool HurrySave(uint8_t* base) {
+  const uint32_t wanted = Word(base, kSlots + kSlotsWanted);
+  if (wanted) PutWord(base, kSlots + kSlotsAtOnce, Word(base, kSlots + kSlotsAtOnce) | wanted);
+  return wanted;
+}
+
 void StatSave(PPCContext& ctx, uint8_t* base) {
   const uint32_t call = ctx.r3.u32;
   g_stat_save(ctx, base);
   if (!gtav::online::Active() || !Word(base, Word(base, call))) return;
-  if (const uint32_t wanted = Word(base, kSlots + kSlotsWanted))
-    PutWord(base, kSlots + kSlotsAtOnce, Word(base, kSlots + kSlotsAtOnce) | wanted);
+  const auto now = std::chrono::steady_clock::now();
+  g_character_due = HurrySave(base) ? now + kCharacterEvery : now;
+  gtav::online::SaveServerStats(ctx, base);
+}
+
+void BuyItem(PPCContext& ctx, uint8_t* base) {
+  g_buy_item(ctx, base);
+  g_character_due = std::min(g_character_due, std::chrono::steady_clock::now() + kAfterPurchase);
+}
+
+void SaveCharacter(PPCContext& ctx, uint8_t* base) {
+  const auto now = std::chrono::steady_clock::now();
+  if (now < g_character_due || gtav::script::Call(ctx, base, g_in_job, {0}) & 0xFF) return;
+  gtav::script::Call(ctx, base, g_stat_save, {0, 0, kSaveUnthrottled});
+  const bool taken = HurrySave(base);
+  g_character_due = now + (taken ? kCharacterEvery : kAskAgain);
+  if (!taken) return;
+  PutWord(base, kSlots + kSlotsDue, 0);
   gtav::online::SaveServerStats(ctx, base);
 }
 
@@ -190,6 +218,7 @@ namespace gtav::online {
 void BringBack(PPCContext& ctx, uint8_t* base) {
   g_read.clear();
   g_read_stats.clear();
+  g_character_due = std::chrono::steady_clock::now() + kCharacterEvery;
   g_brought_back = BringCharacterBack(OnlineFolder());
   if (g_brought_back) ForgetSaveTimes(ctx, base);
 }
@@ -200,6 +229,7 @@ std::optional<std::string> BroughtBack() { return std::exchange(g_brought_back, 
 
 void KeepProgress(PPCContext& ctx, uint8_t* base) {
   KeepCopy(base);
+  SaveCharacter(ctx, base);
   const auto now = std::chrono::steady_clock::now();
   if (now - g_kept < kKeepEvery) return;
   g_kept = now;
@@ -223,6 +253,9 @@ void InstallSaves() {
   dispatcher->SetFunction(kSave, &Save);
   g_stat_save = dispatcher->GetFunction(kStatSave);
   dispatcher->SetFunction(kStatSave, &StatSave);
+  g_buy_item = dispatcher->GetFunction(kBuyItem);
+  dispatcher->SetFunction(kBuyItem, &BuyItem);
+  g_in_job = dispatcher->GetFunction(kInJob);
 }
 
 }  // namespace gtav::online
