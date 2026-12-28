@@ -45,6 +45,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>  // blur-nx (2026-11-16): strtol (switch_profile_stacks_ms)
@@ -232,6 +233,8 @@ bool g_addr_census = false;
 
 constexpr size_t kFrameThreads = 48;
 constexpr size_t kFrameRows = 1024;
+constexpr u64 kLongFrameMs = 40;
+constexpr size_t kBesideLongFrame = 2;
 constexpr u32 kNoIdle = UINT32_MAX;
 struct FrameRow {
   u64 end;
@@ -242,6 +245,7 @@ struct FrameRow {
 };
 struct FrameColumn {
   u32 handle = 0;
+  u64 thread = 0;
   char name[32]{};
   u64 ticks = 0;
 };
@@ -661,6 +665,7 @@ void ChooseFrameColumns(const std::vector<size_t>& order) {
     if (!h || s.cpu < 0.05 || n == kFrameThreads) continue;
     FrameColumn& c = g_frame_log.columns[n++];
     c.handle = h;
+    if (R_FAILED(svcGetThreadId(&c.thread, h))) c.thread = 0;
     std::memcpy(c.name, s.name, sizeof(c.name));
     c.ticks = ThreadTicks(h);
   }
@@ -701,11 +706,23 @@ void WriteFrameLog(u64 tick_freq) {
     for (size_t i = 0; i < rows.size(); ++i)
       if (rows[i].end + 5 * tick_freq / 4 > rows[at].end && rows[i].end < rows[at].end + tick_freq / 4) keep[i] = true;
   }
+  for (size_t i = 0; i < rows.size(); ++i) {
+    if (u64(rows[i].ticks) * 1000 < kLongFrameMs * tick_freq) continue;
+    const size_t end = std::min(i + kBesideLongFrame + 1, rows.size());
+    for (size_t k = i - std::min(i, kBesideLongFrame); k < end; ++k) keep[k] = true;
+  }
+  u64 main_thread = 0;
+  for (size_t c = 0; c < columns; ++c)
+    if (std::strncmp(g_frame_log.columns[c].name, "Main XThread", 12) == 0) main_thread = g_frame_log.columns[c].thread;
   const std::string path = std::string(RexSwitchLogDir()) + "rex_frames.log";
   FILE* f = std::fopen(path.c_str(), "a");
   if (!f) return;
+  const auto now = std::chrono::system_clock::now().time_since_epoch();
+  std::fprintf(f, "\nclock %.1f %lld", ms(armGetSystemTick()),
+               (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
   std::fprintf(f, "\ncolumns end_ms frame");
-  for (size_t c = 0; c < columns; ++c) std::fprintf(f, " \"%s\"", g_frame_log.columns[c].name);
+  for (size_t c = 0; c < columns; ++c)
+    std::fprintf(f, " \"%s %lld\"", g_frame_log.columns[c].name, (long long)(g_frame_log.columns[c].thread - main_thread));
   std::fprintf(f, " idle0 idle1 idle2 idle3 taken app: sounds xma_contexts xma_us bodies gpu_us\n");
   for (size_t i = 0; i < rows.size(); ++i) {
     if (!keep[i]) continue;
