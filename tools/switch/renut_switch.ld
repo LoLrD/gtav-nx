@@ -29,106 +29,94 @@ SECTIONS
 		   (a function, or a pack of them at fixed offsets with room to grow) starts at ALIGN(16 KB) + its
 		   phase. The
 		   layout and phases: tools/switch/pin_plan.py. */
-		. = ALIGN(0x4000) + 0x0400;  /* FastDrawLocked */
+		. = ALIGN(0x4000) + 0x2080;  /* FastDrawLocked */
 		*(.text._ZN5renut3gpu12_GLOBAL__N_1L14FastDrawLockedEPKhRKNS0_8DrawCallEPKNS0_15ReplayConstantsE* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L14FastDrawLockedEPKhRKNS0_8DrawCallEPKNS0_15ReplayConstantsE*)
-		. = ALIGN(0x4000) + 0x3640;  /* WholeGeometryTry */
+		. = ALIGN(0x4000) + 0x1a80;  /* WholeGeometryTry */
 		*(.text._ZN5renut3gpu12_GLOBAL__N_1L16WholeGeometryTry* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L16WholeGeometryTry*)
-		. = ALIGN(0x4000) + 0x3540;  /* FillTextures */
+		. = ALIGN(0x4000) + 0x0340;  /* FillTextures */
 		*(.text._ZN5renut3gpu12_GLOBAL__N_1L12FillTextures* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L12FillTextures*)
-		. = ALIGN(0x4000) + 0x18c0;  /* DeviceForDraw */
+		. = ALIGN(0x4000) + 0x3880;  /* DeviceForDraw */
 		*(.text._ZN5renut3gpu12_GLOBAL__N_1L13DeviceForDraw* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L13DeviceForDraw*)
-		. = ALIGN(0x4000) + 0x1fc0;  /* PushFloatConstantsGroups */
+		. = ALIGN(0x4000) + 0x07c0;  /* PushFloatConstantsGroups */
 		*(.text._ZN5renut3gpu12_GLOBAL__N_1L24PushFloatConstantsGroups* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L24PushFloatConstantsGroups*)
-		. = ALIGN(0x4000) + 0x1d40;  /* DrawStateLockedInner */
+		. = ALIGN(0x4000) + 0x3c40;  /* DrawStateLockedInner */
 		*(.text._ZN5renut3gpu20DrawStateLockedInner* .text.hot._ZN5renut3gpu20DrawStateLockedInner*)
-		. = ALIGN(0x4000) + 0x3a00;  /* BindStreams */
+		. = ALIGN(0x4000) + 0x3280;  /* BindStreams */
 		*(.text._ZN5renut3gpu12_GLOBAL__N_1L11BindStreams* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L11BindStreams*)
-		. = ALIGN(0x4000) + 0x0440;  /* PrepareGeometry */
+		. = ALIGN(0x4000) + 0x1800;  /* PrepareGeometry */
 		*(.text._ZN5renut3gpu12_GLOBAL__N_1L15PrepareGeometry* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L15PrepareGeometry*)
-		. = ALIGN(0x4000) + 0x1040;  /* UploadVertexFetchData */
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L21UploadVertexFetchDataE* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L21UploadVertexFetchDataE*)
-		. = ALIGN(0x4000) + 0x2180;  /* PushFloatConstants */
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L18PushFloatConstantsEPN5plume* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L18PushFloatConstantsEPN5plume*)
-		__renut_pin_pack10 = ALIGN(0x4000) + 0x34c0;  /* the dense pack */
-		. = __renut_pin_pack10 + 0x0;
-		*(.text._ZN5renut3gpu13render_thread12_GLOBAL__N_1L12RunRingDrawsEPv* .text.hot._ZN5renut3gpu13render_thread12_GLOBAL__N_1L12RunRingDrawsEPv*)
-		. = __renut_pin_pack10 + 0x340;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L14RunCaptureItemEPv* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L14RunCaptureItemEPv*)
-		. = __renut_pin_pack10 + 0x940;
-		*(.text._ZN5renut3gpu15DrawStateLockedEPKh* .text.hot._ZN5renut3gpu15DrawStateLockedEPKh*)
-		. = __renut_pin_pack10 + 0x1080;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L19PushSharedConstants* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L19PushSharedConstants*)
-		. = __renut_pin_pack10 + 0x2140;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_111CapturePool4Give* .text.hot._ZN5renut3gpu12_GLOBAL__N_111CapturePool4Give*)
-		. = __renut_pin_pack10 + 0x3600;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L14PagesCleanImpl* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L14PagesCleanImpl*)
-		. = __renut_pin_pack10 + 0x4b40;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L9PartClean* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L9PartClean*)
-		. = __renut_pin_pack10 + 0x4ec0;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L10CardsProve* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L10CardsProve*)
-		. = __renut_pin_pack10 + 0x53c0;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L16BindWholeStreams* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L16BindWholeStreams*)
-		. = __renut_pin_pack10 + 0x6680;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L25UploadVertexFetchDataMemo* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L25UploadVertexFetchDataMemo*)
-		. = __renut_pin_pack10 + 0x7380;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L11CheckedHash* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L11CheckedHash*)
-		. = __renut_pin_pack10 + 0x8540;
-		*(.text._ZN5renut3gpu20RefreshBindingLocked* .text.hot._ZN5renut3gpu20RefreshBindingLocked*)
-		. = __renut_pin_pack10 + 0x8dc0;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L19RenderStateIdLocked* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L19RenderStateIdLocked*)
-		. = __renut_pin_pack10 + 0x9ac0;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L17SpecInputsCompare* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L17SpecInputsCompare*)
-		. = __renut_pin_pack10 + 0xa1c0;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L14SpecInputsSame* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L14SpecInputsSame*)
-		. = __renut_pin_pack10 + 0xa840;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L19SsasrTexelStepWords* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L19SsasrTexelStepWords*)
-		. = __renut_pin_pack10 + 0xacc0;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L10RangeEntry* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L10RangeEntry*)
-		. = __renut_pin_pack10 + 0xbe40;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L9SwapWords* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L9SwapWords*)
-		. = __renut_pin_pack10 + 0xc440;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L15GetStreamSource* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L15GetStreamSource*)
-		. = __renut_pin_pack10 + 0xcd00;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L16StreamSourceMemo* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L16StreamSourceMemo*)
-		. = __renut_pin_pack10 + 0xd000;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L12SetSlotWords* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L12SetSlotWords*)
-		. = __renut_pin_pack10 + 0xd3c0;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L20FetchContainedOffset* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L20FetchContainedOffset*)
-		. = __renut_pin_pack10 + 0xd5c0;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L16KeepTextureBytes* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L16KeepTextureBytes*)
-		. = __renut_pin_pack10 + 0xd780;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L15ComputeViewport* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L15ComputeViewport*)
-		. = __renut_pin_pack10 + 0xdd40;
-		*(.text._ZN5renut3gpu16FindShaderLocked* .text.hot._ZN5renut3gpu16FindShaderLocked*)
-		. = __renut_pin_pack10 + 0xe080;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L20DescribeBoundFetches* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L20DescribeBoundFetches*)
-		. = __renut_pin_pack10 + 0xe640;
-		*(.text._ZN5renut3gpu7records6Lookup* .text.hot._ZN5renut3gpu7records6Lookup*)
-		. = __renut_pin_pack10 + 0xea00;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L13FetchCopyHeld* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L13FetchCopyHeld*)
-		. = __renut_pin_pack10 + 0xed80;
-		*(.text._ZN5banjo9renut_gpu6record12_GLOBAL__N_18Recorder16setVertexBuffers* .text.hot._ZN5banjo9renut_gpu6record12_GLOBAL__N_18Recorder16setVertexBuffers*)
-		. = __renut_pin_pack10 + 0xf000;
-		*(.text._ZN5banjo9renut_gpu6record12_GLOBAL__N_18Recorder7Publish* .text.hot._ZN5banjo9renut_gpu6record12_GLOBAL__N_18Recorder7Publish*)
-		. = __renut_pin_pack10 + 0xf580;
-		*libg.a:libc_a-memcpy.o(.text .text.*)
-		. = __renut_pin_pack10 + 0xf8c0;
-		*libg.a:libc_a-memset.o(.text .text.*)
-		. = __renut_pin_pack10 + 0xfb00;
-		*libg.a:libc_a-memcmp.o(.text .text.*)
-		. = __renut_pin_pack10 + 0xfe00;
-		__renut_pin_pack11 = ALIGN(0x4000) + 0x1a00;  /* the sparse pack */
-		. = __renut_pin_pack11 + 0x0;
+		. = ALIGN(0x4000) + 0x0a00;  /* ResolveTargetsLockedImpl */
+		*(.text._ZN5renut3gpuL24ResolveTargetsLockedImpl* .text.hot._ZN5renut3gpuL24ResolveTargetsLockedImpl*)
+		. = ALIGN(0x4000) + 0x2a00;  /* GetHostSurfaceLocked */
+		*(.text._ZN5renut3gpu20GetHostSurfaceLocked* .text.hot._ZN5renut3gpu20GetHostSurfaceLocked*)
+		. = ALIGN(0x4000) + 0x2d00;  /* ConvertVertices */
+		*(.text._ZN5renut3gpu15ConvertVertices* .text.hot._ZN5renut3gpu15ConvertVertices*)
+		. = ALIGN(0x4000) + 0x0b00;  /* GetPipelineLocked */
+		*(.text._ZN5renut3gpu17GetPipelineLocked* .text.hot._ZN5renut3gpu17GetPipelineLocked*)
+		. = ALIGN(0x4000) + 0x1d00;  /* TilingLastTileBeforeReadLocked */
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L30TilingLastTileBeforeReadLocked* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L30TilingLastTileBeforeReadLocked*)
+		. = ALIGN(0x4000) + 0x39c0;  /* ResolveTarget */
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L13ResolveTarget* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L13ResolveTarget*)
+		. = ALIGN(0x4000) + 0x3c00;  /* ClearTargets */
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L12ClearTargets* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L12ClearTargets*)
+		. = ALIGN(0x4000) + 0x1340;  /* FillTexturesHot */
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L15FillTexturesHot* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L15FillTexturesHot*)
+		. = ALIGN(0x4000) + 0x0f00;  /* MakeKey */
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L7MakeKey* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L7MakeKey*)
+		. = ALIGN(0x4000) + 0x01c0;  /* BindTargets */
 		*(.text._ZN5renut3gpu12_GLOBAL__N_1L11BindTargets* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L11BindTargets*)
-		. = __renut_pin_pack11 + 0x1100;
-		*(.text._ZN5renut3gpu12_GLOBAL__N_1L16CopyElementWords* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L16CopyElementWords*)
-		. = __renut_pin_pack11 + 0x2240;
-		*(.text._ZN5renut3gpu23DrawsWithoutPixelShader* .text.hot._ZN5renut3gpu23DrawsWithoutPixelShader*)
-		. = __renut_pin_pack11 + 0x2680;
+		. = ALIGN(0x4000) + 0x21c0;  /* BindTextureLocked */
 		*(.text._ZN5renut3gpu17BindTextureLocked* .text.hot._ZN5renut3gpu17BindTextureLocked*)
-		. = __renut_pin_pack11 + 0x5c40;
+		__renut_pin_pack19 = ALIGN(0x4000) + 0x1180;  /* the pack */
+		. = __renut_pin_pack19 + 0x0;
+		*(.text._ZN5renut3gpu13render_thread12_GLOBAL__N_1L12RunRingDrawsEPv* .text.hot._ZN5renut3gpu13render_thread12_GLOBAL__N_1L12RunRingDrawsEPv*)
+		. = __renut_pin_pack19 + 0x480;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L14RunCaptureItemEPv* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L14RunCaptureItemEPv*)
+		. = __renut_pin_pack19 + 0x1c00;
+		*(.text._ZN5renut3gpu15DrawStateLockedEPKh* .text.hot._ZN5renut3gpu15DrawStateLockedEPKh*)
+		. = __renut_pin_pack19 + 0x23c0;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L19PushSharedConstants* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L19PushSharedConstants*)
+		. = __renut_pin_pack19 + 0x2ec0;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L14PagesCleanImpl* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L14PagesCleanImpl*)
+		. = __renut_pin_pack19 + 0x40c0;
+		*(.text._ZN5banjo9renut_gpu13ContentHash64* .text.hot._ZN5banjo9renut_gpu13ContentHash64*)
+		. = __renut_pin_pack19 + 0x46c0;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L16BindWholeStreams* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L16BindWholeStreams*)
+		. = __renut_pin_pack19 + 0x5640;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L14SpecInputsSame* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L14SpecInputsSame*)
+		. = __renut_pin_pack19 + 0x6540;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L17SpecInputsCompare* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L17SpecInputsCompare*)
+		. = __renut_pin_pack19 + 0x6e00;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L19RenderStateIdLocked* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L19RenderStateIdLocked*)
+		. = __renut_pin_pack19 + 0x7a80;
+		*(.text._ZN5renut3gpu16FindShaderLocked* .text.hot._ZN5renut3gpu16FindShaderLocked*)
+		. = __renut_pin_pack19 + 0x7e40;
+		*(.text._ZN5renut3gpu10FindRecordIN12_GLOBAL__N_113SurfaceRecordE* .text.hot._ZN5renut3gpu10FindRecordIN12_GLOBAL__N_113SurfaceRecordE*)
+		. = __renut_pin_pack19 + 0x81c0;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L15ComputeViewport* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L15ComputeViewport*)
+		. = __renut_pin_pack19 + 0x8c40;
+		*(.text._ZN5renut3gpu20GetFramebufferLocked* .text.hot._ZN5renut3gpu20GetFramebufferLocked*)
+		. = __renut_pin_pack19 + 0x9a80;
+		*(.text._ZN5renut3gpu11UnuseTarget* .text.hot._ZN5renut3gpu11UnuseTarget*)
+		. = __renut_pin_pack19 + 0xa540;
+		*(.text._ZN5renut3gpu9UseTarget* .text.hot._ZN5renut3gpu9UseTarget*)
+		. = __renut_pin_pack19 + 0xacc0;
+		*(.text._ZN5renut3gpu6detail28CompleteLevelReadbacksLocked* .text.hot._ZN5renut3gpu6detail28CompleteLevelReadbacksLocked*)
+		. = __renut_pin_pack19 + 0xb640;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L12BindingWords* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L12BindingWords*)
+		. = __renut_pin_pack19 + 0xcf40;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L18GatherTargetsWords* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L18GatherTargetsWords*)
+		. = __renut_pin_pack19 + 0xdf80;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L19ComputeViewportSlow* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L19ComputeViewportSlow*)
+		. = __renut_pin_pack19 + 0xef40;
+		*(.text._ZN5renut3gpu14SetTilesLocked* .text.hot._ZN5renut3gpu14SetTilesLocked*)
+		. = __renut_pin_pack19 + 0xfa40;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L16SetDrawDepthBias* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L16SetDrawDepthBias*)
+		. = __renut_pin_pack19 + 0xfe40;
 		*(.text._ZN5renut3gpu13render_thread12_GLOBAL__N_1L3RunEv* .text.hot._ZN5renut3gpu13render_thread12_GLOBAL__N_1L3RunEv*)
-		. = __renut_pin_pack11 + 0x7100;
+		. = __renut_pin_pack19 + 0x117c0;
+		*(.text._ZN5renut3gpu12_GLOBAL__N_1L18PushFloatConstantsEPN5plume* .text.hot._ZN5renut3gpu12_GLOBAL__N_1L18PushFloatConstantsEPN5plume*)
+		. = __renut_pin_pack19 + 0x131c0;
 		. = ALIGN(64);
 		*(.text.unlikely .text.*_unlikely .text.unlikely.*)
 		*(.text.exit .text.exit.*)

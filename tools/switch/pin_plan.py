@@ -26,6 +26,8 @@ import re
 import subprocess
 import sys
 
+import pin_score
+
 DEVKITPRO = os.environ.get('DEVKITPRO', 'C:/devkitPro')
 if not os.path.isdir(DEVKITPRO + '/libnx'):  # (an MSYS-style /opt/devkitpro from a Git Bash or MSYS2 shell)
     DEVKITPRO = 'C:/devkitPro'
@@ -128,6 +130,38 @@ LAYOUTS['13'] = LAYOUTS['12'][:-2] + [
     (LAYOUTS['12'][-2][0], LAYOUTS['12'][-2][1][:-3] + _L13_DENSE_MORE + LAYOUTS['12'][-2][1][-3:]),
     (LAYOUTS['12'][-1][0], LAYOUTS['12'][-1][1] + ['ExpandElement<2>']),
 ]
+# 'gtav' (GTA V, 2026-12-28): what its render thread was sampled in on the console (nro_pair with AB=pin_samples), by the same rules:
+# a function of 5 KB or more has a phase of its own, the small ones are one pack.
+F.update({
+    'FillTexturesHot': '_ZN5renut3gpu12_GLOBAL__N_1L15FillTexturesHot',
+    'ContentHash64': '_ZN5banjo9renut_gpu13ContentHash64',
+    'ConvertVertices': '_ZN5renut3gpu15ConvertVertices',
+    'GetHostSurfaceLocked': '_ZN5renut3gpu20GetHostSurfaceLocked',
+    'ResolveTargetsLockedImpl': '_ZN5renut3gpuL24ResolveTargetsLockedImpl',
+    'GetPipelineLocked': '_ZN5renut3gpu17GetPipelineLocked',
+    'TilingLastTileBeforeReadLocked': '_ZN5renut3gpu12_GLOBAL__N_1L30TilingLastTileBeforeReadLocked',
+    'ResolveTarget': '_ZN5renut3gpu12_GLOBAL__N_1L13ResolveTarget',
+    'FindRecord<SurfaceRecord>': '_ZN5renut3gpu10FindRecordIN12_GLOBAL__N_113SurfaceRecordE',
+    'MakeKey': '_ZN5renut3gpu12_GLOBAL__N_1L7MakeKey',
+    'ClearTargets': '_ZN5renut3gpu12_GLOBAL__N_1L12ClearTargets',
+    'GetFramebufferLocked': '_ZN5renut3gpu20GetFramebufferLocked',
+    'UnuseTarget': '_ZN5renut3gpu11UnuseTarget',
+    'UseTarget': '_ZN5renut3gpu9UseTarget',
+    'CompleteLevelReadbacksLocked': '_ZN5renut3gpu6detail28CompleteLevelReadbacksLocked',
+    'BindingWords': '_ZN5renut3gpu12_GLOBAL__N_1L12BindingWords',
+    'GatherTargetsWords': '_ZN5renut3gpu12_GLOBAL__N_1L18GatherTargetsWords',
+    'ComputeViewportSlow': '_ZN5renut3gpu12_GLOBAL__N_1L19ComputeViewportSlow',
+    'SetTilesLocked': '_ZN5renut3gpu14SetTilesLocked',
+    'SetDrawDepthBias': '_ZN5renut3gpu12_GLOBAL__N_1L16SetDrawDepthBias',
+})
+LAYOUTS['gtav'] = [(n, [n]) for n in _BIG6 + [
+    'BindStreams', 'PrepareGeometry', 'ResolveTargetsLockedImpl', 'GetHostSurfaceLocked', 'ConvertVertices', 'GetPipelineLocked',
+    'TilingLastTileBeforeReadLocked', 'ResolveTarget', 'ClearTargets', 'FillTexturesHot', 'MakeKey', 'BindTargets', 'BindTextureLocked']] + [
+    ('the pack', ['RunRingDraws', 'RunCaptureItem', 'DrawStateLocked', 'PushSharedConstants', 'PagesCleanImpl', 'ContentHash64',
+                  'BindWholeStreams', 'SpecInputsSame', 'SpecInputsCompare', 'RenderStateIdLocked', 'FindShaderLocked',
+                  'FindRecord<SurfaceRecord>', 'ComputeViewport', 'GetFramebufferLocked', 'UnuseTarget', 'UseTarget',
+                  'CompleteLevelReadbacksLocked', 'BindingWords', 'GatherTargetsWords', 'ComputeViewportSlow', 'SetTilesLocked',
+                  'SetDrawDepthBias', 'render_thread::Run', 'PushFloatConstants'])]
 LIBC = {'memcpy': 'libc_a-memcpy.o', 'memset': 'libc_a-memset.o', 'memcmp': 'libc_a-memcmp.o'}
 
 THREAD = re.compile(r'^-- thread \d+ "renut render": CPU ([\d.]+)%')
@@ -155,6 +189,8 @@ def render_samples(paths, busy):
 
 
 def functions(elf):
+    if elf.endswith('.map'):
+        return [s for s in pin_score.functions(elf) if not s[2].startswith('unlikely.')]
     out = subprocess.run([BIN + 'nm', '-S', elf], capture_output=True, text=True, check=True).stdout
     syms = []
     for l in out.split('\n'):
@@ -257,7 +293,7 @@ def write_ld(layout, phases, offsets, ends, path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--elf', action='append', required=True,
-                    help='the build each --profile ran (one for all, or one each, in order): the same code')
+                    help='the build each --profile ran (one for all, or one each, in order): the same code; its renut.map does too')
     ap.add_argument('--profile', action='append', default=[],
                     help='rex_profile.log of a console run of --elf (none: with --phases --write, write without scoring)')
     ap.add_argument('--busy', type=float, default=50.0, help='reports with the render thread busier than this %%')
