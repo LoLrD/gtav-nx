@@ -187,15 +187,6 @@ constexpr Item kWeathers[] = {
     {{"Christmas", "Рождество", "圣诞节"}, "weather XMAS"},
 };
 
-constexpr Item kTestPlaces[] = {
-    {{"Downtown square", "Центр, площадь", "市中心广场"}, "tp 195 -933 31 351"},
-    {{"Downtown road", "Центр, дорога", "市中心道路"}, "tp 229.5 -980.5 29.5 352"},
-    {{"Night street of the bench", "Ночная улица из замера", "测速用的夜间街道"}, "tp 273.9 -1832.4 26.9 351"},
-    {{"Desert bushes", "Пустыня, кусты", "沙漠灌木丛"}, "tp 1747 3273 41.3 180"},
-    {{"Franklin's aunt's house, mirror", "Дом Франклина, зеркало", "富兰克林姨妈家，镜子"}, "tp -16.5 -1437.5 31.1"},
-    {{"Wires at the Grove Street station", "Провода у заправки, Гроув-стрит", "格罗夫街加油站的电线"}, "tp -50 -1780 31 135"},
-};
-
 constexpr Group kVehicleGroups[] = {
     {{"Cheats: cars", "Чит-меню: машины", "作弊：汽车"}, kRoadCars},
     {{"Cheats: motorcycles", "Чит-меню: мотоциклы", "作弊：摩托车"}, kBikes},

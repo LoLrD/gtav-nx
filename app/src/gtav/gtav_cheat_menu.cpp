@@ -12,7 +12,6 @@
 #include "online/online.h"
 
 #include <fmt/format.h>
-#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/runtime.h>
@@ -37,9 +36,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-
-REXCVAR_DEFINE_BOOL(gtav_debug_menu, false, "GTAV",
-                    "Test builds: the test places and the place to the log on the game menu's Cheats tab");
 
 namespace {
 
@@ -91,7 +87,6 @@ constexpr CodeRow kCodeRows[] = {
     {{"Super jump", "Суперпрыжок", "超级跳跃"}, "SUPER_JUMP", CheatText::kCodeSwitchHelp},
     {{"Fast run", "Быстрый бег", "快速奔跑"}, "FAST_RUN", CheatText::kCodeSwitchHelp},
     {{"Fast swim", "Быстрое плавание", "快速游泳"}, "FAST_SWIM", CheatText::kCodeSwitchHelp},
-    {{"Invincible for 5 minutes", "Бессмертие на 5 минут", "无敌 5 分钟"}, "INVINCIBILITY", CheatText::kCodeSwitchHelp},
     {{"Explosive ammo", "Взрывные пули", "爆炸子弹"}, "EXPLOSIVE_AMMO", CheatText::kCodeSwitchHelp},
     {{"Flaming bullets", "Огненные пули", "燃烧子弹"}, "FLAMING_BULLETS", CheatText::kCodeSwitchHelp},
     {{"Explosive melee", "Взрывные удары", "爆炸拳脚"}, "EXPLOSIVE_MELEE", CheatText::kCodeSwitchHelp},
@@ -101,7 +96,6 @@ constexpr CodeRow kCodeRows[] = {
     {{"Slidey cars", "Скользкие машины", "车辆打滑"}, "SLIDEY_CARS", CheatText::kCodeSwitchHelp},
     {{"Drunk mode", "Опьянение", "醉酒模式"}, "DRUNK", CheatText::kCodeSwitchHelp},
     {{"Skyfall", "Падение с неба", "从天而降"}, "SKYFALL", CheatText::kCodeOnceHelp},
-    {{"Change the weather", "Сменить погоду", "改变天气"}, "WEATHER", CheatText::kCodeOnceHelp},
 };
 
 struct View {
@@ -335,18 +329,7 @@ void AddRestRow(const Menu& menu) {
   menu.rows.push_back(std::move(row));
 }
 
-void AddTestRow(const Menu& menu, Words label, const char* key, std::span<const Item> items) {
-  Setting row = MakeRow(menu, In(menu.language, label), key,
-                        In(menu.language, {"Test builds: the run is not marked as a cheat",
-                                           "Тестовые сборки: читом не отмечается", "测试版：不会记为作弊"}));
-  row.choices.clear();
-  for (const Item& item : items) row.choices.push_back({In(menu.language, item.label), item.command, ""});
-  row.keys.clear();
-  menu.rows.push_back(std::move(row));
-}
-
 void AddMain(const Menu& menu) {
-  static constexpr Item kPlaceToLog[] = {{{"Write", "Записать", "写入"}, "pos"}};
   const List &vehicles = *ListOf(Page::kVehicles), &places = *ListOf(Page::kPlaces), &people = *ListOf(Page::kPeople);
   const auto chosen = [&](const List& list) { return LabelOf(list, g_view.chosen[list.page], menu.language); };
   AddToggle(menu, CheatText::kGod, "gtav_cheat_god", CheatText::kGodHelp, "god");
@@ -364,10 +347,6 @@ void AddMain(const Menu& menu) {
   AddRestRow(menu);
   AddAction(menu, CheatText::kAllOff, "gtav_cheat_off", CheatText::kAllOffHelp, "off",
             fmt::format(fmt::runtime(menu.Text(CheatText::kThingsOn)), gtav::cheats::ThingsOn(menu.state)));
-  if (!REXCVAR_GET(gtav_debug_menu)) return;
-  AddTestRow(menu, {"Test: places", "Проверка: точки", "测试：地点"}, "gtav_cheat_test_tp", gtav::cheats::kTestPlaces);
-  AddTestRow(menu, {"Test: place to the log", "Проверка: место в журнал", "测试：把位置写入日志"}, "gtav_cheat_test_pos",
-             kPlaceToLog);
 }
 
 void AddMoney(const Menu& menu, CheatText label, const char* key, const std::string& command) {
@@ -532,7 +511,6 @@ std::string Glyphs(int language) {
       for (const Item& item : group.items) texts += In(language, item.label);
     }
   for (const Item& item : gtav::cheats::kWeathers) texts += In(language, item.label);
-  for (const Item& item : gtav::cheats::kTestPlaces) texts += In(language, item.label);
   return texts + In(language, gtav::cheats::kOffOnline);
 }
 
