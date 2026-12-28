@@ -48,6 +48,10 @@ REXCVAR_DEFINE_BOOL(gtav_thread_waited_raise, false, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_thread_waited_priority, 0, "GTAV",
                      "Switch priority of the threads gtav_thread_waited_raise raises; 0 = gtav_thread_main_priority")
     .range(0, 0x3B);
+REXCVAR_DEFINE_INT32(gtav_thread_particles_priority, 0, "GTAV",
+                     "Switch priority of the thread that updates the particles, which the main thread waits for, and of its own "
+                     "workers; 0 = as the game's other jobs")
+    .range(0, 0x3B);
 REXCVAR_DEFINE_INT32(gtav_thread_main_cores, 0, "GTAV",
                      "Switch cores of the game's main thread, one bit a core (5: cores 0 and 2), each thread sets its own at "
                      "its next wait; 0 = every core of the process")
@@ -69,6 +73,8 @@ namespace {
 constexpr int kBasePriority = 0x3B;
 constexpr int32_t kTimeCritical = 16;
 constexpr uint32_t kRenderFunction = 0x83586920;
+constexpr uint32_t kParticlesFunction = 0x82EEA5B0;
+constexpr uint32_t kTaskWorkerFunction = 0x8321AC08;
 
 enum class Role : uint8_t { kOther, kMain, kJob, kAudio, kRender };
 
@@ -92,6 +98,7 @@ struct Entry {
   Role role = Role::kOther;
   int applied = kBasePriority;
   bool waited = false;
+  bool particles = false;
   std::shared_ptr<std::atomic<int32_t>> cores = std::make_shared<std::atomic<int32_t>>(0);
 };
 
@@ -114,8 +121,9 @@ Role RoleOf(bool main_thread, uint32_t function, int32_t peak) {
   return Role::kOther;
 }
 
-int Wanted(Role role, bool waited) {
+int Wanted(Role role, bool waited, bool particles = false) {
   if (!REXCVAR_GET(gtav_thread_roles)) return kBasePriority;
+  if (const int raised = REXCVAR_GET(gtav_thread_particles_priority); particles && raised >= 0x1C) return raised;
   if (waited && (role == Role::kJob || role == Role::kOther)) {
     const int waited_priority = REXCVAR_GET(gtav_thread_waited_priority);
     return waited_priority >= 0x1C ? waited_priority : REXCVAR_GET(gtav_thread_main_priority);
@@ -161,7 +169,7 @@ void ApplyRoles() {
       e.role = role;
     }
     e.cores->store(WantedCores(role), std::memory_order_relaxed);
-    const int want = Wanted(role, e.waited);
+    const int want = Wanted(role, e.waited, e.particles);
     if (want == e.applied) continue;
     if (SetPriority(e.handle, want)) e.applied = want;
   }
@@ -188,6 +196,13 @@ extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint
               thread->main_thread() ? ", main thread" : "");
   t_cores = e.cores;
   std::lock_guard<std::mutex> lock(g_mutex);
+  if (e.function == kParticlesFunction) {
+    e.particles = true;
+    for (auto it = g_threads.rbegin(); it != g_threads.rend() && it->function == kTaskWorkerFunction; ++it) {
+      it->particles = true;
+      REXLOG_INFO("[thread-roles] {} works for the particles", it->name);
+    }
+  }
   g_threads.push_back(std::move(e));
   g_added.store(true, std::memory_order_release);
 }
