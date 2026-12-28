@@ -107,6 +107,7 @@ namespace {
 // to be safe on the shared cores; three buffers cap the latency at ~64 ms.
 constexpr uint32_t kFramesPerBuffer = 4;
 constexpr uint32_t kBufferCount = 3;
+constexpr unsigned kBlocksLeft = 63, kBlocksLeftMost = 7;
 constexpr uint32_t kBufferSamples = kFramesPerBuffer * SwitchAudioDriver::kChannelSamples;
 constexpr uint32_t kBufferBytes = kBufferSamples * 2 * sizeof(s16);
 // audout wants page-aligned sample memory.
@@ -479,6 +480,11 @@ static void NoteGuestGap(bool& last_frame_sounding, uint32_t& gap_frames, const 
   }
 }
 
+[[gnu::noinline]] static void CountBlocksLeft(const std::vector<SwitchAudioDriver*>& drivers) noexcept {
+  for (SwitchAudioDriver* driver : drivers)
+    RexSwitchPerfAdd(kBlocksLeft + static_cast<unsigned>(std::min<size_t>(driver->QueuedFrames(), kBlocksLeftMost)), 1);
+}
+
 void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
   Output& output = *output_;
   auto* log = output.buffer_log.get();  // port 953
@@ -521,6 +527,7 @@ void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
       }
       if (track_gaps) NoteGuestGap(output.last_frame_sounding, output.gap_frames, out, frame_missing || drivers_.empty());
     }
+    CountBlocksLeft(drivers_);
   }
   s16* samples = output.samples[buffer_index];
   bool pcm_nonzero = false;

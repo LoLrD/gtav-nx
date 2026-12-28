@@ -59,7 +59,7 @@
 
 // banjo-nx (2026-10-27): the system core (core/threading_switch.cpp; its header clashes with switch.h).
 extern "C" int RexSwitchSystemCore(void);
-extern "C" void RexAppFrameCounters(uint32_t out[4]);
+extern "C" void RexAppFrameCounters(uint32_t out[5]);
 extern "C" __attribute__((weak)) void RexAppFrameCounters(uint32_t*) {}
 extern "C" int RexSwitchApplyNamedPriority(unsigned handle, const char* name);  // blur-nx: switch_thread_priorities
 extern "C" int RexSwitchSystemCoreMode(void);
@@ -163,6 +163,7 @@ constexpr size_t kMaxSamples = 1 << 15;
 constexpr size_t kFrames = 10;
 // 0-32 renderer/audio counters (see RexSwitchPerfAdd); 40-55 host-runtime overhead (include/rex/sys_counters.h).
 constexpr unsigned kCounterCount = 96;
+constexpr unsigned kBlocksLeft = 63, kBlocksLeftMost = 7;
 }  // namespace
 extern "C" const char* RexAppBuildStamp(void);  // port 193: switch_crash_hooks.c (weak), app/src/build_stamp.cpp
 extern "C" void RexReadCensusDump(FILE* f);  // kanelynch-nx: exception_handler_switch.cpp
@@ -237,7 +238,7 @@ struct FrameRow {
   u32 ticks;
   u32 thread[kFrameThreads];
   u32 taken;
-  u32 app[4];
+  u32 app[5];
 };
 struct FrameColumn {
   u32 handle = 0;
@@ -705,7 +706,7 @@ void WriteFrameLog(u64 tick_freq) {
   if (!f) return;
   std::fprintf(f, "\ncolumns end_ms frame");
   for (size_t c = 0; c < columns; ++c) std::fprintf(f, " \"%s\"", g_frame_log.columns[c].name);
-  std::fprintf(f, " idle0 idle1 idle2 idle3 taken app: sounds xma_contexts xma_us bodies\n");
+  std::fprintf(f, " idle0 idle1 idle2 idle3 taken app: sounds xma_contexts xma_us bodies gpu_us\n");
   for (size_t i = 0; i < rows.size(); ++i) {
     if (!keep[i]) continue;
     const FrameRow& r = rows[i];
@@ -713,7 +714,7 @@ void WriteFrameLog(u64 tick_freq) {
     for (size_t c = 0; c < columns; ++c) std::fprintf(f, " %.2f", ms(r.thread[c]));
     std::fprintf(f, " |");
     for (u32 cores : idle[i]) std::fprintf(f, " %.2f", cores == kNoIdle ? -1.0 : ms(cores));
-    std::fprintf(f, " | %.2f | %u %u %u %u\n", ms(r.taken), r.app[0], r.app[1], r.app[2], r.app[3]);
+    std::fprintf(f, " | %.2f | %u %u %u %u %u\n", ms(r.taken), r.app[0], r.app[1], r.app[2], r.app[3], r.app[4]);
   }
   std::fclose(f);
 }
@@ -1080,14 +1081,16 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
   // more, 23 maximum peak of the interval in ten-thousandths) and the console mode, for the crackling
   // in handheld mode.
   const u64 audio_peak = g_counter_shards[0].c[23].exchange(0, std::memory_order_relaxed);  // a max: set 0's
+  unsigned blocks_left = 0;
+  while (blocks_left < kBlocksLeftMost && delta(kBlocksLeft + blocks_left) == 0) ++blocks_left;
   std::fprintf(f,
                "     audio: %.0f client blocks mixed, %.0f requests without data, "
                "%.0f silent gaps inside sound in the game's own blocks (%.0f blocks, up to 256 ms each), "
                "%.0f/%.0f audout buffers with non-zero PCM, %.0f saturated samples (above 1.0 before clipping), "
                "%.0f non-finite, %.0f buffers with a peak of 0.98 or more, maximum peak %.3f | audout played %.0f samples (%.0f Hz), "
-               "%.0f wakes with every buffer released | console in %s mode\n",
+               "%.0f wakes with every buffer released, %u blocks left ready at the lowest | console in %s mode\n",
                delta(24), delta(25), delta(34), delta(33), delta(26), delta(27), delta(21), delta(59), delta(22),
-               double(audio_peak) / 10000.0, delta(57), delta(57) / seconds, delta(58),
+               double(audio_peak) / 10000.0, delta(57), delta(57) / seconds, delta(58), blocks_left,
                rex::ui::switch_saltynx::BaseMode(appletGetOperationMode() == AppletOperationMode_Console)
                    ? "docked"
                    : "handheld");
@@ -2503,6 +2506,19 @@ void RexSwitchPerfCount(unsigned id) {
   }
   if (id == 0 && !g_shown_apart.load(std::memory_order_relaxed)) {
     RexSwitchPerfShown();
+  }
+}
+
+unsigned long long RexSwitchPerfRead(unsigned id) {
+  return id < kCounterCount ? CounterRead(id) : 0;
+}
+
+void RexSwitchThreadTimes(void (*take)(void* to, unsigned long long thread, const char* name, double ms), void* to) {
+  const double ms_per_tick = 1000.0 / double(armGetSystemTickFreq());
+  for (const Slot& s : g_slots) {
+    const u32 handle = s.handle.load();
+    u64 thread = 0;
+    if (handle && R_SUCCEEDED(svcGetThreadId(&thread, handle))) take(to, thread, s.name, double(ThreadTicks(handle)) * ms_per_tick);
   }
 }
 
