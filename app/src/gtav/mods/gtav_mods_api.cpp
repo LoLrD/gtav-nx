@@ -1,5 +1,6 @@
 #include "gtav_mods_host.h"
 
+#include "../../game_menu.h"
 #include "../gtav_guest.h"
 #include "../menu/switch_buttons.h"
 
@@ -14,6 +15,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 #include <rex/ui/imgui_dialog.h>
+#include <rex/ui/windowed_app_context.h>
 
 #include <algorithm>
 #include <array>
@@ -417,6 +419,11 @@ int PadReleased(lua_State* lua) {
   return 1;
 }
 
+int PadHide(lua_State* lua) {
+  HideFromGame(PadBit(lua, 1));
+  return 0;
+}
+
 int PadName(lua_State* lua) {
   using namespace rex::input;
   const bool by_position = gtav::menu::ButtonsByPosition();
@@ -675,6 +682,16 @@ int GameScript(lua_State* lua) {
   return 1;
 }
 
+int GameLanguage(lua_State* lua) {
+  lua_pushstring(lua, LanguageCode());
+  return 1;
+}
+
+int GameOpenMods(lua_State*) {
+  rex::Runtime::instance()->app_context()->CallInUIThread([] { blur::OpenGameMenuExtraTab(); });
+  return 0;
+}
+
 int GameApi(lua_State* lua) {
   lua_pushinteger(lua, kApiVersion);
   return 1;
@@ -834,7 +851,7 @@ void RegisterReferences(lua_State* lua) {
 void RegisterInput(lua_State* lua) {
   constexpr luaL_Reg kPad[] = {{"down", PadDown},       {"pressed", PadPressed},     {"released", PadReleased},
                                {"stick", PadStick},     {"trigger", PadTrigger},     {"connected", PadConnected},
-                               {"name", PadName},       {nullptr, nullptr}};
+                               {"name", PadName},       {"hide", PadHide},         {nullptr, nullptr}};
   constexpr luaL_Reg kKeys[] = {{"down", KeyDown}, {"pressed", KeyPressed}, {"released", KeyReleased},
                                 {"any", KeyAny},   {"inject", KeyInject},   {nullptr, nullptr}};
   constexpr luaL_Reg kMouse[] = {{"pos", MousePosition}, {"down", False},      {"pressed", False},
@@ -882,7 +899,7 @@ void RegisterApi(lua_State* lua) {
   constexpr luaL_Reg kWorld[] = {{"peds", WorldPeds}, {"vehicles", WorldVehicles}, {"objects", WorldObjects}, {nullptr, nullptr}};
   constexpr luaL_Reg kGame[] = {{"frame", GameFrame}, {"time", GameTime}, {"platform", GamePlatform},
                                 {"script", GameScript}, {"host", GameScript}, {"api", GameApi},   {"mods", GameMods},
-                                {nullptr, nullptr}};
+                                {"language", GameLanguage}, {"open_mods", GameOpenMods}, {nullptr, nullptr}};
   constexpr luaL_Reg kSound[] = {{"play", Zero},   {"stop", Nothing}, {"playing", False},
                                  {"volume", Zero}, {"length", Zero},  {nullptr, nullptr}};
   RegisterLibrary(lua, "native", kNative);

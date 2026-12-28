@@ -14,14 +14,33 @@ local E = require("escort_shared")  -- shared state, for the test
 local config = {menu_key = "J", attack_key = "B", max_guards = 7}
 E.config = config
 
-local teams = {
-  {"Bodyguards", "S_M_M_HIGHSEC_01"}, {"SWAT", "S_M_Y_SWAT_01"}, {"Marines", "S_M_Y_MARINE_01"},
-  {"Merryweather", "S_M_Y_BLACKOPS_01"}, {"Families", "G_M_Y_FAMCA_01"},
+local WORDS = {
+  en = {title = "Escort", subtitle = "BODYGUARDS", team = "Team", weapon = "Weapon", hire = "Hire a guard",
+        hire_four = "Hire four", follow = "Order: follow me", hold = "Order: hold this position",
+        dismiss = "Dismiss everyone", invincible = "Invincible guards", blips = "Map blips",
+        teams = {"Bodyguards", "SWAT", "Marines", "Merryweather", "Families"},
+        weapons = {"Pistol", "SMG", "Carbine", "Shotgun", "Machine gun"},
+        most = "You can have %d guards", missing = "%s: not in this game", count = "Guards: %d",
+        down = "A guard is down, %d left", attack = "Guards: attack!"},
+  ru = {title = "Телохранители", subtitle = "ОХРАНА", team = "Отряд", weapon = "Оружие", hire = "Нанять охранника",
+        hire_four = "Нанять четверых", follow = "Приказ: за мной", hold = "Приказ: стоять здесь",
+        dismiss = "Отпустить всех", invincible = "Неуязвимая охрана", blips = "Метки на карте",
+        teams = {"Охрана", "Спецназ", "Морпехи", "Merryweather", "Families"},
+        weapons = {"Пистолет", "Автомат", "Карабин", "Дробовик", "Пулемёт"},
+        most = "Охранников может быть не больше %d", missing = "%s: в этой игре их нет", count = "Охранников: %d",
+        down = "Охранник погиб, осталось: %d", attack = "Охрана: в атаку!"},
+  zh = {title = "保鏢", subtitle = "護衛", team = "隊伍", weapon = "武器", hire = "雇用一名保鏢",
+        hire_four = "雇用四名保鏢", follow = "命令：跟隨我", hold = "命令：守住此處",
+        dismiss = "全部解散", invincible = "保鏢無敵", blips = "地圖標記",
+        teams = {"保鏢", "特警", "海軍陸戰隊", "Merryweather", "Families"},
+        weapons = {"手槍", "衝鋒槍", "卡賓槍", "霰彈槍", "機槍"},
+        most = "最多 %d 名保鏢", missing = "%s：此遊戲中沒有", count = "保鏢：%d",
+        down = "一名保鏢陣亡，剩餘 %d 名", attack = "保鏢：攻擊！"},
 }
-local weapons = {
-  {"Pistol", "WEAPON_PISTOL"}, {"SMG", "WEAPON_SMG"}, {"Carbine", "WEAPON_CARBINERIFLE"},
-  {"Shotgun", "WEAPON_PUMPSHOTGUN"}, {"Machine gun", "WEAPON_COMBATMG"},
-}
+local words = WORDS[game.language()] or WORDS.en
+
+local teams = {"S_M_M_HIGHSEC_01", "S_M_Y_SWAT_01", "S_M_Y_MARINE_01", "S_M_Y_BLACKOPS_01", "G_M_Y_FAMCA_01"}
+local weapons = {"WEAPON_PISTOL", "WEAPON_SMG", "WEAPON_CARBINERIFLE", "WEAPON_PUMPSHOTGUN", "WEAPON_COMBATMG"}
 E.teams, E.weapons = teams, weapons
 
 --- helpers ----------------------------------------------------------------------------------------
@@ -73,10 +92,10 @@ local function set_blip(g)
 end
 
 local function hire()
-  if #guards >= config.max_guards then notify("You can have " .. config.max_guards .. " guards") return nil end
-  local team = teams[choice.team or 1]
-  local h = load_model(team[2])
-  if not h then notify(team[1] .. ": not in this game") return nil end
+  if #guards >= config.max_guards then notify(words.most:format(config.max_guards)) return nil end
+  local team = choice.team or 1
+  local h = load_model(teams[team])
+  if not h then notify(words.missing:format(words.teams[team])) return nil end
   local p = me()
   local angle = (#guards / config.max_guards) * 2.0 * math.pi
   local x, y, z = Nv.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(p, math.sin(angle) * 2.5, -1.5 - math.cos(angle) * 1.5, 0.0)
@@ -88,7 +107,7 @@ local function hire()
   N.SET_PED_NEVER_LEAVES_GROUP(ped, true)
   N.SET_GROUP_SEPARATION_RANGE(grp, 9999.0)
   N.SET_PED_RELATIONSHIP_GROUP_HASH(ped, N.GET_PED_RELATIONSHIP_GROUP_HASH(p))
-  N.GIVE_WEAPON_TO_PED(ped, joaat(weapons[choice.weapon or 3][2]), 9999, false, true)
+  N.GIVE_WEAPON_TO_PED(ped, joaat(weapons[choice.weapon or 3]), 9999, false, true)
   N.SET_PED_ARMOUR(ped, 100)
   N.SET_PED_ACCURACY(ped, 60)
   N.SET_PED_COMBAT_ABILITY(ped, 2)
@@ -175,7 +194,7 @@ local function update()
     if not Nb.DOES_ENTITY_EXIST(g.ped) or Nb.IS_ENTITY_DEAD(g.ped) then
       dismiss(g)
       table.remove(guards, i)
-      notify("A guard is down (" .. #guards .. " left)")
+      notify(words.down:format(#guards))
     else
       set_blip(g)
     end
@@ -184,30 +203,28 @@ local function update()
     local ref = native.ref()
     if Nb.GET_ENTITY_PLAYER_IS_FREE_AIMING_AT(player(), ref) then
       local n = attack(ref:int())
-      if n > 0 then notify("Guards: attack!") end
+      if n > 0 then notify(words.attack) end
     end
   end
 end
 
 --- menu and loop ----------------------------------------------------------------------------------
 
-local main = Menu.new("Escort", "BODYGUARDS")
-local team_names, weapon_names = {}, {}
-for i, t in ipairs(teams) do team_names[i] = t[1] end
-for i, w in ipairs(weapons) do weapon_names[i] = w[1] end
+local main = Menu.new(words.title, words.subtitle)
+local function count() notify(words.count:format(#guards)) end
 choice.team = storage.get("team", 1)
 choice.weapon = storage.get("weapon", 3)
-main:List("Team", team_names, choice.team, function(_, i) choice.team = i storage.set("team", i) end)
-main:List("Weapon", weapon_names, choice.weapon, function(_, i) choice.weapon = i storage.set("weapon", i) end)
-main:Action("Hire a guard", function() if hire() then notify(#guards .. " guard(s)") end end)
-main:Action("Hire four", function() for _ = 1, 4 do hire() end notify(#guards .. " guard(s)") end)
-main:Action("Order: follow me", follow)
-main:Action("Order: hold this position", hold)
-main:Action("Dismiss everyone", dismiss_all)
-setting(main, "Invincible guards", "invincible", false, function(v)
+main:List(words.team, words.teams, choice.team, function(_, i) choice.team = i storage.set("team", i) end)
+main:List(words.weapon, words.weapons, choice.weapon, function(_, i) choice.weapon = i storage.set("weapon", i) end)
+main:Action(words.hire, function() if hire() then count() end end)
+main:Action(words.hire_four, function() for _ = 1, 4 do hire() end count() end)
+main:Action(words.follow, follow)
+main:Action(words.hold, hold)
+main:Action(words.dismiss, dismiss_all)
+setting(main, words.invincible, "invincible", false, function(v)
   for _, g in ipairs(guards) do N.SET_ENTITY_INVINCIBLE(g.ped, v) end
 end)
-setting(main, "Map blips", "blips", true)
+setting(main, words.blips, "blips", true)
 E.menu = main
 
 local last_error = 0

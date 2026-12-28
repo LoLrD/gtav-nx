@@ -26,6 +26,14 @@ local style = {
 }
 Menu.style = style
 
+local WORDS = {
+  en = {on = "ON", off = "OFF", choose = "choose", switch = "on or off", change = "Left/Right: change", back = "back"},
+  ru = {on = "Вкл.", off = "Выкл.", choose = "выбрать", switch = "вкл. или выкл.", change = "Влево/вправо: изменить",
+        back = "назад"},
+  zh = {on = "開", off = "關", choose = "選擇", switch = "開或關", change = "左/右：變更", back = "返回"},
+}
+local words = WORDS[game.language()] or WORDS.en
+
 function Menu.new(title, subtitle)
   return setmetatable({title = title, subtitle = subtitle, items = {}, index = 1, top = 1}, Menu)
 end
@@ -44,7 +52,7 @@ function Menu:Clear() self.items, self.index, self.top = {}, 1, 1 end
 
 -- This library is loaded once for every script, so each script has its own stack of open menus,
 -- and only the script that opened a menu most recently takes input (opening one closes the others).
-local stacks, active = {}, nil
+local stacks, active, from_tab = {}, nil, nil
 local roots, order = {}, {}   -- each script's main menu (from Menu.Update), in the order first seen
 local function resolve(r) if type(r) == "function" then return r() end return r end
 local function my_stack()
@@ -62,7 +70,7 @@ function Menu.Open(m)
   local _, name = my_stack()
   stacks[name] = {m}
   if active and active ~= name then stacks[active] = {} end
-  active = name
+  active, from_tab = name, nil
   mouse.release()
 end
 function Menu.Close()
@@ -104,18 +112,29 @@ end
 -- Saved shortcuts (storage shared by every script), one per script name.
 local function shortcut(name) return storage.get_shared("menu.pad." .. name, "Off") end
 
--- Held D-pad Up/Down repeats after 0.4 s, every 0.1 s.
+-- A held D-pad repeats after 0.4 s, every 0.1 s, in a long list every frame after 1.5 s; the second
+-- result is true for a repeat.
+local LONG_LIST = 20
 local held_dir, held_since, held_last = nil, 0, 0
-local function pad_nav()
+local function pad_nav(first, second, values)
   local now = game.time()
-  for _, d in ipairs({"Up", "Down"}) do
-    if pad.pressed(d) then held_dir, held_since, held_last = d, now, now return d end
+  for _, d in ipairs({first, second}) do
+    if pad.pressed(d) then held_dir, held_since, held_last = d, now, now return d, false end
   end
-  if held_dir and pad.down(held_dir) and now - held_since > 400 and now - held_last > 100 then
+  if held_dir ~= first and held_dir ~= second then return end
+  if not pad.down(held_dir) then held_dir = nil return end
+  local every = values > LONG_LIST and now - held_since > 1500 and 0 or 100
+  if now - held_since > 400 and now - held_last > every then
     held_last = now
-    return held_dir
+    return held_dir, true
   end
-  if held_dir and not pad.down(held_dir) then held_dir = nil end
+end
+
+local function keys_of(item)
+  local accept, back = pad.name("accept"), pad.name("cancel") .. ": " .. words.back
+  if not item then return back end
+  if item.kind == "list" then return words.change .. "   " .. back end
+  return accept .. ": " .. (item.kind == "toggle" and words.switch or words.choose) .. "   " .. back
 end
 
 local function draw(m)
@@ -142,12 +161,14 @@ local function draw(m)
     local c = sel and s.select_text or s.text
     text(it.label, left + 0.006, y + 0.004, 0.35, c)
     local value
-    if it.kind == "toggle" then value = it.value and "ON" or "OFF"
+    if it.kind == "toggle" then value = it.value and words.on or words.off
     elseif it.kind == "list" then value = "< " .. tostring(it.values[it.index]) .. " >"
     elseif it.kind == "submenu" then value = ">>" end
     if value then text(value, left, y + 0.004, 0.35, c, 0, right - 0.006) end
     y = y + s.item_h
   end
+  rect(s.x, y + s.item_h / 2, s.width, s.item_h, {0, 0, 0, 230})
+  text(keys_of(m.items[m.index]), left + 0.006, y + 0.005, 0.3, s.text)
 end
 
 local function call(fn, ...)
@@ -156,18 +177,18 @@ local function call(fn, ...)
   if not ok then log("menu action failed: " .. tostring(err)) end
 end
 
-local cycle, cycle_seen, consumed = 0, {}, -1  -- update cycles (see frame_start)
+local cycle, new_frame, consumed = 0, true, -1  -- frames in which a script updated its menu (see frame_start)
 local function open_stack(name, m)
   consumed = cycle  -- the press that opened it isn't also a press inside it
   stacks[name] = {m}
   if active and active ~= name then stacks[active] = {} end
-  active = name
+  active, from_tab = name, nil
   mouse.release()
 end
 local function close_stack(name)
   stacks[name] = {}
   if active == name then
-    active = nil
+    active, from_tab = nil, nil
     mouse.capture()
   end
 end
@@ -181,17 +202,26 @@ function Menu.OpenFor(name)
   local r = resolve(roots[name])
   if not r then return false end
   open_stack(name, r)
+  consumed = cycle + 1
+  from_tab = name
   return true
 end
 
--- Once a frame (from whichever script updates first): the controller combos.
--- A new frame starts when a script calls a second time (game.frame() can repeat across updates).
+function Menu.__script_unloaded(name)
+  if active == name then close_stack(name) end
+  roots[name], stacks[name] = nil, nil
+  for i, other in ipairs(order) do
+    if other == name then table.remove(order, i) return end
+  end
+end
+
+-- Once a frame (from whichever script updates first): the controller combos. The host calls __frame
+-- before the scripts.
+function Menu.__frame() new_frame = true end
 local run
-local function frame_start(name)
-  local new = cycle_seen[name] or next(cycle_seen) == nil
-  if new then cycle_seen = {} end
-  cycle_seen[name] = true
-  if not new then return end
+local function frame_start()
+  if not new_frame then return end
+  new_frame = false
   cycle = cycle + 1
   for _, name in ipairs(order) do
     local c = shortcut(name)
@@ -208,7 +238,7 @@ function Menu.Update(toggle_key, root)
   local _, name = my_stack()
   if root and not roots[name] then order[#order + 1] = name end
   roots[name] = root or roots[name]
-  frame_start(name)
+  frame_start()
   if toggle_key and key.pressed(toggle_key) then
     if Menu.IsOpen() then
       Menu.Close()
@@ -248,19 +278,20 @@ run = function(stack, name)
   -- The controller, unless the press opened this menu, or the keyboard or mouse is in use (their
   -- keys also arrive as pad buttons).
   local keyed = consumed == cycle or keyboard_busy()
-  local nav = not keyed and pad_nav() or nil
+  local nav = not keyed and pad_nav("Up", "Down", n) or nil
   local pad_select = not keyed and pad.pressed("accept")
   local pad_back = not keyed and pad.pressed("cancel")
   if n > 0 then
     if key.pressed("Down") or nav == "Down" then m.index = m.index % n + 1 sound("NAV_UP_DOWN") end
     if key.pressed("Up") or nav == "Up" then m.index = (m.index - 2) % n + 1 sound("NAV_UP_DOWN") end
     local it = m.items[m.index]
-    local step = ((key.pressed("Right") or (not keyed and pad.pressed("Right"))) and 1) or
-      ((key.pressed("Left") or (not keyed and pad.pressed("Left"))) and -1) or 0
+    local side, held
+    if it.kind == "list" and not keyed then side, held = pad_nav("Left", "Right", #it.values) end
+    local step = ((key.pressed("Right") or side == "Right") and 1) or ((key.pressed("Left") or side == "Left") and -1) or 0
     if it.kind == "list" and click then step = mx > (m.left + m.right) / 2 and 1 or -1 end
-    if it.kind == "list" and step ~= 0 then
-      local k = #it.values
-      it.index = (it.index - 1 + step) % k + 1
+    local at = it.kind == "list" and it.index + step
+    if step ~= 0 and at and not (held and (at < 1 or at > #it.values)) then
+      it.index = (at - 1) % #it.values + 1
       sound("NAV_LEFT_RIGHT")
       call(it.fn, it.values[it.index], it.index)
     end
@@ -275,7 +306,11 @@ run = function(stack, name)
   if key.pressed("Backspace") or pad_back or mouse.pressed("right") then
     sound("BACK")
     stack[#stack] = nil
-    if #stack == 0 then close_stack(name) end
+    if #stack == 0 then
+      local to_tab = from_tab == name
+      close_stack(name)
+      if to_tab then game.open_mods() end
+    end
   end
   m = stack[#stack]
   if m then draw(m) end

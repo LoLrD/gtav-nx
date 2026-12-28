@@ -58,12 +58,17 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
 
   // The F8 bind (the UI thread): opens the menu, or closes it when open.
   void Toggle();
+  void OpenExtraTab();
   bool WantsFrame() const override { return state_ != State::kClosed; }
 
   // One choice of a setting: its text, its value as the key takes it (SetFlagByName) and as the file writes it.
   struct Choice {
     std::string label, raw, toml;
     bool closes = false;
+  };
+  struct Button {
+    std::string press, raw;
+    bool closes = false, waits = false;
   };
   struct Setting {
     std::string label, key, help;
@@ -72,6 +77,10 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
     bool apply_on_close = false;   // live, but taken when the menu closes (a heavy change: the render targets)
     bool action = false;
     bool instant = false;
+    bool warn = false;
+    bool only_buttons = false;
+    std::string keys;
+    std::vector<Button> buttons;
     std::vector<Choice> choices;
     int value = 0;                 // the choice shown (-1: a value of the file's that is none of them, `custom`)
     int running = 0;               // the choice the game runs with (a * setting's value at start)
@@ -103,6 +112,8 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   std::vector<Setting>& RowsOf(int tab);
   void RefreshExtraTab();
   void Run(Setting& s);
+  void Press(const Setting& s, const Button& button);
+  bool PressButtons(const ImGuiIO& io);
 
   void DrawTabs(float width);
   void DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player);
@@ -139,12 +150,15 @@ void SetGameMenuRows(GameMenuRowsHook hook);
 using GameMenuCommandHook = void (*)(const std::string& command);
 void SetGameMenuCommand(GameMenuCommandHook hook);
 struct GameMenuTab {
-  std::string name, keys;
+  std::string name, keys, waiting_row = {};
 };
 using GameMenuTabHook = GameMenuTab (*)(int language_row);
 void SetGameMenuTab(GameMenuTabHook hook);
 using GameMenuExtraTabHook = bool (*)(std::vector<GameMenuDialog::Setting>& rows, int language_row, GameMenuTab& tab);
 void SetGameMenuExtraTab(GameMenuExtraTabHook hook);
+void OpenGameMenuExtraTab();
+using GameMenuGlyphsHook = std::string (*)(int language_row);
+void SetGameMenuGlyphs(GameMenuGlyphsHook hook);
 using GameMenuValueHook = std::string (*)(const GameMenuDialog::Setting& row);
 void SetGameMenuValue(GameMenuValueHook hook);
 int GameMenuLanguageRow();

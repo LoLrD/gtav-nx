@@ -3,7 +3,7 @@
 An original bodyguard mod written for this project.
 
 Install: copy the `escort` folder into `scripts/`. The menu opens from
-the port's Mods tab (L + R + Minus).
+the port's Mods tab (L + R + Minus), in English, Russian or Chinese.
 
 - **Hire** up to 7 guards: choose the team (bodyguards, SWAT, marines, Merryweather, Families) and
   weapon first (both saved). Guards get armour, good aim, and never flee.

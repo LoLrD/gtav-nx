@@ -15,7 +15,7 @@ for name, value in pairs(defaults) do settings[name] = storage.get(name, value) 
 M.settings = settings
 
 local SHORTCUTS = {"Back", "Left", false}
-local HOLD_MS = 400
+local HOLD_MS, TAP_MS = 400, 250
 
 --- words ------------------------------------------------------------------------------------------
 
@@ -27,8 +27,7 @@ local WORDS = {
   zh = {title = "第一人稱", view = "視角", foot = "步行", vehicle = "載具", fov = "視野",
         shortcut = "切換方式", shortcuts = {"長按減號鍵", "長按方向鍵左", "僅選單"}, on = "開", off = "關"},
 }
-local LANGUAGES = {[7] = "ru", [9] = "zh", [12] = "zh"}
-local function words() return WORDS[LANGUAGES[N.GET_CURRENT_LANGUAGE()] or "en"] end
+local function words() return WORDS[game.language()] or WORDS.en end
 
 --- when the game keeps its own camera -------------------------------------------------------------
 
@@ -233,6 +232,7 @@ local function watch_shortcut()
   if not button then return end
   if not pad.down(button) or pad.down("LB") or pad.down("RB") then held_since, switched = nil, false return end
   if not held_since then held_since = game.time() end
+  if game.time() - held_since > TAP_MS then pad.hide(button) end
   if switched or game.time() - held_since < HOLD_MS then return end
   switched = true
   M.switch(not settings.on)
