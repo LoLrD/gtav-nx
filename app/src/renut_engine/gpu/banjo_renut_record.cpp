@@ -73,8 +73,7 @@ REXCVAR_DEFINE_INT32(banjo_deko3d_command_stage_poll_us, 200, "Banjo",
                      "deko3d command stage: with nothing to play its thread looks for work every this many microseconds "
                      "and the render thread never wakes it (each wake was a system call on the render thread, about 18 a "
                      "frame); 0: woken at each hand-over, as before. In-run A/B 186 (its off half: woken)")
-    .range(0, 5000)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(0, 5000);
 REXCVAR_DEFINE_INT32(banjo_deko3d_command_stage_peek, 8, "Banjo",
                      "deko3d command stage: commands it reads ahead of the one it plays, prefetching the pipelines, "
                      "framebuffers and buffers they name (0: none). In-run A/B 187 (its off half: none)")
@@ -336,7 +335,7 @@ void Worker() {
               core < 0 ? std::string("not pinned") : fmt::format("core {}{}", core, core_ok ? "" : " (NOT accepted)"));
   }
 #endif
-  static const int poll_us = REXCVAR_GET(banjo_deko3d_command_stage_poll_us);
+  static const int &poll_us = REXCVAR_GET(banjo_deko3d_command_stage_poll_us);
   static const bool notify_waiters_only = REXCVAR_GET(banjo_deko3d_command_stage_notify_waiters);
   int cores_applied = g_deko3d_stage ? 1 : 0;  // (moved to core 3 above; the record worker on Vulkan: not followed)
   for (;;) {
