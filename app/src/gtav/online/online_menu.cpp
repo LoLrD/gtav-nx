@@ -46,7 +46,7 @@ constexpr uint32_t kCodeLength = gtav::online::room_code::kShownLength + 1;
 constexpr auto kSayCodeEvery = std::chrono::seconds(20), kSayCodeSeldom = std::chrono::seconds(180);
 constexpr auto kStoryFor = std::chrono::seconds(5);
 constexpr auto kStartWithin = std::chrono::seconds(30), kAnswerWithin = std::chrono::seconds(120);
-constexpr auto kAloneFor = std::chrono::seconds(5);
+constexpr auto kAloneFor = std::chrono::seconds(5), kSettlesFor = std::chrono::seconds(5);
 constexpr int32_t kNotStarted = 0, kOver = 66;
 constexpr const char* kJoinTitle = "PM_FRESES";
 constexpr const char* kInviteTitle = "PM_CRESES";
@@ -100,7 +100,7 @@ struct Menu {
   std::atomic<bool> code_asked{false};
   Wish wish = Wish::kNone;
   Step step = Step::kIdle;
-  Clock::time_point since{}, story_since{}, code_said{}, together{};
+  Clock::time_point since{}, story_since{}, code_said{}, together{}, arrived{};
   gtav::online::SessionInfo joined{};
   std::set<std::string> friends_said;
   const Words* problem_said = nullptr;
@@ -344,7 +344,9 @@ bool JoinByCode(const std::string& code) {
 void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
   g.language = menu::LanguageRow(base);
   TickTab(ctx, base);
-  if (facts.freemode && facts.transition == kOver)
+  if (!facts.freemode || facts.transition != kOver)
+    g.arrived = Clock::now();
+  else if (Clock::now() - g.arrived > kSettlesFor)
     if (const auto date = BroughtBack()) Say(ctx, base, Shown(kBroughtBack) + *date);
   if (const std::string code = std::exchange(g.code, {}); !code.empty()) return LookForFriend(ctx, base, code, facts.on);
   if (g.code_asked.exchange(false) && (facts.freemode || (g.step == Step::kIdle && !facts.on)))
