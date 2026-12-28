@@ -10,6 +10,8 @@ Install: copy the `firstperson` folder into `scripts/`. Hold **Minus** to switch
   arms, clothes and shoes.
 - **In vehicles:** the view looks ahead from the seat and leans with a motorcycle. The right stick looks around and lets go
   back ahead; pressing it looks behind.
+- **Minus:** a short press still changes the game's camera. A longer one belongs to the mod: the game's interaction menu
+  does not open. To have that menu, choose another button in the mod's menu.
 - **Menu:** the view, on foot and in vehicles separately, the field of view (45-85), what switches it.
 
 ## Aiming

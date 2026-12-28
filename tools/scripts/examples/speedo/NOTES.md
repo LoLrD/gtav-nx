@@ -17,7 +17,8 @@ LeFix Speedometer is GPL-3.0, and so is this port (a derivative work). The chang
   phone, FPV, passenger), day/night alpha curve.
 - LED RPM row with the original's 9-LED formula and shift-flash; damage warning with the pulsing
   intensity formula; vertical speed for aircraft; fuel gauge (from fuel.lua instead of memory).
-- Menu: Units, Speed factor, Toggle HUD, Features, Visual, Placement (size, X, Y).
+- Menu: Units, Speed factor, Where to show, Details, Look, Size and place, in English, Russian or Chinese. Its choices
+  are kept between sessions.
 
 ## Changed / dropped
 - No textures: a digital readout drawn with DRAW_RECT and text (big number + unit, LED row or bar). The number and

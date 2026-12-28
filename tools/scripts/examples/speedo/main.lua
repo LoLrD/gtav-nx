@@ -38,6 +38,34 @@ local settings = {
   x = 0.90, y = 0.75,
 }
 
+local WORDS = {
+  en = {title = "Speedometer", enabled = "Show the speed", units = "Units", factor = "Speed factor", toggle = "Where to show",
+        features = "Details", visual = "Look", placement = "Size and place",
+        road = "Road", air = "Air", water = "Water", rail = "Rail", bicycle = "Bicycle",
+        rpm = "Engine speed", rpms = {"Off", "Bar", "Lights"}, gear = "Gear (estimated)", fuel = "Fuel (Simple Fuel mod)",
+        damage = "Engine damage", vertical = "Climb rate", fpv = "In first person", passenger = "As a passenger",
+        color = "Colour", colors = {"White", "Orange", "Cyan", "Green", "Red", "Yellow"},
+        background = "Background", night = "Dimmer at night", size = "Size", x = "Left or right", y = "Up or down",
+        engine = "ENGINE", ms = "m/s", unit = {["km/h"] = "km/h", ["mph"] = "mph", ["knots"] = "kt", ["m/s"] = "m/s"}},
+  ru = {title = "Спидометр", enabled = "Показывать скорость", units = "Единицы", factor = "Множитель скорости",
+        toggle = "Где показывать", features = "Подробности", visual = "Вид", placement = "Размер и место",
+        road = "Машины", air = "Воздух", water = "Вода", rail = "Поезда", bicycle = "Велосипеды",
+        rpm = "Обороты", rpms = {"Выкл.", "Полоса", "Огоньки"}, gear = "Передача (примерно)", fuel = "Топливо (мод Simple Fuel)",
+        damage = "Поломка двигателя", vertical = "Скорость подъёма", fpv = "От первого лица", passenger = "Пассажиру",
+        color = "Цвет", colors = {"Белый", "Оранжевый", "Голубой", "Зелёный", "Красный", "Жёлтый"},
+        background = "Фон", night = "Темнее ночью", size = "Размер", x = "Влево или вправо", y = "Выше или ниже",
+        engine = "МОТОР", ms = "м/с", unit = {["km/h"] = "км/ч", ["mph"] = "миль/ч", ["knots"] = "уз.", ["m/s"] = "м/с"}},
+  zh = {title = "車速表", enabled = "顯示車速", units = "單位", factor = "車速倍率", toggle = "顯示場合",
+        features = "細節", visual = "外觀", placement = "大小與位置",
+        road = "陸地", air = "空中", water = "水上", rail = "鐵路", bicycle = "自行車",
+        rpm = "轉速", rpms = {"關", "長條", "燈號"}, gear = "檔位（估計）", fuel = "燃料（Simple Fuel 模組）",
+        damage = "引擎損壞", vertical = "爬升率", fpv = "第一人稱時", passenger = "乘客時",
+        color = "顏色", colors = {"白", "橙", "青", "綠", "紅", "黃"},
+        background = "背景", night = "夜間變暗", size = "大小", x = "左或右", y = "上或下",
+        engine = "引擎", ms = "m/s", unit = {["km/h"] = "km/h", ["mph"] = "mph", ["knots"] = "節", ["m/s"] = "m/s"}},
+}
+local words = WORDS[game.language()] or WORDS.en
+
 local COLORS = {White = {255, 255, 255}, Orange = {255, 150, 30}, Cyan = {80, 220, 255}, Green = {90, 230, 90},
                 Red = {240, 60, 60}, Yellow = {250, 220, 60}}
 local COLOR_NAMES = {"White", "Orange", "Cyan", "Green", "Red", "Yellow"}
@@ -175,10 +203,10 @@ local function draw(v, speed_ms, gear, reverse)
   local unit = settings.units[veh.domain] or "km/h"
   local value = speed_ms * UNIT_FACTOR[unit] * (settings.speed_factor[veh.domain] or 1.0)
   local shown = string.format("%d", math.floor(value + 0.5))
-  local label = unit == "knots" and "kt" or unit
+  local label = words.unit[unit]
   local label_width, gap = width(label, 0.3 * s, 0), 0.004 * s
   local left = 0.0
-  if settings.vertical and veh.domain == "air" then left = width("+00.0 m/s", 0.28 * s, 0)
+  if settings.vertical and veh.domain == "air" then left = width("+00.0 " .. words.ms, 0.28 * s, 0)
   elseif settings.gear and veh.domain == "road" then left = width("0", 0.6 * s, 4) end
   local digits = width(string.rep("0", math.max(#shown, 3)), 0.85 * s, 4)
   local w, h = math.max(0.105 * s, left + digits + label_width + 5 * gap), 0.075 * s
@@ -234,13 +262,13 @@ local function draw(v, speed_ms, gear, reverse)
       local dt = frame_time()
       if dmg_up then a_dmg = a_dmg + dt * (amax - amin) dmg_up = a_dmg < amax
       else a_dmg = a_dmg - dt * (amax - amin) dmg_up = a_dmg < amin end
-      text("ENGINE", x - w / 2 + 0.006 * s, y + 0.004 * s, 0.25 * s, 240, 40, 30, A * clamp(0.3 + a_dmg, 0, 1), 0)
+      text(words.engine, x - w / 2 + 0.006 * s, y + 0.004 * s, 0.25 * s, 240, 40, 30, A * clamp(0.3 + a_dmg, 0, 1), 0)
     end
   end
   -- vertical speed (aircraft)
   if settings.vertical and veh.domain == "air" then
     local _, _, vz = Nv.GET_ENTITY_VELOCITY(v)
-    text(string.format("%+.1f m/s", vz), x - w / 2 + 0.006 * s, y - 0.032 * s, 0.28 * s, col[1], col[2], col[3], A, 0)
+    text(string.format("%+.1f ", vz) .. words.ms, x - w / 2 + 0.006 * s, y - 0.032 * s, 0.28 * s, col[1], col[2], col[3], A, 0)
   end
 end
 
@@ -290,53 +318,62 @@ local function steps(from, to, step)
   for i = 0, n do t[#t + 1] = math.floor((from + i * step) * 1000 + 0.5) / 1000 end
   return t
 end
-local function list_in(m, label, tbl, key, values)
-  return m:List(label, values, index_of(values, tbl[key]), function(v) tbl[key] = v end)
+local function saved(group, key)
+  local tbl, name = settings, key
+  if group then tbl, name = settings[group], group .. "." .. key end
+  tbl[key] = storage.get(name, tbl[key])
+  return tbl[key], function(v) tbl[key] = v storage.set(name, v) end
 end
-local function toggle_in(m, label, tbl, key)
-  return m:Toggle(label, tbl[key], function(on) tbl[key] = on end)
+local function list_in(m, label, group, key, values, shown)
+  local now, save = saved(group, key)
+  return m:List(label, shown or values, index_of(values, now), function(_, i) save(values[i]) end)
 end
+local function toggle_in(m, label, group, key) return m:Toggle(label, saved(group, key)) end
+local function submenu(label) return Menu.new(words.title, label) end
 
-local DOMAINS = {{"Road", "road", {"mph", "km/h"}}, {"Air", "air", {"mph", "km/h", "knots"}},
-                 {"Water", "water", {"mph", "km/h", "knots"}}, {"Rail", "rail", {"mph", "km/h"}},
-                 {"Bicycle", "bicycle", {"mph", "km/h"}}}
+local DOMAINS = {{"road", {"mph", "km/h"}}, {"air", {"mph", "km/h", "knots"}}, {"water", {"mph", "km/h", "knots"}},
+                 {"rail", {"mph", "km/h"}}, {"bicycle", {"mph", "km/h"}}}
 
-local main = Menu.new("Speedometer", "SPEED HUD")
-local enabled_item = toggle_in(main, "Mod enabled", settings, "enabled")
+local main = Menu.new(words.title)
+local enabled_item = toggle_in(main, words.enabled, nil, "enabled")
 
-local um = Menu.new("Speedometer", "UNITS")
-for _, d in ipairs(DOMAINS) do list_in(um, d[1], settings.units, d[2], d[3]) end
-main:Submenu("Units", um)
+local um = submenu(words.units)
+for _, d in ipairs(DOMAINS) do
+  local shown = {}
+  for i, unit in ipairs(d[2]) do shown[i] = words.unit[unit] end
+  list_in(um, words[d[1]], "units", d[1], d[2], shown)
+end
+main:Submenu(words.units, um)
 
-local fm = Menu.new("Speedometer", "SPEED FACTOR")
-for _, d in ipairs(DOMAINS) do list_in(fm, d[1], settings.speed_factor, d[2], steps(0.5, 2.0, 0.1)) end
-main:Submenu("Speed factor", fm)
+local fm = submenu(words.factor)
+for _, d in ipairs(DOMAINS) do list_in(fm, words[d[1]], "speed_factor", d[1], steps(0.5, 2.0, 0.1)) end
+main:Submenu(words.factor, fm)
 
-local tm = Menu.new("Speedometer", "TOGGLE HUD")
-for _, d in ipairs(DOMAINS) do toggle_in(tm, d[1], settings.domains, d[2]) end
-main:Submenu("Toggle HUD", tm)
+local tm = submenu(words.toggle)
+for _, d in ipairs(DOMAINS) do toggle_in(tm, words[d[1]], "domains", d[1]) end
+main:Submenu(words.toggle, tm)
 
-local feat = Menu.new("Speedometer", "FEATURES")
-list_in(feat, "RPM (estimated)", settings, "rpm", {"Off", "Bar", "LEDs"})
-toggle_in(feat, "Simulated gear", settings, "gear")
-toggle_in(feat, "Fuel gauge (Simple Fuel)", settings, "fuel")
-toggle_in(feat, "Engine damage", settings, "damage")
-toggle_in(feat, "Vertical speed", settings, "vertical")
-toggle_in(feat, "Show in first person", settings, "show_in_fpv")
-toggle_in(feat, "Show as passenger", settings, "show_as_passenger")
-main:Submenu("Features", feat)
+local feat = submenu(words.features)
+list_in(feat, words.rpm, nil, "rpm", {"Off", "Bar", "LEDs"}, words.rpms)
+toggle_in(feat, words.gear, nil, "gear")
+toggle_in(feat, words.fuel, nil, "fuel")
+toggle_in(feat, words.damage, nil, "damage")
+toggle_in(feat, words.vertical, nil, "vertical")
+toggle_in(feat, words.fpv, nil, "show_in_fpv")
+toggle_in(feat, words.passenger, nil, "show_as_passenger")
+main:Submenu(words.features, feat)
 
-local vm = Menu.new("Speedometer", "VISUAL")
-list_in(vm, "Colour", settings, "color", COLOR_NAMES)
-list_in(vm, "Background alpha", settings, "background_alpha", steps(0.0, 1.0, 0.1))
-toggle_in(vm, "Day/night alpha", settings, "day_night_alpha")
-main:Submenu("Visual", vm)
+local vm = submenu(words.visual)
+list_in(vm, words.color, nil, "color", COLOR_NAMES, words.colors)
+list_in(vm, words.background, nil, "background_alpha", steps(0.0, 1.0, 0.1))
+toggle_in(vm, words.night, nil, "day_night_alpha")
+main:Submenu(words.visual, vm)
 
-local pm = Menu.new("Speedometer", "PLACEMENT")
-list_in(pm, "HUD size", settings, "size", steps(0.5, 2.0, 0.1))
-list_in(pm, "Position X", settings, "x", steps(0.05, 0.95, 0.01))
-list_in(pm, "Position Y", settings, "y", steps(0.05, 0.95, 0.01))
-main:Submenu("Placement", pm)
+local pm = submenu(words.placement)
+list_in(pm, words.size, nil, "size", steps(0.5, 2.0, 0.1))
+list_in(pm, words.x, nil, "x", steps(0.05, 0.95, 0.01))
+list_in(pm, words.y, nil, "y", steps(0.05, 0.95, 0.01))
+main:Submenu(words.placement, pm)
 
 shared.menus = {main = main, units = um, factor = fm, toggle = tm, features = feat, visual = vm, placement = pm}
 
