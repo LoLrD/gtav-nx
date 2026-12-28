@@ -586,6 +586,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_ptx_facing.cpp
     src/gtav/gtav_race.cpp
     src/gtav/gtav_free_lists.cpp
+    src/gtav/gtav_near_shadow.cpp
     src/gtav/gtav_render_rates.cpp
     src/gtav/gtav_scene_lists.cpp
     src/gtav/gtav_script_native.cpp
