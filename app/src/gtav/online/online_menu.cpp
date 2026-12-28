@@ -357,7 +357,10 @@ void TickMenu(PPCContext& ctx, uint8_t* base, const Facts& facts) {
       if (g.wish != Wish::kAlone) {
         if (g.wish == Wish::kCreate || KeepsRoom()) SayCode(ctx, base);
         SayFriends(ctx, base);
-        if (g.step == Step::kPlaying && !KeepsRoom()) FollowHost(facts);
+        if (g.step == Step::kPlaying && !KeepsRoom())
+          FollowHost(facts);
+        else
+          g.together = Clock::now();
       }
       if (g.step != Step::kIdle && BackInStory(facts)) End(ctx, base, nullptr);
       return;
