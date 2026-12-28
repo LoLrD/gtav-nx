@@ -583,6 +583,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_nr_r1.cpp
     src/gtav/gtav_own_tasks.cpp
     src/gtav/gtav_ptx_cull.cpp
+    src/gtav/gtav_ptx_facing.cpp
     src/gtav/gtav_race.cpp
     src/gtav/gtav_free_lists.cpp
     src/gtav/gtav_render_rates.cpp
