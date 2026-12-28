@@ -7,6 +7,7 @@ SHADERS = 4
 STEEP, FLAT = 0.12, 0.25
 SECOND = '3EC00000'
 ENTRY = '#ifndef __spirv__\n[shader("pixel")]\n#endif\nvoid main('
+BLENDED = 'void CascadeShadow('
 PLACE_RE = re.compile(r'^([ \t]*)r\d+\.\w+ = (r\d+\.xyz) \* gCSMShaderVars_shared\([67]\)\.xyz \+ .*;\n', re.M)
 OFFSETS_RE = re.compile(r'^([ \t]*)(r\d+)\.xyzw = r\d+\.xyyx \* c255\.xyzw;\n', re.M)
 CASCADE_RE = re.compile(r'^[ \t]*r\d+\.[xyzw] = select\((r\d+\.[xyzw]) > 0\.0, (c\d+)\.([xyzw]), .*\);\n', re.M)
@@ -18,7 +19,8 @@ def constant(text, register, lane):
 
 
 def rewrite(name, text, radius):
-    start = text.index(ENTRY)
+    blended = BLENDED in text
+    start = text.index(BLENDED if blended else ENTRY)
     head, body = text[:start], text[start:]
     place, offsets = PLACE_RE.search(body), OFFSETS_RE.search(body)
     used = re.compile(r'^.*\b' + offsets[2] + r'\.[xyzw]+.*\n', re.M).search(body, offsets.end())
@@ -34,16 +36,19 @@ def rewrite(name, text, radius):
     if ' > ' not in chosen[2] or chosen[2].startswith('select('):
         raise SystemExit(f'gtav_shadow_soft: {name}: {nearest[0][1]} is no cascade choice where the offsets are used')
     tab = offsets[1]
-    lines = [(place.start(), f'{tab}if (s_shadowRadius == 0.0)\n{tab}\ts_shadowRadius = ShadowRadius({place[2]});\n'),
-             (second[0].start(), f'{tab}const float wide = select({second[0][1]} > 0.0, s_shadowRadius, 1.0);\n'),
-             (used.start(), f'{tab}{offsets[2]}.xyzw = lerp(c255.xyzw, {offsets[2]}.xyzw, '
-                            f'select({nearest[0][1]} > 0.0, 1.0, wide));\n')]
+    needed = f'({nearest[0][1]} <= 0.0 || s_cascadeEnds)' if blended else f'{nearest[0][1]} <= 0.0'
+    lines = [(place.start(), f'{tab}const float3 across = ddx({place[2]}), down = ddy({place[2]});\n'),
+             (second[0].start(), f'{tab}const bool wide = {second[0][1]} > 0.0;\n'),
+             (used.start(), f'{tab}if (!s_radiusKnown)\n{tab}{{\n{tab}\ts_radiusKnown = true;\n{tab}\t[branch]\n'
+                            f'{tab}\tif (wide && {needed})\n{tab}\t\ts_shadowRadius = ShadowRadius(across, down);\n{tab}}}\n'
+                            f'{tab}{offsets[2]}.xyzw = lerp(c255.xyzw, {offsets[2]}.xyzw, '
+                            f'wide && {nearest[0][1]} <= 0.0 ? s_shadowRadius : 1.0);\n')]
     for at, line in reversed(lines):
         body = body[:at] + line + body[at:]
-    return (head + 'static float s_shadowRadius = 0.0;\n\nfloat ShadowRadius(float3 place)\n{\n'
-            '\tconst float3 across = ddx(place), down = ddy(place);\n\tconst float3 normal = cross(across, down);\n'
-            f'\treturn lerp({radius}, 1.0, smoothstep({STEEP}, {FLAT}, abs(normal.z) / max(length(normal), 1e-12)));\n}}\n\n'
-            + body)
+    return (head + 'static bool s_radiusKnown = false;\nstatic float s_shadowRadius = 1.0;\n\n'
+            'float ShadowRadius(float3 across, float3 down)\n{\n\tconst float3 normal = cross(across, down);\n'
+            '\tconst float slope = abs(normal.z) * rsqrt(max(dot(normal, normal), 1e-24));\n'
+            f'\treturn lerp({radius}, 1.0, smoothstep({STEEP}, {FLAT}, slope));\n}}\n\n' + body)
 
 
 def main():
