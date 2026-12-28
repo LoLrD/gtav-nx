@@ -19,8 +19,15 @@ REXCVAR_DEFINE_INT32(gtav_shadow_cascade3_every, 1, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_reflection_every, 1, "GTAV",
                      "Update reflection cube and paraboloid map every Nth frame outside cutscenes; 1 = every frame");
 
+REXCVAR_DEFINE_DOUBLE(gtav_reflection_clearance_m, 10.0, "GTAV",
+                      "How far over a wall or a post under the camera the reflections are seen from, in metres, never higher "
+                      "than the camera. The game leaves 5 cm, and on the console the road's reflections went dark while the "
+                      "camera passed over a post. 0: as in the game")
+    .range(0.0, 100.0);
+
 REXCVAR_DECLARE(bool, gtav_full_details);
 
+REX_EXTERN(__imp__sub_827173C0);
 REX_EXTERN(__imp__sub_82748ED8);
 REX_EXTERN(__imp__sub_82751A40);
 REX_EXTERN(__imp__sub_8274E840);
@@ -33,6 +40,8 @@ using gtav::MarkCards;
 constexpr uint32_t kCsmBase = 0x83AEA730u;
 constexpr uint32_t kCascade3Center = 4176u;
 constexpr uint32_t kReflParaboloidCb = 0x8270B048u;
+constexpr uint32_t kReflectionHeight = 0x83B25AD8u, kCameraHeight = 0x83AEACE8u;
+constexpr uint32_t kRayHitBelowStack = 880u;
 
 inline uint32_t LoadBe32(const uint8_t* base, uint32_t ea) {
   uint32_t v;
@@ -183,6 +192,16 @@ REX_HOOK_RAW(sub_82748ED8) {
   MaybeLogStats();
   __imp__sub_82748ED8(ctx, base);
   StoreBe32(base, r29 + 4720u, num_cascades);
+}
+
+REX_HOOK_RAW(sub_827173C0) {
+  uint8_t* const hit = base + ctx.r1.u32 - kRayHitBelowStack;
+  std::memset(hit, 0, 3 * sizeof(float));
+  __imp__sub_827173C0(ctx, base);
+  const float clearance = float(REXCVAR_GET(gtav_reflection_clearance_m));
+  const float x = LoadBeF32(hit), y = LoadBeF32(hit + 4), top = LoadBeF32(hit + 8), height = LoadBeF32(base + kReflectionHeight);
+  if (clearance > 0.0f && (x != 0.0f || y != 0.0f))
+    StoreBeF32(base + kReflectionHeight, std::max(height, std::min(LoadBeF32(base + kCameraHeight), top + clearance)));
 }
 
 REX_HOOK_RAW(sub_82751A40) {
