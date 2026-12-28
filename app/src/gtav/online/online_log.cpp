@@ -203,12 +203,13 @@ namespace gtav::online {
 
 std::string Slots(uint8_t* base) {
   return fmt::format(
-      "slots: wanted {:X}, failed {:X} ({} {} {}), loading {} slot {}, flags {:02X} {:02X}; profile stats: request {}, "
-      "read {}, failed {}, flags {:02X}",
-      Word(base, kSlots + 88), Word(base, kSlots + 100), Word(base, kSlots + 104), Word(base, kSlots + 108),
-      Word(base, kSlots + 112), *Host(base, kSlots + 116), Word(base, kSlots + 92), *Host(base, kSlots + 372),
-      *Host(base, kSlots + 384), Word(base, kProfileStats + 28), Word(base, kProfileStats + 48),
-      *Host(base, kProfileStats + 53), *Host(base, kProfileStats + 104));
+      "slots: to save {:X}, not saved {:X} {}, wanted {:X}, failed {:X} ({} {} {}), loading {} slot {}, "
+      "flags {:02X} {:02X}; profile stats: request {}, read {}, failed {}, flags {:02X}",
+      Word(base, kSlots + 12), Word(base, kSlots + 36), *Host(base, kProfileStats + 18), Word(base, kSlots + 88),
+      Word(base, kSlots + 100), Word(base, kSlots + 104), Word(base, kSlots + 108), Word(base, kSlots + 112),
+      *Host(base, kSlots + 116), Word(base, kSlots + 92), *Host(base, kSlots + 372), *Host(base, kSlots + 384),
+      Word(base, kProfileStats + 28), Word(base, kProfileStats + 48), *Host(base, kProfileStats + 53),
+      *Host(base, kProfileStats + 104));
 }
 
 void LogSlots(uint8_t* base) {
