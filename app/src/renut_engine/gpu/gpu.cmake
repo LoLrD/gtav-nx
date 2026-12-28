@@ -413,6 +413,7 @@ function(renut_gpu_setup TARGET)
         ${RENUT_GPU_DIR}/backend/present.cpp
         ${RENUT_GPU_DIR}/backend/queued.cpp
         ${RENUT_GPU_DIR}/backend/render_thread.cpp
+        ${RENUT_GPU_DIR}/backend/texture_shot.cpp
         ${RENUT_GPU_DIR}/backend/video.cpp
         # The guest D3D runtime, native, and its hooks.
         ${RENUT_GPU_DIR}/d3d/d3d_native_state.cpp
