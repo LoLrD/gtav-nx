@@ -1996,6 +1996,66 @@ struct PoolSpan {
   plume::RenderBufferReference Ref() const { return plume::RenderBufferReference(buffer, offset); }
 };
 
+plume::RenderBufferDesc CopyChunkDesc(uint64_t size) {
+  return plume::RenderBufferDesc::UploadBuffer(size, plume::RenderBufferFlag::VERTEX | plume::RenderBufferFlag::INDEX);
+}
+
+class SpareCopyChunk {
+public:
+  static constexpr uint64_t kSize = 32ull << 20;
+
+  static SpareCopyChunk &Get() {
+    static SpareCopyChunk &spare = *new SpareCopyChunk;
+    return spare;
+  }
+
+  std::unique_ptr<plume::RenderBuffer> Take() {
+    std::lock_guard lock(mutex_);
+    return std::move(ready_);
+  }
+
+  void Want() {
+    {
+      std::lock_guard lock(mutex_);
+      if (ready_ || wanted_)
+        return;
+      if (!started_ && !(started_ = banjo::renut_gpu::StartLongLivedThread([] { Get().Work(); }, 256u << 10, true)))
+        return;
+      wanted_ = true;
+    }
+    wake_.notify_one();
+  }
+
+private:
+  static bool RoomLeft() {
+#if defined(PLUME_DEKO3D)
+    return plume::Deko3DHeapRoomBytes() >= 256ull << 20;
+#else
+    return true;
+#endif
+  }
+
+  void Work() {
+    banjo::renut_gpu::OnBackgroundThreadStart("copy chunks");
+    std::unique_lock lock(mutex_);
+    for (;;) {
+      wake_.wait(lock, [this] { return wanted_; });
+      lock.unlock();
+      std::unique_ptr<plume::RenderBuffer> made = RoomLeft() ? State().device->createBuffer(CopyChunkDesc(kSize)) : nullptr;
+      if (made && !made->map())
+        made.reset();
+      lock.lock();
+      ready_ = std::move(made);
+      wanted_ = false;
+    }
+  }
+
+  std::mutex mutex_;
+  std::condition_variable wake_;
+  std::unique_ptr<plume::RenderBuffer> ready_;
+  bool wanted_ = false, started_ = false;
+};
+
 // Where the cached copies live: a few large upload buffers, mapped once, that
 // copies are carved from. A buffer of its own per copy cost a driver
 // allocation each, and a scene coming into view made hundreds of copies in a
@@ -2103,7 +2163,7 @@ private:
   // every copy in it has gone, and the d4 city held 112 MB of copies in 192 MB of chunks with the heap at 2.9 of
   // 3.08 GB in 260,000 free pieces: smaller chunks leave less slack and find room in a fragmented heap. (A draw's
   // fetch buffers are kept together only in one chunk: not smaller than this.)
-  static constexpr uint64_t kChunkSize = 32ull << 20;
+  static constexpr uint64_t kChunkSize = SpareCopyChunk::kSize;
   static constexpr uint64_t kAlign = 256;
   // fable2-nx (2026-11-19): each chunk's first 64 KB stay unused, as the upload ring's (upload_ring.cpp, kChunkGuard):
   // a vertex shader's fetch at a small negative offset from a chunk's start read the unmapped page below it (MMU fault).
@@ -2122,8 +2182,13 @@ private:
   // The index of a new chunk of at least 'min_size' bytes (and 'chunk_size'), or UINT32_MAX.
   u32 AddChunk(uint64_t min_size, uint64_t chunk_size = kChunkSize) {
     const uint64_t size = std::max(chunk_size, min_size + kChunkGuard);
-    auto buffer = State().device->createBuffer(plume::RenderBufferDesc::UploadBuffer(
-        size, plume::RenderBufferFlag::VERTEX | plume::RenderBufferFlag::INDEX));
+    std::unique_ptr<plume::RenderBuffer> buffer;
+    if (size == kChunkSize)
+      buffer = SpareCopyChunk::Get().Take();
+    if (!buffer)
+      buffer = State().device->createBuffer(CopyChunkDesc(size));
+    if (size == kChunkSize && buffer)
+      SpareCopyChunk::Get().Want();
     void *mapped = buffer ? buffer->map() : nullptr;
     if (!mapped)
       return UINT32_MAX;
