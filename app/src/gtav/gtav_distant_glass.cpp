@@ -16,8 +16,9 @@ REXCVAR_DEFINE_BOOL(gtav_distant_glass_no_depth, false, "GTAV",
                     "vanished in one frame and came back later. Uses the game's own state for glass without depth. "
                     "Nothing changes for a model that is not fading and in a cutscene. false: as in the game");
 
-REX_EXTERN(__imp__sub_82723CE0);
-REX_EXTERN(sub_832B9230);
+REX_EXTERN(__imp__sub_82737728);
+REX_EXTERN(__imp__sub_832B9230);
+REX_EXTERN(__imp__sub_835F7F60);
 
 namespace gtav {
 namespace {
@@ -27,6 +28,7 @@ using script::Load32;
 constexpr uint32_t kContentsEntities = 8, kContentsCount = 12;
 constexpr uint32_t kArchetype = 16, kLevelFlags = 59, kLevelShift = 5, kModelIndex = 78;
 constexpr uint32_t kNear = 0, kNearWithoutDistant = 5;
+constexpr uint32_t kDrawPool = 0x83E38D38u, kDrawSize = 48, kCommandDraw = 4;
 constexpr uint32_t kDrawModelIndex = 36, kDrawAlpha = 38, kOpaque = 255;
 constexpr uint32_t kBucket = 0x83E38D58u, kGlassBucket = 1;
 constexpr uint32_t kListOfThread = 344, kListKind = 8, kListWithoutStates = 12;
@@ -43,16 +45,25 @@ bool ListSetsStates(const PPCContext& ctx, const uint8_t* base) {
   return !list || Load32(base, list + kListKind) != kListWithoutStates;
 }
 
-bool FadingDistantGlass(const PPCContext& ctx, const uint8_t* base) {
-  return Load32(base, kBucket) == kGlassBucket && base[ctx.r3.u32 + kDrawAlpha] < kOpaque &&
-         Distant(Load16(base, ctx.r3.u32 + kDrawModelIndex)) && REXCVAR_GET(gtav_distant_glass_no_depth) &&
+uint32_t DrawOfCommand(PPCContext& ctx, uint8_t* base) {
+  ctx.r5.u64 = Load32(base, ctx.r3.u32 + kCommandDraw);
+  ctx.r4.u64 = kDrawSize;
+  ctx.r3.u64 = Load32(base, kDrawPool);
+  __imp__sub_835F7F60(ctx, base);
+  return ctx.r3.u32;
+}
+
+bool FadingDistantGlass(PPCContext& ctx, uint8_t* base) {
+  if (Load32(base, kBucket) != kGlassBucket || !REXCVAR_GET(gtav_distant_glass_no_depth)) return false;
+  const uint32_t draw = DrawOfCommand(ctx, base);
+  return base[draw + kDrawAlpha] < kOpaque && Distant(Load16(base, draw + kDrawModelIndex)) &&
          ListSetsStates(ctx, base) && !CutscenePlaying(base);
 }
 
 void BindDepthState(PPCContext& ctx, uint8_t* base, uint32_t state) {
   ctx.r3.u64 = Load32(base, state);
   ctx.r4.u64 = Load32(base, kStencilRef);
-  sub_832B9230(ctx, base);
+  __imp__sub_832B9230(ctx, base);
 }
 
 }  // namespace
@@ -74,11 +85,11 @@ void NoteDistantModels(const uint8_t* base, uint32_t contents) {
 
 }  // namespace gtav
 
-REX_HOOK_RAW(sub_82723CE0) {
-  if (!gtav::FadingDistantGlass(ctx, base)) return __imp__sub_82723CE0(ctx, base);
-  const auto draw = ctx.r3;
-  gtav::BindDepthState(ctx, base, gtav::kDepthNotWritten);
-  ctx.r3 = draw;
-  __imp__sub_82723CE0(ctx, base);
-  gtav::BindDepthState(ctx, base, gtav::kDepthWritten);
+REX_HOOK_RAW(sub_82737728) {
+  const auto command = ctx.r3;
+  const bool fading = gtav::FadingDistantGlass(ctx, base);
+  if (fading) gtav::BindDepthState(ctx, base, gtav::kDepthNotWritten);
+  ctx.r3 = command;
+  __imp__sub_82737728(ctx, base);
+  if (fading) gtav::BindDepthState(ctx, base, gtav::kDepthWritten);
 }
