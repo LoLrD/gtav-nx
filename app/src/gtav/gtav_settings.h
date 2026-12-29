@@ -2,6 +2,8 @@
 
 namespace gtav::settings {
 
+inline constexpr int kFrameGenerationOn = 3;
+
 void Load();
 void Save();
 void ApplyFrameGeneration();
