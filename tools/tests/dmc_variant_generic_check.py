@@ -24,9 +24,11 @@ def check(what, got, want):
 tail = {vc.FLAG_TESS: 0, vc.FLAG_GS: 0, vc.FLAG_DEPTH_WRITES: 1, 901: 8}
 # 927: 1 plain, 2 with the fixed16 bit, 1 | wide << 4 with wide-alpha targets 0 and 2, fixed16 first
 check('927 plain', vc.target_bias_927(0), 1)
-check('927 fixed16', vc.target_bias_927(0x10000), 2)
-check('927 wide', vc.target_bias_927(0x05000000), 1 | (5 << 4))
-check('927 fixed16 and wide', vc.target_bias_927(0x05010000), 2)
+check('927 fixed16', vc.target_bias_927(0x10000, True, True), 2)
+check('927 wide', vc.target_bias_927(0x05000000, False, True), 1 | (5 << 4))
+check('927 fixed16 and wide', vc.target_bias_927(0x05010000, True, True), 2)
+# port 2005: with the keys off the same bits are constant 1402's (3D sizes of fetch constants 5, 13 and 15), and 927 is 1
+check('927 with the keys off', vc.target_bias_927(0x05010000), 1)
 # a gamma target 0 (924 = 1) with bias 5 on target 0 (925 = 5): reserved bits 4-7 and 8+
 reserved = (1 << 4) | (5 << 8)
 g = vc.generic_of(tail, 1, reserved, False, 0, kept7=0xFF010000)

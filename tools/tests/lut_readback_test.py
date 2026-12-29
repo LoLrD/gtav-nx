@@ -58,11 +58,15 @@ check('return d->width <= 1024 && d->height <= 64 && LutAliasPage(d->base_page);
 check('on && d->width <= 16 && d->height <= 16 && !(d->width == 1 && d->height == 1)' in d, 'the old ssasr 16x16 rule kept')
 check('if (list.size() >= kSmallReadbackCount || offset + row_pitch * dest->height > kSmallReadbackBytes)' in d, 'the buffer bound is checked before a copy is queued')
 check('lut && dest->view_swap_red_blue' in d and 'const bool lut = !(dest->width <= 16 && dest->height <= 16);' in d, 'the exchange only for LUT entries')
-check('MarkStoreCardsAt(StoreCards(), 0xA0000000u + (r.guest_pa & 0x1FFFFFFFu)' in d, 'the written pages are card-marked')
+check('MarkStoreCardsAt(StoreCards(), 0xA0000000u + (page << kReadbackPageShift), 1u << kReadbackPageShift)' in d and
+      d.count('      write.Done();') == 4, 'the written pages are card-marked, by every readback (ports 1251 and 1320)')
+check('      ReadbackWrite write(p);\n' in d and '      if (write && guest) {\n' in d, 'and by port 1320\'s, which asks too')
+check(d.count('      ReadbackWrite write(r.place);  // port 1251\n      if (!write)\n        continue;') == 3,
+      'every readback asks whose memory it is before it writes (port 1251)')
 check('!(d->base_page && detail::LutAliasPage(d->base_page));' in d, 'a LUT destination is not handed over')
 check('ReadbackDestination(const HostTexture *dest) {\n  return banjo::renut_gpu::ResolveReadbackOn() && dest && dest->width == 1' in d, '1x1 float path untouched')
 t = read('app/src/renut_engine/gpu/render/textures.cpp')
-check('fetch.Dimension() == TextureDimension::Tex3D && r.dimension == TextureDimension::Tex2D && !r.words' in t and 'NoteLutAliasPage(it->first);' in t,
+check('fetch.Dimension() == TextureDimension::Tex3D && r.dimension == TextureDimension::Tex2D && !r.words' in t and 'NoteLutAliasPage(fetch.BasePage());' in t,
       'only a 2D colour resolve read as 3D is noted')
 check('void NoteLutAliasPage(u32 base_page);' in read('app/src/renut_engine/gpu/render/draw.h'), 'draw.h declares it')
 if FAILS:

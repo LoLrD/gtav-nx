@@ -259,6 +259,83 @@ int main() {
           "no overflow: a 64-bit product against a 64-bit floor");
   }
 
+  // Port 1611, second part: a mesh's copies marked used at its first proof of a block of frames (draw.cpp WholeGeometryLocked's test
+  // and AdvanceStreamCacheFrameLocked's step), against a mark at every draw.
+  {
+    namespace rg = renut::gpu;
+    uint32_t x = 2463534242u;
+    const auto pick = [&x](uint32_t n) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x % n; };
+    struct Mesh { uint64_t proven, marked, drawn; uint32_t often; };
+    Mesh mesh[64];
+    uint64_t flush = 5, frame = 0, mark_flush = 0, marks = 0, draws = 0, worst = 0;
+    for (uint32_t i = 0; i < 64; ++i)
+      mesh[i] = {flush, 0, 0, i < 24 ? 1u : 1u + pick(40)};  // (made at frame 0; a third drawn in every frame)
+    bool early = false, idle_though_drawn = false, late = false;
+    for (int f = 0; f < 20000; ++f) {
+      for (uint32_t kicks = 1 + pick(4); kicks; --kicks, ++flush)  // a frame's command lists
+        for (uint32_t d = 0; d < 96; ++d) {
+          Mesh &m = mesh[d < 24 ? d : pick(64)];
+          if (d >= 24 && pick(m.often))
+            continue;
+          ++draws;
+          m.drawn = frame;
+          if (m.proven == flush)
+            continue;
+          if (m.proven <= mark_flush)
+            m.marked = frame, ++marks;
+          m.proven = flush;
+        }
+      for (const Mesh &m : mesh) {  // what a pass at the frame's end finds
+        const uint64_t idle = rg::WholeIdleFrames(frame, m.marked, true), exact = frame - m.drawn;
+        early |= idle > exact;
+        idle_though_drawn |= m.drawn == frame && idle != 0;
+        late |= exact > idle + rg::kWholeMarkFrames;
+        worst = std::max(worst, m.drawn - m.marked);
+      }
+      if ((frame + 1) % rg::kWholeMarkFrames == 0)
+        mark_flush = flush;
+      ++frame;
+    }
+    Check(!early && !idle_though_drawn, "no copy is ever idle for longer than since its last draw, and none drawn this frame");
+    Check(!late, "a copy no longer drawn goes at most a block later");
+    Check(worst > 0 && worst <= rg::kWholeMarkFrames, "a mark is at most a block old");
+    Check(marks * 6 < draws, "and few draws mark");
+    Check(rg::WholeIdleFrames(100, 97, false) == 3 && rg::WholeIdleFrames(100, 97, true) == 0 && rg::WholeIdleFrames(100, 92, true) == 0 &&
+              rg::WholeIdleFrames(100, 91, true) == 1, "a range's copy, marked at every draw, keeps its idle time");
+  }
+
+  // Port 1886: the passes over the caches, over an hour of frames at each kind of game: how late a copy goes, how many passes, how many entries.
+  {
+    bool off_beat = false, missed = false, grew = false;
+    uint64_t passes[2] = {};
+    size_t left = 0;
+    uint32_t seed = 11;
+    uint64_t last = 0;
+    size_t entries = 1500;
+    for (uint64_t frame = 1; frame <= 216000; ++frame) {
+      seed = seed * 1664525u + 1013904223u;
+      const bool plenty = frame / 40000 % 2 == 0, storm = frame / 9000 % 5 == 4;
+      entries += storm ? (seed >> 20) % 40 : (seed >> 20) % 2;
+      const bool due = renut::gpu::CacheWalkDue(frame, plenty, entries, left);
+      off_beat |= due && frame % 60 != 0;
+      missed |= frame % 60 == 0 && !plenty && !due;
+      missed |= frame - last >= 240 && !due;
+      if (frame % 60 == 0 && !due)
+        grew |= entries > left + renut::gpu::kCacheWalkMore;
+      if (due) {
+        ++passes[plenty];
+        last = frame;
+        left = entries = entries > 1700 ? 1500 + entries % 200 : entries;
+      }
+    }
+    Check(!off_beat, "a pass at a 60th frame alone (what else counts on that beat)");
+    Check(!missed, "every 60th without room to spare, every 240th at the latest");
+    Check(!grew, "and as soon as the caches have grown");
+    Check(passes[0] >= 1599 && passes[0] <= 1602 && passes[1] >= 498 && passes[1] < 1000, "with room, less than half of the passes");
+    Check(!renut::gpu::CacheWalkDue(300, true, 0, 0) && renut::gpu::CacheWalkDue(300, false, 0, 0) && renut::gpu::CacheWalkDue(480, true, 0, 0) && renut::gpu::CacheWalkDue(300, true, 513, 0) &&
+              !renut::gpu::CacheWalkDue(300, true, 512, 0), "the rule's edges");
+  }
+
   if (failures)
     return 1;
   std::printf("stream_cache_math: all pass\n");

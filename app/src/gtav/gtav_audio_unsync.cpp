@@ -281,7 +281,7 @@ void KeepMoved(const uint8_t* base, uint32_t mesh, ShownMesh& shown, const std::
 void StepMesh(PPCContext& ctx, uint8_t* base, uint32_t mesh, ShownMesh& shown, PPCFunc* simulate) {
   const bool follows = shown.moved_at + 1 == g_cloth_step.load(std::memory_order_relaxed) &&
                        shown.simulated.size() == VertexBytes(base, mesh);
-  simulate(ctx, base);
+  rex::ppc::CallGuest(simulate, ctx, base);
   KeepMoved(base, mesh, shown, follows ? shown.simulated : Vertices(base, mesh));
   shown.simulated = Vertices(base, mesh);
 }
@@ -306,7 +306,7 @@ void ShowMesh(uint8_t* base, uint32_t mesh, ShownMesh& shown) {
 void SimulateAndShow(PPCContext& ctx, uint8_t* base, PPCFunc* simulate) {
   const bool above = g_above_30.load(std::memory_order_relaxed);
   if (!above && !g_meshes_shown.load(std::memory_order_relaxed)) {
-    simulate(ctx, base);
+    rex::ppc::CallGuest(simulate, ctx, base);
     return;
   }
   const uint32_t mesh = ctx.r3.u32;

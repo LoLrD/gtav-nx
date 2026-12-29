@@ -61,6 +61,7 @@ def imports(name):
     if not name.endswith('.py'):
         return ()
     there = {entry.name for entry in os.scandir(TOOLS) if entry.is_file()}
+    rules = codegen_signature.rules_of(TOOLS, name)
     found = set()
     for node in ast.walk(ast.parse(open(path, 'rb').read())):
         if isinstance(node, ast.Import):
@@ -69,7 +70,7 @@ def imports(name):
             found.add(node.module.split('.')[0] + '.py')
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             found.add(node.value)
-    return tuple(sorted(found & there))
+    return tuple(sorted(found & there | set(rules)))
 
 
 @functools.lru_cache(maxsize=None)

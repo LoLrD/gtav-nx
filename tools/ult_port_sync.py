@@ -11,6 +11,7 @@ work (the base's form of them came from it).
 
     python tools/ult_port_sync.py --base <BASE_DIR> [--port <PORT_DIR>] PORTS.json [--dry-run] [--hand PREFIX ...]
     python tools/ult_port_sync.py --base <BASE_DIR> [--port <PORT_DIR>] --range A..B [--dry-run] [--skip N ...]
+    python tools/ult_port_sync.py --base <BASE_DIR> [--port <PORT_DIR>] --range A..B --one-step [--dry-run]
 
 PORTS.json: [[port number, commit], ...] in the order to apply. --range: EVERY base commit in A..B, oldest first, numbered by
 its subject ("Port N", "Ports N-M"; 0 for one without a number): docs-only commits only add skip lines; --skip leaves out
@@ -18,6 +19,10 @@ port numbers. <PORT_DIR> is the
 current directory by default; the base is only read. Writes <PORT_DIR>/out/ult_port_sync.txt (what happened to each file).
 A file with conflicts gets diff3 markers (<<<<<<< ours / ||||||| base before / ======= / >>>>>>> base port N) in place:
 resolve them by hand, then build and test.
+--one-step (port 1168, after BAO-NX's ult_range_merge.py, FurryLilManChild, 2026-12-18): the whole range as one change, each
+file merged once with the base at A as the ancestor. For a long range: commit by commit, a file that conflicts in one commit is
+merged again by later ones over the markers of the first; and a change made and taken back within the range never shows. A file
+the base deleted is deleted here too when the port never changed it. Every commit comes in: --skip cannot be used.
 """
 import argparse
 import json
@@ -35,6 +40,9 @@ SKIP_PREFIX = ('docs/', 'dist/', 'pgo/', 'pgo-inplace/', 'app/katamari', 'app/sr
                'app/src/cpu/hot/banjo_hot_opt.inc',  # port 800: Katamari's job-thread roots (a port makes its own list)
                'app/src/cpu/hot/prefetch_ab.txt',  # port 798: Katamari's rule groups for the in-run A/B
                'LICENSE', 'app/renut_manifest.toml')
+# tabletennis-nx (2026-12-18): shared code behind a Katamari name, which every port has: the frame cap's keys and hook. The skip
+# above left port 742's frame-cap hold (g_renut_lsfg_hold_fps) behind without a conflict.
+TAKEN = ('app/src/katamari_keys.cpp',)
 # Files a port at another XDK keeps in its own form (docs/xdk-notes.md): their fixes are carried by hand.
 DEFAULT_HAND = ('app/src/renut_engine/gpu/d3d/hooks/', 'app/src/renut_engine/gpu/d3d/d3d.h',
                 'app/src/renut_engine/gpu/d3d/d3d_native.h', 'app/src/renut_engine/gpu/d3d/d3d_native_state.cpp',
@@ -50,9 +58,12 @@ def git_show(base, rev, path):
     return r.stdout if r.returncode == 0 else None
 
 
-def name_status(base, c):
+def name_status(base, c, since=None):
+    """What commit c changed; with `since`, what all commits from there to c did."""
     rows = []
-    for line in git(base, 'show', '--name-status', '--format=', c, text=True).stdout.splitlines():
+    out = git(base, 'show', '--name-status', '--format=', c, text=True) if since is None else \
+        git(base, 'diff', '--name-status', '-M', since, c, text=True)
+    for line in out.stdout.splitlines():
         p = line.split('\t')
         if p[0].startswith('R'):
             rows.append(('R', p[2], p[1]))
@@ -96,17 +107,28 @@ def main():
     ap.add_argument('--skip', type=int, nargs='*', default=[], help='port numbers to leave out (with --range)')
     ap.add_argument('--hand', nargs='*', help='path prefixes the port keeps in its own form (default: the per-XDK files)')
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--one-step', action='store_true', help='with --range: the whole range as one change (port 1168)')
     a = ap.parse_args()
     if bool(a.ports_json) == bool(a.range):
         ap.error('give one of PORTS.json and --range')
-    ports = json.load(open(a.ports_json)) if a.ports_json else ports_in_range(a.base, a.range, set(a.skip))
+    since = None
+    if a.one_step:
+        if not a.range or a.skip or not re.fullmatch(r'[^.]+(\.[^.]+)*\.\.[^.]+(\.[^.]+)*', a.range):
+            ap.error('--one-step needs --range A..B, and cannot leave ports out (--skip)')
+        since, last = a.range.split('..')
+        for rev in (since, last):
+            if git(a.base, 'rev-parse', '--verify', '--quiet', rev + '^{commit}').returncode:
+                ap.error('%s is no commit of %s' % (rev, a.base))
+        ports = [[0, last]]
+    else:
+        ports = json.load(open(a.ports_json)) if a.ports_json else ports_in_range(a.base, a.range, set(a.skip))
     hand = tuple(a.hand) if a.hand is not None else DEFAULT_HAND
     log = []
     totals = {'clean': 0, 'conflict': 0, 'copied': 0, 'same': 0, 'hand': 0, 'skipped': 0}
     for n, c in ports:
-        for st, path, old in name_status(a.base, c):
+        for st, path, old in name_status(a.base, c, since):
             tag = ('port %d %s' % (n, c[:9])) if n else ('commit %s' % c[:9])
-            if path.startswith(SKIP_PREFIX):
+            if path.startswith(SKIP_PREFIX) and path not in TAKEN:
                 log.append('%s skip (docs / Katamari / dist) %s' % (tag, path))
                 totals['skipped'] += 1
                 continue
@@ -115,12 +137,19 @@ def main():
                 totals['hand'] += 1
                 continue
             if st == 'D':
+                mine = os.path.join(a.port, path)
+                if since and os.path.exists(mine) and lf(open(mine, 'rb').read()) == lf(git_show(a.base, since, path) or b''):
+                    if not a.dry_run:
+                        os.remove(mine)
+                    log.append('%s deleted (as in the base; the port never changed it) %s' % (tag, path))
+                    totals['deleted'] = totals.get('deleted', 0) + 1
+                    continue
                 log.append('%s HAND (deleted in the base) %s' % (tag, path))
                 totals['hand'] += 1
                 continue
             mine = os.path.join(a.port, path)
             after = git_show(a.base, c, path)
-            before = git_show(a.base, c + '^', old or path) if st != 'A' else None
+            before = git_show(a.base, since or c + '^', old or path) if st != 'A' else None
             if not os.path.exists(mine):
                 if st == 'A':
                     if not a.dry_run:
@@ -145,7 +174,8 @@ def main():
                 open(pb, 'wb').write(base)
                 open(pt, 'wb').write(theirs)
                 r = subprocess.run(['git', 'merge-file', '-p', '--diff3', '-L', 'ours', '-L', 'base before',
-                                    '-L', 'base port %d' % n, po, pb, pt], capture_output=True)
+                                    '-L', ('base at ' + c) if since else 'base port %d' % n, po, pb, pt],
+                                   capture_output=True)
                 merged, conflicts = r.stdout, r.returncode
             if conflicts < 0:
                 log.append('%s HAND (merge-file failed) %s' % (tag, path))

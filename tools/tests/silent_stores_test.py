@@ -125,5 +125,113 @@ with tempfile.TemporaryDirectory() as d:
         r = subprocess.run([os.path.join(d, 't.exe')], capture_output=True, text=True, env=RUN_ENV)
         print('    ' + r.stdout.strip())
         check('the same memory, and no store that changes nothing', r.returncode == 0)
+# Game-code idea 272: a loop whose only stores are silent ones, in a copy: the text, and then both forms run over memories in
+# which the stores hit the list, its address and its count too.
+LOOP = """template <class S>
+static void f_sub_82000000(PPCContext& ctx, uint8_t* base, S& s) {
+\tR r9{}, r10{}, r11{}, r30{}, r31{};
+\tr31.u64 = ctx.r3; r30.u64 = ctx.r4;
+\tr10.u64 = 0;
+\tr11.u64 = 0;
+loc_82000010:
+\ts.Hit(2);
+\tREX_LOOP_BARRIER_W();
+\tr9.u64 = REX_LOAD_D_U32(r31.u32, 16);
+\tr10.s64 = r10.s64 + 1;
+\tr9.u64 = REX_LOAD_D_U32(r9.u32, 16);
+\tr9.u64 = REX_LOAD_U32(r9.u32 + r11.u32);
+\tr11.s64 = r11.s64 + 4;
+\tif (REX_SILENT_D_U8(r9.u32, 40, r30.u8)) BANJO_HOT_STORE_D_U8(r9.u32, 40, r30.u8);
+\tif (s.Stopped()) return;
+\tif (REX_SILENT_D_U32(r9.u32, 48, r30.u32)) BANJO_HOT_STORE_D_U32(r9.u32, 48, r30.u32);
+\tif (s.Stopped()) return;
+\tREX_CARD((u32)(r9.u32) + (u32)(40));
+\tr9.u64 = REX_LOAD_D_U32(r31.u32, 12);
+\tcr6.compare<int32_t>(r10.s32, r9.s32, xer);
+\tif (cr6.lt) goto loc_82000010;
+\tctx.r3 = r9.u64 + r10.u64 + r11.u64;
+}
+"""
+st = collections.Counter()
+KEPT = ss.loops(LOOP, st)
+check('a loop of silent stores: three loads kept, one test, the card with the store', (st['loops'], st['kept'], st['cards']) == (1, 3, 1) and KEPT.count('REX_CHANGED_') == 2 and KEPT.count('rex_keep_1 = REX_LOAD_D_U32(rex_keep_0, 16);') == 2, st)
+STEP = '\tr11.s64 = r11.s64 + 4;\n'
+for name, was, now in (('another store in it', STEP, STEP + '\tBANJO_HOT_STORE_D_U32(r9.u32, 4, r30.u32);\n'),
+                       ('a call in it', STEP, STEP + '\tsub_82000100(ctx, base);\n'),
+                       ('a way out of its middle', STEP, STEP + '\tif (cr6.eq) goto loc_82000100;\n'),
+                       ('another way in', '\tr10.u64 = 0;\n', '\tr10.u64 = 0;\n\tif (cr6.eq) goto loc_82000010;\n'),
+                       ('a label in it', STEP, STEP + 'loc_82000020:\n'),
+                       ('a compare-and-swap in it', STEP, '\tr11.s64 = REX_GUEST_CAS(p, e, d);\n')):
+    g = LOOP.replace(was, now, 1)
+    check('left alone: ' + name, g != LOOP and ss.loops(g, collections.Counter()) == g)
+# a loop that ends when another thread writes: its own counting does not end it, so nothing of it may be kept (port 789)
+g = LOOP.replace('cr6.compare<int32_t>(r10.s32, r9.s32, xer);', 'cr6.compare<uint32_t>(r9.u32, 0, xer);')
+check('left alone: a loop that waits for a place to change', g != LOOP and ss.loops(g, collections.Counter()) == g)
+g = LOOP.replace('\tr9.u64 = REX_LOAD_D_U32(r31.u32, 12);\n\tcr6.compare<int32_t>(r10.s32, r9.s32, xer);', '\tr9.u64 = REX_LOAD_U32(r11.u32);\n\tcr6.compare<int32_t>(r9.s32, 0, xer);')
+st = collections.Counter()
+check('a list that ends with a zero is counted along', g != LOOP and ss.loops(g, st) != g and st['loops'] == 1, st)
+g = LOOP.replace('f_sub_', 'o_sub_')
+check("left alone: the guard's reference body", ss.loops(g, collections.Counter()) == g)
+g = LOOP.replace('\tr9.u64 = REX_LOAD_D_U32(r31.u32, 12);\n', '\tr31.s64 = r31.s64 + 4;\n\tr9.u64 = REX_LOAD_D_U32(r31.u32, 12);\n')
+st = collections.Counter()
+check('a place that moves is loaded every round', 'rex_keep' not in ss.loops(g, st) and st['loops'] == 1, st)
+g = LOOP.replace('REX_CARD((u32)(r9.u32) + (u32)(40));', 'REX_CARD((u32)(r30.u32) + (u32)(40));')
+st = collections.Counter()
+check("another register's card stays where it is", '\n\tREX_CARD((u32)(r30.u32) + (u32)(40));' in ss.loops(g, st) and st['cards'] == 0, st)
+PLAIN = LOOP.replace('\tif (REX_SILENT_D_U8(r9.u32, 40, r30.u8)) ', '\t').replace('\tif (REX_SILENT_D_U32(r9.u32, 48, r30.u32)) ', '\t')
+BOTH = CODE[:CODE.index('union R {')].replace('(base + (u32)(x))', '(base + ((u32)(x) & 4095u))') + """
+union R { int64_t s64; u64 u64; int32_t s32; u32 u32; u16 u16; u8 u8; };
+struct PPCContext { uint64_t r3, r4; };
+struct CR { bool lt = false, gt = false, eq = false; template <class T> void compare(T a, T b, int) { lt = a < b, gt = a > b, eq = a == b; } };
+struct Fast { void Hit(int) {} bool Stopped() { return false; } };
+static ::u8 g_card[64];
+static int g_rounds;
+#define REX_LOOP_BARRIER_W() if (--g_rounds < 0) return  // (a store may have made the count any number)
+#define BANJO_HOT_STORE_D_U8 REX_STORE_D_U8
+#define BANJO_HOT_STORE_D_U32 REX_STORE_D_U32
+#define REX_CARD(x) (g_card[((::u32)(x) & 4095u) >> 6] = 1)
+static CR cr6; static int xer;
+namespace plain {
+""" + PLAIN + '}\nnamespace kept {\n' + KEPT + """}
+int main() {
+  std::mt19937 g(11);
+  static ::u8 a[4104], b[4104], was[4104];
+  long bad = 0, missed = 0, marked = 0, before = 0;
+  for (int n = 0; n < 400000; ++n) {
+    ::u8* base = a;
+    const ::u32 object = g() % 4 ? 64 * (g() % 60) : g() % 4000, list = 4 * (g() % 1000), head = 4 * (g() % 1000);
+    const auto put = [&](::u32 at, ::u32 v) { REX_STORE_U32(at, v); };
+    for (int i = 0; i < 4104; i += 4) *(::u32*)(a + i) = g() % 3 ? 0 : g();
+    put(object + 16, head);
+    put(head + 16, list);
+    for (::u32 i = 0; i < 12; ++i) put(list + 4 * i, g() % 3 ? g() % 4096 : object - 24 - 4 * (g() % 12));
+    put(object + 12, g() % 14);
+    std::memcpy(b, a, sizeof a), std::memcpy(was, a, sizeof a);
+    PPCContext x{object, g() % 2 ? 0u : g() % 12u}, y = x;
+    Fast s;
+    std::memset(g_card, 0, sizeof g_card);
+    g_rounds = 40;
+    plain::f_sub_82000000(x, a, s);
+    for (::u8 c : g_card) before += c;
+    std::memset(g_card, 0, sizeof g_card);
+    g_rounds = 40;
+    kept::f_sub_82000000(y, b, s);
+    for (::u8 c : g_card) marked += c;
+    bad += std::memcmp(a, b, sizeof a) != 0 || x.r3 != y.r3;
+    for (int i = 0; i < 4096; ++i)
+      if (b[i] != was[i]) missed += !g_card[i >> 6] && !g_card[((i >> 6) + 63) & 63];
+  }
+  std::printf("400,000 memories: %ld wrong, %ld changed bytes without a card; %ld cards marked, %ld before\\n", bad, missed, marked, before);
+  return bad || missed;
+}
+"""
+with tempfile.TemporaryDirectory() as d:
+    open(os.path.join(d, 't.cpp'), 'w').write(BOTH)
+    r = subprocess.run([HOST, '-std=c++23', '-O2', '-fno-strict-aliasing', '-w', os.path.join(d, 't.cpp'), '-o', os.path.join(d, 't.exe')], capture_output=True, text=True, env=RUN_ENV)
+    check('both loops compile', r.returncode == 0, r.stderr[:1500])
+    if r.returncode == 0:
+        r = subprocess.run([os.path.join(d, 't.exe')], capture_output=True, text=True, env=RUN_ENV, timeout=100)
+        print('    ' + r.stdout.strip())
+        check('the same memory and result, every changed page marked', r.returncode == 0)
 print('FAIL: ' + ', '.join(bad) if bad else 'PASS')
 sys.exit(bool(bad))

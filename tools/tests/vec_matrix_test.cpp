@@ -1,6 +1,6 @@
 // rex/ppc/vec_matrix.h and the dot-product merges of vec_batch2.h against the dot products they replace, bit for bit: random
 // floats, then denormals, infinities, zeros of both signs and NaNs of both kinds with their own payloads.
-//   clang++ -O2 -march=x86-64-v2 -ffp-contract=off -I sdk/include -I <simde> tools/tests/vec_matrix_test.cpp
+//   clang++ -std=c++20 -O2 -static -march=x86-64-v2 -ffp-contract=off -I sdk/include -I sdk/thirdparty/simde tools/tests/vec_matrix_test.cpp -o t && ./t
 //   aarch64-none-elf-g++ -O2 -mcpu=cortex-a57 -ffp-contract=off ... (the Switch's own form, in an emulator)
 #include <cstdint>
 #include <cstdio>

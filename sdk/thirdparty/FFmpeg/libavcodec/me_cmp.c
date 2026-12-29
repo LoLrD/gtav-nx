@@ -1014,6 +1014,9 @@ WRAPPER8_16_SQ(bit8x8_c, bit16_c)
 
 av_cold void ff_me_cmp_init(MECmpContext *c, AVCodecContext *avctx)
 {
+#if RENUT_NAMED_DECODERS_ONLY  /* port 1497: error_resilience.c reads sad[0] alone; the rest is for encoders */
+    c->sad[0] = pix_abs16_c;
+#else
     c->sum_abs_dctelem = sum_abs_dctelem_c;
 
     /* TODO [0] 16  [1] 8 */
@@ -1059,6 +1062,7 @@ av_cold void ff_me_cmp_init(MECmpContext *c, AVCodecContext *avctx)
 #if CONFIG_SNOW_DECODER || CONFIG_SNOW_ENCODER
     ff_dsputil_init_dwt(c);
 #endif
+#endif
 
     if (ARCH_ALPHA)
         ff_me_cmp_init_alpha(c, avctx);
@@ -1071,6 +1075,8 @@ av_cold void ff_me_cmp_init(MECmpContext *c, AVCodecContext *avctx)
     if (ARCH_MIPS)
         ff_me_cmp_init_mips(c, avctx);
 
+#if !RENUT_NAMED_DECODERS_ONLY
     c->median_sad[0] = pix_median_abs16_c;
     c->median_sad[1] = pix_median_abs8_c;
+#endif
 }

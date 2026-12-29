@@ -359,7 +359,7 @@ struct GuestJmpBuf {
 #else
 struct GuestJmpBuf {
   jmp_buf host;
-  PPCContext ctx;
+  PPCContext saved;  // (not `ctx`: a macro in the generated code, rex/ppc/fixed_ctx_on.h)
 };
 #endif
 
@@ -374,9 +374,9 @@ inline std::unordered_map<u32, GuestJmpBuf>& get_jmp_buf_map() {
 #define ppc_setjmp(guest_buf_addr)\
   ({\
     GuestJmpBuf& rex_jmp_entry_ = ::get_jmp_buf_map()[(guest_buf_addr)];\
-    rex_jmp_entry_.ctx = ctx;\
+    rex_jmp_entry_.saved = ctx;\
     const int rex_jmp_result_ = setjmp(rex_jmp_entry_.host);\
-    if (rex_jmp_result_ != 0) ctx = rex_jmp_entry_.ctx;\
+    if (rex_jmp_result_ != 0) ctx = rex_jmp_entry_.saved;\
     rex_jmp_result_;\
   })
 #endif

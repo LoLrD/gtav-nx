@@ -3,8 +3,8 @@ import argparse
 import os
 
 SHADERS = ('ps_1a4a7db0275e9875.hlsl', 'ps_653d8640a327aa25.hlsl', 'ps_34bf375754eb5207.hlsl', 'ps_e1377c176baac2cc.hlsl')
-FIND = '(deferredLightScreenSize.xy * c251.zw)'
-REPLACE = '(deferredLightScreenSize.xy * min(g_ResolutionScale, 1.0) * c251.zw)'
+FIND = 'deferredLightScreenSize.xy * c251.zw'
+REPLACE = 'deferredLightScreenSize.xy * min(g_ResolutionScale, 1.0) * c251.zw'
 
 
 def main():

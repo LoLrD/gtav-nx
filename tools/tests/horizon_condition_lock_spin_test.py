@@ -48,12 +48,14 @@ fn = h[h.find('inline void LockConditionMutex'):]
 fn = fn[:fn.find('\n}\n') + 3]
 check('if (lock.try_lock()) [[likely]]' in fn and fn.rstrip().endswith('lock.lock();\n}'.rstrip()), 'try first, the blocking lock last')
 check('for (int32_t i = 0; i < tries; ++i)' in fn and 'tries_latch' in fn, 'a bounded loop, the key latched once')
-check(h.count('LockConditionMutex(lock);') == 9, '9 sites: %d' % h.count('LockConditionMutex(lock);'))
+check(h.count('LockConditionMutex(lock);') == 10, '10 sites (port 1298: Event::ReadState): %d' % h.count('LockConditionMutex(lock);'))
 check(h.count('std::unique_lock<std::mutex>(mutex_, std::defer_lock);\n        LockConditionMutex(lock);') +
       h.count('std::unique_lock<std::mutex>(mutex_, std::defer_lock);\n      LockConditionMutex(lock);') +
-      h.count('std::unique_lock<std::mutex>(mutex_, std::defer_lock);\n    LockConditionMutex(lock);') == 6,
-      'the six direct locks use defer_lock then the helper')
-check(len(re.findall(r'if \(timeout.count\(\) > 0\) \{\n\s+LockConditionMutex\(lock\);', h)) == 3, 'the three timed waits')
+      h.count('std::unique_lock<std::mutex>(mutex_, std::defer_lock);\n    LockConditionMutex(lock);') == 7,
+      'the seven direct locks use defer_lock then the helper')
+# Port 997 (2026-12-26): the event's wait takes the lock for a wait armed by SignalAndWait too, whatever its time (it is counted).
+check(len(re.findall(r'if \(timeout.count\(\) > 0\) \{\n\s+LockConditionMutex\(lock\);', h)) == 2, 'the semaphore\'s and the mutant\'s timed waits')
+check(len(re.findall(r'if \(timeout.count\(\) > 0 \|\| armed\) \{[^\n]*\n\s+LockConditionMutex\(lock\);', h)) == 1, 'the event\'s timed or armed wait')
 check('while (!lock.try_lock())' in h, 'a poll (timeout 0) still only try_locks')
 if FAILS:
     sys.exit(1)

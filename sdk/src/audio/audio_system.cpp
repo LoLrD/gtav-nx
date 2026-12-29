@@ -47,6 +47,13 @@ REXCVAR_DEFINE_BOOL(audio_client_workers, true, "Audio",
                     "it changed (turn it off for that game). false = one Audio Worker calls them one after the "
                     "other, as on the 360. Read at start");
 
+// Port 1682 (host code round 2, 2026-12-27): rex/audio/client_requests.h.
+REXCVAR_DEFINE_BOOL(audio_client_request_word, true, "Audio",
+                    "A render client's own worker (audio_client_workers) takes the device's requests for frames from one word "
+                    "and sleeps on its wake event alone, in place of a wait on a semaphore and that event together, 187 times a "
+                    "second: the same frames at the same time. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 // As with normal Microsoft, there are like twelve different ways to access
 // the audio APIs. Early games use XMA*() methods almost exclusively to touch
 // decoders. Later games use XAudio*() and direct memory writes to the XMA
@@ -63,32 +70,97 @@ namespace rex::audio {
 
 namespace {
 constexpr std::chrono::milliseconds kWorkerShutdownTimeout{500};
-std::atomic<HookBeforeFrame> g_hook_before_frame{nullptr};
-std::atomic<HookAfterFrame> g_hook_after_frame{nullptr};  // port 734
+// What every callback reads and nothing writes in play (port 1682: on one line).
+struct alignas(64) EveryFrame {
+  std::atomic<HookBeforeFrame> hook_before{nullptr};
+  std::atomic<HookAfterFrame> hook_after{nullptr};  // port 734
+  std::atomic<bool> note_times{false};              // port 1314: NoteCallbackTimes
+  std::atomic<uint32_t> submits_logged{0};          // (SubmitFrame's first ten)
+};
+constinit EveryFrame g_every_frame;
+// Port 1314 (PES18-NX, JohnJames29, 2026-12-27): with NoteCallbackTimes, the longest wait for the global lock before a guest audio
+// callback and the longest callback since the last CallbackTimes (ns).
+std::atomic<uint64_t> g_lock_wait_max{0}, g_callback_max{0};
+[[gnu::cold, gnu::noinline]] uint64_t NowNs() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+// (Port 1474: out of the callback's way, `from`: NowNs before.)
+[[gnu::cold, gnu::noinline]] void NoteSince(std::atomic<uint64_t>& max, uint64_t from) {
+  const uint64_t ns = NowNs() - from;
+  uint64_t was = max.load(std::memory_order_relaxed);
+  while (ns > was && !max.compare_exchange_weak(was, ns, std::memory_order_relaxed)) {
+  }
+}
+
+// Port 1474 (host code round, 2026-12-27): RunClientCallback's locks (a unique_lock keeps a flag and is asked for it at every exit)...
+class LockIf {
+ public:
+  LockIf(std::mutex& mutex, bool take) : mutex_(take ? &mutex : nullptr) {
+    if (mutex_) mutex_->lock();
+  }
+  ~LockIf() {
+    if (mutex_) mutex_->unlock();
+  }
+  LockIf(const LockIf&) = delete;
+  LockIf& operator=(const LockIf&) = delete;
+
+ private:
+  std::mutex* const mutex_;
+};
+
+// ... and its log lines (the first ten frames of a worker, and a frame for a client without a callback).
+[[gnu::cold, gnu::noinline]] void LogDispatch(int what, size_t index, uint32_t callback, uint32_t arg) {
+  if (what == 0) {
+    REXAPU_DEBUG("AudioWorker: semaphore signaled for client {} but callback is 0", index);
+  } else if (what == 1) {
+    REXAPU_DEBUG("AudioWorker: dispatching callback {:08X} with arg {:08X} for client {}", callback, arg, index);
+  } else {
+    REXAPU_DEBUG("AudioWorker: callback returned for client {}", index);
+  }
+}
+
+// SubmitFrame's: the first ten frames, and those for a client that is gone.
+[[gnu::cold, gnu::noinline]] void LogSubmit(size_t index, uint32_t samples_ptr) {
+  REXAPU_DEBUG("AudioSystem::SubmitFrame called: index={} samples_ptr={:08X}", index,
+               samples_ptr);
+  g_every_frame.submits_logged.fetch_add(1, std::memory_order_relaxed);
+}
+[[gnu::cold, gnu::noinline]] void LogDropped(size_t index) {
+  static std::atomic<uint32_t> dropped{0};
+  if (dropped.fetch_add(1, std::memory_order_relaxed) < 8)
+    REXLOG_WARN("[audio] frame for render driver client {} dropped: it is not registered", index);
+}
 }  // namespace
 
+void NoteCallbackTimes(bool on) { g_every_frame.note_times.store(on, std::memory_order_relaxed); }
+void CallbackTimes(uint64_t* lock_wait_ns, uint64_t* callback_ns) {
+  *lock_wait_ns = g_lock_wait_max.exchange(0, std::memory_order_relaxed);
+  *callback_ns = g_callback_max.exchange(0, std::memory_order_relaxed);
+}
+
 void SetHookBeforeFrame(HookBeforeFrame hook) {
-  g_hook_before_frame.store(hook, std::memory_order_release);
+  g_every_frame.hook_before.store(hook, std::memory_order_release);
 }
 
 void SetHookAfterFrame(HookAfterFrame hook) {  // port 734
-  g_hook_after_frame.store(hook, std::memory_order_release);
+  g_every_frame.hook_after.store(hook, std::memory_order_release);
 }
 
 AudioSystem::AudioSystem(runtime::FunctionDispatcher* function_dispatcher)
     : memory_(function_dispatcher->memory()),
       function_dispatcher_(function_dispatcher),
       worker_running_(false) {
-  std::memset(clients_, 0, sizeof(clients_));
+  for (Client& client : clients_) client = {};
 
   queued_frames_ = std::min(
       static_cast<uint32_t>(kMaximumQueuedFrames),
       std::max(static_cast<uint32_t>(REXCVAR_GET(audio_maxqframes)), static_cast<uint32_t>(4)));
 
   for (size_t i = 0; i < kMaximumClientCount; ++i) {
-    client_semaphores_[i] = rex::thread::Semaphore::Create(0, queued_frames_);
-    assert_not_null(client_semaphores_[i]);
-    wait_handles_[i] = client_semaphores_[i].get();
+    auto shared = rex::thread::Semaphore::Create(0, queued_frames_);
+    assert_not_null(shared);
+    wait_handles_[i] = shared.get();
+    client_semaphores_[i] = std::make_unique<ClientRequests>(std::move(shared), queued_frames_);  // port 1682
   }
   shutdown_event_ = rex::thread::Event::CreateAutoResetEvent(false);
   assert_not_null(shutdown_event_);
@@ -116,6 +188,7 @@ X_STATUS AudioSystem::Setup(system::KernelState* kernel_state) {
 
   kernel_state_ = kernel_state;  // port 472
   client_workers_on_ = REXCVAR_GET(audio_client_workers);
+  requests_word_ = REXCVAR_GET(audio_client_request_word);
   for (size_t i = 0; client_workers_on_ && i < kMaximumClientCount; ++i) {
     client_workers_[i].wake = rex::thread::Event::CreateAutoResetEvent(false);
     if (!client_workers_[i].wake) {
@@ -164,7 +237,7 @@ void AudioSystem::WorkerThreadMain() {
     if (client_workers_on_) {
       for (size_t i = 0; i < kMaximumClientCount; ++i) {
         if (!own_worker_[i].load(std::memory_order_acquire)) {
-          own_list[own_count] = client_semaphores_[i].get();
+          own_list[own_count] = client_semaphores_[i]->shared();
           own_clients[own_count++] = i;
         }
       }
@@ -230,80 +303,97 @@ void AudioSystem::RunClientCallback(system::XHostThread* thread, size_t index, u
   if (index >= kMaximumClientCount || !thread) {
     return;
   }
-  std::unique_lock<std::mutex> client_lock(client_callback_mutex_[index], std::defer_lock);
-  if (client_workers_on_) {
-    client_lock.lock();
-  }
-  auto global_lock = global_critical_region_.Acquire();
-  uint32_t client_callback = clients_[index].callback;
-  uint32_t client_callback_arg = clients_[index].wrapped_callback_arg;
-  const HostFrameCallback host_callback = clients_[index].host_callback;  // hexic2-nx (2026-11-04)
-  void* const host_arg = clients_[index].host_arg;
-  if (client_callback || host_callback) {  // (UnregisterClient waits for this callback: see there)
-    if (own_worker) {
-      own_dispatch_thread_[index] = std::this_thread::get_id();
-      own_dispatching_[index].store(true, std::memory_order_release);
-    } else {
-      dispatch_thread_ = std::this_thread::get_id();
-      dispatching_client_.store(int(index), std::memory_order_release);
-    }
-  }
-  global_lock.unlock();
-
-  // hexic2-nx (2026-11-04): a host client (WmaPlayer) runs host code only: no hook before the frame and, under port 472,
-  // no guest_callback_mutex_ (its frame goes in through SubmitFrame, under the global lock).
-  if (host_callback) {
-    host_callback(host_arg);
-    if (own_worker) {
-      own_dispatching_[index].store(false, std::memory_order_release);
-    } else {
-      dispatching_client_.store(-1, std::memory_order_release);
-    }
-    return;
-  }
-  if (!client_callback) {
-    REXAPU_DEBUG("AudioWorker: semaphore signaled for client {} but callback is 0", index);
-    return;
-  }
-  if (diag_pump_count < 10) {
-    REXAPU_DEBUG("AudioWorker: dispatching callback {:08X} with arg {:08X} for client {}", client_callback,
-                 client_callback_arg, index);
-  }
-  if (const HookBeforeFrame hook = g_hook_before_frame.load(std::memory_order_acquire)) {
-    hook(index);
-  }
+  const bool client_workers = client_workers_on_;  // (set by Setup, before the first worker)
+  const auto& client = clients_[index];
+  OwnCallback& own = own_callback_[index];
+  LockIf client_lock(own.mutex, client_workers);
+  uint32_t client_callback;
+  uint32_t client_callback_arg;
+  HostFrameCallback host_callback;  // hexic2-nx (2026-11-04)
+  void* host_arg;
+  const uint64_t times_from = g_every_frame.note_times.load(std::memory_order_relaxed) ? NowNs() : 0;  // port 1314
   {
-    SCOPE_profile_cpu_i("apu", "rex::audio::AudioSystem->client_callback");
-    uint64_t args[] = {client_callback_arg};
-    std::unique_lock<std::mutex> guest_lock(guest_callback_mutex_, std::defer_lock);
-    if (client_workers_on_) {
-      guest_lock.lock();
-      system::SetMutexReleasedDuringGuestWaits(&guest_callback_mutex_);
-    }
-    function_dispatcher_->Execute(thread->thread_state(), client_callback, args, rex::countof(args));
-    if (client_workers_on_) {
-      system::SetMutexReleasedDuringGuestWaits(nullptr);
+    const auto global_lock = std::lock_guard(global_critical_region_.mutex());
+    if (times_from) [[unlikely]]
+      NoteSince(g_lock_wait_max, times_from);
+    client_callback = client.callback;
+    client_callback_arg = client.wrapped_callback_arg;
+    host_callback = client.host_callback;
+    host_arg = client.host_arg;
+    if (client_callback || host_callback) {  // (UnregisterClient waits for this callback: see there)
+      if (own_worker) {
+        own.thread = std::this_thread::get_id();
+        own.running.store(true, std::memory_order_release);
+      } else {
+        dispatch_thread_ = std::this_thread::get_id();
+        dispatching_client_.store(int(index), std::memory_order_release);
+      }
     }
   }
-  // Port 734: the frame is rendered and submitted (after the guest lock, before this client is free again).
-  if (const HookAfterFrame hook = g_hook_after_frame.load(std::memory_order_acquire)) {
-    hook(index);
+
+  if (host_callback) [[unlikely]] {
+    // hexic2-nx (2026-11-04): a host client (WmaPlayer) runs host code only: no hook before the frame and, under port 472,
+    // no guest_callback_mutex_ (its frame goes in through SubmitFrame, under the global lock).
+    host_callback(host_arg);
+  } else {
+    if (!client_callback || diag_pump_count < 10) [[unlikely]] {
+      LogDispatch(client_callback ? 1 : 0, index, client_callback, client_callback_arg);
+      if (!client_callback) return;
+    }
+    if (const HookBeforeFrame hook = g_every_frame.hook_before.load(std::memory_order_acquire)) {
+      hook(index);
+    }
+    {
+      SCOPE_profile_cpu_i("apu", "rex::audio::AudioSystem->client_callback");
+      uint64_t args[] = {client_callback_arg};
+      LockIf guest_lock(guest_callback_mutex_, client_workers);
+      if (client_workers) {
+        system::SetMutexReleasedDuringGuestWaits(&guest_callback_mutex_);
+      }
+      const uint64_t callback_from = times_from ? NowNs() : 0;  // port 1314
+      function_dispatcher_->Execute(thread->thread_state(), client_callback, args, rex::countof(args));
+      if (callback_from) [[unlikely]]
+        NoteSince(g_callback_max, callback_from);
+      if (client_workers) {
+        system::SetMutexReleasedDuringGuestWaits(nullptr);
+      }
+    }
+    // Port 734: the frame is rendered and submitted (after the guest lock, before this client is free again).
+    if (const HookAfterFrame hook = g_every_frame.hook_after.load(std::memory_order_acquire)) {
+      hook(index);
+    }
   }
   if (own_worker) {
-    own_dispatching_[index].store(false, std::memory_order_release);
+    own.running.store(false, std::memory_order_release);
   } else {
     dispatching_client_.store(-1, std::memory_order_release);
   }
-  if (diag_pump_count < 10) {
-    REXAPU_DEBUG("AudioWorker: callback returned for client {}", index);
+  if (host_callback) [[unlikely]] return;
+  if (diag_pump_count < 10) [[unlikely]] {
+    LogDispatch(2, index, 0, 0);
   }
   diag_pump_count++;
 }
 
 // Port 472: client `index`'s own worker: its semaphore and its wake event.
 void AudioSystem::ClientWorkerMain(size_t index) {
-  rex::thread::WaitHandle* handles[2] = {client_semaphores_[index].get(), client_workers_[index].wake.get()};
+  ClientRequests& requests = *client_semaphores_[index];
+  rex::thread::Event* const wake = client_workers_[index].wake.get();
   uint32_t diag_pump_count = 0;
+  if (requests_word_) [[likely]] {  // port 1682: the count's own word, and the wake event alone to sleep on
+    requests.Adopt(wake);
+    while (worker_running_) {
+      if (paused_.load()) [[unlikely]] {
+        ParkClientWorker();
+      } else if (requests.TakeOrSleep()) {
+        RunClientCallback(client_workers_[index].thread.get(), index, diag_pump_count, true);
+      } else {
+        rex::thread::Wait(wake, true, std::chrono::milliseconds(500));  // a request, a pause, the end, a timeout, an APC: looked at above
+      }
+    }
+    return;
+  }
+  rex::thread::WaitHandle* handles[2] = {requests.shared(), wake};
   while (worker_running_) {
     if (paused_.load()) {
       ParkClientWorker();
@@ -377,8 +467,8 @@ bool AudioSystem::CallbackRunningElsewhere(size_t index) const {
   if (dispatching_client_.load(std::memory_order_acquire) == int(index) && self != dispatch_thread_) {
     return true;
   }
-  return index < kMaximumClientCount && own_dispatching_[index].load(std::memory_order_acquire) &&
-         self != own_dispatch_thread_[index];
+  return index < kMaximumClientCount && own_callback_[index].running.load(std::memory_order_acquire) &&
+         self != own_callback_[index].thread;
 }
 
 int AudioSystem::FindFreeClient() {
@@ -521,23 +611,18 @@ X_STATUS AudioSystem::RegisterHostClient(HostFrameCallback callback, void* arg, 
 void AudioSystem::SubmitFrame(size_t index, uint32_t samples_ptr) {
   SCOPE_profile_cpu_f("apu");
 
-  static uint32_t submit_count = 0;
-  if (submit_count < 10) {
-    REXAPU_DEBUG("AudioSystem::SubmitFrame called: index={} samples_ptr={:08X}", index,
-                 samples_ptr);
-    submit_count++;
+  if (g_every_frame.submits_logged.load(std::memory_order_relaxed) < 10) [[unlikely]] {
+    LogSubmit(index, samples_ptr);
   }
 
-  auto global_lock = global_critical_region_.Acquire();
+  const auto global_lock = std::lock_guard(global_critical_region_.mutex());
   assert_true(index < kMaximumClientCount);
   // banjo-nx: a frame for a client that is no longer registered has nowhere to go. Banjo destroys and recreates
   // its audio renderer about ten seconds into start-up; a callback of the old client that was still running when
   // it was unregistered arrived here and called through a null driver (the console's start-up crash of 2026-10-14,
   // twice out of two starts at 1020 MHz, where that callback takes longest).
   if (index >= kMaximumClientCount || clients_[index].driver == nullptr) [[unlikely]] {
-    static std::atomic<uint32_t> dropped{0};
-    if (dropped.fetch_add(1, std::memory_order_relaxed) < 8)
-      REXLOG_WARN("[audio] frame for render driver client {} dropped: it is not registered", index);
+    LogDropped(index);
     return;
   }
   (clients_[index].driver)->SubmitFrame(samples_ptr);
@@ -579,13 +664,7 @@ void AudioSystem::UnregisterClient(size_t index) {
   memory()->SystemHeapFree(clients_[index].wrapped_callback_arg);
   clients_[index] = {nullptr, 0, 0, 0, false};
 
-  // Drain the semaphore of its count.
-  auto client_semaphore = client_semaphores_[index].get();
-  rex::thread::WaitResult wait_result;
-  do {
-    wait_result = rex::thread::Wait(client_semaphore, false, std::chrono::milliseconds(0));
-  } while (wait_result == rex::thread::WaitResult::kSuccess);
-  assert_true(wait_result == rex::thread::WaitResult::kTimeout);
+  client_semaphores_[index]->Drain();
 }
 
 bool AudioSystem::Save(stream::ByteStream* stream) {

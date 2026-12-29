@@ -462,11 +462,11 @@ but for registers, the same offsets and status codes.
 - **Three modes** (`*_wmv_ffmpeg`): 0 the game's decoder, 1 FFmpeg's WMV3 (or nxvideo for H.265), 2 both, compared
   picture for picture. Culdcept, N&B and Viva found FFmpeg's WMV3 **bit-identical** to the game's decoder: 0 samples
   differ in Y, U and V.
-- **The SDK's FFmpeg** compiles the WMV3 / VC-1 sources (`sdk/thirdparty/CMakeLists.txt`), but a port must switch
-  them on. `sdk/thirdparty/FFmpeg/config_masseffect_wmv3.h` (a masseffect-nx addition, nights-notes) is in the base's
-  tree, but the base's `config.h` (in the tree since port 190) does not include it: add `#include
-  "config_masseffect_wmv3.h"` after the platform headers. The game's own decoder took about 97 % of a console core in
-  Culdcept.
+- **The SDK's FFmpeg** has the WMV3 decoder ready: the base's `config.h` includes `config_masseffect_wmv3.h` (a
+  masseffect-nx addition, nights-notes). It is 357 KB of the NRO and 229 KB of zeroed memory: a port that has no
+  movies decoded by FFmpeg's WMV3 sets `RENUT_WMV3_DECODER` to OFF in `app/CMakeLists.txt` (port 1929; ON unless a
+  port says so). A hook that needs the decoder then stops the build with the switch's name. The game's own decoder took about
+  97 % of a console core in Culdcept.
 
 **SA2's interviews are not the WMV9 wrapper.** They go through XMedia2's own player:
 
@@ -749,6 +749,17 @@ Tools:
   - `lib/pak2.js` (Blur);
   - `wasm/xma` (FFmpeg's xmaframes decoder, the port's own);
   - `lib/audio.js`, `lib/resample.js`.
+
+#### Table Tennis: odd rates, XACT version 34, banks inside an archive
+
+- **XMA at rates the playback does not resample** (28,500, 30,000, 32,000 and 40,000 Hz beside the usual ones): encoded
+  from the sound's own samples as if they were 24 kHz (up to 32 kHz) or 48 kHz (40 kHz and up), with that rate in the table.
+  Nothing is resampled and frame k stays the same 512 samples: Kameo's trick for 22,050 Hz, for any rate. No SDK change.
+- **XACT version 34**: version 23's header and MINIWAVEFORMAT, but entries of 40 bytes (16 zero bytes after the loop
+  region). All 13,802 XMA sounds' duration words matched their decoded frames.
+- **Wave banks inside another archive, stored and not deflated** (RAGE's RPF0 `X360Banks.rpf`): the whole archive as the
+  `.xmop` works unchanged (13,527 sounds).
+- `default.xex` as `.lz4b` did not boot on the PC: it stays as it is.
 
 ### CRI ADX to `NAME.adxo` (Sonic Adventure 2, NiGHTS into Dreams)
 

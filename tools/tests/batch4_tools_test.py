@@ -140,6 +140,21 @@ with tempfile.TemporaryDirectory() as t:
     check('large ones before small ones in a line, whole lines last', at == sorted(at))
     check('each group on a line of its own', s[at[3]:at[4]].count('ALIGN(64)') == 1 and s.index('ALIGN(64)') < at[0])
     check('the rest behind them', s.index('*(.data .data.*') > at[4])
+    # Port 1469 (host code round, idea 6675): --no-fini-array takes one output section out and nothing else.
+    fini = '.fini_array :\n{\n\tKEEP( *(SORT_BY_INIT_PRIORITY(.fini_array.*)) )\n\tKEEP( *(.fini_array .dtors) )\n} :data\n'
+    init = '.init_array :\n{\n\tKEEP( *(.init_array .ctors) )\n} :data\n'
+    rest = '.data :\n{\n\t*(.data .data.* .gnu.linkonce.d.*)\n} :data\n'
+    open(ld, 'w').write(init + fini + rest)
+    run('hot_data_ld.py', '--ld', ld, '--list', lst, '--out', out)
+    kept = open(out).read()
+    said = run('hot_data_ld.py', '--ld', ld, '--list', lst, '--out', out, '--no-fini-array')
+    s = open(out).read()
+    check('the destructor list stays without the switch', fini in kept)
+    check('the destructor list goes, all else stays',
+          s == kept.replace(fini.rstrip('\n'), '/DISCARD/ : { *(.fini_array .fini_array.* .dtors .dtors.*) }') and init in s and 'no .fini_array' in said)
+    open(ld, 'w').write(init + rest)
+    said = run('hot_data_ld.py', '--ld', ld, '--list', lst, '--out', out, '--no-fini-array')
+    check('a script without the list is left alone', '/DISCARD/' not in open(out).read() and 'not found' in said)
     open(ld, 'w').write('.data : { *(.data*) }\n')
     p = subprocess.run([sys.executable, os.path.join(TOOLS, 'hot_data_ld.py'), '--ld', ld, '--list', lst, '--out', out + '2'], capture_output=True, text=True)
     check('a linker script of another shape is refused', p.returncode != 0 and not os.path.exists(out + '2'))

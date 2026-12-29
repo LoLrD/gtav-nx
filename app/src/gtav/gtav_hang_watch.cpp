@@ -10,6 +10,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -50,11 +51,12 @@ std::string Semaphore(uint32_t handle) {
   auto* ks = rex::system::kernel_state();
   auto object = ks->object_table()->LookupObject<rex::system::XObject>(handle);
   if (!object) return "no object";
-  const auto* word = object->fast_semaphore();
+  using Word = rex::thread::SemaphoreWord;
+  Word* word = object->fast_semaphore();
   if (!word) return fmt::format("type {}", uint32_t(object->type()));
-  const uint64_t s = word->Load();
-  return fmt::format("count {}, slow {}, sleepers {}", uint32_t(s), rex::thread::SemaphoreWord::Slow(s),
-                     rex::thread::SemaphoreWord::Sleepers(s));
+  const uint64_t threads = uint64_t(word->address()->load(std::memory_order_acquire)) << 32;
+  return fmt::format("count {}, slow {}, sleepers {}", word->Count(), (threads & (Word::kRetired - Word::kSlowOne)) >> 32,
+                     Word::Blocked(threads));
 }
 
 std::string DoneQueue() {

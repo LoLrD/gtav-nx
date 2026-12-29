@@ -67,7 +67,7 @@ template <class S>
     thread_local uint32_t tick = 0;
     if (++tick % uint32_t(every) == 0) {
       PPCContext original = ctx;
-      __imp__sub_831804F0(original, base);
+      rex::ppc::CallGuest(&__imp__sub_831804F0, original, base);
       gtav::ptx::NotePolygonCheck(miss, original.r3.u32 == 0);
     }
   }

@@ -36,9 +36,9 @@ DeviceInfo Dev(uint64_t id, uint32_t ordinal, bool synthetic = false) {
 }
 
 std::vector<DeviceId> For(const rex::input::DeviceAssignment &a, uint32_t user) {
-  std::vector<DeviceId> out = {DeviceId(999)};  // DevicesForUser must clear what was there
-  a.DevicesForUser(user, out);
-  return out;
+  std::vector<DeviceId> room = {DeviceId(999)};  // what was in the room is never in the answer
+  const std::span<const DeviceId> list = a.DevicesForUser(user, room);
+  return {list.begin(), list.end()};
 }
 
 }  // namespace
@@ -65,6 +65,35 @@ int main() {
   Check(For(*slot, 1) == std::vector<DeviceId>{DeviceId(2)}, "slots: user 1 has ordinal 1");
   Check(For(*slot, 2) == std::vector<DeviceId>{DeviceId(3)}, "slots: user 2 has ordinal 2");
   Check(For(*slot, 3).empty() && For(*slot, kMaxGuestUsers).empty(), "slots: user 3 none, past the users none");
+
+  // Port 1025 (nfsmw-nx): input_single_player that splits while the app's query says local multiplayer.
+  {
+    static bool multiplayer = false;
+    static DeviceId hand = DeviceId(2);
+    int changes = 0;
+    uint32_t first = 99;
+    auto until = MakeDeviceAssignment(true, [] { return hand; }, [&](bool, uint32_t slot) { ++changes, first = slot; });
+    until->OnDevicesChanged(devices);
+    Check(For(*until, 0) == all && For(*until, 1).empty(), "no query: every device feeds user 0, as before");
+    rex::input::SetLocalMultiplayerQuery([] { return multiplayer; });
+    Check(For(*until, 0) == all && changes == 0, "a query that says no: the same");
+    multiplayer = true;
+    Check(For(*until, 1) == std::vector<DeviceId>{DeviceId(1)} && changes == 1 && first == 1,
+          "split: the first controller trades places with the one in hand");
+    Check(For(*until, 0) == (std::vector<DeviceId>{DeviceId(2), DeviceId(4)}), "player 1 keeps it, and the synthetic pad");
+    Check(For(*until, 2) == std::vector<DeviceId>{DeviceId(3)} && For(*until, 3).empty(), "the others by their number");
+    hand = DeviceId(3);
+    Check(For(*until, 0).front() == DeviceId(2) && changes == 1, "another one in hand later changes no player");
+    multiplayer = false;
+    Check(For(*until, 0) == all && For(*until, 1).empty() && changes == 2, "over: every device feeds user 0 again");
+    hand = DeviceId::kInvalid;
+    multiplayer = true;
+    Check(For(*until, 0).front() == DeviceId(1) && For(*until, 1).front() == DeviceId(2), "nothing in hand: by number");
+    until->OnDevicesChanged({Dev(2, 1)});
+    Check(For(*until, 0).empty() && For(*until, 1).size() == 1, "unplugged: that player has none");
+    rex::input::SetLocalMultiplayerQuery(nullptr);
+    Check(For(*until, 0).size() == 1, "the query taken back: user 0");
+  }
 
   std::printf("device_assignment_test: %s\n", failures ? "FAILED" : "all pass");
   return failures ? 1 : 0;

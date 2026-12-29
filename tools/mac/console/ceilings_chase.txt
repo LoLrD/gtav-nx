@@ -1,0 +1,2436 @@
+# What kinds of work cost in a five-star chase through the city at up to 108 km/h: short turns, each kind taken away in half of them, the
+# software occlusion in the second half of the run. The picture and the sound are wrong in some turns: these are ceilings,
+# not settings. About 11 minutes, quits itself. Made and read by tools/mac/ceilings.py. Run with AB=ceilings and the mods of ceilings_mods
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+tp -200.0 -542.0 35.1 344
+cam 0 0
+settle 20
+vehicle SULTAN
+wait 3
+nodrag
+radio 255
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+cap 0
+autodrive 430 -1000 29 30 786468
+wait 12
+mark scene_chase
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+pos
+tp -246.5 -663.2 32.6 219
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive -650 -950 20 30 786468
+wait 3
+pos
+mark t_0001100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000101
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001001
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011101
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0001001
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011000
+set gtav_thread_audio_priority 58
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000100
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010101
+set gtav_thread_audio_priority 58
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001101
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -639.3 -971.4 20.8 349
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive -540 -210 37 30 786468
+wait 3
+pos
+mark t_0001100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001000
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000101
+set gtav_thread_audio_priority 57
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0000001
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011101
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011001
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010000
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0011000
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010101
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0010100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011001
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001100
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000001
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -622.9 -471.9 34.1 331
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive 250 -300 50 30 786468
+wait 3
+pos
+mark t_0000001
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011001
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010101
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0010000
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011101
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000101
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0011100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001001
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000100
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -200 -542 35.1 344
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive 430 -1000 29 30 786468
+wait 3
+pos
+mark t_0001100
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010101
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000001
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011001
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0011000
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000001
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001101
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011101
+set gtav_thread_audio_priority 58
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000100
+set gtav_thread_audio_priority 57
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -246.5 -663.2 32.6 219
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive -650 -950 20 30 786468
+wait 3
+pos
+mark t_0011001
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0000001
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010101
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001100
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0001100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011001
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000101
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0011100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010101
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001001
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -639.3 -971.4 20.8 349
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive -540 -210 37 30 786468
+wait 3
+pos
+mark t_0010000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000101
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0011101
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001001
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001000
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0001000
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011101
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0000100
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000001
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -622.9 -471.9 34.1 331
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive 250 -300 50 30 786468
+wait 3
+pos
+mark t_0011001
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001000
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0010001
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_thread_audio_priority 57
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000101
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0000100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011001
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001000
+set gtav_thread_audio_priority 57
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000001
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010101
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -200 -542 35.1 344
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive 430 -1000 29 30 786468
+wait 3
+pos
+mark t_0011001
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000101
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0000000
+set gtav_thread_audio_priority 57
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_thread_audio_priority 57
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0011000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000001
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000110
+set gtav_ped_full_updates 12
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001011
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011111
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010101
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010010
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -246.5 -663.2 32.6 219
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive -650 -950 20 30 786468
+wait 3
+pos
+mark t_0011010
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010111
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000001
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0011001
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001100
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001111
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000010
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0011101
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010010
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000100
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001011
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011110
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000111
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -639.3 -971.4 20.8 349
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive -540 -210 37 30 786468
+wait 3
+pos
+mark t_0011000
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001011
+set gtav_thread_audio_priority 57
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000010
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_thread_audio_priority 58
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0000101
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010110
+set gtav_thread_audio_priority 58
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011111
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001100
+set gtav_thread_audio_priority 57
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0010010
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000100
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011111
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011100
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001001
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001010
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000111
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -622.9 -471.9 34.1 331
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive 250 -300 50 30 786468
+wait 3
+pos
+mark t_0000111
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000001
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010010
+set gtav_thread_audio_priority 58
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001010
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0011001
+set gtav_thread_audio_priority 58
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001100
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011111
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0010101
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011011
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001110
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010110
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000011
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -200 -542 35.1 344
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive 430 -1000 29 30 786468
+wait 3
+pos
+mark t_0011011
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010000
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001100
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000111
+set gtav_ped_full_updates 12
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0010101
+set gtav_thread_audio_priority 58
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000010
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001001
+set gtav_ped_full_updates 4
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011110
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0010101
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011110
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_thread_audio_priority 57
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0010011
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000110
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001011
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011000
+set gtav_thread_audio_priority 58
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -246.5 -663.2 32.6 219
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive -650 -950 20 30 786468
+wait 3
+pos
+mark t_0010111
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011010
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0001011
+set gtav_thread_audio_priority 57
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000110
+set gtav_ped_full_updates 12
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0011100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_thread_audio_priority 57
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011010
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0010001
+set gtav_thread_audio_priority 58
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000110
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001011
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010111
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -639.3 -971.4 20.8 349
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive -540 -210 37 30 786468
+wait 3
+pos
+mark t_0001001
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011010
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001100
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0000010
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000111
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011111
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010001
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0011001
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000011
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001110
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010111
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011010
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010100
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+tp -622.9 -471.9 34.1 331
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+autodrive 250 -300 50 30 786468
+wait 3
+pos
+mark t_0000011
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000110
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011110
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0010101
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001101
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001000
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011011
+set gtav_thread_audio_priority 58
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+pos
+repair
+mark t_0000000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011010
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0000011
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+repair
+mark t_0010110
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0001111
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0010101
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark t_0011001
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+wait 0.35
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+wait 0.8
+words 83DDDBE8
+mark turns_end
+pos
+state
+cap game
+wait 0.5
+quit

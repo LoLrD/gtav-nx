@@ -4,6 +4,8 @@
 // The method is bejeweled3-nx's (bulk localization, its docs/optimising-functions.md).
 #pragma once
 
+// Game-code idea 267 (rex/ppc/fixed_ctx.h): the files of the copies are game code: REX_EXTERN declares plain functions, x27 is the registers'.
+#define REX_GUEST_TU 1
 #include "renut_pch.h"
 
 #include "cpu/banjo_hot_guest.h"

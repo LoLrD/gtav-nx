@@ -978,7 +978,7 @@ void ff_mpv_motion(MpegEncContext *s,
                    op_pixels_func (*pix_op)[4],
                    qpel_mc_func (*qpix_op)[16])
 {
-#if !CONFIG_SMALL
+#if !CONFIG_SMALL && !RENUT_NAMED_DECODERS_ONLY  /* port 1497 */
     if (s->out_format == FMT_MPEG1)
         mpv_motion_internal(s, dest_y, dest_cb, dest_cr, dir,
                             ref_picture, pix_op, qpix_op, 1);

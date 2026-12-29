@@ -33,9 +33,7 @@ def func(*lines, decl=()):
 
 # a pch with the anchors the edits look for, in the shape of the generated one (trimmed)
 PCH_SHARED = '''#if defined(REX_INDIRECT_SHARED)
-[[gnu::noinline, gnu::used]] inline void RexSiteAnchor(PPCContext& ctx, uint8_t* base) {  // (reached by a call of address 0 only)
-  rex::runtime::ResolveIndirectFunction(0)(ctx, base);
-}
+extern "C" __attribute__((visibility("hidden"))) void RexSiteAnchor(PPCContext& ctx, uint8_t* base);
 #endif
 extern "C" __attribute__((visibility("hidden"))) uint64_t rex_targets[2048];
 [[gnu::always_inline]] static inline uint32_t rex_target_place_(uint32_t t) { return ((t >> 2) ^ (t >> 13)) & 2047u; }
@@ -344,12 +342,37 @@ class TestEdits(Fixture):
         self.tree(func('x;'))
         self.run_edits('i381')
         pch = self.read('renut_pch.h')
-        self.assertIn('gnu::aligned(4096)]] inline void RexSiteAnchor', pch)
         self.assertIn('static inline intptr_t rex_anchor_()', pch)
         self.assertNotIn('(intptr_t)&RexSiteAnchor +', pch)
         os.remove(os.path.join(self.gen, cb.STAMP))
         self.run_edits('i381')
         self.assertEqual(self.read('renut_pch.h'), pch)
+
+    def test_i381_anchor_page_inline(self):
+        """port 1041: a pch from before it has the anchor inline: the alignment goes there"""
+        self.tree(func('x;'))
+        path = os.path.join(self.gen, 'renut_pch.h')
+        text = self.read('renut_pch.h')
+        declaration = 'extern "C" __attribute__((visibility("hidden"))) void RexSiteAnchor(PPCContext& ctx, uint8_t* base);\n'
+        self.assertIn(declaration, text)
+        inline = ('[[gnu::noinline, gnu::used]] inline void RexSiteAnchor(PPCContext& ctx, uint8_t* base) {\n'
+                  '  rex::runtime::ResolveIndirectFunction(0)(ctx, base);\n}\n')
+        open(path, 'w', encoding='utf-8', newline='\n').write(text.replace(declaration, inline))
+        self.run_edits('i381')
+        pch = self.read('renut_pch.h')
+        self.assertIn('gnu::aligned(4096)]] inline void RexSiteAnchor', pch)
+        self.assertIn('static inline intptr_t rex_anchor_()', pch)
+
+    def test_i381_anchor_page_no_aligned_definition(self):
+        """port 1041: without the sdk's page-aligned definition the two-instruction form stays"""
+        self.tree(func('x;'))
+        keep = cb.sdk_anchor_on_a_page
+        cb.sdk_anchor_on_a_page = lambda: False
+        try:
+            self.run_edits('i381')
+        finally:
+            cb.sdk_anchor_on_a_page = keep
+        self.assertNotIn('rex_anchor_', self.read('renut_pch.h'))
 
     def test_i382_call_target_tail(self):
         self.tree(func('x;'))

@@ -25,7 +25,10 @@ ah = read('sdk/include/rex/audio/audio_system.h')
 check('using HookAfterFrame = void (*)(size_t client_index);' in ah and 'void SetHookAfterFrame(HookAfterFrame hook);' in ah,
       '734: HookAfterFrame declared')
 ac = read('sdk/src/audio/audio_system.cpp')
-call = ac.find('if (const HookAfterFrame hook = g_hook_after_frame.load(std::memory_order_acquire))')
+# (since port 1682 in the one line every callback reads: EveryFrame's hook_after)
+check('std::atomic<HookAfterFrame> hook_after{nullptr};' in ac and 'g_every_frame.hook_after.store(hook, std::memory_order_release);' in ac,
+      '734: the after-frame hook stored atomically, none at first')
+call = ac.find('if (const HookAfterFrame hook = g_every_frame.hook_after.load(std::memory_order_acquire))')
 check(call > 0, '734: the after-frame hook called only when set')
 check(ac.rfind('function_dispatcher_->Execute(thread->thread_state(), client_callback', 0, call) > 0 and
       ac.rfind('system::SetMutexReleasedDuringGuestWaits(nullptr);', 0, call) > 0,

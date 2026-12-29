@@ -151,6 +151,9 @@ static int init_context_defaults(AVCodecContext *s, const AVCodec *codec)
             av_opt_set_defaults(s->priv_data);
         }
     }
+#if RENUT_NAMED_DECODERS_ONLY  /* port 1923: only encoders have some */
+    av_assert0(!codec || !codec->defaults);
+#else
     if (codec && codec->defaults) {
         int ret;
         const AVCodecDefault *d = codec->defaults;
@@ -160,6 +163,7 @@ static int init_context_defaults(AVCodecContext *s, const AVCodec *codec)
             d++;
         }
     }
+#endif
     return 0;
 }
 

@@ -1,5 +1,5 @@
-# Two frozen moments of Trevor's stage four seconds apart: one picture each with the settings as they are, with
-# gtav_renut_alias_clear_handover, with every draw on the full path, and as they are again. Every state holds until its
+# Two frozen moments of Trevor's stage four seconds apart: one picture each with the settings as they are,
+# with every draw on the full path, and as they are again. Every state holds until its
 # picture is on the card. AB=gpu_pictures; clip_exact.py on the run's capturas with --skip 60 550 250 680 (the radar)
 20 settle 20
 killscript flow_controller
@@ -45,22 +45,14 @@ pause 1
 wait 1
 wait 2
 mark fight
-set gtav_renut_alias_clear_handover false
 set gtav_renut_full_draws false
 wait 0.4
 clip fight_off1 1
 wait_clips
-set gtav_renut_alias_clear_handover true
-set gtav_renut_full_draws false
-wait 0.4
-clip fight_onalias 1
-wait_clips
-set gtav_renut_alias_clear_handover false
 set gtav_renut_full_draws true
 wait 0.4
 clip fight_onfull 1
 wait_clips
-set gtav_renut_alias_clear_handover false
 set gtav_renut_full_draws false
 wait 0.4
 clip fight_off2 1
@@ -74,22 +66,14 @@ wait 1
 pause 1
 wait 2.5
 mark later
-set gtav_renut_alias_clear_handover false
 set gtav_renut_full_draws false
 wait 0.4
 clip later_off1 1
 wait_clips
-set gtav_renut_alias_clear_handover true
-set gtav_renut_full_draws false
-wait 0.4
-clip later_onalias 1
-wait_clips
-set gtav_renut_alias_clear_handover false
 set gtav_renut_full_draws true
 wait 0.4
 clip later_onfull 1
 wait_clips
-set gtav_renut_alias_clear_handover false
 set gtav_renut_full_draws false
 wait 0.4
 clip later_off2 1

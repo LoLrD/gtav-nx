@@ -1,0 +1,801 @@
+# One run for every version to compare, from 0.3.0 on, with commands alone, no mods: a calm square, the fast ride of ride.txt, a fight on
+# the pier with the game's own police and rockets that blow up at the same places by the clock, and the train cut scene of the prologue.
+# About 9 minutes, quits itself. Made and read by tools/mac/versions.py. Run with AB=nro_pair, the versions by turns, each at least twice
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+wait 1
+invincible 1
+tp 229.5 -980.5 29.5 352
+cam 0 0
+settle 25
+cap 0
+wait 5
+mark square
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+mark square_end
+cap game
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark ride_coast
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+autodrive -2600 -150 20 38 786468
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+mark ride_coast_end
+leave
+wait 1
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark ride_centre
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+pos
+mark ride_centre_end
+leave
+wait 1
+tp -1670.7 -1125.0 13.0 315
+cam 155 0
+settle 25
+weapon
+cam 155 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+mark fight
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+mark fight_end
+native 82ce8998 0 0 0
+native 82ce89b8 0 0
+ipl plg_01 prologue01 prologue01_lod prologue01c prologue01c_lod prologue01d prologue01d_lod prologue01e
+ipl prologue01e_lod prologue01f prologue01f_lod prologue01g prologue01h prologue01h_lod prologue01i prologue01i_lod
+ipl prologue01j prologue01j_lod prologue01k prologue01k_lod prologue01z prologue01z_lod plg_02 prologue02
+ipl prologue02_lod plg_03 prologue03 prologue03_lod prologue03b prologue03b_lod prologue03_grv_dug prologue03_grv_dug_lod
+ipl prologue_grv_torch plg_04 prologue04 prologue04_lod prologue04b prologue04b_lod prologue04_cover des_protree_end
+ipl des_protree_start des_protree_start_lod plg_05 prologue05 prologue05_lod prologue05b prologue05b_lod plg_06
+ipl prologue06 prologue06_lod prologue06b prologue06b_lod prologue06_int prologue06_int_lod prologue06_pannel prologue06_pannel_lod
+ipl prologue_m2_door prologue_m2_door_lod plg_occl_00 prologue_occl plg_rd prologuerd prologuerdb prologuerd_lod
+weather SNOWLIGHT
+time 10
+tp 3360.19 -4849.67 111.8
+wait 3
+settle 30
+killscript prologue1
+global 81551 9
+global 81553 5
+global 76615 1
+mission prologue1
+wait 9.8
+mark film
+global 81546 6
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+global 81546 6
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+global 81546 6
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+global 81546 6
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+global 81546 6
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+global 81546 6
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+global 81546 6
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+global 81546 6
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+mark film_end
+state
+quit

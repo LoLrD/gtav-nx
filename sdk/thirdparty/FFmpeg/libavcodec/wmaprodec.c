@@ -87,6 +87,7 @@
  */
 
 #include <inttypes.h>
+#include <stddef.h>
 
 #include "libavutil/ffmath.h"
 #include "libavutil/float_dsp.h"
@@ -102,8 +103,8 @@
 #include "wmaprodata.h"
 #include "sinewin.h"
 #include "wma.h"
-#include "wma_common.h"
 #include "xmaframes.h"
+#include "wma_common.h"
 
 /** current decoder limitations */
 #define WMAPRO_MAX_CHANNELS    8                             ///< max number of handled channels
@@ -139,6 +140,14 @@ static VLC              vec2_vlc;         ///< 2 coefficients per symbol
 static VLC              vec1_vlc;         ///< 1 coefficient per symbol
 static VLC              coef_vlc[2];      ///< coefficient run length vlc codes
 static float            sin64[33];        ///< sine table for decorrelation
+
+#if !defined(RENUT_XMA_PLAIN)
+/* Port 1685 (host code round 2, 2026-12-27): all that a run-level code of up to VLCBITS bits says, for every value of the next VLCBITS bits: its
+ * length in bits 0 to 7, the run in bits 8 to 15, the level's float (its lower 16 bits are 0) with the sign of a 0 bit in bits 16 to 31.
+ * 0: a longer code, the end of the block, an escape, or a code that does not fit here. One load a coefficient; it was the code's entry, then the
+ * run's table and the level's. */
+static uint32_t         coef_look[2][1 << VLCBITS];
+#endif
 
 /**
  * @brief frame specific decoder context for a single channel
@@ -182,6 +191,7 @@ typedef struct WMAProChannelGrp {
 typedef struct WMAProDecodeCtx {
     /* generic decoder variables */
     AVCodecContext*  avctx;                         ///< codec context for av_log
+    XmaFrameTaker*   taker;                         ///< port 1687: reads the frame's samples where they are (during a decode; else NULL)
     AVFloatDSPContext *fdsp;
     uint8_t          frame_data[MAX_FRAMESIZE +
                       AV_INPUT_BUFFER_PADDING_SIZE];///< compressed frame data
@@ -360,6 +370,20 @@ static av_cold void init_quant_table(void)
     wmapro_quant_table_ok = ok;
 }
 
+#if !defined(RENUT_XMA_PLAIN)
+static av_cold void init_coef_look(uint32_t *look, const VLC *vlc, const uint16_t *run, const float *level)
+{
+    int i;
+    for (i = 0; i < 1 << VLCBITS; i++) {
+        const int code = vlc->table[i][0], bits = vlc->table[i][1];
+        uint32_t f = 0;
+        if (bits > 0 && code > 1)
+            memcpy(&f, &level[code], sizeof(f));
+        look[i] = f && !(f & 0xFFFF) && run[code] < 256 ? (f ^ 0x80000000u) | run[code] << 8 | bits : 0;
+    }
+}
+#endif
+
 static AVOnce init_static_once = AV_ONCE_INIT;
 static av_cold void init_static_vlcs(void)
 {
@@ -392,6 +416,10 @@ static av_cold void init_static_vlcs(void)
     INIT_VLC_STATIC(&vec1_vlc, VLCBITS, HUFF_VEC1_SIZE,
                     vec1_huffbits, 1, 1,
                     vec1_huffcodes, 2, 2, 562);
+#if !defined(RENUT_XMA_PLAIN)
+    init_coef_look(coef_look[0], &coef_vlc[0], coef0_run, coef0_level);  /* port 1685 */
+    init_coef_look(coef_look[1], &coef_vlc[1], coef1_run, coef1_level);
+#endif
 }
 
 static av_cold int decode_init(WMAProDecodeCtx *s, AVCodecContext *avctx, int num_stream)
@@ -957,6 +985,199 @@ static int decode_channel_transform(WMAProDecodeCtx* s)
     return 0;
 }
 
+/* Port 1685 (host code round 2, 2026-12-27): the coefficients' codes, about half of an XMA frame's time. get_vlc2 and get_bits1 each load the
+ * reader's position, four bytes of the frame, and store the position again, limited to the frame's end: twice for every coefficient. Here
+ * eight bytes are loaded for a whole vector of four coefficients, or for two run-level codes, and the position lives in a register. Only while
+ * eight whole bytes are left: the end of the frame and every escape code go through FFmpeg's own reader, so that a damaged frame reads what it
+ * read. The signs are taken without a branch (they are as likely one as the other). The same bits, the same coefficients:
+ * tools/tests/xma_coeffs_test.py decodes with both. RENUT_XMA_PLAIN: as FFmpeg has it. */
+#if !defined(RENUT_XMA_PLAIN)
+#if defined(__GNUC__) || defined(__clang__)
+#define XMA_RARELY(x) __builtin_expect(!!(x), 0)
+#else
+#define XMA_RARELY(x) (x)
+#endif
+
+/** A code at the top of the window (as get_vlc2 with VLCBITS and three lookups); its bits leave the window and are added to *used. */
+static av_always_inline int window_vlc(uint64_t *window, int *used, VLC_TYPE (*table)[2])
+{
+    const VLC_TYPE *e = table[*window >> (64 - VLCBITS)];
+    int bits = VLCBITS;
+
+    while (XMA_RARELY(e[1] < 0)) {
+        const int more = -e[1];
+        *window <<= bits;
+        *used   += bits;
+        e        = table[(int)(*window >> (64 - more)) + e[0]];
+        bits     = more;
+    }
+    *window <<= e[1];
+    *used   += e[1];
+    return e[0];
+}
+
+/** The vector coded coefficients, from *coeff on: until the end of the vectors, a vector with an escape, or fewer than 64 bits. */
+static av_always_inline void window_vectors(WMAProDecodeCtx *s, WMAProChannelCtx *ci, const uint32_t *fval_tab,
+                                            int *coeff, int *zeros, int *run_level)
+{
+    const uint8_t *const buffer = s->gb.buffer;
+    const int last = s->gb.size_in_bits - 64, limit = s->subframe_len >> 8, end = ci->num_vec_coeffs - 3;
+    const int until_end = s->transmit_num_vec_coeffs;
+    uint32_t *out = (uint32_t *)ci->coeffs + *coeff;
+    uint32_t *const out_end = (uint32_t *)ci->coeffs + end;
+    int index = get_bits_count(&s->gb), num_zeros = *zeros, rl_mode = *run_level;
+
+    while (index <= last && out < out_end && (until_end || !rl_mode)) {
+        uint64_t window = AV_RB64(buffer + (index >> 3)) << (index & 7);
+        int used = 0, i;
+        unsigned int idx = window_vlc(&window, &used, vec4_vlc.table);
+        uint32_t four;
+
+        if (!XMA_RARELY(idx >= HUFF_VEC4_SIZE - 1)) {
+            four = symbol_to_vec4[idx];
+        } else {
+            const unsigned int a = window_vlc(&window, &used, vec2_vlc.table), b = window_vlc(&window, &used, vec2_vlc.table);
+            if (idx != HUFF_VEC4_SIZE - 1 || a >= HUFF_VEC2_SIZE - 1 || b >= HUFF_VEC2_SIZE - 1)
+                break;
+            four = symbol_to_vec2[a] << 8 | symbol_to_vec2[b];
+        }
+        for (i = 0; i < 4; i++) {
+            const uint32_t value = four >> 12 & 15, some = value != 0;
+            four  <<= 4;
+            out[i]  = fval_tab[value] ^ (((uint32_t)(~window >> 63) & some) << 31);
+            window <<= some;
+            used     += some;
+            num_zeros = some ? 0 : num_zeros + 1;
+            rl_mode  |= num_zeros > limit;
+        }
+        out   += 4;
+        index += used;
+    }
+    *coeff     = out - (uint32_t *)ci->coeffs;
+    *zeros     = num_zeros;
+    *run_level = rl_mode;
+    skip_bits_long(&s->gb, index - get_bits_count(&s->gb));
+}
+
+/** One run-level code with an escape, by FFmpeg's reader; returns its place, or < 0. */
+static av_noinline int run_level_escape(WMAProDecodeCtx *s, VLC *vlc, float *coeffs, int offset, unsigned int mask)
+{
+    GetBitContext *const gb = &s->gb;
+    int level, sign;
+
+    get_vlc2(gb, vlc->table, VLCBITS, VLCMAX);
+    level = ff_wma_get_large_val(gb);
+    if (get_bits1(gb)) {
+        if (get_bits1(gb)) {
+            if (get_bits1(gb)) {
+                av_log(s->avctx, AV_LOG_ERROR, "broken escape sequence\n");
+                return -1;
+            } else
+                offset += get_bits(gb, s->esc_len) + 4;
+        } else
+            offset += get_bits(gb, 2) + 1;
+    }
+    sign = get_bits1(gb) - 1;
+    coeffs[offset & mask] = (level ^ sign) - sign;
+    return offset;
+}
+
+/** ff_wma_run_level_decode (version 1): five codes to a window as long as coef_look answers (9 bits and a sign each at most), others alone */
+static int window_run_level(WMAProDecodeCtx *s, WMAProChannelCtx *ci, VLC *vlc, const float *level, const uint16_t *run, int offset)
+{
+    GetBitContext *const gb = &s->gb;
+    const uint8_t *const buffer = gb->buffer;
+    const uint32_t *const ilvl = (const uint32_t *)level;
+    const uint32_t *const look = coef_look[vlc != &coef_vlc[0]];
+    uint32_t *const out = (uint32_t *)ci->coeffs;
+    const int last = gb->size_in_bits - 64, num = s->subframe_len;
+    const unsigned int mask = num - 1;
+    int index = get_bits_count(gb);
+
+    while (index <= last && offset < num) {
+        uint64_t window = AV_RB64(buffer + (index >> 3)) << (index & 7);
+        int left = 5, code, used;
+        do {
+            const uint32_t e = look[window >> (64 - VLCBITS)];
+            if (XMA_RARELY(!e))
+                break;
+            window           <<= e & 0xFF;
+            index             += (e & 0xFF) + 1;
+            offset            += e >> 8 & 0xFF;
+            out[offset & mask] = (e & 0xFFFF0000u) ^ ((uint32_t)(window >> 32) & 0x80000000u);
+            window           <<= 1;
+            offset++;
+        } while (--left && offset < num);
+        if (!left || offset >= num)
+            continue;
+
+        /* the next code is longer than nine bits or a special one: with a window of its own */
+        if (left < 5) {
+            if (index > last)
+                break;
+            window = AV_RB64(buffer + (index >> 3)) << (index & 7);
+        }
+        used = 0;
+        code = window_vlc(&window, &used, vlc->table);
+        if (XMA_RARELY(code <= 1)) {
+            int escaped;
+            if (code == 1) {  /* EOB */
+                skip_bits_long(gb, index + used - get_bits_count(gb));
+                return 0;
+            }
+            skip_bits_long(gb, index - get_bits_count(gb));
+            escaped = run_level_escape(s, vlc, ci->coeffs, offset, mask);
+            if (escaped < 0)
+                return -1;
+            offset = escaped + 1;
+            index  = get_bits_count(gb);
+            continue;
+        }
+        offset            += run[code];
+        out[offset & mask] = ilvl[code] ^ ((uint32_t)(~window >> 63) << 31);
+        index             += used + 1;
+        offset++;
+    }
+    skip_bits_long(gb, index - get_bits_count(gb));
+    return ff_wma_run_level_decode(s->avctx, gb, vlc, level, run, 1, ci->coeffs, offset, num, num, s->esc_len, 0);
+}
+
+/** Inverse quantization and rescaling of a channel's bands (28 of them, most of 4 to 16 coefficients; all a multiple of 4), in decode_subframe's
+ * place for it: no call through a pointer for every band, and the quantiser's table asked for once. */
+#if defined(__GNUC__) || defined(__clang__)
+typedef float XmaFour __attribute__((vector_size(16), aligned(4)));
+#endif
+static av_always_inline void scale_bands(const WMAProDecodeCtx *s, const WMAProChannelCtx *ci, float *av_restrict to)
+{
+    const float *av_restrict from = ci->coeffs;
+    const int step = ci->scale_factor_step, base = ci->quant_step - ci->max_scale_factor * step;
+    const unsigned int in_table = wmapro_quant_table_ok ? WMAPRO_QUANT_MAX - WMAPRO_QUANT_MIN + 1 : 0;
+    const int *sf = ci->scale_factors, *const sf_end = sf + s->num_bands;
+    const int16_t *end = s->cur_sfb_offsets;
+    ptrdiff_t stop = *end;
+
+    do {
+        const int exp = base + *sf++ * step;
+        const float quant = !XMA_RARELY((unsigned int)exp - WMAPRO_QUANT_MIN >= in_table) ? wmapro_quant_table[exp - WMAPRO_QUANT_MIN]
+                                                                                          : wmapro_quant_formula(exp);
+#if defined(__GNUC__) || defined(__clang__)
+        const XmaFour by = {quant, quant, quant, quant};
+#endif
+        ptrdiff_t i = stop;
+        stop = *++end;
+        do {
+#if defined(__GNUC__) || defined(__clang__)
+            *(XmaFour *)(to + i) = *(const XmaFour *)(from + i) * by;
+#else
+            int k;
+            for (k = 0; k < 4; k++)
+                to[i + k] = from[i + k] * quant;
+#endif
+        } while ((i += 4) < stop);
+    } while (sf < sf_end);
+}
+#endif
+
 /**
  *@brief Extract the coefficients from the bitstream.
  *@param s codec context
@@ -1004,6 +1225,11 @@ static int decode_coeffs(WMAProDecodeCtx *s, int c)
         int i;
         unsigned int idx;
 
+#if !defined(RENUT_XMA_PLAIN)
+        window_vectors(s, ci, fval_tab, &cur_coeff, &num_zeros, &rl_mode);  /* port 1685 */
+        if ((!s->transmit_num_vec_coeffs && rl_mode) || cur_coeff + 3 >= ci->num_vec_coeffs)
+            break;
+#endif
         idx = get_vlc2(&s->gb, vec4_vlc.table, VLCBITS, VEC4MAXDEPTH);
 
         if (idx == HUFF_VEC4_SIZE - 1) {
@@ -1051,10 +1277,14 @@ static int decode_coeffs(WMAProDecodeCtx *s, int c)
     if (cur_coeff < s->subframe_len) {
         memset(&ci->coeffs[cur_coeff], 0,
                sizeof(*ci->coeffs) * (s->subframe_len - cur_coeff));
+#if !defined(RENUT_XMA_PLAIN)
+        if (window_run_level(s, ci, vlc, level, run, cur_coeff))  /* port 1685 */
+#else
         if (ff_wma_run_level_decode(s->avctx, &s->gb, vlc,
                                     level, run, 1, ci->coeffs,
                                     cur_coeff, s->subframe_len,
                                     s->subframe_len, s->esc_len, 0))
+#endif
             return AVERROR_INVALIDDATA;
     }
 
@@ -1089,6 +1319,13 @@ static int decode_scale_factors(WMAProDecodeCtx* s)
         if (s->channel[c].reuse_sf) {
             const int8_t* sf_offsets = s->sf_offsets[s->table_idx][s->channel[c].table_idx];
             int b;
+#if !defined(RENUT_XMA_PLAIN)
+            /* Port 1685: blocks of one size have the same bands (sf_offsets[i][i][b] is b: the middle of a band lies in that band) */
+            if (s->channel[c].table_idx == s->table_idx)
+                memcpy(s->channel[c].scale_factors, s->channel[c].saved_scale_factors[s->channel[c].scale_factor_idx],
+                       s->num_bands * sizeof(*s->channel[c].scale_factors));
+            else
+#endif
             for (b = 0; b < s->num_bands; b++)
                 s->channel[c].scale_factors[b] =
                     s->channel[c].saved_scale_factors[s->channel[c].scale_factor_idx][*sf_offsets++];
@@ -1172,6 +1409,35 @@ static void inverse_channel_transform(WMAProDecodeCtx *s)
             const int8_t* tb = s->chgroup[i].transform_band;
             int16_t* sfb;
 
+#if !defined(RENUT_XMA_PLAIN)
+            /* Port 1685: a stereo stream's (the matrix is 1, -1, 1, 1: decode_channel_transform), the bands of one kind that lie side by
+             * side in one loop, four samples at a time, where each sample went through the general loops below. The sums are theirs: they
+             * start at 0, so that a -0 becomes a 0. */
+            if (s->nb_channels == 2 && num_channels == 2) {
+                float *av_restrict a = ch_data[0], *av_restrict b = ch_data[1];
+                int band = 0;
+                while (band < s->num_bands) {
+                    const int coupled = tb[band] == 1;
+                    int y = s->cur_sfb_offsets[band], end;
+                    while (++band < s->num_bands && (tb[band] == 1) == coupled) {
+                    }
+                    end = FFMIN(s->cur_sfb_offsets[band], s->subframe_len);
+                    if (coupled) {
+                        for (; y < end; y++) {
+                            const float first = a[y] + 0.0f, second = b[y];
+                            a[y] = first - second;
+                            b[y] = first + second;
+                        }
+                    } else {
+                        for (; y < end; y++) {
+                            a[y] *= 181.0f / 128;
+                            b[y] *= 181.0f / 128;
+                        }
+                    }
+                }
+                continue;
+            }
+#endif
             /** multichannel decorrelation */
             for (sfb = s->cur_sfb_offsets;
                  sfb < s->cur_sfb_offsets + s->num_bands; sfb++) {
@@ -1437,14 +1703,19 @@ static int decode_subframe(WMAProDecodeCtx *s)
         inverse_channel_transform(s);
         for (i = 0; i < s->channels_for_cur_subframe; i++) {
             int c = s->channel_indexes_for_cur_subframe[i];
+#if defined(RENUT_XMA_PLAIN)
             const int* sf = s->channel[c].scale_factors;
             int b;
+#endif
 
             if (c == s->lfe_channel)
                 memset(&s->tmp[cur_subwoofer_cutoff], 0, sizeof(*s->tmp) *
                        (subframe_len - cur_subwoofer_cutoff));
 
             /** inverse quantization and rescaling */
+#if !defined(RENUT_XMA_PLAIN)
+            scale_bands(s, &s->channel[c], s->tmp);  /* port 1685 */
+#else
             for (b = 0; b < s->num_bands; b++) {
                 const int end = FFMIN(s->cur_sfb_offsets[b+1], s->subframe_len);
                 const int exp = s->channel[c].quant_step -
@@ -1456,6 +1727,7 @@ static int decode_subframe(WMAProDecodeCtx *s)
                                            s->channel[c].coeffs + start,
                                            quant, end - start);
             }
+#endif
 
             /** apply imdct (imdct_half == DCTIV with reverse) */
             mdct->imdct_half(mdct, s->channel[c].coeffs, s->tmp);
@@ -1556,6 +1828,11 @@ static int decode_frame(WMAProDecodeCtx *s, AVFrame *frame, int *got_frame_ptr)
     }
 
     /** copy samples to the output buffer */
+    if (s->taker) {  /* port 1687: its caller reads them here */
+        const uint8_t *samples[2] = {(const uint8_t *)s->channel[0].out, (const uint8_t *)s->channel[1].out};
+        if (!s->skip_frame)
+            s->taker->take(s->taker, samples);
+    } else
     for (i = 0; i < s->nb_channels; i++)
         memcpy(frame->extended_data[i], s->channel[i].out,
                s->samples_per_frame * sizeof(*s->channel[i].out));
@@ -2091,6 +2368,57 @@ static av_cold int xmaframes_decode_end(AVCodecContext* avctx)
     return 0;
 }
 
+/* Port 1217 (fh1-nx, KazekiKitten, 2026-12-26: its xmaframes_flush): the state a freshly opened decoder of the same rate
+ * and channels has (avcodec_flush_buffers), so the next sound can take this one instead of a new one. Before there was no
+ * flush at all, and every new sound opened a decoder (460 KB zeroed, its tables made). Everything decode_init does not
+ * set is zero in a fresh one: the members from pgb to chgroup (the packet's, the frame's and the subframe's state;
+ * nb_channels among them is decode_init's), the channels' state and the samples kept for the next frame, and, which the
+ * peer left, the compressed frame's buffer and the IMDCT's (a damaged frame can read past its own bits). A frame of
+ * samples_per_frame uses 1.5 of 'out'. */
+static void xmaframes_flush(AVCodecContext *avctx)
+{
+    WMAProDecodeCtx *s = avctx->priv_data;
+    const int8_t nb_channels = s->nb_channels;
+    int i;
+
+    memset(s->frame_data, 0, sizeof(s->frame_data));
+    init_put_bits(&s->pb, s->frame_data, MAX_FRAMESIZE);
+    memset(s->tmp, 0, s->samples_per_frame * sizeof(*s->tmp));
+    memset(&s->pgb, 0, offsetof(WMAProDecodeCtx, channel) - offsetof(WMAProDecodeCtx, pgb));
+    s->nb_channels = nb_channels;
+    s->packet_loss = 1;
+
+    for (i = 0; i < s->nb_channels; i++) {
+        memset(&s->channel[i], 0, offsetof(WMAProChannelCtx, out) +
+               (s->samples_per_frame + s->samples_per_frame / 2) * sizeof(*s->channel[i].out));
+        s->channel[i].prev_block_len = s->samples_per_frame;
+    }
+}
+
+/* Port 1687: the taker of a frame that came with one and fits this decoder. Every frame was copied to its caller's memory, 4 KB of stereo, to be
+ * read from there once and made 16 bits. */
+static XmaFrameTaker *xmaframes_taker(const WMAProDecodeCtx *s, const AVFrame *frame)
+{
+    return frame->opaque && !frame->data[0] && !frame->buf[0] && frame->format == AV_SAMPLE_FMT_FLTP && frame->channels == s->nb_channels &&
+           frame->nb_samples == s->samples_per_frame && s->nb_channels <= 2 ? frame->opaque : NULL;
+}
+
+/* Port 1218 (fh1-nx, KazekiKitten, 2026-12-26: its xma_direct_decode, in another form): a frame that comes with memory of
+ * its caller's (samples, format and channels as this decoder's, no buffer reference) is decoded into it, no buffer is
+ * taken from FFmpeg's pool. avcodec_receive_frame never gives such a frame (it empties the frame first). */
+static int xmaframes_callers_buffer(const WMAProDecodeCtx *s, const AVFrame *frame)
+{
+    int i;
+
+    if (!frame->data[0] || frame->buf[0] || frame->extended_data != frame->data ||
+        frame->format != AV_SAMPLE_FMT_FLTP || frame->channels != s->nb_channels ||
+        frame->nb_samples != s->samples_per_frame || s->nb_channels > AV_NUM_DATA_POINTERS)
+        return 0;
+    for (i = 1; i < s->nb_channels; i++)
+        if (!frame->data[i])
+            return 0;
+    return 1;
+}
 
 static int xmaframes_read_frame(AVCodecContext *avctx, const uint8_t *data, int size)
 {
@@ -2150,13 +2478,19 @@ static int xmaframes_decode_packet(AVCodecContext *avctx, void *data,
         return ret;
 
     /** get output buffer */
+    s->taker = xmaframes_taker(s, frame);  /* port 1687 */
+    if (!s->taker && !xmaframes_callers_buffer(s, frame)) {  /* port 1218 */
+    if (frame->data[0])
+        av_frame_unref(frame);  /* memory that does not fit this decoder: left alone, a buffer of FFmpeg's instead */
     frame->nb_samples = s->samples_per_frame;
     if ((ret = ff_get_buffer(avctx, frame, 0)) < 0) {
         s->packet_loss = 1;
         return 0;
     }
+    }
 
     decode_frame(s, data, got_frame_ptr);
+    s->taker = NULL;
 
     return avpkt->size;
 }
@@ -2211,10 +2545,10 @@ static void xmaframes_store_state(const WMAProDecodeCtx *s, FFXmaFramesState *st
 }
 
 int ff_xmaframes_decode(AVCodecContext *avctx, FFXmaFramesState *state,
-                        const uint8_t *data, int size, float *const *planes)
+                        const uint8_t *data, int size, XmaFrameTaker *taker)
 {
     WMAProDecodeCtx *s = avctx->priv_data;
-    AVFrame frame = { .extended_data = (uint8_t **)planes };
+    AVFrame frame = { 0 };
     int got_frame = 0;
     int ret;
 
@@ -2222,7 +2556,9 @@ int ff_xmaframes_decode(AVCodecContext *avctx, FFXmaFramesState *state,
         return ret;
 
     xmaframes_load_state(s, state);
+    s->taker = taker;
     decode_frame(s, &frame, &got_frame);
+    s->taker = NULL;
     xmaframes_store_state(s, state);
 
     return got_frame;
@@ -2287,6 +2623,7 @@ AVCodec ff_xmaframes_decoder = {
     .init           = xmaframes_decode_init,
     .close          = xmaframes_decode_end,
     .decode         = xmaframes_decode_packet,
+    .flush          = xmaframes_flush,  /* port 1217 */
     .capabilities   = AV_CODEC_CAP_DR1,
     .caps_internal  = FF_CODEC_CAP_INIT_CLEANUP,
     .sample_fmts    = (const enum AVSampleFormat[]) { AV_SAMPLE_FMT_FLTP,

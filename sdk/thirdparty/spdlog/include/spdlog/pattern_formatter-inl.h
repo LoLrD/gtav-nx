@@ -1019,6 +1019,10 @@ SPDLOG_INLINE std::tm pattern_formatter::get_time_(const details::log_msg &msg) 
     return details::os::gmtime(log_clock::to_time_t(msg.time));
 }
 
+// Renut, port 1496 (host code round, 2026-12-27): RENUT_SPDLOG_USED_FLAGS_ONLY (the Switch build, sdk/thirdparty/CMakeLists.txt)
+// leaves out the flags no pattern of the SDK's holds (rex/logging/types.h, core/logging.cpp, and spdlog's own "%+"), and the
+// copy of every flag with padding: a pattern is never read from a file or a key. A left-out flag is written as it stands
+// ("%f"), as an unknown one. tools/tests/log_pattern_flags_test.py looks through the patterns.
 template <typename Padder>
 SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_info padding) {
     // process custom flags
@@ -1045,10 +1049,12 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
             formatters_.push_back(details::make_unique<details::level_formatter<Padder>>(padding));
             break;
 
+#ifndef RENUT_SPDLOG_USED_FLAGS_ONLY
         case 'L':  // short level
             formatters_.push_back(
                 details::make_unique<details::short_level_formatter<Padder>>(padding));
             break;
+#endif
 
         case ('t'):  // thread id
             formatters_.push_back(details::make_unique<details::t_formatter<Padder>>(padding));
@@ -1058,6 +1064,7 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
             formatters_.push_back(details::make_unique<details::v_formatter<Padder>>(padding));
             break;
 
+#ifndef RENUT_SPDLOG_USED_FLAGS_ONLY
         case ('a'):  // weekday
             formatters_.push_back(details::make_unique<details::a_formatter<Padder>>(padding));
             need_localtime_ = true;
@@ -1088,17 +1095,20 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
             formatters_.push_back(details::make_unique<details::C_formatter<Padder>>(padding));
             need_localtime_ = true;
             break;
+#endif
 
         case ('Y'):  // year 4 digits
             formatters_.push_back(details::make_unique<details::Y_formatter<Padder>>(padding));
             need_localtime_ = true;
             break;
 
+#ifndef RENUT_SPDLOG_USED_FLAGS_ONLY
         case ('D'):
         case ('x'):  // datetime MM/DD/YY
             formatters_.push_back(details::make_unique<details::D_formatter<Padder>>(padding));
             need_localtime_ = true;
             break;
+#endif
 
         case ('m'):  // month 1-12
             formatters_.push_back(details::make_unique<details::m_formatter<Padder>>(padding));
@@ -1115,10 +1125,12 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
             need_localtime_ = true;
             break;
 
+#ifndef RENUT_SPDLOG_USED_FLAGS_ONLY
         case ('I'):  // hours 12
             formatters_.push_back(details::make_unique<details::I_formatter<Padder>>(padding));
             need_localtime_ = true;
             break;
+#endif
 
         case ('M'):  // minutes
             formatters_.push_back(details::make_unique<details::M_formatter<Padder>>(padding));
@@ -1134,6 +1146,7 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
             formatters_.push_back(details::make_unique<details::e_formatter<Padder>>(padding));
             break;
 
+#ifndef RENUT_SPDLOG_USED_FLAGS_ONLY
         case ('f'):  // microseconds
             formatters_.push_back(details::make_unique<details::f_formatter<Padder>>(padding));
             break;
@@ -1174,6 +1187,7 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
         case ('P'):  // pid
             formatters_.push_back(details::make_unique<details::pid_formatter<Padder>>(padding));
             break;
+#endif
 
         case ('^'):  // color range start
             formatters_.push_back(details::make_unique<details::color_start_formatter>(padding));
@@ -1183,6 +1197,7 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
             formatters_.push_back(details::make_unique<details::color_stop_formatter>(padding));
             break;
 
+#ifndef RENUT_SPDLOG_USED_FLAGS_ONLY
         case ('@'):  // source location (filename:filenumber)
             formatters_.push_back(
                 details::make_unique<details::source_location_formatter<Padder>>(padding));
@@ -1207,11 +1222,13 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
             formatters_.push_back(
                 details::make_unique<details::source_funcname_formatter<Padder>>(padding));
             break;
+#endif
 
         case ('%'):  // % char
             formatters_.push_back(details::make_unique<details::ch_formatter>('%'));
             break;
 
+#ifndef RENUT_SPDLOG_USED_FLAGS_ONLY
         case ('u'):  // elapsed time since last log message in nanos
             formatters_.push_back(
                 details::make_unique<details::elapsed_formatter<Padder, std::chrono::nanoseconds>>(
@@ -1241,6 +1258,7 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
             formatters_.push_back(details::make_unique<details::mdc_formatter<Padder>>(padding));
             break;
 #endif
+#endif
 
         default:  // Unknown flag appears as is
             auto unknown_flag = details::make_unique<details::aggregate_formatter>();
@@ -1250,6 +1268,7 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
                 unknown_flag->add_ch(flag);
                 formatters_.push_back((std::move(unknown_flag)));
             }
+#ifndef RENUT_SPDLOG_USED_FLAGS_ONLY
             // fix issue #1617 (prev char was '!' and should have been treated as funcname flag
             // instead of truncating flag) spdlog::set_pattern("[%10!] %v") => "[      main] some
             // message" spdlog::set_pattern("[%3!!] %v") => "[mai] some message"
@@ -1260,6 +1279,7 @@ SPDLOG_INLINE void pattern_formatter::handle_flag_(char flag, details::padding_i
                 unknown_flag->add_ch(flag);
                 formatters_.push_back((std::move(unknown_flag)));
             }
+#endif
 
             break;
     }
@@ -1327,11 +1347,15 @@ SPDLOG_INLINE void pattern_formatter::compile_pattern_(const std::string &patter
             auto padding = handle_padspec_(++it, end);
 
             if (it != end) {
+#ifdef RENUT_SPDLOG_USED_FLAGS_ONLY
+                handle_flag_<details::null_scoped_padder>(*it, details::padding_info{});
+#else
                 if (padding.enabled()) {
                     handle_flag_<details::scoped_padder>(*it, padding);
                 } else {
                     handle_flag_<details::null_scoped_padder>(*it, padding);
                 }
+#endif
             } else {
                 break;
             }

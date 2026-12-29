@@ -28,14 +28,18 @@ masks.
 """
 import argparse
 import collections
+import functools
+import gc
+import glob
+import hashlib
 import inspect
 import json
 import os
 import re
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import codegen_memo  # noqa: E402
 import file_pool  # noqa: E402
 import leaf_dead_stores as lds  # noqa: E402
 
@@ -178,6 +182,48 @@ def context_import(name):
         return False
     return bool(CONTEXT_IMPORT.search(bare))
 _import_use = None
+
+
+# What an import may take when tools/import_reads.py does not know it (DbgPrint): no import of the table reads a float or
+# a vector register, and a variable argument list goes through the general ones.
+GENERAL_ARGUMENTS = sum(1 << n for n in range(3, 11))
+
+
+def taken_arguments(roots, parsed, leftovers):
+    """{function: the argument registers it takes from its caller} of the functions `roots` and what they call directly:
+    those that its own instructions, an import it calls or a function it calls directly may read before anything wrote
+    them. A call through a pointer adds nothing (the 'entry' table lets one read what any function a pointer can reach
+    reads). parsed: {function: nodes}; leftovers: per node what some call left garbage in."""
+    out, calls, callers = {}, {}, collections.defaultdict(set)
+    todo = [a for a in roots if a in parsed]
+    while todo:
+        addr = todo.pop()
+        if addr in out:
+            continue
+        out[addr], calls[addr] = 0, []
+        for node, state, g in zip(parsed[addr], lds_forward(parsed[addr]), leftovers[addr]):
+            given = state & ~g & ARGUMENTS
+            out[addr] |= node.use & ~conventional(node) & state & ARGUMENTS
+            if node.hook and not node.indirect:
+                out[addr] |= conventional(node) & given & GENERAL_ARGUMENTS
+            for callee, known in ((node.call,) if node.call else ()) + tuple(node.extra):
+                own, originals = (0, (callee,)) if known else hook_known().get(callee, (0, (callee,)))
+                out[addr] |= own & given
+                for c in originals:
+                    if c in parsed:
+                        calls[addr].append((c, given))
+                        callers[c].add(addr)
+                        todo.append(c)
+    work = set(out)
+    while work:
+        addr = work.pop()
+        new = out[addr]
+        for callee, given in calls[addr]:
+            new |= out[callee] & given
+        if new != out[addr]:
+            out[addr] = new
+            work |= callers[addr]
+    return out
 
 
 def import_mask(regs):
@@ -410,12 +456,25 @@ VLOAD_FULL = {'lvx', 'lvx128', 'lvxl', 'lvxl128', 'lvsl', 'lvsl128', 'lvsr', 'lv
 VPURE_MORE = frozenset('''vslh vadduhm vsrah vsubshs vspltish vmrghw vsubuhm vupkhsh vmaxsh vmrglw vupklsh vctsxs
 vcmpgtuh vminsh vaddsws vupkhsb vaddubm vpkswss vcmpgtsh vsraw vcmpgtsw vupklsb vsrw vaddsbs vcmpequh vpkshss vrlh vavguh
 vminsw vsrh vpkswus vcmpgtub vaddubs vavgsw vupkd3d128 vavgsh vsububm vcmpequb'''.split())
+# Port 1039 (clos2-nx f2409c32b, burnout-nx, 2026-12-25): more of the kind, each checked in the generator (sdk/src/codegen/builders/
+# vector.cpp): a whole store, or all four lanes, of a value made of the operands listed, with and without the 128 in the name.
+if lds.MORE_FORMS:
+    VPURE_MORE |= {'vrfip', 'vrfip128', 'vsubuwm', 'vsro', 'vsro128', 'vslo', 'vslo128', 'vlogefp', 'vexptefp'}
 VLOAD_LR = frozenset('lvlx lvlx128 lvlxl lvlxl128 lvrx lvrx128 lvrxl lvrxl128'.split())
 if os.environ.get('RENUT_LIVENESS_VPURE_MORE', '1') != '0':
     VPURE |= VPURE_MORE
     VLOAD_FULL |= VLOAD_LR
+# Port 1266 (MPayne3-nx, maafeu, 2026-12-26): what port 1039 leaves of that port's list. vpkuwus stores all 16 bytes from the
+# listed operands (build_vpkuwus, through a temporary), and the element loads are generated as lvx (all four go to build_lvx:
+# the whole 16 bytes). None of them is in Beautiful Katamari's tree. tools/liveness_unknown_forms.py lists the forms of a
+# tree these tables do not know. RENUT_LIVENESS_PACK_FORMS=0: as before.
+PACK_FORMS = os.environ.get('RENUT_LIVENESS_PACK_FORMS', '1') != '0'
+if PACK_FORMS:
+    VPURE |= {'vpkuwus', 'vpkuwus128'}
+    VLOAD_FULL |= {'lvebx', 'lvehx', 'lvewx', 'lvewx128'}
 
 
+@functools.lru_cache(maxsize=None)  # port 1045: as leaf_dead_stores.defuse
 def defuse(mn, operands):
     """(written, read) masks of one guest instruction, all banks; unknown forms read everything."""
     w, u = defuse_rfv(mn, operands)
@@ -453,10 +512,24 @@ def trap_line_use(line):
     return TRAP_USE if int(m.group(1)) in SERVICE_TRAPS else 0
 
 
+# Batch 9, idea 5702 (2026-12-27): `mr r8,r8` (a hint to the 360's processor; 698 in Beautiful Katamari, nearly all in the heap's
+# functions) puts a register into itself: it neither reads nor writes one, so what the caller left in r8 is not asked for by every call
+# from which the heap can be reached. The record form (`mr.`) does compare the register: read. RENUT_LIVENESS_SELF_MOVE=0: a read, as before.
+SELF_MOVE = os.environ.get('RENUT_LIVENESS_SELF_MOVE', '1') != '0'
+SELF_MOVES = {'mr', 'or', 'fmr', 'vor', 'vor128', 'vmr', 'vmr128'}
+# Idea 5705: a trap whose condition is "always" (TO = 31: `twi 31,r0,22`) compares nothing: its register is no operand, and the generated
+# ppc_trap call does not look at it. RENUT_LIVENESS_TRAP_ALWAYS=0: a read of it, as before.
+TRAP_ALWAYS = os.environ.get('RENUT_LIVENESS_TRAP_ALWAYS', '1') != '0'
+
+
 def defuse_rfv(mn, operands):
     """(written, read) of the general, float and vector registers."""
     base = mn.rstrip('.').rstrip('+-')
     ops = [o.strip() for o in operands.split(',')] if operands.strip() else []
+    if SELF_MOVE and base in SELF_MOVES and not mn.endswith('.') and len(ops) > 1 and len(set(ops)) == 1:
+        return 0, 0
+    if TRAP_ALWAYS and base in ('twi', 'tdi', 'tw', 'td') and len(ops) == 3 and ops[0] == '31':
+        return 0, trap_use(base, operands)
     if lds.TRAPS.match(base) or base == 'trap':
         # sasrt-nx (2026-11-12): a trap reads its operands; ppc_trap itself only logs (TRAP_USE: r3 / r4 for the
         # service traps' string). leaf_dead_stores.py says ALL, which made every function with a divide-by-zero check
@@ -466,7 +539,7 @@ def defuse_rfv(mn, operands):
         # renut-ultimate (2026-12-09): nand rA,rS,rB, the one integer form leaf_dead_stores.py's table lacks (it read
         # everything: with game-code idea 89 the CR fields and CTR too, in every function that reaches it on entry).
         return regs(ops[0]), regs(ops[1] + ',' + ops[2])
-    w, u = lds.defuse(mn, operands)
+    w, u = lds.defuse.__wrapped__(mn, operands)
     if u == lds.ALL:
         u = ALL
     if base.startswith('v') and ops:
@@ -523,7 +596,7 @@ _NEW_INDIRECT = ("                if 'ppc_trap' in line:\n"
 class NodeX(lds.Node):
     """leaf_dead_stores.Node with two more fields: the instruction makes an indirect (or promoted) call (stage 1d);
     the promoted call's other targets after the first ((address, known) each; the first is node.call)."""
-    __slots__ = ('indirect', 'extra', 'own', 'hook')
+    __slots__ = ('indirect', 'extra', 'own', 'hook', 'given')
 
     def __init__(self, use, defn):
         super().__init__(use, defn)
@@ -531,6 +604,7 @@ class NodeX(lds.Node):
         self.extra = ()
         self.own = None  # game-code idea 91: the instruction's own reads, without the indirect callee's
         self.hook = False  # game-code idea 91: a call of a named function the analysis does not parse
+        self.given = 0  # idea 5703: the unnamed arguments it stores
 
 
 _OLD_SAVE = ("                    if SAVE_HELPERS.match(name):\n"
@@ -629,6 +703,156 @@ parse_function = _ns['parse_function']
 exec(compile(inspect.getsource(lds.hook_block), lds.__file__, 'exec'), _ns)
 
 
+# Batch 9, idea 5706 (2026-12-27): a condition-register instruction (`cror 4*cr1+eq,lt,4*cr6+eq`) writes one bit of its field and leaves the
+# other three: no read of the field, and no whole write of it either. A bit read that an instruction in front of it in the same straight run
+# wrote comes from there, not from the function's entry. Before, two vector routines (829E05B8, 829E0978) "read" cr1 of whoever came before
+# them, and cr1 was live at 16,215 of Beautiful Katamari's returns. RENUT_LIVENESS_CR_BITS=0: the whole field read, as before.
+CR_BITS = os.environ.get('RENUT_LIVENESS_CR_BITS', '1') != '0'
+CR_ONE_BIT = re.compile(r'^(?:4\*cr([0-7])\+)?(lt|gt|eq|so|un)$')
+
+
+def cr_bit(op):
+    m = CR_ONE_BIT.match(op)
+    return (int(m.group(1) or 0), 'so' if m.group(2) == 'un' else m.group(2)) if m else None
+
+
+def narrow_cr_bits(nodes, comments):
+    """Takes out of the nodes' reads the CR fields a condition-register instruction does not read (idea 5706)."""
+    into = [0] * len(nodes)
+    for i, node in enumerate(nodes):
+        for t in node.succ:
+            into[t] += 1 if t == i + 1 else 2          # 1: reached from the instruction in front of it alone
+    known = set()                                      # the bits written in this straight run
+    for i, (node, (mn, ops)) in enumerate(zip(nodes, comments)):
+        if into[i] != 1 or i == 0 or node.call or node.indirect:
+            known = set()
+        base = mn.rstrip('+-').rstrip('.')
+        if base in CR_LOGIC and base != 'crmove' and base != 'crnot' and len(ops) == 3 or base in ('crmove', 'crnot') and len(ops) == 2 or \
+                base in ('crset', 'crclr') and len(ops) == 1:
+            bits = [cr_bit(op) for op in ops]
+            if all(bits) and not node.call and not node.indirect:
+                fields = {b[0] for b in bits[1:] if b not in known}
+                node.use = (node.use & ~CR_ALL) | sum(CR(f) for f in fields)
+                node.defn &= ~CR(bits[0][0]) if bits[0][0] in fields else ALL
+                known.add(bits[0])
+                continue
+        w = node.defn & CR_ALL
+        if w:
+            known = {b for b in known if not w & CR(b[0])}
+
+
+# Idea 5703 (2026-12-27; off: a convention, see below): a function with unnamed arguments puts every argument register it has no name for
+# (r4 or later up to r10) into its home slot in the caller's frame, in one run at its very start, before it knows how many were given. They
+# are arguments: what a call left in such a register is none (idea 271 says so of a call through a pointer already). The words such a
+# function then stores for arguments nobody gave differ from the game's own garbage; va_arg never gets to them unless a format string asks
+# for more than was given. RENUT_LIVENESS_UNNAMED_ARGS=1: arguments; 0 (as before): reads of whatever is there.
+UNNAMED_ARGS = os.environ.get('RENUT_LIVENESS_UNNAMED_ARGS', '0') != '0'
+HOME_STORE = re.compile(r'^r(\d+)$')
+
+
+def unnamed_arguments(nodes, comments):
+    """{node index: register mask} of the home stores of a function with unnamed arguments: a run rN .. r10 at 16 + 8 (N - 3) off r1 as it
+    came in, in the function's first straight run, each register as it came in too."""
+    into = [0] * len(nodes)
+    for node in nodes:
+        for t in node.succ:
+            into[t] += 1
+    found, written = {}, 0
+    for i, (node, (mn, ops)) in enumerate(zip(nodes, comments)):
+        if i and into[i] != 1 or written & R(1) or node.call or node.indirect:
+            break
+        m = HOME_STORE.match(ops[0]) if mn == 'std' and len(ops) == 2 else None
+        if m and 4 <= int(m.group(1)) <= 10 and ops[1] == '%d(r1)' % (16 + 8 * (int(m.group(1)) - 3)) and not written & R(int(m.group(1))):
+            found[int(m.group(1))] = i
+        written |= node.defn
+    low = min(found, default=99)
+    if low > 10 or set(found) != set(range(low, 11)):
+        return {}
+    return {i: R(n) for n, i in found.items()}
+
+
+# Batch 9, idea 5707 (2026-12-27): a guest C++ throw does not come back. The C runtime's _CxxThrowException raises an exception record
+# whose code is E06D7363 and whose flags say "not continuable": the 360 unwinds to a handler or ends the title. Neither does a function come
+# back whose every way ends in such a call. Nothing is read "behind" one: 72 container functions check their length first (`if (n > max)
+# throw;` then `r4 * 8`), and the r4 they read stands there for the way that did not throw; by the flow of the text it was live behind the
+# throw, so behind everything a throw can reach, and with that at the return of most functions. RENUT_LIVENESS_NO_RETURN=0: such a call falls through, as before.
+NO_RETURN = os.environ.get('RENUT_LIVENESS_NO_RETURN', '1') != '0'
+CXX_CODE, NOT_CONTINUABLE = 0xE06D7363, 1
+
+
+def built_addresses(comments):
+    """The constants a function builds by lis + addi, in one straight look at its text."""
+    hi, out = {}, set()
+    for mn, ops in comments:
+        if mn == 'lis' and len(ops) == 2:
+            try:
+                hi[ops[0]] = int(ops[1], 0) << 16
+            except ValueError:
+                hi.pop(ops[0], None)
+            continue
+        if mn == 'addi' and len(ops) == 3 and ops[1] in hi:
+            try:
+                out.add((hi[ops[1]] + int(ops[2], 0)) & 0xFFFFFFFF)
+            except ValueError:
+                pass
+        if ops:
+            hi.pop(ops[0], None)
+    return out
+
+
+def throw_functions(bodies, image, image_base, comments_of):
+    """The functions that raise a C++ exception that cannot be continued: they build the address of a record template whose first words are
+    E06D7363 and 1, and call (themselves or one call down) the kernel's RtlRaiseException."""
+    def word(a):
+        o = a - image_base
+        return struct.unpack_from('>I', image, o)[0] if 0 <= o <= len(image) - 4 else 0
+
+    raising = {a for a, (_, lines) in bodies.items() if any('__imp__RtlRaiseException(ctx, base)' in l for l in lines)}
+    out = set()
+    for a, (_, lines) in bodies.items():
+        callees = {int(m.group(2), 16) for l in lines if 'sub_' in l for m in lds.CALL.finditer(l)}
+        if not callees & raising and a not in raising or len(lines) > 400:
+            continue
+        if any(word(c) == CXX_CODE and word(c + 4) & NOT_CONTINUABLE for c in built_addresses(comments_of(lines))):
+            out.add(a)
+    return out
+
+
+def cut_no_return(parsed, seeds):
+    """Ends the way behind every call of a function that never comes back (seeds, and those whose every way ends in one). Returns them."""
+    callers = collections.defaultdict(set)
+    for addr, nodes in parsed.items():
+        for node in nodes:
+            if node.call and not node.extra and not node.indirect:
+                callers[node.call[0]].add(addr)
+    gone, work = set(seeds), set()
+    for a in seeds:
+        work |= callers[a]
+    cut = 0
+    while work:
+        addr = work.pop()
+        nodes = parsed[addr]
+        for node in nodes:
+            if node.call and node.call[0] in gone and node.call[1] and not node.extra and not node.indirect and (node.succ or node.exit):
+                node.succ, node.exit, node.tail = [], False, False
+                cut += 1
+        if addr in gone or not nodes:
+            continue
+        seen, todo = {0}, [0]
+        while todo:
+            node = nodes[todo.pop()]
+            if node.exit:
+                break
+            for t in node.succ:
+                if t not in seen:
+                    seen.add(t)
+                    todo.append(t)
+        else:
+            gone.add(addr)
+            work |= callers[addr]
+    return gone, cut
+
+
 def const_ctr(comments, i):
     """The constant target of the indirect call / jump at instruction i (comments: (mnemonic, operands) per
     instruction), or None: mtctr rS, with rS = lis hi then addi / ori lo, all in the instructions just before."""
@@ -693,12 +917,24 @@ def tree_stamp(gen):
     return h.hexdigest()
 
 
+def tree_id(gen):
+    """Which run of the code generator made this tree (batch 9, idea 602, 2026-12-27): the file every function went to, which no later step
+    touches. tree_stamp() above holds only until the next step rewrites a .cpp: right for localize_native.py, which runs straight after this
+    file, never for tools/codegen_batch9.py, some forty steps on. '': no such file (nobody takes the table then)."""
+    try:
+        with open(os.path.join(gen, 'codegen.partition.json'), 'rb') as f:
+            return hashlib.sha256(f.read()).hexdigest()[:20]
+    except OSError:
+        return ''
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
     ap.add_argument('--image', default=os.path.join(ROOT, 'out', 'renut_image.bin'))
     ap.add_argument('--check', action='store_true')
     a = ap.parse_args()
+    gc.disable()
 
     # renut-ultimate (port 121): the base's leaf_dead_stores.py procedure. The guest functions the generator names are
     # analysed too and a call of one is a call edge (tools/dead_ctx_defs.py); gotos to the border stubs are followed to
@@ -710,6 +946,63 @@ def main():
     starts = set(bodies)
     taken = lds.address_taken(a.gen, a.image, starts, bodies)
     _ns['MID_ASM_HOOKS'] = lds.load_mid_asm_hooks(a.gen)  # (the copied parser reads its own namespace's)
+    parsed = {addr: parse_function(lines) for addr, (_, lines) in bodies.items()}
+    defuse.cache_clear()
+    for addr, (_, lines) in bodies.items():
+        dcd.fix_named_calls(parsed[addr], dcd.chunks_of(lines), named, hooked_named)
+    def comments_of(lines):
+        found = (lds.COMMENT.match(l) for l in lines)
+        return [(c.group(1).rstrip('.'), [o.strip() for o in c.group(2).split(',')]) for c in found if c]
+
+    if NO_RETURN:  # idea 5707
+        value = lambda name: int(re.search(name + r'\s+0x([0-9A-Fa-f]+)', ''.join(open(p, encoding='utf-8').read() for p in glob.glob(
+            os.path.join(a.gen, '*_pch.h')) + glob.glob(os.path.join(a.gen, '*_config.h')) + glob.glob(os.path.join(a.gen, '*_init.h')))).group(1), 16)
+        with open(a.image, 'rb') as f:
+            seeds = throw_functions(bodies, f.read(), value('REX_IMAGE_BASE'), comments_of)
+        gone, cut = cut_no_return(parsed, seeds)
+        print('reg_liveness: %d functions throw a C++ exception, %d never come back: %d calls with nothing behind them (idea 5707)' % (
+            len(seeds), len(gone), cut))
+    n_bits = n_given = 0
+    for addr, (_, lines) in bodies.items():
+        nodes = parsed[addr]
+        if CR_BITS and any('\t// cr' in l and '// crc' not in l for l in lines):  # idea 5706
+            before = [node.use for node in nodes]
+            narrow_cr_bits(nodes, comments_of(lines))
+            n_bits += sum(x != node.use for x, node in zip(before, nodes))
+        if UNNAMED_ARGS and any('// std r10,72(r1)' in l for l in lines[:120]):  # idea 5703
+            for i, m in unnamed_arguments(nodes, comments_of(lines)).items():
+                nodes[i].given = m
+                n_given += 1
+    print('reg_liveness: %d condition-bit instructions read fewer fields (idea 5706); %d stores of unnamed arguments%s (idea 5703)' % (
+        n_bits, n_given, '' if UNNAMED_ARGS else ' looked for: off'))
+    # Stage 1c/1d's guard rail: an indirect call or jump whose target is a constant built in the same straight-line run
+    # (lis + addi / ori -> mtctr -> bctr / bctrl: 2026-11-12 census, ~514 of the ~1,120 unresolved bctr) reaches its
+    # target like a direct branch, so nothing says the target follows the convention: it counts as an unknown direct
+    # call of that target (its UE bound by HOOK_USE as before, its LiveOut everything), never as a pointer call.
+    n_const = 0
+    for addr, (_, lines) in bodies.items():
+        nodes = parsed[addr]
+        if not any(node.indirect for node in nodes):
+            continue
+        comments = comments_of(lines)
+        for i, node in enumerate(nodes):
+            if not node.indirect or node.call or i >= len(comments):
+                continue
+            target = const_ctr(comments, i)
+            if target is not None and target in parsed:
+                node.call = (target, False)
+                node.indirect = False
+                # Port 1039 (clos2-nx f2409c32b): a hooked call, as said above. Without the mark it kept the parser's INDIRECT_USE for
+                # good: idea 91's assumption lowers the reads of indirect and hook nodes only, so one such site that is reached by a
+                # pointer made every indirect call of the game read cr0, cr1, cr5, cr7, f9-f13 and v3-v13. Its target is in `taken`
+                # (its address is built by a lis pair; put there where that scan missed it), so what it reads on entry is part of the
+                # check that ends the assumption.
+                node.hook = lds.MORE_FORMS or node.hook
+                if lds.MORE_FORMS and target not in taken:
+                    taken[target].add('constant target')
+                n_const += 1
+    print('reg_liveness: %d indirect calls / jumps of a constant target counted as unknown direct calls' % n_const)
+
     # Calls through hooks that run the original's statements or a native that reads what the original reads: as
     # leaf_dead_stores.py counts them (its SASRT_HOT_HOOK_NATIVE natives and the localized copies' lists).
     # renut-ultimate (port 121): the base's hand-written natives, app/src/cpu/hot/hand.txt (the address first on each
@@ -763,6 +1056,13 @@ def main():
     # RENUT_LIVENESS_NATIVE_CALLS_MIRROR=0: as before.
     if os.environ.get('RENUT_LIVENESS_NATIVE_CALLS_MIRROR', '1') != '0':
         POINTER_REASONS += ('named in app/src/cpu/hot/banjo_hand_natives.h',)
+    # Batch 9, idea 602 (2026-12-27): the image's entry point and what the XEX exports by ordinal. The first is called by the host's thread
+    # start, which reads r3 when it returns (sdk/src/system/xthread.cpp), the second by other modules' guest code: both the convention's, as
+    # a pointer's caller. Since port 1043 found this image's entry point, its LiveOut of everything ran down every call chain under it:
+    # 3,286 of Beautiful Katamari's functions wrote back f7-f11, v5-v7, cr5, cr7 at their return for nobody (483 before).
+    # RENUT_LIVENESS_ENTRY_EXIT=0: as before.
+    if os.environ.get('RENUT_LIVENESS_ENTRY_EXIT', '1') != '0':
+        POINTER_REASONS += ('entry point', 'XEX export')
 
     # renut-ultimate (2026-12-10, game-code idea 133; docs/game-code-ideas.md): a function the host sources name (a
     # hook's replaced original, a guest function host code calls) is entered from host code, which follows the
@@ -773,6 +1073,10 @@ def main():
     # held r5-r10 live at their exit). A hook whose reads are not known keeps everything.
     # RENUT_LIVENESS_HOOK_EXIT=0: as before.
     HOOK_EXIT = os.environ.get('RENUT_LIVENESS_HOOK_EXIT', '1') != '0'
+
+    # Batch 9, idea 5701 (2026-12-27): a later target of a promoted chain that a hook replaces takes the exit bound, its hooks' reads and this
+    # site's after-set, as a first target does (idea 133), not everything. RENUT_LIVENESS_EXTRA_HOOKS=0: everything, as before.
+    EXTRA_HOOKS = os.environ.get('RENUT_LIVENESS_EXTRA_HOOKS', '1') != '0'
 
     def pointer_only(addr):
         return all(r in POINTER_REASONS or (HOOK_EXIT and r.startswith('named in app/src/'))
@@ -790,117 +1094,70 @@ def main():
     # not in `taken`; a copy reached through image pointers too is the same copy for its direct callers.
     copies = {addr for addr in listed if addr in starts and
               all(r in POINTER_REASONS for r in taken.get(addr, ()))}  # (strict: no hooked function, idea 133)
-    # Stage 1c/1d's guard rail: an indirect call or jump whose target is a constant built in the same straight-line run
-    # (lis + addi / ori -> mtctr -> bctr / bctrl: 2026-11-12 census, ~514 of the ~1,120 unresolved bctr) reaches its
-    # target like a direct branch, so nothing says the target follows the convention: it counts as an unknown direct
-    # call of that target (its UE bound by HOOK_USE as before, its LiveOut everything), never as a pointer call.
     # sasrt-nx (2026-11-12 18:40): a promoted call with several targets (`if (REX_PROMOTED_IS(..a..)) { sub_a(...) }
     # else if (REX_PROMOTED_IS(..b..)) { sub_b(...) } ...`) calls each of them: all are call sites. The parser keeps
     # only the first (node.call); the others go to node.extra. Without them a later target's LiveOut lacked this
     # caller's after-set (guard: r8 of sub_826A1D38 through its second target 823FE090).
-    warm_host_reads()
-    order = list(bodies)
-    index = {addr: k for k, addr in enumerate(order)}
-    held = [None]
-    cache = {}
-
-    def prepared(addr):
-        if addr in cache:
-            return cache[addr]
-        lines = bodies[addr][1]
-        nodes = parse_function(lines)
-        dcd.fix_named_calls(nodes, dcd.chunks_of(lines), named, hooked_named)
-        n_const = n_extra = 0
-        if any(node.indirect for node in nodes):
-            comments = [lds.COMMENT.match(l) for l in lines]
-            comments = [(c.group(1).rstrip('.'), [o.strip() for o in c.group(2).split(',')]) for c in comments if c]
-            for i, node in enumerate(nodes):
-                if not node.indirect or node.call or i >= len(comments):
-                    continue
-                target = const_ctr(comments, i)
-                if target is not None and target in starts:
-                    node.call = (target, False)
-                    node.indirect = False
-                    n_const += 1
-        if any(node.indirect and node.call for node in nodes):
-            for line, k in zip(lines, node_of_lines(lines)):
-                if k is None or k >= len(nodes) or 'REX_PROMOTED_IS' not in line:
-                    continue
-                node = nodes[k]
-                found = [(int(m.group(2), 16), bool(m.group(1))) for m in lds.CALL.finditer(line)]
-                if node.call:
-                    found = [t for t in found if t[0] != node.call[0]]
-                more = tuple(t for t in dict.fromkeys(found))
-                if more:
-                    node.extra = tuple(node.extra) + more
-                    n_extra += len(more)
+    n_extra = 0
+    for addr, (_, lines) in bodies.items():
+        nodes = parsed[addr]
+        if not any(node.indirect and node.call for node in nodes):
+            continue
+        idx = node_of_lines(lines)
+        for line, k in zip(lines, idx):
+            if k is None or k >= len(nodes) or 'REX_PROMOTED_IS' not in line:
+                continue
+            node = nodes[k]
+            found = [(int(m.group(2), 16), bool(m.group(1))) for m in lds.CALL.finditer(line)]
+            if node.call:
+                found = [t for t in found if t[0] != node.call[0]]
+            more = tuple(t for t in dict.fromkeys(found))
+            if more:
+                node.extra = tuple(node.extra) + more
+                n_extra += len(more)
+    print('reg_liveness: %d further targets of multi-target promoted calls counted as call sites' % n_extra)
+    for nodes in parsed.values():
         for node in nodes:
             if node.call and not node.call[1] and (node.call[0] in natives or node.call[0] in copies):
                 node.call = (node.call[0], True)
             if node.extra:
                 node.extra = tuple((t, kn or t in natives or t in copies) for t, kn in node.extra)
-        cache[addr] = [nodes, n_const, n_extra, None]
-        return cache[addr]
-
-    def nodes_under(addr, assumed):
-        entry = prepared(addr)
-        if entry[3] != (assumed,):
-            assume(entry[0], assumed)
-            entry[3] = (assumed,)
-        return entry[0]
-
-    def evaluate(item):
-        addr, assumed, masks = item
-        nodes = nodes_under(addr, assumed)
-        if masks is not None:
-            return call_sites(nodes, iter(masks), hook_exit)
-        local = 0
-        calls = []
-        for node, state in zip(nodes, lds_forward(nodes)):
-            local |= node.use & state
-            if node.call:
-                calls.append((node.call, state))
-            for t in node.extra:
-                calls.append((t, state))
-        soft = any((node.indirect or node.hook) and node.own is not None for node in nodes)
-        extra = [t for node in nodes for t, kn in node.extra if not kn]
-        busy = any(node.call or node.indirect for node in nodes)
-        return local, calls, soft, extra, busy, len(nodes) == 4 and nodes[3].tail, prepared(addr)[1:3]
-
-    class Parsed:
-        def __contains__(self, addr):
-            return addr in bodies
-
-        def __getitem__(self, addr):
-            return nodes_under(addr, held[0])
-
-        def get(self, addr, default=None):
-            return self[addr] if addr in bodies else default
-
-    parsed = Parsed()
-    memo = codegen_memo.Functions('live', bodies, named, (named, hooked_named, _ns['MID_ASM_HOOKS'], starts, _import_use,
-                                                          ENTRY_READ_V),
-                                  (natives, copies, set(hook_known()) if HOOK_EXIT else ()))
-    first = {}
-    under = []
-
-    def summaries(shards, assumed):
-        if under == [assumed]:
-            return
-        again = [addr for addr in order if first[addr][2]] if under else order
-        first.update(zip(again, memo.map(shards.map, ((addr, assumed, None) for addr in again))))
-        under[:] = [assumed]
 
     # 1. UE to a fixed point.
     hook_use = [HOOK_USE]  # (game-code idea 91: settled below)
 
+    ue_hard = {}      # (game-code idea 271: the part of UE that instructions read themselves)
+    change = may_change(parsed) if LEFTOVERS else {}
+    left_of = {addr: [left_by(node, change) if LEFTOVERS else 0 for node in nodes] for addr, nodes in parsed.items()}
+    leftovers = {addr: forward_leftovers(nodes, left_of[addr]) if LEFTOVERS else [0] * len(nodes) for addr, nodes in parsed.items()}
+
     def upward_exposed():
-        summaries(shards, held[0])
-        summary = {addr: first[addr][:2] for addr in order}
+        summary = {}
+        for addr, nodes in parsed.items():
+            undefined = lds_forward(nodes)
+            if LEFTOVERS:      # game-code idea 271: an unknown callee's argument is the caller's only where no call came between
+                garbage = leftovers[addr]
+                for node, g in zip(nodes, garbage):
+                    if node.indirect or node.hook or node.given:
+                        node.use &= ~(conventional(node) & g)
+            else:
+                garbage = [0] * len(nodes)
+            local = hard = 0
+            calls = []
+            for node, state, g in zip(nodes, undefined, garbage):
+                local |= node.use & state
+                hard |= node.use & ~conventional(node) & state
+                if node.call:
+                    calls.append((node.call, state, state & ~(g & ARGUMENTS)))
+                for t in node.extra:
+                    calls.append((t, state, state & ~(g & ARGUMENTS)))
+            summary[addr] = (local, calls, hard)
         ue = {addr: s[0] for addr, s in summary.items()}
+        ue_hard.clear()
+        ue_hard.update((addr, s[2]) for addr, s in summary.items())
         callers_of = collections.defaultdict(set)
-        for addr, (_, calls) in summary.items():
-            for (callee, known), _ in calls:
+        for addr, (_, calls, _) in summary.items():
+            for (callee, known), _, _ in calls:
                 callers_of[callee].add(addr)
                 if not known:  # (game-code idea 107: a hook's guest originals' reads count at its calls)
                     for g in hook_known().get(callee, (0, ()))[1]:
@@ -908,12 +1165,20 @@ def main():
         work = set(summary)
         while work:
             addr = work.pop()
-            local, calls = summary[addr]
-            new = local
-            for (callee, known), state in calls:
-                new |= (ue.get(callee, ALL) if known else hook_mask(callee, ue, hook_use[0])) & state
-            if new != ue[addr]:
+            local, calls, hard = summary[addr]
+            new, hd = local, hard
+            for (callee, known), state, given in calls:
+                if known:      # (game-code idea 271: what the callee's own instructions read counts wherever it comes from)
+                    h = ue_hard.get(callee, ALL)
+                    hd |= h & state
+                    new |= (h & state) | (ue.get(callee, ALL) & given)
+                else:
+                    m = hook_mask(callee, ue, hook_use[0])
+                    hd |= (m & ~ARGUMENTS if LEFTOVERS else m) & state
+                    new |= m & given | (m & ~ARGUMENTS & state)
+            if new != ue[addr] or hd != ue_hard[addr]:
                 ue[addr] = new
+                ue_hard[addr] = hd
                 work |= callers_of[addr]
         return ue
 
@@ -937,33 +1202,46 @@ def main():
     # lines). RENUT_LIVENESS_INDIRECT_VOLATILE=0: only the CR fields, CTR and XER, as before.
     if assumed and os.environ.get('RENUT_LIVENESS_INDIRECT_VOLATILE', '1') != '0':
         assumed |= INDIRECT_VOLATILE
-    with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
-        held[0] = assumed
-        summaries(shards, assumed)
-        print('reg_liveness: %d indirect calls / jumps of a constant target counted as unknown direct calls' %
-              sum(row[6][0] for row in first.values()))
-        print('reg_liveness: %d further targets of multi-target promoted calls counted as call sites' %
-              sum(row[6][1] for row in first.values()))
-        unknown = {callee for row in first.values() for (callee, known), _ in row[1] if not known and callee in starts}
-        reached = {callee for row in first.values() for (callee, _), _ in row[1]}
-        no_entry = {a for a in order if a not in reached and a not in taken} if NO_ENTRY_POINTER else set()  # idea 102
-        check = set(taken) | unknown | no_entry
-        assumed, ue, rounds = settle_indirect_assumption(parsed, check, upward_exposed, assumed, hook_use, held)
-        print('reg_liveness: an indirect call\'s or a hook\'s target reads none of %s on entry (%d rounds; game-code '
-              'idea 91)' % (', '.join(reg_names(assumed)) or '(nothing held)', rounds))
+    unknown = set()
+    for nodes in parsed.values():
+        for node in nodes:
+            for callee, known in ((node.call,) if node.call else ()) + tuple(node.extra):
+                if not known and callee in parsed:
+                    unknown.add(callee)
+    reached = set()
+    for nodes in parsed.values():
+        for node in nodes:
+            if node.call:
+                reached.add(node.call[0])
+            for t, _ in node.extra:
+                reached.add(t)
+    no_entry = {a for a in parsed if a not in reached and a not in taken} if NO_ENTRY_POINTER else set()  # idea 102
+    check = set(taken) | unknown | no_entry
+    assumed, ue, rounds = settle_indirect_assumption(parsed, check, upward_exposed, assumed, hook_use)
+    print('reg_liveness: an indirect call\'s or a hook\'s target reads none of %s on entry (%d rounds; game-code '
+          'idea 91)' % (', '.join(reg_names(assumed)) or '(nothing held)', rounds))
 
-        def call_mask(callee, known):
-            return ue.get(callee, ALL) if known else hook_mask(callee, ue, hook_use[0])
+    def callee_use(callee, known, g=0):
+        """(what instructions read, what is handed on as arguments) at a call; g: what some call left garbage in on every way here"""
+        if not LEFTOVERS:
+            return (ue.get(callee, ALL) if known else hook_mask(callee, ue, hook_use[0])), 0
+        if known:
+            h = ue_hard.get(callee, ALL)
+            return h, ue.get(callee, ALL) & ~h & ~(g & ARGUMENTS)
+        m = hook_mask(callee, ue, hook_use[0])
+        return m & ~ARGUMENTS, m & ARGUMENTS & ~g
 
-        busy = [addr for addr in order if first[addr][4]]
-        found = memo.map(shards.map, ((addr, assumed, tuple(call_mask(*call) for call, _ in first[addr][1])) for addr in busy))
-        memo.save()
+    def uses_of(node, g=0):
+        c = conventional(node) if LEFTOVERS else 0
+        hard, conv = node.use & ~c, c
+        for callee, known in ((node.call,) if node.call else ()) + tuple(node.extra):
+            h, v = callee_use(callee, known, g)
+            hard |= h
+            conv |= v
+        return hard, conv
 
     def use_of(node):
-        use = node.use
-        for call in ((node.call,) if node.call else ()) + tuple(node.extra):
-            use |= call_mask(*call)
-        return use
+        return uses_of(node)[0] | uses_of(node)[1]
 
     # renut-ultimate (2026-12-10, diagnostics): RENUT_LIVENESS_UE_WHY=<address>:<register>[,...] prints why a register is
     # read on entry to a function (its upward-exposed set): the first node reading it before any write, down the calls.
@@ -1003,16 +1281,62 @@ def main():
     # renut-ultimate (2026-12-14, game-code idea 252; docs/game-code-ideas.md): the same of a promoted call's second and third
     # targets. Their calls had no row, so a copy handed over every register it might have changed there.
     extra_at = collections.defaultdict(list)
-    for addr, (here, extra, ind, events) in zip(busy, found):
-        if here:
-            extra_at[addr] += extra
-        for event in events:
-            if len(event) == 1:
-                direct[event[0]] += 1
-            elif event[1] is None:
-                tails[event[0]].add(addr)
-            else:
-                sites[event[0]].append((addr, event[1], event[2]))
+    for addr, nodes in parsed.items():
+        if not any(node.call or node.indirect for node in nodes):
+            continue
+        left = left_of[addr]
+        both = [uses_of(node, g) for node, g in zip(nodes, leftovers[addr])]
+        at_ = {id(node): k for k, node in enumerate(nodes)}
+        live_a = lds_backward(nodes, lambda node: both[at_[id(node)]][0], 0)
+        live_t = lds_backward(nodes, lambda node: 0, ALL)
+        # game-code idea 271: the arguments of later calls, and what the caller's caller hands on, up to a call that may change them
+        live_c = backward_conventional(nodes, [b[1] for b in both], left, 0) if LEFTOVERS else [0] * len(nodes)
+        live_u = backward_conventional(nodes, [0] * len(nodes), left, ALL) if LEFTOVERS else live_t
+        here = []
+        ind = []
+        for i, node in enumerate(nodes):
+            if node.indirect:
+                ind_a = 0
+                ind_t = ALL if node.exit else 0
+                ind_u = ind_t
+                for s in node.succ:
+                    ind_a |= live_a[s] | (live_c[s] & ~left[i])
+                    ind_t |= live_t[s]
+                    ind_u |= live_u[s]
+                ind.append((i, ind_a, ind_t, ind_u & ~left[i]))
+            if not node.call:
+                continue
+            callee, known = node.call
+            direct[callee] += 1
+            # (leaf_dead_stores.py's rule: a tail call passes the caller's LiveOut on through `tails`, not as T)
+            out_a = 0
+            out_t = ALL if (node.exit and not node.tail) else 0
+            out_c = 0
+            out_u = out_t
+            for s in node.succ:
+                out_a |= live_a[s]
+                out_t |= live_t[s]
+                out_c |= live_c[s] & ~left[i]
+                out_u |= live_u[s]
+            out_u &= ~left[i]
+            # For this site's own hand-over: after a tail call the caller returns, so its LiveOut is live after it.
+            here.append((i, callee, known, out_a | out_c, ALL if node.tail else out_t, ALL & ~left[i] if node.tail else out_u))
+            extra_at[addr] += [(i, t, kn, out_a | out_c, ALL if node.tail else out_t, ALL & ~left[i] if node.tail else out_u)
+                               for t, kn in node.extra]
+            if not known and hook_exit(callee) is None:  # (game-code idea 133: a hooked callee's site counts)
+                continue
+            if node.tail:
+                tails[callee].add(addr)
+            if not node.tail or node.succ:
+                sites[callee].append((addr, out_a, out_t, out_c, out_u))
+            for t, kn in node.extra:
+                direct[t] += 1
+                if not kn and (not EXTRA_HOOKS or hook_exit(t) is None):  # (idea 5701)
+                    continue
+                if node.tail:
+                    tails[t].add(addr)
+                if not node.tail or node.succ:
+                    sites[t].append((addr, out_a, out_t, out_c, out_u))
         site_at[addr] = here
         if ind:
             ind_at[addr] = ind
@@ -1024,13 +1348,15 @@ def main():
     # dead, LiveOut solved, and any margin register some indirect call site (or promoted fallback) reads after its call
     # before writing it leaves the assumption, until none does: a caller that reads one after a call through a
     # pointer makes it live after that site, which this sees. RENUT_LIVENESS_EXIT_MARGIN=0: the margin kept, as before.
+    live_args = {}      # (game-code idea 271: what is live at a function's exit only as an argument somebody hands on)
+
     def solve_live_out(exit_dead):
         live_out = {}
-        for addr in order:
+        for addr, nodes in parsed.items():
             if addr in taken:
                 live_out[addr] = ALL & ~exit_dead if pointer_only(addr) else ALL
             elif not direct[addr]:
-                thunk = first[addr][5]
+                thunk = len(nodes) == 4 and nodes[3].tail
                 # renut-ultimate (2026-12-09, game-code idea 102; docs/game-code-ideas.md): a function no direct call reaches
                 # and whose address nothing names is entered, if at all, through a pointer the scans do not see (an
                 # exception table's handler, an address computed another way): the convention's exit bound, as for the
@@ -1039,38 +1365,44 @@ def main():
                 live_out[addr] = 0 if thunk else (ALL & ~exit_dead if NO_ENTRY_POINTER else ALL)
             else:
                 live_out[addr] = 0
-        for addr in order:
-            for (callee, known), _ in first[addr][1]:
-                if not known and callee in live_out:
-                    hm = hook_exit(callee)  # (game-code idea 133)
-                    live_out[callee] = ALL if hm is None else live_out[callee] | (ALL & ~exit_dead) | hm
-            for callee in first[addr][3]:
-                if callee in live_out:
-                    live_out[callee] = ALL
+        for nodes in parsed.values():
+            for node in nodes:
+                if node.call and not node.call[1] and node.call[0] in live_out:
+                    hm = hook_exit(node.call[0])  # (game-code idea 133)
+                    live_out[node.call[0]] = ALL if hm is None else (
+                        live_out[node.call[0]] | (ALL & ~exit_dead) | hm)
+                for t, kn in node.extra:
+                    if not kn and t in live_out:
+                        hm = hook_exit(t) if EXTRA_HOOKS else None  # (idea 5701: as the first target of the call)
+                        live_out[t] = ALL if hm is None else (live_out[t] | (ALL & ~exit_dead) | hm)
+        live_args.clear()
+        live_args.update((addr, 0) for addr in parsed)
         callees_of = collections.defaultdict(set)
         for callee, lst in sites.items():
-            for caller, _, _ in lst:
+            for caller, *_ in lst:
                 callees_of[caller].add(callee)
         for callee, callers in tails.items():
             for caller in callers:
                 callees_of[caller].add(callee)
-        work = set(addr for addr in order if live_out[addr] != ALL)
+        work = set(addr for addr in parsed if live_out[addr] != ALL)
         while work:
             addr = work.pop()
             if live_out[addr] == ALL:
                 continue
-            new = live_out[addr]
-            for caller, out_a, out_t in sites.get(addr, ()):
+            new, args = live_out[addr], live_args[addr]
+            for caller, out_a, out_t, out_c, out_u in sites.get(addr, ()):
                 new |= out_a | (live_out.get(caller, ALL) & out_t)
+                args |= out_c | (live_args.get(caller, 0) & out_u)
             for caller in tails.get(addr, ()):
                 new |= live_out.get(caller, ALL)
-            if new != live_out[addr]:
+                args |= live_args.get(caller, 0)
+            if new != live_out[addr] or args != live_args[addr]:
                 live_out[addr] = new
+                live_args[addr] = args
                 work |= callees_of[addr]
         return live_out, callees_of
 
     exit_dead = EXIT_DEAD | (EXIT_MARGIN if os.environ.get('RENUT_LIVENESS_EXIT_MARGIN', '1') != '0' else 0)
-    margin_bits = [b for b in range(NBITS) if EXIT_MARGIN >> b & 1]
     margin_rounds = 0
     while True:
         margin_rounds += 1
@@ -1078,11 +1410,11 @@ def main():
         read_after = 0
         margin_why = {}  # (RENUT_LIVENESS_MARGIN_WHY=1: the first site reading each margin register after its call)
         for addr_, ind_ in ind_at.items():
-            for i_, out_a_, out_t_ in ind_:
-                after_ = out_a_ | (live_out.get(addr_, ALL) & out_t_)
+            for i_, out_a_, out_t_, out_u_ in ind_:
+                after_ = out_a_ | (live_out.get(addr_, ALL) & out_t_) | (live_args.get(addr_, 0) & out_u_)
                 read_after |= after_
-                for b_ in margin_bits:
-                    if after_ >> b_ & 1 and b_ not in margin_why:
+                for b_ in range(NBITS):
+                    if EXIT_MARGIN >> b_ & 1 and after_ >> b_ & 1 and b_ not in margin_why:
                         margin_why[b_] = (addr_, i_, 'read after the call' if out_a_ >> b_ & 1 else
                                           'through the LiveOut (%s)' % ('everything' if live_out.get(addr_, ALL) == ALL
                                                                         else 'its callers'))
@@ -1106,7 +1438,7 @@ def main():
             'RENUT_LIVENESS_WHY_REGS', 'cr0,cr1,cr2,cr3,cr4,cr5,cr6,cr7,ctr,xer').split(','))
         print('why %08X: LiveOut %s; taken %s; direct %d' % (w, regs_of(live_out.get(w, ALL)),
                                                             sorted(taken.get(w, ())), direct[w]))
-        for caller, out_a, out_t in sites.get(w, ()):
+        for caller, out_a, out_t, *_ in sites.get(w, ()):
             print('  site in %08X: after %s, through its LiveOut %s (%s)' % (
                 caller, regs_of(out_a), regs_of(out_t & live_out.get(caller, ALL)), regs_of(live_out.get(caller, ALL))))
         for caller in tails.get(w, ()):
@@ -1123,18 +1455,19 @@ def main():
     n_sites = 0
     for addr, here in site_at.items():
         rows = []
-        for i, callee, known, out_a, out_t in here:
+        for i, callee, known, out_a, out_t, out_u in here:
             n_sites += 1
             if not known and not HOOKS_ABI:
                 continue
-            after = out_a | (live_out.get(addr, ALL) & out_t)
-            skip = ALL & ~((ue.get(callee, ALL) if known else hook_mask(callee, ue, hook_use[0])) | after)
+            after = out_a | (live_out.get(addr, ALL) & out_t) | (live_args.get(addr, 0) & out_u)
+            skip = ALL & ~(sum(callee_use(callee, known, leftovers[addr][i])) | after)
             # game-code idea 119 (2026-12-10): every site's row, with what is live after it (its fourth field), for a
             # member copy's write-backs narrowed to its call sites in one closure (tools/localize_native.py)
             if skip or SITE_AFTER:
                 rows.append([i, '%08X' % callee, '%x' % skip, '%x' % after])
-                for bank, low, width in (('r', 0, 32), ('f', 32, 32), ('v', 64, 128), ('c', 192, NBITS)):
-                    skipped[bank] += (skip >> low & ((1 << width) - 1)).bit_count()
+                for b in range(NBITS):
+                    if skip >> b & 1:
+                        skipped['r' if b < 32 else 'f' if b < 64 else 'v' if b < 192 else 'c'] += 1
         if rows:
             out_sites['%08X' % addr] = rows
     # sasrt-nx (2026-11-12, stage 1d): an indirect call (and the fallback of a promoted one) reaches a function through
@@ -1143,10 +1476,10 @@ def main():
     out_extra = {}  # game-code idea 252
     for addr, here in extra_at.items():
         rows = []
-        for i, callee, known, out_a, out_t in here:
+        for i, callee, known, out_a, out_t, out_u in here:
             if known or HOOKS_ABI:
-                after = out_a | (live_out.get(addr, ALL) & out_t)
-                skip = ALL & ~((ue.get(callee, ALL) if known else hook_mask(callee, ue, hook_use[0])) | after)
+                after = out_a | (live_out.get(addr, ALL) & out_t) | (live_args.get(addr, 0) & out_u)
+                skip = ALL & ~(sum(callee_use(callee, known, leftovers[addr][i])) | after)
                 if skip:
                     rows.append([i, '%08X' % callee, '%x' % skip, '%x' % after])
         if rows:
@@ -1157,18 +1490,19 @@ def main():
     n_ind = 0
     for addr, ind in ind_at.items():
         rows = []
-        for i, out_a, out_t in ind:
+        for i, out_a, out_t, out_u in ind:
             n_ind += 1
-            skip = (INDIRECT_SCRATCH_V | assumed) & ~(out_a | (live_out.get(addr, ALL) & out_t))  # (+ idea 91)
+            skip = (INDIRECT_SCRATCH_V | assumed | (leftovers[addr][i] & ARGUMENTS)) & ~(  # (+ ideas 91 and 271)
+                out_a | (live_out.get(addr, ALL) & out_t) | (live_args.get(addr, 0) & out_u))
             if skip:
                 rows.append([i, '%x' % skip])
-                skipped['iv'] += skip.bit_count()
+                skipped['iv'] += bin(skip).count('1')
         if rows:
             out_ind['%08X' % addr] = rows
     print('reg_liveness: %d functions, %d direct call sites, %d with registers that need not be handed over '
           '(general %d, float %d, vector %d, CR / CTR %d register-sites); %d functions with an address outside direct '
           'calls' % (
-              len(order), n_sites, sum(len(v) for v in out_sites.values()), skipped['r'], skipped['f'],
+              len(parsed), n_sites, sum(len(v) for v in out_sites.values()), skipped['r'], skipped['f'],
               skipped['v'], skipped['c'], len(taken)))
     print('reg_liveness: %d indirect call sites, %d with scratch vector registers that need not be handed over (%d '
           'register-sites); exit bound %s' % (n_ind, sum(len(v) for v in out_ind.values()), skipped['iv'],
@@ -1178,79 +1512,164 @@ def main():
                                                                 if xer_ok else 'no (%s)' % xer_why))
     if a.check:
         return
+    originals = {k: v[1] for k, v in sorted(hook_known().items())}
+    takes = taken_arguments([g for v in originals.values() for g in v], parsed, leftovers)
     with open(OUT_JSON + '.tmp', 'w') as f:
         # renut-ultimate (2026-12-09, game-code idea 68; docs/game-code-ideas.md): the functions entered through a
         # pointer only (no direct call, no tail call reaches them): every caller is an indirect call site, which
         # follows the convention, under which ctr, xer and the CR fields cr0, cr1 and cr5-cr7 are volatile like r0 and
         # r5-r12 (EXIT_DEAD). This file's masks do not hold them; tools/localize_native.py leaves them out of these
         # functions' returns. A function a direct caller also reaches is not listed (that caller's reads are not known).
-        exit_abi = sorted('%08X' % k for k in order if EXIT_ABI and (pointer_only(k) if k in taken else NO_ENTRY_POINTER)
+        exit_abi = sorted('%08X' % k for k in parsed if EXIT_ABI and (pointer_only(k) if k in taken else NO_ENTRY_POINTER)
                           and not direct[k] and not tails.get(k))  # (no entry at all: game-code idea 102)
-        f.write(json.dumps({'gen': lds.tree_name(a.gen), 'stamp': tree_stamp(a.gen),
-                   'live_out': {'%08X' % k: '%x' % v for k, v in sorted(live_out.items())},
+        json.dump({'gen': lds.tree_name(a.gen), 'stamp': tree_stamp(a.gen),
+                   'live_out': {'%08X' % k: '%x' % (v | live_args.get(k, 0)) for k, v in sorted(live_out.items())},
                    'sites': out_sites, 'extra': out_extra, 'indirect': out_ind, 'exit_abi': exit_abi,
+                   # Batch 9, idea 602 (2026-12-27), for tools/codegen_batch9.py: what each function may read of its caller's registers
+                   # (a hooked one: what its hooks read too; one that is not here: everything), the registers no function reached
+                   # through a pointer reads on entry, and the generator's run this table belongs to.
+                   'entry': {'%08X' % k: '%x' % (v | (hook_mask(k, ue, hook_use[0]) if k in unknown else 0)) for k, v in sorted(ue.items())},
+                   'pointer_unread': '%x' % (assumed | INDIRECT_SCRATCH_V), 'tree': tree_id(a.gen),
+                   # 2026-12-27, for tools/localize_native.py: the arguments the guest originals of a hooked function take.
+                   'originals': {'%08X' % k: '%x' % functools.reduce(int.__or__, (takes.get(g, ARGUMENTS) for g in v), 0)
+                                 for k, v in originals.items()},
                    'cr_ctr': CR_CTR,  # game-code idea 89: the masks hold the CR fields and CTR (bits 192-200)
-                   'xer': bool(xer_ok)}))  # game-code idea 124: and XER's carry bit (bit 201)
+                   'xer': bool(xer_ok)}, f)  # game-code idea 124: and XER's carry bit (bit 201)
         print('reg_liveness: %d functions entered through a pointer only: ctr, xer, cr0, cr1, cr5-cr7 dead at their '
               'exit (game-code idea 68)' % len(exit_abi))
     os.replace(OUT_JSON + '.tmp', OUT_JSON)
 
 
-def assume(nodes, assumed):
-    for node in nodes:
-        if node.indirect and node.own is not None:
-            node.use = node.own | (INDIRECT_USE & ~assumed)
-        elif node.hook and node.own is not None and HOOKS_ABI:
-            node.use = node.own | ((HOOK_USE if node.hook is True else node.hook) & ~assumed)
+# renut-ultimate (2026-12-14, game-code idea 271; docs/game-code-ideas.md): an argument is a value somebody put there. A call through a pointer
+# (or of a hook, an import) counted as reading every argument register some function a pointer can reach reads, also those that hold
+# what the call before it left in them: the copies loaded r4 to r10 back after a call and stored them again before the next, garbage both
+# times (a seventh of Beautiful Katamari's main thread's busiest loop). The 360's convention: a volatile register a call may have changed is
+# undefined after it, but for the results (r3, f1, v1). So such a read (a conventional one) reaches back to the last call that may have
+# changed the register and no further, and a register that holds such a leftover on every way to the call is no argument of it. The reads of
+# instructions (and of a known callee's own instructions before it writes the register) stay as they are, wherever the value comes from:
+# the hand-written parts of the C runtime do hand values back in other registers. tools/cc_exit_census.py looks at a game's code for
+# reads after calls. RENUT_LIVENESS_LEFTOVERS=0: as before.
+LEFTOVERS = os.environ.get('RENUT_LIVENESS_LEFTOVERS', '1') != '0'
+LEFT_BY_CALL = INDIRECT_VOLATILE & ~(R(3) | F(1) | V(1))      # what a call may leave garbage in
+ARGUMENTS = INDIRECT_VOLATILE
 
 
-def call_sites(nodes, masks, hook_exit):
-    uses = []
-    for node in nodes:
-        use = node.use
-        for _ in ((node.call,) if node.call else ()) + tuple(node.extra):
-            use |= next(masks)
-        uses.append(use)
-    use_at = {id(node): use for node, use in zip(nodes, uses)}
-    live_a = lds_backward(nodes, lambda node: use_at[id(node)], 0)
-    live_t = lds_backward(nodes, lambda node: 0, ALL)
-    here, extra, ind, events = [], [], [], []
+def may_change(parsed):
+    """{function: the volatile registers but the results that it or anything it calls may write}"""
+    own, callees, callers = {}, {}, collections.defaultdict(set)
+    for addr, nodes in parsed.items():
+        m, c = 0, set()
+        for node in nodes:
+            m |= node.defn
+            if node.indirect or node.hook:
+                m = ALL
+            for t, known in ((node.call,) if node.call else ()) + tuple(node.extra):
+                if known and t in parsed:
+                    c.add(t)
+                    callers[t].add(addr)
+                else:
+                    m = ALL
+        own[addr], callees[addr] = m & LEFT_BY_CALL, c
+    work = set(parsed)
+    while work:
+        a = work.pop()
+        m = own[a]
+        for c in callees[a]:
+            m |= own[c]
+        if m != own[a]:
+            own[a] = m
+            work |= callers[a]
+    return own
+
+
+def left_by(node, change):
+    """what the call this node makes may leave garbage in (0: no call)"""
+    if node.indirect or node.hook:
+        return LEFT_BY_CALL
+    m = 0
+    for t, known in ((node.call,) if node.call else ()) + tuple(node.extra):
+        m |= change.get(t, LEFT_BY_CALL) if known else LEFT_BY_CALL
+    return m
+
+
+def conventional(node):
+    """the part of a node's reads that is its unknown callee's arguments"""
+    if node.given:  # (idea 5703)
+        return node.given & node.use & ARGUMENTS
+    return node.use & ~node.own & ARGUMENTS if (node.indirect or node.hook) and node.own is not None else 0
+
+
+def forward_leftovers(nodes, left):
+    """per node, the registers that hold what some call left on every way to it"""
+    n = len(nodes)
+    state = [None] * n      # None: not reached yet
+    if not n:
+        return []
+    state[0] = 0
+    work = [0]
+    while work:
+        i = work.pop()
+        out = (state[i] & ~nodes[i].defn & ~(R(3) | F(1) | V(1))) | left[i] if left[i] else state[i] & ~nodes[i].defn
+        for s in nodes[i].succ:
+            new = out if state[s] is None else state[s] & out
+            if new != state[s]:
+                state[s] = new
+                work.append(s)
+    return [x or 0 for x in state]
+
+
+def backward_conventional(nodes, uses, left, boundary):
+    """lds.backward for the conventional reads: they end at a call that may have changed the register"""
+    n = len(nodes)
+    live = [0] * n
+    preds = [[] for _ in range(n)]
     for i, node in enumerate(nodes):
-        if node.indirect:
-            ind_a = 0
-            ind_t = ALL if node.exit else 0
-            for s in node.succ:
-                ind_a |= live_a[s]
-                ind_t |= live_t[s]
-            ind.append((i, ind_a, ind_t))
-        if not node.call:
-            continue
-        callee, known = node.call
-        events.append((callee,))
-        # (leaf_dead_stores.py's rule: a tail call passes the caller's LiveOut on through `tails`, not as T)
-        out_a = 0
-        out_t = ALL if (node.exit and not node.tail) else 0
         for s in node.succ:
-            out_a |= live_a[s]
-            out_t |= live_t[s]
-        # For this site's own hand-over: after a tail call the caller returns, so its LiveOut is live after it.
-        here.append((i, callee, known, out_a, ALL if node.tail else out_t))
-        extra += [(i, t, kn, out_a, ALL if node.tail else out_t) for t, kn in node.extra]
-        if not known and hook_exit(callee) is None:  # (game-code idea 133: a hooked callee's site counts)
-            continue
-        if node.tail:
-            events.append((callee, None))
-        if not node.tail or node.succ:
-            events.append((callee, out_a, out_t))
-        for t, kn in node.extra:
-            events.append((t,))
-            if not kn:
+            preds[s].append(i)
+    work = list(range(n))
+    queued = [True] * n
+    while work:
+        i = work.pop()
+        queued[i] = False
+        out = boundary if nodes[i].exit else 0
+        for s in nodes[i].succ:
+            out |= live[s]
+        new = uses[i] | (out & ~nodes[i].defn & ~left[i])
+        if new != live[i]:
+            live[i] = new
+            for p in preds[i]:
+                if not queued[p]:
+                    queued[p] = True
+                    work.append(p)
+    return live
+
+
+def why_read(parsed, ue, b, start, hook_use=None):
+    """The shortest chain of calls from `start` to an instruction (or an unknown call) that reads register bit b before any write.
+    Port 1039 (clos2-nx f2409c32b): the first callee that holds the bit, as before, could end in a loop of calls. Only printed."""
+    parent, queue = {start: None}, collections.deque([start])
+    while queue:
+        a = queue.popleft()
+        for k, (node, state) in enumerate(zip(parsed[a], lds_forward(parsed[a]))):
+            if not state >> b & 1:
                 continue
-            if node.tail:
-                events.append((t, None))
-            if not node.tail or node.succ:
-                events.append((t, out_a, out_t))
-    return here, extra, ind, events
+            end = None
+            if node.use >> b & 1:
+                end = 'node %d%s' % (k, ' (indirect/hook)' if node.indirect or node.hook else '')
+            for callee, known in ((node.call,) if node.call else ()) + tuple(node.extra):
+                if known and callee in parsed:
+                    if ue.get(callee, 0) >> b & 1 and callee not in parent:
+                        parent[callee] = a
+                        queue.append(callee)
+                elif end is None and (ALL if known or hook_use is None else hook_mask(callee, ue, hook_use[0])) >> b & 1:
+                    end = 'node %d calls %08X (%s)' % (k, callee, 'not parsed' if known else 'hook')
+            if end is not None:
+                chain = [end]
+                while a is not None:
+                    chain.append('%08X' % a)
+                    a = parent[a]
+                return chain[::-1]
+    return ['%08X' % start, 'no instruction found']
 
 
 def warm_host_reads():
@@ -1266,16 +1685,17 @@ def host_reads(which):
     return _import_use
 
 
-def settle_indirect_assumption(parsed, taken, upward_exposed, assumed, hook_use=None, held=None):
+def settle_indirect_assumption(parsed, taken, upward_exposed, assumed, hook_use=None):
     """Game-code idea 91: the registers (of `assumed`) no function whose address is taken reads on entry, with indirect
     calls assumed not to read them. Returns (what holds, the UE under it, the rounds it took)."""
     rounds = 0
     while True:
-        if held is None:
-            for nodes in parsed.values():
-                assume(nodes, assumed)
-        else:
-            held[0] = assumed
+        for nodes in parsed.values():
+            for node in nodes:
+                if node.indirect and node.own is not None:
+                    node.use = node.own | (INDIRECT_USE & ~assumed)
+                elif node.hook and node.own is not None and HOOKS_ABI:
+                    node.use = node.own | ((HOOK_USE if node.hook is True else node.hook) & ~assumed)
         if hook_use is not None and HOOKS_ABI:
             hook_use[0] = HOOK_USE & ~assumed
         ue = upward_exposed()
@@ -1296,26 +1716,7 @@ def settle_indirect_assumption(parsed, taken, upward_exposed, assumed, hook_use=
             print('reg_liveness (idea 91) round %d: read on entry: %s' % (rounds, ', '.join(
                 '%s by %08X' % (reg_names(1 << b)[0], a) for b, a in sorted(readers.items()))))
             for b, a in sorted(readers.items()):  # the chain down to the instruction that reads it
-                chain, seen = [], set()
-                while a is not None and a not in seen and len(chain) < 40:
-                    seen.add(a)
-                    chain.append('%08X' % a)
-                    nxt = None
-                    undefined = lds_forward(parsed[a])
-                    for k, (node, state) in enumerate(zip(parsed[a], undefined)):
-                        if not state >> b & 1:
-                            continue
-                        if node.use >> b & 1:
-                            chain.append('node %d%s' % (k, ' (indirect/hook)' if node.indirect or node.hook else ''))
-                            break
-                        for callee, known in ((node.call,) if node.call else ()) + tuple(node.extra):
-                            if known and ue.get(callee, 0) >> b & 1:
-                                nxt = callee
-                                break
-                        if nxt is not None:
-                            break
-                    a = nxt if nxt in parsed else None
-                print('  %s: %s' % (reg_names(1 << b)[0], ' -> '.join(chain)))
+                print('  %s: %s' % (reg_names(1 << b)[0], ' -> '.join(why_read(parsed, ue, b, a, hook_use))))
         assumed &= ~entry
 
 

@@ -96,7 +96,7 @@ void ForgetSaveTimes(PPCContext& ctx, uint8_t* base) {
     ctx.r3.u64 = Word(base, kProfile);
     ctx.r4.u64 = number;
     ctx.r5.u64 = 0;
-    set(ctx, base);
+    rex::ppc::CallGuest(set, ctx, base);
   }
   ctx = saved;
 }
@@ -167,14 +167,14 @@ void AnswerSave(uint8_t* base, uint32_t op) {
 void Load(PPCContext& ctx, uint8_t* base) {
   const uint32_t op = ctx.r3.u32;
   const bool asks = gtav::online::Active() && Word(base, op + kStep) == 0 && Word(base, kBusy) == 0;
-  g_load(ctx, base);
+  rex::ppc::CallGuest(g_load, ctx, base);
   if (asks && Word(base, kBusy) == kLoading) AnswerLoad(base, op);
 }
 
 void Save(PPCContext& ctx, uint8_t* base) {
   const uint32_t op = ctx.r3.u32;
   const bool sends = gtav::online::Active() && Word(base, op + kStep) == 4;
-  g_save(ctx, base);
+  rex::ppc::CallGuest(g_save, ctx, base);
   if (!sends || Word(base, op + kStep) != 5) return;
   AnswerSave(base, op);
   gtav::online::SaveServerStats(ctx, base);
@@ -188,7 +188,7 @@ bool HurrySave(uint8_t* base) {
 
 void StatSave(PPCContext& ctx, uint8_t* base) {
   const uint32_t call = ctx.r3.u32;
-  g_stat_save(ctx, base);
+  rex::ppc::CallGuest(g_stat_save, ctx, base);
   if (!gtav::online::Active() || !Word(base, Word(base, call))) return;
   const auto now = std::chrono::steady_clock::now();
   g_character_due = HurrySave(base) ? now + kCharacterEvery : now;
@@ -196,7 +196,7 @@ void StatSave(PPCContext& ctx, uint8_t* base) {
 }
 
 void BuyItem(PPCContext& ctx, uint8_t* base) {
-  g_buy_item(ctx, base);
+  rex::ppc::CallGuest(g_buy_item, ctx, base);
   g_character_due = std::min(g_character_due, std::chrono::steady_clock::now() + kAfterPurchase);
 }
 

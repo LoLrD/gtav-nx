@@ -5,6 +5,7 @@ are wrapped, and that --restore gives the text back.
 """
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import gen_card_runs as g  # noqa: E402
@@ -93,6 +94,31 @@ def main():
             bad.append('idea 141: the import flush points')
         if g.syncing_imports(tls) or not g.syncing_imports(rel):
             bad.append('idea 141: the import sync rule')
+    # port 1049: a fence as the generator writes it, alone and behind a label
+    fence = 'std::atomic_thread_fence(std::memory_order_seq_cst);'
+    for before in ('\t', 'loc_82000000: '):
+        if g.wrap_line(before + fence) != before + g.WRAP_OPEN + fence + ' }':
+            bad.append('port 1049: %r' % g.wrap_line(before + fence))
+    # 2026-12-28: a call of a guest function with a name of its own is a call; the save and restore stubs are no flush point
+    named = 'rex_QueueGet(ctx, base);'
+    for before, behind in (('\t', ''), ('\tif (cr6.eq) { ', ' }'), ('\t', ' REX_R1_ASSUMED();')):
+        if g.wrap_line(before + named + behind) != before + g.WRAP_OPEN + named + ' }' + behind:
+            bad.append('a named call: %r' % g.wrap_line(before + named + behind))
+    if g.wrap_line('\tctx.r3.u64 = 1 + rex_QueueGet(ctx, base);') is not None:
+        bad.append('a named call in an expression')
+    for stub in ('\t__savevmx_124(ctx, base);', '\t__restvmx_124(ctx, base);'):
+        if g.wrap_line(stub) != stub:
+            bad.append('a save stub: %r' % g.wrap_line(stub))
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, 'renut_recomp.0.cpp')
+        body = '\tctx.r3.u64 = 1;\n%s\treturn;\n}\n'
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('DEFINE_REX_FUNC(sub_82001000) {\n' + body % '' + 'DEFINE_REX_FUNC(sub_82001100) {\n' + body % '\t__imp__sub_82001000(ctx, base);\n' +
+                    'DEFINE_REX_FUNC(sub_82001200) {\n' + body % '\trex_QueueGet(ctx, base);\n' +
+                    'DEFINE_REX_FUNC(sub_82001300) {\n' + body % '\t__imp__sub_82001200(ctx, base);\n')
+        quiet = g.quiet_functions([path], set())
+        if quiet != {'sub_82001000', 'sub_82001100'}:
+            bad.append('quiet: %s' % sorted(quiet))
     if bad:
         sys.exit('FAIL: ' + '; '.join(bad))
     print('gen_card_runs_test: OK')

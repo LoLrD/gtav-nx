@@ -16,7 +16,12 @@ the first time it is called. Each pass:
   5. the accepted ones go to app/overrides.toml with their evidence (where the pointer is stored), and the real
      codegen runs again, so the next pass sees the code they exposed.
 
-  python tools/pointer_fixpoint.py [--image out/default_image.bin] [--scratch out/ptrscan] [--dry-run]
+  python tools/pointer_fixpoint.py [--image out/default_image.bin] [--scratch out/ptrscan] [--dry-run] [--module NAME]
+
+--module (port 1168, after spongebob-nx's module_discovery.py, iqbalriz, 2026-12-20): one of the game's other modules, a
+[[modules]] entry of app/renut_manifest.toml, by its XEX's file name without .xex. Its image (codegen.ps1's dump), generated
+folder and XEX are the entry's; its functions are read from the .toml files the entry includes, and the new ones go
+to the included file named overrides.toml, or overrides_<name>.toml (the entry must include one).
 
 Needs rexglue (sdk/out/<platform>/rexglue[.exe] or $REXGLUE), the game in assets/game_root, an existing generated
 tree and an image dump (REXGLUE_DUMP_IMAGE during codegen writes one).
@@ -47,11 +52,72 @@ TOOLS = os.path.join(ROOT, 'tools')
 GEN = os.path.join(APP, 'generated')  # katamari-nx: one flat tree
 MANIFEST = os.path.join(APP, 'renut_manifest.toml')
 OVERRIDES = os.path.join(APP, 'overrides.toml')
+FUNCS = XEX = None  # select_module's; None: the main module's (app/config/renut_funcs.toml, main_xex())
 IMAGE_BASE = 0x82000000
 CODE_LO, CODE_HI = 0x82140000, 0x828AF6A8  # set from the generated tree in main()
 
 gc = {'__name__': 'gc'}
 exec(compile(open(os.path.join(TOOLS, 'gap_classify.py')).read(), 'gc', 'exec'), gc)
+
+
+def included(path, seen):
+    """The .toml files a list of includes names, those they include too (every path from its own file's folder)."""
+    import tomllib
+    path = os.path.normpath(path)
+    if path in seen or not os.path.isfile(path):
+        return
+    seen.append(path)
+    with open(path, 'rb') as f:
+        for name in tomllib.load(f).get('includes', []):
+            included(os.path.join(os.path.dirname(path), name), seen)
+
+
+def select_module(name, manifest=None):
+    """Port 1168: sets this file's paths and the image base to those of the [[modules]] entry of that name; returns its image."""
+    global GEN, OVERRIDES, FUNCS, XEX, IMAGE_BASE
+    import tomllib
+    manifest = manifest or MANIFEST
+    app = os.path.dirname(manifest)
+    with open(manifest, 'rb') as f:
+        modules = tomllib.load(f).get('modules', [])
+    stem = {os.path.splitext(os.path.basename(m['file_path']))[0]: m for m in modules}
+    if name not in stem:
+        sys.exit(f'no module {name} in {manifest}: it has {", ".join(stem) or "none"}')
+    m = stem[name]
+    files = []
+    for path in m.get('includes', []):
+        included(os.path.join(app, path), files)
+    own = [f for f in files if os.path.basename(f) in ('overrides.toml', f'overrides_{name}.toml')]
+    if not own or own[0] == os.path.normpath(os.path.join(app, 'overrides.toml')) or \
+            not re.search(r'^\[functions\]\s*$', open(own[0]).read(), re.M):
+        sys.exit(f'the entry of {name} must include an overrides.toml of its own (or overrides_{name}.toml) with a [functions] table')
+    GEN = os.path.join(app, m['out_directory_path'])
+    XEX = os.path.join(app, m['file_path'])
+    OVERRIDES = own[0]
+    FUNCS = [f for f in files if f != OVERRIDES]
+    for path in glob.glob(os.path.join(GEN, '*_pch.h')) + glob.glob(os.path.join(GEN, '*_init.cpp')) + \
+            glob.glob(os.path.join(GEN, '*_config.h')):
+        base = re.search(r'(?:REX_IMAGE_BASE|image_base\s*=)\s*0x([0-9A-Fa-f]+)', open(path, errors='replace').read())
+        if base:
+            IMAGE_BASE = int(base.group(1), 16)
+            return os.path.join(os.path.dirname(app), 'out', f'renut_image.{name}.bin')
+    sys.exit(f'no image base in {GEN}: run tools/codegen.ps1 first')
+
+
+def main_xex():
+    """Port 2057 (brazuca-nx, xsaja, 2026-12-22): the program that the manifest's entrypoint names, with the title update (.xexp) beside it, as
+    tools/post_codegen.py's game_xex. It was app/assets/default.xex always: with a title update's code in another folder the candidates were
+    judged by the old program's words, and 37 real functions came back as "extends beyond its gap". No manifest, no such line or
+    no such file: app/assets/default.xex."""
+    import tomllib
+    try:
+        with open(MANIFEST, 'rb') as f:
+            path = os.path.normpath(os.path.join(APP, tomllib.load(f)['entrypoint']['file_path']))
+        if os.path.isfile(path):
+            return path
+    except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError):
+        pass
+    return os.path.join(APP, 'assets', 'default.xex')
 
 
 def find_rexglue():
@@ -153,7 +219,8 @@ def scratch_codegen(rexglue, d, candidates):
     # overrides.toml) plus the candidates, in one overrides.toml, and a manifest of its own (the real one includes
     # renut_config.toml, whose codegen keys do not move function boundaries).
     entries, declared = [], set()
-    for path in (os.path.join(APP, 'config', 'renut_funcs.toml'), OVERRIDES):
+    funcs = [os.path.join(APP, 'config', 'renut_funcs.toml')] if FUNCS is None else FUNCS
+    for path in funcs + [OVERRIDES]:
         if os.path.exists(path):
             text = open(path).read()
             m = re.search(r'^\[functions\]\s*$', text, re.M)
@@ -165,9 +232,10 @@ def scratch_codegen(rexglue, d, candidates):
     # codegen stopped at the duplicate key and every candidate came back "no code".
     body = ''.join(f'"0x{a:08X}" = {{ }}\n' for a in sorted(candidates) if a not in declared)
     open(os.path.join(d, 'overrides.toml'), 'w').write('[functions]\n' + body + '\n'.join(entries))
-    game = os.path.realpath(os.path.join(APP, 'assets')).replace('\\', '/')
+    path = XEX or main_xex()
+    xex = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)).replace('\\', '/')
     man = ('[project]\nsdk_version = "0.10.0"\nname = "renut"\n\n[entrypoint]\n'
-           f'file_path = "{game}/default.xex"\nout_directory_path = "gen"\nincludes = ["overrides.toml"]\n')
+           f'file_path = "{xex}"\nout_directory_path = "gen"\nincludes = ["overrides.toml"]\n')
     open(os.path.join(d, 'renut_manifest.toml'), 'w').write(man)
     log = os.path.join(d, 'codegen.log')
     with open(log, 'w') as f:
@@ -320,9 +388,14 @@ def main():
     ap.add_argument('--image', default=os.path.join(ROOT, 'out', 'renut_image.bin'))
     ap.add_argument('--scratch', default=os.path.join(ROOT, 'out', 'ptrscan'))
     ap.add_argument('--dry-run', action='store_true', help='one pass, report only, do not touch overrides.toml')
+    ap.add_argument('--module', help='a [[modules]] entry of the manifest, by its XEX\'s name (port 1168)')
     a = ap.parse_args()
 
     global CODE_LO, CODE_HI
+    if a.module:
+        image = select_module(a.module)
+        a.image = image if a.image == ap.get_default('image') else a.image
+        a.scratch += '_' + a.module
     rexglue = find_rexglue()
     image = open(a.image, 'rb').read()
     lo, hi = code_range()

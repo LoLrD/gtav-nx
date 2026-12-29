@@ -1,0 +1,293 @@
+# The rifle fight on the pier in 4 states by turns of 21 seconds: as_is, sound_main, sound_main_jobs, quieter_45: what the frame, each of the main
+# thread's waits and the sound make of it. 7 to 8 minutes, quits itself. Made and read by tools/mac/pier_states.py.
+# Run with AB="pier pose_waits pool_jobs" and the mod of pier_mods
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+ammo 1
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+invincible 1
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+settle 25
+weapon
+cap 0
+native 82cea648 0 105
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 20
+set gtav_thread_audio_priority 57
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark as_is_0
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark as_is_0_end
+set gtav_thread_audio_priority 54
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark sound_main_1
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark sound_main_1_end
+set gtav_thread_audio_priority 54
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+set gtav_thread_job_priority 56
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark sound_main_jobs_2
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark sound_main_jobs_2_end
+set gtav_thread_audio_priority 57
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -45
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark quieter_45_3
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark quieter_45_3_end
+set gtav_thread_audio_priority 57
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -45
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark quieter_45_4
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark quieter_45_4_end
+set gtav_thread_audio_priority 54
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+set gtav_thread_job_priority 56
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark sound_main_jobs_5
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark sound_main_jobs_5_end
+set gtav_thread_audio_priority 54
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark sound_main_6
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark sound_main_6_end
+set gtav_thread_audio_priority 57
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark as_is_7
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark as_is_7_end
+set gtav_thread_audio_priority 57
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark as_is_8
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark as_is_8_end
+set gtav_thread_audio_priority 54
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark sound_main_9
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark sound_main_9_end
+set gtav_thread_audio_priority 54
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+set gtav_thread_job_priority 56
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark sound_main_jobs_10
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark sound_main_jobs_10_end
+set gtav_thread_audio_priority 57
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -45
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark quieter_45_11
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark quieter_45_11_end
+set gtav_thread_audio_priority 57
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -45
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark quieter_45_12
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark quieter_45_12_end
+set gtav_thread_audio_priority 54
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+set gtav_thread_job_priority 56
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark sound_main_jobs_13
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark sound_main_jobs_13_end
+set gtav_thread_audio_priority 54
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark sound_main_14
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark sound_main_14_end
+set gtav_thread_audio_priority 57
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -55
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 1
+mark as_is_15
+wait 10.5
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.5
+mark as_is_15_end
+set gtav_thread_audio_priority 57
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+set gtav_thread_job_priority 57
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+cap game
+state
+quit

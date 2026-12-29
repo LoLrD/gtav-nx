@@ -246,6 +246,7 @@ const  trans8_float, align=4
         .byte    4,  5,  6,  7
 endconst
 
+#if defined(RENUT_XMA_PLAIN)  // FFmpeg's own, for the test
 function fft_pass_neon
         sub             x6,  x2,  #1            // n - 1, loop counter
         lsl             x5,  x2,  #3            // 2 * n * sizeof FFTSample
@@ -334,6 +335,78 @@ function fft_pass_neon
 
         ret
 endfunc
+#else
+// Port 1686 (host code round 2, 2026-12-27): four of the pass's butterflies at a time, real and imaginary parts apart (ld2, st2), in place of two
+// that a multiply by +-1, two zips, a negation and two table lookups turned round and back: 33 instructions for four, they were 58, and no
+// address waits for a store before it. The same products, fused and not, and the same sums: the same bits. (tools/tests/xma_a64_test.py)
+//   t1 = re2 * wre + im2 * wim, t2 = im2 * wre - re2 * wim, t5 = re3 * wre - im3 * wim, t6 = im3 * wre + re3 * wim
+// \one: the first four; the first of them has a factor of 1 and is taken as it is.
+.macro fft_pass_four one
+        ld2             {v20.4s,v21.4s}, [x2]   // z[o2]: re2, im2
+        ld2             {v22.4s,v23.4s}, [x3]   // z[o3]: re3, im3
+        ldr             q4,  [x4], #16          // wre[0..3]
+        ldr             q5,  [x5], #-16         // wim[-3..0]
+        rev64           v5.4s,  v5.4s
+        fmul            v24.4s, v20.4s, v4.4s
+        ext             v5.16b, v5.16b, v5.16b, #8
+        fmul            v25.4s, v21.4s, v4.4s
+        fmul            v26.4s, v22.4s, v4.4s
+        fmul            v27.4s, v23.4s, v4.4s
+        fmla            v24.4s, v21.4s, v5.4s   // t1
+        fmls            v25.4s, v20.4s, v5.4s   // t2
+        fmls            v26.4s, v23.4s, v5.4s   // t5
+        fmla            v27.4s, v22.4s, v5.4s   // t6
+.if \one
+        ins             v24.s[0], v20.s[0]
+        ins             v25.s[0], v21.s[0]
+        ins             v26.s[0], v22.s[0]
+        ins             v27.s[0], v23.s[0]
+.endif
+        ld2             {v16.4s,v17.4s}, [x0]
+        fadd            v0.4s,  v26.4s, v24.4s  // t5 + t1
+        fadd            v1.4s,  v27.4s, v25.4s  // t6 + t2
+        ld2             {v18.4s,v19.4s}, [x1]
+        fsub            v2.4s,  v25.4s, v27.4s  // t2 - t6
+        fsub            v3.4s,  v26.4s, v24.4s  // t5 - t1
+        fsub            v20.4s, v16.4s, v0.4s
+        fsub            v21.4s, v17.4s, v1.4s
+        fadd            v16.4s, v16.4s, v0.4s
+        fadd            v17.4s, v17.4s, v1.4s
+        fsub            v22.4s, v18.4s, v2.4s
+        fsub            v23.4s, v19.4s, v3.4s
+        fadd            v18.4s, v18.4s, v2.4s
+        fadd            v19.4s, v19.4s, v3.4s
+        st2             {v16.4s,v17.4s}, [x0]
+        st2             {v18.4s,v19.4s}, [x1]
+        st2             {v20.4s,v21.4s}, [x2]
+        st2             {v22.4s,v23.4s}, [x3]
+.endm
+
+// x0: z, x2: n (4 or more, a power of two: 2 * n butterflies), x4: wre
+function fft_pass_neon
+        lsr             x6,  x2,  #1            // turns
+        lsl             x5,  x2,  #3            // 2 * n * sizeof FFTSample
+        lsl             x1,  x2,  #4            // 2 * n * sizeof FFTComplex
+        add             x5,  x4,  x5            // wim
+        add             x3,  x1,  x2,  lsl #5   // 4 * n * sizeof FFTComplex
+        add             x2,  x0,  x2,  lsl #5   // &z[o2]
+        add             x3,  x0,  x3            // &z[o3]
+        add             x1,  x0,  x1            // &z[o1]
+        sub             x5,  x5,  #12           // &wim[-3]
+        fft_pass_four   1
+1:
+        subs            x6,  x6,  #1
+        b.eq            2f
+        add             x0,  x0,  #32
+        add             x1,  x1,  #32
+        add             x2,  x2,  #32
+        add             x3,  x3,  #32
+        fft_pass_four   0
+        b               1b
+2:
+        ret
+endfunc
+#endif
 
 .macro  def_fft n, n2, n4
 function fft\n\()_neon, align=6
@@ -361,10 +434,12 @@ endfunc
         def_fft  1024,   512,   256
         def_fft  2048,  1024,   512
         def_fft  4096,  2048,  1024
+#if !RENUT_NAMED_DECODERS_ONLY  // port 1497: fft_template.c's FFT_MAX_BITS
         def_fft  8192,  4096,  2048
         def_fft 16384,  8192,  4096
         def_fft 32768, 16384,  8192
         def_fft 65536, 32768, 16384
+#endif
 
 function ff_fft_calc_neon, export=1
         prfm            pldl1keep, [x1]
@@ -427,10 +502,12 @@ const   fft_tab_neon, relocate=1
         .quad fft1024_neon
         .quad fft2048_neon
         .quad fft4096_neon
+#if !RENUT_NAMED_DECODERS_ONLY
         .quad fft8192_neon
         .quad fft16384_neon
         .quad fft32768_neon
         .quad fft65536_neon
+#endif
 endconst
 
 const   pmmp, align=4

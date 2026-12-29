@@ -173,11 +173,9 @@ if(PLUME_PLATFORM_SWITCH)
         "-Wl,--end-group"
     )
     else()
-        # Port 194 (TFU-nx's): libzstd only when the switch-zstd portlib is installed (Renut decompresses with its own
-        # copy, renut_zstd; nothing else needs it without the NVK driver).
-        if(EXISTS "${PLUME_SWITCH_PORTLIBS_ROOT}/portlibs/switch/lib/libzstd.a")
-            target_link_libraries(plume PUBLIC zstd)
-        endif()
+        # Port 1495 (host code round, 2026-12-27): no libzstd. Only NVK needs devkitPro's; with it on the line (port 194: when
+        # the switch-zstd portlib is installed) its archive came before renut_zstd and gave the program its copy, with the
+        # decoders of four formats older than 2016 and every compressor (433 KB) instead of the one Renut names.
         # Port 901 (ncaa14-nx, 2026-12-08): libz the same way (only when the switch-zlib portlib is installed).
         if(EXISTS "${PLUME_SWITCH_PORTLIBS_ROOT}/portlibs/switch/lib/libz.a")
             target_link_libraries(plume PUBLIC z)
@@ -200,7 +198,8 @@ if(PLUME_PLATFORM_SWITCH)
         endif()
         target_sources(plume PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/plume_deko3d.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/plume_deko3d_commands.cpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/plume_deko3d_commands.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/plume_deko3d_raw_compute.cpp")  # port 1340
         target_compile_definitions(plume PUBLIC PLUME_DEKO3D=1)
         # blur-nx (2026-11-18, the map-load crashes): libnx's gpfifo kickoff ioctl wrapped, so nvservices' refusals
         # of a GPU submission are logged and the submission sent again in parts (plume_deko3d.cpp,

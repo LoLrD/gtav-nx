@@ -182,7 +182,9 @@ cache_part() {
   CACHE_PART=()
   on_console deko3d_shaders.bin "$CACHE/deko3d_shaders.bin" && return 0
   CACHE_PART=(-T "$CACHE/deko3d_shaders.bin" "$FTP_BASE$SD_DIR/deko3d_shaders.bin")
-  if listed deko3d_shaders.bin.idx; then CACHE_PART+=(-Q "-DELE $SD_DIR/deko3d_shaders.bin.idx"); fi
+  if [ -s "$CACHE/deko3d_shaders.bin.idx" ]; then
+    CACHE_PART+=(-T "$CACHE/deko3d_shaders.bin.idx" "$FTP_BASE$SD_DIR/deko3d_shaders.bin.idx")
+  elif listed deko3d_shaders.bin.idx; then CACHE_PART+=(-Q "-DELE $SD_DIR/deko3d_shaders.bin.idx"); fi
 }
 nro_tag() { grep -a -o -m1 -E 'uam[0-9]+-sw[0-9]+-[a-z]+[0-9]+' "$NRO" | head -1 || true; }
 tool_tag() { sed -n -E "s/^TAG = b'([^\\\\']+).*/\1/p" "$ROOT/tools/deko3d_variant_cache.py"; }
@@ -226,6 +228,11 @@ case "${1:-}" in
     put_config "${2:-$ROOT/tools/mac/console/bench.txt}"
     check_config "${2:-$ROOT/tools/mac/console/bench.txt}"
     echo "uploaded to $SD_DIR: gtav.toml with the test keys, renut_bench.txt from ${2:-bench.txt}"
+    ;;
+  mods)
+    folder="${2:?the folder of the mods}"
+    (cd "$folder" && find . -type f ! -name '.*') | while read -r file; do put "$folder/$file" "$(basename "$folder")/${file#./}" </dev/null; done
+    echo "uploaded to $SD_DIR/$(basename "$folder"): $(find "$folder" -name main.lua | wc -l | tr -d ' ') mods"
     ;;
   swap)
     listing

@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix='a b') as d:
         os.mkdir(at(sub))
         open(at(sub, 'a_recomp.0.cpp'), 'w', newline='\n').write(CODE)
     open(at('sites.txt'), 'w').write(NAMES)
-    open(at('rules.txt'), 'w').write('# kept\n82000000 lines 16 400f    # by hand\n8200001C ahead 64\n82000004 trail\n')
+    open(at('rules.txt'), 'w').write('# kept\n82000000 lines 16 400f    # by hand\n8200001C ahead 64\n82000004 trail\n82000000 entry 3 64    # port 1520\n')
 
     def tune(out, *more):
         r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'trail_tune.py'), at('a.bin'), at('b.bin'), '--sites', at('sites.txt'), '--gen', at('gen'),
@@ -83,6 +83,7 @@ with tempfile.TemporaryDirectory(prefix='a b') as d:
           len(trails) < len(plain) - 1 and more <= gain, (gain, more))
     both, _ = tune('both.txt', '--fans', '2', '--rules', at('rules.txt'))
     kinds = {a: sorted(k for k, _ in v) for a, v in both.items()}
+    check('an entry rule stays as it stands', '82000000 entry 3 64    # port 1520\n' in open(at('both.txt')).read() if both else False, kinds)
     check('a rule through the pointer became part of the fan', 'fan' in kinds.get(0x82000000, []) and 'lines' not in kinds.get(0x82000000, []), kinds)
     check('a rule that wins nothing is gone, and the file reads back', 0x8200001C not in kinds and open(at('both.txt')).read().startswith('# kept\n'), kinds)
 print('FAIL: ' + ', '.join(bad) if bad else 'PASS')

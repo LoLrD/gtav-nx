@@ -16,6 +16,12 @@
 
 #include "../../../../../thirdparty/reblue-XenosRecomp/XenosRecomp/renut_interpolators.h"  // port 576: RENUT_INTERPOLATOR_TANGENT1
 
+#if RENUT_INTERPOLATOR_POSITION1
+#define RENUT_VARYINGS_POSITION1(X) X(float4, position1, POSITION1)
+#else
+#define RENUT_VARYINGS_POSITION1(X)
+#endif
+
 #if RENUT_INTERPOLATOR_TANGENT1
 #define RENUT_VARYINGS_TANGENT1(X) X(float4, tangent1, TANGENT1)
 #else
@@ -54,6 +60,7 @@
     X(float4, binormal, BINORMAL0) \
     X(float4, fog, FOG0) \
     X(float4, position2, POSITION2) \
+    RENUT_VARYINGS_POSITION1(X) \
     RENUT_VARYINGS_TANGENT1(X) \
     RENUT_VARYINGS_COLOR2_4(X) \
     X(float2, pointCoord, POINTCOORD) \

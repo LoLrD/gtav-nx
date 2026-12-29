@@ -1,0 +1,392 @@
+# One build with its render thread and without it (renut_direct): a calm square, then the rockets of versions.txt on the pier.
+# About 5 minutes, quits itself. Made and read by tools/mac/direct.py. Run with AB=direct_off, then with AB=direct_on; the second
+# pair, on and off, only when the first one leaves the question open
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+wait 1
+invincible 1
+tp 229.5 -980.5 29.5 352
+cam 0 0
+settle 25
+cap 0
+wait 5
+mark square
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+mark square_end
+tp -1670.7 -1125.0 13.0 315
+cam 155 0
+settle 25
+weapon
+cam 155 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+mark fight
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1685.7 f:-1135.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1122.5 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1691.9 f:-1130.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1682.4 f:-1135.9 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1696.7 f:-1123.7 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1688.9 f:-1133.3 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cad958 f:-1679.3 f:-1136.0 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+native 82cad958 f:-1694.6 f:-1127.6 f:13.0 4 f:1.0 1 0 f:0.0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+mark fight_end
+state
+quit

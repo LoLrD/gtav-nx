@@ -1,0 +1,1036 @@
+# What the draw distance costs, gtav_lod_scale 0.75, 0.9 and 1.0, there and back, the sun shadows' reach 1.0 all the time, no limit of 30:
+# a calm square, then the rifle fight of batch_rifle.txt on the pier. About 12 minutes, quits itself. Run with
+# AB="pier lod_scale" and the mod of pier_mods. Made and read by tools/mac/lod_scale.py
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+invincible 1
+native 82cea648 0 100
+cap 0
+native 82ce8998 0 0 0
+native 82ce89b8 0 0
+tp 229.5 -980.5 29.5 352
+cam 0 0
+settle 25
+wait 20
+set gtav_lod_scale 0.75
+tp 229.5 -980.5 29.5 352
+cam 0 0
+wait 15
+mark square_0_075
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark square_0_075_end
+set gtav_lod_scale 0.9
+tp 229.5 -980.5 29.5 352
+cam 0 0
+wait 15
+mark square_1_090
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark square_1_090_end
+set gtav_lod_scale 1.0
+tp 229.5 -980.5 29.5 352
+cam 0 0
+wait 15
+mark square_2_100
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark square_2_100_end
+set gtav_lod_scale 1.0
+tp 229.5 -980.5 29.5 352
+cam 0 0
+wait 15
+mark square_3_100
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark square_3_100_end
+set gtav_lod_scale 0.9
+tp 229.5 -980.5 29.5 352
+cam 0 0
+wait 15
+mark square_4_090
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark square_4_090_end
+set gtav_lod_scale 0.75
+tp 229.5 -980.5 29.5 352
+cam 0 0
+wait 15
+mark square_5_075
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark square_5_075_end
+set gtav_lod_scale 0.75
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+settle 25
+weapon
+native 82cea648 0 105
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 24
+set gtav_lod_scale 0.75
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 15
+mark fight_0_075
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark fight_0_075_end
+set gtav_lod_scale 0.9
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 15
+mark fight_1_090
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark fight_1_090_end
+set gtav_lod_scale 1.0
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 15
+mark fight_2_100
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark fight_2_100_end
+set gtav_lod_scale 1.0
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 15
+mark fight_3_100
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark fight_3_100_end
+set gtav_lod_scale 0.9
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 15
+mark fight_4_090
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark fight_4_090_end
+set gtav_lod_scale 0.75
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 15
+mark fight_5_075
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark fight_5_075_end
+native 82cea648 0 100
+native 82ce8998 0 0 0
+native 82ce89b8 0 0
+state
+cap game
+wait 0.5
+quit

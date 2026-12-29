@@ -23,6 +23,12 @@ enum MenuText : int {
   // ssasr-nx (2026-11-28, the user: "an option in the games config in game menu to adjust the gamma"):
   // ssasr_brightness
   T_BRIGHTNESS, H_BRIGHTNESS,
+  // pgr4-nx (2026-12-11): each mode's anti-aliasing (Off / SMAA / FXAA) and the upscale (Bilinear / FSR Full / FSR Lite)
+  T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE,
+  // pgr4-nx (2026-12-11, the user: blacklight_reswitch's LSFG "another option in the user menu"): frame generation
+  T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL,
+  // the user (2026-12-18, "add an option to change mako sharpness in the config"): renut_mako_sharpness
+  T_MAKO_SHARP, H_MAKO_SHARP,
   kMenuTextCount
 };
 
@@ -47,7 +53,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "Menu colour", "Menu font",
         "Background opacity",
         "The game's language. System follows the console's language; a language the game does not have shows English.",
-        "30 fps keeps a steady pace. 60 fps lets the game go faster where it can (uneven on busy tracks). Off: no cap.",
+        "30 fps keeps a steady pace. 60 fps lets the game go faster where it can (uneven on busy tracks). Off: no cap. 35-55: caps in between (on the 60 Hz screen they pace a little less evenly).",
         "The size of the 3D image in handheld mode while handheld dynamic resolution is off. Lower is faster; the HUD "
         "and text stay sharp.",
         "The size of the 3D image on the TV while docked dynamic resolution is off. Lower is faster; the HUD and text "
@@ -86,6 +92,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "Brightness",
         "Darkens (below 0) or brightens (above 0) the picture's midtones; black and white stay as they are. 0: the game's own look. Applied at once.",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "Handheld anti-aliasing",
+        "Docked anti-aliasing",
+        "Upscaling",
+        "Edge smoothing on the 3D image in handheld mode. SMAA: the smoothest. FXAA: cheaper, a little softer. Off: the game's own picture.",
+        "Edge smoothing on the 3D image on the TV. SMAA: the smoothest. FXAA: cheaper, a little softer. Off: the game's own picture.",
+        "How the 3D image is scaled to the screen when it is drawn below 720p (handheld) or 1080p (TV). Nearest: the cheapest, blocky. Bilinear: cheap and smooth. FSR Full: AMD's edge-aware upscale and sharpening, the sharpest, costs the most GPU time. FSR Lite: the same upscale without the sharpening, cheaper. MAKO: a sharpened upscale in one pass that keeps halos off edges. FSR 3.1: AMD's upscaler that builds the picture from several frames, the most detail and its own anti-aliasing, a few ms of GPU time.",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "Frame generation (LSFG)",
+        "LSFG quality",
+        "One generated frame between every two real ones (Lossless Scaling's network, see LSFG quality): twice the frames on screen, the game held at 30, 25 or 20 real frames a second (60, 50 or 40 on screen; 25 x2 and 20 x2 pace a little less evenly on the 60 Hz screen). Needs the shader cache made from your own Lossless.dll. Off: real frames only. Works only with the frame cap at 40 fps or more (or Off).",
+        "The network that makes the generated frames. Performance: the light one, less GPU work. Quality: the full one, a cleaner picture in motion, more GPU work. Changes at once.",
+        "Performance",
+        "Quality",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "MAKO sharpness",
+        "How strongly MAKO sharpens the upscaled 3D image, from 0.0 (none) to 1.0. Used when Upscaling is MAKO; 0.8 by default. Changes at once.",
     },
     {  // French
         "Paramètres", "Succès", "Commandes J%d",
@@ -95,7 +118,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "Opacité du fond",
         "La langue du jeu. Système suit la langue de la console ; une langue absente du jeu s'affiche en anglais.",
         "30 i/s garde un rythme régulier. 60 i/s laisse le jeu aller plus vite quand il le peut (irrégulier sur les "
-        "circuits chargés). Désactivé : aucune limite.",
+        "circuits chargés). Désactivé : aucune limite. 35-55 : des limites intermédiaires (un peu moins régulières sur l'écran à 60 Hz).",
         "La taille de l'image 3D en mode portable quand la résolution portable dynamique est désactivée. Plus bas est "
         "plus rapide ; l'interface et le texte restent nets.",
         "La taille de l'image 3D sur la TV quand la résolution TV dynamique est désactivée. Plus bas est plus rapide "
@@ -137,6 +160,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "Luminosité",
         "Assombrit (sous 0) ou éclaircit (au-dessus de 0) les tons moyens de l'image ; le noir et le blanc ne changent pas. 0 : l'aspect d'origine du jeu. Appliqué immédiatement.",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "Anticrénelage (portable)",
+        "Anticrénelage (TV)",
+        "Mise à l'échelle",
+        "Lissage des contours de l'image 3D en mode portable. SMAA : le plus lisse. FXAA : moins coûteux, un peu plus doux. Désactivé : l'image d'origine du jeu.",
+        "Lissage des contours de l'image 3D sur la TV. SMAA : le plus lisse. FXAA : moins coûteux, un peu plus doux. Désactivé : l'image d'origine du jeu.",
+        "Comment l'image 3D est agrandie à l'écran quand elle est rendue sous 720p (portable) ou 1080p (TV). Plus proche : le moins coûteux, pixelisé. Bilinéaire : peu coûteux et lisse. FSR Full : l'agrandissement et l'accentuation d'AMD, le plus net, coûte le plus de temps GPU. FSR Lite : le même agrandissement sans l'accentuation, moins coûteux. MAKO : un agrandissement net en une passe, sans halos autour des contours. FSR 3.1 : l'agrandissement d'AMD à partir de plusieurs images, le plus de détails et son propre anticrénelage, quelques ms de temps GPU.",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "Génération d'images (LSFG)",
+        "Qualité LSFG",
+        "Une image générée entre chaque paire d'images réelles (le réseau de Lossless Scaling, voir Qualité LSFG) : deux fois plus d'images à l'écran, le jeu tenu à 30, 25 ou 20 images réelles par seconde (60, 50 ou 40 à l'écran ; 25 x2 et 20 x2 un peu moins réguliers sur l'écran à 60 Hz). Nécessite le cache de shaders créé à partir de votre propre Lossless.dll. Désactivé : images réelles uniquement. Ne fonctionne qu'avec une limite d'images à 40 i/s ou plus (ou désactivée).",
+        "Le réseau qui crée les images générées. Performance : le léger, moins de travail GPU. Qualité : le complet, une image plus nette en mouvement, plus de travail GPU. S'applique immédiatement.",
+        "Performance",
+        "Qualité",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "Netteté MAKO",
+        "L'intensité de l'accentuation de MAKO sur l'image 3D agrandie, de 0.0 (aucune) à 1.0. Utilisée quand l'agrandissement est MAKO ; 0.8 par défaut. Prend effet immédiatement.",
     },
     {  // German
         "Einstellungen", "Erfolge", "Steuerung S%d",
@@ -147,7 +187,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "Die Sprache des Spiels. System folgt der Sprache der Konsole; eine Sprache, die das Spiel nicht hat, wird "
         "auf Englisch angezeigt.",
         "30 fps hält ein gleichmäßiges Tempo. 60 fps lässt das Spiel schneller laufen, wo es kann (ungleichmäßig auf "
-        "vollen Strecken). Aus: keine Begrenzung.",
+        "vollen Strecken). Aus: keine Begrenzung. 35-55: Grenzen dazwischen (auf dem 60-Hz-Bildschirm etwas ungleichmäßiger).",
         "Die Größe des 3D-Bildes im Handheld-Modus, wenn die dynamische Handheld-Auflösung aus ist. Niedriger ist "
         "schneller; HUD und Text bleiben scharf.",
         "Die Größe des 3D-Bildes am Fernseher, wenn die dynamische TV-Auflösung aus ist. Niedriger ist schneller; HUD "
@@ -189,6 +229,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "Helligkeit",
         "Dunkelt die Mitteltöne des Bildes ab (unter 0) oder hellt sie auf (über 0); Schwarz und Weiß bleiben unverändert. 0: das Originalbild des Spiels. Wird sofort übernommen.",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "Kantenglättung (Handheld)",
+        "Kantenglättung (TV)",
+        "Hochskalierung",
+        "Kantenglättung des 3D-Bilds im Handheld-Modus. SMAA: am glattesten. FXAA: günstiger, etwas weicher. Aus: das Originalbild des Spiels.",
+        "Kantenglättung des 3D-Bilds am Fernseher. SMAA: am glattesten. FXAA: günstiger, etwas weicher. Aus: das Originalbild des Spiels.",
+        "Wie das 3D-Bild auf den Bildschirm skaliert wird, wenn es unter 720p (Handheld) oder 1080p (TV) gerendert wird. Nächster Nachbar: am günstigsten, pixelig. Bilinear: günstig und weich. FSR Full: AMDs kantenbewusste Hochskalierung mit Schärfung, am schärfsten, kostet die meiste GPU-Zeit. FSR Lite: dieselbe Hochskalierung ohne Schärfung, günstiger. MAKO: eine scharfe Hochskalierung in einem Durchgang, ohne Lichthöfe an Kanten. FSR 3.1: AMDs Hochskalierung aus mehreren Bildern, die meisten Details und eigene Kantenglättung, einige ms GPU-Zeit.",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "Bildgenerierung (LSFG)",
+        "LSFG-Qualität",
+        "Ein generiertes Bild zwischen je zwei echten (das Netz von Lossless Scaling, siehe LSFG-Qualität): doppelt so viele Bilder auf dem Bildschirm, das Spiel bei 30, 25 oder 20 echten Bildern pro Sekunde gehalten (60, 50 oder 40 auf dem Bildschirm; 25 x2 und 20 x2 laufen auf dem 60-Hz-Bildschirm etwas ungleichmäßiger). Benötigt den Shader-Cache aus deiner eigenen Lossless.dll. Aus: nur echte Bilder. Wirkt nur mit einer Bildratenbegrenzung ab 40 fps (oder Aus).",
+        "Das Netz, das die generierten Bilder erzeugt. Leistung: das leichte, weniger GPU-Arbeit. Qualität: das volle, ein saubereres Bild in Bewegung, mehr GPU-Arbeit. Wirkt sofort.",
+        "Leistung",
+        "Qualität",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "MAKO-Schärfe",
+        "Wie stark MAKO das hochskalierte 3D-Bild schärft, von 0.0 (keine) bis 1.0. Gilt, wenn die Hochskalierung MAKO ist; Standard 0.8. Wirkt sofort.",
     },
     {  // Italian
         "Impostazioni", "Obiettivi", "Comandi G%d",
@@ -199,7 +256,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "La lingua del gioco. Sistema segue la lingua della console; una lingua che il gioco non ha viene mostrata in "
         "inglese.",
         "30 fps mantiene un ritmo costante. 60 fps lascia il gioco andare più veloce dove può (irregolare sui circuiti "
-        "affollati). No: nessun limite.",
+        "affollati). No: nessun limite. 35-55: limiti intermedi (un po' meno regolari sullo schermo a 60 Hz).",
         "La dimensione dell'immagine 3D in modalità portatile quando la risoluzione portatile dinamica è disattivata. "
         "Più bassa è più veloce; HUD e testo restano nitidi.",
         "La dimensione dell'immagine 3D sulla TV quando la risoluzione TV dinamica è disattivata. Più bassa è più "
@@ -241,6 +298,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "Luminosità",
         "Scurisce (sotto 0) o schiarisce (sopra 0) i toni medi dell'immagine; il nero e il bianco restano invariati. 0: l'aspetto originale del gioco. Applicato subito.",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "Anti-aliasing (portatile)",
+        "Anti-aliasing (TV)",
+        "Ridimensionamento",
+        "Smussatura dei bordi dell'immagine 3D in modalità portatile. SMAA: la più morbida. FXAA: più leggero, un po' più sfocato. Disattivato: l'immagine originale del gioco.",
+        "Smussatura dei bordi dell'immagine 3D sulla TV. SMAA: la più morbida. FXAA: più leggero, un po' più sfocato. Disattivato: l'immagine originale del gioco.",
+        "Come l'immagine 3D viene ingrandita sullo schermo quando è disegnata sotto i 720p (portatile) o i 1080p (TV). Più vicino: il più leggero, a blocchi. Bilineare: leggero e morbido. FSR Full: l'ingrandimento con nitidezza di AMD, il più nitido, costa più tempo GPU. FSR Lite: lo stesso ingrandimento senza nitidezza, più leggero. MAKO: un ingrandimento nitido in un solo passaggio, senza aloni ai bordi. FSR 3.1: l'ingrandimento di AMD da più fotogrammi, il più ricco di dettagli e con il proprio anti-aliasing, alcuni ms di tempo GPU.",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "Generazione di fotogrammi (LSFG)",
+        "Qualità LSFG",
+        "Un fotogramma generato tra ogni coppia di fotogrammi reali (la rete di Lossless Scaling, vedi Qualità LSFG): il doppio dei fotogrammi a schermo, il gioco tenuto a 30, 25 o 20 fotogrammi reali al secondo (60, 50 o 40 a schermo; 25 x2 e 20 x2 un po' meno regolari sullo schermo a 60 Hz). Richiede la cache degli shader creata dal tuo Lossless.dll. Disattivato: solo fotogrammi reali. Funziona solo con il limite di fotogrammi a 40 fps o più (o disattivato).",
+        "La rete che crea i fotogrammi generati. Prestazioni: quella leggera, meno lavoro della GPU. Qualità: quella completa, un'immagine più pulita in movimento, più lavoro della GPU. Si applica subito.",
+        "Prestazioni",
+        "Qualità",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "Nitidezza MAKO",
+        "Quanto MAKO rende nitida l'immagine 3D ingrandita, da 0.0 (nessuna) a 1.0. Si applica quando l'ingrandimento è MAKO; 0.8 di predefinito. Ha effetto subito.",
     },
     {  // Spanish
         "Ajustes", "Logros", "Controles J%d",
@@ -251,7 +325,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "El idioma del juego. Sistema sigue el idioma de la consola; un idioma que el juego no tiene se muestra en "
         "inglés.",
         "30 fps mantiene un ritmo estable. 60 fps deja que el juego vaya más rápido donde puede (irregular en "
-        "circuitos concurridos). No: sin límite.",
+        "circuitos concurridos). No: sin límite. 35-55: límites intermedios (algo menos regulares en la pantalla de 60 Hz).",
         "El tamaño de la imagen 3D en modo portátil cuando la resolución portátil dinámica está desactivada. Más bajo "
         "es más rápido; el HUD y el texto siguen nítidos.",
         "El tamaño de la imagen 3D en la TV cuando la resolución TV dinámica está desactivada. Más bajo es más "
@@ -292,6 +366,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "Brillo",
         "Oscurece (por debajo de 0) o aclara (por encima de 0) los tonos medios de la imagen; el negro y el blanco no cambian. 0: el aspecto original del juego. Se aplica al instante.",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "Antialiasing (portátil)",
+        "Antialiasing (TV)",
+        "Escalado",
+        "Suavizado de bordes de la imagen 3D en modo portátil. SMAA: el más suave. FXAA: más barato, algo más blando. Desactivado: la imagen original del juego.",
+        "Suavizado de bordes de la imagen 3D en la TV. SMAA: el más suave. FXAA: más barato, algo más blando. Desactivado: la imagen original del juego.",
+        "Cómo se amplía la imagen 3D a la pantalla cuando se dibuja por debajo de 720p (portátil) o 1080p (TV). Más cercano: el más barato, pixelado. Bilineal: barato y suave. FSR Full: el escalado con nitidez de AMD, el más nítido, cuesta más tiempo de GPU. FSR Lite: el mismo escalado sin la nitidez, más barato. MAKO: un escalado nítido en una sola pasada, sin halos en los bordes. FSR 3.1: el escalado de AMD a partir de varios fotogramas, el de más detalle y con su propio antialiasing, unos ms de tiempo de GPU.",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "Generación de fotogramas (LSFG)",
+        "Calidad de LSFG",
+        "Un fotograma generado entre cada dos reales (la red de Lossless Scaling, ver Calidad de LSFG): el doble de fotogramas en pantalla, el juego fijado a 30, 25 o 20 fotogramas reales por segundo (60, 50 o 40 en pantalla; 25 x2 y 20 x2 algo menos regulares en la pantalla de 60 Hz). Necesita la caché de shaders creada con tu propio Lossless.dll. Desactivado: solo fotogramas reales. Solo funciona con el límite de fotogramas en 40 fps o más (o desactivado).",
+        "La red que crea los fotogramas generados. Rendimiento: la ligera, menos trabajo de GPU. Calidad: la completa, una imagen más limpia en movimiento, más trabajo de GPU. Se aplica al momento.",
+        "Rendimiento",
+        "Calidad",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "Nitidez de MAKO",
+        "Cuánto enfoca MAKO la imagen 3D escalada, de 0.0 (nada) a 1.0. Se usa cuando el escalado es MAKO; 0.8 por defecto. Se aplica al instante.",
     },
     {  // Polish
         "Ustawienia", "Osiągnięcia", "Sterowanie G%d",
@@ -301,7 +392,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "Krycie tła",
         "Język gry. System podąża za językiem konsoli; język, którego gra nie ma, wyświetla się po angielsku.",
         "30 kl./s utrzymuje równe tempo. 60 kl./s pozwala grze działać szybciej, gdy może (nierówno na zatłoczonych "
-        "trasach). Wył.: bez limitu.",
+        "trasach). Wył.: bez limitu. 35-55: limity pośrednie (na ekranie 60 Hz nieco mniej równe).",
         "Rozmiar obrazu 3D w trybie przenośnym, gdy dynamiczna rozdzielczość przenośna jest wyłączona. Niższy jest "
         "szybszy; HUD i tekst pozostają ostre.",
         "Rozmiar obrazu 3D na telewizorze, gdy dynamiczna rozdzielczość TV jest wyłączona. Niższy jest szybszy; HUD i "
@@ -342,6 +433,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "Jasność",
         "Przyciemnia (poniżej 0) lub rozjaśnia (powyżej 0) półtony obrazu; czerń i biel pozostają bez zmian. 0: oryginalny wygląd gry. Stosowane od razu.",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "Wygładzanie krawędzi (przenośny)",
+        "Wygładzanie krawędzi (TV)",
+        "Skalowanie",
+        "Wygładzanie krawędzi obrazu 3D w trybie przenośnym. SMAA: najgładsze. FXAA: tańsze, nieco bardziej miękkie. Wyłączone: oryginalny obraz gry.",
+        "Wygładzanie krawędzi obrazu 3D na telewizorze. SMAA: najgładsze. FXAA: tańsze, nieco bardziej miękkie. Wyłączone: oryginalny obraz gry.",
+        "Jak obraz 3D jest powiększany na ekran, gdy jest rysowany poniżej 720p (przenośny) lub 1080p (TV). Najbliższy sąsiad: najtańsze, kanciaste. Dwuliniowe: tanie i gładkie. FSR Full: skalowanie z wyostrzaniem od AMD, najostrzejsze, kosztuje najwięcej czasu GPU. FSR Lite: to samo skalowanie bez wyostrzania, tańsze. MAKO: ostre skalowanie w jednym przebiegu, bez poświaty wokół krawędzi. FSR 3.1: skalowanie AMD z kilku klatek, najwięcej szczegółów i własne wygładzanie krawędzi, kilka ms czasu GPU.",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "Generowanie klatek (LSFG)",
+        "Jakość LSFG",
+        "Jedna wygenerowana klatka między każdymi dwiema prawdziwymi (sieć Lossless Scaling, zob. Jakość LSFG): dwa razy więcej klatek na ekranie, gra utrzymywana na 30, 25 lub 20 prawdziwych klatkach na sekundę (60, 50 lub 40 na ekranie; 25 x2 i 20 x2 nieco mniej równo na ekranie 60 Hz). Wymaga pamięci podręcznej shaderów utworzonej z twojego własnego pliku Lossless.dll. Wył.: tylko prawdziwe klatki. Działa tylko z limitem klatek 40 kl./s lub więcej (albo wyłączonym).",
+        "Sieć tworząca wygenerowane klatki. Wydajność: lekka, mniej pracy GPU. Jakość: pełna, czystszy obraz w ruchu, więcej pracy GPU. Działa od razu.",
+        "Wydajność",
+        "Jakość",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "Ostrość MAKO",
+        "Jak mocno MAKO wyostrza przeskalowany obraz 3D, od 0.0 (wcale) do 1.0. Działa, gdy skalowanie to MAKO; domyślnie 0.8. Zmienia się od razu.",
     },
     {  // Russian
         "Настройки", "Достижения", "Управление И%d",
@@ -351,7 +459,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "Непрозрачность фона",
         "Язык игры. «Система» следует языку консоли; язык, которого нет в игре, отображается на английском.",
         "30 к/с держит ровный темп. 60 к/с позволяет игре идти быстрее, где получается (неровно на загруженных "
-        "трассах). Выкл.: без ограничения.",
+        "трассах). Выкл.: без ограничения. 35-55: промежуточные ограничения (на экране 60 Гц чуть менее ровно).",
         "Размер 3D-изображения в портативном режиме, когда динамическое разрешение (портативный) выключено. Ниже — "
         "быстрее; интерфейс и текст остаются чёткими.",
         "Размер 3D-изображения на телевизоре, когда динамическое разрешение (ТВ) выключено. Ниже — быстрее; интерфейс "
@@ -392,6 +500,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "Яркость",
         "Затемняет (ниже 0) или осветляет (выше 0) средние тона изображения; чёрный и белый не меняются. 0 — исходный вид игры. Применяется сразу.",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "Сглаживание (портативный)",
+        "Сглаживание (ТВ)",
+        "Масштабирование",
+        "Сглаживание краёв 3D-изображения в портативном режиме. SMAA: самое гладкое. FXAA: дешевле, чуть мягче. Выкл.: исходная картинка игры.",
+        "Сглаживание краёв 3D-изображения на телевизоре. SMAA: самое гладкое. FXAA: дешевле, чуть мягче. Выкл.: исходная картинка игры.",
+        "Как 3D-изображение растягивается на экран, когда оно рисуется ниже 720p (портативный) или 1080p (ТВ). Ближайший сосед: самое дешёвое, пиксельное. Билинейное: дешёвое и гладкое. FSR Full: масштабирование с повышением резкости от AMD, самое чёткое, требует больше всего времени GPU. FSR Lite: то же масштабирование без повышения резкости, дешевле. MAKO: чёткое масштабирование за один проход, без ореолов по краям. FSR 3.1: масштабирование AMD по нескольким кадрам, больше всего деталей и собственное сглаживание, несколько мс времени GPU.",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "Генерация кадров (LSFG)",
+        "Качество LSFG",
+        "Один сгенерированный кадр между каждыми двумя настоящими (сеть Lossless Scaling, см. Качество LSFG): вдвое больше кадров на экране, игра держится на 30, 25 или 20 настоящих кадрах в секунду (60, 50 или 40 на экране; 25 x2 и 20 x2 на экране 60 Гц идут чуть менее ровно). Нужен кэш шейдеров, созданный из вашего собственного Lossless.dll. Выкл.: только настоящие кадры. Работает только при ограничении кадров от 40 к/с (или выключенном).",
+        "Сеть, которая создаёт сгенерированные кадры. Производительность: лёгкая, меньше работы GPU. Качество: полная, более чистая картинка в движении, больше работы GPU. Применяется сразу.",
+        "Производительность",
+        "Качество",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "Резкость MAKO",
+        "Насколько MAKO повышает резкость масштабированного 3D-изображения, от 0.0 (нет) до 1.0. Действует, когда масштабирование — MAKO; по умолчанию 0.8. Применяется сразу.",
     },
     {  // Portuguese
         "Configurações", "Conquistas", "Controles J%d",
@@ -401,7 +526,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "Opacidade do fundo",
         "O idioma do jogo. Sistema segue o idioma do console; um idioma que o jogo não tem aparece em inglês.",
         "30 fps mantém um ritmo estável. 60 fps deixa o jogo ir mais rápido onde puder (irregular em pistas cheias). "
-        "Não: sem limite.",
+        "Não: sem limite. 35-55: limites intermédios (um pouco menos regulares no ecrã de 60 Hz).",
         "O tamanho da imagem 3D no modo portátil quando a resolução portátil dinâmica está desligada. Menor é mais "
         "rápido; o HUD e o texto continuam nítidos.",
         "O tamanho da imagem 3D na TV quando a resolução TV dinâmica está desligada. Menor é mais rápido; o HUD e o "
@@ -443,6 +568,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "Brilho",
         "Escurece (abaixo de 0) ou clareia (acima de 0) os tons médios da imagem; o preto e o branco não mudam. 0: o visual original do jogo. Aplicado na hora.",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "Anti-aliasing (portátil)",
+        "Anti-aliasing (TV)",
+        "Ampliação",
+        "Suavização das arestas da imagem 3D no modo portátil. SMAA: a mais suave. FXAA: mais leve, um pouco mais suave. Desligado: a imagem original do jogo.",
+        "Suavização das arestas da imagem 3D na TV. SMAA: a mais suave. FXAA: mais leve, um pouco mais suave. Desligado: a imagem original do jogo.",
+        "Como a imagem 3D é ampliada para o ecrã quando é desenhada abaixo de 720p (portátil) ou 1080p (TV). Mais próximo: a mais leve, pixelizada. Bilinear: leve e suave. FSR Full: a ampliação com nitidez da AMD, a mais nítida, custa mais tempo de GPU. FSR Lite: a mesma ampliação sem a nitidez, mais leve. MAKO: uma ampliação nítida numa só passagem, sem halos nas arestas. FSR 3.1: a ampliação da AMD a partir de vários fotogramas, a de mais detalhe e com antialiasing próprio, alguns ms de tempo de GPU.",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "Geração de fotogramas (LSFG)",
+        "Qualidade LSFG",
+        "Um fotograma gerado entre cada dois reais (a rede do Lossless Scaling, ver Qualidade LSFG): o dobro dos fotogramas no ecrã, o jogo mantido a 30, 25 ou 20 fotogramas reais por segundo (60, 50 ou 40 no ecrã; 25 x2 e 20 x2 um pouco menos regulares no ecrã de 60 Hz). Precisa da cache de shaders criada a partir do seu próprio Lossless.dll. Desligado: só fotogramas reais. Só funciona com o limite de fotogramas a 40 fps ou mais (ou desligado).",
+        "A rede que cria os fotogramas gerados. Desempenho: a leve, menos trabalho da GPU. Qualidade: a completa, uma imagem mais limpa em movimento, mais trabalho da GPU. Aplica-se de imediato.",
+        "Desempenho",
+        "Qualidade",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "Nitidez MAKO",
+        "A intensidade da nitidez do MAKO na imagem 3D ampliada, de 0.0 (nenhuma) a 1.0. Usada quando a ampliação é MAKO; 0.8 por omissão. Aplica-se de imediato.",
     },
     {  // Japanese
         "設定", "実績", "P%d 操作",
@@ -451,7 +593,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "メニューのフォント",
         "背景の不透明度",
         "ゲームの言語。「システム」は本体の言語に従います。ゲームにない言語は英語で表示されます。",
-        "30fpsは安定したペースを保ちます。60fpsは可能な場面でより速く動きます（混雑したコースでは不安定）。オフ：上限なし。",
+        "30fpsは安定したペースを保ちます。60fpsは可能な場面でより速く動きます（混雑したコースでは不安定）。オフ：上限なし。35～55：中間の上限（60 Hzの画面ではやや不均一）。",
         "携帯モードの動的解像度がオフのときの、携帯モードでの3D画像のサイズ。低いほど速くなります。HUDと文字は鮮明なままです。",
         "TVモードの動的解像度がオフのときの、TVでの3D画像のサイズ。低いほど速くなります。HUDと文字は1080pで描画されます。",
         "コントローラーの振動。",
@@ -486,6 +628,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "明るさ",
         "画像の中間調を暗く（0未満）または明るく（0より上）します。黒と白は変わりません。0：ゲーム本来の見た目。すぐに反映されます。",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "アンチエイリアス（携帯モード）",
+        "アンチエイリアス（TVモード）",
+        "アップスケーリング",
+        "携帯モードで3D映像の輪郭を滑らかにします。SMAA：最も滑らか。FXAA：より軽く、やや柔らかい。オフ：ゲーム本来の映像。",
+        "TVモードで3D映像の輪郭を滑らかにします。SMAA：最も滑らか。FXAA：より軽く、やや柔らかい。オフ：ゲーム本来の映像。",
+        "3D映像が720p（携帯モード）または1080p（TVモード）未満で描画されるときに画面へ拡大する方法。ニアレストネイバー：最も軽いが、ドットが目立つ。バイリニア：軽く、滑らか。FSR Full：AMDの輪郭を考慮した拡大とシャープ化。最もくっきりしますが、GPU時間を最も多く使います。FSR Lite：シャープ化なしの同じ拡大。より軽量です。MAKO：1パスのシャープな拡大。輪郭にハロが出ません。FSR 3.1：複数のフレームから映像を作るAMDの拡大。最も細部が出て、アンチエイリアスも兼ねます。GPU時間を数ms使います。",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "フレーム生成（LSFG）",
+        "LSFG品質",
+        "実フレーム2枚ごとの間に生成フレームを1枚挟みます（Lossless Scalingのネットワーク。LSFG品質を参照）。画面のフレームは2倍になり、ゲームは毎秒30、25、20の実フレームに保たれます（画面では60、50、40。25 x2と20 x2は60 Hzの画面ではやや不均一）。ご自身のLossless.dllから作ったシェーダーキャッシュが必要です。オフ：実フレームのみ。フレームレート上限が40fps以上（またはオフ）のときだけ働きます。",
+        "生成フレームを作るネットワーク。パフォーマンス：軽量でGPU負荷が少ない。品質：フル版で動きの中の映像がよりきれいですが、GPU負荷が増えます。すぐに反映されます。",
+        "パフォーマンス",
+        "品質",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "MAKOのシャープネス",
+        "拡大した3D画像にMAKOがかけるシャープ化の強さ。0.0（なし）〜1.0。アップスケールがMAKOのときに使われます。既定は0.8。すぐに反映されます。",
     },
     {  // Korean
         "설정", "도전 과제", "P%d 조작",
@@ -494,7 +653,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "배경 불투명도",
         "게임 언어. '시스템'은 본체 언어를 따릅니다. 게임에 없는 언어는 영어로 표시됩니다.",
         "30fps는 일정한 속도를 유지합니다. 60fps는 가능한 곳에서 더 빠르게 실행됩니다(혼잡한 코스에서는 고르지 않음). "
-        "끔: 제한 없음.",
+        "끔: 제한 없음. 35~55: 중간 제한(60Hz 화면에서는 조금 덜 고릅니다).",
         "휴대 모드 동적 해상도가 꺼져 있을 때 휴대 모드의 3D 화면 크기. 낮을수록 빠릅니다. HUD와 글자는 선명하게 유지됩니다.",
         "TV 모드 동적 해상도가 꺼져 있을 때 TV의 3D 화면 크기. 낮을수록 빠릅니다. HUD와 글자는 1080p로 그려집니다.",
         "컨트롤러 진동.",
@@ -529,6 +688,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "밝기",
         "화면의 중간 톤을 어둡게(0 미만) 또는 밝게(0 초과) 합니다. 검은색과 흰색은 그대로입니다. 0: 게임 원래의 화면. 바로 적용됩니다.",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "안티앨리어싱 (휴대 모드)",
+        "안티앨리어싱 (TV 모드)",
+        "업스케일링",
+        "휴대 모드에서 3D 화면의 가장자리를 부드럽게 합니다. SMAA: 가장 부드러움. FXAA: 더 가볍고 조금 더 흐림. 끄기: 게임 본래의 화면.",
+        "TV 모드에서 3D 화면의 가장자리를 부드럽게 합니다. SMAA: 가장 부드러움. FXAA: 더 가볍고 조금 더 흐림. 끄기: 게임 본래의 화면.",
+        "3D 화면이 720p(휴대 모드) 또는 1080p(TV 모드)보다 낮게 그려질 때 화면에 맞게 키우는 방법. 최근접 이웃: 가장 가볍지만 각짐. 바이리니어: 가볍고 부드러움. FSR Full: AMD의 가장자리 인식 업스케일과 선명화로 가장 선명하며 GPU 시간이 가장 많이 듭니다. FSR Lite: 선명화 없이 같은 업스케일로 더 가볍습니다. MAKO: 한 번의 패스로 하는 선명한 업스케일로, 가장자리에 후광이 생기지 않습니다. FSR 3.1: 여러 프레임으로 화면을 만드는 AMD의 업스케일로, 가장 세밀하고 자체 안티앨리어싱을 포함하며 GPU 시간이 몇 ms 듭니다.",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "프레임 생성 (LSFG)",
+        "LSFG 품질",
+        "실제 프레임 두 장 사이마다 생성된 프레임 한 장을 넣습니다(Lossless Scaling의 네트워크, LSFG 품질 참고). 화면의 프레임이 두 배가 되며 게임은 초당 실제 30, 25, 20프레임으로 유지됩니다(화면에서는 60, 50, 40; 25 x2와 20 x2는 60Hz 화면에서 조금 덜 고릅니다). 본인의 Lossless.dll로 만든 셰이더 캐시가 필요합니다. 끔: 실제 프레임만. 프레임 제한이 40fps 이상(또는 끔)일 때만 작동합니다.",
+        "생성 프레임을 만드는 네트워크. 성능: 가벼운 버전으로 GPU 작업이 적습니다. 품질: 전체 버전으로 움직임이 더 깨끗하지만 GPU 작업이 늘어납니다. 바로 적용됩니다.",
+        "성능",
+        "품질",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "MAKO 선명도",
+        "업스케일된 3D 화면에 MAKO가 적용하는 선명화 강도입니다. 0.0(없음)부터 1.0까지. 업스케일이 MAKO일 때 사용되며 기본값은 0.8입니다. 즉시 적용됩니다.",
     },
     {  // Chinese (Simplified)
         "设置", "成就", "P%d 操作",
@@ -536,7 +712,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "Joy-Con 横握", "Joy-Con 横握摇杆", "菜单按键", "菜单颜色", "菜单字体",
         "背景不透明度",
         "游戏语言。“系统”跟随主机语言；游戏没有的语言会显示为英语。",
-        "30 帧保持稳定节奏。60 帧让游戏在能跑快时更快（拥挤的赛道上不均匀）。关：不限制。",
+        "30 帧保持稳定节奏。60 帧让游戏在能跑快时更快（拥挤的赛道上不均匀）。关：不限制。35–55：中间的上限（在 60 Hz 屏幕上稍不均匀）。",
         "掌机模式动态分辨率关闭时，掌机模式下 3D 画面的大小。越低越快；HUD 和文字保持清晰。",
         "电视模式动态分辨率关闭时，电视上 3D 画面的大小。越低越快；HUD 和文字以 1080p 绘制。",
         "手柄震动。",
@@ -569,6 +745,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "亮度",
         "调暗（低于 0）或调亮（高于 0）画面的中间色调；黑色和白色保持不变。0：游戏原本的画面。立即生效。",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "抗锯齿（掌机模式）",
+        "抗锯齿（电视模式）",
+        "放大方式",
+        "在掌机模式下平滑3D画面的边缘。SMAA：最平滑。FXAA：开销更低，稍软。关闭：游戏原本的画面。",
+        "在电视模式下平滑3D画面的边缘。SMAA：最平滑。FXAA：开销更低，稍软。关闭：游戏原本的画面。",
+        "当3D画面以低于720p（掌机）或1080p（电视）的分辨率绘制时放大到屏幕的方式。最近邻：开销最低，有锯齿感。双线性：开销低且平滑。FSR Full：AMD的边缘自适应放大与锐化，最清晰，占用最多GPU时间。FSR Lite：同样的放大但不锐化，开销更低。MAKO：单次处理的锐利放大，边缘不产生光晕。FSR 3.1：AMD由多帧合成画面的放大，细节最多，自带抗锯齿，占用数毫秒GPU时间。",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "帧生成（LSFG）",
+        "LSFG 质量",
+        "每两个真实帧之间插入一个生成帧（Lossless Scaling 的网络，见 LSFG 质量）：屏幕上的帧数翻倍，游戏保持在每秒 30、25 或 20 个真实帧（屏幕上 60、50 或 40；在 60 Hz 屏幕上 25 x2 和 20 x2 稍不均匀）。需要用你自己的 Lossless.dll 制作的着色器缓存。关：仅真实帧。仅在帧率上限为 40 帧或以上（或关）时生效。",
+        "生成帧所用的网络。性能：轻量版，GPU 负担更小。质量：完整版，运动画面更干净，GPU 负担更大。立即生效。",
+        "性能",
+        "质量",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "MAKO 锐度",
+        "MAKO 对放大后 3D 画面的锐化强度，0.0（无）到 1.0。在放大方式为 MAKO 时生效；默认 0.8。立即生效。",
     },
     {  // Chinese (Traditional)
         "設定", "成就", "P%d 操作",
@@ -576,7 +769,7 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         "Xbox 按鍵配置", "Joy-Con 橫握", "Joy-Con 橫握搖桿", "選單按鍵", "選單顏色", "選單字型",
         "背景不透明度",
         "遊戲語言。「系統」會跟隨主機語言；遊戲沒有的語言會以英文顯示。",
-        "30 fps 保持穩定節奏。60 fps 讓遊戲在可以時跑得更快（擁擠的賽道上不平均）。關：不限制。",
+        "30 fps 保持穩定節奏。60 fps 讓遊戲在可以時跑得更快（擁擠的賽道上不平均）。關：不限制。35–55：中間的上限（在 60 Hz 螢幕上稍不平均）。",
         "掌上模式動態解析度關閉時，掌上模式下 3D 畫面的大小。越低越快；HUD 和文字保持清晰。",
         "電視模式動態解析度關閉時，電視上 3D 畫面的大小。越低越快；HUD 和文字以 1080p 繪製。",
         "控制器震動。",
@@ -609,6 +802,23 @@ inline constexpr const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount
         // ssasr-nx (2026-11-28): T_BRIGHTNESS, H_BRIGHTNESS
         "亮度",
         "調暗（低於 0）或調亮（高於 0）畫面的中間色調；黑色和白色保持不變。0：遊戲原本的畫面。立即生效。",
+        // pgr4-nx (2026-12-11): T_AA_HANDHELD, T_AA_DOCKED, T_UPSCALE, H_AA_HANDHELD, H_AA_DOCKED, H_UPSCALE
+        "反鋸齒（掌上模式）",
+        "反鋸齒（電視模式）",
+        "放大方式",
+        "在掌上模式下平滑3D畫面的邊緣。SMAA：最平滑。FXAA：開銷更低，稍軟。關閉：遊戲原本的畫面。",
+        "在電視模式下平滑3D畫面的邊緣。SMAA：最平滑。FXAA：開銷更低，稍軟。關閉：遊戲原本的畫面。",
+        "當3D畫面以低於720p（掌上）或1080p（電視）的解析度繪製時放大到螢幕的方式。最近鄰：開銷最低，有鋸齒感。雙線性：開銷低且平滑。FSR Full：AMD的邊緣自適應放大與銳化，最清晰，佔用最多GPU時間。FSR Lite：同樣的放大但不銳化，開銷更低。MAKO：單次處理的銳利放大，邊緣不產生光暈。FSR 3.1：AMD由多幀合成畫面的放大，細節最多，自帶反鋸齒，佔用數毫秒GPU時間。",
+        // pgr4-nx (2026-12-11): T_LSFG, T_LSFGQ, H_LSFG, H_LSFGQ, C_LSFG_PERF, C_LSFG_QUAL
+        "幀生成（LSFG）",
+        "LSFG 品質",
+        "每兩個真實幀之間插入一個生成幀（Lossless Scaling 的網路，見 LSFG 品質）：螢幕上的幀數加倍，遊戲維持在每秒 30、25 或 20 個真實幀（螢幕上 60、50 或 40；在 60 Hz 螢幕上 25 x2 和 20 x2 稍不平均）。需要用你自己的 Lossless.dll 製作的著色器快取。關：僅真實幀。僅在幀率上限為 40 fps 或以上（或關）時生效。",
+        "產生生成幀所用的網路。效能：輕量版，GPU 負擔較小。品質：完整版，動態畫面更乾淨，GPU 負擔較大。立即生效。",
+        "效能",
+        "品質",
+        // the user (2026-12-18): T_MAKO_SHARP, H_MAKO_SHARP
+        "MAKO 銳利度",
+        "MAKO 對放大後 3D 畫面的銳化強度，0.0（無）到 1.0。在放大方式為 MAKO 時生效；預設 0.8。立即生效。",
     },
 };
 

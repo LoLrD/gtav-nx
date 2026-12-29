@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory(prefix='a b') as d:
     check('the tuner runs', r.returncode == 0, r.stderr[-600:])
     check('its rules so far are gone when it ends', not os.path.exists(out + '.part'))
     part = os.path.join(d, 'some.txt')      # tools/miss_left.py: the list's rule only, so the array's chain is what is left
-    open(part, 'w').write('82000000 lines 3300 3340\n')
+    open(part, 'w').write('82000000 lines 3300 3340\n82000000 entry 3 64    # port 1520: not in the replay\n')
     l = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'miss_left.py'), a, '--sites', os.path.join(d, 'sites.txt'), '--gen', os.path.join(d, 'gen'), '--raw', os.path.join(d, 'raw'),
                         '--replay', exe, '--rules', part, '--thread', '1', '--top', '3'], capture_output=True, text=True)
     left = l.stdout.splitlines()
@@ -152,6 +152,31 @@ with tempfile.TemporaryDirectory(prefix='a b') as d:
     k = left.index('The loads that wait (% of what is left, and added up):') if l.returncode == 0 else 0
     check('what is left: the array now, not the list', {x.split()[3] for x in left[k + 1:k + 3]} == {'82000010', '82000018'}, left[k:k + 4])
     check('what is left: its pointer followed back to the array and its step', any('82000014 lwz r6,36(r4)' in x and '<- +36 of' in x and 'lwz r4,0(r8) [step 4 ' in x for x in left), left[-8:])
+    check('what is left: a function\'s entry rule is not given to the replay as its first load\'s, and that is said', '1 `entry` rules' in l.stderr, l.stderr[-300:])
+    again = os.path.join(d, 'again.txt')      # --start and --out the same file
+    open(again, 'w').write('82000000 lines 3300 3340\n82000000 entry 3 64    # by hand\n')
+    e = subprocess.run([sys.executable] + r.args[1:-1] + [again, '--start', again, '--rounds', '1', '--top', '2'], capture_output=True, text=True)
+    text = open(again).read()
+    check('a file tuned in place keeps its entry rules, and has rules of the search', e.returncode == 0 and text.count('82000000 entry 3 64    # by hand\n') == 1 and ' lines ' in text, text[-400:] + e.stderr[-400:])
+    # port 1524: nodes 1,840 bytes apart, read at +1550 and +1568. Asked for: the next node's +1550 and +1560. In every fourth node +1568 lies on a line that neither is on
+    def phases(path, seed, fields):
+        rnd, out, q = random.Random(seed), [], 0xA1000000
+        for _ in range(N):
+            for ea, value, site in [(q + 1500, q + 1840, 1)] + [(q + 1840 + f, 0, 2) for f in fields]:
+                out.append(struct.pack('<III', ea, value, site | 1 << 24))
+            out += [struct.pack('<III', 0x7000 + 4 * (k & 15), 0, 3 | 1 << 24) for k in range(100 + rnd.randrange(3))]
+            q += 1840
+        open(path, 'wb').write(b''.join(out))
+    c, e, gap = (os.path.join(d, x) for x in ('c.bin', 'e.bin', 'gap.txt'))
+    for fields, asks, moved in (((1550, 1568), (3390, 3400), 'an ask that misses every fourth object by eight bytes is moved, and none is added'),
+                                (range(0, 128, 16), (1856, 1920, 1952), 'a box of 128 bytes: two neighbours moved together, where one alone gains nothing')):
+        phases(c, 3, fields)
+        phases(e, 4, fields)
+        open(gap, 'w').write('82000000 lines %s\n' % ' '.join(map(str, asks)))
+        q = subprocess.run([sys.executable] + r.args[1:2] + [c, e] + r.args[4:-1] + [gap + '2', '--start', gap, '--rounds', '1', '--top', '0'], capture_output=True, text=True)
+        now = pa.load_rules(gap + '2').get(0x82000000) if os.path.exists(gap + '2') else None
+        check(moved, now and len(now) == 1 and len(now[0][1]) == len(asks) and ' lines some bytes along' in q.stdout and '\n0 lines some' not in q.stdout and
+              all((n * 1840 + f) >> 6 in {(n * 1840 + o - 1840) >> 6 for o in now[0][1]} for n in range(4) for f in fields), (now, q.stdout[-500:], q.stderr[-500:]))
     p = subprocess.Popen([sys.executable] + r.args[1:-1] + [out + '2'], stdout=subprocess.PIPE, text=True)      # stopped after its first finds
     seen = []
     for l in p.stdout:
@@ -183,5 +208,53 @@ with tempfile.TemporaryDirectory(prefix='a b') as d:
         share = float([l for l in r.stdout.splitlines() if 'did not see' in l][0].split('see: ')[1].split(' %')[0])
         want = 100 * (save['A'] + save['via'] + 500 + save['log'] + save['logat']) * N / got['none']
         check('on the trace it never saw: what they are worth together (%.0f %%)' % want, share >= want - 3, share)
+# Port 1556: a thread that waits a little (a mixer's delay lines, 4 bytes a step, among much other work) is left out of the search and gets its own behind it.
+MIXER = "".join("\t// lfsx f%d,r%d,r11\n\tf%d.f64 = double(REX_LOAD_F32(r%d.u32 + r11.u32));\n" % (k, 20 + k, k, 20 + k) for k in range(1, 7))
+
+
+def mixed(path, seed):
+    """Thread 1 walks a list that lies anywhere; thread 2 steps through six delay lines, 8 bytes a turn, 128 accesses of work between two of them.
+    Every step is regular: the model's processor would follow all six itself, so the search must leave that out (the console's does not follow so many)."""
+    work = b''.join(struct.pack('<III', 0x7000 + 4 * (j & 15), 0, 3 | 2 << 24) for j in range(128))
+    rnd, out = random.Random(seed), []
+    node = [0xB0000000 + 4096 * rnd.randrange(60000) for _ in range(3000)]
+    line = [0xC0000000 + 0x100000 * k + 64 * rnd.randrange(2000) for k in range(6)]
+    for i in range(8000):
+        if i % 4 == 0:
+            q = node[(i // 4 + 1) % 3000]
+            out.append(struct.pack('<III', node[i // 4 % 3000] + 8, q, 1 | 1 << 24))
+            out.append(struct.pack('<III', q + 200, 0, 2 | 1 << 24))
+        for k in range(6):
+            out.append(struct.pack('<III', line[k] + 8 * i % 0x40000, 0, 4 + k | 2 << 24))
+            out.append(work)
+    open(path, 'wb').write(b''.join(out))
+
+
+with tempfile.TemporaryDirectory(prefix='a b') as d:
+    exe, a = os.path.join(d, 'miss_replay.exe'), os.path.join(d, 'a.bin')
+    r = subprocess.run([HOST, '-std=c++23', '-O2', *STATIC, '-I' + os.path.join(ROOT, 'app', 'src'), '-I' + os.path.join(ROOT, 'sdk', 'include'),
+                        os.path.join(ROOT, 'tools', 'miss_replay.cpp'), '-o', exe],
+                       capture_output=True, text=True, env=RUN_ENV)
+    mixed(a, 1)
+    text = 'DEFINE_REX_FUNC(sub_82000000) {\n\t// lwz r31,8(r31)\n\tr31.u64 = REX_LOAD_D_U32(r31.u32, 8);\n\t// lwz r9,200(r31)\n\tr9.u64 = REX_LOAD_D_U32(r31.u32, 200);\n\t// lwz r9,0(r7)\n\tr9.u64 = REX_LOAD_D_U32(r7.u32, 0);\n' + MIXER + '}\n'
+    for sub in ('gen', 'raw'):
+        os.mkdir(os.path.join(d, sub))
+        open(os.path.join(d, sub, 'a_recomp.0.cpp'), 'w', newline='\n').write(text)
+    open(os.path.join(d, 'sites.txt'), 'w').write(''.join('%d C:/x/app/generated/a_recomp.0.cpp %d\n' % (i, 2 * i + 1) for i in range(1, 10)))
+    kept = os.path.join(d, 'kept.txt')
+    open(kept, 'w', newline='\n').write('82000000 lines 400    # a rule of before\n')
+
+    def tune(name, *more):
+        out = os.path.join(d, name)
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'prefetch_tune.py'), a, '--sites', os.path.join(d, 'sites.txt'), '--gen', os.path.join(d, 'gen'), '--raw', os.path.join(d, 'raw'), '--replay', exe,
+                            '--model', '--memory 240 --window 16 --fills 6 --far 16', '--rounds', '1', '--keep', kept, '--out', out] + list(more), capture_output=True, text=True)
+        return r, pa.load_rules(out) if r.returncode == 0 else {}
+    r, rules = tune('all.txt')
+    check('the thread that waits a little: left out, then searched by itself', r.returncode == 0 and 'left out: 2' in r.stdout and 'wait a little: 2' in r.stdout, r.stdout[-900:] + r.stderr[-600:])
+    lines = {0x8200000C + 4 * k for k in range(6)}
+    check('its six delay lines have a rule each, some bytes ahead', all([k for k, _ in rules.get(x, [])] == ['ahead'] for x in lines), {hex(x): v for x, v in rules.items()})
+    check('the rules of the first search and those of before are still there', rules.get(0x82000000) and 'a rule of before' in open(os.path.join(d, 'all.txt')).read(), {hex(x): v for x, v in rules.items()})
+    r, rules = tune('one.txt', '--threads', '2')
+    check('--threads: only where those wait', set(rules) - {0x82000000} == lines and rules[0x82000000] == pa.load_rules(kept)[0x82000000], {hex(x): v for x, v in rules.items()})
 print('FAIL: ' + ', '.join(bad) if bad else 'PASS')
 sys.exit(bool(bad))

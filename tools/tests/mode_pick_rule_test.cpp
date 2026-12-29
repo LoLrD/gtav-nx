@@ -45,7 +45,8 @@ int main() {
   Check(PickByMode<bool>(true, false, false, true, false) && !PickByMode<bool>(true, true, true, true, false),
         "bools pick the same way");
 
-  Check(MsaaSamples(4) == 4 && MsaaSamples(8) == 4 && MsaaSamples(100) == 4, "4 and more: 4");
+  Check(MsaaSamples(4) == 4 && MsaaSamples(5) == 4 && MsaaSamples(7) == 4, "4 to 7: 4");
+  Check(MsaaSamples(8) == 8 && MsaaSamples(9) == 8 && MsaaSamples(100) == 8, "8 and more: 8 (port 1974)");
   Check(MsaaSamples(2) == 2 && MsaaSamples(3) == 2, "2 and 3: 2");
   Check(MsaaSamples(1) == 1 && MsaaSamples(0) == 1 && MsaaSamples(-5) == 1, "1, 0, negative: 1");
 

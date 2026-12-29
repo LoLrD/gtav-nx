@@ -936,6 +936,10 @@ static AVCodec *find_codec(enum AVCodecID id, int (*x)(const AVCodec *))
         }
     }
 
+#ifdef RENUT_WITHOUT_WMV3  /* port 1929 (renut-ultimate): never a silent null for the decoder that the port has left out */
+    if (id == AV_CODEC_ID_WMV3 && x == av_codec_is_decoder)
+        av_log(NULL, AV_LOG_ERROR, "the WMV3 decoder is not in this program: its CMake line RENUT_WMV3_DECODER is OFF\n");
+#endif
     return (AVCodec*)experimental;
 }
 
@@ -964,6 +968,10 @@ static AVCodec *find_codec_by_name(const char *name, int (*x)(const AVCodec *))
             return (AVCodec*)p;
     }
 
+#ifdef RENUT_WITHOUT_WMV3
+    if (!strcmp(name, "wmv3") && x == av_codec_is_decoder)
+        return find_codec(AV_CODEC_ID_WMV3, x);
+#endif
     return NULL;
 }
 

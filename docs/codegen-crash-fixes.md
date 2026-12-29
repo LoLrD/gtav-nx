@@ -187,6 +187,11 @@ What the base took (port 191):
   2026-10-31 cover stored pointers, `lis`/`addi` pairs and thunk shapes, and `tools/built_ptr_scan.py` (port 191)
   counts the built addresses again by `.pdata`; anything else shows up at run time as "unregistered function" with the
   address, and is fixed by registering it.
+- `tools/data_code_ptrs.py` (port 1274, from MPayne3-nx): the same for addresses held in data that lie inside a translated
+  function, right after a `b`, `blr` or `bctr` (a function code generation ran into its neighbour; jump tables and the
+  exceptions' tables are told apart). Katamari: one, a known exception filter.
+- `tools/nonvolatile_clobber_scan.py` (port 1274): class 3's other direction, a function that leaves a non-volatile register
+  changed and a caller that reads it. Katamari: only the longjmp.
 - A register-diet mistake in code paths that `read_before_write.py` cannot see (class 3). The guard
   (`banjo_hot_guard_calls`) compares the machine-optimised copies with the generated code; it cannot check the
   generated code itself.

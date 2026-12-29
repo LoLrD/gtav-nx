@@ -804,21 +804,25 @@ bool build_vcmpbfp(BuilderContext& ctx) {
 
   // futari-nx (2026-10-26, vmx_cmpb_nan): AltiVec defines the bits as NOT(vA <= vB) and NOT(vA >= -vB), so a NaN
   // operand sets both (out of bounds); cmpgt / cmplt are false for a NaN and set neither. The same for every other
-  // input. cmpnle / cmpnge are those negations (true when unordered), on x86 and through simde on AArch64.
+  // input.
+  // Port 1153 (2026-12-26, found by gen_spec_cases.py's vcmpbfp cases): the key did nothing. It wrote cmpnle / cmpnge for
+  // those negations, but simde_mm_cmpnle_ps and simde_mm_cmpnge_ps are cmpgt and cmplt (sdk/thirdparty/simde x86/sse.h),
+  // false for a NaN on every host. Now the ordered compare itself, taken out of the bound's bit by an and-not (BIC on
+  // Arm): as many instructions as the inexact form.
   const bool nan_bits = ctx.config().vmxCmpbNan;
   // Use v_temp as intermediate storage
   // gt_mask = (vA > vB) & 0x80000000
   ctx.println(
-      "\tsimde_mm_store_ps({}.f32, simde_mm_and_ps(simde_mm_{}_ps(simde_mm_load_ps({}.f32), "
+      "\tsimde_mm_store_ps({}.f32, simde_mm_{}_ps(simde_mm_{}_ps(simde_mm_load_ps({}.f32), "
       "simde_mm_load_ps({}.f32)), simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x80000000)))));",
-      ctx.v_temp(), nan_bits ? "cmpnle" : "cmpgt", vA, vB);
+      ctx.v_temp(), nan_bits ? "andnot" : "and", nan_bits ? "cmple" : "cmpgt", vA, vB);
   // lt_neg_mask = (vA < -vB) & 0x40000000
   ctx.println(
-      "\tsimde_mm_store_ps({}.f32, simde_mm_and_ps(simde_mm_{}_ps(simde_mm_load_ps({}.f32), "
+      "\tsimde_mm_store_ps({}.f32, simde_mm_{}_ps(simde_mm_{}_ps(simde_mm_load_ps({}.f32), "
       "simde_mm_xor_ps(simde_mm_load_ps({}.f32), "
       "simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x80000000))))), "
       "simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x40000000)))));",
-      vD, nan_bits ? "cmpnge" : "cmplt", vA, vB);
+      vD, nan_bits ? "andnot" : "and", nan_bits ? "cmpge" : "cmplt", vA, vB);
   // result = gt_mask | lt_neg_mask
   ctx.println(
       "\tsimde_mm_store_ps({}.f32, simde_mm_or_ps(simde_mm_load_ps({}.f32), "
@@ -1833,7 +1837,8 @@ bool build_vupkd3d128(BuilderContext& ctx) {
     {
       auto vSrc = ctx.v(ctx.insn.operands[1]);
       auto vDst = ctx.v(ctx.insn.operands[0]);
-      if (ctx.config().vupkd3dExact) {
+      // pgr3-nx (2026-12-02): vupkd3d_packed64_exact takes this form for type 6 alone (config.h).
+      if (ctx.config().vupkd3dExact || ctx.config().vupkd3dPacked64Exact) {
         // renut-ultimate (2026-11-16, port 144; tw2de_nx's, from nx-mod/rexglue-sdk-nx, as Xenia's x64
         // EmitULONG_4202020; codegen option vupkd3d_exact): w(4):z(20):y(20):x(20) in the guest's low doubleword
         // (guest words 2:3, host u64[0]; the form below read u64[1], the high one). x, y, z are signed 20-bit fields

@@ -1,6 +1,7 @@
 // Game-code ideas 238 and 239: the inline clock read (rex/chrono/guest_clock.h) gives floor(d * num / den) for every host count
 // it answers, and answers none past its span.
-//   clang++ -std=c++23 -O2 -Isdk/include -Iapp/src tools/tests/guest_clock_line_test.cpp -o t && ./t
+//   clang++ -std=c++23 -O2 -static -I sdk/include -I sdk/thirdparty/fmt/include -I sdk/thirdparty/spdlog/include \
+//     tools/tests/guest_clock_line_test.cpp -o t && ./t
 #include <cstdio>
 #include <random>
 

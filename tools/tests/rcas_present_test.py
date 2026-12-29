@@ -109,7 +109,9 @@ class Wiring(unittest.TestCase):
         a = t.index('banjo::renut_gpu::RcasApplies(')
         lut = t.index('plan.pipeline = s.present_pipeline.get();')
         self.assertLess(a, lut)  # RCAS decides before the gamma table's shortcut, which needs the plain texel load
-        blk = t[a:lut]
+        self.assertIn('PlanRcas(push, src_w, src_h);', t[a:lut])
+        rcas = t[t.index('void PlanRcas('):]  # port 1445: its push block's fields, out of the plan's usual way
+        blk = t[a:lut] + rcas[:rcas.index('\n}')]
         for needle in ('kPresentRcasSampler', 'float(src_w - 1)', 'float(src_h - 1)', 'RcasScale(REXCVAR_GET(renut_rcas_stops))',
                        'RcasFlat(banjo::renut_gpu::FsrFlat())', 'image.gamma > 0.0f', 'UpscaleFilter()'):
             self.assertIn(needle, blk)

@@ -91,7 +91,7 @@ open(os.path.join(d, 'x_init.cpp'), 'w', newline='\n').write(
     '\t{ 0x8FF60000, rex_by_address },\n\t{ 0x8FF70000, rex_free },\n\t{ 0x8FF50000, sub_8FF50000 },\n')
 src = os.path.join(d, 'hooks.cpp')
 open(src, 'w', newline='\n').write('// rex_free is only named in a comment\nREX_HOOK_RAW(rex_hooked) { }\n')
-fake = types.SimpleNamespace(SOURCES=[src], CODE_SUFFIXES=('.cpp', '.h'),
+fake = types.SimpleNamespace(names_only=lambda path: False, SOURCES=[src], CODE_SUFFIXES=('.cpp', '.h'),
                              CodeOnly=lambda t: re.sub(r'//[^\n]*', ' ', t))
 h = call_reloads.hooked_named(d, [p], {'sub_8FF60000'}, fake)
 check(h == {'rex_hooked', 'rex_by_address'}, f'hooked_named: by a source and by address, not by a comment (got {sorted(h)})')

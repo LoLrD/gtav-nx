@@ -19,6 +19,7 @@
 #include "renut_engine/gpu/banjo_shared_hooks.h"
 
 #include <rex/cvar.h>
+#include <rex/latched_switch.h>  // port 1178
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
@@ -59,7 +60,8 @@ std::atomic<int> g_waiting{0};
 // The ring thread bumps the counter after writing the read pointer back, and checks for waiters under the
 // lock (an unlocked Dekker handshake lost wake-ups on ARM).
 void NotifyRingProgress() {
-  static const bool no_lock = REXCVAR_GET(masseffect_notify_no_lock);
+  static std::atomic<int8_t> no_lock_slot{0};  // port 1178
+  const bool no_lock = ::rex::LatchedFlag(no_lock_slot, [] { return bool(REXCVAR_GET(masseffect_notify_no_lock)); });
   if (no_lock) {
     // Dekker handshake, sequentially consistent on both sides: the waiter registers in g_waiting and then checks
     // g_progress (hook below); this side bumps g_progress and then reads g_waiting. One of the two sees the other's
@@ -103,8 +105,10 @@ namespace me::native {
 namespace {
 
 bool BlockingRingWait() {
-  static const bool blocking =
-      banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, REXCVAR_GET(banjo_wait_blocking_ring)) && Enabled();
+  static std::atomic<int8_t> blocking_slot{0};  // port 1178
+  const bool blocking = ::rex::LatchedFlag(blocking_slot, [] {
+    return banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, REXCVAR_GET(banjo_wait_blocking_ring)) && Enabled();
+  });
   return blocking;
 }
 

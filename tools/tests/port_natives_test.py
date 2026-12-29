@@ -108,6 +108,16 @@ class AddressMap(unittest.TestCase):
         wrong[0x82003000] = 0x82A04000
         self.assertNotEqual(pn.verify_pair(s, t, wrong), '')
 
+    def test_small_functions_without_a_loop_are_left_out(self):
+        getter = [('lwz', 'r11,48(r3)'), ('stw', 'r11,0(r4)'), ('li', 'r3,0'), ('blr', '')]
+        self.assertIn('small (4', pn.small_problem(getter, 0x82531A08, 45))
+        self.assertIsNone(pn.small_problem(getter, 0x82531A08, 0))
+        self.assertIsNone(pn.small_problem(getter, 0x82531A08, 4))
+        loop = [('lhz', 'r11,0(r3)'), ('addi', 'r3,r3,2'), ('cmplwi', 'cr6,r11,0'), ('bne', 'cr6,0x82531a08'), ('blr', '')]
+        self.assertIsNone(pn.small_problem(loop, 0x82531A08, 45))
+        forward = [('cmplwi', 'cr6,r3,0'), ('beq', 'cr6,0x82531a14'), ('bl', '0x82531000'), ('blr', '')]  # (a call further up is no loop)
+        self.assertIn('small (4', pn.small_problem(forward, 0x82531A08, 45))
+
     def test_read_functions_stops_at_the_function_end(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, 'x_init.cpp'), 'w') as f:
@@ -401,7 +411,8 @@ class Tree(unittest.TestCase):
     def test_hand_txt_keeps_the_games_own_lines_first(self):
         all_lines = read(HAND).splitlines()
         block_at = next(i for i, l in enumerate(all_lines) if l.startswith('# >>> katamari SDK natives'))
-        before = [l for l in all_lines[:block_at] if l.split('#')[0].split()]
+        # ('# out ': a native kept in the headers and not used, port 2077)
+        before = [m.group(1) for l in all_lines[:block_at] if (m := re.match(r'(?:# out )?([0-9A-F]{8}\b.*)', l))]
         self.assertEqual(len(before), 21)
         self.assertTrue(before[0].startswith('82759C98'))
         ported = {int(t, 16) for t in self.data['ported_target'].values()}

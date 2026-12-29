@@ -6,7 +6,9 @@
 //   3. with a "game" thread that sets its read offset, its read position and the buffers' valid flags while a "decoder"
 //      thread publishes its write offset and clears a valid flag: no update of either is lost. The old way (all 64 bytes
 //      read, changed and stored) is run the same way for comparison: it loses some.
-// Built as tools/tests/xma_loop_data_test.cpp (the command there), run as out\xma_word_update_test.exe.
+//   clang++ -std=c++23 -O2 -static -march=x86-64-v2 -I sdk/include -I sdk/thirdparty/fmt/include -I sdk/thirdparty/spdlog/include \
+//     -I sdk/thirdparty/simde tools/tests/xma_word_update_test.cpp -o t && ./t
+// Or with the MSVC library: the second command of tools/tests/xma_loop_data_test.cpp.
 #include <rex/audio/xma/context.h>
 
 #include <atomic>

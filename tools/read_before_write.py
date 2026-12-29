@@ -12,6 +12,8 @@ function share_registers is harmful: its __savegprlr/__restgprlr calls are elide
 then clobbers ctx.r14-r31, and a `bl` caller copies those clobbered values back into its locals
 (emit_call_sharing_registers copyBack). That corrupted sub_82978560's registers after its call to
 sub_82977800 (startup crash, first attempt).
+(Port 1047, 2026-12-26: a marked function that starts with the call of its save helper now calls it and its restore, unless the codegen
+toml says share_registers_own_saves = false. Code generated before that has the fault above: 36 calls in Katamari.)
 
 This version builds the control-flow graph from the generated labels/gotos/switches and runs a
 must-be-written dataflow, so a read is reported only if some path from entry reaches it with the

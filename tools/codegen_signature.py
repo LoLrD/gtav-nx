@@ -23,6 +23,7 @@ MENTIONED = ('gtav_defaults.toml', 'gtav_switch.toml', 'gtav_switch_defaults.tom
 PATH_ENV = {'CODEGEN_CACHE', 'CODEGEN_CACHE_GB', 'CODEGEN_STEP', 'REXSDK_DIR', 'REXGLUE', 'REXGLUE_DUMP_IMAGE', 'POST_CODEGEN_JOBS', 'TEMP', 'TMPDIR'}
 LINES_ONLY = ('app/CMakeLists.txt', *('app/' + name for name in MENTIONED))
 SCANNED = ('app/src', 'sdk/src', 'sdk/include')
+RULE_FOLDERS = {'codegen_batch9.py': 'batch9'}
 WHOLE = ('app/config', 'app/src/cpu/hot', 'sdk/src/codegen', 'sdk/include/rex/codegen', 'sdk/src/rexglue')
 
 
@@ -42,6 +43,11 @@ def files(root, folder):
     return found
 
 
+def rules_of(tools, name):
+    folder = RULE_FOLDERS.get(name)
+    return [f'{folder}/{one}' for one in sorted(os.listdir(os.path.join(tools, folder))) if one.endswith(('.py', '.txt'))] if folder else []
+
+
 def scripts(root):
     tools = os.path.join(root, 'tools')
     names = set(os.listdir(tools))
@@ -52,6 +58,7 @@ def scripts(root):
         if name in seen or not os.path.isfile(os.path.join(tools, name)):
             continue
         seen.add(name)
+        todo += rules_of(tools, name)
         if not name.endswith('.py'):
             continue
         for node in ast.walk(ast.parse(open(os.path.join(tools, name), 'rb').read())):

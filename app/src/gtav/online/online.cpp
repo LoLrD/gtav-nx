@@ -175,7 +175,7 @@ void ReadProfileStats(PPCContext& ctx, uint8_t* base) {
     ctx.r3.u64 = group;
     ctx.r4.u64 = 1;
     ctx.r5.u64 = 1;
-    g.profile_stat_group_read(ctx, base);
+    rex::ppc::CallGuest(g.profile_stat_group_read, ctx, base);
   }
   ctx = saved;
   PutWord(base, kProfileStats + kProfileStatsRead, 1);
@@ -300,22 +300,22 @@ void Tick(PPCContext& ctx, uint8_t* base) {
 }
 
 void PlayerPedId(PPCContext& ctx, uint8_t* base) {
-  g.player_ped_id(ctx, base);
+  rex::ppc::CallGuest(g.player_ped_id, ctx, base);
   Tick(ctx, base);
 }
 
 void PoliciesUpToDate(PPCContext& ctx, uint8_t* base) {
   if (g.seen) return Answer(ctx, base, 1);
-  g.policies(ctx, base);
+  rex::ppc::CallGuest(g.policies, ctx, base);
 }
 
 void CloudDataCorrect(PPCContext& ctx, uint8_t* base) {
   if (g.seen) return Answer(ctx, base, 1);
-  g.cloud_data(ctx, base);
+  rex::ppc::CallGuest(g.cloud_data, ctx, base);
 }
 
 void CloudRequestsFinished(PPCContext& ctx, uint8_t* base) {
-  if (!g.seen) return g.cloud_requests(ctx, base);
+  if (!g.seen) return rex::ppc::CallGuest(g.cloud_requests, ctx, base);
   const uint32_t timed_out = Word(base, Word(base, ctx.r3.u32 + 8));
   PutWord(base, timed_out, 0);
   Answer(ctx, base, 1);
@@ -323,7 +323,7 @@ void CloudRequestsFinished(PPCContext& ctx, uint8_t* base) {
 
 void UseOfflineContent(PPCContext& ctx, uint8_t* base) {
   if (g.on) PutWord(base, Word(base, ctx.r3.u32 + 8), 1);
-  g.use_offline_content(ctx, base);
+  rex::ppc::CallGuest(g.use_offline_content, ctx, base);
 }
 
 std::string Text(uint8_t* base, uint32_t at) {
@@ -338,7 +338,7 @@ void WarningMessage(PPCContext& ctx, uint8_t* base) {
     g.warning = std::move(shown);
     REXLOG_WARN("[online] the game says: {}", g.warning);
   }
-  g.warning_message(ctx, base);
+  rex::ppc::CallGuest(g.warning_message, ctx, base);
 }
 
 PPCFunc* Replace(uint32_t address, PPCFunc* with) {

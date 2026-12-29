@@ -104,7 +104,7 @@ static int bitplane_decoding(uint8_t* data, int *raw_flag, VC1Context *v)
     int width, height, stride;
 
     width  = v->s.mb_width;
-    height = v->s.mb_height >> v->field_mode;
+    height = v->s.mb_height >> VC1_FIELD_MODE(v);
     stride = v->s.mb_stride;
     invert = get_bits1(gb);
     imode = get_vlc2(gb, ff_vc1_imode_vlc.table, VC1_IMODE_VLC_BITS, 1);
@@ -282,7 +282,15 @@ int ff_vc1_decode_sequence_header(AVCodecContext *avctx, VC1Context *v, GetBitCo
         av_log(avctx, AV_LOG_WARNING, "WMV3 Complex Profile is not fully supported\n");
     }
 
+#if !VC1_HAS_ADVANCED
+    /* (port 1497: such a header in a WMV3 stream contradicts its name, and without an entry point no frame of it was ever
+     * decoded right; the decoder does not open, and its caller plays the movie another way) */
     if (v->profile == PROFILE_ADVANCED) {
+        av_log(avctx, AV_LOG_ERROR, "A WMV3 stream of the advanced profile: this build has no VC-1 decoder\n");
+        return AVERROR_PATCHWELCOME;
+    }
+#endif
+    if (VC1_ADVANCED(v)) {
         v->zz_8x4 = ff_vc1_adv_progressive_8x4_zz;
         v->zz_4x8 = ff_vc1_adv_progressive_4x8_zz;
         return decode_sequence_header_adv(v, gb);
@@ -851,8 +859,8 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
 
     v->numref          = 0;
     v->p_frame_skipped = 0;
-    if (v->second_field) {
-        if (v->fcm != ILACE_FIELD || v->field_mode!=1)
+    if (VC1_SECOND_FIELD(v)) {
+        if (VC1_FCM(v) != ILACE_FIELD || VC1_FIELD_MODE(v)!=1)
             return -1;
         if (v->fptype & 4)
             v->s.pict_type = (v->fptype & 1) ? AV_PICTURE_TYPE_BI : AV_PICTURE_TYPE_B;
@@ -873,14 +881,14 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
     } else {
         fcm = PROGRESSIVE;
     }
-    if (!v->first_pic_header_flag && v->field_mode != field_mode)
+    if (!v->first_pic_header_flag && VC1_FIELD_MODE(v) != field_mode)
         return AVERROR_INVALIDDATA;
     v->field_mode = field_mode;
     v->fcm = fcm;
 
     av_assert0(    v->s.mb_height == v->s.height + 15 >> 4
                 || v->s.mb_height == FFALIGN(v->s.height + 15 >> 4, 2));
-    if (v->field_mode) {
+    if (VC1_FIELD_MODE(v)) {
         v->s.mb_height = FFALIGN(v->s.height + 15 >> 4, 2);
         v->fptype = get_bits(gb, 3);
         if (v->fptype & 4) // B-picture
@@ -932,7 +940,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
         v->uvsamp = get_bits1(gb);
     if(!ff_vc1_bfraction_vlc.table)
         return 0; //parsing only, vlc tables havnt been allocated
-    if (v->field_mode) {
+    if (VC1_FIELD_MODE(v)) {
         if (!v->refdist_flag)
             v->refdist = 0;
         else if ((v->s.pict_type != AV_PICTURE_TYPE_B) && (v->s.pict_type != AV_PICTURE_TYPE_BI)) {
@@ -952,7 +960,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
         }
         goto parse_common_info;
     }
-    if (v->fcm == PROGRESSIVE) {
+    if (VC1_FCM(v) == PROGRESSIVE) {
         if (v->finterpflag)
             v->interpfrm = get_bits1(gb);
         if (v->s.pict_type == AV_PICTURE_TYPE_B) {
@@ -965,8 +973,8 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
     }
 
     parse_common_info:
-    if (v->field_mode)
-        v->cur_field_type = !(v->tff ^ v->second_field);
+    if (VC1_FIELD_MODE(v))
+        v->cur_field_type = !(v->tff ^ VC1_SECOND_FIELD(v));
     pqindex = get_bits(gb, 5);
     if (!pqindex)
         return -1;
@@ -1006,7 +1014,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
     switch (v->s.pict_type) {
     case AV_PICTURE_TYPE_I:
     case AV_PICTURE_TYPE_BI:
-        if (v->fcm == ILACE_FRAME) { //interlace frame picture
+        if (VC1_FCM(v) == ILACE_FRAME) { //interlace frame picture
             status = bitplane_decoding(v->fieldtx_plane, &v->fieldtx_is_raw, v);
             if (status < 0)
                 return -1;
@@ -1032,7 +1040,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
         }
         break;
     case AV_PICTURE_TYPE_P:
-        if (v->field_mode) {
+        if (VC1_FIELD_MODE(v)) {
             v->numref = get_bits1(gb);
             if (!v->numref) {
                 v->reffield          = get_bits1(gb);
@@ -1048,7 +1056,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
                 v->dmvrange = get_unary(gb, 0, 3);
             else
                 v->dmvrange = 0;
-            if (v->fcm == ILACE_FRAME) { // interlaced frame picture
+            if (VC1_FCM(v) == ILACE_FRAME) { // interlaced frame picture
                 v->fourmvswitch = get_bits1(gb);
                 v->intcomp      = get_bits1(gb);
                 if (v->intcomp) {
@@ -1087,7 +1095,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
         v->range_y = 1 << (v->k_y - 1);
 
         v->tt_index = (v->pq > 4) + (v->pq > 12);
-        if (v->fcm != ILACE_FRAME) {
+        if (VC1_FCM(v) != ILACE_FRAME) {
             int mvmode;
             mvmode     = get_unary(gb, 1, 4);
             lowquant   = (v->pq > 12) ? 0 : 1;
@@ -1096,7 +1104,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
                 int mvmode2;
                 mvmode2 = get_unary(gb, 1, 3);
                 v->mv_mode2 = ff_vc1_mv_pmode_table2[lowquant][mvmode2];
-                if (v->field_mode) {
+                if (VC1_FIELD_MODE(v)) {
                     v->intcompfield = decode210(gb) ^ 3;
                 } else
                     v->intcompfield = 3;
@@ -1107,14 +1115,14 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
                     v->lumscale = get_bits(gb, 6);
                     v->lumshift = get_bits(gb, 6);
                 }
-                if ((v->intcompfield & 2) && v->field_mode) {
+                if ((v->intcompfield & 2) && VC1_FIELD_MODE(v)) {
                     v->lumscale2 = get_bits(gb, 6);
                     v->lumshift2 = get_bits(gb, 6);
-                } else if(!v->field_mode) {
+                } else if(!VC1_FIELD_MODE(v)) {
                     v->lumscale2 = v->lumscale;
                     v->lumshift2 = v->lumshift;
                 }
-                if (v->field_mode && v->second_field) {
+                if (VC1_FIELD_MODE(v) && VC1_SECOND_FIELD(v)) {
                     if (v->cur_field_type) {
                         INIT_LUT(v->lumscale , v->lumshift , v->curr_luty[v->cur_field_type^1], v->curr_lutuv[v->cur_field_type^1], 0);
                         INIT_LUT(v->lumscale2, v->lumshift2, v->last_luty[v->cur_field_type  ], v->last_lutuv[v->cur_field_type  ], 1);
@@ -1140,7 +1148,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
                 v->s.mspel          = (v->mv_mode != MV_PMODE_1MV_HPEL_BILIN);
             }
         }
-        if (v->fcm == PROGRESSIVE) { // progressive
+        if (VC1_FCM(v) == PROGRESSIVE) { // progressive
             if ((v->mv_mode == MV_PMODE_INTENSITY_COMP &&
                  v->mv_mode2 == MV_PMODE_MIXED_MV)
                 || v->mv_mode == MV_PMODE_MIXED_MV) {
@@ -1163,7 +1171,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
             v->s.mv_table_index = get_bits(gb, 2); //but using ff_vc1_ tables
             v->cbptab           = get_bits(gb, 2);
             v->cbpcy_vlc        = &ff_vc1_cbpcy_p_vlc[v->cbptab];
-        } else if (v->fcm == ILACE_FRAME) { // frame interlaced
+        } else if (VC1_FCM(v) == ILACE_FRAME) { // frame interlaced
             v->qs_last          = v->s.quarter_sample;
             v->s.quarter_sample = 1;
             v->s.mspel          = 1;
@@ -1202,7 +1210,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
         }
         break;
     case AV_PICTURE_TYPE_B:
-        if (v->fcm == ILACE_FRAME) {
+        if (VC1_FCM(v) == ILACE_FRAME) {
             if (read_bfraction(v, gb) < 0)
                 return AVERROR_INVALIDDATA;
             if (v->bfraction == 0) {
@@ -1220,7 +1228,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
 
         v->tt_index = (v->pq > 4) + (v->pq > 12);
 
-        if (v->field_mode) {
+        if (VC1_FIELD_MODE(v)) {
             int mvmode;
             av_log(v->s.avctx, AV_LOG_DEBUG, "B Fields\n");
             if (v->extended_dmv)
@@ -1250,7 +1258,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
                 v->fourmvbp_vlc = &ff_vc1_4mv_block_pattern_vlc[v->fourmvbptab];
             }
             v->numref = 1; // interlaced field B pictures are always 2-ref
-        } else if (v->fcm == ILACE_FRAME) {
+        } else if (VC1_FCM(v) == ILACE_FRAME) {
             if (v->extended_dmv)
                 v->dmvrange = get_unary(gb, 0, 3);
             if (get_bits1(gb)) /* intcomp - present but shall always be 0 */
@@ -1326,7 +1334,7 @@ int ff_vc1_parse_frame_header_adv(VC1Context *v, GetBitContext* gb)
     if (v->s.pict_type == AV_PICTURE_TYPE_I || v->s.pict_type == AV_PICTURE_TYPE_BI) {
         v->y_ac_table_index = decode012(gb);
     }
-    else if (v->fcm != PROGRESSIVE && !v->s.quarter_sample) {
+    else if (VC1_FCM(v) != PROGRESSIVE && !v->s.quarter_sample) {
         v->range_x <<= 1;
         v->range_y <<= 1;
     }
@@ -1580,7 +1588,9 @@ static const uint16_t vlc_offs[] = {
 static av_cold void vc1_init_static(void)
 {
     int i = 0;
-    static VLC_TYPE vlc_table[32372][2];
+    /* (port 1497: the tables of interlaced pictures only where VC1_HAS_ADVANCED, vc1.h; those from the 36th place on are
+     * theirs alone) */
+    static VLC_TYPE vlc_table[VC1_HAS_ADVANCED ? 32372 : 20372][2];
 
         INIT_VLC_STATIC(&ff_vc1_bfraction_vlc, VC1_BFRACTION_VLC_BITS, 23,
                         ff_vc1_bfraction_bits, 1, 1,
@@ -1612,11 +1622,13 @@ static av_cold void vc1_init_static(void)
                      ff_vc1_subblkpat_codes[i], 1, 1, INIT_VLC_USE_NEW_STATIC);
         }
         for (i = 0; i < 4; i++) {
-            ff_vc1_4mv_block_pattern_vlc[i].table           = &vlc_table[vlc_offs[i * 3 + 9]];
-            ff_vc1_4mv_block_pattern_vlc[i].table_allocated = vlc_offs[i * 3 + 10] - vlc_offs[i * 3 + 9];
-            init_vlc(&ff_vc1_4mv_block_pattern_vlc[i], VC1_4MV_BLOCK_PATTERN_VLC_BITS, 16,
-                     ff_vc1_4mv_block_pattern_bits[i], 1, 1,
-                     ff_vc1_4mv_block_pattern_codes[i], 1, 1, INIT_VLC_USE_NEW_STATIC);
+            if (VC1_HAS_ADVANCED) {
+                ff_vc1_4mv_block_pattern_vlc[i].table           = &vlc_table[vlc_offs[i * 3 + 9]];
+                ff_vc1_4mv_block_pattern_vlc[i].table_allocated = vlc_offs[i * 3 + 10] - vlc_offs[i * 3 + 9];
+                init_vlc(&ff_vc1_4mv_block_pattern_vlc[i], VC1_4MV_BLOCK_PATTERN_VLC_BITS, 16,
+                         ff_vc1_4mv_block_pattern_bits[i], 1, 1,
+                         ff_vc1_4mv_block_pattern_codes[i], 1, 1, INIT_VLC_USE_NEW_STATIC);
+            }
             ff_vc1_cbpcy_p_vlc[i].table           = &vlc_table[vlc_offs[i * 3 + 10]];
             ff_vc1_cbpcy_p_vlc[i].table_allocated = vlc_offs[i * 3 + 11] - vlc_offs[i * 3 + 10];
             init_vlc(&ff_vc1_cbpcy_p_vlc[i], VC1_CBPCY_P_VLC_BITS, 64,
@@ -1634,13 +1646,17 @@ static av_cold void vc1_init_static(void)
             init_vlc(&ff_vc1_ac_coeff_table[i], AC_VLC_BITS, ff_vc1_ac_sizes[i],
                      &vc1_ac_tables[i][0][1], 8, 4,
                      &vc1_ac_tables[i][0][0], 8, 4, INIT_VLC_USE_NEW_STATIC);
-            /* initialize interlaced MVDATA tables (2-Ref) */
-            ff_vc1_2ref_mvdata_vlc[i].table           = &vlc_table[vlc_offs[i * 2 + 22]];
-            ff_vc1_2ref_mvdata_vlc[i].table_allocated = vlc_offs[i * 2 + 23] - vlc_offs[i * 2 + 22];
-            init_vlc(&ff_vc1_2ref_mvdata_vlc[i], VC1_2REF_MVDATA_VLC_BITS, 126,
-                     ff_vc1_2ref_mvdata_bits[i], 1, 1,
-                     ff_vc1_2ref_mvdata_codes[i], 4, 4, INIT_VLC_USE_NEW_STATIC);
+            if (VC1_HAS_ADVANCED) {
+                /* initialize interlaced MVDATA tables (2-Ref) */
+                ff_vc1_2ref_mvdata_vlc[i].table           = &vlc_table[vlc_offs[i * 2 + 22]];
+                ff_vc1_2ref_mvdata_vlc[i].table_allocated = vlc_offs[i * 2 + 23] - vlc_offs[i * 2 + 22];
+                init_vlc(&ff_vc1_2ref_mvdata_vlc[i], VC1_2REF_MVDATA_VLC_BITS, 126,
+                         ff_vc1_2ref_mvdata_bits[i], 1, 1,
+                         ff_vc1_2ref_mvdata_codes[i], 4, 4, INIT_VLC_USE_NEW_STATIC);
+            }
         }
+        if (!VC1_HAS_ADVANCED)
+            return;
         for (i = 0; i < 4; i++) {
             /* initialize 4MV MBMODE VLC tables for interlaced frame P picture */
             ff_vc1_intfr_4mv_mbmode_vlc[i].table           = &vlc_table[vlc_offs[i * 3 + 37]];

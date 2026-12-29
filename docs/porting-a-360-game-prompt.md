@@ -81,7 +81,9 @@ The work, in order
 1. Code generation and the PC port. Set up the project from the base's structure (CMake, the SDK, tools, the
    post-codegen passes). Take out what belongs to Katamari first: its function addresses and hooks
    (app/src/katamari_keys.cpp and the hook files), app/src/cpu/hot's lists, hand.txt and natives,
-   app/indirect_promotions.txt, pgo/ and pgo-inplace/, its icon, its tomls and their generator
+   app/indirect_promotions.txt, app/indirect_no_cache.txt, app/config/hot_edges.txt and hot_functions.txt (game-code
+   batch 1's lists from Katamari's runs), out/hot_insns.json and out/hot_entries.json, pgo/ and pgo-inplace/, its
+   icon, its tomls and their generator
    (tools/make_katamari_tomls.py, app/katamari_switch*.toml, dist/switch/katamari-nx) and its DLC pack list (stale
    addresses also block copies: see "Stale mentions" in optimising-functions.md). The renderer's D3D natives hold two
    of Katamari's data addresses as well, app/src/renut_engine/gpu/d3d/hooks/resource.cpp `kGameNoLargePagesVa` and
@@ -94,7 +96,11 @@ The work, in order
    After every code generation, before the first long play: `python tools/built_ptr_scan.py` (port 191). It lists the
    code addresses the game builds in code (lis + addi/ori) that no translated function starts at; each real one is a
    callback that stops the game with "unregistered function" the first time it runs (Sonic 4's Mad Gear zone, S4ep1-nx
-   0.5.1). Register each with its evidence in app/overrides.toml. An Xbox Live Arcade game that asks
+   0.5.1). Register each with its evidence in app/overrides.toml. `python tools/data_code_ptrs.py` (port 1274) lists those
+   held in data that code generation ran into the function before them (Max Payne 3 stopped in _cinit at one), and
+   `python tools/nonvolatile_clobber_scan.py` the functions that change a caller's r14-r31, f14-f31 or v14-v31 for good, which
+   non_volatile_as_local hides from a caller that reads them (mark them share_registers; a longjmp shows up too and needs
+   nothing). An Xbox Live Arcade game that asks
    XamContentGetLicenseMask runs as its trial with the SDK's default: set license_mask = 1 in its toml (S4ep1-nx).
    Then CG-13's census, as soon as the PC build reaches gameplay: the Switch build runs all of the game's float code in
    the host's flush mode (BLUR_FPCR_ONE_MODE, on by default there: no `msr fpcr` between its VMX and scalar code, a
@@ -128,7 +134,8 @@ The work, in order
      real load: N; 0 differences" (the forms this build has; step 7 b's BLUR_NX_R1_ASSUME and j's SSASR_CALL_RELOADS
      change the code generation and are checked again there), and the indirect call census (one line a call site):
      `python tools/indirect_promotions.py --census <every scene's file> --gen app/generated` makes this game's
-     app/indirect_promotions.txt (Katamari's was taken out above; step 6).
+     app/indirect_promotions.txt (Katamari's was taken out above; step 6), and `python tools/indirect_no_cache.py
+     <file> --out app/indirect_no_cache.txt` its polymorphic sites (game-code idea 72).
    - The audio: "[audio] channels with sound" (step 5's stereo check, its first half: which of the six channels the
      game fills).
    - The threading keys (ports 401-404): the script's "Threading keys" line, from the "[census] runtime calls" and
@@ -149,22 +156,61 @@ The work, in order
 2. Check the calling convention before trusting the machine copies' liveness: run tools/cc_entry_census.py and
    tools/cc_exit_census.py on the generated tree. The entry census must say none; every read the exit census lists must be
    value-independent (look at each). If not, generate with SASRT_REG_LIVENESS_EXIT_ABI=0 (and HOOKS_ABI=0 for a vector
-   hit) and write down why.
+   hit) and write down why. A game of an early XDK or linked with LTCG is the likeliest to need both at 0: Need for
+   Speed: Most Wanted (2.0.2135) loads a value into r11 before a call and reads it after, and 18 of its indirect calls read
+   registers the convention calls dead.
+   Then `python tools/leftover_addresses.py --base <BASE_DIR> --ninja app/out/pc/build.ninja --quiet` (port 1168): a line
+   marked BOUND hooks or calls an address of Beautiful Katamari's that is another function here; the link says nothing.
 3. The native deko3d renderer for the Switch. The base already has Renut on plume's deko3d back end
    (app/src/renut_engine/gpu, app/thirdparty/plume, the uam shader pipeline, tools/switch_shaders.ps1 for the shader
-   package, tools/deko3d_variant_cache.py for the DKSH cache). Get it drawing this game, with NVK not linked (deko3d
+   package, tools/deko3d_variant_cache.py for the DKSH cache; a release's from the console's own pipeline_list.bin, deko3d_variants.txt
+   and log: one from an emulator race had 699 of the 906 variants PGR3's console drew in the same race; since port 794 the cache also
+   takes `--raw-inputs LIST` from a list this build wrote, or the raw vertex inputs' vertex shaders compile on the console). A game
+   that draws in predicated tiles, or whose pipeline list predates version 8: ssasr_gpu_pixel_origin_spec = false in its toml and the
+   cache made with `--drop 1378` (port 979; banjo-nx's Nuts & Bolts missed 599 variants in its first minute without). Get it drawing this game, with NVK not linked (deko3d
    only). Nothing Katamari decided carries over untested: the game-specific decisions of porting-guide-renderer.md
    section 2 ("What your game decides") each get a census first, including where this game keeps its shaders: scan
    every data file for shader containers (flags 0x102A11xx) and dump them all into the build. Renut skips every draw
    whose shader the build lacks, so areas nobody played show invisible objects (S4ep1-nx 0.5.0 shipped 97 of the 282 in
    Sonic 4's data.cpk). Before the first Renut build, list the argument registers each hooked D3D function reads in the
    generated code and compare them with the hook's signature: an LTCG-linked Direct3D drops constant arguments (Sonic
-   4's CreateDevice and Present take none; docs/xdk-notes.md). Check where the game reads its controller: banjo_late_input
-   (on) delays the first read after each Swap and assumes it happens on the thread that swaps; Sonic 4 reads on a
-   frame thread of its own, and ran at a quarter speed until it was off. The base's defaults to settle for this game:
+   4's CreateDevice and Present take none; docs/xdk-notes.md). A D3D function the game calls and no hook covers runs the
+   XDK's own body on Renut's device (N+'s level editor stopped in BeginIndexedVertices). Grep the codegen's log for
+   "WARNING unhooked_d3d_check": the game links D3DVertexDeclaration_GetDeclaration, whose hook the base has but every port
+   binds itself. Unhooked, the game reads an Xbox object Renut does not make, and the fault looks like a broken shader
+   (Project Gotham Racing 3's striped car lights, in DLC cars only). The hooks no signature table finds: tools/hook_interp.py
+   gives leads by link order (docs/xdk-notes.md, "Hook signature tables per XDK"). A function that hands the game a place in
+   the ring to write shader constants to (LTCG makes them; Cars 2's 827DFF00: device, pixel, first, count) is hooked
+   without its original: mark the range pending (KeepConstantF4Pending) and return the address of the device's own
+   constants, so the game writes them there; a copy from the ring at the next D3D call came too late in a third of its
+   draws. A `static const` that reads a key inside a hook costs a guard check at every call: read it into a plain global
+   at the start for a function called thousands of times a frame. After adding any hook run tools/post_codegen.py again:
+   the callers' calls are direct by then and would pass it by. When the picture breaks and a
+   hook is suspected, a build with RENUT_HOOK_BISECT=ON (CMake) switches single hooks off by key (renut_hooks_off,
+   renut_hooks_only): halve the list. When the GPU limits the frame, look at the heaviest world pixel shaders: one that
+   discards only below a constant (its material alpha) goes into renut_early_depth_shaders (docs/off-by-default.md). Check where the game reads its controller: banjo_late_input
+   (on) delays the first read after each Swap and is made for the thread that swaps; Sonic 4 reads on a frame thread of
+   its own, and ran at a quarter speed with it. Since port 2041 a reader that has a clock of its own is left alone
+   (input_late_read_own_clock, on; the log says so once), so the key may stay on. The base's defaults to settle for this game:
    - SMAA is on (banjo_renut_smaa) but runs only right after the draw whose pixel shader is in
      banjo_renut_smaa_after_ps; until this game's final composite (the last full-screen draw before the HUD) is listed
      there, the 10 s line says "SMAA ... 0 frames". Find it with banjo_renut_diag_draw_log_s in gameplay, not a menu.
+     The same hook places FXAA and the upscale (banjo_renut_upscale_filter: bilinear, FSR 1, MAKO, FSR 3.1). Two keys for a
+     game whose frame is not that simple (Beautiful Katamari's): banjo_renut_composite_after_ps "COMPOSITE:EARLIER" when
+     the composite's shader is a copy that other frames use too (2D menus), so it counts only after the shader drawn
+     before it; banjo_renut_ui_follow_ps when a final copy into another target comes after the HUD, so it follows the
+     redirect to the display's resolution. A multisampled scene target puts them at the final copy instead (over the
+     HUD). Check with the draw log's frames, which also log the redirect and the hook's decisions.
+     FSR 3.1 (the player's choice in the menu, Switch only; ports 1340-1346) needs nothing written in most games: the log says "vertex
+     shader ... has the scene's matrix in cN" for each shader it found. If shaders keep the matrix elsewhere, or the picture smears
+     behind moving things: renut_fsr3_scene = "wvp=0 columns; vs=HASH:12 rows; flat=HASH; world=HASH; bones=27-255; metre=1" (render/
+     fsr3_rules.h has the items). MSAA is off while it is chosen; dynamic resolution works with it. The player should compare it in motion.
+     TAA (port 1866, a choice beside SMAA and FXAA in the menu's Graphics tab) finds the scene the same way and runs at SMAA's place, so
+     once those two are right it needs nothing more: the 10 s line "TAA (10 s): N of M frames" says whether it runs, and why not.
+     Every 3D scene of a frame gets it (port 1867), a portrait or a menu's model over the picture too, if its depth is cleared before it:
+     the same line counts those scenes and says why one was refused. Look at such a scene's edges, and that the interface beside it is still.
+   - A game's own rows (SetGameMenuRows, app/src/game_menu.h) go to the menu's Game tab by themselves; one that belongs on another page is named in
+     app/src/game_menu_pages.h's kKeyPages, or by the row's own `page` (ports 1865, 2078).
    - MSAA is off (msaa_level 1). The game's own count is a decision for me (it changes the picture).
    - The keys of off-by-default.md section 1 fix one game's picture: turn one on in this game's toml only after its
      own A/B shows the same fault.
@@ -211,11 +257,177 @@ The work, in order
      and the PC's profiler now, the console when I send a log), with tools/localize_native.py and
      tools/switch_hot_bulk.py --merge, then further eligible functions in batches, watching NRO size, free heap and build
      time. Profile in Ryujinx as well as on the PC, because we are optimising for ARM.
-   - Hand-write a function only from console profile data, past the guide's gate, with the evidence recorded in hand.txt.
-     A PC or Ryujinx profile never qualifies, however clear it looks, so expect no hand-written natives until I send a
-     console profile.
+   - Take every hand-written native the library already has for this game, before writing any of your own. natives/ holds
+     the natives of every port so far, by game, XDK build and function, and the aim is to use as many of them as
+     possible: each one is a hot function already solved. Run
+     `python tools/natives_find.py out/renut_image.bin --xdk <build> --csv out/natives_found.csv`: it lists every
+     library native whose original function is in this game's code, with its address here (ports that had none of their
+     own found 7 to 14). Then:
+     - Put in every match marked "found", and every "check by hand" one whose instructions do match.
+     - Go on to the functions it lists as "not matched, nearest": the C runtime, Direct3D and XAudio2 code every game
+       links. Find each in this game, compare the instructions with the nearest build's, and adapt its native.
+     - Look through the same engine's and the same developer's other games in natives.csv for functions this game shares.
+     - Leave out functions without a loop and under 45 guest instructions (getters, fills, forwarders): the machine copy of one costs
+       less than its native (72 of the 81 counted in Beautiful Katamari, 2026-12-29). Count the others on recorded calls
+       (tools/native_bench/cycles.py): over 80 % of the copy's cycles, it stays out, and the notes give the count.
+     They need no console profile first (their evidence is in natives.csv), but each goes in the way natives/README.md
+     says and is verified as below: the guard, and 0 differences with counts showing it ran. One that fails a check or
+     that a console A/B shows to be slower comes out, and the notes say why. Report how many the library offered, how
+     many went in and why each of the others did not. (The user, 2026-12-12.)
+   - Write a new one only from console profile data, past the guide's gate, with the evidence recorded in hand.txt. A PC
+     or Ryujinx profile never qualifies, however clear it looks, so expect no new natives, beyond the library's, until I
+     send a console profile.
+   - Every native must take substantially fewer cycles than the function it replaces: 80 % of its cycles, counted with
+     llvm-mca, is the bare minimum, and the aim is half. Lazy conversions (the original's steps written again in C++) are not
+     allowed: write from what the function computes. hand-and-machine-optimising-guide.md, 3.0, says what a lazy
+     conversion is, 3.2 is the plan to write before any code, 3.3 has worked examples, 3.5 how to count, and
+     tools/native_bench judges one on recorded calls. (The user, 2026-12-27.)
+   - Short of the target frame rate on the console: when a console test shows the game below its target frame rate,
+     new hand-written natives are no longer optional. Write them, from that console profile and past the guide's gate, for
+     the hot functions of the game thread that limits the frame, until at least 10 % of that thread's CPU time on the
+     console is in native functions: `python tools/profile_by_thread.py PROFILE ELF`, that thread's samples in the
+     hand-written natives (hand.txt's functions, the library's included) against all of its samples. Each one verified as below and kept only
+     after a console A/B; measure the share again from a new console profile after each batch. (The user, 2026-12-11.)
    Verify each against the generated code before it is on (tools/run_pc_verify.ps1: 0 differences, with the counts showing
    it was reached; a guard build with banjo_hot_poison_dead on shows a wrong liveness claim the guard cannot see).
+   - The fourth core, when the port has it and a second heavy game thread limits the frame: `switch_thread_cores =
+     "<its name>=0xF@3"` (every core, the fourth preferred), never that core alone, and `switch_overlay_own_thread = true` beside it
+     (docs/xdk-notes.md, XDK 2.0.2135; port 758, off by default: 25.0 -> 27.7 fps in NFSMW). Console A/B, two runs of each.
+   - This game's memory predictor: its prefetch rules and the run-ahead helper's rules, both made with the
+     predictor (the user, 2026-12-18). Read docs/memory-predictor.md and do its "Making a game's rules", "Fitting it to a
+     game's patterns" and "Checking on the console", step by step; the commands are there. Game code waits for memory
+     for a good part of its time on the Switch (the main thread of Katamari 43 %, of PGR4 26 %: the most there is to win),
+     and the predictor asks for the data before the game does: Katamari's main thread -28 % with batch 3, most of it from
+     this. Each game needs its own rules, found on the PC by a search, and the predictor itself fitted to its code:
+     - First delete app/src/cpu/hot/prefetch_ahead.txt and silent_stores.txt: the base's are addresses in Beautiful Katamari's code.
+     - Once the game plays on the PC: record three busy places with a -DRENUT_MISS_CENSUS=ON build, look at the share
+       each thread waits (`python tools/miss_left.py` without --rules), run the search on them, then post_codegen and the Switch
+       build. The first search takes about an hour, nearly all of it the machine's.
+     - The trail (port 779) needs no pattern at all: the game's threads write down where they are, and a helper thread on a free core
+       fetches what came next the last time round (Katamari's main thread 7 to 9 % faster with ports 774 to 791; this one's first form alone 4.9 %). Give it this game's loads: with
+       the recordings `python tools/trail_tune.py` (the guide's step 8; never with --fans: slower on the console), or at once from the recorder's live list with --census, before any
+       search. In the console log "[trail]" names the threads it follows and how many visits came as the last time: under half, or a
+       helper that finds no free core, and it gives little. Measure with `memory_trail = false` against it in one build: the model has been wrong
+       about a whole list (port 790), so no list goes into a release that the console has not timed. PGR3 learnt its main thread's order
+       100 % and its main thread still took 2.4 % more CPU a frame with the trail (pgr3-nx, 2026-12-15). Since port 793 the helper times its
+       own asks on the console every five minutes and stops for a thread they do not make faster: the log's "[trail] judged" lines say what it
+       found for each thread. They are a hint for the list, not its timing: a list whose threads are all judged off costs the trail's loads
+       for nothing (0.27 ms of PGR3's 21 a frame); take its loads out.
+       And look at the profile's line "look-aheads' reads ... could not be made": a function it names by the hundred has a rule that follows
+       garbage. Take that rule out: the Switch steps over it at a price, Ryujinx ends the game with "Invalid memory access" (port 791).
+     - The run-ahead helper's rules (T14, port 908; on by default, the user 2026-12-18): make them with the predictor, as the
+       prefetch rules above. `python tools/runahead_rules.py --gen app/generated --waits miss_left.txt > run_rules.txt` (miss_left.txt:
+       `tools/miss_left.py`'s output on this game's miss recordings) finds every load that walks an array of pointers in a loop and ranks
+       them by the waits behind them; append its lines (64 at most) to app/src/cpu/hot/prefetch_ahead.txt. A game without `run` rules has
+       no helper. On the console the log's "[runahead] rule N ...: X % found an object" lines say which pay; the helper leaves a rule under
+       10 % alone by itself (memory_runahead_auto_drop): take those out of the file, the posts still cost. Time the whole with the in-run
+       A/B 660 in one build with CMake RENUT_RUNAHEAD_AB_POSTS (posts and asks against nothing): Beautiful Katamari, 39 rules, main
+       -2.6 %, the helper 3.4 % of core 3. Make the rules before the PGO training build: they change the code.
+     - Look at the pictures of every emulator run before it counts as a test: Katamari's sat in the save menu for a day, and a crash 150 s into
+       the first demo went unseen (port 791). Let an attract loop play by itself, without scripted presses, if the game has one.
+     - Where a thread's time goes (port 795, pgr3-nx's tools): `python tools/profile_run_breakdown.py RUN ELF OUT.md` (CPU by core, thread, kind of
+       code and function), `tools/profile_insmix.py` (the kinds of instruction a thread's samples land on in the recompiled code) and
+       `tools/profile_load_chains.py` (where each sampled load's address came from: a chain of loads, a context or stack reload); `--syms`
+       with the build's nm list for a stripped ELF. Katamari's main thread: 57 % of its recompiled samples on loads, 9 % on prefetches.
+     - What the prefetches cost: a console profile of a busy place with the stack sampler on, then `python tools/prefetch_price.py` (port 786). Over
+       some 2 % of a thread at prefetches, look at the rules of the functions it names, and time a build without them. A hint, no verdict: in
+       Katamari the rules it blamed were worth 10 % of the main thread (port 790). Rules searched with a base between ports 786 and 789
+       (the model then charged too much for a prefetch): search them again.
+     - The draw runs (port 782): in the console log's 10 s line "ring draw runs (A/B 530)" must count the race's or the level's draws. "0 runs of
+       0 draws" there means the game draws from a thread the base does not follow: find out why before any other render-thread work. The same
+       report's "conversions handed to the ring cleaner" (port 780) must not be 0 in a game with dynamic vertices; if core 2 is the game's
+       busiest, measure A/B 413 and 421 before shipping them on.
+     - Then edit the predictor to fit this game: the search alone is not enough (the user, 2026-12-13). Its kinds of rule were made for
+       Katamari's code patterns, and this game walks its data its own way. `python tools/miss_left.py` lists what the limiting thread
+       still waits for and the pattern behind each wait. Read those functions, change or add kinds of rule that match them
+       (tools/prefetch_ahead.py, miss_replay.cpp and prefetch_tune.py, each with its test), search again, and repeat until as many
+       waits as possible are gone: the guide's "Fitting it to a game's patterns" has the table of patterns, the steps and when to stop.
+     - Keep the rules, and each new kind, only if a console A/B, two runs of each build, shows the limiting thread's CPU time over the
+       whole scene falling by more than two runs of one build differ. A kind that works goes to the base with its test.
+     - Once the game runs on the Switch: what the recordings never reached (port 1555). Take a console profile (rex_profile.log) of
+       ten minutes or more over as many of the game's scenes as it has, then `python tools/stall_loads.py rex_profile.log --bin
+       renut.nro --map renut.map --gen app/generated --write`: it finds the loops that wait at a load and have no rule and adds the
+       rules their code allows to app/src/cpu/hot/prefetch_ahead.txt. Read what it added, then post_codegen and the Switch build
+       again; the same command with --all on the next profile says what each one gave. Take out one that shows nothing.
+   - The hot code's compile options (ports 800 and 838; Beautiful Katamari on the console, normal clocks, ABBA, 2026-12-16/17). Keep
+     the base's: the hot units at -O3 with their exact flags (-ffp-contract=off, -fno-strict-aliasing, -mearly-ra=none) and RENUT_HOT_OPT
+     empty. Measured slower, so not for a release: all hot units at -O2 (main +3.3 %: the biggest hand native got 40 % slower; with the
+     natives held at -O3 by RENUT_HOT_NATIVES_O3 main +0.4 %, job threads -1.9 %), -flive-range-shrinkage -fira-loop-pressure
+     -fira-hoist-pressure (main +1.8 %), -fno-schedule-insns (main +1.5 %). What was faster: the roots the WORKER threads run at -O2
+     -fno-tree-pre, one optimize attribute a root in app/src/cpu/hot/banjo_hot_opt.inc (Katamari's 267 job-pool roots: all threads
+     -2.5 % of CPU, main -0.75 %, render -4.3 %; exact, the same floating-point rules). The base's list is Katamari's addresses: delete it
+     in a new port (CMake RENUT_HOT_OPT_ROOTS=OFF does the same). Making the game's own list is OPTIONAL: ask the user first whether they want
+     it (the user, 2026-12-17: "make the 02 thing in the prompt optional and say ask the user"). If they do: from a console profile (tools/profile_run_breakdown.py),
+     the hot roots (app/generated/hot/banjo_hot_list.inc) whose samples are mostly a worker thread's, not the main thread's, one line each
+     in banjo_hot_opt.inc's form (tools/tests/hot_opt_list_test.py checks the form and that every option keeps results exact). Keep it only
+     if a console A/B shows the worker threads' CPU falling and the main thread's not rising. The trail's judge wants 1.5 % (port 838:
+     memory_trail_judge_gain 15): a lower bar kept trails worth no more than the noise, and their asks slowed the other threads.
+   - Game-code batch 1's per-game data (docs/game-code-ideas.md; its ideas are on in the base and read these
+     files, each optional: without one its ideas change nothing). Make each from this game's own runs:
+     - The counted run: a PC run of the scenes this port measures with `--banjo_hot_count=true`, then
+       `python tools/hot_insns.py` (out/hot_insns.json and out/hot_entries.json: ideas 113 and 117) before the next
+       post_codegen, and again after every change to the copies (the counts belong to the copies' block maps).
+     - The indirect calls, refilled: a census (step 1's --banjo_diag_indirect_census) of the build that
+       already has the promotions sees only their misses, so merge, never replace:
+       `python tools/indirect_promotions.py --census <file> --gen app/generated --min-single 90 --merge
+       app/indirect_promotions.txt --out app/indirect_promotions.txt` (ideas 74, 112, 128: every old promotion
+       stays), and `python tools/indirect_no_cache.py <file> --out app/indirect_no_cache.txt` (idea 72: the
+       polymorphic sites without the one-entry cache).
+     - From a console PGO run (the .gcda files in pgo-inplace/, step 9's instrumented build):
+       `python tools/pgo_hot_edges.py pgo-inplace --out app/config/hot_edges.txt` (idea 71: the busy leaves copied
+       into their callers), `python tools/hot_layout.py --make-list-pgo pgo-inplace --out
+       app/config/hot_functions.txt` (idea 67: the generated functions the run entered, together), and
+       `python tools/switch_hot_bulk.py --pgo pgo-inplace --write app/src/cpu/hot/localized_bulk.txt --merge`
+       (ideas 23-25, 121, 139: callers of copies, busy functions still without one). post_codegen reads
+       pgo-inplace/ itself (idea 25's cold copies, idea 95's closure order). Each of these changes the generated
+       code, so the training run a release ships with comes after them (step 9).
+     - After each: the PC verify and poison runs, tools/tests/localize_inlined_cap_test.py, and the Switch build's
+       time (minutes; hours mean members inlined inside members multiplied: game-code-ideas.md's "Bugs").
+       Batch 1's four measured-slower parts stay off (ideas 70, 98, 127, 142: docs/off-by-default.md section 18)
+       unless this game's own console A/B says otherwise.
+   - What game-code batches 4 and 6 take for granted about every game, looked at once in this one (both are tests, not for play):
+     - A PC build with CMake RENUT_LATE_FORMS_CHECK=ON, through the scenes of step 1's census: grep its log for "[late forms]".
+       One kind of line is wanted, every 30 seconds: "[late forms] compared so far: ...; 0 differences", with both counts above
+       zero (a check that compared nothing is silent too: port 789). Every other line names the switch to turn OFF in this port's
+       app/CMakeLists.txt, after a look at why:
+       RENUT_STACK_RANGE (a guest stack outside its range or not aligned to 16), RENUT_CARD_BIT_TEST (a store into the device
+       registers' window), RENUT_STACK_VECTORS (a vector's stack slot that is not where the stack pointer says,
+       or a float or word taken from a vector that is not the one in the stack: that one is a bug of the step, report it).
+       Again after every regeneration of the code.
+     - After every Switch build: `python tools/fixed_ctx_check.py app/out/switch/renut` (the guest registers' fixed place, x27:
+       sdk/include/rex/ppc/fixed_ctx.h) has to say 0 and 0. Once, and again when hooks were added: a Switch build with
+       RENUT_FIXED_CTX_CHECK=ON played through the menus and some gameplay (Ryujinx will do). It stops with a "[fixed ctx]"
+       line where host code entered the game without setting x27: a call through a PPCFunc pointer of this port's own, which has to be
+       rex::ppc::CallGuest(function, ctx, base). Calls by name need nothing.
+       A port whose executable holds a second program that was built without this: --leave-out with its address range.
+       "reference is ambiguous" in a Switch build: a game function is declared both in an unnamed namespace (REX_IMPORT) and at
+       file scope (a hook). Its name is an object now, no longer one extern "C" function: move the REX_IMPORT out to file scope.
+     - The poison run (a PC build, banjo_hot_poison_dead = true, banjo_hot_guard_calls = 0, banjo_hot_guard_period = 1048576; the
+       demos or a level, 7 minutes) covers idea 271 too: an argument register that the last call destroyed is not handed to the next
+       call through a pointer. If the game breaks there and not with RENUT_LIVENESS_LEFTOVERS=0 in the environment of
+       tools/post_codegen.py, keep that for this port and say which function it was.
+     - After every post_codegen: python tools/copy_writeback_check.py (port 1240) must say 0: a machine copy that leaves a changed
+       register behind gives its caller a wrong value (Kane & Lynch), and only the PC's guard would show it, where it is reached.
+     - After every change to the hooks: python tools/tests/duplicate_hooks_test.py (port 1244). The Switch links with
+       --allow-multiple-definition: of two hooks of one function, one is dropped without a word.
+     - After changes to the renderer or the runtime: tools/tests/dead_way_test.py (a short way that a key's default shuts for good: it
+       costs nothing, gains nothing and says nothing, port 1580), windows_names_test.py (1579), setting_scope_test.py, and
+       tools/cold_callers.py (a [[gnu::cold]] call on every path makes the caller cold too, 1566).
+     - A game made of DLLs may link Direct3D twice (a loader's copy and the game's), each with its own functions, globals and
+       import slots: hook both, and look for the device the game makes after it releases the first (Mafia II, port 1183).
+     - A guest thread that is busy in a profile and only reads one word: python tools/spin_waits.py --gen app/generated --census,
+       then its first address in app/spin_waits.txt (port 1188). Stutter with idle cores: renut_wait_trace_s = 60 writes one
+       second of every guest thread's waits; prototype_watch_critsec with renut_watch_critsec_sites says who holds a section.
+     - A game just under its frame cap that drops to half of it: try display_sync_catch_up_ms (docs/off-by-default.md).
+     - Stutter that gets worse the longer a match or a level takes: "StfsCreateDevice: the utility partition holds N MB" in the log
+       of a second run (port 1952). The game copies its disc's files there, which on the Switch is the same card:
+       stfs_create_device_utility = false (WWE SmackDown vs. Raw 2007).
+     - A game that keeps the sizes of its files, or its archives' contents, in a file of its own needs rex::filesystem::mods::SetPlacedHook
+       before players can use mods with it (port 1950, docs/mods.md).
+   - Sound that loops: the decoder's work goes up with the sounds that play (Project Gotham Racing 3, eight cars: 110,000 contexts in
+     10 s, 0.9 of a core). Look at the "[xma] split" line in the port's heaviest scene. Katamari's toml has
+     banjo_xma_frame_cache = false: take that line out of this port's (the base's default is on), and give it room with
+     banjo_xma_frame_cache_mb (128 there, 56 used) if the "XMA frame cache" line answers less than nine in ten.
 7. The not-exact switches, each only after its census on this game's own race (docs/off-by-default.md sections 4, 7 and
    13; rebasing-a-port-prompt.md step 6 has the method in full). Every one is off in the base. The PC build counts what
    each would change while it runs the exact forms (banjo_diag_runtime_census = true: the "[census]" lines every 10 s),
@@ -233,7 +445,7 @@ The work, in order
       against 8,264 proven). The r1 mirror check of the guard build: 0 differences (ssasr-nx: 391.6 M calls).
    c. BLUR_LOCALIZE_ABI_TRUST=1 (post-codegen environment, port 150): the non-volatile reloads after the copies' real
       calls left out. Only a callee that breaks the PowerPC ABI (hand-written assembly, setjmp / longjmp) makes it
-      wrong: look for those, then the PC guard race (banjo_cpu_verify, a dense guard): any non-volatile register
+      wrong: tools/abi_breakers.py lists them (port 1168; Beautiful Katamari: 36), then the PC guard race (banjo_cpu_verify, a dense guard): any non-volatile register
       difference fails it (ssasr-nx: 630-658 reloads left out, no ABI difference).
    d. The stack-frame elisions (CMake BANJO_GEN_LR_MOVES_ELIDE, BANJO_GEN_NV_SAVES_ELIDE, BANJO_GEN_BACK_CHAIN_ELIDE,
       SASRT_HOT_LR_ELIDE): a PC build with CMake SSASR_STALE_CENSUS=ON (tools/ssasr_stale_census.py). The elided
@@ -267,6 +479,11 @@ The work, in order
       = true, banjo_hot_guard_calls = 0, banjo_hot_guard_period = 1048576), where registers dead after a return get
       garbage. The picture right to the end, with only known artefacts (ssasr-nx: sub_82507AE0's r11, the __savevmx
       helper's model).
+   i2. No render thread is the default (renut_direct, port 1800): the game's own thread does the renderer's work at its
+      Direct3D calls. Check it once with renut_direct_verify = true (0 differences). Where the drawing thread sets the
+      frame rate on the console, run the same scene with renut_direct = false and keep the faster one in the game's toml;
+      ssasr_submit_worker (below) needs renut_direct = false. Reported by MasaGratoR: no render thread may be slower in a
+      game with few draws (below 1,000 a frame) made by a very busy thread (over 70 % of its core): measure both there.
    j. The exact options that still need this game's check: SSASR_CALL_RELOADS=1 (post-codegen; the reloads after calls
       forwarded by the whole-program write summaries, checked with REX_STACK_FWD_VERIFY in the hooked builds); the
       submit worker (ssasr_submit_worker: banjo_renut_snapshot_deltas_verify, 0 of the draws differ; it costs the
@@ -304,7 +521,10 @@ The work, in order
         variables built on events, as in Tekken 6). Here it is a fix, not only speed: the base's own wait on the Switch
         can lose such a wake (tools/tests/pulse_event_test.cpp parks both threads of its ping-pong), and nothing proves
         a game safe from it (a Set landing between a SignalObjectAndWait's signal and its wait leaves no count), so the
-        two census calls are enough to turn it on. A Ryujinx run of the census scenes with it off shows, per window, in
+        two census calls are enough to turn it on. So is PulseEvent alone when it comes in the hundreds a second (Web of
+        Shadows, 2026-12-21: 216 pulses a frame from its job dispatcher; the base's own pulse sleeps about 0.09 ms on
+        Horizon each time, 19 ms of a 60 ms frame, at any CPU speed): there the profiler's "yields" a second match the
+        pulses. A Ryujinx run of the census scenes with it off shows, per window, in
         the profiler's "system per second" line, "event releases taken by a thread that began waiting after them":
         above 0 with those calls, it confirms the case. Above 0 without them (Beautiful Katamari: 8-30 in 3 of 13
         windows) is the base handing a Set to a later waiter, usually the higher-priority one Horizon wakes first:
@@ -433,13 +653,15 @@ The work, in order
         scene with renut_deko3d_uam_mul_zero_wins = false, and tell me.
       - A save thumbnail, photo or any picture the game reads from a resolve on the CPU shows noise:
         f3_resolve_lock_readback (port 618, off), then the picture and the game around the save (objects that move
-        after an autosave: off again).
+        after an autosave: off again). Black or broken portraits of characters the player made are the same fault
+        (WWE SmackDown vs. Raw 2007).
       - The render thread and the GPU taking turns in heavy frames on the console: fnv_deko3d_split_draws (port 619,
         0), by an A/B of render-thread ms and fps.
       - Dynamic resolution slow to follow a change of scene: banjo_renut_dynamic_down_s,
         banjo_renut_dynamic_down_to_room and banjo_renut_dynamic_average_weight (port 617; F3NX: 0.5, true, 0.15).
-      - A player build: input_lr_dpad_menus = false, input_lr_zl_ab_lap = false, and input_achievements_zl_zr_right =
-        true when the game has achievements (port 621).
+      - A player build: since port 715 input_lr_dpad_menus and input_lr_zl_ab_lap are false by default (only the game
+        menu's A+B+X+Y+L+R and L+R+ZR's controller applet open anything); input_achievements_zl_zr_right = true when
+        the game has achievements (port 621). A developer's toml sets the first two true for the SDK's windows.
       - A game whose disc dump needs its title update's executable: UserModule::SetXexConverter (port 622) can turn the
         disc's into it at load (F3NX's f3_tu3_convert.cpp is an example; the patch made from the player's own files).
    p. The checks of ports 624-637 (2026-12-09; nier-nx's, NieR). Write each line's numbers and verdict in the table.
@@ -476,6 +698,25 @@ The work, in order
         switch or a small helper that became a call is paid by both halves of every A/B, so no A/B sees it. Make it
         inline (RENUT_SWITCH_HOT for a table switch: the answer inline, the fill cold), as port 658 did.
       - A game whose shipped toml has renut_gpu_profile on: renut_profile_mark_kept (port 662) matters there.
+   s. What three ports of December 2026 lost days on (ports 2000-2057: splatterhouse-nx, juiced2-nx, brazuca-nx). Look here
+      first when one of these is seen.
+      - "60 fps, but slow": count the game's own steps in a second (its clock, its frame counter), not its pictures. The
+        renderer is not the place to look.
+      - Music or speech that breaks up: the decoding threads and XAudio's helper threads need the priority and the core of
+        their leader (switch_thread_priorities, by name; "WMA player" since port 2030). One port's late blocks went from 122
+        to 0 in 10 s. Two XAudio workers that wait for each other in a loop: kernel_spinlock_spin (port 2031), then
+        switch_yield_spin.
+      - Single long frames while the average is good: the thread that makes the frame waits its turn on a full core. A higher
+        priority for it (0x3A, below the sound's 0x39) took one port from 71 frames over 33 ms in 3,000 to 3; or only while
+        it wakes: renut_wake_priority = 57 (port 2045, off). Nothing to gain where the cores are not full.
+      - A crash after some twenty minutes in a list that several threads push and pop: tools/list_pop.py (port 2040) says how
+        many such lists the game has; it runs with the code generation.
+      - Each edition of a disc may have its own title update (.xexp by media id), and the generator applies the one beside
+        default.xex. Compare the decrypted programs: four editions of one game were one program, so one build serves all.
+      - A diagnostic's table of the game's functions as whole addresses makes tools/reg_liveness.py take each of them for
+        reached by pointer: keep it out of the build whose code is timed.
+      - An `asm volatile`, or a call that is not pure, added to a hot function makes the compiler drop that function's PGO
+        profile (`-Wno-coverage-mismatch` hides it): train again.
    Run step 1's census run (CG-13, the float and delta lines) and these again after any large change to the code
    generation, and note in the report which forms are on.
 8. Smaller game files: the movies to H.265 and the audio to Opus (docs/media-compression.md, all of it, before any
@@ -493,6 +734,9 @@ The work, in order
      whose container matches (section 5's "Container by container" and section 9's table: CRI Sofdec .sfd rr6-nx;
      CRI .usm sasrt-nx, tools/hevc_usm_pack.py; ASF WMV3 culdcept-nx; VC-1 nights-nx; Bink blur-nx and kameo-nx),
      with the decode at priority 0x2C, read-ahead on a libnx thread, and nxvideo's VIC copy and clocks kept.
+   - No hook of this port that calls avcodec_find_decoder(AV_CODEC_ID_WMV3) (its movies are not WMV, or the game's own decoder
+     shows them): RENUT_WMV3_DECODER OFF in app/CMakeLists.txt, 357 KB less NRO (port 1929). If something
+     needs the decoder after all, the build stops with the switch's name.
    - Make each kind on the PC for a test (the base's tools/lz4b_pack.py, zxcb_pack.cpp and hevc_usm_pack.py; the
      others from the port named for that container), into a copy of the game folder: never pack a linked folder in
      place, and never leave a plain NAME beside its stand-in (it wins).
@@ -507,13 +751,23 @@ The work, in order
    - In the notes: each kind's size before and after, the decode's cost, and anything the guide's traps (section 8)
      caught.
 9. PGO + LTO for the Switch build only when I say, in the guide's order: the last batch of machine copies, any
-   hand-written natives, the instrumented build, my console session, then the optimised build (building.md). Nothing in
+   hand-written natives, the instrumented build, my console session, then the optimised build (building.md). Step 6's
+   lists made from a PGO run change the code: make them from a first run, then train again for the build that ships.
+   Before the optimised build: python tools/bulk_shard_map.py, then post_codegen.py (port 1268): each machine copy stays in the
+   file its profile was taken in; without it most copies are built with no profile, and nothing says so (--check counts them).
+   The build that ships is generated from the raw code in one go: post_codegen.py run again over its own result is right too, but
+   not the same files (20 of 1,502 differed in Table Tennis), and a profile fits only the files it was taken from.
+   Nothing in
    the tree changes between the training race and the final build; a fix found after training means a new training run.
    That includes BLUR_FPCR_ONE_MODE: the profile is trained with the setting the build ships with. Before a release
    goes on GitHub, remind me of this step (Rules).
+   The instrumented and the optimised build need their sources at the same path (docs/building.md, section 4): built on
+   another PC or in another folder, the profile is dropped without a word. Run tools/pgo_profile_check.py on the
+   optimised build.
 10. A package for my console by <STOP_TIME>:
    - the NRO
-   - renut.toml with the shipped settings
+   - renut.toml with the shipped settings (prototype_report_seconds = 0 for players: no 10 s report, which the game
+     thread builds)
    - renut_play.toml with the diagnostics off
    - renut_ab.toml with 30 s halves and a do-nothing control target
    - the ELF and a source snapshot, so a console profile maps to source lines
@@ -553,6 +807,16 @@ Rules
   carries (its README, THIRD_PARTY_NOTICES.md and docs/ultimate-fixes.md name them), renut-nx, sa2-nx, NetherSX2_nx,
   battd_nx and the bejeweled3-nx / zuma ports. GPL-3.0 where the sources are.
 - Keep docs/<SHORT>-notes.md and a progress log current as you go, so the final summary is accurate.
+
+Staying in step with the base, every 2 days (the base and these two prompts keep changing; this keeps every port current
+without anyone having to remember):
+- Once the port builds and runs, set a recurring timer that brings this session back every 2 days: ask me to create a
+  scheduled task ("every 2 days at 09:00: sync <SHORT> with the ultimate base"), or, while the session stays open, a
+  loop with that interval. Write the timer down in docs/<SHORT>-notes.md so a later session keeps it.
+- Each time it fires, follow docs/syncing-a-port-prompt.md with this port's names filled in: take every base commit
+  since the one in docs/ultimate-sync.md (tools/ult_port_sync.py --range, all of them), do the steps the base's prompts
+  gained since then, regenerate and rebuild what the changes need, check on the PC and in the emulator, record it in
+  docs/ultimate-sync.md, and tell me in one short message. Console steps wait for my word. No push without my say.
 
 At <STOP_TIME> stop, and report:
 - what works on the PC, in the emulator, and in the package

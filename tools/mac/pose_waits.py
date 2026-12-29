@@ -3,6 +3,8 @@ import datetime
 import os
 import re
 
+import goals
+
 ap = argparse.ArgumentParser()
 ap.add_argument("log", help="a run's folder with renut.log, or a log")
 ap.add_argument("--from-s", type=float, default=0, help="seconds after MARK chain")
@@ -56,4 +58,7 @@ for kind in ("all", "over 40 ms"):
         mean = [sum(int(m.group(1)) * float(m.group(k)) for m in lines) / frames for k in range(3, 8)]
         print(f"next person, frames {kind}: waited {mean[0]:.2f} ms in {mean[1]:.1f} waits, {mean[2]:.2f} with a pose not started; "
               f"a pose runs {mean[3]:.2f}, the main thread doing one saves {mean[4]:.2f}")
+whole = goals.read(goals.last_run(path))
+zero = whole["marks"].get("chain", 0.0)
+print("\n".join(goals.goals(whole, zero + a.from_s, zero + a.to_s)))
 print("by window:", " | ".join(f"{s:.0f} s {m.group(1)} x {m.group(3)} -> {m.group(8)}" for s, m in rows if m.group(2) == "over 40 ms"))

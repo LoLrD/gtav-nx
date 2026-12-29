@@ -79,7 +79,7 @@ struct Call {
     ctx.r3.u64 = stat;
     ctx.r4.u64 = value;
     ctx.r5.u64 = changed;
-    fn(ctx, base);
+    rex::ppc::CallGuest(fn, ctx, base);
     return ctx.r3.u32 & 0xFF;
   }
 };

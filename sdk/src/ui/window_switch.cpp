@@ -209,14 +209,14 @@ void SetUiConfirmByPosition(bool by_position) {
   g_ui_confirm_by_position.store(by_position ? 1 : 0, std::memory_order_relaxed);
 }
 
-void ReadUiEntry(UiEntry& output, float touch_to_logical_x, float touch_to_logical_y) {
-  // Only called by ImGuiDrawer::Draw, on the UI thread, so the state can be
-  // static. The PadState is our own: the game's input driver reads its own from
-  // the guest threads, and HID shared memory can be read from several threads at
-  // once.
-  static bool prepared = false;
-  static PadState gamepad{};
-  if (!prepared) {
+// Only called by ImGuiDrawer::Draw, on the UI thread, so the state can be
+// static. The PadState is our own: the game's input driver reads its own from
+// the guest threads, and HID shared memory can be read from several threads at
+// once.
+static PadState& UiGamepad() {
+  static constinit bool prepared = false;
+  static constinit PadState gamepad{};
+  if (!prepared) [[unlikely]] {
     // Reference-counted in libnx: the menu does not depend on the input driver
     // having started HID first.
     hidInitialize();
@@ -225,7 +225,17 @@ void ReadUiEntry(UiEntry& output, float touch_to_logical_x, float touch_to_logic
     padInitializeAny(&gamepad);
     prepared = true;
   }
+  return gamepad;
+}
 
+uint64_t ReadUiButtons() {
+  PadState& gamepad = UiGamepad();
+  padUpdate(&gamepad);
+  return padIsConnected(&gamepad) ? padGetButtons(&gamepad) : 0;
+}
+
+void ReadUiEntry(UiEntry& output, float touch_to_logical_x, float touch_to_logical_y) {
+  PadState& gamepad = UiGamepad();
   output = UiEntry{};
   const int override_pos = g_ui_confirm_by_position.load(std::memory_order_relaxed);
   output.per_position = override_pos >= 0 ? (override_pos != 0) : rex::input::nx::FaceButtonsByPosition();

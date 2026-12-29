@@ -29,7 +29,7 @@ uint32_t Word(uint8_t* base, uint32_t at) { return Get(Host(base, at)); }
 void HasAnimDictLoaded(PPCContext& ctx, uint8_t* base) {
   const uint32_t call = ctx.r3.u32;
   const uint32_t name = Word(base, Word(base, call + 8));
-  g_has_anim_dict_loaded(ctx, base);
+  rex::ppc::CallGuest(g_has_anim_dict_loaded, ctx, base);
   const uint32_t result = Word(base, call);
   if (!gtav::online::Active() || Word(base, result) || !*Host(base, name)) return;
   if (gtav::script::Call(ctx, base, g_does_anim_dict_exist, {name}) & 0xFF) return;

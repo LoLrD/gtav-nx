@@ -107,7 +107,7 @@ def port_898():
     set_at = body.index('ev->Set(0, false);')
     done_at = body.index('file->CompleteIo(')
     check(set_at < done_at, '898: the completion is told after the event is set')
-    check(body.index('io_status_block->status = result;') < done_at, '898: ... and after the status block is written')
+    check(body.index('StoreIoStatus(IosbHost(io_status_block), result, bytes_read') < done_at, '898: ... and after the status block is written')
     check('complete_after_iosb && signal_event && file' in body, '898: only the synchronous branch that read, and a file')
     check('void XFile::CompleteIo(' in read('sdk/src/system/xfile.cpp') and 'void CompleteIo(' in read('sdk/include/rex/system/xfile.h'),
           '898: CompleteIo declared and defined')
@@ -124,10 +124,12 @@ def port_899():
         read(f) for f in ['app/src/renut_engine/gpu/ultimate.h', 'app/src/renut_engine/gpu/render/vertex_format.cpp']),
         '899: read through Deko3DZeroStreamSlotOn only')
     d = read('app/src/renut_engine/gpu/render/draw.cpp')
-    check(d.count('const plume::RenderInputSlot zero_slot(layout.zero_slot, 0);') == 2, '899: both zero binds use the layout\'s slot')
+    # (port 1427: both binds go through BindZeroStream; ports 1615 and 1619: and those of the two short ways)
+    check(d.count('return BindZeroStream(cmd, layout);') + d.count('if (!BindZeroStream(cmd, layout))') == 4 and
+          'const u32 slot = layout.zero_slot;' in d, '899: all four zero binds use the layout\'s slot')
     check('plume::RenderInputSlot zero_slot(kZeroStreamSlot, 0)' not in d, '899: no bind left on the fixed slot')
-    check(d.count('g_bound.zero_bound = zero_fixed_slot;') == 2 and d.count('zero_fixed_slot && g_bound.zero_bound') == 2,
-          '899: "bound once a list" only for slot 16')
+    check('const bool fixed = slot == kZeroStreamSlot;' in d and 'if (fixed && g_bound.zero_bound && ZeroStreamOnceOn())' in d and
+          'g_bound.zero_bound = fixed;' in d, '899: "bound once a list" only for slot 16')
     v = read('app/src/renut_engine/gpu/render/vertex_format.cpp')
     check('layout.zero_slot, ' in v and 'kZeroStreamSlot,\n' not in v.split('RENUT_ROW(usage')[-1][:400], '899: the missing-input elements name the layout slot')
     p = read('app/src/renut_engine/gpu/render/pipeline.cpp')

@@ -87,7 +87,8 @@ class SHA1 {
     return *this;
   }
 
-  SHA1& processBlock(const void* const start, const void* const end) {
+  // (renut-ultimate, port 1467, 2026-12-27: these three out of line; each caller had the 80 steps once a processByte.)
+  [[gnu::noinline]] SHA1& processBlock(const void* const start, const void* const end) {
     const uint8_t* begin = static_cast<const uint8_t*>(start);
     const uint8_t* finish = static_cast<const uint8_t*>(end);
     while (begin != finish) {
@@ -103,7 +104,7 @@ class SHA1 {
     return *this;
   }
 
-  const uint32_t* finalize(digest32_t digest) {
+  [[gnu::noinline]] const uint32_t* finalize(digest32_t digest) {
     size_t bitCount = this->m_byteCount * 8;
     processByte(0x80);
     if (this->m_blockByteIndex > 56) {
@@ -163,7 +164,7 @@ class SHA1 {
   }
 
  protected:
-  void processBlock() {
+  [[gnu::noinline]] void processBlock() {
     uint32_t w[80];
     for (size_t i = 0; i < 16; i++) {
       w[i] = (m_block[i * 4 + 0] << 24);

@@ -198,7 +198,7 @@ void DrawSprites(PPCContext& ctx, uint8_t* base) {
   const bool hidden = count && REXCVAR_GET(gtav_ptx_screen_cull) && Hide(ctx, base, list);
   const SpriteBatch batch{ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32};
   if (count && REX_LOAD_U32(list.count) && REXCVAR_GET(gtav_ptx_facing) && FacesCamera(base, batch)) DrawFacing(ctx, base, batch);
-  else g_draw_sprites(ctx, base);
+  else rex::ppc::CallGuest(g_draw_sprites, ctx, base);
   if (hidden) Show(base, list, count);
 }
 

@@ -40,9 +40,12 @@
 
 av_cold void ff_h264chroma_init(H264ChromaContext *c, int bit_depth)
 {
+#if !RENUT_NAMED_DECODERS_ONLY  /* port 1497: always 8 bits */
     if (bit_depth > 8 && bit_depth <= 16) {
         SET_CHROMA(16);
-    } else {
+    } else
+#endif
+    {
         SET_CHROMA(8);
     }
 

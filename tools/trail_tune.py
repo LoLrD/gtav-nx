@@ -105,7 +105,7 @@ def write(path, rules, loads, keep=None, fans=()):
         if not w:
             return True
         same = ' '.join([w[1]] + [prefetch_ahead.plain(prefetch_ahead.number(x, True)) for x in w[2:]])      # spelled as in `keep`
-        return w[1] != 'trail' and (keep is None or (w[1] != 'fan' and (int(w[0], 16), same) in keep))
+        return w[1] in prefetch_ahead.AT_FUNCTIONS or w[1] != 'trail' and (keep is None or (w[1] != 'fan' and (int(w[0], 16), same) in keep))
     with open(path + '.new', 'w', encoding='utf-8', newline='\n') as f:
         if rules:
             f.writelines([l for l in open(rules, encoding='utf-8') if stays(l)])
@@ -384,7 +384,7 @@ def main():
                 at.setdefault(int(s['pc'], 16), n)
                 what[n] = (s['pc'], s['func'], s['insn'])
         a.rules = a.start or a.rules
-        kept = {x: [r for r in l if r[0] not in ('trail', 'fan')] for x, l in (prefetch_ahead.load_rules(a.rules) if a.rules else {}).items()}
+        kept = {x: [r for r in l if r[0] not in ('trail', 'fan')] for x, l in (prefetch_ahead.at_loads(prefetch_ahead.load_rules(a.rules), 'trail_tune') if a.rules else {}).items()}
         old = ['%d %s' % (at[x], ' '.join([k] + [prefetch_ahead.plain(v) for v in num])) for x, l in kept.items() if x in at for k, num in l]
         words = prefetch_ahead.relative_file(a.raw, at, os.path.join(tmp, 'rel.txt'))
         checked = [str(at[x]) for x in silent_stores.load_rules(a.silent) if x in at] if a.silent else []

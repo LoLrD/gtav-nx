@@ -71,6 +71,29 @@ int main() {
   e = AllocRangePagesOf(base, size, shift, 0, base, base + size - 1, 0x10000, true);
   Check(!e.ok, "an empty page table is refused");
 
+  // Port 1295: a fixed allocation's pages all lie in the heap's table. Against a walk over the pages, every start and
+  // count over the edges of small tables and of the real heaps (page 0x3F00 is what follows the 64 KB heap's last).
+  using rex::memory::FixedPagesFit;
+  for (uint32_t table : {1u, 2u, 3u, 64u, 0x10u, 0x1000u, 0x3F00u, 0x10000u, 0x1FD00u, 0x20000u, 0x40000u}) {
+    const uint32_t from = table > 80 ? table - 70 : 0;
+    for (uint32_t start = from; start < table + 4; ++start) {
+      for (uint32_t count = 1; count < 80; ++count) {
+        bool inside = true;
+        for (uint32_t i = 0; i < count; ++i) inside &= start + i < table;
+        if (FixedPagesFit(start, count, table) != inside) {
+          std::printf("FAIL: table %x start %x count %x\n", table, start, count);
+          ++failures;
+        }
+      }
+    }
+  }
+  Check(!FixedPagesFit(0x3FFFF, 2, 0x40000), "0x3FFFF000 + 8 KB: one page past the 4 KB heap is refused");
+  Check(!FixedPagesFit(0x3EFF, 2, 0x3F00), "0x7EFF0000 + 128 KB: one page past the 64 KB heap is refused");
+  Check(FixedPagesFit(0x1FFF0, 0x10, 0x20000), "the last 64 KB of physical memory (Memory::Initialize) is given");
+  Check(FixedPagesFit(0, 1, 0x20), "the GPU's 16 MB page (Memory::Initialize) is given");
+  Check(FixedPagesFit(5, 0, 0x20) && !FixedPagesFit(0, 0, 0x20), "no page at all: as before");
+  Check(!FixedPagesFit(0xFFFF0000u, 4, 0x40000), "a base below the heap is refused");
+
   std::printf("alloc_range_rule_test: %s\n", failures ? "FAILED" : "all pass");
   return failures ? 1 : 0;
 }

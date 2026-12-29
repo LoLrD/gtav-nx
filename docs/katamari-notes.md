@@ -329,6 +329,12 @@ render thread between its halves, as much as most targets; only the fast draw pa
 8.6 vs 9.8 ms). **The user (16:5x): the emulator is not for performance A/Bs**, only for the picture; the A/B is the
 console's (renut_ab.toml in the package).
 
+### Which thread is which in the A/B's lines (2026-12-27, console)
+
+The drawing thread (`XT@82225E10`) calls Swap, so the lines' "main thread" is the drawing thread, not `Main XThread`,
+which has a column of its own since port 1593. Every "main thread" number of a Katamari A/B before that is the drawing
+thread's (663: -0.046 ms, 669: -0.177 ms); what a change did to `Main XThread` was only inside "all threads".
+
 ## Codegen options: the register diet (2026-10-30 evening, the user's request)
 
 Every codegen option banjo-nx uses is now on. The three this morning left out needed this game's audits, done on a
@@ -705,6 +711,8 @@ that (a busy moment) it still catches up as before.
   original's order: every call with `katamari_hand_transform_chain_verify` or `banjo_cpu_verify`, else the first
   2000 calls and one in 256. On the A57 the original stored each matrix (byte-swapped) and the next native loaded it
   back at once: failed store forwarding, plus fourteen vector registers written to the context per product.
+  Since port 1861 each of its four paths is a straight line of its own (`Paths`, `PathB`, `PathX`) with every matrix in registers: one
+  body for all four saved and loaded its own vector registers for a quarter of its time (`RENUT_HAND_CHAIN_STRAIGHT=OFF`: as before).
 - `sub_82265C08`: the visibility manager's box test, sub_822683D0's hot loop: the eight corners without each one's
   store, 4-byte store and reload through the stack, the loop's invariant merges once, and the next object of the
   walk (the link at +1500, read only when it is on the corners' own page) prefetched while this one is tested.
@@ -914,3 +922,23 @@ The user: "move the final build please and put it on my sd card and make it publ
   the logos, then the H.265 opening movie at 22-36 s.
 - **Shader records** for the installer: `tools/katamari_shader_files.py` again (`out/katamari_shader_files_102.json`):
   195 shaders, 111 in `default.xex`, 84 in 57 records of the game's files (6.4 MB to read).
+
+## 1.0.3 (2026-12-14)
+
+The user: "prepare a new release build of katamari please make sure it has the same settings as the previous release build make sure you PGO + LTO
+train it as well and increment the version", then "make sure logging is off besides crash logs", "release 1.0.3 publically".
+- **In it:** the base's ports 269 to 766: the game code of batches 1, 3 and 4, the memory predictor with Katamari's rules, the renderer's and the
+  kernel's later ports. Built from base commit 4a6dbdc5b with port 766's line.
+- **Settings:** both tomls are 1.0.2's, byte for byte. Of the 1,450 keys 1.0.2 had, two have another default
+  (`tools/cvar_default_diff.py --rev d36fd247c`): `banjo_renut_heap_walk_every` 0 (a diagnostic), and `frame_cap` "Game", which the player's toml sets
+  to "Off" and which paces nothing in a game that asks for every refresh. `log_level` "off" is built in: a session leaves no file in `logs/`.
+- **Training:** one console session of the instrumented NRO, the demos and the user's play: 9.0 MB of stream, 567 `.gcda`, largest arc count 554,075,956,
+  in `pgo-inplace/`. Instrumented without LTO, which the instrumented build does not need. Both builds were made at C:\renut-ultimate\base: a release build from
+  this profile needs its sources at that path (docs/building.md, section 4).
+- **Final:** PGO use, LTO, in place, release shaders; 73,290,020 bytes, SHA-256
+  0697961a1409644f24fdf7296aee73c0ecc27fdeb28b5d833c499537f0669739. `tools/pgo_profile_check.py`: no function of the draw path without its profile.
+  Its first link found port 766's fault.
+- **For the installer:** `tools/renut_release_shaders.py` again (the shader table's offsets had changed), `tools/katamari_shader_files.py` (195 shaders, 57
+  records), and the pipeline list of the console after that session (list version 9; 1.0.2's, version 7, is not read): 351 stage variants of 58 shaders.
+- **Traps:** `CMAKE_EXTRA` reaches only a new build folder: an instrumented folder kept an older profile folder's name, and the first merge added the session to
+  an older profile there. Look at the folder's CMakeCache.txt, and merge into an empty folder.

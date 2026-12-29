@@ -11,6 +11,7 @@
  */
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -101,8 +102,10 @@ class XmpApp : public system::xam::App {
   void OnStateChanged();
   // hexic2-nx (2026-11-04): the playlist really played (audio/wma_player.cpp).
   rex::audio::WmaPlayer* Player();
-  void PlayActiveSong();
-  void OnSongEnded();
+  // Port 1031: opens a file, so never with the global region held. ended: called at the end of that song (OnSongEnded).
+  void PlayActiveSong(std::optional<uint64_t> ended = {});
+  void OnSongEnded(uint64_t ended);
+  X_HRESULT PauseOrContinue(bool pause);
 
   State state_;
   PlaybackClient playback_client_;

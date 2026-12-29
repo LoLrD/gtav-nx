@@ -39,6 +39,8 @@ EXTRA_MOUNTS=()
 if [ "$ROOT" != "$CONT_ROOT" ]; then
   EXTRA_MOUNTS=(-v "$ROOT/app/out/renut_switch:$ROOT/app/out/renut_switch:ro")
 fi
+GIT_FOLDER="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
+if [ "$GIT_FOLDER" != "$ROOT/.git" ]; then EXTRA_MOUNTS+=(-v "$GIT_FOLDER:$GIT_FOLDER:ro"); fi
 
 docker run --rm -v "$ROOT:$CONT_ROOT" ${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} -w "$CONT_ROOT" -e ROOT="$CONT_ROOT" -e BUILD="$CONT_BUILD" -e JOBS="$JOBS" \
   -e HOST_SHADERS="$CONT_HOST_SHADERS" -e CONFIGURE_ARGS="$CONFIGURE_ARGS" -e LTO_JOBS="$LTO_JOBS" -e OBJECTS_ONLY="${OBJECTS_ONLY:-0}" "$IMAGE" bash -euo pipefail -c '

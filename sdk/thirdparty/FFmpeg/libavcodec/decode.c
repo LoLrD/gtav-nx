@@ -193,7 +193,11 @@ static int decode_bsfs_init(AVCodecContext *avctx)
     if (avci->bsf)
         return 0;
 
+#if RENUT_NAMED_DECODERS_ONLY  /* port 1923: none of them has a filter in front of it */
+    ret = avctx->codec->bsfs ? AVERROR_BSF_NOT_FOUND : av_bsf_get_null_filter(&avci->bsf);
+#else
     ret = av_bsf_list_parse_str(avctx->codec->bsfs, &avci->bsf);
+#endif
     if (ret < 0) {
         av_log(avctx, AV_LOG_ERROR, "Error parsing decoder bitstream filters '%s': %s\n", avctx->codec->bsfs, av_err2str(ret));
         if (ret != AVERROR(ENOMEM))

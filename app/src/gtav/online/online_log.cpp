@@ -113,7 +113,7 @@ uint32_t Word(uint8_t* base, uint32_t at) { return Get(Host(base, at)); }
 
 template <size_t I>
 void ServiceName(PPCContext& ctx, uint8_t* base) {
-  g_services[I](ctx, base);
+  rex::ppc::CallGuest(g_services[I], ctx, base);
   if (std::has_single_bit(++g_calls[I]))
     REXLOG_INFO("[online] service {} asked, {} so far: no answer, the port has no network",
                 reinterpret_cast<const char*>(Host(base, ctx.r3.u32)), g_calls[I]);
@@ -124,7 +124,7 @@ void CloudFileDone(PPCContext& ctx, uint8_t* base) {
   if (Word(base, event) == 0)
     REXLOG_INFO("[online] cloud file request {}: {}, code {}", int32_t(Word(base, event + 8)),
                 *Host(base, event + 12) ? "read" : "failed", int32_t(Word(base, event + 16)));
-  g_cloud_file_done(ctx, base);
+  rex::ppc::CallGuest(g_cloud_file_done, ctx, base);
 }
 
 template <size_t I>
@@ -133,7 +133,7 @@ void LogStatCall(PPCContext& ctx, uint8_t* base) {
   const uint32_t count = Word(base, call + 4), args = Word(base, call + 8);
   std::vector<int32_t> values;
   for (uint32_t i = 0; i < count; ++i) values.push_back(int32_t(Word(base, args + 4 * i)));
-  g_stat_calls[I](ctx, base);
+  rex::ppc::CallGuest(g_stat_calls[I], ctx, base);
   const uint32_t result = Word(base, call);
   REXLOG_INFO("[online] {}({}) -> {}; {}", kStatCalls[I].name, fmt::join(values, ", "), result ? int32_t(Word(base, result)) : 0,
               gtav::online::Slots(base));
@@ -143,7 +143,7 @@ template <size_t I>
 void WatchWait(PPCContext& ctx, uint8_t* base) {
   const uint32_t call = ctx.r3.u32;
   Waiting& wait = g_waits[I];
-  wait.was(ctx, base);
+  rex::ppc::CallGuest(wait.was, ctx, base);
   const auto now = Clock::now();
   if ((Word(base, Word(base, call)) != 0) != kWaits[I].waiting) {
     if (wait.said) REXLOG_INFO("[online] {} answered", kWaits[I].name);
@@ -182,7 +182,7 @@ PPCFunc* g_new_host = nullptr;
 void NewHost(PPCContext& ctx, uint8_t* base) {
   static std::string last;
   const uint32_t task = ctx.r3.u32;
-  g_new_host(ctx, base);
+  rex::ppc::CallGuest(g_new_host, ctx, base);
   std::string line = fmt::format("step {}, state {}, candidate {} of {}", int32_t(Word(base, task + 100)), Word(base, task + 104),
                                  int32_t(Word(base, task + 1736)), Word(base, task + 1732));
   if (line == last) return;

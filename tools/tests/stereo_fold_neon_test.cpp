@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -42,7 +43,7 @@ inline float sanitize_finite(float v, uint32_t* non_finite_out) {
 }
 
 struct StereoFold {
-  float center, lfe, surround, scale;
+  float center, surround, lfe, scale;
 };
 
 // ---- the scalar forms (conversion.h's #else branch, port 399)
@@ -77,17 +78,30 @@ inline float32x4_t LoadSanitized(const float* p, uint32x4_t& bad) {
   bad = vsubq_u32(bad, vmvnq_u32(finite));
   return vreinterpretq_f32_u32(vandq_u32(b, finite));
 }
-inline float32x4_t Clamp(float32x4_t v, float32x4_t lo, float32x4_t hi) {
-  v = vbslq_f32(vcltq_f32(v, lo), lo, v);
-  return vbslq_f32(vcltq_f32(hi, v), hi, v);
+inline float32x4_t LoadSwapped(const float* p) {
+  return vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(p))));
+}
+inline float32x4_t Clamp(float32x4_t v, float32x4_t lo, float32x4_t hi) { return vminq_f32(vmaxq_f32(v, lo), hi); }  // port 1473
+inline bool AnyNonFinite(float32x4_t a, float32x4_t b) {
+  return vmaxvq_u32(vmaxq_u32(vreinterpretq_u32_f32(vabsq_f32(a)), vreinterpretq_u32_f32(vabsq_f32(b)))) >= 0x7F800000u;
+}
+// Port 1473: four stereo pairs stored, or added to those that are there.
+inline void StorePairs(float* output, float32x4x2_t pairs, bool add) {
+  if (add) {
+    const float32x4x2_t there = vld2q_f32(output);
+    pairs.val[0] = vaddq_f32(there.val[0], pairs.val[0]);
+    pairs.val[1] = vaddq_f32(there.val[1], pairs.val[1]);
+  }
+  vst2q_f32(output, pairs);
 }
 }  // namespace fold_neon
 
-void NeonFold(float* output, const float* input, size_t ch_sample_count, const StereoFold& fold, float gain,
-              uint32_t* non_finite_out) {
-  const float scale = fold.scale * gain;
-  size_t sample = 0;
-  {
+// The fold from `sample` on, each non-finite word taken as 0 and counted; returns how many.
+// (Port 1473, host code round, 2026-12-27: on AArch64 this is the seldom way, see sequential_6_BE_to_interleaved_2_LE.)
+inline uint32_t FoldSanitized(float* output, const float* input, size_t ch_sample_count, size_t sample,
+                                                const StereoFold& fold, float scale, bool add) {
+  uint32_t non_finite = 0;
+  {  // port 457: four samples at a time, the rest below
     uint32x4_t bad = vdupq_n_u32(0);
     const float32x4_t center = vdupq_n_f32(fold.center), lfe = vdupq_n_f32(fold.lfe);
     const float32x4_t surround = vdupq_n_f32(fold.surround), k = vdupq_n_f32(scale);
@@ -103,23 +117,67 @@ void NeonFold(float* output, const float* input, size_t ch_sample_count, const S
       float32x4x2_t out;
       out.val[0] = fold_neon::Clamp(vmulq_f32(vaddq_f32(vaddq_f32(fl, mid), vmulq_f32(bl, surround)), k), lo, hi);
       out.val[1] = fold_neon::Clamp(vmulq_f32(vaddq_f32(vaddq_f32(fr, mid), vmulq_f32(br, surround)), k), lo, hi);
-      vst2q_f32(output + sample * 2, out);
+      fold_neon::StorePairs(output + sample * 2, out, add);
     }
-    if (non_finite_out) *non_finite_out += vaddvq_u32(bad);
+    non_finite = vaddvq_u32(bad);
   }
   for (; sample < ch_sample_count; sample++) {
-    const float fl = sanitize_finite(ByteSwap(input[0 * ch_sample_count + sample]), non_finite_out);
-    const float fr = sanitize_finite(ByteSwap(input[1 * ch_sample_count + sample]), non_finite_out);
-    const float fc = sanitize_finite(ByteSwap(input[2 * ch_sample_count + sample]), non_finite_out);
-    const float lf = sanitize_finite(ByteSwap(input[3 * ch_sample_count + sample]), non_finite_out);
-    const float bl = sanitize_finite(ByteSwap(input[4 * ch_sample_count + sample]), non_finite_out);
-    const float br = sanitize_finite(ByteSwap(input[5 * ch_sample_count + sample]), non_finite_out);
+    const float fl = sanitize_finite(ByteSwap(input[0 * ch_sample_count + sample]), &non_finite);
+    const float fr = sanitize_finite(ByteSwap(input[1 * ch_sample_count + sample]), &non_finite);
+    const float fc = sanitize_finite(ByteSwap(input[2 * ch_sample_count + sample]), &non_finite);
+    const float lf = sanitize_finite(ByteSwap(input[3 * ch_sample_count + sample]), &non_finite);
+    const float bl = sanitize_finite(ByteSwap(input[4 * ch_sample_count + sample]), &non_finite);
+    const float br = sanitize_finite(ByteSwap(input[5 * ch_sample_count + sample]), &non_finite);
+    // Center and LFE land on both sides.
     const float mid = fc * fold.center + lf * fold.lfe;
-    output[sample * 2] = std::clamp((fl + mid + bl * fold.surround) * scale, -1.0f, 1.0f);
-    output[sample * 2 + 1] = std::clamp((fr + mid + br * fold.surround) * scale, -1.0f, 1.0f);
+    const float left = std::clamp((fl + mid + bl * fold.surround) * scale, -1.0f, 1.0f);
+    const float right = std::clamp((fr + mid + br * fold.surround) * scale, -1.0f, 1.0f);
+    output[sample * 2] = add ? output[sample * 2] + left : left;
+    output[sample * 2 + 1] = add ? output[sample * 2 + 1] + right : right;
+  }
+  return non_finite;
+}
+
+void NeonFold(float* output, const float* input,
+                                                size_t ch_sample_count, const StereoFold& fold,
+                                                float gain, uint32_t* non_finite_out, bool add) {
+  // (Port 1473: `add`, on this branch only: the pairs are added to those in `output`, so a second client's frame needs no buffer between.)
+  // Default 5.1 channel mapping is fl, fr, fc, lf, bl, br
+  // https://docs.microsoft.com/en-us/windows/win32/xaudio2/xaudio2-default-channel-mapping
+  const float scale = fold.scale * gain;
+  size_t sample = 0;
+  {
+    // Port 1473: the words are not looked at one by one (30 of 67 instructions here): a NaN or an infinity in any of the six
+    // channels makes one of the two sums a NaN or an infinity, whatever the weights are (times 0 it is a NaN), so sums that are
+    // finite say that every word was. The first four samples that are not go to FoldSanitized with all that follow (a sum of
+    // finite words that overflows goes there too, and comes out as before).
+    const float32x4_t lo = vdupq_n_f32(-1.0f), hi = vdupq_n_f32(1.0f);
+    const float32x4_t weights = vld1q_f32(&fold.center);  // center, surround, lfe, scale
+    static_assert(offsetof(StereoFold, surround) == 4 && offsetof(StereoFold, lfe) == 8 && sizeof(StereoFold) == 16);
+    for (; sample + 4 <= ch_sample_count; sample += 4) {
+      const float* const in = input + sample;
+      const float32x4_t fl = fold_neon::LoadSwapped(in);
+      const float32x4_t fr = fold_neon::LoadSwapped(in + 1 * ch_sample_count);
+      const float32x4_t fc = fold_neon::LoadSwapped(in + 2 * ch_sample_count);
+      const float32x4_t lf = fold_neon::LoadSwapped(in + 3 * ch_sample_count);
+      const float32x4_t bl = fold_neon::LoadSwapped(in + 4 * ch_sample_count);
+      const float32x4_t br = fold_neon::LoadSwapped(in + 5 * ch_sample_count);
+      const float32x4_t mid = vaddq_f32(vmulq_laneq_f32(fc, weights, 0), vmulq_laneq_f32(lf, weights, 2));
+      float32x4x2_t out;
+      out.val[0] = vmulq_n_f32(vaddq_f32(vaddq_f32(fl, mid), vmulq_laneq_f32(bl, weights, 1)), scale);
+      out.val[1] = vmulq_n_f32(vaddq_f32(vaddq_f32(fr, mid), vmulq_laneq_f32(br, weights, 1)), scale);
+      if (fold_neon::AnyNonFinite(out.val[0], out.val[1])) [[unlikely]] break;
+      out.val[0] = fold_neon::Clamp(out.val[0], lo, hi);
+      out.val[1] = fold_neon::Clamp(out.val[1], lo, hi);
+      fold_neon::StorePairs(output + sample * 2, out, add);
+    }
+  }
+  if (sample < ch_sample_count) [[unlikely]] {
+    const uint32_t non_finite = FoldSanitized(output, input, ch_sample_count, sample, fold, scale, add);
+    if (non_finite_out) *non_finite_out += non_finite;
   }
 }
-void NeonFront(float* output, const float* input, size_t ch_sample_count, float scale, uint32_t* non_finite_out) {
+void NeonFront(float* output, const float* input, size_t ch_sample_count, float scale, uint32_t* non_finite_out, bool add) {
   size_t sample = 0;
   {
     uint32x4_t bad = vdupq_n_u32(0);
@@ -128,15 +186,17 @@ void NeonFront(float* output, const float* input, size_t ch_sample_count, float 
       float32x4x2_t out;
       out.val[0] = fold_neon::Clamp(vmulq_f32(fold_neon::LoadSanitized(input + sample, bad), k), lo, hi);
       out.val[1] = fold_neon::Clamp(vmulq_f32(fold_neon::LoadSanitized(input + ch_sample_count + sample, bad), k), lo, hi);
-      vst2q_f32(output + sample * 2, out);
+      fold_neon::StorePairs(output + sample * 2, out, add);
     }
     if (non_finite_out) *non_finite_out += vaddvq_u32(bad);
   }
   for (; sample < ch_sample_count; sample++) {
     const float fl = sanitize_finite(ByteSwap(input[sample]), non_finite_out);
     const float fr = sanitize_finite(ByteSwap(input[ch_sample_count + sample]), non_finite_out);
-    output[sample * 2] = std::clamp(fl * scale, -1.0f, 1.0f);
-    output[sample * 2 + 1] = std::clamp(fr * scale, -1.0f, 1.0f);
+    const float left = std::clamp(fl * scale, -1.0f, 1.0f);
+    const float right = std::clamp(fr * scale, -1.0f, 1.0f);
+    output[sample * 2] = add ? output[sample * 2] + left : left;
+    output[sample * 2 + 1] = add ? output[sample * 2 + 1] + right : right;
   }
 }
 
@@ -172,19 +232,34 @@ int main(int argc, char** argv) {
         const uint32_t w = __builtin_bswap32(word());  // guest big-endian words
         std::memcpy(&f, &w, 4);
       }
-      const StereoFold fold{weight(rng), weight(rng), weight(rng), weight(rng)};
+      if (r % 3 == 0)  // port 1473: a frame of finite words, so that the short way is walked to its end; one bad word in some
+        for (float& f : in) f = ByteSwap(std::uniform_real_distribution<float>(-1.5f, 1.5f)(rng));
+      if (r % 6 == 0 && n) {
+        const uint32_t w = __builtin_bswap32(0x7F800000u | (any(rng) & 0x807FFFFFu));
+        std::memcpy(&in[any(rng) % in.size()], &w, 4);
+      }
+      const float zero_or = r % 5 ? 1.0f : 0.0f;
+      const StereoFold fold{weight(rng) * zero_or, weight(rng), weight(rng) * zero_or, weight(rng)};
       const float gain = (r % 7 == 0) ? 1e30f : weight(rng);
       std::vector<float> a(2 * n + 8, 7.0f), b(2 * n + 8, 7.0f);
       uint32_t ca = 0, cb = 0;
       ScalarFold(a.data(), in.data(), n, fold, gain, &ca);
-      NeonFold(b.data(), in.data(), n, fold, gain, &cb);
+      NeonFold(b.data(), in.data(), n, fold, gain, &cb, false);
       for (size_t i = 0; i < a.size(); ++i) differ += Bits(a[i]) != Bits(b[i]);
+      count_differ += ca != cb;
+      cb = 0;  // port 1473: the same added to what is there (a NaN is a NaN)
+      for (size_t i = 0; i < b.size(); ++i) b[i] = float(i % 13) - 6.5f;
+      NeonFold(b.data(), in.data(), n, fold, gain, &cb, true);
+      for (size_t i = 0; i < 2 * n; ++i) {
+        const float want = float(i % 13) - 6.5f + a[i];
+        differ += Bits(want) != Bits(b[i]) && !(std::isnan(want) && std::isnan(b[i]));
+      }
       count_differ += ca != cb;
       ca = cb = 0;
       std::fill(a.begin(), a.end(), 7.0f);
       std::fill(b.begin(), b.end(), 7.0f);
       ScalarFront(a.data(), in.data(), n, fold.scale * gain, &ca);
-      NeonFront(b.data(), in.data(), n, fold.scale * gain, &cb);
+      NeonFront(b.data(), in.data(), n, fold.scale * gain, &cb, false);
       for (size_t i = 0; i < a.size(); ++i) differ += Bits(a[i]) != Bits(b[i]);
       count_differ += ca != cb;
       samples += 2 * n;

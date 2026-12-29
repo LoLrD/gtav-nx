@@ -16,12 +16,12 @@ constexpr uint32_t kFarthestVehicleRange = 0x838ECD74u;
 
 void WithAircraftRange(PPCContext& ctx, uint8_t* base, gtav::script::Handler detail) {
   if (Load32(base, kDetailedVehicles) >= kGameDetailedVehicles) {
-    detail(ctx, base);
+    rex::ppc::CallGuest(detail, ctx, base);
     return;
   }
   const uint32_t range = Load32(base, kVehicleRange);
   Store32(base, kVehicleRange, Load32(base, kFarthestVehicleRange));
-  detail(ctx, base);
+  rex::ppc::CallGuest(detail, ctx, base);
   Store32(base, kVehicleRange, range);
 }
 

@@ -54,6 +54,11 @@ r = subprocess.run([sys.executable, os.path.join(TOOLS, 'emu_toml_check.py'), sr
                    env=dict(os.environ, RENUT_EMU_TOML_CHECK='0'))
 check(r.returncode == 0 and os.path.exists(dst), 'RENUT_EMU_TOML_CHECK=0 lets it through')
 
+# Port 1158 (Street12-NX): a toml with a byte order mark: its first key is still that key.
+open(src, 'w', encoding='utf-8-sig').write(mine)
+subprocess.run([sys.executable, os.path.join(TOOLS, 'emu_toml_check.py'), src, dst], capture_output=True)
+check(open(dst, encoding='utf-8').read() == mine, 'a byte order mark does not hide the first key')
+
 ps = open(os.path.join(TOOLS, 'run_ryujinx.ps1'), encoding='utf-8').read()
 check('emu_toml_check.py' in ps and 'Copy-Item $checkedToml $sdToml' in ps and 'Copy-Item $Toml $sdToml' not in ps,
       'run_ryujinx.ps1 checks the toml and copies the checked one')

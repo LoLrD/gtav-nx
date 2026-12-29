@@ -43,6 +43,7 @@
 // 82xxxxxx address the app's sources mention as hooked. The list is app/src/cpu/hot/localized.txt.
 
 // The generated code's macros and helpers: the copies are made of generated statements.
+#define REX_GUEST_TU 1  // game-code idea 267 (rex/ppc/fixed_ctx.h): the copies' file is game code
 #include "renut_pch.h"
 
 // banjo-nx (2026-10-19): whether the generated code marks the store cards (tools/store_cards.py ran and
@@ -69,6 +70,7 @@ extern "C" const bool g_banjo_card_groups = false;
 #include <atomic>
 #include <cctype>  // blur-nx (2026-11-16): banjo_hot_guard_keep
 #include "native_off_ranges.h"  // port 982
+#include "poison_filter.h"      // port 1272
 #include <chrono>
 #include <cmath>    // port 72: the VMX fuzz's absolute error
 #include <cstdio>
@@ -86,7 +88,9 @@ extern "C" const bool g_banjo_card_groups = false;
 
 #include <fmt/format.h>
 
+#include <rex/cold_sort.h>  // port 1499
 #include <rex/cvar.h>
+#include <rex/latched_switch.h>  // port 1178
 #include <rex/logging.h>
 #include <rex/system/xthread.h>  // ssasr-nx (2026-11-27): ssasr_diag_watch_hooks
 #include <rex/runahead.h>        // the redesign table's T14
@@ -97,6 +101,9 @@ extern "C" const bool g_banjo_card_groups = false;
 
 #if defined(REX_PF_HAS_TRAIL)
 // Port 779 (tools/prefetch_ahead.py): this game's code writes the trail, so its helper thread is worth having.
+#if defined(REX_PF_FANS) && defined(REX_PF_TRAIL_ADDRESSES)
+#error "batch 10, 5452: a trail of addresses has no room for a fan's class (the rule leaves a game with fans alone)"
+#endif
 #if defined(REX_PF_FANS)  // port 787: and which places of its objects the helper asks for
 static constexpr auto kTrailFans = [] {
   constexpr int at[][1 + rex::trail::Fan::kLines * 4] = {
@@ -111,6 +118,8 @@ static constexpr auto kTrailFans = [] {
   return rows;
 }();
 [[maybe_unused]] static const bool g_writes_trail = (rex::trail::GameWrites(kTrailFans.data(), uint32_t(kTrailFans.size())), true);
+#elif defined(REX_PF_TRAIL_ADDRESSES)  // batch 10, 5452 (the pch, with CMake RENUT_TRAIL_ADDRESSES): the entries are addresses, the helper makes the lines
+[[maybe_unused]] static const bool g_writes_trail = (rex::trail::GameWrites(nullptr, 0, true), true);
 #else
 [[maybe_unused]] static const bool g_writes_trail = (rex::trail::GameWrites(), true);
 #endif
@@ -146,6 +155,7 @@ static constexpr auto kRunRules = [] {
 #pragma GCC push_options
 #pragma GCC optimize("O3", "tree-pre")
 #endif
+#include "cpu/hot/guard_scratch.h"
 #include "cpu/hot/banjo_hand_natives.h"  // the hand-written natives the copies ask first (hot/hand.txt)
 #if defined(RENUT_HOT_NATIVES_O3)
 #pragma GCC pop_options
@@ -183,6 +193,7 @@ REXCVAR_DEFINE_BOOL(banjo_cpu_verify_nan_sign, true, "Banjo/Enhancements",
                     "false: every bit compared")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 std::atomic<uint64_t> g_guard_nan_sign_only{0};
+std::atomic<uint64_t> g_guard_free_stack{0};  // port 1834: compared calls whose only other bytes were under the stack pointer
 REXCVAR_DEFINE_BOOL(banjo_hot_guard_prefix, true, "Banjo/Enhancements",
                     "The guard: when the copy and the original both stop (an atomic or a call outside the copy), compare "
                     "the stores each made before it (counted in the [hot] summary; a difference is logged, not acted on)")
@@ -193,6 +204,10 @@ REXCVAR_DEFINE_BOOL(banjo_hot_guard_prefix, true, "Banjo/Enhancements",
 // has it; the ones that went away when made again are counted apart. Safe to make again: both logged forms ran on
 // copies of the registers and were rolled back from their logs (Attempt), so nothing has run for real. Only the
 // guard's counts change, never what a call returns; false: counted at the first pass, as before.
+REXCVAR_DEFINE_BOOL(banjo_hot_guard_free_stack, true, "Banjo/Enhancements",
+                    "The guard: bytes a call left different under the stack pointer it was called with are free after its return: "
+                    "counted apart, not a difference (cpu/hot/guard_scratch.h). false: a difference, which switches the copy off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_hot_guard_prefix_repeat, true, "Banjo/Enhancements",
                     "The guard: a difference of the stores before a stop (banjo_hot_guard_prefix) is made again like a "
                     "difference and counted only when every pass has it (those that went away counted apart); false: "
@@ -231,6 +246,15 @@ REXCVAR_DEFINE_STRING(banjo_hot_guard_keep, "", "Banjo/Enhancements",
                       "The guard: functions (comma-separated guest addresses or sub_ names) whose native copy it never "
                       "switches off; a difference is logged and the copy stays on")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 1167 (clos2-nx, jetstrike94, 2026-12-26: 42 and 20 "differences" of two of its games were such races): see Check.
+REXCVAR_DEFINE_INT32(renut_hot_guard_patience, 0, "Renut/Diagnostics",
+                     "The guard: a difference that repeated in all its passes is looked at again up to this many times, a "
+                     "millisecond apart, before it counts. A wrong copy differs every time; another thread that is writing "
+                     "what both read (a decoder filling the buffer a mixer reads) has gone by then. 0 (default): three "
+                     "passes at once, as before; off because a real difference then holds the thread for that many "
+                     "milliseconds. 20 is plenty for a run with banjo_cpu_verify")
+    .range(0, 1000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(banjo_hot_guard_calls, 64, "Banjo/Enhancements",
                      "Native copies of hot game functions: the first N guarded calls of each thread come one after "
                      "the other (each runs the copy and the recompiled original and compares them)")
@@ -254,6 +278,15 @@ REXCVAR_DEFINE_BOOL(banjo_hot_poison_dead, false, "Banjo/Enhancements",
                     "Check (hooked builds): after each unguarded run of a copy, overwrite the registers the guard does "
                     "not compare (dead after the return by LiveOut: tools/reg_liveness.py, leaf_dead_stores.py) with "
                     "garbage, so a wrong LiveOut shows. Diagnostic only; costs a test per call")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 1272 (MPayne3-nx, maafeu, 2026-12-26): poison_filter.h.
+REXCVAR_DEFINE_STRING(banjo_hot_poison_regs, "", "Banjo/Diagnostics",
+                      "With banjo_hot_poison_dead: only these registers get garbage, e.g. \"f0-f13,v32-v63,r11,cr6,ctr\", to halve "
+                      "towards the one a crash comes from. Empty: every dead one")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_STRING(banjo_hot_poison_hooks, "", "Banjo/Diagnostics",
+                      "With banjo_hot_poison_dead: only after the copies at these places of the hook list, e.g. \"0-1113\" (the "
+                      "log names a range of at most 64). Empty: after every copy")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_hot_bulk_lines, false, "Banjo/Diagnostics",
                     "Verify runs (2026-11-19): about once a minute the guard's report also has a line per reached bulk "
@@ -402,7 +435,8 @@ REXCVAR_DEFINE_BOOL(banjo_hot_merged_loads_verify, false, "Banjo/Enhancements",
 #if defined(RENUT_HOT_MERGED_LOADS_VERIFY)
 namespace banjo::hot::merged_loads {
 bool VerifyKey() {
-  static const bool on = REXCVAR_GET(banjo_hot_merged_loads_verify);
+  static std::atomic<int8_t> on_slot{0};  // port 1178
+  const bool on = ::rex::LatchedFlag(on_slot, [] { return bool(REXCVAR_GET(banjo_hot_merged_loads_verify)); });
   return on;
 }
 void Checked(bool same, uint32_t e1) {
@@ -417,6 +451,56 @@ void Checked(bool same, uint32_t e1) {
 }  // namespace banjo::hot::merged_loads
 #endif
 
+#if defined(RENUT_RESET_GUARD)
+#include "cpu/reset_guard.h"  // (port 1288; put in front of the loops by tools/reset_guard.py)
+#include <rex/trail.h>
+REXCVAR_DEFINE_BOOL(renut_reset_guard, true, "Banjo/Enhancements",
+                    "Loops that clear the same fields of every object of a list leave out the objects whose 4 KB page nobody has stored to since "
+                    "the loop found them clean twice (a second bit in the page's store card). In-run A/B 1022. false: the loops as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(renut_reset_guard_verify, 64, "Banjo/Enhancements",
+                     "Every n-th run of such a loop looks at the left-out objects too. One that was written unseen (a writer that marks no "
+                     "page, which no test has met): logged ([reset guard]), put right at once, and that loop runs whole from then on. 16: a "
+                     "test run. 0: never looked")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 1560 (2026-12-27): what the guard itself costs (cpu/reset_guard.h says what each is).
+REXCVAR_DEFINE_BOOL(renut_reset_guard_list_front, true, "Banjo/Enhancements",
+                    "The reset guard's proof that a list is unwritten asks the page in front of the list only when the list begins in its page's first "
+                    "256 bytes. In-run A/B 654. false: always (a list behind a busy page is compared word by word at every run)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 1560 (2026-12-27): 32 since the console run C82_G32 (hub, 43 pairs): the game's main thread -0.081 ms a frame,
+// lower in 37 of 42 pairs, the drawing thread unchanged. 12, the estimate's choice, had five pairs only and the same mean. (0 from port 1592 until then.)
+REXCVAR_DEFINE_INT32(renut_reset_guard_ahead, 32, "Banjo/Enhancements",
+                     "The reset guard asks for the objects it looks at this many ahead, over all of a run's pages, into the second-level cache. In-run "
+                     "A/B 655. 0: eight ahead within a page, into the first-level cache, as before; at most 64")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// (off since the console run of 2026-12-27, C74_AB: no gain; the list proof above leaves too few armings to save, and a page left alone is looked at whole)
+REXCVAR_DEFINE_BOOL(renut_reset_guard_patience, false, "Banjo/Enhancements",
+                    "A page the reset guard found written four times in a row is watched at every eighth run only. In-run A/B 656. false: at every run")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(renut_reset_guard_helper, true, "Banjo/Enhancements",
+                    "The memory helper (memory_trail) looks at the reset guard's objects half a frame before the game's thread comes to them, where their pages "
+                    "are written for the last time that early; the game's thread then leaves them out. In-run A/B 690. false: the game's thread looks at them itself")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 1855 (2026-12-28): a quarter of the guard's console samples waited for words of its own.
+REXCVAR_DEFINE_BOOL(renut_reset_guard_ask_own, true, "Banjo/Enhancements",
+                    "The reset guard asks for its own words in time too (the lines of its list of addresses, the next run's plan and cards); needs "
+                    "renut_reset_guard_ahead. Hints only. In-run A/B 691. false: only the objects are asked for, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace rex::reset_guard {
+void ReadKeys() {
+  g_list_front_seldom = REXCVAR_GET(renut_reset_guard_list_front);
+  g_patience = REXCVAR_GET(renut_reset_guard_patience);
+  g_ask_own = REXCVAR_GET(renut_reset_guard_ask_own);
+  const int32_t ahead = REXCVAR_GET(renut_reset_guard_ahead);
+  g_ahead = ahead <= 0 ? 0 : uint32_t(ahead) < kMostAhead ? uint32_t(ahead) : kMostAhead;
+  g_verify_every = uint32_t(REXCVAR_GET(renut_reset_guard_verify) > 0 ? REXCVAR_GET(renut_reset_guard_verify) : 0);
+  g_on = REXCVAR_GET(renut_reset_guard) && banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, true);
+  if (g_on) REXLOG_INFO("[reset guard] on (verify every {})", g_verify_every);
+  if (g_on && REXCVAR_GET(renut_reset_guard_helper)) rex::trail::Beside(&AheadWork);  // (port 1852)
+}
+}  // namespace rex::reset_guard
+#endif
 // Port of the SDK library natives of Project Gotham Racing 4 (tools/port_natives.py; cpu/hot/sdk/katamari_sdk_natives.h): their
 // group switch, a bit a group, set = off: 1 C runtime, 2 maths, 4 printf, 8 XAudio sample loops, 16 XAudio glue, 32 Direct3D-side.
 // The word is read at the first call of any of them (banjo_cpu_enhancements off turns them all off, as the other natives). The
@@ -445,12 +529,12 @@ namespace banjo::hand {
 uint8_t g_state[kNatives] = {};
 
 namespace {
-constexpr const char* kNames[kNatives] = {"memcpy", "memset", "constant writers", "state flush writers",
+constexpr const char* kNames[kBaseNatives] = {"memcpy", "memset", "constant writers", "state flush writers",
                                           "XAudio voice filter", "XAudio channel mix", "matrix copy",
                                           "matrix multiplies", "translation matrix", "identity matrix",
                                           "matrix comparison", "word copy", "string hash",
                                           "4-float parameter set", "matrix product", "four-vector set", "sphere-in-box test", "vector rotation", "point transform", "body integration", "sine", "transform chain", "box test", "translate and multiply"};
-constexpr const char* kKeys[kNatives] = {"banjo_hand_memcpy", "banjo_hand_memset", "banjo_hand_constants",
+constexpr const char* kKeys[kBaseNatives] = {"banjo_hand_memcpy", "banjo_hand_memset", "banjo_hand_constants",
                                          "banjo_hand_state_flush", "banjo_hand_audio_filter",
                                          "banjo_hand_xaudio_mix", "katamari_hand_matrix_copy",
                                          "katamari_hand_matrix_multiply", "katamari_hand_matrix_translation",
@@ -483,6 +567,12 @@ bool Own(uint32_t which) {
          : which == kXlateMul       ? bool(REXCVAR_GET(katamari_hand_translate_multiply))
                                     : bool(REXCVAR_GET(katamari_hand_vec4_update));
 }
+// Port 2079: a game's own natives (cpu/hot/own_natives.h; none in the base) have an address for a name; Own() above answers for them with the game's
+// own keys, <game>_hand_natives and <game>_hand_off.
+std::string NameOf(uint32_t which) {
+  return which < kBaseNatives ? std::string(kNames[which]) : fmt::format("sub_{:08X}", kOwnAddresses[which - kBaseNatives]);
+}
+const char* KeyOf(uint32_t which) { return which < kBaseNatives ? kKeys[which] : "<game>_hand_natives / <game>_hand_off"; }
 // banjo_hot_count: calls by size, bucket 0 = size 0, bucket k = sizes [2^(k-1), 2^k).
 std::atomic<uint64_t> g_sizes[kNatives][34];
 }  // namespace
@@ -491,9 +581,32 @@ std::atomic<uint64_t> g_sizes[kNatives][34];
 uint8_t Init(uint32_t which) {
   const uint8_t state = banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, Own(which)) ? 2 : 1;
   if (g_state[which] == 0)
-    REXLOG_INFO("[hot] hand-written native of the {} ({}): {}", kNames[which], kKeys[which], state == 2 ? "ON" : "off");
+    REXLOG_INFO("[hot] hand-written native of the {} ({}): {}", NameOf(which), KeyOf(which), state == 2 ? "ON" : "off");
   g_state[which] = state;
   return state;
+}
+
+// Port 1291: a build whose natives' keys are fixed (app/CMakeLists.txt, RENUT_NATIVES_FIXED) says at the start which key asks for something else.
+void FixedKeysCheck() {
+#if defined(RENUT_NATIVES_FIXED_OFF)
+  for (uint32_t k = 0; k < kNatives; ++k) {
+    const bool wanted = banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, Own(k));
+    if (wanted != On(k)) {
+      REXLOG_WARN("[hot] {} = {} has no effect: this build holds the native of the {} {} (build it with RENUT_NATIVES_FIXED=OFF)", KeyOf(k), wanted,
+                  NameOf(k), On(k) ? "on" : "off");
+    }
+  }
+  int sdk = int(REXCVAR_GET(katamari_sdk_natives_off)) & 63;
+  if (!banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, true)) sdk = 63;
+  if (unsigned(sdk) != (unsigned(RENUT_NATIVES_SDK_FIXED_OFF) & 63u)) {
+    REXLOG_WARN("[hot] katamari_sdk_natives_off = {} has no effect: this build holds {} (build it with RENUT_NATIVES_FIXED=OFF)", sdk,
+                unsigned(RENUT_NATIVES_SDK_FIXED_OFF));
+  }
+  uint32_t off = 0;
+  for (uint32_t k = 0; k < kNatives; ++k) off += !On(k);
+  REXLOG_INFO("[hot] the hand natives' keys are fixed in this build: {} of {} off, SDK groups off {:#x} (ports 1291, 2079)", off, uint32_t(kNatives),
+              unsigned(RENUT_NATIVES_SDK_FIXED_OFF));
+#endif
 }
 
 void Count(uint32_t which, uint32_t n) {
@@ -615,7 +728,8 @@ bool NanSignOnly128(const PPCVRegister& x, const PPCVRegister& y) {
 
 std::string CompareRegisters(const PPCContext& a, const PPCContext& b, const RegSkip& skip, const char* an = "copy",
                              const char* bn = "original") {
-  static const bool nan_sign = REXCVAR_GET(banjo_cpu_verify_nan_sign);
+  static std::atomic<int8_t> nan_sign_slot{0};  // port 1178
+  const bool nan_sign = ::rex::LatchedFlag(nan_sign_slot, [] { return bool(REXCVAR_GET(banjo_cpu_verify_nan_sign)); });
   for (int i = 0; i < 32; ++i) {
     if ((skip.gpr >> i) & 1) continue;
     if (Gpr(a, i)->u64 != Gpr(b, i)->u64)
@@ -652,7 +766,7 @@ std::string CompareRegisters(const PPCContext& a, const PPCContext& b, const Reg
   if (!skip.ctr && a.ctr.u64 != b.ctr.u64) return fmt::format("ctr {}={:#x} {}={:#x}", an, a.ctr.u64, bn, b.ctr.u64);
   if (!skip.xer && (a.xer.so != b.xer.so || a.xer.ov != b.xer.ov || a.xer.ca != b.xer.ca)) return "xer";
   if (a.reserved.u64 != b.reserved.u64) return "reserved";
-  if (a.lr != b.lr) return fmt::format("lr {}={:#x} {}={:#x}", an, a.lr, bn, b.lr);
+  if (a.lr != b.lr) return fmt::format("lr {}={:#x} {}={:#x}", an, uint64_t(a.lr), bn, uint64_t(b.lr));
   if (a.vscr_sat != b.vscr_sat) return "vscr_sat";
   // Only the guest-visible bits (rounding, flush): the host's sticky exception flags may differ harmlessly.
   constexpr uint32_t kGuest = rex::ppc::FPSCRRegister::GuestMask;
@@ -667,7 +781,7 @@ void AddRanges(const WriteLog& log, std::vector<Region>& ranges) {
 
 // Sorted, without overlaps.
 void Merge(std::vector<Region>& ranges) {
-  std::sort(ranges.begin(), ranges.end(), [](const Region& a, const Region& b) { return a.addr < b.addr; });
+  rex::ColdSort(ranges.begin(), ranges.end(), [](const Region& a, const Region& b) { return a.addr < b.addr; });
   size_t n = 0;
   for (const Region& r : ranges) {
     if (n && uint64_t(ranges[n - 1].addr) + ranges[n - 1].len >= r.addr) {
@@ -739,14 +853,15 @@ std::string Hex(const uint8_t* p, uint32_t n) {
 }
 
 std::string OwnRun(const Scratch& t, const Written& logged, const uint8_t* run, const PPCContext& logged_ctx,
-                   const PPCContext& run_ctx, const RegSkip& skip) {
+                   const PPCContext& run_ctx, const RegSkip& skip, uint32_t sp) {
   std::string d = CompareRegisters(logged_ctx, run_ctx, skip, "logged", "run");
   if (!d.empty()) return d;
+  const auto is_free = [sp](uint32_t at) { return sp != 0 && sp != at && sp - at <= kFreeStack; };
   size_t off = 0;
   for (const Region& r : t.ranges) {
     for (uint32_t k = 0; k < r.len; ++k) {
       const uint8_t was = AfterOr(logged, r.addr + k, t.before[off + k]);
-      if (was != run[off + k])
+      if (was != run[off + k] && !is_free(r.addr + k))
         return fmt::format("memory {:#010x} logged={:#04x} run={:#04x}", r.addr + k, was, run[off + k]);
     }
     off += r.len;
@@ -833,9 +948,40 @@ Hook::Hook(const char* name_, const char* key_, PPCFunc* orig_, void (*native_)(
 // sasrt-nx (2026-11-11, port 81; machine copies in place): the in-place copies' records
 // (banjo_hot_guest.h), in list order within a file. Both pointers are constant-initialised, so a record of any file
 // may append before this file's own dynamic initialisation has run.
+#if REX_CVAR_TABLE
+// Port 1490 (idea 6905): the records are constant data in the section rex_in_place (banjo_hot_guest.h), and the linker keeps
+// them because the section's bounds are named here. The order is the one the constructors made: the source files as the
+// linker has them, in each the order in the file (which the compiler does not promise for the records themselves).
+extern "C" {
+extern InPlaceCopy __start_rex_in_place[] __attribute__((weak, visibility("hidden")));
+extern InPlaceCopy __stop_rex_in_place[] __attribute__((weak, visibility("hidden")));
+}
+namespace {
+[[gnu::cold, maybe_unused]] std::vector<const InPlaceCopy*> InPlaceCopies() {
+  std::vector<std::pair<uint64_t, const InPlaceCopy*>> records;
+  std::vector<uint32_t> files;
+  for (const InPlaceCopy* c = __start_rex_in_place; c != __stop_rex_in_place; ++c) {
+    const size_t file = size_t(std::find(files.begin(), files.end(), c->unit) - files.begin());
+    if (file == files.size()) files.push_back(c->unit);
+    records.emplace_back(uint64_t(file) << 32 | c->order, c);
+  }
+  rex::ColdSort(records.begin(), records.end());
+  std::vector<const InPlaceCopy*> list;
+  list.reserve(records.size());
+  for (const auto& r : records) list.push_back(r.second);
+  return list;
+}
+}  // namespace
+#else
 namespace {
 InPlaceCopy* g_in_place_list = nullptr;
 InPlaceCopy** g_in_place_tail = &g_in_place_list;
+
+[[maybe_unused]] std::vector<const InPlaceCopy*> InPlaceCopies() {
+  std::vector<const InPlaceCopy*> list;
+  for (const InPlaceCopy* c = g_in_place_list; c; c = c->next) list.push_back(c);
+  return list;
+}
 }  // namespace
 
 InPlaceCopy::InPlaceCopy(const char* name_, const char* key_, bool on_, bool bulk_, bool (*own_)())
@@ -843,6 +989,7 @@ InPlaceCopy::InPlaceCopy(const char* name_, const char* key_, bool on_, bool bul
   *g_in_place_tail = this;
   g_in_place_tail = &next;
 }
+#endif
 
 bool WriteLog::Grow() {
   if (capacity >= kMaxEntries) return false;
@@ -982,7 +1129,49 @@ void StartVmxFuzzOnce() {
 // sasrt-nx (2026-11-12, banjo_hot_poison_dead; port 121).
 std::atomic<bool> g_poison_dead{false};
 
-void PoisonDead(PPCContext& ctx, const RegSkip& skip) {
+// Port 1272 (MPayne3-nx, 2026-12-26): what the two keys choose, read once, at the first poisoned call of a poison run.
+struct PoisonFilter {
+  PoisonRegs regs;
+  bool some_hooks = false;
+  std::vector<const RegSkip*> hooks;  // sorted; a hook's own kSkip
+};
+static const PoisonFilter& PoisonFilterOf() {
+  static const PoisonFilter filter = [] {
+    PoisonFilter f;
+    const std::string regs = REXCVAR_GET(banjo_hot_poison_regs), hooks = REXCVAR_GET(banjo_hot_poison_hooks);
+    f.regs = ParsePoisonRegs(regs);
+    if (f.regs.skipped)
+      REXLOG_WARN("[hot] banjo_hot_poison_regs: {} items of \"{}\" do not read and are left out", f.regs.skipped, regs);
+    uint32_t first = 0, last = 0;
+    bool bad = false;
+    f.some_hooks = ParsePoisonHooks(hooks, &first, &last, &bad);
+    if (bad) REXLOG_WARN("[hot] banjo_hot_poison_hooks: \"{}\" does not read: every copy is poisoned", hooks);
+    if (f.some_hooks) {
+      uint32_t i = 0;
+      for (Hook* h = g_hooks; h; h = h->next, ++i) {
+        if (i < first || i > last) continue;
+        f.hooks.push_back(h->skip);
+        if (last - first < 64) REXLOG_INFO("[hot] banjo_hot_poison_hooks: {} {}", i, h->name);
+      }
+      rex::ColdSort(f.hooks.begin(), f.hooks.end());
+      REXLOG_INFO("[hot] banjo_hot_poison_hooks: {} of {} copies poisoned", f.hooks.size(), i);
+    }
+    return f;
+  }();
+  return filter;
+}
+
+void PoisonDead(PPCContext& ctx, const RegSkip& dead) {
+  const PoisonFilter& filter = PoisonFilterOf();
+  if (filter.some_hooks && !std::binary_search(filter.hooks.begin(), filter.hooks.end(), &dead)) return;
+  RegSkip skip = dead;
+  skip.gpr &= filter.regs.gpr;
+  skip.fpr &= filter.regs.fpr;
+  skip.vr[0] &= filter.regs.vr[0];
+  skip.vr[1] &= filter.regs.vr[1];
+  skip.cr &= filter.regs.cr;
+  skip.ctr = skip.ctr && filter.regs.ctr;
+  skip.xer = skip.xer && filter.regs.xer;
   // Cheap per call (it runs after every unguarded copy call): only the set bits are visited, and the one-time log line
   // uses a plain flag (a shared counter bumped on every call slowed sasrt-nx's first Ryujinx run about 4x).
   static std::atomic<bool> told{false};
@@ -1196,7 +1385,8 @@ constexpr int kGuardPasses = 3;  // Check's passes for a difference to count (po
 
 // Port 439: banjo_hot_guard_prefix_repeat, read once (Attempt returns kPrefixDiffer only with it; Report words its line).
 bool PrefixRepeat() {
-  static const bool on = REXCVAR_GET(banjo_hot_guard_prefix_repeat);
+  static std::atomic<int8_t> on_slot{0};  // port 1178
+  const bool on = ::rex::LatchedFlag(on_slot, [] { return bool(REXCVAR_GET(banjo_hot_guard_prefix_repeat)); });
   return on;
 }
 
@@ -1246,7 +1436,9 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* live, Scratch& t, std::string
   const bool native_stopped = t.log.stopped;
   bool overflow = t.log.overflow;
   AddRanges(t.log, t.ranges);
-  static const bool prefix = REXCVAR_GET(banjo_hot_guard_prefix);  // port 74, its idea 35
+  // port 74, its idea 35
+  static std::atomic<int8_t> prefix_slot{0};  // port 1178
+  const bool prefix = ::rex::LatchedFlag(prefix_slot, [] { return bool(REXCVAR_GET(banjo_hot_guard_prefix)); });
   static thread_local Written native_written, reference_written;
   if (prefix && native_stopped && !t.log.overflow) CaptureWritten(t.log, base, native_written);
   if (!native_stopped) CaptureWritten(t.log, base, t.native_logged);
@@ -1338,12 +1530,15 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* live, Scratch& t, std::string
     diff = fmt::format("host flush mode copy={:#x} original={:#x}", hw_native, hw_orig);
   bool differ_in_memory = false;
   uint32_t differ_at = 0;
+  const uint32_t sp = run.r1.u32 == ctx.r1.u32 && REXCVAR_GET(banjo_hot_guard_free_stack) ? ctx.r1.u32 : 0;  // port 1834
+  size_t free_bytes = 0;
   off = 0;
   for (const Region& r : t.ranges) {
     const uint8_t* now = original.data() + off;
-    if (std::memcmp(now, t.native_out.data() + off, r.len) != 0) {
-      uint32_t k = 0;
-      while (now[k] == t.native_out[off + k]) ++k;
+    const uint32_t k = std::memcmp(now, t.native_out.data() + off, r.len) == 0
+                           ? uint32_t(r.len)
+                           : FirstDifference(now, t.native_out.data() + off, r.addr, uint32_t(r.len), sp, free_bytes);
+    if (k != r.len) {
       differ_in_memory = true;
       differ_at = r.addr + k;
       if (diff.empty())
@@ -1352,6 +1547,10 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* live, Scratch& t, std::string
       break;
     }
     off += r.len;
+  }
+  if (free_bytes != 0 && diff.empty() && g_guard_free_stack.fetch_add(1, std::memory_order_relaxed) == 0) {
+    REXLOG_INFO("[hot] {}: {} bytes differ under the stack pointer {:#010x}, free after the return: not a difference "
+                "(banjo_hot_guard_free_stack; the first call)", h.name, free_bytes, sp);
   }
   const bool runs_differ = !diff.empty();
   if (diff.empty()) {
@@ -1365,9 +1564,9 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* live, Scratch& t, std::string
     if (!diff.empty()) diff = "the original statements' logged form: " + diff;
   }
   if (diff.empty()) return Outcome::kEqual;
-  const std::string own_original = OwnRun(t, t.reference_logged, original.data(), logged_reference, run, *h.skip);
+  const std::string own_original = OwnRun(t, t.reference_logged, original.data(), logged_reference, run, *h.skip, sp);
   if (!runs_differ || own_original.empty()) return Outcome::kDifferent;
-  const std::string own_copy = OwnRun(t, t.native_logged, t.native_out.data(), logged_native, nat, *h.skip);
+  const std::string own_copy = OwnRun(t, t.native_logged, t.native_out.data(), logged_native, nat, *h.skip, sp);
   diff += fmt::format("; the original against its statements' logged run: {}; the copy against its logged run: {}",
                       own_original, own_copy.empty() ? "the same" : own_copy);
   if (differ_in_memory) diff += Block(t, original, differ_at);
@@ -1453,6 +1652,13 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
   bool prefix_seen = false;            // a pass so far gave kPrefixDiffer
   bool differed = false;               // a pass so far gave kDifferent or kPathsDiffer
   std::string changed;
+  // Port 1167 (renut_hot_guard_patience): the passes after the first three, each a millisecond later.
+  static const int patience = std::clamp<int>(REXCVAR_GET(renut_hot_guard_patience), 0, 1000);
+  const auto again = [&](int attempt) {
+    if (attempt >= kAttempts + patience) return false;
+    if (attempt >= kAttempts) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return true;
+  };
   for (int attempt = 1;; ++attempt) {
     const Outcome outcome = Attempt(h, ctx, base, t, diff);
     if (previous == Outcome::kPrefixDiffer && outcome != Outcome::kPrefixDiffer)
@@ -1460,13 +1666,13 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
     previous = outcome;
     prefix_passes = outcome == Outcome::kPrefixDiffer ? prefix_passes + 1 : 0;
     prefix_seen |= outcome == Outcome::kPrefixDiffer;
-    if (outcome == Outcome::kPrefixDiffer && attempt < kAttempts) continue;
-    if (outcome == Outcome::kPrefixDiffer && prefix_passes == kAttempts) {
+    if (outcome == Outcome::kPrefixDiffer && again(attempt)) continue;
+    if (outcome == Outcome::kPrefixDiffer && prefix_passes == attempt) {  // every pass had it
       const uint64_t n = h.prefix_differ.fetch_add(1, std::memory_order_relaxed) + 1;
       if (n <= 2)
         REXLOG_WARN("[hot] {}: the stores before the stop differ ({} passes in a row; banjo_hot_guard_prefix; not "
                     "acted on): {}",
-                    h.name, kAttempts, diff);
+                    h.name, attempt, diff);
     }
     if (outcome == Outcome::kNotComparable || outcome == Outcome::kPrefixDiffer) {
       h.not_comparable.fetch_add(1, std::memory_order_relaxed);
@@ -1486,7 +1692,10 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
     }
     differed = true;
     if (outcome == Outcome::kInputsChanged) changed = diff;
-    if (attempt < kAttempts) continue;
+    if (attempt < kAttempts + (prefix_seen ? 0 : patience)) {
+      again(attempt);
+      continue;
+    }
     if (prefix_seen) {  // port 439: not a difference in every pass; not comparable, as the first prefix one made it
       h.not_comparable.fetch_add(1, std::memory_order_relaxed);
       h.orig(ctx, base);
@@ -1521,7 +1730,7 @@ void Check(Hook& h, PPCContext& ctx, uint8_t* base, uint32_t& counter) {
     REXLOG_ERROR("[hot] DIFFERENCE {} ({}): {} ({} passes in a row); inputs r3={:#x} r4={:#x} r5={:#x} r6={:#x} "
                  "r7={:#x} f1={:#x} f2={:#x}; {} bytes in {} written ranges; native copy switched off for the rest of "
                  "the run",
-                 h.name, h.key, diff, kAttempts, in.r3.u64, in.r4.u64, in.r5.u64, in.r6.u64, in.r7.u64, in.f1.u64,
+                 h.name, h.key, diff, attempt, in.r3.u64, in.r4.u64, in.r5.u64, in.r6.u64, in.r7.u64, in.f1.u64,
                  in.f2.u64, t.bytes, t.ranges.size());
     h.orig(ctx, base);
     return;
@@ -1559,7 +1768,7 @@ void InPlaceNotes() {
   StartVmxFuzzOnce();  // port 72's test: no InitHook starts it in place
   uint32_t on = 0, bulk_on = 0, kept = 0, against = 0;
   std::string keys;
-  for (const InPlaceCopy* c = g_in_place_list; c; c = c->next) {
+  for (const InPlaceCopy* c : InPlaceCopies()) {
     on += c->on;
     bulk_on += c->on && c->bulk;
     kept += !c->on;
@@ -1606,7 +1815,7 @@ void ForEachKey(void (*row)(void* user, const char* key, bool own), void* user) 
   // Port 81: each copy as the build made it (its list's choice; the key is not read, InPlaceNotes names one set
   // against it), and the bulk copies' master as on (it cannot switch them off).
   InPlaceNotes();
-  for (const InPlaceCopy* c = g_in_place_list; c; c = c->next) {
+  for (const InPlaceCopy* c : InPlaceCopies()) {
     if (!c->bulk) {
       row(user, c->key, c->on);
     } else {
@@ -1626,7 +1835,7 @@ void ForEachKey(void (*row)(void* user, const char* key, bool own), void* user) 
   }
   if (bulk) row(user, "banjo_cpu_native_bulk", REXCVAR_GET(banjo_cpu_native_bulk));
 #endif
-  for (uint32_t k = 0; k < ::banjo::hand::kNatives; ++k) row(user, ::banjo::hand::kKeys[k], ::banjo::hand::Own(k));
+  for (uint32_t k = 0; k < ::banjo::hand::kBaseNatives; ++k) row(user, ::banjo::hand::kKeys[k], ::banjo::hand::Own(k));
 }
 
 void Report() {
@@ -1651,7 +1860,7 @@ void Report() {
         sizes += b == 0 ? fmt::format(" [0: {}]", n) : fmt::format(" [{}-{}: {}]", 1u << (b - 1), (1ull << b) - 1, n);
       }
       if (calls)
-        REXLOG_INFO("[hot] hand-written native of the {}: {} calls so far, by size ({}):{}", ::banjo::hand::kNames[k],
+        REXLOG_INFO("[hot] hand-written native of the {}: {} calls so far, by size ({}):{}", ::banjo::hand::NameOf(k),
                     calls,
                     k == ::banjo::hand::kConstants ? "vectors" : k == ::banjo::hand::kFlush ? "words written" : "bytes",
                     sizes);
@@ -1713,12 +1922,14 @@ void Report() {
               "of {} reached, {} on; {} calls compared so far, {} not comparable ({} of them stopped in both forms "
               "with the same stores before the stop, {} not{}, {} more not when made again), {} differed once and not "
               "when repeated, {} differed in every pass with an original that did not repeat its statements' logged "
-              "run, differences: {} (registers that differed only in a NaN's sign, taken as the same: {}){}",
+              "run, differences: {} (registers that differed only in a NaN's sign, taken as the same: {}; calls with other "
+              "bytes only under the stack pointer: {}){}",
               reached, on, direct, REXCVAR_GET(banjo_cpu_native_bulk) ? "on" : "off", bulk_reached, bulk_total, bulk_on,
               compared, not_comparable, prefix_equal, prefix_differ,
               PrefixRepeat() ? fmt::format(" in {} passes in a row", kGuardPasses) : std::string(),  // port 439
               prefix_not_repeated, not_repeated, inputs_changed, differences,
               g_guard_nan_sign_only.load(std::memory_order_relaxed),  // blur-nx (2026-11-13, #69)
+              g_guard_free_stack.load(std::memory_order_relaxed),     // port 1834
               // port 78, its idea 27: a build without the guard's forms compares nothing, whatever the keys say.
               BANJO_HOT_GUARD_FORMS ? "" : " (this build has no guard forms, SASRT_HOT_GUARD_FORMS OFF: nothing compared)");
 #endif  // BANJO_HOT_IN_PLACE
@@ -1751,7 +1962,7 @@ void MemoReport() {
     for (MemoSite* s = g_memo_sites; s; s = s->link) all.push_back(s);
   }
   if (all.empty()) return;
-  std::sort(all.begin(), all.end(), [](MemoSite* a, MemoSite* b) { return a->repeats.load() > b->repeats.load(); });
+  rex::ColdSort(all.begin(), all.end(), [](MemoSite* a, MemoSite* b) { return a->repeats.load() > b->repeats.load(); });
   std::string line;
   for (size_t i = 0; i < all.size() && i < 25; ++i)
     line += fmt::format("{}sub_{:08X} {}/{}", i ? ", " : "", all[i]->addr, all[i]->repeats.load(), all[i]->calls.load());
@@ -1766,6 +1977,39 @@ extern "C" void RexStackRangeBroken(unsigned long long r1) noexcept {
   static std::atomic<int> n{0};
   if (const int k = n.fetch_add(1); k < 20)
     REXLOG_WARN("[late forms] r1 is {:016X}: not a stack in [0x10000, 0x7F000000) aligned to 16 (RENUT_STACK_RANGE=OFF for this game)", r1);
+}
+// tools/stack_vectors.py (game-code idea 268): a vector's stack address from r1 and by its register; a float from the vector and from the stack.
+// How many were compared (several threads count without a lock: about right): said every 30 seconds, as a check that looks at nothing is silent too.
+extern "C" unsigned long long g_rex_stack_vectors_compared = 0, g_rex_stack_lanes_compared = 0;
+static std::atomic<int> g_late_forms_differences{0};
+namespace banjo {
+void LateFormsTell() {  // from ApplyMasterSwitches
+  hot::StartBackground([](void*) {  // (a std::thread here ended the Switch's build at its start, as that function's comment says)
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::seconds(30));
+      REXLOG_INFO("[late forms] compared so far: {} stack vectors' addresses, {} lanes and words read from a vector; {} differences", g_rex_stack_vectors_compared,
+                  g_rex_stack_lanes_compared, g_late_forms_differences.load(std::memory_order_relaxed));
+    }
+  }, nullptr);
+}
+}  // namespace banjo
+extern "C" void RexStackVectorMismatch(unsigned by_r1, unsigned by_register) noexcept {
+  static std::atomic<int> n{0};
+  g_late_forms_differences.fetch_add(1, std::memory_order_relaxed);
+  if (const int k = n.fetch_add(1); k < 20)
+    REXLOG_WARN("[late forms] a stack vector is at {:08X}, not at {:08X} (RENUT_STACK_VECTORS=OFF for this game)", by_register, by_r1);
+}
+extern "C" void RexStackLaneMismatch(double lane, double loaded) noexcept {
+  static std::atomic<int> n{0};
+  g_late_forms_differences.fetch_add(1, std::memory_order_relaxed);
+  if (const int k = n.fetch_add(1); k < 20)
+    REXLOG_WARN("[late forms] a float read from a vector just stored is {}, in the stack {} (RENUT_STACK_VECTORS=OFF for this game)", lane, loaded);
+}
+extern "C" void RexStackWordMismatch(unsigned lane, unsigned loaded) noexcept {  // game-code idea 273
+  static std::atomic<int> n{0};
+  g_late_forms_differences.fetch_add(1, std::memory_order_relaxed);
+  if (const int k = n.fetch_add(1); k < 20)
+    REXLOG_WARN("[late forms] a word read from a vector just stored is {:08X}, in the stack {:08X} (RENUT_STACK_VECTORS=OFF for this game)", lane, loaded);
 }
 extern "C" void RexCardWindowStore(unsigned ea) noexcept {
   static std::atomic<int> n{0};

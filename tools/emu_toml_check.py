@@ -15,7 +15,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_katamari_tomls import apply  # noqa: E402
+from toml_keys import apply  # noqa: E402
 
 TABLE = re.compile(r'^\s*\[([^\]]+)\]\s*(?:#.*)?$')
 KEY = re.compile(r'^\s*([A-Za-z0-9_]+)\s*=')
@@ -48,7 +48,7 @@ def prepare(text):
 
 def main():
     src, dst = sys.argv[1], sys.argv[2]
-    text = open(src, encoding='utf-8').read()
+    text = open(src, encoding='utf-8-sig').read()  # port 1158 (Street12-NX): a BOM made the first key another key
     if os.environ.get('RENUT_EMU_TOML_CHECK', '1') != '0':
         bad = misplaced(text)
         if bad:

@@ -9,7 +9,9 @@
 #include "renut_engine/renut_logging.h"
 #include "renut_engine/overlays/renut_logging_overlay.h"
 #if !REX_PLATFORM_SWITCH
+#if defined(_WIN32)  // port 1768 (svr2007-nx, 2026-12-27): the folder wizard is Windows' (a Linux PC build takes the toml's folders)
 #include "renut_engine/overlays/path_setup_wizard.h"
+#endif
 #include "renut_engine/overlays/mnk_controls_dialog.h"
 #endif
 #include "renut_engine/mnk_controls.h"
@@ -169,7 +171,7 @@ public:
         // window: nothing gave it the game's frame statistics (SetGuestFrameStats had no caller). Renut's own (one game
         // frame = one D3DDevice_Swap). UI only.
         SetGuestFrameStats([] {
-            const renut::frame_stats::Snapshot snap = renut::frame_stats::Get();
+            const renut::frame_stats::Numbers snap = renut::frame_stats::GetNumbers();  // port 1691
             rex::ui::FrameStats f;
             f.fps = snap.fps;
             f.frame_time_ms = snap.frame_ms;
@@ -200,8 +202,10 @@ public:
                                                             [this] { return immediate_drawer(); });
         GtavInstallCheatMenu(drawer);
 #if !REX_PLATFORM_SWITCH
+#if defined(_WIN32)
         path_wizard_ = new PathSetupWizard(drawer);
         drawer->AddDialog(path_wizard_);
+#endif
 
         // Keyboard & mouse: the window exists by the time dialogs are created,
         // so this is where the host-side listener gets attached.
@@ -447,7 +451,7 @@ public:
         renut::dlc::SetUserDataRoot(paths.user_data_root);  // the folder the DLC installer checks for installed ones
     }
 
-#if !REX_PLATFORM_SWITCH
+#if defined(_WIN32)  // (port 1768)
     std::optional<rex::PathConfig> OnFinalizePaths(
         const rex::PathConfig& defaults,
         std::function<void(rex::PathConfig)> resume) override
@@ -485,8 +489,10 @@ public:
 
 private:
     std::string      app_name_;
-#if !REX_PLATFORM_SWITCH
+#if defined(_WIN32)
     PathSetupWizard* path_wizard_ = nullptr;
+#endif
+#if !REX_PLATFORM_SWITCH
     std::unique_ptr<MnkControlsDialog> mnk_dialog_;
 #endif
     std::unique_ptr<FpsOverlayDialog> fps_dialog_;

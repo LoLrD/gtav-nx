@@ -225,7 +225,7 @@ bool g_invincible = false;
 void ForcePress(PPCContext& ctx, uint8_t* base, gtav::script::Handler original) {
   const uint32_t call = ctx.r3.u32;
   const uint32_t control = Load32(base, Load32(base, call + 8) + 4);
-  original(ctx, base);
+  rex::ppc::CallGuest(original, ctx, base);
   if (control == g_press.control && std::chrono::steady_clock::now() < g_press.until)
     Store32(base, Load32(base, call), 1);
 }

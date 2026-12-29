@@ -1,6 +1,5 @@
 40 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
 settle 20
@@ -56,7 +55,6 @@ clip raid1_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 wait 0.3
 clip raid1_on1 2
@@ -67,7 +65,6 @@ clip raid1_on2 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
 wait 0.3
@@ -81,7 +78,6 @@ clip raid2_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 wait 0.3
 clip raid2_on1 2
@@ -92,7 +88,6 @@ clip raid2_on2 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
 wait 0.3
@@ -106,7 +101,6 @@ clip raid3_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 wait 0.3
 clip raid3_on1 2
@@ -117,7 +111,6 @@ clip raid3_on2 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
 wait 0.3
@@ -131,7 +124,6 @@ clip raid4_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 wait 0.3
 clip raid4_on1 2
@@ -142,7 +134,6 @@ clip raid4_on2 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
 wait 0.3
@@ -181,7 +172,6 @@ clip trevor1_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 wait 0.3
 clip trevor1_on1 2
@@ -192,7 +182,6 @@ clip trevor1_on2 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
 wait 0.3
@@ -206,7 +195,6 @@ clip trevor2_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 wait 0.3
 clip trevor2_on1 2
@@ -217,7 +205,6 @@ clip trevor2_on2 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
 wait 0.3
@@ -231,7 +218,6 @@ clip trevor3_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 wait 0.3
 clip trevor3_on1 2
@@ -242,7 +228,6 @@ clip trevor3_on2 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
 wait 0.3
@@ -256,7 +241,6 @@ clip trevor4_off1 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 wait 0.3
 clip trevor4_on1 2
@@ -267,7 +251,6 @@ clip trevor4_on2 2
 wait 0.4
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 set gtav_renut_ui_depth_tested false
 wait 0.3

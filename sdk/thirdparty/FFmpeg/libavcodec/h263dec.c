@@ -78,7 +78,11 @@ av_cold int ff_h263_decode_init(AVCodecContext *avctx)
     ff_mpv_decode_init(s, avctx);
 
     s->quant_precision = 5;
+#if !RENUT_NAMED_DECODERS_ONLY  /* port 1497: only decode_slice of ff_h263_decode_frame calls it */
+#if !RENUT_NAMED_DECODERS_ONLY  /* port 1497: ff_h263_decode_frame's, which WMV3 does not use */
     s->decode_mb       = ff_h263_decode_mb;
+#endif
+#endif
     s->low_delay       = 1;
     s->unrestricted_mv = 1;
 
@@ -148,7 +152,9 @@ av_cold int ff_h263_decode_init(AVCodecContext *avctx)
 
     ff_h263dsp_init(&s->h263dsp);
     ff_qpeldsp_init(&s->qdsp);
+#if !RENUT_NAMED_DECODERS_ONLY
     ff_h263_decode_init_vlc();
+#endif
 
     return 0;
 }

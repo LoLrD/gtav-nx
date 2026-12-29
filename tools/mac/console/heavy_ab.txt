@@ -37,7 +37,6 @@ code EXPLOSIVE_AMMO
 wait 3
 set gtav_thread_audio_priority 57
 set gtav_engine_sounds_percent 40
-set thread_semaphore_release_lockfree true
 census
 mark blast_on
 tp 195 -933 31 171.0
@@ -96,7 +95,6 @@ wait 2
 wanted
 set gtav_thread_audio_priority 56
 set gtav_engine_sounds_percent 60
-set thread_semaphore_release_lockfree false
 tp -200.0 -542.0 35.1 344
 wait 3
 cam 0 0
@@ -132,7 +130,6 @@ pos
 wait 5
 set gtav_thread_audio_priority 56
 set gtav_engine_sounds_percent 60
-set thread_semaphore_release_lockfree false
 mark ab_off_1
 autodrive -540 -210 37 30 786468
 wait 5
@@ -147,7 +144,6 @@ wait 5
 mark ab_off_1_end
 set gtav_thread_audio_priority 57
 set gtav_engine_sounds_percent 40
-set thread_semaphore_release_lockfree false
 mark ab_a12_1
 wait 5
 repair
@@ -163,7 +159,6 @@ wait 5
 mark ab_a12_1_end
 set gtav_thread_audio_priority 56
 set gtav_engine_sounds_percent 60
-set thread_semaphore_release_lockfree true
 mark ab_s6_1
 wait 5
 repair
@@ -177,7 +172,6 @@ wait 5
 mark ab_s6_1_end
 set gtav_thread_audio_priority 57
 set gtav_engine_sounds_percent 40
-set thread_semaphore_release_lockfree true
 mark ab_on_1
 autodrive 430 -1000 29 30 786468
 wait 5
@@ -192,7 +186,6 @@ wait 5
 mark ab_on_1_end
 set gtav_thread_audio_priority 56
 set gtav_engine_sounds_percent 60
-set thread_semaphore_release_lockfree false
 mark ab_off_2
 wait 5
 repair
@@ -208,7 +201,6 @@ wait 5
 mark ab_off_2_end
 set gtav_thread_audio_priority 57
 set gtav_engine_sounds_percent 40
-set thread_semaphore_release_lockfree false
 mark ab_a12_2
 wait 5
 repair
@@ -222,7 +214,6 @@ wait 5
 mark ab_a12_2_end
 set gtav_thread_audio_priority 56
 set gtav_engine_sounds_percent 60
-set thread_semaphore_release_lockfree true
 mark ab_s6_2
 autodrive -540 -210 37 30 786468
 wait 5
@@ -237,7 +228,6 @@ wait 5
 mark ab_s6_2_end
 set gtav_thread_audio_priority 57
 set gtav_engine_sounds_percent 40
-set thread_semaphore_release_lockfree true
 mark ab_on_2
 wait 5
 repair
@@ -253,7 +243,6 @@ wait 5
 mark ab_on_2_end
 set gtav_thread_audio_priority 56
 set gtav_engine_sounds_percent 60
-set thread_semaphore_release_lockfree false
 mark ab_off_3
 wait 5
 repair
@@ -267,7 +256,6 @@ wait 5
 mark ab_off_3_end
 set gtav_thread_audio_priority 57
 set gtav_engine_sounds_percent 40
-set thread_semaphore_release_lockfree false
 mark ab_a12_3
 autodrive 430 -1000 29 30 786468
 wait 5
@@ -282,7 +270,6 @@ wait 5
 mark ab_a12_3_end
 set gtav_thread_audio_priority 56
 set gtav_engine_sounds_percent 60
-set thread_semaphore_release_lockfree true
 mark ab_s6_3
 wait 5
 repair
@@ -298,7 +285,6 @@ wait 5
 mark ab_s6_3_end
 set gtav_thread_audio_priority 57
 set gtav_engine_sounds_percent 40
-set thread_semaphore_release_lockfree true
 mark ab_on_3
 wait 5
 repair
@@ -312,5 +298,4 @@ wait 5
 mark ab_on_3_end
 set gtav_thread_audio_priority 56
 set gtav_engine_sounds_percent 60
-set thread_semaphore_release_lockfree false
 quit

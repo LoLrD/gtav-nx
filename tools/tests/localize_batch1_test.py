@@ -37,7 +37,7 @@ def main():
             "RENUT_LOCALIZE_PGO_SHARD" not in text:
         bad.append('the shard pinning')
     pc = open(os.path.join(ROOT, 'tools', 'post_codegen.py'), encoding='utf-8').read()
-    early = pc.index("run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'strict'))")
+    early = pc.index("run(tool('r1_preserve.py'), '--gen', gen, '--out', os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'strict')")
     if not early < pc.index("run(tool('localize_native.py'), '--gen', gen, '--list', '--bulk')"):
         bad.append('the proof is made after the copies')
     # Every indirect-call form tools/indirect_calls.py writes is a call to the copies (flushed before, reloaded after).
@@ -195,6 +195,9 @@ def main():
     src = '\n'.join(open(f, encoding='utf-8', errors='replace').read() for f in
                     _g.glob(os.path.join(ROOT, 'app', 'src', '**', '*.cpp'), recursive=True))
     raw = set(re.findall(r'\b(?:REX_HOOK_RAW|BANJO_RENUT_HOOK_RAW|BANJO_RENUT_HOOK_SHARED)\(\s*(sub_[0-9A-F]{8})', src))
+    # (Idea 5332, 2026-12-27: a raw one only by its own text: raw_hook_reach, tools/tests/raw_hook_reach_test.py.)
+    by_text = ln.raw_hook_reach(src)
+    raw -= {k for k in raw if k in by_text and reach.get(k) == by_text[k]}
     if raw & set(reach) - {k for k, (m, c) in reach.items() if 'f1' not in m}:
         bad.append('idea 115: a raw or shared hook taken as typed: %s' % sorted(raw & set(reach))[:4])
     # Game-code idea 113: a register named only on unexecuted instructions stays in ctx; one a by-reference member called
@@ -365,7 +368,7 @@ def main():
     # Game-code idea 111: the copies take the r1 proof made under the generated code's assumption, made before them.
     if not ln.R1_PROOF_ASSUMED.endswith(os.path.join('assumed_early', 'r1_preserve.json')):
         bad.append('idea 111: the assumed proof path')
-    a_run = pc.find("os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'assumed_early'), '--indirect-preserve')")
+    a_run = pc.find("'--out-indirect', os.path.join(ROOT, 'out', 'cpu_aggressive_proofs', 'assumed_early')]")
     if a_run < 0 or not a_run < pc.index("run(tool('localize_native.py'), '--gen', gen, '--list', '--bulk')"):
         bad.append('idea 111: the assumed proof is not made before the copies')
     if "'assumed_early', 'r1_preserve.json')]" not in pc:

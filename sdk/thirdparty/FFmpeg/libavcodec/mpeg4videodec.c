@@ -2812,6 +2812,7 @@ int ff_mpeg4_workaround_bugs(AVCodecContext *avctx)
     }
 
     if (s->workaround_bugs & FF_BUG_STD_QPEL) {
+#if !RENUT_NAMED_DECODERS_ONLY  /* port 1923: only ff_h263_decode_frame calls this function, and qpeldsp.c has no old forms then */
         SET_QPEL_FUNC(qpel_pixels_tab[0][5], qpel16_mc11_old_c)
         SET_QPEL_FUNC(qpel_pixels_tab[0][7], qpel16_mc31_old_c)
         SET_QPEL_FUNC(qpel_pixels_tab[0][9], qpel16_mc12_old_c)
@@ -2825,6 +2826,7 @@ int ff_mpeg4_workaround_bugs(AVCodecContext *avctx)
         SET_QPEL_FUNC(qpel_pixels_tab[1][11], qpel8_mc32_old_c)
         SET_QPEL_FUNC(qpel_pixels_tab[1][13], qpel8_mc13_old_c)
         SET_QPEL_FUNC(qpel_pixels_tab[1][15], qpel8_mc33_old_c)
+#endif
     }
 
     if (avctx->debug & FF_DEBUG_BUGS)

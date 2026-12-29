@@ -12,8 +12,8 @@ import sys
 
 RE_PERIOD = re.compile(r'\[renut\] ([0-9.]+) s: (\d+) game frames \(([0-9.]+) fps\), render thread busy ([0-9.]+) ms a '
                        r'frame \((\d+) frames\), GPU ([0-9.]+) ms a frame')
-RE_AB = re.compile(r'\[renut A/B\] (.*?) \(target (\d+)\): on ([0-9.]+) fps, render thread ([0-9.]+) ms a frame, GPU '
-                   r'([0-9.]+) ms a frame \(([0-9]+) s\); off ([0-9.]+) fps, render thread ([0-9.]+) ms a frame, GPU '
+RE_AB = re.compile(r'\[renut A/B\] (.*?) \(target (\d+)[^)]*\): on ([0-9.]+) fps, render thread ([0-9.]+) ms a frame, GPU '
+                   r'([0-9.]+) ms a frame \(([0-9]+) s\)[^;]*; off ([0-9.]+) fps, render thread ([0-9.]+) ms a frame, GPU '
                    r'([0-9.]+) ms a frame \(([0-9]+) s\)')
 RE_LAT = re.compile(r'input -> present ([0-9.]+) \(max ([0-9.]+)\); (\d+) frames(?:; input -> GPU done ([0-9.]+) ms '
                     r'\(max ([0-9.]+), \d+ frames\))?; late input: (.*)$')

@@ -54,6 +54,16 @@ int main() {
   uint16_t low[64] = {0, 0x40, 0x400, 0xFFC0};
   CHECK(mc::ListText(15, low) == "0x0,0x40,0x400,0xFFC0");
 
+  // port 1272: the words of a chunk that changed
+  uint8_t was[64] = {}, now[64] = {};
+  CHECK(mc::ChangedWordsText(now, was, 64).empty());
+  now[0] = 0x40;
+  was[19] = 2;
+  CHECK(mc::ChangedWordsText(now, was, 64) == "+0x0: 40000000 was 00000000; +0x10: 00000000 was 00000002");
+  CHECK(mc::ChangedWordsText(now, was, 16) == "+0x0: 40000000 was 00000000");  // a short chunk: nothing past it
+  now[60] = 0xAB;
+  CHECK(mc::ChangedWordsText(now, was, 64, 2) == "+0x0: 40000000 was 00000000; +0x10: 00000000 was 00000002; ...");
+
   if (g_failed == 0)
     std::printf("marked_compare_rule_test: PASS\n");
   return g_failed ? 1 : 0;

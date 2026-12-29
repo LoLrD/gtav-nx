@@ -38,7 +38,8 @@ constexpr uint32_t kDrawPool = 0x83E38D38u, kDrawSize = 48, kCommandDraw = 4;
 constexpr uint32_t kDrawModelIndex = 36, kDrawAlpha = 38, kOpaque = 255, kNotDrawnFrom = 50;
 constexpr uint32_t kBucket = 0x83E38D58u, kGlassBucket = 1;
 constexpr uint32_t kListOfThread = 344, kListKind = 8, kListWithoutStates = 12;
-constexpr uint32_t kDepthWritten = 0x83B76760u, kDepthNotWritten = 0x83B76764u, kStencilRef = 0x83B767ACu;
+constexpr uint32_t kDepthAndStencilWritten = 0x83B76760u, kStencilWritten = 0x83B76764u, kDepthTested = 0x83D72548u;
+constexpr uint32_t kBoundDepthState = 0x83D7258Cu, kBoundStencilRef = 0x83D7254Du;
 
 std::array<std::atomic<uint64_t>, 1024> g_distant{};
 
@@ -73,9 +74,13 @@ uint8_t FadedOut(uint8_t alpha) {
   return uint8_t(kOpaque * left * left / (whole * whole));
 }
 
+uint32_t WithoutDepth(const uint8_t* base, uint32_t state) {
+  return Load32(base, state == Load32(base, kDepthAndStencilWritten) ? kStencilWritten : kDepthTested);
+}
+
 void BindDepthState(PPCContext& ctx, uint8_t* base, uint32_t state) {
-  ctx.r3.u64 = Load32(base, state);
-  ctx.r4.u64 = Load32(base, kStencilRef);
+  ctx.r3.u64 = state;
+  ctx.r4.u64 = base[kBoundStencilRef];
   __imp__sub_832B9230(ctx, base);
 }
 
@@ -109,10 +114,11 @@ REX_HOOK_RAW(sub_82737728) {
   uint8_t& alpha = base[draw + gtav::kDrawAlpha];
   const uint8_t given = alpha;
   const bool no_depth = REXCVAR_GET(gtav_distant_glass_no_depth);
-  if (no_depth) gtav::BindDepthState(ctx, base, gtav::kDepthNotWritten);
+  const uint32_t bound = gtav::Load32(base, gtav::kBoundDepthState), without_depth = gtav::WithoutDepth(base, bound);
+  if (no_depth) gtav::BindDepthState(ctx, base, without_depth);
   if (REXCVAR_GET(gtav_distant_glass_fades_out)) alpha = gtav::FadedOut(given);
   ctx.r3 = command;
   __imp__sub_82737728(ctx, base);
   alpha = given;
-  if (no_depth) gtav::BindDepthState(ctx, base, gtav::kDepthWritten);
+  if (no_depth && gtav::Load32(base, gtav::kBoundDepthState) == without_depth) gtav::BindDepthState(ctx, base, bound);
 }

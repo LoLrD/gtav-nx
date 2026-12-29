@@ -187,6 +187,16 @@ namespace plume {
         // other back ends never get them); after the others, so no earlier value moves.
         R8G8B8A8_UNORM_SRGB,
         B8G8R8A8_UNORM_SRGB,
+        // pgr3-nx (2026-12-14, pgr3_packed_vertices): vertex elements only, deko3d only (the other back ends never get them):
+        // the first component in the lowest bits; *SCALED: integers read as floats.
+        R10G10B10A2_SNORM_VERTEX,
+        R10G10B10A2_UNORM_VERTEX,
+        R16G16B16A16_SSCALED,
+        R16G16B16A16_USCALED,
+        R16G16_SSCALED,
+        R16G16_USCALED,
+        R8G8B8A8_SSCALED,
+        R8G8B8A8_USCALED,
         MAX
     };
 
@@ -285,7 +295,10 @@ namespace plume {
         SRC1_COLOR,
         INV_SRC1_COLOR,
         SRC1_ALPHA,
-        INV_SRC1_ALPHA
+        INV_SRC1_ALPHA,
+        // Port 1104: the blend constant's alpha, for the colour as well (Vulkan and deko3d; D3D12 needs an optional feature).
+        CONSTANT_ALPHA,
+        INV_CONSTANT_ALPHA
     };
 
     enum class RenderBlendOperation {
@@ -565,6 +578,8 @@ namespace plume {
         case RenderFormat::R32G32B32_SINT:
             return 12;
         case RenderFormat::R16G16B16A16_TYPELESS:
+        case RenderFormat::R16G16B16A16_SSCALED:  // pgr3-nx (2026-12-14)
+        case RenderFormat::R16G16B16A16_USCALED:
         case RenderFormat::R16G16B16A16_FLOAT:
         case RenderFormat::R16G16B16A16_UNORM:
         case RenderFormat::R16G16B16A16_UINT:
@@ -584,6 +599,12 @@ namespace plume {
         case RenderFormat::R8G8B8A8_SINT:
         case RenderFormat::B8G8R8A8_UNORM:
         case RenderFormat::B8G8R8A8_UNORM_SRGB:  // dmc_devil-nx
+        case RenderFormat::R10G10B10A2_SNORM_VERTEX:  // pgr3-nx (2026-12-14)
+        case RenderFormat::R10G10B10A2_UNORM_VERTEX:
+        case RenderFormat::R16G16_SSCALED:
+        case RenderFormat::R16G16_USCALED:
+        case RenderFormat::R8G8B8A8_SSCALED:
+        case RenderFormat::R8G8B8A8_USCALED:
         case RenderFormat::R16G16_TYPELESS:
         case RenderFormat::R16G16_FLOAT:
         case RenderFormat::R16G16_UNORM:
@@ -944,6 +965,9 @@ namespace plume {
         RenderHeapType heapType = RenderHeapType::UNKNOWN;
         RenderBufferFlags flags = RenderBufferFlag::NONE;
         bool committed = false;
+        // Port 1269 (MPayne3-nx, maafeu, 2026-12-26): an upload buffer the CPU fills: the GPU never writes it and reads only what
+        // the CPU wrote, so the back end need not zero its memory (deko3d; the others take no notice).
+        bool cpuFilled = false;
 
         RenderBufferDesc() = default;
 

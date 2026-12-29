@@ -1,10 +1,9 @@
 // Port 508 (2026-12-02): dmc_devil-nx v1.0.1's tools/dmc_ue3_shader_scan.cpp (github.com/BanhMi93P/dmc_devil-nx
 // 546fed5, GPL-3.0), as it is: a UE3 game's shader containers from its packages and caches, DLC packages included (DmC's
 // Costume Pack 1 brought 114 pixel shaders this way), one {vs,ps}_<xxh3_64>.bin per unique container.
-// Build (devkitPro's MSYS2 clang64; libmspack and xxHash from sdk/thirdparty), from the base's root:
-//   M=sdk/thirdparty/libmspack/libmspack/mspack
-//   clang -O2 -c -I $M $M/lzxd.c -o lzxd.o && clang -O2 -c -I $M $M/system.c -o system.o
-//   clang++ -O2 -std=c++20 -static -DXXH_INLINE_ALL -I $M -I sdk/thirdparty/xxHash tools/dmc_ue3_shader_scan.cpp //       lzxd.o system.o -o dmc_ue3_shader_scan.exe
+// Build (devkitPro's MSYS2 clang64; libmspack and xxHash from sdk/thirdparty): python tools/build_dmc_ue3_shader_scan.py
+// [out.exe]. It compiles libmspack's LZX decoder twice, the second time without the pad byte (UE3_SCAN_XMEM_LZX below);
+// without that define the tool builds against the stock decoder alone, as before.
 //   dmc_ue3_shader_scan.exe <out_dir> <file_or_dir> [...]   (.xxx / .bin / .upk in a folder; any file named)
 // Checked 2026-12-02: built as above; a non-UE3 archive (Beautiful Katamari's d02.dat) ran to the end, its raw scan
 // finding 8 containers.
@@ -30,6 +29,21 @@
 #include "xxhash.h"
 
 namespace fs = std::filesystem;
+
+// Port 1136 (BAO-NX, 2026-12-26: 47 blocks of Batman failed, 456 of its 52,603 shaders missed): the LZX format has a pad byte
+// after a stored (uncompressed) block of odd size, and XMemCompress, which packed the 360's files, writes none. lzxd.c skips
+// one there, reads the next block's header a byte late and fails, and the scan dropped the rest of the package. The second
+// decoder is the same file with that skip taken out and its functions renamed (tools/build_dmc_ue3_shader_scan.py); it is
+// asked only for a block the stock one refuses, so everything read before reads the same.
+#if defined(UE3_SCAN_XMEM_LZX)
+extern "C" {
+struct lzxd_stream *lzxd_xmem_init(struct mspack_system *system, struct mspack_file *input, struct mspack_file *output,
+                                   int window_bits, int reset_interval, int input_buffer_size, off_t output_length,
+                                   char is_delta);
+int lzxd_xmem_decompress(struct lzxd_stream *lzx, off_t out_bytes);
+void lzxd_xmem_free(struct lzxd_stream *lzx);
+}
+#endif
 
 namespace {
 
@@ -172,6 +186,18 @@ bool DecompXMemBlock(const uint8_t *bp, size_t csz, uint8_t *out, size_t usz,
     return false;
   int err = lzxd_decompress(lzx, static_cast<off_t>(usz));
   lzxd_free(lzx);
+#if defined(UE3_SCAN_XMEM_LZX)
+  if (err != MSPACK_ERR_OK) {  // port 1136: again from the start, without the pad byte
+    fin.r.pos = 0;
+    fout.w.pos = 0;
+    lzx = lzxd_xmem_init(&g_mem_sys, reinterpret_cast<struct mspack_file *>(&fin),
+                         reinterpret_cast<struct mspack_file *>(&fout), wbits, 0, 0x8000, static_cast<off_t>(usz), 0);
+    if (!lzx)
+      return false;
+    err = lzxd_xmem_decompress(lzx, static_cast<off_t>(usz));
+    lzxd_xmem_free(lzx);
+  }
+#endif
   return err == MSPACK_ERR_OK;
 }
 

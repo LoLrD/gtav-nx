@@ -37,6 +37,7 @@ import codegen_memo
 import file_pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import direct_calls  # noqa: E402
 import leaf_dead_stores as lds  # noqa: E402
 
 ASSIGN = re.compile(r'^ctx\.([rf]\d+)\.(u64|s64|u32|s32|f64|u8|s8|u16|s16)\s*=\s*(.+);$')
@@ -70,15 +71,18 @@ NAMED_CALL = re.compile(r'\b(__imp__)?([A-Za-z_]\w*)\(ctx, base\)')
 
 
 class Lines(collections.abc.Sequence):
-    __slots__ = ('text', 'start', 'end', 'found')
+    __slots__ = ('text', 'start', 'end')
+    last = None, []
 
     def __init__(self, text, start, end):
-        self.text, self.start, self.end, self.found = text, start, end, None
+        self.text, self.start, self.end = text, start, end
 
     def lines(self):
-        if self.found is None:
-            self.found = self.text[self.start:self.end].split('\n') if self.end >= self.start else []
-        return self.found
+        whose, found = Lines.last
+        if whose is not self:
+            found = self.text[self.start:self.end].split('\n') if self.end >= self.start else []
+            Lines.last = self, found
+        return found
 
     def __len__(self):
         return len(self.lines())
@@ -102,12 +106,13 @@ def named_functions(gen):
 
 
 def hooked_names(names):
-    """The named functions the port's own sources mention (a hook by name replaces the generated body)."""
+    """The named functions the port's own sources mention (a hook by name replaces the generated body). Port 1038 (clos2-nx): in
+    their code; a comment replaces nothing, nor does a source that only names functions (direct_calls.names_only)."""
     found = set()
     roots = [os.path.join(lds.ROOT, 'app', 'src'), os.path.join(lds.ROOT, 'sdk', 'src'),
              os.path.join(lds.ROOT, 'sdk', 'include')]
-    paths = [os.path.join(d, f) for root in roots for d, _, fs in os.walk(root) for f in fs
-             if f.endswith(('.cpp', '.h', '.hpp', '.inc', '.c'))]
+    paths = [path for root in roots for d, _, fs in os.walk(root) for f in fs
+             if f.endswith(('.cpp', '.h', '.hpp', '.inc', '.c')) and not direct_calls.names_only(path := os.path.join(d, f))]
     for mentioned in file_pool.pool_map(names_in, paths, names):
         found |= mentioned
     return found
@@ -118,6 +123,8 @@ def names_in(path, names):
         text = open(path, encoding='utf-8', errors='ignore').read()
     except OSError:
         return set()
+    if not direct_calls.THUNKS_AS_HOOKS:
+        text = direct_calls.CodeOnly(text)
     return names & set(re.findall(r'\b[A-Za-z_]\w*\b', text))
 
 
@@ -425,14 +432,15 @@ def chunks_of(lines):
     """Per guest instruction (in parse_function's order): (mnemonic, [(line index, stripped text)])."""
     out = []
     for k, line in enumerate(lines):
-        if lds.LABEL.match(line):
+        if line.startswith('loc_') and lds.LABEL.match(line):  # (port 1045: the expressions' own first characters first)
             continue
-        m = lds.COMMENT.match(line)
+        m = lds.COMMENT.match(line) if line.startswith('\t// ') else None
         if m:
             out.append((m.group(1), []))
             continue
-        if out and line.strip():
-            out[-1][1].append((k, line.strip()))
+        text = line.strip()
+        if out and text:
+            out[-1][1].append((k, text))
     return out
 
 

@@ -31,9 +31,14 @@ class Wiring(unittest.TestCase):
 
     def test_caller_holds_only_when_the_present_does_not(self):
         t = read(*GPU, 'd3d', 'hooks', 'device.cpp')
-        a = t.index('static const bool hold_at_queue')
-        blk = t[a:a + 700]
-        self.assertIn('if (!hold_at_queue)\n      banjo::display_sync::HoldPresentForCadence(swap_ordinal);', blk)
+        # (port 1696: the switches are latched at the first Swap)
+        self.assertIn('s.hold_at_queue = banjo::display_sync::HoldPresentAtQueue();', t)
+        self.assertIn('s.hold = !s.hold_at_queue && banjo::display_sync::HoldsPresents();', t)
+        self.assertIn('bool HoldsPresents() { return REXCVAR_GET(street12_present_two_refreshes); }',
+                      read('app', 'src', 'renut_engine', 'display_sync.cpp'))
+        a = t.index('hold_at_queue] = g_swap_switches;')
+        blk = t[a:a + 1700]
+        self.assertIn('if (hold)\n      banjo::display_sync::HoldPresentForCadence(swap_ordinal);', blk)
         self.assertIn('Video::Present(image.texture ? &image : nullptr, hold_at_queue ? swap_ordinal : 0);', blk)
         self.assertEqual(t.count('HoldPresentForCadence('), 1)
 
@@ -42,12 +47,13 @@ class Wiring(unittest.TestCase):
         self.assertEqual(t.count('HoldPresentForCadence('), 2)  # the render thread's present and the stage's
         a = t.index('if (swap)\n      banjo::display_sync::HoldPresentForCadence(swap);')
         self.assertLess(a, t.index('presented = s.swap_chain->present(image_index, waits, 1);'))
-        self.assertGreater(a, t.index('render_thread::WaitScope wait;\n    if (swap)'))
-        b = t.index('if (args.swap)\n    banjo::display_sync::HoldPresentForCadence(args.swap);')
+        self.assertGreater(a, t.index('render_thread::WaitScope wait("renderer: present");\n    if (swap)'))
+        b = t.index('banjo::display_sync::HoldPresentForCadence(args.swap);')
+        self.assertIn('if (args.swap) {', t[b - 200:b])  # (port 1696)
         self.assertLess(b, t.index('if (!args.swap_chain->present(args.image_index, waits, 1))'))
         # the stage's arguments carry it; the overlay-only present passes none
         self.assertIn('s.fences[submitted].get(), swap};', t)
-        self.assertIn('PresentLocked(s, image.texture ? &image : nullptr);', t)
+        self.assertIn('PresentLocked(s, image.texture ? &image : nullptr, 0, true);', t)  # port 1117: a repaint, not held
         self.assertIn('uint64_t swap;                     // port 957', t)
         v = read(*GPU, 'backend', 'video.h')
         self.assertIn('static void Present(const PresentImage *image, uint64_t swap = 0);', v)

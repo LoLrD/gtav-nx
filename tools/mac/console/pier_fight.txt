@@ -1,0 +1,188 @@
+# The user's fight of 28.12 on Del Perro Pier: a bazooka, then a rifle, against the police with five stars; on the Mac 1300 KB of vertices
+# made on the fly a frame, as played. On the console #330 should be near 35 ms and the main thread near 32. The smoke alone before it, and each
+# part also with the game's particles removed every frame: what they cost in all. AB=pier and the mod of pier_mods; summary: tools/mac/pier.py
+# In the hunt parts the player walks to and fro, turns to the nearest policeman and shoots at him: to compare with the fight played, not for pairs
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+invincible 1
+ammo 1
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+native 82cea648 0 101
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+settle 25
+weapon
+cap 0
+mark empty
+wait 21
+mark empty_end
+native 82cea648 0 102
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+wait 30
+mark smoke
+wait 10.3
+census
+wait 10.3
+census
+pos
+mark smoke_end
+native 82cea648 0 112
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+wait 6
+mark smoke_clear
+wait 10.3
+census
+wait 10.3
+census
+pos
+mark smoke_clear_end
+native 82cea648 0 104
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 24
+mark bazooka
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+pos
+mark bazooka_end
+native 82cea648 0 114
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 6
+mark bazooka_clear
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+pos
+mark bazooka_clear_end
+native 82cea648 0 104
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 14
+mark bazooka_again
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+pos
+mark bazooka_again_end
+native 82cea648 0 105
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 14
+mark rifle
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+pos
+mark rifle_end
+native 82cea648 0 115
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 6
+mark rifle_clear
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+pos
+mark rifle_clear_end
+native 82cea648 0 106
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 24
+mark hunt_bazooka
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+pos
+mark hunt_bazooka_end
+native 82cea648 0 107
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 14
+mark hunt_rifle
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+census
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+pos
+mark hunt_rifle_end
+native 82cea648 0 100
+cap game
+state
+quit

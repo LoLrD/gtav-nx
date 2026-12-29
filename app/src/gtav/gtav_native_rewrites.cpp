@@ -234,7 +234,6 @@ REX_EXTERN(__imp__sub_83587E50);
 REX_EXTERN(__imp__sub_83594868);
 REX_EXTERN(__imp__sub_83161530);
 REX_EXTERN(__imp__sub_8358B310);
-REX_EXTERN(sub_83587E50);
 REX_EXTERN(sub_835882D8);
 REX_EXTERN(sub_835884C0);
 REX_EXTERN(sub_83588880);
@@ -244,8 +243,6 @@ REX_EXTERN(sub_83588B58);
 REX_EXTERN(sub_83588A40);
 REX_EXTERN(sub_831C86F8);
 REX_EXTERN(sub_82210100);
-REX_EXTERN(sub_8341DAA0);
-REX_EXTERN(sub_83420D18);
 
 namespace gtav {
 void NotePublisher();
@@ -433,7 +430,7 @@ void CheckCopy(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const uint64_t r3 = ctx.r3.u64;
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
   if (n > kMaxChecked) {
-    original(ctx, base);
+    rex::ppc::CallGuest(original, ctx, base);
     return;
   }
   auto& want = Scratch();
@@ -443,7 +440,7 @@ void CheckCopy(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const auto t0 = Clock::now();
   std::memcpy(want.data(), Host(base, src), n);
   const auto t1 = Clock::now();
-  original(ctx, base);
+  rex::ppc::CallGuest(original, ctx, base);
   const auto t2 = Clock::now();
   const bool ok = ctx.r3.u64 == r3 && std::memcmp(Host(base, dst), want.data(), n) == 0;
   const bool guard_ok = g.Same(base);
@@ -458,7 +455,7 @@ void CheckFill(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, uint3
   const uint32_t dst = ctx.r3.u32;
   const uint8_t c = uint8_t(ctx.r4.u32);
   if (n > kMaxChecked) {
-    original(ctx, base);
+    rex::ppc::CallGuest(original, ctx, base);
     return;
   }
   auto& want = Scratch();
@@ -468,7 +465,7 @@ void CheckFill(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, uint3
   const auto t0 = Clock::now();
   std::memset(want.data(), c, n);
   const auto t1 = Clock::now();
-  original(ctx, base);
+  rex::ppc::CallGuest(original, ctx, base);
   const auto t2 = Clock::now();
   const bool ok = ctx.r3.u64 == r3 && std::memcmp(Host(base, dst), want.data(), n) == 0;
   const bool guard_ok = g.Same(base);
@@ -498,7 +495,7 @@ inline void Copy(Stat& s, PPCContext& ctx, uint8_t* base) {
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
   if (!Enabled(REXCVAR_GET(gtav_nr_memcpy)) || Overlap(dst, src, n) || !Flat(dst, n) || !Flat(src, n) ||
       !CrtValid(base)) {
-    Original(ctx, base);
+    rex::ppc::CallGuest(Original, ctx, base);
     return;
   }
   if (CheckNow()) [[unlikely]] {
@@ -568,7 +565,7 @@ void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, ui
   }
   if (!Enabled(REXCVAR_GET(gtav_nr_d3d_consts)) || count > 512 || !Flat(dst, n) || !Flat(src, n) ||
       Overlap(dst, src, n) || (dev & 7) || !Flat(flag, 8)) {
-    original(ctx, base);
+    rex::ppc::CallGuest(original, ctx, base);
     return;
   }
   if (CheckNow()) [[unlikely]] {
@@ -581,7 +578,7 @@ void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, ui
     std::memcpy(want.data(), Host(base, src), n);
     const uint64_t want_dirty = Load64At(base, flag) | ctx.r7.u64;
     const auto t1 = Clock::now();
-    original(ctx, base);
+    rex::ppc::CallGuest(original, ctx, base);
     const auto t2 = Clock::now();
     const uint64_t got_dirty = Load64At(base, flag);
     const bool ok = ctx.r3.u64 == r3 && got_dirty == want_dirty && std::memcmp(Host(base, dst), want.data(), n) == 0;
@@ -832,7 +829,7 @@ void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, co
   SaveRegions(base, regions, after_native);
   PutRegions(base, regions, before);
   const auto t2 = Clock::now();
-  original(ctx, base);
+  rex::ppc::CallGuest(original, ctx, base);
   const auto t3 = Clock::now();
   SaveRegions(base, regions, after_original);
   bool ok = same(mine, ctx), nan_only = false;
@@ -867,7 +864,7 @@ void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, co
     SaveRegions(base, regions, again);
     const bool native_same = same(mine, mine_again) && again == after_native;
     PutRegions(base, regions, before);
-    original(original_again, base);
+    rex::ppc::CallGuest(original, original_again, base);
     SaveRegions(base, regions, again);
     const bool original_same = same(ctx, original_again) && again == after_original;
     ctx = original_again;
@@ -4081,7 +4078,7 @@ uint64_t CallGuest(PPCContext& ctx, uint8_t* base, uint32_t sp, Args... args) {
   PPCRegister* const regs[] = {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7};
   for (size_t i = 0; i < sizeof...(Args); ++i) regs[i]->u64 = values[i];
   ctx.r1.u64 = sp;
-  Fn(ctx, base);
+  rex::ppc::CallGuest(Fn, ctx, base);
   ctx.r1.u64 = r1;
   return ctx.r3.u64;
 }
@@ -5670,7 +5667,7 @@ inline void DrawMesh(PPCContext& ctx, uint8_t* base, uint32_t mesh) {
   if (draw == kMeshDraw) [[likely]]
     sub_832B22B0(ctx, base);
   else
-    rex::runtime::ResolveIndirectFunction(draw)(ctx, base);
+    rex::ppc::CallGuest(rex::runtime::ResolveIndirectFunction(draw), ctx, base);
 }
 
 struct NextMaterial {
@@ -5809,7 +5806,7 @@ inline void WalkModel(PPCContext& ctx, uint8_t* base, const uint8_t* model, cons
       return BoxInFrustum(planes, Host(base, box & ~15u));
     }
     ctx.r3.u64 = box;
-    rex::runtime::ResolveIndirectFunction(test)(ctx, base);
+    rex::ppc::CallGuest(rex::runtime::ResolveIndirectFunction(test), ctx, base);
     return ctx.r3.u32;
   };
   if (test) {

@@ -3,7 +3,7 @@
 //   L=app/thirdparty/lsfg-deko3d
 //   clang++ -std=c++20 -O1 -I app/src -I $L/include tools/tests/lsfg_order_test.cpp $L/src/image_graph.cpp \
 //     $L/src/shader_set.cpp $L/src/schedule.cpp $L/src/error.cpp $L/src/pe_resources.cpp $L/src/sha256.cpp \
-//     -o lsfg_order_test && ./lsfg_order_test
+//     $L/src/spirv_module.cpp -o lsfg_order_test && ./lsfg_order_test
 #include "renut_engine/gpu/backend/lsfg_order.h"
 
 #include <lsfg/backend/schedule.hpp>

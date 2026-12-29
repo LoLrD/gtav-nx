@@ -34,7 +34,7 @@ def fn(pc):
 def machine(n):
     m=re.search(r'sub_([0-9A-F]{8})',n)
     if 'banjo::hand::' in n or (m and m.group(1) in hand): return False
-    return bool(re.match(r'(__imp__)?sub_[0-9A-F]{8}$',n) or n.startswith('banjo::hot::n_') or 'banjo::hot::' in n[:30])
+    return bool(re.match(r'(__imp__)?sub_[0-9A-F]{8}(?:$|\.)',n) or n.startswith('banjo::hot::n_') or 'banjo::hot::' in n[:30])
 # samples: the thread's pc lines in the reports where it used at least MIN_CPU % of a core
 pcs=collections.Counter(); on=False; take=False; nrep=0
 for l in open(prof,encoding='utf-8',errors='replace'):

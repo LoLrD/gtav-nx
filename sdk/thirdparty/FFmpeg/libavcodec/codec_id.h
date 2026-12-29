@@ -590,4 +590,10 @@ const char *avcodec_get_name(enum AVCodecID id);
  * @}
  */
 
+/* Port 1929 (renut-ultimate, 2026-12-28): a port without the WMV3 decoder (CMake RENUT_WMV3_DECODER, app/CMakeLists.txt) whose code names it all the
+ * same stops the build here, with the switch's name in the compiler's error. */
+#if defined(RENUT_WITHOUT_WMV3) && !defined(HAVE_AV_CONFIG_H)
+#define AV_CODEC_ID_WMV3 the_WMV3_decoder_is_left_out__set_RENUT_WMV3_DECODER_ON_in_app_CMakeLists_txt
+#endif
+
 #endif // AVCODEC_CODEC_ID_H

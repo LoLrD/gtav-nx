@@ -307,6 +307,7 @@ av_cold int ff_msmpeg4_decode_init(AVCodecContext *avctx)
     ff_msmpeg4_common_init(s);
 
     if (!done) {
+#if !RENUT_NAMED_DECODERS_ONLY  /* port 1497: WMV3 reads the DC tables and the I macroblocks' below, no other of these */
         for(i=0;i<NB_RL_TABLES;i++) {
             ff_rl_init(&ff_rl_table[i], ff_static_rl_table_store[i]);
         }
@@ -328,6 +329,7 @@ av_cold int ff_msmpeg4_decode_init(AVCodecContext *avctx)
         INIT_VLC_STATIC(&mv->vlc, MV_VLC_BITS, MSMPEG4_MV_TABLES_NB_ELEMS + 1,
                     mv->table_mv_bits, 1, 1,
                     mv->table_mv_code, 2, 2, 2694);
+#endif
 
         INIT_VLC_STATIC(&ff_msmp4_dc_luma_vlc[0], DC_VLC_BITS, 120,
                  &ff_table0_dc_lum[0][1], 8, 4,
@@ -342,6 +344,7 @@ av_cold int ff_msmpeg4_decode_init(AVCodecContext *avctx)
                  &ff_table1_dc_chroma[0][1], 8, 4,
                  &ff_table1_dc_chroma[0][0], 8, 4, 1216);
 
+#if !RENUT_NAMED_DECODERS_ONLY
         INIT_VLC_STATIC(&v2_dc_lum_vlc, DC_VLC_BITS, 512,
                  &ff_v2_dc_lum_table[0][1], 8, 4,
                  &ff_v2_dc_lum_table[0][0], 8, 4, 1472);
@@ -368,17 +371,21 @@ av_cold int ff_msmpeg4_decode_init(AVCodecContext *avctx)
         INIT_VLC_STATIC(&ff_mb_non_intra_vlc[3], MB_NON_INTRA_VLC_BITS, 128,
                      &ff_wmv2_inter_table[3][0][1], 8, 4,
                      &ff_wmv2_inter_table[3][0][0], 8, 4, 2488);
+#endif
 
         INIT_VLC_STATIC(&ff_msmp4_mb_i_vlc, MB_INTRA_VLC_BITS, 64,
                  &ff_msmp4_mb_i_table[0][1], 4, 2,
                  &ff_msmp4_mb_i_table[0][0], 4, 2, 536);
 
+#if !RENUT_NAMED_DECODERS_ONLY
         INIT_VLC_STATIC(&ff_inter_intra_vlc, INTER_INTRA_VLC_BITS, 4,
                  &ff_table_inter_intra[0][1], 2, 1,
                  &ff_table_inter_intra[0][0], 2, 1, 8);
+#endif
         done = 1;
     }
 
+#if !RENUT_NAMED_DECODERS_ONLY  /* port 1497: version 6 (WMV3) has none */
     switch(s->msmpeg4_version){
     case 1:
     case 2:
@@ -395,6 +402,7 @@ av_cold int ff_msmpeg4_decode_init(AVCodecContext *avctx)
         //FIXME + TODO VC1 decode mb
         break;
     }
+#endif
 
     s->slice_height= s->mb_height; //to avoid 1/0 if the first frame is not a keyframe
 

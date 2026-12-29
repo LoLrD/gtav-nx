@@ -18,6 +18,7 @@ static_assert(RcasApplies(true, kPresentTexelLoadSampler, false, 0, 1280, 720));
 static_assert(RcasApplies(true, kPresentTexelLoadSampler, false, 5, 1, 1));
 static_assert(!RcasApplies(false, kPresentTexelLoadSampler, false, 0, 1280, 720));
 static_assert(!RcasApplies(true, 7u, false, 0, 1280, 720));
+static_assert(!RcasApplies(true, kPresentTexelLoadSampler, false, 7, 1280, 720));  // port 1341: FSR 3.1 has its own
 static_assert(!RcasApplies(true, kPresentRcasSampler, false, 0, 1280, 720));
 static_assert(!RcasApplies(true, kPresentTexelLoadSampler, true, 0, 1280, 720));
 static_assert(!RcasApplies(true, kPresentTexelLoadSampler, false, 2, 1280, 720));

@@ -1,0 +1,318 @@
+# A car at 75 km/h into a street light, into a car with people, into the same car empty and into a frozen container, at one place, every
+# 22 seconds, with the old and the new ways of the batch's keys by turns. About 9 minutes, quits itself. Made and read by
+# tools/mac/crash.py. Run with AB=crash and the mod of crash_mods
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+ammo 1
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+wait 1
+invincible 1
+tp 300.0 180.0 104.0
+settle 25
+mark pole
+native 82cea648 0 111
+wait 1.5
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_0
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_1
+wait 21.7
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_2
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_3
+wait 21.7
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_4
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_5
+wait 21.7
+mark people
+native 82cea648 0 112
+wait 1.5
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_6
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_7
+wait 21.7
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_8
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_9
+wait 21.7
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_10
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_11
+wait 21.7
+mark empty
+native 82cea648 0 113
+wait 1.5
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_12
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_13
+wait 21.7
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_14
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_15
+wait 21.7
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_16
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_17
+wait 21.7
+mark box
+native 82cea648 0 114
+wait 1.5
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_18
+wait 21.7
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_particles_priority 56
+set gtav_main_runs_own_tasks true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+mark new_19
+wait 21.7
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+mark old_20
+wait 21.7
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_particles_priority 0
+set gtav_main_runs_own_tasks false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+native 82cea648 0 100
+wait 2
+state
+quit

@@ -5,6 +5,8 @@ import os
 import re
 import statistics
 
+import goals
+
 ap = argparse.ArgumentParser()
 ap.add_argument("run")
 ap.add_argument("--base", default="now", help="the way the others are compared with")
@@ -57,6 +59,9 @@ for name in ways:
     change = [ms_of(b, name) - x for b, x in zip(blocks, base)]
     mean, error = statistics.mean(change), statistics.stdev(change) / math.sqrt(len(change))
     print(f"{name}: {mean:+.2f} ± {error:.2f} ms a frame, {abs(mean) / error:.1f} errors, shorter in {sum(c < 0 for c in change)} blocks of {len(change)}")
+whole = goals.read(goals.last_run(os.path.join(a.run, "renut.log")))
+first = min((at for name, at in whole["marks"].items() if name.startswith("way_")), default=0.0)
+print("\n".join(goals.goals(whole, first, whole["marks"].get("turns_end", 1e12))))
 path = os.path.join(a.run, "rex_profile.log")
 if os.path.isfile(path):
     sound = [tuple(map(int, m)) for m in AUDIO.findall(open(path, errors="replace").read())]

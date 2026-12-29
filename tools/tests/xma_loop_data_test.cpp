@@ -4,7 +4,10 @@
 //   2. every other bit of the 64 bytes is kept, over random contexts;
 //   3. a thread that flips a non-loop bit of the same words while the fields are set loses none of its flips (the
 //      decoder writes those words while the game sets the loop).
-// Built in the PC build's environment (tools/pc_env.bat), as the SDK headers need C++23 and the MSVC library:
+// The SDK headers need C++23:
+//   clang++ -std=c++23 -O2 -static -march=x86-64-v2 -I sdk/include -I sdk/thirdparty/fmt/include -I sdk/thirdparty/spdlog/include \
+//     -I sdk/thirdparty/simde tools/tests/xma_loop_data_test.cpp -o t && ./t
+// Or in the PC build's environment (tools/pc_env.bat), with the MSVC library, as the game is built:
 //   call tools\pc_env.bat
 //   "%LLVM_BIN%/clang++.exe" --target=x86_64-pc-windows-msvc -std=c++23 -O2 -march=x86-64-v2 -D_DLL -D_MT
 //       -Xclang --dependent-lib=msvcrt -fuse-ld=lld-link -rtlib=platform -I sdk/include -I sdk/thirdparty/fmt/include

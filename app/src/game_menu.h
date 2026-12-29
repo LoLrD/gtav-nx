@@ -25,12 +25,17 @@
 
 #include <rex/ui/imgui_dialog.h>
 
+#include "game_menu_apply_rule.h"  // port 1980
+
 struct ImFont;
 struct ImFontAtlas;
 struct ImGuiIO;
 
 namespace rex {
 class Runtime;
+namespace input {
+class InputSystem;
+}  // namespace input
 namespace system {
 class AchievementManager;
 }  // namespace system
@@ -74,7 +79,8 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
     std::string label, key, help, warning;
     bool restart = false;          // * (read at start): written for the next start, not applied
     bool always_in_file = true;    // one of the player's file's keys; else written only when not the default
-    bool apply_on_close = false;   // live, but taken when the menu closes (a heavy change: the render targets)
+    bool apply_on_close = false;   // live, but taken when the menu closes
+    bool heavy = false;            // port 1980: live, a heavy change (the render targets): at once, but of presses close together the last (HeavyChoices)
     bool action = false;
     bool instant = false;
     bool warn = false;
@@ -88,6 +94,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
     int default_choice = 0;
     std::string custom;            // the raw value when value is -1
     bool dirty = false;
+    bool no_wrap = false;          // port 1247: Left at the first choice and Right at the last stay there (a long row of numbers)
   };
 
  protected:
@@ -107,6 +114,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   int UiLanguage() const;  // the game's language's row in game_menu_text.h
   void Relabel();          // the rows' texts again in the menu's language
   rex::system::AchievementManager* Achievements() const;
+  rex::input::InputSystem* Input() const;  // port 1570: the game's controllers (null before the runtime)
   int RowCount() const;
   int TabCount() const;
   bool ExtraTab() const;
@@ -139,6 +147,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   std::vector<Setting> extra_;
   bool loaded_ = false;
   float row_height_ = 0.0f, help_height_ = 0.0f, list_height_ = 0.0f;
+  HeavyChoices heavy_;             // port 1980
   uint32_t draws_since_open_ = 0;  // port 436: the frames drawn since Open (the log's first and 120th)
 };
 

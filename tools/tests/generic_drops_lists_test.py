@@ -5,7 +5,7 @@ Checks, for every constant id 0-2047:
   - plume's genericDrops || genericDropsWideOnly and the tool's generic_drops_wide agree;
   - 945 (the export experiments: their values draw differently on purpose) is in neither list, nor 907, 908, 910-913
     (the configuration ones), 1360 or 1378 (kept by their own rules);
-  - the wide list holds the rounds' run-time constants (926, 932-944, 950-973, 1300-1355, 1403);
+  - the wide list holds the rounds' run-time constants (926, 932-944, 946, 950-973, 1300-1355, 1403);
   - plume reads genericDropsWide from Deko3DOptions, the app sets it from renut_deko3d_generic_drops_wide.
   python tools/tests/generic_drops_lists_test.py
 """
@@ -50,7 +50,7 @@ check(not diff_c, f'classic lists agree (differ at {diff_c[:8]})')
 check(not diff_w, f'wide lists agree (differ at {diff_w[:8]})')
 for i in (945, 907, 908, 910, 911, 912, 913, 1360, 1378):
     check(not plume_wide(i) and not vc.generic_drops_wide(i), f'{i} is in no list')
-for i in [926, 1403] + list(range(932, 945)) + list(range(950, 974)) + list(range(1300, 1356)):
+for i in [926, 946, 1403] + list(range(932, 945)) + list(range(950, 974)) + list(range(1300, 1356)):
     check(plume_wide(i) and vc.generic_drops_wide(i), f'{i} is in the wide list')
 check('genericDropsActive(d.id)' in src and 'g_deko3dOptions.genericDropsWide' in src, 'plume reads the option')
 h = open(os.path.join(ROOT, 'app', 'thirdparty', 'plume', 'plume_deko3d.h'), encoding='utf-8').read()

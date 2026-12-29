@@ -35,17 +35,24 @@ def main():
     ap.add_argument('--threads', type=int, default=8)
     ap.add_argument('--below-fps', type=float, default=0.0,
                     help='add up every report whose game fps is below this (the race), instead of --report')
+    # pgr3-nx (2026-12-02): the race's reports by their CPU total (a load's report has a low fps too).
+    ap.add_argument('--min-cpu', type=float, default=0.0,
+                    help='add up every report whose "CPU total" is at least this many %% (the race), instead of --report')
     a = ap.parse_args()
     addrs, names = symbols(a.elf)
     lines = open(a.log, encoding='utf-8', errors='replace').read().split('\n')
     starts = [i for i, l in enumerate(lines) if l.startswith('==== ')]
-    if a.below_fps:  # every report whose game fps is below the value (the race's windows), added up
+    if a.below_fps or a.min_cpu:  # the race's windows (fps below, or CPU total at least, the value), added up
         ranges = []
         for k, s in enumerate(starts):
             m = re.search(r'game ([0-9.]+) fps', lines[s])
-            if m and float(m.group(1)) < a.below_fps:
-                ranges.append((s, starts[k + 1] if k + 1 < len(starts) else len(lines)))
-        print('%d reports below %.1f fps' % (len(ranges), a.below_fps))
+            c = re.search(r'CPU total ([0-9.]+)%', lines[s])
+            if a.below_fps and not (m and float(m.group(1)) < a.below_fps):
+                continue
+            if a.min_cpu and not (c and float(c.group(1)) >= a.min_cpu):
+                continue
+            ranges.append((s, starts[k + 1] if k + 1 < len(starts) else len(lines)))
+        print('%d reports (fps below %.1f, CPU total at least %.0f%%)' % (len(ranges), a.below_fps, a.min_cpu))
     else:
         i0 = starts[a.report] if a.report < 0 else starts[a.report - 1]
         ranges = [(i0, next((s for s in starts if s > i0), len(lines)))]
@@ -58,8 +65,10 @@ def main():
         if m:
             key = '%s #%s' % (m.group(2), m.group(1))
             cur = by_name.get(key)
+            mm = re.search(r'mask 0x([0-9a-fA-F]+)', l)
             if cur is None:
-                cur = {'name': key, 'cpu_sum': 0.0, 'reports': 0, 'fn': collections.Counter(), 'n': 0}
+                cur = {'name': key, 'cpu_sum': 0.0, 'reports': 0, 'fn': collections.Counter(), 'n': 0,
+                       'mask': int(mm.group(1), 16) if mm else 0}
                 by_name[key] = cur
                 threads.append(cur)
             cur['cpu_sum'] += float(m.group(3))
@@ -97,13 +106,25 @@ def main():
             if t['n']:
                 kinds[kind(fn)] += t['cpu'] * n / t['n']
     busy = sum(kinds.values())
+    # pgr3-nx (2026-12-02): by core, from each thread's affinity mask (pinned to one core, or free over several).
+    cores = collections.Counter()
+    for t in threads:
+        mk = t.get('mask', 0)
+        where = ('core %d' % (mk.bit_length() - 1)) if mk and not (mk & (mk - 1)) else ('free on mask 0x%x' % mk)
+        cores[where] += t['cpu']
+    print('by core (each thread\'s affinity): ' + ', '.join('%s %.1f%%' % kv for kv in sorted(cores.items())))
     print('all threads: %.1f%% of a core running; by kind:' % busy)
     for k, v in kinds.most_common():
         print('  %6.1f%% of a core (%4.1f%% of the CPU time)  %s' % (v, 100 * v / busy if busy else 0, k))
     for t in threads[:a.threads]:
         if not t['n']:
             continue
-        print('\n%s: %.1f%% of a core (%d samples running)' % (t['name'], t['cpu'], t['n']))
+        print('\n%s (mask 0x%x): %.1f%% of a core (%d samples running)' % (t['name'], t.get('mask', 0), t['cpu'], t['n']))
+        # pgr3-nx (2026-12-02): the thread's own time by kind of code (its samples' share).
+        tk = collections.Counter()
+        for fn, n in t['fn'].items():
+            tk[kind(fn)] += n
+        print('  by kind: ' + ', '.join('%s %.0f%%' % (k, 100.0 * v / t['n']) for k, v in tk.most_common()))
         for fn, n in t['fn'].most_common(a.top):
             print('  %5.1f%% of a core  %s' % (t['cpu'] * n / t['n'], fn[:110]))
 

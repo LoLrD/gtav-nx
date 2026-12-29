@@ -20,6 +20,7 @@
 #include <mutex>
 #include <vector>
 
+#include <rex/audio/xma/packet_walk.h>  // port 1475: kPacketInfo
 #include <rex/kernel.h>
 #include <rex/memory.h>
 #include <rex/thread.h>
@@ -275,26 +276,17 @@ struct Xma2ExtraData {
 static_assert_size(Xma2ExtraData, 34);
 #pragma pack(pop)
 
-struct kPacketInfo {
-  uint8_t frame_count_ = 0;
-  uint8_t current_frame_ = 0;
-  uint32_t current_frame_size_ = 0;
-
-  bool isLastFrameInPacket() const {
-    return frame_count_ == 0 || current_frame_ == frame_count_ - 1;
-  }
-};
-
 static constexpr int kIdToSampleRate[4] = {24000, 32000, 44100, 48000};
 
 // blur-nx (2026-11-11, CPU batch 2): word w of the bitmap of enabled contexts (bit n: context 32w + n was last set
-// enabled). Only XmaContext::set_is_enabled writes it.
+// enabled). Only XmaContext::set_is_enabled, Work and XmaEnabledBits (port 1683: a kick's contexts, after their Enable) write it.
 uint32_t XmaEnabledWord(uint32_t word);
+void XmaEnabledBits(uint32_t word, uint32_t contexts);
 
 // blur-nx 1.0.2 (2026-11-26, GitHub issue #9; for every port with the frame cache): the XMA frame cache under memory
 // pressure. LimitXmaFrameCache caps it at 'percent' of banjo_xma_frame_cache_mb (100: the cvar alone) and evicts its
 // least answered nodes down to that at once; it returns the bytes freed. The memory governor (renut's
-// sasrt_memory_governor) calls it at its marks.
+// sasrt_memory_governor) calls it at its marks. Port 2028: renut_xma_cache_floor_mb is left in any case.
 size_t LimitXmaFrameCache(uint32_t percent);
 size_t XmaFrameCacheBytes();
 
@@ -322,9 +314,9 @@ class XmaContext {
   static constexpr size_t kXmaPacketMaxBytes = 1 + 4097;
   static constexpr size_t kXmaPacketPadding = 64;
 
-  static kPacketInfo GetPacketInfo(uint8_t* packet, uint32_t frame_offset);
-  static uint32_t CutFrame(uint8_t* joined, uint32_t relative_offset, uint32_t frame_bits, uint8_t* out,
-                           size_t capacity);
+  static uint32_t CutFrame(const uint8_t* packet, const uint8_t* second_half, uint32_t relative_offset,
+                           uint32_t frame_bits, uint8_t* out, size_t capacity);
+  static uint32_t JoinedFrameSize(const uint8_t* packet, const uint8_t* next_packet, uint32_t relative_offset);
   static void ConvertFrame(const uint8_t** samples, bool is_two_channel, uint8_t* output_buffer);
 
   explicit XmaContext();
@@ -358,6 +350,8 @@ class XmaContext {
   // blur-nx (2026-11-12, CPU batch 4): the bitmap halves of set_is_enabled (Work takes the flag with an exchange).
   void SetEnabledBit();
   void ClearEnabledBit();
+
+  // (Port 1683: the event that was set after each Work is gone, with its setter: nothing in the base waited for it.)
 
  private:
   static void SwapInputBuffer(XMA_CONTEXT_DATA* data);
@@ -408,6 +402,7 @@ class XmaContext {
   // Output buffer tracking
   int32_t remaining_subframe_blocks_in_output_buffer_ = 0;
   uint8_t current_frame_remaining_subframes_ = 0;
+  bool output_zeroed_ = false;  // port 1029: since the last reset (xma_zero_output_on_reuse)
 
   // Loop subframe precision state
   uint8_t loop_frame_output_limit_ = 0;
@@ -423,6 +418,7 @@ class XmaContext {
   bool trace_stored_known_ = false;
   bool TraceOn();
   void NoteStored(const uint8_t* context_ptr);
+  void NoteStoredNow(const uint8_t* context_ptr);  // port 1475
 
   // banjo-nx (2026-10-27, #4 of the CPU-gap table: banjo_xma_frame_cache, xma_context.cpp, DecodeFrame). blur-nx
   // (2026-11-13, M-02 and M-09 of docs/cpu-moonshots-50-1113.md: cache v2, keyed by (format, previous packet,
@@ -463,6 +459,24 @@ class XmaContext {
   struct XmoState;
   XmoState* xmo_ = nullptr;
   int DecodeXmoFrame(const uint8_t* packet, uint32_t frame_offset, bool stereo);
+  // Port 1475 (host code round): what is not every frame's of DecodeXmoFrame, DecodeFrame and Decode (xma_context.cpp).
+  bool TakeXmoSound(uint32_t id);
+  void MakeXmoDecoder(int channels, uint32_t rate);
+  int SilentXmoFrame(uint32_t id, uint32_t packet_index, uint32_t frame_offset, bool found, bool stereo);
+  void PutXmoDecoder(uint64_t a, uint32_t unit);
+  void ChangeXmoForm(uint32_t unit);  // port 1684
+  void NextXmoPacket();
+  void VerifyXmoPacket(const uint8_t* samples, int n);
+  void SlowXmoFrame(uint64_t n0, uint64_t a, bool stereo);
+  bool DecodeForChainVerify(int prepared, bool stereo);
+  void NextInputPacket(XMA_CONTEXT_DATA* data, uint32_t next_packet_index, uint32_t packets);
+  int DecodeXmaFrame(XMA_CONTEXT_DATA* data, const uint8_t* packet, const uint8_t* second_half, uint32_t relative_offset, uint32_t frame_size);
+  void TraceChanges(const XMA_CONTEXT_DATA& data);
+  void TraceEnd(int what, const XMA_CONTEXT_DATA& data);
+  void TraceInputEnd(const XMA_CONTEXT_DATA& data, uint32_t packets, uint32_t start);
+  void StoreWholeContext(const XMA_CONTEXT_DATA& data, const XMA_CONTEXT_DATA& initial_data, uint8_t* context_ptr);
+  void TraceFrame(const XMA_CONTEXT_DATA& data, const kPacketInfo& info, int packet_index, uint32_t packets,
+                  bool loop_end);
 
   std::chrono::steady_clock::time_point silence_from_{};
   uint32_t passed_silence_ = 0;
@@ -472,9 +486,6 @@ class XmaContext {
   uint32_t trace_lines_ = 0;
   uint32_t trace_last_offset_ = UINT32_MAX;
   uint32_t trace_same_offset_ = 0;
-
-  // Packet data buffer (two packets worth for split frame handling)
-  std::array<uint8_t, kBytesPerPacketData * 2> input_buffer_;
 
   // First byte contains bit offset information
   // pgr3-nx (2026-12-02, the XMA worker's crash): the largest packet PreparePacket makes is the padding byte and 4097
