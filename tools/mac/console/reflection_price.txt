@@ -1,0 +1,862 @@
+# What two and four samples of the reflection map and its houses up to 50 m cost: short turns on two streets that stand
+# still, some seven minutes, quits itself. Made and read by tools/mac/reflection_price.py
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+invincible 1
+neverwanted 1
+set gtav_density 10
+cap 0
+mark scene_reflections
+time 19
+freezetime 1
+tp 300 180 104.5 70
+wait 3
+tp 300 180 104.5 70
+cam 0 0
+settle 25
+wait 8
+mark price_astro__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_astro__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+clip price_astro_now 1
+wait_clips
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+clip price_astro_two 1
+wait_clips
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+clip price_astro_four 1
+wait_clips
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+clip price_astro_near50 1
+wait_clips
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+clip price_astro_four_near50 1
+wait_clips
+time 12
+freezetime 1
+tp -850 -150 38 120
+wait 3
+tp -850 -150 38 120
+cam 0 0
+settle 25
+wait 8
+mark price_rockford__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__two
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__now
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__four_near50
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+mark price_rockford__near50
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 2.4
+words 83DDDBE8
+gpu
+cpu
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+wait 1.5
+clip price_rockford_now 1
+wait_clips
+set gtav_renut_reflection_map_samples 2
+set gtav_reflection_near_m 25
+wait 1.5
+clip price_rockford_two 1
+wait_clips
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 25
+wait 1.5
+clip price_rockford_four 1
+wait_clips
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 50
+wait 1.5
+clip price_rockford_near50 1
+wait_clips
+set gtav_renut_reflection_map_samples 4
+set gtav_reflection_near_m 50
+wait 1.5
+clip price_rockford_four_near50 1
+wait_clips
+mark price_end
+set gtav_renut_reflection_map_samples 1
+set gtav_reflection_near_m 25
+state
+cap game
+wait 0.5
+quit
