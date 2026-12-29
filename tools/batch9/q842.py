@@ -59,8 +59,6 @@ def _touched(l):
     return {x for x in _SH[0] if x.split('_')[-1] in (k if x[:2] == 'l_' else c)}
 _HANDED = re.compile(r'\bctx\.(\w+) = l_\1;')     # 5720: a hand-over changes no register: where l_X is the context's own field it stores the value into itself
 PCH = lambda root: root + '/app/generated/renut_pch.h'
-CARDS = lambda root: root + '/app/src/cpu/banjo_hot_card_runs.h'
-COMMON = lambda root: root + '/app/src/cpu/banjo_hot_common.h'
 def _macro(root, text):
     """a macro put at the end of the pch, once"""
     s = rd(PCH(root)); nl = '\r\n' if '\r\n' in s else '\n'; key = re.search(r'#define (\w+)', text).group(0)
@@ -796,9 +794,6 @@ def _asm_cards(root, more):
     p = PCH(root); s = rd(p); nl = '\r\n' if '\r\n' in s else '\n'
     a = '#define REX_CARD(ea) rex_card_direct_g_(base, (u32)(ea))'; n = 0
     if a in s: s = s.replace(a, a + nl + _CARD_ASM.replace('\n', nl), 1); wr(p, s); n += 1
-    p = CARDS(root); s = rd(p); nl = '\r\n' if '\r\n' in s else '\n'
-    a = '#define REX_CARD(ea) rex_card_direct_(base, (u32)(ea))'
-    if a in s and 'REX_CARD_ASM1' not in s: s = s.replace(a, a + nl + _CARD_ASM.replace('#if !defined(REX_CARD_ASM1)', '#if 1').replace('#define REX_CARD_ASM1', '#undef REX_CARD_ASM1\n#define REX_CARD_ASM1').replace('\n', nl), 1); wr(p, s); n += 1
     if more:
         s = rd(PCH(root)); nl = '\r\n' if '\r\n' in s else '\n'
         wr(PCH(root), s + ('' if s.endswith('\n') else nl) + _CARDS_ASM.replace('\n', nl) + nl); n += 1
@@ -817,7 +812,7 @@ def i832_single_card_base_page(root):
     """The card of one D-form store by the page its register points at (no `add` of the displacement) when 0 <= d <= 240: a card speaks for the
     first 256 bytes of the next page too (cpu/reset_guard.h, kSpill), the store's last byte is at most d + 15."""
     n = 0
-    for p in (COMMON(root), PCH(root)):
+    for p in (PCH(root),):
         s = rd(p); a = 'REX_CARD((u32)(r) + (u32)(d))'; k = s.count(a)
         if not k: continue
         nl = '\r\n' if '\r\n' in s else '\n'
@@ -847,7 +842,7 @@ def i842_card_takes_64bit_register(root):
     """836, and a card's address goes into the asm as the register's 64-bit self (plus the displacement); the asm reads its low half: no copy of
     the register made only to cut its upper half off."""
     i836_card_look_no_barrier(root)
-    for p in (PCH(root), CARDS(root)):
+    for p in (PCH(root),):
         s = rd(p); s = s.replace(' : "r"((u32)(ea)), "r"(base)', ' : "r"((uint64_t)(ea)), "r"(base)').replace(' : "r"((u32)(a)), "r"((u32)(b)), "r"(base)', ' : "r"((uint64_t)(a)), "r"((uint64_t)(b)), "r"(base)'); wr(p, s)
     n = 0; q = re.compile(r'\(u32\)\(((?:l_|ll_|t_)?r\d+)\.u32\) \+ \(u32\)\((-?\d+)\)')
     for p in HOT(root):

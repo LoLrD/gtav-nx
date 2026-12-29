@@ -151,7 +151,7 @@ def edit(s, eds):
         out.append(s[p:a]); out.append(t); p = b
     out.append(s[p:]); return ''.join(out)
 if (TOOLS_ := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) not in sys.path: sys.path.append(TOOLS_)
-from file_pool import once
+from batch9_tables import here, once
 from line_reader import _MEN, _XFER, _LHS, _VST, _CMP, _CALL, _ANYCTX, _RO, _OUT, FULL, Eff, effect   # what a statement reads and writes (one reader for all rules)
 _NAT = {}
 _MACRO = {}
@@ -231,7 +231,9 @@ SUM = {}
 _TINY_SEEN = frozenset(('REX_FUNC_PROLOGUE',))
 def summaries(root):
     """SUM[kind, name] = context fields that call may read or write; missing: everything"""
-    SUM.clear()
+    global SUM; SUM = here(__name__ + ' summaries', lambda: _summaries(root))
+def _summaries(root):
+    SUM = {}
     for a, v in native_touch(root).items():
         if v is not None: SUM['n', a] = frozenset(v)
     p = root + '/app/generated/hot/rex_tiny.h'
@@ -242,6 +244,7 @@ def summaries(root):
             if re.search(r'\bctx\b(?!\.)', b) or 'REX_CALL' in b or 'REX_LR' in b: continue
             if hides_context(b, macro_table(root), set(_TINY_SEEN)): continue
             SUM['t', m.group(1)] = SUM['t', '__imp__' + m.group(1)] = frozenset(r)
+    return SUM
 class Hdr:
     """one header: its f_ functions, the formal references of each, guest registers as bits"""
     def __init__(h, s):

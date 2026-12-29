@@ -15,7 +15,7 @@ Where an edit cannot show that it is exact at a place, it leaves the place as it
 How it runs. The rules go one after the other in the tested order. Within a rule the hot copies are independent of each other, so they are
 shared among processes (--jobs, default POST_CODEGEN_JOBS or the machine's processors, no more than fit into RENUT_CODEGEN_BATCH9_GB, 6); what
 a rule changes in a shared file (renut_pch.h) is brought together after the rule and must be the same from every process. A table of the whole
-program (tools/file_pool.py, once) is made by one of them in a process of its own. The result does not depend on --jobs
+program (tools/batch9_tables.py, once) is made by one of them in a process of its own. The result does not depend on --jobs
 (tools/tests/codegen_batch9_test.py). Nothing is written to disk until every rule has run, and then only the files whose text changed.
 
 Switches (as RENUT_CODEGEN_BATCH8 has them):
@@ -24,6 +24,14 @@ Switches (as RENUT_CODEGEN_BATCH8 has them):
   RENUT_CODEGEN_BATCH9=i530b,i560,...     only these edits
   RENUT_CODEGEN_BATCH9_OFF=i809,i500d     these edits off, the others on
   RENUT_CODEGEN_BATCH9_JOBS=1             one process
+  RENUT_CODEGEN_BATCH9_MEMO=0             every copy is worked on, though CODEGEN_CACHE names a folder
+
+What is kept. With CODEGEN_CACHE set, tools/batch9_memo.py remembers in <CODEGEN_CACHE>/batch9 what the rules made of each copy, and works only on the copies whose
+text changed or whose answers did. The order falls into stretches: one begins at every rule of order.txt with a mark, `all` (it reads the copies as they are now), `asks` (it
+asks a table made with batch9_tables.once()) or `cut`. Within a stretch what comes of a copy hangs on its own text, on the answers it got from the tables of the stretch's first
+rule, on the other files the rules opened and on what they did to the shared files; all of that is noted as it happens, and a copy is taken from the folder only where each
+of these is the same. A rule that wants to know something about the program or about another copy asks a table by the function's address: a table that is walked through, or
+a file that is opened outside once(), counts for every copy. A table asked in the middle of a stretch: the stretch is not kept, and the log says so.
 
 An edit that fails (an exception) is taken back as a whole, named, and the others go on; RENUT_POST_CODEGEN_STRICT=1 makes that an error.
 
@@ -59,6 +67,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import batch9_tables  # noqa: E402
 import file_pool  # noqa: E402
 import line_reader  # noqa: E402
 from named_functions import Copies, by_address, function_names  # noqa: E402
@@ -363,7 +372,7 @@ def _worker(conn, root, mine, folder):
     while True:
         msg = conn.recv()
         if msg[0] == 'rule':
-            file_pool.shared = os.path.join(folder, msg[1])
+            batch9_tables.shared = os.path.join(folder, msg[1])
             conn.send(_run_rule(tree, mods, msg[1], msg[2], guard) + (tree.left,))
         elif msg[0] == 'loops':
             conn.send(_loops(tree, guard))
@@ -414,23 +423,29 @@ LIMIT_GB = float(os.environ.get('RENUT_CODEGEN_BATCH9_GB') or 6)
 PROGRAM_GB, SHARE_GB = 3.2, 0.5
 
 
+def shares(root, jobs):
+    """The hot copies of each process"""
+    files = Tree(root).hot()
+    jobs = max(1, min(jobs, len(files), int((LIMIT_GB - PROGRAM_GB) / SHARE_GB)))
+    # the largest first, each to the process with the least so far
+    parts = [[0, []] for _ in range(jobs)]
+    for size, p in sorted(((os.path.getsize(p), p) for p in files), reverse=True):
+        s = min(parts, key=lambda x: x[0])
+        s[0] += size
+        s[1].append(p)
+    return [sorted(s[1]) for s in parts]
+
+
 def run_all(root, rules, jobs, say=print):
     """Runs the rules on root (the folder that holds app/). The changed files' new text, {path: bytes}, and the names of failed rules."""
     root = os.path.abspath(root).replace('\\', '/')
     gc.set_threshold(100000, 50)
-    files = Tree(root).hot()
-    jobs = max(1, min(jobs, len(files), int((LIMIT_GB - PROGRAM_GB) / SHARE_GB)))
-    # the largest first, each to the process with the least so far
-    shares = [[0, []] for _ in range(jobs)]
-    for size, p in sorted(((os.path.getsize(p), p) for p in files), reverse=True):
-        s = min(shares, key=lambda x: x[0])
-        s[0] += size
-        s[1].append(p)
-    shares = [sorted(s[1]) for s in shares]
+    parts = shares(root, jobs)
+    jobs = len(parts)
     failed, shared_now = [], {}
     if jobs == 1:
         sys.setrecursionlimit(10000)
-        tree, mods, guard = Tree(root, shares[0]), {}, Guard()
+        tree, mods, guard = Tree(root, parts[0]), {}, Guard()
         before = _loops(tree, guard)
         for rule, module, _ in rules:
             t0 = time.time()
@@ -448,7 +463,7 @@ def run_all(root, rules, jobs, say=print):
         ctx = mp.get_context('fork')
         folder = tempfile.TemporaryDirectory(prefix='codegen_batch9_')
         W = []
-        for mine in shares:
+        for mine in parts:
             a, b = ctx.Pipe()
             p = ctx.Process(target=_worker, args=(b, root, mine, folder.name), daemon=True)
             p.start()
@@ -551,7 +566,11 @@ def main():
     t0 = time.time()
     rules = chosen(a.only, a.skip)
     jobs = a.jobs or file_pool.jobs()
-    changed, failed = run_all(os.path.dirname(os.path.dirname(gen)), rules, jobs)
+    import batch9_memo
+    if batch9_memo.available():
+        changed, failed = batch9_memo.run_all(os.path.dirname(os.path.dirname(gen)), rules, jobs, os.path.join(os.environ['CODEGEN_CACHE'], 'batch9'))
+    else:
+        changed, failed = run_all(os.path.dirname(os.path.dirname(gen)), rules, jobs)
     k = os.path.normpath(pch).replace('\\', '/')
     text = changed.get(k) or disk(pch)
     nl = b'\r\n' if b'\r\n' in text[:4000] else b'\n'

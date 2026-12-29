@@ -143,7 +143,7 @@ def edit(s, eds):
     out.append(s[p:]); return ''.join(out)
 # ==== eff.py
 if (TOOLS_ := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) not in sys.path: sys.path.append(TOOLS_)
-from file_pool import once
+from batch9_tables import once
 from source_facts import fact
 from line_reader import _MEN, _XFER, _LHS, _VST, _CMP, _CALL, _ANYCTX, _RO, _OUT, FULL, Eff, effect   # what a statement reads and writes (one reader for all rules)
 _R1ST = re.compile(r'^l_r1\.(?:u64|s64) = l_r1\.(?:u64|s64) ([-+]) (-?\d+);$')
@@ -290,8 +290,8 @@ def lr_set_by_hand(root):
     if where: print('  %s: the link register may change, every exit keeps its write-back' % where)
     return bool(where)
 def lr_never(root):
+    if lr_set_by_hand(root): return 0, 0, 0
     good, odd, out = lr_writers(root); n = 0
-    if lr_set_by_hand(root): return 0, len(good), len(odd)
     # the others must be rare corners (shared ends of functions, unwinding, long jumps): they store a word that was read from ctx.lr as well, to another place
     if out or len(odd) * 20 > len(good): return 0, len(good), len(odd)
     for p in HOT(root):
@@ -592,12 +592,14 @@ class Live:
 _CPL = re.compile(r'^(?:PPC\w+ )?([lt]_\w+) = ctx\.(\w+);$'); _CPS = re.compile(r'^ctx\.(\w+) = ([lt]_\w+);$')
 _ASG = re.compile(r'^(?:PPC\w+ )?([lt]_\w+)(?:\.(?:u64|s64|f64))? = (?!=)'); _VARS = re.compile(r'\b([lt]_\w+)')
 _PAR = re.compile(r'(?:const )?(\w+)& (\w+)')
+def _native_fields(root):
+    t = ''.join(rd(p) for p in sorted(glob.glob(root + '/app/src/cpu/hot/*.h') + glob.glob(root + '/app/src/cpu/hot/sdk/*.h'))); o = 0
+    for x in set(re.findall(r'\bctx\.(\w+)', t)): o |= _RB.get(x, 0)
+    return o
 class Dead:
     def __init__(h, root, L):
         h.L = L; h.names = {}; h.root = root
-        t = ''.join(rd(p) for p in sorted(glob.glob(root + '/app/src/cpu/hot/*.h') + glob.glob(root + '/app/src/cpu/hot/sdk/*.h')))
-        h.nat = 0
-        for x in set(re.findall(r'\bctx\.(\w+)', t)): h.nat |= _RB.get(x, 0)
+        h.nat = once('fields the natives name', lambda: _native_fields(root))
     def b(h, x):
         k = h.names.get(x)
         if k is None: k = h.names[x] = 1 << (64 + len(h.names))
@@ -701,6 +703,7 @@ def drop_stores(E):
 _PL = 1024; _LOW = (1 << _PL) - 1
 class Dead2(Dead):
     exact = False
+    def __init__(h, root, L): Dead.__init__(h, root, L); h.touch = once('fields a native touches', lambda: native_touch(root))
     def b(h, x):
         k = h.names.get(x)
         if k is None: k = h.names[x] = 1 << (64 + len(h.names)); assert len(h.names) < _PL - 70
@@ -723,7 +726,7 @@ class Dead2(Dead):
                 p, v, l, d = L.callee(a, c[0] == 'r'); u |= p
             elif c[0] == 'i': p, v, l, d = L.callee('*', False)
             elif c[0] == 'n':
-                a = c[1][-8:]; g = L.F.get(a); t_ = native_touch(h.root).get(a) if h.exact else None
+                a = c[1][-8:]; g = L.F.get(a); t_ = h.touch.get(a) if h.exact else None
                 if g is None: u |= R_ALL
                 elif t_ is None: u |= h.nat | R_HOST | g.ue
                 else: u |= g.uh; v = g.uc      # a native reads what its original reads (checked: what else it names are results it writes)
@@ -1101,14 +1104,19 @@ class Live3(Live):
                     if y not in inq: inq.add(y); work.append(y)
 _TOLD = ('w', 't', 'uh', 'uc', 'ue', 'lh', 'lc', 'lo')
 def _told(L):
-    return {x: v for x, v in vars(L).items() if x not in ('F', 'up', 'aft', 'sites')}, {a: [getattr(f, x, None) for x in _TOLD] for a, f in L.F.items()}
+    return {x: v for x, v in vars(L).items() if x not in ('F', 'up', 'aft', 'sites', 'rt')}, {a: [getattr(f, x, None) for x in _TOLD] for a, f in L.F.items()}
+class _Asked:
+    """Live3's F from what _told() keeps of it, a function at a time"""
+    def __init__(h, F): h.of = F
+    def __contains__(h, a): return a in h.of
+    def __getitem__(h, a):
+        f = _LF(); f.name = a
+        for x, y in zip(_TOLD, h.of[a]): setattr(f, x, y)
+        return f
+    def get(h, a): return h[a] if a in h.of else None
 def _live3(root, left):
     own, F = once('live3', lambda: _told(Live3(root, left=left)))
-    L = object.__new__(Live3); vars(L).update(own); L.F = {}
-    for a, v in F.items():
-        f = L.F[a] = _LF(); f.name = a
-        for x, y in zip(_TOLD, v): setattr(f, x, y)
-    return L
+    L = object.__new__(Live3); vars(L).update(own); L.rt = root; L.F = _Asked(F); return L
 def _leftover_stores(root, left):
     """i1410c's work with Live3: (stores dropped, copies whose kSkip grew)"""
     L = _live3(root, left); n = drop_stores(dead2(root, L, True)); k = 0

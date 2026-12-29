@@ -1,18 +1,18 @@
 i541e p
 i5808 ca all
-i636 p636
-i637b p636
-i602g p602
+i636 p636 asks
+i637b p636 asks
+i602g p602 asks
 i601 p all
-i600b p600
-i500d p
-i5713 pd5713
-i4103 n
+i600b p600 asks
+i500d p asks
+i5713 pd5713 asks
+i4103 n asks
 i5312 w all
-i506d p
-i570b p636
-i645b p636
-i530b p
+i506d p asks
+i570b p636 asks
+i645b p636 asks
+i530b p cut
 i560 p
 i635 p635
 i531 p
@@ -20,8 +20,8 @@ i3501 l
 i3508b l
 i3505 l
 i2908 j2
-i4101 n
-i1140 r
+i4101 n asks
+i1140 r cut
 i1106b r
 i1172 r
 i1171b r
@@ -41,7 +41,7 @@ i1716 y
 i1717c y
 i1720b y
 i1804 y
-i1730c y
+i1730c y cut
 i1744 y
 i1746 y
 i1750 y
@@ -62,10 +62,10 @@ i2005b z
 i2030 z
 i2302b g
 i2311b g
-i842i q842
-i890 q
+i842i q842 cut
+i890 q cut
 i884 q
-i847 q
+i847 q cut
 i840 q
 i845 q
 i846 q
@@ -79,7 +79,7 @@ i1207d r
 i1113b rn
 i1112 r
 i1107 rn
-i1206 rn
+i1206 rn cut
 i1153b rn
 i1225 rn
 i1100 rn
@@ -91,7 +91,7 @@ i1203 rn
 i1111b rn
 i1161 rn
 i1162 rn
-i1151 rn
+i1151 rn cut
 i1204 rn
 i1174c rn
 i1217 rn
@@ -99,7 +99,7 @@ i1216 rn
 i1215b rn
 i1210 rn
 i1130 rn
-i532b p636
+i532b p636 cut
 i2000 z2031
 i1760 y1760
 i2002b z2031
@@ -122,11 +122,11 @@ i1403 w
 i1426 w
 i935 q
 i1790r y
-i5402e cb
+i5402e cb cut
 i5432 cb
 i5403 cb
 i5430c cb
-i5406 cb
+i5406 cb cut
 i5407b cb
 i5408 cb
 i5410b cb
@@ -134,7 +134,7 @@ i5415 cb
 i5418 cb
 i5504 cc
 i5506b cc
-i5508 cc
+i5508 cc cut
 i5511b cc
 i5513 cc
 i5422 cb
@@ -147,7 +147,7 @@ i5435 cb
 i5322 ca
 i5323 ca
 i5325 ca
-i5446 cb
+i5446 cb cut
 i5447 cb
 i5448 cb
 i5445b cb
@@ -164,20 +164,20 @@ i5326 ca
 i5315 ca
 i5336 ca
 i5346 ca
-i5356b ca
+i5356b ca asks
 i5359 ca
 i5311v ca
 i5601 mo2
 i5600 mo
 i1250m rn
 i1251 rn
-i5529 cc
+i5529 cc cut
 i5530 cc
 i5531 cc
 i1141p rn
 i1255 rn
 i5475b cb
-i5426n cb
+i5426n cb cut
 i5357 ca
 i5358 ca
 i5809 ca
@@ -186,7 +186,7 @@ i5369 ca
 i5375 ca
 i5376 ca
 i5536c cc
-i808b q808
+i808b q808 cut
 i5800 ca
 i5397 ca
 i5815 ca
@@ -194,7 +194,7 @@ i5805 ca
 i5399 ca
 i5483b q5483
 i5710 pd
-i5546 cc
+i5546 cc cut
 i5484 q5483
 i5485 q5483
 i5487 q5487
@@ -218,7 +218,7 @@ i5559 cc23
 i5560 cc23
 i5561 cc23
 i5562 cc23
-i5564 cc23
+i5564 cc23 cut
 i5565 cc23
 i5566 cc23
 i5563 cc23

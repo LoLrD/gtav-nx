@@ -176,7 +176,7 @@ def i1140_card_set_is_rare(root):
     """A store's card found set: __builtin_expect says 10 % (GCC's number for a plain expect), and GCC keeps registers for the asm's x16 / x17 and lays the
     code out for that. A card is set by the renderer's reads and cleared by the first store after them: rare by construction: one in a thousand. A hint only."""
     n = 0
-    for q in [PCH(root)] + sorted(glob.glob(root + '/app/src/cpu/*.h')):
+    for q in [PCH(root)]:
         s = rd(q); t, c = re.subn(r'__builtin_expect\(\*\(volatile const (u8|uint8_t)\*\)card != 0, 0\)', r'__builtin_expect_with_probability(*(volatile const \1*)card != 0, 0, 0.999)', s)
         if c: wr(q, t); n += c
     print('i1140_card_set_is_rare: %d places' % n)

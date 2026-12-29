@@ -144,7 +144,7 @@ def edit(s, eds):
     out.append(s[p:]); return ''.join(out)
 import re
 if (TOOLS_ := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) not in sys.path: sys.path.append(TOOLS_)
-from file_pool import once
+from batch9_tables import here, once
 from source_facts import fact
 from line_reader import _MEN, _XFER, _LHS, _VST, _CMP, _CALL, _ANYCTX, _RO, _OUT, FULL, Eff, effect   # what a statement reads and writes (one reader for all rules)
 import re, os, glob, collections
@@ -226,7 +226,9 @@ SUM = {}
 _TINY_SEEN = frozenset(('REX_FUNC_PROLOGUE',))
 def summaries(root):
     """SUM[kind, name] = context fields that call may read or write; missing: everything"""
-    SUM.clear()
+    global SUM; SUM = here(__name__ + ' summaries', lambda: _summaries(root))
+def _summaries(root):
+    SUM = {}
     for a, v in native_touch(root).items():
         if v is not None: SUM['n', a] = frozenset(v)
     p = root + '/app/generated/hot/rex_tiny.h'
@@ -237,6 +239,7 @@ def summaries(root):
             if re.search(r'\bctx\b(?!\.)', b) or 'REX_CALL' in b or 'REX_LR' in b: continue
             if hides_context(b, macro_table(root), set(_TINY_SEEN)): continue
             SUM['t', m.group(1)] = SUM['t', '__imp__' + m.group(1)] = frozenset(r)
+    return SUM
 import collections
 class Hdr:
     """one header: its f_ functions, the formal references of each, guest registers as bits"""
@@ -840,7 +843,7 @@ def inline_small(root, name, limit, least, share, members=False, loops=False, re
     sites = collections.Counter(m.group('x') for p in EVERY(root) for m in RCALL.finditer(rd(p))) if few else {}
     for p in HOT(root):
         s = rd(p); me = p[-10:-2]
-        if not any('sub_%s(ctx, base)' % x in s for x in set(re.findall(r'(?<![\w])(?:__imp__)?sub_([0-9A-F]{8})\(ctx, base\)', s)) & set(small)): continue
+        if not any(x in small and 'sub_%s(ctx, base)' % x in s for x in set(re.findall(r'(?<![\w])(?:__imp__)?sub_([0-9A-F]{8})\(ctx, base\)', s))): continue
         h = Hdr(s); touch(h); freqs(h); size = sum(1 for f in h.F for q in f.nodes if q.k in 'SCWJR'); room = max(limit, size * share)
         cand = []; IL = in_loops(h) if inloop else {}
         for f in h.F:

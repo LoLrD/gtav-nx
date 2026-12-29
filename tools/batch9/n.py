@@ -5,7 +5,7 @@ def wr(p, t): open(p, 'w', encoding='utf-8', newline='').write(t)
 def idea(f): IDEAS[f.__name__] = f; return f
 import os, collections
 if (TOOLS_ := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) not in sys.path: sys.path.append(TOOLS_)
-from file_pool import once
+from batch9_tables import once
 _VREG = re.compile(r'\bv(\d+)\b'); _VI = {}
 def _vrw(i, more):
     """(volatile vectors read, written) by one guest instruction, as bit masks; more: vectors its C++ reads besides"""
@@ -22,11 +22,36 @@ def _vrw(i, more):
     return rd_, w
 class VecInfo: pass
 def vec_info(root):
+    """what the rules ask of _vec_info(), by function. args, answers: vectors that some function reads on entry, that some caller reads behind a call through a pointer; tree: {function: those read behind a call of it or of
+    a function it is called by}; heard: {function: those its whole tree reads on entry}, without the functions that reach a pointer or an unknown one; natives: what a native of a matrix product has to leave (4101)"""
+    if root not in _VI: V = _VI[root] = VecInfo(); vars(V).update(once('vec_info', lambda: _vec_told(root), True))
+    return _VI[root]
+def _vec_told(root):
+    V = _vec_info(root); return {'args': V.args, 'answers': V.answers, 'tree': V.tree, 'heard': _heard(V), 'natives': _natives_leave(root, V)}
+def _heard(V):
+    up = collections.defaultdict(list); H = {}
+    for f, (go, ptr) in V.G.items():
+        H[f] = None if ptr else V.entry.get(f, 0)
+        for g in go: up[g].append(f)
+    W = list(H)
+    while W:
+        g = W.pop(); v = H[g]
+        for f in up[g]:
+            x = None if v is None or H[f] is None else H[f] | v
+            if x != H[f]: H[f] = x; W.append(f)
+    return {f: v for f, v in H.items() if v is not None}
+def _natives_leave(root, V):
+    p = root + '/app/src/cpu/hot/banjo_hand_natives.h'
+    if not os.path.isfile(p): return None
+    s = rd(p)
+    nats = {m.group(1) for m in re.finditer(r'\nnamespace n_([0-9A-F]{8}) \{(.*?)\n\}  // namespace n_', s.replace('\r', ''), re.S) if re.search(r'PutV\(|MatMul\(|ctx\.v\d', m.group(2))}
+    un = 0x3FFF & ~V.answers
+    for f, g, o in V.kept:
+        if o & un and callees(V, g) & nats: un &= ~o
+    return un
+def _vec_info(root):
     """entry: {function: volatile vectors its text reads before it writes them}; kept: [(function, callee or None for a pointer, vectors read behind that call without a write since)];
     G: {function: (its direct callees and tail jumps, whether it calls or jumps through a pointer)}"""
-    if root not in _VI: V = _VI[root] = VecInfo(); vars(V).update(once('vec_info', lambda: vars(_vec_info(root))))
-    return _VI[root]
-def _vec_info(root):
     ps = sorted(glob.glob(root + '/app/generated/renut_recomp.*.cpp'))
     V = VecInfo(); V.entry = {}; V.kept = []; V.G = {}; V.keep = {}; V.reach = {}
     HD = re.compile(r'(?:DEFINE_REX_FUNC\((?:sub_)?|static inline void inl_sub_)([0-9A-F]{8})'); T_ = {}; STUB = set()
@@ -118,7 +143,7 @@ def callees(V, g):
 def vec_file(V, s):
     """(vectors nobody reads on entry nor behind a call, vectors nobody reads behind a call) for one copy's file"""
     o = 0
-    for f in set(re.findall(r'\bf?_?sub_([0-9A-F]{8})\b', s)) & set(V.tree): o |= V.tree[f]
+    for f in set(re.findall(r'\bf?_?sub_([0-9A-F]{8})\b', s)): o |= V.tree.get(f, 0)
     return 0x3FFF & ~V.args & ~V.answers & ~o, 0x3FFF & ~V.answers & ~o
 _VTO = re.compile(r'\b(?:f_sub_|sub_|n_)([0-9A-F]{8})\)?(?:::Native)?\(ctx\b|(REX_CALL_INDIRECT|__imp__|\w+\(ctx, base\))|\b(return);|(if \(s\.\w+\(\)\) return;)')
 _KSK = re.compile(r'(RegSkip kSkip = \{)0x(\w+?)u, 0x(\w+?)u, \{0x(\w+?)ull, 0x(\w+?)ull\}, 0x(\w+?)u, (true|false), (true|false)(\})')
@@ -159,24 +184,20 @@ def i4103_vectors_nobody_reads_not_handed_over(root):
                 if q.group(3):
                     if DR & b: C['return'] += 1; return ''
                 elif q.group(1) and DR & b:
-                    r = callees(V, q.group(1))
-                    if r is not None and not any(V.entry.get(x, 0) & b for x in r): C['callee'] += 1; return ''
+                    r = V.heard.get(q.group(1))
+                    if r is not None and not r & b: C['callee'] += 1; return ''
                 return m.group(0)
             t = pat.sub(sub, l)
             if t != l: L[k] = t; c += 1
         t = skip_more('\n'.join(L), ['v%d' % i for i in range(14) if DR >> i & 1])
         if c or t != s: wr(p, t); nf += 1
-    print('i4103_vectors_nobody_reads_not_handed_over: %s in %d files; arguments %s, answers %s, %d functions keep some' % (dict(C), nf, rn_(V.args), rn_(V.answers), len(V.tree)))
+    print('i4103_vectors_nobody_reads_not_handed_over: %s in %d files; arguments %s, answers %s' % (dict(C), nf, rn_(V.args), rn_(V.answers)))
 def rn_(m): return ' '.join('v%d' % i for i in range(14) if m >> i & 1) or '-'
 def i4101_natives_leave_read_vectors_only(root):
     """A native of a matrix product leaves the fourteen vector registers of the original in the context: the last product's temporaries, dot products made for them alone and
     seven stp q, q. By the proof of 4103 (the program's whole guest text: no caller reads another vector than an answer in v1 behind a call without having written it) the others
     are neither made nor stored in the form that runs. Writes app/generated/native_vec_read.h, which cpu/hot/banjo_hand_natives.h asks for (kVecRead)."""
-    V = vec_info(root); s = rd(root + '/app/src/cpu/hot/banjo_hand_natives.h')
-    nats = {m.group(1) for m in re.finditer(r'\nnamespace n_([0-9A-F]{8}) \{(.*?)\n\}  // namespace n_', s.replace('\r', ''), re.S) if re.search(r'PutV\(|MatMul\(|ctx\.v\d', m.group(2))}
-    un = 0x3FFF & ~V.answers
-    for f, g, o in V.kept:
-        if o & un and callees(V, g) & nats: un &= ~o
+    un = vec_info(root).natives
     wr(root + '/app/generated/native_vec_read.h', '// GENERATED by tools/codegen_batch9.py (port 1291, idea 4101): bit v set = something in the program reads vector register v behind a call\n'
        '// (every path of its guest text); a hand native leaves no other (cpu/hot/banjo_hand_natives.h, kVecRead).\n#pragma once\n#define RENUT_NATIVE_VEC_READ 0x%08Xu\n' % (0xFFFFFFFF & ~un))
     print('i4101_natives_leave_read_vectors_only: 1 places; mask %08X' % (0xFFFFFFFF & ~un))

@@ -1,5 +1,6 @@
 """tools/codegen_batch9.py: rules of agent CA (calls), 27 December 2026: i5311v, i5315, i5322, i5323, i5325, i5326, i5336, i5342, i5346, i5356b, i5357, i5358, i5359, i5369, i5371, i5375, i5376, i5378, i5397, i5399, i5800, i5805, i5809, i5808, i5812_code_of_the_calls_made_once, i5815, i5816. Which of them run: order.txt. HOT, EVERY and IMAGE_PATH come from the runner."""
 import collections, glob, os, re, sys
+from batch9_tables import once
 from source_facts import fact
 rd = lambda p: open(p, encoding='utf-8', newline='').read()
 def wr(p, t): open(p, 'w', encoding='utf-8', newline='').write(t)
@@ -685,7 +686,8 @@ def _later(root, name, rare=None):
             L[i] = c + e
         if ch: wr(p, '\n'.join(L))
     print('%s: %d places in %d copies' % (name, n, len(C)))
-def _sampled(root):
+def _sampled(root): return once('samples', lambda: _samples(root))
+def _samples(root):
     """{function: the samples the tree's own lists give it} ('N console samples', '(N samples'); None where the tree brings no such list"""
     S = {}; seen = False; raw = root if os.path.exists(root + '/app/src/cpu/hot/localized_bulk.txt') else os.environ.get('W_RAW', root)
     for x in ('localized_bulk', 'localized', 'hand'):
@@ -1220,9 +1222,18 @@ def _names_of_their_own(body, mem, taken):
             if z is None: return None
             R[y] = z
 def _busy_calls_in(root, name, limit, room, own):
+    """the callers' new texts are made once for all processes: a caller's hangs on its callees' new ones"""
+    D = once('busy calls', lambda: _busy_callers(root, limit, room, own)); n = made = copies = 0
+    if D is None: print('%s: 0 places (no app/busy_calls.txt)' % name); return
+    for p in HOT(root):
+        q = D.get(p[-10:-2])
+        if q: wr(p, q[0]); n += q[1]; made += q[2]; copies += 1
+    print('%s: %d places, %d bodies in %d copies' % (name, n, made, copies))
+def _busy_callers(root, limit, room, own):
+    """{caller: (its text with the busy callees built in, calls, bodies)}; None without the list"""
     Q = _busy_calls(root)
-    if not Q: print('%s: 0 places (no app/busy_calls.txt)' % name); return
-    P = _ns('P'); path = {p[-10:-2]: p for p in (P.get('EVERY') or P['HOT'])(root)}; hot = {p[-10:-2] for p in HOT(root)}; runs = {(c, x): v for c, x, v in Q}; every = collections.defaultdict(set)
+    if not Q: return None
+    P = _ns('P'); path = {p[-10:-2]: p for p in (P.get('EVERY') or P['HOT'])(root)}; runs = {(c, x): v for c, x, v in Q}; every = collections.defaultdict(set)
     for c, x, _ in Q: every[c].add(x)
     def leads(a, b):
         seen = {a}; w = [a]
@@ -1231,7 +1242,7 @@ def _busy_calls_in(root, name, limit, room, own):
                 if z == b: return True
                 if z not in seen: seen.add(z); w.append(z)
         return False
-    down = {c: {x for x in v if not leads(x, c)} for c, v in every.items()}; order = []; seen = set(); known = {}; back = {}; n = made = copies = 0
+    down = {c: {x for x in v if not leads(x, c)} for c, v in every.items()}; order = []; seen = set(); known = {}; D = {}
     def post(c):
         if c in seen: return
         seen.add(c)
@@ -1261,7 +1272,7 @@ def _busy_calls_in(root, name, limit, room, own):
             sites.sort(key=lambda q: -q[0])
             for q in sites[:3]:
                 if small[x][2] <= left: left -= small[x][2]; take.append(q)
-        ed = []; defs = []; ext = []; memb = {}; G = _inline_calls(s) if take else {}
+        ed = []; defs = []; ext = []; memb = {}; G = _inline_calls(s) if take else {}; n = made = 0
         for x in sorted({q[1] for q in take}):
             body, decl, _, ex, mem = small[x]; mine = [q for q in take if q[1] == x]
             taken = lambda y, d: y in memb and memb[y] != d or y in h.by and (d is None or bare(s[slice(*P['def_span'](s, h.by[y]))]) != d[1]) or any('sub_' + q[1] == y for q in take)
@@ -1278,19 +1289,16 @@ def _busy_calls_in(root, name, limit, room, own):
             regs = [r for r in decl if all(r in q[3] for q in mine)]; regs.sort(key=lambda r: ('fprvcx'.find(r[0]), int(re.sub(r'\D', '', r) or 0)))
             b = bare(P['CDECL'].sub(lambda m: ('\t' + m.group(3).strip() + '\n' if m.group(3) else '') if m.group(2) in regs else m.group(), body)); memb.update({y: d for y, d in mem.items() if y not in h.by})
             defs.append('template <class S>\n[[gnu::always_inline]] static inline void f_sub_%s(PPCContext& __restrict REX_CTX_NAME, uint8_t* base, [[maybe_unused]] S& s%s)' % (x, ''.join(', %s& l_%s' % (decl[r], r) for r in regs)) + ' {\n' + b.rstrip() + '\n}\n\n')
-            ext += ex; made += c in hot
+            ext += ex; made += 1
             for _, _, m, _, _ in mine:
                 ld = ''.join(t for t in re.findall(r' l_\w+ = ctx\.\w+;| REX_STACK_RANGE\(l_r1\);', m.group('ld')) if not (t.startswith(' l_') and re.match(r' l_(\w+)', t).group(1) in regs) and not (t.startswith(' REX') and 'r1' in regs))
-                ed.append((m.start(), m.end(), '{ if (s.Open()) return; %s%sf_sub_%s(ctx, base, s%s);%s if (s.Stopped()) return; }' % (m.group('st'), m.group('fl') or '', x, ''.join(', l_' + r for r in regs), ld))); n += c in hot
+                ed.append((m.start(), m.end(), '{ if (s.Open()) return; %s%sf_sub_%s(ctx, base, s%s);%s if (s.Stopped()) return; }' % (m.group('st'), m.group('fl') or '', x, ''.join(', l_' + r for r in regs), ld))); n += 1
         if not ed: continue
         at = s.index('\nnamespace banjo::hot::n_'); at2 = min(P['def_span'](s, f)[0] for f in h.F); new = [t for t in dict.fromkeys(ext) if t not in s]
         if new: ed.append((at + 1, at + 1, '\n'.join(new) + '\n'))
         ed.append((at2, at2, '\n' + ''.join(d[0] + '\n' for d in memb.values()) + ''.join(d[1] + '\n\n' for d in memb.values()) + ''.join(defs)))
-        if c in hot: copies += 1
-        else: back[path[c]] = s      # (another process's copy: made here as well, for a caller of this process that builds it in; that process makes the same text)
-        wr(path[c], P['edit'](s, sorted(ed))); known.pop(c, None)
-    for q, s in back.items(): wr(q, s)
-    print('%s: %d places, %d bodies in %d copies' % (name, n, made, copies))
+        D[c] = P['edit'](s, sorted(ed)), n, made; wr(path[c], D[c][0]); known.pop(c, None)
+    return D
 def i5808_busy_calls_built_in(root, limit=700, room=1500):
     """541e builds small callees in by the estimate the text gives of how often a call runs. The calls the port's own counts name as busy (app/busy_calls.txt) are built in as well, up to `limit` statements a
     callee and `room` a caller, the busiest first; the callee may loop, hold a native's call and call members (P's i541k). Bottom up, so that a chain of calls grows together; a callee that comes back to its caller by
