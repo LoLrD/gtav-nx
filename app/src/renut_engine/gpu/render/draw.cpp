@@ -32413,15 +32413,13 @@ REXCVAR_DEFINE_BOOL(gtav_renut_skip_depth_restore, true, "GTAV/Renut",
                     "come back for the rest of the run and the log says who read it. Same pixels. false: drawn");
 REXCVAR_DEFINE_BOOL(gtav_renut_skip_empty_light_tiles, true, "GTAV/Renut",
                     "GTA V lights the screen with eight passes over the same 80x45 tiles, and each vertex shader keeps "
-                    "only its own class of tile. The tile classes are made here with every tile on the per-pixel shadow "
-                    "path (tools/gtav_tile_penumbra_all.py, tools/gtav_tile_sky_all.py), so the other classes hold no "
-                    "tile: their passes are not drawn. Same pixels. false: drawn, every tile dropped by the vertex shader");
+                    "only its own class of tile. Here the fullest pass draws the tiles of every class and smooths the "
+                    "shadow only on those with its edge (tools/gtav_light_tiles_one_pass.py): the other passes are not "
+                    "drawn. Same pixels. false: drawn too, over the same tiles");
 
 namespace {
 constexpr u32 kFullScreenVertices = 3;
 constexpr u32 kLightTileVertices = 80 * 45 * 3;
-constexpr float kLightTilePenumbraMin = 0.0625f;
-constexpr float kLightTileShadowMin = 64.0f;
 constexpr uint64_t kPsLightTileClasses = 0xD258EBE32001470Cull;
 
 uint64_t g_light_tile_classes_frame = ~0ull;
@@ -32437,39 +32435,16 @@ struct LeftOutDraws {
   if (now < next)
     return;
   next = now + std::chrono::seconds(10);
-  RGPU_INFO("[gtav] left out so far: {} empty light tile passes (gtav_renut_skip_empty_light_tiles), {} depth restores, "
+  RGPU_INFO("[gtav] left out so far: {} light tile passes (gtav_renut_skip_empty_light_tiles), {} depth restores, "
             "{} read after all (gtav_renut_skip_depth_restore)", g_left_out.light_tiles, g_left_out.depth_restores,
             g_restores_read);
 }
 
-float ShaderLiteralW(const ShaderRecord &r, u32 reg) {
-  for (u32 i = 0; r.entry && i < r.entry->literalCount; ++i) {
-    const ShaderLiteral &l = g_activeShaderLiterals[r.entry->literalOffset + i];
-    if (l.reg == reg)
-      return std::bit_cast<float>(l.value[3]);
-  }
-  return std::numeric_limits<float>::infinity();
-}
-
-bool LightTileClassEmpty(const ShaderRecord &vs, const FloatConstants &constants) {
-  constexpr u32 kShadowLimitRegister = 244, kSpecularLimitRegister = 251;
-  switch (vs.hash) {
-  case 0x9D95AFE4876F2BE0ull:
-  case 0x7D6BD6B042813091ull:
-  case 0x383EE75A1F46908Bull:
-  case 0x18F44A3BF66CD106ull:
-    return true;
-  case 0x7D3F00F238DD2FF5ull:
-  case 0x84F8C01D21FEE8F2ull:
-    return ShaderLiteralW(vs, kSpecularLimitRegister) < kLightTilePenumbraMin;
-  case 0xE43FC991314379AEull: {
-    u32 word;
-    std::memcpy(&word, constants.Register(kShadowLimitRegister), sizeof(word));
-    return std::bit_cast<float>(__builtin_bswap32(word)) <= kLightTileShadowMin;
-  }
-  default:
-    return false;
-  }
+bool IsOtherLightTilePass(uint64_t vs_hash) {
+  constexpr uint64_t kShaders[] = {0x9D95AFE4876F2BE0ull, 0x7D6BD6B042813091ull, 0x383EE75A1F46908Bull, 0x18F44A3BF66CD106ull,
+                                   0x40C19B543F1DB780ull, 0x7D3F00F238DD2FF5ull, 0x84F8C01D21FEE8F2ull, 0xB8EA1E8236A1C4E7ull,
+                                   0xE43FC991314379AEull};
+  return std::find(std::begin(kShaders), std::end(kShaders), vs_hash) != std::end(kShaders);
 }
 
 bool IsDepthRestorePs(uint64_t hash) {
@@ -32500,7 +32475,7 @@ bool LeaveOutDepthRestoreLocked(const GuestDevice &device) {
   return true;
 }
 
-bool LeaveOutRectDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
+bool LeaveOutRectDrawLocked(const u8 *device_state, const DrawCall &call) {
   if (call.primitive != kRectangleList || call.indexed || native::g_occlusion_query_open)
     return false;
   const GuestDevice device(device_state);
@@ -32516,7 +32491,7 @@ bool LeaveOutRectDrawLocked(const u8 *device_state, const DrawCall &call, const 
       !REXCVAR_GET(gtav_renut_skip_empty_light_tiles) || !REXCVAR_GET(gtav_renut_resolve_vertex_fetch))
     return false;
   const ShaderRecord *vs = FindShaderLocked(device.U32(d3d::kDeviceOffsetVertexShader), RecordKind::VertexShader);
-  if (!vs || !LightTileClassEmpty(*vs, DrawFloatConstants(device_state, replay, false)))
+  if (!vs || !IsOtherLightTilePass(vs->hash))
     return false;
   ++g_left_out.light_tiles;
   LeftOutReport();
@@ -35271,7 +35246,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   if ((call.own_declaration | g_last_own_declaration) != 0) [[unlikely]]
     NoteOwnDeclaration(call.own_declaration, g_last_own_declaration, kFieldDecl, g_chain_hint.fields,
                        g_chain_hint.packet_key);
-  if (call.primitive == kRectangleList && LeaveOutRectDrawLocked(device_state, call, replay)) [[unlikely]]
+  if (call.primitive == kRectangleList && LeaveOutRectDrawLocked(device_state, call)) [[unlikely]]
     return true;
   const MadeGeometry *made = nullptr;
 #if defined(PLUME_DEKO3D)

@@ -298,18 +298,9 @@ function(renut_xenos_shader_cache TARGET)
         set(early_alpha_env ${CMAKE_COMMAND} -E env "BANJO_HLSL_OVERRIDE=${early_alpha_dir}")
         set(early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/renut_early_alpha.py"
                                 "${CMAKE_SOURCE_DIR}/../tools/early_alpha.py")
-        option(GTAV_RENUT_TILE_PENUMBRA_ALL "GTA V: every non-sky lighting tile on the per-pixel shadow path (tools/gtav_tile_penumbra_all.py)" ON)
-        if(GTAV_RENUT_TILE_PENUMBRA_ALL)
-            list(APPEND early_alpha_commands
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_tile_penumbra_all.py" "${early_alpha_dir}")
-            list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_tile_penumbra_all.py")
-        endif()
-        option(GTAV_RENUT_TILE_SKY_ALL "GTA V: no lighting tile taken for sky by its four depth samples (tools/gtav_tile_sky_all.py)" ON)
-        if(GTAV_RENUT_TILE_SKY_ALL)
-            list(APPEND early_alpha_commands
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_tile_sky_all.py" "${early_alpha_dir}")
-            list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_tile_sky_all.py")
-        endif()
+        list(APPEND early_alpha_commands
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_light_tiles_one_pass.py" "${early_alpha_dir}")
+        list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_light_tiles_one_pass.py")
         list(APPEND early_alpha_commands
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_checker_pos.py" "${early_alpha_dir}")
         list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_checker_pos.py")
