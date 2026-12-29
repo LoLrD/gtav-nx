@@ -46,7 +46,7 @@ plume::RenderFormat SurfaceColorFormat(const d3d::SurfaceDesc &desc);
 
 bool Fixed16IntegerTarget(u32 color_info);
 
-uint32_t WaterReflectionSamples(const d3d::SurfaceDesc &desc);
+uint32_t ReflectionSamples(const d3d::SurfaceDesc &desc);
 bool SunCascadesUnorm24(const d3d::SurfaceDesc &desc);
 
 // The anisotropy linear minification gets at least (1 = the game's own).

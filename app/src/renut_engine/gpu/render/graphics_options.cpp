@@ -184,6 +184,11 @@ REXCVAR_DEFINE_INT32(gtav_renut_water_reflection_samples, 4, "GTAV/Renut",
                      "Samples a pixel of the picture reflected in water: 4 as the game draws it, 2, or 1 as msaa_level 1 "
                      "leaves it (thin trunks and poles break up and flicker when the camera turns). Applied at once")
     .range(1, 4);
+REXCVAR_DEFINE_INT32(gtav_renut_reflection_map_samples, 1, "GTAV/Renut",
+                     "Samples a pixel of the six 128x128 views the reflection map is made of: 1 as msaa_level leaves them, 2 "
+                     "as the game draws them, or 4. With few a thin roof edge in front of the low sun comes and goes, and the "
+                     "light it leaves on the ground jumps as the camera moves. Applied at once")
+    .range(1, 4);
 
 // Port 598 (BigTheftNX-4 beta 2, its LU1, U51; console-proven there: the measured luminance 1.0-7.0 at 540/648 lines
 // where it was 0): see SurfaceRenderScale.
@@ -305,6 +310,7 @@ struct Latched {
   bool water_reflection_1x = true;
   bool ui_people_1x = true;
   uint32_t water_reflection_samples = 4;
+  uint32_t reflection_map_samples = 1;
 };
 Latched g_latched;
 
@@ -324,6 +330,14 @@ bool IsWaterReflection(const d3d::SurfaceDesc &desc) {
   const u32 base = u32(desc.ColorInfo) & 0xFFF;
   return ((u32(desc.SurfaceInfo) >> 16) & 3) == 2 && d3d::SurfaceWidth(desc.Size) == 320 &&
          d3d::SurfaceHeight(desc.Size) == 180 && base != kWaterFogEdramBase && base != kWaterFogDepthEdramBase;
+}
+
+constexpr u32 kReflectionViewEdramBase = 0, kReflectionViewDepthEdramBase = 0x20;
+
+bool IsReflectionView(const d3d::SurfaceDesc &desc) {
+  const u32 base = u32(desc.ColorInfo) & 0xFFF;
+  return ((u32(desc.SurfaceInfo) >> 16) & 3) == 1 && d3d::SurfaceWidth(desc.Size) == 128 && d3d::SurfaceHeight(desc.Size) == 128 &&
+         base == (d3d::IsDepthFormat(desc.Format) ? kReflectionViewDepthEdramBase : kReflectionViewEdramBase);
 }
 
 // Port 1439 (host code round, 2026-12-27): SurfaceRenderScale's own keys, all read at start only: together at its first call
@@ -397,6 +411,7 @@ bool LatchGraphicsOptionsLocked() {
   g_latched.water_reflection_1x = REXCVAR_GET(gtav_renut_water_reflection_1x);
   g_latched.ui_people_1x = REXCVAR_GET(gtav_renut_ui_people_1x);
   g_latched.water_reflection_samples = uint32_t(REXCVAR_GET(gtav_renut_water_reflection_samples));
+  g_latched.reflection_map_samples = uint32_t(REXCVAR_GET(gtav_renut_reflection_map_samples));
   if (latched_once && before.offscreen_scale != g_latched.offscreen_scale)
     RGPU_INFO("[pes13] pes13_offscreen_scale {} from this frame (the targets made again)", g_latched.offscreen_scale);
   const bool changed = latched_once &&
@@ -404,6 +419,7 @@ bool LatchGraphicsOptionsLocked() {
                         before.water_reflection_1x != g_latched.water_reflection_1x ||
                         before.ui_people_1x != g_latched.ui_people_1x ||
                         before.water_reflection_samples != g_latched.water_reflection_samples ||
+                        before.reflection_map_samples != g_latched.reflection_map_samples ||
                         before.shadow_follows_resolution != g_latched.shadow_follows_resolution ||
                         !(before.shadow_scale == g_latched.shadow_scale) ||
                         before.full_ambient_occlusion != g_latched.full_ambient_occlusion ||
@@ -413,8 +429,10 @@ bool LatchGraphicsOptionsLocked() {
   return changed;
 }
 
-uint32_t WaterReflectionSamples(const d3d::SurfaceDesc &desc) {
-  return IsWaterReflection(desc) ? g_latched.water_reflection_samples : 0;
+uint32_t ReflectionSamples(const d3d::SurfaceDesc &desc) {
+  if (IsWaterReflection(desc))
+    return g_latched.water_reflection_samples;
+  return g_latched.reflection_map_samples > 1 && IsReflectionView(desc) ? g_latched.reflection_map_samples : 0;
 }
 
 bool SunCascadesUnorm24(const d3d::SurfaceDesc &desc) {

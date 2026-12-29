@@ -379,7 +379,7 @@ constexpr uint32_t &g_msaa_latched = g_pass_state.msaa_latched;
 
 static uint32_t MostSamplesLocked(uint32_t asked);
 uint32_t MostSamples(const d3d::SurfaceDesc &desc) {
-  if (const uint32_t own = WaterReflectionSamples(desc))
+  if (const uint32_t own = ReflectionSamples(desc))
     return own;
   return g_msaa_latched ? g_msaa_latched : MostSamplesLocked(banjo::renut_gpu::MsaaLevel());
 }
@@ -771,8 +771,8 @@ static uint32_t MostSamplesLocked(uint32_t asked) {
   // katamari-nx (2026-11-02, msaa_level, the player's setting): the same for every target the game makes with MSAA.
   // 4 is the game's own (nothing changes); 1 and 2 lower a count. Port 1974: 8 raises it, but not one lowered above.
   {
-    const uint32_t level = MostSamples(desc);
-    const uint32_t made = ::renut::gpu::TargetSamples(uint32_t(surface.samples), lowered ? std::min(level, 4u) : level);
+    const uint32_t level = MostSamples(desc), own = ReflectionSamples(desc);
+    const uint32_t made = own ? own : ::renut::gpu::TargetSamples(uint32_t(surface.samples), lowered ? std::min(level, 4u) : level);
     surface.samples = made == 8   ? plume::RenderSampleCount::COUNT_8
                       : made == 4 ? plume::RenderSampleCount::COUNT_4
                       : made == 2 ? plume::RenderSampleCount::COUNT_2
