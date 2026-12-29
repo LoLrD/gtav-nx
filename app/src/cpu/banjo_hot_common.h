@@ -314,6 +314,19 @@ void MemoRegister(MemoSite* site, uint32_t addr);
 #define REX_ADDR_D(r, d) REX_RAW_ADDR((u32)(r) + (u32)(d))
 #endif
 
+#if defined(REX_BULK_FILL) && !defined(__SWITCH__)
+#undef REX_BULK_FILL
+#define REX_BULK_FILL(ea, bytes, pattern)                                                                          \
+  do {                                                                                                             \
+    const u32 rex_be_ = (u32)(ea);                                                                                 \
+    const uint64_t rex_bp_ = (pattern), rex_bb_ = (bytes);                                                         \
+    if (!s.Note(rex_be_, (u32)rex_bb_)) break;                                                                     \
+    for (uint64_t rex_bi_ = 0; rex_bi_ < rex_bb_; ++rex_bi_)                                                       \
+      REX_RAW_ADDR(rex_be_)[rex_bi_] = uint8_t(rex_bp_ >> (8 * (rex_bi_ & 7)));                                    \
+    for (uint64_t rex_bg_ = rex_be_ >> 12; rex_bg_ <= (rex_be_ + rex_bb_ - 1) >> 12; ++rex_bg_) REX_CARD(rex_bg_ << 12); \
+  } while (0)
+#endif
+
 // The stores of the copies (tools/localize_native.py renames REX_STORE_* to these): recorded, then made.
 #define BANJO_HOT_STORE_U8(x, y) (s.Note((u32)(x), 1) ? (void)(REX_STORE_U8(x, y)) : (void)0)
 #define BANJO_HOT_STORE_U16(x, y) (s.Note((u32)(x), 2) ? (void)(REX_STORE_U16(x, y)) : (void)0)
