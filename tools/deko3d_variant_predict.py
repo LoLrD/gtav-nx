@@ -26,6 +26,7 @@ only; every full record of the regen list has one), so each predicted record bri
     python tools/deko3d_variant_cache.py --list LIST --predicted predicted.txt ...   (compiled on the PC)"""
 import argparse
 import collections
+import functools
 import os
 import re
 import sys
@@ -44,6 +45,7 @@ NO_CLIP = 929
 DISSOLVE, UNDISSOLVED, DISSOLVES = 915, 0x20, (16, 17, 18, 22, 25, 29, 30)
 MULTISAMPLED = re.compile(r'cube_|paraboloid_|waterreflection_')
 NO_MASKS = {DISSOLVE: UNDISSOLVED, 916: 0x200}
+MOVES = re.compile(r'(imposter)?deferred|draw|lightweight|unlit_')
 SLOT_BITS = (926, 934, 935, 936)  # bit r of each: slot r (bit 31 of 926 and of 934-936 is the draw's)
 
 
@@ -155,6 +157,21 @@ def multisampled_twins(pipelines, predicted, passes):
         if key not in known:
             out[key] = max(out.get(key, 0.0), score)
     return [((vs, ps), dict(items), score) for (vs, ps, items), score in out.items()]
+
+
+def motion_twins(pipelines, predicted, passes, constants):
+    scene = {(vs, ps) for _, technique, vs, ps in passes if MOVES.match(technique) and ps != ZERO}
+    known = {(vs, tuple(sorted(spec.items()))) for (vs, ps), spec in pipelines if ps == ZERO}
+    known |= {(vs, tuple(sorted(spec.items()))) for (vs, ps), spec, _ in predicted if ps == ZERO}
+    out = {}
+    for hashes, spec, score in [(hashes, spec, 1.0) for hashes, spec in pipelines] + predicted:
+        if hashes not in scene or spec.get(dvc.FLAG_GS) or not spec.get(dvc.FLAG_DEPTH_WRITES):
+            continue
+        read = constants(hashes[0])
+        key = (hashes[0], tuple(sorted((k, v) for k, v in spec.items() if k < 0 or k in read)))
+        if key not in known:
+            out[key] = max(out.get(key, 0.0), score)
+    return [((vs, ZERO), dict(items), score) for (vs, items), score in out.items()]
 
 
 class Predictor:
@@ -677,6 +694,9 @@ def main():
         pred += extra
     extra = multisampled_twins(pipes, pred, passes)
     print(f'deko3d_variant_predict: {len(extra)} pipelines as a multisampled target draws them')
+    pred += extra
+    extra = motion_twins(pipes, pred, passes, functools.cache(lambda vs: p.declared('vs', vs)))
+    print(f'deko3d_variant_predict: {len(extra)} pipelines as things that move are drawn for their motion')
     pred += extra
     with open(a.out, 'w', encoding='utf-8', newline='\n') as f:
         for (vs, ps), spec, sc in pred:
