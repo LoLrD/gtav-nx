@@ -6419,11 +6419,13 @@ REXCVAR_DEFINE_BOOL(gtav_renut_alpha_to_mask_dither, true, "GTAV/Renut",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(gtav_renut_lightvol_keep, true, "GTAV/Renut",
-                    "GTA V's deferred lights mark their volume with depth and stencil passes without a pixel shader "
-                    "that test only stencil bits 5-6 (reference and read mask within 0x60) but write all 8; over the "
-                    "sky they zero the stencil, and the cloud and distant hill layer drawn later with stencil equal 7 "
-                    "gets a hole in the light's shape. Such passes write bits 5-6 only: the lights get the same "
-                    "results, the low bits stay. false: the game's write mask. In-run A/B target 256")
+                    "GTA V's deferred lights mark their volumes in the scene's stencil with all 8 bits, and the pass right "
+                    "after the last light (im/CopyGBufferDepth) draws the saved depth words as colour over the depth's own "
+                    "EDRAM (base 0): the depth comes back with stencil bits 0-2, the material of the pixel (7: the sky). "
+                    "Here that colour target is an image of its own and the depth target never sees it, so the fog that "
+                    "leaves out stencil 7 was drawn over the sky in the shape of the lights. The marks test and write only "
+                    "their own bits 5-6 instead: the same lights, and bits 0-2 as the console has them after the copy. "
+                    "false: all 8 bits")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 bool AlphaToMaskDither() {
@@ -6433,12 +6435,13 @@ bool AlphaToMaskDither() {
 
 u32 LightVolumeStencilWords(const PipelineKey &key) {
   static const bool on = REXCVAR_GET(gtav_renut_lightvol_keep);
+  constexpr u32 kLightBits = 0x60u;
   const u32 s = key.stencil_ref_mask;
   const u32 ref = s & 0xFFu, read = (s >> 8) & 0xFFu, write = (s >> 16) & 0xFFu;
-  if (!on || banjo::renut_gpu::g_ab_off_plain == 256 || key.pixel_shader || !(key.depth_control & 1) ||
-      write != 0xFFu || !ref || (ref & ~0x60u) || (read & ~0x60u))
+  if (!on || key.pixel_shader || !(key.depth_control & 1) || write != 0xFFu || !ref || (ref & ~kLightBits) ||
+      (read != 0xFFu && (read & ~kLightBits)))
     return s;
-  return (s & 0xFFFFu) | 0x600000u;
+  return ref | (read & kLightBits) << 8 | kLightBits << 16;
 }
 
 // blur-nx (2026-11-13, MSAA lowered; banjo_renut_alpha_to_mask_test): alpha to coverage on a single-sample target covers
