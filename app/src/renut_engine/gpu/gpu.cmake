@@ -394,12 +394,6 @@ function(renut_xenos_shader_cache TARGET)
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_shadow_soft.py" "${early_alpha_dir}" --radius "${GTAV_RENUT_SHADOW_SOFT}")
         endif()
         list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_shadow_soft.py")
-        option(GTAV_RENUT_SHADE_REFLECTION "GTA V: rough ground in the low sun's shade does not mirror the sky around the sun (tools/gtav_shade_reflection.py)" ON)
-        if(GTAV_RENUT_SHADE_REFLECTION)
-            list(APPEND early_alpha_commands
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/gtav_shade_reflection.py" "${early_alpha_dir}")
-        endif()
-        list(APPEND early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/gtav_shade_reflection.py")
         option(GTAV_RENUT_SMOKE "GTA V: particles can be drawn into a layer, and smoke that does not show is left out before its lighting (tools/gtav_smoke.py)" ON)
         if(GTAV_RENUT_SMOKE)
             list(APPEND early_alpha_commands
