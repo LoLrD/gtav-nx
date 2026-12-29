@@ -1,5 +1,4 @@
-# What two and four samples of the reflection map and its houses up to 50 m cost: short turns on two streets that stand
-# still, some seven minutes, quits itself. Made and read by tools/mac/reflection_price.py
+# What two and four samples of the reflection map and its houses up to 50 m cost: short turns in one run, quits itself. Made and read by tools/mac/price.py
 8 settle 20
 killscript flow_controller
 killscript replay_controller
@@ -16,7 +15,7 @@ invincible 1
 neverwanted 1
 set gtav_density 10
 cap 0
-mark scene_reflections
+mark scene_price_reflection
 time 19
 freezetime 1
 tp 300 180 104.5 70

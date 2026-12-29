@@ -1,0 +1,302 @@
+# What frame generation, doubled and dynamic cost: short turns in one run, quits itself. Made and read by tools/mac/price.py
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+invincible 1
+set renut_lsfg_performance true
+set renut_lsfg_flow 4
+cap game
+mark scene_price_generation
+time 13
+freezetime 1
+tp 229.5 -980.5 29.5 352
+wait 3
+tp 229.5 -980.5 29.5 352
+cam 0 0
+settle 25
+wait 8
+mark price_square__off
+set renut_lsfg_mode 0
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__double
+set renut_lsfg_mode 1
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__dynamic
+set renut_lsfg_mode 4
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__off
+set renut_lsfg_mode 0
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__double
+set renut_lsfg_mode 1
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__dynamic
+set renut_lsfg_mode 4
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__dynamic
+set renut_lsfg_mode 4
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__double
+set renut_lsfg_mode 1
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__off
+set renut_lsfg_mode 0
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__off
+set renut_lsfg_mode 0
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__dynamic
+set renut_lsfg_mode 4
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_square__double
+set renut_lsfg_mode 1
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+set renut_lsfg_mode 0
+wait 3.0
+clip price_square_off 1
+wait_clips
+set renut_lsfg_mode 1
+wait 3.0
+clip price_square_double 1
+wait_clips
+set renut_lsfg_mode 4
+wait 3.0
+clip price_square_dynamic 1
+wait_clips
+tp 229.5 -980.5 29.5 352
+cam 0 0
+settle 25
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 24
+mark price_siege__double
+set renut_lsfg_mode 1
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__off
+set renut_lsfg_mode 0
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__dynamic
+set renut_lsfg_mode 4
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__off
+set renut_lsfg_mode 0
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__double
+set renut_lsfg_mode 1
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__dynamic
+set renut_lsfg_mode 4
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__off
+set renut_lsfg_mode 0
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__double
+set renut_lsfg_mode 1
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__dynamic
+set renut_lsfg_mode 4
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__double
+set renut_lsfg_mode 1
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__dynamic
+set renut_lsfg_mode 4
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+mark price_siege__off
+set renut_lsfg_mode 0
+wait 3.0
+words 83DDDBE8
+gpu
+cpu
+wait 11.0
+words 83DDDBE8
+gpu
+cpu
+set renut_lsfg_mode 0
+wait 3.0
+clip price_siege_off 1
+wait_clips
+set renut_lsfg_mode 1
+wait 3.0
+clip price_siege_double 1
+wait_clips
+set renut_lsfg_mode 4
+wait 3.0
+clip price_siege_dynamic 1
+wait_clips
+mark price_end
+set renut_lsfg_mode 0
+state
+cap game
+wait 0.5
+quit
