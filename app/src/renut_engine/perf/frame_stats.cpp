@@ -196,11 +196,12 @@ void OnGameFrame() {
   // (renut_engine/FPS.cpp, not built since katamari-nx), so the key captured nothing; the Swap is every port's frame.
   banjo::renderdoc::GameFrame();
   State& s = S();
-  std::lock_guard lock(s.mutex);
-  g_game_frames.store(g_game_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);  // port 593 (under the lock)
 #if REX_PLATFORM_SWITCH
   const uint64_t now_tick = ReadSystemTick();
+  if (s.last_frame_tick != 0) RexSwitchPerfFrame(s.last_frame_tick, now_tick);
 #endif
+  std::lock_guard lock(s.mutex);
+  g_game_frames.store(g_game_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);  // port 593 (under the lock)
   if (s.last_frame != Clock::time_point{}) {
     const double ms = std::chrono::duration<double, std::milli>(now - s.last_frame).count();
 #if REX_PLATFORM_SWITCH
@@ -208,7 +209,6 @@ void OnGameFrame() {
     if (s.last_frame_tick != 0 && ms > hitch_ms) {
       RexSwitchPerfHitch(s.last_frame_tick, now_tick);
     }
-    if (s.last_frame_tick != 0) RexSwitchPerfFrame(s.last_frame_tick, now_tick);
 #endif
     s.window_worst = std::max(s.window_worst, ms);
     ++s.window_frames;
