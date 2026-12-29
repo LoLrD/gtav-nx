@@ -22,6 +22,11 @@
 #include <arm_neon.h>
 #endif
 
+REXCVAR_DEFINE_BOOL(pgr3_packed_vertices, true, "PGR3/Renderer",
+                    "deko3d: vertex elements of 10:10:10:2 bits and of 8 or 16-bit integers are given to the GPU as they are, not expanded "
+                    "to four floats (the same values: checked on the console). false: expanded, as on the other renderers")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace renut::gpu {
 
 namespace {
@@ -188,10 +193,6 @@ plume::RenderFormat PassthroughFormat(const DeclType &type, const FormatInfo &in
 // of 262,144 different for each. Every other renderer gets them expanded to four floats, which is what they were here too: PGR3's
 // world vertex was 96 bytes for the game's 28, its cars' 132 for 52, and the GPU spent a third of a frame on vertices. A packed word
 // keeps its place; what the swizzle gives for w (0 or 1) is written into its two bits. 'type' with its halves unswapped.
-REXCVAR_DEFINE_BOOL(pgr3_packed_vertices, true, "PGR3/Renderer",
-                    "deko3d: vertex elements of 10:10:10:2 bits and of 8 or 16-bit integers are given to the GPU as they are, not expanded "
-                    "to four floats (the same values: checked on the console). false: expanded, as on the other renderers")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 plume::RenderFormat PackedFormat(const DeclType &type, const FormatInfo &info, HostVertexElement &host) {
   using F = plume::RenderFormat;
   static const bool on = REXCVAR_GET(pgr3_packed_vertices);
