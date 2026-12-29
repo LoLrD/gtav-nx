@@ -42,9 +42,17 @@ fi
 GIT_FOLDER="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
 if [ "$GIT_FOLDER" != "$ROOT/.git" ]; then EXTRA_MOUNTS+=(-v "$GIT_FOLDER:$GIT_FOLDER:ro"); fi
 
-mkdir -p "$BUILD/lto-cache"
-python3 "$ROOT/tools/mac/lto_list.py" "$BUILD/lto-cache"
-echo "a link that did not end" > "$BUILD/lto-cache/unfinished"
+LTO_CACHE="$BUILD/lto-cache"
+LINKS=1
+if [ $# -gt 0 ] || [ "${OBJECTS_ONLY:-0}" = 1 ]; then LINKS=0; fi
+if [ "$LINKS" = 1 ]; then
+  if [ -e "$LTO_CACHE/unfinished" ]; then
+    echo "the last link did not end: its cache is emptied"
+    rm -rf "${LTO_CACHE:?}"
+  fi
+  mkdir -p "$LTO_CACHE"
+  touch "$LTO_CACHE/unfinished"
+fi
 docker run --rm -v "$ROOT:$CONT_ROOT" ${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} -w "$CONT_ROOT" -e ROOT="$CONT_ROOT" -e BUILD="$CONT_BUILD" -e JOBS="$JOBS" \
   -e HOST_SHADERS="$CONT_HOST_SHADERS" -e CONFIGURE_ARGS="$CONFIGURE_ARGS" -e LTO_JOBS="$LTO_JOBS" -e OBJECTS_ONLY="${OBJECTS_ONLY:-0}" "$IMAGE" bash -euo pipefail -c '
     if [ -n "$CONFIGURE_ARGS" ] && [ "$(cat "$BUILD/configure.args" 2> /dev/null)" != "$CONFIGURE_ARGS" ]; then
@@ -66,5 +74,5 @@ docker run --rm -v "$ROOT:$CONT_ROOT" ${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} -w
     fi
     cmake --build "$BUILD" -j "$JOBS" "$@"
   ' bash "$@"
-rm -f "$BUILD/lto-cache/unfinished"
+[ "$LINKS" = 0 ] || rm -f "$LTO_CACHE/unfinished"
 [ $# -gt 0 ] || [ "${OBJECTS_ONLY:-0}" = 1 ] || ls -la "$BUILD"/*.nro
