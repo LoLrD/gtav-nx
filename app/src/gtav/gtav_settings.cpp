@@ -2,8 +2,11 @@
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
+#include <rex/filesystem/no_throw.h>
+#include <rex/filesystem/rename_rule.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
+#include <rex/system/achievement_manager.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -11,6 +14,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 REXCVAR_DEFINE_BOOL(gtav_settings_file, true, "GTAV",
                     "The pause menu's port settings are read from gtav_settings.ini next to the executable when the "
@@ -81,6 +85,18 @@ constexpr std::string_view kSettings[] = {
 
 std::filesystem::path Path() { return rex::filesystem::GetExecutableFolder() / "gtav_settings.ini"; }
 
+void Remove(std::filesystem::path path, std::string_view suffix) {
+  std::error_code none;
+  std::filesystem::remove(path += suffix, none);
+}
+
+void FinishCutSave() {
+  const std::filesystem::path path = Path();
+  if (rex::filesystem::PutBackReplaced(path)) REXLOG_INFO("[settings] a save was cut off: the settings before it are back");
+  Remove(path, ".tmp");
+  if (rex::filesystem::Exists(path)) Remove(path, rex::filesystem::kReplacedSuffix);
+}
+
 void Read() {
   std::ifstream in(Path());
   std::string line;
@@ -97,8 +113,9 @@ void Read() {
 
 void Save() {
   if (!REXCVAR_GET(gtav_settings_file)) return;
-  std::ofstream out(Path());
-  for (std::string_view name : kSettings) out << name << '=' << rex::cvar::GetFlagByName(name) << '\n';
+  std::string text;
+  for (std::string_view name : kSettings) text.append(name).append("=").append(rex::cvar::GetFlagByName(name)).append("\n");
+  rex::system::WriteTextFileByTmp(Path(), text, "[settings] gtav_settings.ini");
 }
 
 void ApplyFrameGeneration() {
@@ -121,7 +138,10 @@ void ApplyFrameLimit() {
 }
 
 void Load() {
-  if (REXCVAR_GET(gtav_settings_file)) Read();
+  if (REXCVAR_GET(gtav_settings_file)) {
+    FinishCutSave();
+    Read();
+  }
   REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_resolution));
   if (rex::cvar::GetFlagSource("gtav_resolution_docked") == rex::cvar::Source::kDefault)
     REXCVAR_SET(gtav_resolution_docked, REXCVAR_GET(banjo_renut_render_height_docked));
