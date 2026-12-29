@@ -855,7 +855,9 @@ REX_HOOK_RAW(sub_822ADC48) {
       preference != gtav::menu::g_pref_index[gtav::menu::kFrameGenerationRow])
     return;
   gtav::menu::SyncPreferences(base);
-  if (REXCVAR_GET(gtav_frame_generation)) gtav::menu::AskForFrameFiles();
+  if (!REXCVAR_GET(gtav_frame_generation)) return;
+  gtav::menu::AskForFrameFiles();
+  gtav::menu::WatchFrameFiles(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_822B07F0);
