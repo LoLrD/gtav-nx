@@ -157,6 +157,10 @@ REXCVAR_DEFINE_BOOL(gtav_nr_ramp, true, "GTAV",
                     "Native ramped mix of 64 mono samples into four channels (sub_831B5F98)");
 REXCVAR_DEFINE_BOOL(gtav_nr_hiz, true, "GTAV",
                     "Native occlusion test of a projected box against the 16x16-tile depth buffer (sub_83161530)");
+REXCVAR_DEFINE_BOOL(gtav_occlusion_top_row, true, "GTAV",
+                    "With gtav_nr_hiz: the row of the rough depth buffer that the top edge of a tilted box touches counts, "
+                    "as the row at its bottom and the columns at its sides do. The game leaves it out, so a flat far "
+                    "piece of road above a hill or a roof counts as hidden. false: the game's test");
 REXCVAR_DEFINE_BOOL(gtav_nr_gather, true, "GTAV",
                     "Native skeleton local-pose gather and hierarchy transform (sub_83442200)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pow, true, "GTAV", "Native powf that evaluates only the lane it returns (sub_822F4E48)");
@@ -4750,10 +4754,17 @@ inline simde__m128 HizAbs(simde__m128 v) {
   return simde_mm_andnot_ps(simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x80000000))), v);
 }
 
+void HizTest(PPCContext& ctx, uint8_t* base, float above);
+
 void Hiz83161530(PPCContext& ctx, uint8_t* base) {
+  HizTest(ctx, base, 0.0f);
+}
+
+void HizTest(PPCContext& ctx, uint8_t* base, float above) {
   const uint32_t tiles = ctx.r3.u32, a_at = ctx.r4.u32, b_at = ctx.r5.u32;
   const simde__m128 in1 = simde_mm_load_ps(ctx.v1.f32), in2 = simde_mm_load_ps(ctx.v2.f32);
   const simde__m128 zero = simde_mm_setzero_ps(), half = simde_mm_set1_ps(0.5f), one = simde_mm_set1_ps(1.0f);
+  const simde__m128 top = simde_mm_set1_ps(above);
   ctx.fpscr.enableFlushMode();
   const simde__m128 p61 = HizShuffle<0x80>(in2), p60 = HizShuffle<0xD0>(in2);
   const simde__m128 a0 = ScanGuestPs(base, a_at), a1 = ScanGuestPs(base, a_at + 16), a2 = ScanGuestPs(base, a_at + 32);
@@ -4762,8 +4773,8 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   const simde__m128 lo = simde_mm_blend_ps(simde_mm_floor_ps(p60), simde_mm_permute_ps(simde_mm_ceil_ps(p61), 78), 3);
   const simde__m128 limit =
       simde_mm_blend_ps(HizSplatWord(base, kHizScaleB), simde_mm_permute_ps(HizSplatWord(base, kHizScaleA), 78), 3);
-  const simde__m128 sa0 = simde_mm_mul_ps(a0, HizSelect(zero, half, simde_mm_cmpgt_ps(zero, a0)));
-  const simde__m128 sb0 = simde_mm_mul_ps(b0, HizSelect(zero, half, simde_mm_cmpgt_ps(zero, b0)));
+  const simde__m128 sa0 = simde_mm_mul_ps(a0, HizSelect(top, half, simde_mm_cmpgt_ps(zero, a0)));
+  const simde__m128 sb0 = simde_mm_mul_ps(b0, HizSelect(top, half, simde_mm_cmpgt_ps(zero, b0)));
   const simde__m128 clamped = HizMin(HizMax(HizShuffle<0xD8>(lo), zero), limit);
   const simde__m128 da = MixAdd(simde_mm_sub_ps(zero, na1), HizSelect(half, zero, simde_mm_cmpgt_ps(zero, na1)), sa0);
   const simde__m128 db = MixAdd(simde_mm_sub_ps(zero, nb1), HizSelect(half, zero, simde_mm_cmpgt_ps(zero, nb1)), sb0);
@@ -4871,6 +4882,10 @@ REX_HOOK_RAW(sub_83161530) {
   if (Enabled(REXCVAR_GET(gtav_nr_hiz)) && HizRunnable(ctx)) [[likely]] {
     if (CheckNow()) [[unlikely]] {
       Differential(g_hiz, ctx, base, HizOriginal, {}, HizSame, Hiz83161530);
+      return;
+    }
+    if (REXCVAR_GET(gtav_occlusion_top_row)) {
+      HizTest(ctx, base, -0.5f);
       return;
     }
     Hiz83161530(ctx, base);
