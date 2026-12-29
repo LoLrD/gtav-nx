@@ -31,10 +31,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -42,10 +44,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -53,10 +57,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -64,10 +70,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -75,10 +83,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -86,10 +96,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -97,10 +109,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -108,10 +122,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -119,10 +135,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -130,10 +148,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -141,10 +161,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -152,10 +174,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -163,10 +187,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -174,10 +200,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -185,10 +213,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -196,10 +226,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -207,10 +239,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -218,10 +252,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -229,10 +265,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -240,10 +278,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -251,10 +291,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -262,10 +304,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -273,10 +317,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -284,10 +330,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -295,10 +343,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -306,10 +356,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -317,10 +369,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -328,10 +382,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -339,10 +395,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -350,10 +408,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -361,10 +421,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -372,10 +434,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -383,10 +447,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -394,10 +460,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_astro__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -405,10 +473,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
 wait 1.5
@@ -449,10 +519,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -460,10 +532,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -471,10 +545,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -482,10 +558,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -493,10 +571,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -504,10 +584,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -515,10 +597,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -526,10 +610,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -537,10 +623,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -548,10 +636,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -559,10 +649,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -570,10 +662,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -581,10 +675,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -592,10 +688,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -603,10 +701,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -614,10 +714,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -625,10 +727,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -636,10 +740,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -647,10 +753,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -658,10 +766,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -669,10 +779,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -680,10 +792,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -691,10 +805,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -702,10 +818,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -713,10 +831,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -724,10 +844,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -735,10 +857,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -746,10 +870,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -757,10 +883,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -768,10 +896,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__two
 set gtav_renut_reflection_map_samples 2
 set gtav_reflection_near_m 25
@@ -779,10 +909,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__now
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
@@ -790,10 +922,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 25
@@ -801,10 +935,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__four_near50
 set gtav_renut_reflection_map_samples 4
 set gtav_reflection_near_m 50
@@ -812,10 +948,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 mark price_rockford__near50
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 50
@@ -823,10 +961,12 @@ wait 1.5
 words 83DDDBE8
 gpu
 cpu
+shown
 wait 2.4
 words 83DDDBE8
 gpu
 cpu
+shown
 set gtav_renut_reflection_map_samples 1
 set gtav_reflection_near_m 25
 wait 1.5
