@@ -102,6 +102,7 @@ def host(e):
     e = re.sub(r'^\s*(?:\((?:[\w:]+\s*\*+|void\s*\*)\)\s*|reinterpret_cast<[^>]*>\s*)*', '', e.strip())
     while e.startswith('(') and call('x' + e) and not call('x' + e)[2]: e = re.sub(r'^\s*\((?:[\w:]+\s*\*+)\)', '', e[1:-1].strip()).strip()
     c = call(e)
+    if c and c[0] == 'REX_RAW_ADDR' and (m := re.fullmatch(r'\+ (\d+)', c[2])): a = linear(c[1][0]); return a if a in (None, 'stack') else (a[0], a[1] + int(m[1]))
     if not c or c[2]: return None
     if c[0] == 'REX_RAW_ADDR': return linear(c[1][0])
     if c[0] == 'REX_ADDR_D': a = linear(c[1][0]); d = linear(c[1][1]); return a if a in (None, 'stack') else (a[0], a[1] + d[1]) if d and d != 'stack' and not d[0] else None
