@@ -38,10 +38,10 @@ REXCVAR_DEFINE_DOUBLE(gtav_shadow_cascade_scale, 1.0, "GTAV",
 
 REXCVAR_DEFINE_BOOL(gtav_scope_full_distance, true, "GTAV",
                     "With gtav_lod_scale below 1: through a first-person weapon scope (IS_FIRST_PERSON_AIM_CAM_ACTIVE, "
-                    "the sniper rifles) and through any camera zoomed in 1.5 times or more (the phone's, a telescope) "
-                    "the scale is not overridden, and the game stretches the distance by the zoom of "
-                    "the same frame's camera, as with the full draw distance. Its 10 s blend back after an override is "
-                    "called off. Shadows stay as they are");
+                    "the sniper rifles), the phone's camera and any camera zoomed in to 28 degrees or less the scale is "
+                    "not overridden, and the game stretches the distance by the zoom of the same frame's camera, as with "
+                    "the full draw distance. Its 10 s blend back after an override is called off. Aiming over the "
+                    "shoulder, 35 degrees at the narrowest, stays reduced. Shadows stay as they are");
 
 REXCVAR_DEFINE_BOOL(gtav_shadow_sun_waits, false, "GTAV",
                     "CASCADE_SHADOWS_ENABLE_FREEZER once at the start: the sun of the shadow maps stands while the "
@@ -75,7 +75,7 @@ constexpr uint32_t kAskedScale = kDistance + 12, kScale = kDistance + 48, kDista
 constexpr uint32_t kLastAskedScale = kDistance + 88, kBlendPassed = kDistance + 92;
 constexpr uint32_t kAsked = 0x80000000, kBlendBack = 0x40000000, kAskedLastFrame = 0x20000000;
 constexpr uint32_t kCameraFov = (0x838Eu << 16 | 0x3140u) + 96;
-constexpr float kZoomStartFov = 36.0f, kZoomFullFov = 31.0f, kUnzoomedTangent = 0.41421357f;
+constexpr float kZoomStartFov = 33.0f, kZoomFullFov = 28.0f, kUnzoomedTangent = 0.41421357f;
 constexpr float kBlendSeconds = 10.0f, kHalfDegree = 0.0087266463f;
 constexpr auto kScriptPause = std::chrono::milliseconds(250);
 
@@ -140,8 +140,8 @@ float OurScale(PPCContext& ctx, uint8_t* base, float lod) {
   if (g_turn.keeper == Keeper::kGame) LeaveDistanceToGame(base);
   if (g_turn.keeper != Keeper::kKey) return 1.0f;
   if (script::Load32(base, kDistanceFlags) & kAsked) return std::bit_cast<float>(g_turn.ours);
-  const float zoomed = lod < 1.0f && REXCVAR_GET(gtav_scope_full_distance) ? Zoomed(lod, LoadFloat(base, kCameraFov)) : lod;
-  const float scale = AfterScript(zoomed, now);
+  const bool zoom = lod < 1.0f && REXCVAR_GET(gtav_scope_full_distance);
+  const float scale = AfterScript(zoom ? Zoomed(lod, LoadFloat(base, kCameraFov)) : lod, now);
   g_turn.ours = script::F(scale);
   script::Store32(base, kBlendPassed, 0);
   return scale;
@@ -202,7 +202,8 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
   NoteDrawDistance(lod < 1.0f);
   const float reduced = std::min(1.0f, lod);
   if (lod != 1.0f) lod = OurScale(ctx, base, lod);
-  KeepGroundDistance(base, std::min(1.0f, float(REXCVAR_GET(gtav_lod_scale))), g_turn.keeper == Keeper::kKey ? reduced : 1.0f);
+  KeepGroundDistance(base, std::min(1.0f, float(REXCVAR_GET(gtav_lod_scale))),
+                     g_turn.keeper == Keeper::kKey ? reduced : 1.0f);
   if (lod != 1.0f) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
   if (cascade != 1.0f || applied_cascade != 1.0f) script::Call(ctx, base, sub_82C7D360, {script::F(cascade)});
   applied_cascade = cascade;
