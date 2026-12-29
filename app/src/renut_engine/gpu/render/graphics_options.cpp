@@ -25,7 +25,9 @@ REXCVAR_DEFINE_BOOL(gtav_renut_data_targets_1x, true, "GTAV/Renut",
                     "sixteenth of the screen wide (GTA V's 80x45 tile classes and 32x512 rain particles, one texel a tile "
                     "or particle) and the 256x256 ones (its water waves, whose step reads the neighbours 1/256 and 2/256 "
                     "away from the last one's result, and the ripples of puddles and rain) and the 128x256 ones, "
-                    "depth too (other players' tattoos and shirt prints, which the CPU compresses)")
+                    "depth too (other players' tattoos and shirt prints, which the CPU compresses), and the 640x256 one "
+                    "(the player's own and everybody's blood: at the HUD's scale after the composite it took the menu "
+                    "people's depth to that scale with it, and docked they were dark on black)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(gtav_renut_sun_cascades_1x, true, "GTAV/Renut",
                     "GTA V's sun shadow cascades (one 640x2560 D24FS8 depth target, four 640x640 cascades one above "
@@ -508,7 +510,7 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
   if (keys.data_targets_1x && width == 128 && height == 256)
     return {};
   if (keys.data_targets_1x && !depth &&
-      ((width == 256 && height == 256) ||
+      ((width == 256 && height == 256) || (width == 640 && height == 256) ||
        (width * 16 <= GuestScreenWidth() &&
         GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt16_16_16_16_Float)))
     return {};
