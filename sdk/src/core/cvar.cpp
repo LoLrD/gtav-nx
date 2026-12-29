@@ -40,6 +40,13 @@
 
 #include <toml++/toml.hpp>
 
+#if REX_CVAR_TABLE
+extern "C" {
+extern const char __start_rex_cvars[] __attribute__((visibility("hidden")));
+extern const char __stop_rex_cvars[] __attribute__((visibility("hidden")));
+}
+#endif
+
 namespace rex::cvar {
 
 namespace {
@@ -63,11 +70,6 @@ std::recursive_mutex& GetRegistryMutex() {
 #if REX_CVAR_TABLE
 // Port 1490: filled from the records of the program (rex/cvar.h) when it is first asked for. The linker keeps every record,
 // because the section's bounds are named here.
-extern "C" {
-extern const char __start_rex_cvars[] __attribute__((weak, visibility("hidden")));
-extern const char __stop_rex_cvars[] __attribute__((weak, visibility("hidden")));
-}
-
 struct Registry {
   std::vector<FlagEntry> storage;
   std::unordered_map<std::string, size_t> index;
