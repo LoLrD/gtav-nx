@@ -15,7 +15,6 @@ wait 1
 invincible 1
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
 set banjo_deko3d_command_stage_poll_us 200
@@ -109,7 +108,6 @@ cpu
 mark between
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
 set banjo_deko3d_command_stage_poll_us 500
@@ -203,7 +201,6 @@ cpu
 mark between
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
 set banjo_deko3d_command_stage_poll_us 500
@@ -297,7 +294,6 @@ cpu
 mark between
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
 set banjo_deko3d_command_stage_poll_us 200
@@ -391,7 +387,6 @@ cpu
 mark between
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
 set banjo_deko3d_command_stage_poll_us 200

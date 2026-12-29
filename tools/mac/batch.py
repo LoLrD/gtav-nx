@@ -13,7 +13,6 @@ import goals
 KEYS = (
     ("off_screen", "gtav_ptx_screen_cull", "false", "true"),
     ("facing", "gtav_ptx_facing", "false", "true"),
-    ("sound_yields", "gtav_thread_audio_yields", "0", "58"),
     ("one_list", "gtav_smoke_list_once", "false", "true"),
     ("skip_clear", "gtav_smoke_skip_clear", "false", "true"),
     ("stage_poll", "banjo_deko3d_command_stage_poll_us", "200", "500"),
@@ -22,7 +21,7 @@ KEYS = (
 MAIN_FIRST = ("main_first", ("set gtav_thread_main_priority 56", "set gtav_thread_waited_priority 57"),
               ("set gtav_thread_main_priority 55", "set gtav_thread_waited_priority 56"))
 FACTORS = tuple((name, (f"set {key} {old}",), (f"set {key} {new}",)) for name, key, old, new in KEYS) + (MAIN_FIRST, ("nothing", (), ()))
-WORTH = {"off_screen": -1.0, "sound_yields": -0.3, "one_list": -1.0, "stage_poll": -0.2, "main_first": -0.5}
+WORTH = {"off_screen": -1.0, "one_list": -1.0, "stage_poll": -0.2, "main_first": -0.5}
 EDGE = ("beside_edge", ("set gtav_lod_beside_edge 0",), ("set gtav_lod_beside_edge 10",))
 MOST = {"beside_edge": 0.3}
 CHIP_WORTH = {"one_list": -1.5, "skip_clear": -0.3}

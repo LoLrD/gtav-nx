@@ -48,10 +48,6 @@ REXCVAR_DEFINE_BOOL(gtav_thread_waited_raise, false, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_thread_waited_priority, 0, "GTAV",
                      "Switch priority of the threads gtav_thread_waited_raise raises; 0 = gtav_thread_main_priority")
     .range(0, 0x3B);
-REXCVAR_DEFINE_INT32(gtav_thread_audio_yields, 0, "GTAV",
-                     "Switch priority of the game's audio engine while enough of its sound is ready ahead; with less than that it "
-                     "goes before the main thread until it has caught up; 0 = always gtav_thread_audio_priority")
-    .range(0, 0x3B);
 REXCVAR_DEFINE_INT32(gtav_thread_main_cores, 0, "GTAV",
                      "Switch cores of the game's main thread, one bit a core (5: cores 0 and 2), each thread sets its own at "
                      "its next wait; 0 = every core of the process")
@@ -73,7 +69,6 @@ namespace {
 constexpr int kBasePriority = 0x3B;
 constexpr int32_t kTimeCritical = 16;
 constexpr uint32_t kRenderFunction = 0x83586920;
-constexpr size_t kSoundAhead = 6;
 
 enum class Role : uint8_t { kOther, kMain, kJob, kAudio, kRender };
 
@@ -103,7 +98,6 @@ struct Entry {
 std::mutex g_mutex;
 std::vector<Entry> g_threads;
 std::atomic<bool> g_added{false};
-std::atomic<unsigned> g_audio_thread{0};
 thread_local std::shared_ptr<std::atomic<int32_t>> t_cores;
 
 uint32_t Load32(const uint8_t* base, uint32_t address) {
@@ -120,13 +114,6 @@ Role RoleOf(bool main_thread, uint32_t function, int32_t peak) {
   return Role::kOther;
 }
 
-int AudioPriority(bool ahead) {
-  if (!REXCVAR_GET(gtav_thread_roles)) return kBasePriority;
-  const int yields = REXCVAR_GET(gtav_thread_audio_yields);
-  if (yields < 0x1C) return REXCVAR_GET(gtav_thread_audio_priority);
-  return ahead ? yields : REXCVAR_GET(gtav_thread_main_priority) - 1;
-}
-
 int Wanted(Role role, bool waited) {
   if (!REXCVAR_GET(gtav_thread_roles)) return kBasePriority;
   if (waited && (role == Role::kJob || role == Role::kOther)) {
@@ -136,7 +123,7 @@ int Wanted(Role role, bool waited) {
   switch (role) {
     case Role::kMain: return REXCVAR_GET(gtav_thread_main_priority);
     case Role::kJob: return REXCVAR_GET(gtav_thread_job_priority);
-    case Role::kAudio: return AudioPriority(false);
+    case Role::kAudio: return REXCVAR_GET(gtav_thread_audio_priority);
     case Role::kRender: return REXCVAR_GET(gtav_thread_render_priority);
     default: return kBasePriority;
   }
@@ -174,10 +161,8 @@ void ApplyRoles() {
       e.role = role;
     }
     e.cores->store(WantedCores(role), std::memory_order_relaxed);
-    if (role == Role::kAudio && g_audio_thread.load(std::memory_order_relaxed) == e.handle) continue;
     const int want = Wanted(role, e.waited);
     if (want != e.applied && SetPriority(e.handle, want)) e.applied = want;
-    if (role == Role::kAudio) g_audio_thread.store(e.handle, std::memory_order_release);
   }
 }
 
@@ -204,14 +189,6 @@ extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint
   std::lock_guard<std::mutex> lock(g_mutex);
   g_threads.push_back(std::move(e));
   g_added.store(true, std::memory_order_release);
-}
-
-extern "C" void RexAppAudioQueued(size_t frames) {
-  static int applied = 0;
-  const unsigned thread = g_audio_thread.load(std::memory_order_acquire);
-  if (!thread) return;
-  const int want = AudioPriority(frames >= kSoundAhead);
-  if (want != applied && SetPriority(thread, want)) applied = want;
 }
 
 extern "C" void RexAppGuestThreadWaiting() {
