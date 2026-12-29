@@ -144,6 +144,7 @@ def edit(s, eds):
 # ==== eff.py
 if (TOOLS_ := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) not in sys.path: sys.path.append(TOOLS_)
 from file_pool import once
+from source_facts import fact
 from line_reader import _MEN, _XFER, _LHS, _VST, _CMP, _CALL, _ANYCTX, _RO, _OUT, FULL, Eff, effect   # what a statement reads and writes (one reader for all rules)
 _R1ST = re.compile(r'^l_r1\.(?:u64|s64) = l_r1\.(?:u64|s64) ([-+]) (-?\d+);$')
 class NoGo(Exception): pass
@@ -285,18 +286,9 @@ def lr_writers(root):
     return good - odd, odd, out
 def lr_set_by_hand(root):
     """Hand-written code of the game (natives, hooks) that leaves another word in ctx.lr than it found there: a line `ctx.lr = x` where x is neither ctx.lr itself nor a name that got it from there."""
-    for d, _, fs in os.walk(root + '/app/src'):
-        for f in fs:
-            if not f.endswith(('.h', '.cpp', '.inc')): continue
-            s = open(os.path.join(d, f), encoding='utf-8', errors='replace').read()
-            if not re.search(r'\bctx(?:\.|->)lr\s*=[^=]', s): continue
-            s = re.sub(r'//[^\n]*', '', s)
-            for m in re.finditer(r'\bctx(?:\.|->)lr\s*=(?!=)\s*([^;]*);', s):
-                x = re.sub(r'\b(?:u?int(?:32|64)_t|u32|u64|static_cast|bswap32)\b|[()<>\s]', '', m.group(1))
-                if x in ('ctx.lr', 'ctx->lr'): continue
-                if re.fullmatch(r'\w+', x) and re.search(r'\b%s\s*(?:=|\{)[^;]*\bctx(?:\.|->)lr\b' % x, s): continue
-                print('  %s: ctx.lr = %s: the link register may change, every exit keeps its write-back' % (f, m.group(1).strip()[:60])); return True
-    return False
+    where = fact(root, 'sets lr')
+    if where: print('  %s: the link register may change, every exit keeps its write-back' % where)
+    return bool(where)
 def lr_never(root):
     good, odd, out = lr_writers(root); n = 0
     if lr_set_by_hand(root): return 0, len(good), len(odd)

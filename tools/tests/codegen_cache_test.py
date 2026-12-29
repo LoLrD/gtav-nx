@@ -66,8 +66,19 @@ for path in sorted(glob.glob(os.path.join(sys.argv[2], '*_recomp.*.cpp'))):
     if new != text:
         open(path, 'w').write(new)
 ''',
+    'facts.py': '''
+import glob, os, sys
+from source_facts import fact
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+found = bool(fact(root, 'reads ctr')), bool(fact(root, 'sets lr')), os.path.exists(root + '/app/src/loose.h')
+macros = ''.join(open(path).read() for path in sorted(glob.glob(root + '/app/src/cpu/*.h')))
+if found[2]:
+    macros += open(root + '/app/src/loose.h').read()
+with open(os.path.join(sys.argv[2], 'game_pch.h'), 'a') as f:
+    f.write('#define FACTS %s %d\\n' % (''.join('01'[one] for one in found), len(macros)))
+''',
 }
-ORDER = ('hooks.py', 'alone.py', 'any.py', 'whole.py', 'hot.py')
+ORDER = ('hooks.py', 'alone.py', 'any.py', 'whole.py', 'hot.py', 'facts.py')
 DRIVER = '''
 import os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), 'tools'))
@@ -90,7 +101,7 @@ class CacheTest(unittest.TestCase):
                                      if os.path.isdir(os.path.expanduser('~/Library/Caches')) else None)
         self.addCleanup(shutil.rmtree, self.temp)
         self.sources = {'app/config/word.txt': 'green', 'app/src/a.cpp': 'REX_HOOK(sub_82000010) {}\n', 'app/CMakeLists.txt': '',
-                        'sdk/src/b.cpp': 'int b;\n', 'sdk/include/c.h': 'int c;\n'}
+                        'sdk/src/b.cpp': 'int b;\n', 'sdk/include/c.h': 'int c;\n', 'app/src/cpu/d.h': '#define D 1\n'}
         self.game = {f'game_recomp.{n}.cpp': f'red {n} blue call_820000{n:02X}\n' + ('copy\n' if n % 3 == 0 else '')
                      for n in range(12)}
         self.game['game_pch.h'] = '#pragma once\n'
@@ -99,7 +110,7 @@ class CacheTest(unittest.TestCase):
         root = os.path.join(self.temp, name)
         shutil.rmtree(root, ignore_errors=True)
         os.makedirs(os.path.join(root, 'tools'))
-        for tool in ('codegen_cache.py', 'codegen_signature.py', 'codegen_trace.py', 'import_reads.py'):
+        for tool in ('codegen_cache.py', 'codegen_signature.py', 'codegen_trace.py', 'import_reads.py', 'source_facts.py'):
             shutil.copy(os.path.join(TOOLS, tool), os.path.join(root, 'tools', tool))
         for tool, text in STEPS.items():
             self.put(os.path.join(root, 'tools', tool), text)
@@ -201,6 +212,29 @@ class CacheTest(unittest.TestCase):
         tree, how = self.cached()
         self.assertEqual(tree, self.plain())
         self.assertTrue(how['hooks.py'].startswith('run'), how)
+
+    def facts(self):
+        tree, how = self.cached()
+        self.assertEqual(tree, self.plain())
+        return how['facts.py']
+
+    def test_a_step_that_names_its_facts_runs_only_when_an_answer_changes(self):
+        self.cached()
+        for name, text in (('app/src/a.cpp', 'REX_HOOK(sub_82000003) { Call(sub_82000004); }\n'), ('app/src/new.cpp', 'int unrelated;\n'),
+                           ('app/src/new.cpp', 'ctx.ctr.u32 = 1; ctx.lr = ctx.lr;\n')):
+            self.sources[name] = text
+            self.assertTrue(self.facts().startswith('cached'), name)
+        for name, text in (('app/src/new.cpp', 'int n = ctx.ctr.u32;\n'), ('app/src/new.cpp', 'ctx.lr = stack[2];\n'),
+                           ('app/src/cpu/d.h', '#define D 10\n'), ('app/src/cpu/e.h', '#define E\n')):
+            self.sources[name] = text
+            self.assertTrue(self.facts().startswith('run'), name)
+
+    def test_a_source_nobody_watches_is_not_trusted(self):
+        self.sources['app/src/loose.h'] = 'int loose;\n'
+        self.cached()
+        self.assertTrue(self.facts().startswith('run'))
+        self.sources['app/src/loose.h'] = 'int looser;\n'
+        self.assertTrue(self.facts().startswith('run'))
 
     def test_copies_come_and_go(self):
         self.audit()

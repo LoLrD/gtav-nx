@@ -145,6 +145,7 @@ def edit(s, eds):
 import re
 if (TOOLS_ := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) not in sys.path: sys.path.append(TOOLS_)
 from file_pool import once
+from source_facts import fact
 from line_reader import _MEN, _XFER, _LHS, _VST, _CMP, _CALL, _ANYCTX, _RO, _OUT, FULL, Eff, effect   # what a statement reads and writes (one reader for all rules)
 import re, os, glob, collections
 _NAT = {}
@@ -980,8 +981,8 @@ def unread(root, X, field):
             for m in re.finditer(r'\bxer\.(?:so|ov) = ', t):
                 a = t.rfind('\n}', 0, m.start()); b = t.find('\n}', m.start())
                 if 'ctx.xer' in t[a:b] or 'compare' in t[m.start():b]: print('  overflow bit used'); return False
-    for p in glob.glob(root + '/app/src/**/*', recursive=True):
-        if p.endswith(('.h', '.cpp')) and any(X in l and 'skip.' + X not in l and re.search(r'(?:=|\(|return) *(?:\w+(?:\.|->))+%s\b' % X, l) for l in rd(p).split('\n')): print('  app code reads it: ' + p); return False
+    p = fact(root, 'reads ' + X)
+    if p: print('  app code reads it: ' + p); return False
     for p in EVERY(root):
         s = rd(p)
         if 'l_' + X not in s: continue

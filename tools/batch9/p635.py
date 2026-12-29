@@ -1,5 +1,5 @@
 """tools/codegen_batch9.py: i635 (agent P, 2026-12-27); HOT comes from the runner."""
-import os
+from source_facts import fact
 def wr(p, t): open(p, 'w', encoding='utf-8', newline='').write(t)
 def i635_site_word_from_its_own_page(root):
     """a site's word holds its function as an offset from RexSiteAnchor's page: `adrp w; add; ldr; cmp; b.ne; adrp anchor; add x, x, word, asr 32; blr`. The offset counts from the page the word itself
@@ -8,8 +8,7 @@ def i635_site_word_from_its_own_page(root):
     address of an instruction. The one place that empties the words (Memory::SetFunction, sdk/src/system/xmemory.cpp) has to write that value too: it reads it from rex_site_empty_word, a weak constant that
     the pch gives (none there: 0, as before). An SDK without that line: nothing is changed."""
     p = root + '/app/generated/renut_pch.h'; s = open(p, encoding='utf-8').read(); n = 0
-    x = root + '/sdk/src/system/xmemory.cpp'
-    if os.path.isfile(x) and 'rex_site_empty_word' not in open(x, encoding='utf-8').read(): print('i635_site_word_from_its_own_page: 0 places (the SDK empties the words with 0)'); return
+    if fact(root, 'no site word'): print('i635_site_word_from_its_own_page: 0 places (the SDK empties the words with 0)'); return
     i = s.find('#define REX_CALL_INDIRECT_FUNC_AT('); j = s.find('#endif', i); k = s.find('[[gnu::noinline]] inline PPCFunc* RexSiteFind(')
     j = s.find('} while (0)', i)
     if i < 0 or k < 0 or k > i: print('i635_site_word_from_its_own_page: 0 places'); return

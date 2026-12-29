@@ -21,6 +21,7 @@ except ImportError:
     zstd = None
 
 import codegen_signature
+import source_facts
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 GEN = 'app/generated'
@@ -205,7 +206,7 @@ class Tree:
 class Sources:
     def __init__(self, root, cache):
         self.root, self.cache = root, cache
-        self.digests = {}
+        self.digests, self.facts = {}, {}
         self.names = ()
 
     def outside(self, name):
@@ -214,13 +215,18 @@ class Sources:
             if name in codegen_signature.LINES_ONLY:
                 self.digests[name] = 'lines ' + codegen_signature.lines_digest(self.root, name)
             elif os.path.isdir(path):
-                listed = sorted(e.name for e in os.scandir(path) if e.is_file()) if name.endswith('/') else []
+                listed = sorted(e.name for e in os.scandir(path) if e.is_file() or scanned_folder(name)) if name.endswith('/') else []
                 self.digests[name] = 'folder ' + digest_of(listed)
             elif os.path.exists(path):
                 self.digests[name] = digest(open(path, 'rb').read())
             else:
                 self.digests[name] = 'absent'
         return self.digests[name]
+
+    def fact(self, name):
+        if name not in self.facts:
+            self.facts[name] = source_facts.value(self.root, name) if name in source_facts.FACTS else 'unknown'
+        return self.facts[name]
 
     @functools.cached_property
     def scanned(self):
@@ -237,7 +243,7 @@ class Trace:
 
     def __init__(self, path, tree, tool, cache):
         self.reads, self.folders, self.outside = set(), set(), set()
-        self.written = set()
+        self.written, self.facts, sources = set(), set(), set()
         self.scans = False
         self.trouble = ''
         temp = tuple({tempfile.gettempdir() + '/', os.path.realpath(tempfile.gettempdir()) + '/', cache + '/'})
@@ -247,6 +253,9 @@ class Trace:
             kind, name = line.rstrip('\n').split('\t', 1)
             if kind == 'x':
                 self.trouble = f'it starts {name}'
+                continue
+            if kind == 'f':
+                self.facts.add(name)
                 continue
             if not name.startswith(root):
                 if name + '/' != root and not name.startswith(self.IGNORED + temp):
@@ -273,9 +282,16 @@ class Trace:
             elif kind == 'w':
                 self.trouble = f'it writes {name}'
             elif scanned_folder(name) and (kind == 'l' or not name.endswith(codegen_signature.DATA)):
-                self.scans = True
+                sources.add(name + '/' if kind == 'l' else name)
             else:
                 self.outside.add(name + '/' if kind == 'l' else name)
+        if not self.facts:
+            self.scans = bool(sources)
+            return
+        self.outside |= sources
+        for name in sorted(sources):
+            if os.path.isfile(os.path.join(tree.root, name)) and not codegen_signature.watched(name):
+                self.trouble = f'it reads {name}, which codegen_signature.py does not watch'
 
 
 class Cache:
@@ -376,6 +392,7 @@ class Cache:
 
     def outside(self, record):
         found = [(name, self.sources.outside(name)) for name in record['outside']]
+        found += [('fact ' + name, self.sources.fact(name)) for name in record.get('facts', ())]
         return found + [('scanned', self.sources.scanned)] if record['scans'] else found
 
     def inputs(self, record, names):
@@ -470,7 +487,7 @@ class Cache:
         if trace.trouble:
             print(f'post_codegen: {tool} is run every time: {trace.trouble}', flush=True)
             return None
-        run = {'outside': sorted(trace.outside), 'scans': trace.scans, 'folders': sorted(trace.folders), 'used': time.time(),
+        run = {'outside': sorted(trace.outside), 'scans': trace.scans, 'facts': sorted(trace.facts), 'folders': sorted(trace.folders), 'used': time.time(),
                'units': sorted({m.group(1) or m.group(2) for name in trace.reads if (m := UNIT.match(name))})}
         after, tree.state = tree.state, before
         if local:

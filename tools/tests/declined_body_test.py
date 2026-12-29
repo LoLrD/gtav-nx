@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 warnings.simplefilter("ignore", ResourceWarning)  # (the rules open files the short way: codegen_batch9.py gives them another open)
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
+sys.path.insert(0, TOOLS)
 BASE = os.path.dirname(TOOLS)
 RULE = os.environ.get('RENUT_B9_RULES') or os.path.join(TOOLS, 'batch9')
 

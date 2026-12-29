@@ -1,5 +1,6 @@
 """tools/codegen_batch9.py: rules of agent CA (calls), 27 December 2026: i5311v, i5315, i5322, i5323, i5325, i5326, i5336, i5342, i5346, i5356b, i5357, i5358, i5359, i5369, i5371, i5375, i5376, i5378, i5397, i5399, i5800, i5805, i5809, i5808, i5812_code_of_the_calls_made_once, i5815, i5816. Which of them run: order.txt. HOT, EVERY and IMAGE_PATH come from the runner."""
 import collections, glob, os, re, sys
+from source_facts import fact
 rd = lambda p: open(p, encoding='utf-8', newline='').read()
 def wr(p, t): open(p, 'w', encoding='utf-8', newline='').write(t)
 _NS = {}
@@ -1376,10 +1377,10 @@ extern "C" __attribute__((visibility("hidden"))) uint64_t rex_slots[2048];
 def i5809_a_slots_own_word(root):
     """5358 keeps the slots of class tables among the 2,048 shared words, beside the functions. Their place there is the address / 8 (port 1551; a function begins at a multiple of 8), and slots are 4 bytes apart: of each pair one pushes
     the other out, and a busy function can stand in a slot's place too. The slots get 2,048 words of their own, placed by address / 4. Exact: a word is asked for its whole key as before; what is not found is looked up as before."""
-    p = root + '/app/generated/renut_pch.h'; s = rd(p); name = 'i5809_a_slots_own_word'; q = root + '/sdk/src/system/xmemory.cpp'; a = '[[gnu::noinline, gnu::cold]] inline void RexCallSlotMiss('; k = 'rex_targets[rex_target_place_(k)]'
+    p = root + '/app/generated/renut_pch.h'; s = rd(p); name = 'i5809_a_slots_own_word'; a = '[[gnu::noinline, gnu::cold]] inline void RexCallSlotMiss('; k = 'rex_targets[rex_target_place_(k)]'
     if 'rex_slots[2048]' in s: print('%s: 0 places (done before)' % name); return
     if s.count(a) != 1 or s.count(k) != 2: print('%s: 0 places (no slots among the shared words)' % name); return
-    if os.path.exists(q) and 'rex_slots[2048]' not in rd(q): print('%s: 0 places (the SDK has no rex_slots)' % name); return
+    if fact(root, 'no slot words'): print('%s: 0 places (the SDK has no rex_slots)' % name); return
     i = s.index(a); t = s[i:]; e = _SLOT_PLACE.replace('\n', '\r\n') if '\r\n' in s else _SLOT_PLACE
     t = t.replace('__atomic_load_n(&rex_targets[rex_target_place_(k)], __ATOMIC_RELAXED)', 'rex_slot_word_(k)').replace(k, 'rex_slots[rex_slot_place_(k)]')
     wr(p, s[:i] + e + t); print('%s: 2 places in 0 copies + pch' % name)

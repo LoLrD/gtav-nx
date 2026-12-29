@@ -1,5 +1,6 @@
 """Port 1550 (tools/codegen_batch9.py): i5600, the last rule."""
 import glob, os, re
+from source_facts import fact
 HAND = 'app/src/cpu/hot/hand.txt'
 NATIVES = 'app/src/cpu/hot/banjo_hand_natives.h'
 KEYS = 'app/src/cpu/banjo_hot_guest.cpp'
@@ -14,7 +15,8 @@ def hand_text(text):
             a = w[0].upper(); out[next((x[3:] for x in w[1:] if x.startswith('id=')), a)] = (a, set(w[1:]))
     return out
 def hand_list(root): return hand_text(rd(root + '/' + HAND)) if os.path.isfile(root + '/' + HAND) else {}
-def switched_off(root):
+def switched_off(root): return set(fact(root, 'switched off'))
+def natives_switched_off(root):
     """The natives (their namespaces' suffixes) that the game's settings file keeps off: what app/CMakeLists.txt's RENUT_NATIVES_FIXED makes a constant
     of the build. A key the file does not name has its definition's default. Nothing where the sources do not have this form. Port 2079: a game's own natives
     (cpu/hot/own_natives.h) by the addresses in its <game>_hand_off."""

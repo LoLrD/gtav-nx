@@ -11,8 +11,11 @@ def install(trace):
     out = os.open(trace, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
     seen = set()
     stat = os.stat
+    asked = ''
 
     def note(kind, path):
+        if asked:
+            return
         if path is None or isinstance(path, int):
             path = os.getcwd() if path is None else ''
         path = os.fsdecode(path)
@@ -21,7 +24,12 @@ def install(trace):
             os.write(out, f'{kind}\t{os.path.abspath(path)}\n'.encode())
 
     def hook(event, args):
-        if event == 'open':
+        nonlocal asked
+        if event == 'codegen.fact':
+            asked = args[0]
+            if asked:
+                os.write(out, f'f\t{asked}\n'.encode())
+        elif event == 'open':
             path, mode, flags = args
             writes = any(c in mode for c in 'wax+') if isinstance(mode, str) else flags & WRITING
             if isinstance(mode, str) and any(c in mode for c in 'a+'):
