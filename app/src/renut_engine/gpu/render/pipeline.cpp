@@ -44,6 +44,7 @@ REXCVAR_DEFINE_BOOL(sasrt_smaa_replaces_fxaa, true, "SASRT/Graphics",
                     "built with it keep it (no in-run A/B: configs/sasrt_fxaa_game.toml for the game's FXAA)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DECLARE(bool, gtav_renut_mac_432);
+REXCVAR_DECLARE(bool, pgr3_packed_vertices);
 namespace banjo::renut_gpu {
 bool SmaaOn();  // banjo_renut_tuning.h
 int32_t AaModeAsked();
@@ -922,7 +923,7 @@ constexpr char kListMagic[4] = {'R', 'N', 'P', 'L'};
 // bound_fetch_words[16] and fetch_types_hi[12] (fetches 4-15; ssasr_gpu_vfetch_*). A version 8 list of port 419's (320
 // bytes) is kept with its fetch_types_hi moved to the new place, a version 7 one the same way as before (the new fields
 // generic until the draws record them again); ssasr-nx's own version 8 lists (472 bytes) have this layout already.
-constexpr u32 kListVersion = 10;
+constexpr u32 kListVersion = 11;
 constexpr u32 kListV3KeySize = 184;  // the key up to output_trim
 constexpr u32 kListV4KeySize = 192;  // the key up to reserved
 constexpr u32 kListV5KeySize = 216;  // the key up to fetch_pad
@@ -1359,8 +1360,11 @@ std::vector<std::unique_ptr<Job>> LoadList() {
                            // port 461: ssasr-nx's own version 8 (this key's layout already): kept whole
                            : header.version == 8 && header.key_size == kListV9KeySize ? kListV9KeySize
                            : header.version == 9 && header.key_size == kListV9KeySize ? kListV9KeySize
+                           : header.version == 10 && header.key_size == sizeof(PipelineKey) ? u32(sizeof(PipelineKey))
                                                                                      : 0;
   const bool v3 = old_key_size != 0;  // an older list to convert (version 3, 4, 5, 6, 7 or 8)
+  const bool expanded_dropped = v3 && IsDeko3D() && REXCVAR_GET(pgr3_packed_vertices);
+  size_t dropped = 0;
   const bool v8_419 = header_ok && header.version == 8 && header.key_size == kListV8KeySize;  // port 461
   if (!valid && !v3) {
     std::error_code ec;
@@ -1378,6 +1382,12 @@ std::vector<std::unique_ptr<Job>> LoadList() {
   }
   size_t at = sizeof(header);
   std::vector<char> record;
+  const auto expanded = [](const HostVertexLayout &layout) {
+    return std::ranges::any_of(layout.input_elements, [&](const plume::RenderInputElement &e) {
+      return e.format == plume::RenderFormat::R32G32B32A32_FLOAT && e.slotIndex < kMaxVertexStreams &&
+             layout.streams[e.slotIndex].used;
+    });
+  };
   while (bytes.size() - at >= sizeof(u32)) {
     u32 size;
     std::memcpy(&size, bytes.data() + at, sizeof(size));
@@ -1398,22 +1408,30 @@ std::vector<std::unique_ptr<Job>> LoadList() {
       record.insert(record.end(), data + old_key_size, data + size);
       data = record.data();
       data_size = u32(record.size());
+    }
+    at += size;
+    auto job = std::make_unique<Job>();
+    const bool decoded = DecodeRecord(data, data_size, *job);
+    if (expanded_dropped && decoded && expanded(job->layout->layout)) {
+      ++dropped;
+      continue;
+    }
+    if (v3) {
       const size_t o = converted.size();
       converted.resize(o + sizeof(u32) + data_size);
       std::memcpy(converted.data() + o, &data_size, sizeof(u32));
       std::memcpy(converted.data() + o + sizeof(u32), data, data_size);
     }
-    auto job = std::make_unique<Job>();
-    if (DecodeRecord(data, data_size, *job) && seen.insert(job->hash).second)
+    if (decoded && seen.insert(job->hash).second)
       jobs.push_back(std::move(job));
-    at += size;
   }
   if (v3) {
     std::ofstream rewrite(path, std::ios::binary | std::ios::trunc);
     if (rewrite)
       rewrite.write(converted.data(), std::streamsize(converted.size()));
-    RGPU_INFO("Pipeline list {}: version {}, {} pipelines kept as version {} (the new key fields generic)",
-              path.string(), header.version, jobs.size(), kListVersion);
+    RGPU_INFO("Pipeline list {}: version {}, {} pipelines kept as version {} (the new key fields generic), {} of "
+              "expanded vertices dropped",
+              path.string(), header.version, jobs.size(), kListVersion, dropped);
   }
   // Records of shaders this build lacks stay out of 'listed': a later build
   // that has them lists the pipelines again.

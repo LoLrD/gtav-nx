@@ -327,7 +327,7 @@ def write_cache(path, entries, dict_bytes=None, level=19, jobs=8, index=False):
 # Port 461 (2026-12-01, the ultimate base): version 9 is that layout (472 bytes), and fetch_types_hi[0]-[4] (fetches 4-8)
 # are port 419's constants 980-984, [5]-[11] (fetches 9-15) 1389-1395. A version 8 list is either port 419's (320 bytes:
 # fetch_types_hi[5] at 296 and a pad, after twenty sasrt_words) or ssasr-nx's own (472 bytes, version 9's layout).
-LIST_KEY_SIZES = {3: 184, 4: 192, 5: 216, 6: 264, 7: 296, 9: 472, 10: 480}
+LIST_KEY_SIZES = {3: 184, 4: 192, 5: 216, 6: 264, 7: 296, 9: 472, 10: 480, 11: 480}
 LIST_V8_SIZES = (320, 472)  # port 419's, ssasr-nx's
 OFF_V8_FETCH_TYPES_HI = 296  # port 419's version 8
 OFF_SASRT_WORDS = 212
