@@ -3076,7 +3076,7 @@ static int32_t AaModeNow(bool docked) {
     return ::renut::gpu::TaaPossible() ? kAaTaa : kAaSmaa;  // port 1866 (with FSR 3.1, or on the PC's back ends: SMAA)
   if (v.size() == 5 && (v[0] | 0x20) == 'c' && (v[1] | 0x20) == 'm' && (v[2] | 0x20) == 'a' && (v[3] | 0x20) == 'a' && v[4] == '2') [[unlikely]]
     return ::renut::gpu::Cmaa2Possible() ? kAaCmaa2 : kAaSmaa;  // port 2060 (on the PC's back ends, or off: SMAA)
-  return SameWord(v, "SMAA") ? kAaSmaa : SameWord(v, "FXAA") ? kAaGameFxaa : kAaOff;
+  return SameWord(v, "SMAA") ? kAaSmaa : SameWord(v, "FXAA") ? ::renut::gpu::Fsr3Chosen() ? kAaSmaa : kAaGameFxaa : kAaOff;
 }
 void NoteConsoleMode(bool docked) {
   g_mode_docked.store(docked ? 1 : 0, std::memory_order_relaxed);
