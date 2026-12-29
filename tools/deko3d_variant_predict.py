@@ -42,6 +42,8 @@ TARGETS = (924, 925, 927)
 PLAIN_STATE = BARE + TARGETS + (903, 990)
 NO_CLIP = 929
 DISSOLVE, UNDISSOLVED, DISSOLVES = 915, 0x20, (16, 17, 18, 22, 25, 29, 30)
+MULTISAMPLED = re.compile(r'cube_|paraboloid_|waterreflection_')
+NO_MASKS = {DISSOLVE: UNDISSOLVED, 916: 0x200}
 SLOT_BITS = (926, 934, 935, 936)  # bit r of each: slot r (bit 31 of 926 and of 934-936 is the draw's)
 
 
@@ -139,6 +141,20 @@ def transplant(spec, mask_from, mask_to, profiles):
         elif mask_to >> r & 1 and not mask_from >> r & 1:
             put_slot(out, r, profiles(r, ctx))
     return out
+
+
+def multisampled_twins(pipelines, predicted, passes):
+    shaders = {ps for _, technique, _, ps in passes if MULTISAMPLED.match(technique)} - {ZERO}
+    known = {(vs, ps, tuple(sorted(spec.items()))) for (vs, ps), spec in pipelines}
+    known |= {(vs, ps, tuple(sorted(spec.items()))) for (vs, ps), spec, _ in predicted}
+    out = {}
+    for (vs, ps), spec, score in [(hashes, spec, 1.0) for hashes, spec in pipelines] + predicted:
+        if ps not in shaders:
+            continue
+        key = (vs, ps, tuple(sorted({**spec, **{k: v for k, v in NO_MASKS.items() if k in spec}}.items())))
+        if key not in known:
+            out[key] = max(out.get(key, 0.0), score)
+    return [((vs, ps), dict(items), score) for (vs, ps, items), score in out.items()]
 
 
 class Predictor:
@@ -644,8 +660,9 @@ def main():
     p = Predictor(read_table(a.table), a.glsl, a.neighbours, vs_groups=a.vs_pairings)
     p.fit(pipes)
     pred = p.predict(not a.no_extra_for_seen, a.min_score)
-    if a.passes:
-        real = Predictor(p.table, a.glsl, a.neighbours, passes=read_passes(a.passes))
+    passes = read_passes(a.passes) if a.passes else []
+    if passes:
+        real = Predictor(p.table, a.glsl, a.neighbours, passes=passes)
         real.fit(pipes)
         pred += real.predict_passes()
     if a.pairs:
@@ -658,6 +675,9 @@ def main():
         extra = [x for x in p.predict_twins(pipes, pred) if x[2] >= a.min_score]
         print(f'deko3d_variant_predict: {len(extra)} pipelines with one word changed')
         pred += extra
+    extra = multisampled_twins(pipes, pred, passes)
+    print(f'deko3d_variant_predict: {len(extra)} pipelines as a multisampled target draws them')
+    pred += extra
     with open(a.out, 'w', encoding='utf-8', newline='\n') as f:
         for (vs, ps), spec, sc in pred:
             f.write(f'vs {vs} ps {ps} score={sc:.4f} ' + ' '.join(f'{k}={v}' for k, v in sorted(spec.items())) + '\n')
