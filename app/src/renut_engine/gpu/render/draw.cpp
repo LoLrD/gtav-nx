@@ -22293,7 +22293,7 @@ uint64_t g_pipeline_asked = 0, g_pipeline_asked_wrong = 0;       // port 1609, t
 // (a conflict: the table is direct-mapped), [2] this one's from a past prebuild epoch (provisional), [3] this one's
 // from before an invalidation (generation).
 uint64_t g_fast_pipeline_miss_why[4] = {};
-uint64_t g_fast_draws = 0, g_full_draws = 0, g_fast_why[16] = {};  // the 10 s line's
+uint64_t g_fast_draws = 0, g_full_draws = 0;  // the 10 s line's
 // culdcept-nx (2026-11-19, the board's stale 2D panels with the fast draw): banjo_renut_diag_fast_force's windows, the
 // field bits every fast draw takes as changed in each (a bisection of the fast draw's kept state in one run).
 // Port 1429 (host code round, 2026-12-27): out of line of FastDrawLocked (asked with its key set only: kFwForceAny).
@@ -22373,6 +22373,7 @@ enum FastWhy : u32 {
   kFastWholeOnly,
   kFastWhyCount
 };
+uint64_t g_fast_why[kFastWhyCount] = {};
 inline int FastMiss(u32 why) {
   ++g_fast_why[why];
   return 0;
@@ -27431,11 +27432,12 @@ inline bool IsTerrainVs(uint64_t hash) { return hash == 0xF09B139EE9188255ull ||
 std::string FastDrawReport() {
   if (!g_fast_draws && !g_full_draws)
     return {};
-  static constexpr const char *kWhy[kFastWhyCount] = {"no state", "chain break", "call kind", "targets/predication",
-                                                      "surfaces", "diagnostics", "shaders", "declaration",
-                                                      "own exports", "fur/skin/composite", "range geometry",
-                                                      "export read", "no pushed constants", "smaller depth",
-                                                      "a target holding a resolve", "a copy's shader", "interface layer"};
+  static constexpr const char *kWhy[] = {"no state", "chain break", "call kind", "targets/predication",
+                                         "surfaces", "diagnostics", "shaders", "declaration",
+                                         "own exports", "fur/skin/composite", "range geometry",
+                                         "export read", "no pushed constants", "smaller depth",
+                                         "a target holding a resolve", "a copy's shader", "interface layer"};
+  static_assert(std::size(kWhy) == kFastWhyCount);
   const uint64_t asked = std::exchange(g_pipeline_asked, 0);
   std::string out = fmt::format("fast draws (banjo_renut_fast_draw): {} fast, {} full ({:.1f} % fast); pipeline "
                                 "cache {} hits ({} asked for ahead, {} of them the right line: A/B 1107), {} made ({} empty, {} conflicts, {} provisional, {} invalidated; render "
