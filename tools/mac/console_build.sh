@@ -132,6 +132,8 @@ build() {
   step objects env JOBS=2 OBJECTS_ONLY=1 tools/mac/build_switch.sh
   step link_symbols tools/mac/switch_symbols.sh built
   step nro env JOBS=2 tools/mac/build_switch.sh
+  step sections docker run --rm -v "$ROOT:/gtav-nx:ro" -w /gtav-nx "${DEVKITA64_IMAGE:-gtav-ultimate-build}" \
+    python3 tools/switch_sections_check.py "${BUILD_DIR#"$ROOT"/}/renut" "${BUILD_DIR#"$ROOT"/}/lto-cache"
 }
 
 [ -x app/out/mac/xenos_recomp/build/XenosRecomp/XenosRecomp ] || { echo "no Mac build in app/out/mac: run tools/mac/build_app.sh first" >&2; exit 1; }
