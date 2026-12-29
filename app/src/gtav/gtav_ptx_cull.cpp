@@ -18,7 +18,7 @@
 REXCVAR_DEFINE_BOOL(gtav_ptx_screen_cull, true, "GTAV",
                     "Particles: a sprite that lies whole outside the screen's edges or behind the camera is left out "
                     "before its batch is sorted and its corners are computed; the others keep their corners");
-REXCVAR_DEFINE_BOOL(gtav_ptx_facing, false, "GTAV",
+REXCVAR_DEFINE_BOOL(gtav_ptx_facing, true, "GTAV",
                     "Particles: the sprites that face the camera, nearly all of them, get their corners from our own code, four sprites "
                     "at once, the same bytes as the game's; the other kinds stay with the game");
 
