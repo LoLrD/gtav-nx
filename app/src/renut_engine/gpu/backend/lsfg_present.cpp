@@ -391,7 +391,9 @@ void CacheReady(bool performance) {
 #endif
 
 constexpr int kDynamicMode = 4;  // port 2006
-int HoldFps(int mode) { return mode == 1 ? 30 : mode == 2 ? 25 : mode == 3 ? 20 : 0; }
+int HoldFps(int mode) {
+  return mode == kDynamicMode ? std::clamp<int>(REXCVAR_GET(renut_lsfg_dynamic_hold), 0, 60) : mode == 1 ? 30 : mode == 2 ? 25 : mode == 3 ? 20 : 0;
+}
 
 [[noreturn]] void Fail(const std::string &why) { throw std::runtime_error(why); }
 std::string Name(::lsfg::ErrorCode code) { return std::string(::lsfg::error_name(code)); }
@@ -1841,7 +1843,7 @@ uint32_t Planned(uint32_t width, uint32_t height, uint32_t swap_images) {
     return 0;
   }
   const int cap = BlurFrameCapNow();
-  if (cap > 0 && cap < (mode == kDynamicMode ? 40 : HoldFps(mode))) {
+  if (cap > 0 && cap < HoldFps(mode)) {
     g_renut_lsfg_hold_fps.store(0, std::memory_order_relaxed);  // port 742
     return 0;
   }
@@ -2438,8 +2440,8 @@ static void SubmitFrameParts(plume::Deko3DSwapChain *swap, const DkImage &real, 
   // chain's need an output each; the halfway one is all there is where the chain takes no times.
   lsfg_pace::Plan plan;
   if (dynamic && since > 0.0 && !gap && st.gen) {
-    const int cap = BlurFrameCapNow(), hold = std::clamp<int>(REXCVAR_GET(renut_lsfg_dynamic_hold), 0, 60);
-    const bool holds = hold > 0 && (cap <= 0 || cap > hold);  // what the limiter holds the game to (katamari_keys.cpp)
+    const int cap = BlurFrameCapNow(), hold = HoldFps(kDynamicMode);
+    const bool holds = hold > 0 && (cap <= 0 || cap >= hold);  // what the limiter holds the game to (katamari_keys.cpp)
     const int most_fps = holds ? hold : cap;
     const uint32_t most = !st.gen->Timed() || !direct ? 1u : std::max(1u, std::min(pictures_wanted, st.gen->PicturesNow()));
     plan = st.pacer.Next(since, waited, most_fps > 0 ? 1e9 / double(most_fps) : 0.0, most, holds && 60 % hold == 0 ? uint32_t(60 / hold) : 0u);
@@ -2571,7 +2573,7 @@ static void SubmitFrameParts(plume::Deko3DSwapChain *swap, const DkImage &real, 
   // r111: modes 2 / 3 hold the real frames at 25 / 20 (40 / 50 ms a pair); mode 1 as before (the refreshes hold 30).
   const double hold_ns = mode_now == 2 ? 1e9 / 25.0 : mode_now == 3 ? 1e9 / 20.0 : 0.0;
   const bool held = hold_ns > 0 && st.gen != nullptr;
-  const int hold_fps = dynamic ? std::clamp<int>(REXCVAR_GET(renut_lsfg_dynamic_hold), 0, 60) : HoldFps(mode_now);  // port 750: 30 x2 too
+  const int hold_fps = HoldFps(mode_now);  // port 750: 30 x2 too
   g_renut_lsfg_hold_fps.store((low_latency || dynamic) && st.gen ? hold_fps : 0, std::memory_order_relaxed);
   share.pace_fps.store(st.gen ? hold_fps : 0, std::memory_order_relaxed);  // port 1215
   share.last_ns.store(st.gen ? renut::dynamic_budget::SteadyNs() : 0, std::memory_order_relaxed);
