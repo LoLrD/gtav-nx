@@ -169,8 +169,8 @@ REXCVAR_DEFINE_BOOL(gtav_renut_mac_docked, false, "GTAV/Renut",
                     "Applied from the next frame, so a test script's set docks and undocks while the game runs. false: "
                     "renut_resolution and gtav_renut_mac_432 as before");
 REXCVAR_DEFINE_BOOL(gtav_renut_mode_change_release, true, "GTAV/Renut",
-                    "At a dock or an undock the render targets of the other mode's scales are released before the new "
-                    "mode's are made: the frames in flight are waited for, the target block cache, the image pool and "
+                    "At a dock, an undock or another height of the 3D image the render targets of the old scales are released "
+                    "before the new ones are made: the frames in flight are waited for, the target block cache, the image pool and "
                     "the texture pool are emptied and the GPU region's free bottom goes back to the heap, and once more "
                     "90 frames later, when the new mode's images are made. false: the old set goes after "
                     "sasrt_retire_idle_targets_frames, kept in the caches and the region");
@@ -1133,11 +1133,12 @@ void FreeOldModeMemoryLocked(const std::string &what) {
 }
 
 void ReleaseSetsAtModeChangeLocked() {
-  static int last = -1;
+  static int last = -1, last_height = 0;
   static uint32_t settle = 0;
   const int docked = LatchedModeDocked() ? 1 : 0;
-  const bool changed = last >= 0 && docked != last;
-  last = docked;
+  const int height = docked ? banjo::renut_gpu::RenderHeightDocked() : banjo::renut_gpu::RenderHeightHandheld();
+  const bool changed = last >= 0 && (docked != last || height != last_height);
+  last = docked, last_height = height;
   if (!REXCVAR_GET(gtav_renut_mode_change_release))
     return;
   const char *const mode = docked ? "docked" : "handheld";
