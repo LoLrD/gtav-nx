@@ -1,5 +1,6 @@
 """The host layouts (render/vertex_format.cpp BuildHostVertexLayout, deko3d) of a game's vertex declarations: a declaration a
-line, stream:offset:type:usage:index for each element (tools/gtav_vertex_layouts.cpp)."""
+line, stream:offset:type:usage:index for each element (tools/gtav_vertex_layouts.cpp), and "code" behind one the game's own code
+declares: the others are its models'."""
 import os
 import re
 
@@ -45,12 +46,31 @@ def input_locations():
     return {(USAGES.index(u), int(i)): int(n) for u, i, n in rows}
 
 
-def read(path, formats, packed=True):
-    """[(the streams' strides, ((location, format, stream, offset), ...))]; formats: plume's RenderFormat, number -> name"""
-    number, places, out = {n: k for k, n in formats.items()}, input_locations(), {}
-    for line in open(path, encoding='utf-8'):
+def fed(strides, elements):
+    """a layout as a pipeline list has it, by what its streams give"""
+    return tuple(strides), tuple(sorted(tuple(e) for e in elements if e[2] < STREAMS and strides[e[2]]))
+
+
+def code_shaders(effects, passes):
+    """the vertex shaders of the effects no model of the game has a material of (a name a line), by its passes
+    (shaders/gtav/effect_passes.txt)"""
+    names = set(open(effects, encoding='utf-8').read().split())
+    return {vs for effect, _, vs, _ in (line.split() for line in open(passes, encoding='utf-8') if line.strip()) if effect in names}
+
+
+def read(path, formats, packed=True, code=False):
+    """[(the streams' strides, ((location, format, stream, offset), ...))]; formats: plume's RenderFormat, number -> name.
+    code: only those the game's own code declares"""
+    lines = [line.split() for line in open(path, encoding='utf-8')]
+    return list(dict.fromkeys(host_layouts([words for words in lines if not code or words[-1:] == ['code']], formats, packed)))
+
+
+def host_layouts(lines, formats, packed=True):
+    """the layout of each declaration, its elements split"""
+    number, places, out = {n: k for k, n in formats.items()}, input_locations(), []
+    for line in lines:
         strides, elements, seen = [0] * STREAMS, [], set()
-        for element in line.split():
+        for element in line[:-1] if line[-1:] == ['code'] else line:
             stream, _, kind, usage, index = element.split(':')
             place = places.get((int(usage), int(index)))
             if place is None or place in seen:
@@ -60,5 +80,5 @@ def read(path, formats, packed=True):
             elements.append((place, number[name], int(stream), strides[int(stream)]))
             strides[int(stream)] += 4 * words
         if elements:
-            out[(tuple(strides), tuple(elements))] = True
-    return list(out)
+            out.append((tuple(strides), tuple(elements)))
+    return out

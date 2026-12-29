@@ -3,6 +3,7 @@
 #undef main
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <optional>
 #include <set>
@@ -27,7 +28,11 @@ struct Element {
 using Layout = std::vector<Element>;
 
 Bytes g_image;
-std::set<std::string> g_layouts;
+std::map<std::string, bool> g_layouts;
+bool g_from_code = true;
+std::map<uint32_t, std::string> g_effects;
+std::map<uint32_t, long> g_materials;
+constexpr long kMetByChance = 2;
 long g_models, g_unread;
 
 uint32_t ImageWord(uint32_t at) { return Be32(g_image.data() + (at - kImageBase)); }
@@ -43,7 +48,7 @@ void Add(const Layout& layout) {
     line += text;
     offset[e.stream] += kFormatSize[e.format];
   }
-  g_layouts.insert(line);
+  g_layouts[line] |= g_from_code;
 }
 
 uint32_t PairOf(uint32_t format) { return format == 1 ? 3 : format == 14 ? 15 : format == 5 ? 7 : 0; }
@@ -81,6 +86,38 @@ uint32_t AddFormat(const Format& format, uint32_t stream, uint32_t (&count)[9], 
 }
 
 std::map<uint64_t, Format> g_formats;
+
+uint32_t NameHash(const std::string& name) {
+  uint32_t hash = 0;
+  for (const char c : name) hash += uint8_t(c), hash += hash << 10, hash ^= hash >> 6;
+  hash += hash << 3, hash ^= hash >> 11;
+  return hash + (hash << 15);
+}
+
+void ReadEffects(const char* passes) {
+  std::ifstream in(passes);
+  for (std::string line; std::getline(in, line);)
+    if (const std::string name = line.substr(0, line.find(' ')); !name.empty()) g_effects[NameHash(name)] = name;
+}
+
+bool NamedInCode(const std::string& name) {
+  static const std::string code = [] {
+    std::string text(g_image.begin(), g_image.end());
+    for (char& c : text) c = char(std::tolower(uint8_t(c)));
+    return text;
+  }();
+  const auto part = [](char c) { return std::isalnum(uint8_t(c)) || c == '_'; };
+  for (size_t at = code.find(name); at != std::string::npos; at = code.find(name, at + 1))
+    if (!part(code[at - 1]) && !part(code[at + name.size()])) return true;
+  return false;
+}
+
+void ModelMaterials(const Bytes& d) {
+  std::set<uint32_t> here;
+  for (size_t at = 0; at + 4 <= d.size(); at += 4)
+    if (const uint32_t word = Be32(d.data() + at); g_effects.count(word)) here.insert(word);
+  for (const uint32_t effect : here) ++g_materials[effect];
+}
 
 void ModelLayouts(const Bytes& d) {
   for (size_t at = 0; at + 16 <= d.size(); at += 4) {
@@ -139,6 +176,7 @@ bool WalkModels(FILE* f, uint64_t base, const std::string& prefix) {
       continue;
     }
     ModelLayouts(out);
+    ModelMaterials(out);
   }
   return true;
 }
@@ -343,6 +381,7 @@ bool FormatLayouts() {
     for (const auto& [at, format] : run.formats)
       if (format.mask == 1 && !declared.count(key(format))) alone[key(format)] = format;
   }
+  g_from_code = false;
   for (const auto& [_, moved] : alone)
     for (const auto& [_, model] : g_formats) AddFormats({model, moved});
   printf("%zu formats of positions alone go beside a model's own\n", alone.size());
@@ -368,7 +407,7 @@ bool TableLayouts() {
                  ImageWord(at + 8) >> 16 & 255, ImageWord(at + 8) >> 8 & 255);
         line += text;
       }
-      g_layouts.insert(line);
+      g_layouts[line] |= g_from_code;
     }
   }
   return ok;
@@ -409,8 +448,8 @@ bool CodeLayouts() {
 }
 
 int main(int argc, char** argv) {
-  if (argc < 4) {
-    fprintf(stderr, "usage: gtav_vertex_layouts <renut_image.bin> <vertex_layouts.txt> <xbox360a.rpf> [part0.rpf ...]\n");
+  if (argc < 6) {
+    fprintf(stderr, "usage: gtav_vertex_layouts <renut_image.bin> <vertex_layouts.txt> <effect_passes.txt> <code_effects.txt> <xbox360a.rpf> [part0.rpf ...]\n");
     return 2;
   }
   g_image = ReadAll(argv[1]);
@@ -422,7 +461,9 @@ int main(int argc, char** argv) {
   g_rounds = rijndaelKeySetupDec(g_rk, key, 256);
   bool ok = CodeLayouts();
   ok = TableLayouts() && ok;
-  for (int i = 3; i < argc; ++i) {
+  g_from_code = false;
+  ReadEffects(argv[3]);
+  for (int i = 5; i < argc; ++i) {
     FILE* f = fopen(argv[i], "rb");
     if (!f || !WalkModels(f, 0, std::string(argv[i]) + "/")) {
       fprintf(stderr, "%s is not a readable RPF7 archive\n", argv[i]);
@@ -430,9 +471,16 @@ int main(int argc, char** argv) {
     }
     fclose(f);
   }
+  g_from_code = true;
   ok = FormatLayouts() && ok;
   std::ofstream out(argv[2]);
-  for (const std::string& line : g_layouts) out << line << "\n";
+  for (const auto& [line, from_code] : g_layouts) out << line << (from_code ? " code\n" : "\n");
+  std::set<std::string> by_code;
+  for (const auto& [hash, name] : g_effects)
+    if (g_materials[hash] <= kMetByChance && NamedInCode(name)) by_code.insert(name);
+  std::ofstream effects(argv[4]);
+  for (const std::string& name : by_code) effects << name << "\n";
+  printf("%zu of %zu effects are named in the code and no model's material, written to %s\n", by_code.size(), g_effects.size(), argv[4]);
   printf("%ld models, %ld not read, %zu vertex layouts written to %s\n", g_models, g_unread, g_layouts.size(), argv[2]);
-  return ok && !g_unread ? 0 : 1;
+  return ok && !g_unread && !g_effects.empty() ? 0 : 1;
 }

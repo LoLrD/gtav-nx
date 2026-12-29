@@ -570,6 +570,7 @@ RAW_FORMATS = {'R32_FLOAT': (1, 1), 'R32G32_FLOAT': (2, 2), 'R32G32B32_FLOAT': (
                'R10G10B10A2_UNORM_VERTEX': (20, 1), 'R10G10B10A2_SNORM_VERTEX': (21, 1)}
 RAW_STREAMS = 16
 RAW_INPUTS = range(1430, 1478)
+POSITIONS = set(range(5))
 
 
 def render_formats():
@@ -1079,6 +1080,11 @@ def stand_ins(prefix, defaults, base, shipped_only=False):
 def read_layouts(path):
     """The distinct vertex layouts of a list's records: [(strides, elements)], elements (location, format, slot, offset),
     as read_raw_inputs reads them (BAO-NX's read_declarations)."""
+    return list(dict.fromkeys(layout for _, layout in read_layout_pairs(path)))
+
+
+def read_layout_pairs(path):
+    """The distinct pairs of a vertex shader and a layout of a list's records: [(shader, (strides, elements))]"""
     data = open(path, 'rb').read()
     magic, _, key_size, streams = struct.unpack_from('<4sIII', data, 0) if len(data) >= 16 else (b'', 0, 0, 0)
     if magic != b'RNPL' or streams != RAW_STREAMS:
@@ -1104,7 +1110,7 @@ def read_layouts(path):
             p += 1 + data[p] + 4  # (the name and its index)
             elements.append(struct.unpack_from('<4I', data, p))
             p += 16
-        out[(tuple(strides), tuple(elements))] = True
+        out[f"{struct.unpack_from('<Q', data, at)[0]:016X}", (tuple(strides), tuple(elements))] = True
         at = end
     return list(out)
 
@@ -1123,15 +1129,49 @@ def layout_specs(text, defaults, layouts, formats):
     return list(out.values())
 
 
-def layout_sets(text, defaults, layouts, formats):
-    """layout_specs', and {} where the shader has no raw inputs or a layout leaves them plain"""
-    locations = {int(n) for n in re.findall(r'const uint g_rv(\d+) = ', text)}
+def raw_locations(text):
+    return {int(n) for n in re.findall(r'const uint g_rv(\d+) = ', text)}
+
+
+def layout_sets(text, defaults, layouts, formats, in_part=()):
+    """layout_specs', and {} where the shader has no raw inputs or a layout leaves them plain. in_part: the layouts that may
+    give a part of its inputs too, the position among them; {} then as well"""
+    locations = raw_locations(text)
     declared, out = {c for c, _ in defaults}, {}
-    for strides, elements in layouts:
-        if locations and locations <= {e[0] for e in elements}:
-            spec = {k: v for k, v in raw_constants(locations, strides, elements, formats).items() if k in declared}
-            out[tuple(sorted(spec.items()))] = spec
+    places = locations & POSITIONS
+    fits = [l for l in layouts if locations <= {e[0] for e in l[1]}]
+    fits += [l for l in in_part if {e[0] for e in l[1]} & (places or locations)]
+    for strides, elements in fits if locations else ():
+        spec = {k: v for k, v in raw_constants(locations, strides, elements, formats).items() if k in declared}
+        out[tuple(sorted(spec.items()))] = spec
+    if in_part:
+        out[()] = {}
     return list(out.values()) or [{}]
+
+
+def layout_check(lists, path, formats, glsl_of, sets_of):
+    """Each vertex shader and layout the lists' draws had, as this build packs that layout: is it among the sets the variants are made with?"""
+    known, lines = {}, [line.split() for line in open(path, encoding='utf-8')]
+    ours = vertex_layouts.host_layouts(lines, formats)
+    for recorded in (ours, vertex_layouts.host_layouts(lines, formats, packed=False)):
+        for layout, packed in zip(recorded, ours):
+            known.setdefault(vertex_layouts.fed(*layout), []).append(packed)
+    pairs = {(vs, vertex_layouts.fed(*layout)) for file in lists for vs, layout in read_layout_pairs(file)}
+    bad = []
+    for vs, drawn in sorted(pairs):
+        shader = glsl_of('vs', vs)
+        locations = raw_locations(shader[0]) if shader else ()
+        if not locations:
+            continue
+        declared, made = {c for c, _ in shader[1]}, [tuple(sorted(s.items())) for s in sets_of(vs, shader)]
+        asked = {tuple(sorted((k, v) for k, v in raw_constants(locations, *layout, formats).items() if k in declared))
+                 for layout in known.get(drawn, ())}
+        if not asked or not asked <= set(made):
+            bad.append((vs, 'no such layout' if not asked else 'layout not made', drawn))
+    print(f'deko3d_variant_cache: {len(pairs)} pairs of a vertex shader and a layout in the lists, {len(bad)} of them not in this set')
+    for vs, why, (strides, elements) in bad:
+        print(f'  {why}: vs {vs} strides {[s for s in strides if s]} ' + ' '.join(f'{e[0]}:{formats.get(e[1], e[1])}:{e[2]}:{e[3]}' for e in elements))
+    return len(bad)
 
 
 def target_specs(paths):
@@ -1196,6 +1236,10 @@ def main():
     ap.add_argument('--vertex-layouts', default=None, metavar='FILE',
                     help="the vertex declarations of the game's own files (tools/gtav_vertex_layouts.cpp): every vertex variant is "
                          "made for each layout that feeds all the shader's inputs")
+    ap.add_argument('--code-effects', default=None, metavar='FILE',
+                    help="with --vertex-layouts and --passes: the effects no model has a material of (tools/gtav_vertex_layouts.cpp). The game's "
+                         "own code draws with them, from layouts it declares, which may give a shader a part of its inputs")
+    ap.add_argument('--passes', default=None, metavar='FILE', help="the vertex and pixel shaders of the effects' passes")
     ap.add_argument('--layout-cross', action='append', default=[], metavar='LIST',
                     help="port 1134 (BAO-NX): every vertex shader's stand-in with each vertex layout of this pipeline list "
                          "that feeds all its raw inputs (repeatable; a big set: Batman's 48,358 variants, 95 MB). Since port "
@@ -1444,7 +1488,13 @@ def main():
     lines = len(pipelines)
     formats = render_formats()
     game_layouts = vertex_layouts.read(a.vertex_layouts, formats) if a.vertex_layouts else []
+    code_layouts = vertex_layouts.read(a.vertex_layouts, formats, code=True) if a.vertex_layouts and a.code_effects else []
+    by_code = vertex_layouts.code_shaders(a.code_effects, a.passes) if a.code_effects else set()
+    code_texts = {shader[0] for shader in (glsl_of('vs', h) for h in sorted(by_code)) if shader}
     raw_sets, raw_seen, raw_made = {}, set(), 0
+
+    def sets_of(text, defaults):
+        return layout_sets(text, defaults, game_layouts, formats, code_layouts if text in code_texts else ())
     for at, ((vs_hash, ps_hash), spec) in enumerate(pipelines):
         vs_shader = glsl_of('vs', vs_hash)
         no_ps = ps_hash == '0000000000000000'
@@ -1480,7 +1530,7 @@ def main():
                         sspecs.append(g)
             if game_layouts and prefix == 'vs':
                 if h not in raw_sets:
-                    raw_sets[h] = layout_sets(shader[0], shader[1], game_layouts, formats)
+                    raw_sets[h] = sets_of(shader[0], shader[1])
                 fresh = [s for s in sspecs if (h, tuple(sorted(s.items()))) not in raw_seen]
                 raw_seen.update((h, tuple(sorted(s.items()))) for s in fresh)
                 sspecs = [{**s, **r} for s in fresh for r in raw_sets[h]]
@@ -1548,7 +1598,9 @@ def main():
     if host:
         print(f'deko3d_variant_cache: {len(host_made)} variants of the host\'s geometry shaders')
     for path in a.console_check:
-        console_check(path, todo, a.glsl, glsl_of, host, lambda text: layout_sets(text, spec_defaults(text), game_layouts, formats))
+        console_check(path, todo, a.glsl, glsl_of, host, lambda text: sets_of(text, spec_defaults(text)))
+    if a.console_check and game_layouts:
+        layout_check(a.list, a.vertex_layouts, formats, glsl_of, lambda h, shader: raw_sets.get(h) or sets_of(*shader))
     if a.layout_cross or a.target_cross:  # port 1134
         layouts = {}
         for path in a.layout_cross:

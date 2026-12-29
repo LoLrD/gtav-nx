@@ -23,7 +23,7 @@ for list in "$LISTS"/*.bin; do
   samples+=(--sample "$list")
 done
 variants=("${lists[@]}" --predicted "$TMP/predicted.txt" --predicted-min-score 0 --shipped-only --generic
-  --vertex-layouts "$LISTS/vertex_layouts.txt"
+  --vertex-layouts "$LISTS/vertex_layouts.txt" --code-effects "$LISTS/code_effects.txt" --passes "$LISTS/effect_passes.txt"
   --code-copy 4:6 --res-copies --res-odd-heights --prune --host-shaders "$HOST"
   --console-check "$ROOT/tools/gtav_console_variants.txt" --jobs "${JOBS:-6}")
 "$PY" tools/deko3d_variant_predict.py "${samples[@]}" --table "$WORK/shader_cache_deko3d.cpp" --glsl "$WORK/glsl_opt" \

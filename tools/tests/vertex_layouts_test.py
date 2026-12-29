@@ -14,13 +14,9 @@ import vertex_layouts  # noqa: E402
 FOLDER = os.path.join(ROOT, 'shaders', 'gtav')
 
 
-def fed(strides, elements):
-    return strides, tuple(sorted(tuple(e) for e in elements if e[2] < vertex_layouts.STREAMS and strides[e[2]]))
-
-
 formats = deko3d_variant_cache.render_formats()
-known = {fed(*layout) for layout in vertex_layouts.read(os.path.join(FOLDER, 'vertex_layouts.txt'), formats, packed=False)}
-drawn = {fed(*layout) for path in glob.glob(os.path.join(FOLDER, 'pipeline_list_*.bin'))
+known = {vertex_layouts.fed(*layout) for layout in vertex_layouts.read(os.path.join(FOLDER, 'vertex_layouts.txt'), formats, packed=False)}
+drawn = {vertex_layouts.fed(*layout) for path in glob.glob(os.path.join(FOLDER, 'pipeline_list_*.bin'))
          for layout in deko3d_variant_cache.read_layouts(path)}
 missing = drawn - known
 for strides, elements in sorted(missing):
