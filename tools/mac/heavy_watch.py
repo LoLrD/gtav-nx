@@ -14,12 +14,14 @@ import subprocess
 import sys
 import time
 import urllib.parse
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
 STALL_SECONDS = float(os.environ.get("HEAVY_STALL_MIN", "15")) * 60
 EVERY = 30
 CPU_SHARE = 0.01
+CONTAINER_CPU_SHARE = 0.5
 GRACE = 10
 LABEL_KEY = "gtav.heavy"
 
@@ -92,11 +94,17 @@ def docker(method: str, path: str) -> object | None:
     return json.loads(body)
 
 
-def containers(job: str) -> list[dict]:
+def containers(job: str, pids: Iterable[int]) -> list[dict]:
     if docker_socket() is None:
         return []
-    query = urllib.parse.quote(json.dumps({"label": [f"{LABEL_KEY}={job}"]}))
-    return docker("GET", f"/containers/json?filters={query}") or []
+    query = urllib.parse.quote(json.dumps({"label": [LABEL_KEY]}))
+    owners = set(map(str, pids))
+    found = []
+    for box in docker("GET", f"/containers/json?filters={query}") or []:
+        name = box["Labels"][LABEL_KEY]
+        if name == job or name.rpartition("-")[2] in owners:
+            found.append(box)
+    return found
 
 
 def container_cpu(cid: str) -> float | None:
@@ -235,7 +243,7 @@ def stop(root: int, lock: Path, job: str, members: dict[int, int], session: int,
         for pid in members.keys() - targets.keys():
             targets[pid] = members[pid]
             signal_pid(pid, signal.SIGTERM)
-        boxes = containers(job)
+        boxes = containers(job, {root, *targets})
         for box in boxes:
             docker("POST", f"/containers/{box['Id']}/kill")
         alive = [pid for pid, start in targets.items() if started(pid) == start]
@@ -304,12 +312,15 @@ def watch(root: int, lock: Path, job: str, label: str, members: dict[int, int], 
             time.sleep(0.05)
             continue
         pids = list(members)
-        boxes = containers(job)
+        boxes = containers(job, pids)
         cpu = cpu_by_key(pids, boxes)
         files = written_files(pids)
         now = time.monotonic()
-        spent = sum(max(0.0, seconds - previous.get(key, 0.0)) for key, seconds in cpu.items())
-        if spent > (now - last) * CPU_SHARE or files != previous_files:
+        grown = {key: max(0.0, seconds - previous.get(key, 0.0)) for key, seconds in cpu.items()}
+        spent = sum(grown.values())
+        in_boxes = sum(grown.get(box["Id"], 0.0) for box in boxes)
+        if (spent - in_boxes > (now - last) * CPU_SHARE or in_boxes > (now - last) * CONTAINER_CPU_SHARE
+                or files != previous_files):
             idle_since, spent_idle = now, 0.0
         else:
             spent_idle += spent
