@@ -288,7 +288,7 @@ def write_cache(path, entries, dict_bytes=None, level=19, jobs=8, index=False):
             from compression import zstd
         except ImportError:
             from backports import zstd
-        zdict = zstd_dict(dict_bytes)
+        zdict = zstd_dict(dict_bytes).as_digested_dict
 
         def pack(key):
             frame = zstd.compress(entries[key], level=level, zstd_dict=zdict)
