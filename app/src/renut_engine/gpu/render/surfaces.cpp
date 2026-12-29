@@ -3237,14 +3237,18 @@ HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_
 
 HostSurface *DepthOfColourPitchLocked(HostSurface *depth, const HostSurface &colour) {
   constexpr uint64_t kEdramBase = 0xFFF;
-  if (depth->table_key == HostSurface::kNoTableKey || !REXCVAR_GET(gtav_renut_depth_by_colour_pitch))
+  const HostSurface *const own = depth == g_ui_depth.surface.get() && g_ui_depth.scene ? g_ui_depth.scene : depth;
+  if (own->table_key == HostSurface::kNoTableKey || !REXCVAR_GET(gtav_renut_depth_by_colour_pitch))
     return depth;
   HostSurface *last = depth;
+  uint64_t written = std::max(depth->write_seq, own->write_seq);
   for (const auto &[key, target] : g_targets)
     if (target && target->depth && target->texture && target->width == colour.width && target->height >= colour.height &&
-        target->samples == depth->samples && (key & kEdramBase) == (depth->table_key & kEdramBase) &&
-        target->write_seq > last->write_seq)
+        target->samples == depth->samples && (key & kEdramBase) == (own->table_key & kEdramBase) &&
+        target->write_seq > written) {
       last = target.get();
+      written = target->write_seq;
+    }
   return last;
 }
 
