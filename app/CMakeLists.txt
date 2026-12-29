@@ -671,7 +671,6 @@ set(RENUT_SOURCES
     src/gtav/gtav_nr_expr.cpp
     src/gtav/gtav_nr_physics.cpp
     src/gtav/gtav_nr_r1.cpp
-    src/gtav/gtav_own_tasks.cpp
     src/gtav/gtav_ptx_cull.cpp
     src/gtav/gtav_ptx_facing.cpp
     src/gtav/gtav_race.cpp
@@ -689,7 +688,6 @@ set(RENUT_SOURCES
     src/gtav/gtav_hang_watch.cpp
     src/gtav/gtav_crash_guards.cpp
     src/gtav/gtav_object_box.cpp
-    src/gtav/gtav_hud_ammo.cpp
     src/gtav/gtav_hud_scale.cpp
     src/gtav/gtav_units.cpp
     src/gtav/gtav_settings.cpp

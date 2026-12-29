@@ -15,8 +15,6 @@ wait 1
 invincible 1
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -111,8 +109,6 @@ cpu
 mark between
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -207,8 +203,6 @@ cpu
 mark between
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -303,8 +297,6 @@ cpu
 mark between
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -399,8 +391,6 @@ cpu
 mark between
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false

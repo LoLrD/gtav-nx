@@ -13,23 +13,20 @@ import goals
 KEYS = (
     ("off_screen", "gtav_ptx_screen_cull", "false", "true"),
     ("facing", "gtav_ptx_facing", "false", "true"),
-    ("particles_first", "gtav_thread_particles_priority", "0", "56"),
-    ("own_tasks", "gtav_main_runs_own_tasks", "false", "true"),
     ("sound_yields", "gtav_thread_audio_yields", "0", "58"),
     ("one_list", "gtav_smoke_list_once", "false", "true"),
     ("skip_clear", "gtav_smoke_skip_clear", "false", "true"),
     ("stage_poll", "banjo_deko3d_command_stage_poll_us", "200", "500"),
     ("mesh_ahead", "renut_mesh_next_prefetch", "false", "true"),
 )
-AMMO = ("hud_ammo", ("set gtav_hud_ammo_once false",), ("set gtav_hud_ammo_once true",))
 MAIN_FIRST = ("main_first", ("set gtav_thread_main_priority 56", "set gtav_thread_waited_priority 57"),
               ("set gtav_thread_main_priority 55", "set gtav_thread_waited_priority 56"))
 FACTORS = tuple((name, (f"set {key} {old}",), (f"set {key} {new}",)) for name, key, old, new in KEYS) + (MAIN_FIRST, ("nothing", (), ()))
-WORTH = {"off_screen": -1.0, "particles_first": -0.5, "own_tasks": -0.5, "sound_yields": -0.3, "one_list": -1.0, "stage_poll": -0.2, "main_first": -0.5}
+WORTH = {"off_screen": -1.0, "sound_yields": -0.3, "one_list": -1.0, "stage_poll": -0.2, "main_first": -0.5}
 EDGE = ("beside_edge", ("set gtav_lod_beside_edge 0",), ("set gtav_lod_beside_edge 10",))
 MOST = {"beside_edge": 0.3}
 CHIP_WORTH = {"one_list": -1.5, "skip_clear": -0.3}
-THREAD_WORTH = {"facing": ("game draw", -1.6), "mesh_ahead": ("render", -0.3), "hud_ammo": ("game draw", -0.3)}
+THREAD_WORTH = {"facing": ("game draw", -1.6), "mesh_ahead": ("render", -0.3)}
 HARM = 0.5
 TURNS = 16
 SETTLE, HALF = 0.7, 1.15
@@ -72,7 +69,7 @@ RUNS = {
 
 
 def factors_of(name: str) -> tuple:
-    return (EDGE, FACTORS[-1]) if name == "edge" else FACTORS + (AMMO,) * (name == "rifle")
+    return (EDGE, FACTORS[-1]) if name == "edge" else FACTORS
 
 
 def design(blocks: int, factors: tuple) -> list[tuple[int, ...]]:

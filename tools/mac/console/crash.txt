@@ -21,8 +21,6 @@ native 82cea648 0 111
 wait 1.5
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -34,8 +32,6 @@ mark old_0
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -47,8 +43,6 @@ mark new_1
 wait 21.7
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -60,8 +54,6 @@ mark old_2
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -73,8 +65,6 @@ mark new_3
 wait 21.7
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -86,8 +76,6 @@ mark old_4
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -102,8 +90,6 @@ native 82cea648 0 112
 wait 1.5
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -115,8 +101,6 @@ mark old_6
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -128,8 +112,6 @@ mark new_7
 wait 21.7
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -141,8 +123,6 @@ mark old_8
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -154,8 +134,6 @@ mark new_9
 wait 21.7
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -167,8 +145,6 @@ mark old_10
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -183,8 +159,6 @@ native 82cea648 0 113
 wait 1.5
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -196,8 +170,6 @@ mark old_12
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -209,8 +181,6 @@ mark new_13
 wait 21.7
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -222,8 +192,6 @@ mark old_14
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -235,8 +203,6 @@ mark new_15
 wait 21.7
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -248,8 +214,6 @@ mark old_16
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -264,8 +228,6 @@ native 82cea648 0 114
 wait 1.5
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -277,8 +239,6 @@ mark old_18
 wait 21.7
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
@@ -290,8 +250,6 @@ mark new_19
 wait 21.7
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -303,8 +261,6 @@ mark old_20
 wait 21.7
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false

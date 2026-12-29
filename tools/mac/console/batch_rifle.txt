@@ -18,8 +18,6 @@ cap 0
 mark scene_rifle
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
@@ -27,7 +25,6 @@ set banjo_deko3d_command_stage_poll_us 200
 set renut_mesh_next_prefetch false
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once false
 tp -1670.7 -1125.0 13.0 315
 cam 0 0
 settle 25
@@ -41,13 +38,9 @@ tp -1670.7 -1125.0 13.0 315
 cam 0 0
 native 82ce8998 0 5 0
 native 82ce89b8 0 0
-mark t_111011101010
+mark t_110000101
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
 set renut_mesh_next_prefetch true
 wait 0.7
 words 83DDDBE8
@@ -59,218 +52,10 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_110100100001
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once false
-set renut_mesh_next_prefetch false
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_111011110101
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once true
-set banjo_deko3d_command_stage_poll_us 500
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110100111110
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once false
-set renut_mesh_next_prefetch true
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_000111110011
-set gtav_ptx_screen_cull false
+mark t_100101000
 set gtav_ptx_facing false
-set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_101110011101
-set gtav_ptx_screen_cull true
-set gtav_thread_particles_priority 56
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear false
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_101110000010
-set banjo_deko3d_command_stage_poll_us 200
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_000111101100
-set gtav_ptx_screen_cull false
-set gtav_thread_particles_priority 0
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100001001001
-set gtav_ptx_screen_cull true
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 0
-set gtav_smoke_skip_clear false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001000111000
-set gtav_ptx_screen_cull false
-set gtav_thread_particles_priority 56
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear true
 set banjo_deko3d_command_stage_poll_us 500
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010010011011
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 0
-set gtav_thread_audio_yields 58
-set gtav_smoke_skip_clear false
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010010000100
-set banjo_deko3d_command_stage_poll_us 200
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011101001111
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once true
-set renut_mesh_next_prefetch true
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001000100111
-set gtav_ptx_facing false
-set gtav_main_runs_own_tasks false
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear true
 set renut_mesh_next_prefetch false
 wait 0.7
 words 83DDDBE8
@@ -282,104 +67,13 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_100001010110
-set gtav_ptx_screen_cull true
-set gtav_thread_particles_priority 0
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 500
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011101010000
+mark t_001100110
 set gtav_ptx_screen_cull false
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-tp -1670.7 -1125.0 13.0 315
-cam 0 0
-native 82ce8998 0 5 0
-native 82ce89b8 0 0
-mark t_111000101000
-set gtav_ptx_screen_cull true
-set gtav_main_runs_own_tasks false
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear true
+set gtav_thread_audio_yields 58
 set banjo_deko3d_command_stage_poll_us 200
 set renut_mesh_next_prefetch true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110111011001
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 500
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001011010010
-set gtav_ptx_screen_cull false
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks false
-set renut_mesh_next_prefetch false
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001110111101
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch true
 set gtav_thread_main_priority 55
 set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once true
 wait 0.7
 words 83DDDBE8
 gpu
@@ -390,11 +84,10 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_101001110101
-set gtav_ptx_screen_cull true
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once true
+mark t_011001011
+set gtav_ptx_facing true
+set gtav_smoke_list_once false
+set banjo_deko3d_command_stage_poll_us 500
 set renut_mesh_next_prefetch false
 wait 0.7
 words 83DDDBE8
@@ -406,10 +99,23 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_111101000111
-set gtav_ptx_facing true
-set gtav_main_runs_own_tasks true
-set gtav_smoke_skip_clear false
+mark t_011001000
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101010001
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing false
+set gtav_smoke_skip_clear true
 set banjo_deko3d_command_stage_poll_us 200
 wait 0.7
 words 83DDDBE8
@@ -421,44 +127,10 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_011010001111
+mark t_001100101
 set gtav_ptx_screen_cull false
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once false
-set renut_mesh_next_prefetch true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100110000100
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks true
-set renut_mesh_next_prefetch false
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_000001001100
-set gtav_ptx_screen_cull false
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 0
 set gtav_smoke_list_once true
+set gtav_smoke_skip_clear false
 set renut_mesh_next_prefetch true
 wait 0.7
 words 83DDDBE8
@@ -470,14 +142,11 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_000100100011
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once false
+mark t_010110001
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 0
 set gtav_smoke_skip_clear true
 set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
 wait 0.7
 words 83DDDBE8
 gpu
@@ -488,15 +157,13 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_110010110110
+mark t_100101011
 set gtav_ptx_screen_cull true
-set gtav_ptx_facing true
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 58
+set gtav_ptx_facing false
+set gtav_smoke_skip_clear false
 set banjo_deko3d_command_stage_poll_us 500
 set gtav_thread_main_priority 55
 set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once false
 wait 0.7
 words 83DDDBE8
 gpu
@@ -507,245 +174,8 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_101100011010
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 0
-set gtav_smoke_skip_clear false
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100011101011
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set banjo_deko3d_command_stage_poll_us 200
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010000010001
+mark t_000011111
 set gtav_ptx_screen_cull false
-set gtav_ptx_facing true
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 500
-set renut_mesh_next_prefetch false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010101111110
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011111100000
-set gtav_thread_particles_priority 56
-set gtav_thread_audio_yields 58
-set banjo_deko3d_command_stage_poll_us 200
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-tp -1670.7 -1125.0 13.0 315
-cam 0 0
-native 82ce8998 0 5 0
-native 82ce89b8 0 0
-mark t_110110000111
-set gtav_ptx_screen_cull true
-set gtav_thread_particles_priority 0
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_101111001001
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 56
-set gtav_smoke_list_once true
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010101001010
-set gtav_ptx_screen_cull false
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 0
-set gtav_thread_audio_yields 0
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110101110001
-set gtav_ptx_screen_cull true
-set gtav_smoke_skip_clear true
-set banjo_deko3d_command_stage_poll_us 500
-set renut_mesh_next_prefetch false
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010110111100
-set gtav_ptx_screen_cull false
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once false
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_111000011000
-set gtav_ptx_screen_cull true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 0
-set gtav_smoke_skip_clear false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_000001101101
-set gtav_ptx_screen_cull false
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set banjo_deko3d_command_stage_poll_us 200
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011011010101
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_thread_audio_yields 58
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 500
-set renut_mesh_next_prefetch false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_101100111111
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing false
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear true
 set renut_mesh_next_prefetch true
@@ -759,151 +189,11 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_111011101110
+mark t_111111100
+set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_main_runs_own_tasks false
 set gtav_thread_audio_yields 58
 set gtav_smoke_list_once true
-set banjo_deko3d_command_stage_poll_us 200
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_000010011011
-set gtav_ptx_screen_cull false
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 500
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001111110010
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch false
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100001010110
-set gtav_ptx_screen_cull true
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 0
-set gtav_smoke_skip_clear false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001100000100
-set gtav_ptx_screen_cull false
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once false
-set banjo_deko3d_command_stage_poll_us 200
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011000100011
-set gtav_ptx_facing true
-set gtav_main_runs_own_tasks false
-set gtav_smoke_skip_clear true
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100010100000
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_thread_audio_yields 58
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-tp -1670.7 -1125.0 13.0 315
-cam 0 0
-native 82ce8998 0 5 0
-native 82ce89b8 0 0
-mark t_000010100100
-set gtav_ptx_screen_cull false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110000111000
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing true
-set gtav_thread_audio_yields 0
-set banjo_deko3d_command_stage_poll_us 500
-set renut_mesh_next_prefetch true
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
 wait 0.7
@@ -916,416 +206,10 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_101100011110
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
-set gtav_smoke_skip_clear false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_111010110011
-set gtav_ptx_facing true
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 58
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011110000010
-set gtav_ptx_screen_cull false
-set gtav_main_runs_own_tasks true
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 200
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100111101011
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch true
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_111011001101
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks false
-set gtav_smoke_skip_clear false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_101101100000
-set gtav_ptx_facing false
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 0
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010100001001
-set gtav_ptx_screen_cull false
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 0
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear false
-set renut_mesh_next_prefetch true
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001000101111
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks false
-set gtav_smoke_skip_clear true
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_000011011010
-set gtav_thread_particles_priority 0
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 500
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110001000110
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing true
-set gtav_thread_audio_yields 0
-set banjo_deko3d_command_stage_poll_us 200
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010101110111
-set gtav_ptx_screen_cull false
-set gtav_main_runs_own_tasks true
-set gtav_smoke_skip_clear true
-set banjo_deko3d_command_stage_poll_us 500
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001001010001
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks false
-set gtav_smoke_skip_clear false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100110010101
-set gtav_ptx_screen_cull true
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011111111100
-set gtav_ptx_screen_cull false
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch true
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-tp -1670.7 -1125.0 13.0 315
-cam 0 0
-native 82ce8998 0 5 0
-native 82ce89b8 0 0
-mark t_000000001101
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
+mark t_110000110
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 200
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110101111111
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing true
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set banjo_deko3d_command_stage_poll_us 500
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100101100000
-set gtav_ptx_facing false
-set banjo_deko3d_command_stage_poll_us 200
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110110001110
-set gtav_ptx_facing true
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear false
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_101010110110
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks false
-set gtav_smoke_skip_clear true
-set banjo_deko3d_command_stage_poll_us 500
-set renut_mesh_next_prefetch false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_000011111100
-set gtav_ptx_screen_cull false
-set gtav_thread_particles_priority 0
-set gtav_smoke_list_once true
-set renut_mesh_next_prefetch true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001100101010
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once false
-set banjo_deko3d_command_stage_poll_us 200
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010000010010
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 500
-set renut_mesh_next_prefetch false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100110010001
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing false
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 58
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_101001000111
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once true
 set banjo_deko3d_command_stage_poll_us 200
 set gtav_thread_main_priority 55
 set gtav_thread_waited_priority 56
@@ -1339,69 +223,11 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_111001011000
-set gtav_ptx_facing true
-set banjo_deko3d_command_stage_poll_us 500
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011100110101
+mark t_010110010
 set gtav_ptx_screen_cull false
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_111010101001
-set gtav_ptx_screen_cull true
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 58
-set banjo_deko3d_command_stage_poll_us 200
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011111000100
-set gtav_ptx_screen_cull false
-set gtav_main_runs_own_tasks true
 set gtav_smoke_list_once true
-set gtav_smoke_skip_clear false
+set gtav_smoke_skip_clear true
 set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once false
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1412,13 +238,13 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_001111011011
+mark t_000011100
 set gtav_ptx_facing false
+set gtav_smoke_list_once false
 set banjo_deko3d_command_stage_poll_us 500
 set renut_mesh_next_prefetch true
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1429,11 +255,26 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_010011100011
+mark t_111111111
+set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
-set gtav_smoke_skip_clear true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101010010
+set gtav_ptx_facing false
+set gtav_smoke_list_once false
 set banjo_deko3d_command_stage_poll_us 200
 set renut_mesh_next_prefetch false
 wait 0.7
@@ -1450,16 +291,233 @@ tp -1670.7 -1125.0 13.0 315
 cam 0 0
 native 82ce8998 0 5 0
 native 82ce89b8 0 0
-mark t_100100110110
+mark t_111011110
+set gtav_ptx_facing true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110000001
+set gtav_thread_audio_yields 0
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001011001
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_audio_yields 58
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_100001000
+set gtav_ptx_screen_cull true
+set gtav_thread_audio_yields 0
+set gtav_smoke_skip_clear false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_000110101
+set gtav_ptx_screen_cull false
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110110010
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001101010
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_audio_yields 58
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 500
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101010111
+set gtav_ptx_screen_cull true
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111101101
+set gtav_ptx_facing true
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 500
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010111100
+set gtav_ptx_screen_cull false
+set gtav_thread_audio_yields 0
+set gtav_smoke_skip_clear true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_000000110
+set gtav_ptx_facing false
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011100011
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011010000
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear true
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101100100
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing false
-set gtav_main_runs_own_tasks true
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear false
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010001111
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing true
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
 set banjo_deko3d_command_stage_poll_us 500
 set gtav_thread_main_priority 55
 set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once false
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1470,14 +528,126 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_110110101011
-set gtav_ptx_facing true
+mark t_100111011
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing false
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_100111101
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_100100010
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001101111
+set gtav_ptx_screen_cull false
 set gtav_thread_audio_yields 58
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001110000
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110000011
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010111011
+set gtav_ptx_screen_cull false
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010100100
+set gtav_smoke_skip_clear false
 set banjo_deko3d_command_stage_poll_us 200
 set renut_mesh_next_prefetch true
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1488,11 +658,344 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_101111010011
+mark t_101010111
+set gtav_ptx_screen_cull true
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 56
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111101001
+set gtav_ptx_facing true
 set gtav_smoke_list_once true
 set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_000000101
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_000011010
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011010001
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 58
+set banjo_deko3d_command_stage_poll_us 200
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110011100
+set gtav_ptx_screen_cull true
+set gtav_thread_audio_yields 0
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101001000
+set gtav_ptx_facing false
+set gtav_thread_audio_yields 58
+set gtav_smoke_skip_clear false
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011001110
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing true
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111110110
+set gtav_ptx_screen_cull true
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 200
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_011000000
+set gtav_ptx_screen_cull false
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101111010
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing false
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101001011
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_100010001
+set gtav_thread_audio_yields 0
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 200
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_100100000
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011110001
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 58
+set gtav_smoke_skip_clear true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110110111
+set gtav_ptx_screen_cull true
+set gtav_thread_audio_yields 0
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001010111
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111011100
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set banjo_deko3d_command_stage_poll_us 500
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010011010
+set gtav_ptx_screen_cull false
+set gtav_thread_audio_yields 0
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110000110
+set gtav_ptx_screen_cull true
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001100110
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010101011
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 0
 set banjo_deko3d_command_stage_poll_us 500
 set renut_mesh_next_prefetch false
 wait 0.7
@@ -1505,46 +1008,12 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_000011000111
-set gtav_ptx_screen_cull false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
-set banjo_deko3d_command_stage_poll_us 200
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100010001100
+mark t_111101101
 set gtav_ptx_screen_cull true
-set gtav_smoke_list_once false
+set gtav_thread_audio_yields 58
 set renut_mesh_next_prefetch true
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_101001101001
-set gtav_thread_particles_priority 56
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1555,104 +1024,104 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_010001011010
+mark t_000001101
 set gtav_ptx_screen_cull false
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 0
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 500
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011100000101
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once false
-set banjo_deko3d_command_stage_poll_us 200
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_010111100000
-set gtav_thread_particles_priority 0
-set gtav_thread_audio_yields 58
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110000010001
-set gtav_ptx_screen_cull true
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 500
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_011010111111
-set gtav_ptx_screen_cull false
-set gtav_thread_particles_priority 56
-set gtav_thread_audio_yields 58
-set gtav_smoke_skip_clear true
-set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001000100010
 set gtav_ptx_facing false
 set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_000111100
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_100110001
+set gtav_ptx_screen_cull true
 set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110010010
+set gtav_ptx_facing true
+set gtav_smoke_list_once false
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_000011110
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111111111
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001101000
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_smoke_skip_clear false
 set renut_mesh_next_prefetch false
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once false
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1663,11 +1132,119 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_111011110100
+mark t_110001001
 set gtav_ptx_screen_cull true
 set gtav_ptx_facing true
-set gtav_thread_audio_yields 58
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010111101
+set gtav_ptx_screen_cull false
 set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111100100
+set gtav_ptx_screen_cull true
+set gtav_thread_audio_yields 58
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010100110
+set gtav_ptx_screen_cull false
+set gtav_thread_audio_yields 0
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001110011
+set gtav_ptx_facing false
+set gtav_thread_audio_yields 58
+set gtav_smoke_skip_clear true
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101011100
+set gtav_ptx_screen_cull true
+set gtav_smoke_list_once false
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011010000
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing true
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_100101010
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear false
 set banjo_deko3d_command_stage_poll_us 500
 set gtav_thread_main_priority 55
 set gtav_thread_waited_priority 56
@@ -1681,31 +1258,13 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_000101111101
+mark t_000000101
 set gtav_ptx_screen_cull false
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 0
-set renut_mesh_next_prefetch true
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_111101001110
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 56
-set gtav_smoke_skip_clear false
+set gtav_smoke_list_once false
 set banjo_deko3d_command_stage_poll_us 200
-set gtav_hud_ammo_once false
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1716,12 +1275,280 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_001110011000
+mark t_101000111
+set gtav_ptx_screen_cull true
+set gtav_thread_audio_yields 58
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011001011
 set gtav_ptx_screen_cull false
+set gtav_ptx_facing true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_010000111
+set gtav_thread_audio_yields 0
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001011111
 set gtav_ptx_facing false
 set gtav_thread_audio_yields 58
-set gtav_smoke_list_once false
+set gtav_smoke_skip_clear true
 set banjo_deko3d_command_stage_poll_us 500
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_000111001
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once true
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011010100
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101010011
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing false
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_000001100
+set gtav_ptx_screen_cull false
+set gtav_thread_audio_yields 0
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011100001
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once true
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_101100110
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing false
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111101101
+set gtav_ptx_facing true
+set banjo_deko3d_command_stage_poll_us 500
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111011000
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear true
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010110010
+set gtav_ptx_screen_cull false
+set gtav_thread_audio_yields 0
+set gtav_smoke_list_once true
+set banjo_deko3d_command_stage_poll_us 200
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001101010
+set gtav_ptx_facing false
+set gtav_thread_audio_yields 58
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 500
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110111110
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 0
+set gtav_smoke_skip_clear true
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_100110101
+set gtav_ptx_facing false
+set banjo_deko3d_command_stage_poll_us 200
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110001011
+set gtav_ptx_facing true
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_100000000
+set gtav_ptx_facing false
+set banjo_deko3d_command_stage_poll_us 200
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
 wait 0.7
@@ -1738,13 +1565,8 @@ tp -1670.7 -1125.0 13.0 315
 cam 0 0
 native 82ce8998 0 5 0
 native 82ce89b8 0 0
-mark t_111001111100
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing true
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 0
+mark t_100100010
 set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
 set gtav_thread_main_priority 55
 set gtav_thread_waited_priority 56
 wait 0.7
@@ -1757,47 +1579,12 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_101010010111
-set gtav_ptx_facing false
+mark t_101111000
 set gtav_thread_audio_yields 58
-set gtav_smoke_list_once false
-set gtav_smoke_skip_clear false
-set renut_mesh_next_prefetch false
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100011100100
-set gtav_thread_particles_priority 0
-set gtav_smoke_list_once true
 set gtav_smoke_skip_clear true
-set banjo_deko3d_command_stage_poll_us 200
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_100100110001
-set gtav_main_runs_own_tasks true
-set gtav_thread_audio_yields 0
-set gtav_smoke_list_once false
 set banjo_deko3d_command_stage_poll_us 500
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once true
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1808,61 +1595,9 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_101101000010
-set gtav_thread_particles_priority 56
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear false
-set banjo_deko3d_command_stage_poll_us 200
-set gtav_hud_ammo_once false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001011011001
-set gtav_ptx_screen_cull false
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 58
-set banjo_deko3d_command_stage_poll_us 500
-set renut_mesh_next_prefetch true
-set gtav_hud_ammo_once true
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_111110101001
-set gtav_ptx_screen_cull true
-set gtav_ptx_facing true
-set gtav_main_runs_own_tasks true
+mark t_101010011
 set gtav_smoke_list_once false
-set gtav_smoke_skip_clear true
 set banjo_deko3d_command_stage_poll_us 200
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110000001111
-set gtav_thread_particles_priority 0
-set gtav_main_runs_own_tasks false
-set gtav_thread_audio_yields 0
-set gtav_smoke_skip_clear false
 set gtav_thread_main_priority 55
 set gtav_thread_waited_priority 56
 wait 0.7
@@ -1875,13 +1610,42 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_000101111111
+mark t_100001001
+set gtav_thread_audio_yields 0
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 500
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_110011110
+set gtav_ptx_facing true
+set gtav_smoke_skip_clear true
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_000010110
 set gtav_ptx_screen_cull false
 set gtav_ptx_facing false
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once true
-set gtav_smoke_skip_clear true
-set banjo_deko3d_command_stage_poll_us 500
+set banjo_deko3d_command_stage_poll_us 200
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1892,33 +1656,42 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_010001000001
+mark t_010101010
 set gtav_ptx_facing true
-set gtav_main_runs_own_tasks false
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch false
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_011011011
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_001100111
+set gtav_ptx_facing false
+set gtav_smoke_list_once true
 set gtav_smoke_skip_clear false
 set banjo_deko3d_command_stage_poll_us 200
-set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 56
-set gtav_thread_waited_priority 57
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_001100001100
-set gtav_ptx_facing false
-set gtav_thread_particles_priority 56
-set gtav_main_runs_own_tasks true
-set gtav_smoke_list_once false
 set renut_mesh_next_prefetch true
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once false
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1929,26 +1702,11 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_010110010100
-set gtav_ptx_facing true
-set gtav_thread_particles_priority 0
-set gtav_thread_audio_yields 58
-set banjo_deko3d_command_stage_poll_us 500
-set renut_mesh_next_prefetch false
-wait 0.7
-words 83DDDBE8
-gpu
-cpu
-wait 1.15
-words 83DDDBE8
-wait 1.15
-words 83DDDBE8
-gpu
-cpu
-mark t_110111011010
+mark t_110110101
 set gtav_ptx_screen_cull true
-set gtav_smoke_list_once true
-set renut_mesh_next_prefetch true
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 0
+set gtav_smoke_skip_clear true
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
 wait 0.7
@@ -1961,15 +1719,10 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_011111100111
+mark t_011110000
 set gtav_ptx_screen_cull false
-set gtav_thread_particles_priority 56
-set gtav_smoke_skip_clear true
-set banjo_deko3d_command_stage_poll_us 200
+set gtav_thread_audio_yields 58
 set renut_mesh_next_prefetch false
-set gtav_thread_main_priority 55
-set gtav_thread_waited_priority 56
-set gtav_hud_ammo_once true
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1980,14 +1733,46 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_011000110010
-set gtav_main_runs_own_tasks false
+mark t_001001100
+set gtav_ptx_facing false
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111101111
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_smoke_list_once true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_010000001
+set gtav_ptx_screen_cull false
 set gtav_thread_audio_yields 0
 set gtav_smoke_list_once false
-set banjo_deko3d_command_stage_poll_us 500
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
 set gtav_thread_main_priority 56
 set gtav_thread_waited_priority 57
-set gtav_hud_ammo_once false
 wait 0.7
 words 83DDDBE8
 gpu
@@ -1998,12 +1783,29 @@ wait 1.15
 words 83DDDBE8
 gpu
 cpu
-mark t_000010101010
+mark t_000111101
 set gtav_ptx_facing false
-set gtav_thread_particles_priority 0
-set gtav_thread_audio_yields 58
-set banjo_deko3d_command_stage_poll_us 200
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
 set renut_mesh_next_prefetch true
+wait 0.7
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_111000100
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_thread_audio_yields 58
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
 wait 0.7
 words 83DDDBE8
 gpu
