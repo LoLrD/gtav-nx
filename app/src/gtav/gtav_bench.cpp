@@ -541,7 +541,13 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
   std::istringstream in(line);
   std::string cmd;
   in >> cmd;
-  if (cmd == "cam") {
+  if (cmd == "pos") {
+    uint32_t xyz[3];
+    Call(ctx, base, sub_82C9ADD8, {ped, 1}, xyz);
+    REXLOG_INFO("[controls] pos {:.1f} {:.1f} {:.1f} heading {:.1f}", std::bit_cast<float>(xyz[0]),
+                std::bit_cast<float>(xyz[1]), std::bit_cast<float>(xyz[2]),
+                std::bit_cast<float>(Call(ctx, base, sub_82C9AF18, {ped})));
+  } else if (cmd == "cam") {
     float heading = 0, pitch = 0;
     in >> heading >> pitch;
     Call(ctx, base, sub_82C76970, {F(heading)});
