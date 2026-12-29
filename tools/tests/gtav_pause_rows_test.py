@@ -40,6 +40,7 @@ int Values(int row) {
     case 5: return int(kAaModes.size());
     case 10: return int(kRadarScales.size());
     case 11: return int(kSubtitleScales.size());
+    case kFrameGenerationRow: return int(kFrameGenerations.size());
     case kButtonsRow: return kButtonLayoutModes;
     case kUnitsRow: return kUnitChoices;
     case kPlateBackRow: return int(kPlateBacks.size());
@@ -54,9 +55,9 @@ RowValues Shown(const Cvars& c) {
 }
 
 int main() {
-  for (int frames = 0; frames < 4; ++frames) {
+  for (int frames = 0; frames < 6; ++frames) {
     Cvars start = Defaults();
-    start.sixty_fps = frames & 1, start.frame_generation = frames & 2;
+    start.sixty_fps = frames & 1, start.frame_generation = kFrameGenerations[size_t(frames / 2)];
     const RowValues before = Shown(start);
     for (int row = 0; row < int(kMenuRows.size()); ++row)
       for (int value = 0; value < Values(row); ++value) {
@@ -168,7 +169,8 @@ void BlurSetFrameCapLive(int fps) { g_cap_live = fps; }
 @SETTINGS@
 
 struct State {
-  bool sixty, generation;
+  bool sixty;
+  int generation;
   bool operator==(const State&) const = default;
 };
 
@@ -192,13 +194,14 @@ void Forget() {
 State Start() {
   Forget();
   gtav::settings::Load();
-  return {FLAG_gtav_60_fps, FLAG_gtav_frame_generation != 0};
+  return {FLAG_gtav_60_fps, FLAG_gtav_frame_generation};
 }
 
 void CheckKeys(const State& now, const std::string& file) {
-  Check(FLAG_gtav_frame_generation == (now.generation ? gtav::settings::kFrameGenerationOn : 0), "the key holds Off or On", file);
+  const bool quality = now.generation == gtav::settings::kFrameGenerationQuality;
+  Check(FLAG_gtav_frame_generation == now.generation, "the key holds what was chosen", file);
   Check(FLAG_renut_lsfg_mode == (!now.generation ? 0 : now.sixty ? 4 : 5), "the generator fills up to the limit", file);
-  Check(FLAG_renut_lsfg_performance && FLAG_renut_lsfg_flow == 4, "the light network", file);
+  Check(FLAG_renut_lsfg_performance == !quality && FLAG_renut_lsfg_flow == (quality ? 2 : 4), "the network and the size of the motion", file);
   Check(gtav::settings::CapWithin30() == !now.sixty, "the limiter holds the limit", file);
 }
 
@@ -207,7 +210,7 @@ int main(int, char** argv) {
   const fs::path path = g_folder / "gtav_settings.ini";
   int files = 0;
   for (int config : {-1, 30, 60})
-    for (int generation = -1; generation <= 4; ++generation)
+    for (int generation = -1; generation <= 5; ++generation)
       for (int limit = -1; limit <= 1; ++limit) {
         g_cap_asked = config;
         std::string text;
@@ -215,7 +218,8 @@ int main(int, char** argv) {
         if (limit >= 0) text += std::string("gtav_60_fps=") + (limit ? "true" : "false") + "\n";
         std::ofstream(path) << text;
         const bool older = generation == 1 || generation == 2;
-        const State expected{older || (limit < 0 ? config == 60 : limit == 1), older || generation == 3};
+        constexpr int kReadAs[] = {0, 3, 4, 3, 4, 0};
+        const State expected{older || (limit < 0 ? config == 60 : limit == 1), generation < 0 ? 0 : kReadAs[generation]};
         const State now = Start();
         Check(now == expected, "the file is read", text);
         CheckKeys(now, text);
@@ -225,19 +229,20 @@ int main(int, char** argv) {
         ++files;
       }
   g_cap_asked = -1;
-  for (int from = 0; from < 4; ++from)
-    for (int to = 0; to < 4; ++to) {
+  constexpr int kChoices[] = {0, gtav::settings::kFrameGenerationPerformance, gtav::settings::kFrameGenerationQuality};
+  for (int from = 0; from < 6; ++from)
+    for (int to = 0; to < 6; ++to) {
       Forget();
       for (int step : {from, to}) {
-        const State chosen{bool(step & 1), bool(step & 2)};
+        const State chosen{bool(step & 1), kChoices[step / 2]};
         FLAG_gtav_60_fps = chosen.sixty;
         gtav::settings::ApplyFrameLimit();
-        FLAG_gtav_frame_generation = chosen.generation ? gtav::settings::kFrameGenerationOn : 0;
+        FLAG_gtav_frame_generation = chosen.generation;
         gtav::settings::ApplyFrameGeneration();
         CheckKeys(chosen, "chosen in the menu, " + std::to_string(from) + " to " + std::to_string(to));
       }
     }
-  std::printf("%d settings files and 16 changes of the frame rows: %s\n", files, g_failures ? "FAILED" : "all pass");
+  std::printf("%d settings files and 36 changes of the frame rows: %s\n", files, g_failures ? "FAILED" : "all pass");
   return g_failures != 0;
 }
 """
@@ -261,6 +266,9 @@ def main():
         size, labels = len(re.search(values, header)[1].split(',')), len(re.findall(rf'MakeLabel\("GTAVNX_{label}_\d+"', menu))
         if labels != size:
             problems.append(f'{label}: {size} values, {labels} labels')
+    generations = len(re.search(r'kFrameGenerations = \{([^}]*)\}', header)[1].split(','))
+    if len(re.findall(r'MakeLabel\("GTAVNX_LSFG_\d+"', menu)) != generations:
+        problems.append(f'LSFG: {generations} values')
     prefs = re.findall(r'\{"GTAVNX_\w+", "(PREF_\w+)"', header)
     if not prefs or len(prefs) != len(set(prefs)):
         problems.append('two rows share one place in the game')

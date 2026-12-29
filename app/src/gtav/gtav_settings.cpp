@@ -31,10 +31,11 @@ REXCVAR_DEFINE_INT32(gtav_resolution_docked, 720, "GTAV",
                      "config's banjo_renut_render_height_docked is kept until then")
     .range(360, 1080);
 REXCVAR_DEFINE_INT32(gtav_frame_generation, 0, "GTAV",
-                     "Frame generation (LSFG): 0 off, 3 on: made-up frames fill what the game does not reach of the frame "
-                     "limit (gtav_60_fps). 1 and 2 are what older versions wrote, read as 3 with the limit at 60. Sets "
-                     "renut_lsfg_mode, renut_lsfg_performance and renut_lsfg_flow. Applied at once")
-    .range(0, 3);
+                     "Frame generation (LSFG): made-up frames fill what the game does not reach of the frame limit "
+                     "(gtav_60_fps). 0 off, 3 Performance (the light network, the motion at a quarter of the size), 4 Quality "
+                     "(the full network, the motion at half the size). 1 and 2 are what older versions wrote, read as 3 and 4 "
+                     "with the limit at 60. Sets renut_lsfg_mode, renut_lsfg_performance and renut_lsfg_flow. Applied at once")
+    .range(0, 4);
 REXCVAR_DEFINE_BOOL(gtav_60_fps, false, "GTAV",
                     "The pause menu's frame limit, the frames shown a second: false 30, true up to 60, or frame_cap's own "
                     "value when it is above 30. Until the pause menu or gtav_settings.ini has set it, frame_cap decides. "
@@ -58,8 +59,10 @@ namespace {
 constexpr int kGameCap = -2, kHighFps = 60;
 
 void TakeOlderFrameGeneration() {
-  if (REXCVAR_GET(gtav_frame_generation) == 0 || REXCVAR_GET(gtav_frame_generation) == kFrameGenerationOn) return;
-  REXCVAR_SET(gtav_frame_generation, kFrameGenerationOn);
+  constexpr int kOlderPerformance = 1, kOlderQuality = 2;
+  const int older = REXCVAR_GET(gtav_frame_generation);
+  if (older != kOlderPerformance && older != kOlderQuality) return;
+  REXCVAR_SET(gtav_frame_generation, older == kOlderQuality ? kFrameGenerationQuality : kFrameGenerationPerformance);
   rex::cvar::SetFlagByName("gtav_60_fps", "true");
 }
 
@@ -127,8 +130,9 @@ void Save() {
 void ApplyFrameGeneration() {
 #if REX_PLATFORM_SWITCH
   constexpr int kUpTo60 = 4, kUpTo30 = 5;
-  REXCVAR_SET(renut_lsfg_performance, true);
-  REXCVAR_SET(renut_lsfg_flow, 4);
+  const bool quality = REXCVAR_GET(gtav_frame_generation) == kFrameGenerationQuality;
+  REXCVAR_SET(renut_lsfg_performance, !quality);
+  REXCVAR_SET(renut_lsfg_flow, quality ? 2 : 4);
   REXCVAR_SET(renut_lsfg_mode, !REXCVAR_GET(gtav_frame_generation) ? 0 : REXCVAR_GET(gtav_60_fps) ? kUpTo60 : kUpTo30);
 #endif
 }

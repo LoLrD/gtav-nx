@@ -2,7 +2,7 @@
 
 namespace gtav::settings {
 
-inline constexpr int kFrameGenerationOn = 3;
+inline constexpr int kFrameGenerationPerformance = 3, kFrameGenerationQuality = 4;
 
 void Load();
 void Save();

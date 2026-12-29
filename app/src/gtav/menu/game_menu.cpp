@@ -149,7 +149,7 @@ consteval Label MakeLabel(std::string_view name, const char* english, const char
 
 consteval Label MakeLabel(std::string_view name, const char* same) { return {Joaat(name, true), Words(same)}; }
 
-constexpr std::array<Label, 63> kLabels = {{
+constexpr std::array<Label, 66> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика", "圖像"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)", "解析度（重新啟動後生效）"),
     MakeLabel("GTAVNX_RES_0", "768x432"),
@@ -181,6 +181,9 @@ constexpr std::array<Label, 63> kLabels = {{
     MakeLabel("GTAVNX_FPS_0", "30"),
     MakeLabel("GTAVNX_FPS_1", "60"),
     MakeLabel("GTAVNX_LSFG", "Frame generation", "Генерация кадров", "影格生成"),
+    MakeLabel("GTAVNX_LSFG_0", "Off", "Выкл.", "關"),
+    MakeLabel("GTAVNX_LSFG_1", "Performance", "Performance", "效能"),
+    MakeLabel("GTAVNX_LSFG_2", "Quality", "Quality", "品質"),
     MakeLabel("GTAVNX_RUMBLE_STR", "Rumble strength", "Сила вибрации", "震動強度"),
     MakeLabel("GTAVNX_RADAR", "HUD size", "Размер интерфейса", "介面大小"),
     MakeLabel("GTAVNX_RADAR_0", "Normal", "Обычный", "標準"),
@@ -367,7 +370,7 @@ Cvars ReadCvars() {
   c.full_details = REXCVAR_GET(gtav_full_details);
   c.radar_scale = REXCVAR_GET(gtav_radar_scale);
   c.subtitle_scale = REXCVAR_GET(gtav_subtitle_scale);
-  c.frame_generation = REXCVAR_GET(gtav_frame_generation) != 0;
+  c.frame_generation = REXCVAR_GET(gtav_frame_generation);
   c.sixty_fps = REXCVAR_GET(gtav_60_fps);
   c.units = REXCVAR_GET(gtav_units);
   c.chop_trained = REXCVAR_GET(gtav_chop_trained);
@@ -403,7 +406,7 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_subtitle_scale, c.subtitle_scale);
   REXCVAR_SET(gtav_60_fps, c.sixty_fps);
   settings::ApplyFrameLimit();
-  REXCVAR_SET(gtav_frame_generation, c.frame_generation ? settings::kFrameGenerationOn : 0);
+  REXCVAR_SET(gtav_frame_generation, c.frame_generation);
   settings::ApplyFrameGeneration();
   REXCVAR_SET(gtav_units, c.units);
   REXCVAR_SET(gtav_chop_trained, c.chop_trained);
