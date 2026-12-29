@@ -40,6 +40,7 @@ static Show Play(const std::vector<double> &work, double generator_ms, bool catc
       if (show.images.size() >= 2) at = std::max(at, show.images[show.images.size() - 2].flip);
       const double flip = std::max(std::floor(at / kRefresh) + 1, show.images.empty() ? 0 : std::round(show.images.back().flip / kRefresh) + hold) * kRefresh;
       hold = backlog.Interval(at, plan.rest && catches_up);
+      backlog.Show(at, hold);
       show.images.push_back({flip, real ? start : before + plan.time[i] * (start - before), real, int(f)});
       if (!i) first = at;
     }

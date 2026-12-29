@@ -1273,6 +1273,7 @@ struct Job {
   // would have had shows a picture nearer in time). The light form's pictures: each one's motion field and time.
   bool dynamic = false, show_real = true;
   bool even = false, rest = false;
+  double ended_ns = 0, span_ns = 0;
   const DkImage *light_motion[lsfg_pace::kMaxGenerated] = {};
   float time[lsfg_pace::kMaxGenerated] = {0.5f, 0.5f, 0.5f};
 };
@@ -1751,8 +1752,14 @@ void PresentWorker() {
         captures::Put(HudTakeName(job.take, rgba ? "shown.rgba" : "shown.bgra"),
                       std::vector<uint8_t>(shown, shown + size_t(w) * h * 4));
       }
+      const double shown_ns = double(NowNs()), due_ns = st.backlog.Due(shown_ns) + lsfg_pace::kRefreshNs * 0.5;
       if (job.even)
-        interval = st.backlog.Interval(double(NowNs()), job.rest);
+        interval = st.backlog.Interval(shown_ns, job.rest);
+      st.backlog.Show(shown_ns, interval);
+      const double behind_ns = due_ns - job.ended_ns + (generated ? (1.0 - job.time[g]) * job.span_ns : 0.0);
+      lsfg_status::g_shown.images.fetch_add(1, std::memory_order_relaxed);
+      lsfg_status::g_shown.reals.fetch_add(!generated, std::memory_order_relaxed);
+      lsfg_status::g_shown.behind_us.fetch_add(uint64_t(std::max(0.0, behind_ns) / 1e3), std::memory_order_relaxed);
       if (interval != st.interval_now) {
         dkSwapchainSetSwapInterval(swap->swapchain, uint32_t(interval));
         st.interval_now = interval;
@@ -2620,6 +2627,7 @@ static void SubmitFrameParts(plume::Deko3DSwapChain *swap, const DkImage &real, 
   job.dynamic = dynamic;  // port 2006
   job.even = even;
   job.rest = rest;
+  job.ended_ns = double(now), job.span_ns = since;
   job.show_real = !dynamic || plan.real || !job.gens;
   for (uint32_t g = 0; timed && g < job.gens; ++g)
     job.time[g] = plan.time[g];

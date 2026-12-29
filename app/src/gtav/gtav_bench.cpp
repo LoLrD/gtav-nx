@@ -9,6 +9,7 @@
 #include "native/nfsmw_nativo_captura.h"
 #include "online/online.h"
 #include "renut_engine/gpu/backend/captures_archive.h"
+#include "renut_engine/gpu/backend/lsfg_status.h"
 #include "renut_engine/perf/frame_stats.h"
 
 #include <rex/cvar.h>
@@ -724,6 +725,10 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     for (unsigned i = 0; i < kSoundLeftKinds; ++i) left += fmt::format(" {}", RexSwitchPerfRead(kSoundLeft + i));
     REXLOG_INFO("[controls] gpu {:.3f} ms in {} frames, sound missing {} times, blocks of it left ready 0 to 7:{}", gpu.ms, gpu.frames,
                 RexSwitchPerfRead(kSoundMissing), left);
+  } else if (cmd == "shown") {
+    const auto& shown = renut::gpu::lsfg_status::g_shown;
+    REXLOG_INFO("[controls] shown {} images of frame generation, {} real, {:.3f} ms from the frame's end to the display in all", shown.images.load(),
+                shown.reals.load(), double(shown.behind_us.load()) / 1e3);
   } else if (cmd == "cpu") {
     LogThreadTimes();
   } else if (cmd == "words") {

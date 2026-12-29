@@ -88,14 +88,16 @@ class Backlog {
  public:
   void Reset() { *this = Backlog{}; }
 
-  int Interval(double now_ns, bool rest) {
-    const double due = std::max(now_ns, due_ns_ + interval_ * lsfg_pace::kRefreshNs);
-    ++since_;
-    const bool catch_up = rest && interval_ == kRefreshes && since_ >= kApart && due - now_ns > 0.75 * lsfg_pace::kRefreshNs;
-    due_ns_ = due;
-    interval_ = catch_up ? 1 : kRefreshes;
-    if (catch_up) since_ = 0;
-    return interval_;
+  double Due(double now_ns) const { return std::max(now_ns, due_ns_ + interval_ * lsfg_pace::kRefreshNs); }
+
+  int Interval(double now_ns, bool rest) const {
+    return rest && interval_ == kRefreshes && since_ >= kApart && Due(now_ns) - now_ns > 0.75 * lsfg_pace::kRefreshNs ? 1 : kRefreshes;
+  }
+
+  void Show(double now_ns, int interval) {
+    due_ns_ = Due(now_ns);
+    interval_ = interval;
+    since_ = interval == 1 ? 1 : since_ + 1;
   }
 
  private:

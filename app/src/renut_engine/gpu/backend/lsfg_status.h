@@ -15,6 +15,11 @@ namespace renut::gpu::lsfg_status {
 // a second: all of them, and the real ones (port 2006: with those left out). 0 while no frame is generated.
 inline std::atomic<float> g_shown_fps{0.0f}, g_real_fps{0.0f};
 
+struct Shown {
+  std::atomic<uint64_t> images{0}, reals{0}, behind_us{0};
+};
+inline Shown g_shown;
+
 // The counts of a stretch of at least kWindowNs, made into the two rates at its end.
 class RateWindow {
  public:
