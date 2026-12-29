@@ -313,7 +313,7 @@ std::string TakeDebugCommand(std::chrono::steady_clock::time_point now) {
   return line;
 }
 
-constexpr unsigned kSoundMissing = 25, kSoundLeft = 63, kSoundLeftKinds = 8;
+constexpr unsigned kSoundMissing = 25, kSoundLeft = 72, kSoundLeftKinds = 8;
 
 struct ThreadTime {
   unsigned long long thread;
