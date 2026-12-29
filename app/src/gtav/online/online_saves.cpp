@@ -220,7 +220,7 @@ void BringBack(PPCContext& ctx, uint8_t* base) {
   g_read_stats.clear();
   g_character_due = std::chrono::steady_clock::now() + kCharacterEvery;
   g_brought_back = BringCharacterBack(OnlineFolder());
-  if (g_brought_back) ForgetSaveTimes(ctx, base);
+  ForgetSaveTimes(ctx, base);
 }
 
 void NoteStats(std::vector<char> data) { g_read_stats = std::move(data); }
