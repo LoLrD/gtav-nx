@@ -313,6 +313,7 @@ def main():
     # memset, and tools/localize_native.py knows the memset's store, not REX_DCBZ128).
     # renut-ultimate (2026-12-09, game-code idea 16): the generated tree's card runs are the very last step (after
     # tools/tail_calls.py, whose tail calls they wrap): out before anything else.
+    run(tool('pick_zero.py'), '--gen', gen, '--restore')
     run(tool('list_pop.py'), '--gen', gen, '--restore')  # port 2040: the very last step
     run(tool('half_vec.py'), '--gen', gen, '--restore')  # port 2042
     run(tool('newton_once.py'), '--gen', gen, '--restore')  # port 2043
@@ -755,6 +756,7 @@ def main():
     # same head with another node behind it). Every game's are found; Beautiful Katamari has none. RENUT_LIST_POP=0: left as compares.
     if os.environ.get('RENUT_LIST_POP', '1') != '0':
         run(tool('list_pop.py'), '--gen', gen)
+    run(tool('pick_zero.py'), '--gen', gen)
     # Port 1856: an early fetch whose statement a step behind the copies took away with its code (a loop nobody reads, say): said, the rule wants another place.
     lost = prefetch_ahead.gone(asks, early_fetches(gen))
     print('post_codegen: %d early fetches (app/src/cpu/hot/prefetch_ahead.txt) went away with code behind the copies%s' % (len(lost), ''.join('\n  ' + l for l in lost)))
