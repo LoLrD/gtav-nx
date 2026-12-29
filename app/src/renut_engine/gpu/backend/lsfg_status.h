@@ -86,4 +86,10 @@ inline std::string GeneratorError() {
 // after a failure): makes the cache if there is none. Null where LSFG or its preparation is not built.
 inline std::atomic<void (*)(bool asked)> g_prepare{nullptr};
 
+inline std::atomic<bool (*)()> g_files_there{nullptr};
+inline bool FilesThere() {
+  const auto there = g_files_there.load(std::memory_order_acquire);
+  return !there || there();
+}
+
 }  // namespace renut::gpu::lsfg_status

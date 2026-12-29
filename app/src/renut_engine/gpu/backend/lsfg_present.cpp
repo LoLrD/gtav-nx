@@ -344,6 +344,15 @@ std::string SharedFolder() {
 #if defined(RENUT_LSFG_PREPARE)
 void CacheReady(bool performance);
 std::atomic<int> g_ready{-1};  // the network whose cache read last (1 performance, 0 quality); -1: none
+std::vector<lsfg_console_cache::Request::Place> DllPlaces(const std::vector<std::string> &dirs) {
+  const std::string port = PortFolder();
+  std::vector<lsfg_console_cache::Request::Place> places;
+  if (dirs.size() > 1)  // renut_lsfg_folder is set
+    places.push_back({SharedFolder() + "/Lossless.dll", dirs.front()});
+  places.push_back({port + "/lsfg/Lossless.dll", dirs.back()});
+  places.push_back({port + "/Lossless.dll", dirs.back()});
+  return places;
+}
 // Port 1120: a cache for the network the keys ask for, made from a Lossless.dll on the SD card if none reads. The DLL in the
 // shared folder first (its cache then serves every port, as the web installer's), then in the port's own.
 [[gnu::cold]] void PrepareOnConsole(bool asked) {
@@ -357,17 +366,30 @@ std::atomic<int> g_ready{-1};  // the network whose cache read last (1 performan
   }
   request.asked = asked;
   request.cache_directories = CacheDirectories(request.performance);
-  const std::vector<std::string> &dirs = request.cache_directories;
-  const std::string port = PortFolder();
-  if (dirs.size() > 1)  // renut_lsfg_folder is set
-    request.places.push_back({SharedFolder() + "/Lossless.dll", dirs.front()});
-  request.places.push_back({port + "/lsfg/Lossless.dll", dirs.back()});
-  request.places.push_back({port + "/Lossless.dll", dirs.back()});
+  request.places = DllPlaces(request.cache_directories);
   request.in_menu = +[] { return blur::g_lsfg_pause.load(std::memory_order_relaxed) != 0; };
   request.ready = &CacheReady;
   lsfg_console_cache::Start(std::move(request));
 }
 #endif
+
+[[gnu::cold]] bool FilesThere() {
+  const auto there = [](const std::string &path) {
+    struct stat found;
+    return stat(path.c_str(), &found) == 0;
+  };
+  const std::vector<std::string> dirs = CacheDirectories(REXCVAR_GET(renut_lsfg_performance));
+  for (const std::string &dir : dirs)
+    if (there(dir + "/" + std::string(::lsfg::cache::manifest_name)))
+      return true;
+#if defined(RENUT_LSFG_PREPARE)
+  if (REXCVAR_GET(renut_lsfg_prepare_on_console))
+    for (const auto &place : DllPlaces(dirs))
+      if (there(place.dll))
+        return true;
+#endif
+  return false;
+}
 
 // The most lines the generator works at in the console's mode now: the mode's own key when it holds a size, else
 // renut_lsfg_max_height. One place: the render thread (HistoryTargets) and the queue's thread (SubmitFrame) both ask.
@@ -1845,6 +1867,7 @@ uint32_t Planned(uint32_t width, uint32_t height, uint32_t swap_images) {
   if (!logged) {
     logged = true;
     REXLOG_INFO("[lsfg] mode {}, {} swap images", mode, swap_images);
+    lsfg_status::g_files_there.store(&FilesThere, std::memory_order_release);
 #if defined(RENUT_LSFG_PREPARE)
     if (REXCVAR_GET(renut_lsfg_prepare_on_console))
       lsfg_status::g_prepare.store(&PrepareOnConsole, std::memory_order_release);  // port 1120: the game menu's
