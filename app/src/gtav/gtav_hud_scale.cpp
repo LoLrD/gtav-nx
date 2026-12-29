@@ -349,11 +349,8 @@ void ApplyRadarScaleLocked(uint8_t* base, float scale) {
     g_feed_ready = true;
   }
   if (g_feed_ready) {
-    const MiniMapRect& orig_map = g_orig_minimap[0];
-    const float delta_pos_x = orig_map.pos_x * extra + edge_shift_x;
-    const float delta_pos_y = orig_map.pos_y * extra + edge_shift_y;
-    StoreBeFloat(feed + 0, g_orig_feed_pos_x + delta_pos_x);
-    StoreBeFloat(feed + 4, g_orig_feed_pos_y + delta_pos_y);
+    StoreBeFloat(feed + 0, g_orig_feed_pos_x * scale + edge_shift_x);
+    StoreBeFloat(feed + 4, g_orig_feed_pos_y * scale + edge_shift_y);
     StoreBeFloat(feed + 8, g_orig_feed_size_x * scale);
     StoreBeFloat(feed + 12, g_orig_feed_size_y * scale);
   }
