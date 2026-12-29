@@ -11,6 +11,7 @@
 // owns the queue at the present (the command stage after its submit, or the render thread): no other thread uses it.
 #include "renut_engine/gpu/backend/lsfg_present.h"
 #include "renut_engine/gpu/backend/captures_archive.h"
+#include "renut_engine/gpu/backend/lsfg_even.h"
 #include "renut_engine/gpu/backend/lsfg_pace.h"  // port 2006: mode 4
 #include "renut_engine/gpu/backend/lsfg_order.h"  // LSFG GPU round (2026-12-17): the chain's dispatches in waves
 #include "renut_engine/gpu/backend/lsfg_rules.h"  // ports 1112 and 1114: the generator's size, flow scale and settings
@@ -61,6 +62,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" void RexSwitchPerfShown();
@@ -77,8 +79,9 @@ REXCVAR_DEFINE_INT32(renut_lsfg_mode, 0, "Renut",
                      "Frame generation (LSFG), one generated frame per real one: 1 the real frames held at 30 (60 "
                      "shown), 2 at 25 (50 shown), 3 at 20 (40 shown); 4 dynamic: the pictures between the real frames are "
                      "placed on the display's refreshes at whatever rate the game runs, up to renut_lsfg_dynamic_max of them "
-                     "(60 shown); 0 off (the default since r111). Renut's menu changes it at once")
-    .range(0, 4);
+                     "(60 shown); 5 up to 30: only real frames while the game holds 30, the missing ones generated when it "
+                     "does not; 0 off (the default since r111). Renut's menu changes it at once")
+    .range(0, 5);
 // Port 2006 (scconv-nx, 2026-12-26, "make it a dynamic generator that does not depend on a fixed base"; by way of splatterhouse-nx, youlaX,
 // GPL-3.0): mode 4. Each real frame's plan is lsfg_pace.h's. The peers made the chain for the most pictures (three stages of 66 dispatches, each with
 // images of its own). Here the chain stays the one of one picture, whose second stage runs once for each picture of the plan with that
@@ -391,8 +394,9 @@ void CacheReady(bool performance) {
 #endif
 
 constexpr int kDynamicMode = 4;  // port 2006
+constexpr int kEvenMode = 5;
 int HoldFps(int mode) {
-  return mode == kDynamicMode ? std::clamp<int>(REXCVAR_GET(renut_lsfg_dynamic_hold), 0, 60) : mode == 1 ? 30 : mode == 2 ? 25 : mode == 3 ? 20 : 0;
+  return mode == kDynamicMode ? std::clamp<int>(REXCVAR_GET(renut_lsfg_dynamic_hold), 0, 60) : mode == 1 || mode == kEvenMode ? 30 : mode == 2 ? 25 : mode == 3 ? 20 : 0;
 }
 
 [[noreturn]] void Fail(const std::string &why) { throw std::runtime_error(why); }
@@ -917,6 +921,10 @@ class FrameGen {
            config_.flow_numerator == settings.flow.numerator && config_.flow_denominator == settings.flow.denominator;
   }
   void Reset() { frames_since_reset_ = 0; }
+  void Rest() {
+    phase_ = (phase_ + 1) % schedule_.cycle;
+    Reset();
+  }
   bool Ready() const { return frames_since_reset_ > schedule_.warmup_frames; }
 
   // The real frame is in Input(). A frame's chain is Begin, Dispatches for Phase(), End, then Advance (true once the
@@ -1242,6 +1250,7 @@ struct Job {
   // Port 2006 (mode 4): the images follow each other by step_ns from the first one on; the real frame may be left out (the refresh it
   // would have had shows a picture nearer in time). The light form's pictures: each one's motion field and time.
   bool dynamic = false, show_real = true;
+  bool even = false, rest = false;
   const DkImage *light_motion[lsfg_pace::kMaxGenerated] = {};
   float time[lsfg_pace::kMaxGenerated] = {0.5f, 0.5f, 0.5f};
 };
@@ -1303,6 +1312,8 @@ struct State {
   // Port 2006 (mode 4): the plans; the time the queue's thread waited for the presents since the last frame (time the game did not need); the
   // slice of each slot's last chain, whose constants its next one writes again (kSlices: none).
   lsfg_pace::Pacer pacer;
+  lsfg_even::Pacer even;
+  int last_mode = 0;
   std::atomic<uint64_t> waited_ns{0};
   uint32_t times_slice[2] = {kSlices, kSlices};
   uint64_t pictures = 0, real_left_out = 0;  // since the last report
@@ -1344,6 +1355,7 @@ struct State {
   bool active = false;  // the present thread has presented since the last Drain
   int interval_now = 1;  // the swap interval as last set; -1: not known (port 1113)
   bool stop = false, worker_running = false;  // port 1116: the present thread told to end, and whether it lives
+  lsfg_even::Backlog backlog;
   lsfg_status::RateWindow rates;  // port 1118: the present thread's; Drain's while that is idle
 };
 State g_state;
@@ -1717,6 +1729,8 @@ void PresentWorker() {
         captures::Put(HudTakeName(job.take, rgba ? "shown.rgba" : "shown.bgra"),
                       std::vector<uint8_t>(shown, shown + size_t(w) * h * 4));
       }
+      if (job.even)
+        interval = st.backlog.Interval(double(NowNs()), job.rest);
       if (interval != st.interval_now) {
         dkSwapchainSetSwapInterval(swap->swapchain, uint32_t(interval));
         st.interval_now = interval;
@@ -1897,6 +1911,8 @@ bool Active() {
     st.gen->Reset();
   st.last_ns = 0;
   st.pacer.Reset();  // port 2006
+  st.even.Reset();
+  st.backlog.Reset();
   st.waited_ns.store(0, std::memory_order_relaxed);
   st.rates.Reset();  // port 1118: nothing generated from here: the FPS counter's own rate again
   lsfg_status::g_shown_fps.store(0.0f, std::memory_order_relaxed);
@@ -2207,7 +2223,7 @@ struct CheckForm {
                 share.shown_ms.load(std::memory_order_relaxed));
   if (dynamic && st.real)  // port 2006
     REXLOG_INFO("[lsfg] dynamic: the game's own frame {:.1f} ms, {:.2f} pictures a real frame, {} real frames left out for a nearer picture",
-                st.pacer.IntervalNs() / 1e6, double(st.pictures) / double(st.real), st.real_left_out);
+                std::max(st.pacer.IntervalNs(), st.even.IntervalNs()) / 1e6, double(st.pictures) / double(st.real), st.real_left_out);
   st.pictures = st.real_left_out = 0;
   st.real = st.shown = 0;
   st.report_ns = now;
@@ -2311,8 +2327,12 @@ static void SubmitFrameParts(plume::Deko3DSwapChain *swap, const DkImage &real, 
   // The generator for this output.
   // The menu's mode at this frame (the menu changes it at once): one generated frame halfway (0), or mode 4's most (port 2006).
   const int mode_now = REXCVAR_GET(renut_lsfg_mode);
-  const bool dynamic = mode_now == kDynamicMode;
-  const uint32_t pictures_wanted = dynamic ? uint32_t(std::clamp<int>(REXCVAR_GET(renut_lsfg_dynamic_max), 1, int(kMaxGens))) : 0u;
+  const bool even = mode_now == kEvenMode, dynamic = even || mode_now == kDynamicMode;
+  if (std::exchange(st.last_mode, mode_now) != mode_now) {
+    st.pacer.Reset();
+    st.even.Reset();
+  }
+  const uint32_t pictures_wanted = dynamic ? uint32_t(even ? int(lsfg_even::kPictures) : std::clamp<int>(REXCVAR_GET(renut_lsfg_dynamic_max), 1, int(kMaxGens))) : 0u;
   // renut_lsfg_draw_into_history: a generator whose history images were the caller's, which now passes others or
   // none, is made anew (with images of its own, or the new ones below).
   const bool external = images.history[0] && images.history[1];
@@ -2385,6 +2405,7 @@ static void SubmitFrameParts(plume::Deko3DSwapChain *swap, const DkImage &real, 
       if (st.gen)
         st.gen->Reset();
       st.pacer.Reset();
+      st.even.Reset();
     }
     st.real_ema_ns = st.real_ema_ns > 0 ? st.real_ema_ns * 0.85 + d * 0.15 : d;
   }
@@ -2439,12 +2460,16 @@ static void SubmitFrameParts(plume::Deko3DSwapChain *swap, const DkImage &real, 
   // Port 2006 (mode 4): which pictures this frame gets. None without a frame before it, after a gap, or while the chain is not ready. The whole
   // chain's need an output each; the halfway one is all there is where the chain takes no times.
   lsfg_pace::Plan plan;
-  if (dynamic && since > 0.0 && !gap && st.gen) {
-    const int cap = BlurFrameCapNow(), hold = HoldFps(kDynamicMode);
-    const bool holds = hold > 0 && (cap <= 0 || cap >= hold);  // what the limiter holds the game to (katamari_keys.cpp)
-    const int most_fps = holds ? hold : cap;
+  bool rest = even;
+  if (even && since > 0.0 && !gap && st.gen) {
+    const double generator_ms = share.chain_ms.load(std::memory_order_relaxed) + share.shown_ms.load(std::memory_order_relaxed);
+    const lsfg_even::Plan now_plan = st.even.Next(since, waited, generator_ms * 1e6, st.gen->ReadyNext() && direct && st.gen->Timed());
+    plan = now_plan;
+    rest = now_plan.rest;
+  } else if (dynamic && since > 0.0 && !gap && st.gen) {
+    const lsfg_even::Held held = lsfg_even::HeldBy(BlurFrameCapNow(), HoldFps(kDynamicMode));  // what the limiter holds the game to (katamari_keys.cpp)
     const uint32_t most = !st.gen->Timed() || !direct ? 1u : std::max(1u, std::min(pictures_wanted, st.gen->PicturesNow()));
-    plan = st.pacer.Next(since, waited, most_fps > 0 ? 1e9 / double(most_fps) : 0.0, most, holds && 60 % hold == 0 ? uint32_t(60 / hold) : 0u);
+    plan = st.pacer.Next(since, waited, held.most_fps > 0 ? 1e9 / double(held.most_fps) : 0.0, most, held.refreshes);
     if (!st.gen->ReadyNext())
       plan = lsfg_pace::Plan{};
   }
@@ -2495,7 +2520,11 @@ static void SubmitFrameParts(plume::Deko3DSwapChain *swap, const DkImage &real, 
   bool dumping = false, checking = false;
   CheckForm check;
   FrameGen::Options options;
-  if (st.gen) {
+  if (st.gen && rest) {
+    if (from_history && !drawn)
+      Blit(st.cmd, real, ow, oh, st.gen->Input(), gw, gh);
+    st.gen->Rest();
+  } else if (st.gen) {
     if (!no_blit_in)
       Blit(st.cmd, real, ow, oh, st.gen->Input(), gw, gh);
     const uint32_t phase_now = st.gen->Phase();
@@ -2566,6 +2595,8 @@ static void SubmitFrameParts(plume::Deko3DSwapChain *swap, const DkImage &real, 
   job.layer = images.layer;
   job.take = images.take;
   job.dynamic = dynamic;  // port 2006
+  job.even = even;
+  job.rest = rest;
   job.show_real = !dynamic || plan.real || !job.gens;
   for (uint32_t g = 0; timed && g < job.gens; ++g)
     job.time[g] = plan.time[g];

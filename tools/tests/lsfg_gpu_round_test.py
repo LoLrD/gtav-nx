@@ -322,7 +322,7 @@ check(let_go.index('WaitPresentIdle();') < let_go.index('dkQueueWaitIdle(st.queu
       'nothing is let go under a queue that uses it')
 
 # Port 2006 (scconv-nx, splatterhouse-nx): mode 4, the pictures' own times.
-check(re.search(r'REXCVAR_DEFINE_INT32\(renut_lsfg_mode, 0, "Renut".*?\.range\(0, 4\);', lsfg, re.S), 'mode 4 is in range, and off is the default')
+check(re.search(r'REXCVAR_DEFINE_INT32\(renut_lsfg_mode, 0, "Renut".*?\.range\(0, 5\);', lsfg, re.S), 'mode 4 is in range, and off is the default')
 check(re.search(r'REXCVAR_DEFINE_INT32\(renut_lsfg_dynamic_max, 2, "Renut".*?\.range\(1, 3\);', lsfg, re.S) and
       re.search(r'REXCVAR_DEFINE_INT32\(renut_lsfg_dynamic_hold, 30, "Renut".*?\.range\(0, 60\);', lsfg, re.S), "mode 4's keys")
 check(re.search(r'if \(options\.times >= 0 && timed_\) \{\s*DispatchParts\(cmd, phase, options\);\s*return;\s*\}\s*if \(options\.recorded', gen) and
