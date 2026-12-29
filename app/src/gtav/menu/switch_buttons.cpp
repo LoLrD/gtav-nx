@@ -3,6 +3,7 @@
 #include "../gtav_guest.h"
 #include "../gtav_hud_scale.h"
 #include "gfx_movie.h"
+#include "menu_icons.h"
 #include "online_rows.h"
 #include "read_patches.h"
 #include "rpf.h"
@@ -37,6 +38,9 @@
 constexpr bool kSwitchButtonsDefault = true;
 #else
 constexpr bool kSwitchButtonsDefault = false;
+REXCVAR_DEFINE_BOOL(gtav_mac_xbox_layout, false, "GTAV",
+                    "The game's prompts and menus as with input_xbox_layout on the Switch, to look at them on a computer: the "
+                    "buttons are drawn by their places, the pad itself is not changed (read when the game starts)");
 #endif
 
 REXCVAR_DEFINE_BOOL(gtav_switch_buttons, kSwitchButtonsDefault, "GTAV",
@@ -141,7 +145,7 @@ bool ButtonsByPosition() {
 #if REX_PLATFORM_SWITCH
   return rex::input::nx::FaceButtonsByPosition();
 #else
-  return false;
+  return REXCVAR_GET(gtav_mac_xbox_layout);
 #endif
 }
 
@@ -310,6 +314,19 @@ void PatchScriptButtons(uint8_t* base, uint32_t program) {
   REXLOG_INFO("[buttons] script 0x{:08X} ({} raw button icon sites) patched for Switch", hash, patched);
 }
 
+void SwapMenuIcons(uint8_t* base, uint32_t program) {
+  const uint8_t* p = WritableGuestRange(program, 0x40);
+  if (!p) return;
+  const uint32_t hash = gtav::guest::Get(p + 56);
+  const auto script = std::ranges::find(kMenuIconScripts, hash, &MenuIconScript::hash);
+  if (script == std::ranges::end(kMenuIconScripts)) return;
+  std::vector<ScriptEdit> edits;
+  edits.reserve(script->icons.size());
+  for (const MenuIcon& icon : script->icons) edits.push_back({icon.pc, {icon.icon}, {uint8_t(icon.icon ^ 1)}});
+  if (EditScript(base, program, hash, script->code_len, edits))
+    REXLOG_INFO("[buttons] script 0x{:08X}: accept and cancel swapped in {} menu prompts", hash, edits.size());
+}
+
 }  // namespace gtav::menu
 
 REX_EXTERN(__imp__sub_822AA510);
@@ -329,6 +346,9 @@ REX_HOOK_RAW(sub_83525190) {
   __imp__sub_83525190(ctx, base);
   if (!ctx.r3.u32) return;
   gtav::hud::NoteShopScript(gtav::guest::Host(base, program));
-  if (gtav::menu::SwapButtonIcons()) gtav::menu::PatchScriptButtons(base, program);
+  if (gtav::menu::SwapButtonIcons()) {
+    gtav::menu::PatchScriptButtons(base, program);
+    gtav::menu::SwapMenuIcons(base, program);
+  }
   gtav::menu::TidyOnlineRows(base, program);
 }
