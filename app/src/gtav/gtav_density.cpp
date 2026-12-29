@@ -10,7 +10,10 @@
 #include <rex/hook.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
+#include <cmath>
+#include <utility>
 
 REXCVAR_DEFINE_INT32(gtav_density, 50, "GTAV",
                      "Pedestrians and cars on the streets, in percent of the game's own number (50, 80 or 100). Below "
@@ -26,7 +29,8 @@ REXCVAR_DEFINE_INT32(gtav_ambient_traffic, -1, "GTAV",
 
 REXCVAR_DEFINE_DOUBLE(gtav_lod_scale, 1.0, "GTAV",
                       "Draw distance: OVERRIDE_LODSCALE_THIS_FRAME every frame with this scale (1 = as the game, off). "
-                      "Not during a cutscene");
+                      "Not during a cutscene. A script of the game that sets a scale of its own gets exactly that; once it "
+                      "stops, the scale goes back to this one over 10 s, as the game's own");
 
 REXCVAR_DEFINE_DOUBLE(gtav_shadow_cascade_scale, 1.0, "GTAV",
                       "Sun shadow reach: CASCADE_SHADOWS_SET_CASCADE_BOUNDS_SCALE every frame with this scale (1 = as "
@@ -34,7 +38,8 @@ REXCVAR_DEFINE_DOUBLE(gtav_shadow_cascade_scale, 1.0, "GTAV",
 
 REXCVAR_DEFINE_BOOL(gtav_scope_full_distance, true, "GTAV",
                     "With gtav_lod_scale below 1: through a first-person weapon scope (IS_FIRST_PERSON_AIM_CAM_ACTIVE, "
-                    "the sniper rifles) the scale is not overridden, and the game stretches the distance by the zoom of "
+                    "the sniper rifles) and through any camera zoomed in 1.5 times or more (the phone's, a telescope) "
+                    "the scale is not overridden, and the game stretches the distance by the zoom of "
                     "the same frame's camera, as with the full draw distance. Its 10 s blend back after an override is "
                     "called off. Shadows stay as they are");
 
@@ -63,12 +68,83 @@ namespace gtav {
 
 namespace {
 
-constexpr uint32_t kDistanceFlags = (0x83B4u << 16 | 0xF650u) + 84, kBlendBack = 0x40000000;
+using Clock = std::chrono::steady_clock;
+
+constexpr uint32_t kDistance = 0x83B4u << 16 | 0xF650u;
+constexpr uint32_t kAskedScale = kDistance + 12, kScale = kDistance + 48, kDistanceFlags = kDistance + 84;
+constexpr uint32_t kLastAskedScale = kDistance + 88, kBlendPassed = kDistance + 92;
+constexpr uint32_t kAsked = 0x80000000, kBlendBack = 0x40000000, kAskedLastFrame = 0x20000000;
+constexpr uint32_t kCameraFov = (0x838Eu << 16 | 0x3140u) + 96;
+constexpr float kZoomStartFov = 36.0f, kZoomFullFov = 31.0f, kUnzoomedTangent = 0.41421357f;
+constexpr float kBlendSeconds = 10.0f, kHalfDegree = 0.0087266463f;
+constexpr auto kScriptPause = std::chrono::milliseconds(250);
+
+enum class Keeper { kKey, kGame, kScript };
+
+struct Turn {
+  Keeper keeper = Keeper::kKey;
+  uint32_t ours = 0;
+  float left_at = 0.0f;
+  Clock::time_point script_until{}, left{};
+};
+
+Turn g_turn;
+
+float LoadFloat(const uint8_t* base, uint32_t a) { return std::bit_cast<float>(script::Load32(base, a)); }
 
 bool ScopeActive(PPCContext& ctx, uint8_t* base) { return script::Call(ctx, base, sub_82C770B0, {}) & 0xFF; }
 
+bool ScriptAsks(const uint8_t* base) {
+  const uint32_t flags = script::Load32(base, kDistanceFlags);
+  if (flags & kAsked) return script::Load32(base, kAskedScale) != g_turn.ours;
+  return flags & kAskedLastFrame && script::Load32(base, kLastAskedScale) != g_turn.ours;
+}
+
 void LeaveDistanceToGame(uint8_t* base) {
+  if (script::Load32(base, kLastAskedScale) != g_turn.ours) return;
   script::Store32(base, kDistanceFlags, script::Load32(base, kDistanceFlags) & ~kBlendBack);
+}
+
+float ZoomShare(float fov) { return std::clamp((kZoomStartFov - fov) / (kZoomStartFov - kZoomFullFov), 0.0f, 1.0f); }
+
+float Zoomed(float lod, float fov) {
+  const float share = ZoomShare(fov);
+  return share > 0.0f ? lod + (kUnzoomedTangent / std::tan(fov * kHalfDegree) - lod) * share : lod;
+}
+
+float AfterScript(float lod, Clock::time_point now) {
+  const float passed = std::chrono::duration<float>(now - g_turn.left).count() / kBlendSeconds;
+  return passed < 1.0f ? g_turn.left_at + (lod - g_turn.left_at) * passed : lod;
+}
+
+Keeper ChooseKeeper(PPCContext& ctx, uint8_t* base, float lod, Clock::time_point now) {
+  if (ScriptAsks(base)) g_turn.script_until = now + kScriptPause;
+  if (now < g_turn.script_until) return Keeper::kScript;
+  if (lod > 1.0f || !REXCVAR_GET(gtav_scope_full_distance)) return Keeper::kKey;
+  return ScopeActive(ctx, base) || ZoomShare(LoadFloat(base, kCameraFov)) >= 1.0f ? Keeper::kGame : Keeper::kKey;
+}
+
+void NoteKeeper(const uint8_t* base, Keeper keeper, Clock::time_point now) {
+  const Keeper before = std::exchange(g_turn.keeper, keeper);
+  if (keeper == before) return;
+  g_turn.left = before == Keeper::kScript ? now : Clock::time_point{};
+  g_turn.left_at = LoadFloat(base, kScale);
+  REXLOG_INFO("[draw-distance] {}", keeper == Keeper::kScript ? "a script's own distance"
+                                    : keeper == Keeper::kGame ? "zoomed in: the game's own distance"
+                                                              : "reduced again");
+}
+
+float OurScale(PPCContext& ctx, uint8_t* base, float lod) {
+  const auto now = Clock::now();
+  NoteKeeper(base, ChooseKeeper(ctx, base, lod, now), now);
+  if (g_turn.keeper == Keeper::kGame) LeaveDistanceToGame(base);
+  if (g_turn.keeper != Keeper::kKey) return 1.0f;
+  if (script::Load32(base, kDistanceFlags) & kAsked) return std::bit_cast<float>(g_turn.ours);
+  const float zoomed = lod < 1.0f && REXCVAR_GET(gtav_scope_full_distance) ? Zoomed(lod, LoadFloat(base, kCameraFov)) : lod;
+  const float scale = AfterScript(zoomed, now);
+  g_turn.ours = script::F(scale);
+  script::Store32(base, kBlendPassed, 0);
+  return scale;
 }
 
 }  // namespace
@@ -113,7 +189,6 @@ void ApplyAmbientTraffic(PPCContext& ctx, uint8_t* base) {
 
 void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
   static float applied_cascade = 1.0f, logged_lod = 1.0f;
-  static bool logged_scope = false;
   float lod = float(REXCVAR_GET(gtav_lod_scale));
   float cascade = float(REXCVAR_GET(gtav_shadow_cascade_scale));
   if (lod == 1.0f && cascade == 1.0f && applied_cascade == 1.0f && logged_lod == 1.0f) return;
@@ -125,13 +200,9 @@ void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("[draw-distance] LOD scale {}, cascade bounds scale {}", lod, cascade);
   logged_lod = lod;
   NoteDrawDistance(lod < 1.0f);
-  const bool scope = lod < 1.0f && REXCVAR_GET(gtav_scope_full_distance) && ScopeActive(ctx, base);
-  if (scope) lod = 1.0f;
-  if (scope != logged_scope)
-    REXLOG_INFO("[draw-distance] {}", scope ? "scope on: the game's own distance" : "scope off: reduced again");
-  logged_scope = scope;
-  KeepGroundDistance(base, std::min(1.0f, float(REXCVAR_GET(gtav_lod_scale))), std::min(1.0f, lod));
-  if (scope) LeaveDistanceToGame(base);
+  const float reduced = std::min(1.0f, lod);
+  if (lod != 1.0f) lod = OurScale(ctx, base, lod);
+  KeepGroundDistance(base, std::min(1.0f, float(REXCVAR_GET(gtav_lod_scale))), g_turn.keeper == Keeper::kKey ? reduced : 1.0f);
   if (lod != 1.0f) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
   if (cascade != 1.0f || applied_cascade != 1.0f) script::Call(ctx, base, sub_82C7D360, {script::F(cascade)});
   applied_cascade = cascade;
