@@ -35791,12 +35791,18 @@ struct Fixed16Readback {
   u32 guest_pa, guest_bytes, offset, row, pitch, endian, x, y, width, height;
   int shift;
   bool tiled;
+  uint64_t claim;
+  template <class F> void ForPages(F &&f) const {
+    for (u32 page = guest_pa >> kReadbackPageShift; page <= (guest_pa + guest_bytes - 1) >> kReadbackPageShift; ++page)
+      f(page);
+  }
 };
 constexpr u32 kFixed16ReadbackSide = 64, kFixed16ReadbackRow = 32, kFixed16ReadbackTexel = 16,
               kFixed16ReadbackBytes = 2 * 1024 * 1024;
 std::vector<Fixed16Readback> g_fixed16_readbacks[kFramesInFlight];
 plume::RenderBuffer *g_fixed16_readback_buffer[kFramesInFlight] = {};
 uint64_t g_fixed16_readbacks_done = 0;
+ReadbackOwners g_fixed16_owners;
 bool Fixed16ReadbackResolve(const HostSurface *surface, const HostTexture *dest, int resolve_bias) {
   return Fixed16IntegerTarget(u32(surface->color_info_word)) && surface->texture &&
          surface->format == plume::RenderFormat::R32G32B32A32_FLOAT &&
@@ -35841,7 +35847,10 @@ void QueueFixed16ReadbackLocked(VideoState &s, HostSurface *surface, const d3d::
       plume::RenderTextureCopyLocation::Subresource(surface->texture.get()), 0, 0, 0, &box);
   list.push_back({guest_pa, guest_bytes, offset, row, layout.pitch_texels, fetch.Endian(), dest_x + layout.tail_x_blocks,
                   dest_y + layout.tail_y_blocks, width, height,
-                  10 + (int32_t(u32(surface->color_info_word) << 6) >> 26), fetch.Tiled()});
+                  10 + (int32_t(u32(surface->color_info_word) << 6) >> 26), fetch.Tiled(), g_fixed16_owners.Begin()});
+  list.back().ForPages([&](u32 page) {
+    g_fixed16_owners.Claim(page, list.back().claim, ReadbackPageContent(page, true));
+  });
   g_bound.framebuffer = nullptr;
 }
 u32 Fixed16ReadbackWord(float value, int shift) {
@@ -35859,8 +35868,18 @@ void CompleteFixed16ReadbacksLocked(uint32_t slot) {
   const plume::RenderRange range(0, kFixed16ReadbackBytes);
   if (const auto *data = static_cast<const u8 *>(buffer->map(0, &range))) {
     for (const Fixed16Readback &r : list) {
+      bool stands = true;
+      r.ForPages([&](u32 page) {
+        stands = g_fixed16_owners.Stands(page, r.claim, ReadbackPageContent(page, true)) && stands;
+      });
+      if (!stands) {
+        static uint32_t logged = 0;
+        if (LogLimited(logged, 8))
+          RGPU_INFO("[renut] 16-bit fixed-point resolve into guest {:08X} not read back: the CPU has written its memory since",
+                    r.guest_pa);
+        continue;
+      }
       u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
-      u32 last = 0;
       for (u32 y = 0; y < r.height; ++y) {
         for (u32 x = 0; x < r.width; ++x) {
           float texel[4];
@@ -35873,11 +35892,13 @@ void CompleteFixed16ReadbacksLocked(uint32_t slot) {
           if (at + 8u > r.guest_bytes)
             continue;
           std::memcpy(guest + at, words, 8);
-          last = std::max(last, at + 7u);
         }
       }
-      for (u32 page = r.guest_pa >> 12; page <= (r.guest_pa + last) >> 12; ++page)
+      r.ForPages([&](u32 page) {
+        rex::memory::MarkStoreCardsAt(StoreCards(), 0xA0000000u + (page << kReadbackPageShift), 1u << kReadbackPageShift);
+        g_fixed16_owners.Wrote(page, ReadbackPageContent(page, true));
         BumpTexturePage(page);
+      });
       ++g_texture_epoch;
       RestampResolveDestsLocked(r.guest_pa >> 12);
       if (g_fixed16_readbacks_done++ < 8 || (g_fixed16_readbacks_done & 0x3FF) == 0)
@@ -35889,6 +35910,8 @@ void CompleteFixed16ReadbacksLocked(uint32_t slot) {
     buffer->unmap();
   }
   list.clear();
+  if (std::ranges::all_of(g_fixed16_readbacks, [](const auto &readbacks) { return readbacks.empty(); }))
+    g_fixed16_owners = {};
 }
 
 REXCVAR_DEFINE_BOOL(gtav_renut_resolve_readback_float, false, "GTAV/Renut",
@@ -44156,7 +44179,7 @@ template <bool kUsual>
                                            u32(src.x2 - src.x1), u32(src.y2 - src.y1))))  // port 1320
       detail::QueueResolveReadbackLocked(s, dest, dest_texture_va, dest_format, slice, z, guest_level);  // sasrt-nx (2026-10-30)
     if (!slice && !z && dest_format && detail::Fixed16ReadbackResolve(surface, dest, int(int32_t(flags) >> 26)))
-      detail::QueueFixed16ReadbackLocked(s, surface, *dest_format, rect, dest_x, dest_y, dest_level);
+      detail::QueueFixed16ReadbackLocked(s, surface, *dest_format, rect, dest_x, dest_y, guest_level);
     if (dest->extra_levels && LazyResolveMipsOn()) {
       // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips; from sa2-nx): made where they are read
       // (FlushResolveMipsLocked), or before level 0 is written another way. Every way a draw takes a texture's words
