@@ -14,9 +14,9 @@ import stfs_extract
 
 GB = 10 ** 9
 IMAGE_GB = 6
-BUILD_GB = 10
+BUILD_GB = 16
 UNPACKED_GB = 16
-CARD_GB = 17
+CARD_GB = 18
 MEMORY_GB = 7
 TITLE_ID = 0x545408A7
 PACKAGE = re.compile(r'(?:^|/)(545408A70000000[0-3])(?:/(part[0-3]\.(?:rpf|timestamp)))?$', re.I)

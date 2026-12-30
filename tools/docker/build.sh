@@ -51,7 +51,7 @@ declare -A TITLE=(
   [cache]="Making the shader cache"
   [pack]="Packing the game's archives for the Switch"
 )
-declare -A MINUTES=([unpack]=5 [tools]=9 [codegen]=12 [shaders]=9 [nro]=33 [cache]=24 [pack]=15)
+declare -A MINUTES=([unpack]=5 [tools]=9 [codegen]=80 [shaders]=9 [nro]=33 [cache]=135 [pack]=15)
 LINK_MINUTES=12
 SPEED=100
 
@@ -285,7 +285,7 @@ cache() {
   local sig
   sig="$(signature "$OUT/shaders.sig" tools/*.py tools/gtav_shader_cache.sh shaders/gtav/* \
     "$NRO_BUILD"/renut_gpu/host_shaders/*.deko3d.h out/deko3d_tools/uam-build/uam)"
-  if [ -f "$SD/deko3d_shaders.bin" ] && unchanged cache "$sig"; then
+  if [ -f "$SD/deko3d_shaders.bin" ] && [ -f "$SD/deko3d_shaders.bin.idx" ] && unchanged cache "$sig"; then
     return 0
   fi
   BUILD_DIR="$ROOT/$NRO_BUILD" PYTHON="$PY" bash tools/gtav_shader_cache.sh "$SD"
@@ -310,7 +310,7 @@ case "${1:-}" in
       DATA="$ROOT/out/game"
       run_steps unpack tools codegen shaders nro cache pack
     fi
-    cp "$SD/gtav-nx.nro" "$SD/deko3d_shaders.bin" "$CARD/"
+    cp "$SD/gtav-nx.nro" "$SD/deko3d_shaders.bin" "$SD/deko3d_shaders.bin.idx" "$CARD/"
     chown -R --reference=/out /out/sd /out/logs
     ;;
   forwarder)
