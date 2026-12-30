@@ -87,6 +87,11 @@ opens its menu. The cheat menu is in English, Russian or Simplified Chinese, by 
 The rows show what the game has right now. When the game would refuse a cheat, on a mission for example, the row says
 "Not allowed" and the reason is under the list.
 
+**Ready mods:** [mods.zip](https://github.com/LoLrD/gtav-nx/releases/download/v0.4.0/mods.zip) has six: a speedometer, a
+first person view, bodyguards, tougher police, zombies and chaos. Unpack it into `sd:/switch/gtav-nx`. All six are off until
+you turn them on in this menu. If you already have a `scripts` folder, copy only the mods you want: `mods.ini` in the
+archive would replace yours.
+
 **Achievements:** the game stops giving them after one of its own cheat codes, until you restart it. In this menu those
 are "Weapons and ammo", the vehicles "by game code" and the codes under "The rest", and each says so before you press.
 The other rows do not turn achievements off.
