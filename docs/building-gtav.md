@@ -6,20 +6,21 @@ You build the game yourself, from your own copy. Nothing made from it ever leave
 One command does everything: it checks your files, builds the game and makes a folder for the SD card.
 
 > [!NOTE]
-> **Tested from start to finish on a Mac with Apple silicon**, from a fresh copy of the repository. We have not tried it on a
-> Windows or Linux PC yet. If a step fails, please [open an issue](https://github.com/LoLrD/gtav-nx/issues/new) with the last
-> lines on your screen and your system. Do not attach game files or anything the build made.
+> **Version 0.3.0 was built this way from start to finish on a Mac with Apple silicon**, from a fresh copy of the repository.
+> We have not repeated that with 0.4.0 yet, and we have not tried a Windows or Linux PC. If a step fails, please
+> [open an issue](https://github.com/LoLrD/gtav-nx/issues/new) with the last lines on your screen and your system. Do not
+> attach game files or anything the build made.
 
 ## What you need
 
 - Your own Xbox 360 GTA V: the **Install disc** (disc 1), the **Play disc** (disc 2) and **Title Update 27**
   (`tu00000009_00000000`, the last update the Xbox 360 got).
-- A computer with Windows, Linux or macOS, **16 GB** of memory and about **50 GB** of free disk space (35 GB if your
+- A computer with Windows, Linux or macOS, **16 GB** of memory and about **60 GB** of free disk space (40 GB if your
   game is already unpacked).
 - **Docker**, installed and running: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows and
   macOS ([OrbStack](https://orbstack.dev) works too on macOS), [Docker Engine](https://docs.docker.com/engine/install/)
   on Linux.
-- A Switch with Atmosphère and the Homebrew Menu, and about 17 GB free on its SD card.
+- A Switch with Atmosphère and the Homebrew Menu, and about 18 GB free on its SD card.
 
 ## Your game files
 
@@ -56,8 +57,9 @@ That is all. The script:
 3. builds the game and shows how far it is and about how long is left;
 4. packs the game's archives so that they load faster on the Switch.
 
-The first build takes 1 to 3 hours (about 2.5 hours on a Mac with an M4 chip). You can stop it with Ctrl+C or turn the
-computer off: the same command goes on from where it stopped.
+By our estimate the first build takes about 5 hours on a Mac with an M4 chip, longer on a slower computer: version 0.4.0
+added about an hour to the translation of the game's code and almost two to the shader cache. You can stop it with Ctrl+C
+or turn the computer off: the same command goes on from where it stopped.
 
 When it says "Ready", the folder for the SD card is `out/sd/switch`. To put it on another disk, write a second folder after
 the first one: `./build.sh "/path/to/my game files" "/path/to/another disk"`.
@@ -66,8 +68,8 @@ the first one: `./build.sh "/path/to/my game files" "/path/to/another disk"`.
 
 `git pull` (or download the ZIP again and unpack it), then the same command again. It redoes only what changed. A new
 version often brings a new profile of which code the game runs most; then the whole Switch program is built again, about an
-hour. Copy the two files from `out/sd/switch/gtav-nx/` to the SD card again, **both together**; the `data` folder stays as
-it is.
+hour. The step from 0.3.0 to 0.4.0 changes nearly everything, so count on the time of a first build. Copy the three files
+from `out/sd/switch/gtav-nx/` to the SD card again, **all together**; the `data` folder stays as it is.
 
 If you built version 0.2.0 with the two `docker` commands of its guide, the one command starts afresh and does not use what
 they left. Delete `app/out`, `app/generated` and `out/docker` in the repository's folder to get about 6 GB back.
@@ -91,7 +93,8 @@ Copy the folder `out/sd/switch` to the root of the SD card. It holds:
 
 ```
 switch/gtav-nx/gtav-nx.nro          the game's program
-switch/gtav-nx/deko3d_shaders.bin   its shader cache
+switch/gtav-nx/deko3d_shaders.bin   its shader cache, about 640 MB
+switch/gtav-nx/deko3d_shaders.bin.idx   the list of what is in the cache
 switch/gtav-nx/data/                your game files, packed for the Switch
 ```
 
@@ -99,8 +102,9 @@ Start it from the Homebrew Menu. Launch the Homebrew Menu by holding R while sta
 from the album: the album gives a homebrew far less memory. The game writes `gtav.toml` and `gtav_settings.ini` next
 to the NRO on its first start.
 
-**Update `gtav-nx.nro` and `deko3d_shaders.bin` together.** With an older cache the console compiles the missing shaders
-while you play, and the game stutters until it has them.
+**Update `gtav-nx.nro`, `deko3d_shaders.bin` and `deko3d_shaders.bin.idx` together.** With an older cache the console
+compiles the missing shaders while you play, and the game stutters until it has them. Without the `.idx` file of the same
+build the first start reads the whole cache and takes longer.
 
 ## The HOME menu icon (recommended)
 
@@ -195,7 +199,7 @@ example `\\wsl$\Ubuntu\home\you\gtav-nx`): a Windows folder works but is several
 | nro | builds the Switch program with the repository's PGO profile |
 | cache | compiles the shader variants the game will ask for (`deko3d_shaders.bin`), so the console does not compile them while you play |
 
-The result is `out/sd/switch/gtav-nx/`: `gtav-nx.nro` and `deko3d_shaders.bin`, without the game's files: copy
+The result is `out/sd/switch/gtav-nx/`: `gtav-nx.nro`, `deko3d_shaders.bin` and `deko3d_shaders.bin.idx`, without the game's files: copy
 `gtav-data/game`, `update` and `user` to `sd:/switch/gtav-nx/data/` yourself, or the packed ones (below). Each step's log is
 in `out/docker/logs/`. By default it runs one job for every 2.5 GB of Docker's memory; `docker run -e JOBS=2 ...` sets the
 number.

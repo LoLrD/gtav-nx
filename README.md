@@ -5,8 +5,8 @@ Grand Theft Auto V (Xbox 360, Title Update 27) statically recompiled to ARM64 wi
 Nintendo Switch. No emulator. Built on [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!WARNING]
-> **The project is not finished.** Heavy moments still drop well below 30 fps: on a build from December 22, a long
-> shootout with many people close by averaged 21 fps. Some rendering bugs may remain, and the game can crash.
+> **The project is not finished.** The city, driving and most fights hold about 30 fps, but big explosions and crowds drop
+> to 22–27. Some rendering bugs may remain, and the game can crash.
 
 **No game is included, ever.** Not in this repository, not in any release, and there is no ready-made NRO. You bring
 your own Xbox 360 discs and Title Update 27, and build the NRO on your own computer with one command
@@ -42,9 +42,9 @@ once, except the two marked "after restart".
 | Graphics | Density | How many people and cars are on the streets: 50% (default), 80% or 100% (as on the Xbox 360). Fewer is faster. At 50% there are also no passing trains, boats and garbage trucks. |
 | Graphics | Upscaling | How the 3D picture is stretched to the screen: Off (the softest), FSR Lite, FSR Full, MAKO (default) or FSR 3.1. MAKO is sharp and costs about the same as FSR Lite; FSR Full costs a little more. FSR 3.1 builds the picture from several frames and smooths the edges itself, so the row below does nothing while it is on; it is by far the heaviest. |
 | Graphics | Anti-aliasing | Smooths jagged edges: Off (the sharpest and fastest), FXAA (the game's own, as on the Xbox 360, the softest), SMAA (default), CMAA2 or TAA. SMAA keeps the picture sharper than FXAA and costs a little more. CMAA2 draws slightly smoother edges. TAA also uses the frames before, so wires and leaves shimmer less, but fast things can look smeared. |
-| Graphics | Full draw distance | Draws far objects as far as the Xbox 360 does. Off by default: shorter is faster. Cutscenes always have the full distance. The sun's shadows reach as far as on the Xbox 360 either way. |
+| Graphics | Full draw distance | Draws far objects as far as the Xbox 360 does. Off by default, because it costs 2 to 3 fps in the city and in fights. While it is off, things in the distance change to simpler models sooner than on the Xbox 360. Cutscenes, sniper scopes, zoomed cameras and missions that ask for more get the full distance either way. The sun's shadows reach as far as on the Xbox 360 either way. |
 | Graphics | World details | Full shadows and reflections, as on the Xbox 360. Off by default: lighter is faster. |
-| Graphics | Frame generation | Off (default), Performance or Quality. Both add made-up frames when the game does not reach the frame limit below; Quality draws the movement in them more carefully and takes more of the GPU, how much we have not measured on a console yet. The game itself then runs at up to 30, and the made-up frames fill the rest. It needs files you make yourself, see below; without them the row goes back to Off and a message says so. |
+| Graphics | Frame generation | Off (default), Performance or Quality. Both add made-up frames when the game does not reach the frame limit below; Quality draws the movement in them more carefully and takes more of the GPU: in a calm scene on the console the game still drew about 29 frames a second of its own with it. Fast movement shows artifacts in both. The game itself then runs at up to 30, and the made-up frames fill the rest. It needs files you make yourself, see below; without them the row goes back to Off and a message says so. |
 | Graphics | Frame limit | How many frames a second are shown: 30 (default), as on the Xbox 360, or 60. Without frame generation 60 is meant for an overclocked console: at stock clocks there is seldom room for more than 30. We checked it only in the Mac build, not on a console yet. |
 | Controls | Rumble strength | From none to full (default). It takes the place of the game's Vibration switch. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
@@ -93,23 +93,28 @@ The other rows do not turn achievements off.
 
 ## Performance
 
-Handheld, 896x504, 50% density, MAKO and SMAA (all the defaults), frame generation off, stock clocks (no overclock),
-archives packed with zstd, started from the HOME menu icon, measured with the port's benchmark script (fixed places and a
-fixed drive). The 1% low is the frame rate of the slowest 1% of frames.
+With the default limit of 30, the city, driving and most fights hold about 30 fps. Big explosions and crowds drop to 22–27.
 
-| Place | Median fps | 1% low |
+To compare the versions, both went the same route with the limit taken off: handheld, everything at its defaults (896x504,
+50% density, MAKO, SMAA, no frame generation), stock clocks (no overclock), started from the HOME menu icon. One run of
+each, average fps:
+
+| Place | 0.3.0 | 0.4.0 |
 | --- | --- | --- |
-| Legion Square, standing | 30 | 26 |
-| Open country | 30 | 25 |
-| A street at night | 30 | 26 |
-| Driving through Los Santos | 30 | 23 |
+| Legion Square, standing | 39 | 43 |
+| Fast driving through the city | 32 | 36 |
+| A shootout with the police | 30 | 33 |
+| Rockets and explosions on the pier | 24 | 27 |
+
+Full draw distance takes 2 to 3 fps off the driving and the shootout.
 
 Started from its own HOME menu icon, the game gets the Switch's fourth CPU core. How to make the icon is in
 [docs/building-gtav.md](docs/building-gtav.md#the-home-menu-icon-recommended).
 
 ## Known problems
 
-- Heavy moments drop well below 30 fps.
+- Big explosions and crowds drop to 22–27 fps.
+- Fast movement shows artifacts with frame generation.
 - Some rendering bugs may remain, and the game can crash.
 - Not every mission has been played through.
 
@@ -130,10 +135,17 @@ Linux and macOS:
 ./build.sh "/path/to/my game files"
 ```
 
-It checks your files, builds the game in 1 to 3 hours and makes the folder `out/sd/switch`: copy it to the root of your SD
-card. If it stops, the same command goes on from where it was. Tested from start to finish on a Mac with Apple silicon, not
-yet on a Windows or Linux PC: if a step fails there, please
+It checks your files, builds the game and makes the folder `out/sd/switch`: copy it to the root of your SD card. If it
+stops, the same command goes on from where it was. By our estimate the first build takes about 5 hours on a Mac with an M4
+chip and longer on a slower computer; about two of them go to the shader cache.
+
+We built version 0.3.0 this way from start to finish on a Mac with Apple silicon. We have not repeated that with 0.4.0 yet,
+and we have not tried a Windows or Linux PC. If a step fails, please
 [open an issue](https://github.com/LoLrD/gtav-nx/issues/new) with the last lines on your screen.
+
+**Updating:** build again and replace all three files next to each other on the SD card: `gtav-nx.nro`,
+`deko3d_shaders.bin` and `deko3d_shaders.bin.idx`. The shader cache is about 640 MB now, 120 MB in 0.3.0. Your game files,
+saves and settings stay.
 
 The whole guide, with the HOME menu icon and what to do when something goes wrong:
 [docs/building-gtav.md](docs/building-gtav.md).
