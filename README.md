@@ -29,7 +29,7 @@ your own Xbox 360 discs and Title Update 27, and build the NRO on your own compu
 | Buttons | Switch button icons in hints and menus, a Switch on the controls screen; Nintendo or Xbox layout |
 | Gyro, rumble | Aiming with motion while the game aims (ZL); HD rumble |
 | Phone photos | Saved from the phone's camera as ordinary JPEG files to the `photos` folder next to the NRO, up to 96; seen and deleted in the pause menu's Gallery. The `.json` beside each one belongs to it: without it the gallery skips the photo. Sharing is not available |
-| Multiplayer | Experimental: play with friends by a room code. The consoles connect straight to each other, not to Rockstar's servers. Public servers only help them find each other, and the addresses left there are encrypted. Everyone needs the same version of the port. Not tried between two consoles yet |
+| Multiplayer | Experimental: play with friends by a room code. The consoles connect straight to each other, not to Rockstar's servers. Public servers (Cloudflare, Google, Mosquitto and EMQX) only help them find each other. Those servers and your friends see your IP address, so give the code to friends only; nothing is sent before you invite a friend or join by a code. Everyone needs the same version of the port. Not tried between two consoles yet |
 
 ## Settings
 
