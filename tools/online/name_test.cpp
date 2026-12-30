@@ -36,7 +36,7 @@ int main() {
   Expect("quatr3ll", "quatr3ll");
   Expect("Mr Big 2", "Mr Big 2");
   Expect("Сева", "Seva");
-  Expect("Адильжан", "Adilzhan");
+  Expect("Жульен", "Zhulen");
   Expect("ЩУКА", "ShchUKA");
   Expect("Владислав Петров", "Vladislav Petro");
   Expect("Қазақ Өмір", "Kazak Omir");
