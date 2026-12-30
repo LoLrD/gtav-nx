@@ -1,5 +1,13 @@
 # Render thread: what a port can turn off
 
+Since port 1800 there is no render thread by default (`renut_direct`): the game's own thread does this work at its Direct3D
+calls. What a key below costs is then paid by the game's drawing thread. If that thread sets a game's frame rate, measure
+`renut_direct = false` on the console first.
+
+**When no render thread may be slower** (reported by MasaGratoR, whose idea the mode is): in a game with few draws, below
+1,000 a frame, that are made by a very busy thread, over 70 % of its core. That thread has no room for the renderer's work.
+Measure such a game both ways, and write `renut_direct = false` into its toml where that is faster.
+
 Keys of the ultimate base that cost Renut's render thread time, whether or not the game needs them. Each one either
 checks every draw or replay for a case that some games never have, or measures. This page says what each costs, which
 line of the port's own log says whether the game needs it, and what the ports have found so far.
@@ -25,6 +33,7 @@ From blur-nx (2026-11-20; its docs/renut-host-ideas-25-1118.md, #14, #15 and #31
 | `ultimate_renut_replay_inherit_same` (true) | Only with `banjo_renut_replay_inherits` on (off in the base). At every replay, BuildInheritRuns' copy and a compare of about 1 KB: if the running device holds every inherited word as the recording had it, the replay keeps the record's answers | `[renut] replays with the inherited words as recorded (ultimate_renut_replay_inherit_same): N of M`, every 65,536 replays | N is 0 | A game whose replays often run on the device they were recorded on |
 | `sasrt_gpu_skip_inert_draws` (true) | At every draw, DrawStateLocked's prologue tests whether the draw can write anything (colour mask, depth write, stencil, memory export) | `[sasrt gpu] GPU round ..., in the last 10 s: ... sasrt_gpu_skip_inert_draws N` (`(off) N` with the key off) | N is 0 in every gameplay window | sasrt-nx: two inert draws a frame into a 4x depth target cost the console **1.85 ms a frame** |
 | `banjo_renut_stream_redeem` (true, port 145) | At every conversion of a dynamic vertex stream, a store-card check (PagesClean) of whether its memory was written since the last one | `[renut] banjo_renut_stream_redeem: N dynamic streams quiet for 60 conversions made cacheable again`, printed only when a stream is made cacheable (the first 16, then every 1,024th). No line over a whole session is 0 | No line over whole gameplay sessions | tw2de_nx: **7-7.7 ms of render thread a frame**, converting streams the game had stopped writing |
+| `nier_resolve_level_readback` (true, port 626) | For every colour resolve of at most 16 KB into an 8_8_8_8 texture: a copy on the GPU, and a frame later the texels tiled and written into guest memory one by one (4,096 for a 64x64 picture) | `[renut] level resolve readback N: level L WxH ...`, the first 16 and then every 4,096th: N by the frames between two lines says how many a frame. The log cannot say whether the game reads them | The picture is the same with it off, in every part of the game: what needs it is an exposure or a colour the game's CPU works out from a small picture of the scene (too bright or too dark without) | nier-nx: the exposure of the whole game |
 
 What the ports found:
 
@@ -33,6 +42,7 @@ What the ports found:
 | `ultimate_renut_replay_inherit_same` | false: 0 of 131,072 replays (inherits on); about 0.05-0.1 ms a frame, estimated | nothing to change: inherits is off, so the check never runs | - |
 | `sasrt_gpu_skip_inert_draws` | false: 0 draws skipped in every 10 s window of a race; about 0.05-0.15 ms a frame, estimated | already off: "(off) 0" in every window of its runs (55-64 windows each) | sasrt-nx: on, 1.85 ms a frame |
 | `banjo_renut_stream_redeem` | not read yet (on, the base's default) | off: 0-1 streams made cacheable in 12 min of the game, at about 0.24 us of render thread a draw | tw2de_nx: on, 7-7.7 ms a frame. deadpool-nx: off, "for UE3 vertex safety" (no numbers) |
+| `nier_resolve_level_readback` | - | - | svr2007-nx: false: 16 pictures of 64x64 a frame that the game never reads were a third of the render thread's work in a match. nier-nx: on |
 
 ## 2. The same kind of check on the job threads
 

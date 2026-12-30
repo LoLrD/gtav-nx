@@ -46,14 +46,21 @@ class TestDraw(unittest.TestCase):
     def test_fast_paths(self):
         # every place a composite is kept off a fast path names the two new flags too
         n = len(re.findall(r'DrawSummaryOf\(\*(?:device_)?ps\)\.composite \|\| DrawSummaryOf\(\*(?:device_)?ps\)\.composite_earlier \|\|\s*\n?\s*DrawSummaryOf\(\*(?:device_)?ps\)\.ui_follow', self.s))
-        self.assertEqual(n, 3)
+        self.assertEqual(n, 1)
+        # (port 1605: the fast draw asks one byte of the summary, which names all three, and runs the hooks behind its own draw)
+        self.assertIn('(g.composite || g.composite_earlier || g.ui_follow ? kCaseHooked : 0)', self.s)
+        self.assertRegex(self.s, r'if \(hooked && ps\)[^;]*HookedDrawnLocked\(\*ps, f\.targets\);')
         self.assertNotIn('!(device_ps && DrawSummaryOf(*device_ps).composite) &&', self.s)
         self.assertNotIn('&& !(ps && DrawSummaryOf(*ps).composite);', self.s)
 
     def test_note_then_test(self):
-        i = self.s.index('NoteCompositeEarlierLocked(ps->hash);')
-        j = self.s.index('CompositeTarget(targets.colors[0]) && CompositeAfterOkLocked(ps->hash)) {')
+        # (port 1535: in CompositeHooksLocked, after the draw and after an exchange of images in its place)
+        i = self.s.index('NoteCompositeEarlierLocked(ps.hash);')
+        j = self.s.index('CompositeTarget(targets.colors[0]) && CompositeAfterOkLocked(ps.hash)) {')
         self.assertLess(i, j)
+        self.assertEqual(self.s.count('CompositeHooksLocked(*ps, targets, '), 2)
+        # FSR 3.1 has a texture that shares the scene's image drawn out only where it writes that image (port 1341)
+        self.assertIn('(Fsr3Chosen() && targets.colors[0]->scale == UiScale())', self.s)
 
     def test_follow_in_the_draw(self):
         m = re.search(r'if \(ps && DrawSummaryOf\(\*ps\)\.ui_follow && targets\.color_count >= 1 && '
@@ -69,8 +76,16 @@ class TestSurfaces(unittest.TestCase):
         self.s = read(*GPU, 'render', 'surfaces.cpp')
 
     def test_guards(self):
-        i = self.s.index('bool FollowUiLocked(HostSurface *target) {')
-        body = self.s[i:i + 2500]
+        # (port 1439: the guards in FollowAnswerLocked, which FollowUiLocked asks before anything else)
+        i = self.s.index('int FollowAnswerLocked(const HostSurface *scene, const HostSurface *target) {')
+        j = self.s.index('bool FollowUiLocked(HostSurface *target) {')
+        self.assertLess(i, j)
+        self.assertRegex(self.s[j:j + 400], r'if \(const int answer = FollowAnswerLocked\(scene, target\); answer != kFollowTaken\)\n'
+                                            r'    return RefuseFollowLocked\(scene, target, answer\);\n')
+        k = self.s.index('bool RefuseFollowLocked(')
+        refuse = self.s[k:self.s.index('\n}\n', k)]
+        self.assertEqual(re.findall(r'return (\w+);', refuse), ['false'])
+        body = self.s[i:self.s.index('\n}', i)] + self.s[j:self.s.index('\n}', j)]
         for guard in ('!g_ui.redirect', 'g_ui_follow.redirect', 'target == scene', 'target == g_ui.surface.get()',
                       'target->depth', '!target->texture', 'target->scale == g_ui_scale', 'target->width != scene->width',
                       'target->height != scene->height', 'target->format != scene->format', 'target->samples != scene->samples',
@@ -80,9 +95,15 @@ class TestSurfaces(unittest.TestCase):
     def test_everywhere_the_others_are(self):
         self.assertEqual(self.s.count('{&g_ui, &g_ui_depth, &g_ui_follow}'), 4)  # retire, frame end, generations, memory
         self.assertNotIn('{&g_ui, &g_ui_depth}', self.s)
+        # port 1439: one place for all lookups, asked while any of the three redirects is on; each write of a redirect notes it
         self.assertEqual(self.s.count('g_ui_follow.redirect && '), 1)
-        self.assertIn('    return UiAnswerLocked(m.surface);\n', self.s)  # both lookups: the memo
-        self.assertIn('  return UiAnswerLocked(result);', self.s)  # and the slow one
+        # the kept answer, the whole look-up, another RB_COLOR_INFO, and renut_memo_check's
+        self.assertEqual(self.s.count('return g_ui_redirects ? RedirectedLocked(surface) : surface;'), 4)
+        self.assertIn('g_ui_redirects = g_ui.redirect || g_ui_depth.redirect || g_ui_follow.redirect;', self.s)
+        writes = [m.end() for m in re.finditer(r'(?:\.|->)redirect = (?:true|false);', self.s)]
+        self.assertEqual(len(writes), 5)
+        for w in writes:
+            self.assertIn('NoteUiRedirects();', self.s[w:w + 90])
         self.assertIn('surface.get() == g_ui_follow.scene', self.s)  # the idle retire keeps it
 
 
@@ -97,6 +118,7 @@ class TestSmaa(unittest.TestCase):
 KATAMARI = os.path.join(ROOT, 'app', 'katamari_switch_defaults.toml')
 
 
+@unittest.skipUnless(os.path.exists(os.path.join(ROOT, 'app', 'katamari_switch_defaults.toml')), 'a port: its settings are its own')
 class TestKatamari(unittest.TestCase):
     @unittest.skipUnless(os.path.isfile(KATAMARI), "app/katamari_switch_defaults.toml is the example game's, not in this port")
     def test_settings(self):

@@ -189,7 +189,7 @@ void Run(PPCContext& ctx, uint8_t* base, uint32_t state_bytes, Native native, Or
     std::memcpy(state_copy, state, 16);
     ctx.fpscr.disableFlushMode();
     native(copy.data(), state_copy, n, c);
-    original(ctx, base);
+    rex::ppc::CallGuest(original, ctx, base);
     const bool same = !std::memcmp(copy.data(), samples, 4 * n) && !std::memcmp(state_copy, state, state_bytes);
     (same ? g_same : g_different).fetch_add(1, std::memory_order_relaxed);
     Report();

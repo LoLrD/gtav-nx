@@ -170,7 +170,14 @@ void av_write_image_line(const uint16_t *src,
 #if FF_API_PLUS1_MINUS1
 FF_DISABLE_DEPRECATION_WARNINGS
 #endif
-static const AVPixFmtDescriptor av_pix_fmt_descriptors[AV_PIX_FMT_NB] = {
+/* Port 1923 (host code round, 2026-12-28): the one video decoder named (WMV3) gives YUV420P; the other 200 formats took 34 KB with their
+ * names. av_pix_fmt_desc_get answers NULL for them, as for a number that is no format. */
+#if RENUT_NAMED_DECODERS_ONLY
+#define PIX_FMT_ROWS (AV_PIX_FMT_YUV420P + 1)
+#else
+#define PIX_FMT_ROWS AV_PIX_FMT_NB
+#endif
+static const AVPixFmtDescriptor av_pix_fmt_descriptors[PIX_FMT_ROWS] = {
     [AV_PIX_FMT_YUV420P] = {
         .name = "yuv420p",
         .nb_components = 3,
@@ -183,6 +190,7 @@ static const AVPixFmtDescriptor av_pix_fmt_descriptors[AV_PIX_FMT_NB] = {
         },
         .flags = AV_PIX_FMT_FLAG_PLANAR,
     },
+#if !RENUT_NAMED_DECODERS_ONLY
     [AV_PIX_FMT_YUYV422] = {
         .name = "yuyv422",
         .nb_components = 3,
@@ -2395,6 +2403,7 @@ static const AVPixFmtDescriptor av_pix_fmt_descriptors[AV_PIX_FMT_NB] = {
         .name = "vulkan",
         .flags = AV_PIX_FMT_FLAG_HWACCEL,
     },
+#endif
 };
 #if FF_API_PLUS1_MINUS1
 FF_ENABLE_DEPRECATION_WARNINGS
@@ -2477,7 +2486,7 @@ static enum AVPixelFormat get_pix_fmt_internal(const char *name)
 {
     enum AVPixelFormat pix_fmt;
 
-    for (pix_fmt = 0; pix_fmt < AV_PIX_FMT_NB; pix_fmt++)
+    for (pix_fmt = 0; pix_fmt < PIX_FMT_ROWS; pix_fmt++)
         if (av_pix_fmt_descriptors[pix_fmt].name &&
             (!strcmp(av_pix_fmt_descriptors[pix_fmt].name, name) ||
              av_match_name(name, av_pix_fmt_descriptors[pix_fmt].alias)))
@@ -2488,7 +2497,7 @@ static enum AVPixelFormat get_pix_fmt_internal(const char *name)
 
 const char *av_get_pix_fmt_name(enum AVPixelFormat pix_fmt)
 {
-    return (unsigned)pix_fmt < AV_PIX_FMT_NB ?
+    return (unsigned)pix_fmt < PIX_FMT_ROWS ?
         av_pix_fmt_descriptors[pix_fmt].name : NULL;
 }
 
@@ -2572,7 +2581,7 @@ char *av_get_pix_fmt_string(char *buf, int buf_size,
 
 const AVPixFmtDescriptor *av_pix_fmt_desc_get(enum AVPixelFormat pix_fmt)
 {
-    if (pix_fmt < 0 || pix_fmt >= AV_PIX_FMT_NB)
+    if (pix_fmt < 0 || pix_fmt >= PIX_FMT_ROWS)
         return NULL;
     return &av_pix_fmt_descriptors[pix_fmt];
 }

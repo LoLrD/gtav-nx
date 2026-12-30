@@ -175,14 +175,14 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
     H264ChromaContext *h264chroma = &v->h264chroma;
     uint8_t *srcY, *srcU, *srcV;
     int dxy, mx, my, uvmx, uvmy, src_x, src_y, uvsrc_x, uvsrc_y;
-    int v_edge_pos = s->v_edge_pos >> v->field_mode;
+    int v_edge_pos = s->v_edge_pos >> VC1_FIELD_MODE(v);
     int i;
     uint8_t (*luty)[256], (*lutuv)[256];
     int use_ic;
     int interlace;
     int linesize, uvlinesize;
 
-    if ((!v->field_mode ||
+    if ((!VC1_FIELD_MODE(v) ||
          (v->ref_field_type[dir] == 1 && v->cur_field_type == 1)) &&
         !v->s.last_picture.f->data[0])
         return;
@@ -206,19 +206,19 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
     v->luma_mv[s->mb_x][0] = uvmx;
     v->luma_mv[s->mb_x][1] = uvmy;
 
-    if (v->field_mode &&
+    if (VC1_FIELD_MODE(v) &&
         v->cur_field_type != v->ref_field_type[dir]) {
         my   = my   - 2 + 4 * v->cur_field_type;
         uvmy = uvmy - 2 + 4 * v->cur_field_type;
     }
 
     // fastuvmc shall be ignored for interlaced frame picture
-    if (v->fastuvmc && (v->fcm != ILACE_FRAME)) {
+    if (v->fastuvmc && (VC1_FCM(v) != ILACE_FRAME)) {
         uvmx = uvmx + ((uvmx < 0) ? (uvmx & 1) : -(uvmx & 1));
         uvmy = uvmy + ((uvmy < 0) ? (uvmy & 1) : -(uvmy & 1));
     }
     if (!dir) {
-        if (v->field_mode && (v->cur_field_type != v->ref_field_type[dir]) && v->second_field) {
+        if (VC1_FIELD_MODE(v) && (v->cur_field_type != v->ref_field_type[dir]) && VC1_SECOND_FIELD(v)) {
             srcY = s->current_picture.f->data[0];
             srcU = s->current_picture.f->data[1];
             srcV = s->current_picture.f->data[2];
@@ -233,7 +233,7 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
             luty  = v->last_luty;
             lutuv = v->last_lutuv;
             use_ic = v->last_use_ic;
-            interlace = s->last_picture.f->interlaced_frame;
+            interlace = VC1_INTERLACED(s->last_picture.f);
         }
     } else {
         srcY = s->next_picture.f->data[0];
@@ -242,7 +242,7 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
         luty  = v->next_luty;
         lutuv = v->next_lutuv;
         use_ic = v->next_use_ic;
-        interlace = s->next_picture.f->interlaced_frame;
+        interlace = VC1_INTERLACED(s->next_picture.f);
     }
 
     if (!srcY || !srcU) {
@@ -255,7 +255,7 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
     uvsrc_x = s->mb_x *  8 + (uvmx >> 2);
     uvsrc_y = s->mb_y *  8 + (uvmy >> 2);
 
-    if (v->profile != PROFILE_ADVANCED) {
+    if (!VC1_ADVANCED(v)) {
         src_x   = av_clip(  src_x, -16, s->mb_width  * 16);
         src_y   = av_clip(  src_y, -16, s->mb_height * 16);
         uvsrc_x = av_clip(uvsrc_x,  -8, s->mb_width  *  8);
@@ -263,7 +263,7 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
     } else {
         src_x   = av_clip(  src_x, -17, s->avctx->coded_width);
         uvsrc_x = av_clip(uvsrc_x,  -8, s->avctx->coded_width  >> 1);
-        if (v->fcm == ILACE_FRAME) {
+        if (VC1_FCM(v) == ILACE_FRAME) {
             src_y = av_clip(src_y, -18 + (src_y & 1), s->avctx->coded_height + (src_y & 1));
             uvsrc_y = av_clip(uvsrc_y, -8 + (uvsrc_y & 1), (s->avctx->coded_height >> 1) + (uvsrc_y & 1));
         } else {
@@ -276,7 +276,7 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
     srcU += uvsrc_y * s->uvlinesize + uvsrc_x;
     srcV += uvsrc_y * s->uvlinesize + uvsrc_x;
 
-    if (v->field_mode && v->ref_field_type[dir]) {
+    if (VC1_FIELD_MODE(v) && v->ref_field_type[dir]) {
         srcY += linesize;
         srcU += uvlinesize;
         srcV += uvlinesize;
@@ -303,12 +303,12 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
                                      linesize << 1,
                                      linesize << 1,
                                      k,
-                                     v->field_mode ? k : k + 1 >> 1,
+                                     VC1_FIELD_MODE(v) ? k : k + 1 >> 1,
                                      src_x - s->mspel,
-                                     src_y - s->mspel >> !v->field_mode,
+                                     src_y - s->mspel >> !VC1_FIELD_MODE(v),
                                      s->h_edge_pos,
                                      s->v_edge_pos >> 1);
-            if (!v->field_mode)
+            if (!VC1_FIELD_MODE(v))
                 s->vdsp.emulated_edge_mc(s->sc.edge_emu_buffer + linesize,
                                          srcY + linesize,
                                          linesize << 1,
@@ -325,9 +325,9 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
                                      linesize,
                                      linesize,
                                      k,
-                                     v->field_mode ? (k << 1) - 1 : k,
+                                     VC1_FIELD_MODE(v) ? (k << 1) - 1 : k,
                                      src_x - s->mspel,
-                                     v->field_mode ? 2 * (src_y - s->mspel) + v->ref_field_type[dir] :
+                                     VC1_FIELD_MODE(v) ? 2 * (src_y - s->mspel) + v->ref_field_type[dir] :
                                                      src_y - s->mspel,
                                      s->h_edge_pos,
                                      s->v_edge_pos);
@@ -338,9 +338,9 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
                                      uvlinesize << 1,
                                      uvlinesize << 1,
                                      9,
-                                     v->field_mode ? 9 : 5,
+                                     VC1_FIELD_MODE(v) ? 9 : 5,
                                      uvsrc_x,
-                                     uvsrc_y >> !v->field_mode,
+                                     uvsrc_y >> !VC1_FIELD_MODE(v),
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 2);
             s->vdsp.emulated_edge_mc(vbuf,
@@ -348,12 +348,12 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
                                      uvlinesize << 1,
                                      uvlinesize << 1,
                                      9,
-                                     v->field_mode ? 9 : 5,
+                                     VC1_FIELD_MODE(v) ? 9 : 5,
                                      uvsrc_x,
-                                     uvsrc_y >> !v->field_mode,
+                                     uvsrc_y >> !VC1_FIELD_MODE(v),
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 2);
-            if (!v->field_mode) {
+            if (!VC1_FIELD_MODE(v)) {
                 s->vdsp.emulated_edge_mc(ubuf + uvlinesize,
                                          srcU + uvlinesize,
                                          uvlinesize << 1,
@@ -381,9 +381,9 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
                                      uvlinesize,
                                      uvlinesize,
                                      9,
-                                     v->field_mode ? 17 : 9,
+                                     VC1_FIELD_MODE(v) ? 17 : 9,
                                      uvsrc_x,
-                                     v->field_mode ? 2 * uvsrc_y + v->ref_field_type[dir] : uvsrc_y,
+                                     VC1_FIELD_MODE(v) ? 2 * uvsrc_y + v->ref_field_type[dir] : uvsrc_y,
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 1);
             s->vdsp.emulated_edge_mc(vbuf,
@@ -391,9 +391,9 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
                                      uvlinesize,
                                      uvlinesize,
                                      9,
-                                     v->field_mode ? 17 : 9,
+                                     VC1_FIELD_MODE(v) ? 17 : 9,
                                      uvsrc_x,
-                                     v->field_mode ? 2 * uvsrc_y + v->ref_field_type[dir] : uvsrc_y,
+                                     VC1_FIELD_MODE(v) ? 2 * uvsrc_y + v->ref_field_type[dir] : uvsrc_y,
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 1);
         }
@@ -407,12 +407,12 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
         /* if we deal with intensity compensation we need to scale source blocks */
         if (use_ic) {
             vc1_lut_scale_luma(srcY,
-                               luty[v->field_mode ? v->ref_field_type[dir] : ((0 + src_y - s->mspel) & 1)],
-                               luty[v->field_mode ? v->ref_field_type[dir] : ((1 + src_y - s->mspel) & 1)],
+                               luty[VC1_FIELD_MODE(v) ? v->ref_field_type[dir] : ((0 + src_y - s->mspel) & 1)],
+                               luty[VC1_FIELD_MODE(v) ? v->ref_field_type[dir] : ((1 + src_y - s->mspel) & 1)],
                                k, s->linesize);
             vc1_lut_scale_chroma(srcU, srcV,
-                                 lutuv[v->field_mode ? v->ref_field_type[dir] : ((0 + uvsrc_y) & 1)],
-                                 lutuv[v->field_mode ? v->ref_field_type[dir] : ((1 + uvsrc_y) & 1)],
+                                 lutuv[VC1_FIELD_MODE(v) ? v->ref_field_type[dir] : ((0 + uvsrc_y) & 1)],
+                                 lutuv[VC1_FIELD_MODE(v) ? v->ref_field_type[dir] : ((1 + uvsrc_y) & 1)],
                                  9, s->uvlinesize);
         }
         srcY += s->mspel * (1 + s->linesize);
@@ -441,7 +441,7 @@ void ff_vc1_mc_1mv(VC1Context *v, int dir)
         v->vc1dsp.put_no_rnd_vc1_chroma_pixels_tab[0](s->dest[1], srcU, s->uvlinesize, 8, uvmx, uvmy);
         v->vc1dsp.put_no_rnd_vc1_chroma_pixels_tab[0](s->dest[2], srcV, s->uvlinesize, 8, uvmx, uvmy);
     }
-    if (v->field_mode) {
+    if (VC1_FIELD_MODE(v)) {
         v->mv_f[dir][s->block_index[4] + v->mb_off] = v->cur_field_type != v->ref_field_type[dir];
         v->mv_f[dir][s->block_index[5] + v->mb_off] = v->cur_field_type != v->ref_field_type[dir];
     }
@@ -455,14 +455,14 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
     uint8_t *srcY;
     int dxy, mx, my, src_x, src_y;
     int off;
-    int fieldmv = (v->fcm == ILACE_FRAME) ? v->blk_mv_type[s->block_index[n]] : 0;
-    int v_edge_pos = s->v_edge_pos >> v->field_mode;
+    int fieldmv = (VC1_FCM(v) == ILACE_FRAME) ? v->blk_mv_type[s->block_index[n]] : 0;
+    int v_edge_pos = s->v_edge_pos >> VC1_FIELD_MODE(v);
     uint8_t (*luty)[256];
     int use_ic;
     int interlace;
     int linesize;
 
-    if ((!v->field_mode ||
+    if ((!VC1_FIELD_MODE(v) ||
          (v->ref_field_type[dir] == 1 && v->cur_field_type == 1)) &&
         !v->s.last_picture.f->data[0])
         return;
@@ -473,7 +473,7 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
     my = s->mv[dir][n][1];
 
     if (!dir) {
-        if (v->field_mode && (v->cur_field_type != v->ref_field_type[dir]) && v->second_field) {
+        if (VC1_FIELD_MODE(v) && (v->cur_field_type != v->ref_field_type[dir]) && VC1_SECOND_FIELD(v)) {
             srcY = s->current_picture.f->data[0];
             luty = v->curr_luty;
             use_ic = *v->curr_use_ic;
@@ -482,13 +482,13 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
             srcY = s->last_picture.f->data[0];
             luty = v->last_luty;
             use_ic = v->last_use_ic;
-            interlace = s->last_picture.f->interlaced_frame;
+            interlace = VC1_INTERLACED(s->last_picture.f);
         }
     } else {
         srcY = s->next_picture.f->data[0];
         luty = v->next_luty;
         use_ic = v->next_use_ic;
-        interlace = s->next_picture.f->interlaced_frame;
+        interlace = VC1_INTERLACED(s->next_picture.f);
     }
 
     if (!srcY) {
@@ -496,12 +496,12 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
         return;
     }
 
-    if (v->field_mode) {
+    if (VC1_FIELD_MODE(v)) {
         if (v->cur_field_type != v->ref_field_type[dir])
             my = my - 2 + 4 * v->cur_field_type;
     }
 
-    if (s->pict_type == AV_PICTURE_TYPE_P && n == 3 && v->field_mode) {
+    if (s->pict_type == AV_PICTURE_TYPE_P && n == 3 && VC1_FIELD_MODE(v)) {
         int opp_count = get_luma_mv(v, 0,
                                     &s->current_picture.motion_val[1][s->block_index[0] + v->blocks_off][0],
                                     &s->current_picture.motion_val[1][s->block_index[0] + v->blocks_off][1]);
@@ -510,7 +510,7 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
             v->mv_f[1][s->block_index[k] + v->blocks_off] = f;
     }
 
-    if (v->fcm == ILACE_FRAME) {  // not sure if needed for other types of picture
+    if (VC1_FCM(v) == ILACE_FRAME) {  // not sure if needed for other types of picture
         int qx, qy;
         int width  = s->avctx->coded_width;
         int height = s->avctx->coded_height >> 1;
@@ -531,7 +531,7 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
             my -= 8 * (qy - height - 1);
     }
 
-    if ((v->fcm == ILACE_FRAME) && fieldmv)
+    if ((VC1_FCM(v) == ILACE_FRAME) && fieldmv)
         off = ((n > 1) ? s->linesize : 0) + (n & 1) * 8;
     else
         off = s->linesize * 4 * (n & 2) + (n & 1) * 8;
@@ -542,19 +542,19 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
     else
         src_y = s->mb_y * 16 + ((n > 1) ? 1 : 0) + (my >> 2);
 
-    if (v->profile != PROFILE_ADVANCED) {
+    if (!VC1_ADVANCED(v)) {
         src_x = av_clip(src_x, -16, s->mb_width  * 16);
         src_y = av_clip(src_y, -16, s->mb_height * 16);
     } else {
         src_x = av_clip(src_x, -17, s->avctx->coded_width);
-        if (v->fcm == ILACE_FRAME)
+        if (VC1_FCM(v) == ILACE_FRAME)
             src_y = av_clip(src_y, -18 + (src_y & 1), s->avctx->coded_height + (src_y & 1));
         else
             src_y = av_clip(src_y, -18, s->avctx->coded_height + 1);
     }
 
     srcY += src_y * s->linesize + src_x;
-    if (v->field_mode && v->ref_field_type[dir])
+    if (VC1_FIELD_MODE(v) && v->ref_field_type[dir])
         srcY += linesize;
 
     if (v->rangeredfrm || use_ic
@@ -571,12 +571,12 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
                                      linesize << 1,
                                      linesize << 1,
                                      k,
-                                     v->field_mode ? k : (k << fieldmv) + 1 >> 1,
+                                     VC1_FIELD_MODE(v) ? k : (k << fieldmv) + 1 >> 1,
                                      src_x - s->mspel,
-                                     src_y - (s->mspel << fieldmv) >> !v->field_mode,
+                                     src_y - (s->mspel << fieldmv) >> !VC1_FIELD_MODE(v),
                                      s->h_edge_pos,
                                      s->v_edge_pos >> 1);
-            if (!v->field_mode && !fieldmv)
+            if (!VC1_FIELD_MODE(v) && !fieldmv)
                 s->vdsp.emulated_edge_mc(s->sc.edge_emu_buffer + linesize,
                                          srcY + linesize,
                                          linesize << 1,
@@ -593,9 +593,9 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
                                      linesize,
                                      linesize,
                                      k,
-                                     v->field_mode ? (k << 1) - 1 : k << fieldmv,
+                                     VC1_FIELD_MODE(v) ? (k << 1) - 1 : k << fieldmv,
                                      src_x - s->mspel,
-                                     v->field_mode ? 2 * (src_y - s->mspel) + v->ref_field_type[dir] :
+                                     VC1_FIELD_MODE(v) ? 2 * (src_y - s->mspel) + v->ref_field_type[dir] :
                                                      src_y - (s->mspel << fieldmv),
                                      s->h_edge_pos,
                                      s->v_edge_pos);
@@ -607,8 +607,8 @@ void ff_vc1_mc_4mv_luma(VC1Context *v, int n, int dir, int avg)
         /* if we deal with intensity compensation we need to scale source blocks */
         if (use_ic) {
             vc1_lut_scale_luma(srcY,
-                               luty[v->field_mode ? v->ref_field_type[dir] : (((0<<fieldmv)+src_y - (s->mspel << fieldmv)) & 1)],
-                               luty[v->field_mode ? v->ref_field_type[dir] : (((1<<fieldmv)+src_y - (s->mspel << fieldmv)) & 1)],
+                               luty[VC1_FIELD_MODE(v) ? v->ref_field_type[dir] : (((0<<fieldmv)+src_y - (s->mspel << fieldmv)) & 1)],
+                               luty[VC1_FIELD_MODE(v) ? v->ref_field_type[dir] : (((1<<fieldmv)+src_y - (s->mspel << fieldmv)) & 1)],
                                k, s->linesize << fieldmv);
         }
         srcY += s->mspel * (1 + (s->linesize << fieldmv));
@@ -639,19 +639,19 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
     int uvmx, uvmy, uvsrc_x, uvsrc_y;
     int16_t tx, ty;
     int chroma_ref_type;
-    int v_edge_pos = s->v_edge_pos >> v->field_mode;
+    int v_edge_pos = s->v_edge_pos >> VC1_FIELD_MODE(v);
     uint8_t (*lutuv)[256];
     int use_ic;
     int interlace;
     int uvlinesize;
 
-    if (!v->field_mode && !v->s.last_picture.f->data[0])
+    if (!VC1_FIELD_MODE(v) && !v->s.last_picture.f->data[0])
         return;
     if (CONFIG_GRAY && s->avctx->flags & AV_CODEC_FLAG_GRAY)
         return;
 
     /* calculate chroma MV vector from four luma MVs */
-    if (!v->field_mode || !v->numref) {
+    if (!VC1_FIELD_MODE(v) || !v->numref) {
         int valid_count = get_chroma_mv(v, dir, &tx, &ty);
         if (!valid_count) {
             s->current_picture.motion_val[1][s->block_index[0] + v->blocks_off][0] = 0;
@@ -664,7 +664,7 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
         int opp_count = get_luma_mv(v, dir, &tx, &ty);
         chroma_ref_type = v->cur_field_type ^ (opp_count > 2);
     }
-    if (v->field_mode && chroma_ref_type == 1 && v->cur_field_type == 1 && !v->s.last_picture.f->data[0])
+    if (VC1_FIELD_MODE(v) && chroma_ref_type == 1 && v->cur_field_type == 1 && !v->s.last_picture.f->data[0])
         return;
     s->current_picture.motion_val[1][s->block_index[0] + v->blocks_off][0] = tx;
     s->current_picture.motion_val[1][s->block_index[0] + v->blocks_off][1] = ty;
@@ -688,7 +688,7 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
     uvsrc_x = s->mb_x * 8 + (uvmx >> 2);
     uvsrc_y = s->mb_y * 8 + (uvmy >> 2);
 
-    if (v->profile != PROFILE_ADVANCED) {
+    if (!VC1_ADVANCED(v)) {
         uvsrc_x = av_clip(uvsrc_x, -8, s->mb_width  * 8);
         uvsrc_y = av_clip(uvsrc_y, -8, s->mb_height * 8);
     } else {
@@ -697,7 +697,7 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
     }
 
     if (!dir) {
-        if (v->field_mode && (v->cur_field_type != chroma_ref_type) && v->second_field) {
+        if (VC1_FIELD_MODE(v) && (v->cur_field_type != chroma_ref_type) && VC1_SECOND_FIELD(v)) {
             srcU = s->current_picture.f->data[1];
             srcV = s->current_picture.f->data[2];
             lutuv = v->curr_lutuv;
@@ -708,14 +708,14 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
             srcV = s->last_picture.f->data[2];
             lutuv = v->last_lutuv;
             use_ic = v->last_use_ic;
-            interlace = s->last_picture.f->interlaced_frame;
+            interlace = VC1_INTERLACED(s->last_picture.f);
         }
     } else {
         srcU = s->next_picture.f->data[1];
         srcV = s->next_picture.f->data[2];
         lutuv = v->next_lutuv;
         use_ic = v->next_use_ic;
-        interlace = s->next_picture.f->interlaced_frame;
+        interlace = VC1_INTERLACED(s->next_picture.f);
     }
 
     if (!srcU) {
@@ -726,7 +726,7 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
     srcU += uvsrc_y * s->uvlinesize + uvsrc_x;
     srcV += uvsrc_y * s->uvlinesize + uvsrc_x;
 
-    if (v->field_mode) {
+    if (VC1_FIELD_MODE(v)) {
         if (chroma_ref_type) {
             srcU += uvlinesize;
             srcV += uvlinesize;
@@ -743,9 +743,9 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
                                      uvlinesize << 1,
                                      uvlinesize << 1,
                                      9,
-                                     v->field_mode ? 9 : 5,
+                                     VC1_FIELD_MODE(v) ? 9 : 5,
                                      uvsrc_x,
-                                     uvsrc_y >> !v->field_mode,
+                                     uvsrc_y >> !VC1_FIELD_MODE(v),
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 2);
             s->vdsp.emulated_edge_mc(s->sc.edge_emu_buffer + 16,
@@ -753,12 +753,12 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
                                      uvlinesize << 1,
                                      uvlinesize << 1,
                                      9,
-                                     v->field_mode ? 9 : 5,
+                                     VC1_FIELD_MODE(v) ? 9 : 5,
                                      uvsrc_x,
-                                     uvsrc_y >> !v->field_mode,
+                                     uvsrc_y >> !VC1_FIELD_MODE(v),
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 2);
-            if (!v->field_mode) {
+            if (!VC1_FIELD_MODE(v)) {
                 s->vdsp.emulated_edge_mc(s->sc.edge_emu_buffer + uvlinesize,
                                          srcU + uvlinesize,
                                          uvlinesize << 1,
@@ -786,9 +786,9 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
                                      uvlinesize,
                                      uvlinesize,
                                      9,
-                                     v->field_mode ? 17 : 9,
+                                     VC1_FIELD_MODE(v) ? 17 : 9,
                                      uvsrc_x,
-                                     v->field_mode ? 2 * uvsrc_y + chroma_ref_type : uvsrc_y,
+                                     VC1_FIELD_MODE(v) ? 2 * uvsrc_y + chroma_ref_type : uvsrc_y,
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 1);
             s->vdsp.emulated_edge_mc(s->sc.edge_emu_buffer + 16,
@@ -796,9 +796,9 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
                                      uvlinesize,
                                      uvlinesize,
                                      9,
-                                     v->field_mode ? 17 : 9,
+                                     VC1_FIELD_MODE(v) ? 17 : 9,
                                      uvsrc_x,
-                                     v->field_mode ? 2 * uvsrc_y + chroma_ref_type : uvsrc_y,
+                                     VC1_FIELD_MODE(v) ? 2 * uvsrc_y + chroma_ref_type : uvsrc_y,
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 1);
         }
@@ -812,8 +812,8 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
         /* if we deal with intensity compensation we need to scale source blocks */
         if (use_ic) {
             vc1_lut_scale_chroma(srcU, srcV,
-                                 lutuv[v->field_mode ? chroma_ref_type : ((0 + uvsrc_y) & 1)],
-                                 lutuv[v->field_mode ? chroma_ref_type : ((1 + uvsrc_y) & 1)],
+                                 lutuv[VC1_FIELD_MODE(v) ? chroma_ref_type : ((0 + uvsrc_y) & 1)],
+                                 lutuv[VC1_FIELD_MODE(v) ? chroma_ref_type : ((1 + uvsrc_y) & 1)],
                                  9, s->uvlinesize);
         }
     }
@@ -828,7 +828,7 @@ void ff_vc1_mc_4mv_chroma(VC1Context *v, int dir)
         v->vc1dsp.put_no_rnd_vc1_chroma_pixels_tab[0](s->dest[1], srcU, s->uvlinesize, 8, uvmx, uvmy);
         v->vc1dsp.put_no_rnd_vc1_chroma_pixels_tab[0](s->dest[2], srcV, s->uvlinesize, 8, uvmx, uvmy);
     }
-    if (v->field_mode) {
+    if (VC1_FIELD_MODE(v)) {
         v->mv_f[dir][s->block_index[4] + v->mb_off] = v->cur_field_type != chroma_ref_type;
         v->mv_f[dir][s->block_index[5] + v->mb_off] = v->cur_field_type != chroma_ref_type;
     }
@@ -875,7 +875,7 @@ void ff_vc1_mc_4mv_chroma4(VC1Context *v, int dir, int dir2, int avg)
         uvsrc_y = s->mb_y * 8 + ((i & 2) ? v_dist : 0) + (uvmy_field[i] >> 2);
         // FIXME: implement proper pull-back (see vc1cropmv.c, vc1CROPMV_ChromaPullBack())
         uvsrc_x = av_clip(uvsrc_x, -8, s->avctx->coded_width  >> 1);
-        if (v->fcm == ILACE_FRAME)
+        if (VC1_FCM(v) == ILACE_FRAME)
             uvsrc_y = av_clip(uvsrc_y, -8 + (uvsrc_y & 1), (s->avctx->coded_height >> 1) + (uvsrc_y & 1));
         else
             uvsrc_y = av_clip(uvsrc_y, -8, s->avctx->coded_height >> 1);
@@ -884,13 +884,13 @@ void ff_vc1_mc_4mv_chroma4(VC1Context *v, int dir, int dir2, int avg)
             srcV = s->next_picture.f->data[2];
             lutuv  = v->next_lutuv;
             use_ic = v->next_use_ic;
-            interlace = s->next_picture.f->interlaced_frame;
+            interlace = VC1_INTERLACED(s->next_picture.f);
         } else {
             srcU = s->last_picture.f->data[1];
             srcV = s->last_picture.f->data[2];
             lutuv  = v->last_lutuv;
             use_ic = v->last_use_ic;
-            interlace = s->last_picture.f->interlaced_frame;
+            interlace = VC1_INTERLACED(s->last_picture.f);
         }
         if (!srcU)
             return;
@@ -1007,12 +1007,12 @@ void ff_vc1_interp_mc(VC1Context *v)
     H264ChromaContext *h264chroma = &v->h264chroma;
     uint8_t *srcY, *srcU, *srcV;
     int dxy, mx, my, uvmx, uvmy, src_x, src_y, uvsrc_x, uvsrc_y;
-    int v_edge_pos = s->v_edge_pos >> v->field_mode;
+    int v_edge_pos = s->v_edge_pos >> VC1_FIELD_MODE(v);
     int use_ic = v->next_use_ic;
     int interlace;
     int linesize, uvlinesize;
 
-    if (!v->field_mode && !v->s.next_picture.f->data[0])
+    if (!VC1_FIELD_MODE(v) && !v->s.next_picture.f->data[0])
         return;
 
     linesize = s->current_picture_ptr->f->linesize[0];
@@ -1022,7 +1022,7 @@ void ff_vc1_interp_mc(VC1Context *v)
     my   = s->mv[1][0][1];
     uvmx = (mx + ((mx & 3) == 3)) >> 1;
     uvmy = (my + ((my & 3) == 3)) >> 1;
-    if (v->field_mode && v->cur_field_type != v->ref_field_type[1]) {
+    if (VC1_FIELD_MODE(v) && v->cur_field_type != v->ref_field_type[1]) {
         my   = my   - 2 + 4 * v->cur_field_type;
         uvmy = uvmy - 2 + 4 * v->cur_field_type;
     }
@@ -1034,14 +1034,14 @@ void ff_vc1_interp_mc(VC1Context *v)
     srcU = s->next_picture.f->data[1];
     srcV = s->next_picture.f->data[2];
 
-    interlace = s->next_picture.f->interlaced_frame;
+    interlace = VC1_INTERLACED(s->next_picture.f);
 
     src_x   = s->mb_x * 16 + (mx   >> 2);
     src_y   = s->mb_y * 16 + (my   >> 2);
     uvsrc_x = s->mb_x *  8 + (uvmx >> 2);
     uvsrc_y = s->mb_y *  8 + (uvmy >> 2);
 
-    if (v->profile != PROFILE_ADVANCED) {
+    if (!VC1_ADVANCED(v)) {
         src_x   = av_clip(  src_x, -16, s->mb_width  * 16);
         src_y   = av_clip(  src_y, -16, s->mb_height * 16);
         uvsrc_x = av_clip(uvsrc_x,  -8, s->mb_width  *  8);
@@ -1049,7 +1049,7 @@ void ff_vc1_interp_mc(VC1Context *v)
     } else {
         src_x   = av_clip(  src_x, -17, s->avctx->coded_width);
         uvsrc_x = av_clip(uvsrc_x,  -8, s->avctx->coded_width  >> 1);
-        if (v->fcm == ILACE_FRAME) {
+        if (VC1_FCM(v) == ILACE_FRAME) {
             src_y = av_clip(src_y, -18 + (src_y & 1), s->avctx->coded_height + (src_y & 1));
             uvsrc_y = av_clip(uvsrc_y, -8 + (uvsrc_y & 1), (s->avctx->coded_height >> 1) + (uvsrc_y & 1));
         } else {
@@ -1062,7 +1062,7 @@ void ff_vc1_interp_mc(VC1Context *v)
     srcU += uvsrc_y * s->uvlinesize + uvsrc_x;
     srcV += uvsrc_y * s->uvlinesize + uvsrc_x;
 
-    if (v->field_mode && v->ref_field_type[1]) {
+    if (VC1_FIELD_MODE(v) && v->ref_field_type[1]) {
         srcY += linesize;
         srcU += uvlinesize;
         srcV += uvlinesize;
@@ -1088,12 +1088,12 @@ void ff_vc1_interp_mc(VC1Context *v)
                                      linesize << 1,
                                      linesize << 1,
                                      k,
-                                     v->field_mode ? k : (k + 1 >> 1),
+                                     VC1_FIELD_MODE(v) ? k : (k + 1 >> 1),
                                      src_x - s->mspel,
-                                     src_y - s->mspel >> !v->field_mode,
+                                     src_y - s->mspel >> !VC1_FIELD_MODE(v),
                                      s->h_edge_pos,
                                      s->v_edge_pos >> 1);
-            if (!v->field_mode)
+            if (!VC1_FIELD_MODE(v))
                 s->vdsp.emulated_edge_mc(s->sc.edge_emu_buffer + linesize,
                                          srcY + linesize,
                                          linesize << 1,
@@ -1110,9 +1110,9 @@ void ff_vc1_interp_mc(VC1Context *v)
                                      linesize,
                                      linesize,
                                      k,
-                                     v->field_mode ? (k << 1) - 1 : k,
+                                     VC1_FIELD_MODE(v) ? (k << 1) - 1 : k,
                                      src_x - s->mspel,
-                                     v->field_mode ? 2 * (src_y - s->mspel) + v->ref_field_type[1] :
+                                     VC1_FIELD_MODE(v) ? 2 * (src_y - s->mspel) + v->ref_field_type[1] :
                                                      src_y - s->mspel,
                                      s->h_edge_pos,
                                      s->v_edge_pos);
@@ -1123,9 +1123,9 @@ void ff_vc1_interp_mc(VC1Context *v)
                                      uvlinesize << 1,
                                      uvlinesize << 1,
                                      9,
-                                     v->field_mode ? 9 : 5,
+                                     VC1_FIELD_MODE(v) ? 9 : 5,
                                      uvsrc_x,
-                                     uvsrc_y >> !v->field_mode,
+                                     uvsrc_y >> !VC1_FIELD_MODE(v),
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 2);
             s->vdsp.emulated_edge_mc(vbuf,
@@ -1133,12 +1133,12 @@ void ff_vc1_interp_mc(VC1Context *v)
                                      uvlinesize << 1,
                                      uvlinesize << 1,
                                      9,
-                                     v->field_mode ? 9 : 5,
+                                     VC1_FIELD_MODE(v) ? 9 : 5,
                                      uvsrc_x,
-                                     uvsrc_y >> !v->field_mode,
+                                     uvsrc_y >> !VC1_FIELD_MODE(v),
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 2);
-            if (!v->field_mode) {
+            if (!VC1_FIELD_MODE(v)) {
                 s->vdsp.emulated_edge_mc(ubuf + uvlinesize,
                                          srcU + uvlinesize,
                                          uvlinesize << 1,
@@ -1166,9 +1166,9 @@ void ff_vc1_interp_mc(VC1Context *v)
                                      uvlinesize,
                                      uvlinesize,
                                      9,
-                                     v->field_mode ? 17 : 9,
+                                     VC1_FIELD_MODE(v) ? 17 : 9,
                                      uvsrc_x,
-                                     v->field_mode ? 2 * uvsrc_y + v->ref_field_type[1] : uvsrc_y,
+                                     VC1_FIELD_MODE(v) ? 2 * uvsrc_y + v->ref_field_type[1] : uvsrc_y,
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 1);
             s->vdsp.emulated_edge_mc(vbuf,
@@ -1176,9 +1176,9 @@ void ff_vc1_interp_mc(VC1Context *v)
                                      uvlinesize,
                                      uvlinesize,
                                      9,
-                                     v->field_mode ? 17 : 9,
+                                     VC1_FIELD_MODE(v) ? 17 : 9,
                                      uvsrc_x,
-                                     v->field_mode ? 2 * uvsrc_y + v->ref_field_type[1] : uvsrc_y,
+                                     VC1_FIELD_MODE(v) ? 2 * uvsrc_y + v->ref_field_type[1] : uvsrc_y,
                                      s->h_edge_pos >> 1,
                                      s->v_edge_pos >> 1);
         }
@@ -1194,12 +1194,12 @@ void ff_vc1_interp_mc(VC1Context *v)
             uint8_t (*luty )[256] = v->next_luty;
             uint8_t (*lutuv)[256] = v->next_lutuv;
             vc1_lut_scale_luma(srcY,
-                               luty[v->field_mode ? v->ref_field_type[1] : ((0+src_y - s->mspel) & 1)],
-                               luty[v->field_mode ? v->ref_field_type[1] : ((1+src_y - s->mspel) & 1)],
+                               luty[VC1_FIELD_MODE(v) ? v->ref_field_type[1] : ((0+src_y - s->mspel) & 1)],
+                               luty[VC1_FIELD_MODE(v) ? v->ref_field_type[1] : ((1+src_y - s->mspel) & 1)],
                                k, s->linesize);
             vc1_lut_scale_chroma(srcU, srcV,
-                                 lutuv[v->field_mode ? v->ref_field_type[1] : ((0+uvsrc_y) & 1)],
-                                 lutuv[v->field_mode ? v->ref_field_type[1] : ((1+uvsrc_y) & 1)],
+                                 lutuv[VC1_FIELD_MODE(v) ? v->ref_field_type[1] : ((0+uvsrc_y) & 1)],
+                                 lutuv[VC1_FIELD_MODE(v) ? v->ref_field_type[1] : ((1+uvsrc_y) & 1)],
                                  9, s->uvlinesize);
         }
         srcY += s->mspel * (1 + s->linesize);

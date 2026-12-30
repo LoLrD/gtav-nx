@@ -1,0 +1,63 @@
+# The render thread's stacks on the pier: empty, the bazooka fight and the rifle fight, 31 seconds each, to split its milliseconds by what it
+# does for a draw. About 4 minutes, quits itself. Run with AB="pier pin_samples" and the mod of pier_mods; read with tools/switch_hot_functions.py --thread "renut render"
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+invincible 1
+ammo 1
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+native 82cea648 0 101
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+settle 25
+weapon
+cap 0
+mark empty
+wait 31
+mark empty_end
+native 82cea648 0 104
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 24
+mark bazooka
+wait 10.3
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark bazooka_end
+native 82cea648 0 105
+tp -1670.7 -1125.0 13.0 315
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 14
+mark rifle
+wait 10.3
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 10.3
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark rifle_end
+native 82cea648 0 100
+cap game
+state
+quit

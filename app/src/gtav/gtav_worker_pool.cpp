@@ -1,6 +1,5 @@
 #include "gtav_worker_pool.h"
 #include "gtav_guest.h"
-#include "gtav_own_tasks.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -39,6 +38,8 @@ REXCVAR_DEFINE_INT32(gtav_diag_pose_delay_us, 0, "GTAV",
 
 REX_EXTERN(__imp__sub_8321CF20);
 REX_EXTERN(__imp__sub_83216200);
+REX_EXTERN(__imp__sub_8321CEE0);
+REX_EXTERN(__imp__sub_8321E5A8);
 
 namespace {
 using namespace gtav::guest;
@@ -309,13 +310,13 @@ void NoteRead(uint8_t* base, uint32_t entity) {
 template <size_t I>
 void Reader(PPCContext& ctx, uint8_t* base) {
   if (OnMain() && g_collecting) NoteRead(base, ctx.r3.u32);
-  g_reader_functions[I](ctx, base);
+  rex::ppc::CallGuest(g_reader_functions[I], ctx, base);
 }
 
 template <size_t I>
 void System(PPCContext& ctx, uint8_t* base) {
   g_place = I;
-  g_system_functions[I](ctx, base);
+  rex::ppc::CallGuest(g_system_functions[I], ctx, base);
   g_place = I + 1 == kSystemCount ? kAfterList : kBetween;
   if (I + 1 == kSystemCount) g_list_end = Now();
 }
@@ -357,7 +358,7 @@ void WatchClass(uint8_t* base, uint32_t table) {
 template <size_t I>
 void Phase(PPCContext& ctx, uint8_t* base) {
   if (OnMain() && g_inside) WatchClass(base, Get(Host(base, ctx.r3.u32)));
-  g_phase_functions[I](ctx, base);
+  rex::ppc::CallGuest(g_phase_functions[I], ctx, base);
 }
 
 void PoseStart(PPCContext& ctx, uint8_t* base) {
@@ -365,14 +366,14 @@ void PoseStart(PPCContext& ctx, uint8_t* base) {
   Start& s = g_starts[(tree >> 4) % kStarts];
   s.at.store(Now(), std::memory_order_relaxed);
   s.tree.store(tree, std::memory_order_release);
-  g_pose_start(ctx, base);
+  rex::ppc::CallGuest(g_pose_start, ctx, base);
 }
 
 void PoseEnd(PPCContext& ctx, uint8_t* base) {
   const uint32_t tree = Get(Host(base, ctx.r3.u32 + 4));
   const Start& s = g_starts[(tree >> 4) % kStarts];
   const int64_t start = s.tree.load(std::memory_order_acquire) == tree ? s.at.load(std::memory_order_relaxed) : 0;
-  g_pose_end(ctx, base);
+  rex::ppc::CallGuest(g_pose_end, ctx, base);
   Pose& p = g_ring[g_ended.fetch_add(1, std::memory_order_acq_rel) % kPoseRing];
   p.start.store(start, std::memory_order_relaxed);
   p.end.store(Now(), std::memory_order_relaxed);
@@ -539,7 +540,7 @@ void GiveOut(PPCContext& ctx, uint8_t* base) {
   g_person_waits.clear();
   g_collecting = false;
   g_inside = true;
-  g_give_out(ctx, base);
+  rex::ppc::CallGuest(g_give_out, ctx, base);
   g_inside = false;
   g_left = Now();
   g_place = kBetween;
@@ -617,10 +618,10 @@ REX_HOOK_RAW(sub_83216200) {
 
 REX_HOOK_RAW(sub_8321CEE0) {
   const gtav::MainPoolWait wait(PoolWait::kTask);
-  gtav::WaitForTask(ctx, base);
+  __imp__sub_8321CEE0(ctx, base);
 }
 
 REX_HOOK_RAW(sub_8321E5A8) {
   const gtav::MainPoolWait wait(PoolWait::kTasks);
-  gtav::WaitForTasks(ctx, base);
+  __imp__sub_8321E5A8(ctx, base);
 }

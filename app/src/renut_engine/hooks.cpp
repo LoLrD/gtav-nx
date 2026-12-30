@@ -277,6 +277,9 @@ REXCVAR_DEFINE_BOOL(single_tile, false, "Nuts&Bolts/Graphics",
                     "Experimental: with disable_msaa, draw the frame as one tile instead of predicated tiling. "
                     "Breaks the post-process EDRAM layout (bands at the top and bottom of the screen).");
 
+// Port 1245 (nfsmw-nx, StevensND): Nuts & Bolts' address, so only for its build, as its neighbours are. In another game it hooked
+// whatever function starts there (its return value changed with single_tile and disable_msaa), or stopped the link where none does.
+#if KATAMARI_BANJO_ADDRESS_HOOKS
 REX_EXTERN(__imp__sub_821F99C0);
 REX_HOOK_RAW(sub_821F99C0) {
   __imp__sub_821F99C0(ctx, base);
@@ -284,3 +287,4 @@ REX_HOOK_RAW(sub_821F99C0) {
     ctx.r3.u64 = 1;
   }
 }
+#endif  // KATAMARI_BANJO_ADDRESS_HOOKS

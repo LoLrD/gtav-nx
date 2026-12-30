@@ -239,6 +239,12 @@ av_cold void ff_idctdsp_init(IDCTDSPContext *c, AVCodecContext *avctx)
 {
     const unsigned high_bit_depth = avctx->bits_per_raw_sample > 8;
 
+#if RENUT_NAMED_DECODERS_ONLY  /* port 1497: no lowres, 8 bits, the default IDCT */
+    c->idct_put  = ff_simple_idct_put_int16_8bit;
+    c->idct_add  = ff_simple_idct_add_int16_8bit;
+    c->idct      = ff_simple_idct_int16_8bit;
+    c->perm_type = FF_IDCT_PERM_NONE;
+#else
     if (avctx->lowres==1) {
         c->idct_put  = ff_jref_idct4_put;
         c->idct_add  = ff_jref_idct4_add;
@@ -295,6 +301,7 @@ av_cold void ff_idctdsp_init(IDCTDSPContext *c, AVCodecContext *avctx)
             }
         }
     }
+#endif
 
     c->put_pixels_clamped        = ff_put_pixels_clamped_c;
     c->put_signed_pixels_clamped = put_signed_pixels_clamped_c;

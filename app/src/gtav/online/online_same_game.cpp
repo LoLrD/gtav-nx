@@ -83,7 +83,7 @@ void SumGameFiles(PPCContext& ctx, uint8_t* base, uint32_t files) {
   const PPCContext saved = ctx;
   ctx.r1.u32 = (saved.r1.u32 - 512) & ~15u;
   ctx.r3.u64 = files;
-  rex::system::kernel_state()->function_dispatcher()->GetFunction(kSumGameFiles)(ctx, base);
+  rex::ppc::CallGuest(rex::system::kernel_state()->function_dispatcher()->GetFunction(kSumGameFiles), ctx, base);
   ctx = saved;
 }
 

@@ -1,0 +1,398 @@
+# Fast driving through heavy traffic at 38 m/s, along the coast road and through the centre, the same way in every lap: two laps with
+# the old and two with the new ways of the batch's keys. About 6 minutes, quits itself. Made and read by tools/mac/ride.py.
+# Run with AB=ride. A build without the keys or the commands gpu and cpu only drives
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+wait 1
+invincible 1
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark lap_0_old_coast
+words 83DDDBE8
+gpu
+cpu
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+autodrive -2600 -150 20 38 786468
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+words 83DDDBE8
+gpu
+cpu
+mark between
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark lap_0_old_centre
+words 83DDDBE8
+gpu
+cpu
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+words 83DDDBE8
+gpu
+cpu
+mark between
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark lap_1_new_coast
+words 83DDDBE8
+gpu
+cpu
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+autodrive -2600 -150 20 38 786468
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+words 83DDDBE8
+gpu
+cpu
+mark between
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark lap_1_new_centre
+words 83DDDBE8
+gpu
+cpu
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+words 83DDDBE8
+gpu
+cpu
+mark between
+set gtav_ptx_screen_cull true
+set gtav_ptx_facing true
+set gtav_smoke_list_once true
+set gtav_smoke_skip_clear true
+set banjo_deko3d_command_stage_poll_us 500
+set renut_mesh_next_prefetch true
+set gtav_thread_main_priority 55
+set gtav_thread_waited_priority 56
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark lap_2_new_coast
+words 83DDDBE8
+gpu
+cpu
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+autodrive -2600 -150 20 38 786468
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+words 83DDDBE8
+gpu
+cpu
+mark between
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark lap_2_new_centre
+words 83DDDBE8
+gpu
+cpu
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+words 83DDDBE8
+gpu
+cpu
+mark between
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark lap_3_old_coast
+words 83DDDBE8
+gpu
+cpu
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+autodrive -2600 -150 20 38 786468
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+words 83DDDBE8
+gpu
+cpu
+mark between
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark lap_3_old_centre
+words 83DDDBE8
+gpu
+cpu
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+words 83DDDBE8
+gpu
+cpu
+mark between
+set gtav_ptx_screen_cull false
+set gtav_ptx_facing false
+set gtav_smoke_list_once false
+set gtav_smoke_skip_clear false
+set banjo_deko3d_command_stage_poll_us 200
+set renut_mesh_next_prefetch false
+set gtav_thread_main_priority 56
+set gtav_thread_waited_priority 57
+state
+wait 1
+quit

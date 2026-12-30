@@ -221,7 +221,7 @@ void Bridge(PPCContext& ctx, uint8_t* base) {
   Compare(s);
   Put(natives, s.natives);
   t_session = nullptr;
-  rex::runtime::ResolveIndirectFunction(Get(Host(base, s.natives + 4 * index)))(ctx, base);
+  rex::ppc::CallGuest(rex::runtime::ResolveIndirectFunction(Get(Host(base, s.natives + 4 * index))), ctx, base);
   t_session = &s;
   if (Get(thread + kState)) return;
   Put(natives, g_shadow);

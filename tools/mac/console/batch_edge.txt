@@ -1,0 +1,774 @@
+# One key, plaza: short turns, each key's new way in half of them. Less
+# than ten minutes, quits itself. Made and read by tools/mac/batch.py. Run with AB=pier and the mod of pier_mods
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+invincible 1
+native 82cea648 0 100
+cap 0
+mark scene_edge
+set gtav_lod_beside_edge 0
+native 82ce8998 0 0 0
+native 82ce89b8 0 0
+tp -1286.4 -700.1 24.3
+settle 25
+wait 10
+mark part_plaza
+cam 0 0
+mark t_01
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+cam 90 0
+mark t_11
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+cam 180 0
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+cam 270 0
+mark t_00
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_11
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_10
+set gtav_lod_beside_edge 10
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_01
+set gtav_lod_beside_edge 0
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark t_00
+wait 1.5
+words 83DDDBE8
+gpu
+cpu
+wait 1.15
+words 83DDDBE8
+wait 1.15
+words 83DDDBE8
+gpu
+cpu
+mark part_plaza_end
+mark turns_end
+native 82cea648 0 100
+state
+cap game
+wait 0.5
+quit

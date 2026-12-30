@@ -1,0 +1,248 @@
+# The same road at 38 and at 9 m/s, 35 seconds each and three times each: the stacks of the main and the render threads, to tell what loading
+# the city adds to them. About 6 minutes, quits itself. Made and read by tools/mac/ride_stacks.py. Run with AB=ride_stacks
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+wait 1
+invincible 1
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark fast_0
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+autodrive -2600 -150 20 38 786468
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+mark fast_0_end
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 9 786468
+wait 5.0
+mark slow_1
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+mark slow_1_end
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 9 786468
+wait 5.0
+mark slow_2
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+mark slow_2_end
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark fast_3
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+autodrive -2600 -150 20 38 786468
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+mark fast_3_end
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark fast_4
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+autodrive -2600 -150 20 38 786468
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+mark fast_4_end
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 9 786468
+wait 5.0
+mark slow_5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+pos
+wait 2.5
+mark slow_5_end
+state
+wait 1
+quit

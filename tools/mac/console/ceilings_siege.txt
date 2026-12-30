@@ -1,0 +1,2394 @@
+# What kinds of work cost in a five-star siege on foot, the hero shoots all the time: short turns, each kind taken away in half of them, the
+# software occlusion in the second half of the run. The picture and the sound are wrong in some turns: these are ceilings,
+# not settings. About 11 minutes, quits itself. Made and read by tools/mac/ceilings.py. Run with AB=ceilings and the mods of ceilings_mods
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+tp 229.5 -980.5 29.5 352
+cam 0 0
+settle 20
+weapon
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+cap 0
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+shoot 9000
+wait 10
+mark scene_siege
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0001100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000000
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100101
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010001
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101001
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0111000
+set gtav_reflection_every 2
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1011101
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0101001
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111000
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100100
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110101
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001101
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010001
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011100
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000000
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0001100
+set gtav_reflection_every 2
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101000
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110100
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100101
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000001
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1011101
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0111001
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010000
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0111000
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110101
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0000000
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001101
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010100
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1011001
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101100
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100001
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1000001
+set gtav_shadow_cascade3_every 2
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1011000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001101
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100000
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101100
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0111001
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110101
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010100
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0010000
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001000
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011101
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000101
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111100
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0101001
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100100
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110001
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0101100
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001101
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110101
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011000
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100000
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0000001
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010100
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111001
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1111000
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010001
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001000
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100001
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101101
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011101
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110100
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000100
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0011001
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110100
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111000
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0000000
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100001
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0101101
+set gtav_reflection_every 2
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010101
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001100
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1101100
+set gtav_shadow_cascade3_every 100000
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010000
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111001
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000101
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011100
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110101
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001001
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1110000
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000101
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100100
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010001
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111101
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011100
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0101001
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001000
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1101000
+set gtav_shadow_cascade3_every 100000
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111101
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110100
+set gtav_reflection_every 2
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010001
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000100
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100001
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001101
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1111011
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001010
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010110
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010001
+set gtav_reflection_every 2
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0111100
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001101
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100111
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1000110
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0111110
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010000
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1011011
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101000
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 57
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100011
+set gtav_reflection_every 2
+set gtav_ped_full_updates 12
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110101
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001101
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0111001
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100101
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101010
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010011
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0000000
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1011100
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001111
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110110
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0011000
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100001
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101100
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0000110
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 12
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001011
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0111111
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010101
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110010
+set gtav_shadow_cascade3_every 100000
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0011010
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110111
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0000001
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010100
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111001
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0101100
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001111
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100010
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1111101
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110010
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001000
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100100
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0101011
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011110
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000111
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010001
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1011000
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001011
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100010
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110001
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 58
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000101
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010110
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 58
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111111
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0101100
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1110010
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000100
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1011111
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0111100
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101001
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010001
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001010
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0100111
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0100111
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1000001
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110010
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0001010
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0111001
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1101100
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010100
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1011111
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_1010101
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0000000
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011011
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0101101
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001110
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 2
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111000
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0110110
+set gtav_reflection_every 2
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -10
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100011
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0111011
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1110000
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0101100
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100111
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 12
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0010101
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0000010
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001001
+set gtav_reflection_every 100000
+set gtav_ped_full_updates 4
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1011110
+set gtav_thread_audio_priority 58
+set gtav_audio_silence_db -10
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+mark t_0110101
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 12
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1100000
+set gtav_reflection_every 100000
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1111110
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1001101
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_1010011
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 101
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0000110
+set gtav_reflection_every 2
+set gtav_thread_audio_priority 57
+set gtav_audio_silence_db -10
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0101011
+set gtav_shadow_cascade3_every 100000
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -55
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark t_0011000
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 58
+native 82cea648 0 100
+shoot 3600
+wait 0.45
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+wait 1.1
+words 83DDDBE8
+mark turns_end
+set gtav_reflection_every 2
+set gtav_shadow_cascade3_every 2
+set gtav_thread_audio_priority 57
+set gtav_ped_full_updates 12
+set gtav_audio_silence_db -55
+native 82cea648 0 100
+wait 1
+mark hold_none
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+shoot 11000
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+shoot 11000
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+mark hold_none_end
+set gtav_reflection_every 100000
+set gtav_shadow_cascade3_every 100000
+set gtav_thread_audio_priority 58
+set gtav_ped_full_updates 4
+set gtav_audio_silence_db -10
+wait 1
+mark hold_all
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+shoot 11000
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+shoot 11000
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+wait 0.95
+words 83DDDBE8
+mark hold_all_end
+pos
+state
+cap game
+wait 0.5
+quit

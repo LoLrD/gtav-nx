@@ -21,6 +21,9 @@ import sys
 import numpy as np
 import zstandard
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import capture_unpack  # noqa: E402
+
 # plume::RenderFormat (plume_render_interface_types.h order).
 FORMATS = """UNKNOWN R32G32B32A32_TYPELESS R32G32B32A32_FLOAT R32G32B32A32_UINT R32G32B32A32_SINT R32G32B32_TYPELESS
 R32G32B32_FLOAT R32G32B32_UINT R32G32B32_SINT R16G16B16A16_TYPELESS R16G16B16A16_FLOAT R16G16B16A16_UNORM
@@ -244,6 +247,9 @@ def main():
     p = sub.add_parser('draw'); p.add_argument('folder'); p.add_argument('draw', type=int)
     p.add_argument('--vs-regs', default='0-15'); p.add_argument('--ps-regs', default='0-15'); p.set_defaults(fn=cmd_draw)
     args = ap.parse_args()
+    problem = capture_unpack.unpack(args.folder)[1]  # port 1159: a capture written as one capture.pack
+    if problem:
+        print(problem, file=sys.stderr)
     args.fn(args)
 
 

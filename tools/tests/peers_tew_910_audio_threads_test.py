@@ -28,7 +28,11 @@ a = src('sdk/src/kernel/xboxkrnl/xboxkrnl_audio.cpp')
 x = src('sdk/src/audio/xma_decoder.cpp')
 check(re.search(r'REXCVAR_DEFINE_BOOL\(audio_guest_threads_system_core, false,', a), 'key defined, default false')
 check('kInitOnly' in a[a.index('audio_guest_threads_system_core'):a.index('audio_guest_threads_system_core') + 900], 'kInitOnly')
-body = a[a.index('extern "C" void RexAudioPromoteGuestThread(const char* what) {'):]
+door = a[a.index('extern "C" void RexAudioPromoteGuestThread(const char* what) {'):]
+check('if (AudioThreadsMove()) [[unlikely]] PromoteGuestThread(what);' in door[:door.index('\n}\n')], 'the door asks both keys')
+asks = a[a.index('static inline bool AudioThreadsMove() {'):]
+check(all(k in asks[:asks.index('\n}\n')] for k in ('audio_xma_kick_thread_priority) > 0 ||', 'audio_guest_threads_system_core)')), 'both keys')
+body = a[a.index('static void PromoteGuestThread(const char* what) {'):]  # (port 1466: out of line)
 body = body[:body.index('\n}\n')]
 i_key, i_sc, i_main, i_move = (body.index(s) for s in ('REXCVAR_GET(audio_guest_threads_system_core)',
                                                        'RexSwitchSystemCore() < 0', 'main_thread()',

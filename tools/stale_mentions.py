@@ -34,7 +34,7 @@ def sources():
             if os.path.abspath(d).startswith(hot):
                 continue
             for fn in fs:
-                if fn.endswith(('.cpp', '.h', '.inc', '.hpp', '.c')):
+                if fn.endswith(('.cpp', '.h', '.inc', '.hpp', '.c')) and not ln.direct_calls.names_only(os.path.join(d, fn)):  # port 1038
                     paths.append((os.path.join(d, fn), False))
     return paths
 
@@ -47,9 +47,7 @@ def main():
     hooks = ln.Hooks([])
     table = open(ln.gen_file(ln.GEN, 'init.cpp'), encoding='utf-8', errors='replace').read()
     funcs = set(re.findall(r'\{ 0x([0-9A-F]{8}), sub_', table))
-    wide = any(f.startswith('83') for f in funcs)  # port 144: as Hooks
-    addr_re = (r'(?<![0-9A-Fa-f])(8[23][0-9A-Fa-f]{6})(?![0-9A-Fa-f])' if wide else
-               r'(?<![0-9A-Fa-f])(82[0-9A-Fa-f]{6})(?![0-9A-Fa-f])')
+    addr_re = ln.direct_calls.code_address_re(ln.GEN)  # as Hooks
     blocked = {x for x in hooks.addresses if x in funcs}
     by_file = collections.defaultdict(set)
     seen = set()

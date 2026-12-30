@@ -6,7 +6,15 @@ results the Xbox 360 gives; the instr__gen_* files were recorded on the console)
 generator with the project's code generator options and the Switch build's compiler and flags, and run on the
 console. Every failure is an instruction the game's code computes differently from the 360.
 
-    python tools/ppc_tests/build_ppc_tests.py [--xenia DIR] [--out DIR] [--jobs N]
+    python tools/ppc_tests/build_ppc_tests.py [--xenia DIR | --no-xenia] [--out DIR] [--jobs N]
+    python tools/ppc_tests/build_ppc_tests.py --host [--exact] [--neon] [--xenia DIR | --no-xenia]
+
+Port 1151 (2026-12-26): --host builds the same tests as a PC program (host/main.cpp) with clang++ and runs them here,
+in about a minute: no devkitA64, console or emulator. The generated code is the PC build's; with --neon the helpers'
+AArch64 branches run through simde's NEON (host/neon_forms.h). --exact turns on every accuracy key of the code
+generator (EXACT_KEYS: all off by default) to check those forms too; without it the failures are what the game's
+own settings leave inexact. Port 1152: gen_spec_cases.py's cases, computed from the architecture's definitions, are
+among the tests of both programs (--no-spec leaves them out).
 
 Needs: git (to fetch the tests, unless --xenia names a checkout's src/xenia/cpu/ppc/testing), a C compiler for the
 small assembler (clang, gcc or cc), the code generator (sdk/out/win-amd64/rexglue, as tools\build_pc.bat builds it), CMake,
@@ -19,11 +27,16 @@ The code is generated with exact_fp on (the 360's NaN results: the game's build 
 can pass; known.txt lists the cases whose expectation is not the hardware's.
 """
 import argparse
+import concurrent.futures
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_spec_cases  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -33,6 +46,10 @@ XENIA_URL = 'https://github.com/xenia-canary/xenia-canary.git'
 XENIA_COMMIT = '96ce1ac47ee7646deac2a2c9c912351e8ff0edee'
 TESTING = 'src/xenia/cpu/ppc/testing'
 OWN = os.path.join(HERE, 'own')  # this project's own test files (tw2de_nx, 2026-11-02)
+# Port 1151: the code generator's accuracy keys (sdk/include/rex/codegen/config.h), all off by default, for --exact.
+EXACT_KEYS = ('vmx_exact_minmax', 'vmx_fused_madd', 'vmx_expte_range', 'vmx_cmpb_nan', 'vmx_dot_overflow_qnan',
+              'vcmpbfp_cr6_exact', 'vupkd3d_exact', 'fpscr_moves_exact', 'extra_instructions', 'vmx_360_estimates',
+              'vmx_dot_360', 'fctid_2p63_exact')
 # Not tests (helpers of Xenia's own runner) or forms the small assembler does not take (@h / @l, local labels).
 SKIP_FILES = {'ppc_testing_native_thunks', 'seq_jumptable_constants'}
 CHUNK = 4000
@@ -42,6 +59,8 @@ KNOWN = {
     'fnmsubx.test_3': 'expects +0 for -(0.5 * 0.5 - 0.25); the hardware-recorded fnmsub cases give -0 for a zero '
                       'difference (instr__gen_fnmsub: 80 cases), as IEEE negation does',
     'fnmsubsx.test_3': 'as fnmsubx.test_3',
+    'vmaddfp.test_1': 'expects 4013D70A for the middle lanes, the result of two roundings; the exact value (2.31000008) '
+                      'is above the midpoint, so the fused instruction gives 4013D70B (vmx_fused_madd: port 1151)',
     '_gen_fctiwz.test_fctiwz_12_cr_GEN': 'a recording anomaly: the same input without the record form '
                                          '(test_fctiwz_12_GEN) and fctiw. of it give 0xFFFFFFFF80000000 and CR1 '
                                          'FX VX; xenia-canary pull request #1342 skips it too',
@@ -83,7 +102,7 @@ def build_assembler(out):
     return exe
 
 
-def assemble(testing, out, miniasm):
+def assemble(folders, out, miniasm):
     asm, pre, binr = (os.path.join(out, d) for d in ('asm', 'pre', 'bin'))
     for d in (asm, pre, binr):
         if os.path.isdir(d):
@@ -92,8 +111,7 @@ def assemble(testing, out, miniasm):
     count = 0
     # tw2de_nx (2026-11-02): with Xenia's tests, this project's own (tools/ppc_tests/own: cases the SDK got wrong
     # in the game, such as a vector pack whose destination is also a source).
-    files = [(testing, n) for n in sorted(os.listdir(testing))]
-    files += [(OWN, n) for n in sorted(os.listdir(OWN))]
+    files = [(folder, n) for folder in folders + [OWN] for n in sorted(os.listdir(folder))]
     for folder, name in files:
         if not name.endswith('.s'):
             continue
@@ -141,11 +159,66 @@ def split_functions(gen):
     print('  %d functions in %d files' % (len(funcs), (len(funcs) + CHUNK - 1) // CHUNK))
 
 
+def exact_manifest(manifest, out):
+    """Port 1151: a manifest with every accuracy key on that includes the project's (which must not set them itself)."""
+    config = os.path.join(out, 'exact_config.toml')
+    with open(config, 'w') as f:
+        f.write(''.join('%s = true\n' % k for k in EXACT_KEYS))
+    src = open(manifest, encoding='utf-8').read()
+    folder = os.path.dirname(manifest).replace('\\', '/')
+    src = re.sub(r'(?m)^(\s*includes\s*=\s*\[)([^\]]*)\]', lambda m: m.group(1) + ', '.join(
+        [' "%s/%s"' % (folder, n) for n in re.findall(r'"([^"]+)"', m.group(2))] +
+        ['"%s"' % config.replace('\\', '/')]) + ' ]', src)
+    path = os.path.join(out, 'exact_manifest.toml')
+    open(path, 'w', encoding='utf-8').write(src)
+    return path
+
+
+def build_host(out, gen, data, jobs, neon):
+    """Port 1151: the tests as a PC program, built with clang++ alone and run. Returns its exit code."""
+    cxx = shutil.which('clang++') or 'C:/devkitPro/msys2/clang64/bin/clang++' + EXE
+    if not shutil.which(cxx):
+        sys.exit('no clang++ on PATH for the PC program')
+    obj = os.path.join(out, 'host_neon' if neon else 'host')
+    os.makedirs(obj, exist_ok=True)
+    third = os.path.join(SDK, 'thirdparty')
+    # The PC build's arithmetic flags (sdk/CMakeLists.txt); the headers as the homebrew's.
+    flags = ['-std=c++23', '-O2', '-w', '-ffp-contract=off', '-fno-strict-aliasing', '-DNDEBUG', '-DSPDLOG_FMT_EXTERNAL',
+             '-DFMT_HEADER_ONLY', '-DREX_NX_SNAN_PASS', '-I' + gen, '-I' + os.path.join(SDK, 'include')]
+    if platform.machine().lower() in ('amd64', 'x86_64'):
+        flags.append('-march=x86-64-v2')
+    for d in (('simde',), ('simde', 'simde'), ('fmt', 'include'), ('spdlog', 'include')):
+        flags.append('-I' + os.path.join(third, *d))
+    if neon:
+        flags += ['-I' + os.path.join(HERE, 'host', 'neon'), '-include', os.path.join(HERE, 'host', 'neon_forms.h')]
+    sources = [os.path.join(gen, n) for n in sorted(os.listdir(gen)) if re.match(r'(f_\d+|regs|fnlist)\.cpp$', n)]
+    sources += [os.path.join(HERE, 'host', 'main.cpp'), os.path.join(HERE, 'nro', 'stubs.cpp'),
+                os.path.join(SDK, 'src', 'core', 'ppc_estimates.cpp')]
+    objects = [os.path.join(obj, os.path.basename(s)[:-4] + '.o') for s in sources]
+
+    def compile_one(job):
+        r = subprocess.run([cxx] + flags + ['-c', job[0], '-o', job[1]], capture_output=True, text=True)
+        return '%s:\n%s' % (job[0], r.stderr[:4000]) if r.returncode else None
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        for error in pool.map(compile_one, zip(sources, objects)):
+            if error:
+                sys.exit(error)
+    exe = os.path.join(obj, 'renut_ppc_tests' + EXE)
+    run([cxx] + (['-static'] if os.name == 'nt' else []) + objects + ['-o', exe])
+    return subprocess.run([exe, data, os.path.join(out, 'renut_ppc_tests%s.txt' % ('_neon' if neon else ''))]).returncode
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--xenia', help='an existing src/xenia/cpu/ppc/testing (instead of fetching it)')
+    ap.add_argument('--no-xenia', action='store_true', help="without Xenia's tests: nothing is fetched")
+    ap.add_argument('--no-spec', action='store_true', help="without gen_spec_cases.py's")
+    ap.add_argument('--host', action='store_true', help='build for this PC and run, instead of the Switch homebrew')
+    ap.add_argument('--neon', action='store_true', help="--host: the helpers' AArch64 forms, through simde's NEON")
+    ap.add_argument('--exact', action='store_true', help="with the code generator's accuracy keys on")
+    ap.add_argument('--as-game', action='store_true', help="without exact_fp, as the game's code: NaN tests fail")
     ap.add_argument('--out', default=os.path.join(ROOT, 'out', 'ppc_tests'))
-    # renut-ultimate (port 147): the base's code generator (toolsuild_pc.bat builds it) and its manifest.
+    # renut-ultimate (port 147): the base's code generator (tools\build_pc.bat builds it) and its manifest.
     ap.add_argument('--rexglue', default=os.path.join(ROOT, 'sdk', 'out', 'win-amd64', 'rexglue' + EXE))
     ap.add_argument('--manifest', default=os.path.join(ROOT, 'app', 'renut_manifest.toml'))
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2)
@@ -153,22 +226,29 @@ def main():
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
     if not os.path.isfile(args.rexglue):
-        sys.exit('no code generator at %s (tools\build_pc.bat builds it)' % args.rexglue)
+        sys.exit('no code generator at %s (tools\\build_pc.bat builds it)' % args.rexglue)
     dkp = os.environ.get('DEVKITPRO') or ('C:/devkitPro' if os.name == 'nt' else '/opt/devkitpro')
 
     print('1/6 The tests')
-    testing = os.path.abspath(args.xenia) if args.xenia else fetch_tests(out)
+    folders = [] if args.no_xenia else [os.path.abspath(args.xenia) if args.xenia else fetch_tests(out)]
+    if not args.no_spec:
+        spec = os.path.join(out, 'spec')
+        if os.path.isdir(spec):
+            shutil.rmtree(spec)
+        print('  %d cases from the definitions' % gen_spec_cases.make(spec))
+        folders.append(spec)
     print('2/6 The assembler')
     miniasm = build_assembler(out)
     print('3/6 Assembling')
-    asm, binr = assemble(testing, out, miniasm)
+    asm, binr = assemble(folders, out, miniasm)
     print('4/6 Generating the code (exact_fp on)')
     gen = os.path.join(out, 'gen')
     if os.path.isdir(gen):
         shutil.rmtree(gen)
     os.makedirs(gen)
     run([args.rexglue, 'recompile-tests', '--output=' + gen, '--bin-dir=' + binr, '--asm-dir=' + asm,
-         '--config=' + os.path.abspath(args.manifest), '--exact-fp'])
+         '--config=' + (exact_manifest(os.path.abspath(args.manifest), out) if args.exact else
+                        os.path.abspath(args.manifest))] + ([] if args.as_game else ['--exact-fp']))
     romfs = os.path.join(gen, 'romfs')
     os.makedirs(romfs)
     run([sys.executable, os.path.join(HERE, 'gen_data.py'), gen, gen])
@@ -178,6 +258,11 @@ def main():
         f.write(''.join('%s\t%s\n' % kv for kv in KNOWN.items()))
     write_regs(gen)
     split_functions(gen)
+    if args.host:
+        print('5/6 Building the PC program (clang++)')
+        code = build_host(out, gen, romfs, args.jobs, args.neon)
+        print('6/6 Done')
+        sys.exit(code)
     print('5/6 Building the homebrew (devkitA64)')
     build = os.path.join(out, 'build')
     if not os.path.isfile(os.path.join(build, 'build.ninja')):

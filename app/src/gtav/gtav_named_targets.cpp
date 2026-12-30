@@ -28,7 +28,7 @@ uint32_t CallGame(PPCContext& ctx, uint8_t* base, Handler function, uint32_t arg
   ctx.r1.u32 = (ctx.r1.u32 - kStackGap) & ~15u;
   ctx.r3.u64 = argument;
   ctx.r4.u64 = 0;
-  function(ctx, base);
+  rex::ppc::CallGuest(function, ctx, base);
   const uint32_t result = ctx.r3.u32;
   ctx = saved;
   return result;

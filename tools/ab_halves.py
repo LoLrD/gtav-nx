@@ -12,9 +12,10 @@ import argparse
 import re
 
 HALF = (r'([0-9.]+) fps, render thread ([0-9.]+) ms a frame, GPU ([0-9.]+) ms a frame \(([0-9.]+) s\)'
-        r'(?:, CPU ([0-9.]+) ms a frame \(all threads\))?(?:, ([0-9.]+) draws a frame, render thread [0-9.]+ us a draw)?')
+        # (port 1590: the main and stage threads' columns, in the line since 2026-12-10, stood in the way)
+        r'(?:, CPU ([0-9.]+) ms a frame \(all threads\))?(?:[^;]*?, ([0-9.]+) draws a frame, render thread [0-9.]+ us a draw)?')
 LINE = re.compile(r'^\[[0-9-]+ (\d+):(\d+):([0-9.]+)\].*?\[renut A/B\] (.+?) \(target (\d+)[^)]*\): on ' + HALF +
-                  r'; off ' + HALF)
+                  r'[^;]*; off ' + HALF)
 
 
 def main():

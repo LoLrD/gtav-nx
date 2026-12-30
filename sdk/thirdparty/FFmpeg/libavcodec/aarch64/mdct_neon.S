@@ -22,12 +22,103 @@
 
 #include "libavutil/aarch64/asm.S"
 
+// Port 1686 (host code round 2, 2026-12-27): ff_imdct_half_neon's two rotations with four coefficients at a time (it had two, in half
+// registers) for 32 points or more: the same products and sums, the same bits. Its stack frame is made and x12 is 1, w14 mdct_bits.
+function imdct_half_four_neon
+        ldr             x4,  [x0, #32]          // tcos
+        ldr             x3,  [x0, #8]           // revtab
+        lsl             x12, x12, x14           // n  = 1 << nbits
+        add             x7,  x2,  x12, lsl #1
+        lsr             x14, x12, #4            // n4 / 4 turns
+        sub             x7,  x7,  #32
+        mov             x12, #-32
+1:
+        ld2             {v16.4s,v17.4s}, [x7], x12 // x,n1 (backwards)
+        ld2             {v0.4s,v1.4s},   [x2], #32 // m0,x
+        ld2             {v2.4s,v3.4s},   [x4], #32 // c,s
+        rev64           v17.4s, v17.4s
+        ldr             x6,  [x3], #8           // four places
+        ext             v17.16b, v17.16b, v17.16b, #8
+        subs            x14, x14, #1
+        fmul            v4.4s,  v0.4s,  v3.4s
+        fmul            v6.4s,  v17.4s, v2.4s
+        fmul            v5.4s,  v17.4s, v3.4s
+        fmul            v7.4s,  v0.4s,  v2.4s
+        ubfx            x8,  x6,  #16, #16
+        ubfx            x9,  x6,  #32, #16
+        lsr             x10, x6,  #48
+        and             x6,  x6,  #0xffff
+        fsub            v4.4s,  v6.4s,  v4.4s
+        fadd            v5.4s,  v5.4s,  v7.4s
+        add             x8,  x1,  x8,  lsl #3
+        add             x10, x1,  x10, lsl #3
+        zip1            v6.4s,  v4.4s,  v5.4s
+        zip2            v7.4s,  v4.4s,  v5.4s
+        str             d6,  [x1, x6, lsl #3]
+        st1             {v6.d}[1], [x8]
+        str             d7,  [x1, x9, lsl #3]
+        st1             {v7.d}[1], [x10]
+        b.ne            1b
+
+        mov             x19, x0
+        mov             x20, x1
+        bl              X(ff_fft_calc_neon)
+
+        mov             x12, #1
+        ldr             w14, [x19, #28]          // mdct_bits
+        ldr             x4,  [x19, #32]          // tcos
+        lsl             x12, x12, x14            // n  = 1 << nbits
+        lsr             x14, x12, #3             // n8 = n >> 3
+        add             x4,  x4,  x14, lsl #3
+        add             x6,  x20, x14, lsl #3
+        lsr             x14, x14, #2             // n8 / 4 turns
+        sub             x1,  x4,  #32
+        sub             x3,  x6,  #32
+        mov             x7,  #-32
+3:                                               // (no address waits for a store's data)
+        ld2             {v18.4s,v19.4s}, [x4], #32 // c, s above
+        ld2             {v20.4s,v21.4s}, [x6]    // re, im above the middle
+        fmul            v5.4s,  v20.4s, v19.4s
+        fmul            v6.4s,  v21.4s, v19.4s
+        fmul            v23.4s, v21.4s, v18.4s
+        fadd            v5.4s,  v5.4s,  v23.4s
+        fmul            v25.4s, v20.4s, v18.4s
+        subs            x14, x14, #1
+        ld2             {v16.4s,v17.4s}, [x1], x7 // c, s below
+        ld2             {v0.4s,v1.4s},   [x3]    // re, im below it
+        fmul            v7.4s,  v0.4s,  v17.4s
+        fmul            v4.4s,  v1.4s,  v17.4s
+        fmul            v22.4s, v1.4s,  v16.4s
+        rev64           v5.4s,  v5.4s
+        fadd            v7.4s,  v7.4s,  v22.4s
+        ext             v5.16b, v5.16b, v5.16b, #8
+        fsub            v6.4s,  v6.4s,  v25.4s
+        fmul            v24.4s, v0.4s,  v16.4s
+        rev64           v7.4s,  v7.4s
+        ext             v7.16b, v7.16b, v7.16b, #8
+        fsub            v4.4s,  v4.4s,  v24.4s
+        st2             {v4.4s,v5.4s},   [x3]
+        st2             {v6.4s,v7.4s},   [x6]
+        add             x6,  x6,  #32
+        sub             x3,  x3,  #32
+        b.ne            3b
+
+        ldp             x19, x20, [sp]
+        ldr             x30, [sp, #16]
+        add             sp,  sp,  #32
+        ret
+endfunc
+
 function ff_imdct_half_neon, export=1
         sub             sp,  sp,  #32
         stp             x19, x20, [sp]
         str             x30, [sp, #16]
         mov             x12, #1
         ldr             w14, [x0, #28]          // mdct_bits
+#if !defined(RENUT_XMA_PLAIN)
+        cmp             w14, #5
+        b.ge            imdct_half_four_neon    // port 1686
+#endif
         ldr             x4,  [x0, #32]          // tcos
         ldr             x3,  [x0, #8]           // revtab
         lsl             x12, x12, x14           // n  = 1 << nbits

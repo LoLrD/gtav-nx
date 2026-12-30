@@ -45,6 +45,14 @@ int main() {
   Check(PadKeyboardWrap(3, 1, 0) == 0 && PadKeyboardWrap(3, -1, -2) == 0, "an empty row stays at 0");
   Check(PadKeyboardWrap(0, -1, 1) == 0 && PadKeyboardWrap(0, 1, 1) == 0, "a one-key row");
 
+  // Port 1033 (burnout-nx): the number pad.
+  Check(KeyboardNumberPad(0x20, true) && KeyboardNumberPad(0x08, true) && KeyboardNumberPad(0x10, true), "digits alone: the pad");
+  Check(KeyboardNumberPad(0x20 | 0x80, true) && KeyboardNumberPad(0x30000020, true), "a PIN, or with the display flags: too");
+  Check(!KeyboardNumberPad(0x30000064, true) && !KeyboardNumberPad(0x21, true) && !KeyboardNumberPad(0x1020, true),
+        "digits and letters: the letters");
+  Check(!KeyboardNumberPad(0, true) && !KeyboardNumberPad(0, false) && !KeyboardNumberPad(0x80, false), "neither: the letters");
+  Check(KeyboardNumberPad(0x64, false) && KeyboardNumberPad(0x20, false), "off: as before");
+
   if (failures) return 1;
   std::printf("keyboard_rules_test: ok\n");
   return 0;

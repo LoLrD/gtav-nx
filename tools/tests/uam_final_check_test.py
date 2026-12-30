@@ -11,7 +11,9 @@ adds rematerialisation, the texture sinks and PressureHoist):
      same bytes: the check changes no shader that was right;
   2. with UAM_TEST_HOIST_FIXED (PressureHoist's and PressureSink's fixed-register guards taken away, as in the uam the
      user's report came from): every shader whose colour output is then overwritten (check off) must, with the check on,
-     come out as the compile without the pressure passes (flags 1471), byte for byte.
+     come out as the compile without the pressure passes (flags 1471), byte for byte, when it was the shader's first
+     compile (uam says "compiled without them"). When only a later try was overwritten (compiler_iface.cpp ChooseBest's
+     drops, TryRescue's sets), the check throws that try away and the first compile stays: the bytes as shipped.
 Exit 0 when both hold. Part 2 reports how many shaders the missing guards broke; 0 there proves nothing about the check
 (those shaders never take that path), so the test says so.
 """
@@ -37,19 +39,20 @@ def compile_ps(uam, src, env_add):
         out = os.path.join(tmp, 'o.dksh')
         r = subprocess.run([uam, '-s', 'frag', '-o', out, src], env=env, capture_output=True, text=True, timeout=900)
         blob = open(out, 'rb').read() if r.returncode == 0 and os.path.isfile(out) else None
-    hits = sum('UAM_FINAL_CHECK:' in l for l in (r.stdout + r.stderr).splitlines())
-    return blob, hits
+    said = r.stdout + r.stderr
+    return blob, said.count('UAM_FINAL_CHECK:'), 'compiled without them' in said
 
 
 def one(uam, src):
-    on, on_hits = compile_ps(uam, src, {'UAM_BANJO_FLAGS': PRESSURE})
-    off, _ = compile_ps(uam, src, {'UAM_BANJO_FLAGS': PRESSURE, 'UAM_BANJO_FLAGS2': '4'})
-    bug, bug_hits = compile_ps(uam, src, {'UAM_BANJO_FLAGS': PRESSURE, 'UAM_BANJO_FLAGS2': '4', 'UAM_TEST_HOIST_FIXED': '1'})
-    fixed = plain = None
+    on, on_hits, _ = compile_ps(uam, src, {'UAM_BANJO_FLAGS': PRESSURE})
+    off, _, _ = compile_ps(uam, src, {'UAM_BANJO_FLAGS': PRESSURE, 'UAM_BANJO_FLAGS2': '4'})
+    bug, bug_hits, _ = compile_ps(uam, src, {'UAM_BANJO_FLAGS': PRESSURE, 'UAM_BANJO_FLAGS2': '4', 'UAM_TEST_HOIST_FIXED': '1'})
+    fixed = want = None
+    first = False
     if bug_hits:
-        fixed, _ = compile_ps(uam, src, {'UAM_BANJO_FLAGS': PRESSURE, 'UAM_TEST_HOIST_FIXED': '1'})
-        plain, _ = compile_ps(uam, src, {'UAM_BANJO_FLAGS': '1471'})
-    return os.path.basename(src), on, on_hits, off, bug_hits, fixed, plain
+        fixed, _, first = compile_ps(uam, src, {'UAM_BANJO_FLAGS': PRESSURE, 'UAM_TEST_HOIST_FIXED': '1'})
+        want = compile_ps(uam, src, {'UAM_BANJO_FLAGS': '1471'})[0] if first else on
+    return os.path.basename(src), on, on_hits, off, bug_hits, fixed, want, first
 
 
 def main():
@@ -71,9 +74,9 @@ def main():
     if not files:
         sys.exit('uam_final_check_test: no ps_*.glsl in ' + a.glsl)
     bad = []
-    broken = fixed_ok = 0
+    broken = plain_ok = try_ok = 0
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
-        for name, on, on_hits, off, bug_hits, fixed, plain in ex.map(lambda s: one(a.uam, s), files):
+        for name, on, on_hits, off, bug_hits, fixed, want, first in ex.map(lambda s: one(a.uam, s), files):
             if on is None:
                 bad.append('%s: failed to compile as shipped' % name)
             elif on_hits:
@@ -82,14 +85,17 @@ def main():
                 bad.append('%s: the check changed a shader that was right' % name)
             if bug_hits:
                 broken += 1
-                if fixed is not None and fixed == plain:
-                    fixed_ok += 1
+                if fixed is None or fixed != want:
+                    bad.append('%s: guards away, %d overwrites, and the check did not give the %s' % (
+                        name, bug_hits, 'plain compile' if first else 'compile as shipped'))
+                elif first:
+                    plain_ok += 1
                 else:
-                    bad.append('%s: guards away, %d overwrites, and the check did not give the plain compile' % (name, bug_hits))
+                    try_ok += 1
     print('%d pixel shaders; as shipped: no overwrites, the check changes nothing: %s' % (
         len(files), 'yes' if not any('shipped' in b or 'right' in b for b in bad) else 'NO'))
-    print('guards taken away: %d shaders overwritten, %d of them compiled without the pressure passes by the check' % (
-        broken, fixed_ok))
+    print('guards taken away: %d shaders overwritten, %d of them compiled without the pressure passes by the check, '
+          '%d with the overwritten try thrown away' % (broken, plain_ok, try_ok))
     if not broken:
         print('(no shader here takes the overwriting path: part 2 is not shown by this set)')
     for b in bad:

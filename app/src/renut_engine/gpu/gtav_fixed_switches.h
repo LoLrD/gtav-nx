@@ -25,7 +25,6 @@ inline constexpr FixedSwitch kFixedSwitches[] = {
     {kDsKeptTargetsUnhanded, true, "renut_kept_targets_unhanded"},
     {kDsChunkStreams, false, "renut_chunk_vertex_streams"},
     {kDsDynamicBuffers, true, "renut_whole_dynamic_buffers"},
-    {kDsMeshNext, false, "renut_mesh_next_prefetch"},
     {kDsFetchNoneKept, true, "renut_fetch_none_kept"},
     {kDsSpecLinesNarrow, true, "renut_spec_lines_narrow"},
     {kDsHostPackets, false, "banjo_renut_host_packets"},

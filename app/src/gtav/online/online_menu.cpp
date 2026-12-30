@@ -47,7 +47,7 @@ constexpr uint32_t kInvites = At(0x1CACFE0), kInviteAgreed = 3, kInviteTaken = 1
 constexpr uint32_t kKeyboardLetters = 0, kKeyboardDone = 1, kKeyboardOpen = 0;
 constexpr uint32_t kCodeLength = gtav::online::room_code::kShownLength + 1;
 constexpr auto kSayCodeEvery = std::chrono::minutes(3);
-constexpr auto kStoryFor = std::chrono::seconds(5);
+constexpr auto kStoryFor = std::chrono::seconds(5), kSavedWithin = std::chrono::seconds(30);
 constexpr auto kStartWithin = std::chrono::seconds(30), kAnswerWithin = std::chrono::seconds(120);
 constexpr auto kAloneFor = std::chrono::seconds(5), kSettlesFor = std::chrono::seconds(5);
 constexpr int32_t kNotStarted = 0, kOver = 66;
@@ -104,7 +104,7 @@ struct Menu {
   std::atomic<bool> code_asked{false};
   Wish wish = Wish::kNone;
   Step step = Step::kIdle;
-  Clock::time_point since{}, story_since{}, code_said{}, together{}, arrived{};
+  Clock::time_point since{}, left_at{}, story_since{}, code_said{}, together{}, arrived{};
   gtav::online::SessionInfo joined{};
   std::set<std::string> friends_said;
   const Words* problem_said = nullptr;
@@ -300,9 +300,10 @@ void WatchEntering(PPCContext& ctx, uint8_t* base, const Facts& facts) {
 
 bool BackInStory(const Facts& facts) {
   if (!facts.story || facts.freemode || facts.session || (g.step == Step::kEntering && !g.moved)) {
-    g.story_since = Clock::now();
+    g.left_at = g.story_since = Clock::now();
     return false;
   }
+  if ((facts.saving || facts.transition != kOver) && Clock::now() - g.left_at < kSavedWithin) g.story_since = Clock::now();
   return Clock::now() - g.story_since > kStoryFor;
 }
 

@@ -79,7 +79,7 @@ def analyse(gen, image):
             dcd.fix_named_calls(nodes, dcd.chunks_of(lines), named, hooked_named)
             ins = []
             for line in lines:
-                c = lds.COMMENT.match(line)
+                c = lds.COMMENT.match(line) if line.startswith('\t// ') else None
                 if c:
                     ops = [o.strip() for o in c.group(2).split(',')] if c.group(2).strip() else []
                     ins.append((c.group(1).rstrip('.').rstrip('+-'), ops))

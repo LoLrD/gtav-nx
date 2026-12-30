@@ -45,7 +45,7 @@ check(close < xam.find('RexSwitchKeyboardPausePresentation(false)', show) < xam.
 present = read('app/src/renut_engine/gpu/backend/present.cpp')
 check(re.search(r'REXCVAR_DEFINE_BOOL\(renut_keyboard_pause_present, true, "Renut"', present),
       '717: renut_keyboard_pause_present, on')
-pl = body(present, 'void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0) {')
+pl = body(present, 'void PresentLocked(VideoState &s, const PresentImage *image, uint64_t swap = 0, bool overlay_only = false) {')
 paused_at = pl.find('if (g_keyboard_presentation_paused)')
 check(0 < paused_at < pl.find('ApplyVsync(s);') and paused_at < pl.find('RebuildSwapChain(s)'),
       '717: PresentLocked leaves the swap chain alone while paused (before vsync and any rebuild)')
@@ -53,7 +53,7 @@ check('detail::SubmitAndAdvance(s, nullptr, nullptr);' in pl[paused_at:paused_at
       '717: the guest work still submitted while paused')
 fn = body(present, 'extern "C" void RexSwitchKeyboardPausePresentation(bool paused) {')
 check(fn and 'REXCVAR_GET(renut_keyboard_pause_present)' in fn, '717: the pause reads its key')
-check('std::lock_guard lock(s.mutex);' in fn and '!s.swap_chain' in fn and '!IsDeko3D()' in fn,
+check(('std::lock_guard lock(s.mutex);' in fn or 'std::unique_lock lock(s.mutex);' in fn) and '!s.swap_chain' in fn and '!IsDeko3D()' in fn,
       '717: the pause under the renderer mutex, deko3d with a swap chain only')
 check(fn.find('WaitStageCall(g_last_present_call)') < fn.find('RexSwitchPerfPresentQuiesce(window)'),
       '717: the staged present finished before the dequeued buffer goes back')
@@ -74,11 +74,13 @@ check(present.count('resize_requested.store(true') + present.count('resize_reque
 
 # ---- 719: the dynamic resolution controller starts again
 surf = read('app/src/renut_engine/gpu/render/surfaces.cpp')
-dyn = body(surf, 'void NoteGpuFrameForDynamicResolution(double gpu_ms) {')
+note = body(surf, 'void NoteGpuFrameForDynamicResolution(double gpu_ms) {')
+dyn = body(surf, 'static void NoteDynamicFrame(double gpu_ms, int count) {')  # port 1439: the active controller's part
 check(re.search(r'REXCVAR_DEFINE_BOOL\(renut_dynamic_restart, true, "Renut"', surf), '719: renut_dynamic_restart, on')
 check('if (!std::isfinite(gpu_ms) || gpu_ms <= 0.0)' in dyn, '719: a time that is not a number is not averaged')
-check(re.search(r'if \(count < 2\) \{\s*was_active = false;\s*return;', dyn), '719: off marks the controller inactive')
-check('const bool reset = restart && (!was_active || mode != last_mode);' in dyn, '719: the reset condition, keyed')
+check(re.search(r'if \(count < 2\)[^\n]*\n\s*g_dynamic_was_active = false;\s*else\s*NoteDynamicFrame\(gpu_ms, count\);', note),
+      '719: off marks the controller inactive')
+check('const bool reset = restart && (!g_dynamic_was_active || mode != last_mode);' in dyn, '719: the reset condition, keyed')
 check(dyn.find('const bool reset') < dyn.find('average = average > 0.0 && !reset'), '719: the average restarts')
 check('if (reset)\n      cpu_average = 0.0;' in dyn, '719: the CPU side average restarts')
 check('#include <cmath>' in surf, '719: <cmath> for std::isfinite')

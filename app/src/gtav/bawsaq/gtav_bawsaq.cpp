@@ -109,12 +109,12 @@ bool AsksForExchange(const PPCContext& ctx, uint8_t* base) {
 
 void IsSignedOnline(PPCContext& ctx, uint8_t* base) {
   if (AsksForExchange(ctx, base)) Answer(base, ctx.r3.u32, 1);
-  else g_is_signed_online(ctx, base);
+  else rex::ppc::CallGuest(g_is_signed_online, ctx, base);
 }
 
 void HasTicket(PPCContext& ctx, uint8_t* base) {
   if (AsksForExchange(ctx, base)) Answer(base, ctx.r3.u32, 1);
-  else g_has_ticket(ctx, base);
+  else rex::ppc::CallGuest(g_has_ticket, ctx, base);
 }
 
 void StartSynch(PPCContext& ctx, uint8_t* base) {
@@ -128,7 +128,7 @@ void SynchPending(PPCContext& ctx, uint8_t* base) { Answer(base, ctx.r3.u32, 0);
 void GetFloat(PPCContext& ctx, uint8_t* base) {
   const uint32_t call = ctx.r3.u32;
   const std::optional<uint32_t> company = CompanyOf(Argument(base, call, 0));
-  if (!company) return g_get_float(ctx, base);
+  if (!company) return rex::ppc::CallGuest(g_get_float, ctx, base);
   PutPrice(base, Argument(base, call, 1), *company, Now(ctx, base));
   Answer(base, call, 1);
 }

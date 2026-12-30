@@ -26,6 +26,7 @@ only; every full record of the regen list has one), so each predicted record bri
     python tools/deko3d_variant_cache.py --list LIST --predicted predicted.txt ...   (compiled on the PC)"""
 import argparse
 import collections
+import functools
 import os
 import re
 import sys
@@ -38,6 +39,13 @@ ZERO = '0' * 16
 STATE = (-1, -2, -3, 901, 903, 909, 910, 924, 925, 927, 929, 975, 976, 977, 990, 1360, 1378, 1403, 1404, 1405, 1406,
          1407, 1408, 1409)
 BARE = (-1, -2, -3, 901, 915, 916, 929)
+TARGETS = (924, 925, 927)
+PLAIN_STATE = BARE + TARGETS + (903, 990)
+NO_CLIP = 929
+DISSOLVE, UNDISSOLVED, DISSOLVES = 915, 0x20, (16, 17, 18, 22, 25, 29, 30)
+MULTISAMPLED = re.compile(r'cube_|paraboloid_|waterreflection_')
+NO_MASKS = {DISSOLVE: UNDISSOLVED, 916: 0x200}
+MOVES = re.compile(r'(imposter)?deferred|draw|lightweight|unlit_')
 SLOT_BITS = (926, 934, 935, 936)  # bit r of each: slot r (bit 31 of 926 and of 934-936 is the draw's)
 
 
@@ -97,12 +105,22 @@ def put_slot(spec, r, fields):
             del spec[c]
 
 
+def read_passes(path):
+    with open(path, encoding='utf-8') as f:
+        return [tuple(line.split()) for line in f if line.strip()]
+
+
+NO_PIXEL_SHADER = {-1: 0, -2: 0, -3: 1, NO_CLIP: 0}
 EMPTY_SLOT = (0, 0, 0, 0, 0, 0, None, None, None, 0, 0, 0)
 
 
 def is_full(spec):
     """A record with its draw's spec words (not a bare key)."""
     return any(k == 926 or k >= 930 for k in spec if k >= 0 and k not in (929,))
+
+
+def from_switch(spec):
+    return 1403 in spec
 
 
 def context(spec):
@@ -127,11 +145,50 @@ def transplant(spec, mask_from, mask_to, profiles):
     return out
 
 
+def multisampled_twins(pipelines, predicted, passes):
+    shaders = {ps for _, technique, _, ps in passes if MULTISAMPLED.match(technique)} - {ZERO}
+    known = {(vs, ps, tuple(sorted(spec.items()))) for (vs, ps), spec in pipelines}
+    known |= {(vs, ps, tuple(sorted(spec.items()))) for (vs, ps), spec, _ in predicted}
+    out = {}
+    for (vs, ps), spec, score in [(hashes, spec, 1.0) for hashes, spec in pipelines] + predicted:
+        if ps not in shaders:
+            continue
+        key = (vs, ps, tuple(sorted({**spec, **{k: v for k, v in NO_MASKS.items() if k in spec}}.items())))
+        if key not in known:
+            out[key] = max(out.get(key, 0.0), score)
+    return [((vs, ps), dict(items), score) for (vs, ps, items), score in out.items()]
+
+
+def motion_twins(pipelines, predicted, passes, constants):
+    scene = {(vs, ps) for _, technique, vs, ps in passes if MOVES.match(technique) and ps != ZERO}
+    known = {(vs, tuple(sorted(spec.items()))) for (vs, ps), spec in pipelines if ps == ZERO}
+    known |= {(vs, tuple(sorted(spec.items()))) for (vs, ps), spec, _ in predicted if ps == ZERO}
+    out = {}
+    for hashes, spec, score in [(hashes, spec, 1.0) for hashes, spec in pipelines] + predicted:
+        if hashes not in scene or spec.get(dvc.FLAG_GS) or not spec.get(dvc.FLAG_DEPTH_WRITES):
+            continue
+        read = constants(hashes[0])
+        key = (hashes[0], tuple(sorted((k, v) for k, v in spec.items() if k < 0 or k in read)))
+        if key not in known:
+            out[key] = max(out.get(key, 0.0), score)
+    return [((vs, ZERO), dict(items), score) for (vs, items), score in out.items()]
+
+
 class Predictor:
-    def __init__(self, table, glsl_dir, neighbours=10, states=3, vs_groups=24):
+    def __init__(self, table, glsl_dir, neighbours=10, states=3, vs_groups=24, passes=()):
         self.table, self.glsl_dir, self.k, self.states = table, glsl_dir, neighbours, states
         self._glsl = {}
         self.vs_groups = vs_groups
+        self.partners, self.kin = {}, {}
+        groups = collections.defaultdict(set)
+        for effect, technique, vs, ps in passes:
+            self.partners.setdefault(('vs', vs), {ZERO}).add(ps)
+            self.partners.setdefault(('ps', ps), set()).add(vs)
+            for kind, h in (('vs', vs), ('ps', ps)):
+                for name in (('effect', effect), ('technique', technique)):
+                    groups[kind, name].add(h)
+                    self.kin.setdefault((kind, h), set()).add((kind, name))
+        self.kin = {h: [groups[g] for g in sorted(names)] for h, names in self.kin.items()}
         self.global_count = 8  # the sample's most common draw states every pixel shader also gets (low scores)
 
     def candidates(self):
@@ -151,7 +208,7 @@ class Predictor:
         self.sample = set()
         for (vs, ps), spec in pipelines:
             self.sample.add((vs, ps, tuple(sorted(spec.items()))))
-            if ps == ZERO or ps not in self.table or not is_full(spec):
+            if ps == ZERO or ps not in self.table or not is_full(spec) or self.partners and not from_switch(spec):
                 continue
             self.seen[ps].append((vs, spec))
             mask, ctx = self.table[ps][0], context(spec)
@@ -160,6 +217,13 @@ class Predictor:
                     f = slot_fields(spec, r)
                     self.slot[r, ctx][f] += 1
                     self.any_slot[ctx][f] += 1
+        self.plain_states = collections.defaultdict(set)
+        for (vs, ps), spec in pipelines:
+            if self.partners:
+                self.partners.setdefault(('vs', vs), {ZERO}).add(ps)
+                self.partners.setdefault(('ps', ps), set()).add(vs)
+            if ps != ZERO:
+                self.plain_states[ps].add(tuple(sorted((k, x) for k, x in spec.items() if k in PLAIN_STATE)))
         self.seen_list = sorted(self.seen)
         self.with_state = collections.defaultdict(set)
         for q, recs in self.seen.items():
@@ -249,7 +313,7 @@ class Predictor:
 
     def declared(self, prefix, h):
         text = self.glsl(prefix, h)
-        return frozenset(c for c, _ in dvc.spec_defaults(text)) if text else frozenset()
+        return frozenset(c for c, _ in dvc.spec_defaults(text) if c not in dvc.RAW_INPUTS) if text else frozenset()
 
     def vs_similarity(self, a, b):
         ra = self.table[a][1] if a in self.table else frozenset()
@@ -314,6 +378,155 @@ class Predictor:
             add(vs, ps, spec, sc)
         return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in sorted(best.items(), key=lambda x: -x[1])
                 if sc >= min_score]
+
+    def vs_key(self, vs, ps):
+        text, own = self.glsl('vs', vs), self.glsl('ps', ps)
+        ins = dvc.location_mask(own, dvc.LOC_IN_RE)
+        return (self.table[vs][0] & 0x7FFFFFFF, dvc.vs_zero_mask(text) & ins, 'SPIRV_CROSS_CONSTANT_ID_914' in text)
+
+    def pixel_states(self, ps):
+        kin = {q for group in self.kin.get(('ps', ps), ()) for q in group if q in self.seen and q != ps}
+        own = {tuple(sorted(spec.items())): spec for _, spec in self.seen.get(ps, ())}
+        best = {state_key(spec): spec for spec in own.values()}
+        for q in sorted(kin, key=lambda q: (-self.similarity(ps, q), q)):
+            for _, spec in self.seen[q]:
+                key = state_key(spec)
+                if key not in best:
+                    best[key] = transplant(spec, self.table[q][0], self.table[ps][0], self.profile)
+        if not best:
+            best = {state_key(spec): spec for _, spec, _ in self.predict_shader(ps)}
+        for state in map(dict, sorted(self.plain_states[ps])):
+            known = PLAIN_STATE if 903 in state else BARE
+            for rest in [{k: x for k, x in spec.items() if k not in known} for spec in list(best.values())]:
+                spec = {**rest, **state}
+                best.setdefault(state_key(spec), spec)
+        return list({**{tuple(sorted(spec.items())): spec for spec in best.values()}, **own}.values())
+
+    FETCH_TYPES = tuple(range(920, 924)) + tuple(range(980, 985)) + tuple(range(1389, 1396))
+
+    def vertex_layout(self, vs):
+        own = self.declared('vs', vs)
+        return own - set(self.FETCH_TYPES), [c for c in self.FETCH_TYPES if c in own]
+
+    def vertex_words(self, vs):
+        own, types = self.vertex_layout(vs)
+        bools = sorted(c for c in own if c in self.BOOL_RANGE)
+        keys = [k for k in self.VS_KEYS + (1403,) if k < 0 or k in own]
+
+        def words(h):
+            theirs = self.vertex_layout(h)[1]
+            return {tuple((k, spec[k]) for k in keys if k in spec) +
+                    tuple((mine, spec[k]) for mine, k in zip(types, theirs) if k in spec) for spec in self.seen_vs[h]}
+
+        kin = {h for group in self.kin.get(('vs', vs), ()) for h in group if h in self.seen_vs}
+        alike = [h for h in kin | {vs} & self.seen_vs.keys()
+                 if (self.vertex_layout(h)[0], len(self.vertex_layout(h)[1])) == (own, len(types))]
+        if not alike and self.seen_vs:
+            alike = [max(sorted(self.seen_vs), key=lambda x: self.vs_similarity(vs, x))]
+        for w in sorted(set().union(*map(words, alike))):
+            for n in range(1 << len(bools)):
+                yield dict(w) | {b: n >> i & 1 for i, b in enumerate(bools)}
+
+    def predict_passes(self):
+        out = {}
+
+        def add(vs, ps, spec):
+            bare = {k: x for k, x in spec.items() if k in BARE + TARGETS}
+            for s in (spec, bare):
+                for made in (s, {k: x for k, x in s.items() if k != NO_CLIP}):
+                    out[vs, ps, tuple(sorted(made.items()))] = 1.0
+
+        self.seen_vs = {}
+        for vs, ps, items in sorted(self.sample):
+            spec = dict(items)
+            if vs != ZERO and is_full(spec):
+                self.seen_vs.setdefault(vs, []).append(spec if from_switch(spec) else {**spec, 932: 5, 1377: 1, 1403: 1})
+        dissolving = {state_key(spec) for recs in self.seen.values() for _, spec in recs if spec.get(DISSOLVE) in DISSOLVES}
+        plain = collections.defaultdict(dict)
+        for (_, ps), partners in sorted(k for k in self.partners.items() if k[0][0] == 'ps'):
+            if ps == ZERO or ps not in self.table or not self.glsl('ps', ps):
+                continue
+            vertex = {}
+            for vs in sorted(partners - {ZERO}):
+                if vs in self.table and self.glsl('vs', vs):
+                    vertex.setdefault(self.vs_key(vs, ps), vs)
+            for spec in self.pixel_states(ps):
+                own = spec.get(926, 0) & (self.table[ps][0] & 0x7FFFFFFF | 1 << 31)
+                plain[ps].setdefault(own, spec)
+                for (fetches, _, _), vs in sorted(vertex.items()):
+                    s = {**spec, 926: own | fetches} if own else spec
+                    for mask in (UNDISSOLVED,) + DISSOLVES if state_key(spec) in dissolving else (spec.get(DISSOLVE),):
+                        add(vs, ps, s if mask is None else {**s, DISSOLVE: mask})
+        for (_, vs), partners in sorted(k for k in self.partners.items() if k[0][0] == 'vs'):
+            if vs == ZERO or vs not in self.table or not self.glsl('vs', vs):
+                continue
+            outs = dvc.location_mask(self.glsl('vs', vs), dvc.LOC_OUT_RE)
+            fetches, samples = self.table[vs][0] & 0x7FFFFFFF, 926 in self.declared('vs', vs)
+            made = {}
+            for ps in sorted(partners):
+                read = dvc.location_mask(self.glsl('ps', ps), dvc.LOC_IN_RE) & outs if ps != ZERO and self.glsl('ps', ps) else 0
+                for own, spec in sorted(plain[ps].items()) if ps in plain else [(0, NO_PIXEL_SHADER)]:
+                    made.setdefault((read, own if samples else 0), (ps, {**spec, 926: own | fetches} if own else spec))
+            for words in self.vertex_words(vs):
+                for ps, spec in made.values():
+                    add(vs, ps, {k: x for k, x in spec.items() if k not in self.VS_KEYS} | words | {NO_CLIP: 0})
+        return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in out.items()]
+
+    def predict_pairs(self, predicted, pairs, per_shader=6, score=0.9):
+        """Port 2013 (splatterhouse-nx, 2026-12-26; --pairs): pairings known from elsewhere, such as the pipelines of a Xenia shader cache:
+        each recorded pixel shader's best records (the sample's first) with each vertex shader it was drawn with, that one's words from the
+        best record that has it. They get 'score' or more, whether the predictor had them or not. A pairing with a shader no record has is
+        counted and left out; nothing the sample holds comes back."""
+        own, words = collections.defaultdict(list), {}
+        for vs, ps, items in self.sample:
+            if ps != ZERO and is_full(dict(items)):
+                own[ps].append((2.0, vs, items))
+        for (vs, ps), spec, sc in predicted:
+            if ps != ZERO and is_full(spec):
+                own[ps].append((sc, vs, tuple(sorted(spec.items()))))
+        for rows in own.values():
+            rows.sort(key=lambda r: (-r[0], r[1], r[2]))  # (the sample is a set: one order in every run)
+        for ps in sorted(own):
+            for sc, vs, items in own[ps]:
+                if sc > words.get(vs, (-1.0,))[0]:
+                    words[vs] = sc, {k: x for k, x in items if k in self.VS_KEYS}
+        best = {(vs, ps, tuple(sorted(s.items()))): sc for (vs, ps), s, sc in predicted}
+        made = missing = 0
+        for vs, ps in sorted(set(pairs)):
+            if ps == ZERO:
+                continue
+            if ps not in own or vs not in words:
+                missing += 1
+                continue
+            made += 1
+            states = set()
+            for sc, _, items in own[ps]:
+                state = tuple(kv for kv in items if kv[0] not in self.VS_KEYS)
+                if state in states:
+                    continue
+                states.add(state)
+                spec = {**dict(state), **words[vs][1]}
+                for s in (spec, {k: v for k, v in spec.items() if k in BARE}):
+                    key = (vs, ps, tuple(sorted(s.items())))
+                    if key not in self.sample:
+                        best[key] = max(best.get(key, 0.0), score)
+                if len(states) >= per_shader:
+                    break
+        print(f'deko3d_variant_predict: {made} known pairings given records, {missing} without any to give')
+        return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in sorted(best.items(), key=lambda x: (-x[1], x[0]))]
+
+    @staticmethod
+    def read_pairs(path):
+        """a pairing a line, 'VS PS' (16 hex digits each, as the shaders' files are named); '#' begins a comment"""
+        out = set()
+        for n, l in enumerate(open(path, encoding='utf-8'), 1):
+            w = l.split('#')[0].split()
+            if not w:
+                continue
+            if len(w) < 2 or not all(len(x) == 16 and set(x) <= set('0123456789abcdefABCDEF') for x in w[:2]):
+                sys.exit(f'deko3d_variant_predict: {path}, line {n}: not a pairing (VS PS)')
+            out.add((w[0].upper(), w[1].upper()))
+        return out
 
     # mua-nx (2026-12-06): the boolean constants. A pixel stage's record also carries the game's boolean shader constants
     # it declares (spec constants 1000 + b; MUA: 1128-1149), set per draw by the game, not by the shader's fetch mask
@@ -384,6 +597,52 @@ class Predictor:
                     add(vs, ps, base, other + tuple((b, n >> j & 1) for j, b in enumerate(bits)))
         return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in out.items()]
 
+    # Port 1983 (28 December 2026; spacemarine-nx's tools/sm_enrich_predicted_v9.py adds one such word, 1403, by hand): one word at a time.
+    # In Beautiful Katamari's recordings nearly every variant that a sample and the predictions above lacked was a drawn shader with one
+    # word of its draw changed: the alpha function (903), or whether the draw's textures are of another size than the screen's (bit 31 of 926).
+    # So each record of the sample is also given, one at a time:
+    #   - every value the sample has of a word of the draw's state (STATE) or of the vertex stage's (VERTEX_WORDS) that some shader drew with two values,
+    #     all else the same;
+    #   - every value the sample has of the alpha function, and the other size of target.
+    # Few and near: a tenth of the predictions' number. The score is the share of the sample's records that have the value (at most 0.99).
+    VERTEX_WORDS = (932, 1403)
+    ALWAYS = (903,)
+
+    def predict_twins(self, pipelines, predicted):
+        full = [((vs, ps), spec) for (vs, ps), spec in pipelines if ps != ZERO and is_full(spec)]
+        words = [w for w in dict.fromkeys(STATE + self.VERTEX_WORDS) if w >= 0 and w != 926]
+        values = {w: collections.Counter(spec.get(w) for _, spec in full) for w in words}
+        groups = {w: collections.defaultdict(set) for w in words}
+        for (vs, ps), spec in full:
+            whole = tuple(sorted(spec.items()))
+            for w in words:
+                if len(values[w]) > 1:
+                    groups[w][vs, ps, tuple(i for i in whole if i[0] != w)].add(spec.get(w))
+        moving = [w for w in words if len(values[w]) > 1 and (w in self.ALWAYS or any(len(v) > 1 for v in groups[w].values()))]
+        known = {(vs, ps, tuple(sorted(s.items()))) for (vs, ps), s in full}
+        known |= {(vs, ps, tuple(sorted(s.items()))) for (vs, ps), s, _ in predicted}
+        out = {}
+
+        def add(vs, ps, spec, score):
+            key = (vs, ps, tuple(sorted(spec.items())))
+            if key not in known:
+                out[key] = max(out.get(key, 0.0), min(score, 0.99))
+
+        for (vs, ps), spec in full:
+            for w in moving:
+                for value, n in values[w].items():
+                    if value != spec.get(w):
+                        s = {k: v for k, v in spec.items() if k != w}
+                        if value is not None:
+                            s[w] = value
+                        add(vs, ps, s, n / len(full))
+            s = dict(spec)
+            s[926] = spec.get(926, 0) ^ (1 << 31)
+            if not s[926]:
+                del s[926]  # (as read_list leaves out what ends as 0)
+            add(vs, ps, s, 0.5)
+        return [((vs, ps), dict(items), sc) for (vs, ps, items), sc in out.items()]
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
@@ -396,12 +655,17 @@ def main():
                     help='records scored under this left out (0: every one; each line has its score)')
     ap.add_argument('--vs-pairings', type=int, default=24,
                     help='pixel input sets a vertex shader no sample record has is paired with')
+    ap.add_argument('--passes', default=None,
+                    help="the passes of the game's effect files (tools/gtav_effect_passes.cpp): real pairs and states")
     ap.add_argument('--no-extra-for-seen', action='store_true',
                     help='no predicted draw states for the pixel shaders the sample drew (only the ones it did not)')
     ap.add_argument('--bool-swaps', type=int, default=0,
                     help="the sample's N most common boolean-constant vectors swapped into every known record (0: none)")
+    ap.add_argument('--pairs', help='port 2013: a file of known pairings, a line each: VS PS (their hashes; predict_pairs)')
     ap.add_argument('--bool-independent', default='',
                     help='boolean constants that combine freely (e.g. 1132-1140): every combination for the sample\'s records')
+    ap.add_argument('--no-twins', action='store_true',
+                    help='without the records with one word changed (port 1983)')
     a = ap.parse_args()
     group = []
     for part in filter(None, a.bool_independent.split(',')):
@@ -413,10 +677,27 @@ def main():
     p = Predictor(read_table(a.table), a.glsl, a.neighbours, vs_groups=a.vs_pairings)
     p.fit(pipes)
     pred = p.predict(not a.no_extra_for_seen, a.min_score)
+    passes = read_passes(a.passes) if a.passes else []
+    if passes:
+        real = Predictor(p.table, a.glsl, a.neighbours, passes=passes)
+        real.fit(pipes)
+        pred += real.predict_passes()
+    if a.pairs:
+        pred = p.predict_pairs(pred, p.read_pairs(a.pairs))
     if a.bool_swaps or group:
         extra = p.predict_bools(pipes, pred, a.bool_swaps, group)
         print(f'deko3d_variant_predict: {len(extra)} pipelines with other boolean constants (score 0.01)')
         pred += extra
+    if not a.no_twins:
+        extra = [x for x in p.predict_twins(pipes, pred) if x[2] >= a.min_score]
+        print(f'deko3d_variant_predict: {len(extra)} pipelines with one word changed')
+        pred += extra
+    extra = multisampled_twins(pipes, pred, passes)
+    print(f'deko3d_variant_predict: {len(extra)} pipelines as a multisampled target draws them')
+    pred += extra
+    extra = motion_twins(pipes, pred, passes, functools.cache(lambda vs: p.declared('vs', vs)))
+    print(f'deko3d_variant_predict: {len(extra)} pipelines as things that move are drawn for their motion')
+    pred += extra
     with open(a.out, 'w', encoding='utf-8', newline='\n') as f:
         for (vs, ps), spec, sc in pred:
             f.write(f'vs {vs} ps {ps} score={sc:.4f} ' + ' '.join(f'{k}={v}' for k, v in sorted(spec.items())) + '\n')

@@ -5,6 +5,8 @@ REXCVAR_DECLARE(bool, deadpool_fps_overlay_skip_empty);  // renut_engine/FPS.cpp
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/keybinds.h>
 #include "imgui.h"
+#include "renut_engine/fps_window.h"  // port 1257
+#include "renut_engine/gpu/backend/lsfg_status.h"  // port 1118
 #include "renut_engine/overlays/app_imgui.h"  // renut-ultimate (port 66)
 #include <chrono>
 #include <memory>
@@ -18,12 +20,18 @@ inline int flock;
 class FPSCounter {
 public:
     std::string name;
-    void Tick();
-    int AverageCount = 100;
-    std::vector<float> frameTimes;
-    float averageFps = 0.0f;
-    float averageMs = 0.0f;
-    std::chrono::steady_clock::time_point lastTick = std::chrono::steady_clock::now();
+    void Tick() { times.Add(Now()); }  // (port 1691: see fps_window.h)
+    static constexpr uint32_t AverageCount = 100;
+    float AverageFps() const {
+        const FrameTimes::Window w = times.LastSecond(AverageCount);
+        return w.ms > 0.0 ? float(1000.0 * w.frames / w.ms) : 0.0f;
+    }
+
+private:
+    static int64_t Now() {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    FrameTimes times{Now()};
 };
 
 class FPSManager {
@@ -83,8 +91,13 @@ public:
         ImGui::SetNextWindowBgAlpha(0.55f);
         ImGui::Begin("##FPSOverlay", nullptr, flags);
 
+        // Port 1118 (evil_within-nx 1.1.0, 2026-12-26): with frame generation the "Shown" counter counts the game's own
+        // frames only (30 where the screen shows 60). While frames are generated it shows the rate on screen, and the
+        // real one beneath; 0 (not generating, or a build without LSFG): the counter as it was.
+        const float lsfgShown = renut::gpu::lsfg_status::g_shown_fps.load(std::memory_order_relaxed);
+        const float lsfgReal = renut::gpu::lsfg_status::g_real_fps.load(std::memory_order_relaxed);
         for (auto& counter : fpsManager->counters) {
-            float fps = counter->averageFps;
+            float fps = lsfgShown > 0.5f && counter->name == "Shown" ? lsfgShown : counter->AverageFps();
             ImVec4 color;
             if (fps < 30.0f) color = ImVec4(1.0f, 0.15f, 0.15f, 1.0f);
             else if (fps < 60.0f) color = ImVec4(1.0f, 0.9f, 0.0f, 1.0f);
@@ -96,6 +109,10 @@ public:
             ImGui::TextColored(color, "%.0f FPS", fps);
             if (cpuMS > 0.0) ImGui::TextColored(color,"cpu: %.1fms", cpuMS);
             if (gpuMS > 0.0) ImGui::TextColored(color,"gpu: %.1fms", gpuMS);
+        }
+
+        if (lsfgShown > 0.5f) {
+            ImGui::TextColored(ImVec4(0.45f, 0.9f, 1.0f, 1.0f), "LSFG (%.0f real)", lsfgReal);
         }
 
         if (hostFps > 0.5f) {

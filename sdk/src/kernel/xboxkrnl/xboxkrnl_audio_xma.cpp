@@ -16,11 +16,14 @@
 #include <atomic>
 #include <bit>
 #include <cstring>
+#include <mutex>  // port 1029
 
 #include <rex/assert.h>
 #include <rex/cvar.h>
+#include <rex/latched_switch.h>  // port 1178
 #include <rex/audio/audio_system.h>
 #include <rex/audio/xma/decoder.h>
+#include <rex/audio/xma/output_rule.h>  // port 1029
 #include <rex/kernel/xboxkrnl/private.h>
 #include <chrono>
 
@@ -179,7 +182,10 @@ u32 XMAInitializeContext_entry(mapped_void context_ptr, ppc_ptr_t<XMA_CONTEXT_IN
     return X_E_FALSE;
   }
 
-  static const bool clear_first = REXCVAR_GET(xma_init_keeps_read_offset);  // port 767
+  // port 767
+  static std::atomic<int8_t> clear_first_slot{0};  // port 1178
+  const bool clear_first =
+      ::rex::LatchedFlag(clear_first_slot, [] { return bool(REXCVAR_GET(xma_init_keeps_read_offset)); });
   if (clear_first)
     StoreXmaContextIndexedRegister(REX_KERNEL_STATE(), 0x1A80, context_ptr.guest_address());
 
@@ -229,7 +235,8 @@ REXCVAR_DEFINE_BOOL(xma_set_loop_data_exact, true, "Audio",
 u32 XMASetLoopData_entry(mapped_void context_ptr, ppc_ptr_t<XMA_LOOP_DATA> loop_data) {
   if (!context_ptr || !loop_data)  // port 463: nothing to read or write
     return 0;
-  static const bool exact = REXCVAR_GET(xma_set_loop_data_exact);
+  static std::atomic<int8_t> exact_slot{0};  // port 1178
+  const bool exact = ::rex::LatchedFlag(exact_slot, [] { return bool(REXCVAR_GET(xma_set_loop_data_exact)); });
   if (!exact) {  // as before port 463: the loop data's bytes read as a context's host bitfields
     const auto *as_context = reinterpret_cast<const XMA_CONTEXT_DATA *>(loop_data.host_address());
     XMA_CONTEXT_DATA context(context_ptr);
@@ -516,8 +523,50 @@ u32 XMASetOutputBufferReadOffset_entry(mapped_void context_ptr, u32 value) {
   return 0;
 }
 
+// Port 1029 (nfsmw-nx; the idea is NFSMW-Recompiled_ff's): one game thread feeds the decoder, takes its output and mixes; a
+// voice that runs out of input in the middle of a mix waits for output that only this thread could bring about, and the game
+// stands still. It is told what the end of the buffer looks like: no block left, the output not valid.
+}  // namespace rex::kernel::xboxkrnl
+REXCVAR_DEFINE_INT32(xma_unstick_ms, 0, "Audio",
+                     "XMA: a voice with no input whose output place has not moved for this many milliseconds, while the game "
+                     "keeps asking for it, is told that its buffer has finished (one [xma] line each time). 0 (the default): "
+                     "never; off because it is a guess about a game that hangs (250 for Need for Speed Most Wanted)")
+    .range(0, 10000);
+namespace rex::kernel::xboxkrnl {
+namespace {
+bool Unstick(mapped_void context_ptr, u32 write, int32_t limit_ms) {
+  // Per context (320 of 64 bytes each): the peer kept one state for all, without a lock.
+  static std::mutex mutex;
+  static std::array<rex::audio::StalledVoice, 512> voices;
+  const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count();
+  const uint32_t address = context_ptr.guest_address();
+  const XMA_CONTEXT_DATA context(context_ptr);
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!voices[(address / sizeof(XMA_CONTEXT_DATA)) % voices.size()].Stuck(
+            address, context.output_buffer_read_offset, write, context.output_buffer_valid, context.IsAnyInputBufferValid(),
+            now_ms, limit_ms))
+      return false;
+  }
+  rex::audio::UpdateContextWord(context_ptr.host_address(), 1, 1u << 31, 0);
+  rex::audio::UpdateContextWord(context_ptr.host_address(), kXmaWriteOffsetWord, kXmaOffsetMask << kXmaWriteOffsetShift,
+                                uint32_t(context.output_buffer_read_offset) << kXmaWriteOffsetShift);
+  static std::atomic<uint32_t> count{0};
+  REXAPU_WARN("[xma] context {:08X} waited {} ms with no input and no progress (write {}, read {}): told that its buffer "
+              "has finished ({} so far)",
+              address, limit_ms, write, uint32_t(context.output_buffer_read_offset),
+              count.fetch_add(1, std::memory_order_relaxed) + 1);
+  return true;
+}
+}  // namespace
+
 u32 XMAGetOutputBufferWriteOffset_entry(mapped_void context_ptr) {
   const u32 value = XmaContextField(context_ptr, kXmaWriteOffsetWord, kXmaWriteOffsetShift);
+  if (const int32_t limit_ms = REXCVAR_GET(xma_unstick_ms); limit_ms > 0 && Unstick(context_ptr, value, limit_ms)) {
+    return XmaContextField(context_ptr, kXmaWriteOffsetWord, kXmaWriteOffsetShift);
+  }
   BrakePoll(context_ptr, value, false);
   return value;
 }

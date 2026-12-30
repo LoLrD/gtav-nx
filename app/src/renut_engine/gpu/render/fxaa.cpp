@@ -237,6 +237,7 @@ plume::RenderFramebuffer *TargetFramebuffer(VideoState &s, HostSurface *surface,
       oldest = &t;
   }
   const plume::RenderTexture *colors[1] = {surface->texture.get()};
+  Video::DropFramebufferLocked(oldest->framebuffer);  // pgr3-nx (2026-12-14): with the frame (ui_scale.cpp, UiScalePass)
   oldest->framebuffer =
       s.device->createFramebuffer(plume::RenderFramebufferDesc(colors, 1, with_mask ? g_fxaa.mask.get() : nullptr));
   oldest->surface = surface;

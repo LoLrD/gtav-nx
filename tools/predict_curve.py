@@ -24,6 +24,9 @@ ap.add_argument('--neighbours', type=int, default=10)
 ap.add_argument('--extra', action='store_true')
 ap.add_argument('--vs-groups', type=int, default=24)
 ap.add_argument('--global-count', type=int, default=8)
+ap.add_argument('--no-twins', action='store_true', help='without port 1983 (one word changed)')
+ap.add_argument('--part', type=float, default=0.0,
+                help='only the first part (0 to 1) of the sample lists: a recording against itself (--truth the same list)')
 a = ap.parse_args()
 glsl = {}
 
@@ -53,11 +56,15 @@ def stage_variants(pipes):
 
 
 sample = [p for path in a.sample for p in dvc.read_list(path, False, (), primary_only=True)]
+if a.part:
+    sample = sample[:int(len(sample) * a.part)]
 truth = [p for path in a.truth for p in dvc.read_list(path, False, (), primary_only=True)]
 pr = vp.Predictor(vp.read_table(TABLE), GLSL, a.neighbours, vs_groups=a.vs_groups)
 pr.global_count = a.global_count
 pr.fit(sample)
 pred = pr.predict(True)
+if not a.no_twins:
+    pred += pr.predict_twins(sample, pred)
 S, T = stage_variants(sample), stage_variants(truth)
 score = {}
 for h, spec, sc in pred:

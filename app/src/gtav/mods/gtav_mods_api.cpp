@@ -250,7 +250,7 @@ int CallCommand(lua_State* lua) {
   ctx.r1.u64 = call;
   ctx.r3.u64 = call;
   BeginCommand(name);
-  command->function(ctx, g_host.base);
+  rex::ppc::CallGuest(command->function, ctx, g_host.base);
   EndCommand();
   ctx.r1.u64 = caller;
   if (!passive) g_host.changed_game = true;

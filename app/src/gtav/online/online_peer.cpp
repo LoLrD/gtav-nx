@@ -2,6 +2,7 @@
 
 #include "net/bad_line.h"
 #include "net/game_packet.h"
+#include "net/gamer_name.h"
 #include "net/meeting.h"
 #include "net/room_code.h"
 #include "net/router_port.h"
@@ -15,6 +16,7 @@
 #include <rex/system/xam/online_play.h>
 #include <rex/system/xmemory.h>
 #include <rex/system/xsocket.h>
+#include <rex/system_user.h>
 #include <rex/thread.h>
 
 #include <arpa/inet.h>
@@ -44,6 +46,8 @@
 #include <sstream>
 #include <thread>
 #include <vector>
+
+REXCVAR_DECLARE(std::string, xam_player_name);
 
 REXCVAR_DEFINE_INT32(gtav_peer_port, 0, "GTAV",
                      "GTA Online with a second copy on this machine: this copy's UDP port on 127.0.0.1; 0 = alone");
@@ -161,6 +165,13 @@ void KeepIdentity() {
       .write(reinterpret_cast<const char*>(Me().xnaddr.data()) + kXnaddrIdentity, sizeof(Identity));
 }
 
+std::string WantedName() {
+  if (std::string name = REXCVAR_GET(gtav_online_name); !name.empty()) return name;
+  if (REXCVAR_GET(xam_player_name).empty())
+    if (std::string name = rex::SystemUserName(); !name.empty()) return name;
+  return rex::system::kernel_state()->user_profile()->name();
+}
+
 Player MakeMe() {
   const auto kept = KeptIdentity();
   const Identity id = kept ? *kept : NewIdentity();
@@ -168,9 +179,7 @@ Player MakeMe() {
   me.ip = kOnlineNet | uint32_t(id[0]) << 16 | uint32_t(id[1]) << 8 | id[2];
   me.xuid = kOnlineXuid;
   for (int i = 0; i < 6; ++i) me.xuid |= uint64_t(id[i]) << (40 - 8 * i);
-  me.name = REXCVAR_GET(gtav_online_name);
-  if (me.name.empty()) me.name = rex::system::kernel_state()->user_profile()->name();
-  me.name.resize(std::min<size_t>(me.name.size(), kNameBytes - 1));
+  me.name = gtav::online::GamerName(WantedName(), me.ip & 0xFFFF);
   store_and_swap<uint32_t>(me.xnaddr.data(), me.ip);
   store_and_swap<uint32_t>(me.xnaddr.data() + 4, me.ip);
   store_and_swap<uint16_t>(me.xnaddr.data() + 8, uint16_t(3074));

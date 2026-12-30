@@ -7,6 +7,8 @@ import os
 import re
 import sys
 
+import source_facts
+
 ADDRESS = re.compile(rb'(?<![0-9A-Fa-f])8[23][0-9A-Fa-f]{6}(?![0-9A-Fa-f])')
 COMMENT = re.compile(rb'/\*|\*/')
 SETTINGS = re.compile(rb'BANJO_HOT_SHARD_COUNT|THEFT4_HOT_MERGED_LOADS|non_\w+_as_local_\w+')
@@ -23,6 +25,8 @@ MENTIONED = ('gtav_defaults.toml', 'gtav_switch.toml', 'gtav_switch_defaults.tom
 PATH_ENV = {'CODEGEN_CACHE', 'CODEGEN_CACHE_GB', 'CODEGEN_STEP', 'REXSDK_DIR', 'REXGLUE', 'REXGLUE_DUMP_IMAGE', 'POST_CODEGEN_JOBS', 'TEMP', 'TMPDIR'}
 LINES_ONLY = ('app/CMakeLists.txt', *('app/' + name for name in MENTIONED))
 SCANNED = ('app/src', 'sdk/src', 'sdk/include')
+RULE_FOLDERS = {'codegen_batch9.py': 'batch9'}
+READ = ('sdk/include/rex/ppc/diet_ops.h',)
 WHOLE = ('app/config', 'app/src/cpu/hot', 'sdk/src/codegen', 'sdk/include/rex/codegen', 'sdk/src/rexglue')
 
 
@@ -42,6 +46,15 @@ def files(root, folder):
     return found
 
 
+def watched(name):
+    return name in READ or name.startswith('app/src/cpu/') and name.endswith('.h') or name.startswith(tuple(f + '/' for f in WHOLE))
+
+
+def rules_of(tools, name):
+    folder = RULE_FOLDERS.get(name)
+    return [f'{folder}/{one}' for one in sorted(os.listdir(os.path.join(tools, folder))) if one.endswith(('.py', '.txt'))] if folder else []
+
+
 def scripts(root):
     tools = os.path.join(root, 'tools')
     names = set(os.listdir(tools))
@@ -52,6 +65,7 @@ def scripts(root):
         if name in seen or not os.path.isfile(os.path.join(tools, name)):
             continue
         seen.add(name)
+        todo += rules_of(tools, name)
         if not name.endswith('.py'):
             continue
         for node in ast.walk(ast.parse(open(os.path.join(tools, name), 'rb').read())):
@@ -146,7 +160,7 @@ def parts(root):
     whole = [f for folder in WHOLE for f in files(root, folder)]
     whole += [os.path.relpath(p, root) for p in sorted(os.scandir(os.path.join(root, 'app')), key=lambda e: e.name)
               if p.is_file() and p.name.endswith(('.toml', '.txt')) and p.name != 'CMakeLists.txt' and p.name not in MENTIONED]
-    whole += [f for f in files(root, 'app/src') if f.endswith(DATA)]
+    whole += [f for f in files(root, 'app/src') if f.endswith(DATA) or watched(f)] + list(READ)
     for rel in whole:
         found[rel] = 'file ' + text_digest(os.path.join(root, rel))
     texts = {rel: open(os.path.join(root, rel), 'rb').read() for rel in scanned_files(root)}
@@ -163,6 +177,8 @@ def parts(root):
         if lines:
             found[rel] = 'lines ' + lines
     found['host code'] = 'facts ' + host_code(root, texts)
+    for name in source_facts.FACTS:
+        found['fact ' + name] = f'value {source_facts.value(root, name)}'
     names = set()
     for rel in tools:
         if rel.endswith('.py'):

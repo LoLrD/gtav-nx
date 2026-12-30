@@ -400,6 +400,24 @@ typedef struct VC1Context{
     int resync_marker;           ///< could this stream contain resync markers
 } VC1Context;
 
+/* renut-ultimate, port 1497 (host code round, 2026-12-27): only the VC-1 decoder (fourcc WVC1, WMVA) opens streams of the
+ * advanced profile; a WMV3 stream is simple or main profile, whose frames are progressive (ff_vc1_parse_frame_header says
+ * so of each). A library whose only video decoder is WMV3 (RENUT_NAMED_DECODERS_ONLY) knows that where it stands: the interlaced frame and field code, a
+ * macroblock decoder, motion compensation and loop filter of its own each, is not in the program, and the progressive
+ * one asks nothing about it. */
+#include "config.h"
+#if RENUT_NAMED_DECODERS_ONLY
+#define VC1_HAS_ADVANCED 0
+#else
+#define VC1_HAS_ADVANCED 1
+#endif
+#define VC1_CODEC_IS(a, id) (VC1_HAS_ADVANCED ? (a)->codec_id == (id) : (id) == AV_CODEC_ID_WMV3)
+#define VC1_ADVANCED(v)     (VC1_HAS_ADVANCED && (v)->profile == PROFILE_ADVANCED)
+#define VC1_FCM(v)          (VC1_HAS_ADVANCED ? (v)->fcm : PROGRESSIVE)
+#define VC1_FIELD_MODE(v)   (VC1_HAS_ADVANCED ? (v)->field_mode : 0)
+#define VC1_SECOND_FIELD(v) (VC1_HAS_ADVANCED ? (v)->second_field : 0)
+#define VC1_INTERLACED(f)   (VC1_HAS_ADVANCED ? (f)->interlaced_frame : 0)
+
 /**
  * Decode Simple/Main Profiles sequence header
  * @see Figure 7-8, p16-17

@@ -36,7 +36,7 @@ REXCVAR_DEFINE_BOOL(gtav_full_details, false, "GTAV",
                     "gtav_reflection_every, gtav_reflection_near_m and gtav_reflection_far_m as set");
 REXCVAR_DEFINE_BOOL(gtav_diag_scene, false, "GTAV",
                     "Every 10 s: people and cars, time in cutscenes by the game's three flags, time with the reduced "
-                    "draw distance; and each change of a cutscene flag");
+                    "draw distance, where the camera is and looks and the game's clock; and each change of a cutscene flag");
 
 REX_EXTERN(__imp__sub_82D850E8);
 REX_EXTERN(__imp__sub_82ED1BD8);
@@ -60,6 +60,8 @@ constexpr uint32_t kVehicleBudgets[3] = {0x83BA7BD0u, 0x83BA7BD4u, 0x83BA7BD8u};
 constexpr uint32_t kGameVehicleBudgets[3] = {10, 20, 14};
 constexpr uint32_t kEngineBudgets[2] = {0x838EC12Cu, 0x838ECD64u};
 constexpr uint32_t kGameEngineBudgets[2] = {5, 8};
+constexpr uint32_t kCameraBack = 0x83AEACD0u, kCameraPlace = 0x83AEACE0u;
+constexpr uint32_t kClockHour = 0x83901ED0u, kClockMinute = 0x83901ED4u;
 constexpr uint32_t kReflectionNear = 338u * 4u;
 constexpr uint32_t kReflectionFar = 340u * 4u;
 constexpr float kGamePedLimit = 35.0f;
@@ -129,6 +131,14 @@ struct PedSteps {
   }
 };
 
+void ReportPlace(const uint8_t* base) {
+  constexpr float kDegrees = 57.29578f;
+  const auto at = [base](uint32_t address, uint32_t i) { return std::bit_cast<float>(Load32(base, address + 4 * i)); };
+  REXLOG_INFO("[scene] camera at {:.1f} {:.1f} {:.1f}, heading {:.0f}, pitch {:.0f}, {:02}:{:02} in the game", at(kCameraPlace, 0),
+              at(kCameraPlace, 1), at(kCameraPlace, 2), std::atan2(at(kCameraBack, 0), -at(kCameraBack, 1)) * kDegrees,
+              std::asin(std::clamp(-at(kCameraBack, 2), -1.0f, 1.0f)) * kDegrees, Load32(base, kClockHour), Load32(base, kClockMinute));
+}
+
 void Diagnose(const uint8_t* base, Clock::time_point now) {
   static Clock::time_point last{}, report{};
   static Average peds, cars, levels;
@@ -156,6 +166,7 @@ void Diagnose(const uint8_t* base, Clock::time_point now) {
               "{:.1f} s, running {:.1f} s, reduced draw distance {:.1f} s",
               s, peds.Mean(), peds.max, levels.Mean(), cars.Mean(), cars.max, playing, loaded, running, reduced);
   steps.Report(base);
+  ReportPlace(base);
   peds = cars = levels = {};
   playing = loaded = running = reduced = 0;
   report = now;

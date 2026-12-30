@@ -4,7 +4,7 @@ import sys
 # Frame-weighted render-thread ms of the on / off halves of "[renut A/B]" lines (renut.log), all periods and the busy
 # ones (both halves above a threshold), per target. Usage: ab_sum.py renut.log [busy_ms]
 pat = re.compile(r'\[renut A/B\] .*?\(target (\d+)[^)]*\): on ([0-9.]+) fps, render thread ([0-9.]+) ms a frame, GPU '
-                 r'[0-9.]+ ms a frame \(([0-9.]+) s\); off ([0-9.]+) fps, render thread ([0-9.]+) ms a frame, GPU [0-9.]+ ms '
+                 r'[0-9.]+ ms a frame \(([0-9.]+) s\)[^;]*; off ([0-9.]+) fps, render thread ([0-9.]+) ms a frame, GPU [0-9.]+ ms '
                  r'a frame \(([0-9.]+) s\)')
 busy = float(sys.argv[2]) if len(sys.argv) > 2 else 15.0
 acc = {}

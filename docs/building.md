@@ -9,7 +9,7 @@ differ where they name the game (its own manifest, shader finder, tomls). You ne
 Windows; LLVM clang and the Visual Studio Build Tools (CMake and Ninja) for the PC build (`tools/pc_env.bat` names the
 paths); devkitA64, libnx and deko3d from [devkitPro](https://devkitpro.org) for the Switch; Python 3 with `xxhash` and
 `Pillow`. The deko3d host tools (`out/deko3d_tools`: SPIRV-Cross and the PC uam) come from `tools/deko3d_build_tools.sh`.
-After the base changes uam (uam patches 9-12: ports 521, 535, 539 and 551), rebuild the PC uam before rebuilding a port's
+After the base changes uam (uam patches 9-12: ports 521, 535, 539 and 551; 15, packed halves: port 729), rebuild the PC uam before rebuilding a port's
 DKSH cache or running tools/nvir_equiv.py / tools/shader_equiv.py: the script configures `out/deko3d_tools/uam-build`
 with CMake first. A folder holding only a copied `uam.exe` has no build files, so `ninja -C out/deko3d_tools/uam-build
 uam_tool` alone fails there (vivapinata-nx's note, 2026-12-04); once configured, that ninja line rebuilds it. The
@@ -32,7 +32,8 @@ Renut's XenosRecomp over `out/renut_shader_dump`. Run it with `tools/run_pc.ps1`
 **Code generation again.** The PC build regenerates by itself when the generator (`sdk/out/win-amd64/rexglue.exe`)
 relinks. A change to a post-codegen tool, to a header the generated code includes, or a port that says "take it with a
 code generation" needs it by hand: `powershell -ExecutionPolicy Bypass -File tools/codegen.ps1`, then
-`python tools/post_codegen.py` in full (never one of its steps alone on a finished tree: tools/localize_native.py
+`python tools/post_codegen.py` in full (over code that other versions of its steps have processed it warns: generate again first,
+port 762; and never one of its steps alone on a finished tree: tools/localize_native.py
 refuses copies there), then the builds. Its log names what each step did; `reg_liveness` and `localize_native` print
 what the machine copies leave out.
 
@@ -126,16 +127,34 @@ copies compile to different code, so each has its own profile (port 81): `pgo/` 
 `BANJO_PGO_DIR`), `pgo-inplace/` for the in-place one (`BANJO_PGO_DIR_IN_PLACE`). A folder writes and reads the one of
 its form, so with the defaults these steps make and use `pgo-inplace/`; with `IN_PLACE=OFF` on both folders, `pgo/`:
 
+**The same path** (port 753): GCC finds a function in the profile by its source file's path too. Build the instrumented and
+the optimised NRO from sources at the same path, or most of the profile is dropped and the build says nothing: PGR4's
+render thread took 8.8 us a draw that way, 5.2 with its profile. The configure now stops on a profile that
+`tools/pgo_merge.py` made elsewhere. With a second PC, make both builds there. For a profile it did not make, it builds
+at the first one's path with
+`python tools/with_drive.py D: C:\ <command>` (D: means C:\ until the command ends, also when D: is a USB drive, which is
+out of sight meanwhile), and
+`python tools/pgo_profile_check.py <build folder>` counts what a finished build lost.
+Lines added since the recording drop the counts of every function below them: `python tools/pgo_keep_lines.py <recorded commit> <files>`
+puts `#line` marks in that keep the recorded numbers, `--remove` takes them out (port 1054; before a new recording).
+
+An LTO link needs `make` on PATH: GCC runs the pieces of `-flto=N` side by side only through it, and without it does them
+one by one and says nothing (pgr4-nx, 2026-12-12: 296 of 510 pieces in 68 minutes on a second PC). devkitPro has one in
+`C:\devkitPro\msys2\usr\bin`: put that folder at the END of PATH, so that its other tools do not replace the build's. A single
+`lto1` process during the link is the sign.
+
 1. **Instrumented:** `-DBANJO_PGO=generate -DBANJO_SWITCH_LTO=ON`. Play it: it writes `pgo/banjo_pgo_<N>.stream` next to
    the NRO every 2 minutes, at HOME and at exit.
 2. **Merge** on the PC that built it (the streams name its folders): `python tools/pgo_merge.py <folder with the
    streams> pgo-inplace` fills `pgo-inplace/` (the second argument `pgo`, or none, for a hooked session; it stops if
-   the folder already has `.gcda` files: move them aside first).
+   the folder already has `.gcda` files: move them aside first). It also writes `pgo-inplace/bulk_shards.txt` (port 1268):
+   the shard each bulk copy was trained in. Run `python tools/post_codegen.py` after it, so that the copies are written
+   back into those shards: one compiled in another has no profile. `python tools/bulk_shard_map.py --check` counts them.
 3. **Optimised:** `-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON -DBANJO_RENUT_RELEASE_SHADERS=ON` (`tools/build_switch_release.bat`,
    in place; its configure stops while `pgo-inplace/` has no profile, and `IN_PLACE=OFF` builds the hooked form with
    `pgo/`). It carries no game shader and reads `deko3d_glsl.bin` beside itself. `pgo/` in this repository is the
    profile of the releases before port 81 (the hooked form). A function changed since the instrumented build keeps no
-   profile. So train again after a change to the draw path's own functions: port 179 added calls inside
+   profile, nor does any function below an edit that adds or removes lines in its file (GCC also finds it by its line). So train again after a change to the draw path's own functions: port 179 added calls inside
    FastDrawLocked and DrawStateLocked, and Blur's NRO with the profile trained before it drew at 14.75 us a draw
    (render thread) until it was trained again (11.56 us; blur-nx, 2026-11-18).
    Ports 236-238 change the draw path's functions too: banjo-nx's N&B with the profile trained before them ran 13 %
@@ -160,9 +179,9 @@ Keep the temporary folder's path free of spaces (GCC's parallel LTO link writes 
 folder keeps its own SDK libraries (`<folder>/rexglue-sdk/out`, renut-ultimate's `REXGLUE_OUTPUT_IN_BUILD`), so the
 stages no longer replace each other's, and the SDK runtime and FFmpeg get the folder's LTO and PGO options
 (`BANJO_SWITCH_SDK_OPT`), and since port 89 the SDK's OBJECT libraries too (rexaudio, rexcore,
-rexfilesystem, rexinput, rexui; `BANJO_SWITCH_SDK_OBJECT_OPT`), but for four files kept out of LTO:
+rexfilesystem, rexinput, rexui; `BANJO_SWITCH_SDK_OBJECT_OPT`), but for five files kept out of LTO:
 threading_switch.cpp and switch_perf.cpp (they define `--wrap`'s `__wrap_` functions),
-exception_handler_switch.cpp and fiber_switch.cpp (top-level asm naming C symbols, which LTO cannot
+exception_handler_switch.cpp, fiber_switch.cpp and quiet_calls_switch.cpp (top-level asm naming C symbols, which LTO cannot
 see). A new SDK file with either needs the same (`_banjo_sdk_no_lto` in app/CMakeLists.txt), or the LTO
 link fails. Their counts need an instrumented run of this build: the profile in `pgo/` has none.
 
@@ -206,6 +225,10 @@ then its `test/release_node.mjs` (its README). `wasm/renut_hlsl` must be rebuilt
 
 ## 6. Tests
 
+- **The code generator's instructions** (ports 1151 and 1152): `python tools/ppc_tests/build_ppc_tests.py --host --exact` puts
+  some 15,000 tests (Xenia's console recordings and `gen_spec_cases.py`'s) through the generator and runs them on this PC in
+  about a minute, `--neon` with the Switch's forms of the helpers. After a change to a builder or to `sdk/include/rex/ppc`,
+  no new failure. `python tools/tests/ppc_tests_host_test.py` is the short form (the cases without a download).
 - **PC:** `tools/run_pc.ps1 -Seconds N -Name X [-Extra "--key=value ..."]` runs the PC build with captures;
   `tools/run_pc_verify.ps1 -Seconds 180 -Name X -Script "20:START,24:A"` runs it with the CPU verify and the guard on
   every machine copy (the log's `[verify]` and `[hot]` lines: 0 differences). The PC build is hooked, so it also checks
@@ -217,7 +240,8 @@ then its `test/release_node.mjs` (its README). `wasm/renut_hlsl` must be rebuilt
 - **Guard on the Switch side:** `tools/build_switch_guard.bat`, then a Ryujinx run with `banjo_cpu_verify` and the
   `banjo_hot_guard_*` keys. The guard cannot see a wrong "dead register" claim (its skip set comes from the same
   analysis): a run with `banjo_hot_poison_dead = true` and the guard off fills those registers with garbage after each
-  copy call, so a wrong claim shows as a crash, NaNs or a wrong picture.
+  copy call, so a wrong claim shows as a crash, NaNs or a wrong picture. `banjo_hot_poison_regs = "f0-f13,r11"` and
+  `banjo_hot_poison_hooks = "0-1113"` (port 1272) limit it to some registers or some copies: halve them to find the one.
 - **Shader passes:** tools/difftest (its README): each changed shader against its old form, with a deliberately broken
   copy as a control.
 - **CG-13's census** (port 133): `tools/cg13_census.ps1 [-Seconds 300] [-Script <input script>]` runs the PC build
@@ -241,6 +265,15 @@ then its `test/release_node.mjs` (its README). `wasm/renut_hlsl` must be rebuilt
   `tools/rdc_*.py` scripts through `tools/rdc_run.ps1`; `RENDERDOC_DIR` names the RenderDoc folder): the porting
   guide's appendix B.
 
+- **A game that hangs or grows:** `renut_wait_dump_s = 10` lists the blocked guest waits in the log every 10 s, on the PC too and
+  before the first frame (port 1167); `renut_heap_snapshot_every = 10` counts the Switch's heap by block size and C++ class,
+  and what grew since the first count (port 1166); `switch_error_dialogs` (on) shows a fatal error's text on the Switch
+  (port 1156).
+- **A test build beside a player's:** `renut_deko3d_files_folder = "test"` keeps its shader package, DKSH cache and deko3d.log in a
+  folder of their own (port 1165).
+- **The scripts in a port of your own:** `tools/run_pc.ps1`, `run_ryujinx.ps1`, `build_switch.bat`, `build_host.bat` and `pc_env.bat`
+  take their folders from the environment first (each names its variables at the top; port 1158).
+
 ## 7. Taking the base's later ports into a port
 
 `tools/ult_port_sync.py` (sasrt-nx's, 2026-11-13) brings the base's ports into a game's port one base commit at a time:
@@ -253,10 +286,13 @@ hand port; the docs, Katamari's files and dist/ are skipped. Conflicts are left 
 python tools/ult_port_sync.py --base <BASE_DIR> --port <PORT_DIR> --range <last port taken>..<base commit> --dry-run
 ```
 
-`--range` takes the base's "Port N: ..." commits, oldest first (`--skip N` leaves out a port that is a copy of the port's
-own work); a PORTS.json of `[[port, commit], ...]` does the same by hand. Its log is `<PORT_DIR>/out/ult_port_sync.txt`.
+`--range` takes every base commit in the range, oldest first, numbered by its subject ("Port N", "Ports N-M"; 0 for none):
+since 2026-12-18, when the multi-port commits ("Ports 908 and 909", "Ports 945-947") turned out to be left out by the
+"Port N"-only form. `--skip N` leaves out a port that is a copy of the port's own work; a PORTS.json of
+`[[port, commit], ...]` does the same by hand. The whole order of a sync, as a prompt: [syncing-a-port-prompt.md](syncing-a-port-prompt.md). Its log is `<PORT_DIR>/out/ult_port_sync.txt`.
 sasrt-nx took ports 45-129 with it: 130 files, 136 conflict blocks resolved by hand. Build and test after, as for any
 port: the merge knows the text, not the program.
+`--one-step` (port 1168) merges each file once over the whole range instead of commit by commit: for a range of hundreds.
 Port 134 (the XMA frame cache v2) rewrites most of `sdk/src/audio/xma_context.cpp`: a port that never took the base's
 first frame cache (ports 111 and 120) or Katamari's loop code will not merge it (sasrt-nx's file: 1,270 lines against
 the base's 1,913). Take the base's XMA files whole (`xma_context.cpp`, `xma_decoder.cpp`, `rex/audio/xma/context.h`)

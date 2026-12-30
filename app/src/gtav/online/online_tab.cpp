@@ -59,7 +59,8 @@ void Answer(uint8_t* base, uint32_t call, uint32_t value) {
 
 void ActivateContext(PPCContext& ctx, uint8_t* base) {
   const uint32_t row = Get(Host(base, Get(Host(base, ctx.r3.u32 + 8))));
-  if (row != gtav::menu::kJoinByCodeRow && row != gtav::menu::kInviteFriendRow) return g.activate_context(ctx, base);
+  if (row != gtav::menu::kJoinByCodeRow && row != gtav::menu::kInviteFriendRow)
+    return rex::ppc::CallGuest(g.activate_context, ctx, base);
   if (g.title || Clock::now() - g.window_closed < kRowsRestAfterWindow) return;
   REXLOG_INFO("[online] the pause menu's row {}", row);
   row == gtav::menu::kJoinByCodeRow ? gtav::online::AskForCode() : gtav::online::ShowInvitation();
@@ -67,7 +68,7 @@ void ActivateContext(PPCContext& ctx, uint8_t* base) {
 
 void FrontendReady(PPCContext& ctx, uint8_t* base) {
   const uint32_t call = ctx.r3.u32;
-  g.frontend_ready(ctx, base);
+  rex::ppc::CallGuest(g.frontend_ready, ctx, base);
   gtav::online::TickInPause(ctx, base);
   if (!g.tab_runs || gtav::online::MayEnter(ctx, base) || Clock::now() - g.tab_opened > kSigninWithin) return;
   Answer(base, call, 0);
@@ -78,7 +79,7 @@ void RequestScript(PPCContext& ctx, uint8_t* base) {
   if (Clock::now() < g.network_until &&
       !std::strcmp(reinterpret_cast<const char*>(Host(base, name)), kTransitionScript))
     gtav::online::FollowGame();
-  g.request_script(ctx, base);
+  rex::ppc::CallGuest(g.request_script, ctx, base);
 }
 
 void SigninWindow(PPCContext&, uint8_t*) {

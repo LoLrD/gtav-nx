@@ -11,6 +11,8 @@
  */
 #include <rex/filesystem/xmo.h>
 
+#include <rex/audio/xma/packet_walk.h>  // port 1475
+
 #include <algorithm>
 #include <cstring>
 #include <list>
@@ -24,6 +26,7 @@
 #include <rex/string.h>
 
 namespace rex::filesystem {
+REX_IN_PROGRAM constinit std::atomic<bool> g_any_xmo_sound{false};  // base port 259: AnyXmoSound
 namespace {
 
 constexpr char kMagic[8] = {'R', 'X', 'X', 'M', 'A', 'O', 'P', '1'};
@@ -36,7 +39,6 @@ constexpr size_t kSoundEntrySize = 64;
 constexpr uint32_t kPacketBits = kXmoPacketBytes * 8;
 constexpr uint32_t kPacketHeaderBits = 32;
 constexpr uint32_t kFrameHeaderBits = 15;
-constexpr uint32_t kMaxFrameLength = 0x7FFF;
 // The Opus data of this many bytes stays read at most (sounds not in use are read again when they play): a piece of
 // music is 2-5 MB at 128 kbit/s, an effect a few KB.
 constexpr size_t kLoadedLimit = 16u << 20;
@@ -48,9 +50,15 @@ uint16_t Le16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
 uint32_t Le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
 uint64_t Le64(const uint8_t* p) { return uint64_t(Le32(p)) | (uint64_t(Le32(p + 4)) << 32); }
 
-bool ReadExactly(FileHandle& f, uint64_t offset, void* to, size_t length) {
+// Port 1475: one copy of this read (fifteen places ask it, each had the call and both handles' Read below guessed into it).
+[[gnu::noinline]] bool ReadExactly(FileHandle& f, uint64_t offset, void* to, size_t length) {
   size_t got = 0;
   return f.Read(size_t(offset), to, length, &got) && got == length;
+}
+
+// Port 1475: this file's warnings, one cold copy.
+[[gnu::cold, gnu::noinline]] void SayWarning(const std::filesystem::path& path, const char* why) {
+  REXFS_WARN("[xmo] {}: {}", rex::path_to_utf8(path), why);
 }
 
 bool HasSuffix(std::string_view name, std::string_view suffix) {
@@ -195,7 +203,6 @@ struct Frame {
   uint8_t last;  // the frame's last bit
 };
 
-inline uint32_t Bit(const uint8_t* p, uint32_t b) { return (p[b >> 3] >> (7 - (b & 7))) & 1; }
 // Bit k of a tag (72 bits, more than a uint64_t: magic, sound id, packet index).
 inline uint32_t TagBit(uint32_t k, uint32_t id, uint32_t packet_index) {
   return k < 16 ? (kXmoTagMagic >> (15 - k)) & 1 : k < 48 ? (id >> (47 - k)) & 1 : (packet_index >> (71 - k)) & 1;
@@ -209,6 +216,17 @@ class PacketMaker {
   PacketMaker(uint32_t id, uint32_t packets, const uint8_t* packet_headers, const Frame* frames, size_t frame_count)
       : id_(id), packets_(packets), headers_(packet_headers), frames_(frames), frame_count_(frame_count) {}
 
+  // Bytes [from, to) of the sound's packets to `out`: each synthesized whole and the part in the range copied (port 1475: both handles').
+  [[gnu::noinline]] void Range(uint64_t from, uint64_t to, uint8_t* out) const {
+    uint8_t packet[kXmoPacketBytes];
+    for (uint64_t p = from / kXmoPacketBytes; p * kXmoPacketBytes < to; ++p) {
+      Synthesize(uint32_t(p), packet);
+      const uint64_t a = std::max(from, p * kXmoPacketBytes), b = std::min(to, (p + 1) * kXmoPacketBytes);
+      std::memcpy(out + (a - from), packet + (a - p * kXmoPacketBytes), size_t(b - a));
+    }
+  }
+
+ private:
   void Synthesize(uint32_t p, uint8_t* packet) const {
     std::memset(packet, 0, kXmoPacketBytes);
     std::memcpy(packet, headers_ + size_t(p) * 4, 4);
@@ -232,7 +250,6 @@ class PacketMaker {
     }
   }
 
- private:
   // Bit `j` of frame `f` as packet and bit: a frame goes on past its packet's end in the packet its header's skip count
   // names (the next one, for a single stream), after that packet's 32-bit header.
   void FrameBit(const Frame& f, uint32_t j, uint64_t* packet, uint32_t* in) const {
@@ -289,36 +306,30 @@ std::mutex g_mutex;
 std::map<uint32_t, Registered> g_sounds;
 std::list<uint32_t> g_loaded;  // read sounds, the most recently used first
 size_t g_loaded_bytes = 0;
-std::atomic<bool> g_any_sound{false};  // base port 259: AnyXmoSound
 
-void Register(const std::filesystem::path& path, const Header& h) {
-  std::lock_guard lock(g_mutex);
-  g_any_sound.store(true, std::memory_order_relaxed);
-  auto [it, inserted] = g_sounds.try_emplace(h.id);
+// Sound `id`'s place, now `path`'s. Under g_mutex. (Port 1475: a .xmo's and a .xmop's.)
+[[gnu::noinline]] Registered& Place(uint32_t id, const std::filesystem::path& path, bool pack) {
+  auto [it, inserted] = g_sounds.try_emplace(id);
   if (!inserted && it->second.path != path) {
-    REXFS_WARN("[xmo] sound id {:08X} is in both {} and {}: the second is used", h.id,
+    REXFS_WARN("[xmo] sound id {:08X} is in both {} and {}: the second is used", id,
                rex::path_to_utf8(it->second.path), rex::path_to_utf8(path));
     it->second.sound.reset();
   }
   it->second.path = path;
-  it->second.pack = false;
-  it->second.header = h;
+  it->second.pack = pack;
+  return it->second;
+}
+
+void Register(const std::filesystem::path& path, const Header& h) {
+  std::lock_guard lock(g_mutex);
+  g_any_xmo_sound.store(true, std::memory_order_relaxed);
+  Place(h.id, path, false).header = h;
 }
 
 void RegisterPack(const std::filesystem::path& path, const std::vector<PackSound>& sounds) {
   std::lock_guard lock(g_mutex);
-  if (!sounds.empty()) g_any_sound.store(true, std::memory_order_relaxed);
-  for (const PackSound& s : sounds) {
-    auto [it, inserted] = g_sounds.try_emplace(s.id);
-    if (!inserted && it->second.path != path) {
-      REXFS_WARN("[xmo] sound id {:08X} is in both {} and {}: the second is used", s.id,
-                 rex::path_to_utf8(it->second.path), rex::path_to_utf8(path));
-      it->second.sound.reset();
-    }
-    it->second.path = path;
-    it->second.pack = true;
-    it->second.pack_sound = s;
-  }
+  if (!sounds.empty()) g_any_xmo_sound.store(true, std::memory_order_relaxed);
+  for (const PackSound& s : sounds) Place(s.id, path, true).pack_sound = s;
 }
 
 std::shared_ptr<XmoSound> LoadOpus(FileHandle& f, uint32_t id, uint32_t rate, uint32_t opus_rate, uint16_t channels,
@@ -390,18 +401,13 @@ class XmoHandle : public FileHandle {
       const uint64_t from = std::max(lo, t);
       std::memcpy(out + (from - lo), trailer_.data() + (from - t), size_t(hi - from));
     }
-    // the packets, each synthesized whole and the part in the range copied
+    // the packets
     if (hi > h_.data_offset && lo < t) {
       // The game reads the data before it plays it: the Opus is read now, on its thread, not by the first frame's
       // decode on the audio thread.
       FindXmoSound(h_.id);
       const uint64_t d_lo = lo > h_.data_offset ? lo - h_.data_offset : 0, d_hi = std::min(hi, t) - h_.data_offset;
-      uint8_t packet[kXmoPacketBytes];
-      for (uint64_t p = d_lo / kXmoPacketBytes; p * kXmoPacketBytes < d_hi; ++p) {
-        maker_.Synthesize(uint32_t(p), packet);
-        const uint64_t a = std::max(d_lo, p * kXmoPacketBytes), b = std::min(d_hi, (p + 1) * kXmoPacketBytes);
-        std::memcpy(out + (h_.data_offset + a - lo), packet + (a - p * kXmoPacketBytes), size_t(b - a));
-      }
+      maker_.Range(d_lo, d_hi, out + (h_.data_offset + d_lo - lo));
     }
     *out_bytes_read = n;
     return true;
@@ -532,7 +538,7 @@ class XmopHandle : public FileHandle {
       const size_t take = size_t(std::min<uint64_t>(want - done, seg.length - inside));
       if (seg.kind == 0) {
         if (!ReadExactly(*packed_, h_.stored_offset + seg.source + inside, out + done, take)) {
-          REXFS_ERROR("[xmo] {}: a read of its stored bytes failed", rex::path_to_utf8(path_));
+          SayReadError();
           return false;
         }
       } else if (seg.kind == 1) {
@@ -562,37 +568,34 @@ class XmopHandle : public FileHandle {
     size_t bytes() const { return headers.size() + frames.size() * sizeof(Frame); }
   };
 
+  [[gnu::cold, gnu::noinline]] void SayReadError() {
+    REXFS_ERROR("[xmo] {}: a read of its stored bytes failed", rex::path_to_utf8(path_));
+  }
+
   // Bytes [from, from + n) of sound s's packets, synthesized.
-  bool SoundBytes(uint32_t s, uint64_t from, uint8_t* out, size_t n) {
+  [[gnu::noinline]] bool SoundBytes(uint32_t s, uint64_t from, uint8_t* out, size_t n) {
     const PackSound& ps = sounds_[s];
     const Layout* layout = GetLayout(s);
     if (!layout) return false;
     FindXmoSound(ps.id);  // the Opus read now, on the game's thread (as NAME.xmo's)
     const PacketMaker maker(ps.id, ps.packets, layout->headers.data(), layout->frames.data(), layout->frames.size());
-    uint8_t packet[kXmoPacketBytes];
-    const uint64_t to = from + n;
-    for (uint64_t p = from / kXmoPacketBytes; p * kXmoPacketBytes < to; ++p) {
-      if (p >= ps.packets) {
-        std::memset(out + (std::max(from, p * kXmoPacketBytes) - from), 0, size_t(to - std::max(from, p * kXmoPacketBytes)));
-        break;
-      }
-      maker.Synthesize(uint32_t(p), packet);
-      const uint64_t a = std::max(from, p * kXmoPacketBytes), b = std::min(to, (p + 1) * kXmoPacketBytes);
-      std::memcpy(out + (a - from), packet + (a - p * kXmoPacketBytes), size_t(b - a));
-    }
+    const uint64_t to = from + n, there = std::min(to, uint64_t(ps.packets) * kXmoPacketBytes);
+    maker.Range(from, there, out);
+    if (const uint64_t past = std::max(from, there); past < to) std::memset(out + (past - from), 0, size_t(to - past));
     return true;
   }
 
   // Sound s's packet headers and frame table, read on first use and kept for the most recently used sounds.
   const Layout* GetLayout(uint32_t s) {
     auto it = layouts_.find(s);
-    if (it != layouts_.end()) {
-      if (order_.front() != s) {
-        order_.remove(s);
-        order_.push_front(s);
-      }
-      return &it->second;
+    if (it == layouts_.end()) return ReadLayout(s);
+    if (order_.front() != s) {
+      order_.remove(s);
+      order_.push_front(s);
     }
+    return &it->second;
+  }
+  [[gnu::noinline]] const Layout* ReadLayout(uint32_t s) {
     const PackSound& ps = sounds_[s];
     Layout l;
     l.headers.resize(size_t(ps.packets) * 4);
@@ -670,7 +673,7 @@ bool XmopOverlayFits(const std::filesystem::path& path) {
 std::unique_ptr<FileHandle> OpenXmo(std::unique_ptr<FileHandle> packed) {
   Header h;
   if (!packed || !ReadHeader(*packed, &h)) {
-    REXFS_WARN("[xmo] {}: not a valid .xmo file", packed ? rex::path_to_utf8(packed->path()) : std::string("?"));
+    SayWarning(packed ? packed->path() : std::filesystem::path("?"), "not a valid .xmo file");
     return nullptr;
   }
   std::vector<uint8_t> riff(h.data_offset), packets(size_t(h.packets) * 4), table(size_t(h.frames) * 8),
@@ -680,12 +683,12 @@ std::unique_ptr<FileHandle> OpenXmo(std::unique_ptr<FileHandle> packed) {
       !ReadExactly(*packed, at += riff.size(), packets.data(), packets.size()) ||
       !ReadExactly(*packed, at += packets.size(), table.data(), table.size()) ||
       (h.trailer && !ReadExactly(*packed, at += table.size(), trailer.data(), trailer.size()))) {
-    REXFS_WARN("[xmo] {}: truncated", rex::path_to_utf8(packed->path()));
+    SayWarning(packed->path(), "truncated");
     return nullptr;
   }
   std::vector<Frame> frames;
   if (!ParseFrames(table.data(), h.frames, h.packets, &frames)) {
-    REXFS_WARN("[xmo] {}: a frame is not valid", rex::path_to_utf8(packed->path()));
+    SayWarning(packed->path(), "a frame is not valid");
     return nullptr;
   }
   Register(packed->path(), h);
@@ -699,7 +702,7 @@ std::unique_ptr<FileHandle> OpenXmop(std::unique_ptr<FileHandle> packed) {
   packed = Unpacked(std::move(packed));  // NAME.xmop.lz4b
   Pack pack;
   if (const char* why = ReadPack(packed.get(), path, &pack)) {
-    REXFS_WARN("[xmo] {}: {}", rex::path_to_utf8(path), why);
+    SayWarning(path, why);
     return nullptr;
   }
   RegisterPack(path, pack.sounds);
@@ -708,7 +711,9 @@ std::unique_ptr<FileHandle> OpenXmop(std::unique_ptr<FileHandle> packed) {
   return std::make_unique<XmopHandle>(std::move(packed), std::move(pack));
 }
 
-bool AnyXmoSound() { return g_any_sound.load(std::memory_order_relaxed); }
+#if !defined(__SWITCH__)
+bool AnyXmoSound() { return g_any_xmo_sound.load(std::memory_order_relaxed); }
+#endif
 
 bool XmoSoundKnown(uint32_t id) {
   std::lock_guard lock(g_mutex);
@@ -761,40 +766,20 @@ int64_t FindXmoFrame(const XmoSound& sound, uint64_t bit_pos) {
   return it != sound.frame_pos.end() && *it == bit_pos ? int64_t(it - sound.frame_pos.begin()) : -1;
 }
 
+// Port 1475 (host code round, 2026-12-27): the walk is packet_walk.h's (the bits as runs), and the tag is read out of the runs.
 uint32_t XmoTagBits(const uint8_t* packet, uint16_t* bits, uint32_t max) {
-  if (packet[3] == 0xFF) return 0;  // no frame starts in it
-  const uint32_t first =
-      ((uint32_t(packet[0] & 3) << 13) | (uint32_t(packet[1]) << 5) | (uint32_t(packet[2]) >> 3)) + kPacketHeaderBits;
-  uint32_t n = 0;
-  // the frames that start here, as XmaContext::GetPacketInfo walks them
-  for (uint32_t off = first; off < kPacketBits && n < max;) {
-    if (kPacketBits - off < kFrameHeaderBits) break;  // a header split across packets
-    uint32_t len = 0;
-    for (uint32_t k = 0; k < kFrameHeaderBits; ++k) len = (len << 1) | Bit(packet, off + k);
-    if (len == 0 || len == kMaxFrameLength) break;
-    const uint32_t end = std::min(off + len - 1, kPacketBits);  // the last bit is not a tag bit
-    for (uint32_t b = off + kFrameHeaderBits; b < end && n < max; ++b) bits[n++] = uint16_t(b);
-    if (off + len > kPacketBits) break;  // it goes on in the next packet
-    const uint32_t last = Bit(packet, off + len - 1);
-    off += len;
-    if (!last) break;
-  }
-  // then the end of a frame that began in an earlier packet
-  for (uint32_t b = kPacketHeaderBits + kFrameHeaderBits; b + 1 < std::min(first, kPacketBits) && n < max; ++b)
-    bits[n++] = uint16_t(b);
-  return n;
+  return rex::audio::xma::XmoTagRuns(packet, max, [&](uint32_t from, uint32_t count) {
+    for (const uint32_t end = from + count; from != end; ++from) *bits++ = uint16_t(from);
+  });
 }
 
 bool ReadXmoPacketTag(const uint8_t* packet, uint32_t* id, uint32_t* packet_index) {
-  uint16_t bits[kXmoTagBits];
-  if (XmoTagBits(packet, bits, kXmoTagBits) < kXmoTagBits) return false;
-  uint32_t magic = 0, sound = 0, index = 0;
-  for (uint32_t k = 0; k < 16; ++k) magic = (magic << 1) | Bit(packet, bits[k]);
-  if (magic != kXmoTagMagic) return false;
-  for (uint32_t k = 16; k < 48; ++k) sound = (sound << 1) | Bit(packet, bits[k]);
-  for (uint32_t k = 48; k < kXmoTagBits; ++k) index = (index << 1) | Bit(packet, bits[k]);
-  *id = sound;
-  *packet_index = index;
+  static_assert(kXmoTagBits == 72 && kXmoPacketBytes == rex::audio::xma::kWalkPacketBytes);
+  uint64_t head;
+  uint32_t tail;
+  if (!rex::audio::xma::XmoTag(packet, &head, &tail) || uint32_t(head >> 32) != kXmoTagMagic) return false;
+  *id = uint32_t(head);
+  *packet_index = tail;
   return true;
 }
 

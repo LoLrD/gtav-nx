@@ -1,13 +1,16 @@
 // Port 592 (2026-12-08; Theft4-NX U45, ffaa3ac): sdk/src/system/wait_registry.cpp's object notes and its reading of a
 // guest RTL_CRITICAL_SECTION around its event (big-endian words at +16 LockCount, +20 RecursionCount, +24 OwningThread).
-//   clang++ -std=c++20 -O2 -I sdk/include tools/tests/wait_registry_critsec_test.cpp sdk/src/system/wait_registry.cpp
+//   clang++ -std=c++23 -O2 -static -I sdk/include -I sdk/thirdparty/fmt/include -I sdk/thirdparty/spdlog/include \
+//     tools/tests/wait_registry_critsec_test.cpp sdk/src/system/wait_registry.cpp
 //     -o wrc.exe && ./wrc.exe
 #include <rex/system/wait_registry.h>
+#include <rex/thread.h>
 
 #include <cstdio>
 #include <cstring>
 
 namespace wr = rex::system::waitreg;
+uint32_t rex::thread::current_thread_system_id() { return 7; }  // threading.cpp's: not under test here
 
 // xobject.cpp's (port 167): not under test here.
 void rex::system::waitreg::WaitGuestCallers(uint32_t out[5]) {

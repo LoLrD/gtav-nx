@@ -1,13 +1,16 @@
 // blur-nx (2026-11-18): the game menu (game_menu.h).
 #include "game_menu.h"
+#include "menu_row_rule.h"  // port 1318 (tested: tools/tests/menu_row_rule_test.cpp)
 
 #include <algorithm>
+#include <array>
 #include <atomic>  // pgr4-nx (2026-12-11): g_lsfg_pause
 #include <cfloat>
 #include <cmath>
 #include <string>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -16,6 +19,7 @@
 #include <imgui.h>
 
 #include <rex/cvar.h>
+#include <rex/input/input_system.h>  // port 1570
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/runtime.h>
@@ -27,8 +31,17 @@
 #include <rex/ui/keybinds.h>
 #include <rex/ui/overlay/achievement_icon_cache.h>
 
+#if BANJO_RENUT_RENDERER
+#include "game_menu_fonts_packed.h"  // port 1920: Dear ImGui's misc/fonts as zstd frames (tools/pack_bytes.py)
+#include "renut_engine/packed_bytes.h"
+#else
 #include "game_menu_fonts.h"
-#include "renut_engine/gpu/banjo_renut_tuning.h"  // port 540: MsaaPerMode
+#endif
+#include "renut_engine/gpu/backend/lsfg_status.h"  // ports 1118 and 1120: what LSFG is doing, for its rows' footer
+#include "renut_engine/gpu/banjo_renut_tuning.h"  // port 540: MsaaPerMode / SmaaPerMode
+#include "game_menu_rumble.h"  // port 1570: the Rumble strength row's texts and steps
+#include "game_menu_cmaa2.h"  // port 2060
+#include "game_menu_taa.h"  // port 1866: TAA's rows
 #include "game_menu_text.h"  // blur-nx (2026-11-18): the menu's text in the Xbox 360's twelve languages
 #if BANJO_RENUT_RENDERER
 namespace renut::gpu {
@@ -57,6 +70,15 @@ int RexSwitchApplyFourCoreMode(int on);  // threading_switch.cpp: the forwarder'
 // blur-nx (2026-11-18): the menu's colour and font, both at once (the font: the atlas made again between frames).
 REXCVAR_DEFINE_STRING(menu_color, "Green", "UI",
                       "The game menu's colour: Green, Yellow, Red, Blue, Purple, Pink, Orange, White or Rainbow");
+// Port 1318 (PES18-NX, JohnJames29, 2026-12-27): for a port whose game is locked to a setting, or cannot use one.
+REXCVAR_DEFINE_BOOL(menu_apply_at_once, true, "UI",
+                    "The game menu's resolution and MSAA rows change the game while the menu is open (of presses close together the last one is "
+                    "taken). false: when the menu closes")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);  // port 1980
+REXCVAR_DEFINE_STRING(menu_hidden_rows, "", "UI",
+                      "The game menu's settings left out of it, by their keys, comma-separated (for example "
+                      "\"renut_lsfg_mode, ssasr_brightness\"); they keep what the file says. Empty: every row")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Port 700 (Street12-NX v0.91.0, 2026-11-28, GPL-3.0): the console's shared fonts can be left alone. An emulator without the
 // system archives (Ryujinx with keys and no firmware) throws at the first pl request and the run ends; with this off the menu
 // uses its own font only (System falls back to Roboto, no merged glyphs). On: as before.
@@ -164,15 +186,15 @@ int RowOfXLanguage(uint32_t x) {
 
 // The Switch button names the file writes, as the menu shows them.
 std::string ButtonName(const std::string& raw) {
-  if (raw == "PLUS") return "+";
-  if (raw == "MINUS") return "-";
-  if (raw == "LSTICK") return Tr(C_LSTICK);
-  if (raw == "RSTICK") return Tr(C_RSTICK);
-  if (raw == "UP") return Tr(C_DPAD_UP);
-  if (raw == "DOWN") return Tr(C_DPAD_DOWN);
-  if (raw == "LEFT") return Tr(C_DPAD_LEFT);
-  if (raw == "RIGHT") return Tr(C_DPAD_RIGHT);
-  if (raw == "NONE") return Tr(C_NONE);
+  static constexpr struct {
+    char raw[8], shown[4];
+    int id;  // the table's, where 'shown' is empty
+  } kNames[] = {{"PLUS", "+", 0},         {"MINUS", "-", 0},         {"LSTICK", "", C_LSTICK}, {"RSTICK", "", C_RSTICK},
+                {"UP", "", C_DPAD_UP},    {"DOWN", "", C_DPAD_DOWN}, {"LEFT", "", C_DPAD_LEFT}, {"RIGHT", "", C_DPAD_RIGHT},
+                {"NONE", "", C_NONE}};
+  for (const auto& n : kNames)
+    if (raw == n.raw)
+      return n.shown[0] ? n.shown : Tr(n.id);
   return raw;
 }
 
@@ -282,12 +304,15 @@ bool IsTableLine(const std::string& line, std::string* name) {
 
 // Each key set (its line replaced, or added at the end of its part) or removed; the rest of the file as it was. A map key
 // (input_p1_a) goes in its table ([input_p1] a = ...) when the file has that table, as the shipped files did.
-bool UpdateConfigFile(const std::filesystem::path& path, const std::vector<FileEdit>& edits) {
+[[gnu::cold]] bool UpdateConfigFile(const std::filesystem::path& path, const std::vector<FileEdit>& edits) {
   std::string text;
   {
     std::ifstream in(path, std::ios::binary);
     if (in)
       text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    std::error_code ec;
+    if ((!in || in.bad()) && std::filesystem::exists(path, ec))
+      return false;  // port 1574: there, but not readable now: writing the edits alone would lose every other key
   }
   const bool crlf = text.find("\r\n") != std::string::npos;
   std::vector<std::string> lines;
@@ -363,20 +388,9 @@ bool UpdateConfigFile(const std::filesystem::path& path, const std::vector<FileE
     out += l;
     out += crlf ? "\r\n" : "\n";
   }
-  std::filesystem::path temporary = path;
-  temporary += ".tmp";
-  {
-    std::ofstream o(temporary, std::ios::binary | std::ios::trunc);
-    if (!o)
-      return false;
-    o.write(out.data(), std::streamsize(out.size()));
-    if (!o.good())
-      return false;
-  }
-  std::error_code ec;
-  std::filesystem::remove(path, ec);  // the Switch's file system renames onto no existing file
-  std::filesystem::rename(temporary, path, ec);
-  return !ec;
+  // Port 1574 (2026-12-27): by way of the achievements' writer (port 1297). Here a full card was not noticed when the file closed, and
+  // the player's file was deleted before the new one had its name: either could cost every setting.
+  return rex::system::WriteTextFileByTmp(path, out, "[game menu] settings");
 }
 
 // ---- The settings ---------------------------------------------------------------------------------------------------
@@ -384,12 +398,50 @@ bool UpdateConfigFile(const std::filesystem::path& path, const std::vector<FileE
 using Setting = GameMenuDialog::Setting;
 using Choice = GameMenuDialog::Choice;
 
-Choice C(std::string label, std::string raw, std::string toml) { return {std::move(label), std::move(raw), std::move(toml)}; }
-Choice Q(std::string label, std::string raw) {  // a string key: quoted in the file
-  std::string toml = "\"" + raw + "\"";
-  return {std::move(label), std::move(raw), std::move(toml)};
+// Port 1449 (host code round, 2026-12-27): a choice as the source writes it is three pointers, and one function makes the row's strings
+// of them. Each was three std::strings built, copied and destroyed at its own place: 33 KB in MakeSettings alone.
+struct ChoiceText {
+  const char *label, *raw, *toml;  // toml null: 'raw' in quotes
+};
+constexpr ChoiceText C(const char* label, const char* raw, const char* toml) { return {label, raw, toml}; }
+constexpr ChoiceText Q(const char* label, const char* raw) { return {label, raw, nullptr}; }  // a string key: quoted in the file
+// A choice with a made text (a number).
+[[gnu::noinline]] Choice Made(const std::string& label, const std::string& raw, bool quoted) {
+  return {label, raw, quoted ? "\"" + raw + "\"" : raw};
 }
-std::vector<Choice> OnOff() { return {C("On", "true", "true"), C("Off", "false", "false")}; }
+Choice Made(const ChoiceText& c) {
+  Choice made = Made(c.label, c.raw, !c.toml);
+  if (c.toml)
+    made.toml = c.toml;
+  return made;
+}
+// A row's choices: the source's, or a list made before (taken).
+struct RowChoices {
+  const ChoiceText* text = nullptr;
+  size_t count = 0;
+  std::vector<Choice>* made = nullptr;
+  RowChoices(std::initializer_list<ChoiceText> list) : text(list.begin()), count(list.size()) {}
+  template <size_t N>
+  RowChoices(const std::array<ChoiceText, N>& list) : text(list.data()), count(N) {}
+  RowChoices(std::vector<Choice>&& list) : made(&list) {}
+};
+[[gnu::noinline]] Setting& PutRow(std::vector<Setting>& s, const std::string& label, const std::string& key,
+                                  const RowChoices& choices, int def, const std::string& help, bool restart = false,
+                                  bool always_in_file = false) {
+  Setting& x = s.emplace_back();
+  x.label = label;
+  x.key = key;
+  x.restart = restart;
+  if (choices.made)
+    x.choices = std::move(*choices.made);
+  else
+    for (size_t i = 0; i < choices.count; ++i)
+      x.choices.push_back(Made(choices.text[i]));
+  x.default_choice = def;
+  x.help = help;
+  x.always_in_file = always_in_file;
+  return x;
+}
 
 // Port 540 (pgr3-nx's menu rows, 12 languages): the mode in a split row's label, and the right-stick throttle row.
 struct ModeText {
@@ -399,6 +451,22 @@ inline const ModeText kModeText[blur::kMenuLanguages] = {
     {"handheld", "TV"},          {"portable", "TV"},        {"Handheld", "TV"},        {"portatile", "TV"},
     {"portátil", "TV"},          {"przenośny", "TV"},       {"портативный", "ТВ"},     {"portátil", "TV"},
     {"携帯モード", "TVモード"}, {"휴대 모드", "TV 모드"}, {"掌机模式", "电视模式"}, {"掌機模式", "TV模式"},
+};
+
+// Port 1974 (the user, 2026-12-28: "can you add an option for 8xMSAA please"): after the MSAA row's help, in the menu's languages.
+inline const char *const kMsaa8Help[blur::kMenuLanguages] = {
+    " 8x: smoother than the original console, the heaviest for the GPU.",
+    " 8x : plus lisse que la console d'origine, le plus lourd pour le GPU.",
+    " 8x: glatter als auf der Originalkonsole, am schwersten für die GPU.",
+    " 8x: più liscio della console originale, il più pesante per la GPU.",
+    " 8x: más suave que la consola original, lo más pesado para la GPU.",
+    " 8x: gładziej niż na oryginalnej konsoli, najbardziej obciąża GPU.",
+    " 8x: глаже, чем на исходной консоли, самая большая нагрузка на GPU.",
+    " 8x: mais suave que o console original, o mais pesado para a GPU.",
+    " 8x：元のゲーム機より滑らかですが、GPUの負荷が最も高くなります。",
+    " 8x: 원래 콘솔보다 부드럽지만 GPU 부담이 가장 큽니다.",
+    " 8x：比原主机更平滑，对 GPU 的负担最大。",
+    " 8x：比原主機更平滑，對 GPU 的負擔最大。",
 };
 
 struct ThrottleText {
@@ -438,58 +506,167 @@ inline const ThrottleText kThrottleText[blur::kMenuLanguages] = {
     {"右搖桿油門", "向右推右搖桿加速：推到底為全油門，推一半為一半油門。右搖桿不再控制鏡頭；ZR 仍為全油門。"},
 };
 
-// A row as two, one per console mode (the keys msaa_level_handheld / _docked): each
+// Port 2006 (renut_lsfg_mode 4): the choice, and what is said of it after the row's help.
+struct LsfgDynamicText {
+  const char *label, *help;
+};
+inline const LsfgDynamicText kLsfgDynamicText[blur::kMenuLanguages] = {
+    {"Dynamic", " Dynamic: the game at 30 at most, and as many pictures between as fill 60, also when it runs slower."},
+    {"Dynamique", " Dynamique : le jeu à 30 au plus, et autant d'images entre elles qu'il en faut pour 60, même s'il est plus lent."},
+    {"Dynamisch", " Dynamisch: das Spiel mit höchstens 30, dazwischen so viele Bilder, dass es 60 werden, auch wenn es langsamer läuft."},
+    {"Dinamica", " Dinamica: il gioco a 30 al massimo e tanti fotogrammi in mezzo quanti ne servono per arrivare a 60, anche se rallenta."},
+    {"Dinámico", " Dinámico: el juego a 30 como máximo y tantos fotogramas entre ellos como hagan falta para 60, aunque vaya más lento."},
+    {"Dynamiczne", " Dynamiczne: gra najwyżej 30, a między klatkami tyle obrazów, by było 60, także gdy gra zwalnia."},
+    {"Динамично", " Динамично: игра не быстрее 30, а между кадрами столько сгенерированных, чтобы вышло 60, даже если игра медленнее."},
+    {"Dinâmico", " Dinâmico: o jogo a 30 no máximo e tantos fotogramas entre eles quantos cheguem a 60, mesmo quando abranda."},
+    {"ダイナミック", " ダイナミック：ゲームは最大30。遅くなっても、画面が60になるだけの生成フレームを間に入れます。"},
+    {"동적", " 동적: 게임은 최대 30이며, 더 느려져도 화면이 60이 되도록 사이에 생성 프레임을 넣습니다."},
+    {"动态", " 动态：游戏最高 30 帧，即使更慢，也会在其间插入足够的生成帧使屏幕达到 60。"},
+    {"動態", " 動態：遊戲最高 30 幀，即使更慢，也會在其間插入足夠的生成幀使螢幕達到 60。"},
+};
+
+// The user (2026-12-17): "Give an option in the in-game menu to edit the LFSG flow scale, and the resolution of the
+// generated frame for both handheld and docked invidually spereately": the three rows' text (renut_lsfg_flow,
+// renut_lsfg_height_handheld / _docked), in the menu's twelve languages.
+struct LsfgRowsText {
+  const char *flow, *flow_help, *full, *half, *quarter, *size, *size_help;
+};
+inline const LsfgRowsText kLsfgRowsText[blur::kMenuLanguages] = {
+    {"LSFG motion detail",
+     "How finely frame generation follows motion (its flow scale). Quarter: the lightest, the default. Half and Full "
+     "follow small and fast things better and cost more GPU work.",
+     "Full", "Half", "Quarter", "LSFG frame size",
+     "The size frame generation works at in this console mode. Smaller is less GPU work and a softer generated frame "
+     "(it is scaled up to the screen); the real frames are not changed. Never above the screen's own size."},
+    {"Détail du mouvement LSFG",
+     "Finesse avec laquelle la génération d'images suit le mouvement (son échelle de flux). Quart : le plus léger, par "
+     "défaut. Moitié et Complet suivent mieux les objets petits ou rapides et demandent plus de travail au GPU.",
+     "Complet", "Moitié", "Quart", "Taille d'image LSFG",
+     "Taille à laquelle la génération d'images travaille dans ce mode de la console. Plus petit : moins de travail pour "
+     "le GPU et une image générée plus douce (elle est agrandie à l'écran) ; les images réelles ne changent pas. Jamais "
+     "au-dessus de la taille de l'écran."},
+    {"LSFG-Bewegungsdetail",
+     "Wie fein die Zwischenbildberechnung Bewegung verfolgt (ihre Fluss-Skalierung). Viertel: am leichtesten, die "
+     "Voreinstellung. Halb und Voll folgen kleinen und schnellen Objekten besser und kosten mehr GPU-Arbeit.",
+     "Voll", "Halb", "Viertel", "LSFG-Bildgröße",
+     "Die Größe, mit der die Zwischenbildberechnung in diesem Konsolenmodus arbeitet. Kleiner bedeutet weniger "
+     "GPU-Arbeit und ein weicheres erzeugtes Bild (es wird auf den Bildschirm hochskaliert); die echten Bilder bleiben "
+     "unverändert. Nie größer als der Bildschirm."},
+    {"Dettaglio del movimento LSFG",
+     "Con quale finezza la generazione di fotogrammi segue il movimento (la sua scala di flusso). Un quarto: la più "
+     "leggera, predefinita. Metà e Completa seguono meglio gli oggetti piccoli e veloci e richiedono più lavoro alla "
+     "GPU.",
+     "Completa", "Metà", "Un quarto", "Dimensione fotogramma LSFG",
+     "La dimensione a cui lavora la generazione di fotogrammi in questa modalità della console. Più piccola: meno lavoro "
+     "per la GPU e un fotogramma generato più morbido (viene ingrandito allo schermo); i fotogrammi reali non cambiano. "
+     "Mai oltre la dimensione dello schermo."},
+    {"Detalle de movimiento LSFG",
+     "Con qué finura la generación de fotogramas sigue el movimiento (su escala de flujo). Un cuarto: la más ligera, por "
+     "defecto. Mitad y Completa siguen mejor los objetos pequeños y rápidos y exigen más trabajo a la GPU.",
+     "Completa", "Mitad", "Un cuarto", "Tamaño de fotograma LSFG",
+     "El tamaño al que trabaja la generación de fotogramas en este modo de la consola. Más pequeño: menos trabajo para "
+     "la GPU y un fotograma generado más suave (se amplía a la pantalla); los fotogramas reales no cambian. Nunca por "
+     "encima del tamaño de la pantalla."},
+    {"Szczegółowość ruchu LSFG",
+     "Jak dokładnie generowanie klatek śledzi ruch (skala przepływu). Ćwierć: najlżejsza, domyślna. Połowa i Pełna "
+     "lepiej śledzą małe i szybkie obiekty i wymagają więcej pracy GPU.",
+     "Pełna", "Połowa", "Ćwierć", "Rozmiar klatki LSFG",
+     "Rozmiar, w jakim działa generowanie klatek w tym trybie konsoli. Mniejszy: mniej pracy GPU i bardziej miękka "
+     "wygenerowana klatka (jest skalowana do ekranu); prawdziwe klatki się nie zmieniają. Nigdy powyżej rozmiaru "
+     "ekranu."},
+    {"Детализация движения LSFG",
+     "Насколько точно генерация кадров отслеживает движение (масштаб потока). Четверть: самый лёгкий вариант, по "
+     "умолчанию. Половина и Полная лучше отслеживают мелкие и быстрые объекты и требуют больше работы GPU.",
+     "Полная", "Половина", "Четверть", "Размер кадра LSFG",
+     "Размер, в котором работает генерация кадров в этом режиме консоли. Меньше — меньше работы GPU и более мягкий "
+     "сгенерированный кадр (он растягивается до экрана); настоящие кадры не меняются. Не больше размера экрана."},
+    {"Detalhe de movimento LSFG",
+     "Com que finura a geração de fotogramas segue o movimento (a sua escala de fluxo). Um quarto: a mais leve, "
+     "predefinida. Metade e Completa seguem melhor os objetos pequenos e rápidos e exigem mais trabalho da GPU.",
+     "Completa", "Metade", "Um quarto", "Tamanho do fotograma LSFG",
+     "O tamanho a que a geração de fotogramas trabalha neste modo da consola. Mais pequeno: menos trabalho da GPU e um "
+     "fotograma gerado mais suave (é ampliado para o ecrã); os fotogramas reais não mudam. Nunca acima do tamanho do "
+     "ecrã."},
+    {"LSFG 動きの細かさ",
+     "フレーム生成が動きを追う細かさ（フロースケール）です。1/4：最も軽く、初期設定です。1/2 とフルは小さく速い物をよりよく追いますが、GPUの負荷が増えます。",
+     "フル", "1/2", "1/4", "LSFG フレームサイズ",
+     "この本体モードでフレーム生成が動作するサイズです。小さいほどGPUの負荷が減り、生成フレームはやわらかくなります（画面サイズに拡大されます）。実際のフレームは変わりません。画面のサイズを超えることはありません。"},
+    {"LSFG 움직임 세밀도",
+     "프레임 생성이 움직임을 얼마나 세밀하게 따라가는지(플로 스케일)입니다. 1/4: 가장 가볍고 기본값입니다. 1/2과 전체는 작고 빠른 물체를 더 잘 따라가지만 GPU "
+     "작업이 늘어납니다.",
+     "전체", "1/2", "1/4", "LSFG 프레임 크기",
+     "이 본체 모드에서 프레임 생성이 작동하는 크기입니다. 작을수록 GPU 작업이 줄고 생성된 프레임이 더 부드러워집니다(화면 크기로 확대됨). 실제 프레임은 바뀌지 "
+     "않습니다. 화면 크기를 넘지 않습니다."},
+    {"LSFG 运动细节",
+     "帧生成跟踪运动的精细程度（其光流比例）。四分之一：最轻，默认。二分之一和完整能更好地跟踪小而快的物体，但需要更多 GPU 工作。",
+     "完整", "二分之一", "四分之一", "LSFG 帧尺寸",
+     "在此主机模式下帧生成工作的尺寸。越小 GPU 工作越少，生成的帧越柔和（会放大到屏幕）；真实帧不变。不会超过屏幕本身的尺寸。"},
+    {"LSFG 動態細節",
+     "畫格生成追蹤動態的精細程度（其光流比例）。四分之一：最輕，預設。二分之一和完整能更好地追蹤小而快的物體，但需要更多 GPU 工作。",
+     "完整", "二分之一", "四分之一", "LSFG 畫格尺寸",
+     "在此主機模式下畫格生成運作的尺寸。越小 GPU 工作越少，生成的畫格越柔和（會放大到螢幕）；真實畫格不變。不會超過螢幕本身的尺寸。"},
+};
+
+// Asks LSFG to make its shader cache if it has none (lsfg_present.cpp's PrepareOnConsole; not built: nothing).
+void LsfgPrepare(bool asked) {
+  if (const auto prepare = renut::gpu::lsfg_status::g_prepare.load(std::memory_order_acquire))
+    prepare(asked);
+}
+
+// A row as two, one per console mode (the keys msaa_level_handheld / _docked, banjo_renut_smaa_handheld / _docked): each
 // its own value, both with the single row's default (the per-mode keys' defaults are the single keys'). Only when the
 // per-mode keys rule (banjo_renut_tuning.cpp: not for a config that sets only the single key, where the single row
 // stays and its writes are the ones read) and both keys exist in this build.
-void SplitRow(std::vector<Setting>& s, const std::string& key, bool per_mode, const ModeText& mode) {
+[[gnu::cold]] void SplitRow(std::vector<Setting>& s, const std::string& key, bool per_mode, const ModeText& mode) {
   if (!per_mode || !rex::cvar::GetFlagInfo(key + "_handheld") || !rex::cvar::GetFlagInfo(key + "_docked"))
     return;
   for (size_t i = 0; i < s.size(); ++i) {
     if (s[i].key != key)
       continue;
-    Setting h = s[i], d = s[i];
-    h.key = key + "_handheld";
-    d.key = key + "_docked";
-    h.label = s[i].label + " (" + mode.handheld + ")";
-    d.label = s[i].label + " (" + mode.docked + ")";
-    s[i] = std::move(h);
-    s.insert(s.begin() + long(i) + 1, std::move(d));
+    s.insert(s.begin() + long(i), Setting(s[i]));
+    for (const bool docked : {false, true}) {
+      Setting& x = s[i + docked];
+      x.key += docked ? "_docked" : "_handheld";
+      ((x.label += " (") += docked ? mode.docked : mode.handheld) += ")";
+    }
     return;
   }
 }
 
-std::vector<Setting> MakeSettings(const std::string& file) {
+[[gnu::cold]] std::vector<Setting> MakeSettings(const std::string& file) {
   std::vector<Setting> s;
-  auto add = [&](int label, std::string key, bool restart, std::vector<Choice> choices, int def, std::string help,
+  auto add = [&](int label, const char* key, bool restart, const RowChoices& choices, int def, const std::string& help,
                  bool always_in_file = true) {
     // renut-ultimate (2026-11-19, port 189; sasrt-nx's): no row for a key this build does not define (Katamari's
     // frame_cap in a port that took app/src/katamari_keys.cpp out; four_core_mode and the Joy-Con keys off the Switch),
     // so a port needs no edit here. The file keeps any such line as it is.
     if (!rex::cvar::GetFlagInfo(key))
       return;
-    Setting x;
-    x.label = Tr(label);
-    x.key = std::move(key);
-    x.restart = restart;
-    x.choices = std::move(choices);
-    x.default_choice = def;
-    x.help = std::move(help);
-    x.always_in_file = always_in_file;
-    s.push_back(std::move(x));
+    PutRow(s, Tr(label), key, choices, def, help, restart, always_in_file);
   };
-  auto on_off = [] { return std::vector<Choice>{C(Tr(C_ON), "true", "true"), C(Tr(C_OFF), "false", "false")}; };
+  const std::array on_off_list{C(Tr(C_ON), "true", "true"), C(Tr(C_OFF), "false", "false")};
+  auto on_off = [&]() -> const auto& { return on_off_list; };
   // The languages by their own names (the file's value in English).
-  std::vector<Choice> languages = {Q(Tr(C_SYSTEM), "System")};
+  std::array<ChoiceText, kMenuLanguages + 1> languages{Q(Tr(C_SYSTEM), "System")};
   for (int i = 0; i < kMenuLanguages; ++i)
-    languages.push_back(Q(kMenuLanguageNames[i], kMenuLanguageKeys[i]));
+    languages[size_t(i) + 1] = Q(kMenuLanguageNames[i], kMenuLanguageKeys[i]);
   add(T_LANGUAGE, "language", true, languages, 0, Tr(H_LANGUAGE));
   // pgr3-nx (2026-12-01): "Game" first, the default: the game's own presentation interval (katamari_keys.cpp).
-  add(T_FRAMERATE, "frame_cap", false,
-      {Q("Game", "Game"), Q("30 fps", "30"), Q("60 fps", "60"), Q(Tr(C_OFF), "Off")}, 0, Tr(H_FRAMERATE));
+  // pgr4-nx (2026-12-11, the user: "make sure you can change the frame cap in increments of 5 from 30 to 60 please in
+  // the user menu"): 30 to 60 in steps of 5 (katamari_keys.cpp's limiter paces any rate).
+  {
+    std::vector<Choice> caps{Made(Q("Game", "Game"))};
+    for (int fps = 30; fps <= 60; fps += 5)
+      caps.push_back(Made(std::to_string(fps) + " fps", std::to_string(fps), true));
+    caps.push_back(Made(Q(Tr(C_OFF), "Off")));
+    add(T_FRAMERATE, "frame_cap", false, std::move(caps), 0, Tr(H_FRAMERATE));
+  }
   add(T_HANDHELD, "banjo_renut_render_height_handheld", false,
       {C("960x540", "540", "540"), C("1024x576", "576", "576"), C("1088x612", "612", "612"),
-       C("1152x648", "648", "648"), C("1216x684", "684", "684"), C("1280x720", "720", "720")},
+       C("1152x648", "648", "648"), C("1216x684", "684", "684"), C("1280x720", "720", "720"),
+       // Port 1981 (the user, 2026-12-28: "doesn't just setting render resolution to 1080p do supersampling anyway? in handheld at least"):
+       // above the console's own 720 lines the picture is made smaller for the screen.
+       C("1600x900 (SSAA)", "900", "900"), C("1920x1080 (SSAA)", "1080", "1080")},
       5, Tr(H_HANDHELD));
   // rr6-nx (2026-11-22, the user: "a separate toggle for handheld and docked dynamic resolution"): each mode's switch
   // under its fixed resolution; the help says its range (banjo_renut_dynamic_*_low / _high, as set).
@@ -509,10 +686,107 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   {
     std::vector<Choice> steps;
     for (int b = -5; b <= 3; ++b)
-      steps.push_back(C(b > 0 ? "+" + std::to_string(b) : std::to_string(b), std::to_string(b), std::to_string(b)));
+      steps.push_back(Made((b > 0 ? "+" : "") + std::to_string(b), std::to_string(b), false));
     add(T_BRIGHTNESS, "ssasr_brightness", false, std::move(steps), 5, Tr(H_BRIGHTNESS));  // 0
   }
   add(T_RUMBLE, "input_rumble", false, on_off(), 0, Tr(H_RUMBLE), /*always_in_file=*/false);
+  // Port 1570 (the user, 2026-12-27): how strong, live, with a short buzz (Apply); in the file only when changed.
+  if (rex::cvar::GetFlagInfo(kRumbleStrengthKey)) {
+    const RumbleText& rt = kRumbleText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
+    std::vector<Choice> strengths;
+    for (int i = 0; i < kRumbleChoices; ++i)
+      strengths.push_back(Made(std::to_string(i * kRumbleStep) + " %", std::to_string(i * kRumbleStep), false));
+    PutRow(s, rt.label, kRumbleStrengthKey, std::move(strengths), kRumbleChoices - 1, rt.help).no_wrap = true;
+  }
+  // pgr4-nx (2026-12-11, the user: "instead of SMAA handheld/docked it will say Handheld anti-aliasing with No SMAA or
+  // FXAA as an option", "also in the ingame config let users choose between a Bilinear upscale like we have now or
+  // FSR1"): each console mode's anti-aliasing (renut_aa_handheld / _docked: Off, SMAA, or FXAA, the cheaper one), and the
+  // upscale of an internal resolution below the display's (banjo_renut_upscale_filter: bilinear 0, FSR 1 2; the user:
+  // "In the menu give option for FSR Full which is current implementation and FSR Lite which will lack RCAS": FSR Lite
+  // 5, EASU alone). SMAA by
+  // default (the base's banjo_renut_smaa); a build without the keys keeps the SMAA row.
+  if (rex::cvar::GetFlagInfo("renut_aa_handheld") && rex::cvar::GetFlagInfo("renut_aa_docked")) {
+    // Port 1866 (the user, 2026-12-28): TAA too, and what adjusts it: live, in the file only when changed.
+    const bool taa = rex::cvar::GetFlagInfo("renut_taa_frames") != nullptr;
+    const bool cmaa2 = rex::cvar::GetFlagInfo("renut_cmaa2") != nullptr;  // port 2060
+    const auto aa = [&] {
+      std::vector<Choice> c{Made(Q(Tr(C_OFF), "Off")), Made(Q("SMAA", "SMAA")), Made(Q("FXAA", "FXAA"))};
+      if (cmaa2)
+        c.push_back(Made(Q("CMAA2", "CMAA2")));
+      if (taa)
+        c.push_back(Made(Q("TAA", "TAA")));
+      return c;
+    };
+    const TaaText& tt = kTaaText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
+    const char* const cmaa2_text = kCmaa2Text[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
+    add(T_AA_HANDHELD, "renut_aa_handheld", false, aa(), 1, std::string(Tr(H_AA_HANDHELD)) + (cmaa2 ? cmaa2_text : "") + (taa ? tt.choice : ""));
+    add(T_AA_DOCKED, "renut_aa_docked", false, aa(), 1, std::string(Tr(H_AA_DOCKED)) + (cmaa2 ? cmaa2_text : "") + (taa ? tt.choice : ""));
+    if (taa) {
+      std::vector<Choice> frames;
+      for (int n : {2, 4, 6, 8, 12, 16, 24, 32})
+        frames.push_back(Made(std::to_string(n), std::to_string(n), false));
+      PutRow(s, tt.frames, "renut_taa_frames", std::move(frames), 3, tt.frames_help).no_wrap = true;
+      const auto per_cent = [&](const char* label, const char* key, int def, const char* help) {
+        std::vector<Choice> steps;
+        for (int p = 0; p <= 100; p += 10)
+          steps.push_back(Made(std::to_string(p) + " %", std::to_string(p), false));
+        PutRow(s, label, key, std::move(steps), def / 10, help).no_wrap = true;
+      };
+      per_cent(tt.motion, "renut_taa_motion", 80, tt.motion_help);
+      per_cent(tt.ghosts, "renut_taa_ghost_removal", 70, tt.ghosts_help);
+      per_cent(tt.flicker, "renut_taa_flicker", 50, tt.flicker_help);
+      per_cent(tt.sharpness, "renut_taa_sharpness", 40, tt.sharpness_help);
+      per_cent(tt.shift, "renut_taa_jitter", 100, tt.shift_help);
+      PutRow(s, tt.objects, "renut_taa_objects", on_off(), 0, tt.objects_help);
+    }
+    add(T_UPSCALE, "banjo_renut_upscale_filter", false,
+        {C("Nearest", "3", "3"), C("Bilinear", "0", "0"), C("FSR Full", "2", "2"), C("FSR Lite", "5", "5"),
+         C("MAKO", "6", "6"),       // the user (2026-12-18): MAKO Scaler
+         C("FSR 3.1", "7", "7")}, 1,  // port 1343
+        Tr(H_UPSCALE));
+    // The user (2026-12-18, "add an option to change mako sharpness in the config"; "it doesn't need to be conditional"):
+    // renut_mako_sharpness, 0.0 to 1.0 in tenths (MAKO's 0.8 by default), live; in the file only when changed.
+    {
+      std::vector<Choice> sharp;
+      for (int t = 0; t <= 10; ++t) {
+        const std::string v = t == 10 ? "1.0" : "0." + std::to_string(t);
+        sharp.push_back(Made(v, v, false));
+      }
+      add(T_MAKO_SHARP, "renut_mako_sharpness", false, std::move(sharp), 8, Tr(H_MAKO_SHARP), false);
+    }
+  } else {
+    add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
+  }
+  // pgr4-nx (2026-12-11, the user: "please add this" (blacklight_reswitch's LSFG), "this will be another option in the
+  // user menu through button combination"): frame generation (renut_engine/gpu/backend/lsfg_present.cpp; off by
+  // default) and its network, both at once; a build without them keeps no rows.
+  if (rex::cvar::GetFlagInfo("renut_lsfg_mode") && rex::cvar::GetFlagInfo("renut_lsfg_performance")) {
+    const LsfgDynamicText& dt = kLsfgDynamicText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];  // port 2006
+    add(T_LSFG, "renut_lsfg_mode", false,
+        {C("30 x2", "1", "1"), C("25 x2", "2", "2"), C("20 x2", "3", "3"), C(dt.label, "4", "4"), C(Tr(C_OFF), "0", "0")}, 4,
+        std::string(Tr(H_LSFG)) + dt.help);
+    add(T_LSFGQ, "renut_lsfg_performance", false,
+        {C(Tr(C_LSFG_PERF), "true", "true"), C(Tr(C_LSFG_QUAL), "false", "false")}, 0, Tr(H_LSFGQ));
+    // The user (2026-12-17): the flow scale, and the generated frame's size for each console mode on its own
+    // (kLsfgRowsText). The defaults are the keys' (quarter; the size renut_lsfg_max_height gives, 1280x720), and a
+    // row at its default writes no line, so a file that never had these keys keeps none until a player picks
+    // another value. All three are taken when the menu closes (frame generation pauses while it is open, and makes
+    // its generator anew for what it finds). Rows only where the build has the keys.
+    const int lang = g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0;
+    const LsfgRowsText& lt = kLsfgRowsText[lang];
+    const ModeText& mode = kModeText[lang];
+    const auto row = [&](const std::string& label, const char* key, const RowChoices& choices, int def, const char* help) {
+      if (rex::cvar::GetFlagInfo(key))
+        PutRow(s, label, key, choices, def, help);  // (not in the file at its default)
+    };
+    row(lt.flow, "renut_lsfg_flow", {C(lt.full, "1", "1"), C(lt.half, "2", "2"), C(lt.quarter, "4", "4")}, 2, lt.flow_help);
+    row(std::string(lt.size) + " (" + mode.handheld + ")", "renut_lsfg_height_handheld",
+        {C("640x360", "360", "360"), C("960x540", "540", "540"), C("1280x720", "720", "720")}, 2, lt.size_help);
+    row(std::string(lt.size) + " (" + mode.docked + ")", "renut_lsfg_height_docked",
+        {C("640x360", "360", "360"), C("960x540", "540", "540"), C("1280x720", "720", "720"),
+         C("1920x1080", "1080", "1080")},
+        2, lt.size_help);
+  }
   // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and
   // built-in settings), so the menu's reset gives 4x there; the base's default stays off (port 118).
 #if defined(KATAMARI_BUILTIN_CONFIG)
@@ -520,9 +794,9 @@ std::vector<Setting> MakeSettings(const std::string& file) {
 #else
   constexpr int kMsaaDefault = 0;
 #endif
-  add(T_MSAA, "msaa_level", false, {C(Tr(C_OFF), "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, kMsaaDefault,
-      Tr(H_MSAA));
-  // Port 540 (pgr3-nx): MSAA per console mode, when the per-mode keys rule (else the rows above stay as they
+  add(T_MSAA, "msaa_level", false, {C(Tr(C_OFF), "1", "1"), C("2x", "2", "2"), C("4x", "4", "4"), C("8x", "8", "8")}, kMsaaDefault,
+      std::string(Tr(H_MSAA)) + kMsaa8Help[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0] + (rex::cvar::GetFlagInfo("renut_taa_frames") ? kTaaText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0].msaa : ""));
+  // Port 540 (pgr3-nx): MSAA and SMAA per console mode, when the per-mode keys rule (else the rows above stay as they
   // are: they write the keys that are read).
   {
     const ModeText& mode = kModeText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
@@ -538,14 +812,7 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   // the key is defined (the Switch's input driver).
   if (rex::cvar::GetFlagInfo("input_right_stick_throttle")) {
     const ThrottleText& tt = kThrottleText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
-    Setting x;
-    x.label = tt.label;
-    x.key = "input_right_stick_throttle";
-    x.help = tt.help;
-    x.choices = {C(Tr(C_OFF), "false", "false"), C(Tr(C_ON), "true", "true")};
-    x.default_choice = 0;
-    x.always_in_file = false;
-    s.push_back(std::move(x));
+    PutRow(s, tt.label, "input_right_stick_throttle", {C(Tr(C_OFF), "false", "false"), C(Tr(C_ON), "true", "true")}, 0, tt.help);
   }
   // blur-nx (2026-11-18, the user: "add an option to the config please exposed to the user to change the button config
   // combo to open the menu"): input_menu_combo; any other set in the file shows as it is written.
@@ -559,11 +826,14 @@ std::vector<Setting> MakeSettings(const std::string& file) {
        Q(Tr(C_PURPLE), "Purple"), Q(Tr(C_PINK), "Pink"), Q(Tr(C_ORANGE), "Orange"), Q(Tr(C_WHITE), "White"),
        Q(Tr(C_RAINBOW), "Rainbow")},
       0, Tr(H_MENUCOLOR));
-  for (Setting& x : s)  // the render targets are made anew for these: once, when the menu closes
-    if (x.key == "banjo_renut_render_height_handheld" || x.key == "banjo_renut_render_height_docked" ||
-        x.key == "banjo_renut_dynamic_resolution_handheld" || x.key == "banjo_renut_dynamic_resolution_docked" ||
-        x.key == "msaa_level" || x.key == "msaa_level_handheld" || x.key == "msaa_level_docked")
-      x.apply_on_close = true;
+  // The render targets are made anew for these: at once since port 1980 (of presses close together the last), or once, when the menu closes.
+  const bool at_once = REXCVAR_GET(menu_apply_at_once);
+  for (Setting& x : s)
+    for (const char* key : {"banjo_renut_render_height_handheld", "banjo_renut_render_height_docked",
+                            "banjo_renut_dynamic_resolution_handheld", "banjo_renut_dynamic_resolution_docked",
+                            "msaa_level", "msaa_level_handheld", "msaa_level_docked"})
+      if (x.key == key)
+        (at_once ? x.heavy : x.apply_on_close) = true;
   add(T_MENUFONT, "menu_font", false,
       {Q(Tr(C_SYSTEM), "System"), Q(Tr(C_PIXEL), "Pixel"), Q("Roboto", "Roboto"), Q("Karla", "Karla"),
        Q("Cousine", "Cousine")},
@@ -572,11 +842,17 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   {
     std::vector<Choice> opacity;
     for (int p = 0; p <= 100; p += 10)
-      opacity.push_back(C(std::to_string(p) + " %", std::to_string(p), std::to_string(p)));
+      opacity.push_back(Made(std::to_string(p) + " %", std::to_string(p), false));
     add(T_MENUOPACITY, "menu_background_opacity", false, std::move(opacity), 8, Tr(H_MENUOPACITY));  // 80 %
   }
   if (g_game_rows)  // banjo-nx (2026-11-19): the game's own rows (game_menu.h)
     g_game_rows(s, g_lang, file);
+  if (const std::string hidden = REXCVAR_GET(menu_hidden_rows); !hidden.empty())  // port 1318
+    std::erase_if(s, [&](const Setting& x) { return blur::KeyListed(hidden, x.key); });
+  // Port 1866: what adjusts TAA goes with the rows that choose it (a game's hook or menu_hidden_rows can have taken them).
+  const auto of = [](const char* first) { return [first](const Setting& x) { return x.key.starts_with(first); }; };
+  if (std::none_of(s.begin(), s.end(), of("renut_aa_")))
+    std::erase_if(s, of("renut_taa_"));
   return s;
 }
 
@@ -607,31 +883,35 @@ const XboxButton kXboxButtons[] = {
 };
 constexpr const char* kResetKey = "#reset";
 
+// Port 1247: 6 -> "0.06" (the file's number, whatever the C locale), and which keys are the Sticks tab's.
+std::string Hundredths(int v) {
+  return std::to_string(v / 100) + "." + std::to_string(v / 10 % 10) + std::to_string(v % 10);
+}
+bool IsStickKey(const std::string& key) {
+  for (const char* stick : {"input_left_stick_", "input_right_stick_"})
+    for (const char* name : {"deadzone", "anti_deadzone", "outer_deadzone", "curve"})
+      if (key == std::string(stick) + name)
+        return true;
+  return false;
+}
+
 const char* XboxButtonName(const XboxButton& b) { return b.label ? b.label : Tr(b.label_id); }
 
-std::vector<Setting> MakeControls(int player) {
-  std::vector<Choice> buttons = {Q(Tr(C_DEFAULT), "")};
+void PutReset(std::vector<Setting>& s, const char* label, const std::string& help) {
+  PutRow(s, label, kResetKey, {C(Tr(R_PRESS), "", "")}, 0, help, false, true);
+}
+
+[[gnu::cold]] std::vector<Setting> MakeControls(int player) {
+  std::vector<Choice> buttons = {Made(Q(Tr(C_DEFAULT), ""))};
   for (const char* raw : {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "PLUS", "MINUS", "LSTICK", "RSTICK", "UP", "DOWN",
                           "LEFT", "RIGHT", "SL", "SR", "NONE"})
-    buttons.push_back(Q(ButtonName(raw), raw));
+    buttons.push_back(Made(ButtonName(raw), raw, true));
   std::vector<Setting> s;
   for (const XboxButton& b : kXboxButtons) {
-    Setting x;
-    x.label = std::string("Xbox ") + XboxButtonName(b);
-    x.key = "input_p" + std::to_string(player + 1) + "_" + b.suffix;
-    x.restart = false;
-    x.always_in_file = false;
-    x.choices = buttons;
-    x.default_choice = 0;
-    x.help = TrSD(H_CONTROL, XboxButtonName(b), player + 1);
-    s.push_back(std::move(x));
+    PutRow(s, std::string("Xbox ") + XboxButtonName(b), "input_p" + std::to_string(player + 1) + "_" + b.suffix,
+           std::vector<Choice>(buttons), 0, TrSD(H_CONTROL, XboxButtonName(b), player + 1));
   }
-  Setting reset;
-  reset.label = Tr(R_RESET);
-  reset.key = kResetKey;
-  reset.choices = {C(Tr(R_PRESS), "", "")};
-  reset.help = TrD(H_RESET, player + 1);
-  s.push_back(std::move(reset));
+  PutReset(s, Tr(R_RESET), TrD(H_RESET, player + 1));
   return s;
 }
 
@@ -642,13 +922,43 @@ int FindChoice(const Setting& s, const std::string& raw) {
   return -1;
 }
 
-std::string CurrentRaw(const Setting& s) {
-  if (s.key == "frame_cap") {
+[[gnu::cold]] std::string CurrentRaw(const Setting& s, std::string (*const get)(std::string_view) = rex::cvar::GetFlagByName) {
+  // Port 1247: a stick's number as its row writes it (two decimals): the key's own text may be 0.060000. Another value: as it is.
+  if (IsStickKey(s.key)) {
+    const std::string raw = get(s.key);
+    const double v = std::strtod(raw.c_str(), nullptr) * 100.0;
+    if (std::isfinite(v) && v >= 0.0 && v <= 1000.0 && std::fabs(v - std::round(v)) < 1e-4)
+      return Hundredths(int(std::lround(v)));
+    return raw;
+  }
+  if (s.key == "frame_cap" && get == rex::cvar::GetFlagByName) {
     const int fps = BlurFrameCapNow();
     return fps <= 0 ? "Off" : std::to_string(fps);
   }
-  return rex::cvar::GetFlagByName(s.key);
+  // The LSFG rows (2026-12-17): the value in force. A size key at 0 (never picked) follows renut_lsfg_max_height;
+  // the flow scale's 3 runs as 4.
+  if (s.key == "renut_lsfg_height_handheld" || s.key == "renut_lsfg_height_docked") {
+    const int lines = std::atoi(get(s.key).c_str());
+    if (lines < 360 || lines > 1080)
+      return get("renut_lsfg_max_height");
+  }
+  if (s.key == "renut_lsfg_flow" && get(s.key) == "3")
+    return "4";
+  // The user (2026-12-18): MAKO's sharpness as its row writes it (a tenth, one decimal): the key's own text may be 0.800000.
+  if (s.key == "renut_mako_sharpness") {
+    const std::string raw = get(s.key);
+    const double v = std::strtod(raw.c_str(), nullptr);
+    const long tenths = std::lround(v * 10.0);
+    if (tenths >= 0 && tenths <= 10 && std::fabs(v * 10.0 - double(tenths)) < 1e-6)
+      return tenths == 10 ? "1.0" : "0." + std::to_string(tenths);
+    return raw;  // another value: shown as it is (the row's custom text)
+  }
+  return get(s.key);
 }
+
+// Port 1951 (svr2007-nx 1.1.0, seaman-271, 2026-12-27: settings back at their defaults after a restart): the next start has this choice
+// with no line in the player's file. Not so where the port's built-in settings, or the key itself, have another value than the row's default.
+[[gnu::cold]] bool HeldWithoutLine(const Setting& s) { return s.value == FindChoice(s, CurrentRaw(s, rex::cvar::ValueWithoutConfigFile)); }
 
 const ImGuiKey kGamepadKeys[] = {
     ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceRight, ImGuiKey_GamepadFaceUp,   ImGuiKey_GamepadFaceLeft,
@@ -725,12 +1035,22 @@ std::string GameMenuCurrentRaw(const GameMenuDialog::Setting& s) { return Curren
 
 // ---- Fonts ----------------------------------------------------------------------------------------------------------
 
-void AddGameMenuFonts(ImFontAtlas* atlas) {
+#if BANJO_RENUT_RENDERER
+[[gnu::cold]] static std::vector<uint8_t> UnpackFont(const unsigned char* frame, size_t frame_size, size_t size, const char* name) {
+  const char* why = "";
+  std::vector<uint8_t> font = renut::UnpackBytes(frame, frame_size, size, nullptr, &why);  // port 1920
+  if (font.empty())
+    REXLOG_ERROR("[menu] the font {} does not unpack: {}", name, why);
+  return font;
+}
+#endif
+
+[[gnu::cold]] void AddGameMenuFonts(ImFontAtlas* atlas) {
   if (!atlas)
     return;
   // blur-nx (2026-11-18, the user: "add a couple font options as well for the UI including the debug pixelly font but
   // keep the current as default"): menu_font, baked at start (the Switch's drawer has a fixed atlas). The others are
-  // Dear ImGui's own (misc/fonts: game_menu_fonts.h, made by CMake), kept in the NRO.
+  // Dear ImGui's own (misc/fonts: game_menu_fonts_packed.h), kept in the NRO.
   // The glyphs: Latin (with Latin Extended-A), Cyrillic, punctuation and the CJK forms the texts use; every character
   // of the menu's texts in its language at start (the language key, "System" the console's) and the languages' own
   // names; Japanese and Chinese: their common characters too (the game's achievements in them).
@@ -765,20 +1085,39 @@ void AddGameMenuFonts(ImFontAtlas* atlas) {
   config.OversampleV = 1;
   const void* data = nullptr;
   int size = 0;
+  const void* rest = nullptr;  // port 1975: another font for the letters this one lacks, in front of the console's
+  int rest_size = 0;
+// Port 1920: a font of the program's own, unpacked when it is first chosen (the default is the console's) and kept, as ImGui reads it for
+// as long as the atlas lives.
+#if BANJO_RENUT_RENDERER
+#define RENUT_MENU_FONT(font)                                                                                  \
+  do {                                                                                                         \
+    static const auto& kept = *new std::vector<uint8_t>(UnpackFont(font, sizeof(font), font##_size, #font));   \
+    if (!kept.empty())                                                                                         \
+      data = kept.data(), size = int(kept.size());                                                             \
+  } while (0)
+#else
+#define RENUT_MENU_FONT(font) (data = font, size = int(sizeof(font)))
+#endif
   float sizes[4] = {22.0f, 33.0f, 18.0f, 27.0f};  // the rows' and the smaller text's, for 720 and 1080 lines
+  if (is("Pixel") || is("Karla") || is("Cousine")) {
+    // Port 1975: these are cut down: Karla has no c with a cedilla and no oe, all three no Polish and no Russian letters
+    // (tools/tests/menu_font_letters_test.py). They come from Roboto; the console's font drew them as large as capitals, a PC as question marks.
+    RENUT_MENU_FONT(kMenuFontRoboto);
+    rest = data, rest_size = size;
+  }
   if (is("Pixel")) {
     // ProggyTiny (10 px) at 2x and 3x, whole pixels (the debug overlay's font).
-    data = kMenuFontProggyTiny;
-    size = int(sizeof(kMenuFontProggyTiny));
+    RENUT_MENU_FONT(kMenuFontProggyTiny);
     config.OversampleH = 1;
     config.PixelSnapH = true;
     sizes[0] = 20.0f, sizes[1] = 30.0f, sizes[2] = 20.0f, sizes[3] = 30.0f;
   } else if (is("Roboto")) {
-    data = kMenuFontRoboto, size = int(sizeof(kMenuFontRoboto));
+    RENUT_MENU_FONT(kMenuFontRoboto);
   } else if (is("Karla")) {
-    data = kMenuFontKarla, size = int(sizeof(kMenuFontKarla));
+    RENUT_MENU_FONT(kMenuFontKarla);
   } else if (is("Cousine")) {
-    data = kMenuFontCousine, size = int(sizeof(kMenuFontCousine));
+    RENUT_MENU_FONT(kMenuFontCousine);
     sizes[0] = 20.0f, sizes[1] = 30.0f, sizes[2] = 17.0f, sizes[3] = 25.0f;
   }
 #if REX_PLATFORM_SWITCH
@@ -794,15 +1133,24 @@ void AddGameMenuFonts(ImFontAtlas* atlas) {
   }
 #endif
   if (!data) {  // no system font (the PC): Roboto
-    data = kMenuFontRoboto;
-    size = int(sizeof(kMenuFontRoboto));
+    RENUT_MENU_FONT(kMenuFontRoboto);
+    if (!data)
+      return;  // (no memory to unpack it: ImGui's current font draws the menu)
   }
+#undef RENUT_MENU_FONT
   void* bytes = const_cast<void*>(data);
   g_size_main[0] = sizes[0], g_size_main[1] = sizes[1], g_size_text[0] = sizes[2], g_size_text[1] = sizes[3];
   // The console's fonts merged in for the glyphs the chosen one lacks (Cyrillic, CJK, the languages' own names): the
   // standard (Latin, Cyrillic, Japanese), Korean, and the two Chinese ones.
   auto add = [&](float px) {
     ImFont* f = atlas->AddFontFromMemoryTTF(bytes, size, px, &config, kRanges);
+    if (rest && rest != data) {
+      ImFontConfig merge = config;
+      merge.MergeMode = true;
+      merge.PixelSnapH = false;  // (Pixel's own)
+      merge.OversampleH = 2;
+      atlas->AddFontFromMemoryTTF(const_cast<void*>(rest), rest_size, px, &merge, kRanges);
+    }
 #if REX_PLATFORM_SWITCH
     for (int type : {0 /* Standard */, 4 /* KO */, 1 /* ChineseSimplified */, 3 /* ChineseTraditional */}) {
       if (!REXCVAR_GET(menu_shared_fonts))  // port 700
@@ -891,21 +1239,26 @@ void GameMenuDialog::Open() {
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
   SetLsfgPause(kLsfgPausePortMenu, true);
+  if (rex::input::InputSystem* const input = Input())  // port 1570
+    input->SetMenuOpen(true);
   scroll_to_row_ = true;
   draws_since_open_ = 0;  // port 436
   REXLOG_INFO("game menu: open");
 }
 
 void GameMenuDialog::BeginClose() {
-  // The heavy live settings (the resolutions, MSAA) take their last choice now, once.
+  // What waits for this takes its last choice now, once; so does a heavy row's that has not been taken yet (port 1980).
   for (Setting& s : settings_)
-    if (s.apply_on_close && s.dirty)
+    if ((s.apply_on_close || (s.heavy && heavy_.waiting())) && s.dirty)
       Apply(s);
+  heavy_.Forget();
   Save();
   g_game_main_tab.waiting_row.clear();
   g_game_extra_tab.waiting_row.clear();
   state_ = State::kClosing;
   SetLsfgPause(kLsfgPausePortMenu, false);
+  if (rex::input::InputSystem* const input = Input())  // port 1570: a test buzz ends
+    input->SetMenuOpen(false);
   REXLOG_INFO("game menu: closed");
 }
 
@@ -920,7 +1273,7 @@ int GameMenuDialog::UiLanguage() const {
   return RowOfXLanguage(lang);
 }
 
-void GameMenuDialog::Relabel() {
+[[gnu::cold]] void GameMenuDialog::Relabel() {
   auto copy = [](std::vector<Setting>& to, const std::vector<Setting>& from) {
     for (size_t i = 0; i < to.size() && i < from.size(); ++i) {
       to[i].label = from[i].label;
@@ -935,7 +1288,7 @@ void GameMenuDialog::Relabel() {
     copy(controls_[p], MakeControls(p));
 }
 
-void GameMenuDialog::LoadValues() {
+[[gnu::cold]] void GameMenuDialog::LoadValues() {
   if (!loaded_) {
     if (!g_game_tab)
       settings_ = MakeSettings(config_path_.filename().string());
@@ -956,7 +1309,7 @@ void GameMenuDialog::LoadValues() {
     const std::string raw = CurrentRaw(s);
     s.value = FindChoice(s, raw);
     if (s.value < 0)
-      s.custom = raw;
+      s.custom = s.key == kRumbleStrengthKey ? raw + " %" : raw;
     if (!loaded_)
       s.running = s.value;
   };
@@ -1029,11 +1382,19 @@ void GameMenuDialog::Change(Setting& s, int step) {
   const int n = int(s.choices.size());
   if (n == 0)
     return;
-  s.value = s.value < 0 ? (step > 0 ? 0 : n - 1) : (s.value + step % n + n) % n;
+  if (s.no_wrap) {  // port 1247: from a value of the file's own, its default (port 1570: the rumble's strength, the choice next to it)
+    const int own = s.key == kRumbleStrengthKey ? RumbleChoiceFrom(std::atoi(s.custom.c_str()), step) : s.default_choice;
+    const int to = s.value < 0 ? own : std::clamp(s.value + step, 0, n - 1);
+    if (to == s.value)
+      return;
+    s.value = to;
+  } else {
+    s.value = s.value < 0 ? (step > 0 ? 0 : n - 1) : (s.value + step % n + n) % n;
+  }
   if (s.action && !s.instant)
     return;
   s.dirty = true;
-  if (!s.apply_on_close)
+  if (!s.apply_on_close && (!s.heavy || heavy_.Press(ImGui::GetTime())))
     Apply(s);
 }
 
@@ -1066,13 +1427,19 @@ void GameMenuDialog::Apply(Setting& s) {
   }
   if (!rex::cvar::SetFlagByName(s.key, c.raw))
     REXLOG_WARN("game menu: {} = {} not taken", s.key, c.raw);
+  if (rex::input::InputSystem* const input = s.key == kRumbleStrengthKey ? Input() : nullptr)
+    input->TestRumble();  // port 1570: the controller in use buzzes for a moment (not with Rumble off, or at 0 %)
+  if (s.key == "renut_lsfg_mode" || s.key == "renut_lsfg_performance") {  // port 1120
+    renut::gpu::lsfg_status::SetGeneratorError({});  // of the last choice; the next generator says its own
+    LsfgPrepare(true);
+  }
 #if REX_PLATFORM_SWITCH
   if (s.key.rfind("input_p", 0) == 0)
     rex::input::nx::RebuildButtonMaps();
 #endif
 }
 
-void GameMenuDialog::Save() {
+[[gnu::cold]] void GameMenuDialog::Save() {
   std::vector<FileEdit> edits;
   auto collect = [&](Setting& s) {
     if (s.action) {
@@ -1084,7 +1451,7 @@ void GameMenuDialog::Save() {
     s.dirty = false;
     FileEdit e;
     e.key = s.key;
-    if (!s.always_in_file && s.value == s.default_choice)
+    if (!s.always_in_file && s.value == s.default_choice && HeldWithoutLine(s))
       e.remove = true;
     else
       e.toml = s.choices[size_t(s.value)].toml;
@@ -1110,6 +1477,11 @@ void GameMenuDialog::Save() {
 rex::system::AchievementManager* GameMenuDialog::Achievements() const {
   rex::Runtime* runtime = runtime_ ? runtime_() : nullptr;
   return runtime && runtime->kernel_state() ? &runtime->kernel_state()->achievements() : nullptr;
+}
+
+rex::input::InputSystem* GameMenuDialog::Input() const {
+  rex::Runtime* runtime = runtime_ ? runtime_() : nullptr;
+  return runtime ? static_cast<rex::input::InputSystem*>(runtime->input_system()) : nullptr;
 }
 
 bool GameMenuDialog::AnyButtonDown() const {
@@ -1189,6 +1561,10 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
     }
     return;
   }
+  if (heavy_.Due(ImGui::GetTime()))  // port 1980
+    for (Setting& s : settings_)
+      if (s.heavy && s.dirty)
+        Apply(s);
   if (state_ == State::kOpening && !AnyButtonDown())
     state_ = State::kOpen;  // the six buttons that opened it are up: from now on the presses are the menu's
 
@@ -1254,6 +1630,8 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
   const float footer = FooterHeight(win_w - 2.0f * pad.x);
   const float room = io.DisplaySize.y * 0.92f - 2.0f * pad.y - tabs_h - footer;
   const float list = std::max(row_height_, std::floor(room / row_height_) * row_height_);
+  if (std::exchange(list_height_, list) != list)
+    scroll_to_row_ = true;
   const float win_h = 2.0f * pad.y + tabs_h + list + footer + 2.0f;
   ImGui::SetNextWindowPos(ImVec2(std::floor((io.DisplaySize.x - win_w) * 0.5f), std::floor((io.DisplaySize.y - win_h) * 0.5f)),
                           ImGuiCond_Always);

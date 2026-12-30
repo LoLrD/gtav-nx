@@ -366,14 +366,14 @@ void CopyForTheUser(const std::string_view name, const std::filesystem::path& so
     return;  // unchanged since the last copy
   }
   if (std::filesystem::exists(actual, ec)) {
-    std::filesystem::remove_all(previous, ec);
+    rex::filesystem::RemoveTree(previous, ec);
     ec.clear();
     std::filesystem::rename(actual, previous, ec);
     if (ec) {
       // If renaming is not allowed, copy and delete: what matters is not losing the previous version.
       uint32_t n = 0;
       CopyFolder(actual, previous, n);
-      std::filesystem::remove_all(actual, ec);
+      rex::filesystem::RemoveTree(actual, ec);
       ec.clear();
     }
   }
@@ -434,6 +434,7 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
       }
     }
   }
+  if (data.content_type == XContentType::kSavedGame) device->AskPlainNamesOnly();  // port 1271
   device->Initialize();
   fs->RegisterDevice(std::move(device));
   fs->RegisterSymbolicLink(root_name_ + ":", device_path_);
@@ -568,8 +569,13 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
   // in the order registered (the DLC installer's), after any listed from folders. Only for the content with no user
   // (DLC is installed for xuid 0; the game also lists its profile's, which has none).
   if (content_type == XContentType::kMarketplaceContent && xuid == 0) {
-    auto global_lock = global_critical_region_.Acquire();
-    for (const auto& [name, file] : package_files_) {
+    // Port 1013: the names copied under the region, their header files read after it.
+    std::vector<std::pair<std::string, std::filesystem::path>> package_files;
+    {
+      auto global_lock = global_critical_region_.Acquire();
+      package_files = package_files_;
+    }
+    for (const auto& [name, file] : package_files) {
       if (std::any_of(result.begin(), result.end(),
                       [&name](const XCONTENT_AGGREGATE_DATA& e) { return e.file_name() == name; })) {
         continue;
@@ -893,7 +899,7 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
     const std::filesystem::path aside = ResolveSetAsidePath(path);
     std::error_code ec;
     if (was_rewriting && std::filesystem::exists(aside, ec)) {
-      std::filesystem::remove_all(aside, ec);
+      rex::filesystem::RemoveTree(aside, ec);
       REXSYS_INFO("[save] '{}' written again and closed: the save set aside for it is dropped", name);
     }
   }
@@ -907,50 +913,63 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
 
 X_RESULT ContentManager::GetContentThumbnail(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
                                              std::vector<uint8_t>* buffer) {
-  auto global_lock = global_critical_region_.Acquire();
+  // Port 1013: file work outside the global critical region; and a thumbnail that cannot be opened or measured is
+  // "not found" (a null FILE* was read, and a failed ftell asked for a buffer of -1 bytes).
   auto package_path = ResolvePackagePath(xuid, data);
   auto thumb_path = package_path / kThumbnailFileName;
-  if (std::filesystem::exists(thumb_path)) {
-    auto file = rex::filesystem::OpenFile(thumb_path, "rb");
-    fseek(file, 0, SEEK_END);
-    size_t file_len = ftell(file);
-    fseek(file, 0, SEEK_SET);
-    buffer->resize(file_len);
-    fread(const_cast<uint8_t*>(buffer->data()), 1, buffer->size(), file);
-    fclose(file);
-    return X_ERROR_SUCCESS;
-  } else {
+  std::lock_guard<std::mutex> disk_lock(disk_mutex_);
+  std::error_code ec;
+  if (!std::filesystem::exists(thumb_path, ec)) {
     return X_ERROR_FILE_NOT_FOUND;
   }
+  auto file = rex::filesystem::OpenFile(thumb_path, "rb");
+  if (!file) {
+    return X_ERROR_FILE_NOT_FOUND;
+  }
+  constexpr long kMostBytes = 16 * 1024 * 1024;  // a thumbnail is a PNG of at most 16 KB on the console
+  fseek(file, 0, SEEK_END);
+  const long file_len = ftell(file);
+  fseek(file, 0, SEEK_SET);
+  if (file_len < 0 || file_len > kMostBytes) {
+    fclose(file);
+    return X_ERROR_FILE_NOT_FOUND;
+  }
+  buffer->resize(size_t(file_len));
+  buffer->resize(fread(buffer->data(), 1, buffer->size(), file));
+  fclose(file);
+  return X_ERROR_SUCCESS;
 }
 
 X_RESULT ContentManager::SetContentThumbnail(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
                                              std::vector<uint8_t> buffer) {
-  auto global_lock = global_critical_region_.Acquire();
+  // Port 1013: outside the global critical region, as GetContentThumbnail; an error is an answer, not an exception.
   auto package_path = ResolvePackagePath(xuid, data);
-  std::filesystem::create_directories(package_path);
-  if (std::filesystem::exists(package_path)) {
-    auto thumb_path = package_path / kThumbnailFileName;
-    auto file = rex::filesystem::OpenFile(thumb_path, "wb");
-    fwrite(buffer.data(), 1, buffer.size(), file);
-    fclose(file);
-    return X_ERROR_SUCCESS;
-  } else {
+  std::lock_guard<std::mutex> disk_lock(disk_mutex_);
+  std::error_code ec;
+  std::filesystem::create_directories(package_path, ec);
+  if (!std::filesystem::exists(package_path, ec)) {
     return X_ERROR_FILE_NOT_FOUND;
   }
+  auto file = rex::filesystem::OpenFile(package_path / kThumbnailFileName, "wb");
+  if (!file) {
+    return X_ERROR_ACCESS_DENIED;
+  }
+  const bool written = fwrite(buffer.data(), 1, buffer.size(), file) == buffer.size();
+  return fclose(file) == 0 && written ? X_ERROR_SUCCESS : X_ERROR_ACCESS_DENIED;
 }
 
 X_RESULT ContentManager::DeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
-  auto global_lock = global_critical_region_.Acquire();
-
+  // Port 1013: the region only for the look at the open packages (IsContentOpen); a save's folder was deleted file by
+  // file with it held. An open never held it from its own check to the end, so nothing is lost.
   if (IsContentOpen(data)) {
     // TODO(Gliniak): Get real error code for this case.
     return X_ERROR_ACCESS_DENIED;
   }
 
   auto package_path = ResolvePackagePath(xuid, data);
+  std::lock_guard<std::mutex> disk_lock(disk_mutex_);
   std::error_code ec;
-  auto dir_removed = std::filesystem::remove_all(package_path, ec);
+  auto dir_removed = rex::filesystem::RemoveTree(package_path, ec);
   if (ec ||
       std::filesystem::status(package_path, ec).type() != std::filesystem::file_type::not_found) {
     return X_ERROR_ACCESS_DENIED;
@@ -993,7 +1012,7 @@ void ContentManager::PutBackInterrupted(const std::filesystem::path& package_pat
   // The game set this save aside to write it again and never closed the new one: what is in its place is that
   // unfinished write. The save before it comes back.
   const std::string what = ThatHasInside(package_path);
-  std::filesystem::remove_all(package_path, ec);
+  rex::filesystem::RemoveTree(package_path, ec);
   ec.clear();
   std::filesystem::rename(aside, package_path, ec);
   if (ec) {
@@ -1023,7 +1042,7 @@ X_RESULT ContentManager::SetAsideContent(uint64_t xuid, const XCONTENT_AGGREGATE
   const std::filesystem::path aside = ResolveSetAsidePath(path);
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) return X_ERROR_FILE_NOT_FOUND;
-  std::filesystem::remove_all(aside, ec);
+  rex::filesystem::RemoveTree(aside, ec);
   ec.clear();
   std::filesystem::create_directories(aside.parent_path(), ec);
   ec.clear();
@@ -1077,7 +1096,7 @@ X_RESULT ContentManager::UnmountAndDeleteContent(uint64_t xuid,
       ResolvePackageHeaderPath(data.file_name(), used_xuid, data.title_id, data.content_type);
 
   std::error_code ec;
-  auto dir_removed = std::filesystem::remove_all(package_path, ec);
+  auto dir_removed = rex::filesystem::RemoveTree(package_path, ec);
   if (ec ||
       std::filesystem::status(package_path, ec).type() != std::filesystem::file_type::not_found) {
     return X_ERROR_ACCESS_DENIED;
@@ -1094,10 +1113,11 @@ X_RESULT ContentManager::UnmountAndDeleteContent(uint64_t xuid,
 
 std::filesystem::path ContentManager::ResolveGameUserContentPath() {
   auto title_id = fmt::format("{:08X}", kernel_state_->title_id());
+  auto user_name = rex::to_path(kernel_state_->user_profile()->storage_name());  // port 1033
 
   // Per-game per-profile data location:
-  // content_root/title_id/profile/User
-  return root_path_ / title_id / kGameUserContentDirName / "User";
+  // content_root/title_id/profile/user_name
+  return root_path_ / title_id / kGameUserContentDirName / user_name;
 }
 
 std::unordered_map<string::string_key_case, ContentPackage*,
@@ -1137,12 +1157,14 @@ ContentPackage* ContentManager::DetachPackage(
 }
 
 bool ContentManager::IsContentOpen(const XCONTENT_AGGREGATE_DATA& data) const {
+  auto global_lock = rex::thread::global_critical_region::AcquireDirect();  // port 1013: the callers hold none
   return std::any_of(open_packages_.cbegin(), open_packages_.cend(), [&data](const auto& content) {
     return data == content.second->GetPackageContentData();
   });
 }
 
 std::filesystem::path ContentManager::GetOpenPackagePath(const std::string_view root_name) const {
+  auto global_lock = rex::thread::global_critical_region::AcquireDirect();  // port 1013: the map changes on other threads
   auto it = open_packages_.find(string::string_key_case(root_name));
   if (it == open_packages_.end()) {
     return {};

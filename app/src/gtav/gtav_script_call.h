@@ -34,7 +34,7 @@ inline uint32_t Call(PPCContext& ctx, uint8_t* base, Handler fn, std::initialize
   Store32(base, result, 0);
   ctx.r1.u32 = sp;
   ctx.r3.u64 = call;
-  fn(ctx, base);
+  rex::ppc::CallGuest(fn, ctx, base);
   const uint32_t r = Load32(base, result);
   if (vector_out)
     for (int k = 0; k < 3; ++k) vector_out[k] = Load32(base, result + 4 * k);

@@ -19,6 +19,10 @@ import glob
 import os
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guest_count  # noqa: E402  port 1221
 
 A2L = os.environ.get('A2L', 'C:/devkitPro/devkitA64/bin/aarch64-none-elf-addr2line.exe')
 NOTE = re.compile(r'^\t// ([a-z][\w.]*(?: .*)?)$')
@@ -77,6 +81,7 @@ class Guest:
                 m = LABEL.match(l)
                 if m:
                     label = int(m.group(1), 16)
+                    k = guest_count.at_label(l, func, k)  # port 1221: the jump tables in front of it
                     continue
                 m = NOTE.match(l)
                 if m:

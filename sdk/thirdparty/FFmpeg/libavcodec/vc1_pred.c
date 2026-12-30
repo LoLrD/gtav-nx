@@ -38,7 +38,7 @@ static av_always_inline int scaleforsame_x(VC1Context *v, int n /* MV */, int di
     int scaledvalue, refdist;
     int scalesame1, scalesame2;
     int scalezone1_x, zone1offset_x;
-    int table_index = dir ^ v->second_field;
+    int table_index = dir ^ VC1_SECOND_FIELD(v);
 
     if (v->s.pict_type != AV_PICTURE_TYPE_B)
         refdist = v->refdist;
@@ -71,7 +71,7 @@ static av_always_inline int scaleforsame_y(VC1Context *v, int i, int n /* MV */,
     int scaledvalue, refdist;
     int scalesame1, scalesame2;
     int scalezone1_y, zone1offset_y;
-    int table_index = dir ^ v->second_field;
+    int table_index = dir ^ VC1_SECOND_FIELD(v);
 
     if (v->s.pict_type != AV_PICTURE_TYPE_B)
         refdist = v->refdist;
@@ -168,7 +168,7 @@ static av_always_inline int scaleforsame(VC1Context *v, int i, int n /* MV */,
     int hpel = 1 - v->s.quarter_sample;
 
     n >>= hpel;
-    if (v->s.pict_type != AV_PICTURE_TYPE_B || v->second_field || !dir) {
+    if (v->s.pict_type != AV_PICTURE_TYPE_B || VC1_SECOND_FIELD(v) || !dir) {
         if (dim)
             n = scaleforsame_y(v, i, n, dir) * (1 << hpel);
         else
@@ -189,7 +189,7 @@ static av_always_inline int scaleforopp(VC1Context *v, int n /* MV */,
     int hpel = 1 - v->s.quarter_sample;
 
     n >>= hpel;
-    if (v->s.pict_type == AV_PICTURE_TYPE_B && !v->second_field && dir == 1) {
+    if (v->s.pict_type == AV_PICTURE_TYPE_B && !VC1_SECOND_FIELD(v) && dir == 1) {
         if (dim)
             n = scaleforopp_y(v, n, dir) * (1 << hpel);
         else
@@ -201,7 +201,7 @@ static av_always_inline int scaleforopp(VC1Context *v, int n /* MV */,
     else
         refdist = dir ? v->brfd : v->frfd;
     refdist = FFMIN(refdist, 3);
-    scaleopp = ff_vc1_field_mvpred_scales[dir ^ v->second_field][0][refdist];
+    scaleopp = ff_vc1_field_mvpred_scales[dir ^ VC1_SECOND_FIELD(v)][0][refdist];
 
     n = (n * scaleopp >> 8) * (1 << hpel);
     return n;
@@ -267,7 +267,7 @@ void ff_vc1_pred_mv(VC1Context *v, int n, int dmv_x, int dmv_y,
     b_valid = a_valid;
     c_valid = s->mb_x || (n == 1 || n == 3);
     if (mv1) {
-        if (v->field_mode && mixedmv_pic)
+        if (VC1_FIELD_MODE(v) && mixedmv_pic)
             off = (s->mb_x == (s->mb_width - 1)) ? -2 : 2;
         else
             off = (s->mb_x == (s->mb_width - 1)) ? -1 : 2;
@@ -290,11 +290,11 @@ void ff_vc1_pred_mv(VC1Context *v, int n, int dmv_x, int dmv_y,
         case 3:
             off = -1;
         }
-        if (v->field_mode && s->mb_width == 1)
+        if (VC1_FIELD_MODE(v) && s->mb_width == 1)
             b_valid = b_valid && c_valid;
     }
 
-    if (v->field_mode) {
+    if (VC1_FIELD_MODE(v)) {
         a_valid = a_valid && !is_intra[xy - wrap];
         b_valid = b_valid && !is_intra[xy - wrap + off];
         c_valid = c_valid && !is_intra[xy - 1];
@@ -334,7 +334,7 @@ void ff_vc1_pred_mv(VC1Context *v, int n, int dmv_x, int dmv_y,
         c_f = 0;
     }
 
-    if (v->field_mode) {
+    if (VC1_FIELD_MODE(v)) {
         if (!v->numref)
             // REFFIELD determines if the last field or the second-last field is
             // to be used as reference
@@ -399,7 +399,7 @@ void ff_vc1_pred_mv(VC1Context *v, int n, int dmv_x, int dmv_y,
     }
 
     /* Pullback MV as specified in 8.3.5.3.4 */
-    if (!v->field_mode) {
+    if (!VC1_FIELD_MODE(v)) {
         int qx, qy, X, Y;
         int MV = mv1 ? -60 : -28;
         qx = (s->mb_x << 6) + ((n == 1 || n == 3) ? 32 : 0);
@@ -412,7 +412,7 @@ void ff_vc1_pred_mv(VC1Context *v, int n, int dmv_x, int dmv_y,
         if (qy + py > Y) py = Y - qy;
     }
 
-    if (!v->field_mode || s->pict_type != AV_PICTURE_TYPE_B) {
+    if (!VC1_FIELD_MODE(v) || s->pict_type != AV_PICTURE_TYPE_B) {
         /* Calculate hybrid prediction as specified in 8.3.5.3.5 (also 10.3.5.4.3.5) */
         hybridmv_thresh = 32;
         if (a_valid && c_valid) {
@@ -446,9 +446,9 @@ void ff_vc1_pred_mv(VC1Context *v, int n, int dmv_x, int dmv_y,
         }
     }
 
-    if (v->field_mode && v->numref)
+    if (VC1_FIELD_MODE(v) && v->numref)
         r_y >>= 1;
-    if (v->field_mode && v->cur_field_type && v->ref_field_type[dir] == 0)
+    if (VC1_FIELD_MODE(v) && v->cur_field_type && v->ref_field_type[dir] == 0)
         y_bias = 1;
     /* store MV using signed modulus of MV range defined in 4.11 */
     s->mv[dir][n][0] = s->current_picture.motion_val[dir][xy + v->blocks_off][0] = ((px + dmv_x + r_x) & ((r_x << 1) - 1)) - r_x;
@@ -699,7 +699,7 @@ void ff_vc1_pred_b_mv(VC1Context *v, int dmv_x[2], int dmv_y[2],
     int r_x, r_y;
     const uint8_t *is_intra = v->mb_type[0];
 
-    av_assert0(!v->field_mode);
+    av_assert0(!VC1_FIELD_MODE(v));
 
     r_x = v->range_x;
     r_y = v->range_y;
@@ -766,7 +766,7 @@ void ff_vc1_pred_b_mv(VC1Context *v, int dmv_x[2], int dmv_y[2],
         /* Pullback MV as specified in 8.3.5.3.4 */
         {
             int qx, qy, X, Y;
-            int sh = v->profile < PROFILE_ADVANCED ? 5 : 6;
+            int sh = !VC1_ADVANCED(v) ? 5 : 6;
             int MV = 4 - (1 << sh);
             qx = (s->mb_x << sh);
             qy = (s->mb_y << sh);
@@ -836,7 +836,7 @@ void ff_vc1_pred_b_mv(VC1Context *v, int dmv_x[2], int dmv_y[2],
         /* Pullback MV as specified in 8.3.5.3.4 */
         {
             int qx, qy, X, Y;
-            int sh = v->profile < PROFILE_ADVANCED ? 5 : 6;
+            int sh = !VC1_ADVANCED(v) ? 5 : 6;
             int MV = 4 - (1 << sh);
             qx = (s->mb_x << sh);
             qy = (s->mb_y << sh);

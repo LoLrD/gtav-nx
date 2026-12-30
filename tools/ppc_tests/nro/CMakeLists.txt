@@ -29,7 +29,8 @@ target_include_directories(renut_ppc_tests PRIVATE
     "${DEVKITPRO}/portlibs/switch/include")
 # The flags of the game's generated code (app/CMakeLists.txt, the Release build without LTO): what is tested is what
 # the game runs. spdlog header-only (the tests' trap messages go nowhere: stubs.cpp).
-target_compile_definitions(renut_ppc_tests PRIVATE NDEBUG SPDLOG_FMT_EXTERNAL FMT_HEADER_ONLY)
+# REX_NX_SNAN_PASS: on in the game's build too (RENUT_SNAN_PASS).
+target_compile_definitions(renut_ppc_tests PRIVATE NDEBUG SPDLOG_FMT_EXTERNAL FMT_HEADER_ONLY REX_NX_SNAN_PASS)
 target_compile_options(renut_ppc_tests PRIVATE -O3 -mearly-ra=none -mno-outline-atomics -fipa-pta
     -ffp-contract=off -fno-strict-aliasing -w)
 target_link_directories(renut_ppc_tests PRIVATE "${DEVKITPRO}/libnx/lib")

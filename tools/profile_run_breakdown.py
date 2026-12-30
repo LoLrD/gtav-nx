@@ -33,7 +33,7 @@ hand=set(re.findall(r'(?m)^([0-9A-F]{8})\b',open(os.path.join(os.path.dirname(os
 def kind(n):
     m=re.search(r'sub_([0-9A-F]{8})',n)
     if n.startswith('banjo::hand::') or 'banjo::hand::' in n[:60] or (m and m.group(1) in hand and ('sub_' in n[:40] or 'banjo::hot::' in n[:40])): return 'hand-optimised native'
-    if 'banjo::hot::' in n[:40] or re.match(r'(__imp__)?sub_[0-9A-F]{8}$',n): return 'machine (recompiled)'
+    if 'banjo::hot::' in n[:40] or re.match(r'(__imp__)?sub_[0-9A-F]{8}(?:$|\.)',n): return 'machine (recompiled)'
     return 'native (host)'
 def name(off):
     i=bisect.bisect_right(A,off)-1

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ilomilo-nx (2026-11-25): an emulator or PC test toml from one of the package's tomls, with the run's keys set in
-place (tools/make_katamari_tomls.py's apply, a port's own toml generator's in a port: a key the file has is replaced, not added again: TOML refuses a duplicate
+place (tools/toml_keys.py: a key the file has is replaced, not added again: TOML refuses a duplicate
 key, and the NRO then ignores the whole file, as the first emulator run found). Checked with tomllib before writing.
 
   python tools/make_emu_toml.py --base dist/switch/katamari-nx/configs/renut_verify.toml --out out/emu_tomls/emu_verify.toml
@@ -12,7 +12,7 @@ import sys
 import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_katamari_tomls import apply  # noqa: E402
+from toml_keys import apply  # noqa: E402
 
 SCRIPT = '15:START,22:A,27:A,32:A,37:A,42:A,47:A,52:A,57:A,62:A,67:A,72:A,80:A,85:A,90:A,95:A,100:A'
 

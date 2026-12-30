@@ -251,7 +251,7 @@ void TimedWait(int site, PPCContext& ctx, uint8_t* base, void (*wait)(PPCContext
   const int outer = t_site;
   t_site = site;
   const Clock::time_point from = Clock::now();
-  wait(ctx, base);
+  rex::ppc::CallGuest(wait, ctx, base);
   Add(g_polls.waits[Who()][site], from);
   t_site = outer;
   LogPolls();

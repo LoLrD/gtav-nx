@@ -191,7 +191,7 @@ void SetWindow(native::Device d, const Window& w) {
 }  // namespace
 
 namespace renut::gpu {
-void NoteSurfaceHeader(uint32_t surface_va);
+void KeepSurfaceHeader(uint32_t surface_va);
 }
 
 REX_EXTERN(__imp__sub_832EBCC8);
@@ -210,7 +210,7 @@ constexpr uint32_t kColorWriteEnable = 0x3004;
 
 void GameSetRenderTarget(const uint8_t* base, uint32_t index, uint32_t surface) {
   native::Device d = native::DeviceAt(Load32(base, kDeviceGlobal));
-  renut::gpu::NoteSurfaceHeader(surface);
+  renut::gpu::KeepSurfaceHeader(surface);
   native::SetRenderTarget(d, index, surface);
   uint32_t window[4];
   for (uint32_t i = 0; i < 4; ++i)

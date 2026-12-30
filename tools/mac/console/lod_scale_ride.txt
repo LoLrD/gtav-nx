@@ -1,0 +1,1055 @@
+# What the draw distance costs, gtav_lod_scale 0.75, 0.9 and 1.0, there and back, the sun shadows' reach 1.0 all the time, no limit of 30:
+# the fast ride of ride.txt, six laps. About 10 minutes, quits itself. Run with
+# AB=lod_scale. Made and read by tools/mac/lod_scale.py
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+invincible 1
+native 82cea648 0 100
+cap 0
+set gtav_lod_scale 0.75
+leave
+wait 1
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 8.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark coast_0_075
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+autodrive -2600 -150 20 38 786468
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark coast_0_075_end
+leave
+wait 1
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark centre_0_075
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark centre_0_075_end
+set gtav_lod_scale 0.9
+leave
+wait 1
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 8.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark coast_1_090
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+autodrive -2600 -150 20 38 786468
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark coast_1_090_end
+leave
+wait 1
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark centre_1_090
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark centre_1_090_end
+set gtav_lod_scale 1.0
+leave
+wait 1
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 8.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark coast_2_100
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+autodrive -2600 -150 20 38 786468
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark coast_2_100_end
+leave
+wait 1
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark centre_2_100
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark centre_2_100_end
+set gtav_lod_scale 1.0
+leave
+wait 1
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 8.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark coast_3_100
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+autodrive -2600 -150 20 38 786468
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark coast_3_100_end
+leave
+wait 1
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark centre_3_100
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark centre_3_100_end
+set gtav_lod_scale 0.9
+leave
+wait 1
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 8.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark coast_4_090
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+autodrive -2600 -150 20 38 786468
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark coast_4_090_end
+leave
+wait 1
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark centre_4_090
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark centre_4_090_end
+set gtav_lod_scale 0.75
+leave
+wait 1
+tp -1060.5 -595.4 17.6 125
+cam 0 0
+wait 8.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -1850 -590 12 38 786468
+wait 5.0
+mark coast_5_075
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+autodrive -2600 -150 20 38 786468
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark coast_5_075_end
+leave
+wait 1
+tp -846.3 -106.9 37.1 301
+cam 0 0
+wait 3
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -250 250 92 38 786468
+wait 5.0
+mark centre_5_075
+native 82cf1510
+native 82cf0ed8
+gpu
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+wait 0.96
+words 83DDDBE8
+wait 0.96
+words 83DDDBE8
+wait 0.5
+words 83DDDBE8
+native 82cf1510
+native 82cf0ed8
+gpu
+mark centre_5_075_end
+leave
+state
+cap game
+wait 0.5
+quit

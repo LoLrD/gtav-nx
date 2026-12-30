@@ -2,8 +2,11 @@
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
+#include <rex/filesystem/no_throw.h>
+#include <rex/filesystem/rename_rule.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
+#include <rex/system/achievement_manager.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -11,6 +14,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 REXCVAR_DEFINE_BOOL(gtav_settings_file, true, "GTAV",
                     "The pause menu's port settings are read from gtav_settings.ini next to the executable when the "
@@ -27,14 +31,15 @@ REXCVAR_DEFINE_INT32(gtav_resolution_docked, 720, "GTAV",
                      "config's banjo_renut_render_height_docked is kept until then")
     .range(360, 1080);
 REXCVAR_DEFINE_INT32(gtav_frame_generation, 0, "GTAV",
-                     "Frame generation (LSFG), one generated frame after every real one: 0 off, 1 Performance (the light "
-                     "network, the motion at a quarter of the size), 2 Quality (the full network, the motion at half the "
-                     "size). Sets renut_lsfg_mode, renut_lsfg_performance and renut_lsfg_flow. Applied at once")
-    .range(0, 2);
+                     "Frame generation (LSFG): made-up frames fill what the game does not reach of the frame limit "
+                     "(gtav_60_fps). 0 off, 3 Performance (the light network, the motion at a quarter of the size), 4 Quality "
+                     "(the full network, the motion at half the size). 1 and 2 are what older versions wrote, read as 3 and 4 "
+                     "with the limit at 60. Sets renut_lsfg_mode, renut_lsfg_performance and renut_lsfg_flow. Applied at once")
+    .range(0, 4);
 REXCVAR_DEFINE_BOOL(gtav_60_fps, false, "GTAV",
-                    "The pause menu's frame rate: false 30, true up to 60, or frame_cap's own value when it is above 30. "
-                    "Until the pause menu or gtav_settings.ini has set it, frame_cap decides. Frame generation holds the "
-                    "game at 30 either way. Applied at once");
+                    "The pause menu's frame limit, the frames shown a second: false 30, true up to 60, or frame_cap's own "
+                    "value when it is above 30. Until the pause menu or gtav_settings.ini has set it, frame_cap decides. "
+                    "With frame generation on the game itself stays at 30 either way. Applied at once");
 REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_handheld);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_docked);
@@ -52,6 +57,14 @@ namespace gtav::settings {
 namespace {
 
 constexpr int kGameCap = -2, kHighFps = 60;
+
+void TakeOlderFrameGeneration() {
+  constexpr int kOlderPerformance = 1, kOlderQuality = 2;
+  const int older = REXCVAR_GET(gtav_frame_generation);
+  if (older != kOlderPerformance && older != kOlderQuality) return;
+  REXCVAR_SET(gtav_frame_generation, older == kOlderQuality ? kFrameGenerationQuality : kFrameGenerationPerformance);
+  rex::cvar::SetFlagByName("gtav_60_fps", "true");
+}
 
 constexpr std::string_view kSettings[] = {
     "gtav_resolution",
@@ -81,6 +94,18 @@ constexpr std::string_view kSettings[] = {
 
 std::filesystem::path Path() { return rex::filesystem::GetExecutableFolder() / "gtav_settings.ini"; }
 
+void Remove(std::filesystem::path path, std::string_view suffix) {
+  std::error_code none;
+  std::filesystem::remove(path += suffix, none);
+}
+
+void FinishCutSave() {
+  const std::filesystem::path path = Path();
+  if (rex::filesystem::PutBackReplaced(path)) REXLOG_INFO("[settings] a save was cut off: the settings before it are back");
+  Remove(path, ".tmp");
+  if (rex::filesystem::Exists(path)) Remove(path, rex::filesystem::kReplacedSuffix);
+}
+
 void Read() {
   std::ifstream in(Path());
   std::string line;
@@ -97,16 +122,18 @@ void Read() {
 
 void Save() {
   if (!REXCVAR_GET(gtav_settings_file)) return;
-  std::ofstream out(Path());
-  for (std::string_view name : kSettings) out << name << '=' << rex::cvar::GetFlagByName(name) << '\n';
+  std::string text;
+  for (std::string_view name : kSettings) text.append(name).append("=").append(rex::cvar::GetFlagByName(name)).append("\n");
+  rex::system::WriteTextFileByTmp(Path(), text, "[settings] gtav_settings.ini");
 }
 
 void ApplyFrameGeneration() {
 #if REX_PLATFORM_SWITCH
-  const int mode = REXCVAR_GET(gtav_frame_generation);
-  REXCVAR_SET(renut_lsfg_performance, mode != 2);
-  REXCVAR_SET(renut_lsfg_flow, mode == 2 ? 2 : 4);
-  REXCVAR_SET(renut_lsfg_mode, mode > 0 ? 1 : 0);
+  constexpr int kUpTo60 = 4, kUpTo30 = 5;
+  const bool quality = REXCVAR_GET(gtav_frame_generation) == kFrameGenerationQuality;
+  REXCVAR_SET(renut_lsfg_performance, !quality);
+  REXCVAR_SET(renut_lsfg_flow, quality ? 2 : 4);
+  REXCVAR_SET(renut_lsfg_mode, !REXCVAR_GET(gtav_frame_generation) ? 0 : REXCVAR_GET(gtav_60_fps) ? kUpTo60 : kUpTo30);
 #endif
 }
 
@@ -121,17 +148,21 @@ void ApplyFrameLimit() {
 }
 
 void Load() {
-  if (REXCVAR_GET(gtav_settings_file)) Read();
+  if (REXCVAR_GET(gtav_settings_file)) {
+    FinishCutSave();
+    Read();
+  }
   REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_resolution));
   if (rex::cvar::GetFlagSource("gtav_resolution_docked") == rex::cvar::Source::kDefault)
     REXCVAR_SET(gtav_resolution_docked, REXCVAR_GET(banjo_renut_render_height_docked));
   else
     REXCVAR_SET(banjo_renut_render_height_docked, REXCVAR_GET(gtav_resolution_docked));
-  ApplyFrameGeneration();
+  TakeOlderFrameGeneration();
   if (rex::cvar::GetFlagSource("gtav_60_fps") == rex::cvar::Source::kDefault)
     REXCVAR_SET(gtav_60_fps, !CapWithin30());
   else
     ApplyFrameLimit();
+  ApplyFrameGeneration();
   REXLOG_INFO("[settings] 3D picture {} lines in handheld mode, {} docked, population density {} %",
               REXCVAR_GET(gtav_resolution), REXCVAR_GET(banjo_renut_render_height_docked), REXCVAR_GET(gtav_density));
 }

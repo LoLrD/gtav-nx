@@ -3,12 +3,15 @@
 #include "../gtav_data_check.h"
 #include "../gtav_hud_scale.h"
 #include "../gtav_ifruit.h"
+#include "../gtav_script_call.h"
 #include "../gtav_settings.h"
 #include "../gtav_units.h"
 #include "../gtav_words.h"
 #include "menu_xml.h"
 #include "rpf.h"
 #include "switch_buttons.h"
+
+#include "renut_engine/gpu/backend/lsfg_status.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem/vfs.h>
@@ -17,6 +20,7 @@
 #include <rex/platform.h>
 #include <rex/ppc.h>
 #include <rex/system/flags.h>
+#include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
@@ -116,6 +120,13 @@ constexpr uint32_t kRestoreControlsScreen = 24;
 constexpr uint32_t kRestoreDisplayScreen = 23;
 constexpr uint32_t kGraphicsScreen = 132;
 constexpr uint32_t kStoryScreen = 136;
+constexpr uint32_t kScreensOpen = kPreferences + 0x81EC;
+constexpr uint32_t kScreenOpenSize = 16, kScreenOpenId = 4;
+
+constexpr uint32_t At(uint32_t offset) { return (0x82u << 24) + offset; }
+
+constexpr uint32_t kWarningWindow = At(0x0C83320), kPressed = At(0x0CE3F60), kJustReleased = At(0x0CE4038);
+constexpr uint32_t kFrontendPad = 2, kAccept = 177, kCancel = 178, kOkButton = 2;
 #if REX_PLATFORM_SWITCH
 constexpr bool kGyroRows = true;
 #else
@@ -138,7 +149,7 @@ consteval Label MakeLabel(std::string_view name, const char* english, const char
 
 consteval Label MakeLabel(std::string_view name, const char* same) { return {Joaat(name, true), Words(same)}; }
 
-constexpr std::array<Label, 63> kLabels = {{
+constexpr std::array<Label, 66> kLabels = {{
     MakeLabel("GTAVNX_PANE_GFX", "Graphics", "Графика", "圖像"),
     MakeLabel("GTAVNX_RES", "Resolution (after restart)", "Разрешение (после перезапуска)", "解析度（重新啟動後生效）"),
     MakeLabel("GTAVNX_RES_0", "768x432"),
@@ -157,16 +168,19 @@ constexpr std::array<Label, 63> kLabels = {{
     MakeLabel("GTAVNX_FSR_1", "FSR Lite"),
     MakeLabel("GTAVNX_FSR_2", "FSR Full"),
     MakeLabel("GTAVNX_FSR_3", "MAKO"),
+    MakeLabel("GTAVNX_FSR_4", "FSR 3.1"),
     MakeLabel("GTAVNX_AA", "Anti-aliasing", "Сглаживание", "反鋸齒"),
     MakeLabel("GTAVNX_AA_0", "Off", "Выкл.", "關"),
     MakeLabel("GTAVNX_AA_1", "FXAA"),
     MakeLabel("GTAVNX_AA_2", "SMAA"),
+    MakeLabel("GTAVNX_AA_3", "CMAA2"),
+    MakeLabel("GTAVNX_AA_4", "TAA"),
     MakeLabel("GTAVNX_DIST", "Full draw distance", "Полная дальность прорисовки", "完整可視距離"),
     MakeLabel("GTAVNX_DETAILS", "World details", "Детали мира", "世界細節"),
-    MakeLabel("GTAVNX_FPS", "Frame rate", "Частота кадров", "影格率"),
+    MakeLabel("GTAVNX_FPS", "Frame limit", "Ограничение кадров", "影格率上限"),
     MakeLabel("GTAVNX_FPS_0", "30"),
     MakeLabel("GTAVNX_FPS_1", "60"),
-    MakeLabel("GTAVNX_LSFG", "Frame generation (LSFG)", "Генерация кадров (LSFG)", "影格生成（LSFG）"),
+    MakeLabel("GTAVNX_LSFG", "Frame generation", "Генерация кадров", "影格生成"),
     MakeLabel("GTAVNX_LSFG_0", "Off", "Выкл.", "關"),
     MakeLabel("GTAVNX_LSFG_1", "Performance", "Performance", "效能"),
     MakeLabel("GTAVNX_LSFG_2", "Quality", "Quality", "品質"),
@@ -270,6 +284,19 @@ constexpr uint32_t kPlateLabelSize = 128;
 constexpr size_t kWindowLabel = LabelIndex("GTAVNX_WINDOW");
 constexpr uint32_t kWindowTextSize = 1024;
 
+constexpr Words kNoFrameFiles{
+    "Frame generation needs files from the program Lossless Scaling, and they are not on the SD card. The port's README "
+    "says how to get them. Frame generation is off.",
+    "Для генерации кадров нужны файлы из программы Lossless Scaling, а на карте памяти их нет. Как их получить, написано в "
+    "README порта. Генерация кадров выключена.",
+    "影格生成需要 Lossless Scaling 程式的檔案，但記憶卡中沒有這些檔案。取得方法請看本移植版的 README。影格生成已關閉。"};
+constexpr Words kBadFrameFiles{
+    "The console could not prepare the files from Lossless Scaling. Make them on a computer, as the port's README says. "
+    "Frame generation is off.",
+    "Консоль не смогла подготовить файлы из Lossless Scaling. Сделайте их на компьютере, как написано в README порта. "
+    "Генерация кадров выключена.",
+    "主機無法準備 Lossless Scaling 的檔案。請依照本移植版的 README 在電腦上製作。影格生成已關閉。"};
+
 struct ValueLabel {
   size_t row;
   uint32_t shown, instead;
@@ -307,6 +334,8 @@ bool g_shown_docked = false;
 std::array<uint32_t, kMenuRows.size()> g_pref_index{};
 uint32_t g_sentinel_index = 0;
 bool g_shown_valid = false;
+bool g_window_open = false;
+bool g_window_buttons_free = false;
 constexpr uint32_t kSentinelValue = 0x5A5A;
 std::mutex g_labels_mutex;
 std::array<std::array<uint32_t, 3>, kLabels.size()> g_label_guest{};
@@ -375,10 +404,10 @@ void WriteCvars(const Cvars& c) {
   REXCVAR_SET(gtav_full_details, c.full_details != 0);
   REXCVAR_SET(gtav_radar_scale, c.radar_scale);
   REXCVAR_SET(gtav_subtitle_scale, c.subtitle_scale);
-  REXCVAR_SET(gtav_frame_generation, c.frame_generation);
-  settings::ApplyFrameGeneration();
   REXCVAR_SET(gtav_60_fps, c.sixty_fps);
   settings::ApplyFrameLimit();
+  REXCVAR_SET(gtav_frame_generation, c.frame_generation);
+  settings::ApplyFrameGeneration();
   REXCVAR_SET(gtav_units, c.units);
   REXCVAR_SET(gtav_chop_trained, c.chop_trained);
   REXCVAR_SET(gtav_plate_back, c.plate_back);
@@ -633,6 +662,74 @@ void ShowScreen(PPCContext& ctx, uint8_t* base, uint32_t screen) {
   ctx = saved;
 }
 
+uint32_t OpenScreen(const uint8_t* base) {
+  const uint8_t* open = base + kScreensOpen;
+  const uint32_t count = uint32_t(open[4]) << 8 | open[5];
+  return count ? Be32(base + Be32(open) + (count - 1) * kScreenOpenSize + kScreenOpenId) : 0;
+}
+
+PPCFunc* Native(uint32_t address) { return REX_KERNEL_STATE()->function_dispatcher()->GetFunction(address); }
+
+void OpenWindow(const uint8_t* base, const Words& words) {
+  SetWindowText(In(LanguageRow(base), words));
+  g_window_open = true;
+  g_window_buttons_free = false;
+}
+
+void KeepWindow(PPCContext& ctx, uint8_t* base) {
+  static PPCFunc* const warning = Native(kWarningWindow);
+  static PPCFunc* const pressed = Native(kPressed);
+  static PPCFunc* const just_released = Native(kJustReleased);
+  constexpr char kTitle[] = "GTAVNX_LSFG", kText[] = "GTAVNX_WINDOW";
+  const uint32_t title = ((ctx.r1.u32 - 512) & ~15u) + 400, text = title + 24;
+  std::memcpy(base + title, kTitle, sizeof(kTitle));
+  std::memcpy(base + text, kText, sizeof(kText));
+  script::Call(ctx, base, warning, {title, text, kOkButton, 0, 0, ~0u, 0, 0, 1});
+  const auto either = [&](PPCFunc* control) {
+    return ((script::Call(ctx, base, control, {kFrontendPad, kAccept}) |
+             script::Call(ctx, base, control, {kFrontendPad, kCancel})) & 0xFF) != 0;
+  };
+  const bool released = either(just_released);
+  if (!g_window_buttons_free) {
+    g_window_buttons_free = !released && !either(pressed);
+    return;
+  }
+  if (released) g_window_open = false;
+}
+
+void AskForFrameFiles() {
+  using namespace renut::gpu;
+  lsfg_status::SetCache(lsfg_status::CachePhase::kUnknown);
+  if (const auto prepare = lsfg_status::g_prepare.load(std::memory_order_acquire)) prepare(true);
+}
+
+void WatchFrameFiles(PPCContext& ctx, uint8_t* base) {
+  using namespace renut::gpu;
+  if (!REXCVAR_GET(gtav_frame_generation)) return;
+  const lsfg_status::CacheStatus files = lsfg_status::Cache();
+  if (files.phase != lsfg_status::CachePhase::kNoDll && files.phase != lsfg_status::CachePhase::kFailed) return;
+  lsfg_status::SetCache(lsfg_status::CachePhase::kUnknown);
+  {
+    std::lock_guard lock(g_sync_mutex);
+    REXCVAR_SET(gtav_frame_generation, 0);
+    settings::ApplyFrameGeneration();
+    settings::Save();
+    ShowRows(base + kPreferences, ReadCvars());
+  }
+  REXLOG_WARN("[menu] frame generation is turned off: {}", files.detail.empty() ? "no files from Lossless Scaling" : files.detail);
+  if (OpenScreen(base) == kGraphicsScreen) ShowScreen(ctx, base, kGraphicsScreen);
+  OpenWindow(base, files.phase == lsfg_status::CachePhase::kNoDll ? kNoFrameFiles : kBadFrameFiles);
+}
+
+void TickWindow(PPCContext& ctx, uint8_t* base) {
+  if (!g_installed.load(std::memory_order_acquire) || !PauseMenuOpen(base)) {
+    g_window_open = false;
+    return;
+  }
+  WatchFrameFiles(ctx, base);
+  if (g_window_open) KeepWindow(ctx, base);
+}
+
 }  // namespace
 
 void ShowStoryScreen(PPCContext& ctx, uint8_t* base) {
@@ -746,6 +843,7 @@ REX_EXTERN(__imp__sub_822F0008);
 REX_HOOK_RAW(sub_822F0008) {
   __imp__sub_822F0008(ctx, base);
   gtav::ifruit::TickKeyboard(ctx, base);
+  gtav::menu::TickWindow(ctx, base);
 }
 
 namespace {
@@ -756,12 +854,13 @@ REX_EXTERN(__imp__sub_822ADC48);
 REX_HOOK_RAW(sub_822ADC48) {
   const uint32_t preference = ctx.r3.u32;
   __imp__sub_822ADC48(ctx, base);
-  const auto& rows = gtav::menu::g_pref_index;
   if (!gtav::menu::g_installed.load(std::memory_order_acquire) ||
-      (preference != rows[gtav::menu::kFrameGenerationRow] && preference != rows[gtav::menu::kFrameRateRow]))
+      preference != gtav::menu::g_pref_index[gtav::menu::kFrameGenerationRow])
     return;
   gtav::menu::SyncPreferences(base);
-  gtav::menu::ShowScreen(ctx, base, gtav::menu::kGraphicsScreen);
+  if (!REXCVAR_GET(gtav_frame_generation)) return;
+  gtav::menu::AskForFrameFiles();
+  gtav::menu::WatchFrameFiles(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_822B07F0);

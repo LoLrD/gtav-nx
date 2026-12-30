@@ -44,6 +44,12 @@ address below is Angry Birds'; a port finds its own (tools/xdk_sigmatch.py, the 
 - **D3DVertexDeclaration_GetDeclaration.** A game that asks for a declaration's elements gets zeros from the XDK's
   own (Renut's declarations are records with no elements in their guest block), and a search for D3DDECL_END runs
   off the stack (Angry Birds' crash at the end of level 1). Bind `D3DVertexDeclaration_GetDeclaration_hook` (port 173).
+  Project Gotham Racing 3 sorts its car parts by it: unhooked, parts were drawn with the wrong vertex layout, each vertex
+  with the next one's texture coordinates (striped lights and plates on DLC cars). `tools/unhooked_d3d_check.py` (port 772,
+  part of tools/post_codegen.py) finds it and says when it is not bound. Of 17 games three link it: Blur (2.0.11164,
+  sub_82244C50, bound), Project Gotham Racing 3 (2.0.2099, sub_823CA6E0, bound since 2026-12-14) and Project Gotham Racing 4
+  (sub_826CA518, four callers, not bound on 2026-12-14). The element count and the elements are at +8 and +36 in XDK 2.0.2099,
+  at +24 and +52 later.
 - **The internal resolve.** D3DDevice_Resolve (Angry Birds' sub_8228CA80) is a wrapper that calls an internal resolve
   (sub_8228B928) with two extra arguments, 0 from the wrapper; the game's renderer also calls the internal one
   directly, so those resolves never reached Renut (black level backgrounds). rehatched-nx maps it onto Resolve's hook
@@ -178,10 +184,105 @@ port 328) and found the same rule as TFU and Sonic 4: an address one instruction
 instead of 0x821080E0) made every D3DXCreateTexture fail with E_OUTOFMEMORY and the screen sample never-resolved
 textures: check each moved address by the code that forms it.
 
+## XDK 2.0.2135 (NFSMW-Renut, Need for Speed: Most Wanted, LTCG; StevensND, 2026-12-09 to 12-13; ports 758-762)
+
+The oldest XDK so far, and a D3D linked with LTCG: many setters are inlined into the game's code, so there is no function to
+hook. NFSMW-Renut does not install the base's D3D hooks. The game's own D3D runs, and a layer of about 1,560 lines
+takes only what talks to the GPU (ring, clears, queries, draws, resources, shaders) and calls the renderer's queue
+(`QueueDraw`, `QueueClear`, `QueueResolve`) with the game's device. The fast path needs no hooks: the fields that changed come from
+comparing the device chunk by chunk.
+
+| Field | Katamari (2.0.5632) | NFSMW (2.0.2135) |
+| --- | --- | --- |
+| Colour targets, depth | 0x3090, 0x30A0 | 0x30F8, 0x3108 |
+| Indices, streams | 0x308C, 0x30A4 | 0x30F4, 0x310C (8 bytes each) |
+| Textures | 0x30F8 | 0x31A0 |
+| Vertex declaration | 0x2E24 | 0x2C90 |
+| Pixel shader, vertex shader | 0x318C, 0x3190 | 0x3290, 0x4FE8 (outside the snapshot: copied into it at 0x38) |
+| Viewport | 0x3160, floats | 0x3208, a D3DVIEWPORT9: integers, then MinZ and MaxZ |
+| Dirty masks (`m_Pending`), ring | 0x0, 0x30 | 0x10, 0x0 |
+| Hardware packets | 0x2880 | 0x2CC0 |
+| Snapshot, device | 0x31A0, 0x5700 bytes | 0x32A8, 0x5080 bytes |
+
+It records no command buffers (`kDeviceOffsetCommandBuffer` = 0, port 761). Its surfaces are 12 bytes of resource header, not 24. What
+compiled and would have failed without a word: the clears' viewport read as floats, the dirty masks cleared at a capture (this
+D3D leaves some set on purpose), the frame resolved into one texture header and presented through another.
+
+What that work found in the game's own code, worth a look in any port:
+
+- **A shader load that marks every constant group** "to be safe": 17.8 -> 20.0 fps without, once the recompiled load was read and
+  wrote no constants.
+- **Where the thread that executes the commands waits** inside a frame: the game culled every view before its first command. Only the
+  shadow views before it, the others at their first use: waits 4.5 -> 1.7 ms, and the same draws.
+- **One level of prefetch more** than the game has, in the loop that sends thousands of small draws: 23.7 -> 24.8 fps.
+- **Store cards in native writers** only where Renut reads them: the physical views and the page before each, never the stack or the
+  D3D device.
+- **A diagnostic that is off** may still read the clock at each call (2 % of the game thread).
+
+## XDK 2.0.21250 (BAO-NX, Batman: Arkham Origins, Unreal Engine 3, LTCG; FurryLilManChild, 2026-12-15 to 12-24; port 1168)
+
+Found from Sonic 4 Episode II's hooks (2.0.20871, below its own section): 270 of 304 functions have one exact signature match, the
+rest went by link order (tools/hook_interp.py does that now) and by reading; the argument registers of 272 of 275 pairs agree.
+
+- **The device** is 2.0.20871's: snapshot 0x3320, 42 delta chunks, the declaration at +0x3118, the depth target at +0x3220, the
+  viewport at +0x32E0, the allocation 0x6080, the behaviour flags at +0x5F48.
+- **Arguments LTCG dropped**, each hooked through an adapter: Direct3D_CreateDevice takes only the presentation parameters
+  (r3), writes the device to a global of the game itself and returns 0 or 0x8007000E; DrawIndexedVertices is (device,
+  primitive, start, count), the base vertex always 0; BeginTiling keeps the device, flags, count, rectangles and Z.
+- **Resolve**: r8 is the destination slice or face (the level is always 0), r9 the clear colour, f1 the clear Z, the stencil at the
+  caller's r1+84. Read as the level, r8 sent Unreal's 16 tone-mapping tiles to mips that do not exist: a white frame.
+- **Functions a first look calls unused, and what is missing without them**: BeginIndexedVertices (index pointer in r10, vertex
+  pointer at the caller's +84): the menu bar and text panels; XGRegisterPixelShader: every draw has pixel shader hash 0;
+  D3DQuery_GetData: the render thread spins for ever.
+- **No Present**: the game's flip is SynchronizeToPresentationInterval, Resolve into its own front buffer, Swap; hook
+  those three.
+
+## XDK 2.0.9328 with LTCG (Enslaved-NX, Enslaved: Odyssey to the West, Unreal Engine 3; BlackDes1, 2026-12-23; port 1168)
+
+- **The device against Katamari's** (added to each of its offsets; every zone read from the game's functions):
+
+  | Katamari's offsets | add | fields |
+  | --- | --- | --- |
+  | 0x2A80-0x2B4F | 0 | the fence tag, the command buffer's tag mask, the flags |
+  | 0x2E24 | 180 | the vertex declaration (0x2ED8) |
+  | 0x2E30-0x337F | 184 | blend state, targets, streams, textures (0x31B0), viewport (0x3218), tiling |
+  | 0x3380-0x33A4 | 192 | clear colour, Z and stencil |
+  | 0x3474 | 224 | the end of the vertices ring |
+  | 0x34A8-0x540B | 232 | the command buffer, fences, the count of swaps (0x4180) |
+  | 0x540C-0x5460 | 236 | the display mode |
+  | 0x54A8, 0x56E4-0x56E8 | 1920 | |
+  | 0x56F8 | 1928 | the behaviour flags (0x5E80); the allocation is 0x5F00 |
+
+- **Arguments LTCG dropped**: CreateDevice (the presentation parameters only), DrawIndexedVertices (no base vertex), ClearF (no
+  stencil), Resolve (no clear colour; the stencil at the caller's +84), BeginTiling (no clear colour or stencil), EndTiling
+  (the device only), SetShaderGPRAllocation (no flags), the shaders' Bind (no flags).
+- **The render state table** has 101 records, the first 10 placeholders, in the base's order; sampler states 20.
+- **XGSetVertexDeclaration** writes a declaration in memory of the game's own, its element count at +24: not a D3D object to hook.
+- **Unreal's ShadowDepthBias** (0.012 in the game's Coalesced file) gives striped shadows there; the peer raises it to 0.175 as
+  the file is read. Nobody has checked whether the 360 shows the stripes too, or whether the renderer's depth bias or
+  depth format makes them: look at that first in another Unreal game.
+
+## XDK 2.0.6995 (smwos-nx, Spider-Man: Web of Shadows; Zumoly, 2026-12-11 to 12-24; port 1164)
+
+| Field | Katamari (2.0.5632) | 2.0.6995 |
+| --- | --- | --- |
+| Vertex declaration to predication (0x2E24-0x319C) | | + 8 each |
+| Snapshot | 0x31A0 | 0x31A8 |
+| End of the vertices ring | 0x3474 | 0x3484 |
+| Command buffer | 13492 | 13516 |
+| Fence of the last presented frame, count of swaps | 0x3A44, 0x4098 | 0x3A5C, 0x40B0 |
+| Behaviour flags, allocation | 22264, 0x5700 | 23932, 0x5E00 |
+
+- The lock functions keep the second argument nothing uses: bind them to the hooks' `*_unused_hook` forms.
+- **D3DDevice_Clear and ClearF** are there, inlined differently from Katamari's, so no signature finds them. Unhooked, no clear of the
+  game reaches the renderer and nothing says so: a black radar and a depth buffer from frames before.
+- setjmp and longjmp are the C runtime's usual two: read their addresses from this image, not from another game's table.
+
 ## Hook signature tables per XDK (2026-11-27, port 371)
 
-tools/xdk_2.0.5632_renut_sigs.json (Katamari, 323 hooks) and tools/xdk_2.0.6534_renut_sigs.json (Poker Smash, 326)
-place Renut's hooks exactly in a game of the same XDK:
+tools/xdk_2.0.5632_renut_sigs.json (Katamari, 323 hooks), tools/xdk_2.0.6534_renut_sigs.json (Poker Smash, 326) and
+tools/xdk_2.0.6274_renut_sigs.json (N+, 306, port 748; LTCG, below) place Renut's hooks exactly in a game of the same
+XDK:
 
   python -I tools/xdk_sigmatch.py find app/generated out/renut_image.bin tools/xdk_2.0.6534_renut_sigs.json --xdk 2.0.6534
 
@@ -199,3 +300,133 @@ its builds (a bound hook is a checked one):
 The tables hold SHA-1 hashes of the masked instruction words, sizes and addresses: no XDK code. Katamari's has no state
 block functions (port 370: it uses none); Poker Smash's names them D3DStateBlock_Capture / _Apply (descriptive names,
 its notes').
+
+The hooks a table misses go by link order (port 1164, after smwos-nx's tool): Direct3D's functions keep their order from one XDK
+to the next, so a function between two found ones lies between them here too.
+
+  python -I tools/xdk_sigmatch.py find app/generated out/renut_image.bin tools/xdk_2.0.6534_renut_sigs.json --xdk 2.0.NNNN > found.txt
+  python tools/hook_interp.py tools/xdk_2.0.6534_renut_sigs.json found.txt
+
+It drops the found addresses that break the order and gives up to three leads for each missing function, ranked by distance
+and size. Leads, to be read before they are bound. Tried on Katamari, whose hooks are known, with Poker Smash's table: of the 185
+found addresses 11 were wrong (5 still are among the 171 it keeps), 87 of the 135 first leads that can be checked are
+right, and 84 of the 86 marked SAME SIZE.
+
+## XDK 2.0.6274 (N+, N_PLUS-NX by JediSolar1, GPL-3.0; 2026-11-29, port 748)
+
+Between Katamari's 2.0.5632 and Poker Smash's 2.0.6534, with Direct3D linked by link-time code generation (D3D9LTCG).
+No table existed for it: N_PLUS-NX took the leads both tables gave where they keep the link order, then the state tables
+by record index, then exact instruction counts (the two XDKs' tables agree on nearly every function's size, so the one
+between them has the same), and read the rest. Its hooks are in tools/xdk_2.0.6274_renut_sigs.json.
+
+- **What LTCG dropped.** Direct3D_CreateDevice takes only pPresentationParameters (r7) and the out pointer (r8), its
+  flags stored inside; BeginTiling lost Flags and ClearStencil; EndTiling lost ResolveFlags (0x300), the clear colour,
+  the stencil and the parameters; CreateVertexBuffer lost usage and pool. Each is hooked through a small adapter that
+  passes the constant. EndVertices is inlined everywhere (the ring pointer becomes the end pointer).
+- **BeginIndexedVertices has to be hooked too**, even when a first look finds no use of it: N+'s level editor calls it,
+  and the XDK's own body ran on Renut's device and stopped in KeBugCheck.
+- **The device.** As Katamari's from the start through the clear values (+0x3394); later fields move (the auto surfaces
+  Present reads at +0x39DC / +0x39E0, the side buffer +0x4148); the allocation is 0x5780 with the behaviour flags at
+  +22280.
+- **SetRenderState inlined through the device's call table** (+0x40): Renut fills that table, so the state tables'
+  addresses in d3d_native_state.cpp have to be this game's (a call to 0 otherwise).
+
+XDK 2.0.7978 (Blacklight ReSwitch: Prototype): its device snapshot is 12,720 bytes (0x31B0), as N&B's title update 3,
+so its last chunk is 48 bytes; TakeLastChunk takes that size since port 748.
+
+## Writes to the device by code inlined into the game (port 1100; Enslaved-NX, 2026-12-26)
+
+Direct3D's small setters are often compiled into the game's own functions. Renut's hooks do not see those writes.
+
+- **The sign**: the log's "device chunk +N (0xN) changed with no mark", after which the marked compare is off for the run and
+  every draw compares the whole device. Find the function that writes the offset (a store at that offset from the device
+  pointer).
+- **Unreal's SetTexture(NULL) for 16 slots**, inlined in three functions of its render layer (Enslaved): the fetch constants'
+  type bits (+480 to +5FF) and the texture words (+30F8 to +3137 at 5632) change with no dirty tag. Hook each of those
+  functions: run the original, then `native::MarkUnboundTextures(device)` (d3d_native.h) on the device it wrote. Not for a
+  function that draws after its loop (the mark would be too late). Write the hook macro out in full for each address: the
+  post-codegen tools find hooks by their text, and a wrapper macro of your own lets a copy of the function be inlined
+  past the hook.
+- **SetTexture or SetViewport found but not hooked** (Max Payne 3, XDK 2.0.21076; MPayne3-nx, port 1272): D3D's own
+  SetTexture given NULL clears the fetch constant's type bits (+0x480 + 24 * sampler) and the sampler's texture word without a
+  tag, and its SetViewport writes the viewport's copy. Where a port leaves the original in place, hook it all the same: run
+  the original, then touch those bytes of the device. The log's line "device chunk +0xN changed with no mark, its words: ..."
+  (port 1272) names the words that changed and their old values.
+- **Offsets that cannot be hooked**: list them in `ssasr_renut_host50_always_compare`.
+
+## The vertical blank (port 1106; tekken6-nx and gracemeria-nx, 2026-12-26)
+
+Direct3D's interrupt handler counts the blanks and calls the function `D3DDevice_SetVerticalBlankCallback` stored in the
+device. Renut's Direct3D_CreateDevice hook replaces the creation that registers the handler, so a game that uses the callback
+waits for ever after its first image.
+
+- **The sign**: the game's setter is a two-instruction leaf (`stw r4,OFFSET(r3)`, `blr`) at the offset below, with a caller.
+- **The words** (callback, count, Swap calls): 2.0.5632 +0x4088, +0x408C, +0x4098 (Katamari's handler, sub_824E8750);
+  2.0.6132 +0x4090, +0x4094, +0x40A0; 2.0.8276 +0x40A0, +0x40A4, +0x40B0. The handler passes D3DVBLANKDATA {the count, the
+  swaps the display has taken (callback +0x18), 0}.
+- **What a port does**: d3d.h's kDeviceOffsetVBlankCallback / kDeviceOffsetVBlankCount for its XDK and
+  the BANJO_RENUT_HOOK line at the end of gpu/guest/vblank.cpp with the setter's address. Nothing else: the thread starts with
+  the first callback set.
+
+## XDK 2.0.2417 (Burnout Revenge, burnout-nx, 2026-12-26, port 1107)
+
+An early XDK: what its Direct3D does otherwise, from one game (2099 and 2135 were not checked against it).
+
+- **Index buffers**: CreateIndexBuffer's format is 0 for 16-bit and 1 for 32-bit indices, with no endian in it; the later 1 and
+  6 carry it. The sign is a black sky (indices unswapped). d3d.h's `kEarlyIndexFormats`.
+- **Texture types** in CreateTexture, SetTextureHeader and GetType: 3 a 2D texture, 4 a volume, 5 a cube, 8 an array (the later
+  ones: 3, 0x11, 0x12, 0x13). The sign is matte car paint and black windows (a cube read as six slices). `kEarlyTextureTypes`;
+  the volume (4) has not run in a game.
+- **Inlined SetVertexShaderConstantF / SetPixelShaderConstantF** mark their groups in the device's words at +16 and +24, not +0
+  and +8. The sign is a full-screen quad drawn black, or "constants changed with no mark" in the log.
+  `kInlineVertexTagWord = 2`, `kInlinePixelTagWord = 3`: every capture reads them, the renderer's own state tags stay out of
+  the device, and its clears leave them.
+- **Headers the game builds itself**: the Common type in bits 16-18, the game's reference count in the low byte, the bind count in
+  steps of 0x80000, bit 31 for 32-bit indices; a texture's fetch words from +16, a vertex buffer's fetch at +12, an index buffer's
+  address and size at +12 and +16. Renut's hooks read the later layout: the peer keeps a shadow header in that layout for each
+  (0x40 bytes for every kind: the game reuses an address for another kind). Not in the base.
+- **Bound resources stay alive**: SetTexture, SetStreamSource, SetIndices and SetRenderTarget add 0x80000 to Common, and the last
+  unbind destroys. A game that releases a bound resource needs that (the peer counts the binds on the host and destroys late; its
+  first try crashed at a race's load). Not in the base.
+- **A vertex declaration ends at stream 255**, the only end this XDK looks for (port 1088 takes both).
+- **State call tables**: +0x60 (97 render states), +0x1E4 and +0x234; render state 57 has no later counterpart.
+- **Queries** reserve ring space in every call: CreateQuery, Issue, GetData and Release have to be hooked together.
+- **Physical memory**: the game takes all of it at the start, so Renut's own allocations have to come from the game's allocator.
+
+## XDK 2.0.3215 (svr2007-nx, WWE SmackDown vs. Raw 2007, 545107E0; seaman-271, 2026-12-26, port 1769)
+
+Evidence: svr2007-nx's d3d.h, d3d_native.h, d3d_native_state.cpp, draw.cpp and tools/svr/device_layout.py at ba8a3906
+(github.com/seaman-271/SvR2007-NX), made on the base at port 987. Katamari's 2.0.5632 offsets on the left.
+
+- **The device's zones.** From Katamari's offsets, each zone held at both ends by a field read in the game's own setters:
+
+| Katamari's offsets | Moved by | What lies there |
+|---|---|---|
+| 0x0480 to 0x2A9C | -0x80 | the constants (`m_Constants` at 0x400), the touch tail (0x2700), every state packet, the fence tags 0x2A1C / 0x2A20 |
+| 0x2AB0 to 0x2ABF | -0x84 | the Swap's fence tag 0x2A2C, tile predication 0x2A30 / 0x2A34, Flags 0x2A38 |
+| 0x2E28 to 0x2E2C | -0x100 | the vertex declaration's words |
+| 0x2E40 to 0x3178 | -0xF8 | the samplers' states, the device's own declaration (`kDeviceDeclarationOffset`) 0x2EA0, targets 0x2F98, streams, textures, the viewport 0x3068 |
+| 0x317C to 0x3374 | -0xFC, then -0x100 from 0x3374 | the scissor 0x3080, the shaders 0x3094, the depth target, tile count / rects / origins 0x30C8 / 0x30CC / 0x31BC |
+| 0x3474 to 0x3584 | -0x150, then -0x14C from 0x34B4 | the vertices' ring 0x3324, the command buffer 0x3368, the interval 0x33B8, the scaler's parameters 0x3438 |
+| 0x39D0 to 0x3A44 | -0x560 | the automatic depth, front and back buffers 0x3470 / 0x3474 / 0x3478, fence ring bits 0x34D0, the present's fence tag 0x34E4 |
+| 0x3A48 to 0x3A84 | -0x55C | the critical sections 0x34EC / 0x3508, the gamma ramp 0x3528 |
+| 0x4140 | -0x5F8 | the side buffer 0x3B48; `FenceNoWrite` 0x5404 is at 0x4E0C, the same distance |
+
+  Alone: the swap count 0x4098 at 0x4E6C, the gamma's update flags 0x412C at 0x5014, the behaviour flags 0x56F8 at 0x4FD8, `FenceCompletion`
+  0x2A90 at 0x2A10, `InKickOff` 0x33A0 at 0x32A0, the performance frequency 0x5438 at 0x4E48, the title's word 0x54A8 at 0x5030.
+  The game's device is 0x5000 bytes; the port allocates 0x5180 and keeps the fields this XDK lacks behind it.
+- **The snapshot.** `kDeviceSnapshotSize` 0x30A8; the private words no draw reads 0x2A00 to 0x2D00 (Katamari's 10880 to 11776); the
+  bools at 0x2700.
+- **The viewport is integers.** SetViewport stores x, y, width and height as whole numbers, not floats: what reads the clear's viewport
+  from the device (draw.cpp ReadClearViewport) converts them. As floats they are all next to 0.
+- **96 render states**, not 101; no `GlobalQword`; a resource's own reference count is at +0x34.
+- **How to find a zone's end.** Take each SetRenderState / SetSamplerState / Set* function of the game, read the offset of its first
+  store, and compare it with the base's hook for the same state. Offsets between two anchors that moved by the same distance moved
+  with them; an offset between two anchors that differ is looked up by hand (the port's tool names those UNPROVEN).
+
+## XDK 2.0.21076 (Max Payne 3, MPayne3-nx, 2026-12-26, port 1273)
+
+- **D3DResource_Destroy frees three more types** (Common & 0xF), each after its fence: 10 an async command buffer call (+108
+  physical, +132 a second header), 11 a perf counter batch (+44), 12 an occlusion query batch (+40). The older table ends at 9.
+  The sign is a jump table of twelve in the game's Destroy; hooked without them, those objects' memory leaks. d3d.h's
+  `kLateDestroyTypes = true`, after reading that the port's own Destroy has the same offsets.

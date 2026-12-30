@@ -3,6 +3,8 @@ import datetime
 import re
 import statistics
 
+import goals
+
 STAMP = r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]"
 LINE = re.compile(STAMP)
 BUILD = re.compile(r"(?:switch|pc) build ([0-9a-f]+)")
@@ -81,7 +83,7 @@ def busiest(reports: list[dict], name: str) -> tuple[str, str]:
         for thread, cpu in report["threads"].items():
             if thread[1].startswith(name):
                 totals[thread] = totals.get(thread, 0.0) + cpu
-    return max(totals, key=totals.__getitem__)
+    return max(totals, key=totals.__getitem__, default=("", name))
 
 
 def frames_between(windows: list[dict[str, float]], start: float, end: float) -> float:
@@ -178,6 +180,9 @@ def main() -> None:
     profiles = dict(reports_of(path) for path in arguments.profiles)
     found = [read(lines, profiles) for lines in runs(arguments.log)]
     tables = [table(run) for run in found]
+    for run, lines in zip(found, runs(arguments.log)):
+        for name in ("shadow_100", "drive"):
+            print(f"{run['build']} {name}: " + goals.goals(goals.read(lines), *run["sections"][name], True)[0])
     for run, rows in zip(found, tables):
         show(run, rows)
     if len(found) < 2:

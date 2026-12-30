@@ -21,6 +21,8 @@ folder it is in (see below).
 | rr6-nx and rr6-nx-installer (Ridge Racer 6's Switch port), sasrt-nx (Sonic & All-Stars Racing Transformed's) | The LZ4 / ZXC block files (`sdk/src/filesystem/lz4_blocks.cpp`), the H.265 movies' container and reader (`sdk/include/rex/filesystem/sfd_hevc.h`, `sdk/src/filesystem/sfd_hevc.cpp`), NAME.opcm (`sdk/include/rex/filesystem/opus_pcm.h`, `sdk/src/filesystem/opus_pcm.cpp`), sasrt-nx's NAME.xmop (in `xmo.*`), the lookup of re-encoded files (`sdk/src/filesystem/devices/host_path_*`) (base port 259) | GPL-3.0 |
 | Ridge Racer 6 Recomp by Sirhalo23 | XMASetLoopData's loop data read as the caller passes it, the loop fields written one atomic word at a time (its `src/xma_loop_fix.cpp`, through rr6-nx: `rex::audio::SetContextLoopFields` in `sdk/include/rex/audio/xma/context.h`, base port 463) | BSD-3-Clause (`docs/licenses/RidgeRacer6-Recompilation-BSD-3-Clause.txt`) |
 | [blacklight_reswitch](https://github.com/lemasterxar5/blacklight_reswitch) by lemasterxar5, after [celosia-nx](https://github.com/lemasterxar5/colosia-nx); lsfg-deko3d by PalindromicBreadLoaf (its runtime subset, from NaGaa95's Cemu-nx 1.3.3) | LSFG frame generation (pgr4-nx, 2026-12-11): `app/thirdparty/lsfg-deko3d`, `app/src/renut_engine/gpu/backend/lsfg_present.cpp` and its present-path hooks. The shaders are Lossless Scaling's (Lossless.dll, THS): not in this repository and never distributed; each player prepares the cache from their own copy | GPL-3.0-or-later (lsfg-deko3d), GPL-3.0 |
+| nfsmw-nx by StevensND and its contributors, through BanhMi93P's spacemarine-nx and evil_within-nx, dmc_devil-nx and mw3-nx | LSFG's shader cache made on the console from the player's own Lossless.dll (base port 1120): `app/src/renut_engine/gpu/backend/lsfg_dxbc.cpp`, `lsfg_translate.cpp`, `lsfg_prepare.cpp` | GPL-3.0-or-later |
+| [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) by the Khronos Group and Arm Limited | Its core and GLSL back end, unmodified (`app/thirdparty/spirv-cross`, base port 1120) | Apache-2.0 or MIT (`app/thirdparty/spirv-cross/LICENSE`, `LICENSE-MIT.txt`) |
 | [edge_of_time_nx](https://github.com/boraeskicioglu/edge_of_time_nx) by boraeskicioglu (Spider-Man: Edge of Time's Switch port) | Four fixes written anew after its patches: deko3d's vertex buffer bind, the XMA context's word updates (after its `xma_fields.h`, BSD-3-Clause), the images of the renderer's own passes in the barrier tracking, emptied slots (ports 774-777) | GPL-3.0-or-later |
 | [mw3nx](https://github.com/dxmxlxtxxn/mw3nx) by dxmxlxtxxn, after [bo2-360-nx](https://github.com/AlvaroEPena/bo2-360-nx) by AlvaroEPena | `app/src/gtav/online/net/mqtt.h` and `net.h`: the MQTT packets and the socket helpers of internet play (commit `1ed93750`); built only with `GTAV_ONLINE` | GPL-3.0 |
 | [Project G.E.C.K.](https://github.com/robzilla10001/Project_G.E.C.K.) by robzilla10001 | Fixes to this base's own files, from its overlay (ports 739, 740, 743, 747 and 748); early depth for listed shaders and the drawn multisampled resolve with its two shaders (ports 751 and 752); one idea written anew (port 746). They came with renut-nx's shared base, which has its author's permission | Its own files AGPL-3.0, in the base by permission; the rest GPL-3.0 and, in the SDK, BSD-3-Clause |
@@ -51,7 +53,7 @@ this repository (`app/`, `tools/`, `docs/`) is GPL-3.0 (`LICENSE`).
 - **Dear ImGui** (`app/thirdparty/imgui`, the PC build's overlay): MIT.
 - **AMD FidelityFX Super Resolution 1.0** (`app/src/renut_engine/gpu/shaders/host/ffx`, the 3D image's upscale and
   sharpening): MIT, by Advanced Micro Devices.
-- **The game menu's fonts** (Dear ImGui's `misc/fonts`, embedded in the build by `app/CMakeLists.txt`): ProggyTiny by
+- **The game menu's fonts** (Dear ImGui's `misc/fonts`, embedded in the build: `app/src/game_menu_fonts_packed.h`): ProggyTiny by
   Tristan Grimmer (free, its licence: MIT-style); Roboto by Christian Robertson (Apache License 2.0); Karla by Jonathan
   Pinhorn (SIL Open Font License 1.1); Cousine by Steve Matteson (SIL Open Font License 1.1, as the font file's own
   name table and Dear ImGui's docs/FONTS.md say). The default ("System") is the console's own shared font, read at run
@@ -61,6 +63,31 @@ this repository (`app/`, `tools/`, `docs/`) is GPL-3.0 (`LICENSE`).
   GPL-3.0-or-later. Its spatial reconstruction shader (`engine/mako-render/src/shaders/spatial_scaling.comp`) as
   `app/src/renut_engine/gpu/shaders/host/ui_upscale_mako_ps.hlsl` (banjo_renut_upscale_filter 6), the same arithmetic
   as a pixel pass, and its half-precision and faster forms beside it (`ui_upscale_mako_fp16_ps`, `ui_upscale_mako_fast_ps`).
+- **CMAA2, Conservative Morphological Anti-Aliasing 2** (github.com/GameTechDev/CMAA2, by Filip Strugar; Copyright (c) 2018,
+  Intel Corporation): Apache License 2.0, its text in `app/thirdparty/cmaa2/LICENSE.txt`. The anti-aliasing "CMAA2"
+  (renut_aa_handheld / _docked). Changed: `CMAA2.hlsl`'s compute passes, with their lists over a buffer, are written anew as
+  compute passes and draws for the Tegra X1 (`app/src/renut_engine/gpu/shaders/host/cmaa2_*`, `render/cmaa2.cpp`); the edges, shapes and
+  blends are the same algorithm's.
+- **AMD FidelityFX Super Resolution 3.1** (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, 1.1.4): MIT. The upscaler's
+  passes as mf2_nx and tw2de_nx have them (converted there from the xc1fsr port's sources) in
+  `app/src/renut_engine/gpu/shaders/host/fsr3_original_*_cs.deko3d.glsl`, driven by `render/fsr3_original.cpp`; and our own
+  shorter form of the same algorithm in `shaders/host/fsr3_*_ps.deko3d.glsl` and `render/fsr3.cpp`
+  (banjo_renut_upscale_filter 7):
+
+  > Copyright (C) 2024 Advanced Micro Devices, Inc.
+  >
+  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  > documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+  > rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+  > persons to whom the Software is furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+  > Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+  > WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+  > COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Libraries
 
@@ -86,11 +113,31 @@ Libraries used by the SDK, the NRO and the code generator, in `sdk/thirdparty`, 
 | zlib and Zstandard, from devkitPro's Switch portlibs | zlib License; BSD-3-Clause |
 | [LZ4](https://github.com/lz4/lz4) 1.10.0 by Yann Collet (`sdk/thirdparty/lz4/lz4.c`, stored here: the decoder of the game files packed as LZ4 blocks) | BSD-2-Clause |
 | [ZXC](https://github.com/hellobertrand/zxc) 0.15.0 by Bertrand Lebonnois (`sdk/thirdparty/zxc`, stored here: the decoder of the game files packed as ZXC blocks), with [rapidhash](https://github.com/Nicoshev/rapidhash) by Nicolas De Carli | BSD-3-Clause; MIT |
-| [libopus](https://opus-codec.org) 1.3 (devkitPro's `switch-libopus`, linked into the Switch build: the decoder of the sounds an installer re-encodes to Opus; a PC build loads the system's at run time) | BSD-3-Clause |
+| [libopus](https://opus-codec.org) 1.3 (devkitPro's `switch-libopus`, linked into the Switch build: the decoder of the sounds an installer re-encodes to Opus; a PC build loads the system's at run time; `sdk/src/audio/celt_short.cpp` is written after its CELT decoder and carries its notice) | BSD-3-Clause |
 | [FFmpeg](https://ffmpeg.org) 7.1 as devkitPro's `switch-ffmpeg` builds it, with averne's nvtegra backend (`tools/switch/nxvideo`, built as the static library `renut_nxvideo` whose only global symbols are `nxv_*`, in the NRO only of a port whose movie player calls it: the H.265 movies' decoder on the Switch's NVDEC, and its software decoder) | GPL (built with `--enable-gpl`); LGPL-2.1-or-later sources |
 
 Only for builds on a computer or for the tests, never in the Switch NRO: SDL3 (zlib), the Vulkan loader (Apache-2.0),
 Catch2 (BSL-1.0).
+
+`tools/ppc_tests/gen_spec_cases.py` (a test, port 1152) follows the instruction tests of
+ps3recomp (`tools/test_ppu_lift.py`), under this licence:
+
+> MIT License
+>
+> Copyright (c) 2026 Ned Heller / sp00nznet
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+> persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+> Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+> WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+> COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+> OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### FFmpeg and libmspack (LGPL)
 

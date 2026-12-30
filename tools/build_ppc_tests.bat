@@ -7,7 +7,11 @@ rem now, with app\renut_manifest.toml's codegen keys and exact_fp on. Tools: DEV
 rem and a C compiler (clang, gcc or cc) on PATH (tools\pc_env.bat). Start the NRO from the homebrew menu (or an
 rem emulator); the failures are in renut_ppc_tests.txt next to it.
 rem   tools\build_ppc_tests.bat [--jobs 8] [--xenia <a checkout's src\xenia\cpu\ppc\testing>]
+rem Port 1151 (2026-12-26): on this PC instead, in about a minute, nothing to copy (clang++ on PATH, no devkitA64):
+rem   tools\build_ppc_tests.bat --host [--exact] [--neon] [--no-xenia]
+rem with the failures in out\ppc_tests\renut_ppc_tests.txt; --exact turns every accuracy key of the generator on, --neon
+rem runs the helpers' AArch64 forms, --no-xenia fetches nothing. The exit code is 0 when every test passed.
 setlocal
 call "%~dp0pc_env.bat" || exit /b 1
 python "%~dp0ppc_tests\build_ppc_tests.py" %* || (echo build_ppc_tests failed: the reason is above. & exit /b 1)
-echo build_ppc_tests finished: out\ppc_tests\renut_ppc_tests.nro
+echo build_ppc_tests finished: out\ppc_tests

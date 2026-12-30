@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,14 +31,17 @@ class WmaPlayer {
   // Reads up to 'size' bytes at 'offset'; returns the bytes read (0 at the end or on an error). Called on the player's thread only.
   using Reader = std::function<size_t(uint8_t* out, size_t size, uint64_t offset)>;
   // The song played out, or could not be played. On the player's thread: it may call Play or Stop.
-  using SongEnded = std::function<void()>;
+  // Port 1031: with the number of the Play it belongs to (generation()).
+  using SongEnded = std::function<void(uint64_t generation)>;
 
   explicit WmaPlayer(AudioSystem* audio);
   ~WmaPlayer();
 
-  // Replaces whatever is playing.
-  void Play(Reader reader, std::string name, SongEnded on_end);
-  void Stop();
+  // Replaces whatever is playing. Port 1031: with only_if, nothing is done unless the last Play or Stop is still that one (a song's
+  // end is worked out while the game may start or stop another).
+  void Play(Reader reader, std::string name, SongEnded on_end, std::optional<uint64_t> only_if = {});
+  void Stop(std::optional<uint64_t> only_if = {});
+  uint64_t generation() const { return generation_.load(std::memory_order_acquire); }
   void SetPaused(bool paused) { paused_.store(paused, std::memory_order_relaxed); }
   void SetVolume(float volume) { volume_.store(volume, std::memory_order_relaxed); }
   // Before the audio system goes away.

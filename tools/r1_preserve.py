@@ -51,7 +51,7 @@ NORETURN = ['82BB59B0', '822B27A0', '822B8648', '82BAEAB8', '82BB1130', '82BB4AE
 def instructions(lines):
     out = []
     for line in lds.resolve_stubs(lines):
-        m = lds.COMMENT.match(line)
+        m = lds.COMMENT.match(line) if line.startswith('\t// ') else None
         if m:
             out.append((m.group(1), m.group(2).strip()))
     return out
@@ -170,18 +170,18 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--indirect-preserve', action='store_true')
     ap.add_argument('--near-exact', action='store_true')
+    ap.add_argument('--out-indirect', help='also the --indirect-preserve proof, into this folder: one reading of the tree for both '
+                                           '(port 1045); --near-exact is then for this one only')
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
     lds.load_mid_asm_hooks(a.gen)
     named = dcd.named_functions(a.gen)
     hooked_named = dcd.hooked_names(set(named))
     bodies = dcd.all_functions(a.gen, named)
     names = {v: k for k, v in named.items()}
     noret = set(int(x, 16) for x in NORETURN if re.fullmatch(r'[0-9A-F]{8}', x)) |         set(named[x] for x in NORETURN if x in named)
-    delta = {addr: ('noreturn' if addr in noret else 0) for addr in bodies}
     order = list(bodies)
-
     index = {addr: k for k, addr in enumerate(order)}
+    start = {addr: ('noreturn' if addr in noret else 0) for addr in order}
     cache = {}
 
     def prepared(addr):
@@ -194,86 +194,98 @@ def main():
         return cache[addr]
 
     def evaluate(item):
-        addr, values = item
+        addr, values, indirect_preserve, near_exact = item
         nodes, ins, chunks = prepared(addr)
         known = [nd.call[0] for nd in nodes if nd.call and nd.call[1]]
         if values is not None:
-            return flow(nodes, ins, chunks, dict(zip(known, values)).__getitem__, a.indirect_preserve)
+            return flow(nodes, ins, chunks, dict(zip(known, values)).__getitem__, indirect_preserve)
         sj = any('ppc_setjmp' in l or 'longjmp' in l for l in bodies[addr][1])
         first = alone = None
         if addr not in noret:
-            first = flow(nodes, ins, chunks, delta.get, a.indirect_preserve)
-            if a.near_exact:
-                alone = flow(nodes, ins, chunks, lambda x: 'noreturn' if x in noret else 0, a.indirect_preserve)
+            first = flow(nodes, ins, chunks, start.get, indirect_preserve)
+            if near_exact:
+                alone = flow(nodes, ins, chunks, lambda x: 'noreturn' if x in noret else 0, indirect_preserve)
         return [nd.call[0] for nd in nodes if nd.call], known, sj, first, alone
 
+    runs = [(a.out, a.indirect_preserve, a.near_exact and not a.out_indirect)]
+    if a.out_indirect:
+        runs.append((a.out_indirect, True, a.near_exact))
+    with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
+        for out_dir, indirect_preserve, near_exact in runs:
+            memo = codegen_memo.Functions('r1', bodies, named, (named, hooked_named, lds.MID_ASM_HOOKS, noret, set(bodies),
+                                                                indirect_preserve, near_exact))
+            solve(lambda items: memo.map(shards.map, [(*item, indirect_preserve, near_exact) for item in items]), order, noret, names,
+                  out_dir, near_exact)
+            memo.save()
+
+
+def solve(compute, order, noret, names, out_dir, near_exact):
+    """One proof, written to out_dir/r1_preserve.json (port 1045: apart from the reading, which it does not change)."""
+    os.makedirs(out_dir, exist_ok=True)
+    delta = {addr: ('noreturn' if addr in noret else 0) for addr in order}
     reason = {}
     callers = collections.defaultdict(set)
     known_of, setjmp, flows = {}, {}, {}
     intrinsic = set()
-    memo = codegen_memo.Functions('r1', bodies, named, (named, hooked_named, lds.MID_ASM_HOOKS, noret, set(bodies),
-                                                        a.indirect_preserve, a.near_exact))
-    with file_pool.Shards(evaluate, lambda item: index[item[0]]) as shards:
-        for addr, (calls, known, sj, first, alone) in zip(order, memo.map(shards.map, ((addr, None) for addr in order))):
-            for callee in calls:
-                callers[callee].add(addr)
-            known_of[addr] = known
-            setjmp[addr] = sj
-            if first is not None:
-                flows[(addr, tuple(delta.get(x) for x in known))] = first
-            if a.near_exact and addr not in noret:
-                # The functions whose own body fails with every callee preserving (no-return ones as they are).
-                if sj or alone[0] != 0:
-                    intrinsic.add(addr)
-        work = set(known_of)
-        flips = collections.Counter()
-        rounds = 0
-        stale = set()
-        while work:
-            rounds += 1
-            addr = work.pop()
-            if addr in noret:
-                continue
-            sj = setjmp[addr]
-            if a.near_exact:
-                of = lambda x: delta.get(x) if (x in intrinsic or x in noret or x not in delta) else 0
+    for addr, (calls, known, sj, first, alone) in zip(order, compute((addr, None) for addr in order)):
+        for callee in calls:
+            callers[callee].add(addr)
+        known_of[addr] = known
+        setjmp[addr] = sj
+        if first is not None:
+            flows[(addr, tuple(delta.get(x) for x in known))] = first
+        if near_exact and addr not in noret:
+            # The functions whose own body fails with every callee preserving (no-return ones as they are).
+            if sj or alone[0] != 0:
+                intrinsic.add(addr)
+    work = set(known_of)
+    flips = collections.Counter()
+    rounds = 0
+    stale = set()
+    while work:
+        rounds += 1
+        addr = work.pop()
+        if addr in noret:
+            continue
+        sj = setjmp[addr]
+        if near_exact:
+            of = lambda x: delta.get(x) if (x in intrinsic or x in noret or x not in delta) else 0
+        else:
+            of = lambda x: delta.get(x)
+        key = (addr, tuple(of(x) for x in known_of[addr]))
+        if key not in flows:
+            batch = [key]
+            for other in stale & work:
+                other_key = (other, tuple(of(x) for x in known_of[other]))
+                if other not in noret and other_key not in flows:
+                    batch.append(other_key)
+            stale.clear()
+            flows.update(zip(batch, compute(batch)))
+        dl, why = flows[key]
+        if sj:
+            dl, why = None, 'setjmp / longjmp'
+        if flips[addr] > 6:
+            dl, why = None, 'unstable'
+        if dl != delta[addr]:
+            flips[addr] += 1
+            delta[addr] = dl
+            if why:
+                reason[addr] = why
             else:
-                of = lambda x: delta.get(x)
-            key = (addr, tuple(of(x) for x in known_of[addr]))
-            if key not in flows:
-                batch = [key]
-                for other in stale & work:
-                    other_key = (other, tuple(of(x) for x in known_of[other]))
-                    if other not in noret and other_key not in flows:
-                        batch.append(other_key)
-                stale.clear()
-                flows.update(zip(batch, memo.map(shards.map, batch)))
-            dl, why = flows[key]
-            if sj:
-                dl, why = None, 'setjmp / longjmp'
-            if flips[addr] > 6:
-                dl, why = None, 'unstable'
-            if dl != delta[addr]:
-                flips[addr] += 1
-                delta[addr] = dl
-                if why:
-                    reason[addr] = why
-                else:
-                    reason.pop(addr, None)
-                work |= callers[addr]
-                stale |= callers[addr]
-    memo.save()
+                reason.pop(addr, None)
+            work |= callers[addr]
+            stale |= callers[addr]
     preserving = {x for x, v in delta.items() if v == 0 or v == 'noreturn'}
     out = {'preserving': sorted(names.get(x, 'sub_%08X' % x) for x in preserving),
            'delta': {names.get(x, 'sub_%08X' % x): v for x, v in sorted(delta.items()) if v not in (0,)},
            'not': {names.get(x, 'sub_%08X' % x): r for x, r in sorted(reason.items()) if delta[x] is None}}
     reason = {x: r for x, r in reason.items() if delta[x] is None}
     reason.update({x: 'delta %s' % delta[x] for x in delta if isinstance(delta[x], int) and delta[x] != 0})
-    json.dump(out, open(os.path.join(a.out, 'r1_preserve.json'), 'w'), indent=0)
+    json.dump(out, open(os.path.join(out_dir, 'r1_preserve.json'), 'w'), indent=0)
     kinds = collections.Counter(r.split(' at ')[0] for r in reason.values())
     print('r1_preserve: %d functions, %d preserve r1 (%d rounds); not: %d %s%s' % (
         len(order), len(preserving), rounds, len(reason), dict(kinds),
-        '; near-exact: %d unproven in their own body' % len(intrinsic) if a.near_exact else ''))
+        '; near-exact: %d unproven in their own body' % len(intrinsic) if near_exact else ''))
 
 
 if __name__ == '__main__':

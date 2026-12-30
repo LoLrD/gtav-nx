@@ -406,7 +406,7 @@ bool Iterate(PPCContext& ctx, uint8_t* base) {
   ctx.fpscr.csr = mine.fpscr.csr;
   std::memcpy(after, it, kCursor);
   std::memcpy(it, before, kCursor);
-  original(ctx, base);
+  rex::ppc::CallGuest(original, ctx, base);
   Judge(t, mine.r3.u64 == ctx.r3.u64 && std::memcmp(after, it, kCursor) == 0, ctx, mine.r3.u64, "cursor");
   return true;
 }

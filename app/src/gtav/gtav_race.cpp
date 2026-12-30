@@ -103,7 +103,7 @@ bool Race::Run(PPCContext& ctx, uint8_t* base, PPCFunc* hook, Native native) {
   const auto time = [&](Side side) {
     s.inside = side;
     const uint64_t from = Now(clock_);
-    hook(ctx, base);
+    rex::ppc::CallGuest(hook, ctx, base);
     const uint64_t took = Now(clock_) - from;
     s.inside = kNobody;
     return took;

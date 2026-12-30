@@ -75,7 +75,6 @@ class XmaAhead {
   XmaAheadRun* NextQueued();
   void Decode(XmaAheadRun& run);
   AVCodecContext* CodecOf(const XmaAheadRun& run);
-  bool DecodeOne(AVCodecContext* codec, const uint8_t* data, uint32_t size, bool stereo, uint8_t* pcm);
 
   static inline XmaAhead* instance_ = nullptr;
 
@@ -91,5 +90,7 @@ class XmaAhead {
 };
 
 AVCodecContext* OpenXmaCodec(int sample_rate, int channels);
+int DecodeXmaSamples(AVCodecContext* codec, FFXmaFramesState* state, const uint8_t* data, int size, bool stereo,
+                     uint8_t* pcm);
 
 }  // namespace rex::audio

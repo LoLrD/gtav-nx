@@ -13,11 +13,13 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <rex/audio/audio_system.h>
+#include <rex/audio/late_fill.h>  // port 1030
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
 #include <rex/hook.h>
+#include <rex/hot_data.h>  // port 1466
 #include <rex/types.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
@@ -25,6 +27,7 @@
 #include <rex/system/xtypes.h>
 #include <rex/sys_counters.h>
 
+#include <bit>  // port 1030
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -157,7 +160,7 @@ void WriteDump(uint32_t client, std::vector<float> samples) {
   });
 }
 
-void DumpFrame(uint32_t client, const uint8_t* frame) {
+[[gnu::cold, gnu::noinline]] void DumpFrame(uint32_t client, const uint8_t* frame) {
   const int32_t seconds = REXCVAR_GET(audio_dump_s);
   if (seconds <= 0 || !frame) {
     return;
@@ -276,13 +279,66 @@ REXCVAR_DEFINE_BOOL(audio_guest_threads_system_core, false, "Audio",
                     "nothing happens. false: the thread stays where the game put it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Port 1030 (Street12-NX): a mixer thread that kicks XMA contexts at the game threads' own priority (0x3B) waits behind them.
+REXCVAR_DEFINE_INT32(audio_xma_kick_thread_priority, 0, "Audio",
+                     "Switch: the Horizon priority (0x1C to 0x3B, a lower number runs first) of a game thread other than the "
+                     "main one that kicks XMA contexts, set at its first kick; never lowered, not on the system core. 0 (the "
+                     "default): as it is; off because it changes the game's own scheduling (a per-game value)")
+    .range(0, 0x3B)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(audio_xma_kick_thread_cores, 0, "Audio",
+                     "Switch: the cores (bits 0 to 2) of the thread audio_xma_kick_thread_priority raises. 0 (the default): "
+                     "as they are; off for the same reason")
+    .range(0, 7)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 #if REX_PLATFORM_SWITCH
+extern "C" bool RexSwitchSetCurrentThreadPriorityOk(int priority);
+extern "C" bool RexSwitchSetCurrentThreadMask(int preferred, unsigned long long mask);
+extern "C" int RexSwitchCurrentThreadPriority(void);
+extern "C" unsigned RexSwitchCurrentThreadCoreMask(void);
 extern "C" bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
 extern "C" int RexSwitchSystemCoreMixerPriority(void);
 extern "C" int RexSwitchSystemCore(void);
 
+// Port 1030: the thread stays on the game's cores, ahead of them.
+[[gnu::noinline]] static void RaiseKickThread(int wanted) {
+  thread_local bool done = false;
+  if (done)
+    return;
+  done = true;  // once a thread, whatever came of it
+  auto* cur = rex::system::XThread::GetCurrentThread();
+  if (!cur || !cur->is_guest_thread() || cur->main_thread())
+    return;
+  const int current = RexSwitchCurrentThreadPriority();
+  const int priority = rex::audio::KickThreadPriority(wanted, current, RexSwitchCurrentThreadCoreMask());
+  if (!priority)
+    return;
+  const unsigned cores = unsigned(REXCVAR_GET(audio_xma_kick_thread_cores)) & 7u;
+  const bool cores_ok = cores && RexSwitchSetCurrentThreadMask(std::countr_zero(cores), cores);
+  const bool ok = RexSwitchSetCurrentThreadPriorityOk(priority);
+  REXLOG_INFO("[audio] XMA kick thread {:08X}: priority 0x{:X} -> 0x{:X} {}, cores {}", cur->thread_id(), current, priority,
+              ok ? "set" : "refused", !cores ? "as they were" : cores_ok ? "set" : "refused");
+}
+
+// Port 1466 (host code round, 2026-12-27; idea 6652): both keys at 0 / false (the default) is answered before anything else;
+// the submit entry below asks itself and makes no call.
+static inline bool AudioThreadsMove() {
+  return REXCVAR_GET(audio_xma_kick_thread_priority) > 0 || REXCVAR_GET(audio_guest_threads_system_core);
+}
+[[gnu::cold, gnu::noinline]] static void PromoteGuestThread(const char* what);
+
 // The one place that decides (ports 910): called from the submit entry below and from the XMA kick register write.
 extern "C" void RexAudioPromoteGuestThread(const char* what) {
+  if (AudioThreadsMove()) [[unlikely]] PromoteGuestThread(what);
+}
+static void PromoteGuestThread(const char* what) {
+  // Port 1030: with the system core move below off (on, it decides alone).
+  if (const int wanted = REXCVAR_GET(audio_xma_kick_thread_priority);
+      wanted > 0 && !REXCVAR_GET(audio_guest_threads_system_core) && std::strcmp(what, "XMA kick") == 0) {
+    RaiseKickThread(wanted);
+    return;
+  }
   thread_local bool done = false;
   if (done || !REXCVAR_GET(audio_guest_threads_system_core))
     return;
@@ -298,48 +354,55 @@ extern "C" void RexAudioPromoteGuestThread(const char* what) {
 }
 #else
 extern "C" void RexAudioPromoteGuestThread(const char*) {}
+static inline bool AudioThreadsMove() { return false; }
 #endif
 
+// Port 1466 (idea 6652): the submit entry's rare parts, out of line: its first ten calls' line, and audio_channel_census.
+[[gnu::cold, gnu::noinline]] static void NoteSubmit(uint32_t driver, uint32_t samples) {
+  REXKRNL_DEBUG("XAudioSubmitRenderDriverFrame: driver={:08X} samples={:08X}", driver, samples);
+}
+// blur-nx (2026-11-13, audio_channel_census): the frame is 6 channels x 256 big-endian floats, channel by channel.
+[[gnu::cold, gnu::noinline]] static void CountChannelsWithSound(const uint32_t* words) {
+  static std::mutex census_mutex;
+  static uint64_t frames = 0, with_sound[6] = {};
+  static auto last = std::chrono::steady_clock::now();
+  std::lock_guard<std::mutex> lock(census_mutex);
+  ++frames;
+  for (int c = 0; c < 6; ++c) {
+    for (int i = 0; i < 256; ++i) {
+      if (words[c * 256 + i] & 0xFFFFFF7Fu) {  // (big-endian: any bit but the sign of +-0)
+        ++with_sound[c];
+        break;
+      }
+    }
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (now - last >= std::chrono::seconds(10)) {
+    last = now;
+    REXLOG_INFO("[audio] channels with sound in {} frames (speaker config {:08X}): FL {} FR {} C {} LFE {} RL {} RR {}",
+                frames, uint32_t(REXCVAR_GET(audio_speaker_config)), with_sound[0], with_sound[1], with_sound[2],
+                with_sound[3], with_sound[4], with_sound[5]);
+    frames = 0;
+    std::fill(std::begin(with_sound), std::end(with_sound), 0);
+  }
+}
+
 u32 XAudioSubmitRenderDriverFrame_entry(mapped_void driver_ptr, mapped_void samples_ptr) {
-  RexAudioPromoteGuestThread("XAudio submit");
+  if (AudioThreadsMove()) [[unlikely]] RexAudioPromoteGuestThread("XAudio submit");
   assert_true((driver_ptr.guest_address() & 0xFFFF0000) == 0x41550000);
 
   static uint32_t submit_krnl_count = 0;
-  if (submit_krnl_count < 10) {
-    REXKRNL_DEBUG("XAudioSubmitRenderDriverFrame: driver={:08X} samples={:08X}",
-                  driver_ptr.guest_address(), samples_ptr.guest_address());
+  if (submit_krnl_count < 10) [[unlikely]] {
+    NoteSubmit(driver_ptr.guest_address(), samples_ptr.guest_address());
     submit_krnl_count++;
   }
 
   // Diagnostics (audio_dump_s): copy of the frame before the driver; nothing else changes.
-  DumpFrame(driver_ptr.guest_address() & 0x0000FFFF,
+  if (REXCVAR_GET(audio_dump_s) > 0) [[unlikely]]
+    DumpFrame(driver_ptr.guest_address() & 0x0000FFFF,
               REX_KERNEL_MEMORY()->TranslateVirtual<const uint8_t*>(samples_ptr.guest_address()));
-  // blur-nx (2026-11-13, audio_channel_census): the frame is 6 channels x 256 big-endian floats, channel by channel.
-  if (static const bool census = REXCVAR_GET(audio_channel_census); census) {
-    static std::mutex census_mutex;
-    static uint64_t frames = 0, with_sound[6] = {};
-    static auto last = std::chrono::steady_clock::now();
-    const auto* words = REX_KERNEL_MEMORY()->TranslateVirtual<const uint32_t*>(samples_ptr.guest_address());
-    std::lock_guard<std::mutex> lock(census_mutex);
-    ++frames;
-    for (int c = 0; c < 6; ++c) {
-      for (int i = 0; i < 256; ++i) {
-        if (words[c * 256 + i] & 0xFFFFFF7Fu) {  // (big-endian: any bit but the sign of +-0)
-          ++with_sound[c];
-          break;
-        }
-      }
-    }
-    const auto now = std::chrono::steady_clock::now();
-    if (now - last >= std::chrono::seconds(10)) {
-      last = now;
-      REXLOG_INFO("[audio] channels with sound in {} frames (speaker config {:08X}): FL {} FR {} C {} LFE {} RL {} RR {}",
-                  frames, uint32_t(REXCVAR_GET(audio_speaker_config)), with_sound[0], with_sound[1], with_sound[2],
-                  with_sound[3], with_sound[4], with_sound[5]);
-      frames = 0;
-      std::fill(std::begin(with_sound), std::end(with_sound), 0);
-    }
-  }
+  if (static const bool census = REXCVAR_GET(audio_channel_census); census) [[unlikely]]
+    CountChannelsWithSound(REX_KERNEL_MEMORY()->TranslateVirtual<const uint32_t*>(samples_ptr.guest_address()));
 
   auto* audio_system =
       static_cast<audio::AudioSystem*>(REX_KERNEL_STATE()->emulator()->audio_system());

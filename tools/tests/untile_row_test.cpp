@@ -7,7 +7,12 @@
 //  - UntileRowFits takes only 4-byte 8in32 and 8/16-byte 8in16 rows starting on a 16-byte group.
 //
 // Build: clang++ -std=c++20 -O2 -static -I app/src tools/tests/untile_row_test.cpp -o urt && ./urt (exit 0: all pass)
+//
+// Port 1265 (MPayne3-nx, 2026-12-26), render/untile_tiles.h: a level's whole tiles copied in memory order, against each
+// block from TiledOffset2D and the swap: every block size and swap, several pitches and first tiles, nothing written past
+// the tiles; the sizes that fit; the linear row's copy.
 #include "renut_engine/gpu/render/untile_row.h"
+#include "renut_engine/gpu/render/untile_tiles.h"
 
 #include <cstdio>
 #include <cstring>
@@ -118,11 +123,56 @@ int main() {
   Check(UntileRowFits(16, 1, 0) && UntileRowFits(16, 1, 3) && !UntileRowFits(16, 2, 0), "16-byte 8in16");
   Check(!UntileRowFits(2, 1, 0) && !UntileRowFits(1, 0, 0), "1- and 2-byte blocks not");
 
+  // Port 1265: whole tiles.
+  uint64_t levels = 0;
+  for (uint32_t log2 : logs) {
+    Check(TileOrderOf(log2).ok, "a tile's order is found");
+    const uint32_t bb = 1u << log2;
+    for (uint32_t pitch : {32u, 64u, 90u, 160u, 256u}) {
+      const uint32_t tiles_per_row = (pitch + 31) / 32, height = 96;
+      std::vector<uint8_t> src(size_t(tiles_per_row) * (height / 32) * (1024u << log2));
+      uint32_t seed = 0x51ED270Bu ^ pitch ^ (log2 << 20);
+      for (uint8_t &b : src) {
+        seed = seed * 1664525u + 1013904223u;
+        b = uint8_t(seed >> 24);
+      }
+      for (uint32_t endian = 0; endian < 4; ++endian)
+        for (uint32_t tx = 0; tx < tiles_per_row; ++tx)
+          for (uint32_t ty = 0; ty < height / 32; ++ty)
+            for (uint32_t tiles = 1; tx + tiles <= tiles_per_row; ++tiles) {
+              ++levels;
+              const uint32_t out_pitch = tiles * 32 * bb + 64;
+              std::vector<uint8_t> want(size_t(out_pitch) * 33, 0xEE), got(want);
+              const uint32_t flip = endian == 1 ? 1 : endian == 2 ? 3 : endian == 3 ? 2 : 0;
+              for (uint32_t y = 0; y < 32; ++y)
+                for (uint32_t x = 0; x < tiles * 32; ++x)
+                  for (uint32_t i = 0; i < bb; ++i)
+                    want[size_t(y) * out_pitch + x * bb + i] =
+                        src[RefTiledOffset2D(tx * 32 + x, ty * 32 + y, pitch, log2) + (i ^ flip)];
+              UntileTileRow(src.data() + TileOffset(pitch, tx * 32, ty * 32, log2), tiles, log2, endian, got.data(),
+                            out_pitch);
+              Check(want == got, "whole tiles");
+            }
+    }
+  }
+  Check(!TileOrderOf(0).ok && !TileOrderOf(1).ok && !TileOrderOf(5).ok, "1-, 2- and 32-byte blocks not");
+  Check(UntileTilesFit(3, 32, 64, 32, 40) && !UntileTilesFit(3, 16, 0, 64, 64) && !UntileTilesFit(3, 0, 8, 64, 64) &&
+            !UntileTilesFit(3, 0, 0, 31, 64) && !UntileTilesFit(3, 0, 0, 64, 31) && !UntileTilesFit(1, 0, 0, 64, 64),
+        "tiles that fit");
+  for (size_t n = 0; n < 300; ++n) {
+    std::vector<uint8_t> in(n + 1), out(n + 2, 0xEE);
+    for (size_t i = 0; i < n; ++i)
+      in[i] = uint8_t(i * 7 + n);
+    CopyRowAhead(out.data() + 1, in.data(), n);
+    Check(out[0] == 0xEE && out[n + 1] == 0xEE && std::memcmp(out.data() + 1, in.data(), n) == 0, "a linear row");
+  }
+
   if (failures) {
     std::printf("untile_row: %d failed (%llu offsets, %llu rows)\n", failures, (unsigned long long)offsets,
                 (unsigned long long)rows);
     return 1;
   }
-  std::printf("untile_row: all pass (%llu offsets, %llu rows)\n", (unsigned long long)offsets, (unsigned long long)rows);
+  std::printf("untile_row: all pass (%llu offsets, %llu rows, %llu rows of tiles)\n", (unsigned long long)offsets,
+              (unsigned long long)rows, (unsigned long long)levels);
   return 0;
 }

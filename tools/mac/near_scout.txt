@@ -1,0 +1,212 @@
+# Three heavy fights, each set up twice, to see how alike they come out: the hero shoots back in a five-star siege on foot,
+# a crowd of 18 shoots at the hero from 9 to 24 m, a crowd of 14 beats the hero up. The Mac only, with
+# --gtav_mods_folder=tools/mac/console/scripts and --gtav_diag_scene=true; the crowd is that folder's mod
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+god 1
+ammo 1
+wait 1
+neverwanted 0
+tp 229.5 -980.5 29.5 352
+cam 0 0
+settle 15
+weapon
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+mark siege_a
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+mark siege_a_end
+wanted
+neverwanted 1
+tp 195 -933 31 0
+cam 0 0
+wait 12
+mark shooting_a
+wait 10
+census
+wait 10
+census
+wait 10
+census
+wait 10
+census
+mark shooting_a_end
+wanted
+neverwanted 1
+tp 197 -933 31 0
+cam 0 0
+wait 12
+mark melee_a
+wait 10
+census
+wait 10
+census
+wait 10
+census
+wait 10
+census
+mark melee_a_end
+tp 205 -933 31 0
+wait 2
+neverwanted 0
+tp 229.5 -980.5 29.5 352
+cam 0 0
+settle 15
+weapon
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+code WANTED_UP
+wait 0.96
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+mark siege_b
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+census
+shoot 9000
+wait 10
+mark siege_b_end
+wanted
+neverwanted 1
+tp 195 -933 31 0
+cam 0 0
+wait 12
+mark shooting_b
+wait 10
+census
+wait 10
+census
+wait 10
+census
+wait 10
+census
+mark shooting_b_end
+wanted
+neverwanted 1
+tp 197 -933 31 0
+cam 0 0
+wait 12
+mark melee_b
+wait 10
+census
+wait 10
+census
+wait 10
+census
+wait 10
+census
+mark melee_b_end
+tp 205 -933 31 0
+wait 2
+state
+quit

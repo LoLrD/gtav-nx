@@ -157,6 +157,10 @@ REXCVAR_DEFINE_BOOL(gtav_nr_ramp, true, "GTAV",
                     "Native ramped mix of 64 mono samples into four channels (sub_831B5F98)");
 REXCVAR_DEFINE_BOOL(gtav_nr_hiz, true, "GTAV",
                     "Native occlusion test of a projected box against the 16x16-tile depth buffer (sub_83161530)");
+REXCVAR_DEFINE_BOOL(gtav_occlusion_top_row, true, "GTAV",
+                    "With gtav_nr_hiz: the row of the rough depth buffer that the top edge of a tilted box touches counts, "
+                    "as the row at its bottom and the columns at its sides do. The game leaves it out, so a flat far "
+                    "piece of road above a hill or a roof counts as hidden. false: the game's test");
 REXCVAR_DEFINE_BOOL(gtav_nr_gather, true, "GTAV",
                     "Native skeleton local-pose gather and hierarchy transform (sub_83442200)");
 REXCVAR_DEFINE_BOOL(gtav_nr_pow, true, "GTAV", "Native powf that evaluates only the lane it returns (sub_822F4E48)");
@@ -234,7 +238,6 @@ REX_EXTERN(__imp__sub_83587E50);
 REX_EXTERN(__imp__sub_83594868);
 REX_EXTERN(__imp__sub_83161530);
 REX_EXTERN(__imp__sub_8358B310);
-REX_EXTERN(sub_83587E50);
 REX_EXTERN(sub_835882D8);
 REX_EXTERN(sub_835884C0);
 REX_EXTERN(sub_83588880);
@@ -244,8 +247,6 @@ REX_EXTERN(sub_83588B58);
 REX_EXTERN(sub_83588A40);
 REX_EXTERN(sub_831C86F8);
 REX_EXTERN(sub_82210100);
-REX_EXTERN(sub_8341DAA0);
-REX_EXTERN(sub_83420D18);
 
 namespace gtav {
 void NotePublisher();
@@ -433,7 +434,7 @@ void CheckCopy(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const uint64_t r3 = ctx.r3.u64;
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
   if (n > kMaxChecked) {
-    original(ctx, base);
+    rex::ppc::CallGuest(original, ctx, base);
     return;
   }
   auto& want = Scratch();
@@ -443,7 +444,7 @@ void CheckCopy(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const auto t0 = Clock::now();
   std::memcpy(want.data(), Host(base, src), n);
   const auto t1 = Clock::now();
-  original(ctx, base);
+  rex::ppc::CallGuest(original, ctx, base);
   const auto t2 = Clock::now();
   const bool ok = ctx.r3.u64 == r3 && std::memcmp(Host(base, dst), want.data(), n) == 0;
   const bool guard_ok = g.Same(base);
@@ -458,7 +459,7 @@ void CheckFill(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, uint3
   const uint32_t dst = ctx.r3.u32;
   const uint8_t c = uint8_t(ctx.r4.u32);
   if (n > kMaxChecked) {
-    original(ctx, base);
+    rex::ppc::CallGuest(original, ctx, base);
     return;
   }
   auto& want = Scratch();
@@ -468,7 +469,7 @@ void CheckFill(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, uint3
   const auto t0 = Clock::now();
   std::memset(want.data(), c, n);
   const auto t1 = Clock::now();
-  original(ctx, base);
+  rex::ppc::CallGuest(original, ctx, base);
   const auto t2 = Clock::now();
   const bool ok = ctx.r3.u64 == r3 && std::memcmp(Host(base, dst), want.data(), n) == 0;
   const bool guard_ok = g.Same(base);
@@ -498,7 +499,7 @@ inline void Copy(Stat& s, PPCContext& ctx, uint8_t* base) {
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
   if (!Enabled(REXCVAR_GET(gtav_nr_memcpy)) || Overlap(dst, src, n) || !Flat(dst, n) || !Flat(src, n) ||
       !CrtValid(base)) {
-    Original(ctx, base);
+    rex::ppc::CallGuest(Original, ctx, base);
     return;
   }
   if (CheckNow()) [[unlikely]] {
@@ -568,7 +569,7 @@ void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, ui
   }
   if (!Enabled(REXCVAR_GET(gtav_nr_d3d_consts)) || count > 512 || !Flat(dst, n) || !Flat(src, n) ||
       Overlap(dst, src, n) || (dev & 7) || !Flat(flag, 8)) {
-    original(ctx, base);
+    rex::ppc::CallGuest(original, ctx, base);
     return;
   }
   if (CheckNow()) [[unlikely]] {
@@ -581,7 +582,7 @@ void SetConstants(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, ui
     std::memcpy(want.data(), Host(base, src), n);
     const uint64_t want_dirty = Load64At(base, flag) | ctx.r7.u64;
     const auto t1 = Clock::now();
-    original(ctx, base);
+    rex::ppc::CallGuest(original, ctx, base);
     const auto t2 = Clock::now();
     const uint64_t got_dirty = Load64At(base, flag);
     const bool ok = ctx.r3.u64 == r3 && got_dirty == want_dirty && std::memcmp(Host(base, dst), want.data(), n) == 0;
@@ -832,7 +833,7 @@ void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, co
   SaveRegions(base, regions, after_native);
   PutRegions(base, regions, before);
   const auto t2 = Clock::now();
-  original(ctx, base);
+  rex::ppc::CallGuest(original, ctx, base);
   const auto t3 = Clock::now();
   SaveRegions(base, regions, after_original);
   bool ok = same(mine, ctx), nan_only = false;
@@ -867,7 +868,7 @@ void Differential(Stat& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, co
     SaveRegions(base, regions, again);
     const bool native_same = same(mine, mine_again) && again == after_native;
     PutRegions(base, regions, before);
-    original(original_again, base);
+    rex::ppc::CallGuest(original, original_again, base);
     SaveRegions(base, regions, again);
     const bool original_same = same(ctx, original_again) && again == after_original;
     ctx = original_again;
@@ -4081,7 +4082,7 @@ uint64_t CallGuest(PPCContext& ctx, uint8_t* base, uint32_t sp, Args... args) {
   PPCRegister* const regs[] = {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7};
   for (size_t i = 0; i < sizeof...(Args); ++i) regs[i]->u64 = values[i];
   ctx.r1.u64 = sp;
-  Fn(ctx, base);
+  rex::ppc::CallGuest(Fn, ctx, base);
   ctx.r1.u64 = r1;
   return ctx.r3.u64;
 }
@@ -4753,10 +4754,17 @@ inline simde__m128 HizAbs(simde__m128 v) {
   return simde_mm_andnot_ps(simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x80000000))), v);
 }
 
+void HizTest(PPCContext& ctx, uint8_t* base, float above);
+
 void Hiz83161530(PPCContext& ctx, uint8_t* base) {
+  HizTest(ctx, base, 0.0f);
+}
+
+void HizTest(PPCContext& ctx, uint8_t* base, float above) {
   const uint32_t tiles = ctx.r3.u32, a_at = ctx.r4.u32, b_at = ctx.r5.u32;
   const simde__m128 in1 = simde_mm_load_ps(ctx.v1.f32), in2 = simde_mm_load_ps(ctx.v2.f32);
   const simde__m128 zero = simde_mm_setzero_ps(), half = simde_mm_set1_ps(0.5f), one = simde_mm_set1_ps(1.0f);
+  const simde__m128 top = simde_mm_set1_ps(above);
   ctx.fpscr.enableFlushMode();
   const simde__m128 p61 = HizShuffle<0x80>(in2), p60 = HizShuffle<0xD0>(in2);
   const simde__m128 a0 = ScanGuestPs(base, a_at), a1 = ScanGuestPs(base, a_at + 16), a2 = ScanGuestPs(base, a_at + 32);
@@ -4765,8 +4773,8 @@ void Hiz83161530(PPCContext& ctx, uint8_t* base) {
   const simde__m128 lo = simde_mm_blend_ps(simde_mm_floor_ps(p60), simde_mm_permute_ps(simde_mm_ceil_ps(p61), 78), 3);
   const simde__m128 limit =
       simde_mm_blend_ps(HizSplatWord(base, kHizScaleB), simde_mm_permute_ps(HizSplatWord(base, kHizScaleA), 78), 3);
-  const simde__m128 sa0 = simde_mm_mul_ps(a0, HizSelect(zero, half, simde_mm_cmpgt_ps(zero, a0)));
-  const simde__m128 sb0 = simde_mm_mul_ps(b0, HizSelect(zero, half, simde_mm_cmpgt_ps(zero, b0)));
+  const simde__m128 sa0 = simde_mm_mul_ps(a0, HizSelect(top, half, simde_mm_cmpgt_ps(zero, a0)));
+  const simde__m128 sb0 = simde_mm_mul_ps(b0, HizSelect(top, half, simde_mm_cmpgt_ps(zero, b0)));
   const simde__m128 clamped = HizMin(HizMax(HizShuffle<0xD8>(lo), zero), limit);
   const simde__m128 da = MixAdd(simde_mm_sub_ps(zero, na1), HizSelect(half, zero, simde_mm_cmpgt_ps(zero, na1)), sa0);
   const simde__m128 db = MixAdd(simde_mm_sub_ps(zero, nb1), HizSelect(half, zero, simde_mm_cmpgt_ps(zero, nb1)), sb0);
@@ -4874,6 +4882,10 @@ REX_HOOK_RAW(sub_83161530) {
   if (Enabled(REXCVAR_GET(gtav_nr_hiz)) && HizRunnable(ctx)) [[likely]] {
     if (CheckNow()) [[unlikely]] {
       Differential(g_hiz, ctx, base, HizOriginal, {}, HizSame, Hiz83161530);
+      return;
+    }
+    if (REXCVAR_GET(gtav_occlusion_top_row)) {
+      HizTest(ctx, base, -0.5f);
       return;
     }
     Hiz83161530(ctx, base);
@@ -5670,7 +5682,7 @@ inline void DrawMesh(PPCContext& ctx, uint8_t* base, uint32_t mesh) {
   if (draw == kMeshDraw) [[likely]]
     sub_832B22B0(ctx, base);
   else
-    rex::runtime::ResolveIndirectFunction(draw)(ctx, base);
+    rex::ppc::CallGuest(rex::runtime::ResolveIndirectFunction(draw), ctx, base);
 }
 
 struct NextMaterial {
@@ -5809,7 +5821,7 @@ inline void WalkModel(PPCContext& ctx, uint8_t* base, const uint8_t* model, cons
       return BoxInFrustum(planes, Host(base, box & ~15u));
     }
     ctx.r3.u64 = box;
-    rex::runtime::ResolveIndirectFunction(test)(ctx, base);
+    rex::ppc::CallGuest(rex::runtime::ResolveIndirectFunction(test), ctx, base);
     return ctx.r3.u32;
   };
   if (test) {

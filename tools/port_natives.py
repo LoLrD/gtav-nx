@@ -1056,9 +1056,13 @@ int KatamariSdkInit();
 
 namespace banjo::hand {
 [[gnu::always_inline]] inline bool SdkOn(unsigned group) {
+#if defined(RENUT_NATIVES_SDK_FIXED_OFF)  // port 1291: as banjo_hand_natives.h's On; bit g set = group g off
+  return ((unsigned(RENUT_NATIVES_SDK_FIXED_OFF) >> group) & 1u) == 0u;
+#else
   int word = ::banjo::renut_gpu::g_katamari_sdk_off;
   if (word < 0) [[unlikely]] word = ::banjo::renut_gpu::KatamariSdkInit();
   return ((unsigned(word) >> group) & 1u) == 0u;
+#endif
 }
 }  // namespace banjo::hand
 
@@ -1347,6 +1351,19 @@ def frame_problem(hs, a, args, fs, cache, hand_body):
     return 'the original saves registers below r1 (%s) and the native does not write those words' % ', '.join(stores)
 
 
+def small_problem(insns, start, most):
+    """Port 2077: a function without a loop and with fewer guest instructions than `most` is left out: today's machine copy of one costs less than
+    a native. Of 81 such natives in Beautiful Katamari, counted on 2026-12-29 (tools/native_bench/cycles.py), 72 cost as much as the copy or more,
+    half of them over 1.5 times as much: the native asks at run time what the generated code already knows. 0: every function is taken."""
+    if len(insns) >= most:
+        return None
+    for k, (name, ops) in enumerate(insns):
+        m = re.search(r'0x([0-9a-f]{8})\s*$', ops or '', re.I)
+        if name[0] == 'b' and name != 'bl' and m and start <= int(m.group(1), 16) <= start + 4 * k:
+            return None  # a loop
+    return 'small (%d guest instructions, no loop): the machine copy costs less (--small)' % len(insns)
+
+
 def run(args):
     pairs_json = json.load(open(args.pairs, encoding='utf-8'))
 
@@ -1403,6 +1420,10 @@ def run(args):
     for a, b in sorted(wanted_pairs):
         ia, ib = int(a, 16), int(b, 16)
         if (a, b) not in set(exact):
+            continue
+        why = small_problem(src_funcs[a], ia, args.small)
+        if why:
+            refuse(ia, why)
             continue
         if ib in dst_hand:
             refuse(ia, 'the target already has a native for %08X' % ib)
@@ -1555,6 +1576,7 @@ def main():
     ap.add_argument('--map-out', required=True)
     ap.add_argument('--src-localized', default=None, help='the source localized.txt (its lines of the ported natives)')
     ap.add_argument('--dst-localized', default=None, help='the target localized.txt (written back with the block)')
+    ap.add_argument('--small', type=int, default=45, help='leave out functions without a loop and with fewer guest instructions (0: none)')
     ap.add_argument('--src-game', default=NAMES['src_game'], help='the source game\'s name (comments)')
     ap.add_argument('--src-short', default=NAMES['src_short'], help='its file prefix (<short>_sdk_*_natives.h)')
     ap.add_argument('--src-tag', default=NAMES['src_tag'], help='its tag in the comments (PGR4, PGR3, ...)')

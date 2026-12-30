@@ -60,7 +60,7 @@ static inline void init_block_index(VC1Context *v)
 {
     MpegEncContext *s = &v->s;
     ff_init_block_index(s);
-    if (v->field_mode && !(v->second_field ^ v->tff)) {
+    if (VC1_FIELD_MODE(v) && !(VC1_SECOND_FIELD(v) ^ v->tff)) {
         s->dest[0] += s->current_picture_ptr->f->linesize[0];
         s->dest[1] += s->current_picture_ptr->f->linesize[1];
         s->dest[2] += s->current_picture_ptr->f->linesize[2];
@@ -82,7 +82,7 @@ static void vc1_put_blocks_clamped(VC1Context *v, int put_signed)
      * interlaced frame pictures, however, the put pixels loop is only one
      * column behind the decoding loop as interlaced frame pictures only need
      * horizontal overlap filtering. */
-    if (!s->first_slice_line && v->fcm != ILACE_FRAME) {
+    if (!s->first_slice_line && VC1_FCM(v) != ILACE_FRAME) {
         if (s->mb_x) {
             for (i = 0; i < block_count; i++) {
                 if (i > 3 ? v->mb_type[0][s->block_index[i] - s->block_wrap[i] - 1] :
@@ -116,9 +116,9 @@ static void vc1_put_blocks_clamped(VC1Context *v, int put_signed)
             }
         }
     }
-    if (s->mb_y == s->end_mb_y - 1 || v->fcm == ILACE_FRAME) {
+    if (s->mb_y == s->end_mb_y - 1 || VC1_FCM(v) == ILACE_FRAME) {
         if (s->mb_x) {
-            if (v->fcm == ILACE_FRAME)
+            if (VC1_FCM(v) == ILACE_FRAME)
                 fieldtx = v->fieldtx_plane[s->mb_y * s->mb_stride + s->mb_x - 1];
             for (i = 0; i < block_count; i++) {
                 if (i > 3 ? v->mb_type[0][s->block_index[i] - 1] :
@@ -139,7 +139,7 @@ static void vc1_put_blocks_clamped(VC1Context *v, int put_signed)
             }
         }
         if (s->mb_x == v->end_mb_x - 1) {
-            if (v->fcm == ILACE_FRAME)
+            if (VC1_FCM(v) == ILACE_FRAME)
                 fieldtx = v->fieldtx_plane[s->mb_y * s->mb_stride + s->mb_x];
             for (i = 0; i < block_count; i++) {
                 if (v->mb_type[0][s->block_index[i]]) {
@@ -205,7 +205,7 @@ static void vc1_put_blocks_clamped(VC1Context *v, int put_signed)
         if ((edges&4) && s->mb_x == (s->mb_width - 1))         \
             mquant = -v->altpq;                                \
         if ((edges&8) &&                                       \
-            s->mb_y == ((s->mb_height >> v->field_mode) - 1))  \
+            s->mb_y == ((s->mb_height >> VC1_FIELD_MODE(v)) - 1))  \
             mquant = -v->altpq;                                \
         if (!mquant || mquant > 31 || mquant < -31) {                          \
             av_log(v->s.avctx, AV_LOG_ERROR,                   \
@@ -796,7 +796,7 @@ static int vc1_decode_i_block_adv(VC1Context *v, int16_t block[64], int n,
         int k;
 
         if (v->s.ac_pred) {
-            if (!use_pred && v->fcm == ILACE_FRAME) {
+            if (!use_pred && VC1_FCM(v) == ILACE_FRAME) {
                 zz_table = v->zzi_8x8;
             } else {
                 if (!dc_pred_dir) // top
@@ -805,7 +805,7 @@ static int vc1_decode_i_block_adv(VC1Context *v, int16_t block[64], int n,
                     zz_table = v->zz_8x8[3];
             }
         } else {
-            if (v->fcm != ILACE_FRAME)
+            if (VC1_FCM(v) != ILACE_FRAME)
                 zz_table = v->zz_8x8[1];
             else
                 zz_table = v->zzi_8x8;
@@ -999,10 +999,10 @@ static int vc1_decode_intra_block(VC1Context *v, int16_t block[64], int n,
             i += skip;
             if (i > 63)
                 break;
-            if (v->fcm == PROGRESSIVE)
+            if (VC1_FCM(v) == PROGRESSIVE)
                 block[v->zz_8x8[0][i++]] = value;
             else {
-                if (use_pred && (v->fcm == ILACE_FRAME)) {
+                if (use_pred && (VC1_FCM(v) == ILACE_FRAME)) {
                     if (!dc_pred_dir) // top
                         block[v->zz_8x8[2][i++]] = value;
                     else // left
@@ -1167,7 +1167,7 @@ static int vc1_decode_p_block(VC1Context *v, int16_t block[64], int n,
             i += skip;
             if (i > 63)
                 break;
-            if (!v->fcm)
+            if (!VC1_FCM(v))
                 idx = v->zz_8x8[0][i++];
             else
                 idx = v->zzi_8x8[i++];
@@ -1197,7 +1197,7 @@ static int vc1_decode_p_block(VC1Context *v, int16_t block[64], int n,
                 i += skip;
                 if (i > 15)
                     break;
-                if (!v->fcm)
+                if (!VC1_FCM(v))
                     idx = ff_vc1_simple_progressive_4x4_zz[i++];
                 else
                     idx = ff_vc1_adv_interlaced_4x4_zz[i++];
@@ -1226,7 +1226,7 @@ static int vc1_decode_p_block(VC1Context *v, int16_t block[64], int n,
                 i += skip;
                 if (i > 31)
                     break;
-                if (!v->fcm)
+                if (!VC1_FCM(v))
                     idx = v->zz_8x4[i++] + off;
                 else
                     idx = ff_vc1_adv_interlaced_8x4_zz[i++] + off;
@@ -1255,7 +1255,7 @@ static int vc1_decode_p_block(VC1Context *v, int16_t block[64], int n,
                 i += skip;
                 if (i > 31)
                     break;
-                if (!v->fcm)
+                if (!VC1_FCM(v))
                     idx = v->zz_4x8[i++] + off;
                 else
                     idx = ff_vc1_adv_interlaced_4x8_zz[i++] + off;
@@ -2787,8 +2787,8 @@ static int vc1_decode_i_blocks_adv(VC1Context *v)
 
     if (v->s.loop_filter)
         ff_mpeg_draw_horiz_band(s, (s->end_mb_y - 1) * 16, 16);
-    ff_er_add_slice(&s->er, 0, s->start_mb_y << v->field_mode, s->mb_width - 1,
-                    (s->end_mb_y << v->field_mode) - 1, ER_MB_END);
+    ff_er_add_slice(&s->er, 0, s->start_mb_y << VC1_FIELD_MODE(v), s->mb_width - 1,
+                    (s->end_mb_y << VC1_FIELD_MODE(v)) - 1, ER_MB_END);
     return 0;
 }
 
@@ -2831,17 +2831,17 @@ static void vc1_decode_p_blocks(VC1Context *v)
         for (; s->mb_x < s->mb_width; s->mb_x++) {
             ff_update_block_index(s);
 
-            if (v->fcm == ILACE_FIELD || (v->fcm == PROGRESSIVE && v->mv_type_is_raw) || v->skip_is_raw)
+            if (VC1_FCM(v) == ILACE_FIELD || (VC1_FCM(v) == PROGRESSIVE && v->mv_type_is_raw) || v->skip_is_raw)
                 if (get_bits_left(&v->s.gb) <= 1) {
                     ff_er_add_slice(&s->er, 0, s->start_mb_y, s->mb_x, s->mb_y, ER_MB_ERROR);
                     return;
                 }
 
-            if (v->fcm == ILACE_FIELD) {
+            if (VC1_FCM(v) == ILACE_FIELD) {
                 vc1_decode_p_mb_intfi(v);
                 if (apply_loop_filter)
                     ff_vc1_p_loop_filter(v);
-            } else if (v->fcm == ILACE_FRAME) {
+            } else if (VC1_FCM(v) == ILACE_FRAME) {
                 vc1_decode_p_mb_intfr(v);
                 if (apply_loop_filter)
                     ff_vc1_p_intfr_loop_filter(v);
@@ -2880,8 +2880,8 @@ static void vc1_decode_p_blocks(VC1Context *v)
     }
     if (s->end_mb_y >= s->start_mb_y)
         ff_mpeg_draw_horiz_band(s, (s->end_mb_y - 1) * 16, 16);
-    ff_er_add_slice(&s->er, 0, s->start_mb_y << v->field_mode, s->mb_width - 1,
-                    (s->end_mb_y << v->field_mode) - 1, ER_MB_END);
+    ff_er_add_slice(&s->er, 0, s->start_mb_y << VC1_FIELD_MODE(v), s->mb_width - 1,
+                    (s->end_mb_y << VC1_FIELD_MODE(v)) - 1, ER_MB_END);
 }
 
 static void vc1_decode_b_blocks(VC1Context *v)
@@ -2920,17 +2920,17 @@ static void vc1_decode_b_blocks(VC1Context *v)
         for (; s->mb_x < s->mb_width; s->mb_x++) {
             ff_update_block_index(s);
 
-            if (v->fcm == ILACE_FIELD || v->skip_is_raw || v->dmb_is_raw)
+            if (VC1_FCM(v) == ILACE_FIELD || v->skip_is_raw || v->dmb_is_raw)
                 if (get_bits_left(&v->s.gb) <= 1) {
                     ff_er_add_slice(&s->er, 0, s->start_mb_y, s->mb_x, s->mb_y, ER_MB_ERROR);
                     return;
                 }
 
-            if (v->fcm == ILACE_FIELD) {
+            if (VC1_FCM(v) == ILACE_FIELD) {
                 vc1_decode_b_mb_intfi(v);
                 if (v->s.loop_filter)
                     ff_vc1_b_intfi_loop_filter(v);
-            } else if (v->fcm == ILACE_FRAME) {
+            } else if (VC1_FCM(v) == ILACE_FRAME) {
                 vc1_decode_b_mb_intfr(v);
                 if (v->s.loop_filter)
                     ff_vc1_p_intfr_loop_filter(v);
@@ -2964,8 +2964,8 @@ static void vc1_decode_b_blocks(VC1Context *v)
     }
     if (v->s.loop_filter)
         ff_mpeg_draw_horiz_band(s, (s->end_mb_y - 1) * 16, 16);
-    ff_er_add_slice(&s->er, 0, s->start_mb_y << v->field_mode, s->mb_width - 1,
-                    (s->end_mb_y << v->field_mode) - 1, ER_MB_END);
+    ff_er_add_slice(&s->er, 0, s->start_mb_y << VC1_FIELD_MODE(v), s->mb_width - 1,
+                    (s->end_mb_y << VC1_FIELD_MODE(v)) - 1, ER_MB_END);
 }
 
 static void vc1_decode_skip_blocks(VC1Context *v)
@@ -3010,7 +3010,7 @@ void ff_vc1_decode_blocks(VC1Context *v)
         v->top_blk_idx     =  2;
         switch (v->s.pict_type) {
         case AV_PICTURE_TYPE_I:
-            if (v->profile == PROFILE_ADVANCED)
+            if (VC1_ADVANCED(v))
                 vc1_decode_i_blocks_adv(v);
             else
                 vc1_decode_i_blocks(v);
@@ -3023,7 +3023,7 @@ void ff_vc1_decode_blocks(VC1Context *v)
             break;
         case AV_PICTURE_TYPE_B:
             if (v->bi_type) {
-                if (v->profile == PROFILE_ADVANCED)
+                if (VC1_ADVANCED(v))
                     vc1_decode_i_blocks_adv(v);
                 else
                     vc1_decode_i_blocks(v);

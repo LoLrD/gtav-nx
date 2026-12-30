@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../gtav_settings.h"
+
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -48,9 +50,10 @@ inline constexpr std::array<MenuRow, 17> kMenuRows = {{
 inline constexpr std::array<int, 5> kResolutions = {432, 504, 576, 648, 720};
 inline constexpr std::array<int, kResolutions.size()> kDockedResolutions = {504, 648, 720, 900, 1080};
 inline constexpr std::array<int, 3> kDensities = {50, 80, 100};
-inline constexpr std::array<int, 4> kUpscaleFilters = {0, 5, 2, 6};
-inline constexpr std::array<const char*, 3> kAaModes = {"Off", "FXAA", "SMAA"};
-inline constexpr int kFrameGenerationModes = 3;
+inline constexpr std::array<int, 5> kUpscaleFilters = {0, 5, 2, 6, 7};
+inline constexpr std::array<const char*, 5> kAaModes = {"Off", "FXAA", "SMAA", "CMAA2", "TAA"};
+inline constexpr std::array<int, 3> kFrameGenerations = {0, settings::kFrameGenerationPerformance,
+                                                         settings::kFrameGenerationQuality};
 inline constexpr int kButtonLayoutModes = 3;
 inline constexpr int kUnitChoices = 3;
 inline constexpr std::array<int, kResolutions.size()> kPlateBacks = {3, 0, 4, 2, 1};

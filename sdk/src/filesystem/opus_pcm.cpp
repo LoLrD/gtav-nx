@@ -8,7 +8,9 @@
  * kanelynch-nx-installer's lib/opcm.js). Channels 1 and 2 are read as before.
  */
 #include <rex/filesystem/opus_pcm.h>
+#include "opus_packet_table.h"  // port 1028
 #include "opus_resample.h"  // port 607
+#include "opcm_samples.h"  // port 1478
 
 #include "opus_decoder.h"
 
@@ -30,6 +32,11 @@
 REXCVAR_DEFINE_BOOL(opus_pcm_log, false, "Filesystem",
                     "One [opcm] line when a handle on a NAME.opcm closes (Opus music), and one every 10 s over all of them: its reads, the PCM made, the "
                     "packets decoded, the jumps (a loop or a seek: decoded from 320 ms before) and the time decoding")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(opus_pcm_tables_on_use, true, "Filesystem",
+                    "Port 1028: a NAME.opcm with more than 16 streams (a voice bank) reads a stream's packet table when the "
+                    "stream is first played, not every table at the open (seconds of card reads for thousands). A table "
+                    "that is broken or cannot be read makes its stream silent. false: all at the open, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(opus_pcm_dump, "", "Filesystem",
                       "A check: every read of a NAME.opcm is also written into this folder as NAME, at the same offset "
@@ -61,12 +68,15 @@ uint32_t Le32(const uint8_t* p) {
 }
 uint64_t Le64(const uint8_t* p) { return uint64_t(Le32(p)) | (uint64_t(Le32(p + 4)) << 32); }
 
-bool ReadExactly(FileHandle& f, uint64_t offset, void* to, size_t length) {
+// Port 1478 (host code round, 2026-12-27): not inlined, nor this file's handle's Read and destructor. GCC guesses that the FileHandle behind a
+// virtual call is the one class of it that it sees here and puts a copy of its function at every call: the
+// whole of Read, though the file below an .opcm is never an .opcm.
+[[gnu::noinline]] bool ReadExactly(FileHandle& f, uint64_t offset, void* to, size_t length) {
   size_t got = 0;
   return f.Read(size_t(offset), to, length, &got) && got == length;
 }
 
-void LogBad(const std::filesystem::path& path, const char* why) {
+[[gnu::cold, gnu::noinline]] void LogBad(const std::filesystem::path& path, const char* why) {
   static std::atomic<uint32_t> logged{0};
   if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
     REXFS_ERROR("[opcm] {}: {}", rex::path_to_utf8(path), why);
@@ -89,7 +99,7 @@ struct WindowStats {
 };
 WindowStats g_window;
 
-void AddWindow(uint64_t pcm_bytes, uint64_t packets, int64_t read_ns, int64_t decode_ns, int64_t resample_ns) {
+[[gnu::noinline]] void AddWindow(uint64_t pcm_bytes, uint64_t packets, int64_t read_ns, int64_t decode_ns, int64_t resample_ns) {
   WindowStats& w = g_window;
   std::lock_guard<std::mutex> lock(w.m);
   const int64_t now = NowNs();
@@ -205,19 +215,31 @@ struct Stream {
   uint64_t frames = 0;
   uint32_t packets = 0, frame_size = 0;
   uint64_t sizes_offset = 0, packets_offset = 0;
-  std::vector<uint64_t> packet_offset;  // packets x pairs + 1 entries, absolute in the .opcm
+  std::vector<uint64_t> packet_offset;  // packets x pairs + 1 entries, absolute in the .opcm; empty: not read yet
+  uint32_t table_tries = 0;             // port 1028: reads of it that failed
   std::shared_ptr<const Filter> filter;  // null at 48 kHz
 };
+
+// The stream's packet table (port 1028: at the open, or at its first use). Null, or why it could not be.
+[[gnu::noinline]] const char* ReadPacketTable(FileHandle& packed, uint64_t file_size, Stream* st) {
+  std::vector<uint8_t> sizes(size_t(st->packets) * st->pairs * 2);
+  if (!sizes.empty() && !ReadExactly(packed, st->sizes_offset, sizes.data(), sizes.size()))
+    return "a stream's packet sizes could not be read";
+  if (!opus_table::Offsets(sizes, st->packets_offset, file_size, &st->packet_offset))
+    return "a stream's packets are not inside it";
+  return nullptr;
+}
 
 class OpusPcmHandle final : public FileHandle {
  public:
   OpusPcmHandle(std::unique_ptr<FileHandle> packed, const Header& header, std::vector<Segment> segments,
-                std::vector<Stream> streams)
+                std::vector<Stream> streams, uint64_t file_size)
       : FileHandle(packed->path()),
         packed_(std::move(packed)),
         header_(header),
         segments_(std::move(segments)),
         streams_(std::move(streams)),
+        file_size_(file_size),
         sessions_(streams_.size()) {
     static const std::string dump = REXCVAR_GET(opus_pcm_dump);
     if (!dump.empty()) {
@@ -226,7 +248,7 @@ class OpusPcmHandle final : public FileHandle {
       dump_path_ = rex::to_path(dump) / name;
     }
   }
-  ~OpusPcmHandle() override {
+  [[gnu::noinline]] ~OpusPcmHandle() override {
     static const bool log = REXCVAR_GET(opus_pcm_log);
     if (log && reads_)
       REXFS_INFO("[opcm] {}: {} reads, {:.1f} MB of PCM made, {} Opus packets decoded ({} jumps) in {:.0f} ms, "
@@ -237,7 +259,7 @@ class OpusPcmHandle final : public FileHandle {
       for (auto* d : s.decoders) opus::Destroy(d);
   }
 
-  bool Read(size_t file_offset, void* buffer, size_t buffer_length, size_t* out_bytes_read) override {
+  [[gnu::noinline]] bool Read(size_t file_offset, void* buffer, size_t buffer_length, size_t* out_bytes_read) override {
     std::lock_guard<std::mutex> lock(mutex_);
     *out_bytes_read = 0;
     if (file_offset >= header_.size) return true;
@@ -303,8 +325,14 @@ class OpusPcmHandle final : public FileHandle {
       LogBad(path_, "a segment names a stream it does not have");
       return false;
     }
-    const Stream& st = streams_[index];
+    Stream& st = streams_[index];
     Session& se = sessions_[index];
+    if (st.packet_offset.empty() && st.table_tries < 3) {  // port 1028
+      if (const char* why = ReadPacketTable(*packed_, file_size_, &st)) {
+        ++st.table_tries;
+        LogBad(path_, why);
+      }
+    }
     if (!se.announced) {
       se.announced = true;
       REXFS_INFO("[opcm] {}: stream {} ({} Hz, {} ch, {:.0f} s) from Opus", rex::path_to_utf8(path_.filename()), index,
@@ -314,23 +342,11 @@ class OpusPcmHandle final : public FileHandle {
     const uint64_t f0 = byte_offset / frame_bytes;
     const uint64_t f1 = std::min<uint64_t>((byte_offset + length + frame_bytes - 1) / frame_bytes, st.frames);
     pcm_.assign(size_t(f1 > f0 ? f1 - f0 : 0) * st.channels, 0);
-    if (f1 > f0) Synthesize(st, se, f0, f1, pcm_.data());
+    if (f1 > f0 && !st.packet_offset.empty()) Synthesize(st, se, f0, f1, pcm_.data());  // no table: silence
     pcm_bytes_ += length;
     // The bytes asked for, in the file's byte order; past the stream's last frame: zero.
-    const uint8_t* src = reinterpret_cast<const uint8_t*>(pcm_.data());
-    const size_t have = pcm_.size() * 2;
-    const size_t skip = size_t(byte_offset - f0 * frame_bytes);
-    const bool big = (st.flags & 1) != 0;
-    for (size_t i = 0; i < length; ++i) {
-      const size_t k = skip + i;
-      if (k >= have) {
-        out[i] = 0;
-        continue;
-      }
-      const uint16_t v = uint16_t(pcm_[k >> 1]);
-      // k's byte of sample k / 2: little-endian low byte first, big-endian high byte first.
-      out[i] = uint8_t(((k & 1) != big) ? (v >> 8) : (v & 0xFF));
-    }
+    opus_resample::CopySamples(pcm_.data(), pcm_.size() * 2, size_t(byte_offset - f0 * frame_bytes), (st.flags & 1) != 0, out,
+                               length);  // port 1478: not byte by byte
     return true;
   }
 
@@ -354,24 +370,28 @@ class OpusPcmHandle final : public FileHandle {
       const int64_t k = m + pre - se.buf_d0;
       return (k >= 0 && k < have) ? se.buf[size_t(k) * ch + c] : 0.0f;
     };
-    auto to16 = [](float v) -> int16_t {
-      const float s = v * 32768.0f;
-      return int16_t(std::lrint(std::clamp(s, -32768.0f, 32767.0f)));
-    };
     const int64_t t0 = NowNs();
     if (!filt) {
-      for (uint64_t f = f0; f < f1; ++f)
-        for (int c = 0; c < ch; ++c) *out++ = to16(at(int64_t(f), c));
+      // Port 1478: the frames that are decoded (all, but at the sound's ends) in one run; at() asked for every sample.
+      const int64_t shift = pre - se.buf_d0;
+      const int64_t from = std::clamp<int64_t>(-shift, int64_t(f0), int64_t(f1));
+      const int64_t to = std::clamp<int64_t>(have - shift, from, int64_t(f1));
+      for (int64_t f = int64_t(f0); f < from; ++f)
+        for (int c = 0; c < ch; ++c) *out++ = 0;
+      opus_resample::ToS16(se.buf.data() + size_t(from + shift) * (to > from ? ch : 0), out, size_t(to - from) * ch);
+      out += size_t(to - from) * ch;
+      for (int64_t f = to; f < int64_t(f1); ++f)
+        for (int c = 0; c < ch; ++c) *out++ = 0;
     } else {
       // A frame whose taps reach outside what was decoded: the samples there count as 0.
-      auto edge = [&](uint64_t f, int16_t* o) {
+      auto edge = [&](uint64_t f, int16_t* o) [[gnu::noinline]] {
         float acc[8] = {};
         const uint64_t q = f * filt->M;
         const float* h = filt->h.data() + size_t(q % filt->L) * kTaps;
         const int64_t j0 = int64_t(q / filt->L) - kHalf + 1;
         for (int t = 0; t < kTaps; ++t)
           for (int c = 0; c < ch; ++c) acc[c] += h[t] * at(j0 + t, c);
-        for (int c = 0; c < ch; ++c) o[c] = to16(acc[c]);
+        for (int c = 0; c < ch; ++c) o[c] = opus_resample::SampleToS16(acc[c]);
       };
       const float* b = se.buf.data();
       const int64_t base = pre - se.buf_d0;
@@ -490,7 +510,8 @@ class OpusPcmHandle final : public FileHandle {
   std::unique_ptr<FileHandle> packed_;
   const Header header_;
   const std::vector<Segment> segments_;
-  const std::vector<Stream> streams_;
+  std::vector<Stream> streams_;  // never resized; the packet tables come in under mutex_ (port 1028)
+  const uint64_t file_size_;
   std::vector<Session> sessions_;
   std::mutex mutex_;
   std::vector<int16_t> pcm_;
@@ -555,6 +576,7 @@ std::unique_ptr<FileHandle> OpenOpusPcm(std::unique_ptr<FileHandle> packed) {
     return nullptr;
   }
   std::vector<Stream> streams(header.streams);
+  const bool tables_now = opus_table::TablesAtOpen(REXCVAR_GET(opus_pcm_tables_on_use), header.streams);  // port 1028
   {
     std::vector<uint8_t> s(size_t(header.streams) * kStreamSize);
     if (!s.empty() && !ReadExactly(*packed, header.streams_offset, s.data(), s.size())) {
@@ -582,15 +604,12 @@ std::unique_ptr<FileHandle> OpenOpusPcm(std::unique_ptr<FileHandle> packed) {
         LogBad(path, "a stream is not one the format allows");
         return nullptr;
       }
-      std::vector<uint8_t> sizes(size_t(entries) * 2);
-      if (!sizes.empty() && !ReadExactly(*packed, st.sizes_offset, sizes.data(), sizes.size())) {
-        LogBad(path, "a stream's packet sizes could not be read");
-        return nullptr;
-      }
-      st.packet_offset.resize(size_t(entries) + 1);
-      st.packet_offset[0] = st.packets_offset;
-      for (uint32_t k = 0; k < uint32_t(entries); ++k) st.packet_offset[k + 1] = st.packet_offset[k] + Le16(&sizes[size_t(k) * 2]);
-      if (!within(st.packets_offset, st.packet_offset.back() - st.packets_offset)) {
+      if (tables_now) {
+        if (const char* why = ReadPacketTable(*packed, file_size, &st)) {
+          LogBad(path, why);
+          return nullptr;
+        }
+      } else if (!within(st.packets_offset, 0)) {
         LogBad(path, "a stream's packets are not inside it");
         return nullptr;
       }
@@ -621,7 +640,7 @@ std::unique_ptr<FileHandle> OpenOpusPcm(std::unique_ptr<FileHandle> packed) {
     LogBad(path, "its segments do not end at its size");
     return nullptr;
   }
-  return std::make_unique<OpusPcmHandle>(std::move(packed), header, std::move(segments), std::move(streams));
+  return std::make_unique<OpusPcmHandle>(std::move(packed), header, std::move(segments), std::move(streams), file_size);
 }
 
 }  // namespace rex::filesystem

@@ -6,8 +6,10 @@
 # app\out\<-Build> copied to its SD at each run (katamari-nx's folder and NRO are left alone).
 param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$MinCommitGB = 12, [string]$Build = "switch")
 $root = Split-Path -Parent $PSScriptRoot
-$ryu = "D:\New folder\Ryubing-src\ryubing\build\Ryujinx.exe"
-$data = "D:\New folder\ryu-data\renut-ultimate"
+# Port 1158 (Street12-NX, 2026-12-26): another PC's emulator, data folder and .NET from RENUT_RYU_EXE, RENUT_RYU_DATA and
+# RENUT_DOTNET_ROOT.
+$ryu = if ($env:RENUT_RYU_EXE) { $env:RENUT_RYU_EXE } else { "D:\New folder\Ryubing-src\ryubing\build\Ryujinx.exe" }
+$data = if ($env:RENUT_RYU_DATA) { $env:RENUT_RYU_DATA } else { "D:\New folder\ryu-data\renut-ultimate" }
 # Ryujinx starts an NRO without argv: the app then takes REX_SWITCH_FALLBACK_EXE (app/CMakeLists.txt) as its own path.
 $sd = Join-Path $data "sdcard\switch\katamari-nx"
 $nro = Join-Path $sd "katamari-nx.nro"
@@ -61,7 +63,7 @@ if (Test-Path $logs) { Remove-Item -Recurse -Force $logs }
 $swRoot = Split-Path -Parent $sd
 $rexLogs = @("banjo_profiler.log", "rex_profile.log", "rex_stderr.log", "rex_crash.log", "stall_dump")
 foreach ($f in $rexLogs) { $p0 = Join-Path $swRoot $f; if (Test-Path $p0) { Remove-Item -Force $p0 } }
-$env:DOTNET_ROOT = "D:\New folder\dotnet10"
+$env:DOTNET_ROOT = if ($env:RENUT_DOTNET_ROOT) { $env:RENUT_DOTNET_ROOT } else { "D:\New folder\dotnet10" }
 # katamari-nx (2026-10-31): the run's own start time ($p.StartTime filtered nothing: every run copied every capture
 # the SD had ever kept, ~800 MB a run, 19 GB in out/emu_runs).
 $started = Get-Date

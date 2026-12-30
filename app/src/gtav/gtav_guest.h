@@ -70,7 +70,7 @@ inline void CallGuest(PPCContext& ctx, uint8_t* base, uint32_t guest) {
   PPCFunc* const function = uint32_t(target) == guest + 1
                                 ? reinterpret_cast<PPCFunc*>(TargetsFrom() + (int64_t(target) >> 32))
                                 : FindTarget(guest);
-  function(ctx, base);
+  rex::ppc::CallGuest(function, ctx, base);
 }
 
 struct Plain {

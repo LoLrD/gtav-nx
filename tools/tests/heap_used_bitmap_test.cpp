@@ -1,6 +1,7 @@
 // Port 474 (2026-12-01): rex/system/page_bits.h's FindFreeRun against BaseHeap::AllocRange's page-table scan (copied
 // below from sdk/src/system/xmemory.cpp, with port 56's region skips), on random allocations and releases of a page
 // table with regions, both directions, strides 1-256, counts 1-600, low pages on and off the stride.
+// Port 1692: and with the row of open words above the bits (UsedPages), on heaps of up to 131,072 pages too.
 // Port 616: both forms (heap_used_bitmap_skip_runs on and off), and strides that are not powers of two (3, 5, 48).
 //
 //   clang++ -O2 -std=c++20 -I sdk/include tools/tests/heap_used_bitmap_test.cpp -o heap_used_bitmap_test && ./heap_used_bitmap_test
@@ -92,12 +93,23 @@ int main() {
   std::mt19937 rng(474);
   int bad = 0;
   uint64_t checks = 0, scans = 0, found = 0;
-  for (const uint32_t pages : {1u, 63u, 64u, 65u, 1000u, 4096u, 16383u}) {
+  for (const uint32_t pages : {1u, 63u, 64u, 65u, 1000u, 4096u, 4097u, 16383u, 131072u}) {
     std::vector<Page> t(pages);
     std::vector<uint64_t> bits((pages + 63) / 64, 0);
     if (pages & 63) bits.back() |= ~0ull << (pages & 63);  // as BaseHeap::RebuildUsedBits
+    pb::UsedPages rows{bits, {}};
+    rows.CountOpen();
     std::vector<std::pair<uint32_t, uint32_t>> regions;
-    for (int step = 0; step < 4000; ++step) {
+    for (int step = 0; step < (pages > 100000 ? 1500 : 4000); ++step) {
+      if (pages > 100000 && step == 0) {  // a packed heap: all but some holes
+        for (uint32_t p = 0; p < pages;) {
+          const uint32_t n = std::min(pages - p, 1 + uint32_t(rng() % 9000));
+          for (uint32_t q = p; q < p + n; ++q) t[q] = {1, p, n};
+          pb::Mark(bits, p, n, true), pb::Mark(rows, p, n, true);
+          regions.push_back({p, n});
+          p += n + rng() % 5;
+        }
+      }
       // A query, checked against the scan.
       const uint32_t low = rng() % pages;
       const uint32_t high = low + rng() % (pages - low);
@@ -112,6 +124,18 @@ int main() {
         if (bad++ < 10)
           std::printf("FAIL: pages %u, low %u high %u count %u stride %u %s: skip_used_runs %u, steps %u\n", pages, low,
                       high, count, stride, top_down ? "down" : "up", got, steps);
+      }
+      for (const bool skip : {true, false}) {
+        if (const uint32_t row = pb::FindFreeRun(rows, low, high, count, stride, top_down, skip); row != got) {
+          if (bad++ < 10)
+            std::printf("FAIL: pages %u, low %u high %u count %u stride %u %s: bits %u, with the row above %u\n", pages, low, high, count, stride,
+                        top_down ? "down" : "up", got, row);
+        }
+      }
+      if (pb::FirstFree(bits, low, high) != pb::FirstFree(rows, low, high) || pb::LastFree(bits, low, high) != pb::LastFree(rows, low, high) ||
+          pb::LastFree(bits, low, high + 200) != pb::LastFree(rows, low, high + 200) ||
+          pb::FirstFree(bits, low, high + 200) != pb::FirstFree(rows, low, high + 200)) {
+        if (bad++ < 10) std::printf("FAIL: pages %u, the free page nearest to %u or %u\n", pages, low, high);
       }
       ++checks;
       if (got == pb::kScan) {
@@ -129,13 +153,18 @@ int main() {
       // Allocate the scan's pages (as AllocRange), or release a region (as Release).
       if (want != UINT_MAX && (rng() % 3 != 0 || regions.empty())) {
         for (uint32_t p = want; p < want + count; ++p) t[p] = {1, want, count};
-        pb::Mark(bits, want, count, true);
+        pb::Mark(bits, want, count, true), pb::Mark(rows, want, count, true);
         regions.push_back({want, count});
       } else if (!regions.empty()) {
         const size_t i = rng() % regions.size();
         for (uint32_t p = regions[i].first; p < regions[i].first + regions[i].second; ++p) t[p] = {};
-        pb::Mark(bits, regions[i].first, regions[i].second, false);
+        pb::Mark(bits, regions[i].first, regions[i].second, false), pb::Mark(rows, regions[i].first, regions[i].second, false);
         regions.erase(regions.begin() + i);
+      }
+      pb::UsedPages again{rows.bits, {}};
+      again.CountOpen();
+      if (again.open != rows.open || rows.bits != bits) {
+        if (bad++ < 10) std::printf("FAIL: the row above the bits, pages %u\n", pages);
       }
       // The bits match the table.
       for (uint32_t p = 0; p < pages; ++p) {

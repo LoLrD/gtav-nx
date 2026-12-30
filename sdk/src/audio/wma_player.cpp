@@ -228,8 +228,11 @@ bool WmaPlayer::ClientUp() {
   return true;
 }
 
-void WmaPlayer::Play(Reader reader, std::string name, SongEnded on_end) {
+void WmaPlayer::Play(Reader reader, std::string name, SongEnded on_end, std::optional<uint64_t> only_if) {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (only_if && *only_if != generation()) {
+    return;  // port 1031
+  }
   if (shutting_down_.load(std::memory_order_acquire) || !ClientUp()) {
     return;
   }
@@ -254,10 +257,13 @@ void WmaPlayer::Play(Reader reader, std::string name, SongEnded on_end) {
   wake_.notify_all();
 }
 
-void WmaPlayer::Stop() {
+void WmaPlayer::Stop(std::optional<uint64_t> only_if) {
   bool unregister = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (only_if && *only_if != generation()) {
+      return;  // port 1031
+    }
     next_reader_ = nullptr;
     next_on_end_ = nullptr;
     {
@@ -726,7 +732,19 @@ void WmaPlayer::DrainRing(uint64_t generation) {
   }
 }
 
+#if defined(__SWITCH__)
+extern "C" unsigned RexSwitchCurrentThreadHandle(void);
+extern "C" void RexSwitchPerfSetThreadName(uint32_t handle, const char* name) __attribute__((weak));
+#endif
+
 void WmaPlayer::ThreadMain() {
+#if defined(__SWITCH__)
+  // Port 2030 (juiced2-nx, EN07Z, 2026-12-28): Thread::set_name names the pthread only. With this name the thread stands in the
+  // profile and switch_thread_priorities, switch_thread_cores and switch_yield_backoff_exempt reach it, as they do the guest's
+  // threads ("WMA player=0x2D": above the game's threads, below the sound's output). Its priority stays what it was: its ring
+  // holds half a second (the peer raises it always).
+  if (RexSwitchPerfSetThreadName) RexSwitchPerfSetThreadName(RexSwitchCurrentThreadHandle(), "WMA player");
+#endif
   for (;;) {
     Reader reader;
     std::string name;
@@ -755,7 +773,7 @@ void WmaPlayer::ThreadMain() {
                      [&] { return generation_.load(std::memory_order_acquire) != generation; });
     }
     if (generation_.load(std::memory_order_acquire) == generation && on_end) {
-      on_end();
+      on_end(generation);
     }
   }
 }

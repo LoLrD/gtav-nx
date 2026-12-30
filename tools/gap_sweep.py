@@ -78,7 +78,12 @@ def main():
     ap.add_argument('--image', default=os.path.join(pf.ROOT, 'out', 'renut_image.bin'))
     ap.add_argument('--scratch', default=os.path.join(pf.ROOT, 'out', 'gapsweep'))
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--module', help='a [[modules]] entry of the manifest (port 1168: pointer_fixpoint.py says more)')
     a = ap.parse_args()
+    if a.module:
+        image = pf.select_module(a.module)
+        a.image = image if a.image == ap.get_default('image') else a.image
+        a.scratch += '_' + a.module
     rexglue = pf.find_rexglue()
     image = open(a.image, 'rb').read()
     lo, hi = pf.code_range()

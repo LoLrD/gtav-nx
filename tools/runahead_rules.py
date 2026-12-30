@@ -18,6 +18,7 @@ Append its lines to app/src/cpu/hot/prefetch_ahead.txt (one `run` an address; an
 """
 import argparse, collections, glob, math, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guest_count  # port 1221
 import guest_shape as shape
 sys.setrecursionlimit(10000)
 
@@ -30,20 +31,19 @@ def insns(gen):
     """{function: [(pc, text)]} of the guest instructions in the generated code's comments (agent G's build_insns.py)."""
     out = {}
     for path in sorted(glob.glob(os.path.join(gen, '*_recomp.*.cpp'))):
-        cur, pc = None, 0
+        cur, pc, start = None, 0, 0
         for l in open(path, encoding='utf-8', errors='replace'):
             m = DEF.match(l)
             if m:
                 f = m.group(1) or m.group(2) or m.group(3)
                 if re.search(r'^sub_[0-9A-F]{8}$', f or ''):
                     cur = out.setdefault(f, {})
-                    pc = int(f[-8:], 16)
+                    pc = start = int(f[-8:], 16)
                 else:
                     cur = None
                 continue
-            m = LOC.match(l)
-            if m:
-                pc = int(m.group(1), 16)
+            if LOC.match(l):
+                pc = start + 4 * guest_count.at_label(l, start, (pc - start) // 4)  # (not our own passes' labels)
                 continue
             m = NOTE.match(l)
             if m and cur is not None and m.group(1) not in ('banjo', 'banjo-nx'):

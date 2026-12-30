@@ -1,0 +1,692 @@
+# What frame generation up to 30 and up to 60 cost: short turns in one run, quits itself. Made and read by tools/mac/price.py
+8 settle 20
+killscript flow_controller
+killscript replay_controller
+killscript restrictedareas
+killscript prologue1
+freeroam
+weather EXTRASUNNY
+time 13
+set gtav_lod_scale 0.75
+set gtav_shadow_cascade_scale 1.0
+set gtav_above_30 false
+wait 1
+invincible 1
+set renut_lsfg_performance true
+set renut_lsfg_flow 4
+cap 0
+mark scene_price_generation
+native 82ce8998 0 0 0
+native 82ce89b8 0 0
+tp -246.5 -663.2 32.6 219
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -650 -950 20 18 786603
+wait 4
+mark price_ride__30
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60_generated
+cap 60
+set gtav_above_30 false
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60_not_held
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 0
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__30_generated
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 5
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+native 82ce8998 0 0 0
+native 82ce89b8 0 0
+tp -639.3 -971.4 20.8 349
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive -540 -210 37 18 786603
+wait 4
+mark price_ride__60_not_held
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 0
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60_generated
+cap 60
+set gtav_above_30 false
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__30_generated
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 5
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__30
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+native 82ce8998 0 0 0
+native 82ce89b8 0 0
+tp -622.9 -471.9 34.1 331
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive 250 -300 50 18 786603
+wait 4
+mark price_ride__30_generated
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 5
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__30
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60_generated
+cap 60
+set gtav_above_30 false
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60_not_held
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 0
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+native 82ce8998 0 0 0
+native 82ce89b8 0 0
+tp -200 -542 35.1 344
+cam 0 0
+wait 0.5
+vehicle SULTAN
+wait 1.5
+nodrag
+autodrive 430 -1000 29 18 786603
+wait 4
+mark price_ride__60
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__30
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__30_generated
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 5
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60_generated
+cap 60
+set gtav_above_30 false
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_ride__60_not_held
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 0
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+native 82ce8998 0 0 0
+native 82ce89b8 0 0
+tp 229.5 -980.5 29.5 352
+cam 0 0
+settle 25
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 12
+mark price_police__60
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__30_generated
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 5
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__60_generated
+cap 60
+set gtav_above_30 false
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__60_not_held
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 0
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__30
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 12
+mark price_police__60
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__60_generated
+cap 60
+set gtav_above_30 false
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__60_not_held
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 0
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__30
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__30_generated
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 5
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 12
+mark price_police__30
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__60
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__30_generated
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 5
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__60_generated
+cap 60
+set gtav_above_30 false
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__60_not_held
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 0
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+tp 229.5 -980.5 29.5 352
+cam 0 0
+native 82ce8998 0 5 0
+native 82ce89b8 0 0
+wait 12
+mark price_police__60_not_held
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 0
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__60
+cap 60
+set gtav_above_30 true
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__30
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__30_generated
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 5
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_police__60_generated
+cap 60
+set gtav_above_30 false
+set renut_lsfg_mode 4
+set renut_lsfg_dynamic_hold 30
+wait 2.0
+words 83DDDBE8
+gpu
+cpu
+shown
+wait 6.0
+words 83DDDBE8
+gpu
+cpu
+shown
+mark price_end
+cap game
+set gtav_above_30 false
+set renut_lsfg_mode 0
+set renut_lsfg_dynamic_hold 30
+state
+cap game
+wait 0.5
+quit

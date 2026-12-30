@@ -21,6 +21,27 @@ void Twice_entry(u32 a) {}
 void Twice_entry(u32 a, u32 b) {}
 static bool Same(PPCContext* ctx) { return ctx && current() == ctx; }
 void Helper_raw(PPCContext& ctx, uint8_t* base) { if (Same(&ctx)) ctx.r3.u64 = ctx.r13.u64 + ctx.r4.u32; }
+// (six deep, a flag handed down as a constant: the spin locks' form since port 1462)
+static bool Slow(PPCContext& ctx) { return Same(&ctx); }
+static bool Direct([[maybe_unused]] PPCContext& ctx) { return Slow(ctx); }
+static void Own(PPCContext& ctx, uint8_t* base, bool level) {
+  Take(ctx.r3.u32, ctx.r13.u32);
+  if (level && ctx.r4.u32 < 2)  // the lock; then the level (ctx.r9 in a comment)
+    Lower(ctx.r5.u32);
+}
+static void ByKey(PPCContext& ctx, uint8_t* base, bool level) {
+  if (Direct(ctx)) return Own(ctx, base, level);
+  Other(level ? ctx.r6.u32 : 0, ctx.r7.u32);
+}
+static void Release(PPCContext& ctx, uint8_t* base, bool level) { if (Direct(ctx)) Own(ctx, base, level); else ByKey(ctx, base, level); }
+static void Low_raw(PPCContext& ctx, uint8_t* base) { Release(ctx, base, true); }
+static void High_raw(PPCContext& ctx, uint8_t* base) { Release(ctx, base, false); }
+static void Flips(PPCContext& ctx, bool level) { level = !level; if (level) Lower(ctx.r5.u32); }
+static void ByRef(PPCContext& ctx, bool level) { Change(level); if (level) Lower(ctx.r5.u32); }
+static void Either(PPCContext& ctx, bool level) { if (level || ctx.r4.u32) Lower(ctx.r5.u32); if (level) Lower(ctx.r6.u32); else Lower(ctx.r7.u32); }
+static void Loop(PPCContext& ctx, bool level) { Loop(ctx, level); }
+template <typename Data, typename Letter>
+static void PrintAll(PPCContext& ctx, uint8_t* base, ArgList args) { Text(ctx.r3.u32, ctx.r4.u32); }
 }
 REX_EXPORT(__imp__Two, rex::kernel::xboxkrnl::Two_entry)
 REX_EXPORT(__imp__Floats, rex::kernel::xboxkrnl::Floats_entry)
@@ -41,6 +62,24 @@ u32 RawShim_entry(u32 handle, mapped_u32 out) { return 0; }
 REX_HOOK_RAW(__imp__RawUnknown) {
   SomethingElse(ctx, base);
 }
+template <auto Entry>
+[[gnu::noinline]] void Whole(PPCContext& ctx, uint8_t* base) { rex::ppc::HostToGuestFunction<Entry>(ctx, base); }
+template <auto Entry, uint32_t Nothing>
+[[gnu::noinline]] void WholeWait(PPCContext& ctx, uint8_t* base) { rex::ppc::HostToGuestFunction<Entry>(ctx, base); if (ctx.r3.u32 != Nothing) Note(); }
+template <typename T>
+void WholeOf(PPCContext& ctx, uint8_t* base) { rex::ppc::HostToGuestFunction<T>(ctx, base); }
+REX_HOOK_RAW(__imp__RawWhole) { if (Two(ctx.r9.u32)) return; Whole<Two_entry>(ctx, base); }
+REX_HOOK_RAW(__imp__RawWholeWait) { WholeWait<Nine_entry, X_STATUS_INVALID_HANDLE>(ctx, base); }
+REX_HOOK_RAW(__imp__RawWholeGone) { Whole<Missing_entry>(ctx, base); }
+REX_HOOK_RAW(__imp__RawWholeOwn) { WholeOf<decltype(x)>(ctx, base); }
+REX_HOOK_RAW(__imp__RawLow) { rex::kernel::xboxkrnl::Low_raw(ctx, base); }
+REX_HOOK_RAW(__imp__RawHigh) { rex::kernel::xboxkrnl::High_raw(ctx, base); }
+REX_HOOK_RAW(__imp__RawFlips) { Flips(ctx, false); }
+REX_HOOK_RAW(__imp__RawByRef) { ByRef(ctx, false); }
+REX_HOOK_RAW(__imp__RawEither) { Either(ctx, false); }
+REX_HOOK_RAW(__imp__RawRound) { Loop(ctx, false); }
+REX_HOOK_RAW(__imp__RawPrint) { PrintAll<StringFormatData, u8>(ctx, base, ArrayArgList(base, ctx.r5.u32)); }
+REX_HOOK_RAW(__imp__RawStack) { PrintAll<StringFormatData, u8>(ctx, base, StackArgList(ctx, base, 2)); }
 REX_HOOK_RAW(__imp__RawAlias) {
   auto& c = ctx;
   c.r5.u64 = 0;
@@ -67,6 +106,18 @@ def main():
         '__imp__RawShim': {'r3', 'r4', 'r7'},  # (its own test, and the entry its shim fills; host words are no registers)
         '__imp__RawUnknown': None,
         '__imp__RawAlias': None,
+        '__imp__RawLow': {'r3', 'r4', 'r5', 'r6', 'r7', 'r13'},
+        '__imp__RawHigh': {'r3', 'r7', 'r13'},  # (its flag is false: no level read, by either way)
+        '__imp__RawFlips': {'r5'},  # (the flag is changed)
+        '__imp__RawByRef': {'r5'},  # (perhaps changed)
+        '__imp__RawEither': {'r4', 'r5', 'r6', 'r7'},  # (|| and else: not read, everything counts)
+        '__imp__RawRound': None,  # (a chain that goes round)
+        '__imp__RawWhole': {'r3', 'r4', 'r9'},  # (ports 1672 to 1677: the entry function is a parameter of the helper's template)
+        '__imp__RawWholeWait': {'r1'} | {'r%d' % r for r in range(3, 11)},
+        '__imp__RawWholeGone': None,  # (an entry function whose definition is not there)
+        '__imp__RawWholeOwn': None,  # (an argument this does not read)
+        '__imp__RawPrint': {'r3', 'r4', 'r5'},  # (a template's instance)
+        '__imp__RawStack': None,  # (the arguments behind a format: unseen)
     }
     for name, regs in want.items():
         g = got.get(name, 'absent')
@@ -155,7 +206,8 @@ BANJO_RENUT_UNHOOKED_HOOK(sub_82000080, AddRef_hook);
         bad.append('a hook whose original is not parsed is not taken as reading everything')
     rl._hook_known = None
     text = open(os.path.join(ROOT, 'tools', 'reg_liveness.py'), encoding='utf-8').read()
-    if text.count('hook_mask(callee, ue, hook_use[0])') != 5 or 'if known else hook_use[0]' in text:
+    # (one place decides for every site since game-code idea 271: callee_use; the other is the functions' own upward-exposed reads)
+    if text.count('hook_mask(callee, ue, hook_use[0])') < 4 or text.count('callee_use(callee, known') < 4 or 'else hook_use[0]' in text:
         bad.append('a hooked call site does not take the hook mask')
     # Ideas 96 / 108: the hand-written reach of the imports a member may call covers what their host code reads.
     import localize_native as ln

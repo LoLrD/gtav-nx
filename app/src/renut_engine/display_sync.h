@@ -38,6 +38,8 @@ void NoteRelease(uint64_t at, bool anchored);
 // on the render thread before the image of the guest's 'swap'-th Swap is presented: waits until HandOverAt
 // (present_cadence_rule.h), so no image is shown for less than the cap's refreshes. No-op otherwise.
 void HoldPresentForCadence(uint64_t swap);
+// Port 1696 (host code round, 2026-12-27): whether it ever holds one (street12_present_two_refreshes, off in the base): asked before the call.
+bool HoldsPresents();
 // Port 957 (street12_present_after_submit with street12_present_two_refreshes): the hold is made where the image is queued (the
 // presenting thread, after the submit; Video::Present gets the swap) and not by the caller before Video::Present.
 bool HoldPresentAtQueue();

@@ -28,6 +28,9 @@ REXCVAR_DEFINE_BOOL(audio_stereo_direct, true, "Audio",
                     "from its front pair alone: the same samples. false: the full fold")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+extern "C" int rex_sound_ab_off_;
+int rex_sound_ab_off_ = 0;
+
 namespace rex::audio {
 namespace {
 
@@ -48,6 +51,12 @@ void SetStereoFold(const StereoFold& fold) {
 
 StereoFold GetStereoFold() {
   std::lock_guard<std::mutex> lock(g_mutex);
+  return g_fold;
+}
+
+StereoFold GetStereoFold(float* gain) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  *gain = g_gain;
   return g_fold;
 }
 
@@ -73,14 +82,18 @@ float GetOutputGain() {
 
 // blur-nx (2026-11-13, #62): rest_silent (optional) set when channels 2-5 are all +-0, found by the scan this already
 // makes (only with audio_stereo_frame_gain other than 1: Blur's); the caller may then take the front pair alone.
+static float ScannedFrameGain(const float* frame_be, size_t ch_samples, bool* rest_silent, float gain);
 float StereoFrameGain(const float* frame_be, size_t ch_samples, bool* rest_silent) {
-  static const float gain = float(REXCVAR_GET(audio_stereo_frame_gain));
+  // Port 1473: read each time (the key is read at start only, so it does not change): no static's guard; the scan in its own function.
+  const float gain = float(REXCVAR_GET(audio_stereo_frame_gain));
   if (rest_silent) {
     *rest_silent = false;
   }
-  if (gain == 1.0f) {
-    return 1.0f;
-  }
+  return gain == 1.0f ? 1.0f : ScannedFrameGain(frame_be, ch_samples, rest_silent, gain);
+}
+float StereoFrameGain(bool rest_silent) { return rest_silent ? float(REXCVAR_GET(audio_stereo_frame_gain)) : 1.0f; }  // port 1680
+bool StereoDirect() { return REXCVAR_GET(audio_stereo_direct); }
+[[gnu::noinline]] static float ScannedFrameGain(const float* frame_be, size_t ch_samples, bool* rest_silent, float gain) {
   const auto* words = reinterpret_cast<const uint32_t*>(frame_be + 2 * ch_samples);
   uint32_t any = 0;
   for (size_t i = 0; i < 4 * ch_samples; ++i) {
@@ -88,8 +101,7 @@ float StereoFrameGain(const float* frame_be, size_t ch_samples, bool* rest_silen
   }
   // (big-endian floats read as host words: the sign of +-0 is bit 7)
   if (rest_silent) {
-    static const bool direct = REXCVAR_GET(audio_stereo_direct);
-    *rest_silent = direct && !(any & 0xFFFFFF7Fu);
+    *rest_silent = REXCVAR_GET(audio_stereo_direct) && !(any & 0xFFFFFF7Fu);
   }
   return (any & 0xFFFFFF7Fu) ? 1.0f : gain;
 }

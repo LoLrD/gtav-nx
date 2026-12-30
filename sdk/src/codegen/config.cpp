@@ -148,6 +148,8 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
   MergeBool(cfg.vcmpbfpCr6Exact, toml["vcmpbfp_cr6_exact"].value_or(false), hasBool("vcmpbfp_cr6_exact"),
             "vcmpbfp_cr6_exact");
   MergeBool(cfg.vupkd3dExact, toml["vupkd3d_exact"].value_or(false), hasBool("vupkd3d_exact"), "vupkd3d_exact");
+  MergeBool(cfg.vupkd3dPacked64Exact, toml["vupkd3d_packed64_exact"].value_or(true),
+            hasBool("vupkd3d_packed64_exact"), "vupkd3d_packed64_exact");  // pgr3-nx (2026-12-02)
   MergeBool(cfg.fpscrMovesExact, toml["fpscr_moves_exact"].value_or(false), hasBool("fpscr_moves_exact"),
             "fpscr_moves_exact");
   MergeBool(cfg.extraInstructions, toml["extra_instructions"].value_or(false), hasBool("extra_instructions"),
@@ -173,6 +175,8 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
             hasBool("non_argument_as_local"), "non_argument_as_local");
   MergeBool(cfg.nonVolatileRegistersAsLocalVariables, toml["non_volatile_as_local"].value_or(false),
             hasBool("non_volatile_as_local"), "non_volatile_as_local");
+  MergeBool(cfg.shareRegistersOwnSaves, toml["share_registers_own_saves"].value_or(true),
+            hasBool("share_registers_own_saves"), "share_registers_own_saves");  // port 1047
   MergeBool(cfg.generateExceptionHandlers, toml["generate_exception_handlers"].value_or(false),
             hasBool("generate_exception_handlers"), "generate_exception_handlers");
   MergeBool(cfg.argsInRegisters, toml["args_in_registers"].value_or(false), hasBool("args_in_registers"),

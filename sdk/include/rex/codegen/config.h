@@ -224,6 +224,13 @@ struct RecompilerConfig {
   //                          lvsl128 / lvsr128, the LRU-hint vector loads and stores, and every OE form).
   bool vcmpbfpCr6Exact = false;
   bool vupkd3dExact = false;
+  // pgr3-nx (2026-12-02): vupkd3d_packed64_exact   vupkd3d128 type 6 (NORMPACKED64) alone in vupkd3d_exact's form (the
+  // guest's low doubleword, the 3.0 / 1.0 biases), the other types as they are (their default forms and
+  // tools/vupkd3d_neon.py's NEON form). Project Gotham Racing 3's animation keys (sub_8225F8A8) are NORMPACKED64: with
+  // the default form every animated translation decoded as garbage (a zero field as -768), the drivers' skeletons
+  // blew apart and the cockpit camera, at the driver's head, went under the road. Off by default in pgr3-nx; on in the base
+  // since port 794 (the exact form; a game without type 6, as Beautiful Katamari, gets the same code).
+  bool vupkd3dPacked64Exact = true;
   bool fpscrMovesExact = false;
   bool extraInstructions = false;
   // renut-ultimate (2026-11-16, port 144; tw2de_nx's, ON by default at the user's word: "port the speed ups as on by
@@ -275,6 +282,9 @@ struct RecompilerConfig {
   /// everywhere (banjo-nx: VMX128 constants in v64-v77), or as implicit arguments a caller sets for a callee
   /// (banjo-nx: v92). A save/restore helper whose range covers one of them is called, not elided.
   uint32_t nonVolatileKeepR = 0;     ///< bit i: ri
+  /// Port 1047 (Street12-NX F9, sims3-nx F5, 2026-12-26; on, exact): a share_registers function that saves its registers itself (it
+  /// starts with a call of a __save* helper) calls its save and restore helpers. share_registers_own_saves = false: elided, as before.
+  bool shareRegistersOwnSaves = true;
   uint32_t nonVolatileKeepF = 0;     ///< bit i: fi
   uint64_t nonVolatileKeepV[2] = {};  ///< bit i of [i / 64]: vi
   bool nonVolatileKept(char kind, size_t index) const {

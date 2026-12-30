@@ -31,6 +31,7 @@
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/bound_textures.h"  // pgr4-nx (2026-12-11): FXAA's bound source
+#include "renut_engine/gpu/render/fsr3.h"            // port 1341
 #include "renut_engine/gpu/render/fxaa.h"            // pgr4-nx (2026-12-11): FxaaToUiLocked
 #include "renut_engine/gpu/render/surfaces.h"
 
@@ -81,7 +82,9 @@ void HandOverBeforeWholeWriteLocked(HostSurface *surface);
 namespace {
 
 struct UiScalePass {
-  bool failed = false;
+  bool failed = false;  // a shader could not be made: the HUD stays at the internal resolution
+  // bilinear, bicubic (banjo_renut_upscale_filter); pgr4-nx (2026-12-11): [2] FXAA and the bilinear upscale in one pass,
+  // [3] SMAA's blend and the bilinear upscale in one pass
   std::unique_ptr<plume::RenderShader> vs, ps[4];
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines;  // by the target's format and filter
   // The user (2026-12-18): MAKO Scaler (banjo_renut_upscale_filter 6, shaders/host/ui_upscale_mako_ps.hlsl) as filter
@@ -96,6 +99,10 @@ struct UiScalePass {
   std::unique_ptr<plume::RenderShader> mako_fp16_ps;
   bool mako_fp16_failed = false;
   // The UI target's framebuffer, for the surface and generation it was made for.
+  // pgr3-nx (2026-12-14): a replaced one (here and below) is retired with the frame, not destroyed where the next is made: a
+  // destructor on the render thread waits until the command stage has played everything recorded. HandOverBeforeWholeWriteLocked
+  // gives the UI target another image every frame in a game that resolves its front buffer (PGR3), so that was one wait a frame
+  // (the record worker's line: "before an object went 232 ... framebuffers 232" a 10 s at 23 fps).
   const HostSurface *target = nullptr;
   uint64_t target_generation = 0;
   std::unique_ptr<plume::RenderFramebuffer> framebuffer;
@@ -290,7 +297,7 @@ bool FsrTexture(VideoState &s, uint32_t width, uint32_t height, plume::RenderFor
   UiScalePass &p = g_pass;
   if (p.fsr && p.fsr_width == width && p.fsr_height == height && p.fsr_format == format)
     return true;
-  Video::RetireLocked(std::move(p.fsr_framebuffer));
+  Video::DropFramebufferLocked(p.fsr_framebuffer);
   if (p.fsr_slot != kInvalidDescriptor)
     Video::FreeTextureSlotLocked(p.fsr_slot);
   p.fsr_slot = kInvalidDescriptor;
@@ -310,18 +317,21 @@ bool FsrTexture(VideoState &s, uint32_t width, uint32_t height, plume::RenderFor
     return false;
   Video::SetTextureSlotLocked(p.fsr_slot, p.fsr.get(), p.fsr_view.get());
   const plume::RenderTexture *colors[1] = {p.fsr.get()};
+  Video::DropFramebufferLocked(p.fsr_framebuffer);
   p.fsr_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(colors, 1, nullptr));
   if (!p.fsr_framebuffer)
     return false;
-  Video::RetireLocked(std::move(p.fsr_mask_framebuffer));
-  Video::RetireLocked(std::move(p.fsr_ui_mask_framebuffer));
-  Video::RetireLocked(std::move(p.fsr_both_framebuffer));
+  // renut_fsr_masked: the mask and EASU's texture with it (the UI target's framebuffers with it are made at their use).
+  Video::DropFramebufferLocked(p.fsr_mask_framebuffer);
+  Video::DropFramebufferLocked(p.fsr_ui_mask_framebuffer);
+  Video::DropFramebufferLocked(p.fsr_both_framebuffer);
   p.fsr_ui_target = nullptr;
   Video::RetireLocked(std::move(p.fsr_mask));
   p.fsr_mask = s.device->createTexture(plume::RenderTextureDesc::DepthTarget(width, height, kFsrMaskFormat));
   p.fsr_mask_layout = plume::RenderTextureLayout::UNKNOWN;
   if (p.fsr_mask) {
     p.fsr_mask->setName("renut FSR 1 mask");
+    Video::DropFramebufferLocked(p.fsr_mask_framebuffer);
     p.fsr_mask_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(colors, 1, p.fsr_mask.get()));
   }
   p.fsr_width = width;
@@ -381,7 +391,7 @@ HostSurface *UiDepthAfterCompositeLocked(HostSurface *depth) {
 // ssasr-nx (2026-12-01, ssasr_cascade_layers): the same pass one to one: 'fb' (a depth target of 'depth_format', w x h)
 // takes the float texture in 'source_slot' (the same size) as its depth, texel for texel.
 bool UiDepthCopyLocked(plume::RenderFramebuffer *fb, plume::RenderFormat depth_format, uint32_t source_slot, uint32_t w,
-                       uint32_t h) {
+                       uint32_t h, uint32_t source_w, uint32_t source_h) {
   VideoState &s = State();
   if (!fb || source_slot == kInvalidDescriptor || !s.command_list)
     return false;
@@ -389,11 +399,13 @@ bool UiDepthCopyLocked(plume::RenderFramebuffer *fb, plume::RenderFormat depth_f
   if (!pipeline)
     return false;
   plume::RenderCommandList *cmd = s.command_list;
+  if (!source_w || !source_h)
+    source_w = w, source_h = h;
   UtilityPush push{};
-  push.scale[0] = 1.0f / float(w);
-  push.scale[1] = 1.0f / float(h);
-  push.translate[0] = float(w);
-  push.translate[1] = float(h);
+  push.scale[0] = 1.0f / float(source_w);
+  push.scale[1] = 1.0f / float(source_h);
+  push.translate[0] = float(source_w);
+  push.translate[1] = float(source_h);
   push.texture_index = source_slot;
   push.sampler_index = kPointClampSamplerSlot;
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
@@ -503,7 +515,7 @@ HostSurface *UiDepthPassLocked(HostSurface *depth, bool begin, const plume::Rend
   if (!ui || source_slot == kInvalidDescriptor)
     return nullptr;
   if (p.depth_target != ui || p.depth_generation != ui->generation || !p.depth_framebuffer) {
-    Video::RetireLocked(std::move(p.depth_framebuffer));
+    Video::DropFramebufferLocked(p.depth_framebuffer);
     p.depth_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(nullptr, 0, ui->texture.get()));
     p.depth_target = ui;
     p.depth_generation = ui->generation;
@@ -590,6 +602,12 @@ bool UiScaleWillRunLocked(const HostSurface *surface) {
 bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override, bool fxaa, uint32_t smaa_weights) {
   NoteCompositeLocked();
   VideoState &s = State();
+  if (Fsr3Chosen()) [[unlikely]] {  // port 1341 (FSR 3.1; render/fsr3.cpp): failing it, the upscale of renut_fsr3_fallback
+    if (surface && surface->texture && !UiRedirectedLocked() && s.command_list && Fsr3UpscaleLocked(surface))
+      return true;
+  } else {
+    Fsr3LeaveLocked();
+  }
   if (g_pass.failed || !surface || surface->depth || !surface->texture ||
       surface->samples != plume::RenderSampleCount::COUNT_1 || surface->scale == UiScale() || UiRedirectedLocked() ||
       !s.command_list) {
@@ -597,8 +615,19 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
       banjo::renut_gpu::CountUiUpscale(false);
     return false;
   }
+  // 0 bilinear, 1 bicubic, 2 FSR 1 (pgr4-nx, 2026-12-11: its EASU and RCAS pipelines; failing those, bilinear), 5 FSR 1
+  // Lite (EASU alone, straight into the UI target; failing its pipeline, bilinear),
+  // 3 nearest (the bilinear pass with the point sampler), 4 the 2D engine's linear blit (deko3d; elsewhere, or with
+  // FXAA's texture as the source, the bilinear pass).
+  // pgr4-nx (2026-12-11, renut_fxaa_fused): 'fxaa', FXAA folded into the bilinear pass (fxaa_upscale_ps.hlsl), as filter 0.
+  // (renut_smaa_fused: 'smaa_weights', SMAA's weights texture: its blend folded in, smaa_upscale_ps.hlsl, as filter 0)
   const bool smaa = smaa_weights != kInvalidDescriptor;
-  const int filter_key = fxaa || smaa ? 0 : banjo::renut_gpu::UpscaleFilter();
+  int filter_key = fxaa || smaa ? 0 : banjo::renut_gpu::UpscaleFilter();
+  if (filter_key == 7) [[unlikely]]
+    filter_key = Fsr3Fallback();  // port 1341
+  if ((filter_key == 2 || filter_key >= 5) &&
+      banjo::renut_gpu::ShrinksPlain(int32_t(surface->scale.Size(surface->height)), int32_t(UiScale().Size(surface->height)))) [[unlikely]]
+    filter_key = 0;  // port 1997
   // The user (2026-12-18): 6, MAKO Scaler, its fast form unless renut_mako_fast is off (failing the fast form's shader or
   // pipeline, the plain form; failing that, the bilinear pass).
   uint32_t filter = fxaa ? 2u : smaa ? 3u : filter_key == 1 ? 1u
@@ -647,7 +676,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
   UiScalePass &p = g_pass;
   if (p.target != ui || p.target_generation != ui->generation || !p.framebuffer) {
     const plume::RenderTexture *colors[1] = {ui->texture.get()};
-    Video::RetireLocked(std::move(p.framebuffer));
+    Video::DropFramebufferLocked(p.framebuffer);
     p.framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(colors, 1, nullptr));
     p.target = ui;
     p.target_generation = ui->generation;
@@ -661,8 +690,12 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
   static const uint32_t kLabel = gpu_profile::Label("UI upscale");
   gpu_profile::Mark(s, kLabel);
   plume::RenderCommandList *cmd = s.command_list;
+  // One barrier for both (plume's deko3d back end merges a call's transitions). The UI target is not cleared: the pass
+  // writes every pixel, without blending and with the whole write mask (a partial one would read the target back).
 #if defined(PLUME_DEKO3D)
   if (filter_key == 4 && source_override == kInvalidDescriptor) {
+    // pgr4-nx (2026-12-11, the user: the bilinear upscale's cost halved if it can be): the 2D engine scales the image
+    // into the UI target, filtered linearly: no shader, no pipeline.
     static const uint32_t kBlitLabel = gpu_profile::Label("UI upscale (blit)");
     gpu_profile::Mark(s, kBlitLabel);
     plume::RenderCommandList *bcmd = s.command_list;
@@ -678,6 +711,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
     }
     if (blit_count)
       bcmd->barriers(plume::RenderBarrierStage::COPY, nullptr, 0, blit_barriers, blit_count);
+    // (pgr4-nx, 2026-12-11: through record::, as every plume deko3d call on the list: e163 called plume with the proxy)
     banjo::renut_gpu::record::BlitScaled(bcmd, ui->texture.get(), surface->texture.get(),
                                          surface->scale.Size(surface->width), surface->scale.Size(surface->height),
                                          ui->scale.Size(ui->width), ui->scale.Size(ui->height), true);
@@ -701,7 +735,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
     barriers[count++] = plume::RenderTextureBarrier(ui->texture.get(), plume::RenderTextureLayout::COLOR_WRITE);
     ui->layout = plume::RenderTextureLayout::COLOR_WRITE;
   }
-  if (rcas && g_pass.fsr_layout != plume::RenderTextureLayout::COLOR_WRITE) {
+  if (rcas && g_pass.fsr_layout != plume::RenderTextureLayout::COLOR_WRITE) {  // (FSR 1 Lite has no EASU texture)
     barriers[count++] = plume::RenderTextureBarrier(g_pass.fsr.get(), plume::RenderTextureLayout::COLOR_WRITE);
     g_pass.fsr_layout = plume::RenderTextureLayout::COLOR_WRITE;
   }
@@ -748,6 +782,9 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
   cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
   cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
   if (easu) {
+    // pgr4-nx (2026-12-11, FSR 1): EASU from the source into its texture at the display's size, then RCAS from that into
+    // the UI target. EASU's push block (fsr_easu_ps.hlsl): 1 / the source's size, the source's size over the output's
+    // (FsrEasuCon's con0.xy), the flat threshold (renut_fsr_flat); RCAS's: its sharpness and the same threshold.
     static const uint32_t kEasuLabel = gpu_profile::Label("FSR 1 EASU");
     static const uint32_t kRcasLabel = gpu_profile::Label("FSR 1 RCAS");
     static const uint32_t kFlatLabel = gpu_profile::Label("FSR 1 flat");
@@ -756,15 +793,19 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
     easu_push.scale[1] = 1.0f / float(source_height);
     easu_push.translate[0] = float(source_width) / float(width);
     easu_push.translate[1] = float(source_height) / float(height);
-    easu_push.param0 = banjo::renut_gpu::FsrFlat();
+    easu_push.param0 = banjo::renut_gpu::FsrFlat();  // (the shader works con0.zw out from translate)
     easu_push.texture_index = source_slot;
-    easu_push.sampler_index = kLinearClampSamplerSlot;
+    easu_push.sampler_index = kLinearClampSamplerSlot;  // (the gathers filter nothing; the flat pixels' sample)
     UtilityPush rcas_push{};
     rcas_push.texture_index = p.fsr_slot;
     rcas_push.sampler_index = kPointClampSamplerSlot;
     rcas_push.param0 = banjo::renut_gpu::FsrSharpnessLinear();
     rcas_push.param1 = banjo::renut_gpu::FsrFlat();
+    // pgr4-nx (2026-12-11, renut_fsr_masked): the flat pass (shaders/host/fsr_flat_ps.hlsl: the bilinear sample into
+    // EASU's texture and the UI target, the mask), then EASU and RCAS where the mask says; failing its pipelines or
+    // framebuffers, the two passes below.
     plume::RenderPipeline *flat = nullptr, *easu_masked = nullptr, *rcas_masked = nullptr;
+    // (At an upscale only: fsr_flat_ps.hlsl's RCAS test needs each neighbour's taps among the pixel's 12.)
     if (!fsr_lite && banjo::renut_gpu::FsrMaskedOn() && p.fsr_mask && p.fsr_mask_framebuffer && source_width <= width &&
         source_height <= height) {
       flat = FsrPipeline(s, ui->format, kFsrFlat);
@@ -773,10 +814,10 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
       if (rcas_masked && (p.fsr_ui_target != ui || p.fsr_ui_generation != ui->generation || !p.fsr_both_framebuffer ||
                           !p.fsr_ui_mask_framebuffer)) {
         const plume::RenderTexture *both[2] = {p.fsr.get(), ui->texture.get()};
-        Video::RetireLocked(std::move(p.fsr_both_framebuffer));
+        Video::DropFramebufferLocked(p.fsr_both_framebuffer);
         p.fsr_both_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(both, 2, p.fsr_mask.get()));
         const plume::RenderTexture *one[1] = {ui->texture.get()};
-        Video::RetireLocked(std::move(p.fsr_ui_mask_framebuffer));
+        Video::DropFramebufferLocked(p.fsr_ui_mask_framebuffer);
         p.fsr_ui_mask_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(one, 1, p.fsr_mask.get()));
         p.fsr_ui_target = ui;
         p.fsr_ui_generation = ui->generation;
@@ -808,7 +849,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
       cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
       cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
       cmd->setPipeline(flat);
-      BindUtilityTextures(cmd, easu_push, 1);
+      BindUtilityTextures(cmd, easu_push, 1);  // (its deko3d form reads the source bound)
       cmd->setGraphicsPushConstants(0, &easu_push, 0, sizeof(easu_push));
       cmd->drawInstanced(3, 1, 0, 0);
       gpu_profile::Mark(s, kEasuLabel), gpu_profile::CountDraw(s, kEasuLabel);  // where the mask is 1 (drawn at 0.75, LESS)
@@ -843,6 +884,9 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface, uint32_t source_override,
       cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
       cmd->setPipeline(easu);
 #if defined(PLUME_DEKO3D)
+      // pgr4-nx (2026-12-11, uam's packed halves): the deko3d forms (shaders/host/fsr_*_ps.deko3d.glsl) read their source
+      // as a BOUND texture, binding 0 (its handle with sampler 0, the linear clamp one): uam's short gathers and loads
+      // (TLD4S, TLDS) where the bindless ones wanted three moves each.
       if (IsDeko3D())
         banjo::renut_gpu::record::BindFragmentTextures(cmd, 0, &source_slot, 1);
 #endif
@@ -912,7 +956,7 @@ bool FxaaToUiLocked(HostSurface *surface) {
   UiScalePass &p = g_pass;
   if (p.target != ui || p.target_generation != ui->generation || !p.framebuffer) {
     const plume::RenderTexture *colors[1] = {ui->texture.get()};
-    Video::RetireLocked(std::move(p.framebuffer));
+    Video::DropFramebufferLocked(p.framebuffer);
     p.framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(colors, 1, nullptr));
     p.target = ui;
     p.target_generation = ui->generation;

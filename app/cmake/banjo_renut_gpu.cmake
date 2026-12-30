@@ -91,6 +91,8 @@ if(REXGLUE_PLATFORM_SWITCH)
         endif()
         target_sources(${TARGET} PRIVATE "${BANJO_RENUT_SHADER_CACHE_CPP}")
         # Port 981: its .incbin names the SPIR-V blob relative to app/ (tools/renut_switch_shader_cache.py).
+        # Port 989 (smwos-nx's finding): -fno-lto, here and below: with LTO the asm is assembled at the link, where a
+        # source's -Wa,-I is gone ("file not found: out/renut_switch/..."). Data only: nothing to optimise in them.
         set_source_files_properties("${BANJO_RENUT_SHADER_CACHE_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON
                                     COMPILE_OPTIONS "-Wa,-I${CMAKE_SOURCE_DIR};-fno-lto")
     endfunction()

@@ -7,7 +7,7 @@
 namespace gtav::online {
 
 void InstallStats();
-void SaveServerStats(PPCContext& ctx, uint8_t* base);
+bool SaveServerStats(PPCContext& ctx, uint8_t* base);
 void LoadServerStats(PPCContext& ctx, uint8_t* base);
 
 }  // namespace gtav::online

@@ -162,7 +162,7 @@ static int vc1_parse_sprites(VC1Context *v, GetBitContext* gb, SpriteData* sd)
         av_log(avctx, AV_LOG_DEBUG, "Effect flag set\n");
 
     if (get_bits_count(gb) >= gb->size_in_bits +
-       (avctx->codec_id == AV_CODEC_ID_WMV3IMAGE ? 64 : 0)) {
+       (VC1_CODEC_IS(avctx, AV_CODEC_ID_WMV3IMAGE) ? 64 : 0)) {
         av_log(avctx, AV_LOG_ERROR, "Buffer overrun\n");
         return AVERROR_INVALIDDATA;
     }
@@ -381,7 +381,7 @@ av_cold int ff_vc1_decode_init_alloc_tables(VC1Context *v)
     v->mv_f_next[0]     = v->mv_f_next_base + s->b8_stride + 1;
     v->mv_f_next[1]     = v->mv_f_next[0] + (s->b8_stride * (mb_height * 2 + 1) + s->mb_stride * (mb_height + 1) * 2);
 
-    if (s->avctx->codec_id == AV_CODEC_ID_WMV3IMAGE || s->avctx->codec_id == AV_CODEC_ID_VC1IMAGE) {
+    if (VC1_CODEC_IS(s->avctx, AV_CODEC_ID_WMV3IMAGE) || VC1_CODEC_IS(s->avctx, AV_CODEC_ID_VC1IMAGE)) {
         for (i = 0; i < 4; i++)
             if (!(v->sr_rows[i >> 1][i & 1] = av_malloc(v->output_width)))
                 goto error;
@@ -437,7 +437,7 @@ static av_cold int vc1_decode_init(AVCodecContext *avctx)
     if ((ret = ff_vc1_init_common(v)) < 0)
         return ret;
 
-    if (avctx->codec_id == AV_CODEC_ID_WMV3 || avctx->codec_id == AV_CODEC_ID_WMV3IMAGE) {
+    if (VC1_CODEC_IS(avctx, AV_CODEC_ID_WMV3) || VC1_CODEC_IS(avctx, AV_CODEC_ID_WMV3IMAGE)) {
         int count = 0;
 
         // looks like WMV3 has a sequence header stored in the extradata
@@ -450,7 +450,7 @@ static av_cold int vc1_decode_init(AVCodecContext *avctx)
         if ((ret = ff_vc1_decode_sequence_header(avctx, v, &gb)) < 0)
           return ret;
 
-        if (avctx->codec_id == AV_CODEC_ID_WMV3IMAGE && !v->res_sprite) {
+        if (VC1_CODEC_IS(avctx, AV_CODEC_ID_WMV3IMAGE) && !v->res_sprite) {
             avpriv_request_sample(avctx, "Non sprite WMV3IMAGE");
             return AVERROR_PATCHWELCOME;
         }
@@ -510,11 +510,11 @@ static av_cold int vc1_decode_init(AVCodecContext *avctx)
             av_log(avctx, AV_LOG_ERROR, "Incomplete extradata\n");
             return AVERROR_INVALIDDATA;
         }
-        v->res_sprite = (avctx->codec_id == AV_CODEC_ID_VC1IMAGE);
+        v->res_sprite = (VC1_CODEC_IS(avctx, AV_CODEC_ID_VC1IMAGE));
     }
 
     avctx->profile = v->profile;
-    if (v->profile == PROFILE_ADVANCED)
+    if (VC1_ADVANCED(v))
         avctx->level = v->level;
 
     if (!CONFIG_GRAY || !(avctx->flags & AV_CODEC_FLAG_GRAY))
@@ -551,7 +551,7 @@ static av_cold int vc1_decode_init(AVCodecContext *avctx)
     s->mb_width  = (avctx->coded_width  + 15) >> 4;
     s->mb_height = (avctx->coded_height + 15) >> 4;
 
-    if (v->profile == PROFILE_ADVANCED || v->res_fasttx) {
+    if (VC1_ADVANCED(v) || v->res_fasttx) {
         ff_vc1_init_transposed_scantables(v);
     } else {
         memcpy(v->zz_8x8, ff_wmv1_scantable, 4*64);
@@ -559,7 +559,7 @@ static av_cold int vc1_decode_init(AVCodecContext *avctx)
         v->top_blk_sh  = 0;
     }
 
-    if (avctx->codec_id == AV_CODEC_ID_WMV3IMAGE || avctx->codec_id == AV_CODEC_ID_VC1IMAGE) {
+    if (VC1_CODEC_IS(avctx, AV_CODEC_ID_WMV3IMAGE) || VC1_CODEC_IS(avctx, AV_CODEC_ID_VC1IMAGE)) {
         v->sprite_width  = avctx->coded_width;
         v->sprite_height = avctx->coded_height;
 
@@ -659,7 +659,7 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
     }
 
     //for advanced profile we may need to parse and unescape data
-    if (avctx->codec_id == AV_CODEC_ID_VC1 || avctx->codec_id == AV_CODEC_ID_VC1IMAGE) {
+    if (VC1_CODEC_IS(avctx, AV_CODEC_ID_VC1) || VC1_CODEC_IS(avctx, AV_CODEC_ID_VC1IMAGE)) {
         int buf_size2 = 0;
         buf2 = av_mallocz(buf_size + AV_INPUT_BUFFER_PADDING_SIZE);
         if (!buf2)
@@ -783,7 +783,7 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
            we're using the sprite compositor. These are intentionally kept separate
            so you can get the raw sprites by using the wmv3 decoder for WMVP or
            the vc1 one for WVP2 */
-        if (avctx->codec_id == AV_CODEC_ID_WMV3IMAGE || avctx->codec_id == AV_CODEC_ID_VC1IMAGE) {
+        if (VC1_CODEC_IS(avctx, AV_CODEC_ID_WMV3IMAGE) || VC1_CODEC_IS(avctx, AV_CODEC_ID_VC1IMAGE)) {
             if (v->new_sprite) {
                 // switch AVCodecContext parameters to those of the sprites
                 avctx->width  = avctx->coded_width  = v->sprite_width;
@@ -810,7 +810,7 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
 
         s->low_delay = !avctx->has_b_frames || v->res_sprite;
 
-        if (v->profile == PROFILE_ADVANCED) {
+        if (VC1_ADVANCED(v)) {
             if(avctx->coded_width<=1 || avctx->coded_height<=1) {
                 ret = AVERROR_INVALIDDATA;
                 goto err;
@@ -823,7 +823,7 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
     // do parse frame header
     v->pic_header_flag = 0;
     v->first_pic_header_flag = 1;
-    if (v->profile < PROFILE_ADVANCED) {
+    if (!VC1_ADVANCED(v)) {
         if ((ret = ff_vc1_parse_frame_header(v, &s->gb)) < 0) {
             goto err;
         }
@@ -837,19 +837,19 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
     if (avctx->debug & FF_DEBUG_PICT_INFO)
         av_log(v->s.avctx, AV_LOG_DEBUG, "pict_type: %c\n", av_get_picture_type_char(s->pict_type));
 
-    if ((avctx->codec_id == AV_CODEC_ID_WMV3IMAGE || avctx->codec_id == AV_CODEC_ID_VC1IMAGE)
+    if ((VC1_CODEC_IS(avctx, AV_CODEC_ID_WMV3IMAGE) || VC1_CODEC_IS(avctx, AV_CODEC_ID_VC1IMAGE))
         && s->pict_type != AV_PICTURE_TYPE_I) {
         av_log(v->s.avctx, AV_LOG_ERROR, "Sprite decoder: expected I-frame\n");
         ret = AVERROR_INVALIDDATA;
         goto err;
     }
-    if ((avctx->codec_id == AV_CODEC_ID_WMV3IMAGE || avctx->codec_id == AV_CODEC_ID_VC1IMAGE)
-        && v->field_mode) {
+    if ((VC1_CODEC_IS(avctx, AV_CODEC_ID_WMV3IMAGE) || VC1_CODEC_IS(avctx, AV_CODEC_ID_VC1IMAGE))
+        && VC1_FIELD_MODE(v)) {
         av_log(v->s.avctx, AV_LOG_ERROR, "Sprite decoder: expected Frames not Fields\n");
         ret = AVERROR_INVALIDDATA;
         goto err;
     }
-    if ((s->mb_height >> v->field_mode) == 0) {
+    if ((s->mb_height >> VC1_FIELD_MODE(v)) == 0) {
         av_log(v->s.avctx, AV_LOG_ERROR, "image too short\n");
         ret = AVERROR_INVALIDDATA;
         goto err;
@@ -881,8 +881,8 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
         goto err;
     }
 
-    v->s.current_picture_ptr->field_picture = v->field_mode;
-    v->s.current_picture_ptr->f->interlaced_frame = (v->fcm != PROGRESSIVE);
+    v->s.current_picture_ptr->field_picture = VC1_FIELD_MODE(v);
+    v->s.current_picture_ptr->f->interlaced_frame = (VC1_FCM(v) != PROGRESSIVE);
     v->s.current_picture_ptr->f->top_field_first  = v->tff;
 
     // process pulldown flags
@@ -902,7 +902,7 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
 
     if (avctx->hwaccel) {
         s->mb_y = 0;
-        if (v->field_mode && buf_start_second_field) {
+        if (VC1_FIELD_MODE(v) && buf_start_second_field) {
             // decode first field
             s->picture_structure = PICT_BOTTOM_FIELD - v->tff;
             if ((ret = avctx->hwaccel->start_frame(avctx, buf_start, buf_start_second_field - buf_start)) < 0)
@@ -1028,20 +1028,20 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
         ff_mpeg_er_frame_start(s);
 
         v->end_mb_x = s->mb_width;
-        if (v->field_mode) {
+        if (VC1_FIELD_MODE(v)) {
             s->current_picture.f->linesize[0] <<= 1;
             s->current_picture.f->linesize[1] <<= 1;
             s->current_picture.f->linesize[2] <<= 1;
             s->linesize                      <<= 1;
             s->uvlinesize                    <<= 1;
         }
-        mb_height = s->mb_height >> v->field_mode;
+        mb_height = s->mb_height >> VC1_FIELD_MODE(v);
 
         av_assert0 (mb_height > 0);
 
         for (i = 0; i <= n_slices; i++) {
             if (i > 0 &&  slices[i - 1].mby_start >= mb_height) {
-                if (v->field_mode <= 0) {
+                if (VC1_FIELD_MODE(v) <= 0) {
                     av_log(v->s.avctx, AV_LOG_ERROR, "Slice %d starts beyond "
                            "picture boundary (%d >= %d)\n", i,
                            slices[i - 1].mby_start, mb_height);
@@ -1058,7 +1058,7 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
             }
             if (i) {
                 v->pic_header_flag = 0;
-                if (v->field_mode && i == n_slices1 + 2) {
+                if (VC1_FIELD_MODE(v) && i == n_slices1 + 2) {
                     if ((header_ret = ff_vc1_parse_frame_header_adv(v, &s->gb)) < 0) {
                         av_log(v->s.avctx, AV_LOG_ERROR, "Field header damaged\n");
                         ret = AVERROR_INVALIDDATA;
@@ -1080,7 +1080,7 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
             if (header_ret < 0)
                 continue;
             s->start_mb_y = (i == 0) ? 0 : FFMAX(0, slices[i-1].mby_start % mb_height);
-            if (!v->field_mode || v->second_field)
+            if (!VC1_FIELD_MODE(v) || VC1_SECOND_FIELD(v))
                 s->end_mb_y = (i == n_slices     ) ? mb_height : FFMIN(mb_height, slices[i].mby_start % mb_height);
             else {
                 if (i >= n_slices) {
@@ -1104,7 +1104,7 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
                 s->gb = slices[i].gb;
             }
         }
-        if (v->field_mode) {
+        if (VC1_FIELD_MODE(v)) {
             v->second_field = 0;
             s->current_picture.f->linesize[0] >>= 1;
             s->current_picture.f->linesize[1] >>= 1;
@@ -1124,13 +1124,13 @@ static int vc1_decode_frame(AVCodecContext *avctx, void *data,
             ret = AVERROR_INVALIDDATA;
             goto err;
         }
-        if (!v->field_mode)
+        if (!VC1_FIELD_MODE(v))
             ff_er_frame_end(&s->er);
     }
 
     ff_mpv_frame_end(s);
 
-    if (avctx->codec_id == AV_CODEC_ID_WMV3IMAGE || avctx->codec_id == AV_CODEC_ID_VC1IMAGE) {
+    if (VC1_CODEC_IS(avctx, AV_CODEC_ID_WMV3IMAGE) || VC1_CODEC_IS(avctx, AV_CODEC_ID_VC1IMAGE)) {
 image:
         avctx->width  = avctx->coded_width  = v->output_width;
         avctx->height = avctx->coded_height = v->output_height;
@@ -1199,6 +1199,7 @@ static const enum AVPixelFormat vc1_hwaccel_pixfmt_list_420[] = {
     AV_PIX_FMT_NONE
 };
 
+#if VC1_HAS_ADVANCED /* port 1497 (vc1.h) */
 AVCodec ff_vc1_decoder = {
     .name           = "vc1",
     .long_name      = NULL_IF_CONFIG_SMALL("SMPTE VC-1"),
@@ -1234,6 +1235,7 @@ AVCodec ff_vc1_decoder = {
                     },
     .profiles       = NULL_IF_CONFIG_SMALL(ff_vc1_profiles)
 };
+#endif
 
 #if CONFIG_WMV3_DECODER
 AVCodec ff_wmv3_decoder = {

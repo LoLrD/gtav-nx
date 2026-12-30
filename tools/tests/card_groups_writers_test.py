@@ -133,7 +133,13 @@ known = {
     os.path.normpath('sdk/include/rex/system/xmemory.h'),
 }
 writer = re.compile(r'(?:\*\s*card\s*=\s*0\b|\bcards\s*\[[^\]]+\]\s*=\s*0\b|g_store_cards\s*\[[^\]]+\]\s*=\s*0\b|'
-                    r'\(base\s*\+\s*[^;]*>>\s*12\)\)\s*=\s*0\b|memset\([^;]*(?:g_store_cards|cards)\b)')
+                    r'\(base\s*\+\s*[^;]*>>\s*12\)\)\s*=\s*0\b|\bbase_?\s*\[[^\]]*>>\s*12\s*\]\s*=\s*0\b|memset\([^;]*(?:g_store_cards|cards)\b)')
+# Port 1052 (tekken6-nx F7, 2026-12-26): `base[ea >> 12] = 0;`, a hand native's own mark without the card's group: the renderer kept the
+# old vertices (Switch only). MarkCardGroupsAfterCards (xmemory.h) is what follows a card marked by hand.
+for form in ('base[ea >> 12] = 0;', 'base_[(at + 16) >> 12] = 0;', '*card = 0;', '(base + (ea >> 12)) = 0;'):
+    if form[0] != '(':
+        check(writer.search(form) is not None, 'the search finds ' + form)
+check(writer.search('x = base[ea >> 12];') is None and writer.search('base[ea >> 12] == 0') is None, 'and no read of a card')
 others = []
 for top in ('app/src', 'sdk/src', 'sdk/include'):
     for dirpath, _, names in os.walk(os.path.join(ROOT, top)):

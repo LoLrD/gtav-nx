@@ -6,7 +6,6 @@
 #include <rex/audio/xma/helpers.h>
 #include <rex/platform.h>
 #include <rex/platform/fpscr.h>
-#include <rex/stream.h>
 
 #if REX_PLATFORM_SWITCH
 #include "../core/threading_switch.h"
@@ -26,7 +25,7 @@ constexpr uint32_t kDataBytes = XmaContext::kBytesPerPacketData;
 
 class FrameWalk {
  public:
-  explicit FrameWalk(XmaAheadRun& run) : run_(run), bit_(run.first_bit) { Join(); }
+  explicit FrameWalk(XmaAheadRun& run) : run_(run), bit_(run.first_bit) {}
 
   bool Next(XmaAheadRun::Frame& out) {
     while (!finished_ && packet_ < run_.packet_count) {
@@ -36,7 +35,7 @@ class FrameWalk {
         NextPacket();
         continue;
       }
-      const kPacketInfo info = XmaContext::GetPacketInfo(packet, bit_);
+      const kPacketInfo info = xma::WalkPacket(packet, bit_);
       const bool has_next = packet_ + 1 < run_.packet_count;
       uint32_t bits = info.current_frame_size_;
       if (!bits) {
@@ -60,36 +59,27 @@ class FrameWalk {
  private:
   uint8_t* Packet(uint32_t index) { return run_.packets.data() + size_t(index) * XmaContext::kBytesPerPacket; }
 
-  void Join() {
-    std::memcpy(joined_, Packet(packet_) + XmaContext::kBytesPerPacketHeader, kDataBytes);
-    if (packet_ + 1 < run_.packet_count) {
-      std::memcpy(joined_ + kDataBytes, Packet(packet_ + 1) + XmaContext::kBytesPerPacketHeader, kDataBytes);
-    } else {
-      std::memset(joined_ + kDataBytes, 0, kDataBytes);
-    }
-  }
-
   void NextPacket() {
     bit_ = 0;
-    if (++packet_ < run_.packet_count) Join();
+    ++packet_;
   }
 
   uint32_t SplitHeader() {
-    stream::BitStream header(joined_, sizeof(joined_) * 8);
-    header.SetOffset(bit_ - kHeaderBits);
-    const uint32_t bits = uint32_t(header.Peek(XmaContext::kBitsPerFrameHeader));
+    const uint32_t bits = XmaContext::JoinedFrameSize(Packet(packet_), Packet(packet_ + 1), bit_);
     return bits == xma::kMaxFrameLength ? 0 : bits;
   }
 
   bool Cut(uint32_t bits, XmaAheadRun::Frame& out) {
     const size_t room = run_.bytes.size() - used_;
     if (room <= XmaContext::kXmaPacketPadding ||
-        !xma::FrameFitsCopy(bit_, bits, kHeaderBits, XmaContext::kBitsPerFrameHeader, sizeof(joined_) * 8,
+        !xma::FrameFitsCopy(bit_, bits, kHeaderBits, XmaContext::kBitsPerFrameHeader, kDataBytes * 2 * 8,
                             room - XmaContext::kXmaPacketPadding)) {
       return false;
     }
     out.offset = used_;
-    out.size = XmaContext::CutFrame(joined_, bit_, bits, run_.bytes.data() + used_, room);
+    const uint8_t* const second_half =
+        packet_ + 1 < run_.packet_count ? Packet(packet_ + 1) + XmaContext::kBytesPerPacketHeader : nullptr;
+    out.size = XmaContext::CutFrame(Packet(packet_), second_half, bit_, bits, run_.bytes.data() + used_, room);
     used_ += out.size + uint32_t(XmaContext::kXmaPacketPadding);
     return true;
   }
@@ -99,7 +89,6 @@ class FrameWalk {
   uint32_t bit_;
   uint32_t used_ = 0;
   bool finished_ = false;
-  uint8_t joined_[kDataBytes * 2];
 };
 
 }  // namespace
@@ -213,10 +202,11 @@ void XmaAhead::Decode(XmaAheadRun& run) {
     } else {
       if (behind) {
         ff_xmaframes_state_reset(state_.get());
-        if (!DecodeOne(codec, last, last_size, run.stereo, nullptr)) return;
+        if (DecodeXmaSamples(codec, state_.get(), last, int(last_size), run.stereo, nullptr) <= 0) return;
         behind = false;
       }
-      if (!DecodeOne(codec, data, frame.size, run.stereo, run.pcm.data() + size_t(i) * run.pcm_bytes())) return;
+      uint8_t* const pcm = run.pcm.data() + size_t(i) * run.pcm_bytes();
+      if (DecodeXmaSamples(codec, state_.get(), data, int(frame.size), run.stereo, pcm) <= 0) return;
       frame.decoded = true;
     }
     last = data;
@@ -230,18 +220,6 @@ AVCodecContext* XmaAhead::CodecOf(const XmaAheadRun& run) {
   AVCodecContext*& codec = codecs_[size_t(rate - std::begin(kIdToSampleRate)) * 2 + size_t(run.stereo)];
   if (!codec) codec = OpenXmaCodec(run.sample_rate, run.stereo ? 2 : 1);
   return codec;
-}
-
-bool XmaAhead::DecodeOne(AVCodecContext* codec, const uint8_t* data, uint32_t size, bool stereo, uint8_t* pcm) {
-  alignas(32) float left[XmaContext::kSamplesPerFrame];
-  alignas(32) float right[XmaContext::kSamplesPerFrame];
-  float* const planes[2] = {left, right};
-  if (ff_xmaframes_decode(codec, state_.get(), data, int(size), planes) <= 0) return false;
-  if (pcm) {
-    const uint8_t* samples[2] = {reinterpret_cast<const uint8_t*>(left), reinterpret_cast<const uint8_t*>(right)};
-    XmaContext::ConvertFrame(samples, stereo, pcm);
-  }
-  return true;
 }
 
 }  // namespace rex::audio

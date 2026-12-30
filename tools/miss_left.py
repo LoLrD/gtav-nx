@@ -54,7 +54,7 @@ def main():
         rel = ['--rel', os.path.join(tmp, 'rel.txt')] if words else []
         if a.rules:
             text += 'set rules\n' + ''.join('%d %s\n' % (at[x], ' '.join([k] + [prefetch_ahead.plain(v) for v in num]))
-                                            for x, l in prefetch_ahead.load_rules(a.rules).items() if x in at for k, num in l)
+                                            for x, l in prefetch_ahead.at_loads(prefetch_ahead.load_rules(a.rules), 'miss_left').items() if x in at for k, num in l)
         open(sets, 'w').write(text)
         threads = {}
         for l in subprocess.run([a.replay] + a.traces + ['--sets', sets] + rel, capture_output=True, text=True).stdout.splitlines():

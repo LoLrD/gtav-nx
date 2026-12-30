@@ -21,6 +21,8 @@ import sys
 
 import xxhash
 
+import crilayla  # port 1321
+
 # Port 410 (itc-nx's universal fix 03): XDK 2.0.3215's containers are 0x102A0Exx (Import Tuner Challenge), and
 # 0x102A10xx is taken too; 0x102A11xx as before.
 SHADER_MAGIC = re.compile(rb"\x10\x2a[\x0e\x10\x11]", re.S)
@@ -75,6 +77,9 @@ def main():
     # Port 836 (pes13-nx f44d36ae, 2026-12-14, GPL-3.0): PES 2013 keeps shaders in its data archives too (dt04.img).
     ap.add_argument('--scan', nargs='*', default=[], help='extra game archives (e.g. dt04.img) to scan unaligned')
     ap.add_argument('--scan-max-mb', type=int, default=1024, help='a --scan file larger than this is skipped (default 1024)')
+    # Port 1321 (PES18-NX, JohnJames29, 2026-12-27): most of PES 2018's shaders are in the CRILAYLA-compressed entries of its CPK
+    # archives (9,973 entries in dt15_x36.cpk), which a scan of the file does not see. Renut skips a draw whose shader the build lacks.
+    ap.add_argument('--no-crilayla', action='store_true', help='--scan: not inside the archives\' CRILAYLA-compressed entries')
     ap.add_argument('--dumps', nargs='*', default=[])
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
@@ -89,7 +94,18 @@ def main():
             print('renut_shader_dump: --scan %s is larger than %d MB: skipped (--scan-max-mb)' % (extra, a.scan_max_mb))
         else:
             with open(extra, 'rb') as f:
-                extract_containers(f.read(), a.out, False, found)
+                data = f.read()
+            extract_containers(data, a.out, False, found)
+            if not a.no_crilayla and crilayla.MAGIC in data:  # port 1321
+                before, packed, damaged = sum(found.values()), 0, 0
+                for entry in crilayla.entries(data):
+                    packed += 1
+                    if entry is None:
+                        damaged += 1
+                    else:
+                        extract_containers(entry, a.out, False, found)
+                print('renut_shader_dump: --scan %s: %d containers in %d CRILAYLA entries (%d damaged)'
+                      % (extra, sum(found.values()) - before, packed, damaged))
     copied = 0
     for folder in a.dumps:
         if not os.path.isdir(folder):

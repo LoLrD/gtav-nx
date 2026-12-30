@@ -4,10 +4,10 @@ Checks:
   - incbin_path() in tools/deko3d_shader_package.py and tools/renut_switch_shader_cache.py: a file under app/ gives its
     path relative to app/ with forward slashes; one outside app/ but on its drive gives a ../ path; RENUT_INCBIN_RELATIVE=0
     the absolute path, as before;
-  - app/cmake/banjo_renut_gpu.cmake gives both generated sources -Wa,-I${CMAKE_SOURCE_DIR}, and no LTO: the link's assembler
-    does not get the -I;
+  - app/cmake/banjo_renut_gpu.cmake gives both generated sources -Wa,-I${CMAKE_SOURCE_DIR} and -fno-lto (port 989);
   - with devkitA64's g++ (if installed): a .cpp whose __asm__ .incbins "out/x/blob.bin", compiled from another folder with
-    -Wa,-I<app>, takes the blob's bytes (and fails without the -I, so the path is not found by chance).
+    -Wa,-I<app>, takes the blob's bytes (and fails without the -I, so the path is not found by chance);
+  - port 989: in an LTO link too, with -fno-lto on that source (without it the link does not find the file).
   python tools/tests/incbin_relative_test.py
 """
 import importlib
@@ -61,6 +61,20 @@ if GXX:
     check(r.returncode == 0 and blob in open(obj, 'rb').read(), 'with -Wa,-I<app> the blob is embedded: ' + r.stderr[-200:])
     r = subprocess.run([GXX, '-c', src, '-o', obj + '2'], cwd=build, capture_output=True, text=True)
     check(r.returncode != 0, 'without the -I the relative path is not found (from the build folder)')
+    # port 989: an LTO link, the blob's source with and without -fno-lto
+    main_cpp = os.path.join(app, 'm.cpp')
+    open(main_cpp, 'w').write('extern const char g_t[]; int main() { return g_t[0]; }\nextern "C" void _exit(int) { for (;;); }\n')
+    inc = '-Wa,-I' + app.replace('\\', '/')
+    subprocess.run([gxx, '-O2', '-flto', '-c', main_cpp, '-o', os.path.join(build, 'm.o')], cwd=build, capture_output=True)
+    for extra, want in ((['-fno-lto'], True), ([], False)):
+        elf = os.path.join(build, 'a.elf')
+        if os.path.exists(elf):
+            os.remove(elf)
+        subprocess.run([gxx, '-O2', '-flto', '-c', src, '-o', obj, inc] + extra, cwd=build, capture_output=True)
+        subprocess.run([gxx, '-O2', '-flto=1', '-nostartfiles', '-Wl,-e,main', os.path.join(build, 'm.o'), obj, '-o', elf],
+                       cwd=build, capture_output=True)
+        got = os.path.exists(elf) and blob in open(elf, 'rb').read()
+        check(got == want, 'an LTO link %s -fno-lto on the source: %s' % ('with' if extra else 'without', 'embedded' if got else 'not embedded'))
 else:
     print('incbin_relative_test: the assembler part left out: ' + NO_SWITCH)
 

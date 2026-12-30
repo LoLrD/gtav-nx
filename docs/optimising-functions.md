@@ -54,7 +54,7 @@ same game.
 | Track | Exact because |
 |---|---|
 | Machine copy | Made mechanically from the generated function's own statements (`tools/localize_native.py`) |
-| Hand-written | Written against the generated code, then compared with it call by call ([Checking](#checking)); it declines (returns false, the copy runs) on any input it does not handle exactly |
+| Hand-written | Written from what the function computes, then compared with it call by call ([Checking](#checking)); it declines (returns false, the copy runs) on any input it does not handle exactly |
 
 ## The machine track
 
@@ -174,7 +174,18 @@ means copies are the default, not that each one is assumed to help.
 
 ### The gate
 
-A function gets a hand-written native only when all of these hold:
+The natives of the library (`natives/`, `tools/natives_find.py`) come first and do not pass this gate: they are written
+already, for a game whose console profile asked for them, and a port takes every one its code matches. The checks and the
+console A/B below still decide whether each stays.
+
+> **Newer measurements (Table Tennis, 2026-12-28).** Forty natives written anew from what each function computes took a third off
+> the CPU time of a frame. [Section 3 of the guide](hand-and-machine-optimising-guide.md#3-hand-natives) has how to choose a
+> function, the plan that comes before any code, worked examples and what llvm-mca's numbers became on the console. Where it differs
+> from this section, it holds: loops of plain vector arithmetic over independent items are the best targets, and a flat profile inside one is
+> a good sign; a thread that does not limit the frame counts too when the cores are full; waiting for memory shrinks a little with fewer loads;
+> a native is written from what the function computes, not from the generated code; and one that does not win on the console comes out.
+
+A function gets a **new** hand-written native only when all of these hold:
 
 1. **A console profile shows it.** Real hardware at stock clocks, sampling on, read with that build's ELF. A Ryujinx or PC
    profile does not count, however clear it looks.
@@ -266,6 +277,11 @@ the slow one. What was found here, and what became of it:
 | A flat profile | | Leave it |
 
 ### Writing one
+
+> **Two rules first (the user, 2026-12-27).** A native must take substantially fewer cycles than the function it replaces: 80 % of
+> its cycles, counted with llvm-mca, is the bare minimum, and the aim is half. And lazy conversions are not allowed: the original's
+> steps written again in C++. What one is, how to tell and how to count:
+> [the guide, 3.0](hand-and-machine-optimising-guide.md#30-two-rules-for-every-native-the-user-2026-12-27).
 
 The code goes at the end of `app/src/cpu/hot/banjo_hand_natives.h`, in `namespace n_<id>`, as a `Native(ctx, base, s)` template
 in front of the copy. Returning false declines, and the copy runs. Add its line to `hand.txt`, a key in

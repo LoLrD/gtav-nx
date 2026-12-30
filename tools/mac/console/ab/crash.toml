@@ -1,0 +1,13 @@
+renut_gpu_profile = 0.0
+renut_gpu_profile_counters = false
+banjo_renut_diag_gpu_shaders = false
+deadpool_frame_diag_at_s = 0.0
+switch_perf_count_calls = false
+banjo_renut_draw_counts = false
+gtav_diag_scene = true
+gtav_mods_folder = "crash_mods"
+switch_frame_log = true
+switch_profile_stacks = true
+switch_profile_stacks_thread = "Main"
+switch_profile_addresses = false
+gtav_stacks_hitch_ms = 40

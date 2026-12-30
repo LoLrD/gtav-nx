@@ -1400,18 +1400,26 @@ void av_opt_set_defaults2(void *s, int mask, int flags)
                 write_number(s, opt, dst, 1, val.den, val.num);
             }
             break;
+#if !RENUT_NAMED_DECODERS_ONLY  /* port 1923: no option of theirs is a colour or a rate, and the one size ("video_size") is unset */
             case AV_OPT_TYPE_COLOR:
                 set_string_color(s, opt, opt->default_val.str, dst);
                 break;
+#endif
             case AV_OPT_TYPE_STRING:
                 set_string(s, opt, opt->default_val.str, dst);
                 break;
             case AV_OPT_TYPE_IMAGE_SIZE:
+#if RENUT_NAMED_DECODERS_ONLY
+                av_assert0(!opt->default_val.str);
+                ((int *)dst)[0] = ((int *)dst)[1] = 0;
+                break;
+#else
                 set_string_image_size(s, opt, opt->default_val.str, dst);
                 break;
             case AV_OPT_TYPE_VIDEO_RATE:
                 set_string_video_rate(s, opt, opt->default_val.str, dst);
                 break;
+#endif
             case AV_OPT_TYPE_BINARY:
                 set_string_binary(s, opt, opt->default_val.str, dst);
                 break;

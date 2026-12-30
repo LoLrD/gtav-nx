@@ -9,6 +9,7 @@
 #include "native/nfsmw_nativo_captura.h"
 #include "online/online.h"
 #include "renut_engine/gpu/backend/captures_archive.h"
+#include "renut_engine/gpu/backend/lsfg_status.h"
 #include "renut_engine/perf/frame_stats.h"
 
 #include <rex/cvar.h>
@@ -225,7 +226,7 @@ bool g_invincible = false;
 void ForcePress(PPCContext& ctx, uint8_t* base, gtav::script::Handler original) {
   const uint32_t call = ctx.r3.u32;
   const uint32_t control = Load32(base, Load32(base, call + 8) + 4);
-  original(ctx, base);
+  rex::ppc::CallGuest(original, ctx, base);
   if (control == g_press.control && std::chrono::steady_clock::now() < g_press.until)
     Store32(base, Load32(base, call), 1);
 }
@@ -312,7 +313,7 @@ std::string TakeDebugCommand(std::chrono::steady_clock::time_point now) {
   return line;
 }
 
-constexpr unsigned kSoundMissing = 25, kSoundLeft = 63, kSoundLeftKinds = 8;
+constexpr unsigned kSoundMissing = 25, kSoundLeft = 72, kSoundLeftKinds = 8;
 
 struct ThreadTime {
   unsigned long long thread;
@@ -730,6 +731,10 @@ void RunCommand(PPCContext& ctx, uint8_t* base, uint32_t ped, const std::string&
     for (unsigned i = 0; i < kSoundLeftKinds; ++i) left += fmt::format(" {}", RexSwitchPerfRead(kSoundLeft + i));
     REXLOG_INFO("[controls] gpu {:.3f} ms in {} frames, sound missing {} times, blocks of it left ready 0 to 7:{}", gpu.ms, gpu.frames,
                 RexSwitchPerfRead(kSoundMissing), left);
+  } else if (cmd == "shown") {
+    const auto& shown = renut::gpu::lsfg_status::g_shown;
+    REXLOG_INFO("[controls] shown {} images of frame generation, {} real, {:.3f} ms from the frame's end to the display in all", shown.images.load(),
+                shown.reals.load(), double(shown.behind_us.load()) / 1e3);
   } else if (cmd == "cpu") {
     LogThreadTimes();
   } else if (cmd == "words") {

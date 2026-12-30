@@ -32,7 +32,7 @@ hand=set(re.findall(r'(?m)^([0-9A-F]{8})\b',open(os.path.join(os.path.dirname(os
 def machine(n):
     m=re.search(r'sub_([0-9A-F]{8})',n)
     if 'banjo::hand::' in n or (m and m.group(1) in hand): return False
-    return bool(re.match(r'(__imp__)?sub_[0-9A-F]{8}$',n) or 'banjo::hot::' in n[:30])
+    return bool(re.match(r'(__imp__)?sub_[0-9A-F]{8}(?:$|\.)',n) or 'banjo::hot::' in n[:30])
 pcs=collections.Counter(); take=False
 for l in open(prof,encoding='utf-8',errors='replace'):
     m=re.match(r'-- thread \d+ "([^"]*)": CPU ([\d.]+)%',l)

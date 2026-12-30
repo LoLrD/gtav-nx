@@ -196,7 +196,7 @@ uint32_t CallGame(PPCContext& ctx, uint8_t* base, PPCFunc* function, std::initia
   PPCRegister* const registers[] = {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8, &ctx.r9, &ctx.r10};
   size_t i = 0;
   for (const uint32_t argument : arguments) registers[i++]->u64 = argument;
-  function(ctx, base);
+  rex::ppc::CallGuest(function, ctx, base);
   const uint32_t result = ctx.r3.u32;
   ctx = saved;
   return result;
@@ -266,7 +266,7 @@ void SendFile(PPCContext& ctx, uint8_t* base) {
 
 void LoadUpdate(PPCContext& ctx, uint8_t* base) {
   if (Word(base, ctx.r3.u32 + kStep) == kLoadWaits && g_file && Done(*g_file)) SendFile(ctx, base);
-  g_load_update(ctx, base);
+  rex::ppc::CallGuest(g_load_update, ctx, base);
 }
 
 void SaveUpdate(PPCContext& ctx, uint8_t* base) {
@@ -297,7 +297,7 @@ void SaveUpdate(PPCContext& ctx, uint8_t* base) {
       PutWord(base, op + kStep, kSaveFails);
     }
   }
-  g_save_update(ctx, base);
+  rex::ppc::CallGuest(g_save_update, ctx, base);
 }
 
 void StartChange(PPCContext& ctx, uint8_t* base, bool remove, uint32_t photo) {
@@ -343,7 +343,7 @@ template <size_t I>
 void AnswerCamera(PPCContext& ctx, uint8_t* base) {
   const std::string_view script = ScriptName(ctx, base);
   if (script != "appcamera" && !(kAnswers[I].also_controller && script == "cellphone_controller"))
-    return g_natives[I](ctx, base);
+    return rex::ppc::CallGuest(g_natives[I], ctx, base);
   PutWord(base, Word(base, ctx.r3.u32), kAnswers[I].value);
 }
 

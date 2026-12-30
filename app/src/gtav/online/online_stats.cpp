@@ -5,6 +5,7 @@
 #include "online_files.h"
 #include "online_saves.h"
 
+#include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>
@@ -17,6 +18,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+REX_EXTERN(__imp__sub_82FCEE78);
 
 namespace {
 
@@ -31,6 +34,8 @@ constexpr uint32_t kOnServer = 0x10000000, kServerDecides = 0x01000000;
 constexpr uint32_t kReadStat = At(0x0CBB1C8);
 constexpr uint32_t kWriteStat = At(0x0CBD0B0);
 constexpr uint32_t kValueType = 8;
+constexpr uint32_t kSendAsked = 17, kSendFailed = 18, kSendState = 104;
+constexpr uint8_t kSendWaits = 0x80;
 
 using Row = std::array<uint32_t, 4>;
 
@@ -39,6 +44,11 @@ PPCFunc* g_write = nullptr;
 std::vector<Row> g_on_disk;
 
 uint32_t Word(uint8_t* base, uint32_t at) { return Get(Host(base, at)); }
+
+void PutByte(uint8_t* base, uint32_t at, uint8_t value) {
+  *Host(base, at) = value;
+  Mark(base, at, 1);
+}
 
 std::filesystem::path File() {
   return rex::Runtime::instance()->user_data_root() / "online" / "GTA5" / "saves" / "mpstats" / "server_stats.bin";
@@ -69,7 +79,7 @@ struct Call {
     ctx.r3.u64 = stat;
     ctx.r4.u64 = value;
     ctx.r5.u64 = changed;
-    fn(ctx, base);
+    rex::ppc::CallGuest(fn, ctx, base);
     return ctx.r3.u32 & 0xFF;
   }
 };
@@ -78,7 +88,7 @@ struct Call {
 
 namespace gtav::online {
 
-void SaveServerStats(PPCContext& ctx, uint8_t* base) {
+bool SaveServerStats(PPCContext& ctx, uint8_t* base) {
   std::vector<Row> rows;
   {
     Call call{ctx, base};
@@ -87,10 +97,11 @@ void SaveServerStats(PPCContext& ctx, uint8_t* base) {
       rows.push_back({name, Word(base, call.value + kValueType), Word(base, call.value), Word(base, call.value + 4)});
     });
   }
-  if (rows == g_on_disk) return;
-  if (!WriteWhole(File(), {reinterpret_cast<const char*>(rows.data()), rows.size() * sizeof(Row)})) return;
+  if (rows == g_on_disk) return true;
+  if (!WriteWhole(File(), {reinterpret_cast<const char*>(rows.data()), rows.size() * sizeof(Row)})) return false;
   REXLOG_INFO("[online] server stats: wrote {}", rows.size());
   g_on_disk = std::move(rows);
+  return true;
 }
 
 void LoadServerStats(PPCContext& ctx, uint8_t* base) {
@@ -124,3 +135,12 @@ void InstallStats() {
 }
 
 }  // namespace gtav::online
+
+REX_HOOK_RAW(sub_82FCEE78) {
+  if (!gtav::online::Active()) return __imp__sub_82FCEE78(ctx, base);
+  const uint32_t stats = ctx.r3.u32;
+  if (!*Host(base, stats + kSendAsked)) return;
+  PutByte(base, stats + kSendFailed, !gtav::online::SaveServerStats(ctx, base));
+  PutByte(base, stats + kSendAsked, 0);
+  PutByte(base, stats + kSendState, *Host(base, stats + kSendState) & ~kSendWaits);
+}

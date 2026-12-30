@@ -166,8 +166,15 @@ int attribute_align_arg avcodec_open2(AVCodecContext *avctx, const AVCodec *code
     if (avctx->extradata_size < 0 || avctx->extradata_size >= FF_MAX_EXTRADATA_SIZE)
         return AVERROR(EINVAL);
 
+#if RENUT_NAMED_DECODERS_ONLY  /* port 1923: nobody gives options, and their setters bring a parser of expressions, colours and times */
+    if (options && *options) {
+        av_log(avctx, AV_LOG_ERROR, "This build of FFmpeg takes no codec options (config_masseffect_wmv3.h)\n");
+        return AVERROR_PATCHWELCOME;
+    }
+#else
     if (options)
         av_dict_copy(&tmp, *options, 0);
+#endif
 
     lock_avcodec(codec);
 
@@ -214,13 +221,17 @@ int attribute_align_arg avcodec_open2(AVCodecContext *avctx, const AVCodec *code
                 av_opt_set_defaults(avctx->priv_data);
             }
         }
+#if !RENUT_NAMED_DECODERS_ONLY
         if (codec->priv_class && (ret = av_opt_set_dict(avctx->priv_data, &tmp)) < 0)
             goto free_and_end;
+#endif
     } else {
         avctx->priv_data = NULL;
     }
+#if !RENUT_NAMED_DECODERS_ONLY
     if ((ret = av_opt_set_dict(avctx, &tmp)) < 0)
         goto free_and_end;
+#endif
 
     if (avctx->codec_whitelist && av_match_list(codec->name, avctx->codec_whitelist, ',') <= 0) {
         av_log(avctx, AV_LOG_ERROR, "Codec (%s) not on whitelist \'%s\'\n", codec->name, avctx->codec_whitelist);

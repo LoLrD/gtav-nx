@@ -52,3 +52,7 @@ endif()
 
 # Base port 259: xmo_opus.cpp's libopus (src/filesystem's rexopus: linked in on the Switch, loaded at run time on a PC).
 target_link_libraries(rexaudio PUBLIC rexopus)
+if(REX_CELT_SHORT_ON)
+    # Port 1681 (2026-12-27): in front of libopus' celt_decode_with_ec (src/filesystem/CMakeLists.txt says when).
+    target_sources(rexaudio PRIVATE celt_short.cpp)
+endif()

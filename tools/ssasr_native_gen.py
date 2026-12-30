@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ssasr-nx (2026-11-26, the second batch of natives; the user: "can I have 10 more hand natives before testing on
 console again on the main game thread"): hand-written natives made from a function's machine copy by rewrites that are
-exact by construction (the guide's method: docs/hand-and-machine-optimising-guide.md 3.2), for the per-draw functions
+exact by construction (the guide's method of that time; since 2026-12-27 a native made from the copy's text is a
+lazy conversion and not accepted: docs/hand-and-machine-optimising-guide.md 3.0), for the per-draw functions
 of the main thread whose samples sit on costs the generated code cannot see past:
 
   raw   a 16-byte vector loaded (lvx: byte-swapped into the register) and stored again unchanged (stvx: swapped back)

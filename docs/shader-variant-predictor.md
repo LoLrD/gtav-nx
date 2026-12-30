@@ -48,6 +48,18 @@ Beautiful Katamari, in the base (2026-12-02, the review's checks):
 
 ## Part 1: the base
 
+### How much to expect (28 December 2026)
+
+A recording of real play comes first. Burnout Revenge's port measured both on its owner's lists: the predictions raised one session's cover of
+another from 74 to 76 % and from 72 to 77 %, while one session's cache held 99.1 % of what the next one asked for. ssasr-nx's courses, whose
+shaders differ from one to the next, are where the predictor pays most. So: play widely, merge the lists (`tools/pipeline_list_merge.py`), and
+let the predictor fill what is left.
+
+Port 1983 adds the nearest guesses: each recorded draw with one word changed (the alpha function, the other size of target, a word some draw is
+seen to change alone). They are few (17 to 47 variants on Beautiful Katamari's lists) and on by default; `--no-twins` leaves them out. To see
+what they do for a game with one recording only: `tools/predict_curve.py --sample LIST --truth LIST --part 0.3` takes the list's first
+third as the sample (with and without `--no-twins`).
+
 ### Files
 
 - `tools/deko3d_variant_predict.py` (new; port 509): the predictor. It reads a sample list with
@@ -77,6 +89,10 @@ Beautiful Katamari, in the base (2026-12-02, the review's checks):
   - `--shipped-only`: the lists the same way (no A/B halves, no configuration alternates, no generic tails: see the
     review notes).
   - `--res-copies`, `--res-odd-heights` and `res_copies()`: see "Resolutions" below.
+  - `--raw-inputs LIST` (repeatable; pgr3-nx, 2026-12-15, for `pgr3_gpu_raw_vertex_inputs`): constants 1430 + location and 1470 + n come from the
+    vertex layout, which the key does not hold. They are worked out from a list the current build wrote and given to every pipeline with the same
+    vertex shader, predicted ones too. A list from before the packed vertices has other layouts: use it for `--list` only.
+  - `--generic` with `--shipped-only`: the versions the game draws with while a pipeline's own is compiled. Without them each one is a wait.
   - `--dksh-dict FILE` and `--dksh-level N` (19): write a version 2 cache. `read_cache` reads both versions (frames
     unpacked: the entries are DKSH either way, so `--merge` and the append tools work unchanged); `write_cache()`.
     Needs Python 3.14 (`compression.zstd`; the base's tools already use C:\Python314).
@@ -131,6 +147,11 @@ A port whose renderer lacks these constants gets no copies (nothing to change). 
 4. **Train the dictionary** once per cache tag (the uam version and flags). A DKSH dictionary is not game-specific in
    content, but train it on the port's own cache:
    `python tools/deko3d_dksh_dict.py <a DKSH cache> out/deko3d_shaders.dict`
+   A trained dictionary is made of pieces of what it was trained on: clos2-nx (jetstrike94, 2026-12-25) found 51 of 60 samples of
+   its two dictionaries in the game's compiled shaders, counts them as game data and publishes none. Its page makes raw
+   dictionaries from the player's own files instead: 1 MB for the shader texts (10.9x), 512 KB for the variants (4.79x, against
+   4.27x with a trained one). A raw one is read with `ZstdDict(..., is_raw=True)`. Whether a release may carry a trained one is
+   the port owner's decision.
 5. **Compile on the PC** (the card's cache, for a test):
    `python tools/deko3d_variant_cache.py --list LIST --predicted predicted.txt --predicted-min-score S --shipped-only --code-copy 4:6 --res-copies --res-odd-heights --dksh-dict out/deko3d_shaders.dict --glsl out/deko3d_shaders/glsl_opt --out deko3d_shaders.bin`
    (`--dry-run` counts first). The PC cache's keys are the FNV of the native GLSL, so it goes with the native package.

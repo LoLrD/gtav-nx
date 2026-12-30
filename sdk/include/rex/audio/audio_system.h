@@ -17,6 +17,7 @@
 #include <queue>
 #include <thread>
 
+#include <rex/audio/client_requests.h>
 #include <rex/kernel.h>
 #include <rex/memory.h>
 #include <rex/system/interfaces/audio.h>
@@ -49,6 +50,10 @@ void SetHookBeforeFrame(HookBeforeFrame hook);
 // it (its crackle fix). nullptr = none (the default: one acquire load a frame).
 using HookAfterFrame = void (*)(size_t client_index);
 void SetHookAfterFrame(HookAfterFrame hook);
+// Port 1314 (PES18-NX): the longest wait for the global lock before a guest audio callback and the longest callback (ns) since the
+// last call, measured from NoteCallbackTimes(true) on (the Switch output's [audio-buffers] line asks for them).
+void NoteCallbackTimes(bool on);
+void CallbackTimes(uint64_t* lock_wait_ns, uint64_t* callback_ns);
 
 class AudioSystem : public system::IAudioSystem {
  public:
@@ -101,6 +106,9 @@ class AudioSystem : public system::IAudioSystem {
 
   memory::Memory* memory_ = nullptr;
   runtime::FunctionDispatcher* function_dispatcher_ = nullptr;
+  bool client_workers_on_ = false;   // port 472; (port 1682: these two beside what every callback reads)
+  bool requests_word_ = false;       // port 1682: audio_client_request_word, read at Setup
+  std::mutex guest_callback_mutex_;  // guest callback code, given up in its guest waits (SetMutexReleasedDuringGuestWaits)
   std::unique_ptr<XmaDecoder> xma_decoder_;
   std::unique_ptr<WmaPlayer> wma_player_;
   uint32_t queued_frames_;
@@ -110,7 +118,7 @@ class AudioSystem : public system::IAudioSystem {
 
   rex::thread::global_critical_region global_critical_region_;
   static const size_t kMaximumClientCount = 8;
-  struct {
+  struct alignas(64) Client {  // (port 1682: a line each, it lay across two)
     AudioDriver* driver;
     uint32_t callback;
     uint32_t callback_arg;
@@ -130,7 +138,6 @@ class AudioSystem : public system::IAudioSystem {
   // Port 472 (2026-12-01, audio_client_workers; the idea from ramonDias07's Budokai3-nx, audio_parallel_client_callbacks,
   // measured on the console at 1020 MHz: two mixers of ~2.8 ms each ran one after the other past the 5.33 ms audio
   // period, 54-260 starved requests every 10 s, 1.3 with a worker each). Read at Setup.
-  bool client_workers_on_ = false;
   system::KernelState* kernel_state_ = nullptr;
   struct ClientWorker {
     system::object_ref<system::XHostThread> thread;  // "Audio Worker cN"
@@ -138,16 +145,18 @@ class AudioSystem : public system::IAudioSystem {
   };
   ClientWorker client_workers_[kMaximumClientCount];
   std::atomic<bool> own_worker_[kMaximumClientCount] = {};  // set once client N's worker runs: worker 0 leaves it
-  std::atomic<bool> own_dispatching_[kMaximumClientCount] = {};  // client N's worker is in its callback (global lock)
-  std::thread::id own_dispatch_thread_[kMaximumClientCount];
-  std::mutex client_callback_mutex_[kMaximumClientCount];  // one callback of a client at a time (worker 0's last wait)
-  std::mutex guest_callback_mutex_;  // guest callback code, given up in its guest waits (SetMutexReleasedDuringGuestWaits)
+  struct alignas(64) OwnCallback {     // (port 1682: together, three arrays and three lines before)
+    std::mutex mutex;                  // one callback of a client at a time (worker 0's last wait)
+    std::atomic<bool> running{false};  // client N's worker is in its callback (global lock)
+    std::thread::id thread;
+  };
+  OwnCallback own_callback_[kMaximumClientCount];
   std::mutex workers_mutex_;         // client_workers_[].thread
   std::mutex park_mutex_;            // the paused client workers (park_cv_, parked_, client_worker_count_)
   std::condition_variable park_cv_;
   size_t parked_ = 0, client_worker_count_ = 0;
 
-  std::unique_ptr<rex::thread::Semaphore> client_semaphores_[kMaximumClientCount];
+  std::unique_ptr<ClientRequests> client_semaphores_[kMaximumClientCount];  // port 1682
   // Event is always there in case we have no clients.
   std::unique_ptr<rex::thread::Event> shutdown_event_;
   rex::thread::WaitHandle* wait_handles_[kMaximumClientCount + 1];

@@ -39,6 +39,54 @@
 #include "pel_template.c"
 #include "qpel_template.c"
 
+#if RENUT_NAMED_DECODERS_ONLY
+/* Port 1923 (host code round, 2026-12-28): one function for the sixty positions (99 KB). Of the decoders named only WMV3 has these tables,
+ * and it moves its own blocks with vc1dsp.c: ff_mpv_motion calls them for the macroblocks that error_resilience.c conceals in a damaged
+ * picture. The same values as the functions below (tools/tests/qpeldsp_one_test.py). */
+static av_always_inline int qpel_tap(const uint8_t *s, ptrdiff_t step, int i, int n)
+{
+#define S(k) s[step * ((k) < 0 ? -1 - (k) : (k) > n ? 2 * n + 1 - (k) : (k))]
+    const int v = (S(i) + S(i + 1)) * 20 - (S(i - 1) + S(i + 2)) * 6 + (S(i - 2) + S(i + 3)) * 3 - (S(i - 3) + S(i + 4));
+#undef S
+    return ff_crop_tab[MAX_NEG_CROP + ((v + 16) >> 5)];
+}
+
+/* at: the position, x + 4 * y in quarters of a sample; 16: a block of 8 by 8, not 16 by 16; 32: averaged with what is in dst. */
+static av_cold av_noinline void qpel_any(uint8_t *dst, const uint8_t *src, ptrdiff_t stride, int at)
+{
+    uint8_t half[17 * 16];
+    const int x = at & 3, y = at >> 2 & 3, n = at & 16 ? 8 : 16;
+    int r, c;
+
+    for (r = 0; r < n + !!y; r++, src += stride)
+        for (c = 0; c < n; c++) {
+            int v = x ? qpel_tap(src, 1, c, n) : src[c];
+            if (x & 1)
+                v = (v + src[c + (x >> 1)] + 1) >> 1;
+            half[r * 16 + c] = v;
+        }
+    for (r = 0; r < n; r++, dst += stride)
+        for (c = 0; c < n; c++) {
+            int v = y ? qpel_tap(half + c, 16, r, n) : half[r * 16 + c];
+            if (y & 1)
+                v = (v + half[(r + (y >> 1)) * 16 + c] + 1) >> 1;
+            dst[c] = at & 32 ? (dst[c] + v + 1) >> 1 : v;
+        }
+}
+
+#define QPEL_AT(NAME, at) \
+static void NAME(uint8_t *dst, const uint8_t *src, ptrdiff_t stride) { qpel_any(dst, src, stride, at); }
+#define QPEL_ALL(OPNAME, at) \
+    QPEL_AT(OPNAME ## mc10_c, at + 1)  QPEL_AT(OPNAME ## mc20_c, at + 2)  QPEL_AT(OPNAME ## mc30_c, at + 3)  \
+    QPEL_AT(OPNAME ## mc01_c, at + 4)  QPEL_AT(OPNAME ## mc11_c, at + 5)  QPEL_AT(OPNAME ## mc21_c, at + 6)  \
+    QPEL_AT(OPNAME ## mc31_c, at + 7)  QPEL_AT(OPNAME ## mc02_c, at + 8)  QPEL_AT(OPNAME ## mc12_c, at + 9)  \
+    QPEL_AT(OPNAME ## mc22_c, at + 10) QPEL_AT(OPNAME ## mc32_c, at + 11) QPEL_AT(OPNAME ## mc03_c, at + 12) \
+    QPEL_AT(OPNAME ## mc13_c, at + 13) QPEL_AT(OPNAME ## mc23_c, at + 14) QPEL_AT(OPNAME ## mc33_c, at + 15)
+QPEL_ALL(put_qpel16_, 0)
+QPEL_ALL(put_qpel8_, 16)
+QPEL_ALL(avg_qpel16_, 32)
+QPEL_ALL(avg_qpel8_, 48)
+#else
 #define QPEL_MC(r, OPNAME, RND, OP)                                           \
 static void OPNAME ## mpeg4_qpel8_h_lowpass(uint8_t *dst, const uint8_t *src, \
                                             int dstStride, int srcStride,     \
@@ -699,6 +747,7 @@ QPEL_MC(0, avg_, _, op_avg)
 #undef op_avg
 #undef op_put
 #undef op_put_no_rnd
+#endif  /* RENUT_NAMED_DECODERS_ONLY */
 
 void ff_put_pixels8x8_c(uint8_t *dst, const uint8_t *src, ptrdiff_t stride)
 {
@@ -803,8 +852,10 @@ av_cold void ff_qpeldsp_init(QpelDSPContext *c)
     dspfunc(put_qpel, 0, 16);
     dspfunc(put_qpel, 1, 8);
 
+#if !RENUT_NAMED_DECODERS_ONLY  /* port 1497: only ff_h263_decode_frame reads them */
     dspfunc(put_no_rnd_qpel, 0, 16);
     dspfunc(put_no_rnd_qpel, 1, 8);
+#endif
 
     dspfunc(avg_qpel, 0, 16);
     dspfunc(avg_qpel, 1, 8);

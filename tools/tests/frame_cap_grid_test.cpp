@@ -34,6 +34,17 @@ int main() {
   check(120.0, 60, 2, 2);
   check(120.0, 40, 3, 3);
   check(120.0, 50, 0, 2);
+  // Port 1761: the game's presentation interval as frames a second; one refresh only where it is asked for.
+  using banjo::display_sync::IntervalFps;
+  const struct {
+    uint32_t interval;
+    int off, on;
+  } intervals[] = {{0, 0, 0}, {1, 0, 60}, {2, 30, 30}, {4, 20, 20}, {8, 15, 15}, {0x80000000u, 0, 0}, {3, 0, 0}};
+  for (const auto &i : intervals)
+    if (IntervalFps(i.interval, false) != i.off || IntervalFps(i.interval, true) != i.on) {
+      std::printf("FAIL: interval %08X: %d and %d\n", i.interval, IntervalFps(i.interval, false), IntervalFps(i.interval, true));
+      ++bad;
+    }
   std::printf("frame_cap_grid_test: %s\n", bad ? "FAIL" : "PASS");
   return bad ? 1 : 0;
 }

@@ -1,14 +1,18 @@
 import os
 import re
+import shutil
 import subprocess
 import sys
 
 # Syntax-only compile of app sources with the switch-dist flags (from ninja -t commands; no object, no LTO), and a lint
 # for self-initialised locals ('const int ab = ab;', 2026-10-27: GCC reports those only from its optimiser, so
 # -fsyntax-only misses them). Usage: syntax_check.py <object path under the build dir>...
-NINJA = r'C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe'
-BUILD = r'D:/Banjo kazooie port/banjo-nx/app/out/switch-dist'
-SRC = r'D:/Banjo kazooie port/banjo-nx/app/src/'
+# Port 1158 (2026-12-26): this repository's app/out/switch, or RENUT_SWITCH_BUILD (it named banjo-nx's folders on one PC).
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace('\\', '/')
+VSROOT = os.environ.get('VSROOT') or r'C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools'
+NINJA = shutil.which('ninja') or VSROOT + '/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe'
+BUILD = os.environ.get('RENUT_SWITCH_BUILD') or ROOT + '/app/out/switch'
+SRC = ROOT + '/app/src/'
 SELF_INIT = re.compile(r'^\s*(?:const\s+|static\s+|constexpr\s+)*[A-Za-z_][\w:<>,\s\*&]*?\s[\*&]?(\w+)\s*=\s*\1\s*;', re.M)
 
 

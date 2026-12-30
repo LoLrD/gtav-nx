@@ -61,7 +61,30 @@ check('if (!blank)' in p and 'os::switch_stall_watch::OnFrame();' in p, 'the wat
 w = read('sdk/include/rex/system/wait_registry.h')
 check('void TurnOn(bool waits, bool reads);' in w and 'uint32_t last_setter = 0;' in w, 'header: TurnOn and last_setter')
 c = read('sdk/src/system/wait_registry.cpp')
-check('void TurnOn(bool waits, bool reads) {\n  if (waits) g_on.store(true, std::memory_order_relaxed);\n  if (reads) g_reads_on.store(true, std::memory_order_relaxed);\n}' in c, 'TurnOn only ever turns on')
+def turn_on(body, waits, reads):
+    """TurnOn(waits, reads) run by its text: {what it changes: the value}. Only `if (waits)` / `if (reads)` with stores and SetWaitGate are known: anything
+    else is an answer of its own, so that a new kind of statement has to be looked at here."""
+    body = re.sub(r'//[^\n]*', '', body)
+    out, at = {}, 0
+    part = re.compile(r'\s*if \((waits|reads)\)\s*(?:\{([^{}]*)\}|([^;{}]*;))')
+    while m := part.match(body, at):
+        at = m.end()
+        if not (waits if m[1] == 'waits' else reads):
+            continue
+        for s in filter(None, (x.strip() for x in (m[2] or m[3]).split(';'))):
+            q = re.fullmatch(r'(\w+)\.store\((true|false), std::memory_order_\w+\)', s) or \
+                re.fullmatch(r'(?:rex::kernel::)?SetWaitGate\((?:rex::kernel::)?(\w+), (true|false)\)', s)
+            out[q[1] if q else s] = q[2] == 'true' if q else 'unknown'
+    if body[at:].strip():
+        out[body[at:].strip()] = 'unknown'
+    return out
+
+
+body = re.search(r'\nvoid TurnOn\(bool waits, bool reads\) \{\n(.*?)\n\}\n', c, re.S)
+WAITS, READS = {'g_on': True, 'kWaitGateNotes': True}, {'g_reads_on': True}  # (port 1463: the kernel's imports ask the gate)
+for a, b in ((False, False), (True, False), (False, True), (True, True)):
+    got = turn_on(body[1], a, b) if body else None
+    check(got == {**(WAITS if a else {}), **(READS if b else {})}, 'TurnOn(%s, %s) turns on what it is asked for and nothing off: %r' % (a, b, got))
 i = c.find('e.last_reset_ns.store')
 j = c.find('e.last_setter.store(HostThreadId()')
 check(0 < i < j, 'the setter is recorded on the set branch, after the reset branch')

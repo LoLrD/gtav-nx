@@ -117,7 +117,7 @@ void FiberStart(void *param) {
               info->stub ? " (through the start stub)" : "");
   if (info->stub)
     ctx.r3.u64 = ctx.r31.u64;  // the stub's `mr r3,r31`: recompiled code keeps r31 in a local the stub cannot see
-  info->run(ctx, base);
+  rex::ppc::CallGuest(info->run, ctx, base);
   // A fiber's function never returns on the console (it switches away or exits the thread).
   REXLOG_ERROR("[fiber] the function of fiber {:08X} returned: nothing to return to; this host fiber waits", gc);
   for (;;)

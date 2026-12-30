@@ -1,4 +1,5 @@
 #include "gtav_ptx_cull.h"
+#include "gtav_ptx_facing.h"
 
 #include "renut_pch.h"
 
@@ -17,6 +18,9 @@
 REXCVAR_DEFINE_BOOL(gtav_ptx_screen_cull, true, "GTAV",
                     "Particles: a sprite that lies whole outside the screen's edges or behind the camera is left out "
                     "before its batch is sorted and its corners are computed; the others keep their corners");
+REXCVAR_DEFINE_BOOL(gtav_ptx_facing, true, "GTAV",
+                    "Particles: the sprites that face the camera, nearly all of them, get their corners from our own code, four sprites "
+                    "at once, the same bytes as the game's; the other kinds stay with the game");
 
 REX_EXTERN(__imp__sub_832BC9A0);
 
@@ -192,7 +196,9 @@ void DrawSprites(PPCContext& ctx, uint8_t* base) {
   const List list(base, ctx.r5.u32);
   const uint32_t count = REX_LOAD_U32(list.count);
   const bool hidden = count && REXCVAR_GET(gtav_ptx_screen_cull) && Hide(ctx, base, list);
-  g_draw_sprites(ctx, base);
+  const SpriteBatch batch{ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32};
+  if (count && REX_LOAD_U32(list.count) && REXCVAR_GET(gtav_ptx_facing) && FacesCamera(base, batch)) DrawFacing(ctx, base, batch);
+  else rex::ppc::CallGuest(g_draw_sprites, ctx, base);
   if (hidden) Show(base, list, count);
 }
 

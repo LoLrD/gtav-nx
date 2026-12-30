@@ -56,6 +56,8 @@ struct SurroundMix {
 /// its next device callback.
 void SetStereoFold(const StereoFold& fold);
 StereoFold GetStereoFold();
+/// Port 1473: the fold and GetOutputGain's gain at once (one lock).
+StereoFold GetStereoFold(float* gain);
 
 void SetSurroundMix(const SurroundMix& mix);
 SurroundMix GetSurroundMix();
@@ -70,5 +72,15 @@ float GetOutputGain();
 /// title whose own mixer was made stereo (Blur's audio_stereo_mix): its dynamics see the folded pair and leave it a few
 /// dB quieter than the 5.1 mix the port folded; frames that still carry 5.1 (menus, movies) keep the plain fold.
 float StereoFrameGain(const float* frame_be, size_t ch_samples, bool* rest_silent = nullptr);
+
+/// Port 1680: the same gain for a frame whose silent channels were seen when it came in (stereo_out.h, CopyFrame).
+float StereoFrameGain(bool rest_silent);
+/// Port 1680: audio_stereo_direct, or audio_stereo_frame_gain not 1: is a frame's scan wanted, and may silent channels be left out?
+bool StereoDirect();
+
+/// Host code round 2 (2026-12-27): the part of the sound's new ways that an in-run A/B has switched off (banjo_renut_ab_target 1180 to
+/// 1189: 1 to 10; 0: none), and whether part `n` is.
+extern "C" int rex_sound_ab_off_;
+inline bool SoundOff(int n) { return rex_sound_ab_off_ == n; }
 
 }  // namespace rex::audio

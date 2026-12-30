@@ -213,7 +213,7 @@ std::optional<std::string> PatchPauseMenu(std::string_view xml, bool gyro_rows, 
 
   if (!ReplaceList(text, kMenuRows[0], kResolutions.size()) || !ReplaceList(text, kMenuRows[1], kDensities.size()) ||
       !ReplaceList(text, kMenuRows[4], kUpscaleFilters.size()) || !ReplaceList(text, kMenuRows[5], kAaModes.size()) ||
-      !RemoveVoiceChatRow(text) || !ReplaceList(text, kMenuRows[8], kFrameGenerationModes) ||
+      !RemoveVoiceChatRow(text) || !ReplaceList(text, kMenuRows[kFrameGenerationRow], kFrameGenerations.size()) ||
       !ReplaceList(text, kMenuRows[10], kRadarScales.size()))
     return {};
 
@@ -317,13 +317,15 @@ int ToPref(int row, const Cvars& c) {
     case 5: return std::clamp(c.aa_mode, 0, int(kAaModes.size()) - 1);
     case 6: return c.draw_distance >= kFullDistance;
     case 7: return c.full_details != 0;
-    case 8: return std::clamp(c.frame_generation, 0, kFrameGenerationModes - 1);
+    case kFrameGenerationRow:
+      return int(std::find(kFrameGenerations.begin(), kFrameGenerations.end(), c.frame_generation) - kFrameGenerations.begin()) %
+             int(kFrameGenerations.size());
     case kRumbleRow: return std::clamp((c.rumble_strength + 5) / 10, 0, kSliderTop);
     case 10: return NearestStep(int(kRadarScales.size()), c.radar_scale, [](int i) { return kRadarScales[size_t(i)]; });
     case 11:
       return NearestStep(int(kSubtitleScales.size()), c.subtitle_scale, [](int i) { return kSubtitleScales[size_t(i)]; });
     case kButtonsRow: return !c.xbox_buttons ? 0 : (c.switch_accept_cancel ? 1 : 2);
-    case kFrameRateRow: return c.sixty_fps && c.frame_generation == 0;
+    case kFrameRateRow: return c.sixty_fps;
     case kUnitsRow: return std::clamp(c.units, 0, kUnitChoices - 1);
     case kChopRow: return c.chop_trained;
     case kPlateBackRow: return int(std::find(kPlateBacks.begin(), kPlateBacks.end(), c.plate_back) - kPlateBacks.begin());
@@ -345,7 +347,9 @@ void FromPref(int row, int value, Cvars& c) {
     case 5: c.aa_mode = std::clamp(value, 0, int(kAaModes.size()) - 1); break;
     case 6: c.draw_distance = value ? 1.0 : kShortDistance; break;
     case 7: c.full_details = value != 0; break;
-    case 8: c.frame_generation = std::clamp(value, 0, kFrameGenerationModes - 1); break;
+    case kFrameGenerationRow:
+      c.frame_generation = kFrameGenerations[size_t(std::clamp(value, 0, int(kFrameGenerations.size()) - 1))];
+      break;
     case kRumbleRow: c.rumble_strength = std::clamp(value, 0, kSliderTop) * 10; break;
     case 10: c.radar_scale = kRadarScales[size_t(std::clamp(value, 0, int(kRadarScales.size()) - 1))]; break;
     case 11: c.subtitle_scale = kSubtitleScales[size_t(std::clamp(value, 0, int(kSubtitleScales.size()) - 1))]; break;

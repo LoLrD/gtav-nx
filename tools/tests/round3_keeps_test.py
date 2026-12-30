@@ -31,20 +31,27 @@ draw = read('app/src/renut_engine/gpu/render/draw.cpp')
 queued = read('app/src/renut_engine/gpu/backend/queued.cpp')
 rt = read('app/src/renut_engine/gpu/backend/render_thread.cpp')
 sites = [
-    (draw, r'g_ab_off_plain == 550 \|\| !::banjo::renut_gpu::DrawRound3KeepsOn\(\)', 550),
+    # port 1421: the fast path's three as bits of its switch word (FdlWordMake)
+    (draw, r'bit\(kFwAliasedColour, DepthRestoreSw\(\) \|\| ab == 550 \|\| !round3\);', 550),
     (draw, r'g_ab_off_plain == 553 \|\|\s*!::banjo::renut_gpu::DrawRound3KeepsOn\(\)', 553),
     (draw, r'return any \|\| banjo::renut_gpu::g_ab_off_plain == 555 \|\| !::banjo::renut_gpu::DrawRound3KeepsOn\(\)', 555),
     (rt, r'g_ab_off_plain != 556 && ::banjo::renut_gpu::DrawRound3KeepsOn\(\)', 556),
-    (draw, r'lines_at_section = banjo::renut_gpu::g_ab_off_plain != 561 && ::banjo::renut_gpu::DrawRound3KeepsOn\(\)', 561),
-    (draw, r'g_ab_off_plain == 567 \|\| !::banjo::renut_gpu::DrawRound3KeepsOn\(\) \?', 567),
+    (draw, r'bit\(kFwLinesAtSection, ab != 561 && round3\);', 561),
+    (draw, r'bit\(kFwVsTextureKept, round3 && ab != 567\);', 567),
     (queued, r'g_ab_off_plain != 570 && ::banjo::renut_gpu::DrawRound3KeepsOn\(\) \? &give_hint', 570),
+    (queued, r'DrawRound3KeepsOn\(\) && banjo::renut_gpu::g_ab_off_plain != 570 && !DeltasVerifyOn\(\)', 570),  # port 1416: its usual way
 ]
 for text, pattern, ab in sites:
     check(re.search(pattern, text) is not None, f'A/B {ab}: its site reads renut_draw_round3_keeps')
 # each A/B number of the seven appears only at the sites above (a second, ungated site would escape the key)
 for ab in (550, 553, 556, 561, 567, 570):
-    n = sum(len(re.findall(rf'g_ab_off_plain [!=]= {ab}\b', t)) for t in (draw, queued, rt))
-    check(n == 1, f'A/B {ab}: one site ({n})')
+    n = sum(len(re.findall(rf'(?:g_ab_off_plain|\bab) [!=]= {ab}\b', t)) for t in (draw, queued, rt))
+    want = sum(1 for _, _, site in sites if site == ab)
+    check(n == want, f'A/B {ab}: {want} site(s), all of them above ({n})')
+word = draw[draw.index('uint64_t FdlWordMake() {'):draw.index('inline uint64_t FdlWord() {')]
+check('const bool round3 = DrawRound3KeepsOn();' in word, 'FdlWordMake: round3 is the key')
+for name in ('kFwAliasedColour', 'kFwLinesAtSection', 'kFwVsTextureKept'):
+    check(len(re.findall(rf'Fw\(fw, {name}\)', draw)) >= 1, f'{name}: read by the fast path')
 
 h = read('app/src/renut_engine/gpu/banjo_renut_tuning.h')
 enum = h[h.index('kDsRound3Keeps,'):] if 'kDsRound3Keeps,' in h else ''
@@ -59,6 +66,8 @@ check(cpp.count('bool DrawRound3KeepsOn_slow_()') == 1 and 'REXCVAR_DEFINE_BOOL(
 # round 2's naming rule, for this round too
 bad = []
 for dirpath, _, names in os.walk(os.path.join(ROOT, 'app', 'src')):
+    if os.path.relpath(dirpath, ROOT).replace('\\', '/').endswith('src/cpu/hot/sdk'):
+        continue  # (tools/port_natives.py's files name the library they came from: port 907)
     for name in names:
         if not name.endswith(('.h', '.hpp', '.cpp', '.inl', '.inc')):
             continue

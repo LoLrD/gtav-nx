@@ -2,9 +2,7 @@
 # all of them with the world moving. AB=gpu_pairs; the pictures are gpu_pictures.txt
 20 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
-set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
 settle 20
 killscript flow_controller
@@ -52,37 +50,29 @@ mark off1
 wait 11
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 mark four1
 wait 11
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
 mark off2
 wait 11
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
 mark four2
 wait 11
-set gtav_renut_alias_clear_handover true
 mark alias
 wait 11
-set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested true
 mark ui
 wait 11
-set gtav_renut_alias_clear_handover true
 mark all1
 wait 11
 set gtav_renut_skip_empty_light_tiles false
 set gtav_renut_skip_depth_restore false
-set gtav_renut_inert_stencil_faces false
 set gtav_renut_scene_encode_direct false
-set gtav_renut_alias_clear_handover false
 set gtav_renut_ui_depth_tested false
 mark off3
 wait 11
@@ -99,9 +89,7 @@ mark cut_off
 wait 11
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
-set gtav_renut_alias_clear_handover true
 set gtav_renut_ui_depth_tested true
 mark cut_all
 wait 11
@@ -109,9 +97,7 @@ mark frozen_end
 pause 0
 set gtav_renut_skip_empty_light_tiles true
 set gtav_renut_skip_depth_restore true
-set gtav_renut_inert_stencil_faces true
 set gtav_renut_scene_encode_direct true
-set gtav_renut_alias_clear_handover true
 set gtav_renut_ui_depth_tested true
 mark look
 cam 0 0

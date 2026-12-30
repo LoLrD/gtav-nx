@@ -56,6 +56,11 @@ for name, text, want in (
     check(name, ops == [want], ops)
     check('    restored to the byte', il.restore(new) == text)
     check('    a second run changes nothing', il.one(il.restore(new), collections.Counter()) == new)
+for what, first in (('', '\tREX_PF_TRAIL(r11.u32, 0x82000018u, 0);\n'), (' on trial', '\tREX_PF_TRAIL(r11.u32, 0x82000018u, 1);\n')):
+    text = loop('\tr10.s64 = r10.s64 + 1;\n', 'r10').replace('\tea = ', first + '\tea = ', 1)
+    new, ops, _ = run(text)
+    check('port 1856: a trail rule%s in the loop' % what, ops == ['REX_INTERLOCKED_ADD(r10, r10, reserved, ea, 1, REX_CARD);'] and new.count(first) == 1 and
+          new.index(first) < new.index('#if defined(REX_INTERLOCKED)') and il.restore(new) == text, ops)
 check('the guard\'s reference body stays', run(loop('\tr10.s64 = r10.s64 + 1;\n', 'r10').replace('f_sub', 'void o_sub'))[1] == [])
 
 CODE = '''
@@ -104,5 +109,28 @@ with tempfile.TemporaryDirectory() as d:
             after = o[o.index('cbnz') + 1:] if 'cbnz' in o else ['none']
             check('%s: nothing made again behind the loop' % k, not set(after) & {'rev', 'add', 'sub', 'none'}, after)
         check('soon', 'prfm' in ops.get('soon', []), ops)
+    # Port 1036: the accesses around an acquire form stay on their side of it, and the run-time switch reaches these forms.
+    ORDER = """
+extern "C" uint32_t around(unsigned char* base, u32 ea) { R t, s; const u32* const guest = (const u32*)REX_RAW_ADDR(ea);
+  const u32 a = guest[2]; REX_INTERLOCKED_%s; const u32 b = guest[2]; return a + b + t.u32; }
+"""
+    def asm(order, form, *defines):
+        open(os.path.join(d, 'o.cpp'), 'w').write(CODE % order + ORDER % form)
+        r = subprocess.run([GXX, '-std=c++20', '-O2', '-Wall', '-Wextra', '-mcpu=cortex-a57', '-D__SWITCH__', *defines,
+                            '-I' + os.path.join(ROOT, 'sdk', 'include'), '-S', '-o', '-', os.path.join(d, 'o.cpp')], capture_output=True, text=True)
+        check('compiles: %s' % ' '.join([order, form, *defines]), r.returncode == 0 and not r.stderr, r.stderr[:1500])
+        text = r.stdout.split('\naround:')[-1].split('.size\taround')[0]
+        return re.findall(r'(?m)^(?:\d+:)?\t(?!\.)(\w[\w.]*)', text), text
+    for form in ('ADD(t, t, s, ea, 1, NO_CARD)', 'ADD(t, t, s, ea, -1, NO_CARD)', 'SET(t, s, ea, 5, NO_CARD)'):
+        for extra in ((), ('-DREX_INTERLOCKED_SUM_AGAIN',)):
+            o, _ = asm('__ATOMIC_ACQUIRE', form, *extra)
+            end = o.index('cbnz') if 'cbnz' in o else 0
+            check('acquire: the load behind it is made behind it', 'ldr' in o[end:] and 'ldaxr' in o and 'stxr' in o, o)
+            o, _ = asm('__ATOMIC_RELAXED', form, *extra)
+            check('relaxed: one load serves both, no switch read', o.count('ldr') == 1 and 'ldxr' in o and 'stxr' in o, o)
+            o, text = asm('__ATOMIC_RELAXED', form, '-DREX_GUEST_CAS_RUNTIME_SWITCH', *extra)
+            check('the switch: both forms, the strict one ldaxr / stlxr and the old barrier behind its key',
+                  {'ldxr', 'stxr', 'ldaxr', 'stlxr', 'dmb'} <= set(o) and 'g_rex_guest_cas_seq_cst' in text and
+                  'g_rex_atomic_legacy_barrier' in text, o)
 print('FAIL: ' + ', '.join(bad) if bad else 'PASS')
 sys.exit(bool(bad))

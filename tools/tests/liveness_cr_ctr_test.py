@@ -166,7 +166,7 @@ def main():
     # game-code idea 130: only a service trap (type 20 / 26) reads r3 / r4; a divide-by-zero check reads its operand
     if rl.TRAP_TYPES:
         for base_, ops_, want in (('twllei', 'r10,0', ['r10']), ('twlgei', 'r9,-1', ['r9']),
-                                  ('twi', '31,r0,20', ['r0', 'r3', 'r4']), ('twi', '31,r0,22', ['r0']),
+                                  ('twi', '31,r0,20', ['r3', 'r4']), ('twi', '31,r0,22', []),
                                   ('tw', '4,r3,r5', ['r3', 'r4', 'r5'])):
             got = sorted(rl.reg_names(rl.defuse_rfv(base_, ops_)[1]))
             if got != sorted(want):
@@ -179,7 +179,7 @@ def main():
     # plain call sites' after-sets (not everything); copies stay strict
     src133 = open(rl.__file__, encoding='utf-8').read()
     for needle in ("r.startswith('named in app/src/')", "if not known and hook_exit(callee) is None:",
-                   "live_out[callee] | (ALL & ~exit_dead) | hm",
+                   "live_out[node.call[0]] | (ALL & ~exit_dead) | hm)",
                    "all(r in POINTER_REASONS for r in taken.get(addr, ()))}  # (strict"):
         if needle not in src133:
             bad.append('idea 133: lost %r' % needle)

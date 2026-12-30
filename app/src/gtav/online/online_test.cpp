@@ -75,7 +75,7 @@ uint32_t Word(uint8_t* base, uint32_t at) { return Get(Host(base, at)); }
 void JustReleased(PPCContext& ctx, uint8_t* base) {
   const uint32_t call = ctx.r3.u32;
   const uint32_t control = Word(base, Word(base, call + 8) + 4);
-  g_just_released(ctx, base);
+  rex::ppc::CallGuest(g_just_released, ctx, base);
   if (!g_control || control != g_control || Word(base, kFrameCount) != g_frame) return;
   const uint32_t result = Word(base, call);
   Put(Host(base, result), 1);

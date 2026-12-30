@@ -127,30 +127,30 @@ void ff_vc1_i_overlap_filter(VC1Context *v)
         if (s->mb_x == 0 && (i & 5) != 1)
             continue;
 
-        if (v->pq >= 9 || (v->profile == PROFILE_ADVANCED &&
+        if (v->pq >= 9 || (VC1_ADVANCED(v) &&
                            (v->condover == CONDOVER_ALL ||
                             (v->over_flags_plane[mb_pos] &&
                              ((i & 5) == 1 || v->over_flags_plane[mb_pos - 1])))))
             vc1_h_overlap_filter(v,
                                  s->mb_x ? left_blk : cur_blk, cur_blk,
-                                 v->fcm == ILACE_FRAME && s->mb_x && v->fieldtx_plane[mb_pos - 1],
-                                 v->fcm == ILACE_FRAME && v->fieldtx_plane[mb_pos],
+                                 VC1_FCM(v) == ILACE_FRAME && s->mb_x && v->fieldtx_plane[mb_pos - 1],
+                                 VC1_FCM(v) == ILACE_FRAME && v->fieldtx_plane[mb_pos],
                                  i);
     }
 
-    if (v->fcm != ILACE_FRAME)
+    if (VC1_FCM(v) != ILACE_FRAME)
         for (i = 0; i < block_count; i++) {
             if (s->first_slice_line && !(i & 2))
                 continue;
 
             if (s->mb_x &&
-                (v->pq >= 9 || (v->profile == PROFILE_ADVANCED &&
+                (v->pq >= 9 || (VC1_ADVANCED(v) &&
                                 (v->condover == CONDOVER_ALL ||
                                  (v->over_flags_plane[mb_pos - 1] &&
                                   ((i & 2) || v->over_flags_plane[mb_pos - 1 - s->mb_stride]))))))
                 vc1_v_overlap_filter(v, s->first_slice_line ? left_blk : topleft_blk, left_blk, i);
             if (s->mb_x == s->mb_width - 1 &&
-                (v->pq >= 9 || (v->profile == PROFILE_ADVANCED &&
+                (v->pq >= 9 || (VC1_ADVANCED(v) &&
                                 (v->condover == CONDOVER_ALL ||
                                  (v->over_flags_plane[mb_pos] &&
                                   ((i & 2) || v->over_flags_plane[mb_pos - s->mb_stride]))))))
@@ -178,12 +178,12 @@ void ff_vc1_p_overlap_filter(VC1Context *v)
         if (v->mb_type[0][s->block_index[i]] && v->mb_type[0][s->block_index[i] - 1])
             vc1_h_overlap_filter(v,
                                  s->mb_x ? left_blk : cur_blk, cur_blk,
-                                 v->fcm == ILACE_FRAME && s->mb_x && v->fieldtx_plane[mb_pos - 1],
-                                 v->fcm == ILACE_FRAME && v->fieldtx_plane[mb_pos],
+                                 VC1_FCM(v) == ILACE_FRAME && s->mb_x && v->fieldtx_plane[mb_pos - 1],
+                                 VC1_FCM(v) == ILACE_FRAME && v->fieldtx_plane[mb_pos],
                                  i);
     }
 
-    if (v->fcm != ILACE_FRAME)
+    if (VC1_FCM(v) != ILACE_FRAME)
         for (i = 0; i < block_count; i++) {
             if (s->first_slice_line && !(i & 2))
                 continue;
@@ -219,7 +219,7 @@ static av_always_inline void vc1_i_h_loop_filter(VC1Context *v, uint8_t *dest,
         else
             dst = dest + (block_num & 2) * 4 * s->linesize + (block_num & 1) * 8;
 
-        if (v->fcm == ILACE_FRAME)
+        if (VC1_FCM(v) == ILACE_FRAME)
             if (block_num > 3) {
                 v->vc1dsp.vc1_h_loop_filter4(dst, 2 * s->uvlinesize, pq);
                 v->vc1dsp.vc1_h_loop_filter4(dst + s->uvlinesize, 2 * s->uvlinesize, pq);
@@ -252,7 +252,7 @@ static av_always_inline void vc1_i_v_loop_filter(VC1Context *v, uint8_t *dest,
         else
             dst = dest + (block_num & 2) * 4 * s->linesize + (block_num & 1) * 8;
 
-        if (v->fcm == ILACE_FRAME) {
+        if (VC1_FCM(v) == ILACE_FRAME) {
             if (block_num > 3) {
                 v->vc1dsp.vc1_v_loop_filter8(dst, 2 * s->uvlinesize, pq);
                 v->vc1dsp.vc1_v_loop_filter8(dst + s->uvlinesize, 2 * s->uvlinesize, pq);
@@ -393,7 +393,7 @@ static av_always_inline void vc1_p_h_loop_filter(VC1Context *v, uint8_t *dest, u
 
         if (left_is_intra || right_is_intra ||
             mv[0][0] != mv[1][0] || mv[0][1] != mv[1][1] ||
-            (v->fcm == ILACE_FIELD && mv_f[0] != mv_f[1]))
+            (VC1_FCM(v) == ILACE_FIELD && mv_f[0] != mv_f[1]))
             v->vc1dsp.vc1_h_loop_filter8(dst + 8, linesize, pq);
         else {
             idx = (left_cbp | (right_cbp >> 1)) & 5;
@@ -447,7 +447,7 @@ static av_always_inline void vc1_p_v_loop_filter(VC1Context *v, uint8_t *dest, u
         if (top_is_intra || bottom_is_intra ||
             mv[0][0] != mv[block_num > 3 ? s->mb_stride : s->b8_stride][0] ||
             mv[0][1] != mv[block_num > 3 ? s->mb_stride : s->b8_stride][1] ||
-            (v->fcm == ILACE_FIELD && mv_f[0] != mv_f[block_num > 3 ? s->mb_stride : s->b8_stride]))
+            (VC1_FCM(v) == ILACE_FIELD && mv_f[0] != mv_f[block_num > 3 ? s->mb_stride : s->b8_stride]))
             v->vc1dsp.vc1_v_loop_filter8(dst + 8 * linesize, linesize, pq);
         else {
             idx = (top_cbp | (bottom_cbp >> 2)) & 3;
