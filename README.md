@@ -179,7 +179,13 @@ your profile folder on the SD card first. It is a separate project: please repor
 ## Credits
 
 - [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from. The
-  fixes above 30 frames a second come from its work too, by Andrew Nakas, Akash Mondal and pm-rxtech.
+  fixes above 30 frames a second come from its work too, by Andrew Nakas, Akash Mondal and pm-rxtech. So does the host of
+  the Lua mods, by pm-rxtech, rewritten here for the Switch.
+- [mw3nx](https://github.com/dxmxlxtxxn/mw3nx) by dxmxlxtxxn, after
+  [bo2-360-nx](https://github.com/AlvaroEPena/bo2-360-nx) by AlvaroEPena (GPL-3.0): how the consoles find each other for
+  multiplayer.
+- [quatr3ll](https://github.com/quatr3ll): the HD rumble, the sizes of the HUD, the menus and the subtitles, the full Xbox
+  button layout, faster sound mixing and visibility checks, and many fixes.
 - [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and
   [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx): the base this port is built on, with the fixes and
   optimisations of the other Switch ports of Xbox 360 games. Its own documentation is in [docs/](docs/).
